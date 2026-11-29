@@ -107,3 +107,33 @@ describe('a status is never built from a read that failed', () => {
     expect(answer.reason ?? '').toMatch(/store-read-failed/);
   }, 120_000);
 });
+
+describe('a writer whose own record is ahead of its restored store', () => {
+  const KS = ['store', 'replicator', 'witness'];
+  const snap = (world: World, n: string, to: string, parts = KS): void => { fs.rmSync(to, { recursive: true, force: true }); fs.mkdirSync(to, { recursive: true }); for (const k of parts) if (fs.existsSync(nodePath.join(world.dirs[n], k))) fs.cpSync(nodePath.join(world.dirs[n], k), nodePath.join(to, k), { recursive: true }); };
+  const restore = (world: World, n: string, from: string, parts = KS): void => { for (const k of parts) { fs.rmSync(nodePath.join(world.dirs[n], k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(from, k))) fs.cpSync(nodePath.join(from, k), nodePath.join(world.dirs[n], k), { recursive: true }); } const lp = nodePath.join(world.dirs[n], 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' })); };
+  const build = async (bOnline: boolean): Promise<{ world: World; V: Buffer }> => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r6-own-ahead');
+    await world.create('A', V); await world.append('A', V, lineSet(3, 'k')); await world.settle();
+    const sA = nodePath.join(world.dirs.A, '..', 'r6-own-sA'); const sB = nodePath.join(world.dirs.A, '..', 'r6-own-sB'); snap(world, 'A', sA, ['store']); snap(world, 'B', sB);
+    await world.append('A', V, lineSet(2, 'k', 3)); await world.settle();                         // five lines: A's own record says five, the store of A and the whole of B will say three
+    await down(world, 'B'); restore(world, 'B', sB); await down(world, 'A'); restore(world, 'A', sA, ['store']);
+    if (!bOnline) world.devs.B.carrier.setOnline(false);
+    await world.restart('B'); if (!bOnline) world.devs.B.carrier.setOnline(false); await world.restart('A');
+    await world.elapse(300_000, 10_000, true);
+    return { world, V };
+  };
+  it('once every reachable paired device has answered that it holds none of the missing lines, the status says so by name (stuck), not `refilling`', async () => {
+    const { world, V } = await build(true);
+    const st = await world.devs.A.rep.status(V);
+    expect(st.state, 'it is not refilling: nothing is coming').toBe('stuck');
+    expect(st.reason ?? '').toMatch(/own-newer-lines-missing/);
+    await expect(world.append('A', V, lineSet(1, 'z', 3))).rejects.toThrow(/writer-behind-own-signed-head/);   // writes stay refused by name: the exit is the owner's decision
+  }, 900_000);
+  it('while a paired device has not answered, the status says `refilling` and names it', async () => {
+    const { world, V } = await build(false);
+    const st = await world.devs.A.rep.status(V);
+    expect(st.state).toBe('refilling');
+    expect(st.reason ?? '').toMatch(/behind-own-signed-head.*not (yet )?(answered|heard)/);
+  }, 900_000);
+});

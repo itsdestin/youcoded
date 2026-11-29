@@ -960,6 +960,22 @@ export class Replicator {
     const p = this.#ctx.runOf(wire).ownPending;
     if (p) await this.saveOwnHead(wire, p.lines, p.hash);
   }
+  /** Review 6, finding 1 (wording only; the exit is the owner's decision): a writer whose own signed record is ahead of its store is `refilling` only while some device might still hold the missing lines. When every device
+   *  it can hear has sent its heads completely and none holds them, nothing is coming, and the status says exactly that (`stuck`), naming the devices that have not answered (they could still hold them). Writes stay refused. */
+  private async ownLinesStatus(wire: Buffer, run: VRun, cur: { local: Buffer; incarnation: number }, mk: (state: VersionStatus['state'], reason: string | null) => VersionStatus): Promise<VersionStatus> {
+    const ev = await this.#own.read(wire, false); const need = ev.effective?.lines ?? 0; const wk = wire.toString('hex');
+    const roster = this.#o.devices(); const holders: string[] = []; const pending: string[] = []; const unheard: string[] = [];
+    for (const d of roster) {
+      const p = this.#ctx.peers.get(d.toString('hex'));
+      if (!p) { unheard.push(hex8(d)); continue; }
+      if (p.headsComplete === null || p.headsComplete < this.#startedAt) { pending.push(hex8(d)); continue; }
+      if ((p.heads.get(wk)?.lines ?? 0) >= need) holders.push(hex8(d));
+    }
+    void run; void cur;
+    const names = [...pending.map((x) => `${x} (heads not complete yet)`), ...unheard.map((x) => `${x} (not heard)`)];
+    if (holders.length === 0 && pending.length === 0 && roster.length > unheard.length) return mk('stuck', `own-newer-lines-missing (this device's own lines up to ${need} are not in its store and no device that answered holds them${unheard.length ? `; not heard: ${unheard.join(', ')}` : ''}; writes are refused)`);
+    return mk('refilling', `behind-own-signed-head (not yet answered: ${names.join(', ') || 'no other device reachable'}${holders.length ? `; held by ${holders.join(', ')}` : ''})`);
+  }
   /** THE WRITER'S GATE, part 2: may this version take a new line right now? Returns null, or the NAMED reason it may not (and the device concerned, if one). The same answer feeds `appendLocal` (as an error) and
    *  `status` (so a refusing writer never reads `in-sync`). Best-effort and simple by design (review 3): a checksummed own record and a witness copy catch PARTIAL rollbacks; a peer's claim of more lines holds an
    *  append only while it could still be backed; the process-wide gate (`gateOpen`) covers a start. Every refusal re-asks the peers for heads, so none is permanent while the others are healthy. A whole-profile
@@ -1096,7 +1112,7 @@ export class Replicator {
         if (g) {
           if (g.reason === 'waiting-for-peers') return mk('comparing', 'writer-waiting-for-peers');
           if (g.reason === 'self-fork-in-progress') return mk('refilling', 'self-fork-in-progress');
-          if (g.reason === 'behind-own-signed-head') return mk('refilling', 'behind-own-signed-head');
+          if (g.reason === 'behind-own-signed-head') return this.ownLinesStatus(wire, run, cur, mk);
           if (g.reason === 'diverged-from-own-signed-head') return mk('diverged', 'diverged-from-own-signed-head');
           if (g.reason === 'behind-peer-holds-more') return mk('pulling', `peer-claims-more ${g.device}`);
           if (g.reason === 'diverged-from-peer') return mk('pulling', `peer-claims-another-history ${g.device}`);
