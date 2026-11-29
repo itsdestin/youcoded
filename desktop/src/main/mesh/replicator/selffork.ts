@@ -20,3 +20,14 @@ export const isSelfForkToken = (writer: Buffer, token: string | null): boolean =
 export interface SelfForkJournal { p: number; hp: string; v2: string; token: string; inc: number; stage: 'start' | 'copied' | 'done' }
 // WHY THE TARGET IS CHOSEN, NOT ASSUMED (review 4, F1): the id of the second version depends on the writer's head (a tail in the token) and, when a version with that id already exists here, on a counter, and the copy
 // into it is only ever made onto a version that is empty or whose content is EXACTLY the prefix being copied (same chain value at its head). Content that differs is never appended onto: a fresh id is derived instead.
+
+/** Review 6 (finding 3): a version a device made from a chat copy its own store held and no announcement explained. The token says WHO recovered it and, machine-readably, how far the lines are known to be the original
+ *  writer's: `writer-verified` only when they verify against that writer's signed points still on disk, otherwise `unverified`. The lines are carried as the recovering device's copy either way. */
+export type RecoveredOrigin = 'unverified' | 'writer-verified';
+export interface RecoveredMark { by: string; origin: RecoveredOrigin; writer?: string }
+export const recoveredToken = (by: Buffer, origin: RecoveredOrigin, copy: string): string => `${by.toString('hex')}:recovered:${origin}:${copy}`;
+export function recoveredMark(writer: Buffer, token: string | null): RecoveredMark | null {
+  if (token === null) return null;
+  const m = /^([0-9a-f]+):recovered:(unverified|writer-verified):[0-9a-f]+$/.exec(token);
+  return m && m[1] === writer.toString('hex') ? { by: m[1], origin: m[2] as RecoveredOrigin } : null;
+}

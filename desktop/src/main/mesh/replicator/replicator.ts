@@ -41,12 +41,12 @@ import { reportFailure } from '../../report-failure';
 import { ByteBudget, CLAIM_ABSOLUTE_MS, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, INTRO_PERIOD_MS, WRITER_ALONE_MS, MAX_HOLDS_PER_SECOND, MAX_INTRO_ASKS_PER_PERIOD, MAX_PEER_HEADS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, WANTS_IN_PER_SECOND, WANTS_IN_BURST, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST, MAX_RECOVER_PER_START, MAX_WRITER_BYTES, STALE_ASK_REPEAT_MS } from './budget';
 import { compareHeads, type HeadView, type MineAtTheirs } from './compare';
 import { chatGroup, hex8, realClock, repairFrom, type Clock, type PeerAck, type PeerInfo, type RepCtx, type ReplicatorLink, type SourceRefill, type VersionStatus, type VRun } from './ctx';
-import { InterimDirectory, type ReplicatorCrypto, type VersionDescriptor, type VersionDirectory } from './directory';
+import { deriveRootId, InterimDirectory, type ReplicatorCrypto, type VersionDescriptor, type VersionDirectory } from './directory';
 import { setupVersion, storeListingOnce } from './forks';
 import { IdMap, incarnationId, MAX_INCARNATIONS, type Probe } from './idmap';
 import { askIntro, dropReassembly, receiveLines, restartPoint, sendNak } from './receive';
 import { checkRepair, onCorruptRead, retireAndRecopy } from './repair';
-import { isSelfForkToken, selfForkToken, type SelfForkJournal } from './selffork';
+import { isSelfForkToken, recoveredMark, recoveredToken, selfForkToken, type SelfForkJournal } from './selffork';
 import { onAck, onWant, pushNew } from './serve';
 import { SignedHeads } from './signed-heads';
 import { GROUP_LIVE, headMessage, headsBodyOf, introBodyOf, KIND_ACK, KIND_HEADS, KIND_INTRO, KIND_LINES, KIND_NAK, KIND_SUM, KIND_WANT, parseAckBody, parseHeadsBody, parseIntroBody, parseLinesBody, parseNakBody, parseSumBody, parseWantBody, REPLICATOR_KINDS, sumBody, wantBodyOf, type AdvertisedState, type HeadEntry, type NakBody, type HeadsBody } from './wire';
@@ -88,6 +88,8 @@ export interface ReplicatorOptions {
   stepLimitMs?: number;
   /** Bytes of lines this process will take in for the versions one other device writes (review 5, finding 6); default `MAX_WRITER_BYTES`. */
   writerBytesBudget?: number;
+  /** Most chat copies listed again per start (default `MAX_RECOVER_PER_START`); the rest stay counted until the next start. */
+  maxRecoverPerStart?: number;
 }
 
 const newRun = (): VRun => ({ selfForking: false, rounds: [], ownNote: null, discounted: null, stuck: null, diverged: null, retiredRecopy: false, refill: null, pull: null, seenRejected: 0, lastHead: { lines: 0, incarnation: 0 }, recopies: 0, rewanted: new Set(), stall: null, pushedThrough: null, pushing: false, skip: new Set(), fault: null, caughtUp: false, serveWait: false, incarnationSeen: null, wantAt: new Map(), askHave: new Map(), moveAttempts: 0, moveError: null, parentAskAt: null, parentAskLines: null, unavailable: new Set(), unavailableRounds: 0, ownPending: null, evidence: false });
@@ -425,43 +427,109 @@ export class Replicator {
     if (listing.size === 0) return;
     const known = new Map<string, Buffer>();
     for (const w of this.#directory.list()) for (let n = 0; n <= MAX_INCARNATIONS; n++) known.set(incarnationId(w, n).toString('hex'), w);
-    const found: Array<{ x: Buffer; chatId: string | null; runtime: string | null; anc: Buffer | null }> = [];
+    const found: Array<{ x: Buffer; chatId: string; runtime: string | null; anc: Buffer | null }> = [];
     for (const e of listing.values()) {
-      const x = e as { version: Buffer; chatId: string | null; runtime?: string | null; parent: Buffer | null };
+      const x = e as { version: Buffer; chatId: string | null; runtime?: string | null; parent: Buffer | null; damaged?: string | null };
       if (known.has(x.version.toString('hex'))) continue;
+      // a copy the store quarantined or cannot read is never recovered; the verdict is written once and the copy is not reported again at later starts (review 6, F6)
+      if (x.damaged || x.chatId === null) { await this.noteQuarantined(x.version.toString('hex'), x.damaged ?? 'unreadable meta'); continue; }
       let anc: Buffer | null = null; let cur: Buffer | null = x.parent;
       for (let hop = 0; cur && hop < 8; hop++) { const w = known.get(cur.toString('hex')); if (w) { anc = w; break; } cur = listing.get(cur.toString('hex'))?.parent ?? null; }
       found.push({ x: x.version, chatId: x.chatId, runtime: x.runtime ?? null, anc });
     }
     if (found.length === 0) return;
-    for (const f of found) { this.#ctx.bump('orphan-store-versions'); if (!f.anc) this.#ctx.bump('orphan-unrecoverable'); }
-    for (const f of found) if (f.anc) this.#unlisted.set(f.x.toString('hex'), f.anc.toString('hex'));
-    for (const f of found) this.#orphanIds.add(f.x.toString('hex')); this.#reserveForOrphans();
-    reportFailure({ what: `${found.length} chat ${found.length === 1 ? 'copy' : 'copies'} in the store ${found.length === 1 ? 'is' : 'are'} not known to the sync any more (the announcement was lost with a restored folder); ${found.length === 1 ? 'it is' : 'they are'} being listed again as ${found.length === 1 ? 'a version' : 'versions'} of this device's own`, where: 'mesh.replicator' });
-    void (async () => { let made = 0; for (const f of found) { if (!f.anc || this.#stopped) continue; if (made >= MAX_RECOVER_PER_START) break; made++; await this.recoverOrphan(f.x, f.anc, f.chatId, f.runtime).catch((e: unknown) => { this.#ctx.bump('orphan-recovery-failed'); reportFailure({ what: 'list a chat copy that the sync lost track of again (it is tried again at the next start)', cause: e, where: 'mesh.replicator' }); }); } })();
+    found.sort((a, b) => (a.x.toString('hex') < b.x.toString('hex') ? -1 : 1)); // a fixed order: what is made from identical copies does not depend on the order the store lists them in
+    for (const f of found) { this.#ctx.bump('orphan-store-versions'); this.#unlisted.set(f.x.toString('hex'), f.anc ? f.anc.toString('hex') : `root:${f.chatId}`); this.#orphanIds.add(f.x.toString('hex')); }
+    this.#reserveForOrphans();
+    reportFailure({ what: `${found.length} chat ${found.length === 1 ? 'copy' : 'copies'} in the store ${found.length === 1 ? 'is' : 'are'} not known to the sync any more (the announcement was lost with a restored folder); ${found.length === 1 ? 'it is' : 'they are'} being listed again as ${found.length === 1 ? 'a chat' : 'chats'} recovered by this device`, where: 'mesh.replicator' });
+    void (async () => {
+      let made = 0; const seen = new Set<string>();
+      for (const f of found) {
+        if (this.#stopped) return;
+        if (made >= (this.#o.maxRecoverPerStart ?? MAX_RECOVER_PER_START)) break;
+        // identical copies (same line count and chain value) are ONE chat: only the one with the smallest folder id is recovered, the others count as represented by it (review 6, F5): the number of versions
+        // made per wipe is the number of DISTINCT contents, whatever order the store lists them in
+        const hx = await this.#o.store.head(f.x).catch(() => null /* benign: an unreadable copy is retried at the next start */);
+        if (hx) { const key = `${hx.lines}:${hx.hash}`; if (seen.has(key)) { this.#unlisted.delete(f.x.toString('hex')); this.#ctx.bump('orphan-duplicate-copy'); continue; } seen.add(key); }
+        made++;
+        await this.recoverOrphan(f.x, f.anc, f.chatId, f.runtime).catch((e: unknown) => { this.#ctx.bump('orphan-recovery-failed'); reportFailure({ what: 'list a chat copy that the sync lost track of again (it is tried again at the next start)', cause: e, where: 'mesh.replicator' }); });
+      }
+    })();
   }
-  /** Copies of chats found in this device's store that no version lists, by the known chat (ancestor wire id, hex) they belong to; entries leave when the copy is represented. */
+  /** The verdict on a copy the store will not serve, kept on disk so the copy is reported once and never retried or held against the allowance. */
+  async noteQuarantined(xk: string, why: string): Promise<void> {
+    const dir = nodePath.join(this.#o.dir, 'orphan-verdicts'); const f = nodePath.join(dir, xk); const fs = this.#o.fs ?? realFs;
+    this.#quarantined.add(xk);
+    if (await fs.exists(f)) return;
+    this.#ctx.bump('orphan-quarantined');
+    reportFailure({ what: `a chat copy in the store is quarantined (${why}); it is kept as it is and not listed again`, where: 'mesh.replicator' });
+    try { await mkdirDurable(fs, dir); await writeFileAtomic(fs, f, Buffer.from(why, 'utf8')); } catch (cause) { reportFailure({ what: 'save the verdict on a quarantined chat copy (it is reported again at the next start)', cause, where: 'mesh.replicator' }); }
+  }
+  readonly #quarantined = new Set<string>();
+  /** Copies of chats found in this device's store that no version lists, by the known chat (ancestor wire id, hex; `root:<chat id>` when no ancestor is known) they belong to; entries leave when the copy is represented. */
   readonly #unlisted = new Map<string, string>();
   /** Every store copy found at start that no announcement explains: held against the other devices' allowance until an announcement for it is taught again (or it is listed again by recovery). */
   readonly #orphanIds = new Set<string>();
   #reserveForOrphans(): void { (this.#directory as InterimDirectory).setReserved?.(this.#orphanIds.size, (wire) => { for (let n = 0; n <= MAX_INCARNATIONS; n++) if (this.#orphanIds.has(incarnationId(wire, n).toString('hex'))) return true; return false; }); }
   #orphanTaughtAgain(wire: Buffer): void { let any = false; for (let n = 0; n <= MAX_INCARNATIONS; n++) if (this.#orphanIds.delete(incarnationId(wire, n).toString('hex'))) any = true; if (any) this.#reserveForOrphans(); }
   unlistedCopies(): Array<{ copy: string; chat: string }> { return [...this.#unlisted.entries()].map(([copy, chat]) => ({ copy, chat })); }
-  private async recoverOrphan(x: Buffer, anc: Buffer, chatId: string | null, runtime: string | null): Promise<void> {
-    const store = this.#o.store; const xk = x.toString('hex');
-    const hx = await store.head(x); if (hx.lines === 0) { this.#unlisted.delete(xk); return; }
+  /** Versions on this device that are recovered copies, with who recovered them and how far their lines are verified (review 6, finding 3). */
+  recoveredVersions(): Array<{ version: Buffer; by: string; origin: 'unverified' | 'writer-verified' }> {
+    const out: Array<{ version: Buffer; by: string; origin: 'unverified' | 'writer-verified' }> = [];
+    for (const w of this.#directory.list()) { const d = this.#directory.describe(w); const m = d ? recoveredMark(d.writer, d.token) : null; if (m) out.push({ version: w, by: m.by, origin: m.origin }); }
+    return out;
+  }
+  /** Do the lines of this copy verify against a writer's signed point still on disk? A point file named for the copy's chat id (the copy's folder id is derived from it), a point at exactly the copy's end whose chain value
+   *  is the copy's own, and a signature of some roster device on it: then those lines are `writer-verified` (by that device). Anything less is `unverified`. */
+  private async verifyOrigin(x: Buffer, hx: Head): Promise<'unverified' | 'writer-verified'> {
+    const fs = this.#o.fs ?? realFs; const dir = nodePath.join(this.#o.dir, 'heads');
+    const names = await fs.readdir(dir).catch(() => [] as string[] /* benign: no saved points: unverified */);
+    const devs = [this.#ctx.crypto.self, ...this.#o.devices()];
+    for (const name of names) {
+      const m = /^([0-9a-f]{64})\.sh$/.exec(name); if (!m) continue;
+      const wire = Buffer.from(m[1], 'hex'); let match = false;
+      for (let n = 0; n <= MAX_INCARNATIONS && !match; n++) match = incarnationId(wire, n).equals(x);
+      if (!match) continue;
+      for (const pt of await this.#ctx.heads.load(wire)) {
+        if (pt.lines !== hx.lines || pt.hash.toString('hex') !== hx.hash) continue;
+        for (const d of devs) if (this.#ctx.crypto.verify(d, headMessage(wire, pt.lines, pt.hash), pt.sig)) return 'writer-verified';
+      }
+    }
+    return 'unverified';
+  }
+  private async recoverOrphan(x: Buffer, anc: Buffer | null, chatId: string, runtime: string | null): Promise<void> {
+    const store = this.#o.store; const xk = x.toString('hex'); const self = this.#ctx.crypto.self;
+    const hx = await store.head(x); if (hx.lines === 0) { this.#unlisted.delete(xk); this.#ctx.bump('orphan-empty-skipped'); return; }
     // already represented: some version this device lists holds these very lines (same chain value at this count)
     for (const w of this.#directory.list()) { const lv = await this.localOf(w); if (!lv) continue; const hd = await store.head(lv.local).catch(() => null /* benign: a copy being repaired is not a holder */); if (hd && hd.lines >= hx.lines && (await store.hashAt(lv.local, 0, hx.lines).catch(() => null /* benign: see above */)) === hx.hash) { this.#unlisted.delete(xk); this.#ctx.bump('orphan-represented'); return; } }
-    const av = await this.localOf(anc); if (!av) return;
-    const ha = await store.head(av.local);
-    // the point where the copy and the ancestor's current copy part: chain values are equal up to it and differ after it (seeds do not depend on the version id)
-    let lo = 0; let hi = Math.min(hx.lines, ha.lines);
-    while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); const a = await store.hashAt(av.local, 0, mid); const b = await store.hashAt(x, 0, mid); if (a !== null && a === b) lo = mid; else hi = mid - 1; }
-    const p = lo; if (p >= hx.lines) { this.#unlisted.delete(xk); return; } // nothing of its own: a prefix of a listed version
-    const hp = (await store.hashAt(av.local, 0, p)) as string;
-    const token = `${this.#ctx.crypto.self.toString('hex')}:recovered:${xk.slice(0, 32)}`;
-    const W = deriveForkId(anc, p, hp, token);
-    if (!this.#directory.describe(W)) await this.createVersion({ version: W, chatId: chatId ?? (this.#directory.describe(anc)?.chatId as string), runtime: (runtime ?? this.#directory.describe(anc)?.runtime ?? 'claude-code') as 'claude-code' | 'native', parent: anc, forkLine: p, forkHash: Buffer.from(hp, 'hex'), token });
+    const origin = await this.verifyOrigin(x, hx);
+    // the id of what is made must not depend on a verdict that could differ at another start: an announcement already made for this copy under either verdict is the one resumed
+    // WHY the token names the CONTENT (line count and chain value), not the copy's folder (review 6, F5): the copy of an earlier recovered version is itself a copy after the next wipe, and a token taken from whichever copy the
+    // store listed first made a second, identical version appear or not depending on folder ids. With the content in the token, identical copies give the same id at every start and on every device order.
+    const contentKey = createHash('sha256').update(`${hx.lines}:${hx.hash}`).digest('hex').slice(0, 32);
+    const tokenFor = (o: 'unverified' | 'writer-verified'): string => recoveredToken(self, o, contentKey);
+    let W: Buffer; let p = 0; let create: (token: string) => Promise<void>; let idFor: (token: string) => Buffer;
+    if (anc) {
+      const av = await this.localOf(anc); if (!av) return;
+      const ha = await store.head(av.local);
+      // the point where the copy and the ancestor's current copy part: chain values are equal up to it and differ after it (seeds do not depend on the version id)
+      let lo = 0; let hi = Math.min(hx.lines, ha.lines);
+      while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); const a = await store.hashAt(av.local, 0, mid); const b = await store.hashAt(x, 0, mid); if (a !== null && a === b) lo = mid; else hi = mid - 1; }
+      p = lo; if (p >= hx.lines) { this.#unlisted.delete(xk); return; } // nothing of its own: a prefix of a listed version
+      const hp = (await store.hashAt(av.local, 0, p)) as string;
+      idFor = (t) => deriveForkId(anc, p, hp, t);
+      create = (t) => this.createVersion({ version: idFor(t), chatId, runtime: (runtime ?? this.#directory.describe(anc)?.runtime ?? 'claude-code') as 'claude-code' | 'native', parent: anc, forkLine: p, forkHash: Buffer.from(hp, 'hex'), token: t });
+    } else {
+      // no known ancestor: the copy is announced as a chat (a ROOT) of this device's own; the id derives from a nonce taken from the copy's folder id, so it is stable across starts. The original root's id needs the lost nonce of its
+      // writer, so it cannot be announced again; this device's own record of it (if it survived) cannot make it the writer of that id either
+      const nonce = createHash('sha256').update('youcoded-mesh/v1/recovered-root\0').update(contentKey).digest().subarray(0, 16);
+      idFor = () => deriveRootId(this.#o.setId, chatId, self, nonce);
+      create = (t) => this.createVersion({ version: idFor(t), chatId, runtime: (runtime ?? 'claude-code') as 'claude-code' | 'native', parent: null, forkLine: null, forkHash: null, token: t, nonce });
+    }
+    const other = origin === 'unverified' ? 'writer-verified' : 'unverified';
+    const token = this.#directory.describe(idFor(tokenFor(other))) ? tokenFor(other) : tokenFor(origin);
+    W = idFor(token);
+    if (!this.#directory.describe(W)) await create(token);
     else await this.adopt(W);
     await this.queue(W, async () => {
       const wv = await this.localOf(W); if (!wv) throw new Error('recovered version cannot be set up yet');
@@ -990,7 +1058,10 @@ export class Replicator {
       const st = await Promise.race([this.statusNow(wire), blocked]);
       // a copy of this chat sits in the store but no version lists it (review 5, finding 2): said in the chat's own status until it is listed again
       let n = 0; const wk = wire.toString('hex'); for (const c of this.#unlisted.values()) if (c === wk) n++;
-      return n > 0 ? { ...st, unlistedCopies: n } : st;
+      const d0 = this.#directory.describe(wire); const mark = d0 ? recoveredMark(d0.writer, d0.token) : null;
+      let out: VersionStatus = n > 0 ? { ...st, unlistedCopies: n } : st;
+      if (mark) out = { ...out, recovered: { by: mark.by, origin: mark.origin } };
+      return out;
     } finally { clearTimeout(timer); }
   }
   private async statusNow(wire: Buffer): Promise<VersionStatus> {
