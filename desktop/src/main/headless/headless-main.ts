@@ -8,6 +8,15 @@
 // all 4 default ones and queue every other async fs call. Must precede any import that touches the
 // disk. (Statements before imports are safe: TypeScript emits CommonJS in source order.)
 if (!process.env.UV_THREADPOOL_SIZE) process.env.UV_THREADPOOL_SIZE = '16';
+// WHY (launch speed, 2026-11-29): same as bootstrap.ts — keep the compiled backend code on disk so every launch after
+// the first skips compiling ~1,300 files; a phone's slower processor gains more than a laptop. The folder is under
+// the app's private HOME (RuntimeInstaller sets it). YOUCODED_COMPILE_CACHE=0 turns it off.
+if (process.env.YOUCODED_COMPILE_CACHE !== '0') {
+  try {
+    const { enableCompileCache } = require('module') as { enableCompileCache?: (dir?: string) => unknown };
+    enableCompileCache?.(require('../compile-cache-dir').compileCacheDir());
+  } catch { /* benign: the cache only speeds launch up; without it the backend starts exactly as before */ }
+}
 import './install-electron-shim'; // must be first: every backend module below imports `electron`
 import fs from 'fs';
 
