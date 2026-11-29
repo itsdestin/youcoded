@@ -17,6 +17,7 @@ import { repWorld, wireId, lineSet, line, CHAT, type World } from './replicator-
 import { chatGroup } from '../../src/main/mesh/replicator/ctx';
 import { incarnationId } from '../../src/main/mesh/replicator/idmap';
 import { chainStep, deriveForkId } from '../../src/main/mesh/store';
+import { KIND_WANT, wantBodyOf } from '../../src/main/mesh/replicator/wire';
 import { introMessage, headMessage, headsBodyOf, introBodyOf, KIND_ACK, KIND_HEADS, KIND_INTRO, KIND_LINES, KIND_NAK, linesBody, nakBodyOf, ackBodyOf, ackMessage } from '../../src/main/mesh/replicator/wire';
 import { signWith } from '../../src/main/mesh/crypto/identity';
 
@@ -308,8 +309,12 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
         }
       } else if (r < 91) { // a paired device forges, lies and replays
         const liar = pick(NAMES); const v = pick(vs); const dev = world.devs[liar];
-        const kind = Math.floor(rand() * 4);
-        if (kind === 0) dev.link.sendLive({ group: 'rep.live', kind: KIND_HEADS, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: v, lines: Math.floor(rand() * 500), hash: randomBytes(32), conversationHash: randomBytes(32), stamp: 1, state: 'ok' }] }) });
+        const kind = Math.floor(rand() * 5);
+        if (kind === 4) {
+          // review 6, finding 4 (the starvation shape): a roster device asks for lines from a peer, over and over, for several versions, and never acknowledges. About one seed in four contains this op (6% of steps are forge steps, a fifth of those are this). The oracles that must keep holding: everyone else still converges (the final calm check) and nothing is refused for want of queue room (the serve-queue check).
+          const target = pick(NAMES.filter((n) => n !== liar)); const zero = await world.devs[target].store.hashAt((await world.localOf(target, vs[0])) ?? Buffer.alloc(1), 0, 0).catch(() => null);
+          if (zero) for (let k = 0; k < 12; k++) dev.link.sendLive({ group: 'rep.live', kind: KIND_WANT, to: world.ids[target].deviceId, body: wantBodyOf({ version: pick(vs), haveLines: 0, haveHash: Buffer.from(zero, 'hex'), through: null, intro: false, round: 0, cover: null }) });
+        } else if (kind === 0) dev.link.sendLive({ group: 'rep.live', kind: KIND_HEADS, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: v, lines: Math.floor(rand() * 500), hash: randomBytes(32), conversationHash: randomBytes(32), stamp: 1, state: 'ok' }] }) });
         else if (kind === 1) dev.link.sendLive({ group: 'rep.live', kind: KIND_NAK, body: nakBodyOf({ version: v, at: Math.floor(rand() * 20), why: pick(['not-a-prefix', 'gap', 'unavailable', 'evicted'] as const), hashAtYourCount: rand() < 0.5 ? randomBytes(32) : null }) });
         else if (kind === 2) { const h = randomBytes(32); dev.link.sendLive({ group: 'rep.live', kind: KIND_ACK, body: ackBodyOf({ version: v, lines: Math.floor(rand() * 50), hash: h, round: 0, sig: signWith(world.ids[liar], ackMessage(world.ids[liar].deviceId, v, 1, h)) }) }); }
         else { const forged = [line(`forged ${counter++}`, 0)]; const h = chainStep(Buffer.alloc(32, 1), forged[0]); void dev.link.sendDurable({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, line: true, body: linesBody({ version: v, from: Math.floor(rand() * 5), lines: forged, head: { lines: 0, hash: h, sig: signWith(world.ids[liar], headMessage(v, 1, h)) } }) }).catch(() => undefined /* benign (fuzz): the forger is offline; nothing was sent */); }
