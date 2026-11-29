@@ -4,6 +4,7 @@ import * as nodePath from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { repWorld, wireId, lineSet, type World } from './replicator-world';
+import { StoreError } from '../../src/main/mesh/store';
 
 let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
@@ -90,4 +91,19 @@ describe('recovery is the same chat every time', () => {
     expect(second.some((v) => v.equals(first[0])), 'the same version id again').toBe(true);
     expect(second.length, 'and no second one').toBe(1);
   }, 900_000);
+});
+
+describe('a status is never built from a read that failed', () => {
+  it('when the store cannot read the copy at the moment of the question, the answer names that (stuck) instead of reading zero lines and carrying on', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r6-status-race');
+    await world.create('A', V); await world.append('A', V, lineSet(2, 'q')); await world.settle();
+    expect((await world.devs.B.rep.status(V)).state).toBe('in-sync');
+    const st = world.devs.B.store; const orig = st.head.bind(st); const vLocal = (await world.localOf('B', V)) as Buffer;
+    // the id map's probe reads the copy first (and sees it live); the SECOND read of the same status call is the one that fails: a copy retired between the two reads
+    let reads = 0;
+    st.head = (async (v: Buffer) => { if (v.equals(vLocal) && ++reads === 2) throw new StoreError('damaged', 'retired between the two reads (test)'); return orig(v); }) as typeof st.head;
+    const answer = await world.devs.B.rep.status(V);
+    expect(answer.state, 'not calm while the copy cannot be read').not.toBe('in-sync');
+    expect(answer.reason ?? '').toMatch(/store-read-failed/);
+  }, 120_000);
 });

@@ -1080,7 +1080,7 @@ export class Replicator {
     if (run.stuck) return early('stuck', run.stuck);
     const cur = await ctx.ids.current(wire).catch(() => null /* benign: a version the store cannot open yet is reported below as having no lines; the state then comes from the other fields */);
     let lines = 0; let refilling = false;
-    if (cur?.registered) { try { const h = await this.#o.store.head(cur.local); lines = h.lines; refilling = repairFrom(h) !== null; run.lastHead = { lines: h.lines, incarnation: cur.incarnation }; /* kept so a named early state (fault, stuck) shows the last TRUE count, not 0 (review 2, finding 7) */ } catch (e) { if (!(e instanceof StoreError)) throw e; } }
+    if (cur?.registered) { try { const h = await this.#o.store.head(cur.local); lines = h.lines; refilling = repairFrom(h) !== null; run.lastHead = { lines: h.lines, incarnation: cur.incarnation }; /* kept so a named early state (fault, stuck) shows the last TRUE count, not 0 (review 2, finding 7) */ } catch (e) { if (!(e instanceof StoreError)) throw e; /* WHY named, not swallowed (review 6): a copy the store cannot read at this moment (retired between the two reads) was reported as zero lines, and with peers that also hold nothing that read as in-sync. A status is never built from a failed read. */ return early('stuck', `store-read-failed (${e.code})`); } }
     const mk = (state: VersionStatus['state'], reason: string | null = null): VersionStatus => ({ state, reason, lines, incarnation: cur?.incarnation ?? 0 });
     if (run.diverged) return mk('diverged', run.diverged);
     if (refilling || run.refill) return mk('refilling');
