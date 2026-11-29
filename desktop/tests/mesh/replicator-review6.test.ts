@@ -4,7 +4,9 @@ import * as nodePath from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { repWorld, wireId, lineSet, type World } from './replicator-world';
-import { StoreError } from '../../src/main/mesh/store';
+import { StoreError, deriveForkId } from '../../src/main/mesh/store';
+import { GROUP_LIVE, KIND_WANT, wantBodyOf } from '../../src/main/mesh/replicator/wire';
+import { unhex } from '../../src/main/mesh/store/chain';
 
 let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
@@ -136,4 +138,48 @@ describe('a writer whose own record is ahead of its restored store', () => {
     expect(st.state).toBe('refilling');
     expect(st.reason ?? '').toMatch(/behind-own-signed-head.*not (yet )?(answered|heard)/);
   }, 900_000);
+});
+
+describe('catching up on many small versions', () => {
+  const KS = ['store', 'replicator', 'witness'];
+  const forks = async (world: World, V: Buffer, n: number): Promise<Buffer[]> => {
+    const local = (await world.localOf('A', V)) as Buffer; const hp = (await world.devs.A.store.hashAt(local, 0, 2)) as string; const out: Buffer[] = [];
+    for (let i = 0; i < n; i++) {
+      const token = `${world.ids.A.deviceId.toString('hex')}:f${i}`; const F = deriveForkId(V, 2, hp, token);
+      await world.devs.A.rep.createVersion({ version: F, chatId: 'synthetic:chat-1', runtime: 'claude-code', parent: V, forkLine: 2, forkHash: Buffer.from(hp, 'hex'), token });
+      await world.append('A', F, lineSet(2, `v${i}`, 2)); out.push(F);
+      if (i % 40 === 39) await world.settle(20_000, 4, 2);
+    }
+    return out;
+  };
+  const caughtUp = async (world: World, dev: string, vs: Buffer[]): Promise<number> => { let ok = 0; for (const v of vs) { const a = await world.heads('A', v); const c = await world.heads(dev, v); if (a.lines > 0 && c.lines === a.lines) ok++; } return ok; };
+  it('a device that lost its store catches up on 200 small versions in a few virtual minutes with few refusals, and no version is called stuck for a peer that was merely busy', async () => {
+    w = await repWorld(['A', 'C'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r6-catchup');
+    await world.create('A', V); await world.append('A', V, lineSet(4, 'base')); await world.settle();
+    const sC = nodePath.join(world.dirs.C, '..', 'r6-catchup-sC'); fs.rmSync(sC, { recursive: true, force: true }); fs.mkdirSync(sC, { recursive: true }); for (const k of ['store', 'witness']) if (fs.existsSync(nodePath.join(world.dirs.C, k))) fs.cpSync(nodePath.join(world.dirs.C, k), nodePath.join(sC, k), { recursive: true });
+    const vs = [V, ...await forks(world, V, 200)]; await world.elapse(120_000, 20_000, true);
+    expect(await caughtUp(world, 'C', vs)).toBe(vs.length);
+    await down(world, 'C'); for (const k of ['store', 'witness']) { fs.rmSync(nodePath.join(world.dirs.C, k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(sC, k))) fs.cpSync(nodePath.join(sC, k), nodePath.join(world.dirs.C, k), { recursive: true }); }
+    const lp = nodePath.join(world.dirs.C, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+    await world.restart('C');
+    // WHY 8 virtual minutes: with four serve slots and a 20-second retry the reviewer measured 12 versions a minute (200 versions: 17 minutes); the bound is generous for the queue
+    for (let t = 0; t < 480 && (await caughtUp(world, 'C', vs)) < vs.length; t += 30) await world.elapse(30_000, 10_000, true);
+    expect(await caughtUp(world, 'C', vs), 'versions C holds after 8 virtual minutes').toBe(vs.length);
+    expect(world.devs.A.rep.counters()['serve-session-limit'] ?? 0, 'asks refused for lack of a slot').toBeLessThan(40);
+    for (const v of vs) expect((await world.devs.C.rep.status(v)).reason ?? '').not.toMatch(/no-peer-can-serve/);
+  }, 1_700_000);
+  it('two roster devices that ask continuously and never acknowledge cannot keep an honest device from catching up', async () => {
+    w = await repWorld(['A', 'B', 'H', 'I'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r6-starve');
+    await world.create('A', V); await world.append('A', V, lineSet(4, 'base')); await world.settle();
+    const sB = nodePath.join(world.dirs.B, '..', 'r6-starve-sB'); fs.rmSync(sB, { recursive: true, force: true }); fs.mkdirSync(sB, { recursive: true }); for (const k of ['store', 'witness']) if (fs.existsSync(nodePath.join(world.dirs.B, k))) fs.cpSync(nodePath.join(world.dirs.B, k), nodePath.join(sB, k), { recursive: true });
+    const vs = [V, ...await forks(world, V, 30)]; await world.elapse(120_000, 20_000, true);
+    for (const n of ['H', 'I']) world.devs[n].rep.stop();                                  // H and I turn hostile: raw asks, no acknowledgement
+    const zero = unhex((await world.devs.A.store.hashAt((await world.localOf('A', V)) as Buffer, 0, 0)) as string); const aId = world.ids.A.deviceId;
+    const flood = (): void => { for (const n of ['H', 'I']) for (const v of vs.slice(0, 2)) world.devs[n].link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: aId, body: wantBodyOf({ version: v, haveLines: 0, haveHash: zero, through: null, intro: false, round: 0, cover: null }) }); };
+    await down(world, 'B'); for (const k of ['store', 'witness']) { fs.rmSync(nodePath.join(world.dirs.B, k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(sB, k))) fs.cpSync(nodePath.join(sB, k), nodePath.join(world.dirs.B, k), { recursive: true }); }
+    const lp = nodePath.join(world.dirs.B, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+    flood(); await world.restart('B');
+    for (let t = 0; t < 600 && (await caughtUp(world, 'B', vs)) < vs.length; t += 5) { flood(); await world.elapse(5_000, 5_000, true); }
+    expect(await caughtUp(world, 'B', vs), 'versions the honest device holds after 10 virtual minutes of two devices asking continuously').toBe(vs.length);
+  }, 1_700_000);
 });

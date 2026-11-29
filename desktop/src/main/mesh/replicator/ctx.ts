@@ -6,7 +6,7 @@ import type { SignedHeads } from './signed-heads';
 import type { IdMap } from './idmap';
 import type { ReplicatorCrypto, VersionDirectory, VersionDescriptor } from './directory';
 import type { ByteBudget, RateLimiter } from './budget';
-import type { AdvertisedState } from './wire';
+import type { AdvertisedState, WantBody } from './wire';
 
 /** The part of Link the replicator uses (a real Link satisfies it; so does a fake in a test). */
 export interface ReplicatorLink {
@@ -122,6 +122,8 @@ export interface RepCtx {
   counters: Map<string, number>;
   reasm: Map<string, Reasm>;
   sessions: Map<string, ServeSession>;
+  /** Wants that found no serve slot and wait for one (serve.ts); bounded. */
+  serveQueue: Array<{ peer: PeerInfo; w: WantBody; at: number }>;
   /** All work on one version runs one at a time (replicator.ts invariant 9's companion). */
   run<T>(wire: Buffer, fn: () => Promise<T>): Promise<T>;
   runOf(wire: Buffer): VRun;

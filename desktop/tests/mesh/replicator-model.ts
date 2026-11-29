@@ -484,6 +484,8 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
           const got = await world.devs[n].store.read(x.version, 0, 0, hd.lines).catch(() => 'x' as const); if (Array.isArray(got)) for (const l of got) orphanLines.add(l.toString());
         }
       }
+      // liveness of serving (review 6, finding 4): wants that wait for a serve slot are never refused for want of room in the queue, and nothing is called "no peer can serve" while peers are online and have said they hold the lines
+      for (const n of NAMES) { const c = world.devs[n].rep.counters(); if (c['serve-queue-full']) fail(`${n}: ${c['serve-queue-full']} wants refused because the serve queue was full`); }
       for (const [line, owner] of toldBy) {
         if (owner !== vk) continue;
         for (const n of NAMES) {

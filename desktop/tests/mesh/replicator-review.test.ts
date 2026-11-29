@@ -95,7 +95,8 @@ describe('F1 the writer cannot replace its own history, and takes its own lines 
     await world.settle();
     const s = await world.devs.A.rep.status(V);
     expect(s.state).not.toBe('in-sync');
-    expect(`${s.state}(${s.reason})`).toMatch(/behind-own-signed-head/);
+    // WHY (review 6): once every device it can hear has answered with none of the lines, the truthful name is stuck(own-newer-lines-missing); while someone might still hold them it stays refilling(behind-own-signed-head)
+    expect(`${s.state}(${s.reason})`).toMatch(/behind-own-signed-head|own-newer-lines-missing/);
   });
   it('a writer whose whole store folder was put back refuses appendLocal while a peer holds more of its chain, recovers its lines, and then appends', async () => {
     w = await repWorld(['A', 'B'], { discoveryMs: 20_000, stallMs: 10_000 }); const world = w; const V = wireId('f1b');

@@ -137,7 +137,7 @@ export class Replicator {
       holds: new RateLimiter(MAX_HOLDS_PER_SECOND, () => clock.now()), pushRate: new RateLimiter(PUSH_RATE_PER_SECOND, () => clock.now()),
       writerBytes: new Map(), writerBytesBudget: o.writerBytesBudget ?? MAX_WRITER_BYTES,
       readBytes: new ByteBudget(READ_BUFFER_BUDGET_BYTES), reassemblyBytes: new ByteBudget(REASSEMBLY_BUDGET_BYTES), sourceRefill: o.sourceRefill,
-      peers: new Map(), runs: new Map(), counters: new Map(), reasm: new Map(), sessions: new Map(),
+      peers: new Map(), runs: new Map(), counters: new Map(), reasm: new Map(), sessions: new Map(), serveQueue: [],
       run: (wire, fn) => self.queue(wire, fn),
       runOf: (wire) => { const k = wire.toString('hex'); let r = self.#ctx.runs.get(k); if (!r) { r = newRun(); r.fault = self.#savedFaults.get(k) ?? null; self.#ctx.runs.set(k, r); } return r; },
       fault: (wire, reason) => self.recordFault(wire, reason),

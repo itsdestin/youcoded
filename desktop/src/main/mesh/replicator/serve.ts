@@ -87,10 +87,10 @@ async function sendBatch(ctx: RepCtx, wire: Buffer, chatId: string, to: Buffer |
 }
 
 /** A peer's `want`. */
-export async function onWant(ctx: RepCtx, peer: PeerInfo, w: WantBody): Promise<void> {
+export async function onWant(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue = false): Promise<void> {
   const wire = w.version;
   // WHY (review 5, finding 1): what this device sends because of a peer's ask is bounded per instant of the clock; the asker re-asks on its stall timer, an honest one far below this rate
-  if (!peer.wantsIn.take()) { ctx.bump('want-rate-limited'); return; }
+  if (!fromQueue && !peer.wantsIn.take()) { ctx.bump('want-rate-limited'); return; }
   if (w.intro) { const i = ctx.directory.intro(wire); if (i) ctx.sendLive(KIND_INTRO, introBodyOf(i), peer.id); return; }
   // F6: a version nobody announced to me gets one cheap nak and creates no queue, run or session
   if (!ctx.directory.describe(wire)) { sendNak(ctx, peer, wire, 0, 'unknown-version'); return; }
@@ -116,14 +116,64 @@ export async function onWant(ctx: RepCtx, peer: PeerInfo, w: WantBody): Promise<
     }
     const key = keyOf(peer.hex, wire);
     const old = ctx.sessions.get(key);
-    const ofPeer = [...ctx.sessions.values()].filter((x) => x.peer === peer.hex).length; // F6: one device cannot fill every session
-    if (!old && (ctx.sessions.size >= MAX_SESSIONS || ofPeer >= MAX_SESSIONS_PER_PEER)) { ctx.bump('serve-session-limit'); sendNak(ctx, peer, wire, w.haveLines, 'unavailable'); return; }
+    if (!old && !admit(ctx, peer, w, fromQueue)) return;
     old?.timer?.cancel();
     const s: ServeSession = { cover: w.cover, peer: peer.hex, wire, next: w.haveLines, acked: w.haveLines, through, inFlight: [], lastProgress: ctx.clock.now(), timer: null, pumping: false };
     ctx.sessions.set(key, s);
     armSession(ctx, key);
   });
   await pump(ctx, keyOf(peer.hex, wire));
+}
+
+// ------------------------------------------------------------------ who may be served now (review 6, finding 4)
+// WHY (review 6): four slots for the whole device with a refusal and a 20 s retry served about 12 small versions a minute, and two devices that asked continuously and never acknowledged held every slot for ever. Now:
+//   * a want that finds no slot WAITS in a bounded queue (per peer and in all) instead of being refused: the asker is never told `unavailable` for a device that is merely busy (so `stuck(no-peer-can-serve)` means what it says);
+//   * a freed slot goes to the waiting peer with the fewest sessions (first come first served among equals);
+//   * while another device waits, a device may hold only its share (slots divided by the devices that hold or wait, at least one); a device past its share while one under its share waits loses its oldest session, which it can ask for again.
+export const MAX_QUEUED_WANTS = 4096;
+export const MAX_QUEUED_PER_PEER = 512;
+export const QUEUED_WANT_TTL_MS = 120_000;
+const starting = new WeakMap<RepCtx, number>();
+const sessionsOf = (ctx: RepCtx, peer: string): number => { let n = 0; for (const x of ctx.sessions.values()) if (x.peer === peer) n++; return n; };
+function shareOf(ctx: RepCtx, peer: string): number {
+  const others = new Set<string>(); for (const x of ctx.sessions.values()) if (x.peer !== peer) others.add(x.peer); for (const q of ctx.serveQueue) if (q.peer.hex !== peer) others.add(q.peer.hex);
+  return Math.max(1, Math.floor(MAX_SESSIONS / (others.size + 1)));
+}
+/** May this peer's want start a session now? If not it waits (or, past the queue's bounds, is refused as before). `true`: go ahead. */
+function admit(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue: boolean): boolean {
+  // (a want started FROM the queue already holds one of the `starting` places: it must not count itself)
+  const mine = sessionsOf(ctx, peer.hex); const begun = Math.max(0, (starting.get(ctx) ?? 0) - (fromQueue ? 1 : 0));
+  const othersWaiting = ctx.serveQueue.some((q) => q.peer.hex !== peer.hex);
+  const share = shareOf(ctx, peer.hex);
+  const free = ctx.sessions.size + begun < MAX_SESSIONS;
+  if (free && mine < MAX_SESSIONS_PER_PEER && !(othersWaiting && mine >= share)) return true;
+  // (no slot, or this peer is past its share while another waits: the want waits its turn. A rule that took the oldest session of a peer past its share was deleted: no test could tell it from the queue alone,
+  // which already gives the first free slot to the waiting peer with the fewest sessions)
+  const k = `${peer.hex}/${w.version.toString('hex')}`; const have = ctx.serveQueue.findIndex((q) => `${q.peer.hex}/${q.w.version.toString('hex')}` === k);
+  if (have >= 0) { ctx.serveQueue[have] = { peer, w, at: ctx.clock.now() }; return false; }              // the same ask again: refreshed, not doubled
+  if (ctx.serveQueue.length >= MAX_QUEUED_WANTS || ctx.serveQueue.filter((q) => q.peer.hex === peer.hex).length >= MAX_QUEUED_PER_PEER) { ctx.bump('serve-queue-full'); sendNak(ctx, peer, w.version, w.haveLines, 'unavailable'); return false; }
+  ctx.serveQueue.push({ peer, w, at: ctx.clock.now() }); ctx.bump('serve-queued');
+  return false;
+}
+/** A session ended: its slot goes to the waiting want of the peer holding the fewest sessions. */
+function releaseSession(ctx: RepCtx, key: string): void { ctx.sessions.delete(key); serveNext(ctx); }
+function serveNext(ctx: RepCtx): void {
+  const now = ctx.clock.now();
+  ctx.serveQueue = ctx.serveQueue.filter((q) => now - q.at <= QUEUED_WANT_TTL_MS);
+  while (ctx.serveQueue.length > 0 && ctx.sessions.size + (starting.get(ctx) ?? 0) < MAX_SESSIONS) {
+    let best = -1; let bestN = Infinity;
+    for (let i = 0; i < ctx.serveQueue.length; i++) {
+      const pk = ctx.serveQueue[i].peer.hex; const n = sessionsOf(ctx, pk);
+      // the same rule `admit` applies: a peer at its per-peer limit, or past its share while another waits, is not started now (it would only be put back)
+      const othersWaiting = ctx.serveQueue.some((q) => q.peer.hex !== pk);
+      if (n >= MAX_SESSIONS_PER_PEER || (othersWaiting && n >= shareOf(ctx, pk))) continue;
+      if (n < bestN) { best = i; bestN = n; }
+    }
+    if (best < 0) return;
+    const [e] = ctx.serveQueue.splice(best, 1);
+    starting.set(ctx, (starting.get(ctx) ?? 0) + 1);
+    void onWant(ctx, e.peer, e.w, true).catch((err: unknown) => reportFailure({ what: 'serve a chat copy that was waiting for a free place', cause: err, where: 'mesh.replicator' })).finally(() => { starting.set(ctx, Math.max(0, (starting.get(ctx) ?? 1) - 1)); serveNext(ctx); });
+  }
 }
 
 function armSession(ctx: RepCtx, key: string): void {
@@ -133,7 +183,7 @@ function armSession(ctx: RepCtx, key: string): void {
   s.timer = ctx.clock.setTimeout(() => {
     const cur = ctx.sessions.get(key);
     if (cur !== s) return;
-    if (ctx.clock.now() - s.lastProgress >= SESSION_STALL_MS) { ctx.sessions.delete(key); ctx.bump('serve-stalled'); } else armSession(ctx, key);
+    if (ctx.clock.now() - s.lastProgress >= SESSION_STALL_MS) { releaseSession(ctx, key); ctx.bump('serve-stalled'); } else armSession(ctx, key);
   }, SESSION_STALL_MS);
 }
 
@@ -151,14 +201,14 @@ async function pump(ctx: RepCtx, key: string): Promise<void> {
         const head = await ctx.store.head(v.local);
         return { v, r: await buildBatch(ctx, s.wire, v.local, v.desc.writer, s.next, s.through, head, s.cover ?? null) };
       }).catch((e: unknown) => { reportFailure({ what: 'read chat lines to send to another device', cause: e, where: 'mesh.replicator' }); return null; });
-      if (!batch || !peer) { ctx.sessions.delete(key); return; }
-      if ('nak' in batch.r) { sendNak(ctx, peer, s.wire, s.next, batch.r.nak); ctx.sessions.delete(key); return; }
+      if (!batch || !peer) { releaseSession(ctx, key); return; }
+      if ('nak' in batch.r) { sendNak(ctx, peer, s.wire, s.next, batch.r.nak); releaseSession(ctx, key); return; }
       const bytes = batch.r.lines.reduce((n, l) => n + l.length, 0);
       if (!ctx.readBytes.take(bytes)) { ctx.runOf(s.wire).serveWait = true; ctx.bump('serve-read-budget-wait'); ctx.clock.setTimeout(() => { void pump(ctx, key); }, 500); return; }
       ctx.runOf(s.wire).serveWait = false;
       const from = s.next; s.next = batch.r.end; s.inFlight.push({ end: batch.r.end, bytes });
       try { await sendBatch(ctx, s.wire, batch.v.desc.chatId, peer.id, from, batch.r); } catch (e) {
-        ctx.sessions.delete(key); reportFailure({ what: 'send chat lines to another device', cause: e, where: 'mesh.replicator' }); return;
+        releaseSession(ctx, key); reportFailure({ what: 'send chat lines to another device', cause: e, where: 'mesh.replicator' }); return;
       } finally { ctx.readBytes.give(bytes); }
     }
   } finally { s.pumping = false; }
@@ -189,12 +239,12 @@ export async function onAck(ctx: RepCtx, peer: PeerInfo, a: AckBody): Promise<vo
   const s = ctx.sessions.get(key);
   if (s) {
     // the peer's count FELL below what it had acknowledged in this session: it rolled back. Drop the session; its next want starts again from what it now holds.
-    if (a.lines < s.acked) { s.timer?.cancel(); ctx.sessions.delete(key); ctx.bump('peer-ack-fell'); return; }
+    if (a.lines < s.acked) { s.timer?.cancel(); releaseSession(ctx, key); ctx.bump('peer-ack-fell'); return; }
     s.acked = a.lines;
     s.inFlight = s.inFlight.filter((f) => f.end > a.lines);
     if (a.lines > s.next) s.next = a.lines;
     s.lastProgress = ctx.clock.now();
-    if (s.next >= s.through && s.inFlight.length === 0) { s.timer?.cancel(); ctx.sessions.delete(key); } else await pump(ctx, key);
+    if (s.next >= s.through && s.inFlight.length === 0) { s.timer?.cancel(); releaseSession(ctx, key); } else await pump(ctx, key);
   }
 }
 
