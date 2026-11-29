@@ -91,3 +91,6 @@ export const MAX_RECOVER_PER_START = 16;
  *  versions one other device writes (8 GiB; a chat's lines are text, a whole life of chats is far under it); past it the batch is refused by name (`stuck(writer-over-byte-budget)`) and counted. Per run: a restart
  *  starts the count again, so the bound on disk is this much per device per run on top of what is already there. */
 export const MAX_WRITER_BYTES = 8 * 1024 * 1024 * 1024;
+
+/** A copy held under a stale fault repeats its ask to the writer for the writer's signed head at most this often (the writer may have been behind it the first time). */
+export const STALE_ASK_REPEAT_MS = 30_000;

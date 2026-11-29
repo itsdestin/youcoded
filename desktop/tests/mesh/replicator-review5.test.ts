@@ -179,6 +179,29 @@ describe('an ask that must be made once is not lost behind another ask', () => {
   }, 300_000);
 });
 
+describe('a stale fault and a writer that is briefly behind', () => {
+  it('the copy asks the writer for its signed head again after half a minute when the first answer was `gap` (the writer was behind it), so it is taken off the fault without waiting for the next hello', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-stale-gap');
+    await world.create('A', V); await world.append('A', V, lineSet(6)); await world.settle();
+    world.devs.A.rep.stop(); const keep = await textOf(world, 'B', V); const mine = await world.readAll('B', V);
+    const other = lineSet(5, 'FORK'); const ch = other.reduce((h, l) => chainStep(h, l), seed0());
+    await world.devs.A.link.sendDurable({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, line: true, to: world.ids.B.deviceId, body: linesBody({ version: V, from: 0, lines: other, head: { lines: 5, hash: ch, sig: signWith(world.ids.A, headMessage(V, 5, ch)) } }) });
+    await new Promise((r) => setTimeout(r, 500));
+    const chain6 = mine.reduce((h, l) => chainStep(h, l), seed0()); const bId = world.ids.B.deviceId; let asks = 0;
+    const claim = (): boolean => world.devs.A.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to: bId, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: V, lines: 6, hash: chain6, conversationHash: Buffer.alloc(32), stamp: 0, state: 'ok' }] }) });
+    world.devs.A.rep.onFrame = async (f) => {                       // A is scripted: its first answer says it is behind (`gap`), every later one is the signed head
+      if (f.header.kind !== KIND_WANT) return; const wb = parseWantBody(f.body); if (wb.intro || !wb.version.equals(V)) return; asks++;
+      if (asks === 1) { world.devs.A.link.sendLive({ group: GROUP_LIVE, kind: KIND_NAK, to: bId, body: nakBodyOf({ version: V, at: 5, why: 'gap', hashAtYourCount: null }) }); return; }
+      world.devs.A.link.sendLive({ group: GROUP_LIVE, kind: KIND_LINES, to: bId, body: linesBody({ version: V, from: wb.haveLines, lines: mine.slice(wb.haveLines), head: { lines: 6, hash: chain6, sig: signWith(world.ids.A, headMessage(V, 6, chain6)) } }) });
+    };
+    claim(); await world.elapse(5_000, 1_000, true);
+    expect((await world.devs.B.rep.status(V)).reason ?? '', 'still faulted after the first, unhelpful answer').toMatch(/writer-two-histories/);
+    await world.elapse(40_000, 5_000, true); claim(); await world.elapse(20_000, 5_000, true);   // the writer says the same again, half a minute later
+    expect((await world.devs.B.rep.status(V)).reason ?? '').not.toMatch(/writer-two-histories/);
+    expect(await textOf(world, 'B', V)).toEqual(keep);
+  }, 300_000);
+});
+
 describe('a chat copy set aside as many times as the store allows', () => {
   it('says by name that it cannot be copied again (stuck, too many set-aside copies) instead of throwing from every call', async () => {
     w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-incarnations');

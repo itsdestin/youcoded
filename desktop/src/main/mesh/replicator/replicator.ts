@@ -38,7 +38,7 @@ import { unhex } from '../store/chain';
 import { realFs, type Fs } from '../store/fsio';
 import { FrameReject, type LinkFrame } from '../link';
 import { reportFailure } from '../../report-failure';
-import { ByteBudget, CLAIM_ABSOLUTE_MS, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, INTRO_PERIOD_MS, WRITER_ALONE_MS, MAX_HOLDS_PER_SECOND, MAX_INTRO_ASKS_PER_PERIOD, MAX_PEER_HEADS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, WANTS_IN_PER_SECOND, WANTS_IN_BURST, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST, MAX_RECOVER_PER_START, MAX_WRITER_BYTES } from './budget';
+import { ByteBudget, CLAIM_ABSOLUTE_MS, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, INTRO_PERIOD_MS, WRITER_ALONE_MS, MAX_HOLDS_PER_SECOND, MAX_INTRO_ASKS_PER_PERIOD, MAX_PEER_HEADS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, WANTS_IN_PER_SECOND, WANTS_IN_BURST, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST, MAX_RECOVER_PER_START, MAX_WRITER_BYTES, STALE_ASK_REPEAT_MS } from './budget';
 import { compareHeads, type HeadView, type MineAtTheirs } from './compare';
 import { chatGroup, hex8, realClock, repairFrom, type Clock, type PeerAck, type PeerInfo, type RepCtx, type ReplicatorLink, type SourceRefill, type VersionStatus, type VRun } from './ctx';
 import { InterimDirectory, type ReplicatorCrypto, type VersionDescriptor, type VersionDirectory } from './directory';
@@ -780,8 +780,10 @@ export class Replicator {
       // clears the fault when it reproduces my chain value there. Without this the fault waited for the writer's next append.
       if (run.fault && (run.fault === 'writer-signed-two-histories' || run.fault === 'unsigned-lines-contradicted') && d0 && !d0.writer.equals(this.#ctx.crypto.self) && head.lines > 0) {
         const wp = this.#ctx.peers.get(d0.writer.toString('hex')); const wh = wp?.heads.get(wk);
-        if (wp && wh && wh.state === 'ok' && wh.lines === head.lines && wh.hash === head.hash && !run.rewanted.has(`cover:${wp.hex}`)) {
-          run.rewanted.add(`cover:${wp.hex}`); this.#ctx.bump('stale-fault-asks-writer'); await this.want(wire, wp, { haveLines: head.lines - 1, restart: true }); // (exempt from the ask spacing: it is made once per hello, and a spacing that held it back would lose it until the next hello: seed 14421)
+        if (wp && wh && wh.state === 'ok' && wh.lines === head.lines && wh.hash === head.hash && this.#ctx.clock.now() - (run.wantAt.get(`cs:${wp.hex}`) ?? -Infinity) >= STALE_ASK_REPEAT_MS) {
+          // WHY every STALE_ASK_REPEAT_MS, not once per hello (seed 14938): the writer may be briefly BEHIND me when it is first asked (it answers `gap`); it then catches up, says the same thing again, and nothing asked a second
+          // time until the next hello. One ask per half minute per writer and chat is bounded and loses no answer.
+          run.wantAt.set(`cs:${wp.hex}`, this.#ctx.clock.now()); this.#ctx.bump('stale-fault-asks-writer'); await this.want(wire, wp, { haveLines: head.lines - 1, restart: true }); // (exempt from the ask spacing: it has its own, above)
         }
       }
       if (diverged) {
