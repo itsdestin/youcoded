@@ -46,6 +46,8 @@ export async function sendAck(ctx: RepCtx, peer: PeerInfo, wire: Buffer, local: 
 
 /** Ask the peer for the announcement of a version this device has not been told about (it answers with `rep.intro`, then I ask for the lines). */
 export function askIntro(ctx: RepCtx, peer: PeerInfo, wire: Buffer): void {
+  // WHY bounded (review 5, finding 1): a frame about an unannounced version asks for its announcement; a peer that answers each request with another such frame made the two of us answer each other without end
+  if (!peer.introOut.take()) { ctx.bump('intro-ask-rate-limited'); return; }
   ctx.sendLive(KIND_WANT, wantBodyOf({ version: wire, haveLines: 0, haveHash: Buffer.alloc(32), through: null, intro: true, round: 0, cover: null }), peer.id);
 }
 

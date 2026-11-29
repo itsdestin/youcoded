@@ -4,7 +4,7 @@ import * as nodePath from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { repWorld, wireId, lineSet, CHAT, type World } from './replicator-world';
-import { KIND_LINES, KIND_NAK, KIND_WANT, KIND_HEADS, GROUP_LIVE, headMessage, headsBodyOf, linesBody, nakBodyOf, parseWantBody } from '../../src/main/mesh/replicator/wire';
+import { KIND_LINES, KIND_NAK, KIND_WANT, KIND_HEADS, GROUP_LIVE, headMessage, headsBodyOf, linesBody, nakBodyOf, parseWantBody, wantBodyOf } from '../../src/main/mesh/replicator/wire';
 import { chainStep, unhex } from '../../src/main/mesh/store/chain';
 import { defaultChainSeeds } from '../../src/main/mesh/store';
 import { SignedHeads } from '../../src/main/mesh/replicator/signed-heads';
@@ -21,6 +21,28 @@ const restore = (world: World, n: string, from: string, parts: string[] = KS): v
 export const textOf = async (world: World, n: string, v: Buffer): Promise<string[]> => (await world.readAll(n, v)).map((l) => l.toString());
 
 const seed0 = (): Buffer => defaultChainSeeds({ chatId: CHAT, version: new Uint8Array(), segment: 0 }).raw;
+
+describe('what one peer can make an honest device send in no time at all', () => {
+  it('a flood of asks from one roster device is answered a bounded number of times per instant of virtual time, and the rest is counted', async () => {
+    w = await repWorld(['A', 'B', 'C'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-want-flood');
+    await world.create('A', V); await world.append('A', V, lineSet(6, 'f')); await world.settle();
+    world.devs.C.rep.stop(); const bId = world.ids.B.deviceId;
+    for (let i = 0; i < 3000; i++) world.devs.C.link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: bId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.alloc(32), through: null, intro: false, round: 0, cover: null }) });
+    await new Promise((r) => setTimeout(r, 2500));                  // real time only: no virtual time passes
+    expect(world.worstInstantOf('B'), 'live frames B passed at one instant of virtual time').toBeLessThan(400);
+    expect(world.devs.B.rep.counters()['want-rate-limited'] ?? 0, 'asks refused for rate').toBeGreaterThan(0);
+  }, 120_000);
+
+  it('a flood of lines for versions nobody announced gets a bounded number of announcement requests back, not one per frame (a peer cannot make the two of us answer each other for ever)', async () => {
+    w = await repWorld(['A', 'B', 'C'], { discoveryMs: 600_000 }); const world = w;
+    world.devs.C.rep.stop(); const bId = world.ids.B.deviceId; let introAsks = 0;
+    world.devs.C.rep.onFrame = async (f) => { if (f.header.kind === KIND_WANT) { const wb = parseWantBody(f.body); if (wb.intro) introAsks++; } };
+    const h = randomBytes(32);
+    for (let i = 0; i < 2000; i++) world.devs.C.link.sendLive({ group: GROUP_LIVE, kind: KIND_LINES, to: bId, body: linesBody({ version: randomBytes(32), from: 0, lines: lineSet(1), head: { lines: 1, hash: h, sig: signWith(world.ids.C, headMessage(randomBytes(32), 1, h)) } }) });
+    await new Promise((r) => setTimeout(r, 2500));
+    expect(introAsks, 'announcement requests sent back at one instant').toBeLessThan(100);
+  }, 120_000);
+});
 
 describe('a continuation ask is bound to progress', () => {
   it('a writer that went back and wrote alone still reaches the point where the other side parts: the start-over ask goes on past the first shared signed point, within seconds', async () => {
@@ -69,7 +91,7 @@ describe('a continuation ask is bound to progress', () => {
     world.devs.C.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to: bId, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: V, lines: 1000, hash: randomBytes(32), conversationHash: Buffer.alloc(32), stamp: 0, state: 'ok' }] }) });
     await new Promise((r) => setTimeout(r, 3000));             // real time only: no virtual time passes
     expect(answered, 'asks answered with no virtual time passing').toBeLessThan(12);
-    expect(world.worstInstant().n, 'live frames one device passed at one instant of virtual time').toBeLessThan(400);
+    expect(world.worstInstantOf('B'), 'live frames B passed at one instant of virtual time').toBeLessThan(400);
     const a0 = answered; await world.clock.advance(60_000); await new Promise((r) => setTimeout(r, 1500));
     expect(answered - a0, 'asks answered in one more virtual minute').toBeLessThan(40);
   }, 120_000);

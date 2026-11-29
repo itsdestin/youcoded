@@ -75,3 +75,11 @@ export const GATE_HEADS_WAIT_MS = 60_000;
 /** How many versions ONE other roster device may announce to this device (review 4, F7): each costs store folders, announcement files and table entries here for good, and until the control log exists any roster
  *  device may announce a new root. Over the budget an announcement is counted (`intro-over-budget`) and ignored; this device's own chats are not counted. */
 export const MAX_ANNOUNCED_PER_DEVICE = 1000;
+
+/** WHY (review 5, finding 1): every frame this device sends because a peer sent one is bounded per instant of the clock. A peer's asks are answered at most this fast (a burst of 250, then 100 a second): ordinary
+ *  catch-up of a long list asks for a few hundred versions at once and the rest is re-asked by the stall timer, while a flood of asks can no longer be a flood of answers. */
+export const WANTS_IN_PER_SECOND = 100;
+export const WANTS_IN_BURST = 250;
+/** Announcement requests sent to one peer because of ITS frames (a lines frame for a version nobody announced): a burst of 40, then 2 a second. */
+export const INTRO_OUT_PER_SECOND = 2;
+export const INTRO_OUT_BURST = 40;

@@ -64,7 +64,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
   const dirs = Object.fromEntries(names.map((n) => [n, tmp(`rep-${n}-`)]));
   const devs: Record<string, WDev> = {};
   const saves = Object.fromEntries(names.map((n) => [n, { n: 0 }]));
-  const instantWorst = { n: 0, dev: '', at: 0 };
+  const instantWorst = { n: 0, dev: '', at: 0 }; const perDevWorst = new Map<string, number>();
 
   async function make(n: string, storeFs?: Fs, start = true): Promise<WDev> {
     const roster = new RosterStore(dirs[n]);
@@ -77,7 +77,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
     if (!(carrier as unknown as { __counted?: boolean }).__counted) {
       (carrier as unknown as { __counted?: boolean }).__counted = true;
       const orig = carrier.pass.bind(carrier); const st = { at: -1, n: 0 };
-      carrier.pass = (g: string, to: string, f: Uint8Array): boolean => { const t = clock.now(); if (t !== st.at) { st.at = t; st.n = 0; } st.n++; if (st.n > instantWorst.n) { instantWorst.n = st.n; instantWorst.dev = n; instantWorst.at = t; } return orig(g, to, f); };
+      carrier.pass = (g: string, to: string, f: Uint8Array): boolean => { const t = clock.now(); if (t !== st.at) { st.at = t; st.n = 0; } st.n++; if (st.n > instantWorst.n) { instantWorst.n = st.n; instantWorst.dev = n; instantWorst.at = t; } if (st.n > (perDevWorst.get(n) ?? 0)) perDevWorst.set(n, st.n); return orig(g, to, f); };
     }
     const fsx = storeFs ?? o.fsFor?.(n);
     const store = await ChatStore.open(path.join(dirs[n], 'store'), { ...o.storeOpts, ...(fsx ? { fs: fsx } : {}), proofVerifier: () => true });
@@ -118,6 +118,8 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
     hub, clock, devs, ids, setId, dirs, names, secret,
     /** The most live frames one device passed at a single instant of the virtual clock so far. */
     worstInstant: (): { n: number; dev: string; at: number } => ({ ...instantWorst }),
+    /** The same for one device (a test whose hostile device is the one flooding asks about the others). */
+    worstInstantOf: (dev: string): number => perDevWorst.get(dev) ?? 0,
     /** Wait until nothing changes any more (all queues empty, no frame in flight): the "settle" for the negative. Time is real but only gates the check; progress is judged on state. */
     async settle(maxMs = 20_000, pollMs = 15, rounds = 4): Promise<void> {
       const t0 = Date.now(); let last = ''; let same = 0;

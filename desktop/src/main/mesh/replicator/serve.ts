@@ -89,6 +89,8 @@ async function sendBatch(ctx: RepCtx, wire: Buffer, chatId: string, to: Buffer |
 /** A peer's `want`. */
 export async function onWant(ctx: RepCtx, peer: PeerInfo, w: WantBody): Promise<void> {
   const wire = w.version;
+  // WHY (review 5, finding 1): what this device sends because of a peer's ask is bounded per instant of the clock; the asker re-asks on its stall timer, an honest one far below this rate
+  if (!peer.wantsIn.take()) { ctx.bump('want-rate-limited'); return; }
   if (w.intro) { const i = ctx.directory.intro(wire); if (i) ctx.sendLive(KIND_INTRO, introBodyOf(i), peer.id); return; }
   // F6: a version nobody announced to me gets one cheap nak and creates no queue, run or session
   if (!ctx.directory.describe(wire)) { sendNak(ctx, peer, wire, 0, 'unknown-version'); return; }
