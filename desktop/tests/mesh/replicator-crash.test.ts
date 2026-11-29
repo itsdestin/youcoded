@@ -186,7 +186,7 @@ describe('a kill at any file operation', () => {
       if (local) { const h = await world.devs.A.store.head(local); await world.devs.A.rep.appendLocal(V, lineSet(1, 'again', h.lines), { lines: h.lines, hash: h.hash }); } // with B still away
     } });
   }, 1_800_000);
-  it('at every file operation of LISTING A LOST COPY AGAIN (review 5, finding 2): the version is announced once, its lines are copied whole, and a restart finishes or recognises it, never doubling it', async () => {
+  it('at every file operation of LISTING A LOST COPY AGAIN: the version is announced once, its lines are copied whole, and a restart finishes or recognises it, never doubling it', async () => {
     const lost = lineSet(2, 'lost', 3);
     // WHY the swallow: a kill inside the store's own queue (`exclusive`, called by the replicator's start) leaves that queue's tail promise rejected with the kill itself, and nobody can await it: node reports it as an
     // unhandled rejection of the injected crash, which is the kill and not a finding. Only that exact error is held back here; anything else still reaches the runner.

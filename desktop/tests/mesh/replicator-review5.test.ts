@@ -2,7 +2,7 @@
 import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
 import { randomBytes } from 'node:crypto';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { repWorld, wireId, lineSet, line, CHAT, type World } from './replicator-world';
 import { KIND_INTRO, KIND_LINES, KIND_NAK, KIND_WANT, KIND_HEADS, GROUP_LIVE, headMessage, headsBodyOf, introBodyOf, introMessage, linesBody, nakBodyOf, parseWantBody, wantBodyOf } from '../../src/main/mesh/replicator/wire';
 import { chainStep, unhex } from '../../src/main/mesh/store/chain';
@@ -170,8 +170,7 @@ describe('an ask that must be made once is not lost behind another ask', () => {
     world.devs.A.rep.stop(); const keep = await textOf(world, 'B', V);
     const other = lineSet(5, 'FORK'); const ch = other.reduce((h, l) => chainStep(h, l), seed0());
     await world.devs.A.link.sendDurable({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, line: true, to: world.ids.B.deviceId, body: linesBody({ version: V, from: 0, lines: other, head: { lines: 5, hash: ch, sig: signWith(world.ids.A, headMessage(V, 5, ch)) } }) });
-    await new Promise((r) => setTimeout(r, 500));
-    expect((await world.devs.B.rep.status(V)).state, 'B is faulted by the writer\'s other history').toMatch(/diverged|faulted/);
+    await vi.waitFor(async () => expect((await world.devs.B.rep.status(V)).state, 'B is faulted by the writer\'s other history').toMatch(/diverged|faulted/));
     await world.devs.B.rep.askNow(V, world.ids.A.deviceId);          // an ordinary ask, made a moment before the writer comes back
     await world.restart('A'); await world.elapse(120_000, 10_000, true);
     expect((await world.devs.B.rep.status(V)).reason ?? '').not.toMatch(/writer-two-histories/);
@@ -186,7 +185,7 @@ describe('a stale fault and a writer that is briefly behind', () => {
     world.devs.A.rep.stop(); const keep = await textOf(world, 'B', V); const mine = await world.readAll('B', V);
     const other = lineSet(5, 'FORK'); const ch = other.reduce((h, l) => chainStep(h, l), seed0());
     await world.devs.A.link.sendDurable({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, line: true, to: world.ids.B.deviceId, body: linesBody({ version: V, from: 0, lines: other, head: { lines: 5, hash: ch, sig: signWith(world.ids.A, headMessage(V, 5, ch)) } }) });
-    await new Promise((r) => setTimeout(r, 500));
+    await new Promise((r) => setTimeout(r, 500));  // settle: real time only, so that anything that is going to arrive has arrived; what is checked next is what did NOT happen
     const chain6 = mine.reduce((h, l) => chainStep(h, l), seed0()); const bId = world.ids.B.deviceId; let asks = 0;
     const claim = (): boolean => world.devs.A.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to: bId, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: V, lines: 6, hash: chain6, conversationHash: Buffer.alloc(32), stamp: 0, state: 'ok' }] }) });
     world.devs.A.rep.onFrame = async (f) => {                       // A is scripted: its first answer says it is behind (`gap`), every later one is the signed head
@@ -270,7 +269,7 @@ describe('what one peer can make an honest device send in no time at all', () =>
     await world.create('A', V); await world.append('A', V, lineSet(6, 'f')); await world.settle();
     world.devs.C.rep.stop(); const bId = world.ids.B.deviceId;
     for (let i = 0; i < 3000; i++) world.devs.C.link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: bId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.alloc(32), through: null, intro: false, round: 0, cover: null }) });
-    await new Promise((r) => setTimeout(r, 2500));                  // real time only: no virtual time passes
+    await new Promise((r) => setTimeout(r, 2500));                  // settle: real time only: no virtual time passes
     expect(world.worstInstantOf('B'), 'live frames B passed at one instant of virtual time').toBeLessThan(400);
     expect(world.devs.B.rep.counters()['want-rate-limited'] ?? 0, 'asks refused for rate').toBeGreaterThan(0);
   }, 120_000);
@@ -281,7 +280,7 @@ describe('what one peer can make an honest device send in no time at all', () =>
     world.devs.C.rep.onFrame = async (f) => { if (f.header.kind === KIND_WANT) { const wb = parseWantBody(f.body); if (wb.intro) introAsks++; } };
     const h = randomBytes(32);
     for (let i = 0; i < 2000; i++) world.devs.C.link.sendLive({ group: GROUP_LIVE, kind: KIND_LINES, to: bId, body: linesBody({ version: randomBytes(32), from: 0, lines: lineSet(1), head: { lines: 1, hash: h, sig: signWith(world.ids.C, headMessage(randomBytes(32), 1, h)) } }) });
-    await new Promise((r) => setTimeout(r, 2500));
+    await new Promise((r) => setTimeout(r, 2500));  // settle: real time only, so that anything that is going to arrive has arrived; what is checked next is what did NOT happen
     expect(introAsks, 'announcement requests sent back at one instant').toBeLessThan(100);
   }, 120_000);
 });
@@ -331,10 +330,10 @@ describe('a continuation ask is bound to progress', () => {
       if (f.header.kind === KIND_WANT) { const wb = parseWantBody(f.body); if (!wb.intro && wb.version.equals(V)) { answered++; world.devs.C.link.sendLive({ group: GROUP_LIVE, kind: KIND_LINES, to: bId, body: linesBody({ version: V, from: 0, lines: ls.slice(0, K), head: { lines: K, hash: chain, sig } }) }); } }
     };
     world.devs.C.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to: bId, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: V, lines: 1000, hash: randomBytes(32), conversationHash: Buffer.alloc(32), stamp: 0, state: 'ok' }] }) });
-    await new Promise((r) => setTimeout(r, 3000));             // real time only: no virtual time passes
+    await new Promise((r) => setTimeout(r, 3000));             // settle: real time only: no virtual time passes
     expect(answered, 'asks answered with no virtual time passing').toBeLessThan(12);
     expect(world.worstInstantOf('B'), 'live frames B passed at one instant of virtual time').toBeLessThan(400);
-    const a0 = answered; await world.clock.advance(60_000); await new Promise((r) => setTimeout(r, 1500));
+    const a0 = answered; await world.clock.advance(60_000); await new Promise((r) => setTimeout(r, 1500));  // settle: real time only, so that anything that is going to arrive has arrived; what is checked next is what did NOT happen
     expect(answered - a0, 'asks answered in one more virtual minute').toBeLessThan(40);
   }, 120_000);
 });
