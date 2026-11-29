@@ -1457,6 +1457,10 @@ export class ChatStore {
   }
   private bytesUnder(path: string): Promise<number> { return bytesUnder(this.fs, this.tools, path); }
 
+  /** Disk used by one version's folder (its lines, index and anything kept beside them). The replicator derives its per-writer byte budget from this at start (review 6, finding 7), so a restart cannot reset it. */
+  versionBytes(version: VersionId): Promise<number> {
+    return this.exclusive(async () => this.bytesUnder(this.vdir(this.keyOf(version))));
+  }
   /**
    * Disk used by everything the store KEEPS and never deletes (N11), so the replicator can own a disk budget:
    * set-aside copies, rejected parks, replaced indexes, healed bytes, torn bytes, rotted extras, and extras.

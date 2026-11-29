@@ -403,6 +403,14 @@ export class Replicator {
     await this.loadSelfForkNotes(); // before anything can append: a chat with an unfinished move is marked as being moved
     for (const wire of this.#directory.list()) await this.adopt(wire);
     await this.resumeSelfForks();
+    // WHY the byte budget is rebuilt from disk (review 6, finding 7): the count of bytes taken from each other device lived only in memory, so every restart gave a device a fresh budget. The disk is the truth: sum what each
+    // other writer's versions hold now. (A folder also holds its index, so the figure runs a little above the line bytes alone: the budget is a ceiling, and erring high only makes it bite slightly earlier.)
+    for (const wire of this.#directory.list()) {
+      const d = this.#directory.describe(wire); if (!d || d.writer.equals(this.#ctx.crypto.self)) continue;
+      const lv = await this.localOf(wire); if (!lv) continue;
+      const wk = d.writer.toString('hex'); const bytes = await this.#o.store.versionBytes(lv.local).catch(() => 0);
+      this.#ctx.writerBytes.set(wk, (this.#ctx.writerBytes.get(wk) ?? 0) + bytes);
+    }
     await this.scanOrphans().catch((e: unknown) => reportFailure({ what: 'look for chat copies the sync no longer knows', cause: e, where: 'mesh.replicator' }));
     for (const wire of this.#directory.list()) void this.resolveSelfFork(wire).catch((e: unknown) => reportFailure({ what: 'resolve a version that was contradicted', cause: e, where: 'mesh.replicator' }));
     this.#directory.onChange((wire) => { this.#orphanTaughtAgain(wire); void this.adopt(wire).catch((e: unknown) => reportFailure({ what: 'start copying a new chat version', cause: e, where: 'mesh.replicator' })); });
