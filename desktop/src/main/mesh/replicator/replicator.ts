@@ -898,7 +898,9 @@ export class Replicator {
       }
       const res = await this.#o.store.append(v.local, 0, head.lines, lines);
       if (res !== 'ok') throw new Error(`append answered ${res}`);
-      if (run.pushedThrough === null) run.pushedThrough = head.lines;
+      // WHY lowered to the head this append starts from (review 5, finding 3): after a refill or a move the copy is SHORTER than what was pushed before, and `pushedThrough` stayed at the old, higher count, so the
+      // new line was never pushed and the peers said `in-sync` one line short until the next hello. Everything below this head either was pushed or came back from a peer; the new lines start here.
+      run.pushedThrough = run.pushedThrough === null ? head.lines : Math.min(run.pushedThrough, head.lines);
       const h = await this.#o.store.head(v.local);
       run.lastHead = { lines: h.lines, incarnation: v.incarnation };
       const recorded = await this.saveOwnHead(wire, h.lines, h.hash); // AFTER the store has the lines and BEFORE anything is signed or pushed from them

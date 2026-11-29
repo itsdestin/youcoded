@@ -17,10 +17,36 @@ afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
 const down = async (world: World, n: string): Promise<void> => { await world.devs[n].rep.idle(); world.devs[n].rep.stop(); world.devs[n].link.stop(); await world.devs[n].store.close(); };
 const KS = ['store', 'replicator', 'witness'];
 const snap = (world: World, n: string, to: string): void => { fs.rmSync(to, { recursive: true, force: true }); fs.mkdirSync(to, { recursive: true }); for (const k of KS) if (fs.existsSync(nodePath.join(world.dirs[n], k))) fs.cpSync(nodePath.join(world.dirs[n], k), nodePath.join(to, k), { recursive: true }); };
-const restore = (world: World, n: string, from: string, parts: string[] = KS): void => { for (const k of parts) { fs.rmSync(nodePath.join(world.dirs[n], k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(from, k))) fs.cpSync(nodePath.join(from, k), nodePath.join(world.dirs[n], k), { recursive: true }); } };
+const restore = (world: World, n: string, from: string, parts: string[] = KS): void => {
+  for (const k of parts) { fs.rmSync(nodePath.join(world.dirs[n], k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(from, k))) fs.cpSync(nodePath.join(from, k), nodePath.join(world.dirs[n], k), { recursive: true }); }
+  // (a put-back store carries the lock of the process that was running when it was copied: make it a dead one's, as a real restore after a crash would)
+  const lp = nodePath.join(world.dirs[n], 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+};
 export const textOf = async (world: World, n: string, v: Buffer): Promise<string[]> => (await world.readAll(n, v)).map((l) => l.toString());
 
 const seed0 = (): Buffer => defaultChainSeeds({ chatId: CHAT, version: new Uint8Array(), segment: 0 }).raw;
+
+describe('the writer pushes its first line after a move or a refill', () => {
+  it('after the writer moved lines to a second version and refilled the first version from its peers, its next saved line reaches the peer within seconds and no peer says in-sync one line short', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-push');
+    await world.create('A', V); await world.append('A', V, lineSet(5, 'old')); await world.settle();
+    const sA = nodePath.join(world.dirs.A, '..', 'r5-push-sA'); snap(world, 'A', sA);
+    await world.append('A', V, lineSet(3, 'mid', 5)); await world.settle();
+    world.devs.B.carrier.setOnline(false);
+    await down(world, 'A'); restore(world, 'A', sA); await world.restart('A'); await world.elapse(8_000, 1_000, true);
+    expect((await world.append('A', V, lineSet(4, 'NEW', 5))).result).toBe('saved');      // after the rollback: moved to a second version when B returns
+    world.devs.B.carrier.setOnline(true);
+    await world.elapse(300_000, 10_000, true);
+    expect(world.devs.A.rep.selfForks().length).toBe(1);
+    const before = (await world.readAll('A', V)).length;
+    expect((await world.append('A', V, lineSet(1, 'POST', 50))).result).toBe('saved');
+    // WHY 30 s: the periodic hello is minutes away; only the push brings the line
+    await world.elapse(30_000, 5_000, true);
+    const a = (await world.readAll('A', V)).length; const b = (await world.readAll('B', V)).length;
+    expect(a).toBe(before + 1);
+    expect(b, 'B holds the new line (or says it does not)').toBe(a);
+  }, 600_000);
+});
 
 describe('what one peer can make an honest device send in no time at all', () => {
   it('a flood of asks from one roster device is answered a bounded number of times per instant of virtual time, and the rest is counted', async () => {

@@ -367,6 +367,16 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
           world.devs[liar].link.sendLive({ group: 'rep.live', kind: KIND_HEADS, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: entries }) });
           note('heads-flood');
         }
+      } else if (online.size === NAMES.length && rand() < 0.5) {
+        // O5 (review 5): with every device online and half a virtual minute of quiet, two devices that both say `in-sync` hold the same number of lines (a writer that does not push its first line after a move or refill
+        // leaves its peers calm and one line short until the next hello)
+        await world.elapse(30_000, 5_000, true);
+        for (const v of vs) {
+          const rows: Array<{ n: string; lines: number; st: string }> = [];
+          for (const n of NAMES) { const lc = await world.localOf(n, v); const hd = lc ? await world.devs[n].store.head(lc).catch(() => null) : null; rows.push({ n, lines: hd?.lines ?? 0, st: (await world.devs[n].rep.status(v)).state }); }
+          const calm = rows.filter((r) => r.st === 'in-sync'); if (calm.length > 1 && new Set(calm.map((r) => r.lines)).size > 1) fail(`O5: devices that say in-sync after half a quiet minute hold different numbers of lines of ${v.toString('hex').slice(0, 6)}: ${JSON.stringify(rows)}`);
+        }
+        note('o5-check');
       } else { watchAcks(); note('look'); }
       // review 1, F5: now and then the writer appends one line above the old 16 MiB read budget (rare: it is slow)
       if (rand() < 0.0006) {
