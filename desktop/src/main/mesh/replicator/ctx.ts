@@ -72,6 +72,9 @@ export interface VRun {
   wantAt: Map<string, number>;
   /** Per peer: the line count the last ask named (review 5, finding 1): an ask that names a count must reach beyond it or wait out the ask spacing. */
   askHave: Map<string, number>;
+  /** A move into a second version that has failed this many times in a row, and why the last one did (review 5, finding 5); both reset when a move finishes. */
+  moveAttempts: number;
+  moveError: string | null;
   parentAskAt: number | null;
   parentAskLines: number | null;
   /** Peers that answered `unavailable` since this version last progressed (finding 3), and how many such answers. */

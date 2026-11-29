@@ -10,6 +10,7 @@ import { defaultChainSeeds } from '../../src/main/mesh/store';
 import { SignedHeads } from '../../src/main/mesh/replicator/signed-heads';
 import { realFs } from '../../src/main/mesh/store/fsio';
 import { signWith } from '../../src/main/mesh/crypto/identity';
+import { StoreError } from '../../src/main/mesh/store';
 
 let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
@@ -108,6 +109,33 @@ describe('a second version whose announcement every holder lost is recovered, no
     const st = await world.devs.B.rep.status(V); const done = world.devs.B.rep.counters()['orphan-recovered'] ?? 0;
     expect(world.devs.B.rep.counters()['orphan-store-versions'] ?? 0).toBeGreaterThanOrEqual(1);
     expect(st.unlistedCopies !== undefined || done > 0, 'the status carries the count of unlisted copies, or the copy is already recovered').toBe(true);
+  }, 900_000);
+});
+
+describe('a move into a second version that cannot finish', () => {
+  it('backs off instead of retrying every 30 seconds for ever, says so in the chat\'s status (named, until it succeeds), and keeps refusing writes by name', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-move-stuck');
+    await world.create('A', V); const common = lineSet(3, 'cc'); await world.append('A', V, common); await world.settle();
+    await down(world, 'B'); const dev = await world.restart('B', { graceful: false, start: false });
+    const ys = lineSet(5, 'yy', 3); let h = common.reduce((c, l) => chainStep(c, l), seed0()); for (const l of ys) h = chainStep(h, l);
+    await dev.store.append((await world.localOf('B', V)) as Buffer, 0, 3, ys);
+    await new SignedHeads(realFs, nodePath.join(world.dirs.B, 'replicator')).add(V, { lines: 8, hash: h, sig: signWith(world.ids.A, headMessage(V, 8, h)), spanBytes: 100 });
+    world.devs.B.carrier.setOnline(false); await dev.rep.start(); await world.elapse(8_000, 1_000, true);
+    await world.append('A', V, lineSet(2, 'xx', 3));
+    const st = world.devs.A.store; const vLocal = (await world.localOf('A', V)) as Buffer; const orig = st.append.bind(st);
+    st.append = (async (local: Buffer, ...rest: unknown[]) => { if (!local.equals(vLocal)) throw new StoreError('disk-full', 'no space left (test)'); return orig(local, ...(rest as [number, number, Buffer[]])); }) as typeof st.append;
+    world.devs.B.carrier.setOnline(true);
+    await world.elapse(1_800_000, 10_000, true);                  // half an hour of virtual time
+    const retries = world.devs.A.rep.counters()['self-fork-retry'] ?? 0;
+    expect(retries, 'retries in half an hour').toBeLessThan(12);
+    expect(retries).toBeGreaterThan(0);
+    const status = await world.devs.A.rep.status(V);
+    expect(status.state).toBe('stuck'); expect(status.reason ?? '').toMatch(/self-fork-cannot-finish/);
+    await expect(world.append('A', V, lineSet(1, 'zz', 5))).rejects.toThrow(/self-fork-in-progress/);
+    st.append = orig;                                             // space is freed: it finishes by itself and the notice goes
+    await world.elapse(2_400_000, 30_000, true);
+    expect(world.devs.A.rep.selfForks().length).toBe(1);
+    expect((await world.devs.A.rep.status(V)).state).not.toBe('stuck');
   }, 900_000);
 });
 

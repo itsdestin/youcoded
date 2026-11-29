@@ -88,7 +88,7 @@ export interface ReplicatorOptions {
   stepLimitMs?: number;
 }
 
-const newRun = (): VRun => ({ selfForking: false, rounds: [], ownNote: null, discounted: null, stuck: null, diverged: null, retiredRecopy: false, refill: null, pull: null, seenRejected: 0, lastHead: { lines: 0, incarnation: 0 }, recopies: 0, rewanted: new Set(), stall: null, pushedThrough: null, pushing: false, skip: new Set(), fault: null, caughtUp: false, serveWait: false, incarnationSeen: null, wantAt: new Map(), askHave: new Map(), parentAskAt: null, parentAskLines: null, unavailable: new Set(), unavailableRounds: 0, ownPending: null, evidence: false });
+const newRun = (): VRun => ({ selfForking: false, rounds: [], ownNote: null, discounted: null, stuck: null, diverged: null, retiredRecopy: false, refill: null, pull: null, seenRejected: 0, lastHead: { lines: 0, incarnation: 0 }, recopies: 0, rewanted: new Set(), stall: null, pushedThrough: null, pushing: false, skip: new Set(), fault: null, caughtUp: false, serveWait: false, incarnationSeen: null, wantAt: new Map(), askHave: new Map(), moveAttempts: 0, moveError: null, parentAskAt: null, parentAskLines: null, unavailable: new Set(), unavailableRounds: 0, ownPending: null, evidence: false });
 
 export class Replicator {
   readonly #o: ReplicatorOptions;
@@ -188,12 +188,20 @@ export class Replicator {
     const run = this.#ctx.runOf(wire);
     // (no re-entry guard: one link hands over frames one at a time and a move is a `hold` step, so a second conflict step can only run AFTER the first move; if it still conflicts then, it is a new move of its own)
     run.selfForking = true;
-    void this.queue(wire, () => this.selfForkNow(wire, p), { hold: true }).catch((e: unknown) => { reportFailure({ what: 'move this chat\'s newer lines into a second version (it is tried again)', cause: e, where: 'mesh.replicator' }); this.armSelfForkRetry(wire); });
+    void this.queue(wire, () => this.selfForkNow(wire, p), { hold: true }).catch((e: unknown) => { reportFailure({ what: 'move this chat\'s newer lines into a second version (it is tried again)', cause: e, where: 'mesh.replicator' }); this.armSelfForkRetry(wire, e); });
   }
   /** A move that failed keeps its mark (and its journal, if it got that far) and is tried again, so the refusal is loud and never silently ends. */
-  private armSelfForkRetry(wire: Buffer): void {
+  readonly #moveRetryPending = new Set<string>();
+  private armSelfForkRetry(wire: Buffer, cause?: unknown): void {
     if (this.#stopped) return;
-    this.#ctx.clock.setTimeout(() => { void this.resumeOne(wire).catch((e: unknown) => { reportFailure({ what: 'move this chat\'s newer lines into a second version (it is tried again)', cause: e, where: 'mesh.replicator' }); this.armSelfForkRetry(wire); }); }, 30_000);
+    const run = this.#ctx.runOf(wire);
+    // WHY a growing wait and a named notice (review 5, finding 5): a move that cannot finish (a full disk) was retried every 30 seconds for ever and the chat refused writes with only a line in a log. The wait now doubles
+    // up to half an hour, the chat's status says `stuck(self-fork-cannot-finish ...)` from the third failure until a move finishes, and writes stay refused by name.
+    const rk = wire.toString('hex'); if (this.#moveRetryPending.has(rk)) return; this.#moveRetryPending.add(rk); // one pending retry per chat
+    run.moveAttempts++; if (cause !== undefined) run.moveError = cause instanceof Error ? cause.message.slice(0, 80) : String(cause).slice(0, 80);
+    this.#ctx.bump('self-fork-retry');
+    const wait = Math.min(30_000 * 2 ** (run.moveAttempts - 1), 1_800_000);
+    this.#ctx.clock.setTimeout(() => { this.#moveRetryPending.delete(rk); void this.resumeOne(wire).catch((e: unknown) => { reportFailure({ what: 'move this chat\'s newer lines into a second version (it is tried again, later each time)', cause: e, where: 'mesh.replicator' }); this.armSelfForkRetry(wire, e); }); }, wait);
   }
   /** Pick the id of the second version: derived from the parting point, the chain value there and a token that carries the writer's HEAD (so another rollback with other lines gets another id) and a counter.
    *  A version with that id that already exists here is used only if it is EMPTY or its content is exactly my own lines up to its head; otherwise the counter moves on (review 4, F1). */
@@ -267,7 +275,7 @@ export class Replicator {
     j = { ...j, stage: 'done' };
     await writeFileAtomic(fs, this.journalPath(wire), Buffer.from(JSON.stringify(j)));
     this.#selfForks.push({ version: wire, from: j.p, movedTo: v2 });
-    run.selfForking = false;
+    run.selfForking = false; run.moveAttempts = 0; run.moveError = null;
     this.#ctx.bump('self-fork-done');
     this.#o.onSelfFork?.({ version: wire, from: j.p, movedTo: v2 });
   }
@@ -980,6 +988,7 @@ export class Replicator {
     const conflict = this.#directory.conflict?.(wire);
     if (conflict) return early('faulted', 'directory-conflict');
     // a chat whose newer lines are being moved into a second version, or whose move is journaled and unfinished, is never calm and says why, before any other reading of it (review 4, F2d)
+    if (run.selfForking && run.moveAttempts >= 3) return early('stuck', `self-fork-cannot-finish (${run.moveAttempts} tries; last: ${run.moveError ?? 'unknown'})`);
     if (run.selfForking) return early('refilling', 'self-fork-in-progress');
     // a copy contradicted by writer-signed lines of another history is KEPT and says what it waits for (the writer's self-fork announcement resolves it, selffork.ts); never a calm label
     if (run.fault === 'writer-signed-two-histories' || run.fault === 'unsigned-lines-contradicted') return early('diverged', `writer-two-histories (${run.fault}), waiting for the writer`);
