@@ -180,7 +180,7 @@ describe('an ask that must be made once is not lost behind another ask', () => {
 });
 
 describe('a stale fault and a writer that is briefly behind', () => {
-  it('the copy asks the writer for its signed head again after half a minute when the first answer was `gap` (the writer was behind it), so it is taken off the fault without waiting for the next hello', async () => {
+  it('the copy asks the writer for its signed head again by itself after half a minute when the first answer was `gap` (the writer was behind it), so it is taken off the fault without waiting for the next hello', async () => {
     w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-stale-gap');
     await world.create('A', V); await world.append('A', V, lineSet(6)); await world.settle();
     world.devs.A.rep.stop(); const keep = await textOf(world, 'B', V); const mine = await world.readAll('B', V);
@@ -196,7 +196,7 @@ describe('a stale fault and a writer that is briefly behind', () => {
     };
     claim(); await world.elapse(5_000, 1_000, true);
     expect((await world.devs.B.rep.status(V)).reason ?? '', 'still faulted after the first, unhelpful answer').toMatch(/writer-two-histories/);
-    await world.elapse(40_000, 5_000, true); claim(); await world.elapse(20_000, 5_000, true);   // the writer says the same again, half a minute later
+    await world.elapse(60_000, 5_000, true);                        // the writer says nothing more: the copy itself looks again after half a minute
     expect((await world.devs.B.rep.status(V)).reason ?? '').not.toMatch(/writer-two-histories/);
     expect(await textOf(world, 'B', V)).toEqual(keep);
   }, 300_000);

@@ -783,7 +783,7 @@ export class Replicator {
         if (wp && wh && wh.state === 'ok' && wh.lines === head.lines && wh.hash === head.hash && this.#ctx.clock.now() - (run.wantAt.get(`cs:${wp.hex}`) ?? -Infinity) >= STALE_ASK_REPEAT_MS) {
           // WHY every STALE_ASK_REPEAT_MS, not once per hello (seed 14938): the writer may be briefly BEHIND me when it is first asked (it answers `gap`); it then catches up, says the same thing again, and nothing asked a second
           // time until the next hello. One ask per half minute per writer and chat is bounded and loses no answer.
-          run.wantAt.set(`cs:${wp.hex}`, this.#ctx.clock.now()); this.#ctx.bump('stale-fault-asks-writer'); await this.want(wire, wp, { haveLines: head.lines - 1, restart: true }); // (exempt from the ask spacing: it has its own, above)
+          run.wantAt.set(`cs:${wp.hex}`, this.#ctx.clock.now()); this.#ctx.bump('stale-fault-asks-writer'); this.#ctx.clock.setTimeout(() => { if (run.fault && !this.#stopped) void this.reconsider(wire).catch((e: unknown) => reportFailure({ what: 'look at a copy under a stale fault again', cause: e, where: 'mesh.replicator' })); }, STALE_ASK_REPEAT_MS + 100); /* (nothing else would look again: the fault is quiet) */ await this.want(wire, wp, { haveLines: head.lines - 1, restart: true }); // (exempt from the ask spacing: it has its own, above)
         }
       }
       if (diverged) {
