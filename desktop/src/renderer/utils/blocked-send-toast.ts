@@ -11,13 +11,11 @@
 // followed him into other chats and sat over messages. Buttons follow his K-7 note: Dismiss leftmost (the strip
 // draws it), "Send anyway" the filled one on the right where a retry exists, otherwise the way to the card is.
 // Kept out of App.tsx, which is over its line budget.
-import type { ToastAction } from '../components/ui/Toast';
+// WHY no floating notice for a chat you are not in (Destin, wording pass: "we can drop the floating notice for
+// 'held back in another chat' on different chats"): the notice waits in that chat's own strip until he opens it.
 import type { ChatNotice } from '../state/chat-notice-store';
 import { pendingInteractionRefusalCopy, type SendBlockKind, type screenInputBlock } from '../state/pty-input-gate';
 import { focusChatCard, type CardRef } from './focus-chat-card';
-
-/** The short floating notice for a chat you are NOT looking at (its strip is not on screen). */
-export interface BlockedSendToast { message: string; durationMs: number; actions: ToastAction[] }
 
 /** The held-back sentence and buttons for the chat's strip. The caller adds `stillTrue`. */
 export function blockedSendNotice(
@@ -41,16 +39,5 @@ export function blockedSendNotice(
     actions: retry
       ? [forward, { label: 'Send anyway', primary: true, onClick: () => { io.dismiss(); retry(); } }]
       : [{ ...forward, primary: true }],
-  };
-}
-
-/** Held back in a chat that is not on screen: say which chat, so a background refusal is never invisible. */
-export function blockedSendFloating(chatName: string | undefined): BlockedSendToast {
-  return {
-    message: chatName
-      ? `Claude Code is waiting on something in "${chatName}" — answer it first.`
-      : 'Claude Code is waiting on something in another chat — answer it first.',
-    durationMs: 8000,
-    actions: [],
   };
 }

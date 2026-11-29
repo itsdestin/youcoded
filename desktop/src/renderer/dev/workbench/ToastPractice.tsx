@@ -12,7 +12,6 @@ import { announceSessionLost } from '../../utils/session-lost-notice';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 import { NOTICE_CATALOGUE } from './notice-catalogue';
 import { showChatNotice, type ChatNotice } from '../../state/chat-notice-store';
-import { blockedSendFloating } from '../../utils/blocked-send-toast';
 import { pendingInteractionRefusalCopy } from '../../state/pty-input-gate';
 
 // Waiting-notice deck round 4: the per-chat strip above the message box, with each kind's real words (`?strip=<which>`).
@@ -51,9 +50,6 @@ export default function ToastPractice() {
       setShown(true); return;
     }
     const strip = new URLSearchParams(location.search).get('strip');
-    // Held back in a chat you are NOT looking at (`?toast=held-elsewhere`): the short floating notice that names the other chat,
-    // built by the app's own function so the words cannot drift (waiting-notice T1).
-    if (which === 'held-elsewhere') { const f = blockedSendFloating('Research notes'); announce(f.message, { durationMs: 60_000 }); setShown(true); return; }
     if (strip && STRIPS[strip]) { showChatNotice('wb-1', STRIPS[strip]); setShown(true); return; }
     // K-7 (needs you, app-wide): stays until closed, outlined Dismiss left, its own button filled right (`?toast=k7:<id>`).
     const heads = which?.startsWith('k7:') ? NOTICE_CATALOGUE.find((n) => n.id === which.slice(3)) : undefined;

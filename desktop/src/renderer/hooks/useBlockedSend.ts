@@ -10,21 +10,15 @@ import type { SessionChatState } from '../state/chat-types';
 import { useChatStore } from '../state/chat-context';
 import { sendBlock, pendingCardRef } from '../state/pty-input-gate';
 import { clearChatNotice, showChatNotice } from '../state/chat-notice-store';
-import { blockedSendNotice, blockedSendFloating, type BlockedSendToast } from '../utils/blocked-send-toast';
+import { blockedSendNotice } from '../utils/blocked-send-toast';
 
 export type SendBlock = NonNullable<ReturnType<typeof sendBlock>>;
 
 interface Io {
-  /** Shows the short floating notice for a chat that is not on screen (null clears it). */
-  showToast: (toast: BlockedSendToast | null) => void;
   /** Switches a session to terminal view. */
   openTerminal: (sessionId: string) => void;
   /** The current chat state, read at the moment of the send. */
   chatState: { current: Map<string, SessionChatState> };
-  /** Is this chat the one whose message box is on screen right now? Default: yes. */
-  isChatVisible?: (sessionId: string) => boolean;
-  /** The chat's name, for the floating notice about a chat you are not in. */
-  chatName?: (sessionId: string) => string | undefined;
 }
 
 export function useBlockedSend(io: Io) {
@@ -35,7 +29,7 @@ export function useBlockedSend(io: Io) {
 
   /** The refusal notice for `block` in that chat's strip; `retry` (InputBar's sends) adds Send anyway. */
   const showBlockedSend = useCallback((sid: string, block: SendBlock, retry?: () => void) => {
-    const { showToast, openTerminal, chatState, isChatVisible, chatName } = ioRef.current;
+    const { openTerminal, chatState } = ioRef.current;
     const notice = blockedSendNotice(block, pendingCardRef(chatState.current.get(sid)), {
       dismiss: () => clearChatNotice(sid, 'held'), retry,
       openTerminal: () => openTerminal(sid),
@@ -48,9 +42,7 @@ export function useBlockedSend(io: Io) {
       // Only a host that reads terminal text itself needs the 1 s re-check (see ChatNotice.recheckEverySecond).
       recheckEverySecond: true,
     });
-    // WHY also a floating notice when that chat is not on screen (review 1, S3): its strip is invisible until
-    // he switches there, and a refused background write must never be silent.
-    if (isChatVisible && !isChatVisible(sid)) showToast(blockedSendFloating(chatName?.(sid)));
+    // WHY no floating notice when that chat is not on screen (Destin, wording pass): it waits in that chat's strip.
   }, [store]);
 
   /** True (and the notice shown) when a send to `sid` must not happen now. */

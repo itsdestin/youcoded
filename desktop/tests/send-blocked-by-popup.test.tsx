@@ -130,27 +130,29 @@ import { renderHook } from '@testing-library/react';
 import { useBlockedSend } from '../src/renderer/hooks/useBlockedSend';
 import { ChatNoticeStrip } from '../src/renderer/components/ChatNoticeStrip';
 import { getChatNotice, clearChatNotice } from '../src/renderer/state/chat-notice-store';
+import { getFloatingNotices } from '../src/renderer/state/floating-notices';
+// How many floating notices are up (the quick slot plus the ones that stay).
+const announced = () => { const f = getFloatingNotices(); return (f.routine ? 1 : 0) + f.needsYou.length; };
 
 describe('held back, shown in the strip', () => {
   const POPUP_BLOCK: InputBlock = { kind: 'popup', heading: 'Switch model?' };
-  const setup = (visible: (sid: string) => boolean = () => true) => {
+  const setup = () => {
     (window as any).claude = { capabilities: { ...REMOTE_SCREEN_CAPABILITIES, sessionRecord: true } };
     (window as any).matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
-    const showToast = vi.fn();
     const chatState = { current: new Map() };
-    const hook = renderHook(() => useBlockedSend({ showToast, openTerminal: vi.fn(), chatState, isChatVisible: visible, chatName: () => 'Taxes' }),
+    const hook = renderHook(() => useBlockedSend({ openTerminal: vi.fn(), chatState }),
       { wrapper: ({ children }) => <ChatProvider>{children}</ChatProvider> });
-    return { ...hook, showToast };
+    return { ...hook, announced };
   };
   afterEach(() => { cleanup(); clearScreenInputBlocks(); clearChatNotice('c1'); clearChatNotice('c2'); delete (window as any).claude; });
 
   it('goes to the strip of the chat it belongs to and not to the floating toast', () => {
-    const { result, showToast } = setup();
+    const { result, announced } = setup();
     setScreenInputBlock('c1', POPUP_BLOCK);
     expect(result.current.notifyIfPtyBlocked('c1')).toBe(true);
     expect(getChatNotice('c1')).toMatchObject({ key: 'held', tone: 'warn', text: 'Claude Code is waiting on something — answer it first.' });
     expect(getChatNotice('c2')).toBeUndefined();
-    expect(showToast).not.toHaveBeenCalled();
+    expect(announced()).toBe(0);
   });
 
   it('leaves by itself once the pop-up is gone, without any send', () => {
@@ -175,12 +177,12 @@ describe('held back, shown in the strip', () => {
     expect(getChatNotice('c1')).toBeUndefined();
   });
 
-  it('a chat that is not on screen gets its strip AND a short floating notice naming it', () => {
-    const { result, showToast } = setup((sid) => sid !== 'c2');
+  // Destin, wording pass: "we can drop the floating notice for 'held back in another chat' on different chats".
+  it('a chat that is not on screen gets only its strip, no floating notice', () => {
+    const { result, announced } = setup();
     setScreenInputBlock('c2', POPUP_BLOCK);
     result.current.notifyIfPtyBlocked('c2');
     expect(getChatNotice('c2')).toBeDefined();
-    expect(showToast).toHaveBeenCalledTimes(1);
-    expect(showToast.mock.calls[0][0].message).toContain('"Taxes"');
+    expect(announced()).toBe(0);
   });
 });
