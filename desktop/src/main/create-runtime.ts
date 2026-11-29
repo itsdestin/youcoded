@@ -8,6 +8,7 @@
 // (main/platform.ts), and the profile folder / app version arrive as plain values.
 // tests/create-runtime.test.ts proves nothing reachable from this file imports Electron.
 import type { ToolServices } from './harness/tools/types';
+import { createNamingIdentity } from './naming-identity';
 import { returnToApp } from './headless/host-bridge';
 import fs from 'fs';
 import path from 'path';
@@ -528,12 +529,10 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // Store identity for a live session, or null when it is not knowable yet.
   // Native ids are identity-mapped into sessionIdMap; a CC session only
   // becomes identifiable once a hook event has told us its Claude id.
-  const namingIdentity = (sessionId: string): { provider: string; storeId: string } | null => {
-    const resolved = sessionState.sessionIdMap.get(sessionId) || sessionId;
-    if (nativeHost.isNativeSessionId(resolved)) return { provider: 'native', storeId: resolved };
-    if (sessionState.sessionIdMap.has(sessionId)) return { provider: 'claude', storeId: resolved };
-    return null;
-  };
+  // WHY isNative (live, in memory) and not isNativeSessionId (hitch audit 2026-11-29): the namer asks this on every
+  // streamed event, and isNativeSessionId walks the whole native sessions folder for every Claude Code id
+  // (naming-identity.ts has the measurement).
+  const namingIdentity = createNamingIdentity({ sessionIdMap: sessionState.sessionIdMap, isLiveNative: (id) => nativeHost.isNative(id) });
 
   // Serialize local title projections with manual renames. This is NOT the
   // cross-process sidecar lock: no filesystem lock is held across store awaits.
