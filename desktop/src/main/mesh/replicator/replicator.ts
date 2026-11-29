@@ -38,7 +38,7 @@ import { unhex } from '../store/chain';
 import { realFs, type Fs } from '../store/fsio';
 import { FrameReject, type LinkFrame } from '../link';
 import { reportFailure } from '../../report-failure';
-import { ByteBudget, CLAIM_ABSOLUTE_MS, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, INTRO_PERIOD_MS, WRITER_ALONE_MS, MAX_HOLDS_PER_SECOND, MAX_INTRO_ASKS_PER_PERIOD, MAX_PEER_HEADS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, WANTS_IN_PER_SECOND, WANTS_IN_BURST, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST, MAX_RECOVER_PER_START } from './budget';
+import { ByteBudget, CLAIM_ABSOLUTE_MS, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, INTRO_PERIOD_MS, WRITER_ALONE_MS, MAX_HOLDS_PER_SECOND, MAX_INTRO_ASKS_PER_PERIOD, MAX_PEER_HEADS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, WANTS_IN_PER_SECOND, WANTS_IN_BURST, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST, MAX_RECOVER_PER_START, MAX_WRITER_BYTES } from './budget';
 import { compareHeads, type HeadView, type MineAtTheirs } from './compare';
 import { chatGroup, hex8, realClock, repairFrom, type Clock, type PeerAck, type PeerInfo, type RepCtx, type ReplicatorLink, type SourceRefill, type VersionStatus, type VRun } from './ctx';
 import { InterimDirectory, type ReplicatorCrypto, type VersionDescriptor, type VersionDirectory } from './directory';
@@ -86,6 +86,8 @@ export interface ReplicatorOptions {
   onSelfFork?: (e: { version: Buffer; from: number; movedTo: Buffer }) => void;
   /** A queued step that has not finished after this many REAL milliseconds is given up as `stuck(store-call-blocked)` (default 120 s). Real time on purpose: it measures a call that never answers, not virtual time. */
   stepLimitMs?: number;
+  /** Bytes of lines this process will take in for the versions one other device writes (review 5, finding 6); default `MAX_WRITER_BYTES`. */
+  writerBytesBudget?: number;
 }
 
 const newRun = (): VRun => ({ selfForking: false, rounds: [], ownNote: null, discounted: null, stuck: null, diverged: null, retiredRecopy: false, refill: null, pull: null, seenRejected: 0, lastHead: { lines: 0, incarnation: 0 }, recopies: 0, rewanted: new Set(), stall: null, pushedThrough: null, pushing: false, skip: new Set(), fault: null, caughtUp: false, serveWait: false, incarnationSeen: null, wantAt: new Map(), askHave: new Map(), moveAttempts: 0, moveError: null, parentAskAt: null, parentAskLines: null, unavailable: new Set(), unavailableRounds: 0, ownPending: null, evidence: false });
@@ -131,6 +133,7 @@ export class Replicator {
     this.#ctx = {
       store: o.store, link: o.link, crypto: o.crypto, directory, heads: new SignedHeads(fs, o.dir), ids: new IdMap(probe), clock, setId: o.setId,
       holds: new RateLimiter(MAX_HOLDS_PER_SECOND, () => clock.now()), pushRate: new RateLimiter(PUSH_RATE_PER_SECOND, () => clock.now()),
+      writerBytes: new Map(), writerBytesBudget: o.writerBytesBudget ?? MAX_WRITER_BYTES,
       readBytes: new ByteBudget(READ_BUFFER_BUDGET_BYTES), reassemblyBytes: new ByteBudget(REASSEMBLY_BUDGET_BYTES), sourceRefill: o.sourceRefill,
       peers: new Map(), runs: new Map(), counters: new Map(), reasm: new Map(), sessions: new Map(),
       run: (wire, fn) => self.queue(wire, fn),
@@ -398,7 +401,7 @@ export class Replicator {
     await this.resumeSelfForks();
     await this.scanOrphans().catch((e: unknown) => reportFailure({ what: 'look for chat copies the sync no longer knows', cause: e, where: 'mesh.replicator' }));
     for (const wire of this.#directory.list()) void this.resolveSelfFork(wire).catch((e: unknown) => reportFailure({ what: 'resolve a version that was contradicted', cause: e, where: 'mesh.replicator' }));
-    this.#directory.onChange((wire) => { void this.adopt(wire).catch((e: unknown) => reportFailure({ what: 'start copying a new chat version', cause: e, where: 'mesh.replicator' })); });
+    this.#directory.onChange((wire) => { this.#orphanTaughtAgain(wire); void this.adopt(wire).catch((e: unknown) => reportFailure({ what: 'start copying a new chat version', cause: e, where: 'mesh.replicator' })); });
     this.hello();
     this.armScrub();
     this.askHeads();
@@ -431,11 +434,16 @@ export class Replicator {
     if (found.length === 0) return;
     for (const f of found) { this.#ctx.bump('orphan-store-versions'); if (!f.anc) this.#ctx.bump('orphan-unrecoverable'); }
     for (const f of found) if (f.anc) this.#unlisted.set(f.x.toString('hex'), f.anc.toString('hex'));
+    for (const f of found) this.#orphanIds.add(f.x.toString('hex')); this.#reserveForOrphans();
     reportFailure({ what: `${found.length} chat ${found.length === 1 ? 'copy' : 'copies'} in the store ${found.length === 1 ? 'is' : 'are'} not known to the sync any more (the announcement was lost with a restored folder); ${found.length === 1 ? 'it is' : 'they are'} being listed again as ${found.length === 1 ? 'a version' : 'versions'} of this device's own`, where: 'mesh.replicator' });
     void (async () => { let made = 0; for (const f of found) { if (!f.anc || this.#stopped) continue; if (made >= MAX_RECOVER_PER_START) break; made++; await this.recoverOrphan(f.x, f.anc, f.chatId, f.runtime).catch((e: unknown) => { this.#ctx.bump('orphan-recovery-failed'); reportFailure({ what: 'list a chat copy that the sync lost track of again (it is tried again at the next start)', cause: e, where: 'mesh.replicator' }); }); } })();
   }
   /** Copies of chats found in this device's store that no version lists, by the known chat (ancestor wire id, hex) they belong to; entries leave when the copy is represented. */
   readonly #unlisted = new Map<string, string>();
+  /** Every store copy found at start that no announcement explains: held against the other devices' allowance until an announcement for it is taught again (or it is listed again by recovery). */
+  readonly #orphanIds = new Set<string>();
+  #reserveForOrphans(): void { (this.#directory as InterimDirectory).setReserved?.(this.#orphanIds.size, (wire) => { for (let n = 0; n <= MAX_INCARNATIONS; n++) if (this.#orphanIds.has(incarnationId(wire, n).toString('hex'))) return true; return false; }); }
+  #orphanTaughtAgain(wire: Buffer): void { let any = false; for (let n = 0; n <= MAX_INCARNATIONS; n++) if (this.#orphanIds.delete(incarnationId(wire, n).toString('hex'))) any = true; if (any) this.#reserveForOrphans(); }
   unlistedCopies(): Array<{ copy: string; chat: string }> { return [...this.#unlisted.entries()].map(([copy, chat]) => ({ copy, chat })); }
   private async recoverOrphan(x: Buffer, anc: Buffer, chatId: string | null, runtime: string | null): Promise<void> {
     const store = this.#o.store; const xk = x.toString('hex');
@@ -465,7 +473,7 @@ export class Replicator {
       }
       const h3 = await store.head(wv.local); await this.saveOwnHead(W, h3.lines, h3.hash);
     }, { hold: true });
-    this.#unlisted.delete(xk); this.#ctx.bump('orphan-recovered');
+    this.#unlisted.delete(xk); this.#orphanIds.delete(xk); this.#reserveForOrphans(); this.#ctx.bump('orphan-recovered');
     void pushNew(this.#ctx, W).catch((e: unknown) => reportFailure({ what: 'send the lines of a recovered chat copy to the other devices', cause: e, where: 'mesh.replicator' }));
   }
   /** Review 1, F9: the store finds rot past its scrub mark only when something reads it. One slice of one version is scrubbed per tick (round robin, 4 MiB at most), so a copy that rots at rest is found while peers still hold the lines. */

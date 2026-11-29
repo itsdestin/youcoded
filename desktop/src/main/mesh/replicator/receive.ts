@@ -164,8 +164,12 @@ async function applyLines(ctx: RepCtx, peer: PeerInfo, b: LinesBody, lines: Buff
   }
   // 6. append, and every outcome of it
   let res: AppendResult;
+  // WHY (review 5, finding 6): what one other device may write into its versions here is bounded in bytes, not only in versions
+  const wkey = desc.writer.toString('hex'); const newBytes = lines.reduce((n, l) => n + l.length, 0); const usedBytes = ctx.writerBytes.get(wkey) ?? 0;
+  if (!iAmWriter && usedBytes + newBytes > ctx.writerBytesBudget) { ctx.bump('writer-bytes-over-budget'); run.stuck = 'writer-over-byte-budget'; return; }
   try { res = await ctx.store.append(v.local, 0, b.from, lines); } catch (e) { await storeFailed(ctx, peer, wire, e, b.from); return; }
   if (res === 'ok') {
+    if (!iAmWriter) ctx.writerBytes.set(wkey, usedBytes + newBytes);
     const wasDiverged = run.diverged !== null; // (a divergence is chased to its end below, review 4, F6)
     run.diverged = null; run.stuck = null; run.retiredRecopy = false; run.unavailable.clear(); run.unavailableRounds = 0;
     // the sender holds at least what the writer signed in this batch (a signed statement, not a bare claim), so its entry is at least that

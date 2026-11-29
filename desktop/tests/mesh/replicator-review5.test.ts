@@ -3,14 +3,16 @@ import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
-import { repWorld, wireId, lineSet, CHAT, type World } from './replicator-world';
-import { KIND_LINES, KIND_NAK, KIND_WANT, KIND_HEADS, GROUP_LIVE, headMessage, headsBodyOf, linesBody, nakBodyOf, parseWantBody, wantBodyOf } from '../../src/main/mesh/replicator/wire';
+import { repWorld, wireId, lineSet, line, CHAT, type World } from './replicator-world';
+import { KIND_INTRO, KIND_LINES, KIND_NAK, KIND_WANT, KIND_HEADS, GROUP_LIVE, headMessage, headsBodyOf, introBodyOf, introMessage, linesBody, nakBodyOf, parseWantBody, wantBodyOf } from '../../src/main/mesh/replicator/wire';
 import { chainStep, unhex } from '../../src/main/mesh/store/chain';
 import { defaultChainSeeds } from '../../src/main/mesh/store';
 import { SignedHeads } from '../../src/main/mesh/replicator/signed-heads';
 import { realFs } from '../../src/main/mesh/store/fsio';
 import { signWith } from '../../src/main/mesh/crypto/identity';
 import { StoreError } from '../../src/main/mesh/store';
+import { deriveRootId } from '../../src/main/mesh/replicator/directory';
+import { MAX_ANNOUNCED_PER_DEVICE } from '../../src/main/mesh/replicator/budget';
 
 let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
@@ -109,6 +111,46 @@ describe('a second version whose announcement every holder lost is recovered, no
     const st = await world.devs.B.rep.status(V); const done = world.devs.B.rep.counters()['orphan-recovered'] ?? 0;
     expect(world.devs.B.rep.counters()['orphan-store-versions'] ?? 0).toBeGreaterThanOrEqual(1);
     expect(st.unlistedCopies !== undefined || done > 0, 'the status carries the count of unlisted copies, or the copy is already recovered').toBe(true);
+  }, 900_000);
+});
+
+describe('what a hostile device may cost this device in disk', () => {
+  it('what one other device writes into its versions here is bounded in bytes: past the budget a batch is refused by name and the copy stays where it was', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, writerBytesBudget: 40_000 }); const world = w; const V = wireId('r5-bytes');
+    await world.create('B', V);
+    for (let i = 0; i < 12; i++) await world.append('B', V, [line('z'.repeat(10_000), i)]);
+    await world.settle(60_000);
+    const have = (await world.readAll('A', V)).length;
+    expect(have, 'lines A took in before the budget ran out').toBeLessThan(12);
+    expect(world.devs.A.rep.counters()['writer-bytes-over-budget'] ?? 0).toBeGreaterThan(0);
+    expect((await world.devs.A.rep.status(V)).state).not.toBe('in-sync');
+  }, 300_000);
+
+
+  it('the allowance of announced versions per device does not start again from nothing when the replicator folder is wiped: the copies it left in the store are held against the allowance', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w;
+    const sent: Array<ReturnType<typeof introBodyOf>> = [];
+    const flood = async (from: number, n: number, tag: string, again?: typeof sent): Promise<void> => {
+      if (again) { for (let i = 0; i < again.length; i++) { world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_INTRO, body: again[i] }); if (i % 100 === 99) await world.settle(60_000); } await world.settle(60_000); return; }
+      for (let i = from; i < from + n; i++) {
+        const d = { version: deriveRootId(world.setId, `${tag}-${i}`, world.ids.B.deviceId, randomBytes(16)), chatId: `${tag}-${i}`, runtime: 'claude-code' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: world.ids.B.deviceId };
+        const body = introBodyOf({ ...d, sig: signWith(world.ids.B, introMessage(d)) }); if (tag === 'one') sent.push(body);
+        world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_INTRO, body });
+        if (i % 100 === 99) await world.settle(60_000);
+      }
+      await world.settle(60_000);
+    };
+    await flood(0, MAX_ANNOUNCED_PER_DEVICE, 'one');
+    expect(world.devs.A.rep.versions().length).toBe(MAX_ANNOUNCED_PER_DEVICE);
+    await down(world, 'A'); fs.rmSync(nodePath.join(world.dirs.A, 'replicator'), { recursive: true, force: true });       // the folder is wiped, the store keeps what the device wrote there
+    const dev = await world.restart('A'); void dev;
+    expect((await world.devs.A.store.listVersions()).length, 'the store still holds the copies').toBeGreaterThan(MAX_ANNOUNCED_PER_DEVICE / 2);
+    await flood(MAX_ANNOUNCED_PER_DEVICE, 200, 'two');
+    expect(world.devs.A.rep.versions().length, 'announced versions known after the wipe and a second flood').toBeLessThan(100);
+    expect(world.devs.A.rep.counters()['intro-over-budget'] ?? 0).toBeGreaterThanOrEqual(100);
+    // the announcements the device made BEFORE the wipe, taught again (as honest peers do), are taken: their folders are already on this disk and cost nothing new
+    await flood(0, 0, 'one', sent);
+    expect(world.devs.A.rep.versions().length, 'the old announcements are known again').toBeGreaterThanOrEqual(MAX_ANNOUNCED_PER_DEVICE * 0.9);
   }, 900_000);
 });
 

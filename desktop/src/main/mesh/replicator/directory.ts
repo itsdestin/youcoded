@@ -59,6 +59,10 @@ export class InterimDirectory implements VersionDirectory {
   readonly #conflicts = new Map<string, string>();
   /** versions announced to me by each OTHER device (hex of the device id), for the per-device budget */
   readonly #announced = new Map<string, number>();
+  /** Copies in this device's store that no announcement explains (set at start by the replicator): they are held against every other device's allowance, so a wiped replicator folder does not give a device a second allowance on top of what it already wrote here (review 5, finding 6). */
+  #reserved = 0; #covered: ((wire: Buffer) => boolean) | null = null;
+  /** `covered(wire)`: this version's folder is already in the store (an announcement being taught again costs no new disk, so the allowance does not hold it back). */
+  setReserved(n: number, covered?: (wire: Buffer) => boolean): void { this.#reserved = Math.max(0, n); if (covered) this.#covered = covered; }
   #cbs: Array<(wire: Buffer) => void> = [];
   constructor(private readonly fs: Fs, private readonly dir: string, private readonly crypto: ReplicatorCrypto, private readonly opts: DirectoryOptions) {}
   private count(b: IntroBody): void { if (b.writer.equals(this.crypto.self)) return; const k = b.writer.toString('hex'); this.#announced.set(k, (this.#announced.get(k) ?? 0) + 1); }
@@ -141,7 +145,7 @@ export class InterimDirectory implements VersionDirectory {
       return 'conflict';
     }
     // the per-device budget (review 4, F7): checked before anything is kept or written, in the same synchronous stretch as the first-wins decision
-    if (!b.writer.equals(this.crypto.self) && (this.#announced.get(b.writer.toString('hex')) ?? 0) >= MAX_ANNOUNCED_PER_DEVICE) return 'over-budget';
+    if (!b.writer.equals(this.crypto.self) && !(this.#covered?.(b.version) ?? false) && (this.#announced.get(b.writer.toString('hex')) ?? 0) + this.#reserved >= MAX_ANNOUNCED_PER_DEVICE) return 'over-budget';
     this.#byWire.set(key, b); this.count(b);
     await this.saveIntro(b);
     for (const cb of this.#cbs) cb(b.version);

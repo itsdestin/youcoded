@@ -109,6 +109,9 @@ export interface RepCtx {
   clock: Clock;
   setId: Buffer;
   holds: RateLimiter;
+  /** Bytes of lines taken in this run per writer device (hex), and the most one writer may have (review 5, finding 6). */
+  writerBytes: Map<string, number>;
+  writerBytesBudget: number;
   /** The writer's live push has its own, wider limit: a reply of 50 lines must reach the other devices within seconds, while bulk catch-up is held to a few frames a second. */
   pushRate: RateLimiter;
   readBytes: ByteBudget;
