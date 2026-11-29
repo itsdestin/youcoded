@@ -12,3 +12,15 @@ export function compileCacheDir(env: NodeJS.ProcessEnv = process.env, platform: 
   if (platform === 'darwin') return path.join(home, 'Library', 'Caches', 'YouCoded', 'compile-cache');
   return path.join(env.XDG_CACHE_HOME || path.join(home, '.cache'), 'youcoded', 'compile-cache');
 }
+
+/**
+ * Write what the compile cache gathered so far to disk, now. WHY (desktop lane, 2026-11-29): Node writes the cache
+ * only when its process exits normally, and Electron's quit (and a phone killing the backend) skips that, so the
+ * first version built the cache on every launch and never reused it: launch got ~0.1 s SLOWER. Called once the
+ * startup code has loaded; a no-op when nothing new was compiled or the cache is off.
+ */
+export function saveCompileCache(): void {
+  try {
+    (require('module') as { flushCompileCache?: () => void }).flushCompileCache?.();
+  } catch { /* benign: an unsaved cache only means the next launch compiles again, as it did before the cache */ }
+}

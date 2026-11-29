@@ -14,7 +14,7 @@ function runBootstrap(env: Record<string, string>) {
   const fakeRequire = (id: string) => {
     order.push(id);
     if (id === 'module') return { enableCompileCache: (dir: string) => order.push(`cache:${dir}`) };
-    if (id === './compile-cache-dir') return { compileCacheDir: () => '/cache-dir' };
+    if (id === './compile-cache-dir') return { compileCacheDir: () => '/cache-dir', saveCompileCache: () => order.push('saved') };
     return {};
   };
   vm.runInNewContext(compiled, { process: { env }, require: fakeRequire });
@@ -26,6 +26,11 @@ describe('compiled-code cache', () => {
     const order = runBootstrap({});
     expect(order).toContain('cache:/cache-dir');
     expect(order.indexOf('cache:/cache-dir')).toBeLessThan(order.indexOf('./main'));
+  });
+
+  it('is saved to disk right after the startup code loads, not left for an exit Electron skips', () => {
+    const order = runBootstrap({});
+    expect(order.lastIndexOf('saved')).toBeGreaterThan(order.indexOf('./main'));
   });
 
   it('YOUCODED_COMPILE_CACHE=0 leaves it off and the app still loads', () => {

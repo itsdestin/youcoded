@@ -61,6 +61,10 @@ process.on('unhandledRejection', (reason) => console.error('[headless] unhandled
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- loaded after the shim on purpose
 const { bootHeadless } = require('./headless-boot') as typeof import('./headless-boot');
 bootHeadless({ port, token }).then(({ stop }) => {
+  // The backend's startup code has compiled by now: save it for the next launch (a phone often kills the backend
+  // rather than letting it exit, and Node only saves on a normal exit — compile-cache-dir.ts).
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- same lazy style as the requires above
+  (require('../compile-cache-dir') as typeof import('../compile-cache-dir')).saveCompileCache();
   const shutdown = () => { void stop().finally(() => process.exit(0)); };
   process.on('SIGTERM', shutdown);
   process.on('SIGINT', shutdown);
