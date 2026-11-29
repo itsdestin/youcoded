@@ -27,7 +27,7 @@ export const realClock: Clock = {
 /** `faulted`: a sticky named fault that only an operator-level decision clears (the writer signed two histories, or two announcements disagree). `peer-repairing`, `stale` and `uncomparable`:
  *  states in which `in-sync` would claim more than this device knows (review 1, F7). */
 type VState = 'unknown' | 'comparing' | 'in-sync' | 'pulling' | 'serving' | 'refilling' | 'diverged' | 'retired-recopy' | 'stuck' | 'faulted' | 'peer-repairing' | 'stale' | 'uncomparable';
-export interface VersionStatus { state: VState; reason: string | null; lines: number; incarnation: number }
+export interface VersionStatus { state: VState; reason: string | null; lines: number; incarnation: number; /** Copies of this chat that sit in this device's store but are listed nowhere (an announcement was lost); present only while there are some (review 5, finding 2). */ unlistedCopies?: number }
 
 /** A signed statement a holder made about a version, in the shape of an eviction proof's ack (the store's `EvictionProof.acks`). */
 /** A signed statement a holder made about a version (the shape of an eviction proof's ack), with what this device knows about WHEN.

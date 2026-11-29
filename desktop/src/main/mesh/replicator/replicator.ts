@@ -38,7 +38,7 @@ import { unhex } from '../store/chain';
 import { realFs, type Fs } from '../store/fsio';
 import { FrameReject, type LinkFrame } from '../link';
 import { reportFailure } from '../../report-failure';
-import { ByteBudget, CLAIM_ABSOLUTE_MS, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, INTRO_PERIOD_MS, WRITER_ALONE_MS, MAX_HOLDS_PER_SECOND, MAX_INTRO_ASKS_PER_PERIOD, MAX_PEER_HEADS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, WANTS_IN_PER_SECOND, WANTS_IN_BURST, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST } from './budget';
+import { ByteBudget, CLAIM_ABSOLUTE_MS, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, INTRO_PERIOD_MS, WRITER_ALONE_MS, MAX_HOLDS_PER_SECOND, MAX_INTRO_ASKS_PER_PERIOD, MAX_PEER_HEADS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, WANTS_IN_PER_SECOND, WANTS_IN_BURST, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST, MAX_RECOVER_PER_START } from './budget';
 import { compareHeads, type HeadView, type MineAtTheirs } from './compare';
 import { chatGroup, hex8, realClock, repairFrom, type Clock, type PeerAck, type PeerInfo, type RepCtx, type ReplicatorLink, type SourceRefill, type VersionStatus, type VRun } from './ctx';
 import { InterimDirectory, type ReplicatorCrypto, type VersionDescriptor, type VersionDirectory } from './directory';
@@ -396,20 +396,69 @@ export class Replicator {
     this.askHeads();
     this.armGate();
   }
-  /** WHY (review 4 gap round, seed 202277): the announcement of a second version lives only in the replicator's own folder. When every device that held it had that folder put back (or the whole profile),
-   *  the lines of the second version are still on disk in a device's store, under a folder no one can name any more, and nothing said so: the chat looked as if those lines had never existed. This looks, once per start,
-   *  for store copies that are a fork of a version the sync knows but are not themselves known, counts them (`orphan-store-versions`) and says so. Nothing is changed or deleted: without the writer's announcement
-   *  (its token) the copy cannot be given its wire id again, so it can only be named, never silently adopted. */
+  /** WHY (review 4 gap round, seed 202277; review 5, finding 2): the announcement of a second version lives only in the replicator's own folder. When every device that held it had that folder put back (or the
+   *  whole profile), the lines of the second version are still on disk in a device's store, under a folder no one can name any more, and the chat looked as if those lines had never existed. Counting them was not
+   *  enough: the user had been told "saved". At start this finds store copies that are a fork of a version the sync knows but are not themselves known, and RECOVERS each one: this device announces a NEW version
+   *  of its own (token `<this device>:recovered:<the copy's folder id>`) forked from the nearest known ancestor at the point where the copy and the ancestor's current copy part, and copies the lines into it
+   *  locally, so every device lists those lines again, as a version written by THIS device. Nothing is claimed on the lost writer's behalf: the lines are carried as this device's copy (verified when they arrived,
+   *  re-verified by the store on every read), and what is lost is only the proof that the original writer signed them, which is not used to show them.
+   *  IDEMPOTENT: the token is derived from the copy's folder id, so a restart derives the same version id (the announcement and the copy are resumed, never repeated); a copy whose lines already sit, with the same
+   *  chain value, in any version this device lists (including a recovered version another device announced and I have pulled) is "represented" and is left alone. Two holders of the same copy that recover
+   *  before hearing each other make at most one version each (bounded by the holders, not by restarts). A hostile device cannot use this: it only acts on MY store, and every announcement counts like any other.
+   *  At most MAX_RECOVER_PER_START per start; the rest stay counted (`unlistedCopies`, and in the chat's status) until the next start. A copy with no known ancestor (a root whose announcement is gone everywhere)
+   *  cannot be attached to any chat: it is counted and reported, nothing else. */
   private async scanOrphans(): Promise<void> {
-    const listed = [...(await storeListingOnce(this.#o.store)).values()];
-    if (listed.length === 0) return;
-    const known = new Set<string>();
-    for (const w of this.#directory.list()) for (let n = 0; n <= MAX_INCARNATIONS; n++) known.add(incarnationId(w, n).toString('hex'));
-    let orphans = 0;
-    for (const x of listed) if (x.parent && known.has(x.parent.toString('hex')) && !known.has(x.version.toString('hex'))) orphans++;
-    if (orphans === 0) return;
-    for (let i = 0; i < orphans; i++) this.#ctx.bump('orphan-store-versions');
-    reportFailure({ what: `${orphans} chat ${orphans === 1 ? 'copy' : 'copies'} in the store ${orphans === 1 ? 'is' : 'are'} not known to the sync any more (the announcement was lost with a restored folder); kept as ${orphans === 1 ? 'it is' : 'they are'}`, where: 'mesh.replicator' });
+    const listing = await storeListingOnce(this.#o.store);
+    if (listing.size === 0) return;
+    const known = new Map<string, Buffer>();
+    for (const w of this.#directory.list()) for (let n = 0; n <= MAX_INCARNATIONS; n++) known.set(incarnationId(w, n).toString('hex'), w);
+    const found: Array<{ x: Buffer; chatId: string | null; runtime: string | null; anc: Buffer | null }> = [];
+    for (const e of listing.values()) {
+      const x = e as { version: Buffer; chatId: string | null; runtime?: string | null; parent: Buffer | null };
+      if (known.has(x.version.toString('hex'))) continue;
+      let anc: Buffer | null = null; let cur: Buffer | null = x.parent;
+      for (let hop = 0; cur && hop < 8; hop++) { const w = known.get(cur.toString('hex')); if (w) { anc = w; break; } cur = listing.get(cur.toString('hex'))?.parent ?? null; }
+      found.push({ x: x.version, chatId: x.chatId, runtime: x.runtime ?? null, anc });
+    }
+    if (found.length === 0) return;
+    for (const f of found) { this.#ctx.bump('orphan-store-versions'); if (!f.anc) this.#ctx.bump('orphan-unrecoverable'); }
+    for (const f of found) if (f.anc) this.#unlisted.set(f.x.toString('hex'), f.anc.toString('hex'));
+    reportFailure({ what: `${found.length} chat ${found.length === 1 ? 'copy' : 'copies'} in the store ${found.length === 1 ? 'is' : 'are'} not known to the sync any more (the announcement was lost with a restored folder); ${found.length === 1 ? 'it is' : 'they are'} being listed again as ${found.length === 1 ? 'a version' : 'versions'} of this device's own`, where: 'mesh.replicator' });
+    void (async () => { let made = 0; for (const f of found) { if (!f.anc || this.#stopped) continue; if (made >= MAX_RECOVER_PER_START) break; made++; await this.recoverOrphan(f.x, f.anc, f.chatId, f.runtime).catch((e: unknown) => { this.#ctx.bump('orphan-recovery-failed'); reportFailure({ what: 'list a chat copy that the sync lost track of again (it is tried again at the next start)', cause: e, where: 'mesh.replicator' }); }); } })();
+  }
+  /** Copies of chats found in this device's store that no version lists, by the known chat (ancestor wire id, hex) they belong to; entries leave when the copy is represented. */
+  readonly #unlisted = new Map<string, string>();
+  unlistedCopies(): Array<{ copy: string; chat: string }> { return [...this.#unlisted.entries()].map(([copy, chat]) => ({ copy, chat })); }
+  private async recoverOrphan(x: Buffer, anc: Buffer, chatId: string | null, runtime: string | null): Promise<void> {
+    const store = this.#o.store; const xk = x.toString('hex');
+    const hx = await store.head(x); if (hx.lines === 0) { this.#unlisted.delete(xk); return; }
+    // already represented: some version this device lists holds these very lines (same chain value at this count)
+    for (const w of this.#directory.list()) { const lv = await this.localOf(w); if (!lv) continue; const hd = await store.head(lv.local).catch(() => null /* benign: a copy being repaired is not a holder */); if (hd && hd.lines >= hx.lines && (await store.hashAt(lv.local, 0, hx.lines).catch(() => null /* benign: see above */)) === hx.hash) { this.#unlisted.delete(xk); this.#ctx.bump('orphan-represented'); return; } }
+    const av = await this.localOf(anc); if (!av) return;
+    const ha = await store.head(av.local);
+    // the point where the copy and the ancestor's current copy part: chain values are equal up to it and differ after it (seeds do not depend on the version id)
+    let lo = 0; let hi = Math.min(hx.lines, ha.lines);
+    while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); const a = await store.hashAt(av.local, 0, mid); const b = await store.hashAt(x, 0, mid); if (a !== null && a === b) lo = mid; else hi = mid - 1; }
+    const p = lo; if (p >= hx.lines) { this.#unlisted.delete(xk); return; } // nothing of its own: a prefix of a listed version
+    const hp = (await store.hashAt(av.local, 0, p)) as string;
+    const token = `${this.#ctx.crypto.self.toString('hex')}:recovered:${xk.slice(0, 32)}`;
+    const W = deriveForkId(anc, p, hp, token);
+    if (!this.#directory.describe(W)) await this.createVersion({ version: W, chatId: chatId ?? (this.#directory.describe(anc)?.chatId as string), runtime: (runtime ?? this.#directory.describe(anc)?.runtime ?? 'claude-code') as 'claude-code' | 'native', parent: anc, forkLine: p, forkHash: Buffer.from(hp, 'hex'), token });
+    else await this.adopt(W);
+    await this.queue(W, async () => {
+      const wv = await this.localOf(W); if (!wv) throw new Error('recovered version cannot be set up yet');
+      for (;;) {
+        const h2 = await store.head(wv.local);
+        if (!(await this.isPrefixOf(wv.local, h2, x, hx))) throw new Error('recovered version holds other lines than the copy; nothing is appended onto it');
+        if (h2.lines >= hx.lines) break;
+        const got = await store.read(x, 0, h2.lines, Math.min(hx.lines, h2.lines + 200));
+        if (got === 'evicted') throw new Error('the copy\'s own lines are not readable');
+        const res = await store.append(wv.local, 0, h2.lines, got); if (res !== 'ok') throw new Error(`recovery append answered ${res}`);
+      }
+      const h3 = await store.head(wv.local); await this.saveOwnHead(W, h3.lines, h3.hash);
+    }, { hold: true });
+    this.#unlisted.delete(xk); this.#ctx.bump('orphan-recovered');
+    void pushNew(this.#ctx, W).catch((e: unknown) => reportFailure({ what: 'send the lines of a recovered chat copy to the other devices', cause: e, where: 'mesh.replicator' }));
   }
   /** Review 1, F9: the store finds rot past its scrub mark only when something reads it. One slice of one version is scrubbed per tick (round robin, 4 MiB at most), so a copy that rots at rest is found while peers still hold the lines. */
   private armScrub(): void {
@@ -916,7 +965,12 @@ export class Replicator {
     // a store call that never answers must not make the answer itself hang (F8): the store half is raced against the same real-time ceiling as a queued step
     let timer: ReturnType<typeof setTimeout> | undefined;
     const blocked = new Promise<VersionStatus>((resolve) => { timer = setTimeout(() => resolve({ state: 'stuck', reason: 'store-call-blocked', lines: this.#ctx.runOf(wire).lastHead.lines, incarnation: this.#ctx.runOf(wire).lastHead.incarnation }), Math.min(this.#o.stepLimitMs ?? QUEUE_STEP_LIMIT_MS, 10_000)); timer.unref?.(); });
-    try { return await Promise.race([this.statusNow(wire), blocked]); } finally { clearTimeout(timer); }
+    try {
+      const st = await Promise.race([this.statusNow(wire), blocked]);
+      // a copy of this chat sits in the store but no version lists it (review 5, finding 2): said in the chat's own status until it is listed again
+      let n = 0; const wk = wire.toString('hex'); for (const c of this.#unlisted.values()) if (c === wk) n++;
+      return n > 0 ? { ...st, unlistedCopies: n } : st;
+    } finally { clearTimeout(timer); }
   }
   private async statusNow(wire: Buffer): Promise<VersionStatus> {
     const ctx = this.#ctx;

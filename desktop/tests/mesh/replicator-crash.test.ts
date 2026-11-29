@@ -11,6 +11,7 @@ import { chatGroup } from '../../src/main/mesh/replicator/ctx';
 import { FaultFs } from '../../src/main/mesh/store/fault-fs';
 import { deriveForkId } from '../../src/main/mesh/store';
 import { incarnationId } from '../../src/main/mesh/replicator/idmap';
+import { randomBytes } from 'node:crypto';
 
 const FULL = process.env.MESH_REPLICATOR_CRASH_FULL === '1';
 const SAMPLE = FULL ? 1 : 9;
@@ -184,5 +185,43 @@ describe('a kill at any file operation', () => {
       const local = await world.localOf('A', V);
       if (local) { const h = await world.devs.A.store.head(local); await world.devs.A.rep.appendLocal(V, lineSet(1, 'again', h.lines), { lines: h.lines, hash: h.hash }); } // with B still away
     } });
+  }, 1_800_000);
+  it('at every file operation of LISTING A LOST COPY AGAIN (review 5, finding 2): the version is announced once, its lines are copied whole, and a restart finishes or recognises it, never doubling it', async () => {
+    const lost = lineSet(2, 'lost', 3);
+    const once2 = async (k: number, tear: boolean, base: number): Promise<{ ops: number; base: number }> => {
+      const ffs = new FaultFs(k === 0 ? 0 : base + k, { tear });
+      const world = await repWorld(['A', 'B'], { discoveryMs: 20_000, stallMs: 8_000 }); w = world;
+      await world.create('A', V); await world.append('A', V, lineSet(5, 'old')); await world.settle();
+      // a copy of the chat sits in B's store that nothing lists (its announcement was lost): a fork of the chat at line 3 with two lines of its own
+      await world.devs.B.rep.idle(); world.devs.B.rep.stop(); world.devs.B.link.stop();
+      const X = randomBytes(32); const vl = (await world.localOf('B', V)) as Buffer;
+      await world.devs.B.store.forkVersion(vl, 3, X); await world.devs.B.store.append(X, 0, 3, lost);
+      const dev = await world.restart('B', { graceful: true, start: false, fs: ffs });   // the store is reopened on the file system that dies
+      const setupOps = ffs.ops;
+      // (every store call of the dying device that floats somewhere unawaited, a scrub tick included, rejects with the kill itself: mark them handled, callers that wait still get the rejection)
+      for (const m of ['head', 'scrubStep', 'read', 'hashAt', 'append', 'forkVersion', 'verify', 'listVersions'] as const) { const st = dev.store as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>; const orig = st[m].bind(st); st[m] = (...a: unknown[]) => { const p = orig(...a); p.catch(() => undefined /* benign (test): the simulated kill */); return p; }; }
+      const killWatch = setInterval(() => { if ((ffs as unknown as { crashed: boolean }).crashed) { clearInterval(killWatch); dev.rep.stop(); dev.link.stop(); } }, 1);
+      await dev.rep.start().catch(() => undefined /* benign (test): the kill lands inside the start */);
+      await world.elapse(60_000, 10_000).catch(() => undefined /* benign (test): the device dies mid-run by design */);
+      const ops = ffs.ops - setupOps; clearInterval(killWatch);
+      // restart over the same folder with the real file system, start it, let everything settle
+      await world.restart('B', { graceful: false }); await world.elapse(300_000, 10_000);
+      for (const n of ['A', 'B']) {
+        const rec = world.devs[n].rep.versions().filter((x) => (world.devs[n].rep.describe(x)?.token ?? '').includes(':recovered:'));
+        expect(rec.length, `k=${k} tear=${tear} ${n}: exactly one recovered version`).toBe(1);
+        const text = (await world.readAll(n, rec[0])).map(String);
+        for (const l of lost) expect(text, `k=${k} tear=${tear} ${n}: the lost lines are in it`).toContain(l.toString());
+      }
+      const a = await world.readAll('A', world.devs.A.rep.versions().find((x) => (world.devs.A.rep.describe(x)?.token ?? '').includes(':recovered:')) as Buffer);
+      const b = await world.readAll('B', world.devs.B.rep.versions().find((x) => (world.devs.B.rep.describe(x)?.token ?? '').includes(':recovered:')) as Buffer);
+      expect(a.map(String), `k=${k} tear=${tear}: both devices hold the same lines`).toEqual(b.map(String));
+      await world.stopAll(); w = null;
+      return { ops, base: setupOps };
+    };
+    const clean = await once2(0, false, 0);
+    expect(clean.ops).toBeGreaterThan(5);
+    let runs = 0;
+    for (let k = 1; k <= clean.ops; k += SAMPLE) for (const tear of [false, true]) { await once2(k, tear, clean.base); runs++; }
+    expect(runs).toBeGreaterThan(5);
   }, 1_800_000);
 });

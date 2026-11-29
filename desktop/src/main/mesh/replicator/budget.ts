@@ -83,3 +83,6 @@ export const WANTS_IN_BURST = 250;
 /** Announcement requests sent to one peer because of ITS frames (a lines frame for a version nobody announced): a burst of 40, then 2 a second. */
 export const INTRO_OUT_PER_SECOND = 2;
 export const INTRO_OUT_BURST = 40;
+
+/** Copies of a chat that the sync lost track of are listed again at most this many per start (the rest stay counted and are done at the next start): a store full of lost copies cannot make a start run for ever. */
+export const MAX_RECOVER_PER_START = 16;

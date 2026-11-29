@@ -52,7 +52,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
   const kidsOf = (): Array<[Buffer, string]> => {
     const seen = new Map<string, [Buffer, string]>(); const parentOf = new Map<string, string>();
     for (const n of NAMES) for (const f of world.devs[n].rep.selfForks()) parentOf.set(f.movedTo.toString('hex'), f.version.toString('hex'));
-    for (const n of NAMES) for (const wv of world.devs[n].rep.versions()) { const d = world.devs[n].rep.describe(wv); if (d?.parent && isSelfForkToken(d.writer, d.token)) parentOf.set(wv.toString('hex'), d.parent.toString('hex')); }
+    for (const n of NAMES) for (const wv of world.devs[n].rep.versions()) { const d = world.devs[n].rep.describe(wv); if (d?.parent && (isSelfForkToken(d.writer, d.token) || (d.token ?? '').includes(':recovered:'))) parentOf.set(wv.toString('hex'), d.parent.toString('hex')); }
     const rootOf = (hex: string): string => { let h = hex; for (let i = 0; i < 20 && parentOf.has(h); i++) h = parentOf.get(h) as string; return h; };
     for (const [kid] of parentOf) { const root = rootOf(kid); if (vs.some((y) => y.toString('hex') === root)) seen.set(kid, [Buffer.from(kid, 'hex'), root]); }
     return [...seen.values()];
@@ -433,7 +433,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
     const forks = new Map<string, Buffer[]>();
     for (const n of NAMES) for (const f of world.devs[n].rep.selfForks()) { const k = f.version.toString('hex'); const arr = forks.get(k) ?? []; if (!arr.some((y) => y.equals(f.movedTo))) arr.push(f.movedTo); forks.set(k, arr); }
     // (the second versions are also found through the announcements every device holds: a move whose note was lost with a restored folder still left its version on the peers)
-    for (const n of NAMES) for (const wv of world.devs[n].rep.versions()) { const d = world.devs[n].rep.describe(wv); if (d?.parent && isSelfForkToken(d.writer, d.token)) { const k = d.parent.toString('hex'); const arr = forks.get(k) ?? []; if (!arr.some((y) => y.equals(wv))) arr.push(wv); forks.set(k, arr); } }
+    for (const n of NAMES) for (const wv of world.devs[n].rep.versions()) { const d = world.devs[n].rep.describe(wv); if (d?.parent && (isSelfForkToken(d.writer, d.token) || (d.token ?? '').includes(':recovered:'))) { const k = d.parent.toString('hex'); const arr = forks.get(k) ?? []; if (!arr.some((y) => y.equals(wv))) arr.push(wv); forks.set(k, arr); } }
     for (const r of rolled) if (!forks.has(r)) forks.set(r, []); // a chat whose writer was rolled back and chatted on is checked by the ledger even when no move was needed
     for (const arr of forks.values()) ops['self-forks-made'] = (ops['self-forks-made'] ?? 0) + arr.length;
     for (const k of forks.keys()) if (!vs.some((y) => y.toString('hex') === k)) ops['self-fork-of-a-second-version'] = (ops['self-fork-of-a-second-version'] ?? 0) + 1;

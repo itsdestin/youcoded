@@ -26,6 +26,75 @@ export const textOf = async (world: World, n: string, v: Buffer): Promise<string
 
 const seed0 = (): Buffer => defaultChainSeeds({ chatId: CHAT, version: new Uint8Array(), segment: 0 }).raw;
 
+/** Every line of every version a device lists, as text. */
+const listedLines = async (world: World, n: string): Promise<Set<string>> => { const out = new Set<string>(); for (const v of world.devs[n].rep.versions()) for (const l of await world.readAll(n, v).catch(() => [])) out.add(l.toString()); return out; };
+
+describe('a second version whose announcement every holder lost is recovered, not only counted', () => {
+  // The reviewer's deterministic repro: A writes, B's replicator folder and A's profile are snapshotted, A writes more, A goes back and writes 4 NEW lines alone, A and B meet (the self-fork moves the NEW lines to
+  // a second version both hold), then B's replicator folder is put back (the announcement gone there) and A's whole profile is put back (the second version gone there): B's store alone holds the 4 lines.
+  const build = async (): Promise<{ world: World; V: Buffer; acked: string[] }> => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-orphan'); const acked: string[] = [];
+    const say = async (ls: Buffer[]): Promise<void> => { const r = await world.append('A', V, ls); expect(['saved', 'already-saved']).toContain(r.result); acked.push(...ls.map(String)); };
+    await world.create('A', V); await say(lineSet(5, 'old')); await world.settle();
+    const sA = nodePath.join(world.dirs.A, '..', 'r5-orphan-sA'); const sB = nodePath.join(world.dirs.B, '..', 'r5-orphan-sB'); snap(world, 'A', sA); snap(world, 'B', sB);
+    await say(lineSet(3, 'mid', 5)); await world.settle();
+    world.devs.B.carrier.setOnline(false);
+    await down(world, 'A'); restore(world, 'A', sA); await world.restart('A'); await world.elapse(8_000, 1_000, true);
+    await say(lineSet(4, 'NEW', 5));
+    world.devs.B.carrier.setOnline(true); await world.elapse(300_000, 10_000, true);
+    await down(world, 'B'); restore(world, 'B', sB, ['replicator']); await world.restart('B');
+    await down(world, 'A'); restore(world, 'A', sA); await world.restart('A');
+    return { world, V, acked };
+  };
+
+  it('the four lines the user was told were saved are listed again, by both devices, as a second version labelled as recovered by the device that held them', async () => {
+    const { world, V, acked } = await build();
+    await world.elapse(600_000, 10_000, true);
+    const newLines = acked.filter((l) => /NEW \d/.test(l));
+    for (const n of ['A', 'B']) { const have = await listedLines(world, n); for (const l of newLines) expect(have.has(l), `${n} lists ${l.slice(0, 40)}`).toBe(true); }
+    const rec = world.devs.B.rep.versions().filter((x) => { const d = world.devs.B.rep.describe(x); return !!d?.token && d.token.startsWith(`${world.ids.B.deviceId.toString('hex')}:recovered:`); });
+    expect(rec.length, 'one recovered version, made by B').toBe(1);
+    expect(world.devs.B.rep.describe(rec[0])?.parent?.equals(V)).toBe(true);
+    expect(world.devs.A.rep.describe(rec[0])?.writer.equals(world.ids.B.deviceId), 'A lists it as written by B').toBe(true);
+  }, 900_000);
+
+  it('another restart of the holder, and of the other device, makes no further version', async () => {
+    const { world } = await build();
+    await world.elapse(600_000, 10_000, true);
+    const count = (n: string): number => world.devs[n].rep.versions().length;
+    const before = [count('A'), count('B')];
+    for (const n of ['B', 'A', 'B']) { await down(world, n); await world.restart(n); await world.elapse(120_000, 10_000, true); }
+    expect([count('A'), count('B')], 'versions listed before and after three more restarts').toEqual(before);
+    const c = world.devs.B.rep.counters();
+    expect(c['orphan-represented'] ?? 0, 'the copy is recognised as already listed').toBeGreaterThanOrEqual(1);
+    expect(c['orphan-recovered'] ?? 0, 'and not recovered again').toBe(0);
+  }, 900_000);
+
+  it('a recovered version left half copied by an interrupted start is finished into the SAME version at the next start, not duplicated', async () => {
+    const { world, V } = await build();
+    await world.elapse(120_000, 10_000, true);
+    // put B back to the half-way state: the recovered version announced and made, only its fork prefix copied
+    const recAll = world.devs.B.rep.versions().filter((x) => (world.devs.B.rep.describe(x)?.token ?? '').includes(':recovered:'));
+    expect(recAll.length).toBe(1);
+    const d = world.devs.B.rep.describe(recAll[0]); const tokenRec = d?.token as string; const p = d?.forkLine as number;
+    await down(world, 'B');
+    const wLocal = (await import('../../src/main/mesh/replicator/idmap')).incarnationId(recAll[0], 0).toString('hex'); fs.rmSync(nodePath.join(world.dirs.B, 'store', 'versions', wLocal), { recursive: true, force: true });   // its copy gone (the announcement stays, so the start makes a new, empty-past-the-prefix copy: the state an interrupted copy leaves)
+    await world.restart('B');
+    await world.elapse(300_000, 10_000, true);
+    const rec = world.devs.B.rep.versions().filter((x) => (world.devs.B.rep.describe(x)?.token ?? '').includes(':recovered:'));
+    expect(rec.length, 'still one recovered version after the start that had to redo it').toBe(1);
+    expect(world.devs.B.rep.describe(rec[0])?.token).toBe(tokenRec);
+    expect(p).toBeGreaterThan(0); void V;
+  }, 900_000);
+
+  it('until it is recovered the chat\'s own status says that a copy of it is not listed', async () => {
+    const { world, V } = await build();
+    const st = await world.devs.B.rep.status(V); const done = world.devs.B.rep.counters()['orphan-recovered'] ?? 0;
+    expect(world.devs.B.rep.counters()['orphan-store-versions'] ?? 0).toBeGreaterThanOrEqual(1);
+    expect(st.unlistedCopies !== undefined || done > 0, 'the status carries the count of unlisted copies, or the copy is already recovered').toBe(true);
+  }, 900_000);
+});
+
 describe('the writer pushes its first line after a move or a refill', () => {
   it('after the writer moved lines to a second version and refilled the first version from its peers, its next saved line reaches the peer within seconds and no peer says in-sync one line short', async () => {
     w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-push');
