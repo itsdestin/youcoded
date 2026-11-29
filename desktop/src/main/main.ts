@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, powerMonitor, Menu, protocol, safeStorage, screen, webContents, dialog, net } from 'electron';
+import { app, BrowserWindow, ipcMain, powerMonitor, Menu, protocol, screen, webContents, dialog, net } from 'electron';
 import { useFetchForNetworkCheck } from './network-check';
 import { browserToolService, startBrowserSupport, stopBrowserSupport, wireBrowserSessionCleanup } from './assistant-browser/browser-main';
 import path from 'path';
@@ -74,6 +74,7 @@ import { bindFirstRunManager } from './ipc/first-run';
 import { ChatGptAuth } from './providers/chatgpt-auth';
 import { experimentGuardForProfile, openLunaAuthBrowser } from './providers/luna-request-guard';
 import { SecretsStore } from './providers/secrets-store';
+import { getSecretStorage } from './providers/secret-storage';
 import { SyncService } from './sync-service';
 import { setSyncService, getSyncConfig } from './sync-state';
 // Cross-device sync spaces (spec 2026-07-03) — folder-based sync engine.
@@ -1819,7 +1820,9 @@ void app.whenReady().then(async () => {
   // read it via getGithubClient().
   setGithubClient(createGithubClient({
     storageDir: app.getPath('userData'),
-    safeStorage,
+    // WHY getSecretStorage, not Electron's safeStorage: on Linux its first wallet call is made by a helper process, so reading
+    // the token at launch never freezes the app (recoverable-safe-storage.ts). Same ciphertext either way.
+    safeStorage: getSecretStorage(),
     log: (m) => log('INFO', 'GithubClient', m),
   }));
 
