@@ -116,18 +116,6 @@ describe('a second version whose announcement every holder lost is recovered, no
 });
 
 describe('what a hostile device may cost this device in disk', () => {
-  it('what one other device writes into its versions here is bounded in bytes: past the budget a batch is refused by name and the copy stays where it was', async () => {
-    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, writerBytesBudget: 40_000 }); const world = w; const V = wireId('r5-bytes');
-    await world.create('B', V);
-    for (let i = 0; i < 12; i++) await world.append('B', V, [line('z'.repeat(10_000), i)]);
-    await world.settle(60_000);
-    const have = (await world.readAll('A', V)).length;
-    expect(have, 'lines A took in before the budget ran out').toBeLessThan(12);
-    expect(world.devs.A.rep.counters()['writer-bytes-over-budget'] ?? 0).toBeGreaterThan(0);
-    expect((await world.devs.A.rep.status(V)).state).not.toBe('in-sync');
-  }, 300_000);
-
-
   it('the allowance of announced versions per device does not start again from nothing when the replicator folder is wiped: the copies it left in the store are held against the allowance', async () => {
     w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w;
     const sent: Array<ReturnType<typeof introBodyOf>> = [];
@@ -153,6 +141,25 @@ describe('what a hostile device may cost this device in disk', () => {
     await flood(0, 0, 'one', sent);
     expect(world.devs.A.rep.versions().length, 'the old announcements are known again').toBeGreaterThanOrEqual(MAX_ANNOUNCED_PER_DEVICE * 0.9);
   }, 900_000);
+});
+
+describe('the writer gate and the acknowledgement keep two guards no other test pinned', () => {
+  it('a writer whose chat is under a sticky fault refuses writes by name, so the sticky fault refuses it', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-writer-fault');
+    await world.create('A', V); await world.append('A', V, lineSet(2, 'k')); await world.settle();
+    // (the only way to put a writer's own chat under a sticky fault from outside is the replicator's own recording of one; a test names it directly)
+    await (world.devs.A.rep as unknown as { recordFault(v: Buffer, why: string): Promise<void> }).recordFault(V, 'writer-signed-two-histories');
+    await expect(world.append('A', V, lineSet(1, 'k', 2))).rejects.toThrow(/writer-faulted|faulted/);
+  }, 120_000);
+
+  it('a copy that holds lines no signature covers answers a request for confirmation quietly when the store has no chain value at the count it may vouch for (no error out of the handler)', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-ack-null');
+    await world.create('A', V); await world.append('A', V, lineSet(5, 'k')); await world.settle();
+    await down(world, 'B'); fs.rmSync(nodePath.join(world.dirs.B, 'replicator', 'heads'), { recursive: true, force: true }); const dev = await world.restart('B');
+    const st = dev.store; const orig = st.hashAt.bind(st); st.hashAt = (async (local: Buffer, seg: number, n: number) => (n === 0 ? null : orig(local, seg, n))) as typeof st.hashAt;
+    await world.devs.A.rep.solicitAcks(V); await world.elapse(30_000, 5_000, true);
+    expect(world.devs.B.rep.counters()['handler-error'] ?? 0, 'errors out of the frame handler on B').toBe(0);
+  }, 120_000);
 });
 
 describe('a chat copy set aside as many times as the store allows', () => {

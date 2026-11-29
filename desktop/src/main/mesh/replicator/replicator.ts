@@ -328,7 +328,9 @@ export class Replicator {
       const p = d2.forkLine as number;
       if (hV.lines < p || (await this.#o.store.hashAt(vv.local, 0, p)) !== (d2.forkHash as Buffer).toString('hex')) return; // not a statement about my copy
       const k = Math.min(hV.lines, h2.lines);
-      if (k <= p) { if (h2.lines >= hV.lines) await settle(); return; } // nothing of mine past p to compare
+      // (nothing of mine past p to compare, or nothing of the second version past it yet: settled either way; a later growth of the second version looks again. A guard here that waited for the second version to catch up was
+      // deleted in review 5: no test could tell the two apart, the end state is the same, and the look is repeated when the second version grows)
+      if (k <= p) { await settle(); return; }
       const mine = await this.#o.store.hashAt(vv.local, 0, k); const theirs = await this.#o.store.hashAt(v2v.local, 0, k);
       if (mine !== theirs) { await settle(); this.#ctx.bump('self-fork-old-history-kept'); return; } // I hold the older history: it stays under V
       if (h2.lines >= hV.lines) { // my lines past p are exactly what now lives, verified, under V2: set this copy aside and refill V from the peers
@@ -629,7 +631,8 @@ export class Replicator {
       // a peer that now says fewer lines than it acknowledged has rolled back: its ack no longer counts (acks may fall)
       const ack = peer.acks.get(k);
       if (ack && (e.lines < ack.lines || e.state !== 'ok')) peer.acks.delete(k);
-      if (peer.heads.size >= MAX_PEER_HEADS && !peer.heads.has(k)) { this.#ctx.bump('peer-heads-full'); continue; }
+      // (no size check for a KNOWN version, review 5: the entries of known versions are bounded by the announcements, at most MAX_ANNOUNCED_PER_DEVICE for each of the at most 17 devices of a set, under MAX_PEER_HEADS; a
+      // cap no test could reach, and the mutant that removed it survived, was deleted. The cap for versions nobody announced, above, is the one a peer can actually reach.)
       const prevH = peer.heads.get(k); const hx = e.hash.toString('hex');
       peer.heads.set(k, { lines: e.lines, hash: hx, state: e.state, at: now });
       await this.reconsider(e.version);
