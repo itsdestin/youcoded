@@ -41,6 +41,23 @@ describe('restartable keychain client', () => {
     unknown.dispose();
   });
 
+  it('release stops an idle helper but never one with a request in flight, and the next request starts a fresh one', async () => {
+    const children: FakeChild[] = [];
+    const client = new KeychainClient(() => { const child = new FakeChild(); children.push(child); return child; });
+    const pending = client.request({ operation: 'available' });
+    client.release();                                   // in flight: must not be killed
+    expect(children[0].kill).not.toHaveBeenCalled();
+    children[0].emit('message', { ok: true, value: true });
+    await expect(pending).resolves.toBe(true);
+    client.release();                                   // idle now: stopped
+    expect(children[0].kill).toHaveBeenCalledOnce();
+    const next = client.request({ operation: 'available' });
+    expect(children).toHaveLength(2);
+    children[1].emit('message', { ok: true, value: true });
+    await expect(next).resolves.toBe(true);
+    client.dispose();
+  });
+
   it('reuses a successful helper and serializes simultaneous requests', async () => {
     const child = new FakeChild();
     const start = vi.fn(() => child);
