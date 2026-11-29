@@ -64,6 +64,15 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
   const wsnaps: Array<{ dev: string; dir: string; lines: Map<string, number> }> = [];
   const rolled = new Set<string>();
   // (a copy the replicator retired between the lookup and the read answers `damaged`: for the model that copy is empty for now, not a failure of the run, seed 835)
+  // WHY (review 6; the `damaged: <id>-1` family, seeds 466, 1476, 10714, 11401 under 12 workers, each passing alone): a final check looked up the copy and then read it, and the replicator retired that copy in between (a background
+  // step finishing late under load). The retired copy answers `damaged`; the new copy has another id. This re-resolves and reads again (after a short settle) and reports null only when no readable copy exists.
+  const headNow = async (n: string, v: Buffer): Promise<{ local: Buffer; head: Awaited<ReturnType<World['devs'][string]['store']['head']>> } | null> => {
+    for (let k = 0; k < 4; k++) {
+      const local = await world.localOf(n, v); if (!local) return null;
+      try { return { local, head: await world.devs[n].store.head(local) }; } catch (e) { if ((e as { code?: string })?.code !== 'damaged') throw e; await world.elapse(2_000, 500, true); }
+    }
+    return null;
+  };
   const headLines = async (n: string, v: Buffer): Promise<number> => { const l = await world.localOf(n, v); if (!l) return 0; try { return (await world.devs[n].store.head(l)).lines; } catch (e) { if ((e as { code?: string })?.code === 'damaged') return 0; throw e; } };
   const mineOf = (wr: string): Array<{ v: Buffer; root: string }> => [...vs.filter((v) => writer.get(v.toString('hex')) === wr).map((v) => ({ v, root: v.toString('hex') })), ...kidsOf().filter(([, root]) => writer.get(root) === wr).map(([k, root]) => ({ v: k, root }))];
   const stopDevice = async (d: string): Promise<void> => { await world.devs[d].rep.idle(); world.devs[d].rep.stop(); world.devs[d].link.stop(); await world.devs[d].store.close(); };
@@ -449,8 +458,8 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
     for (const arr of forks.values()) ops['self-forks-made'] = (ops['self-forks-made'] ?? 0) + arr.length;
     for (const k of forks.keys()) if (!vs.some((y) => y.toString('hex') === k)) ops['self-fork-of-a-second-version'] = (ops['self-fork-of-a-second-version'] ?? 0) + 1;
     const linesOf = async (n: string, v: Buffer): Promise<{ lines: string[]; state: string; reason: string | null } | null> => {
-      const local = await world.localOf(n, v); if (!local) return null;
-      const st = await world.devs[n].rep.status(v); const h = await world.devs[n].store.head(local);
+      const cur = await headNow(n, v); if (!cur) return null; const local = cur.local;
+      const st = await world.devs[n].rep.status(v); const h = cur.head;
       const upto = Math.min(h.lines, h.damagedFromLine ?? Infinity, h.rolledBack?.from ?? Infinity, h.partial?.from ?? Infinity);
       const got = upto > 0 ? await world.devs[n].store.read(local, 0, 0, upto).catch(() => 'unreadable' as const) : [];
       return { lines: got === 'unreadable' || got === 'evicted' ? [] : got.map((l) => l.toString()), state: st.state, reason: st.reason };
@@ -510,7 +519,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
         const local = await world.localOf(n, v);
         // status and the store listing are two separate reads: a retire finishing between them (a background step) is not a wrong answer, so only two `in-sync` answers around the listing count
         if (!local) { if (st.state === 'in-sync' && (await dev.rep.status(v)).state === 'in-sync') fail(`${n} calls version ${v.toString('hex').slice(0, 6)} in-sync with nothing registered`); continue; }
-        const h = await dev.store.head(local);
+        const h = (await headNow(n, v))?.head; if (!h) continue;
         if (h.lines > O.length) fail(`${n} holds ${h.lines} lines of ${v.toString('hex').slice(0, 6)}; only ${O.length} were ever appended (P1)`);
         let readable = h.lines; const dmg = Math.min(h.damagedFromLine ?? Infinity, h.rolledBack?.from ?? Infinity, h.partial?.from ?? Infinity);
         if (dmg !== Infinity) readable = Math.min(readable, dmg);
@@ -541,7 +550,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
       // device, and the lines that left it are in the second version; the ledger below checks exactly that, every told line in one of the two
       if (forks.has(a.v.toString('hex')) || rolled.has(a.v.toString('hex'))) { ops['p3-left-to-ledger'] = (ops['p3-left-to-ledger'] ?? 0) + 1; continue; }
       const dev = world.devs[a.holder]; const st = await dev.rep.status(a.v); const local = await world.localOf(a.holder, a.v);
-      const have = local ? (await dev.store.head(local)).lines : 0;
+      const have = local ? ((await headNow(a.holder, a.v))?.head.lines ?? 0) : 0;
       if (have < a.lines && st.state === 'in-sync') fail(`${a.holder} acknowledged ${a.lines} lines of ${a.v.toString('hex').slice(0, 6)}, holds ${have} and says in-sync (P3)`);
     }
     return { seed, ops, excuses, steps };

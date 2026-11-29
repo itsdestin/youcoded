@@ -230,4 +230,48 @@ describe('a kill at any file operation', () => {
     expect(runs).toBeGreaterThan(5);
     } finally { process.emit = realEmit as typeof process.emit; }
   }, 1_800_000);
+  it('at every file operation of LISTING A LOST ROOT COPY: the chat is announced once as a recovered chat of the holder, its lines are copied whole, and a restart finishes or recognises it, never doubling it', async () => {
+    const lost = lineSet(2, 'lost', 3);
+    // WHY the swallow: a kill inside the store's own queue (`exclusive`, called by the replicator's start) leaves that queue's tail promise rejected with the kill itself, and nobody can await it: node reports it as an
+    // unhandled rejection of the injected crash, which is the kill and not a finding. Only that exact error is held back here; anything else still reaches the runner.
+    const realEmit = process.emit.bind(process);
+    process.emit = ((ev: string | symbol, ...a2: unknown[]) => (ev === 'unhandledRejection' && /injected crash/.test(String((a2[0] as { message?: string } | undefined)?.message ?? '')) ? true : (realEmit as (e: string | symbol, ...x: unknown[]) => boolean)(ev, ...a2))) as typeof process.emit;
+    try {
+    const once2 = async (k: number, tear: boolean, base: number): Promise<{ ops: number; base: number }> => {
+      const ffs = new FaultFs(k === 0 ? 0 : base + k, { tear });
+      const world = await repWorld(['A', 'B'], { discoveryMs: 20_000, stallMs: 8_000 }); w = world;
+      await world.create('A', V); await world.append('A', V, lineSet(5, 'old')); await world.settle();
+      // a chat copy sits in B's store whose root announcement exists nowhere
+      await world.devs.B.rep.idle(); world.devs.B.rep.stop(); world.devs.B.link.stop();
+      const X = randomBytes(32); const vl = (await world.localOf('B', V)) as Buffer;
+      void vl; await world.devs.B.store.registerVersion(X, { chatId: CHAT, runtime: 'claude-code', parent: null }); await world.devs.B.store.append(X, 0, 0, [...lineSet(3, 'old'), ...lost]);   // a ROOT copy nothing announces (every replicator folder lost)
+      const dev = await world.restart('B', { graceful: true, start: false, fs: ffs });   // the store is reopened on the file system that dies
+      const setupOps = ffs.ops;
+      // (every store call of the dying device that floats somewhere unawaited, a scrub tick included, rejects with the kill itself: mark them handled, callers that wait still get the rejection)
+      for (const m of ['head', 'scrubStep', 'read', 'hashAt', 'append', 'forkVersion', 'verify', 'listVersions', 'exclusive', 'state', 'load', 'mutate'] as const) { const st = dev.store as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>; const orig = st[m].bind(st); st[m] = (...a: unknown[]) => { const p = orig(...a); p.catch(() => undefined /* benign (test): the simulated kill */); return p; }; }
+      const killWatch = setInterval(() => { if ((ffs as unknown as { crashed: boolean }).crashed) { clearInterval(killWatch); dev.rep.stop(); dev.link.stop(); } }, 1);
+      await dev.rep.start().catch(() => undefined /* benign (test): the kill lands inside the start */);
+      await world.elapse(60_000, 10_000).catch(() => undefined /* benign (test): the device dies mid-run by design */);
+      const ops = ffs.ops - setupOps; clearInterval(killWatch);
+      // restart over the same folder with the real file system, start it, let everything settle
+      await world.restart('B', { graceful: false }); await world.elapse(300_000, 10_000);
+      for (const n of ['A', 'B']) {
+        const rec = world.devs[n].rep.versions().filter((x) => (world.devs[n].rep.describe(x)?.token ?? '').includes(':recovered:'));
+        expect(rec.length, `k=${k} tear=${tear} ${n}: exactly one recovered version`).toBe(1);
+        const text = (await world.readAll(n, rec[0])).map(String);
+        for (const l of lost) expect(text, `k=${k} tear=${tear} ${n}: the lost lines are in it`).toContain(l.toString());
+      }
+      const a = await world.readAll('A', world.devs.A.rep.versions().find((x) => (world.devs.A.rep.describe(x)?.token ?? '').includes(':recovered:')) as Buffer);
+      const b = await world.readAll('B', world.devs.B.rep.versions().find((x) => (world.devs.B.rep.describe(x)?.token ?? '').includes(':recovered:')) as Buffer);
+      expect(a.map(String), `k=${k} tear=${tear}: both devices hold the same lines`).toEqual(b.map(String));
+      await world.stopAll(); w = null;
+      return { ops, base: setupOps };
+    };
+    const clean = await once2(0, false, 0);
+    expect(clean.ops).toBeGreaterThan(5);
+    let runs = 0;
+    for (let k = 1; k <= clean.ops; k += SAMPLE) for (const tear of [false, true]) { await once2(k, tear, clean.base); runs++; }
+    expect(runs).toBeGreaterThan(5);
+    } finally { process.emit = realEmit as typeof process.emit; }
+  }, 1_800_000);
 });
