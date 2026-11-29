@@ -37,6 +37,9 @@ function rng(seed: number): () => number {
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
+/** The most live frames one device may pass at a single instant of the virtual clock before the run calls it a loop (ordinary runs: at most 52 in 240 seeds; the review-5 loop: 900 and rising). */
+export const MAX_FRAMES_AT_ONE_INSTANT = 400;
+
 export interface SeedReport { seed: number; ops: Record<string, number>; excuses: string[]; steps: number }
 const NAMES = ['A', 'B', 'C'];
 
@@ -103,6 +106,8 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
       for (const n of NAMES) world.devs[n].carrier.passFilter = on ? () => { const r = rand(); return r < 0.15 ? 'drop' : r < 0.25 ? 'dup' : r < 0.5 ? Math.floor(rand() * 20) : 'deliver'; } : null;
     };
     for (let s = 0; s < steps; s++) {
+      // WHY (review 5, finding 1): a peer-driven loop shows as many live frames from one device at ONE instant of the virtual clock; ordinary bursts are dozens. Checked after every step so the failing step is named.
+      { const wi = world.worstInstant(); if (process.env.MESH_REPLICATOR_WORST) fs.appendFileSync(process.env.MESH_REPLICATOR_WORST, `${wi.n}\n`); if (wi.n > MAX_FRAMES_AT_ONE_INSTANT) fail(`device ${wi.dev} passed ${wi.n} live frames at one instant of virtual time (a loop driven by a peer)`); }
       if (process.env.MESH_REPLICATOR_FAILTRACE) {
         const parts: string[] = [];
         for (const n of NAMES) for (const wv of world.devs[n].rep.versions()) { const lc = await world.localOf(n, wv); const hh = lc ? await world.devs[n].store.head(lc).catch(() => null) : null; const dd = world.devs[n].rep.describe(wv); parts.push(`${n}:${wv.toString('hex').slice(0, 4)}${dd?.parent ? '<' + dd.parent.toString('hex').slice(0, 4) : ''}=${hh?.lines ?? '-'}${(await world.devs[n].rep.status(wv)).state.slice(0, 4)}`); }

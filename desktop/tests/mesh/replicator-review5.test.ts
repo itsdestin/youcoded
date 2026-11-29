@@ -69,6 +69,7 @@ describe('a continuation ask is bound to progress', () => {
     world.devs.C.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to: bId, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: V, lines: 1000, hash: randomBytes(32), conversationHash: Buffer.alloc(32), stamp: 0, state: 'ok' }] }) });
     await new Promise((r) => setTimeout(r, 3000));             // real time only: no virtual time passes
     expect(answered, 'asks answered with no virtual time passing').toBeLessThan(12);
+    expect(world.worstInstant().n, 'live frames one device passed at one instant of virtual time').toBeLessThan(400);
     const a0 = answered; await world.clock.advance(60_000); await new Promise((r) => setTimeout(r, 1500));
     expect(answered - a0, 'asks answered in one more virtual minute').toBeLessThan(40);
   }, 120_000);
