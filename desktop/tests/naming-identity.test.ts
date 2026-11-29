@@ -20,12 +20,4 @@ describe('naming identity is answered from memory, never the disk', () => {
     live.delete('n1');
     expect(identify('n1')).toEqual({ provider: 'native', storeId: 'n1' });
   });
-
-  it('create-runtime no longer asks the folder-walking question on this path', async () => {
-    const { readFileSync } = await import('node:fs');
-    const src = readFileSync(new URL('../src/main/create-runtime.ts', import.meta.url), 'utf8');
-    const block = src.slice(src.indexOf('const namingIdentity'), src.indexOf('const namingIdentity') + 400);
-    expect(block).toContain('createNamingIdentity');
-    expect(block).not.toContain('isNativeSessionId');
-  });
 });

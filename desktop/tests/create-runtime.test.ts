@@ -189,24 +189,38 @@ describe('createRuntime with a temp folder and a fake platform', () => {
     expect(settled).toBe(true);
   });
 
-  // WHY (hitch audit 2026-11-27): the record's live source used to ask "was this id EVER native", which scans
-  // the whole native sessions folder synchronously for any id that is not live — every Claude Code session —
-  // on every event and every summary tick. With ~1,800 session files that was the app's biggest main-thread
-  // stall. Events and summaries must never list the folder, however many sessions or events there are.
-  it('records events and builds summaries for Claude Code sessions without listing the native sessions folder', async () => {
+  // The per-event trap. WHY: three per-event paths each ended in the same synchronous walk of the whole native
+  // sessions folder (readdir + lstat of every file) for any id that is not a live native session — every Claude
+  // Code chat: the transcript watcher's folder scan (youcoded#803), the record's live source (hitch audit
+  // 2026-11-27) and the automatic namer's identity check (2026-11-29, found by the desktop lane's engine profile:
+  // ~1.4 s per 90 s with four chats replying over 1,820 files). This drives EVERY per-event entry the window door
+  // calls for a streamed transcript event — the session record AND the namer (ipc-handlers sessionNamer.noteEvent)
+  // — plus a summaries tick, and counts folder listings. It counts; it never times. A new per-event path that
+  // lists the folder fails here whatever the history size, because the count must be zero.
+  it('records and names streaming Claude Code chats, and builds summaries, without listing the native sessions folder', async () => {
     const { NativeHome } = await import('../src/main/native-home');
     const list = vi.spyOn(NativeHome.prototype, 'listSessionFiles');
     const ids = Array.from({ length: 17 }, (_, i) => `cc-session-${i}`);
     try {
-      for (const id of ids) runtime.records.open(id);
+      for (const id of ids) {
+        // A Claude Code chat becomes nameable once a hook names its Claude id (create-runtime namingIdentity).
+        runtime.sessionState.sessionIdMap.set(id, `claude-${id}`);
+        runtime.records.open(id);
+      }
       for (let n = 0; n < 60; n++) {
-        for (const id of ids) runtime.records.note(id, 'transcript:event', { type: 'assistant-text', text: `word ${n}` });
+        for (const id of ids) {
+          runtime.records.note(id, 'transcript:event', { type: 'assistant-text', text: `word ${n}` });
+          runtime.sessionNamer.noteEvent({ sessionId: id, type: 'user-message', uuid: `u-${id}-${n}`, timestamp: 0, data: { text: `question ${n}` } } as never);
+          runtime.sessionNamer.noteEvent({ sessionId: id, type: 'turn-complete', uuid: `t-${id}-${n}`, timestamp: 0, data: {} } as never);
+        }
       }
       runtime.records.summaries();
       for (const id of ids) runtime.records.facts(id);
+      // settle: the namer's follow-up work is fire-and-forget; its synchronous identity check has run already.
+      await new Promise<void>((resolve) => setImmediate(resolve));
       expect(list).not.toHaveBeenCalled();
     } finally {
-      for (const id of ids) runtime.records.drop(id);
+      for (const id of ids) { runtime.records.drop(id); runtime.sessionNamer.forget(id); runtime.sessionState.sessionIdMap.delete(id); }
       list.mockRestore();
     }
   });
