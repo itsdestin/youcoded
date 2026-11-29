@@ -245,7 +245,7 @@ describe('a move into a second version that failed and whose cause then cleared'
   it('finishes within a minute of the space coming back instead of waiting out the rest of a half-hour backoff', async () => {
     let full = false;
     // the replicator's own files sit on the same (simulated) disk as the store: while it is full, creating or writing a file fails
-    const fullFs = { ...realFs, open: async (path: string, o: { create: boolean }) => { if (full) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); return realFs.open(path, o); } } as typeof realFs;
+    const fullFs = { ...realFs, open: async (path: string, o: { create: boolean }) => { if (full && o.create) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); return realFs.open(path, o); } } as typeof realFs;
     w = await repWorld(['A', 'B'], { discoveryMs: 600_000, fsFor: (n) => (n === 'A' ? fullFs : undefined) }); const world = w; const V = wireId('r6-move-prompt');
     await world.create('A', V); const common = lineSet(3, 'cc'); await world.append('A', V, common); await world.settle();
     await down(world, 'B'); const dev = await world.restart('B', { graceful: false, start: false });
