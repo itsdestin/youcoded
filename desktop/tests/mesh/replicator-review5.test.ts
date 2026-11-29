@@ -87,6 +87,22 @@ describe('a second version whose announcement every holder lost is recovered, no
     expect(p).toBeGreaterThan(0); void V;
   }, 900_000);
 
+  it('a lost copy whose own parent is also a lost copy is attached to the nearest listed chat, carrying all its lines', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-orphan-chain');
+    await world.create('A', V); await world.append('A', V, lineSet(5, 'old')); await world.settle();
+    await down(world, 'B');
+    const dev = await world.restart('B', { graceful: true, start: false });
+    const vl = (await world.localOf('B', V)) as Buffer; const X1 = randomBytes(32); const X2 = randomBytes(32);
+    await dev.store.forkVersion(vl, 3, X1); await dev.store.append(X1, 0, 3, lineSet(2, 'first', 3));
+    await dev.store.forkVersion(X1, 5, X2); await dev.store.append(X2, 0, 5, lineSet(2, 'second', 5));
+    await dev.rep.start(); await world.elapse(300_000, 10_000, true);
+    const rec = world.devs.B.rep.versions().filter((x) => (world.devs.B.rep.describe(x)?.token ?? '').includes(':recovered:'));
+    expect(rec.length, 'the deepest copy is recovered (it carries the lines of the one above it)').toBeGreaterThanOrEqual(1);
+    const texts = await Promise.all(rec.map((x) => textOf(world, 'B', x)));
+    expect(texts.some((t) => t.some((l) => /second 6/.test(l)) && t.some((l) => /first 3/.test(l)))).toBe(true);
+    expect((await listedLines(world, 'A')).size).toBeGreaterThan(0); void down;
+  }, 900_000);
+
   it('until it is recovered the chat\'s own status says that a copy of it is not listed', async () => {
     const { world, V } = await build();
     const st = await world.devs.B.rep.status(V); const done = world.devs.B.rep.counters()['orphan-recovered'] ?? 0;
