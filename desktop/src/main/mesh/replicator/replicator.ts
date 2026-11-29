@@ -88,7 +88,7 @@ export interface ReplicatorOptions {
   stepLimitMs?: number;
 }
 
-const newRun = (): VRun => ({ selfForking: false, rounds: [], ownNote: null, discounted: null, stuck: null, diverged: null, retiredRecopy: false, refill: null, pull: null, seenRejected: 0, lastHead: { lines: 0, incarnation: 0 }, recopies: 0, rewanted: new Set(), stall: null, pushedThrough: null, pushing: false, skip: new Set(), fault: null, caughtUp: false, serveWait: false, incarnationSeen: null, wantAt: new Map(), parentAskAt: null, parentAskLines: null, unavailable: new Set(), unavailableRounds: 0, ownPending: null, evidence: false });
+const newRun = (): VRun => ({ selfForking: false, rounds: [], ownNote: null, discounted: null, stuck: null, diverged: null, retiredRecopy: false, refill: null, pull: null, seenRejected: 0, lastHead: { lines: 0, incarnation: 0 }, recopies: 0, rewanted: new Set(), stall: null, pushedThrough: null, pushing: false, skip: new Set(), fault: null, caughtUp: false, serveWait: false, incarnationSeen: null, wantAt: new Map(), askHave: new Map(), parentAskAt: null, parentAskLines: null, unavailable: new Set(), unavailableRounds: 0, ownPending: null, evidence: false });
 
 export class Replicator {
   readonly #o: ReplicatorOptions;
@@ -595,7 +595,7 @@ export class Replicator {
       // because that is how a writer meets a second history it signed (the peer's signed batches, not the nak, are the evidence).
       const wd = this.#directory.describe(n.version);
       if (!(wd && wd.writer.equals(this.#ctx.crypto.self))) run.diverged = `peer ${hex8(peer.id)} says my copy is not a prefix of theirs`; else this.#ctx.bump('nak-not-a-prefix-at-writer');
-      if (!run.rewanted.has(peer.hex)) { run.rewanted.add(peer.hex); await this.want(n.version, peer, { haveLines: await restartPoint(this.#ctx, n.version) }); }
+      if (!run.rewanted.has(peer.hex)) { run.rewanted.add(peer.hex); await this.want(n.version, peer, { haveLines: await restartPoint(this.#ctx, n.version), restart: true }); }
       return;
     }
     if (n.why === 'unavailable' || n.why === 'evicted') { run.unavailable.add(peer.hex); run.unavailableRounds++; }
@@ -604,7 +604,7 @@ export class Replicator {
   }
 
   // ------------------------------------------------------------------ comparing and asking
-  private async want(wire: Buffer, peer: PeerInfo, opts: { haveLines?: number; through?: number | null; solicit?: boolean; round?: number } = {}): Promise<void> {
+  private async want(wire: Buffer, peer: PeerInfo, opts: { haveLines?: number; through?: number | null; solicit?: boolean; round?: number; restart?: boolean } = {}): Promise<void> {
     const v = await this.localOf(wire);
     if (!v) return;
     const run = this.#ctx.runOf(wire);
@@ -614,6 +614,13 @@ export class Replicator {
       const last = run.wantAt.get(peer.hex); const nowMs = this.#ctx.clock.now();
       if (last !== undefined && nowMs - last < WANT_GAP_MS) { this.#ctx.bump('want-held-back'); this.armWantRetry(wire, run, WANT_GAP_MS - (nowMs - last)); return; }
       run.wantAt.set(peer.hex, nowMs);
+    }
+    // WHY every ask that names a line count is governed here (review 5, finding 1): such asks were exempt from the spacing above, and the continuation of a start-over ask used the exemption to spin: a peer that
+    // answered every ask with the same genuine old batch kept this device asking at full speed for ever. An ask that names a count now either reaches strictly beyond the count of the last ask to that peer (so each
+    // repeat is progress through my own lines) or waits out the same spacing as any ask. A start-over ask (`restart`) is exempt: it is already once per peer per hello (`rewanted`).
+    if (!opts.solicit && opts.haveLines !== undefined && !opts.restart) {
+      const lastHave = run.askHave.get(peer.hex); const lastAt = run.wantAt.get(`n:${peer.hex}`); const nowE = this.#ctx.clock.now();
+      if (lastHave !== undefined && lastAt !== undefined && opts.haveLines <= lastHave && nowE - lastAt < WANT_GAP_MS) { this.#ctx.bump('want-held-back'); this.armWantRetry(wire, run, WANT_GAP_MS - (nowE - lastAt)); return; }
     }
     const head = await this.#o.store.head(v.local);
     let have = opts.haveLines ?? (repairFrom(head) ?? head.lines);
@@ -629,6 +636,7 @@ export class Replicator {
       const ev = await this.#own.read(wire);
       if (ev.effective && ev.effective.lines > have) { const raw = unhex(ev.effective.hash); cover = { lines: ev.effective.lines, hash: raw, sig: this.#ctx.crypto.sign(headMessage(wire, ev.effective.lines, raw)) }; }
     }
+    if (!opts.solicit) { run.askHave.set(peer.hex, have); run.wantAt.set(`n:${peer.hex}`, this.#ctx.clock.now()); }
     if (opts.solicit && opts.round !== undefined) { run.rounds.push(opts.round); if (run.rounds.length > 8) run.rounds.shift(); }
     this.#ctx.sendLive(KIND_WANT, wantBodyOf({ version: wire, haveLines: have, haveHash: unhex(hash as string), through: opts.through ?? null, intro: false, round: opts.solicit ? (opts.round ?? 0) : 0, cover: opts.solicit ? null : cover }), peer.id);
     if (opts.solicit) return; // asking a peer to confirm what it holds is not a pull
@@ -711,7 +719,7 @@ export class Replicator {
       if (diverged) {
         run.diverged = `peer ${hex8(diverged.id)} claims a different history at the same point (not backed by a signed batch from it)`;
         // ask the WRITER (or the divergent peer) from line 0 once: signed batches decide what is true, never a count
-        if (!run.rewanted.has(diverged.hex)) { run.rewanted.add(diverged.hex); await this.want(wire, diverged, { haveLines: await restartPoint(this.#ctx, wire) }); }
+        if (!run.rewanted.has(diverged.hex)) { run.rewanted.add(diverged.hex); await this.want(wire, diverged, { haveLines: await restartPoint(this.#ctx, wire), restart: true }); }
       } else if (!pulls.length && allSync && anySeen) { run.diverged = null; run.pull = null; run.skip.clear(); run.stall?.cancel(); run.stall = null; }
       // a copy that was recopied (or restarted after being recopied) counts as caught up once at least one fresh peer claim exists and none of them holds more or something else (F1)
       // WHY at least one peer must be level with me AND none unsure (fuzz seed 300584): the only fresh peer being one that was repairing made a recopied writer believe it was caught up, and it began a second history at line 0

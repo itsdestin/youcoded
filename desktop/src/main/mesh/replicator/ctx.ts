@@ -70,6 +70,8 @@ export interface VRun {
   incarnationSeen: number | null;
   /** When each peer was last sent a `want` for this version, and when a child last asked for its parent (hot-loop guards, fuzz seed 815612). */
   wantAt: Map<string, number>;
+  /** Per peer: the line count the last ask named (review 5, finding 1): an ask that names a count must reach beyond it or wait out the ask spacing. */
+  askHave: Map<string, number>;
   parentAskAt: number | null;
   parentAskLines: number | null;
   /** Peers that answered `unavailable` since this version last progressed (finding 3), and how many such answers. */
@@ -122,7 +124,7 @@ export interface RepCtx {
   bump(counter: string): void;
   sendLive(kind: string, body: CborValue, to?: Buffer): boolean;
   /** Ask `peer` for lines after what I hold (receiver-driven). */
-  want(wire: Buffer, peer: PeerInfo, opts?: { haveLines?: number; through?: number | null }): Promise<void>;
+  want(wire: Buffer, peer: PeerInfo, opts?: { haveLines?: number; through?: number | null; restart?: boolean }): Promise<void>;
   /** Re-judge a version against what every peer last said, and ask for what is missing. */
   reconsider(wire: Buffer): Promise<void>;
   advertise(): void;

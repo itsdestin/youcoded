@@ -131,7 +131,7 @@ async function applyLines(ctx: RepCtx, peer: PeerInfo, b: LinesBody, lines: Buff
   for (const l of lines) c = chainStep(c, l);
   if (!c.equals(b.head.hash)) {
     ctx.bump('chain-mismatch');
-    if (baseIsMine && b.from > 0 && !run.rewanted.has(peer.hex)) { run.rewanted.add(peer.hex); run.diverged = 'chain-mismatch'; await ctx.want(wire, peer, { haveLines: await restartPoint(ctx, wire) }); }
+    if (baseIsMine && b.from > 0 && !run.rewanted.has(peer.hex)) { run.rewanted.add(peer.hex); run.diverged = 'chain-mismatch'; await ctx.want(wire, peer, { haveLines: await restartPoint(ctx, wire), restart: true }); }
     throw new FrameReject('chain-mismatch');
   }
   if (staleFault) {

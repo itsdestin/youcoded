@@ -1,0 +1,75 @@
+// Review 5 findings, one directed test each (reviewer's repros d1..d5 re-built on the project's own world). Every test here failed on d13a17f85.
+import * as fs from 'node:fs';
+import * as nodePath from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { afterEach, describe, expect, it } from 'vitest';
+import { repWorld, wireId, lineSet, CHAT, type World } from './replicator-world';
+import { KIND_LINES, KIND_NAK, KIND_WANT, KIND_HEADS, GROUP_LIVE, headMessage, headsBodyOf, linesBody, nakBodyOf, parseWantBody } from '../../src/main/mesh/replicator/wire';
+import { chainStep, unhex } from '../../src/main/mesh/store/chain';
+import { defaultChainSeeds } from '../../src/main/mesh/store';
+import { SignedHeads } from '../../src/main/mesh/replicator/signed-heads';
+import { realFs } from '../../src/main/mesh/store/fsio';
+import { signWith } from '../../src/main/mesh/crypto/identity';
+
+let w: World | null = null;
+afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
+
+const down = async (world: World, n: string): Promise<void> => { await world.devs[n].rep.idle(); world.devs[n].rep.stop(); world.devs[n].link.stop(); await world.devs[n].store.close(); };
+const KS = ['store', 'replicator', 'witness'];
+const snap = (world: World, n: string, to: string): void => { fs.rmSync(to, { recursive: true, force: true }); fs.mkdirSync(to, { recursive: true }); for (const k of KS) if (fs.existsSync(nodePath.join(world.dirs[n], k))) fs.cpSync(nodePath.join(world.dirs[n], k), nodePath.join(to, k), { recursive: true }); };
+const restore = (world: World, n: string, from: string, parts: string[] = KS): void => { for (const k of parts) { fs.rmSync(nodePath.join(world.dirs[n], k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(from, k))) fs.cpSync(nodePath.join(from, k), nodePath.join(world.dirs[n], k), { recursive: true }); } };
+export const textOf = async (world: World, n: string, v: Buffer): Promise<string[]> => (await world.readAll(n, v)).map((l) => l.toString());
+
+const seed0 = (): Buffer => defaultChainSeeds({ chatId: CHAT, version: new Uint8Array(), segment: 0 }).raw;
+
+describe('a continuation ask is bound to progress', () => {
+  it('a writer that went back and wrote alone still reaches the point where the other side parts: the start-over ask goes on past the first shared signed point, within seconds', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-continue');
+    await world.create('A', V); const common = lineSet(3, 'cc'); await world.append('A', V, common); await world.settle();
+    await down(world, 'B'); const dev = await world.restart('B', { graceful: false, start: false });
+    const ys = lineSet(5, 'yy', 3); let h = common.reduce((c, l) => chainStep(c, l), seed0()); for (const l of ys) h = chainStep(h, l);
+    await dev.store.append((await world.localOf('B', V)) as Buffer, 0, 3, ys);
+    await new SignedHeads(realFs, nodePath.join(world.dirs.B, 'replicator')).add(V, { lines: 8, hash: h, sig: signWith(world.ids.A, headMessage(V, 8, h)), spanBytes: 100 });
+    world.devs.B.carrier.setOnline(false); await dev.rep.start(); await world.elapse(8_000, 1_000, true);
+    await world.append('A', V, lineSet(2, 'xx', 3));            // A writes alone at the places where B holds other lines
+    world.devs.B.carrier.setOnline(true);
+    // WHY a short wait: only the continuation reaches the second signed point (the first ends inside the shared lines and changes nothing); the slow timers would get there much later
+    await world.elapse(20_000, 1_000, true);
+    expect(world.devs.A.rep.selfForks(), 'the writer moved its lines within 20 s').toHaveLength(1);
+  }, 300_000);
+
+  it('a peer whose answer to a start-over ask ends after the first shared signed point (its session ended): the writer asks again from there and reaches the second point', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-continue-scripted');
+    await world.create('A', V); const common = lineSet(3, 'cc'); await world.append('A', V, common); await world.settle();
+    world.devs.B.rep.stop();                                    // B is scripted: it answers one batch per ask, as a peer whose serve session ended after each batch would
+    const ys = lineSet(5, 'yy', 3); const chainAt: Buffer[] = [seed0()]; for (const l of [...common, ...ys]) chainAt.push(chainStep(chainAt[chainAt.length - 1], l));
+    const all = [...common, ...ys]; const points = [3, 8]; const aId = world.ids.A.deviceId; let asks = 0;
+    world.devs.B.rep.onFrame = async (f) => {
+      if (f.header.kind !== KIND_WANT) return; const wb = parseWantBody(f.body); if (wb.intro || !wb.version.equals(V)) return; asks++;
+      if (wb.haveLines > 0 && !wb.haveHash.equals(chainAt[wb.haveLines] ?? Buffer.alloc(32))) { world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_NAK, to: aId, body: nakBodyOf({ version: V, at: wb.haveLines, why: 'not-a-prefix', hashAtYourCount: chainAt[wb.haveLines] ?? null }) }); return; }
+      const end = points.find((q) => q > wb.haveLines); if (end === undefined) return;
+      world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_LINES, to: aId, body: linesBody({ version: V, from: wb.haveLines, lines: all.slice(wb.haveLines, end), head: { lines: end, hash: chainAt[end], sig: signWith(world.ids.A, headMessage(V, end, chainAt[end])) } }) });
+    };
+    await world.append('A', V, lineSet(2, 'xx', 3));             // A writes at the places where B holds other lines
+    world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to: aId, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: V, lines: 8, hash: chainAt[8], conversationHash: Buffer.alloc(32), stamp: 0, state: 'ok' }] }) });
+    await world.elapse(20_000, 1_000, true);
+    expect(world.devs.A.rep.selfForks(), `the writer moved its lines (asks answered ${asks})`).toHaveLength(1);
+  }, 300_000);
+
+  it('a hostile roster device that claims 1000 lines and answers every ask with the same genuine old batch gets a handful of asks, not 776 in three seconds (and none more with time)', async () => {
+    w = await repWorld(['A', 'B', 'C'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-replay');
+    await world.create('A', V); const ls = lineSet(10, 'g'); await world.append('A', V, ls); await world.settle();
+    world.devs.C.rep.stop();                                   // C turns hostile: its honest replicator is stopped and its frame handler replaced
+    let answered = 0; const K = 4;
+    let chain = unhex((await world.devs.A.store.hashAt(await world.local('A', V), 0, 0)) as string); for (let i = 0; i < K; i++) chain = chainStep(chain, ls[i]);
+    const sig = signWith(world.ids.A, headMessage(V, K, chain)); const bId = world.ids.B.deviceId;
+    world.devs.C.rep.onFrame = async (f) => {
+      if (f.header.kind === KIND_WANT) { const wb = parseWantBody(f.body); if (!wb.intro && wb.version.equals(V)) { answered++; world.devs.C.link.sendLive({ group: GROUP_LIVE, kind: KIND_LINES, to: bId, body: linesBody({ version: V, from: 0, lines: ls.slice(0, K), head: { lines: K, hash: chain, sig } }) }); } }
+    };
+    world.devs.C.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to: bId, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: V, lines: 1000, hash: randomBytes(32), conversationHash: Buffer.alloc(32), stamp: 0, state: 'ok' }] }) });
+    await new Promise((r) => setTimeout(r, 3000));             // real time only: no virtual time passes
+    expect(answered, 'asks answered with no virtual time passing').toBeLessThan(12);
+    const a0 = answered; await world.clock.advance(60_000); await new Promise((r) => setTimeout(r, 1500));
+    expect(answered - a0, 'asks answered in one more virtual minute').toBeLessThan(40);
+  }, 120_000);
+});

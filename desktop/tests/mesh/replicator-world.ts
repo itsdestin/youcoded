@@ -64,6 +64,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
   const dirs = Object.fromEntries(names.map((n) => [n, tmp(`rep-${n}-`)]));
   const devs: Record<string, WDev> = {};
   const saves = Object.fromEntries(names.map((n) => [n, { n: 0 }]));
+  const instantWorst = { n: 0, dev: '', at: 0 };
 
   async function make(n: string, storeFs?: Fs, start = true): Promise<WDev> {
     const roster = new RosterStore(dirs[n]);
@@ -71,6 +72,13 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
     if (roster.size === 0) for (const e of entries) await roster.append(e);
     const carrier = hub.members.get(n) ?? hub.carrier(n);
     carrier.deviceHex = ids[n].deviceId.toString('hex');
+    // WHY counted (review 5, finding 1): "no virtual time passes yet frames keep flowing" is the signature of a peer-driven loop; the world counts, per sending device, the live frames passed at one
+    // instant of the virtual clock, and a test or the fuzz model can ask for the worst instant seen (a loop shows as thousands, ordinary bursts as dozens)
+    if (!(carrier as unknown as { __counted?: boolean }).__counted) {
+      (carrier as unknown as { __counted?: boolean }).__counted = true;
+      const orig = carrier.pass.bind(carrier); const st = { at: -1, n: 0 };
+      carrier.pass = (g: string, to: string, f: Uint8Array): boolean => { const t = clock.now(); if (t !== st.at) { st.at = t; st.n = 0; } st.n++; if (st.n > instantWorst.n) { instantWorst.n = st.n; instantWorst.dev = n; instantWorst.at = t; } return orig(g, to, f); };
+    }
     const fsx = storeFs ?? o.fsFor?.(n);
     const store = await ChatStore.open(path.join(dirs[n], 'store'), { ...o.storeOpts, ...(fsx ? { fs: fsx } : {}), proofVerifier: () => true });
     let rep: Replicator | null = null;
@@ -108,6 +116,8 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
   };
   const world = {
     hub, clock, devs, ids, setId, dirs, names, secret,
+    /** The most live frames one device passed at a single instant of the virtual clock so far. */
+    worstInstant: (): { n: number; dev: string; at: number } => ({ ...instantWorst }),
     /** Wait until nothing changes any more (all queues empty, no frame in flight): the "settle" for the negative. Time is real but only gates the check; progress is judged on state. */
     async settle(maxMs = 20_000, pollMs = 15, rounds = 4): Promise<void> {
       const t0 = Date.now(); let last = ''; let same = 0;
