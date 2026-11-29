@@ -52,7 +52,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
   const kidsOf = (): Array<[Buffer, string]> => {
     const seen = new Map<string, [Buffer, string]>(); const parentOf = new Map<string, string>();
     for (const n of NAMES) for (const f of world.devs[n].rep.selfForks()) parentOf.set(f.movedTo.toString('hex'), f.version.toString('hex'));
-    for (const n of NAMES) for (const wv of world.devs[n].rep.versions()) { const d = world.devs[n].rep.describe(wv); if (d?.parent && (isSelfForkToken(d.writer, d.token) || (d.token ?? '').includes(':recovered:'))) parentOf.set(wv.toString('hex'), d.parent.toString('hex')); }
+    for (const n of NAMES) for (const wv of world.devs[n].rep.versions()) { const d = world.devs[n].rep.describe(wv); if (d?.parent && isSelfForkToken(d.writer, d.token))  /* (a recovered version is written by the device that recovered it, not by the chat's writer: not a place the writer can chat on) */ parentOf.set(wv.toString('hex'), d.parent.toString('hex')); }
     const rootOf = (hex: string): string => { let h = hex; for (let i = 0; i < 20 && parentOf.has(h); i++) h = parentOf.get(h) as string; return h; };
     for (const [kid] of parentOf) { const root = rootOf(kid); if (vs.some((y) => y.toString('hex') === root)) seen.set(kid, [Buffer.from(kid, 'hex'), root]); }
     return [...seen.values()];
