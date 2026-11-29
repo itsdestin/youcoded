@@ -188,6 +188,11 @@ describe('a kill at any file operation', () => {
   }, 1_800_000);
   it('at every file operation of LISTING A LOST COPY AGAIN (review 5, finding 2): the version is announced once, its lines are copied whole, and a restart finishes or recognises it, never doubling it', async () => {
     const lost = lineSet(2, 'lost', 3);
+    // WHY the swallow: a kill inside the store's own queue (`exclusive`, called by the replicator's start) leaves that queue's tail promise rejected with the kill itself, and nobody can await it: node reports it as an
+    // unhandled rejection of the injected crash, which is the kill and not a finding. Only that exact error is held back here; anything else still reaches the runner.
+    const realEmit = process.emit.bind(process);
+    process.emit = ((ev: string | symbol, ...a2: unknown[]) => (ev === 'unhandledRejection' && /injected crash/.test(String((a2[0] as { message?: string } | undefined)?.message ?? '')) ? true : (realEmit as (e: string | symbol, ...x: unknown[]) => boolean)(ev, ...a2))) as typeof process.emit;
+    try {
     const once2 = async (k: number, tear: boolean, base: number): Promise<{ ops: number; base: number }> => {
       const ffs = new FaultFs(k === 0 ? 0 : base + k, { tear });
       const world = await repWorld(['A', 'B'], { discoveryMs: 20_000, stallMs: 8_000 }); w = world;
@@ -199,7 +204,7 @@ describe('a kill at any file operation', () => {
       const dev = await world.restart('B', { graceful: true, start: false, fs: ffs });   // the store is reopened on the file system that dies
       const setupOps = ffs.ops;
       // (every store call of the dying device that floats somewhere unawaited, a scrub tick included, rejects with the kill itself: mark them handled, callers that wait still get the rejection)
-      for (const m of ['head', 'scrubStep', 'read', 'hashAt', 'append', 'forkVersion', 'verify', 'listVersions'] as const) { const st = dev.store as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>; const orig = st[m].bind(st); st[m] = (...a: unknown[]) => { const p = orig(...a); p.catch(() => undefined /* benign (test): the simulated kill */); return p; }; }
+      for (const m of ['head', 'scrubStep', 'read', 'hashAt', 'append', 'forkVersion', 'verify', 'listVersions', 'exclusive', 'state', 'load', 'mutate'] as const) { const st = dev.store as unknown as Record<string, (...a: unknown[]) => Promise<unknown>>; const orig = st[m].bind(st); st[m] = (...a: unknown[]) => { const p = orig(...a); p.catch(() => undefined /* benign (test): the simulated kill */); return p; }; }
       const killWatch = setInterval(() => { if ((ffs as unknown as { crashed: boolean }).crashed) { clearInterval(killWatch); dev.rep.stop(); dev.link.stop(); } }, 1);
       await dev.rep.start().catch(() => undefined /* benign (test): the kill lands inside the start */);
       await world.elapse(60_000, 10_000).catch(() => undefined /* benign (test): the device dies mid-run by design */);
@@ -223,5 +228,6 @@ describe('a kill at any file operation', () => {
     let runs = 0;
     for (let k = 1; k <= clean.ops; k += SAMPLE) for (const tear of [false, true]) { await once2(k, tear, clean.base); runs++; }
     expect(runs).toBeGreaterThan(5);
+    } finally { process.emit = realEmit as typeof process.emit; }
   }, 1_800_000);
 });
