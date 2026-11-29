@@ -12,6 +12,7 @@ import { realFs } from '../../src/main/mesh/store/fsio';
 import { signWith } from '../../src/main/mesh/crypto/identity';
 import { StoreError } from '../../src/main/mesh/store';
 import { incarnationId } from '../../src/main/mesh/replicator/idmap';
+import { chatGroup } from '../../src/main/mesh/replicator/ctx';
 import { deriveRootId } from '../../src/main/mesh/replicator/directory';
 import { MAX_ANNOUNCED_PER_DEVICE } from '../../src/main/mesh/replicator/budget';
 
@@ -160,6 +161,22 @@ describe('the writer gate and the acknowledgement keep two guards no other test 
     await world.devs.A.rep.solicitAcks(V); await world.elapse(30_000, 5_000, true);
     expect(world.devs.B.rep.counters()['handler-error'] ?? 0, 'errors out of the frame handler on B').toBe(0);
   }, 120_000);
+});
+
+describe('an ask that must be made once is not lost behind another ask', () => {
+  it('a copy under a stale fault asks the writer for its signed head even when an ordinary ask to the same writer went out a moment before (the spacing never swallows an ask that is made once per hello)', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-stale-after-ask');
+    await world.create('A', V); await world.append('A', V, lineSet(6)); await world.settle();
+    world.devs.A.rep.stop(); const keep = await textOf(world, 'B', V);
+    const other = lineSet(5, 'FORK'); const ch = other.reduce((h, l) => chainStep(h, l), seed0());
+    await world.devs.A.link.sendDurable({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, line: true, to: world.ids.B.deviceId, body: linesBody({ version: V, from: 0, lines: other, head: { lines: 5, hash: ch, sig: signWith(world.ids.A, headMessage(V, 5, ch)) } }) });
+    await new Promise((r) => setTimeout(r, 500));
+    expect((await world.devs.B.rep.status(V)).state, 'B is faulted by the writer\'s other history').toMatch(/diverged|faulted/);
+    await world.devs.B.rep.askNow(V, world.ids.A.deviceId);          // an ordinary ask, made a moment before the writer comes back
+    await world.restart('A'); await world.elapse(120_000, 10_000, true);
+    expect((await world.devs.B.rep.status(V)).reason ?? '').not.toMatch(/writer-two-histories/);
+    expect(await textOf(world, 'B', V)).toEqual(keep);
+  }, 300_000);
 });
 
 describe('a chat copy set aside as many times as the store allows', () => {

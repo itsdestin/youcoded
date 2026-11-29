@@ -781,7 +781,7 @@ export class Replicator {
       if (run.fault && (run.fault === 'writer-signed-two-histories' || run.fault === 'unsigned-lines-contradicted') && d0 && !d0.writer.equals(this.#ctx.crypto.self) && head.lines > 0) {
         const wp = this.#ctx.peers.get(d0.writer.toString('hex')); const wh = wp?.heads.get(wk);
         if (wp && wh && wh.state === 'ok' && wh.lines === head.lines && wh.hash === head.hash && !run.rewanted.has(`cover:${wp.hex}`)) {
-          run.rewanted.add(`cover:${wp.hex}`); this.#ctx.bump('stale-fault-asks-writer'); await this.want(wire, wp, { haveLines: head.lines - 1 });
+          run.rewanted.add(`cover:${wp.hex}`); this.#ctx.bump('stale-fault-asks-writer'); await this.want(wire, wp, { haveLines: head.lines - 1, restart: true }); // (exempt from the ask spacing: it is made once per hello, and a spacing that held it back would lose it until the next hello: seed 14421)
         }
       }
       if (diverged) {
