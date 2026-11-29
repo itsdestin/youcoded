@@ -11,6 +11,7 @@ import { SignedHeads } from '../../src/main/mesh/replicator/signed-heads';
 import { realFs } from '../../src/main/mesh/store/fsio';
 import { signWith } from '../../src/main/mesh/crypto/identity';
 import { StoreError } from '../../src/main/mesh/store';
+import { incarnationId } from '../../src/main/mesh/replicator/idmap';
 import { deriveRootId } from '../../src/main/mesh/replicator/directory';
 import { MAX_ANNOUNCED_PER_DEVICE } from '../../src/main/mesh/replicator/budget';
 
@@ -152,6 +153,19 @@ describe('what a hostile device may cost this device in disk', () => {
     await flood(0, 0, 'one', sent);
     expect(world.devs.A.rep.versions().length, 'the old announcements are known again').toBeGreaterThanOrEqual(MAX_ANNOUNCED_PER_DEVICE * 0.9);
   }, 900_000);
+});
+
+describe('a chat copy set aside as many times as the store allows', () => {
+  it('says by name that it cannot be copied again (stuck, too many set-aside copies) instead of throwing from every call', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-incarnations');
+    await world.create('A', V); await world.append('A', V, lineSet(3, 'q')); await world.settle();
+    await down(world, 'B'); const dev = await world.restart('B', { graceful: true, start: false });
+    // every id the chat may use here is already set aside (33 of them, the limit): the state a copy that was found damaged again and again reaches
+    for (let n = 0; n <= 32; n++) { const id = incarnationId(V, n); await dev.store.registerVersion(id, { chatId: CHAT, runtime: 'claude-code', parent: null }).catch(() => undefined /* benign (test): already registered */); await dev.store.setAsideDamaged(id).catch(() => undefined /* benign (test): already set aside */); }
+    await dev.rep.start(); await world.elapse(60_000, 10_000, true);
+    const st = await world.devs.B.rep.status(V);
+    expect(st.state).toBe('stuck'); expect(st.reason ?? '').toMatch(/too-many-set-aside-copies/);
+  }, 600_000);
 });
 
 describe('a move into a second version that cannot finish', () => {

@@ -52,7 +52,10 @@ async function folderIsThisVersion(ctx: RepCtx, local: Buffer, desc: VersionDesc
 
 export async function setupVersion(ctx: RepCtx, wire: Buffer, desc: VersionDescriptor): Promise<{ local: Buffer; incarnation: number } | null> {
   const run = ctx.runOf(wire);
-  const cur = await ctx.ids.current(wire);
+  // WHY named, not thrown (review 5, finding 7): once the store has set aside as many copies of a chat as this device may keep (`MAX_INCARNATIONS`), the id map has no id left to give. That used to throw out of every
+  // call that touched the chat, including the start of the whole replicator. It is now this chat's own named state: `stuck(too-many-set-aside-copies ...)`, no copy is made, the other chats go on.
+  let cur: Awaited<ReturnType<typeof ctx.ids.current>>;
+  try { cur = await ctx.ids.current(wire); } catch (e) { if (e instanceof RangeError && /too many retired incarnations/.test(e.message)) { run.stuck = `too-many-set-aside-copies (${MAX_INCARNATIONS} copies of this chat were set aside on this device; it cannot be copied here again without a person's decision)`; ctx.bump('too-many-set-aside-copies'); return null; } throw e; }
   // The store retired the copy under us (the id map moved up an incarnation, review 1, F2): from here on the version is a fresh copy that must be refilled before it counts for anything,
   // and the other devices must hear at once what this device holds now, so no acknowledgement of the old copy outlives it.
   const retiredNow = run.incarnationSeen !== null && cur.incarnation > run.incarnationSeen;

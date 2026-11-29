@@ -10,6 +10,7 @@ import type { Head } from '../store';
 import { reportFailure } from '../../report-failure';
 import type { RepCtx } from './ctx';
 import { repairFrom } from './ctx';
+import { MAX_INCARNATIONS } from './idmap';
 
 const SCRUB_SLICE_BYTES = 4 * 1024 * 1024;
 const READ_SLICE_LINES = 128;
@@ -28,7 +29,8 @@ export async function scrubAll(ctx: RepCtx, local: Buffer): Promise<number | nul
 /** Set the damaged copy aside (the store keeps every byte) and start the next incarnation from nothing. */
 export async function retireAndRecopy(ctx: RepCtx, wire: Buffer, why: string): Promise<void> {
   const run = ctx.runOf(wire);
-  const cur = await ctx.ids.current(wire);
+  let cur: Awaited<ReturnType<typeof ctx.ids.current>>;
+  try { cur = await ctx.ids.current(wire); } catch (e) { if (e instanceof RangeError && /too many retired incarnations/.test(e.message)) { run.stuck = `too-many-set-aside-copies (${MAX_INCARNATIONS} copies of this chat were set aside on this device; it cannot be copied here again without a person's decision)`; ctx.bump('too-many-set-aside-copies'); return; } throw e; }
   // Nothing registered at the current incarnation: the copy that was found damaged has already been retired and replaced under us (the store retired it, or another step did). There is nothing to
   // set aside, and marking the NEXT, never-registered incarnation retired would skip it and leave two live copies (fuzz seed 605068).
   if (!cur.registered) { ctx.bump('retire-already-done'); await ctx.reconsider(wire); return; }
