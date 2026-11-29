@@ -241,6 +241,30 @@ describe('a move into a second version that cannot finish', () => {
   }, 900_000);
 });
 
+describe('a move into a second version that failed and whose cause then cleared', () => {
+  it('finishes within a minute of the space coming back instead of waiting out the rest of a half-hour backoff', async () => {
+    let full = false;
+    // the replicator's own files sit on the same (simulated) disk as the store: while it is full, creating or writing a file fails
+    const fullFs = { ...realFs, open: async (path: string, o: { create: boolean }) => { if (full) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' }); return realFs.open(path, o); } } as typeof realFs;
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, fsFor: (n) => (n === 'A' ? fullFs : undefined) }); const world = w; const V = wireId('r6-move-prompt');
+    await world.create('A', V); const common = lineSet(3, 'cc'); await world.append('A', V, common); await world.settle();
+    await down(world, 'B'); const dev = await world.restart('B', { graceful: false, start: false });
+    const ys = lineSet(5, 'yy', 3); let h = common.reduce((c, l) => chainStep(c, l), seed0()); for (const l of ys) h = chainStep(h, l);
+    await dev.store.append((await world.localOf('B', V)) as Buffer, 0, 3, ys);
+    await new SignedHeads(realFs, nodePath.join(world.dirs.B, 'replicator')).add(V, { lines: 8, hash: h, sig: signWith(world.ids.A, headMessage(V, 8, h)), spanBytes: 100 });
+    world.devs.B.carrier.setOnline(false); await dev.rep.start(); await world.elapse(8_000, 1_000, true);
+    await world.append('A', V, lineSet(2, 'xx', 3));
+    const st = world.devs.A.store; const vLocal = (await world.localOf('A', V)) as Buffer; const orig = st.append.bind(st);
+    st.append = (async (local: Buffer, ...rest: unknown[]) => { if (!local.equals(vLocal)) throw new StoreError('disk-full', 'no space left (test)'); return orig(local, ...(rest as [number, number, Buffer[]])); }) as typeof st.append;
+    full = true; world.devs.B.carrier.setOnline(true);
+    await world.elapse(1_800_000, 10_000, true);
+    expect((await world.devs.A.rep.status(V)).state).toBe('stuck');
+    st.append = orig; full = false;                                // space comes back; the move's own timer is still many minutes away
+    await world.elapse(90_000, 5_000, true);
+    expect(world.devs.A.rep.selfForks().length, 'the move finished within 90 seconds of the space returning').toBe(1);
+  }, 900_000);
+});
+
 describe('the writer pushes its first line after a move or a refill', () => {
   it('after the writer moved lines to a second version and refilled the first version from its peers, its next saved line reaches the peer within seconds and no peer says in-sync one line short', async () => {
     w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-push');

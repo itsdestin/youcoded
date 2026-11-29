@@ -197,6 +197,26 @@ export class Replicator {
   }
   /** A move that failed keeps its mark (and its journal, if it got that far) and is tried again, so the refusal is loud and never silently ends. */
   readonly #moveRetryPending = new Set<string>();
+  /** WHY (review 6, finding 8): after a failed move the next try waits out a growing backoff (up to half an hour) even when the cause, a full disk, cleared a minute later. For a failure that looks like a full disk the
+   *  space itself is the cheap signal: every 30 s a small file is written and removed beside the replicator's own files; the first time that works AFTER one has failed, the move is tried at once. A cause that
+   *  is not a full disk (or a disk that never looked full) gets no early try, so a persistent failure keeps its backoff. */
+  readonly #moveProbeStop = new Map<string, () => void>();
+  private static diskLike(msg: string | null): boolean { return msg !== null && /disk-full|ENOSPC|no space/i.test(msg); }
+  private startSpaceProbe(rk: string, go: () => void): void {
+    this.#moveProbeStop.get(rk)?.();
+    let sawFull = false; let off = false; let t: { cancel(): void } | null = null;
+    this.#moveProbeStop.set(rk, () => { off = true; t?.cancel(); this.#moveProbeStop.delete(rk); });
+    const dir = nodePath.join(this.#o.dir, 'probe'); const fs = this.#o.fs ?? realFs;
+    const tick = async (): Promise<void> => {
+      if (off || this.#stopped) return;
+      let ok = true;
+      try { await mkdirDurable(fs, dir); const f = nodePath.join(dir, `space-${rk.slice(0, 8)}`); await writeFileAtomic(fs, f, Buffer.alloc(65_536, 1)); await fs.unlink(f); } catch { ok = false; /* benign: this IS the question being asked (is there space), and the answer is no */ }
+      if (off) return;
+      if (!ok) sawFull = true; else if (sawFull) { this.#moveProbeStop.get(rk)?.(); this.#ctx.bump('self-fork-space-back'); go(); return; }
+      t = this.#ctx.clock.setTimeout(() => { void tick(); }, 30_000);
+    };
+    void tick();
+  }
   private armSelfForkRetry(wire: Buffer, cause?: unknown): void {
     if (this.#stopped) return;
     const run = this.#ctx.runOf(wire);
@@ -206,7 +226,10 @@ export class Replicator {
     run.moveAttempts++; if (cause !== undefined) run.moveError = cause instanceof Error ? cause.message.slice(0, 80) : String(cause).slice(0, 80);
     this.#ctx.bump('self-fork-retry');
     const wait = Math.min(30_000 * 2 ** (run.moveAttempts - 1), 1_800_000);
-    this.#ctx.clock.setTimeout(() => { this.#moveRetryPending.delete(rk); void this.resumeOne(wire).catch((e: unknown) => { reportFailure({ what: 'move this chat\'s newer lines into a second version (it is tried again, later each time)', cause: e, where: 'mesh.replicator' }); this.armSelfForkRetry(wire, e); }); }, wait);
+    let timer: { cancel(): void } | null = null;
+    const go = (): void => { timer?.cancel(); this.#moveProbeStop.get(rk)?.(); this.#moveRetryPending.delete(rk); void this.resumeOne(wire).catch((e: unknown) => { reportFailure({ what: 'move this chat\'s newer lines into a second version (it is tried again, later each time)', cause: e, where: 'mesh.replicator' }); this.armSelfForkRetry(wire, e); }); };
+    timer = this.#ctx.clock.setTimeout(go, wait);
+    if (Replicator.diskLike(run.moveError)) this.startSpaceProbe(rk, go);
   }
   /** Pick the id of the second version: derived from the parting point, the chain value there and a token that carries the writer's HEAD (so another rollback with other lines gets another id) and a counter.
    *  A version with that id that already exists here is used only if it is EMPTY or its content is exactly my own lines up to its head; otherwise the counter moves on (review 4, F1). */
