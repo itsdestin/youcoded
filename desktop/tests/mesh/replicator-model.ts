@@ -488,16 +488,17 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
         }
         if (new Set(calm).size > 1) fail(`devices that say in-sync differ on ${gv.toString('hex').slice(0, 6)} (ledger)`);
       });
-      // a second version whose announcement every holder lost (replicator folders put back) is still in a store, unnamed: the line counts as kept when a device that holds it ALSO says it holds a copy it no longer knows
-      const orphanLines = new Set<string>();
+      // review 7: recovery is local only. An acked line is fine when it is in a listed version on some device OR in a holder's LOCAL unlisted view; bytes on a live device that appear in neither are a failure.
+      const orphanLines = new Set<string>(); const viewLines = new Set<string>();
       for (const n of NAMES) {
         if (!(world.devs[n].rep.counters()['orphan-store-versions'] ?? 0)) continue;
         const known = new Set<string>(); for (const wv of world.devs[n].rep.versions()) { const lc = await world.localOf(n, wv); if (lc) known.add(lc.toString('hex')); }
         for (const x of await world.devs[n].store.listVersions()) {
-          if (known.has(x.version.toString('hex'))) continue;       // (roots too since review 6: a root nobody announces is recovered as a chat of the holding device's own)
+          if (known.has(x.version.toString('hex'))) continue;
           const hd = await world.devs[n].store.head(x.version).catch(() => null); if (!hd || !hd.lines) continue;
           const got = await world.devs[n].store.read(x.version, 0, 0, hd.lines).catch(() => 'x' as const); if (Array.isArray(got)) for (const l of got) orphanLines.add(l.toString());
         }
+        for (const u of await world.devs[n].rep.unlistedView()) for (const ck of u.copies) { const got = await world.devs[n].store.read(Buffer.from(ck, 'hex'), 0, 0, u.lines).catch(() => 'x' as const); if (Array.isArray(got)) for (const l of got) viewLines.add(l.toString()); }
       }
       // liveness of serving (review 6, finding 4): wants that wait for a serve slot are never refused for want of room in the queue, and nothing is called "no peer can serve" while peers are online and have said they hold the lines
       for (const n of NAMES) { const c = world.devs[n].rep.counters(); if (c['serve-queue-full']) fail(`${n}: ${c['serve-queue-full']} wants refused because the serve queue was full`); }
@@ -505,8 +506,8 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
         if (owner !== vk) continue;
         for (const n of NAMES) {
           const rs = per.get(n) ?? []; if (!rs.length || !rs.every((r) => r && r.state === 'in-sync')) continue; // a device in a named state is excused by that state
-          // review 6, finding 2: a line told saved that is listed nowhere while its bytes sit on a live device in a copy no announcement explains is a FAILURE, not an excuse: the holder announces such a copy as its own
-          if (!rs.some((r) => r?.lines.includes(line)) && orphanLines.has(line)) fail(`a line told saved is on ${n}'s disk in a copy nobody announces and is listed in no version (ledger, unrecovered orphan)`);
+          if (!rs.some((r) => r?.lines.includes(line)) && viewLines.has(line)) { ops['ledger-line-in-local-unlisted-view'] = (ops['ledger-line-in-local-unlisted-view'] ?? 0) + 1; continue; }
+          if (!rs.some((r) => r?.lines.includes(line)) && orphanLines.has(line)) fail(`a line told saved is on ${n}'s disk in a copy that is neither listed nor in any holder's unlisted view (ledger)`);
           if (!rs.some((r) => r?.lines.includes(line))) fail(`a line told saved (${(line.match(/[a-z]+\d+-\d+(?:-\d+)? \d+/) ?? [line.slice(0, 60)])[0]}) is held by ${n} in neither ${vk.slice(0, 6)} nor its second version (ledger); version #${vs.indexOf(V)}; holders ${JSON.stringify(NAMES.map((x) => [x, group.map((_, gi) => (per.get(x)?.[gi]?.lines.includes(line) ? 1 : 0) + ':' + per.get(x)?.[gi]?.state + ':' + per.get(x)?.[gi]?.lines.length)]))}; group ${group.length}`);
         }
       }

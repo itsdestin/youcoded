@@ -141,10 +141,8 @@ export function parseIntroBody(body: unknown): IntroBody {
     const forkHash = m.forkHash === null ? null : hash(m.forkHash, 'forkHash');
     const token = m.token === null ? null : asText(m.token, 'token', 200);
     // WHY all-or-none: a child names its parent, the fork line, the chain value there and the takeover token together, or it is a root version.
-    if ((parent === null) !== (forkLine === null) || (parent === null) !== (forkHash === null)) throw new RangeError('fork fields');
-    // a root has no token, except the one a device gives a chat it recovered from its own store (`<writer>:recovered:<origin>:<copy>`, review 6): the mark is part of the signed announcement
-    if (parent !== null && token === null) throw new RangeError('fork fields');
-    if (parent === null && token !== null && !/^[0-9a-f]+:recovered:(unverified|writer-verified):[0-9a-f]+$/.test(token)) throw new RangeError('fork fields');
+    // (review 7: a root carries no token at all. The review-6 exception for a "recovered" root token is gone with wire recovery: an announcement that carries one is REJECTED here, like any other malformed one)
+    if ((parent === null) !== (forkLine === null) || (parent === null) !== (forkHash === null) || (parent === null) !== (token === null)) throw new RangeError('fork fields');
     const chatId = asText(m.chat, 'chat', 256);
     if (chatId.length === 0) throw new RangeError('chat id');
     return { version: ver(m.v), chatId, runtime: oneOf(m.rt, ['claude-code', 'native'] as const, 'runtime'), parent, forkLine, forkHash, token, writer: asBytes(m.writer, 'writer', 16), nonce: m.nonce === null || m.nonce === undefined ? null : asBytes(m.nonce, 'nonce', 16), sig: asBytes(m.sig, 'sig', 64) };

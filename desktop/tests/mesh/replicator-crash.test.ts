@@ -186,7 +186,7 @@ describe('a kill at any file operation', () => {
       if (local) { const h = await world.devs.A.store.head(local); await world.devs.A.rep.appendLocal(V, lineSet(1, 'again', h.lines), { lines: h.lines, hash: h.hash }); } // with B still away
     } });
   }, 1_800_000);
-  it('at every file operation of LISTING A LOST COPY AGAIN: the version is announced once, its lines are copied whole, and a restart finishes or recognises it, never doubling it', async () => {
+  it('at every file operation of LISTING AN UNLISTED COPY: it writes nothing the others can see, and a restart lists it again once, with its lines readable', async () => {
     const lost = lineSet(2, 'lost', 3);
     // WHY the swallow: a kill inside the store's own queue (`exclusive`, called by the replicator's start) leaves that queue's tail promise rejected with the kill itself, and nobody can await it: node reports it as an
     // unhandled rejection of the injected crash, which is the kill and not a finding. Only that exact error is held back here; anything else still reaches the runner.
@@ -211,26 +211,24 @@ describe('a kill at any file operation', () => {
       const ops = ffs.ops - setupOps; clearInterval(killWatch);
       // restart over the same folder with the real file system, start it, let everything settle
       await world.restart('B', { graceful: false }); await world.elapse(300_000, 10_000);
-      for (const n of ['A', 'B']) {
-        const rec = world.devs[n].rep.versions().filter((x) => (world.devs[n].rep.describe(x)?.token ?? '').includes(':recovered:'));
-        expect(rec.length, `k=${k} tear=${tear} ${n}: exactly one recovered version`).toBe(1);
-        const text = (await world.readAll(n, rec[0])).map(String);
-        for (const l of lost) expect(text, `k=${k} tear=${tear} ${n}: the lost lines are in it`).toContain(l.toString());
-      }
-      const a = await world.readAll('A', world.devs.A.rep.versions().find((x) => (world.devs.A.rep.describe(x)?.token ?? '').includes(':recovered:')) as Buffer);
-      const b = await world.readAll('B', world.devs.B.rep.versions().find((x) => (world.devs.B.rep.describe(x)?.token ?? '').includes(':recovered:')) as Buffer);
-      expect(a.map(String), `k=${k} tear=${tear}: both devices hold the same lines`).toEqual(b.map(String));
+      // WHY (review 7): listing an unlisted copy is local only. After a kill at any file operation, the copy is still in B's own view with its lines readable, B lists exactly the one chat it listed before, A lists
+      // the same, and nothing new exists anywhere (no recovered version, no new id).
+      for (const n of ['A', 'B']) expect(world.devs[n].rep.versions().length, `k=${k} tear=${tear} ${n}: no version was made`).toBe(1);
+      const view = await world.devs.B.rep.unlistedView(); expect(view.length, `k=${k} tear=${tear}: one unlisted copy`).toBe(1);
+      const text = ((await world.devs.B.store.read(Buffer.from(view[0].copies[0], 'hex'), 0, 0, view[0].lines)) as Buffer[]).map(String);
+      for (const l of lost) expect(text, `k=${k} tear=${tear}: the lost lines are readable in the view`).toContain(l.toString());
+      expect(await world.devs.A.rep.unlistedView(), `k=${k} tear=${tear}: A holds nothing unlisted`).toEqual([]);
       await world.stopAll(); w = null;
       return { ops, base: setupOps };
     };
     const clean = await once2(0, false, 0);
-    expect(clean.ops).toBeGreaterThan(5);
+    expect(clean.ops, 'a start now does little writing: a handful of file operations (was dozens when recovery copied lines)').toBeGreaterThan(0);
     let runs = 0;
     for (let k = 1; k <= clean.ops; k += SAMPLE) for (const tear of [false, true]) { await once2(k, tear, clean.base); runs++; }
-    expect(runs).toBeGreaterThan(5);
+    expect(runs).toBeGreaterThan(0);
     } finally { process.emit = realEmit as typeof process.emit; }
   }, 1_800_000);
-  it('at every file operation of LISTING A LOST ROOT COPY: the chat is announced once as a recovered chat of the holder, its lines are copied whole, and a restart finishes or recognises it, never doubling it', async () => {
+  it('at every file operation of LISTING AN UNLISTED ROOT COPY: it writes nothing the others can see, and a restart lists it again once, with its lines readable', async () => {
     const lost = lineSet(2, 'lost', 3);
     // WHY the swallow: a kill inside the store's own queue (`exclusive`, called by the replicator's start) leaves that queue's tail promise rejected with the kill itself, and nobody can await it: node reports it as an
     // unhandled rejection of the injected crash, which is the kill and not a finding. Only that exact error is held back here; anything else still reaches the runner.
@@ -255,23 +253,21 @@ describe('a kill at any file operation', () => {
       const ops = ffs.ops - setupOps; clearInterval(killWatch);
       // restart over the same folder with the real file system, start it, let everything settle
       await world.restart('B', { graceful: false }); await world.elapse(300_000, 10_000);
-      for (const n of ['A', 'B']) {
-        const rec = world.devs[n].rep.versions().filter((x) => (world.devs[n].rep.describe(x)?.token ?? '').includes(':recovered:'));
-        expect(rec.length, `k=${k} tear=${tear} ${n}: exactly one recovered version`).toBe(1);
-        const text = (await world.readAll(n, rec[0])).map(String);
-        for (const l of lost) expect(text, `k=${k} tear=${tear} ${n}: the lost lines are in it`).toContain(l.toString());
-      }
-      const a = await world.readAll('A', world.devs.A.rep.versions().find((x) => (world.devs.A.rep.describe(x)?.token ?? '').includes(':recovered:')) as Buffer);
-      const b = await world.readAll('B', world.devs.B.rep.versions().find((x) => (world.devs.B.rep.describe(x)?.token ?? '').includes(':recovered:')) as Buffer);
-      expect(a.map(String), `k=${k} tear=${tear}: both devices hold the same lines`).toEqual(b.map(String));
+      // WHY (review 7): listing an unlisted copy is local only. After a kill at any file operation, the copy is still in B's own view with its lines readable, B lists exactly the one chat it listed before, A lists
+      // the same, and nothing new exists anywhere (no recovered version, no new id).
+      for (const n of ['A', 'B']) expect(world.devs[n].rep.versions().length, `k=${k} tear=${tear} ${n}: no version was made`).toBe(1);
+      const view = await world.devs.B.rep.unlistedView(); expect(view.length, `k=${k} tear=${tear}: one unlisted copy`).toBe(1);
+      const text = ((await world.devs.B.store.read(Buffer.from(view[0].copies[0], 'hex'), 0, 0, view[0].lines)) as Buffer[]).map(String);
+      for (const l of lost) expect(text, `k=${k} tear=${tear}: the lost lines are readable in the view`).toContain(l.toString());
+      expect(await world.devs.A.rep.unlistedView(), `k=${k} tear=${tear}: A holds nothing unlisted`).toEqual([]);
       await world.stopAll(); w = null;
       return { ops, base: setupOps };
     };
     const clean = await once2(0, false, 0);
-    expect(clean.ops).toBeGreaterThan(5);
+    expect(clean.ops, 'a start now does little writing: a handful of file operations (was dozens when recovery copied lines)').toBeGreaterThan(0);
     let runs = 0;
     for (let k = 1; k <= clean.ops; k += SAMPLE) for (const tear of [false, true]) { await once2(k, tear, clean.base); runs++; }
-    expect(runs).toBeGreaterThan(5);
+    expect(runs).toBeGreaterThan(0);
     } finally { process.emit = realEmit as typeof process.emit; }
   }, 1_800_000);
 });

@@ -84,8 +84,6 @@ export const WANTS_IN_BURST = 250;
 export const INTRO_OUT_PER_SECOND = 2;
 export const INTRO_OUT_BURST = 40;
 
-/** Copies of a chat that the sync lost track of are listed again at most this many per start (the rest stay counted and are done at the next start): a store full of lost copies cannot make a start run for ever. */
-export const MAX_RECOVER_PER_START = 16;
 
 /** WHY (review 5, finding 6): the announced-version allowance bounds how MANY versions another device can make here, not how much it writes into them. This process takes in at most this many bytes of lines for the
  *  versions one other device writes (8 GiB; a chat's lines are text, a whole life of chats is far under it); past it the batch is refused by name (`stuck(writer-over-byte-budget)`) and counted. Per run: a restart
