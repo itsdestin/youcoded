@@ -130,9 +130,9 @@ export async function onWant(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue
 //   * a want that finds no slot WAITS in a bounded queue (per peer and in all) instead of being refused: the asker is never told `unavailable` for a device that is merely busy (so `stuck(no-peer-can-serve)` means what it says);
 //   * a freed slot goes to the waiting peer with the fewest sessions (first come first served among equals);
 //   * while another device waits, a device may hold only its share (slots divided by the devices that hold or wait, at least one); a device past its share while one under its share waits loses its oldest session, which it can ask for again.
-export const MAX_QUEUED_WANTS = 4096;
-export const MAX_QUEUED_PER_PEER = 512;
-export const QUEUED_WANT_TTL_MS = 120_000;
+const MAX_QUEUED_WANTS = 4096;
+const MAX_QUEUED_PER_PEER = 512;
+const QUEUED_WANT_TTL_MS = 120_000;
 const starting = new WeakMap<RepCtx, number>();
 const sessionsOf = (ctx: RepCtx, peer: string): number => { let n = 0; for (const x of ctx.sessions.values()) if (x.peer === peer) n++; return n; };
 function shareOf(ctx: RepCtx, peer: string): number {
