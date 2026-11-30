@@ -28,5 +28,5 @@ if (process.env.YOUCODED_KEYCHAIN_HELPER === '1') {
   require('./main');
   // Every module main.ts loads at startup has compiled by now (its requires are synchronous): save them for the next
   // launch (compile-cache-dir.ts says why this cannot wait for exit).
-  require('./compile-cache-dir').saveCompileCache();
+  require('./compile-cache-dir').saveCompileCache?.();
 }
