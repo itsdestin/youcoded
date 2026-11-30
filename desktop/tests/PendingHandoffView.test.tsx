@@ -43,5 +43,10 @@ describe('pending handoff chat frame', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(retry).toHaveBeenCalledOnce();
     expect(screen.queryByText('This conversation may have newer messages on your other computer.')).toBeNull();
+    // WHY (Destin, 2026-11-30): it floats over the chat, so it is the solid notice band every other notice uses,
+    // never the see-through red page box the chat showed through. No Dismiss: only a retry moves the chat on.
+    expect(container.querySelector('.bg-destructive\\/10')).toBeNull();
+    expect(screen.getByRole('alert').textContent).toContain("Couldn't finish moving this conversation here.");
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
   });
 });

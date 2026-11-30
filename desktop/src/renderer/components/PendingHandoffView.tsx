@@ -2,7 +2,7 @@ import React from 'react';
 import type { PendingTab } from '../state/pending-handoff';
 import SessionPreviewPane from './SessionPreviewPane';
 import { HandoffFreshnessInline } from './HandoffFreshnessInline';
-import { ErrorState } from './ui';
+import { NoticeBand } from './NoticeBand';
 import { SessionDrawer } from './SessionDrawer';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { ScreenMark } from '../shoot-mode';
@@ -39,9 +39,15 @@ export default function PendingHandoffView({ tab, visible, onRetry, onContinue, 
             <div className="absolute inset-x-3 text-sm text-fg-2 layer-surface px-4 py-2" role="status" style={{ top: 'calc(var(--top-chrome-bottom, 3rem) + 0.5rem)' }}>{note}</div>
           )}
           {tab.phase === 'failed' ? (
-            <div className="handoff-freshness-toast absolute inset-x-3">
-              <ErrorState message="Couldn't finish moving this conversation here." onRetry={onRetry} />
-            </div>
+            // WHY NoticeBand, not ErrorState (Destin, 2026-11-30: "i dont see why this would have unique styling"): ErrorState is
+            // the see-through red box made for flat pages; floating over the chat, the chat showed through it. Every other notice
+            // on this screen and in the chat's strip is this solid band. No Dismiss: the move has to be retried to go on.
+            <NoticeBand
+              className="handoff-freshness-toast absolute inset-x-3"
+              tone="error"
+              text="Couldn't finish moving this conversation here."
+              actions={[{ label: 'Try again', primary: true, onClick: onRetry }]}
+            />
           ) : <HandoffFreshnessInline phase={tab.phase} onRetry={onRetry} onContinue={onContinue} />}
         </div>
         {visible && (gameOpen ? (
