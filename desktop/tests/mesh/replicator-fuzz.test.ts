@@ -24,7 +24,7 @@ describe('replicator fuzz', () => {
     const failed: string[] = [];
     for (let seed = START; seed < START + SEEDS; seed++) {
       // a long run keeps going after a failing seed and lists every one at the end (a short slice stops at the first)
-      const r = await runSeed(seed).catch((e: unknown) => { if (!LONG) throw e; failed.push(e instanceof Error ? e.message : String(e)); return null; });
+      const r = await runSeed(seed).catch((e: unknown) => { if (!LONG) throw e; failed.push(e instanceof Error ? e.message + (process.env.MESH_REPLICATOR_FAILSTACK ? ` STACK ${String((e.cause as Error | undefined)?.stack ?? e.stack).split('\n').slice(0, 7).join(' | ')}` : '') : String(e)); return null; });
       if (!r) continue;
       for (const [k, v] of Object.entries(r.ops)) ops[k] = (ops[k] ?? 0) + v;
       for (const e of r.excuses) { const k = e.split(':').slice(2).join(':'); excuses[k] = (excuses[k] ?? 0) + 1; }

@@ -154,7 +154,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
               let ok = true;
               // WHY by content, not by count (seed 202277): a peer that holds as many lines as the writer but ANOTHER history (the writer's lines were written alone after a restore) does not hold the writer's lines, and a second restore then destroys the only copy
               const holds = async (n: string, v: Buffer, upTo: number, hash: string | null): Promise<boolean> => { try { return await holdsRaw(n, v, upTo, hash); } catch { /* benign (test): a copy retired between the lookup and the read counts as not held */ return false; } };
-              const holdsRaw = async (n: string, v: Buffer, upTo: number, hash: string | null): Promise<boolean> => { const l = await world.localOf(n, v); if (!l) return upTo === 0; const hd = await world.devs[n].store.head(l); if (hd.lines < upTo) return false; if (upTo === 0) return true; if ((await world.devs[n].store.hashAt(l, 0, upTo)) !== hash) return false;
+              const holdsRaw = async (n: string, v: Buffer, upTo: number, hash: string | null): Promise<boolean> => { const l = await world.localOf(n, v); if (!l) return upTo === 0; const hd = await world.devs[n].store.head(l).catch(() => null); if (!hd || hd.lines < upTo) return false; if (upTo === 0) return true; if ((await world.devs[n].store.hashAt(l, 0, upTo)) !== hash) return false;
                 // WHY the lines are READ, not only counted and hashed (seed 2438): a byte flipped inside a stored line leaves the head and the chain value unchanged until something reads it; a peer whose copy is silently
                 // rotted does not hold the lines, and the restore that then destroyed the writer's copy was two faults on two copies (inventory limit 1), which this oracle cannot express
                 const rd = await world.devs[n].store.read(l, 0, 0, upTo); return Array.isArray(rd); };
@@ -311,7 +311,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
             const raw = fs.readFileSync(body); raw[Math.floor(rand() * (raw.length - 1))] ^= 0xff; fs.writeFileSync(body, raw);
             const dev = await world.restart(d, { graceful: true });
             // what a reader (a screen, an adapter) does: read the lines; a `corrupt` answer is reported to the replicator, the only way the store tells damage past its scrub mark
-            const hd = await dev.store.head(local);
+            const hd = (await dev.store.head(local).catch(() => null)) ?? { lines: 0 };
             if (hd.lines > 0) await dev.store.read(local, 0, 0, hd.lines).catch(async (e: { code?: string }) => { if (e?.code === 'corrupt') await dev.rep.reportCorrupt(v); });
             dev.rep.hello(); if (!online.has(d)) dev.carrier.setOnline(false); note('rot');
           }
@@ -331,7 +331,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
       } else if (r < 94 && !forked) { // one takeover of the first version by B at B's current head
         const v = vs[0]; const local = await world.localOf('B', v);
         if (local) {
-          const h = await world.devs.B.store.head(local);
+          const h = (await world.devs.B.store.head(local).catch(() => null)) ?? { lines: 0, hash: '' };
           // WHY not a rolled chat: B's copy of a chat whose writer was rolled back and chatted on is not the oracle's text, so the child's expected lines (copied from the oracle) would be wrong (seed 14226)
           if (h.lines > 0 && h.lines <= (oracle.get(v.toString('hex'))?.length ?? 0) && !rolled.has(v.toString('hex'))) {
             const token = `${world.ids.B.deviceId.toString('hex')}:fz-${seed}`; const child = deriveForkId(v, h.lines, h.hash, token);
@@ -418,7 +418,8 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
       for (const n of NAMES) for (const v of vs) {
         const dev = world.devs[n]; const local = await world.localOf(n, v);
         if (!local) continue;
-        const hd = await dev.store.head(local);
+        // WHY a copy retired between the lookup and the read is skipped for now (review 6, seed 902561 under load): the same lookup-then-read race as headNow; the next round reads the new copy
+        const hd = await dev.store.head(local).catch(() => null); if (!hd) continue;
         for (let at = 0; at < hd.lines; at += 64) {
           const bad = await dev.store.read(local, 0, at, Math.min(hd.lines, at + 64)).then(() => false, (e: { code?: string }) => e?.code === 'corrupt');
           if (bad) { await dev.rep.reportCorrupt(v); break; }
