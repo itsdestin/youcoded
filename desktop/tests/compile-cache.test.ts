@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import * as ts from 'typescript';
-import { compileCacheDir } from '../src/main/compile-cache-dir';
+import { compileCacheDir, saveCompileCache } from '../src/main/compile-cache-dir';
 
 function runBootstrap(env: Record<string, string>) {
   const source = fs.readFileSync(path.resolve(__dirname, '..', 'src/main/bootstrap.ts'), 'utf8');
@@ -52,5 +52,11 @@ describe('compiled-code cache on the phone', () => {
     const src = fs.readFileSync(path.resolve(__dirname, '..', 'src/main/headless/headless-main.ts'), 'utf8');
     expect(src.indexOf('enableCompileCache?.(')).toBeGreaterThan(-1);
     expect(src.indexOf('enableCompileCache?.(')).toBeLessThan(src.indexOf("import './install-electron-shim'"));
+  });
+});
+
+describe('saving the compiled-code cache', () => {
+  it('never throws, whether or not a cache is on', () => {
+    expect(() => saveCompileCache()).not.toThrow();
   });
 });
