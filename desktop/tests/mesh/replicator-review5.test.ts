@@ -144,6 +144,21 @@ describe('what a hostile device may cost this device in disk', () => {
   }, 900_000);
 });
 
+describe('copies the device itself wrote, taught again after a wipe', () => {
+  it('stop being held against the allowance once taught: room is left for new announcements', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w;
+    const mk = (tag: string, i: number): ReturnType<typeof introBodyOf> => { const d = { version: deriveRootId(world.setId, `${tag}-${i}`, world.ids.B.deviceId, randomBytes(16)), chatId: `${tag}-${i}`, runtime: 'claude-code' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: world.ids.B.deviceId }; return introBodyOf({ ...d, sig: signWith(world.ids.B, introMessage(d)) }); };
+    const send = async (bodies: Array<ReturnType<typeof introBodyOf>>): Promise<void> => { for (let i = 0; i < bodies.length; i++) { world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_INTRO, body: bodies[i] }); if (i % 100 === 99) await world.settle(60_000); } await world.settle(60_000); };
+    const first = Array.from({ length: 600 }, (_, i) => mk('one', i)); await send(first);
+    expect(world.devs.A.rep.versions().length).toBe(600);
+    await down(world, 'A'); fs.rmSync(nodePath.join(world.dirs.A, 'replicator'), { recursive: true, force: true }); await world.restart('A');
+    await send(first);                                                                       // taught again, all of them
+    const before = world.devs.A.rep.versions().length; expect(before).toBeGreaterThanOrEqual(570);
+    await send(Array.from({ length: 300 }, (_, i) => mk('two', i)));
+    expect(world.devs.A.rep.versions().length - before, 'new announcements taken after the re-teaching (400 places remain)').toBeGreaterThanOrEqual(250);
+  }, 900_000);
+});
+
 describe('the writer gate and the acknowledgement keep two guards no other test pinned', () => {
   it('a writer whose chat is under a sticky fault refuses writes by name, so the sticky fault refuses it', async () => {
     w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-writer-fault');

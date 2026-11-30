@@ -196,3 +196,25 @@ describe('the byte budget for what another device writes here', () => {
     expect((await world.heads('B', V)).lines, 'no fresh budget after the restart ' + dbg).toBe(held);
   }, 900_000);
 });
+
+describe('how much a start recovers', () => {
+  const orphans = async (world: World, n: number, empty = false): Promise<void> => {
+    await down(world, 'B'); const dev = await world.restart('B', { graceful: true, start: false });
+    for (let i = 0; i < n; i++) {
+      const X = Buffer.alloc(32, 0x10 + i); await dev.store.registerVersion(X, { chatId: `synthetic:orphan-${i}`, runtime: 'claude-code', parent: null });
+      if (!empty) await dev.store.append(X, 0, 0, lineSet(2 + i, `orph${i}`));      // a different number of lines each: five distinct contents
+    }
+    await dev.rep.start(); await world.elapse(120_000, 10_000, true);
+  };
+  it('recovers at most the configured number of chat copies in one start, and the rest wait for a later start', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, maxRecoverPerStart: 2 }); const world = w;
+    await orphans(world, 5);
+    expect(recoveredOf(world, 'B').length, 'copies recovered at the first start: at most the cap').toBe(2);
+  }, 600_000);
+  it('does not announce an empty copy as a chat', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w;
+    await orphans(world, 3, true);
+    expect(recoveredOf(world, 'B').length, 'an empty copy (an empty copy lists as an empty chat)').toBe(0);
+    expect(world.devs.B.rep.counters()['orphan-empty-skipped'] ?? 0).toBe(3);
+  }, 600_000);
+});
