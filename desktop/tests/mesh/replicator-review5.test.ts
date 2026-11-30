@@ -198,6 +198,16 @@ describe('a move into a second version that failed and whose cause then cleared'
   }, 900_000);
 });
 
+describe('the space probe', () => {
+  it('leaves nothing behind after a kill: a probe file from a killed run is removed at the next start', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w;
+    await down(world, 'A'); const pd = nodePath.join(world.dirs.A, 'replicator', 'probe'); fs.mkdirSync(pd, { recursive: true });
+    fs.writeFileSync(nodePath.join(pd, 'space-deadbeef'), Buffer.alloc(65_536, 1)); fs.writeFileSync(nodePath.join(pd, 'space'), Buffer.alloc(65_536, 1));
+    await world.restart('A'); await world.elapse(10_000, 5_000, true);
+    expect(fs.readdirSync(pd), 'no probe file survives a start').toEqual([]);
+  }, 300_000);
+});
+
 describe('the writer pushes its first line after a move or a refill', () => {
   it('after the writer moved lines to a second version and refilled the first version from its peers, its next saved line reaches the peer within seconds and no peer says in-sync one line short', async () => {
     w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-push');

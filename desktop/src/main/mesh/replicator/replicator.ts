@@ -39,7 +39,7 @@ import { realFs, type Fs } from '../store/fsio';
 import { FrameReject, FrameWait, type LinkFrame } from '../link';
 import { noteFailure, type UnlistedCopy } from './ctx';
 import { reportFailure } from '../../report-failure';
-import { ByteBudget, CLAIM_ABSOLUTE_MS, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, INTRO_PERIOD_MS, WRITER_ALONE_MS, MAX_HOLDS_PER_SECOND, MAX_INTRO_ASKS_PER_PERIOD, MAX_PEER_HEADS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, WANTS_IN_PER_SECOND, WANTS_IN_BURST, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST, MAX_WRITER_BYTES, STALE_ASK_REPEAT_MS } from './budget';
+import { ByteBudget, CLAIM_ABSOLUTE_MS, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, INTRO_PERIOD_MS, WRITER_ALONE_MS, MAX_HOLDS_PER_SECOND, MAX_INTRO_ASKS_PER_PERIOD, MAX_PEER_HEADS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, WANTS_IN_PER_SECOND, WANTS_IN_BURST, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST, MAX_WRITER_BYTES, STALE_ASK_REPEAT_MS, INTRO_PUSH_PER_SECOND, INTRO_PUSH_GAP_MS, WANT_OUT_PER_SECOND, OWN_LINES_WAIT_MS } from './budget';
 import { compareHeads, type HeadView, type MineAtTheirs } from './compare';
 import { chatGroup, hex8, realClock, repairFrom, type Clock, type PeerAck, type PeerInfo, type RepCtx, type ReplicatorLink, type SourceRefill, type VersionStatus, type VRun } from './ctx';
 import { InterimDirectory, type ReplicatorCrypto, type VersionDescriptor, type VersionDirectory } from './directory';
@@ -209,7 +209,7 @@ export class Replicator {
     const tick = async (): Promise<void> => {
       if (off || this.#stopped) return;
       let ok = true;
-      try { await mkdirDurable(fs, dir); const f = nodePath.join(dir, `space-${rk.slice(0, 8)}`); await writeFileAtomic(fs, f, Buffer.alloc(65_536, 1)); await fs.unlink(f); } catch { ok = false; /* benign: this IS the question being asked (is there space), and the answer is no */ }
+      try { await mkdirDurable(fs, dir); const f = nodePath.join(dir, 'space');   /* WHY one fixed name (review 7, F8): never more than one probe file, whatever number of chats are failing; start removes a leftover of a killed run */ await writeFileAtomic(fs, f, Buffer.alloc(65_536, 1)); await fs.unlink(f); } catch { ok = false; /* benign: this IS the question being asked (is there space), and the answer is no */ }
       if (off) return;
       if (!ok) sawFull = true; else if (sawFull) { this.#moveProbeStop.get(rk)?.(); this.#ctx.bump('self-fork-space-back'); go(); return; }
       t = this.#ctx.clock.setTimeout(() => { void tick(); }, 30_000);
@@ -409,7 +409,7 @@ export class Replicator {
   private peerOf(id: Buffer): PeerInfo {
     const k = id.toString('hex');
     let p = this.#ctx.peers.get(k);
-    if (!p) { p = { hex: k, id, lastSeen: this.#ctx.clock.now(), heads: new Map(), acks: new Map(), headsComplete: null, pages: null, claimSince: new Map(), claimFirst: new Map(), heardAt: this.#ctx.clock.now(), introAsks: 0, introPeriodStart: this.#ctx.clock.now(), answers: new RateLimiter(0.5, () => this.#ctx.clock.now(), 6), wantsIn: new RateLimiter(WANTS_IN_PER_SECOND, () => this.#ctx.clock.now(), WANTS_IN_BURST), introOut: new RateLimiter(INTRO_OUT_PER_SECOND, () => this.#ctx.clock.now(), INTRO_OUT_BURST) }; this.#ctx.peers.set(k, p); }
+    if (!p) { p = { hex: k, id, lastSeen: this.#ctx.clock.now(), heads: new Map(), acks: new Map(), headsComplete: null, pages: null, listed: null, claimSince: new Map(), claimFirst: new Map(), heardAt: this.#ctx.clock.now(), introAsks: 0, introPeriodStart: this.#ctx.clock.now(), answers: new RateLimiter(0.5, () => this.#ctx.clock.now(), 6), wantsIn: new RateLimiter(WANTS_IN_PER_SECOND, () => this.#ctx.clock.now(), WANTS_IN_BURST), introOut: new RateLimiter(INTRO_OUT_PER_SECOND, () => this.#ctx.clock.now(), INTRO_OUT_BURST), introPushAt: null, introPush: new RateLimiter(INTRO_PUSH_PER_SECOND, () => this.#ctx.clock.now(), INTRO_PUSH_PER_SECOND), wantOut: new RateLimiter(WANT_OUT_PER_SECOND, () => this.#ctx.clock.now(), WANT_OUT_PER_SECOND) }; this.#ctx.peers.set(k, p); }
     return p;
   }
 
@@ -433,6 +433,8 @@ export class Replicator {
       const wk = d.writer.toString('hex'); const bytes = await this.#o.store.versionBytes(lv.local).catch(() => 0);
       this.#ctx.writerBytes.set(wk, (this.#ctx.writerBytes.get(wk) ?? 0) + bytes);
     }
+    // WHY the probe folder is emptied at start (review 7, F8): a kill between the probe's write and its unlink left a 64 KiB file for good
+    { const fsx = this.#o.fs ?? realFs; const pd = nodePath.join(this.#o.dir, 'probe'); for (const n of await fsx.readdir(pd).catch(() => [] as string[] /* benign: no probe folder */)) await fsx.unlink(nodePath.join(pd, n)).catch((cause: unknown) => this.#fail({ what: 'remove a leftover space-probe file', cause, where: 'mesh.replicator' })); }
     await this.scanOrphans().catch((e: unknown) => this.#fail({ what: 'look for chat copies the sync no longer knows', cause: e, where: 'mesh.replicator' }));
     for (const wire of this.#directory.list()) void this.resolveSelfFork(wire).catch((e: unknown) => this.#fail({ what: 'resolve a version that was contradicted', cause: e, where: 'mesh.replicator' }));
     this.#directory.onChange((wire) => { this.#orphanTaughtAgain(wire); void this.adopt(wire).catch((e: unknown) => this.#fail({ what: 'start copying a new chat version', cause: e, where: 'mesh.replicator' })); });
@@ -708,9 +710,27 @@ export class Replicator {
       await this.reconsider(e.version);
     }
     // per-page bookkeeping (review 3, finding 2): complete means EVERY page of one list arrived, not that the last one did
-    if (b.page === 0 || peer.pages === null || peer.pages.of !== b.of) peer.pages = { of: b.of, seen: new Set() };
-    peer.pages.seen.add(b.page);
-    if (peer.pages.seen.size === peer.pages.of) { peer.headsComplete = now; peer.pages = null; }
+    if (b.page === 0 || peer.pages === null || peer.pages.of !== b.of) peer.pages = { of: b.of, seen: new Set(), keys: new Set() };
+    peer.pages.seen.add(b.page); for (const e of b.heads) peer.pages.keys.add(e.version.toString('hex'));
+    if (peer.pages.seen.size === peer.pages.of) { peer.headsComplete = now; peer.listed = peer.pages.keys; peer.pages = null; }
+    if (peer.headsComplete === now) this.pushIntrosTo(peer);
+  }
+  /** WHY a device that is ahead PUSHES its announcements (review 7, finding 7): a late joiner learned each chat's announcement by asking for it, one ask per chat, and those asks are rate limited (32 a minute, then at the
+   *  next heads exchange): 60 tiny chats took 570 s, 2,000 would take hours. Announcements are signed by their writers and cost the receiver nothing it does not already budget (one announcement allowance per
+   *  writer), so once a peer's COMPLETE heads show it lacks versions I list, I send those announcements, at most INTRO_PUSH_PER_SECOND a second, and at most once per INTRO_PUSH_GAP_MS per peer. */
+  private pushIntrosTo(peer: PeerInfo): void {
+    const now = this.#ctx.clock.now();
+    if (peer.introPushAt !== null && now - peer.introPushAt < INTRO_PUSH_GAP_MS) return;
+    const todo: Buffer[] = [];
+    for (const wv of this.#directory.list()) { if (!peer.listed?.has(wv.toString('hex'))) todo.push(wv); }
+    if (todo.length === 0) return;
+    peer.introPushAt = now; this.#ctx.bump('intro-push-started');
+    const step = (): void => {
+      if (this.#stopped || this.#ctx.peers.get(peer.hex) !== peer) return;
+      while (todo.length > 0 && peer.introPush.take()) { const i = this.#directory.intro(todo.shift() as Buffer); if (i) { this.#ctx.sendLive(KIND_INTRO, introBodyOf(i), peer.id); this.#ctx.bump('intro-pushed'); } }
+      if (todo.length > 0) this.#ctx.clock.setTimeout(step, Math.max(50, peer.introPush.retryInMs));
+    };
+    step();
   }
   private async onIntro(peer: PeerInfo, body: ReturnType<typeof parseIntroBody>): Promise<void> {
     const r = await (this.#directory as InterimDirectory).accept?.(body);
@@ -760,6 +780,9 @@ export class Replicator {
       const lastHave = run.askHave.get(peer.hex); const lastAt = run.wantAt.get(`n:${peer.hex}`); const nowE = this.#ctx.clock.now();
       if (lastHave !== undefined && lastAt !== undefined && opts.haveLines <= lastHave && nowE - lastAt < WANT_GAP_MS) { this.#ctx.bump('want-held-back'); this.armWantRetry(wire, run, WANT_GAP_MS - (nowE - lastAt)); return; }
     }
+    // WHY paced here (review 7, finding 7): a device learning of hundreds of chats at once asked for all of them in one instant; the peer answers only WANTS_IN_PER_SECOND (burst 250) and the rest waited for the
+    // stall timer, seconds each. Asks to one peer now leave at most WANT_OUT_PER_SECOND a second (under that limit), the rest a moment later, so none is dropped. (A confirmation request is not an ask for lines.)
+    if (!opts.solicit && !peer.wantOut.take()) { this.#ctx.bump('want-paced'); this.armWantRetry(wire, run, Math.max(50, peer.wantOut.retryInMs)); return; }
     const head = await this.#o.store.head(v.local);
     let have = opts.haveLines ?? (repairFrom(head) ?? head.lines);
     let hash: string | null = null;
@@ -975,7 +998,10 @@ export class Replicator {
     }
     void run; void cur;
     const names = [...pending.map((x) => `${x} (heads not complete yet)`), ...unheard.map((x) => `${x} (not heard)`)];
-    if (holders.length === 0 && pending.length === 0 && roster.length > unheard.length) return mk('stuck', `own-newer-lines-missing (this device's own lines up to ${need} are not in its store and no device that answered holds them${unheard.length ? `; not heard: ${unheard.join(', ')}` : ''}; writes are refused)`);
+    // WHY a bounded wait (review 7, finding 5): a device that sends part of its heads and stops, or connects and never completes, kept this at `refilling` for ever, promising something may still come. After
+    // OWN_LINES_WAIT_MS since this start it is `stuck` all the same, and still names every device not heard from ("not heard from X" is true, and the word stuck no longer promises).
+    const waited = this.#ctx.clock.now() - this.#startedAt >= OWN_LINES_WAIT_MS; const silent = [...pending, ...unheard];
+    if (holders.length === 0 && ((pending.length === 0 && roster.length > unheard.length) || waited)) return mk('stuck', `own-newer-lines-missing (this device's own lines up to ${need} are not in its store and no device that answered holds them${silent.length ? `; not heard from: ${silent.join(', ')}` : ''}; writes are refused)`);
     return mk('refilling', `behind-own-signed-head (not yet answered: ${names.join(', ') || 'no other device reachable'}${holders.length ? `; held by ${holders.join(', ')}` : ''})`);
   }
   /** THE WRITER'S GATE, part 2: may this version take a new line right now? Returns null, or the NAMED reason it may not (and the device concerned, if one). The same answer feeds `appendLocal` (as an error) and

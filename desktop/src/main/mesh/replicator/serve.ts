@@ -209,6 +209,9 @@ async function pump(ctx: RepCtx, key: string): Promise<void> {
       try { await sendBatch(ctx, s.wire, batch.v.desc.chatId, peer.id, from, batch.r); } catch (e) {
         releaseSession(ctx, key); noteFailure(ctx, { what: 'send chat lines to another device', cause: e, where: 'mesh.replicator' }); return;
       } finally { ctx.readBytes.give(bytes); }
+      // WHY the slot is freed when the LAST batch has been sent, not when it is acknowledged (review 7, finding 7): a tiny chat is one batch, and its slot sat idle for the whole round trip of the ack; four slots then
+      // carried a few chats a second. The batch is durable and the asker's stall timer asks again if it never arrives (a new session then); an ack that comes later is recorded without a session (`onAck`).
+      if (ctx.sessions.get(key) === s && s.next >= s.through) { s.timer?.cancel(); releaseSession(ctx, key); return; }
     }
   } finally { s.pumping = false; }
 }

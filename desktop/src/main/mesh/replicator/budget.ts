@@ -19,7 +19,7 @@ export const REASSEMBLY_IDLE_MS = 30_000;
 export const QUEUE_STEP_LIMIT_MS = 120_000;
 export const REASSEMBLY_BUDGET_BYTES = 64 * 1024 * 1024;
 /** The relay allows 100 holds a second per device (RATE_MAX_HOLDS); the replicator stays far under it so control traffic always has room. */
-export const MAX_HOLDS_PER_SECOND = 6;
+export const MAX_HOLDS_PER_SECOND = 30;
 
 /** A pool of bytes. `take` is all-or-nothing; `give` returns what was taken. Going below zero or above the ceiling is a programming error and throws. */
 export class ByteBudget {
@@ -92,3 +92,12 @@ export const MAX_WRITER_BYTES = 8 * 1024 * 1024 * 1024;
 
 /** A copy held under a stale fault repeats its ask to the writer for the writer's signed head at most this often (the writer may have been behind it the first time). */
 export const STALE_ASK_REPEAT_MS = 30_000;
+
+/** Announcements pushed to a peer that lacks them, per second, and the least gap between two pushes to one peer (review 7, finding 7). */
+export const INTRO_PUSH_PER_SECOND = 100;
+export const INTRO_PUSH_GAP_MS = 30_000;
+/** Asks sent to one peer per second, under its answer limit (`WANTS_IN_PER_SECOND`) so that none is dropped there and re-asked after a stall (review 7, finding 7). */
+export const WANT_OUT_PER_SECOND = 80;
+
+/** How long after a start a writer missing its own newer lines keeps saying `refilling` for a device that has not completed its answer, before it says `stuck` (review 7, finding 5). */
+export const OWN_LINES_WAIT_MS = 300_000;
