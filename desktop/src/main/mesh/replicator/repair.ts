@@ -7,9 +7,8 @@
 //    recopy under the next incarnation (idmap.ts). Nothing is deleted: the store moves the files aside.
 import { StoreError } from '../store';
 import type { Head } from '../store';
-import { reportFailure } from '../../report-failure';
 import type { RepCtx } from './ctx';
-import { repairFrom } from './ctx';
+import { repairFrom, noteFailure } from './ctx';
 import { MAX_INCARNATIONS } from './idmap';
 
 const SCRUB_SLICE_BYTES = 4 * 1024 * 1024;
@@ -37,7 +36,7 @@ export async function retireAndRecopy(ctx: RepCtx, wire: Buffer, why: string): P
   if (cur.registered) {
     try { await ctx.store.setAsideDamaged(cur.local); } catch (e) {
       // an id that is already retired answers the same: idempotent. Anything else is a real failure and stays loud.
-      if (!(e instanceof StoreError && e.code === 'damaged')) { run.stuck = 'cannot-set-aside'; reportFailure({ what: 'set a damaged chat copy aside', cause: e, where: 'mesh.replicator' }); return; }
+      if (!(e instanceof StoreError && e.code === 'damaged')) { run.stuck = 'cannot-set-aside'; noteFailure(ctx, { what: 'set a damaged chat copy aside', cause: e, where: 'mesh.replicator' }); return; }
     }
   }
   ctx.ids.retired(wire, cur.incarnation);
@@ -59,7 +58,7 @@ export async function checkRepair(ctx: RepCtx, wire: Buffer): Promise<void> {
   try { head = await ctx.store.head(v.local); } catch (e) {
     if (e instanceof StoreError && e.code === 'damaged') { await retireAndRecopy(ctx, wire, 'store-damaged'); return; }
     run.stuck = e instanceof StoreError ? e.code : 'store-error';
-    reportFailure({ what: 'read a chat copy before repairing it', cause: e, where: 'mesh.replicator' });
+    noteFailure(ctx, { what: 'read a chat copy before repairing it', cause: e, where: 'mesh.replicator' });
     return;
   }
   run.lastHead = { lines: head.lines, incarnation: v.incarnation };
@@ -99,7 +98,7 @@ export async function checkRepair(ctx: RepCtx, wire: Buffer): Promise<void> {
     } catch (e) {
       // a corrupt read is the damage signal (store.read note): stay in refill and ask again
       ctx.bump('refill-read-failed');
-      if (!(e instanceof StoreError && (e.code === 'corrupt' || e.code === 'evicted'))) reportFailure({ what: 'check a refilled chat copy', cause: e, where: 'mesh.replicator' });
+      if (!(e instanceof StoreError && (e.code === 'corrupt' || e.code === 'evicted'))) noteFailure(ctx, { what: 'check a refilled chat copy', cause: e, where: 'mesh.replicator' });
       await ctx.reconsider(wire);
     }
   }
@@ -114,7 +113,7 @@ export async function onCorruptRead(ctx: RepCtx, wire: Buffer, local: Buffer): P
   if (dmg === null) {
     // the scrub names nothing: either the damage was healed between the failing read and now (a resend repaired it), or it is real and unexplained. A full check tells them apart.
     if ((await ctx.store.verify(local)).ok) { ctx.bump('corrupt-read-already-healed'); return; }
-    run.stuck = 'corrupt-read-unexplained'; reportFailure({ what: 'explain a damaged read of a chat copy (the scrub found nothing)', where: 'mesh.replicator' }); return;
+    run.stuck = 'corrupt-read-unexplained'; noteFailure(ctx, { what: 'explain a damaged read of a chat copy (the scrub found nothing)', where: 'mesh.replicator' }); return;
   }
   await checkRepair(ctx, wire);
 }

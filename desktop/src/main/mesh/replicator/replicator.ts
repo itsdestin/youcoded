@@ -36,9 +36,9 @@ import * as nodePath from 'node:path';
 import type { ChatStore, Head } from '../store';
 import { unhex } from '../store/chain';
 import { realFs, type Fs } from '../store/fsio';
-import { FrameReject, type LinkFrame } from '../link';
+import { FrameReject, FrameWait, type LinkFrame } from '../link';
+import { noteFailure, type UnlistedCopy } from './ctx';
 import { reportFailure } from '../../report-failure';
-import type { UnlistedCopy } from './ctx';
 import { ByteBudget, CLAIM_ABSOLUTE_MS, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, INTRO_PERIOD_MS, WRITER_ALONE_MS, MAX_HOLDS_PER_SECOND, MAX_INTRO_ASKS_PER_PERIOD, MAX_PEER_HEADS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, WANTS_IN_PER_SECOND, WANTS_IN_BURST, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST, MAX_WRITER_BYTES, STALE_ASK_REPEAT_MS } from './budget';
 import { compareHeads, type HeadView, type MineAtTheirs } from './compare';
 import { chatGroup, hex8, realClock, repairFrom, type Clock, type PeerAck, type PeerInfo, type RepCtx, type ReplicatorLink, type SourceRefill, type VersionStatus, type VRun } from './ctx';
@@ -147,7 +147,7 @@ export class Replicator {
       sendLive: (kind, body, to) => o.link.sendLive({ group: GROUP_LIVE, kind, body, ...(to ? { to } : {}) }),
       want: (wire, peer, opts) => self.want(wire, peer, opts),
       reconsider: (wire) => self.reconsider(wire),
-      advertise: () => { void self.broadcastHeads().catch((e: unknown) => reportFailure({ what: 'tell the other devices what this device holds', cause: e, where: 'mesh.replicator' })); },
+      advertise: () => { void self.broadcastHeads().catch((e: unknown) => self.#fail({ what: 'tell the other devices what this device holds', cause: e, where: 'mesh.replicator' })); },
     };
   }
 
@@ -169,9 +169,9 @@ export class Replicator {
     const k = wire.toString('hex'); const run = this.#ctx.runOf(wire);
     if (run.fault) return;
     run.fault = reason; this.#savedFaults.set(k, reason); this.#ctx.bump(`fault-${reason}`);
-    reportFailure({ what: `keep a chat copy as it is (${reason})`, where: 'mesh.replicator' });
+    this.#fail({ what: `keep a chat copy as it is (${reason})`, where: 'mesh.replicator' });
     const dir = nodePath.join(this.#o.dir, 'faults');
-    try { await mkdirDurable(this.#o.fs ?? realFs, dir); await writeFileAtomic(this.#o.fs ?? realFs, nodePath.join(dir, k), Buffer.from(reason, 'utf8')); } catch (cause) { reportFailure({ what: 'save a version fault (it stays in memory until restart)', cause, where: 'mesh.replicator' }); }
+    try { await mkdirDurable(this.#o.fs ?? realFs, dir); await writeFileAtomic(this.#o.fs ?? realFs, nodePath.join(dir, k), Buffer.from(reason, 'utf8')); } catch (cause) { this.#fail({ what: 'save a version fault (it stays in memory until restart)', cause, where: 'mesh.replicator' }); }
   }
 
   /** A fault that a resolution (below) has shown to be over: forgotten in memory and on disk. Only the self-fork resolution calls this; nothing else clears a fault. */
@@ -179,7 +179,7 @@ export class Replicator {
     const k = wire.toString('hex'); const run = this.#ctx.runOf(wire);
     if (!run.fault) return;
     run.fault = null; this.#savedFaults.delete(k); this.#ctx.bump('fault-cleared');
-    try { await (this.#o.fs ?? realFs).unlink(nodePath.join(this.#o.dir, 'faults', k)); } catch (cause) { reportFailure({ what: 'forget a resolved version fault (it will be forgotten again at the next start)', cause, where: 'mesh.replicator' }); }
+    try { await (this.#o.fs ?? realFs).unlink(nodePath.join(this.#o.dir, 'faults', k)); } catch (cause) { this.#fail({ what: 'forget a resolved version fault (it will be forgotten again at the next start)', cause, where: 'mesh.replicator' }); }
   }
 
   // ------------------------------------------------------------------ the self-fork (selffork.ts)
@@ -192,7 +192,7 @@ export class Replicator {
     const run = this.#ctx.runOf(wire);
     // (no re-entry guard: one link hands over frames one at a time and a move is a `hold` step, so a second conflict step can only run AFTER the first move; if it still conflicts then, it is a new move of its own)
     run.selfForking = true;
-    void this.queue(wire, () => this.selfForkNow(wire, p), { hold: true }).catch((e: unknown) => { reportFailure({ what: 'move this chat\'s newer lines into a second version (it is tried again)', cause: e, where: 'mesh.replicator' }); this.armSelfForkRetry(wire, e); });
+    void this.queue(wire, () => this.selfForkNow(wire, p), { hold: true }).catch((e: unknown) => { this.#fail({ what: 'move this chat\'s newer lines into a second version (it is tried again)', cause: e, where: 'mesh.replicator' }); this.armSelfForkRetry(wire, e); });
   }
   /** A move that failed keeps its mark (and its journal, if it got that far) and is tried again, so the refusal is loud and never silently ends. */
   readonly #moveRetryPending = new Set<string>();
@@ -226,7 +226,7 @@ export class Replicator {
     this.#ctx.bump('self-fork-retry');
     const wait = Math.min(30_000 * 2 ** (run.moveAttempts - 1), 1_800_000);
     let timer: { cancel(): void } | null = null;
-    const go = (): void => { timer?.cancel(); this.#moveProbeStop.get(rk)?.(); this.#moveRetryPending.delete(rk); void this.resumeOne(wire).catch((e: unknown) => { reportFailure({ what: 'move this chat\'s newer lines into a second version (it is tried again, later each time)', cause: e, where: 'mesh.replicator' }); this.armSelfForkRetry(wire, e); }); };
+    const go = (): void => { timer?.cancel(); this.#moveProbeStop.get(rk)?.(); this.#moveRetryPending.delete(rk); void this.resumeOne(wire).catch((e: unknown) => { this.#fail({ what: 'move this chat\'s newer lines into a second version (it is tried again, later each time)', cause: e, where: 'mesh.replicator' }); this.armSelfForkRetry(wire, e); }); };
     timer = this.#ctx.clock.setTimeout(go, wait);
     if (Replicator.diskLike(run.moveError)) this.startSpaceProbe(rk, go);
   }
@@ -290,7 +290,7 @@ export class Replicator {
       await this.saveOwnHead(v2, h2.lines, h2.hash);
       j = { ...j, stage: 'copied' };
       await writeFileAtomic(fs, this.journalPath(wire), Buffer.from(JSON.stringify(j)));
-      void pushNew(ctx, v2).catch((e: unknown) => reportFailure({ what: 'send the moved lines of the second version to the other devices', cause: e, where: 'mesh.replicator' }));
+      void pushNew(ctx, v2).catch((e: unknown) => this.#fail({ what: 'send the moved lines of the second version to the other devices', cause: e, where: 'mesh.replicator' }));
     }
     // 3. bring this version back to the peers' history: its records are reset (they describe the history that now lives in the second version) and its copy is set aside and refilled from the peers
     if (v.incarnation === j.inc) {
@@ -316,7 +316,7 @@ export class Replicator {
         const j = JSON.parse(raw.toString('utf8')) as SelfForkJournal; const wire = Buffer.from(name, 'hex');
         if (j.stage === 'done') this.#selfForks.push({ version: wire, from: j.p, movedTo: Buffer.from(j.v2, 'hex') });
         else this.#pendingNotes.push({ wire, j }); // (the mark is set by `selfForkNow` itself when it resumes: `start` waits for the resume, so no append can come in between, and a copy that is not ready refuses appends by name anyway)
-      } catch (cause) { reportFailure({ what: 'read a note about a chat move', cause, where: 'mesh.replicator' }); }
+      } catch (cause) { this.#fail({ what: 'read a note about a chat move', cause, where: 'mesh.replicator' }); }
     }
   }
   private async resumeOne(wire: Buffer): Promise<void> {
@@ -328,7 +328,7 @@ export class Replicator {
   /** At start: finish any self-fork that a crash interrupted. */
   private async resumeSelfForks(): Promise<void> {
     for (const { wire } of this.#pendingNotes.splice(0)) {
-      try { await this.resumeOne(wire); } catch (cause) { reportFailure({ what: 'finish a chat move that an earlier run began (it is tried again)', cause, where: 'mesh.replicator' }); this.armSelfForkRetry(wire); }
+      try { await this.resumeOne(wire); } catch (cause) { this.#fail({ what: 'finish a chat move that an earlier run began (it is tried again)', cause, where: 'mesh.replicator' }); this.armSelfForkRetry(wire); }
     }
   }
   /** A peer's side: a self-fork announcement for V2 (a fork of V) resolves V's named state when it shows which history this device holds (see selffork.ts). */
@@ -344,7 +344,7 @@ export class Replicator {
     const contradicted = runV.fault === 'writer-signed-two-histories' || runV.fault === 'unsigned-lines-contradicted' || runV.diverged !== null;
     if (!contradicted) return;
     // (a fault is forgotten on disk too; a `diverged` is only a memory, and is looked at again from the peers' claims right after)
-    const settle = async (): Promise<void> => { await this.clearFault(V); runV.diverged = null; runV.rewanted.clear(); void this.reconsider(V).catch((e: unknown) => reportFailure({ what: 'look at a chat copy again after a move was announced', cause: e, where: 'mesh.replicator' })); };
+    const settle = async (): Promise<void> => { await this.clearFault(V); runV.diverged = null; runV.rewanted.clear(); void this.reconsider(V).catch((e: unknown) => this.#fail({ what: 'look at a chat copy again after a move was announced', cause: e, where: 'mesh.replicator' })); };
     await this.queue(V, async () => {
       const vv = await this.localOf(V); const v2v = await this.localOf(v2);
       if (!vv || !v2v) return;
@@ -383,13 +383,13 @@ export class Replicator {
         fired = true; this.#ctx.runOf(wire).stuck = 'store-call-blocked'; this.#ctx.bump('store-call-blocked');
         // WHY a `hold` step keeps the queue (review 4, F2): a step that CHANGES the copy for a long time (the self-fork's copy, a repair, a refill) must not let the next step run while it is still writing; its
         // state is named (`stuck(store-call-blocked)`) and it is waited for. Steps that only read are given up as before, so one hung store call can never wedge a chat's queue for good.
-        reportFailure({ what: hold ? 'finish a long step on a chat copy (still running; later steps wait for it)' : 'finish a step on a chat copy (the store did not answer; the step was given up)', where: 'mesh.replicator' });
+        this.#fail({ what: hold ? 'finish a long step on a chat copy (still running; later steps wait for it)' : 'finish a step on a chat copy (the store did not answer; the step was given up)', where: 'mesh.replicator' });
         if (hold) return;
         done = true;
         reject(new Error('store-call-blocked'));
       }, this.#o.stepLimitMs ?? QUEUE_STEP_LIMIT_MS); t.unref?.(); return () => clearTimeout(t); })() };
       // WHY the late answer clears the named state (review 2, finding 7): `stuck(store-call-blocked)` means the store has not answered; once it HAS (even long after the ceiling) the state would be a lie
-      const answered = (): void => { const r = this.#ctx.runOf(wire); if (r.stuck === 'store-call-blocked') { r.stuck = null; this.#ctx.bump('store-call-answered-late'); } void this.reconsider(wire).catch((e: unknown) => reportFailure({ what: 'look at a chat copy again after its store answered late', cause: e, where: 'mesh.replicator' })); };
+      const answered = (): void => { const r = this.#ctx.runOf(wire); if (r.stuck === 'store-call-blocked') { r.stuck = null; this.#ctx.bump('store-call-answered-late'); } void this.reconsider(wire).catch((e: unknown) => this.#fail({ what: 'look at a chat copy again after its store answered late', cause: e, where: 'mesh.replicator' })); };
       fn().then((v) => { if (!done) { done = true; timer.cancel(); resolve(v); if (fired) answered(); } else answered(); }, (e: unknown) => { if (!done) { done = true; timer.cancel(); reject(e); if (fired) answered(); } else answered(); });
     });
   }
@@ -433,9 +433,9 @@ export class Replicator {
       const wk = d.writer.toString('hex'); const bytes = await this.#o.store.versionBytes(lv.local).catch(() => 0);
       this.#ctx.writerBytes.set(wk, (this.#ctx.writerBytes.get(wk) ?? 0) + bytes);
     }
-    await this.scanOrphans().catch((e: unknown) => reportFailure({ what: 'look for chat copies the sync no longer knows', cause: e, where: 'mesh.replicator' }));
-    for (const wire of this.#directory.list()) void this.resolveSelfFork(wire).catch((e: unknown) => reportFailure({ what: 'resolve a version that was contradicted', cause: e, where: 'mesh.replicator' }));
-    this.#directory.onChange((wire) => { this.#orphanTaughtAgain(wire); void this.adopt(wire).catch((e: unknown) => reportFailure({ what: 'start copying a new chat version', cause: e, where: 'mesh.replicator' })); });
+    await this.scanOrphans().catch((e: unknown) => this.#fail({ what: 'look for chat copies the sync no longer knows', cause: e, where: 'mesh.replicator' }));
+    for (const wire of this.#directory.list()) void this.resolveSelfFork(wire).catch((e: unknown) => this.#fail({ what: 'resolve a version that was contradicted', cause: e, where: 'mesh.replicator' }));
+    this.#directory.onChange((wire) => { this.#orphanTaughtAgain(wire); void this.adopt(wire).catch((e: unknown) => this.#fail({ what: 'start copying a new chat version', cause: e, where: 'mesh.replicator' })); });
     this.hello();
     this.armScrub();
     this.askHeads();
@@ -470,7 +470,7 @@ export class Replicator {
       if (hx && hx.lines > 0 && !(await this.coveredByListed(f.x, hx))) this.#unlisted.set(xk, f.anc ? f.anc.toString('hex') : `root:${f.chatId}`);
     }
     this.#reserveForOrphans();
-    reportFailure({ what: `${found.length} chat ${found.length === 1 ? 'copy' : 'copies'} in the store ${found.length === 1 ? 'is' : 'are'} not known to the sync any more (the announcement was lost with a restored backup or a reset)`, where: 'mesh.replicator' });
+    this.#fail({ what: `${found.length} chat ${found.length === 1 ? 'copy' : 'copies'} in the store ${found.length === 1 ? 'is' : 'are'} not known to the sync any more (the announcement was lost with a restored backup or a reset)`, where: 'mesh.replicator' });
   }
   /** Is this copy a prefix of, or equal to, a version this device lists and also holds? Established by chain value: the chain is cumulative, so the listed copy's value at the candidate's line count equals the
    *  candidate's own exactly when the first lines are identical. Such a copy adds nothing and is not shown. */
@@ -524,8 +524,8 @@ export class Replicator {
     this.#quarantined.add(xk);
     if (await fs.exists(f)) return;
     this.#ctx.bump('orphan-quarantined');
-    reportFailure({ what: `a chat copy in the store is quarantined (${why}); it is kept as it is and not listed again`, where: 'mesh.replicator' });
-    try { await mkdirDurable(fs, dir); await writeFileAtomic(fs, f, Buffer.from(why, 'utf8')); } catch (cause) { reportFailure({ what: 'save the verdict on a quarantined chat copy (it is reported again at the next start)', cause, where: 'mesh.replicator' }); }
+    this.#fail({ what: `a chat copy in the store is quarantined (${why}); it is kept as it is and not listed again`, where: 'mesh.replicator' });
+    try { await mkdirDurable(fs, dir); await writeFileAtomic(fs, f, Buffer.from(why, 'utf8')); } catch (cause) { this.#fail({ what: 'save the verdict on a quarantined chat copy (it is reported again at the next start)', cause, where: 'mesh.replicator' }); }
   }
   readonly #quarantined = new Set<string>();
   readonly #candidates = new Map<string, { chatId: string; anc: Buffer | null }>();
@@ -536,11 +536,13 @@ export class Replicator {
   #reserveForOrphans(): void { (this.#directory as InterimDirectory).setReserved?.(this.#orphanIds.size, (wire) => { for (let n = 0; n <= MAX_INCARNATIONS; n++) if (this.#orphanIds.has(incarnationId(wire, n).toString('hex'))) return true; return false; }); }
   #orphanTaughtAgain(wire: Buffer): void { let any = false; for (let n = 0; n <= MAX_INCARNATIONS; n++) { const k = incarnationId(wire, n).toString('hex'); if (this.#orphanIds.delete(k)) { any = true; this.#unlisted.delete(k); this.#candidates.delete(k); /* known again: no residue (review 7) */ } } if (any) this.#reserveForOrphans(); }
   unlistedCopies(): Array<{ copy: string; chat: string }> { return [...this.#unlisted.entries()].map(([copy, chat]) => ({ copy, chat })); }
+  /** A failure reported to the log also leaves a counter (review 7). */
+  #fail(r: { what: string; cause?: unknown; where: string }): void { noteFailure(this.#ctx, r); }
   /** Review 1, F9: the store finds rot past its scrub mark only when something reads it. One slice of one version is scrubbed per tick (round robin, 4 MiB at most), so a copy that rots at rest is found while peers still hold the lines. */
   private armScrub(): void {
     const every = this.#o.scrubEveryMs ?? DEFAULT_SCRUB_MS;
     if (this.#stopped || every <= 0) return;
-    this.#scrub = this.#ctx.clock.setTimeout(() => { void this.scrubTick().catch((e: unknown) => reportFailure({ what: 'scrub a chat copy in the background', cause: e, where: 'mesh.replicator' })).finally(() => this.armScrub()); }, every);
+    this.#scrub = this.#ctx.clock.setTimeout(() => { void this.scrubTick().catch((e: unknown) => this.#fail({ what: 'scrub a chat copy in the background', cause: e, where: 'mesh.replicator' })).finally(() => this.armScrub()); }, every);
   }
   private async scrubTick(): Promise<void> {
     const list = this.#directory.list();
@@ -554,7 +556,7 @@ export class Replicator {
       if (r.damagedFromLine !== null) { this.#ctx.bump('scrub-found-damage'); await checkRepair(this.#ctx, wire); }
       // the writer's own record could not be saved earlier: try again here, and announce once it is saved (review 3, finding 11)
       const run = this.#ctx.runOf(wire);
-      if (run.ownPending) { await this.retryOwnPending(wire); if (!run.ownPending) void pushNew(this.#ctx, wire).catch((e: unknown) => reportFailure({ what: 'push new chat lines to the other devices', cause: e, where: 'mesh.replicator' })); }
+      if (run.ownPending) { await this.retryOwnPending(wire); if (!run.ownPending) void pushNew(this.#ctx, wire).catch((e: unknown) => this.#fail({ what: 'push new chat lines to the other devices', cause: e, where: 'mesh.replicator' })); }
     });
   }
   stop(): void {
@@ -586,8 +588,8 @@ export class Replicator {
     dropReassembly(this.#ctx);
     this.#introAsked.clear();
     // WHY here: damage the store finds on its own (a scrub, a read) is otherwise noticed only at the next append; every hello looks again
-    for (const wire of this.#directory.list()) void this.queue(wire, () => checkRepair(this.#ctx, wire), { hold: true }).catch((e: unknown) => reportFailure({ what: 'look over a chat copy for damage', cause: e, where: 'mesh.replicator' }));
-    void this.sendSum().catch((e: unknown) => reportFailure({ what: 'announce what this device holds', cause: e, where: 'mesh.replicator' }));
+    for (const wire of this.#directory.list()) void this.queue(wire, () => checkRepair(this.#ctx, wire), { hold: true }).catch((e: unknown) => this.#fail({ what: 'look over a chat copy for damage', cause: e, where: 'mesh.replicator' }));
+    void this.sendSum().catch((e: unknown) => this.#fail({ what: 'announce what this device holds', cause: e, where: 'mesh.replicator' }));
     this.#discovery?.cancel();
     this.#discovery = this.#ctx.clock.setTimeout(() => this.hello(), this.#o.discoveryMs ?? DEFAULT_DISCOVERY_MS);
   }
@@ -622,6 +624,14 @@ export class Replicator {
   // ------------------------------------------------------------------ frames in
   /** The link's frame handler for every `rep.*` kind. Parse failures throw (the link counts them by name); everything else is handled here and never throws past this line. */
   async onFrame(f: LinkFrame): Promise<void> {
+    // WHY counted here (review 7): the link counts a rejected or waiting frame in ITS counters, which the replicator's cannot see; a run that ended badly (seed 10496) could not say whether a reply was refused. Now the
+    // replicator's own counters carry `frame-rejected:<why>`, `frame-waited` and `frame-bad-crypto`.
+    try { await this.onFrameInner(f); } catch (e) {
+      if (e instanceof FrameReject) this.#ctx.bump(`frame-rejected:${e.why}`); else if (e instanceof FrameWait) this.#ctx.bump('frame-waited'); else if ((e as { name?: string }).name === 'MeshCryptoError') this.#ctx.bump('frame-bad-crypto');
+      throw e;
+    }
+  }
+  private async onFrameInner(f: LinkFrame): Promise<void> {
     if (!REPLICATOR_KINDS.has(f.header.kind) || this.#stopped) return;
     const peer = this.peerOf(f.header.from);
     peer.lastSeen = this.#ctx.clock.now();
@@ -639,7 +649,7 @@ export class Replicator {
     } catch (e) {
       if (e instanceof FrameReject || (e as { name?: string }).name === 'MeshCryptoError') throw e; // named by the link
       this.#ctx.bump('handler-error');
-      reportFailure({ what: 'handle a message from another device', cause: e, where: 'mesh.replicator' });
+      this.#fail({ what: 'handle a message from another device', cause: e, where: 'mesh.replicator' });
     }
   }
 
@@ -663,7 +673,9 @@ export class Replicator {
         peer.heads.set(k, { lines: e.lines, hash: hexE, state: e.state, at: now, ...(backed ? {} : { echo: true }) });
         // a version still marked diverged or pulling is looked at again now that this peer holds exactly what I hold (a stale or forged claim no longer stands)
         const r = this.#ctx.runs.get(k);
-        if (r && (r.diverged || r.pull || r.retiredRecopy || !r.caughtUp)) void this.reconsider(e.version);
+        // WHY the fault kinds that a writer's signed head can end are looked at too (seed 10496): a version under such a fault, once its peers are level with it, was woken by nothing (equal digests woke only diverged,
+        // pulling and recopied versions), so the ask that ends the fault was never made. One look per heartbeat; the ask itself stays spaced to one per STALE_ASK_REPEAT_MS per writer and chat.
+        if (r && (r.diverged || r.pull || r.retiredRecopy || !r.caughtUp || r.fault === 'writer-signed-two-histories' || r.fault === 'unsigned-lines-contradicted')) void this.reconsider(e.version);
       }
       return;
     }
@@ -703,11 +715,11 @@ export class Replicator {
   private async onIntro(peer: PeerInfo, body: ReturnType<typeof parseIntroBody>): Promise<void> {
     const r = await (this.#directory as InterimDirectory).accept?.(body);
     if (r === undefined) return; // a directory that does not take announcements (the control log) ignores them
-    if (r === 'new') { await this.adopt(body.version); void this.resolveSelfFork(body.version).catch((e: unknown) => reportFailure({ what: 'resolve a version that was contradicted', cause: e, where: 'mesh.replicator' })); return; }
+    if (r === 'new') { await this.adopt(body.version); void this.resolveSelfFork(body.version).catch((e: unknown) => this.#fail({ what: 'resolve a version that was contradicted', cause: e, where: 'mesh.replicator' })); return; }
     if (r === 'known') return;
     if (r === 'over-budget') { this.#ctx.bump('intro-over-budget'); return; } // named in the counters; the device has announced more versions than any one device may (review 4, F7)
     if (r === 'unknown-writer') { this.#ctx.bump('intro-unknown-writer'); return; } // the roster has not arrived yet; the next heads ask again
-    if (r === 'conflict') { this.#ctx.bump('intro-conflict'); reportFailure({ what: 'accept a version announcement (it contradicts the one already held; the version is marked faulted)', where: 'mesh.replicator' }); return; }
+    if (r === 'conflict') { this.#ctx.bump('intro-conflict'); this.#fail({ what: 'accept a version announcement (it contradicts the one already held; the version is marked faulted)', where: 'mesh.replicator' }); return; }
     this.#ctx.bump(`intro-${r}`);
     throw new FrameReject(`intro-${r}`);
   }
@@ -788,7 +800,7 @@ export class Replicator {
       run.skip.add(run.pull.peer); this.#ctx.bump('pull-stalled');
       run.pull = null;
       await this.reconsider(wire);
-    } catch (e) { reportFailure({ what: 'retry asking for chat lines', cause: e, where: 'mesh.replicator' }); }
+    } catch (e) { this.#fail({ what: 'retry asking for chat lines', cause: e, where: 'mesh.replicator' }); }
   }
 
   private async reconsider(wire: Buffer): Promise<void> {
@@ -796,7 +808,7 @@ export class Replicator {
     const ctx = this.#ctx; const run = ctx.runOf(wire);
     // a self-fork child that grew may now show which history a contradicted parent copy holds (selffork.ts); only a contradicted parent is looked at
     const dd = this.#directory.describe(wire);
-    if (dd?.parent && (ctx.runOf(dd.parent).fault || ctx.runOf(dd.parent).diverged)) void this.resolveSelfFork(wire).catch((e: unknown) => reportFailure({ what: 'resolve a version that was contradicted', cause: e, where: 'mesh.replicator' }));
+    if (dd?.parent && (ctx.runOf(dd.parent).fault || ctx.runOf(dd.parent).diverged)) void this.resolveSelfFork(wire).catch((e: unknown) => this.#fail({ what: 'resolve a version that was contradicted', cause: e, where: 'mesh.replicator' }));
     try {
       const v = await this.localOf(wire);
       if (!v) return;
@@ -841,7 +853,7 @@ export class Replicator {
         if (wp && wh && wh.state === 'ok' && wh.lines === head.lines && wh.hash === head.hash && this.#ctx.clock.now() - (run.wantAt.get(`cs:${wp.hex}`) ?? -Infinity) >= STALE_ASK_REPEAT_MS) {
           // WHY every STALE_ASK_REPEAT_MS, not once per hello (seed 14938): the writer may be briefly BEHIND me when it is first asked (it answers `gap`); it then catches up, says the same thing again, and nothing asked a second
           // time until the next hello. One ask per half minute per writer and chat is bounded and loses no answer.
-          run.wantAt.set(`cs:${wp.hex}`, this.#ctx.clock.now()); this.#ctx.bump('stale-fault-asks-writer'); this.#ctx.clock.setTimeout(() => { if (run.fault && !this.#stopped) void this.reconsider(wire).catch((e: unknown) => reportFailure({ what: 'look at a copy under a stale fault again', cause: e, where: 'mesh.replicator' })); }, STALE_ASK_REPEAT_MS + 100); /* (nothing else would look again: the fault is quiet) */ await this.want(wire, wp, { haveLines: head.lines - 1, restart: true }); // (exempt from the ask spacing: it has its own, above)
+          run.wantAt.set(`cs:${wp.hex}`, this.#ctx.clock.now()); this.#ctx.bump('stale-fault-asks-writer'); this.#ctx.clock.setTimeout(() => { if (run.fault && !this.#stopped) void this.reconsider(wire).catch((e: unknown) => this.#fail({ what: 'look at a copy under a stale fault again', cause: e, where: 'mesh.replicator' })); }, STALE_ASK_REPEAT_MS + 100); /* (nothing else would look again: the fault is quiet) */ await this.want(wire, wp, { haveLines: head.lines - 1, restart: true }); // (exempt from the ask spacing: it has its own, above)
         }
       }
       if (diverged) {
@@ -866,7 +878,7 @@ export class Replicator {
     } catch (e) {
       if (e instanceof StoreError && e.code === 'damaged') { await this.queue(wire, () => retireAndRecopy(ctx, wire, 'store-damaged'), { hold: true }); return; }
       run.stuck = e instanceof StoreError ? e.code : 'reconsider-failed';
-      reportFailure({ what: 'compare chat copies with the other devices', cause: e, where: 'mesh.replicator' });
+      this.#fail({ what: 'compare chat copies with the other devices', cause: e, where: 'mesh.replicator' });
     }
   }
   /** Children waiting for this version as their parent: one adoption in flight per child (F6). */
@@ -935,12 +947,12 @@ export class Replicator {
     const now = this.#ctx.clock.now();
     if (this.#stopped || now - this.#askedAt < 2_000) return;
     this.#askedAt = now;
-    void this.sendHeads(null, true).catch((e: unknown) => reportFailure({ what: 'ask the other devices for their heads', cause: e, where: 'mesh.replicator' }));
+    void this.sendHeads(null, true).catch((e: unknown) => this.#fail({ what: 'ask the other devices for their heads', cause: e, where: 'mesh.replicator' }));
   }
   /** Save the writer's record of its highest head to both places. A failed save keeps the head pending (retried) and is reported by the caller as `durable-not-recorded`. */
   private async saveOwnHead(wire: Buffer, lines: number, hash: string): Promise<boolean> {
     const r = await this.#own.save(wire, { lines, hash });
-    for (const f of r.failed) reportFailure({ what: `save the writer's own record of its highest head (${f.where})`, cause: f.cause, where: 'mesh.replicator' });
+    for (const f of r.failed) this.#fail({ what: `save the writer's own record of its highest head (${f.where})`, cause: f.cause, where: 'mesh.replicator' });
     const run = this.#ctx.runOf(wire);
     if (r.ok === 2) { run.ownPending = null; return true; }
     run.ownPending = { lines, hash };
@@ -1025,7 +1037,7 @@ export class Replicator {
       const v = await this.localOf(wire);
       if (!v) throw new Error('version-not-ready');
       const head = await this.#o.store.head(v.local);
-      if (run.ownPending) { await this.retryOwnPending(wire); if (run.ownPending) throw new Error('writer-own-record-not-saved'); void Promise.resolve().then(() => pushNew(this.#ctx, wire)).catch((e: unknown) => reportFailure({ what: 'push new chat lines to the other devices', cause: e, where: 'mesh.replicator' })); }
+      if (run.ownPending) { await this.retryOwnPending(wire); if (run.ownPending) throw new Error('writer-own-record-not-saved'); void Promise.resolve().then(() => pushNew(this.#ctx, wire)).catch((e: unknown) => this.#fail({ what: 'push new chat lines to the other devices', cause: e, where: 'mesh.replicator' })); }
       this.tryLatch();
       const g = await this.writerGate(wire, v, head, run, { heal: true });
       if (g) { if (g.reason !== 'refilling') this.askHeads(); throw new Error(g.reason === 'refilling' ? 'refilling' : `writer-${g.reason}`); }
@@ -1051,7 +1063,7 @@ export class Replicator {
       return { lines: h.lines, hash: h.hash, result: recorded ? 'saved' as const : 'durable-not-recorded' as const };
     });
     // WHY a microtask: calls made in the same turn become one batch. Nothing is pushed while the record is not saved (the next append, or the scrub tick, retries and then pushes).
-    if (out.result !== 'durable-not-recorded') void Promise.resolve().then(() => pushNew(this.#ctx, wire)).catch((e: unknown) => reportFailure({ what: 'push new chat lines to the other devices', cause: e, where: 'mesh.replicator' }));
+    if (out.result !== 'durable-not-recorded') void Promise.resolve().then(() => pushNew(this.#ctx, wire)).catch((e: unknown) => this.#fail({ what: 'push new chat lines to the other devices', cause: e, where: 'mesh.replicator' }));
     return out;
   }
 

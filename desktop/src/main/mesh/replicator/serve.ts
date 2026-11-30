@@ -9,10 +9,9 @@
 import { hex, unhex } from '../store/chain';
 import { StoreError } from '../store';
 import type { Head } from '../store';
-import { reportFailure } from '../../report-failure';
 import { MAX_SESSIONS, MAX_SESSIONS_PER_PEER, WINDOW_FRAMES } from './budget';
 import { UNKNOWN_SPAN } from './signed-heads';
-import { chatGroup, repairFrom, type PeerInfo, type RepCtx, type ServeSession } from './ctx';
+import { chatGroup, repairFrom, type PeerInfo, type RepCtx, type ServeSession, noteFailure } from './ctx';
 import { sendAck, sendNak } from './receive';
 import { onCorruptRead } from './repair';
 import { headMessage, KIND_INTRO, KIND_LINES, linesBody, MAX_LINES_PER_FRAME, introBodyOf, PART_BYTES, PAYLOAD_BUDGET_BYTES, type AckBody, type NakWhy, type SignedHead, type WantBody, ackMessage } from './wire';
@@ -172,7 +171,7 @@ function serveNext(ctx: RepCtx): void {
     if (best < 0) return;
     const [e] = ctx.serveQueue.splice(best, 1);
     starting.set(ctx, (starting.get(ctx) ?? 0) + 1);
-    void onWant(ctx, e.peer, e.w, true).catch((err: unknown) => reportFailure({ what: 'serve a chat copy that was waiting for a free place', cause: err, where: 'mesh.replicator' })).finally(() => { starting.set(ctx, Math.max(0, (starting.get(ctx) ?? 1) - 1)); serveNext(ctx); });
+    void onWant(ctx, e.peer, e.w, true).catch((err: unknown) => noteFailure(ctx, { what: 'serve a chat copy that was waiting for a free place', cause: err, where: 'mesh.replicator' })).finally(() => { starting.set(ctx, Math.max(0, (starting.get(ctx) ?? 1) - 1)); serveNext(ctx); });
   }
 }
 
@@ -200,7 +199,7 @@ async function pump(ctx: RepCtx, key: string): Promise<void> {
         if (!v || !peer) return null;
         const head = await ctx.store.head(v.local);
         return { v, r: await buildBatch(ctx, s.wire, v.local, v.desc.writer, s.next, s.through, head, s.cover ?? null) };
-      }).catch((e: unknown) => { reportFailure({ what: 'read chat lines to send to another device', cause: e, where: 'mesh.replicator' }); return null; });
+      }).catch((e: unknown) => { noteFailure(ctx, { what: 'read chat lines to send to another device', cause: e, where: 'mesh.replicator' }); return null; });
       if (!batch || !peer) { releaseSession(ctx, key); return; }
       if ('nak' in batch.r) { sendNak(ctx, peer, s.wire, s.next, batch.r.nak); releaseSession(ctx, key); return; }
       const bytes = batch.r.lines.reduce((n, l) => n + l.length, 0);
@@ -208,7 +207,7 @@ async function pump(ctx: RepCtx, key: string): Promise<void> {
       ctx.runOf(s.wire).serveWait = false;
       const from = s.next; s.next = batch.r.end; s.inFlight.push({ end: batch.r.end, bytes });
       try { await sendBatch(ctx, s.wire, batch.v.desc.chatId, peer.id, from, batch.r); } catch (e) {
-        releaseSession(ctx, key); reportFailure({ what: 'send chat lines to another device', cause: e, where: 'mesh.replicator' }); return;
+        releaseSession(ctx, key); noteFailure(ctx, { what: 'send chat lines to another device', cause: e, where: 'mesh.replicator' }); return;
       } finally { ctx.readBytes.give(bytes); }
     }
   } finally { s.pumping = false; }
@@ -225,7 +224,7 @@ export async function onAck(ctx: RepCtx, peer: PeerInfo, a: AckBody): Promise<vo
     let mine: string | null = null;
     try { mine = await ctx.store.hashAt(x.local, 0, a.lines); } catch (e) { if (!(e instanceof StoreError && e.code === 'evicted')) throw e; mine = 'evicted'; }
     return { x, mine };
-  }).catch((e: unknown) => { reportFailure({ what: 'check an acknowledgement from another device', cause: e, where: 'mesh.replicator' }); return null; });
+  }).catch((e: unknown) => { noteFailure(ctx, { what: 'check an acknowledgement from another device', cause: e, where: 'mesh.replicator' }); return null; });
   if (!v) return;
   // WHY the chain check: an ack by count alone would credit a peer holding DIFFERENT lines (invariant 4); an evicted value cannot be checked, so it is not credited either
   if (v.mine !== a.hash.toString('hex')) { ctx.bump('ack-not-on-my-chain'); peer.acks.delete(wireHex); return; }
@@ -265,7 +264,7 @@ export async function pushNew(ctx: RepCtx, wire: Buffer): Promise<void> {
         return { v, from, r };
       });
       if (!step || 'nak' in step.r) return;
-      if (!ctx.pushRate.take()) { ctx.clock.setTimeout(() => { void pushNew(ctx, wire).catch((e: unknown) => reportFailure({ what: 'push new chat lines', cause: e, where: 'mesh.replicator' })); }, Math.max(20, ctx.pushRate.retryInMs)); return; }
+      if (!ctx.pushRate.take()) { ctx.clock.setTimeout(() => { void pushNew(ctx, wire).catch((e: unknown) => noteFailure(ctx, { what: 'push new chat lines', cause: e, where: 'mesh.replicator' })); }, Math.max(20, ctx.pushRate.retryInMs)); return; }
       run.pushedThrough = step.r.end;
       await sendBatch(ctx, wire, step.v.desc.chatId, undefined, step.from, step.r);
     }

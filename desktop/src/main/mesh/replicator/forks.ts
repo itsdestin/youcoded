@@ -6,12 +6,11 @@
 //   * `evicted` from forkVersion (the parent's bodies are gone): register the child empty and copy all of it from a peer.
 //   * `version-conflict` (the child id exists with another parent or other first lines): `stuck`, loudly, never merged.
 import { StoreError } from '../store';
-import { reportFailure } from '../../report-failure';
 import { hex } from '../store/chain';
 import { askIntro } from './receive';
 import { WANT_GAP_MS } from './budget';
 import { incarnationId, MAX_INCARNATIONS } from './idmap';
-import { chatGroup, type RepCtx } from './ctx';
+import { chatGroup, noteFailure, type RepCtx } from './ctx';
 import type { VersionDescriptor } from './directory';
 
 /** The store's id of the CURRENT incarnation of `wire`, registered. null when it cannot be set up yet (a child waiting for its parent). */
@@ -98,7 +97,7 @@ export async function setupVersion(ctx: RepCtx, wire: Buffer, desc: VersionDescr
         if (e instanceof StoreError && e.code === 'evicted') { ctx.bump('fork-evicted-copy-all'); return register(); }
         // the PARENT is being repaired (the store refuses to copy from a copy it reports as damaged): wait; the parent's repair revisits its waiting children. Not a stuck state.
         if (e instanceof StoreError && (e.code === 'corrupt' || e.code === 'damaged')) { ctx.bump('fork-waits-for-parent-repair'); return null; }
-        if (e instanceof StoreError && e.code === 'version-conflict') { run.stuck = 'fork-conflict'; reportFailure({ what: 'make a local fork (the id is used for something else)', cause: e, where: 'mesh.replicator' }); return null; }
+        if (e instanceof StoreError && e.code === 'version-conflict') { run.stuck = 'fork-conflict'; noteFailure(ctx, { what: 'make a local fork (the id is used for something else)', cause: e, where: 'mesh.replicator' }); return null; }
         throw e;
       }
     }
@@ -113,7 +112,7 @@ export async function setupVersion(ctx: RepCtx, wire: Buffer, desc: VersionDescr
   } catch (e) {
     if (e instanceof StoreError && (e.code === 'corrupt' || e.code === 'damaged')) { ctx.bump('fork-waits-for-parent-repair'); return null; }
     run.stuck = e instanceof StoreError ? e.code : 'fork-error';
-    reportFailure({ what: 'set up a forked chat version', cause: e, where: 'mesh.replicator' });
+    noteFailure(ctx, { what: 'set up a forked chat version', cause: e, where: 'mesh.replicator' });
     return null;
   }
 }

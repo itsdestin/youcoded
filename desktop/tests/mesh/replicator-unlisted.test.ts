@@ -163,6 +163,8 @@ describe('a mark from the wire', () => {
     const fd = { version: F, chatId: CHAT, runtime: 'claude-code' as const, parent: V, forkLine: 3, forkHash: Buffer.from(h3, 'hex'), token: mark, writer: cid, nonce: null };
     C.link.sendLive({ group: GROUP_LIVE, kind: KIND_INTRO, body: introBodyOf({ ...fd, sig: signWith(world.ids.C, introMessage(fd)) }) });
     await world.elapse(120_000, 10_000, true);
+    expect(Object.keys(world.devs.A.rep.counters()).some((k) => k.startsWith('frame-') || k === 'handler-error'), 'the refused root leaves a counter in the replicator\'s own counters').toBe(true);
+    expect(world.devs.A.rep.describe(F)?.token, 'the fork with the same text is an ordinary fork, token and all').toBe(mark);
     for (const n of ['A', 'B']) {
       expect(world.devs[n].rep.describe(R), `${n}: the root with a token is not listed`).toBeFalsy();
       for (const v of world.devs[n].rep.versions()) { const st = await world.devs[n].rep.status(v); expect(Object.keys(st), `${n}: no mark field in any status`).not.toContain('recovered'); }
@@ -180,6 +182,7 @@ describe('a copy the store quarantined', () => {
     await dev.store.forkVersion(vl, 3, X); await dev.store.append(X, 0, 3, lineSet(2, 'lost', 3)); await dev.store.setAsideDamaged(X);
     await dev.rep.start(); await world.elapse(60_000, 10_000, true);
     expect(world.devs.B.rep.counters()['orphan-quarantined'] ?? 0, 'reported once at the first start').toBe(1);
+    expect(Object.keys(world.devs.B.rep.counters()).some((k) => k.startsWith('failure:a-chat-copy-in-the-store-is-quarantined')), 'a failure reported to the log also leaves a counter').toBe(true);
     await down(world, 'B'); await world.restart('B'); await world.elapse(60_000, 10_000, true);
     expect(world.devs.B.rep.counters()['orphan-quarantined'] ?? 0, 'not reported again').toBe(0);
     expect((await world.devs.B.rep.status(V)).unlistedCopies, 'not an unlisted copy').toBeUndefined();

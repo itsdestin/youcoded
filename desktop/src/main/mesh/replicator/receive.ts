@@ -17,10 +17,9 @@ import { StoreError } from '../store';
 import { isDiskFull } from '../store/storeutil';
 import type { AppendResult, Head } from '../store';
 import { FrameReject, FrameWait } from '../link';
-import { reportFailure } from '../../report-failure';
 import { ackBodyOf, ackMessage, headMessage, KIND_ACK, KIND_NAK, KIND_WANT, nakBodyOf, wantBodyOf, type LinesBody, type NakWhy } from './wire';
 import { UNKNOWN_SPAN } from './signed-heads';
-import { repairFrom, vouchLines, type PeerInfo, type RepCtx } from './ctx';
+import { repairFrom, vouchLines, type PeerInfo, type RepCtx, noteFailure } from './ctx';
 import { checkRepair, retireAndRecopy, scrubAll } from './repair';
 import { REASSEMBLY_IDLE_MS } from './budget';
 
@@ -209,7 +208,7 @@ async function applyLines(ctx: RepCtx, peer: PeerInfo, b: LinesBody, lines: Buff
   const nk = wire.toString('hex'); const pv = peer.heads.get(nk);
   if (!pv || pv.lines <= b.head.lines) peer.heads.set(nk, { lines: b.head.lines, hash: b.head.hash.toString('hex'), state: 'ok', at: ctx.clock.now() });
   const dmg = await scrubAll(ctx, v.local);
-  if (dmg !== null) { reportFailure({ what: 'set a damaged chat copy aside (recopied from a peer)', where: 'mesh.replicator' }); await retireAndRecopy(ctx, wire, 'damaged-bytes'); return; }
+  if (dmg !== null) { noteFailure(ctx, { what: 'set a damaged chat copy aside (recopied from a peer)', where: 'mesh.replicator' }); await retireAndRecopy(ctx, wire, 'damaged-bytes'); return; }
   // My bytes are intact and the writer's signed chain still contradicts them. Two cases (review 1, F1):
   //  * my lines at the point of conflict were ENDORSED by an earlier writer signature I hold (or I AM the writer): the writer signed two histories. Neither is mine to discard: the copy is kept as it
   //    is, the version goes to the sticky named fault, and the copy keeps being served (that is how it is "offered back").
@@ -235,7 +234,7 @@ async function applyLines(ctx: RepCtx, peer: PeerInfo, b: LinesBody, lines: Buff
     ctx.advertise();
     return;
   }
-  reportFailure({ what: 'set aside a chat copy no writer signature ever covered (recopied from a peer)', where: 'mesh.replicator' });
+  noteFailure(ctx, { what: 'set aside a chat copy no writer signature ever covered (recopied from a peer)', where: 'mesh.replicator' });
   await retireAndRecopy(ctx, wire, 'unendorsed-bytes');
 }
 
@@ -284,7 +283,7 @@ async function storeFailed(ctx: RepCtx, peer: PeerInfo, wire: Buffer, e: unknown
   if (code === 'corrupt') { await checkRepair(ctx, wire); return; }
   if (code === 'closed') return;
   run.stuck = code; // limit, bad-argument, version-conflict, unknown-version, ...
-  reportFailure({ what: 'apply copied chat lines', cause: e, where: 'mesh.replicator' });
+  noteFailure(ctx, { what: 'apply copied chat lines', cause: e, where: 'mesh.replicator' });
 }
 
 /** Where a "start over" ask begins for `wire` (review 4 gap round, seed 17103). A version that is a fork of another begins, by construction, with the parent's first `forkLine` lines, and the announcement names

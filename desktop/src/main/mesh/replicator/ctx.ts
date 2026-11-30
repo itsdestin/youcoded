@@ -9,6 +9,7 @@ import type { ByteBudget, RateLimiter } from './budget';
 import type { AdvertisedState, WantBody } from './wire';
 
 /** The part of Link the replicator uses (a real Link satisfies it; so does a fake in a test). */
+import { reportFailure } from '../../report-failure';
 export interface ReplicatorLink {
   sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer }): boolean;
   sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean }): Promise<{ counter: number }>;
@@ -176,4 +177,10 @@ export async function vouchLines(ctx: RepCtx, wire: Buffer, local: Buffer, desc:
   }
   if (lines > cap) return { lines: cap, unsignable: true };
   return { lines, unsignable: false };
+}
+
+/** Review 7: a failure reported to the log ALSO leaves a counter (`failure:<what>`), so a run that ended badly can be explained from counters alone. */
+export function noteFailure(ctx: { bump(k: string): void }, r: { what: string; cause?: unknown; where: string }): void {
+  ctx.bump(`failure:${r.what.toLowerCase().replace(/[^a-z]+/g, '-').slice(0, 48)}`);
+  reportFailure(r);
 }

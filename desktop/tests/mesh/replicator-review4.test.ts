@@ -172,6 +172,19 @@ describe('F4: a device that is heard but never sends its heads is waited for onl
   }, 200_000);
 });
 
+describe('a copy under a stale fault whose peers are all level with it', () => {
+  it('is taken off the fault by the writer\'s signed head even though nothing changed after the fault was set (heartbeats alone wake it)', async () => {
+    const world = await repWorld(['A', 'B', 'C'], { discoveryMs: 20_000, stallMs: 8_000 }); w = world; const V = wireId('stale-quiet');
+    await world.create('B', V); await world.append('B', V, lineSet(7, 'k')); await world.elapse(60_000, 10_000, true);
+    expect(await st(world, 'A', V)).toBe('in-sync');
+    // the fault is set in the quiet: every peer is level and online, and nothing changes afterwards (a private call builds exactly that state)
+    await (world.devs.A.rep as unknown as { recordFault(w: Buffer, r: string): Promise<void> }).recordFault(V, 'writer-signed-two-histories');
+    await world.elapse(180_000, 10_000, true);
+    expect(await st(world, 'A', V)).toBe('in-sync');
+    expect(world.devs.A.rep.counters()['fault-cleared-by-cover']).toBe(1);
+  }, 600_000);
+});
+
 describe('F5: a stale fault clears only when the writer\'s current history extends the copy', () => {
   async function faulted(forkLen = 5, dropPoints = false): Promise<{ world: World; V: Buffer; keep: string[] }> {
     const world = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); w = world; const V = wireId(`r4-f5-${Math.random()}`);
