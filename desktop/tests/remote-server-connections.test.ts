@@ -199,6 +199,20 @@ describe('RemoteServer — pairing', () => {
   });
 
   describe('pairing over the wire', () => {
+    // WHY: an address on your own private network (100.x) once could stand in for the password.
+    // If that returns, anyone else on that network walks in to your computer with no password.
+    it('refuses sign-in from a Tailscale-range address with no password or a wrong one', async () => {
+      const { server } = await makeServer();
+      for (const auth of [{ deviceName: 'Intruder' }, { password: 'wrong', deviceName: 'Intruder' }, { password: '', deviceName: 'Intruder' }]) {
+        const ws = new FakeSocket();
+        (server as any).handleConnection(ws, { socket: { remoteAddress: '100.101.102.103' } });
+        ws.emit('message', JSON.stringify({ type: 'auth', ...auth }));
+        await new Promise(r => setImmediate(r));
+        expect(ws.sent.some((m) => m.type === 'auth:ok')).toBe(false);
+        expect(ws.last()!.type).toBe('auth:failed');
+      }
+    });
+
     it('hands back a credential once, and accepts it next time without the password', async () => {
       const { server } = await makeServer();
       const first = await connect(server, { password: 'correct-horse', deviceName: 'My phone' });

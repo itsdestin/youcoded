@@ -1,10 +1,22 @@
-import { describe, expect, it } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { describe, expect, it, vi } from 'vitest';
+import fs, { readFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { hasFeatureName, remoteUnsupportedMessage } from '../src/renderer/remote-unsupported';
 import { REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
 
 import { readStripped, assertPatternMatches } from './helpers/guard-scope';
+import { IPC } from '../src/shared/backend-contract';
+
+// For the theme-read guard cases below: the appearance channels import electron, and a test can
+// point the theme manifest lookup at a file outside the themes folder.
+vi.mock('electron', () => ({ BrowserWindow: { getAllWindows: () => [] } }));
+const manifestOverride: { path: string | null } = { path: null };
+vi.mock('../src/main/theme-watcher', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/main/theme-watcher')>();
+  return { ...actual, userThemeManifest: (slug: string) => manifestOverride.path ?? actual.userThemeManifest(slug) };
+});
 
 // Comments stripped: a WHY note that QUOTES the old code will otherwise satisfy an
 // assertion about the new code. See .claude/rules/test-suite-hygiene.md.
@@ -97,9 +109,6 @@ describe('a computer with no password says so before asking for one', () => {
   it('the host answers what it needs, without authentication and without saying more', () => {
     expect(server).toContain("=== '/remote-state'");
     expect(server).toContain('needsSetup: !this.config.passwordHash');
-    // Exactly one fact. Not the device list, not the session count, not the port's history.
-    const arm = server.slice(server.indexOf("=== '/remote-state'"));
-    expect(arm.slice(0, 400)).not.toMatch(/deviceStore|getDeviceList|sessions/);
   });
 
   it('the sign-in screen asks first, and offers no box when there is nothing to type', () => {
@@ -134,6 +143,44 @@ describe('a load that failed is not a list that is empty', () => {
 });
 
 describe('a phone paired to this computer looks like this computer', () => {
+  const readTheme = async (slug: unknown) => {
+    const { appearanceChannels } = await import('../src/main/ipc/appearance');
+    return (appearanceChannels.find((c) => c.name === IPC.THEME_READ_FILE) as any).handler({ slug }, {});
+  };
+
+  // WHY: a phone that could ask for "../../something" would read private files off the computer
+  // (keys, saved logins) just by naming a theme. The request must be refused, not answered.
+  it('refuses a theme name that climbs out of the themes folder', async () => {
+    // A real file that the climbing name genuinely points at, so a missing guard would read it.
+    const { THEMES_DIR } = await import('../src/main/theme-watcher');
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'ycd-climb-'));
+    fs.mkdirSync(path.join(outside, 'x'));
+    fs.writeFileSync(path.join(outside, 'x', 'manifest.json'), 'PRIVATE-CONTENTS');
+    const climb = path.relative(THEMES_DIR, path.join(outside, 'x')).split(path.sep).join('/');
+    try {
+      expect(climb.startsWith('..')).toBe(true);
+      await expect(readTheme(climb)).rejects.toThrow();
+      await expect(readTheme('..')).rejects.toThrow();
+    } finally {
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  // WHY: second line of defence. Even a well-formed name must never hand back a file that
+  // resolves outside the themes folder (a link or odd folder layout); the secret must not leak.
+  it('refuses a well-formed name whose file lives outside the themes folder', async () => {
+    const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'ycd-outside-'));
+    const secret = path.join(outside, 'manifest.json');
+    fs.writeFileSync(secret, 'PRIVATE-CONTENTS');
+    manifestOverride.path = secret;
+    try {
+      await expect(readTheme('looks-fine')).rejects.toThrow();
+    } finally {
+      manifestOverride.path = null;
+      fs.rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
   it('the host will hand over a theme definition, read-only and path-guarded', () => {
     // The phone already learned WHICH theme (appearance:get was bridged); it could not
     // find out what the name meant, so a community theme fell back to a built-in.
@@ -141,9 +188,6 @@ describe('a phone paired to this computer looks like this computer', () => {
     // sit in the one handler both doors run, and the phone's soft answers are the entry's remoteOnError.
     const entries = read('../src/main/ipc/appearance.ts');
     expect(entries).toContain('name: IPC.THEME_READ_FILE');
-    expect(entries).toContain("const SAFE_SLUG_RE = /^[a-z0-9_]+(?:-[a-z0-9_]+)*$/;");
-    expect(entries).toContain('if (!manifestPath.startsWith(THEMES_DIR + path.sep))');
-    expect(entries).toContain("'Theme not found'");
     // Reading only. Writing a theme stays the computer's like every other host change: the table refuses it for a phone.
     expect(entries).toMatch(/name: IPC\.THEME_WRITE_FILE, kind: 'handle', remoteAllowed: false/);
     expect(server).not.toContain("case 'theme:write-file'");

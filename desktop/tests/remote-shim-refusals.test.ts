@@ -100,60 +100,6 @@ describe('remote-shim — rejecting failures', () => {
       expect(canFail.has('platform:get')).toBe(false);
     });
 
-    // The membership itself. Pinned exactly: this is the assertion that goes red
-    // when someone tidies an entry away, which is the failure mode this guards.
-    it('lists every channel of this feature whose success shape is a plain object', () => {
-      expect([...REJECT_ON_NOT_OK].sort()).toEqual([
-        'appearance:get-favorite-themes',
-        // Install Claude Code (first-run local models, 2026-09-14): success is
-        // { success, error? }, so a phone's { ok:false } refusal must reject, or the
-        // Settings card would read it as an install that finished.
-        'claude-code:install',
-        'commands:list',
-        // Document comments watch/unwatch (T3, design §1.6, review 1 F10): new
-        // channels with no existing caller convention to match, unlike
-        // artifacts:watch-project — a failed watch must reject to the
-        // comments pane's catch, never resolve as "subscribed, no changes yet".
-        'docComments:unwatch',
-        'docComments:watch',
-        'engine:prereqs',
-        'engine:run-in-terminal',
-        'engine:set-config',
-        'handoff:begin',
-        'handoff:cancel',
-        'handoff:create-params',
-        'handoff:force',
-        'handoff:retry',
-        'handoff:saved-copy',
-        'handoff:status',
-        'handoff:wait',
-        'models:add-vision',
-        'models:set-settings',
-        'models:settings',
-        'native:get-context-preferences',
-        'native:get-step-guard',
-        'native:set-context-preferences',
-        'native:set-step-guard',
-        // Check for new models (custom providers, 2026-10-21): success is { added, failed }, so a failure must
-        // reject to the picker's error box — never resolve as "the model list is up to date".
-        'provider:refresh-catalog',
-        // Joined after a review found Unpair showing a false success on a phone: the host
-        // refuses both, and without an entry the refusal resolved as an ordinary value.
-        'remote:devices:rename',
-        'remote:devices:unpair',
-        // Host administration is refused over the remote socket. Without these the refusal
-        // resolves as a value and the phone shows a success tick for a change that never
-        // happened — the false success this whole file exists to prevent.
-        'remote:set-config',
-        'remote:set-password',
-        'session:create',
-        // Reads a phone loads at start, answered by the host since 2026-09-11 (with the two at the
-        // top of this list). Success is an ARRAY, which can never be { ok:false } either, so a
-        // failure must reach the caller's catch; resolved, it would render as an empty list.
-        'theme:list',
-      ]);
-    });
-
     // A channel here that the server can never answer `{ ok:false }` to would be
     // dead weight pretending to protect something.
     it('every listed channel is one remote-server can actually fail', () => {
@@ -299,6 +245,24 @@ describe('remote-shim — rejecting failures', () => {
       expect(settlesInApplyResponse).toBe(3);
       expect(settlesEverywhere - settlesInApplyResponse).toBe(3);
       expect(outside.every((l) => l.includes('Server switched') || l.includes('Lost the connection before the computer answered.'))).toBe(true);
+    });
+
+    // WHY: a failed host action (e.g. "start handoff") shown to the phone as success would tell the
+    // person it worked when nothing happened. Each of these channels, answered { ok:false }, must
+    // reach the caller as a rejection. Hand-listed on purpose, independent of the shim's own list.
+    it.each([
+      'appearance:get-favorite-themes', 'claude-code:install', 'commands:list', 'docComments:unwatch', 'docComments:watch',
+      'engine:prereqs', 'engine:run-in-terminal', 'engine:set-config',
+      'handoff:begin', 'handoff:cancel', 'handoff:create-params', 'handoff:force', 'handoff:retry', 'handoff:saved-copy',
+      'handoff:status', 'handoff:wait', 'models:add-vision', 'models:set-settings', 'models:settings',
+      'native:get-context-preferences', 'native:get-step-guard', 'native:set-context-preferences', 'native:set-step-guard',
+      'provider:refresh-catalog', 'remote:devices:rename', 'remote:devices:unpair', 'remote:set-config', 'remote:set-password',
+      'session:create', 'theme:list',
+    ])('%s: a host failure rejects the caller instead of resolving', (channel) => {
+      const resolve = vi.fn(); const reject = vi.fn();
+      applyResponse({ resolve, reject }, channel, { ok: false, error: 'host said no' });
+      expect(resolve).not.toHaveBeenCalled();
+      expect(reject).toHaveBeenCalledTimes(1);
     });
 
     // And each is a REQUEST the shim makes — a push channel has no caller to
@@ -540,6 +504,19 @@ describe('remote-shim — phone refusals', () => {
       Object.defineProperty(window, 'location', realLocation);
       delete (globalThis as any).WebSocket;
       delete (window as any).claude;
+    });
+
+    // WHY: the phone's Remote access screen shows which devices are paired. If the phone stopped
+    // asking the computer for the list (or dropped the answer), the screen would claim no device
+    // is paired, hiding a stranger's access.
+    it('asks the computer for the paired devices and hands the list to the screen', async () => {
+      const ws = await connectPhone();
+      const p = (window as any).claude.remote.devices.list();
+      const msg = JSON.parse(ws.sent[ws.sent.length - 1]);
+      expect(msg.type).toBe('remote:devices:list');
+      const devices = [{ deviceId: 'd1', name: 'My phone' }];
+      ws.receive({ type: 'remote:devices:list:response', id: msg.id, payload: { devices } });
+      expect(await p).toEqual(devices);
     });
 
     it('a refusal from the phone is announced as a refusal', async () => {

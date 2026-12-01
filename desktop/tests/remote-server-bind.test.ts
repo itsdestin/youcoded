@@ -99,6 +99,26 @@ describe('the listener is private by construction', () => {
     expect((server as any).wss.options.perMessageDeflate).toMatchObject({ threshold: 1024, zlibDeflateOptions: { level: 1 } });
   });
 
+  // WHY: this page is readable by anyone who can reach the port without signing in. If it ever
+  // also listed paired devices or sessions, a stranger could see who uses this computer before
+  // knowing the password. It must say exactly one thing: whether a password still needs setting.
+  it('/remote-state tells a not-signed-in visitor one fact and nothing else', async () => {
+    const { mockSessionManager, mockHookRelay, config } = makeServer();
+    const { RemoteServer } = await import('../src/main/remote-server');
+    server = new RemoteServer(mockSessionManager, mockHookRelay, config);
+    await server.start();
+    const { port } = (server as any).httpServer.address();
+    const http = await import('node:http');
+    const body = await new Promise<string>((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port, path: '/remote-state' }, (res) => {
+        let text = '';
+        res.on('data', (c) => { text += c; });
+        res.on('end', () => resolve(text));
+      }).on('error', reject);
+    });
+    expect(JSON.parse(body)).toEqual({ needsSetup: false });
+  });
+
   it('two starts at once bind one listener, and the terminal is relayed once', async () => {
     // The Tailscale retry, the wake handler and the settings switch can all start it; a second bind rolled the first one back.
     const { mockSessionManager, mockHookRelay, config } = makeServer();
