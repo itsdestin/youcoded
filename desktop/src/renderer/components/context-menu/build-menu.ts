@@ -1,4 +1,5 @@
 import { getCapabilities } from '../../platform';
+import { READ_ALOUD_VARIANT, readAloud } from '../read-aloud/ReadAloudPreview';
 import { getSheetSelectionText } from '../artifact-views/artifact-find-bridge';
 import { copyText, readText, canCopyImageHere, copyImageFromPage } from './clipboard';
 import { announce } from '../../utils/announce';
@@ -633,6 +634,15 @@ function textMenu(target: HTMLElement): MenuEntry[] {
     // "not for message text".
     const ref: ComposeRef = { id: genRefId(), kind: 'chat', label, quote: quote.slice(0, 2000), entryKey: entryKeyOf(target) };
     entries.push({ type: 'item', id: 'ask', label: 'Ask about this', icon: 'ask', primary: true, run: () => addReference(ref) });
+  }
+  // Read aloud, practice designs only (READ_ALOUD_VARIANT is null outside the workbench): under Ask about this,
+  // as approved; on a reply already reading it becomes Stop reading.
+  const readEl = READ_ALOUD_VARIANT ? target.closest<HTMLElement>('[data-read-key]') : null;
+  if (readEl) {
+    const key = readEl.dataset.readKey!;
+    entries.push(readAloud.readingKey() === key
+      ? { type: 'item', id: 'read-aloud', label: 'Stop reading', icon: 'speak', run: () => readAloud.stop() }
+      : { type: 'item', id: 'read-aloud', label: 'Read aloud', icon: 'speak', run: () => readAloud.start(key, readEl.innerText) });
   }
   entries.push(...textBasics(bubble));
   return entries;

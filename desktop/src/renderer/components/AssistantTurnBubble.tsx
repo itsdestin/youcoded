@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { READ_ALOUD_VARIANT, ReadAloudInBubble, useIsReading } from './read-aloud/ReadAloudPreview';
 import { AssistantTurn, abnormalStopReason } from '../state/chat-types';
 import { ToolCallState, ToolGroupState, SessionProvider } from '../../shared/types';
 import { assistantName } from '../utils/assistant-name';
@@ -583,7 +584,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
         </>);
         return (
           <div key={bubble.key} className="flex justify-start px-4 py-0.5">
-            <div className={`assistant-bubble max-w-[85%] break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 ${toolsOnly ? 'py-2.5' : hasTools ? 'pt-4 pb-3' : reasoningOnly ? 'py-2.5' : 'py-3.5'}`}>
+            <ReadAloudShell bubbleKey={bubble.key} readable={!!bubble.text} className={`assistant-bubble max-w-[85%] break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 ${toolsOnly ? 'py-2.5' : hasTools ? 'pt-4 pb-3' : reasoningOnly ? 'py-2.5' : 'py-3.5'}`}>
               {/* Fixed order, one of each (Destin, 2026-09-02): the reasoning
                   section, the message, the tool group. */}
               {bubble.reasoning && (
@@ -631,7 +632,7 @@ export default React.memo(function AssistantTurnBubble({ turn, toolGroups, toolC
                   {formatBubbleTime(turn.timestamp)}
                 </div>
               )}
-            </div>
+            </ReadAloudShell>
           </div>
         );
       })}
@@ -791,6 +792,25 @@ function ToolGroupInline({
       ) : (
         <CollapsedToolGroup tools={restTools} sessionId={sessionId} slim={slim} />
       )}
+    </div>
+  );
+}
+
+/** The bubble's own box. Outside the read-aloud practice designs (READ_ALOUD_VARIANT null: every real build) it is
+ *  exactly the plain div it replaced. With them on, a bubble with text carries data-read-key (the menu's Read aloud
+ *  and the floating pill find it by that), the outline design rings it while it reads, and the in-bubble designs
+ *  draw at its foot. */
+function ReadAloudShell({ bubbleKey, readable, className, children }: { bubbleKey: string; readable: boolean; className: string; children: React.ReactNode }) {
+  if (!READ_ALOUD_VARIANT || !readable) return <div className={className}>{children}</div>;
+  return <ReadAloudShellOn bubbleKey={bubbleKey} className={className}>{children}</ReadAloudShellOn>;
+}
+function ReadAloudShellOn({ bubbleKey, className, children }: { bubbleKey: string; className: string; children: React.ReactNode }) {
+  const reading = useIsReading(bubbleKey);
+  const ring = reading && READ_ALOUD_VARIANT === 'outline' ? ' relative ring-2 ring-accent' : ' relative';
+  return (
+    <div className={className + ring} data-read-key={bubbleKey}>
+      {children}
+      <ReadAloudInBubble bubbleKey={bubbleKey} />
     </div>
   );
 }

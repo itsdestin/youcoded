@@ -6,6 +6,11 @@ const chat = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['
 
 export const CHAT: readonly ScreenEntry[] = [
   chat('chat', 'view'),
+  // Card #267: the three read-aloud designs, drawn in the real chat behind ?readAloud= (workbench-mode.ts), each
+  // photographed part-way through a reading (readAloudDemo). Delete with the switch once Destin picks.
+  ...(['player-line', 'outline', 'float'] as const).map((v) => ({
+    ...chat(`chat#read-aloud-${v}`, 'view'), session: 'wb-1', params: { readAloud: v, readAloudDemo: '1' }, newIn: 'after' as const,
+  })),
   // UI-only queue review. Before preserves this branch's existing queue design, not old master.
   ...['idle-before', 'idle-after', 'uncertain-before', 'uncertain-after', 'waiting-after'].map(q => ({
     ...chat(`chat#queue-${q}`, 'view'), session: 'wb-1', params: { queuePreview: q },
