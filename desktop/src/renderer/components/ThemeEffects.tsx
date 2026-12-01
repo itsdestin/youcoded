@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { useTheme } from '../state/theme-context';
 import { useChromeGeometry } from '../hooks/useChromeGeometry';
+import { getCapabilities } from '../platform';
+import { watchParticleGate } from './particle-gate';
 import {
   buildChromeClipPath,
   chromeEdgeFalloff,
@@ -234,23 +236,13 @@ export default function ThemeEffects() {
       running = false;
       if (animRef.current !== null) { clearInterval(animRef.current); animRef.current = null; }
     };
-    // Pause the rAF when the window is hidden (minimized / fully occluded).
-    // Without this, themes that combine particles with chrome glassmorphism
-    // (e.g. halftone-dimension's panels-blur: 20) keep pegging the GPU copy
-    // engine 24/7: every particle frame invalidates the backdrop the chrome's
-    // backdrop-filter samples, forcing a re-blur on header / status bar /
-    // input bar even when no one is looking. visibilityState (not focus) is
-    // the right gate — it stays 'visible' when the app is on a secondary
-    // monitor, so particles still animate when the user can see them.
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') startAnim();
-      else stopAnim();
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    if (document.visibilityState === 'visible') startAnim();
+    // Pause when the window is hidden (minimized / fully occluded) — themes that combine particles with chrome glass
+    // otherwise keep re-blurring the header, status bar and input bar 24/7 — AND, on desktop, while another app has
+    // focus (Destin, 2026-11-30: particles were ~a third of a core at idle; see particle-gate.ts).
+    const stopGate = watchParticleGate((run) => (run ? startAnim() : stopAnim()), getCapabilities().nativeWindows);
 
     return () => {
-      document.removeEventListener('visibilitychange', onVisibility);
+      stopGate();
       stopAnim();
       if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
       window.removeEventListener('resize', resize);
