@@ -415,10 +415,14 @@ describe('F6/F8 a peer that cannot serve is not asked again in a hot loop (found
     await world.restart('C'); // C keeps the lines but has lost its saved signed points: it can only say unavailable
     world.hub.releaseThrough(chatGroup(world.setId, CHAT), 1_000_000);
     world.devs.A.carrier.setOnline(false);
-    const before = world.devs.B.carrier.passed + world.devs.C.carrier.passed;
     world.devs.B.carrier.setOnline(true);
-    // the positive signal first (under load the answer can take longer than any fixed wait), then a settle for the NEGATIVE check (nothing more is sent); real seconds, the virtual clock does not move
-    await vi.waitFor(() => expect(world.devs.B.rep.counters()['nak-unavailable'] ?? 0).toBeGreaterThanOrEqual(1), { timeout: 40_000 });
+    // The positive signal first. B's one live ask can reach C before C is listening (the live lane keeps nothing), and a count-less ask is spaced by the virtual clock, so when it was lost the test lets a few
+    // virtual seconds pass (the ask is then repeated by the asker's own timers) until C has answered "unavailable". It is the SAMPLE below that must see no virtual time pass.
+    for (let k = 0; k < 10 && (world.devs.B.rep.counters()['nak-unavailable'] ?? 0) < 1; k++) { await world.elapse(3_000, 1_000, true); }
+    expect(world.devs.B.rep.counters()['nak-unavailable'] ?? 0, 'C answered unavailable').toBeGreaterThanOrEqual(1);
+    await world.settle();
+    const before = world.devs.B.carrier.passed + world.devs.C.carrier.passed;
+    // settle: a NEGATIVE check (nothing more is sent); real seconds, the virtual clock does not move
     await new Promise((r) => setTimeout(r, 3000));
     const frames = world.devs.B.carrier.passed + world.devs.C.carrier.passed - before;
     expect(frames).toBeLessThan(60);
