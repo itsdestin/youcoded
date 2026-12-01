@@ -9,6 +9,9 @@ import type { Dispatch, SetStateAction } from 'react';
 import { useScreenOpen } from './shoot-mode';
 import { GUIDE_STOPS } from './components/guide/guide-stops';
 import { setTourStart } from './components/guide/guide-state';
+import { HANDOFF_TAKEOVER_FAILED, LIVE_HANDOFF_UNAVAILABLE } from './utils/notice-words';
+import type { ScreenNoticeData } from './components/ScreenNotice';
+import type { PendingTab } from './state/pending-handoff';
 
 type Setter<T> = Dispatch<SetStateAction<T>>;
 
@@ -34,6 +37,8 @@ export type AppScreenSetters = {
   openPagesView: () => void;
   openPagesLibrary: () => void;
   createPage: () => void;
+  /** Settings' "Build new theme with Claude" with no chat open: the new-chat window with the theme builder waiting. */
+  themeNewChat: () => void;
   openWelcomeForm: () => void;
   showTakeover: (phase: 'confirm' | 'force' | 'undeliverable' | 'claim-denied') => void;
   // Opens the pre-resume model picker the same way a real resume of a native
@@ -56,6 +61,11 @@ export type AppScreenSetters = {
   // The buddy's tour (backlog row 18 needed its pictures); which stop it opens
   // on is handed over through guide-state, so App.tsx carries no extra state.
   setTourOpen: Setter<boolean>;
+  // Waiting-notice T6: the two screens that now carry their own failure notice (R-screen). The resume list's notice and the
+  // move-a-chat screen (a pending handoff in place of the open chat, with its sentence).
+  setResumeNotice: Setter<ScreenNoticeData | null>;
+  setPendingTab: Setter<PendingTab | null>;
+  setHandoffNote: Setter<{ tabId: string; text: string } | null>;
 };
 
 export function useAppScreens(s: AppScreenSetters): void {
@@ -78,7 +88,20 @@ export function useAppScreens(s: AppScreenSetters): void {
   useScreenOpen('chat/skills', () => s.openDrawer(false));
   useScreenOpen('chat/model-picker', () => s.setModelPickerOpen(true));
   useScreenOpen('chat/preferences', () => s.setPreferencesOpen(true));
-  useScreenOpen('chat/resume', () => s.setResumeRequested(true));
+  // `?resumeNotice=failed` (waiting-notice T6): the very words the real resume raises when it fails, drawn inside the list with Try again.
+  useScreenOpen('chat/resume', () => {
+    const which = new URLSearchParams(location.search).get('resumeNotice');
+    if (which === 'failed') s.setResumeNotice({ text: "Couldn't resume this conversation.", tone: 'error', retry: () => {} });
+    else if (which === 'unavailable') s.setResumeNotice({ text: LIVE_HANDOFF_UNAVAILABLE, tone: 'warn' });
+    s.setResumeRequested(true);
+  });
+  // The screen for moving a chat here, in its "failed" state, optionally with the take-over sentence (`?handoffNote=1`).
+  // WHY a fixture tab with the open chat's id: App swaps the chat for this screen when the pending tab's id matches a chat tab.
+  useScreenOpen('chat/handoff', () => {
+    if (!id) return;
+    s.setPendingTab({ tabId: id, conversationId: 'shoot-handoff', provider: 'claude', projectSlug: 'youcoded', name: 'Conversation', cwd: '/home/destin/youcoded-dev/youcoded', phase: 'failed' });
+    if (new URLSearchParams(location.search).get('handoffNote') === '1') s.setHandoffNote({ tabId: id, text: HANDOFF_TAKEOVER_FAILED });
+  });
   // Same fixture pattern as chat/takeover just below: a fake session/project id
   // stands in for a real native resume with no model bound yet.
   useScreenOpen('chat/resume/pick-model', s.showNativeResumeModel);
@@ -93,6 +116,7 @@ export function useAppScreens(s: AppScreenSetters): void {
   useScreenOpen('pages', s.openPagesView);
   useScreenOpen('pages/library', s.openPagesLibrary);
   useScreenOpen('pages/create', s.createPage);
+  useScreenOpen('settings/theme-new-chat', s.themeNewChat);
   // "Open here instead?" when another computer holds a conversation, in each of its phases
   // (a fixture device name; no real handoff is waiting behind it).
   useScreenOpen('chat/takeover', (phase) => { if (phase) s.showTakeover(phase as 'confirm'); }, TAKEOVER_PHASES);
