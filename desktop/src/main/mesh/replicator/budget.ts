@@ -107,7 +107,7 @@ export const INTRO_PUSH_GAP_MS = 30_000;
 export const LIVE_PUSH_PER_SECOND = perSecond(RELAY_MAX_HOLDS);
 /** What one ASKING device may take from this device per window (shared by the devices asking now): batches, and bytes. 80% of the hold share goes to serving; the rest is for live lines and everything else. */
 export const SERVE_HOLDS_PER_WINDOW = Math.floor(RELAY_MAX_HOLDS * RELAY_SELF_SHARE * 0.8);
-export const SERVE_BYTES_PER_WINDOW = 16 * 1024 * 1024;
+export const SERVE_BYTES_PER_WINDOW = 48 * 1024 * 1024;
 export const SERVE_WINDOW_MS = RELAY_RATE_WINDOW_MS;
 
 /** How long after a start a writer missing its own newer lines keeps saying `refilling` for a device that has not completed its answer, before it says `stuck` (review 7, finding 5). */
