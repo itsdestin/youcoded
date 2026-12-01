@@ -50,7 +50,7 @@ describe('a device that lost everything catches up on many tiny chats, inside th
     expect(Object.values(r.closes).reduce((a, b) => a + b, 0), 'connections closed by the relay').toBe(0); expect(Object.values(r.over).reduce((a, b) => a + b, 0), 'holds refused').toBe(0);
   }, 1_800_000);
   it.skipIf(!process.env.MESH_REPLICATOR_BIG)('300 and 1,000 chats, with and without two hostile devices (MESH_REPLICATOR_BIG=1; the numbers are in the plan)', async () => {
-    for (const [k, h] of [[300, 0], [300, 2], [1000, 0], [1000, 2]] as Array<[number, number]>) { const r = await run(k, h); expect(r.all, `every chat complete (${k}, hostile ${h})`).toBe(true); expect(Object.values(r.closes).reduce((a, b) => a + b, 0), `closes (${k}, ${h})`).toBe(0); await w?.stopAll(); w?.cleanup(); w = null; }
+    for (const [k, h] of ([[300, 0], [300, 2], [1000, 0], [1000, 2]] as Array<[number, number]>).filter(([k2]) => !process.env.MESH_REPLICATOR_BIG_ONLY || k2 === Number(process.env.MESH_REPLICATOR_BIG_ONLY))) { const r = await run(k, h); expect(r.all, `every chat complete (${k}, hostile ${h})`).toBe(true); expect(Object.values(r.closes).reduce((a, b) => a + b, 0), `closes (${k}, ${h})`).toBe(0); await w?.stopAll(); w?.cleanup(); w = null; }
   }, 14_400_000);
 });
 
