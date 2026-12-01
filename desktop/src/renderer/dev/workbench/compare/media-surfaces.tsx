@@ -953,6 +953,65 @@ function ReadingCorner() {
   );
 }
 
+// ── 1b, round 2: Destin turned down all three round-1 arrangements ("dont like any of these"). Three
+// different ideas, each built from a part the app already has:
+//   D  the message itself is the player: the approved sound card's play line (pause, wave, time) under the text;
+//   E  the message being read is outlined in the accent and a small pause/stop pill sits on its top corner;
+//   F  the chat's own "Jump to bottom" pill becomes the player, floating over the chat wherever you scroll.
+/** D: the approved sound card's player line, no box: pause, a wave that fills as it reads, the time, a close X. */
+function ReadingPlayer() {
+  return (
+    <div>
+      <Cap>While it reads</Cap>
+      <Reply text={READ_TEXT}>
+        <div className="mt-2 flex items-center gap-2 border-t border-edge-dim pt-2">
+          <Play playing />
+          <Waveform progress={0.4} height={18} />
+          <Time now="0:04" total="0:09" />
+          <PanelIconButton title="Stop" onClick={() => {}} glyph={<StopSquare />} />
+        </div>
+      </Reply>
+    </div>
+  );
+}
+/** E: an accent outline around the message being read and a pill on its top-right corner. */
+function ReadingOutline() {
+  return (
+    <div className="pt-4">
+      <Cap>While it reads</Cap>
+      <div className="in-view flex justify-start px-4 pt-3 pb-0.5">
+        <div className="relative w-[88%]">
+          <div className="assistant-bubble break-words rounded-2xl rounded-bl-sm bg-inset text-sm text-fg px-5 py-3 ring-2 ring-accent">
+            <p>{READ_TEXT}</p>
+          </div>
+          <div className="panel-glass absolute -top-3 right-3 flex items-center gap-0.5 rounded-full border border-edge-dim bg-inset pl-2.5 pr-1 py-0.5 shadow-lg text-2xs text-fg-2">
+            <span className="inline-flex text-fg-dim mr-1"><SoundGlyph /></span>
+            <span className="mr-1">Reading</span>
+            <Play playing />
+            <PanelIconButton title="Stop" onClick={() => {}} glyph={<StopSquare />} />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+/** F: the chat's floating "Jump to bottom" pill, same classes, carrying the player; it stays put while you scroll. */
+function ReadingFloat() {
+  return (
+    <div className="relative" style={{ minHeight: 300 }}>
+      <Cap>While it reads, scrolled away from the message</Cap>
+      <UserBubble><p>What else is left on the list?</p></UserBubble>
+      <Reply text="Two things: the receipts folder and the March totals."><span /></Reply>
+      <div className="panel-glass absolute bottom-4 left-1/2 -translate-x-1/2 flex items-center gap-1.5 rounded-full border border-edge-dim bg-inset pl-3 pr-1 py-1 shadow-lg text-xs text-fg-2">
+        <span className="inline-flex text-fg-dim"><SoundGlyph /></span>
+        <button type="button" className="truncate max-w-[14rem] hover:text-fg" title="Go to the message">Reading “Here is the plan: first I tidy…”</button>
+        <Play playing />
+        <PanelIconButton title="Stop" onClick={() => {}} glyph={<StopSquare />} />
+      </div>
+    </div>
+  );
+}
+
 /** The real message box under a short chat, with a fake voice so its mic is the real mic. */
 function ReadComposer({ children, bubbles }: { children?: React.ReactNode; bubbles?: React.ReactNode }) {
   const mock = React.useRef<ReturnType<typeof createVoiceMock> | null>(null);
@@ -1156,8 +1215,9 @@ function MicMenu({ deaf }: { deaf: boolean }) {
     return () => window.clearTimeout(t);
   }, []);
   const entries: MenuEntry[] = [
-    { type: 'item', id: 'type', label: 'Type what I say', icon: 'rename', primary: true, run: () => {} },
-    { type: 'item', id: 'send', label: deaf ? 'Send my recording (not for this model)' : 'Send my recording', icon: 'speak', disabled: deaf, run: () => {} },
+    // WHY these words: Destin picked the mic menu and named its two choices ("speech to text or attach a recording").
+    { type: 'item', id: 'type', label: 'Speech to text', icon: 'rename', primary: true, run: () => {} },
+    { type: 'item', id: 'send', label: deaf ? 'Attach a recording (not for this model)' : 'Attach a recording', icon: 'speak', disabled: deaf, run: () => {} },
   ];
   return (
     <div ref={wrap}>
@@ -1374,6 +1434,11 @@ export const MEDIA_SURFACES: CompareSurface[] = [
       { id: 'playing-pinned', label: 'Band above the message box', note: 'The band where Listening shows for voice typing: Reading aloud, the start of the message, Stop. Stays while you scroll.', render: () => <ReadingPinned /> },
       { id: 'playing-corner', label: 'Quiet line with a Stop icon', note: 'No box: a small line at the foot of the message, ending in a Stop icon button.', render: () => <ReadingCorner /> },
       { id: 'first-time', label: 'First time: the download', note: 'Voice typing\u2019s own download card (offer, then progress bar) with Read aloud\u2019s words.', render: () => <ReadFirstTime /> },
+    ] },
+    { n: 2, basis: 'He turned down the box, the band and the quiet line. Three different ideas.', candidates: [
+      { id: 'player-line', label: 'The message becomes the player', note: 'The approved sound card\u2019s play line under the text: pause, a wave that fills as it reads, the time, Stop.', render: () => <ReadingPlayer /> },
+      { id: 'outline', label: 'Outline and a corner pill', note: 'The message being read gets an accent outline; a small Reading pill with pause and Stop sits on its corner.', render: () => <ReadingOutline /> },
+      { id: 'float', label: 'Floating pill over the chat', note: 'The Jump to bottom pill carries Reading, pause and Stop; stays in view as you scroll; click the words to go back to the message.', render: () => <ReadingFloat /> },
     ] }],
   },
   {
