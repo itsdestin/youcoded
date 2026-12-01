@@ -3,11 +3,9 @@
 // Task 4 (connection manager) pools these across sessions and owns
 // refcounting/reconnect policy — none of that lives here. Task 5 turns the
 // tools this file lists into app tools.
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { UnauthorizedError } from '@modelcontextprotocol/sdk/client/auth.js';
-import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
+// WHY (launch speed, 2026-12-01): the MCP SDK (plus ajv and zod-to-json-schema behind it) cost
+// ~60 ms of every launch and is only needed once an MCP server is actually connected. It now loads
+// the first time connect() runs (see loadMcpSdk below); behaviour after that is identical.
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { ResolvedMcpServer } from './types';
 
@@ -83,8 +81,36 @@ const BACKSTOP_GRACE_MS = 1_000;
 // than the byte count the old name implied.
 const STDERR_BUFFER_LIMIT_CHARS = 4096;
 
+type McpSdk = {
+  Client: typeof import('@modelcontextprotocol/sdk/client/index.js').Client;
+  StdioClientTransport: typeof import('@modelcontextprotocol/sdk/client/stdio.js').StdioClientTransport;
+  StreamableHTTPClientTransport: typeof import('@modelcontextprotocol/sdk/client/streamableHttp.js').StreamableHTTPClientTransport;
+  UnauthorizedError: typeof import('@modelcontextprotocol/sdk/client/auth.js').UnauthorizedError;
+  ErrorCode: typeof import('@modelcontextprotocol/sdk/types.js').ErrorCode;
+  McpError: typeof import('@modelcontextprotocol/sdk/types.js').McpError;
+};
+let sdk: McpSdk | null = null;
+let sdkLoading: Promise<McpSdk> | null = null;
+/** Loads the SDK once; connect() awaits this before touching anything SDK-shaped, so every
+ *  sync helper below can rely on `sdk` being set whenever a real connection exists. */
+function loadMcpSdk(): Promise<McpSdk> {
+  if (sdk) return Promise.resolve(sdk);
+  sdkLoading ??= Promise.all([
+    import('@modelcontextprotocol/sdk/client/index.js'),
+    import('@modelcontextprotocol/sdk/client/stdio.js'),
+    import('@modelcontextprotocol/sdk/client/streamableHttp.js'),
+    import('@modelcontextprotocol/sdk/client/auth.js'),
+    import('@modelcontextprotocol/sdk/types.js'),
+  ]).then(([c, s, h, a, t]) => (sdk = {
+    Client: c.Client, StdioClientTransport: s.StdioClientTransport,
+    StreamableHTTPClientTransport: h.StreamableHTTPClientTransport,
+    UnauthorizedError: a.UnauthorizedError, ErrorCode: t.ErrorCode, McpError: t.McpError,
+  }));
+  return sdkLoading;
+}
+
 function defaultClientFactory(): McpClientLike {
-  return new Client({ name: 'youcoded', version: '1.0.0' }) as unknown as McpClientLike;
+  return new sdk!.Client({ name: 'youcoded', version: '1.0.0' }) as unknown as McpClientLike;
 }
 
 // The real UnauthorizedError (thrown by StreamableHTTPClientTransport when a
@@ -95,7 +121,7 @@ function defaultClientFactory(): McpClientLike {
 // 'UnauthorizedError'`) is still recognized, without requiring every caller
 // to construct a real SDK class instance just to signal this state.
 function isUnauthorizedError(err: unknown): boolean {
-  if (err instanceof UnauthorizedError) return true;
+  if (sdk && err instanceof sdk.UnauthorizedError) return true;
   const e = err as { name?: unknown; constructor?: { name?: unknown } } | null;
   return e?.name === 'UnauthorizedError' || e?.constructor?.name === 'UnauthorizedError';
 }
@@ -159,6 +185,7 @@ export class McpConnection {
   // session that's trying to use it. Every failure path records `state` +
   // `lastError` and returns instead.
   async connect(): Promise<void> {
+    await loadMcpSdk();
     const client = this.clientFactory();
     this.client = client;
     // Fix (Finding 1): race connect()+listTools() against connectTimeoutMs
@@ -265,7 +292,7 @@ export class McpConnection {
         // `signal.aborted` lets an abort fall through to `abortPromise`
         // below (or, if this promise still wins the race, at least avoids
         // mislabeling it) instead of being swallowed here.
-        if (err instanceof McpError && err.code === ErrorCode.RequestTimeout && !signal.aborted) {
+        if (sdk && err instanceof sdk.McpError && err.code === sdk.ErrorCode.RequestTimeout && !signal.aborted) {
           return { text: `${label} did not respond within ${this.callTimeoutMs}ms.`, isError: true };
         }
         return { text: errorMessage(err), isError: true };
@@ -326,7 +353,7 @@ export class McpConnection {
 
   private buildTransport(): Transport {
     if (this.server.transport.type === 'stdio') {
-      const transport = new StdioClientTransport({
+      const transport = new sdk!.StdioClientTransport({
         command: this.server.transport.command,
         args: this.server.transport.args,
         env: this.server.env,
@@ -348,7 +375,7 @@ export class McpConnection {
     // HTTP: header secrets ride requestInit. No authProvider in v1 — a
     // server that requires OAuth throws UnauthorizedError, which connect()
     // maps to 'needs-setup'.
-    return new StreamableHTTPClientTransport(new URL(this.server.transport.url), {
+    return new sdk!.StreamableHTTPClientTransport(new URL(this.server.transport.url), {
       requestInit: { headers: this.server.headers },
     });
   }
