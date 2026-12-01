@@ -201,6 +201,14 @@ describe('a move into a second version that failed and whose cause then cleared'
 });
 
 describe('the space probe', () => {
+  it('is one fixed file whatever number of chats are failing: two probes whose removal fails (a kill in between) leave one file, not two', async () => {
+    const stuckFs = { ...realFs, unlink: async (path: string) => { if (path.includes(`${nodePath.sep}probe${nodePath.sep}`)) throw new Error('simulated: the process died before the removal'); return realFs.unlink(path); } } as typeof realFs;
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, fsFor: (n) => (n === 'A' ? stuckFs : undefined) }); const world = w;
+    const rep = world.devs.A.rep as unknown as { startSpaceProbe(rk: string, go: () => void): void };
+    rep.startSpaceProbe('a'.repeat(64), () => undefined); rep.startSpaceProbe('b'.repeat(64), () => undefined);
+    await world.elapse(40_000, 10_000, true);
+    expect(fs.readdirSync(nodePath.join(world.dirs.A, 'replicator', 'probe')), 'probe files left by two chats').toHaveLength(1);
+  }, 300_000);
   it('leaves nothing behind after a kill: a probe file from a killed run is removed at the next start', async () => {
     w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w;
     await down(world, 'A'); const pd = nodePath.join(world.dirs.A, 'replicator', 'probe'); fs.mkdirSync(pd, { recursive: true });

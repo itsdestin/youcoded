@@ -150,13 +150,9 @@ function shareOf(ctx: RepCtx, peer: string): number {
 /** May this peer's want start a session now? If not it waits (or, past the queue's bounds, is refused as before). `true`: go ahead. */
 function admit(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue: boolean): boolean {
   // (a want started FROM the queue already holds one of the `starting` places: it must not count itself)
-  const mine = sessionsOf(ctx, peer.hex); const begun = Math.max(0, (starting.get(ctx) ?? 0) - (fromQueue ? 1 : 0));
-  const othersWaiting = ctx.serveQueue.some((q) => q.peer.hex !== peer.hex);
-  const share = shareOf(ctx, peer.hex);
-  const free = ctx.sessions.size + begun < MAX_SESSIONS;
-  if (free && mine < MAX_SESSIONS_PER_PEER && !(othersWaiting && mine >= share)) return true;
-  // (no slot, or this peer is past its share while another waits: the want waits its turn. A rule that took the oldest session of a peer past its share was deleted: no test could tell it from the queue alone,
-  // which already gives the first free slot to the waiting peer with the fewest sessions)
+  const begun = Math.max(0, (starting.get(ctx) ?? 0) - (fromQueue ? 1 : 0));
+  if (mayStartNow(ctx, peer.hex, begun)) return true;
+  // (no slot, or this peer is past its share while another waits: the want waits its turn)
   const k = `${peer.hex}/${w.version.toString('hex')}`; const have = ctx.serveQueue.findIndex((q) => `${q.peer.hex}/${q.w.version.toString('hex')}` === k);
   if (have >= 0) { ctx.serveQueue[have] = { peer, w, at: ctx.clock.now() }; return false; }              // the same ask again: refreshed, not doubled
   if (ctx.serveQueue.length >= ctx.serveLimits.total || ctx.serveQueue.filter((q) => q.peer.hex === peer.hex).length >= ctx.serveLimits.perPeer) { ctx.bump('serve-queue-full'); ctx.bump(ctx.serveQueue.length >= ctx.serveLimits.total ? 'serve-queue-full-total' : 'serve-queue-full-peer'); sendNak(ctx, peer, w.version, w.haveLines, 'unavailable'); return false; }
@@ -165,18 +161,19 @@ function admit(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue: boolean): bo
 }
 /** A session ended: its slot goes to the waiting want of the peer holding the fewest sessions. */
 function releaseSession(ctx: RepCtx, key: string): void { ctx.sessions.delete(key); serveNext(ctx); }
+/** The one rule for starting a session now: a free place, fewer than MAX_SESSIONS_PER_PEER of this peer's own, and not past its share while another device waits. */
+function mayStartNow(ctx: RepCtx, peerHex: string, begun: number): boolean {
+  const mine = sessionsOf(ctx, peerHex); const othersWaiting = ctx.serveQueue.some((q) => q.peer.hex !== peerHex);
+  return ctx.sessions.size + begun < MAX_SESSIONS && mine < MAX_SESSIONS_PER_PEER && !(othersWaiting && mine >= shareOf(ctx, peerHex));
+}
 function serveNext(ctx: RepCtx): void {
   const now = ctx.clock.now();
   { const kept = ctx.serveQueue.filter((q) => now - q.at <= ctx.serveLimits.ttlMs); if (kept.length < ctx.serveQueue.length) ctx.bump('serve-queue-expired'); ctx.serveQueue = kept; }
   while (ctx.serveQueue.length > 0 && ctx.sessions.size + (starting.get(ctx) ?? 0) < MAX_SESSIONS) {
-    let best = -1; let bestN = Infinity;
-    for (let i = 0; i < ctx.serveQueue.length; i++) {
-      const pk = ctx.serveQueue[i].peer.hex; const n = sessionsOf(ctx, pk);
-      // the same rule `admit` applies: a peer at its per-peer limit, or past its share while another waits, is not started now (it would only be put back)
-      const othersWaiting = ctx.serveQueue.some((q) => q.peer.hex !== pk);
-      if (n >= MAX_SESSIONS_PER_PEER || (othersWaiting && n >= shareOf(ctx, pk))) continue;
-      if (n < bestN) { best = i; bestN = n; }
-    }
+    // FIFO among the wants that may start now, by the SAME rule `admit` applies (one function, so a want taken from the queue can never be put straight back and taken again). The pick used to prefer the
+    // device with the fewest sessions; no test could tell that from first come first served, because a device is held to its share and to two sessions anyway, so it was removed (review 8).
+    let best = -1;
+    for (let i = 0; i < ctx.serveQueue.length; i++) if (mayStartNow(ctx, ctx.serveQueue[i].peer.hex, starting.get(ctx) ?? 0)) { best = i; break; }
     if (best < 0) return;
     const [e] = ctx.serveQueue.splice(best, 1);
     starting.set(ctx, (starting.get(ctx) ?? 0) + 1);

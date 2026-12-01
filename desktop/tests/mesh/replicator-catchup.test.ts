@@ -125,4 +125,17 @@ describe('the relay\'s limits hold under the things that used to break them', ()
     for (let sec = 0; sec < 20; sec++) { await world.clock.advance(1000); await world.settle(300_000, 15, 3); if (delay < 0 && (await world.heads('E', live)).lines === 4) delay = sec + 1; }
     expect(delay, 'virtual seconds until the live line reached E (-1: never)').toBeGreaterThan(0); expect(delay).toBeLessThanOrEqual(2);
   }, 3_600_000);
+  it('a hostile device\'s empty heads frame every second queues each announcement once, and the pushes use at most a fifth of A\'s message share', async () => {
+    w = await repWorld(['A', 'D', 'X'], { discoveryMs: 600_000 }); const world = w; world.devs.X.rep.stop();
+    for (let i = 0; i < 250; i++) { const V = wireId(`pg${i}`); await world.create('A', V, { chatId: `synthetic:pg-${i}` }); await world.append('A', V, lineSet(2, `p${i}`)); }
+    for (let t = 0; t < 60; t++) { await world.clock.advance(5000); await world.settle(300_000, 15, 3); }
+    // X lists nothing, so every empty list from X makes A want to push all 250 announcements to it (X's replicator is stopped: it never learns them)
+    const startsBefore = world.devs.A.rep.counters()['intro-push-started'] ?? 0; let peak = 0;
+    for (let sec = 0; sec < 60; sec++) {
+      world.devs.X.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to: world.ids.A.deviceId, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [] }) });
+      await world.clock.advance(1000); await world.settle(300_000, 15, 3); peak = Math.max(peak, world.devs.A.link.budget.used().messages);
+    }
+    expect((world.devs.A.rep.counters()['intro-push-started'] ?? 0) - startsBefore, 'pushes started by sixty triggers in sixty seconds (each announcement is queued once per window)').toBeLessThanOrEqual(4);
+    expect(peak, 'the most messages A had used in one window while it was being triggered (its share is 150)').toBeLessThanOrEqual(120);
+  }, 3_600_000);
 });
