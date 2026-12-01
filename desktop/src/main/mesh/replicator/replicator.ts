@@ -39,7 +39,7 @@ import { realFs, type Fs } from '../store/fsio';
 import { FrameReject, FrameWait, type LinkFrame } from '../link';
 import { noteFailure, type UnlistedCopy } from './ctx';
 import { reportFailure } from '../../report-failure';
-import { ByteBudget, CLAIM_ABSOLUTE_MS, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, INTRO_PERIOD_MS, WRITER_ALONE_MS, MAX_INTRO_ASKS_PER_PERIOD, MAX_PEER_HEADS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, WANTS_IN_PER_SECOND, WANTS_IN_BURST, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST, MAX_WRITER_BYTES, STALE_ASK_REPEAT_MS, INTRO_PUSH_PER_SECOND, INTRO_PUSH_GAP_MS, ASKS_PER_SECOND, ANSWERS_PER_SECOND, LIVE_PUSH_PER_SECOND, OWN_LINES_WAIT_MS, MAX_QUEUED_WANTS, MAX_QUEUED_PER_PEER, QUEUED_WANT_TTL_MS } from './budget';
+import { ByteBudget, CLAIM_ABSOLUTE_MS, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, INTRO_PERIOD_MS, WRITER_ALONE_MS, MAX_INTRO_ASKS_PER_PERIOD, MAX_PEER_HEADS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST, MAX_WRITER_BYTES, STALE_ASK_REPEAT_MS, INTRO_PUSH_PER_SECOND, INTRO_PUSH_GAP_MS, ASKS_PER_SECOND, LIVE_PUSH_PER_SECOND, OWN_LINES_WAIT_MS, MAX_QUEUED_WANTS, MAX_QUEUED_PER_PEER, QUEUED_WANT_TTL_MS } from './budget';
 import { compareHeads, type HeadView, type MineAtTheirs } from './compare';
 import { chatGroup, hex8, realClock, repairFrom, type Clock, type PeerAck, type PeerInfo, type RepCtx, type ReplicatorLink, type SourceRefill, type VersionStatus, type VRun } from './ctx';
 import { InterimDirectory, type ReplicatorCrypto, type VersionDescriptor, type VersionDirectory } from './directory';
@@ -134,7 +134,7 @@ export class Replicator {
     const self = this;
     this.#ctx = {
       store: o.store, link: o.link, crypto: o.crypto, directory, heads: new SignedHeads(fs, o.dir), ids: new IdMap(probe), clock, setId: o.setId,
-      budget: o.link.budget, askRate: new RateLimiter(ASKS_PER_SECOND, () => clock.now()), answerRate: new RateLimiter(ANSWERS_PER_SECOND, () => clock.now(), 2 * ANSWERS_PER_SECOND), introRate: new RateLimiter(INTRO_PUSH_PER_SECOND, () => clock.now()), askers: new Map(), pushRate: new RateLimiter(LIVE_PUSH_PER_SECOND, () => clock.now(), 40),
+      budget: o.link.budget, askRate: new RateLimiter(ASKS_PER_SECOND, () => clock.now()), introRate: new RateLimiter(INTRO_PUSH_PER_SECOND, () => clock.now()), askers: new Map(), pushRate: new RateLimiter(LIVE_PUSH_PER_SECOND, () => clock.now(), 40),
       writerBytes: new Map(), writerBytesBudget: o.writerBytesBudget ?? MAX_WRITER_BYTES,
       readBytes: new ByteBudget(READ_BUFFER_BUDGET_BYTES), reassemblyBytes: new ByteBudget(REASSEMBLY_BUDGET_BYTES), sourceRefill: o.sourceRefill,
       peers: new Map(), runs: new Map(), counters: new Map(), reasm: new Map(), sessions: new Map(), serveQueue: [], serveLimits: { total: o.serveQueueLimits?.total ?? MAX_QUEUED_WANTS, perPeer: o.serveQueueLimits?.perPeer ?? MAX_QUEUED_PER_PEER, ttlMs: o.serveQueueLimits?.ttlMs ?? QUEUED_WANT_TTL_MS },
@@ -411,7 +411,7 @@ export class Replicator {
   private peerOf(id: Buffer): PeerInfo {
     const k = id.toString('hex');
     let p = this.#ctx.peers.get(k);
-    if (!p) { p = { hex: k, id, lastSeen: this.#ctx.clock.now(), heads: new Map(), acks: new Map(), headsComplete: null, pages: null, listed: null, claimSince: new Map(), claimFirst: new Map(), heardAt: this.#ctx.clock.now(), introAsks: 0, introPeriodStart: this.#ctx.clock.now(), answers: new RateLimiter(0.5, () => this.#ctx.clock.now(), 6), wantsIn: new RateLimiter(WANTS_IN_PER_SECOND, () => this.#ctx.clock.now(), WANTS_IN_BURST), introOut: new RateLimiter(INTRO_OUT_PER_SECOND, () => this.#ctx.clock.now(), INTRO_OUT_BURST), introPushAt: null, served: [] }; this.#ctx.peers.set(k, p); }
+    if (!p) { p = { hex: k, id, lastSeen: this.#ctx.clock.now(), heads: new Map(), acks: new Map(), headsComplete: null, pages: null, listed: null, claimSince: new Map(), claimFirst: new Map(), heardAt: this.#ctx.clock.now(), introAsks: 0, introPeriodStart: this.#ctx.clock.now(), answers: new RateLimiter(0.5, () => this.#ctx.clock.now(), 6), ansTokens: 2, ansAt: 0, introOut: new RateLimiter(INTRO_OUT_PER_SECOND, () => this.#ctx.clock.now(), INTRO_OUT_BURST), introPushedAt: new Map(), served: [] }; this.#ctx.peers.set(k, p); }
     return p;
   }
 
@@ -726,11 +726,13 @@ export class Replicator {
    *  writer), so once a peer's COMPLETE heads show it lacks versions I list, I send those announcements, at most INTRO_PUSH_PER_SECOND a second, and at most once per INTRO_PUSH_GAP_MS per peer. */
   private pushIntrosTo(peer: PeerInfo): void {
     const now = this.#ctx.clock.now();
-    if (peer.introPushAt !== null && now - peer.introPushAt < INTRO_PUSH_GAP_MS) return;
+    // WHY per version (review 8; a stale list that arrived first, from before the device lost everything, started a push of one announcement and then the fresh, empty list was refused for 30 s as "too soon"):
+    // an announcement is queued for a peer at most once per INTRO_PUSH_GAP_MS, whatever lists arrive.
     const todo: Buffer[] = [];
-    for (const wv of this.#directory.list()) { if (!peer.listed?.has(wv.toString('hex'))) todo.push(wv); }
+    for (const [k, t] of peer.introPushedAt) if (now - t >= INTRO_PUSH_GAP_MS) peer.introPushedAt.delete(k);
+    for (const wv of this.#directory.list()) { const k = wv.toString('hex'); if (!peer.listed?.has(k) && !peer.introPushedAt.has(k)) { todo.push(wv); peer.introPushedAt.set(k, now); } }
     if (todo.length === 0) return;
-    peer.introPushAt = now; this.#ctx.bump('intro-push-started');
+    this.#ctx.bump('intro-push-started');
     const step = (): void => {
       if (this.#stopped || this.#ctx.peers.get(peer.hex) !== peer) return;
       while (todo.length > 0 && this.#ctx.introRate.take() && this.#ctx.budget.hasMessageRoom()) { const i = this.#directory.intro(todo.shift() as Buffer); if (i) { this.#ctx.sendLive(KIND_INTRO, introBodyOf(i), peer.id); this.#ctx.bump('intro-pushed'); } }

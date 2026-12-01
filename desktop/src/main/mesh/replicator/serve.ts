@@ -9,7 +9,7 @@
 import { hex, unhex } from '../store/chain';
 import { StoreError } from '../store';
 import type { Head } from '../store';
-import { MAX_SESSIONS, MAX_SESSIONS_PER_PEER, SERVE_BYTES_PER_WINDOW, SERVE_HOLDS_PER_WINDOW, SERVE_WINDOW_MS, WINDOW_FRAMES } from './budget';
+import { ANSWERS_PER_SECOND, MAX_SESSIONS, MAX_SESSIONS_PER_PEER, SERVE_BYTES_PER_WINDOW, SERVE_HOLDS_PER_WINDOW, SERVE_WINDOW_MS, WINDOW_FRAMES } from './budget';
 import { UNKNOWN_SPAN } from './signed-heads';
 import { chatGroup, repairFrom, type PeerInfo, type RepCtx, type ServeSession, noteFailure } from './ctx';
 import { sendAck, sendNak } from './receive';
@@ -85,12 +85,23 @@ async function sendBatch(ctx: RepCtx, wire: Buffer, chatId: string, to: Buffer |
   await ctx.link.sendDurable({ group, kind: KIND_LINES, line: true, urgent, ...(to ? { to } : {}), body: linesBody({ version: wire, from, lines: b.lines, head: b.head }) });
 }
 
+/** May I answer this peer's ask now? WHY each asker has its OWN share (review 8): one global bucket for answers was emptied by a hostile device at the start of every tick, so an honest asker's one ask, a moment later, always found it empty and one chat never finished. The answers this device gives per second are ANSWERS_PER_SECOND, divided by the devices
+ *  asking in the last window; each asker's tokens refill at its own share and are not spent by anyone else's asks. */
+function takeAnswer(ctx: RepCtx, peer: PeerInfo): boolean {
+  const now = ctx.clock.now();
+  for (const [k, t] of ctx.askers) if (now - t >= SERVE_WINDOW_MS) ctx.askers.delete(k);
+  const share = Math.max(1, ctx.askers.size); const rate = ANSWERS_PER_SECOND / share; const cap = Math.max(2, 2 * rate);
+  peer.ansTokens = Math.min(cap, peer.ansTokens + (peer.ansAt === 0 ? 0 : ((now - peer.ansAt) / 1000) * rate)); peer.ansAt = now;
+  if (peer.ansTokens < 1) return false;
+  peer.ansTokens -= 1; return true;
+}
+
 /** A peer's `want`. */
 export async function onWant(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue = false): Promise<void> {
   const wire = w.version;
   // WHY (review 5, finding 1): what this device sends because of a peer's ask is bounded per instant of the clock; the asker re-asks on its stall timer, an honest one far below this rate
-  if (!fromQueue && !(peer.wantsIn.take() && ctx.answerRate.take())) { ctx.bump('want-rate-limited'); return; }
-  if (!w.intro) ctx.askers.set(peer.hex, ctx.clock.now());                               // (counts as asking now: the serving budget is shared by these devices)
+  if (!w.intro) ctx.askers.set(peer.hex, ctx.clock.now());                               // (counts as asking now, answered or not: the answers and the serving budget are shared by these devices)
+  if (!fromQueue && !takeAnswer(ctx, peer)) { ctx.bump('want-rate-limited'); return; }
   if (w.intro) { const i = ctx.directory.intro(wire); if (i) ctx.sendLive(KIND_INTRO, introBodyOf(i), peer.id); return; }
   // F6: a version nobody announced to me gets one cheap nak and creates no queue, run or session
   if (!ctx.directory.describe(wire)) { sendNak(ctx, peer, wire, 0, 'unknown-version'); return; }
