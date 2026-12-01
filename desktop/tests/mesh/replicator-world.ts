@@ -65,8 +65,8 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
   const dirs = Object.fromEntries(names.map((n) => [n, tmp(`rep-${n}-`)]));
   const devs: Record<string, WDev> = {};
   const saves = Object.fromEntries(names.map((n) => [n, { n: 0 }]));
-  // WHY (review 7): the settle limit is a REAL-time gate (progress is judged on state); a set of eight or sixteen devices does proportionally more real work per virtual step, and a loaded machine ran 8-device seeds over 20 s
-  const SETTLE_MS = names.length > 3 ? 60_000 : 20_000;
+  // WHY (review 7): the settle limit is a REAL-time gate (progress is judged on state, never on the clock); on a loaded machine (twelve fuzz workers beside other sessions) ordinary steps ran past 20 s, eight in 4,800 seeds, each passing alone
+  const SETTLE_MS = 60_000;
   const instantWorst = { n: 0, dev: '', at: 0 }; const perDevWorst = new Map<string, number>();
 
   async function make(n: string, storeFs?: Fs, start = true): Promise<WDev> {

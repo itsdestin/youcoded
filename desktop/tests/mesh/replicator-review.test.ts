@@ -418,11 +418,11 @@ describe('F6/F8 a peer that cannot serve is not asked again in a hot loop (found
     const before = world.devs.B.carrier.passed + world.devs.C.carrier.passed;
     world.devs.B.carrier.setOnline(true);
     // the positive signal first (under load the answer can take longer than any fixed wait), then a settle for the NEGATIVE check (nothing more is sent); real seconds, the virtual clock does not move
-    await vi.waitFor(() => expect(world.devs.B.rep.counters()['nak-unavailable'] ?? 0).toBeGreaterThanOrEqual(1));
+    await vi.waitFor(() => expect(world.devs.B.rep.counters()['nak-unavailable'] ?? 0).toBeGreaterThanOrEqual(1), { timeout: 40_000 });
     await new Promise((r) => setTimeout(r, 3000));
     const frames = world.devs.B.carrier.passed + world.devs.C.carrier.passed - before;
     expect(frames).toBeLessThan(60);
-  }, 60_000);
+  }, 90_000);
   it('a child waiting for a parent that nobody can serve does not make the devices ping-pong either', async () => {
     w = await repWorld(['A', 'B', 'C'], { discoveryMs: 600_000, stallMs: 600_000 }); const world = w; const V = wireId('f6i');
     await world.create('A', V); await world.append('A', V, lineSet(4)); await world.settle();
