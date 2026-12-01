@@ -107,7 +107,7 @@ import QuitSessionsPrompt from './components/QuitSessionsPrompt';
 import { fetchReopenList, forgetReopenList, resolveNativeBinding } from './state/welcome-back'; import { isSyncAlarm } from './state/sync-display-state';
 import CloseSessionPrompt, { CLOSE_PROMPT_SUPPRESS_KEY } from './components/CloseSessionPrompt';
 import PreferencesPopup from './components/PreferencesPopup';
-import { useNativeBinding, usePreset, NativeExtras, loadLastBinding, persistLastBinding, defaultRuntime, type Runtime, type Binding } from './components/RuntimeBinding';
+import { useNativeBinding, usePreset, NativeExtras, loadLastBinding, persistLastBinding, defaultRuntime, useAdoptDefaultAfterSetup, type Runtime, type Binding } from './components/RuntimeBinding';
 import ModelPicker, { type ModelChoice } from './components/model/ModelPicker';
 import ModelPickerPopup from './components/ModelPickerPopup';
 import type { ModelBinding } from '../shared/provider-types';
@@ -179,7 +179,7 @@ import GuideTipHost from './components/guide/GuideTipHost';
 import { findGuideAnchor } from './components/guide/GuideRing';
 import { requestGuideAdvance, requestGuideReset } from './components/guide/guide-events';
 import { armGuideForFreshInstall, bumpCounter, guideDoneAt, isGuidePending, markGuideDone } from './components/guide/guide-state';
-import { triggerTip } from './components/guide/tips';
+import { triggerTip, retractTip } from './components/guide/tips';
 // --- First-time warnings: Skip permissions, Full auto, a small model ---
 import { useFocusComposerAfterSwitch } from './hooks/use-focus-composer-after-switch';
 import { useFirstTimeGate } from './components/FirstTimeWarning';
@@ -605,6 +605,7 @@ function AppInner() {
   // 'claude' normally, 'native' on an install that signed in with ChatGPT.
   const [welcomeRuntime, setWelcomeRuntime] = useState<Runtime>(() => defaultRuntime());
   const [welcomeBinding, setWelcomeBinding] = useState<Binding | null>(() => loadLastBinding());
+  useAdoptDefaultAfterSetup(isFirstRun, setWelcomeRuntime); // first run: the form was built before setup chose the default
   const welcomeNb = useNativeBinding({ active: welcomeFormOpen, runtime: welcomeRuntime, binding: welcomeBinding, setBinding: setWelcomeBinding });
   // Native harness preset for the welcome form — shared lifecycle hook (see
   // RuntimeBinding.usePreset). Follows the folder heuristic until the user picks a
@@ -3385,6 +3386,10 @@ function AppInner() {
   useEffect(() => {
     if (isFirstRun !== false || tourOpen) return;
     if (sessions.length === 0 && hasResumable === true) triggerTip('resume');
+    // WHY: the tip's moment is "a past session and none open". Once a chat is open that past session
+    // may be the one just opened (the Resume list leaves open chats out), so the tip would say "you
+    // have a session from earlier" beside a list reading "No previous sessions found".
+    else if (sessions.length > 0) retractTip('resume');
   }, [isFirstRun, tourOpen, sessions.length, hasResumable]);
   useEffect(() => {
     if (isFirstRun !== false) return;

@@ -150,6 +150,19 @@ export function persistRuntimeDefault(runtime: Runtime): void {
   try { localStorage.setItem('youcoded-runtime-default', runtime); } catch { /* storage full/blocked -- non-fatal */ }
 }
 
+// WHY (found by the release walk-through, 2026-11-01): the Welcome form is built when the app opens, which on a
+// first run is BEFORE setup finishes. Setup writes 'native' as the install's default only at its very end (an
+// API-key, ChatGPT or local-model setup has no Claude Code), but the form had already read 'claude' and kept
+// it, so "Start session" tried to launch a Claude Code that was never installed and nothing appeared. When
+// setup hands off to the app, take the default setup just stored.
+export function useAdoptDefaultAfterSetup(isFirstRun: boolean | null, setRuntime: (r: Runtime) => void): void {
+  const wasSettingUp = useRef(false);
+  useEffect(() => {
+    if (isFirstRun === true) wasSettingUp.current = true;
+    else if (isFirstRun === false && wasSettingUp.current) { wasSettingUp.current = false; setRuntime(defaultRuntime()); }
+  }, [isFirstRun, setRuntime]);
+}
+
 // Create-time memory-fit verdict for a local-engine model (from main's
 // models.memoryCheck). 'too-large' blocks create; 'tight' is a warning.
 export interface MemVerdict { verdict: 'ok' | 'tight' | 'too-large'; headline: string; detail: string }
