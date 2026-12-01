@@ -19,7 +19,7 @@ async function run(K: number, hostile: number): Promise<{ virtualSeconds: number
   const q = (): Promise<void> => world.settle(300_000, 15, 3);                        // (the world's own settle: it waits for real quiescence, so work is never behind the virtual clock)
   for (let i = 0; i < K; i++) { const V = wireId(`cu${i}`); await world.create('A', V, { chatId: `synthetic:chat-${i}` }); await world.append('A', V, lineSet(30, `c${i}`)); vs.push(V); if (i % 50 === 49) await q(); }
   const STEP = 5000; const tick = async (): Promise<void> => { await world.clock.advance(STEP); await q(); };
-  for (let t = 0; t < 12; t++) await tick();                                           // D is fully in sync with A
+  for (let t = 0; t < 240 && (await linesOf('D')) < K * 30; t++) await tick();       // D is fully in sync with A before it loses everything
   expect(await linesOf('D')).toBe(K * 30);
   // D loses everything (store, replicator folder, witness); the relay holds nothing for it any more
   await world.devs.D.rep.idle(); world.devs.D.rep.stop(); world.devs.D.link.stop(); await world.devs.D.store.close();

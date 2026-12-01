@@ -242,9 +242,11 @@ describe('F3 wire ids and store ids are different spaces', () => {
   });
   it('a folder that already exists under the derived id but belongs to another chat is not used, and the version says so by name', async () => {
     w = await repWorld(['A', 'B'], { autoStart: false }); const world = w; const V = wireId('f3d');
+    // WHY B is offline while the squatter is made: B's replicator exists (not started) and A's live announcement could reach it before the squatter was registered; the test depended on that race (review 7)
+    world.devs.B.carrier.setOnline(false);
     await world.devs.A.rep.start(); await world.create('A', V, { chatId: 'real-chat' });
     await world.devs.B.store.registerVersion(incarnationId(V, 0), { chatId: 'some-other-chat', runtime: 'claude-code' }); // squatter
-    await world.devs.B.rep.start();
+    await world.devs.B.rep.start(); world.devs.B.carrier.setOnline(true);
     await world.append('A', V, lineSet(2));
     await vi.waitFor(async () => expect(await st(world, 'B', V)).toMatch(/^stuck\(folder-belongs-to-another-version\)/));
     expect((await world.devs.B.store.head(incarnationId(V, 0))).lines).toBe(0);
