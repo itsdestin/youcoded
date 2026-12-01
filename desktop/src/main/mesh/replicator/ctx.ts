@@ -13,7 +13,7 @@ import type { AdvertisedState, WantBody } from './wire';
 import { reportFailure } from '../../report-failure';
 export interface ReplicatorLink {
   sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer }): boolean;
-  sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean; urgent?: boolean }): Promise<{ counter: number }>;
+  sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean }): Promise<{ counter: number }>;
   follow(group: string): void;
   unfollow(group: string): Promise<void>;
   sync(group: string): Promise<void>;

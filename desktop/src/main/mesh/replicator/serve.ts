@@ -73,7 +73,7 @@ async function buildBatchOnce(ctx: RepCtx, wire: Buffer, local: Buffer, writer: 
 }
 
 /** Hand one batch to the durable lane (a line over the budget goes alone, in parts). Resolves when the carrier stored every frame. */
-async function sendBatch(ctx: RepCtx, wire: Buffer, chatId: string, to: Buffer | undefined, from: number, b: Batch, urgent = false): Promise<void> {
+async function sendBatch(ctx: RepCtx, wire: Buffer, chatId: string, to: Buffer | undefined, from: number, b: Batch): Promise<void> {
   const group = chatGroup(ctx.setId, chatId);
   if (b.lines.length === 1 && b.lines[0].length > PAYLOAD_BUDGET_BYTES) {
     const l = b.lines[0]; const of = Math.ceil(l.length / PART_BYTES);
@@ -82,7 +82,7 @@ async function sendBatch(ctx: RepCtx, wire: Buffer, chatId: string, to: Buffer |
     }
     return;
   }
-  await ctx.link.sendDurable({ group, kind: KIND_LINES, line: true, urgent, ...(to ? { to } : {}), body: linesBody({ version: wire, from, lines: b.lines, head: b.head }) });
+  await ctx.link.sendDurable({ group, kind: KIND_LINES, line: true, ...(to ? { to } : {}), body: linesBody({ version: wire, from, lines: b.lines, head: b.head }) });
 }
 
 /** May I answer this peer's ask now? WHY each asker has its OWN share (review 8): one global bucket for answers was emptied by a hostile device at the start of every tick, so an honest asker's one ask, a moment later, always found it empty and one chat never finished. The answers this device gives per second are ANSWERS_PER_SECOND, divided by the devices
@@ -296,7 +296,7 @@ export async function pushNew(ctx: RepCtx, wire: Buffer): Promise<void> {
       if (!step || 'nak' in step.r) return;
       if (!ctx.pushRate.take()) { ctx.clock.setTimeout(() => { void pushNew(ctx, wire).catch((e: unknown) => noteFailure(ctx, { what: 'push new chat lines', cause: e, where: 'mesh.replicator' })); }, Math.max(20, ctx.pushRate.retryInMs)); return; }
       run.pushedThrough = step.r.end;
-      await sendBatch(ctx, wire, step.v.desc.chatId, undefined, step.from, step.r, true);   // (live lines go ahead of bulk catch-up frames in the link's outbox)
+      await sendBatch(ctx, wire, step.v.desc.chatId, undefined, step.from, step.r);
     }
   } finally { run.pushing = false; }
 }

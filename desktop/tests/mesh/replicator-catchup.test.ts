@@ -85,4 +85,44 @@ describe('the relay\'s limits hold under the things that used to break them', ()
     expect(sum(Object.fromEntries(['A', 'D'].map((n) => [n, now[n].overLimit - base[n].overLimit]))), 'holds refused').toBe(0);
     expect(delay, 'virtual seconds until the live line reached D (-1: never)').toBeGreaterThan(0); expect(delay).toBeLessThanOrEqual(2);
   }, 3_600_000);
+  it('one hostile asker asking for a big chat at its maximum takes no more than its share of what A may send: no connection closed, an honest device still catches up on small chats, and a live line reaches it within two seconds', async () => {
+    w = await repWorld(['A', 'D', 'E', 'X'], { discoveryMs: 600_000 }); const world = w; world.devs.X.rep.stop();
+    const big = wireId('amp-big'); await world.create('A', big, { chatId: 'synthetic:amp-big' }); await world.append('A', big, lineSet(1100, 'B'));   // more than four frames: a session sends several batches per ask
+    const small: Buffer[] = []; for (let i = 0; i < 30; i++) { const V = wireId(`amp${i}`); await world.create('A', V, { chatId: `synthetic:amp-${i}` }); await world.append('A', V, lineSet(3, `a${i}`)); small.push(V); }
+    const lines = async (n: string, vs: Buffer[]): Promise<number> => { let have = 0; for (const V of vs) have += (await world.heads(n, V)).lines; return have; };
+    for (let t = 0; t < 120; t++) { await world.clock.advance(5000); await world.settle(300_000, 15, 3); if ((await lines('D', small)) === 90 && (await lines('E', small)) === 90 && (await world.heads('E', big)).lines === 1100 && (await world.heads('D', big)).lines === 1100) break; }
+    // D loses the small chats (their lines only: it keeps the announcements) while X floods asks for the big chat
+    const zero = (await world.devs.A.store.hashAt((await world.localOf('A', big)) as Buffer, 0, 0)) as string; const base = world.relayStats();
+    const flood = (): void => { for (let k = 0; k < 40; k++) world.devs.X.link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: world.ids.A.deviceId, body: wantBodyOf({ version: big, haveLines: 0, haveHash: Buffer.from(zero, 'hex'), through: null, intro: false, round: 0, cover: null }) }); };
+    let delay = -1;
+    for (let sec = 0; sec < 120; sec++) {
+      flood();
+      if (sec === 60) await world.append('A', small[0], lineSet(1, 'live', 3));
+      await world.clock.advance(1000); await world.settle(300_000, 15, 3);
+      if (sec >= 60 && delay < 0 && (await world.heads('E', small[0])).lines === 4) delay = sec - 60 + 1;
+    }
+    const now = world.relayStats();
+    expect(['A', 'D', 'E'].reduce((n, d) => n + now[d].closes - base[d].closes, 0), 'honest connections closed by the relay').toBe(0);
+    expect(['A', 'D', 'E'].reduce((n, d) => n + now[d].overLimit - base[d].overLimit, 0), 'holds refused').toBe(0);
+    expect(world.devs.A.rep.counters()['serve-asker-paced'] ?? 0, 'the hostile asker was held to its share of the window').toBeGreaterThan(0);
+    expect(delay, 'virtual seconds until the live line reached E (-1: never)').toBeGreaterThan(0); expect(delay).toBeLessThanOrEqual(2);
+    expect(await lines('D', small), 'the honest device kept its small chats (and got the live line)').toBe(91);
+  }, 3_600_000);
+  it('a live line goes ahead of the catch-up batches queued in the link: it reaches another device within two seconds while a wiped device is copying big chats', async () => {
+    w = await repWorld(['A', 'D', 'E'], { discoveryMs: 600_000 }); const world = w;
+    const KS = ['store', 'replicator', 'witness']; const snapD = world.dirs.D + '-empty'; fs.rmSync(snapD, { recursive: true, force: true }); fs.mkdirSync(snapD, { recursive: true });
+    for (const k of KS) if (fs.existsSync(nodePath.join(world.dirs.D, k))) fs.cpSync(nodePath.join(world.dirs.D, k), nodePath.join(snapD, k), { recursive: true });
+    const bigs: Buffer[] = []; for (let i = 0; i < 8; i++) { const V = wireId(`lv-big${i}`); await world.create('A', V, { chatId: `synthetic:lv-big-${i}` }); await world.append('A', V, lineSet(1100, `L${i}`)); bigs.push(V); }
+    const live = wireId('lv-small'); await world.create('A', live, { chatId: 'synthetic:lv-small' }); await world.append('A', live, lineSet(3, 's'));
+    const all = [...bigs, live];
+    for (let t = 0; t < 240; t++) { await world.clock.advance(5000); await world.settle(300_000, 15, 3); let ok = true; for (const V of all) for (const n of ['D', 'E']) if ((await world.heads(n, V)).lines === 0) ok = false; if (ok && (await world.heads('D', bigs[7])).lines === 1100 && (await world.heads('E', bigs[7])).lines === 1100) break; }
+    await world.devs.D.rep.idle(); world.devs.D.rep.stop(); world.devs.D.link.stop(); await world.devs.D.store.close();
+    for (const k of KS) { fs.rmSync(nodePath.join(world.dirs.D, k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(snapD, k))) fs.cpSync(nodePath.join(snapD, k), nodePath.join(world.dirs.D, k), { recursive: true }); }
+    const lp = nodePath.join(world.dirs.D, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+    world.hub.stored.length = 0; await world.restart('D');
+    for (let sec = 0; sec < 20; sec++) { await world.clock.advance(1000); await world.settle(300_000, 15, 3); }        // the copy of the big chats is under way
+    await world.append('A', live, lineSet(1, 'live', 3)); let delay = -1;
+    for (let sec = 0; sec < 20; sec++) { await world.clock.advance(1000); await world.settle(300_000, 15, 3); if (delay < 0 && (await world.heads('E', live)).lines === 4) delay = sec + 1; }
+    expect(delay, 'virtual seconds until the live line reached E (-1: never)').toBeGreaterThan(0); expect(delay).toBeLessThanOrEqual(2);
+  }, 3_600_000);
 });

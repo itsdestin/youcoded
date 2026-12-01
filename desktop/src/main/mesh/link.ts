@@ -140,7 +140,7 @@ type Waiting =
 const waitingBytes = (w: Waiting): number => (w.kind === 'wire' ? w.wire.length : encode(w.body).length + 64);
 
 class NoSecretYet extends Error {}
-interface Outgoing { urgent?: boolean; group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean; resolve: (r: { counter: number }) => void; reject: (e: Error) => void; sealed?: { wire: Buffer; counter: number } }
+interface Outgoing { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean; resolve: (r: { counter: number }) => void; reject: (e: Error) => void; sealed?: { wire: Buffer; counter: number } }
 
 const WAITABLE = new Set(['unknown-signer', 'unknown-generation']);
 // Normal traffic, not an attack: repeats, and frames addressed to another device.
@@ -221,12 +221,10 @@ export class Link {
   isFollowing(group: string): boolean { return this.#cursors.has(group); }
 
   // ---------------------------------------------------------------- sending
-  sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean; urgent?: boolean }): Promise<{ counter: number }> {
+  sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean }): Promise<{ counter: number }> {
     return new Promise((resolve, reject) => {
-      // WHY an urgent frame goes ahead of waiting bulk frames (review 8, finding 2): a live line behind a queue of catch-up batches waited seconds for its turn under the relay's hold limit. Only frames not yet sealed
-      // can be passed (a sealed head is retried as it is, its counter is fixed); order among urgent frames, and among bulk frames, is kept.
       const o: Outgoing = { ...a, resolve, reject };
-      if (a.urgent) { let i = this.#outbox[0]?.sealed ? 1 : 0; while (i < this.#outbox.length && this.#outbox[i].urgent) i++; this.#outbox.splice(i, 0, o); } else this.#outbox.push(o);
+      this.#outbox.push(o);
       void this.flush();
     });
   }
