@@ -37,9 +37,11 @@ interface Props {
   onClose?: () => void;
   /** Dock the bubble under the header instead of above the bottom bar — for a stop whose control sits at the bottom of a phone screen. */
   atTop?: boolean;
+  /** Draw under any popup's dimmed backdrop instead of over it (tips only; the tour must stay on top, it points at things). */
+  underPopups?: boolean;
 }
 
-export default function GuideBubble({ eyebrow, children, buttons, pose, label, onClose, atTop }: Props) {
+export default function GuideBubble({ eyebrow, children, buttons, pose, label, onClose, atTop, underPopups }: Props) {
   return createPortal(
     <div
       role="dialog"
@@ -56,7 +58,11 @@ export default function GuideBubble({ eyebrow, children, buttons, pose, label, o
         ...(atTop
           ? { top: 'calc(var(--top-chrome-height, 2.5rem) + 12px)' }
           : { bottom: 'calc(max(var(--bottom-chrome-height, 0px), var(--top-chrome-height, 2.5rem)) + 20px)' }),
-        zIndex: CONTENT_Z[4],
+        // WHY underPopups (UI-script finding, Close session): at the top layer the tip's
+        // bubble sat over the popup's own bottom-right Close session button, so it could
+        // not be seen or pressed. One above the side panels, below every popup's backdrop:
+        // a popup is never covered, and the tip is back in view when it closes.
+        zIndex: underPopups ? CONTENT_Z[1] + 1 : CONTENT_Z[4],
         maxWidth: 'calc(100vw - 2rem)',
       }}
     >

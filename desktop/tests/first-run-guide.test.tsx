@@ -36,7 +36,7 @@ import {
   armGuideForFreshInstall, bumpCounter, guideDoneAt, isGuidePending, markGuideDone,
   resetGuideState, setTipsArmed, tipSeen, tipsArmed,
 } from '../src/renderer/components/guide/guide-state';
-import { dismissTip, resetTipsForSitting, stopAllTips, triggerTip, TIPS } from '../src/renderer/components/guide/tips';
+import { dismissTip, resetTipsForSitting, retractTip, stopAllTips, triggerTip, TIPS } from '../src/renderer/components/guide/tips';
 import GuideTour from '../src/renderer/components/guide/GuideTour';
 import GuideTipHost from '../src/renderer/components/guide/GuideTipHost';
 import { EscCloseProvider, useEscClose } from '../src/renderer/hooks/use-esc-close';
@@ -75,6 +75,15 @@ describe('tips', () => {
     resetTipsForSitting();
     expect(triggerTip('tags')).toBe(false);  // never twice
     expect(triggerTip('notes')).toBe(true);
+  });
+
+  it('a retracted tip leaves the screen but may still earn its turn later', () => {
+    setTipsArmed(true);
+    expect(triggerTip('resume')).toBe(true);
+    retractTip('resume');
+    expect(tipSeen('resume')).toBe(false);
+    resetTipsForSitting();
+    expect(triggerTip('resume')).toBe(true);
   });
 
   it('"Stop showing tips" disarms them for good', () => {
