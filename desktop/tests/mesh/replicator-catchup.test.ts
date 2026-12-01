@@ -3,7 +3,7 @@ import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { repWorld, wireId, lineSet, type World } from './replicator-world';
-import { GROUP_LIVE, KIND_WANT, wantBodyOf } from '../../src/main/mesh/replicator/wire';
+import { GROUP_LIVE, KIND_HEADS, KIND_WANT, headsBodyOf, wantBodyOf } from '../../src/main/mesh/replicator/wire';
 
 let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
@@ -52,4 +52,37 @@ describe('a device that lost everything catches up on many tiny chats, inside th
   it.skipIf(!process.env.MESH_REPLICATOR_BIG)('300 and 1,000 chats, with and without two hostile devices (MESH_REPLICATOR_BIG=1; the numbers are in the plan)', async () => {
     for (const [k, h] of [[300, 0], [300, 2], [1000, 0], [1000, 2]] as Array<[number, number]>) { const r = await run(k, h); expect(r.all, `every chat complete (${k}, hostile ${h})`).toBe(true); expect(Object.values(r.closes).reduce((a, b) => a + b, 0), `closes (${k}, ${h})`).toBe(0); await w?.stopAll(); w?.cleanup(); w = null; }
   }, 14_400_000);
+});
+
+describe('the relay\'s limits hold under the things that used to break them', () => {
+  const sum = (o: Record<string, number>): number => Object.values(o).reduce((a, b) => a + b, 0);
+  it('a reconnect of all sixteen devices at once, each following forty chats, closes nobody and refuses nothing', async () => {
+    const names = 'ABCDEFGHIJKLMNOP'.split(''); w = await repWorld(names, { discoveryMs: 600_000 }); const world = w;
+    const vs: Buffer[] = []; for (let i = 0; i < 40; i++) { const V = wireId(`rc${i}`); await world.create('A', V, { chatId: `synthetic:rc-${i}` }); await world.append('A', V, lineSet(3, `r${i}`)); vs.push(V); }
+    for (let t = 0; t < 60; t++) { await world.clock.advance(5000); await world.settle(300_000, 15, 3); let all = true; for (const n of names) for (const V of vs) { if ((await world.heads(n, V)).lines !== 3) { all = false; break; } if (!all) break; } if (all) break; }
+    const base = world.relayStats();
+    for (const n of names) world.devs[n].carrier.setOnline(false);
+    await world.clock.advance(5000); for (const n of names) world.devs[n].carrier.setOnline(true);
+    for (let t = 0; t < 24; t++) { await world.clock.advance(5000); await world.settle(300_000, 15, 3); }
+    const now = world.relayStats();
+    expect(sum(Object.fromEntries(names.map((n) => [n, now[n].closes - base[n].closes]))), 'connections closed by the relay').toBe(0);
+    expect(sum(Object.fromEntries(names.map((n) => [n, now[n].overLimit - base[n].overLimit]))), 'holds refused').toBe(0);
+  }, 3_600_000);
+  it('a hostile device\'s one empty heads frame every 31 seconds makes no honest device exceed the relay\'s limits, and a live line still reaches the other device within two seconds', async () => {
+    w = await repWorld(['A', 'D', 'X'], { discoveryMs: 600_000 }); const world = w; world.devs.X.rep.stop();
+    const vs: Buffer[] = []; for (let i = 0; i < 100; i++) { const V = wireId(`pt${i}`); await world.create('A', V, { chatId: `synthetic:pt-${i}` }); await world.append('A', V, lineSet(3, `p${i}`)); vs.push(V); }
+    for (let t = 0; t < 60; t++) { await world.clock.advance(5000); await world.settle(300_000, 15, 3); let have = 0; for (const V of vs) have += (await world.heads('D', V)).lines; if (have === 300) break; }
+    const base = world.relayStats(); const trigger = (): void => { for (const to of [world.ids.A.deviceId, world.ids.D.deviceId]) world.devs.X.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [] }) }); };
+    let delay = -1;
+    for (let sec = 0; sec < 300; sec++) {
+      if (sec % 31 === 0) trigger();
+      if (sec === 100) await world.append('A', vs[0], lineSet(1, 'live', 3));
+      await world.clock.advance(1000); await world.settle(300_000, 15, 3);
+      if (sec >= 100 && delay < 0 && (await world.heads('D', vs[0])).lines === 4) delay = sec - 100 + 1;
+    }
+    const now = world.relayStats();
+    expect(sum(Object.fromEntries(['A', 'D'].map((n) => [n, now[n].closes - base[n].closes]))), 'honest connections closed by the relay').toBe(0);
+    expect(sum(Object.fromEntries(['A', 'D'].map((n) => [n, now[n].overLimit - base[n].overLimit]))), 'holds refused').toBe(0);
+    expect(delay, 'virtual seconds until the live line reached D (-1: never)').toBeGreaterThan(0); expect(delay).toBeLessThanOrEqual(2);
+  }, 3_600_000);
 });

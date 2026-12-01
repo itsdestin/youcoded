@@ -143,6 +143,7 @@ export class Replicator {
       fault: (wire, reason) => self.recordFault(wire, reason),
       selfFork: (wire, p) => self.startSelfFork(wire, p),
       clearFault: (wire) => self.clearFault(wire),
+      ownRefilled: (wire, lines, hash) => self.ownRefilled(wire, lines, hash),
       localOf: (wire) => self.localOf(wire),
       bump: (c) => { self.#ctx.counters.set(c, (self.#ctx.counters.get(c) ?? 0) + 1); },
       sendLive: (kind, body, to) => o.link.sendLive({ group: GROUP_LIVE, kind, body, ...(to ? { to } : {}) }),
@@ -460,66 +461,68 @@ export class Replicator {
       const x = e as { version: Buffer; chatId: string | null; runtime?: string | null; parent: Buffer | null; damaged?: string | null };
       if (known.has(x.version.toString('hex'))) continue;
       // a copy the store quarantined or cannot read is never listed; the verdict is written once and the copy is not reported again at later starts (review 6, F6)
-      if (x.damaged || x.chatId === null) { await this.noteQuarantined(x.version.toString('hex'), x.damaged ?? 'unreadable meta'); continue; }
       let anc: Buffer | null = null; let cur: Buffer | null = x.parent;
       for (let hop = 0; cur && hop < 8; hop++) { const w = known.get(cur.toString('hex')); if (w) { anc = w; break; } cur = listing.get(cur.toString('hex'))?.parent ?? null; }
+      if (x.damaged || x.chatId === null) { this.#quarantinedBy.set(x.version.toString('hex'), anc ? anc.toString('hex') : ''); await this.noteQuarantined(x.version.toString('hex'), x.damaged ?? 'unreadable meta'); continue; }
       found.push({ x: x.version, chatId: x.chatId, anc });
     }
     if (found.length === 0) return;
+    const byChat = await this.listedCopiesByChat();
     for (const f of found) {
       const xk = f.x.toString('hex'); this.#ctx.bump('orphan-store-versions'); this.#orphanIds.add(xk); this.#candidates.set(xk, { chatId: f.chatId, anc: f.anc });
       // the chat's own status counts only copies that add something (not empty, not a prefix of, or equal to, a version this device lists)
       const hx = await this.#o.store.head(f.x).catch(() => null /* benign: an unreadable copy is looked at again at the next start */);
-      if (hx && hx.lines > 0 && !(await this.coveredByListed(f.x, hx))) this.#unlisted.set(xk, f.anc ? f.anc.toString('hex') : `root:${f.chatId}`);
+      if (hx && hx.lines > 0 && !(await this.coveredBy(byChat.get(f.chatId), f.x, hx))) this.#unlisted.set(xk, f.anc ? f.anc.toString('hex') : `root:${f.chatId}`);
     }
     this.#reserveForOrphans();
     this.#fail({ what: `${found.length} chat ${found.length === 1 ? 'copy' : 'copies'} in the store ${found.length === 1 ? 'is' : 'are'} not known to the sync any more (the announcement was lost with a restored backup or a reset)`, where: 'mesh.replicator' });
   }
-  /** Is this copy a prefix of, or equal to, a version this device lists and also holds? Established by chain value: the chain is cumulative, so the listed copy's value at the candidate's line count equals the
-   *  candidate's own exactly when the first lines are identical. Such a copy adds nothing and is not shown. */
-  private async coveredByListed(x: Buffer, hx: Head): Promise<boolean> {
+  /** The versions this device lists and holds, by chat, each with how many of its first lines are good: a copy with a damaged, rolled-back or partial region, or one being refilled, vouches only for the lines BEFORE
+   *  that mark (review 8: a damaged copy must not hide a good one that it only seems to cover). */
+  private async listedCopiesByChat(): Promise<Map<string, Array<{ local: Buffer; good: number }>>> {
+    const out = new Map<string, Array<{ local: Buffer; good: number }>>();
     for (const w of this.#directory.list()) {
-      const lv = await this.localOf(w); if (!lv || lv.local.equals(x)) continue;
-      const hd = await this.#o.store.head(lv.local).catch(() => null /* benign: a copy being repaired is not a holder */);
-      if (hd && hd.lines >= hx.lines && (await this.#o.store.hashAt(lv.local, 0, hx.lines).catch(() => null /* benign: no chain value there: not covered */)) === hx.hash) return true;
+      const d = this.#directory.describe(w); const lv = d ? await this.localOf(w) : null; if (!d || !lv) continue;
+      const hd = await this.#o.store.head(lv.local).catch(() => null /* benign: an unreadable copy covers nothing */); if (!hd) continue;
+      const good = Math.min(hd.lines, repairFrom(hd) ?? Infinity, hd.damagedFromLine ?? Infinity, hd.rolledBack?.from ?? Infinity, hd.partial?.from ?? Infinity);
+      const list = out.get(d.chatId) ?? []; list.push({ local: lv.local, good }); out.set(d.chatId, list);
     }
+    return out;
+  }
+  /** Is this copy a prefix of, or equal to, a good part of a version of the SAME chat this device lists and holds? Established by chain value: the chain is cumulative, so the covering copy's value at the candidate's
+   *  line count equals the candidate's exactly when the first lines are identical. Such a copy adds nothing and is not shown. */
+  private async coveredBy(list: Array<{ local: Buffer; good: number }> | undefined, x: Buffer, hx: Head): Promise<boolean> {
+    for (const c of list ?? []) if (!c.local.equals(x) && c.good >= hx.lines && (await this.#o.store.hashAt(c.local, 0, hx.lines).catch(() => null /* benign: no chain value there: not covered */)) === hx.hash) return true;
     return false;
   }
-  /** The local, derived list of store copies no announcement explains (review 7). Computed on every call: nothing here is stored as truth. Identical copies are one entry. */
+  /** The local, derived list of store copies no announcement explains (review 7). Computed on every call: nothing here is stored as truth. A copy shown here is, on this device, an ordinary second version of its chat
+   *  (the app will show it as such). Identical copies are one entry. Cost: one pass over the candidates and the versions of the SAME chat, not every pair (review 8). */
   async unlistedView(): Promise<UnlistedCopy[]> {
-    const out = new Map<string, UnlistedCopy>(); const self = this.#ctx.crypto.self.toString('hex');
+    const self = this.#ctx.crypto.self.toString('hex'); const byChat = await this.listedCopiesByChat();
+    const cands: Array<{ xk: string; x: Buffer; hx: Head; c: { chatId: string; anc: Buffer | null } }> = [];
     for (const [xk, c] of [...this.#candidates].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
       if (this.#quarantined.has(xk)) continue;                                                // (a copy taught again has left #candidates: known again, no residue)
       const x = Buffer.from(xk, 'hex'); const hx = await this.#o.store.head(x).catch(() => null /* benign: unreadable now: not shown now */);
-      if (!hx || hx.lines === 0 || (await this.coveredByListed(x, hx))) continue;
-      // a copy that is a strict prefix of ANOTHER unlisted copy here adds nothing either (the longer one carries its lines)
+      if (!hx || hx.lines === 0 || (await this.coveredBy(byChat.get(c.chatId), x, hx))) continue;
+      cands.push({ xk, x, hx, c });
+    }
+    // a copy that is a strict prefix of ANOTHER unlisted copy of the same chat adds nothing either (the longer one carries its lines)
+    const sameChat = new Map<string, typeof cands>(); for (const e of cands) { const l = sameChat.get(e.c.chatId) ?? []; l.push(e); sameChat.set(e.c.chatId, l); }
+    const out = new Map<string, UnlistedCopy>();
+    for (const e of cands) {
       let inLonger = false;
-      for (const [yk] of this.#candidates) { if (yk === xk) continue; const y = Buffer.from(yk, 'hex'); const hy = await this.#o.store.head(y).catch(() => null /* benign: unreadable: not a cover */); if (hy && hy.lines > hx.lines && (await this.#o.store.hashAt(y, 0, hx.lines).catch(() => null /* benign: not a cover */)) === hx.hash) { inLonger = true; break; } }
+      for (const y of sameChat.get(e.c.chatId) ?? []) if (y.hx.lines > e.hx.lines && (await this.#o.store.hashAt(y.x, 0, e.hx.lines).catch(() => null /* benign: not a cover */)) === e.hx.hash) { inLonger = true; break; }
       if (inLonger) continue;
-      const key = `${hx.lines}:${hx.hash}`; const have = out.get(key); if (have) { have.copies.push(xk); continue; }
-      const av = c.anc ? await this.localOf(c.anc) : null; let partingPoint: number | null = null;
+      const key = `${e.hx.lines}:${e.hx.hash}`; const have = out.get(key); if (have) { have.copies.push(e.xk); continue; }
+      const av = e.c.anc ? await this.localOf(e.c.anc) : null; let partingPoint: number | null = null;
       if (av) {
-        const ha = await this.#o.store.head(av.local); let lo = 0; let hi = Math.min(hx.lines, ha.lines);
-        while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); const a = await this.#o.store.hashAt(av.local, 0, mid); const b = await this.#o.store.hashAt(x, 0, mid); if (a !== null && a === b) lo = mid; else hi = mid - 1; }
+        const ha = await this.#o.store.head(av.local); let lo = 0; let hi = Math.min(e.hx.lines, ha.lines);
+        while (lo < hi) { const mid = Math.ceil((lo + hi) / 2); const a = await this.#o.store.hashAt(av.local, 0, mid); const b = await this.#o.store.hashAt(e.x, 0, mid); if (a !== null && a === b) lo = mid; else hi = mid - 1; }
         partingPoint = lo;
       }
-      out.set(key, { copies: [xk], heldBy: self, chatId: c.chatId, parent: c.anc ? c.anc.toString('hex') : null, partingPoint, lines: hx.lines, verified: await this.verifyLocal(x, hx, c.anc) });
+      out.set(key, { copies: [e.xk], heldBy: self, chatId: e.c.chatId, parent: e.c.anc ? e.c.anc.toString('hex') : null, partingPoint, lines: e.hx.lines });
     }
     return [...out.values()];
-  }
-  /** 'writer-verified' only when the copy's END equals a saved signed point of this chat's WRITER, with the same line count and chain value, and the signature checks against THAT writer's key (the named writer of
-   *  the parent chat). A copy with no known parent has no known writer: always 'unverified'. Computed from points on this disk each time; no one else's word is used. */
-  private async verifyLocal(x: Buffer, hx: Head, anc: Buffer | null): Promise<'unverified' | 'writer-verified'> {
-    const writer = anc ? this.#directory.describe(anc)?.writer : undefined; if (!writer) return 'unverified';
-    const fs = this.#o.fs ?? realFs; const names = await fs.readdir(nodePath.join(this.#o.dir, 'heads')).catch(() => [] as string[] /* benign: no saved points: unverified */);
-    for (const name of names) {
-      const m = /^([0-9a-f]{64})\.sh$/.exec(name); if (!m) continue;
-      const wire = Buffer.from(m[1], 'hex'); let match = false;
-      for (let n = 0; n <= MAX_INCARNATIONS && !match; n++) match = incarnationId(wire, n).equals(x);
-      if (!match) continue;
-      for (const pt of await this.#ctx.heads.load(wire)) if (pt.lines === hx.lines && pt.hash.toString('hex') === hx.hash && this.#ctx.crypto.verify(writer, headMessage(wire, pt.lines, pt.hash), pt.sig)) return 'writer-verified';
-    }
-    return 'unverified';
   }
   /** The verdict on a copy the store will not serve, kept on disk so the copy is reported once and never retried or held against the allowance. */
   async noteQuarantined(xk: string, why: string): Promise<void> {
@@ -531,6 +534,8 @@ export class Replicator {
     try { await mkdirDurable(fs, dir); await writeFileAtomic(fs, f, Buffer.from(why, 'utf8')); } catch (cause) { this.#fail({ what: 'save the verdict on a quarantined chat copy (it is reported again at the next start)', cause, where: 'mesh.replicator' }); }
   }
   readonly #quarantined = new Set<string>();
+  /** Quarantined copy -> the chat (wire hex of its nearest listed ancestor) it belongs to, '' when none is known: the chat's status says how many (review 8). */
+  readonly #quarantinedBy = new Map<string, string>();
   readonly #candidates = new Map<string, { chatId: string; anc: Buffer | null }>();
   /** Copies of chats found in this device's store that no version lists, by the known chat (ancestor wire id, hex; `root:<chat id>` when no ancestor is known) they belong to; entries leave when the copy is represented. */
   readonly #unlisted = new Map<string, string>();
@@ -836,9 +841,11 @@ export class Replicator {
     // a self-fork child that grew may now show which history a contradicted parent copy holds (selffork.ts); only a contradicted parent is looked at
     const dd = this.#directory.describe(wire);
     if (dd?.parent && (ctx.runOf(dd.parent).fault || ctx.runOf(dd.parent).diverged)) void this.resolveSelfFork(wire).catch((e: unknown) => this.#fail({ what: 'resolve a version that was contradicted', cause: e, where: 'mesh.replicator' }));
+    let usedLocal: Buffer | null = null;                                                      // (the copy this look reads: a damaged answer retires it only while it is still the current one)
     try {
       const v = await this.localOf(wire);
       if (!v) return;
+      usedLocal = v.local;
       const wk = wire.toString('hex');
       const head = await this.#o.store.head(v.local);
       const from = repairFrom(head);
@@ -903,7 +910,7 @@ export class Replicator {
       } else if (run.refill && v.desc.writer.equals(ctx.crypto.self)) await this.writerRefill(wire, v.local, run);
       await this.adoptWaitingChildren(wire);
     } catch (e) {
-      if (e instanceof StoreError && e.code === 'damaged') { await this.queue(wire, () => retireAndRecopy(ctx, wire, 'store-damaged'), { hold: true }); return; }
+      if (e instanceof StoreError && e.code === 'damaged') { await this.queue(wire, () => retireAndRecopy(ctx, wire, 'store-damaged', usedLocal ?? undefined), { hold: true }); return; }
       run.stuck = e instanceof StoreError ? e.code : 'reconsider-failed';
       this.#fail({ what: 'compare chat copies with the other devices', cause: e, where: 'mesh.replicator' });
     }
@@ -985,27 +992,42 @@ export class Replicator {
     run.ownPending = { lines, hash };
     return false;
   }
+  /** See receive.ts: raise (or re-point, at an equal count) the own record to the signed head a refill just brought; never lower it (a record above the store means lines are missing, which is a different named state). */
+  private async ownRefilled(wire: Buffer, lines: number, hash: string): Promise<void> {
+    const ev = await this.#own.read(wire, false);
+    if (ev.effective && lines < ev.effective.lines) return;
+    if (ev.effective && ev.effective.lines === lines && ev.effective.hash === hash) return;
+    this.#ctx.bump('own-record-follows-refill'); await this.saveOwnHead(wire, lines, hash);
+  }
   private async retryOwnPending(wire: Buffer): Promise<void> {
     const p = this.#ctx.runOf(wire).ownPending;
     if (p) await this.saveOwnHead(wire, p.lines, p.hash);
   }
   /** Review 6, finding 1 (wording only; the exit is the owner's decision): a writer whose own signed record is ahead of its store is `refilling` only while some device might still hold the missing lines. When every device
    *  it can hear has sent its heads completely and none holds them, nothing is coming, and the status says exactly that (`stuck`), naming the devices that have not answered (they could still hold them). Writes stay refused. */
+  /** First time each device was seen claiming a writer's missing lines (and this copy's line count then): `<version>/<device>` -> window start. */
+  readonly #ownClaims = new Map<string, { since: number; lines: number }>();
   private async ownLinesStatus(wire: Buffer, run: VRun, cur: { local: Buffer; incarnation: number }, mk: (state: VersionStatus['state'], reason: string | null) => VersionStatus): Promise<VersionStatus> {
     const ev = await this.#own.read(wire, false); const need = ev.effective?.lines ?? 0; const wk = wire.toString('hex');
-    const roster = this.#o.devices(); const holders: string[] = []; const pending: string[] = []; const unheard: string[] = [];
+    const roster = this.#o.devices(); const holders: string[] = []; const pending: string[] = []; const unheard: string[] = []; const claimedOnly: string[] = [];
     for (const d of roster) {
       const p = this.#ctx.peers.get(d.toString('hex'));
       if (!p) { unheard.push(hex8(d)); continue; }
       if (p.headsComplete === null || p.headsComplete < this.#startedAt) { pending.push(hex8(d)); continue; }
-      if ((p.heads.get(wk)?.lines ?? 0) >= need) holders.push(hex8(d));
+      if ((p.heads.get(wk)?.lines ?? 0) >= need) {
+        // WHY a claim buys a window and no more (review 8, finding 3): a heads frame is a CLAIM; only a signed batch is evidence. A device claiming the missing lines keeps this `refilling` for OWN_LINES_WAIT_MS
+        // from its first claim (restarted whenever this copy actually grows, because then something is being delivered); after that it is named as having claimed and not delivered, and counts as no holder.
+        const key = `${wk}/${p.hex}`; const hd = await this.#o.store.head(cur.local).catch(() => null /* benign: no head: the window simply starts */); const had = hd?.lines ?? 0; const now = this.#ctx.clock.now();
+        let w = this.#ownClaims.get(key); if (!w || had > w.lines) { w = { since: Math.min(now, p.claimFirst.get(wk) ?? now), lines: had }; this.#ownClaims.set(key, w); }   // (the window starts when the claim was first heard, not when someone first asked for the status)
+        if (now - w.since >= OWN_LINES_WAIT_MS) claimedOnly.push(hex8(d)); else holders.push(hex8(d));
+      } else this.#ownClaims.delete(`${wk}/${p.hex}`);
     }
-    void run; void cur;
+    void run;
     const names = [...pending.map((x) => `${x} (heads not complete yet)`), ...unheard.map((x) => `${x} (not heard)`)];
     // WHY a bounded wait (review 7, finding 5): a device that sends part of its heads and stops, or connects and never completes, kept this at `refilling` for ever, promising something may still come. After
     // OWN_LINES_WAIT_MS since this start it is `stuck` all the same, and still names every device not heard from ("not heard from X" is true, and the word stuck no longer promises).
     const waited = this.#ctx.clock.now() - this.#startedAt >= OWN_LINES_WAIT_MS; const silent = [...pending, ...unheard];
-    if (holders.length === 0 && ((pending.length === 0 && roster.length > unheard.length) || waited)) return mk('stuck', `own-newer-lines-missing (this device's own lines up to ${need} are not in its store and no device that answered holds them${silent.length ? `; not heard from: ${silent.join(', ')}` : ''}; writes are refused)`);
+    if (holders.length === 0 && ((pending.length === 0 && roster.length > unheard.length) || waited)) return mk('stuck', `own-newer-lines-missing (this device's own lines up to ${need} are not in its store and no device that answered holds them${claimedOnly.length ? `; claimed but not delivered by: ${claimedOnly.join(', ')}` : ''}${silent.length ? `; not heard from: ${silent.join(', ')}` : ''}; writes are refused)`);
     return mk('refilling', `behind-own-signed-head (not yet answered: ${names.join(', ') || 'no other device reachable'}${holders.length ? `; held by ${holders.join(', ')}` : ''})`);
   }
   /** THE WRITER'S GATE, part 2: may this version take a new line right now? Returns null, or the NAMED reason it may not (and the device concerned, if one). The same answer feeds `appendLocal` (as an error) and
@@ -1106,7 +1128,8 @@ export class Replicator {
       const st = await Promise.race([this.statusNow(wire), blocked]);
       // a copy of this chat sits in the store but no version lists it (review 5, finding 2): said in the chat's own status until it is listed again
       let n = 0; const wk = wire.toString('hex'); for (const c of this.#unlisted.values()) if (c === wk) n++;
-      return n > 0 ? { ...st, unlistedCopies: n } : st;
+      let q = 0; for (const c of this.#quarantinedBy.values()) if (c === wk) q++;
+      return { ...st, ...(n > 0 ? { unlistedCopies: n } : {}), ...(q > 0 ? { quarantinedCopies: q } : {}) };
     } finally { clearTimeout(timer); }
   }
   private async statusNow(wire: Buffer): Promise<VersionStatus> {

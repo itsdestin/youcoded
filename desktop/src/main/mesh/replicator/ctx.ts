@@ -31,8 +31,8 @@ export const realClock: Clock = {
 /** `faulted`: a sticky named fault that only an operator-level decision clears (the writer signed two histories, or two announcements disagree). `peer-repairing`, `stale` and `uncomparable`:
  *  states in which `in-sync` would claim more than this device knows (review 1, F7). */
 type VState = 'unknown' | 'comparing' | 'in-sync' | 'pulling' | 'serving' | 'refilling' | 'diverged' | 'retired-recopy' | 'stuck' | 'faulted' | 'peer-repairing' | 'stale' | 'uncomparable';
-/** A store copy no announcement explains, as listed on THIS device only (review 7). Derived on every call, never announced. `verified` is computed here from this device's own saved points of the parent chat's writer. */
-export interface UnlistedCopy { copies: string[]; heldBy: string; chatId: string; parent: string | null; partingPoint: number | null; lines: number; verified: 'unverified' | 'writer-verified' }
+/** A store copy no announcement explains, as listed on THIS device only (review 7). Derived on every call, never announced. On this device it is an ordinary second version of its chat; nothing says more about it (review 8: no verified label). */
+export interface UnlistedCopy { copies: string[]; heldBy: string; chatId: string; parent: string | null; partingPoint: number | null; lines: number }
 export interface VersionStatus { state: VState; reason: string | null; lines: number; incarnation: number; /** Copies of this chat that sit in this device's store but are listed nowhere (an announcement was lost); present only while there are some (review 5, finding 2). */ unlistedCopies?: number; /** Copies of this chat the store quarantined: kept, never recovered, reported once. */ quarantinedCopies?: number }
 
 /** A signed statement a holder made about a version, in the shape of an eviction proof's ack (the store's `EvictionProof.acks`). */
@@ -158,6 +158,8 @@ export interface RepCtx {
   selfFork(wire: Buffer, p: number): void;
   /** A fault that a verified writer-signed batch has shown to be stale (a peer whose copy the writer's current history extends). */
   clearFault(wire: Buffer): Promise<void>;
+  /** A writer's copy was refilled with lines that carry its own signature, up to this signed head (receive.ts): its own record of its highest head follows when this head is not below it. */
+  ownRefilled(wire: Buffer, lines: number, hash: string): Promise<void>;
 }
 
 export const hex8 = (b: Buffer): string => b.toString('hex').slice(0, 8);

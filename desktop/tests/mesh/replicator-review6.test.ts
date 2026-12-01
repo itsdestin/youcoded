@@ -7,6 +7,9 @@ import { repWorld, wireId, lineSet, type World } from './replicator-world';
 import { StoreError, deriveForkId } from '../../src/main/mesh/store';
 import { GROUP_LIVE, KIND_HEADS, KIND_WANT, headsBodyOf, wantBodyOf } from '../../src/main/mesh/replicator/wire';
 import { OWN_LINES_WAIT_MS } from '../../src/main/mesh/replicator/budget';
+import { OwnRecords } from '../../src/main/mesh/replicator/own-record';
+import { realFs } from '../../src/main/mesh/store/fsio';
+import { incarnationId } from '../../src/main/mesh/replicator/idmap';
 import { unhex } from '../../src/main/mesh/store/chain';
 
 let w: World | null = null;
@@ -66,13 +69,32 @@ describe('a writer whose own record is ahead of its restored store', () => {
     expect(later.reason ?? '').toMatch(/own-newer-lines-missing.*not heard from: /);
     await expect(world.append('A', V, lineSet(1, 'z', 3))).rejects.toThrow(/writer-behind-own-signed-head/);
   }, 900_000);
-  it('a device that claims to hold the missing lines keeps it at `refilling` and is named as the holder: stuck is never raised while someone says it holds them', async () => {
+  it('a device that only CLAIMS to hold the missing lines buys one window: `refilling` (held by it) at first, then `stuck(... claimed but not delivered by: it)`; writes stay refused by name', async () => {
     const { world, V } = await build(true, true);
     world.devs.C.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to: world.ids.A.deviceId, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: V, lines: 9, hash: randomBytes(32), conversationHash: randomBytes(32), stamp: 1, state: 'ok' }] }) });
+    await world.elapse(20_000, 5_000, true);
+    const early = await world.devs.A.rep.status(V);
+    expect(early.state, 'someone claims to hold the lines: refilling while the window lasts').toBe('refilling'); expect(early.reason ?? '').toMatch(/held by /);
     await world.elapse(OWN_LINES_WAIT_MS + 60_000, 30_000, true);
-    const st = await world.devs.A.rep.status(V);
-    expect(st.state, 'someone claims to hold the lines: not stuck, even after the wait').not.toBe('stuck');
-    expect(st.reason ?? '').toMatch(/held by /);
+    const later = await world.devs.A.rep.status(V);
+    expect(later.state, 'no signed batch came from the claimant in the window').toBe('stuck');
+    expect(later.reason ?? '').toMatch(/own-newer-lines-missing.*claimed but not delivered by: /);
+    await expect(world.append('A', V, lineSet(1, 'z', 3))).rejects.toThrow(/writer-behind-own-signed-head/);
+  }, 900_000);
+  it('a device that held the lines all along but was offline is named as not heard from, and when it comes back and delivers, the writer is healed', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r8-heal');
+    await world.create('A', V); await world.append('A', V, lineSet(3, 'k')); await world.settle();
+    const sA = nodePath.join(world.dirs.A, '..', 'r8-heal-sA'); fs.rmSync(sA, { recursive: true, force: true }); fs.mkdirSync(sA, { recursive: true }); fs.cpSync(nodePath.join(world.dirs.A, 'store'), nodePath.join(sA, 'store'), { recursive: true });
+    await world.append('A', V, lineSet(2, 'k', 3)); await world.settle();                  // B holds five lines; A's own record says five
+    await down(world, 'A'); fs.rmSync(nodePath.join(world.dirs.A, 'store'), { recursive: true, force: true }); fs.cpSync(nodePath.join(sA, 'store'), nodePath.join(world.dirs.A, 'store'), { recursive: true });
+    const lp = nodePath.join(world.dirs.A, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+    world.devs.B.carrier.setOnline(false); await world.restart('A'); world.devs.B.carrier.setOnline(false);
+    await world.elapse(OWN_LINES_WAIT_MS + 60_000, 30_000, true);
+    const st = await world.devs.A.rep.status(V); expect(st.state).toBe('stuck'); expect(st.reason ?? '').toMatch(/not heard from: /);
+    world.devs.B.carrier.setOnline(true); await world.elapse(120_000, 10_000, true);
+    expect((await world.heads('A', V)).lines, 'B delivered what it held').toBe(5);
+    expect((await world.devs.A.rep.status(V)).state).toBe('in-sync');
+    expect((await world.append('A', V, lineSet(1, 'z', 5))).result).toBe('saved');
   }, 900_000);
   it('a device that sends part of its heads and never the rest keeps it at `refilling` only until the same wait, then `stuck`, named', async () => {
     const { world, V } = await build(true, true);
@@ -174,3 +196,42 @@ describe('the serve queue keeps its bounds', () => {
     expect(world.devs.A.rep.counters()['serve-queue-expired'], 'waiting wants dropped for age').toBeGreaterThan(0);
   }, 600_000);
 });
+
+describe('a writer whose store was refilled from its peers', () => {
+  it('records the head it now holds as its highest signed head, so a record of an older history (signed before a restore) does not lock it out for good (seed 600096)', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r8-own-follows');
+    await world.create('A', V);
+    const sA = nodePath.join(world.dirs.A, '..', 'r8-follows-sA'); fs.rmSync(sA, { recursive: true, force: true }); fs.mkdirSync(sA, { recursive: true }); fs.cpSync(nodePath.join(world.dirs.A, 'store'), nodePath.join(sA, 'store'), { recursive: true });   // the store before any line
+    await world.append('A', V, lineSet(11, 'x')); await world.settle();                                      // eleven lines; B holds them, all signed by A
+    await down(world, 'A');
+    // A's records name an OLDER history of seven lines (what A signed before a restore): a hash no peer holds at line 7
+    await new OwnRecords(realFs, nodePath.join(world.dirs.A, 'replicator', 'own'), nodePath.join(world.dirs.A, 'witness')).save(V, { lines: 7, hash: randomBytes(32).toString('hex') });
+    fs.rmSync(nodePath.join(world.dirs.A, 'store'), { recursive: true, force: true }); fs.cpSync(nodePath.join(sA, 'store'), nodePath.join(world.dirs.A, 'store'), { recursive: true });
+    const lp = nodePath.join(world.dirs.A, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+    await world.restart('A'); await world.elapse(300_000, 10_000, true);
+    expect((await world.heads('A', V)).lines, 'A refilled its own lines from B').toBe(11);
+    expect((await world.devs.A.rep.status(V)).state, 'and is not locked out').toBe('in-sync');
+    expect((await world.append('A', V, lineSet(1, 'y', 11))).result).toBe('saved');
+    expect(world.devs.A.rep.counters()['own-record-follows-refill'] ?? 0).toBeGreaterThanOrEqual(1);
+  }, 900_000);
+});
+
+describe('a damaged answer from a copy that is no longer the current one', () => {
+  it('does not set the current, healthy copy aside (one stale answer used to cost one set-aside copy per round: seed 2000963 reached incarnation 31 of 32)', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r8-stale-retire');
+    await world.create('A', V); await world.append('A', V, lineSet(4, 'k')); await world.settle();
+    const inc0 = incarnationId(V, 0); const st = world.devs.B.store;
+    await st.setAsideDamaged(inc0);                                                          // another step set the first copy aside ...
+    await world.devs.B.rep.localId(V);                                                       // ... and the second copy is registered and healthy
+    await world.elapse(30_000, 10_000, true);
+    const before = (await world.devs.B.rep.status(V)).incarnation; expect(before).toBeGreaterThanOrEqual(1);
+    // a look that read the OLD copy (it was the current one when the look began) now gets `damaged` from it
+    const rep = world.devs.B.rep as unknown as { localOf(w: Buffer): Promise<{ local: Buffer; desc: unknown; incarnation: number } | null>; reconsider(w: Buffer): Promise<void> };
+    const real = rep.localOf.bind(rep); let once = true;
+    rep.localOf = async (x: Buffer) => { const r = await real(x); if (once && r && x.equals(V)) { once = false; return { ...r, local: inc0, incarnation: 0 }; } return r; };
+    await rep.reconsider(V); rep.localOf = real;
+    expect((await world.devs.B.rep.status(V)).incarnation, 'the healthy current copy was kept').toBe(before);
+    expect(world.devs.B.rep.counters()['retire-skipped-stale-copy'] ?? 0).toBeGreaterThanOrEqual(1);
+  }, 300_000);
+});
+

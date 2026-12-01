@@ -437,6 +437,11 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
     }
     await world.settle();
     watchAcks();
+    if (process.env.MESH_REPLICATOR_INCARNATIONS) {
+      // (review 8, finding 6: how many times has a copy been set aside and re-copied by the end? a short seed that reaches a high number is a repair loop)
+      let top = 0; let where = ''; for (const n of NAMES) for (const wv of world.devs[n].rep.versions()) { const inc = (await world.devs[n].rep.status(wv)).incarnation; if (inc > top) { top = inc; where = `${n}:${wv.toString('hex').slice(0, 6)}`; } }
+      fs.appendFileSync(process.env.MESH_REPLICATOR_INCARNATIONS, `${seed} ${top} ${where} ${trace.join(',')}${top >= 5 ? ' COUNTERS ' + JSON.stringify(world.devs[where.split(':')[0]].rep.counters()) : ''}\n`);
+    }
     if (process.env.MESH_REPLICATOR_FAILTRACE) {
       const parts: string[] = [];
       for (const n of NAMES) for (const wv of world.devs[n].rep.versions()) { const lc = await world.localOf(n, wv); const hh = lc ? await world.devs[n].store.head(lc).catch(() => null) : null; const st = await world.devs[n].rep.status(wv); parts.push(`${n}:${wv.toString('hex').slice(0, 4)}=${hh?.lines ?? '-'} ${st.state}${st.reason ? '(' + String(st.reason).slice(0, 60) + ')' : ''}`); }

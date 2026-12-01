@@ -178,6 +178,9 @@ async function applyLines(ctx: RepCtx, peer: PeerInfo, b: LinesBody, lines: Buff
     if (end > head.lines) peer.claimSince.delete(sk);
     const claimed = peer.heads.get(sk);
     if (!claimed || end >= claimed.lines) peer.claimFirst.delete(sk);
+    // WHY (review 8, finding 4; seed 600096): lines that came back to a WRITER carry its own signature, so the head it now holds is one it has signed; the record of its highest signed head must follow, or it keeps naming an
+    // older history (signed before a restore) that the store no longer has at that count, and the writer refuses every append for good with `diverged-from-own-signed-head` while all other devices hold its bytes.
+    if (iAmWriter && end > head.lines) await ctx.ownRefilled(wire, b.head.lines, b.head.hash.toString('hex'));
     await sendAck(ctx, peer, wire, v.local);
     if (run.pull) run.pull = { ...run.pull, at: ctx.clock.now() };
     await checkRepair(ctx, wire);
@@ -279,7 +282,7 @@ async function storeFailed(ctx: RepCtx, peer: PeerInfo, wire: Buffer, e: unknown
     ctx.clock.setTimeout(() => { run.stuck = null; void ctx.reconsider(wire); }, DISK_FULL_BACKOFF_MS);
     return;
   }
-  if (code === 'damaged') { await retireAndRecopy(ctx, wire, 'store-damaged'); return; }
+  if (code === 'damaged') { await retireAndRecopy(ctx, wire, 'store-damaged:receive'); return; }
   if (code === 'corrupt') { await checkRepair(ctx, wire); return; }
   if (code === 'closed') return;
   run.stuck = code; // limit, bad-argument, version-conflict, unknown-version, ...

@@ -3,34 +3,24 @@ import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { repWorld, wireId, lineSet, CHAT, type World } from './replicator-world';
-import { headMessage, introBodyOf, introMessage, KIND_INTRO, GROUP_LIVE } from '../../src/main/mesh/replicator/wire';
-import { chainStep } from '../../src/main/mesh/store/chain';
-import { defaultChainSeeds, deriveForkId } from '../../src/main/mesh/store';
-import { SignedHeads } from '../../src/main/mesh/replicator/signed-heads';
-import { realFs } from '../../src/main/mesh/store/fsio';
+import { introBodyOf, introMessage, KIND_INTRO, GROUP_LIVE } from '../../src/main/mesh/replicator/wire';
+import { deriveForkId } from '../../src/main/mesh/store';
 import { signWith } from '../../src/main/mesh/crypto/identity';
 import { incarnationId } from '../../src/main/mesh/replicator/idmap';
 
 let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
 
-const seed0 = (): Buffer => defaultChainSeeds({ chatId: CHAT, version: new Uint8Array(), segment: 0 }).raw;
 const down = async (world: World, n: string): Promise<void> => { await world.devs[n].rep.idle(); world.devs[n].rep.stop(); world.devs[n].link.stop(); await world.devs[n].store.close(); };
 const wipeReplicator = async (world: World, n: string, parts: string[] = ['']): Promise<void> => { await down(world, n); for (const p of parts) fs.rmSync(nodePath.join(world.dirs[n], 'replicator', p), { recursive: true, force: true }); await world.restart(n); };
-const chainOf = (ls: Buffer[]): Buffer => ls.reduce((c, l) => chainStep(c, l), seed0());
 const listed = (world: World, n: string): number => world.devs[n].rep.versions().length;
 
-/** B's store holds a fork copy of V (parting at line 3, two lines of its own) that no announcement explains; the replicator of B is started afterwards. Optionally a signed point for the copy's lost wire id is saved first. */
-async function lostFork(world: World, V: Buffer, point?: { signer: string; lines?: number; hash?: Buffer; badSig?: boolean }): Promise<{ X: Buffer; W: Buffer; all: Buffer[] }> {
+/** B's store holds a fork copy of V (parting at line 3, two lines of its own) that no announcement explains; the replicator of B is started afterwards. */
+async function lostFork(world: World, V: Buffer): Promise<{ X: Buffer; W: Buffer; all: Buffer[] }> {
   await down(world, 'B'); const dev = await world.restart('B', { graceful: true, start: false });
   const W = wireId('r7-lost-wire'); const X = incarnationId(W, 0); const vl = (await world.localOf('B', V)) as Buffer; const own = lineSet(2, 'lost', 3);
   const common = (await world.readAll('B', V)).slice(0, 3); const all = [...common, ...own];
   await dev.store.forkVersion(vl, 3, X); await dev.store.append(X, 0, 3, own);
-  if (point) {
-    const lines = point.lines ?? all.length; const hash = point.hash ?? chainOf(all);
-    const sig = point.badSig ? Buffer.alloc(64) : signWith(world.ids[point.signer], headMessage(W, lines, hash));
-    await new SignedHeads(realFs, nodePath.join(world.dirs.B, 'replicator')).add(W, { lines, hash, sig, spanBytes: 100 });
-  }
   await dev.rep.start(); await world.elapse(120_000, 10_000, true);
   return { X, W, all };
 }
@@ -45,7 +35,7 @@ describe('a store copy that no announcement explains', () => {
     await world.elapse(600_000, 10_000, true);
     const view = await viewOf(world, 'B');
     expect(view.length).toBe(1);
-    expect(view[0]).toMatchObject({ copies: [X.toString('hex')], heldBy: world.ids.B.deviceId.toString('hex'), parent: V.toString('hex'), partingPoint: 3, lines: 5, verified: 'unverified' });
+    expect(view[0]).toMatchObject({ copies: [X.toString('hex')], heldBy: world.ids.B.deviceId.toString('hex'), parent: V.toString('hex'), partingPoint: 3, lines: 5 });
     expect([listed(world, 'A'), listed(world, 'B'), listed(world, 'C')], 'versions listed before and after: nothing was announced').toEqual(before);
     expect(await viewOf(world, 'A'), 'other devices have nothing unlisted').toEqual([]);
     expect(world.devs.B.rep.counters()['orphan-store-versions']).toBe(1);
@@ -121,33 +111,9 @@ describe('what happens when the announcement comes back', () => {
     await world.elapse(600_000, 10_000, true);
     for (const n of ['A', 'B', 'C']) { expect(listed(world, n), `${n} lists nothing ${JSON.stringify(world.devs[n].rep.counters())}`).toBe(0); expect((await viewOf(world, n)).length, `${n} has its copies in its view`).toBeGreaterThanOrEqual(1); }
     const lens = (await viewOf(world, 'A')).map((x) => x.lines); expect(lens, 'A: one root copy of 6 lines').toEqual([6]);
-    expect((await viewOf(world, 'A'))[0], 'a root has no known writer').toMatchObject({ parent: null, partingPoint: null, verified: 'unverified' });
+    expect((await viewOf(world, 'A'))[0], 'a root has no parent').toMatchObject({ parent: null, partingPoint: null });
+    for (const n of ['A', 'B', 'C']) for (const e of await viewOf(world, n)) expect(Object.keys(e).sort(), 'an unlisted copy carries no label of any kind').toEqual(['chatId', 'copies', 'heldBy', 'lines', 'parent', 'partingPoint']);
   }, 900_000);
-});
-
-describe('`verified` is computed here, from the parent chat\'s writer, each time', () => {
-  const run = async (point: Parameters<typeof lostFork>[2]): Promise<'unverified' | 'writer-verified'> => {
-    w = await repWorld(['A', 'B', 'C'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r7-verify');
-    await world.create('A', V); await world.append('A', V, lineSet(5, 'old')); await world.settle();
-    await lostFork(world, V, point); const view = await viewOf(world, 'B'); expect(view.length).toBe(1); const out = view[0].verified; await world.stopAll(); world.cleanup(); w = null; return out;
-  };
-  it('writer-verified: a saved point at exactly the copy\'s end, same count and chain value, signed by the PARENT CHAT\'S writer', async () => { expect(await run({ signer: 'A' })).toBe('writer-verified'); });
-  it('not verified when the point is signed by another roster device, however valid its signature', async () => { expect(await run({ signer: 'C' })).toBe('unverified'); });
-  it('not verified when the point\'s line count is not the copy\'s (even with the right chain value and a valid signature)', async () => {
-    const all = [...lineSet(3, 'old'), ...lineSet(2, 'lost', 3)];
-    expect(await run({ signer: 'A', lines: 4, hash: chainOf(all) })).toBe('unverified');
-  });
-  it('not verified when the point\'s chain value is not the copy\'s', async () => { expect(await run({ signer: 'A', hash: Buffer.alloc(32, 5) })).toBe('unverified'); });
-  it('not verified when the signature does not check', async () => { expect(await run({ signer: 'A', badSig: true })).toBe('unverified'); });
-  it('a root copy has no known writer: always unverified, even with a valid point by a roster device', async () => {
-    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w;
-    await down(world, 'B'); const dev = await world.restart('B', { graceful: true, start: false });
-    const W = wireId('r7-root-wire'); const X = incarnationId(W, 0); const ls = lineSet(4, 'rootcopy');
-    await dev.store.registerVersion(X, { chatId: CHAT, runtime: 'claude-code', parent: null }); await dev.store.append(X, 0, 0, ls);
-    await new SignedHeads(realFs, nodePath.join(world.dirs.B, 'replicator')).add(W, { lines: 4, hash: chainOf(ls), sig: signWith(world.ids.A, headMessage(W, 4, chainOf(ls))), spanBytes: 100 });
-    await dev.rep.start(); await world.elapse(60_000, 10_000, true);
-    const view = await viewOf(world, 'B'); expect(view.length).toBe(1); expect(view[0].verified).toBe('unverified');
-  });
 });
 
 describe('a mark from the wire', () => {
@@ -187,5 +153,32 @@ describe('a copy the store quarantined', () => {
     expect(world.devs.B.rep.counters()['orphan-quarantined'] ?? 0, 'not reported again').toBe(0);
     expect((await world.devs.B.rep.status(V)).unlistedCopies, 'not an unlisted copy').toBeUndefined();
     expect(await viewOf(world, 'B'), 'and not in the view').toEqual([]);
+    // WHY (review 8, finding 5): the chat's status keeps saying a quarantined copy of it exists, at every start, not once ever
+    expect((await world.devs.B.rep.status(V)).quarantinedCopies, 'the chat says a copy of it is quarantined, at the second start too').toBe(1);
+  }, 900_000);
+});
+
+describe('the view does not misjudge what covers a copy, and is cheap', () => {
+  it('a copy that a DAMAGED listed copy only seems to cover is still shown (the damaged region vouches for nothing)', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r8-damaged-cover');
+    await world.create('A', V); await world.append('A', V, lineSet(5, 'old')); await world.settle();
+    await down(world, 'B'); const dev = await world.restart('B', { graceful: true, start: false });
+    const vl = (await world.localOf('B', V)) as Buffer; const E = Buffer.alloc(32, 8); await dev.store.forkVersion(vl, 5, E);     // equal to V: hidden while V is good
+    await dev.rep.start(); await world.elapse(60_000, 10_000, true);
+    expect(await viewOf(world, 'B'), 'covered by a good copy: not shown').toEqual([]);
+    const st = world.devs.B.store; const orig = st.head.bind(st);
+    st.head = (async (v: Buffer) => { const h = await orig(v); return v.equals(vl) ? { ...h, damagedFromLine: 2 } : h; }) as typeof st.head;   // the listed copy is known damaged from line 2
+    expect((await viewOf(world, 'B')).map((x) => x.lines), 'the damaged copy covers nothing past its good lines').toEqual([5]);
+  }, 600_000);
+  it('the cost grows with the number of copies, not with the number of pairs', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, relay: false }); const world = w; const N = 60;
+    for (let i = 0; i < N; i++) { const V = wireId(`cost${i}`); await world.create('A', V, { chatId: `synthetic:cost-${i}` }); await world.append('A', V, lineSet(3 + (i % 5), `c${i}`)); }
+    await world.elapse(120_000, 10_000, true);
+    world.devs.A.carrier.setOnline(false); await down(world, 'B'); fs.rmSync(nodePath.join(world.dirs.B, 'replicator'), { recursive: true, force: true });
+    const dev = await world.restart('B', { graceful: false, start: false }); await dev.rep.start();
+    const st = dev.store; let calls = 0; const oh = st.head.bind(st); const oa = st.hashAt.bind(st);
+    st.head = ((...a: Parameters<typeof st.head>) => { calls++; return oh(...a); }) as typeof st.head; st.hashAt = ((...a: Parameters<typeof st.hashAt>) => { calls++; return oa(...a); }) as typeof st.hashAt;
+    const view = await dev.rep.unlistedView();
+    expect(view.length).toBe(N); expect(calls, 'store reads for sixty copies (a pass over all pairs would be thousands)').toBeLessThan(10 * N);
   }, 900_000);
 });

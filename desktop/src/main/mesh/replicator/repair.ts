@@ -26,13 +26,16 @@ export async function scrubAll(ctx: RepCtx, local: Buffer): Promise<number | nul
 }
 
 /** Set the damaged copy aside (the store keeps every byte) and start the next incarnation from nothing. */
-export async function retireAndRecopy(ctx: RepCtx, wire: Buffer, why: string): Promise<void> {
+export async function retireAndRecopy(ctx: RepCtx, wire: Buffer, why: string, usedLocal?: Buffer): Promise<void> {
   const run = ctx.runOf(wire);
   let cur: Awaited<ReturnType<typeof ctx.ids.current>>;
   try { cur = await ctx.ids.current(wire); } catch (e) { if (e instanceof RangeError && /too many retired incarnations/.test(e.message)) { run.stuck = `too-many-set-aside-copies (${MAX_INCARNATIONS} copies of this chat were set aside on this device; it cannot be copied here again without a person's decision)`; ctx.bump('too-many-set-aside-copies'); return; } throw e; }
   // Nothing registered at the current incarnation: the copy that was found damaged has already been retired and replaced under us (the store retired it, or another step did). There is nothing to
   // set aside, and marking the NEXT, never-registered incarnation retired would skip it and leave two live copies (fuzz seed 605068).
   if (!cur.registered) { ctx.bump('retire-already-done'); await ctx.reconsider(wire); return; }
+  // WHY (review 8, finding 6; seed 2000963 reached incarnation 31 of 32): the copy that answered `damaged` may no longer be the current one: it was set aside by another step while this one was reading it, and a stale
+  // answer then retired the NEW, healthy copy, which was read by the next round the same way, one set-aside copy per round. Only a damaged answer from the CURRENT copy retires it.
+  if (usedLocal && !cur.local.equals(usedLocal)) { ctx.bump('retire-skipped-stale-copy'); await ctx.reconsider(wire); return; }
   if (cur.registered) {
     try { await ctx.store.setAsideDamaged(cur.local); } catch (e) {
       // an id that is already retired answers the same: idempotent. Anything else is a real failure and stays loud.
@@ -41,7 +44,7 @@ export async function retireAndRecopy(ctx: RepCtx, wire: Buffer, why: string): P
   }
   ctx.ids.retired(wire, cur.incarnation);
   run.recopies++; run.retiredRecopy = true; run.refill = null; run.seenRejected = 0; run.caughtUp = false;
-  ctx.bump('retired-recopy');
+  ctx.bump('retired-recopy'); ctx.bump(`retired-recopy-why:${why}`);   // (review 8: the reason is counted too, so a repair loop names what drives it)
   ctx.heads.forget(wire);
   // the new incarnation is registered lazily by localOf; then everything is asked for again from line 0
   await ctx.reconsider(wire); // registers the new, empty incarnation
@@ -56,7 +59,7 @@ export async function checkRepair(ctx: RepCtx, wire: Buffer): Promise<void> {
   if (!v) return;
   let head: Head;
   try { head = await ctx.store.head(v.local); } catch (e) {
-    if (e instanceof StoreError && e.code === 'damaged') { await retireAndRecopy(ctx, wire, 'store-damaged'); return; }
+    if (e instanceof StoreError && e.code === 'damaged') { await retireAndRecopy(ctx, wire, 'store-damaged:check'); return; }
     run.stuck = e instanceof StoreError ? e.code : 'store-error';
     noteFailure(ctx, { what: 'read a chat copy before repairing it', cause: e, where: 'mesh.replicator' });
     return;

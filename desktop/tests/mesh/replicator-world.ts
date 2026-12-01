@@ -155,8 +155,9 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
       await devs[n].rep.createVersion({ version, chatId: over.chatId ?? CHAT, runtime: over.runtime ?? 'claude-code', parent: null, forkLine: null, forkHash: null, token: null });
     },
     /** The store id of the current (lowest non-retired) incarnation of `v` on device `n`, or null. */
+    /** (probes every incarnation the product allows, 0 to 32: review 8 found a copy at incarnation 17 that a probe of 0 to 7 could not see) */
     async localOf(n: string, v: Buffer): Promise<Buffer | null> {
-      for (let inc = 0; inc < 8; inc++) {
+      for (let inc = 0; inc <= 32; inc++) {
         const local = incarnationId(v, inc);
         try { await devs[n].store.head(local); return local; } catch { continue; /* benign (test helper): retired or never registered, try the next incarnation */ }
       }
