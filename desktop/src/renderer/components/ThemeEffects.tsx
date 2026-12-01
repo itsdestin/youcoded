@@ -239,6 +239,9 @@ export default function ThemeEffects() {
     // Pause when the window is hidden (minimized / fully occluded) — themes that combine particles with chrome glass
     // otherwise keep re-blurring the header, status bar and input bar 24/7 — AND, on desktop, while another app has
     // focus (Destin, 2026-11-30: particles were ~a third of a core at idle; see particle-gate.ts).
+    // One still frame now, so a window opened behind another app (or a screenshot of an unfocused page) shows the
+    // particles held in place rather than none at all (fresh review, 2026-11-30).
+    draw();
     const stopGate = watchParticleGate((run) => (run ? startAnim() : stopAnim()), getCapabilities().nativeWindows);
 
     return () => {
