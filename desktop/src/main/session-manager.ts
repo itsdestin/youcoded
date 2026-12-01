@@ -244,7 +244,7 @@ export class SessionManager extends EventEmitter {
   private launchGate: Promise<unknown> | null = null;
   setLaunchGate(gate: Promise<unknown>): void {
     this.launchGate = gate;
-    void gate.catch(() => {}).finally(() => { if (this.launchGate === gate) this.launchGate = null; });
+    void gate.catch(() => {}).finally(() => { if (this.launchGate === gate) this.launchGate = null; }); // benign: the gate's owner logs its own failures; this only forgets the gate
   }
 
   /**
@@ -720,7 +720,7 @@ export class SessionManager extends EventEmitter {
       } else launch();
     };
     // A gate's failure is logged by whoever set it; the program starts either way, as it did when the chores were awaited.
-    if (gate) void gate.catch(() => {}).then(start); else start();
+    if (gate) void gate.catch(() => {}).then(start); else start(); // benign: failure is logged by the gate's owner; start runs either way
 
     return info;
   }
