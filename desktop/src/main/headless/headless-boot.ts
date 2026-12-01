@@ -147,34 +147,41 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
   }
 
   // Hooks: Claude Code reaches this backend through the relay scripts it is told about in its settings.
-  let installLocked = false; // card #11 b: a locked settings.json is retried once in the background (startLaunchSettingsRetry)
-  try {
-    const { runInstallHooksChore } = require('../launch-settings-chores');
-    const r = await runInstallHooksChore({ version: app.getVersion(), packaged: true });
-    installLocked = r.refused === 'locked';
-    log('INFO', 'Headless', 'Hooks installed', { copied: r.copied, written: r.written, refused: r.refused });
-  } catch (e) {
-    log('ERROR', 'Headless', 'Failed to install hooks', { error: String(e) });
-  }
-  try { await hookRelay.start(); } catch (e) {
-    log('ERROR', 'Headless', 'Failed to start hook relay', { error: String(e) });
-    // Same fail-closed rule as main.ts: no socket we own means no socket name handed to sessions.
-    sessionManager.setPipeName('');
-  }
-  try {
-    const { runSettingsChores, startLaunchSettingsRetry } = require('../launch-settings-chores');
-    // phone: also start Claude Code in fullscreen when no display mode is set (tui-fullscreen-default.ts).
-    const r = await runSettingsChores({ phone: true });
-    startLaunchSettingsRetry({ installLocked, choresLocked: r.refused === 'locked' }, (level: 'INFO' | 'WARN', msg: string, data?: Record<string, unknown>) => log(level, 'Headless', msg, data), true);
-  } catch (e) {
-    log('ERROR', 'Headless', 'Failed to run settings chores', { error: String(e) });
-  }
-  try {
-    const { reconcileMcp } = require('../mcp-reconciler');
-    await reconcileMcp();
-  } catch (e) {
-    log('ERROR', 'Headless', 'Failed to reconcile MCP servers', { error: String(e) });
-  }
+  // WHY not awaited here (launch speed, 2026-12-01): these chores took ~0.25 s of every phone launch before the app
+  // could even list chats, and listing chats needs none of them. They run while the rest starts; a terminal session
+  // waits for them before its program starts (sessionManager.setLaunchGate), because Claude Code reads the settings and
+  // hook scripts when it starts. Same steps, same order, same error handling as before.
+  const startupChores = (async () => {
+    let installLocked = false; // card #11 b: a locked settings.json is retried once in the background (startLaunchSettingsRetry)
+    try {
+      const { runInstallHooksChore } = require('../launch-settings-chores');
+      const r = await runInstallHooksChore({ version: app.getVersion(), packaged: true });
+      installLocked = r.refused === 'locked';
+      log('INFO', 'Headless', 'Hooks installed', { copied: r.copied, written: r.written, refused: r.refused });
+    } catch (e) {
+      log('ERROR', 'Headless', 'Failed to install hooks', { error: String(e) });
+    }
+    try { await hookRelay.start(); } catch (e) {
+      log('ERROR', 'Headless', 'Failed to start hook relay', { error: String(e) });
+      // Same fail-closed rule as main.ts: no socket we own means no socket name handed to sessions.
+      sessionManager.setPipeName('');
+    }
+    try {
+      const { runSettingsChores, startLaunchSettingsRetry } = require('../launch-settings-chores');
+      // phone: also start Claude Code in fullscreen when no display mode is set (tui-fullscreen-default.ts).
+      const r = await runSettingsChores({ phone: true });
+      startLaunchSettingsRetry({ installLocked, choresLocked: r.refused === 'locked' }, (level: 'INFO' | 'WARN', msg: string, data?: Record<string, unknown>) => log(level, 'Headless', msg, data), true);
+    } catch (e) {
+      log('ERROR', 'Headless', 'Failed to run settings chores', { error: String(e) });
+    }
+    try {
+      const { reconcileMcp } = require('../mcp-reconciler');
+      await reconcileMcp();
+    } catch (e) {
+      log('ERROR', 'Headless', 'Failed to reconcile MCP servers', { error: String(e) });
+    }
+  })();
+  sessionManager.setLaunchGate(startupChores);
   try {
     const { startAnnouncementService } = require('../announcement-service');
     startAnnouncementService();
