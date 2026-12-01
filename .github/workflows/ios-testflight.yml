@@ -31,10 +31,7 @@ concurrency:
 jobs:
   upload:
     name: Build, sign and upload to TestFlight
-    # WHY macos-26: Apple refuses uploads built with anything older than the iOS 26 tools ("SDK version issue",
-    # second run, 2026-12-01). This image's default Xcode is 26. Apple raises this floor every April (next: the
-    # iOS 27 tools from April 2027), so this line has to move with it.
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 60
     # The same protected environment as the Mac app's signing: the Apple API key lives there and nowhere else.
     environment: macos-signing
@@ -55,6 +52,17 @@ jobs:
           cache-dependency-path: |
             desktop/package-lock.json
             ios/runtime/package-lock.json
+      # WHY: Apple refuses uploads built with anything older than the iOS 26 tools ("SDK version issue", second
+      # run, 2026-12-01), and this image's default Xcode is older. Apple raises that floor every April (next: the
+      # iOS 27 tools from April 2027), so the number here has to move with it. WHY not the macos-26 image, whose
+      # default is already right: GitHub had no such machine free (third run, cancelled after 15 minutes queued).
+      - name: Use the Xcode Apple accepts uploads from
+        run: |
+          set -euo pipefail
+          XCODE="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
+          [ -n "$XCODE" ] || { echo "No Xcode 26 on this machine; installed:" >&2; ls /Applications | grep -i xcode >&2; exit 1; }
+          sudo xcode-select -s "$XCODE"
+          xcodebuild -version
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Build the page, the backend bundle and the Xcode project
