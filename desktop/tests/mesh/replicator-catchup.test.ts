@@ -42,11 +42,11 @@ describe('a device that lost everything catches up on many tiny chats, inside th
   // WHY these bounds (review 8): the world models the relay's per-connection rules (a connection that sends more than 300 messages in 10 s is CLOSED, a hold past 100 in 10 s is refused) and every device plans
   // to use half of that. Each tiny chat costs the catching-up device about four messages (the link's fetches, the ask, the acknowledgement), so the honest speed is a few chats a second, not hundreds.
   it('100 chats of 30 lines from its one holder: complete, no connection closed, no hold refused', async () => {
-    const r = await run(100, 0); expect(r.all, 'every chat complete').toBe(true); expect(r.virtualSeconds).toBeLessThanOrEqual(120);
+    const r = await run(100, 0); expect(r.all, 'every chat complete').toBe(true); expect(r.virtualSeconds).toBeLessThanOrEqual(90);
     expect(Object.values(r.closes).reduce((a, b) => a + b, 0), 'connections closed by the relay').toBe(0); expect(Object.values(r.over).reduce((a, b) => a + b, 0), 'holds refused').toBe(0);
   }, 1_800_000);
   it('the same with two hostile roster devices asking for lines every few seconds and never acknowledging', async () => {
-    const r = await run(100, 2); expect(r.all, 'every chat complete').toBe(true); expect(r.virtualSeconds).toBeLessThanOrEqual(220);
+    const r = await run(100, 2); expect(r.all, 'every chat complete').toBe(true); expect(r.virtualSeconds).toBeLessThanOrEqual(150);
     expect(Object.values(r.closes).reduce((a, b) => a + b, 0), 'connections closed by the relay').toBe(0); expect(Object.values(r.over).reduce((a, b) => a + b, 0), 'holds refused').toBe(0);
   }, 1_800_000);
   it.skipIf(!process.env.MESH_REPLICATOR_BIG)('300 and 1,000 chats, with and without two hostile devices (MESH_REPLICATOR_BIG=1; the numbers are in the plan)', async () => {
@@ -136,6 +136,6 @@ describe('the relay\'s limits hold under the things that used to break them', ()
       await world.clock.advance(1000); await world.settle(300_000, 15, 3); peak = Math.max(peak, world.devs.A.link.budget.used().messages);
     }
     expect((world.devs.A.rep.counters()['intro-push-started'] ?? 0) - startsBefore, 'pushes started by sixty triggers in sixty seconds (each announcement is queued once per window)').toBeLessThanOrEqual(4);
-    expect(peak, 'the most messages A had used in one window while it was being triggered (its share is 150)').toBeLessThanOrEqual(120);
+    expect(peak, 'the most messages A had used in one window while it was being triggered (its share is 150)').toBeLessThanOrEqual(90);
   }, 3_600_000);
 });
