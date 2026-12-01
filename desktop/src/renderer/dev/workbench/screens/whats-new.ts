@@ -78,6 +78,7 @@ export const WHATS_NEW: Readonly<Record<string, string>> = {
   'dev/toast#action-failed': "The notice when a button's action fails (here, Copy path): one plain sentence.",
   'dev/toast#settings-repaired': "The one-time notice that a damaged Claude Code settings file was replaced, with a Show file button.",
   'dev/toast#settings-repaired-terminal': "The same settings-file notice shown over the terminal view.",
+  'first-run#authenticate-phone': "First-time setup on a phone: the free on-device option is listed as 'Coming soon' and cannot be pressed.",
   'first-run#authenticate-offline': "First-time sign-in with no internet: pressing a sign-in button says why the browser stayed closed.",
   'marketplace/refresh-failed': "The marketplace when a refresh fails while the first list is still showing.",
   'projects#list-failed': "Projects when the project list itself could not be loaded: a notice with Try again.",
