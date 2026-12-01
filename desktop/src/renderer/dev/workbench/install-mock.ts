@@ -114,9 +114,20 @@ function declarePlatform(): void {
   markTerminalLayout();
 }
 
+// `?menuRows=together` (review of the session-menu entrance, 2026-11-30): the session menu's rows arrive with the panel
+// instead of sliding in one after another, so Destin can try both side by side from ONE build before the app changes.
+// The rows' entrance is an inline style, which only an !important rule can override. Workbench-only: never shipped.
+function previewMenuRowsTogether(): void {
+  if (typeof location === 'undefined' || new URLSearchParams(location.search).get('menuRows') !== 'together') return;
+  const style = document.createElement('style');
+  style.textContent = '[style*="row-fade-in"] { animation: none !important; }';
+  document.head.appendChild(style);
+}
+
 export function installMock(): void {
   if ((window as any).claude) return;
   declarePlatform();
+  previewMenuRowsTogether();
   const scenario = currentScenario();
   presetStatusBarWidgets(scenario);
   const store = createStore(scenario);
