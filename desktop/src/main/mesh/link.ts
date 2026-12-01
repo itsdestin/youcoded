@@ -51,6 +51,7 @@ import { FrameReceiver, FrameSender, peekHeader, type OpenedFrame } from './cryp
 import type { DeviceIdentity } from './crypto/identity';
 import { readFileIfExists, writeFileDurable } from './fs-durable';
 import { reportFailure } from '../report-failure';
+import { SendBudget } from './send-budget';
 
 /** What the link needs from a path to the other devices. */
 export interface Carrier {
@@ -125,6 +126,10 @@ export interface LinkOptions {
   /** Is this device known AND removed? Only used to NAME a rejection ("signer-removed"); it never accepts anything. */
   isRemoved?: (deviceId: Buffer) => boolean;
   now?: () => number;
+  /** The send budget of this relay connection, shared with the replicator (review 8): every message the link sends is counted in it and its bulk work waits for it. Omitted: the link makes its own. */
+  budget?: SendBudget;
+  /** A timer on the clock the budget uses (a test's virtual clock); omitted: a real one. */
+  timer?: (fn: () => void, ms: number) => { cancel(): void };
   log?: (event: string, fields?: Record<string, string | number>) => void;
   onEvent?: (event: 'rolled-back' | 'gap' | 'rejected' | 'waiting', info: { group: string }) => void;
 }
@@ -135,7 +140,7 @@ type Waiting =
 const waitingBytes = (w: Waiting): number => (w.kind === 'wire' ? w.wire.length : encode(w.body).length + 64);
 
 class NoSecretYet extends Error {}
-interface Outgoing { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean; resolve: (r: { counter: number }) => void; reject: (e: Error) => void; sealed?: { wire: Buffer; counter: number } }
+interface Outgoing { urgent?: boolean; group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean; resolve: (r: { counter: number }) => void; reject: (e: Error) => void; sealed?: { wire: Buffer; counter: number } }
 
 const WAITABLE = new Set(['unknown-signer', 'unknown-generation']);
 // Normal traffic, not an attack: repeats, and frames addressed to another device.
@@ -144,6 +149,7 @@ const STATE_VERSION = 1;
 
 export class Link {
   readonly #o: LinkOptions;
+  readonly budget: SendBudget;
   readonly #sender: FrameSender;
   readonly #receiver: FrameReceiver;
   /** COMMITTED read positions (saved, acknowledged). */
@@ -163,6 +169,7 @@ export class Link {
   #stopped = false;
   constructor(o: LinkOptions) {
     this.#o = o;
+    this.budget = o.budget ?? new SendBudget(o.now ?? Date.now);
     // A fresh random session on EVERY process start, never saved (frames.ts nonce contract).
     this.#sender = new FrameSender({ identity: o.identity, setId: o.setId, padding: 'buckets' });
     this.#receiver = new FrameReceiver({
@@ -214,9 +221,12 @@ export class Link {
   isFollowing(group: string): boolean { return this.#cursors.has(group); }
 
   // ---------------------------------------------------------------- sending
-  sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean }): Promise<{ counter: number }> {
+  sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean; urgent?: boolean }): Promise<{ counter: number }> {
     return new Promise((resolve, reject) => {
-      this.#outbox.push({ ...a, resolve, reject });
+      // WHY an urgent frame goes ahead of waiting bulk frames (review 8, finding 2): a live line behind a queue of catch-up batches waited seconds for its turn under the relay's hold limit. Only frames not yet sealed
+      // can be passed (a sealed head is retried as it is, its counter is fixed); order among urgent frames, and among bulk frames, is kept.
+      const o: Outgoing = { ...a, resolve, reject };
+      if (a.urgent) { let i = this.#outbox[0]?.sealed ? 1 : 0; while (i < this.#outbox.length && this.#outbox[i].urgent) i++; this.#outbox.splice(i, 0, o); } else this.#outbox.push(o);
       void this.flush();
     });
   }
@@ -228,6 +238,7 @@ export class Link {
       const gen = this.currentGen({ group: a.group, kind: a.kind, body: a.body, wide: a.wide, resolve: () => {}, reject: () => {} });
       const secret = this.#o.secrets().get(gen) as Buffer;
       const wire = this.#sender.seal({ secret, gen, group: a.group, kind: a.kind, body: a.body, to: a.to ?? null });
+      this.budget.spend();                                                                 // (never refused, but it uses up room: the relay counts every message)
       return this.#o.carrier.pass(a.group, a.to ? a.to.toString('hex') : 'all', wire);
     } catch (e) {
       // not retryable and not worth a crash: no usable secret yet, or the body could not be sealed. Said by name, never with the body.
@@ -278,6 +289,17 @@ export class Link {
     if (g < 0) throw new MeshCryptoError('unknown-generation', 'no set secret');
     return g;
   }
+  /** A timer on the budget's clock. */
+  private later(fn: () => void, ms: number): void {
+    if (this.#o.timer) { this.#o.timer(fn, ms); return; }
+    const t = setTimeout(fn, ms); t.unref?.();
+  }
+  private pause(ms: number): Promise<void> { return new Promise((resolve) => this.later(resolve, ms)); }
+  /** Wait until one more message fits under this device's share (bulk reads wait; nothing is dropped). */
+  private roomForMessage(): Promise<void> | undefined {
+    if (this.budget.tryMessage()) return undefined;                                         // (room now: no extra turn of the event loop)
+    return (async () => { do { if (this.#stopped) return; await this.pause(this.budget.retryInMs()); } while (!this.budget.tryMessage()); })();
+  }
   /** Send the outbox in order. Stops at the first frame the carrier cannot take right now and resumes on reconnect. */
   private async flush(): Promise<void> {
     if (this.#flushing || this.#stopped) return;
@@ -292,8 +314,10 @@ export class Link {
             const wire = this.#sender.seal({ secret, gen, group: head.group, kind: head.kind, body: head.body, to: head.to ?? null });
             head.sealed = { wire, counter: this.#sender.framesSealed - 1 };
           }
+          // WHY paced (review 8, finding 1): the relay closes a connection over 300 messages in 10 s and refuses holds past 100; a hold waits for room under this device's share
+          if (!this.budget.tryHold()) { this.later(() => { void this.flush(); }, this.budget.retryInMs(true)); return; }
           const r = await this.#o.carrier.hold(head.group, this.sessionHex, head.sealed.counter + 1, head.sealed.wire, head.line === true);
-          if (r === 'stored') this.#o.carrier.ring(head.group);
+          if (r === 'stored') { this.budget.spend(); this.#o.carrier.ring(head.group); }
           this.#outbox.shift();
           head.resolve({ counter: head.sealed.counter });
         } catch (e) {
@@ -362,6 +386,7 @@ export class Link {
     await this.drainWaiting(group); // needs no connection: the frames are already here
     if (!this.#o.carrier.connected) return;
     for (;;) {
+      { const w = this.roomForMessage(); if (w) await w; }                                    // (a fetch is a message to the relay like any other; a reconnect with a thousand followed chats must not be a burst; waited for BEFORE the position is read)
       const cursor = this.position(group);
       const res = await this.#o.carrier.fetchAfter(group, cursor);
       if (res.gap) {
@@ -400,7 +425,7 @@ export class Link {
         // crash lose it. Skip the save AND the acknowledgement; the next clean batch writes both.
         if (this.#failedOpen.size === 0) {
           await this.persist(); // durable BEFORE the acknowledgement below
-          if (advanced) await this.#o.carrier.received(group, committed).catch((cause) => reportFailure({ what: 'acknowledge received frames to the relay (they will be offered again)', cause, where: 'mesh.link' }));
+          if (advanced) { const w = this.roomForMessage(); if (w) await w; } if (advanced) await this.#o.carrier.received(group, committed).catch((cause) => reportFailure({ what: 'acknowledge received frames to the relay (they will be offered again)', cause, where: 'mesh.link' }));
         }
       }
       if (blocked) {

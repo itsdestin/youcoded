@@ -1,6 +1,10 @@
 // In-memory carrier for tests: a hub that keeps frames per group (like the relay) and hands each device a Carrier.
 // Can be taken offline per device, and can record every stored byte (to assert nothing readable is ever stored).
 import type { Carrier } from './link';
+import { RELAY_MAX_HOLDS, RELAY_MAX_MESSAGES, RELAY_RATE_WINDOW_MS } from './relay-limits';
+
+/** The relay's per-connection rules, modelled (review 8): more than RELAY_MAX_MESSAGES messages of any kind in the window CLOSES the connection (the client reconnects after 1 s, doubling to 30 s, as relay-client.ts does); a hold past RELAY_MAX_HOLDS in the window is refused. `now` and `timer` are the test's virtual clock. */
+export interface RelayRules { now: () => number; timer: (fn: () => void, ms: number) => void }
 
 export class MemoryHub {
   readonly groups = new Map<string, Array<{ seq: number; bytes: Buffer; from: string }>>();
@@ -25,6 +29,32 @@ export class MemoryHub {
 
 export class MemoryCarrier implements Carrier {
   online = true;
+  /** The relay's rules for this connection; null = an unlimited relay (a test that says why). Counters for what the rules did. */
+  rules: RelayRules | null = null;
+  readonly relayStats: { closes: number; overLimit: number; lastClose?: { at: number; byOp: Record<string, number> } } = { closes: 0, overLimit: 0 };
+  readonly #ops: Array<{ t: number; op: string }> = [];
+  readonly #win: number[] = []; readonly #hwin: number[] = []; #attempts = 0; #lastClose = -1e12;
+  /** The operations counted in the current window, by kind (for tests that explain a rate). */
+  windowOps(): Record<string, number> { const now = this.rules?.now() ?? 0; const byOp: Record<string, number> = {}; for (const o of this.#ops) if (now - o.t < RELAY_RATE_WINDOW_MS) byOp[o.op] = (byOp[o.op] ?? 0) + 1; return byOp; }
+  /** A new connection to the relay (a process restart): its counts start again. */
+  newConnection(): void { this.#win.length = 0; this.#hwin.length = 0; this.#ops.length = 0; this.#attempts = 0; }
+  /** Count one message (a hold if `isHold`) against the relay's rules. 'closed': the connection was cut; 'over': this hold is refused. */
+  private count(isHold: boolean, op = 'other'): 'ok' | 'closed' | 'over' {
+    const r = this.rules; if (!r) return 'ok';
+    const now = r.now(); this.#ops.push({ t: now, op }); while (this.#ops.length && now - this.#ops[0].t >= RELAY_RATE_WINDOW_MS) this.#ops.shift();
+    while (this.#win.length && now - this.#win[0] >= RELAY_RATE_WINDOW_MS) this.#win.shift();
+    while (this.#hwin.length && now - this.#hwin[0] >= RELAY_RATE_WINDOW_MS) this.#hwin.shift();
+    this.#win.push(now);
+    if (this.#win.length > RELAY_MAX_MESSAGES) {
+      this.relayStats.closes++; { const byOp: Record<string, number> = {}; for (const o of this.#ops) byOp[o.op] = (byOp[o.op] ?? 0) + 1; this.relayStats.lastClose = { at: now, byOp }; } this.#win.length = 0; this.#hwin.length = 0;
+      if (now - this.#lastClose > 30_000) this.#attempts = 0;
+      this.#lastClose = now; const delay = Math.min(30_000, 1000 * 2 ** this.#attempts++);
+      this.online = false; r.timer(() => this.setOnline(true), delay);
+      return 'closed';
+    }
+    if (isHold) { this.#hwin.push(now); if (this.#hwin.length > RELAY_MAX_HOLDS) { this.relayStats.overLimit++; return 'over'; } }
+    return 'ok';
+  }
   #ring: Array<(g: string) => void> = [];
   #conn: Array<() => void> = [];
   #pass: Array<(g: string, from: string, frame: Buffer) => void> = [];
@@ -43,6 +73,7 @@ export class MemoryCarrier implements Carrier {
   }
   async hold(group: string, session: string, n: number, frame: Uint8Array, _line?: boolean): Promise<'stored' | 'duplicate'> {
     if (!this.online) throw new Error('offline');
+    { const c = this.count(true, 'hold'); if (c === 'closed') throw new Error('offline'); if (c === 'over') throw new Error('over-limit'); }
     const key = `${this.dev}/${session}`;
     if (n <= (this.hub.lastN.get(key) ?? 0)) return 'duplicate';
     this.hub.lastN.set(key, n);
@@ -58,11 +89,13 @@ export class MemoryCarrier implements Carrier {
   }
   async fetchAfter(group: string, seq: number): Promise<{ frames: Array<{ seq: number; bytes: Buffer; writer: string }>; more: boolean; gap?: { through: number } }> {
     if (!this.online) throw new Error('offline');
+    if (this.count(false, 'fetch') === 'closed') throw new Error('offline');
     const floor = this.hub.floor.get(group) ?? 0;
     if (seq < floor) return { frames: [], more: false, gap: { through: floor } };
     return { frames: (this.hub.groups.get(group) ?? []).filter((f) => f.seq > seq).map((f) => ({ seq: f.seq, bytes: Buffer.from(f.bytes), writer: f.from })), more: false };
   }
   async received(group: string, seq: number): Promise<void> {
+    if (!this.online) return; if (this.count(false, 'received') === 'closed') return;
     this.receivedThrough.set(group, seq);
   }
   ring(group: string): void {
@@ -74,6 +107,7 @@ export class MemoryCarrier implements Carrier {
   /** Like the relay's `pass`: to one connected device or to all of them; never stored; offline devices simply miss it. */
   pass(group: string, to: string, frame: Uint8Array): boolean {
     if (!this.online) return false;
+    if (this.count(false, 'pass') === 'closed') return false;
     const copy = Buffer.from(frame);
     const verdict = this.passFilter ? this.passFilter(group, to, copy) : 'deliver';
     if (verdict === 'drop') return true; // WHY true: the relay does not tell the sender about a lost pass either

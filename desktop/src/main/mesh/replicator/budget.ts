@@ -18,8 +18,8 @@ export const REASSEMBLY_IDLE_MS = 30_000;
 /** A version-queue step that has not finished after this long is reported blocked (F8). */
 export const QUEUE_STEP_LIMIT_MS = 120_000;
 export const REASSEMBLY_BUDGET_BYTES = 64 * 1024 * 1024;
-/** The relay allows 100 holds a second per device (RATE_MAX_HOLDS); the replicator takes at most 60 so control traffic always has room (it was 6: a late joiner then got one tiny chat every few seconds, review 7). */
-export const MAX_HOLDS_PER_SECOND = 60;
+
+import { RELAY_MAX_HOLDS, RELAY_MAX_MESSAGES, RELAY_RATE_WINDOW_MS, RELAY_SELF_SHARE } from '../relay-limits';
 
 /** A pool of bytes. `take` is all-or-nothing; `give` returns what was taken. Going below zero or above the ceiling is a programming error and throws. */
 export class ByteBudget {
@@ -78,8 +78,6 @@ export const MAX_ANNOUNCED_PER_DEVICE = 1000;
 
 /** WHY (review 5, finding 1): every frame this device sends because a peer sent one is bounded per instant of the clock. A peer's asks are answered at most this fast (a burst of 250, then 100 a second): ordinary
  *  catch-up of a long list asks for a few hundred versions at once and the rest is re-asked by the stall timer, while a flood of asks can no longer be a flood of answers. */
-export const WANTS_IN_PER_SECOND = 100;
-export const WANTS_IN_BURST = 250;
 /** Announcement requests sent to one peer because of ITS frames (a lines frame for a version nobody announced): a burst of 40, then 2 a second. */
 export const INTRO_OUT_PER_SECOND = 2;
 export const INTRO_OUT_BURST = 40;
@@ -93,11 +91,24 @@ export const MAX_WRITER_BYTES = 8 * 1024 * 1024 * 1024;
 /** A copy held under a stale fault repeats its ask to the writer for the writer's signed head at most this often (the writer may have been behind it the first time). */
 export const STALE_ASK_REPEAT_MS = 30_000;
 
-/** Announcements pushed to a peer that lacks them, per second, and the least gap between two pushes to one peer (review 7, finding 7). */
-export const INTRO_PUSH_PER_SECOND = 100;
+// WHY every rate below is derived from the relay's own limits (review 8, finding 1): the relay closes a connection over RELAY_MAX_MESSAGES messages of any kind per RELAY_RATE_WINDOW_MS and refuses holds past
+// RELAY_MAX_HOLDS; a device plans to use RELAY_SELF_SHARE of that for EVERYTHING it sends (the link's fetches and acknowledgements included, see send-budget.ts). The bulk work below takes parts of that share.
+const perSecond = (perWindow: number): number => (perWindow * RELAY_SELF_SHARE) / (RELAY_RATE_WINDOW_MS / 1000);
+/** Asks this device sends, over all peers, and announcements it pushes to peers that lack them: each at most 40% of its message share. A hostile device's one empty heads frame (the push trigger) can therefore cost an honest one at most that. */
+export const ASKS_PER_SECOND = 0.4 * perSecond(RELAY_MAX_MESSAGES);
+export const INTRO_PUSH_PER_SECOND = 0.4 * perSecond(RELAY_MAX_MESSAGES);
+/** Asks I will answer from ONE peer (an honest asker sends at most ASKS_PER_SECOND), and from ALL peers together (60% of the message share): a hostile device's asks cannot use up the messages of the connection (review 8, finding 2). */
+export const WANTS_IN_PER_SECOND = ASKS_PER_SECOND;
+export const WANTS_IN_BURST = 2 * ASKS_PER_SECOND;
+export const ANSWERS_PER_SECOND = 0.6 * perSecond(RELAY_MAX_MESSAGES);
+/** The least gap between two announcement pushes to one peer. */
 export const INTRO_PUSH_GAP_MS = 30_000;
-/** Asks sent to one peer per second, under its answer limit (`WANTS_IN_PER_SECOND`) so that none is dropped there and re-asked after a stall (review 7, finding 7). */
-export const WANT_OUT_PER_SECOND = 80;
+/** A writer's live push of new lines: at most the device's hold share a second (frames of live lines also go ahead of bulk frames in the link's outbox). */
+export const LIVE_PUSH_PER_SECOND = perSecond(RELAY_MAX_HOLDS);
+/** What one ASKING device may take from this device per window (shared by the devices asking now): batches, and bytes. 80% of the hold share goes to serving; the rest is for live lines and everything else. */
+export const SERVE_HOLDS_PER_WINDOW = Math.floor(RELAY_MAX_HOLDS * RELAY_SELF_SHARE * 0.8);
+export const SERVE_BYTES_PER_WINDOW = 16 * 1024 * 1024;
+export const SERVE_WINDOW_MS = RELAY_RATE_WINDOW_MS;
 
 /** How long after a start a writer missing its own newer lines keeps saying `refilling` for a device that has not completed its answer, before it says `stuck` (review 7, finding 5). */
 export const OWN_LINES_WAIT_MS = 300_000;

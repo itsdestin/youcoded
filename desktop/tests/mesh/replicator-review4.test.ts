@@ -238,7 +238,8 @@ describe('lower findings', () => {
     expect(world.devs.A.rep.selfForks().map((f) => f.movedTo.toString('hex'))).toEqual(before.map((f) => f.movedTo.toString('hex')));
   }, 200_000);
   it('a roster device that announces more versions than the budget gets the rest ignored and counted, and nothing is created for them', async () => {
-    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, bound: true }); const world = w;
+    // WHY the relay is unlimited here (review 8): the test sends over a thousand announcements from ONE device in one instant to test the receiver's allowance; the real relay would close that sender's connection, which is the relay's defence and not this test's subject
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, bound: true, relay: false }); const world = w;
     const { deriveRootId } = await import('../../src/main/mesh/replicator/directory'); const { introBodyOf, introMessage, KIND_INTRO } = await import('../../src/main/mesh/replicator/wire');
     const N = MAX_ANNOUNCED_PER_DEVICE + 15;
     for (let i = 0; i < N; i++) {

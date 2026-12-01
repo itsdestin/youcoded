@@ -9,7 +9,7 @@
 import { hex, unhex } from '../store/chain';
 import { StoreError } from '../store';
 import type { Head } from '../store';
-import { MAX_SESSIONS, MAX_SESSIONS_PER_PEER, WINDOW_FRAMES } from './budget';
+import { MAX_SESSIONS, MAX_SESSIONS_PER_PEER, SERVE_BYTES_PER_WINDOW, SERVE_HOLDS_PER_WINDOW, SERVE_WINDOW_MS, WINDOW_FRAMES } from './budget';
 import { UNKNOWN_SPAN } from './signed-heads';
 import { chatGroup, repairFrom, type PeerInfo, type RepCtx, type ServeSession, noteFailure } from './ctx';
 import { sendAck, sendNak } from './receive';
@@ -73,7 +73,7 @@ async function buildBatchOnce(ctx: RepCtx, wire: Buffer, local: Buffer, writer: 
 }
 
 /** Hand one batch to the durable lane (a line over the budget goes alone, in parts). Resolves when the carrier stored every frame. */
-async function sendBatch(ctx: RepCtx, wire: Buffer, chatId: string, to: Buffer | undefined, from: number, b: Batch): Promise<void> {
+async function sendBatch(ctx: RepCtx, wire: Buffer, chatId: string, to: Buffer | undefined, from: number, b: Batch, urgent = false): Promise<void> {
   const group = chatGroup(ctx.setId, chatId);
   if (b.lines.length === 1 && b.lines[0].length > PAYLOAD_BUDGET_BYTES) {
     const l = b.lines[0]; const of = Math.ceil(l.length / PART_BYTES);
@@ -82,14 +82,15 @@ async function sendBatch(ctx: RepCtx, wire: Buffer, chatId: string, to: Buffer |
     }
     return;
   }
-  await ctx.link.sendDurable({ group, kind: KIND_LINES, line: true, ...(to ? { to } : {}), body: linesBody({ version: wire, from, lines: b.lines, head: b.head }) });
+  await ctx.link.sendDurable({ group, kind: KIND_LINES, line: true, urgent, ...(to ? { to } : {}), body: linesBody({ version: wire, from, lines: b.lines, head: b.head }) });
 }
 
 /** A peer's `want`. */
 export async function onWant(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue = false): Promise<void> {
   const wire = w.version;
   // WHY (review 5, finding 1): what this device sends because of a peer's ask is bounded per instant of the clock; the asker re-asks on its stall timer, an honest one far below this rate
-  if (!fromQueue && !peer.wantsIn.take()) { ctx.bump('want-rate-limited'); return; }
+  if (!fromQueue && !(peer.wantsIn.take() && ctx.answerRate.take())) { ctx.bump('want-rate-limited'); return; }
+  if (!w.intro) ctx.askers.set(peer.hex, ctx.clock.now());                               // (counts as asking now: the serving budget is shared by these devices)
   if (w.intro) { const i = ctx.directory.intro(wire); if (i) ctx.sendLive(KIND_INTRO, introBodyOf(i), peer.id); return; }
   // F6: a version nobody announced to me gets one cheap nak and creates no queue, run or session
   if (!ctx.directory.describe(wire)) { sendNak(ctx, peer, wire, 0, 'unknown-version'); return; }
@@ -183,13 +184,30 @@ function armSession(ctx: RepCtx, key: string): void {
   }, SESSION_STALL_MS);
 }
 
+/** How long (ms) this asking device must wait before one more batch of `bytes` may be sent to it; 0 = now. Its share is the window's allowance divided by the devices asking in the last window. */
+function serveWait(ctx: RepCtx, peerHex: string, bytes: number): number {
+  const peer = ctx.peers.get(peerHex); if (!peer) return 0;
+  const now = ctx.clock.now();
+  for (const [k, t] of ctx.askers) if (now - t >= SERVE_WINDOW_MS) ctx.askers.delete(k);
+  while (peer.served.length && now - peer.served[0].t >= SERVE_WINDOW_MS) peer.served.shift();
+  const share = Math.max(1, ctx.askers.size);
+  const maxHolds = Math.max(1, Math.floor(SERVE_HOLDS_PER_WINDOW / share)); const maxBytes = SERVE_BYTES_PER_WINDOW / share;
+  let wait = 0;
+  if (peer.served.length >= maxHolds) wait = peer.served[peer.served.length - maxHolds].t + SERVE_WINDOW_MS - now;
+  const used = peer.served.reduce((n, x) => n + x.bytes, 0);
+  if (bytes > 0 && peer.served.length > 0 && used + bytes > maxBytes) wait = Math.max(wait, peer.served[0].t + SERVE_WINDOW_MS - now);
+  return wait > 0 ? wait + 1 : 0;
+}
+
 async function pump(ctx: RepCtx, key: string): Promise<void> {
   const s = ctx.sessions.get(key);
   if (!s || s.pumping) return;
   s.pumping = true;
   try {
     while (ctx.sessions.get(key) === s && s.inFlight.length < WINDOW_FRAMES && s.next < s.through) {
-      if (!ctx.holds.take()) { ctx.clock.setTimeout(() => { void pump(ctx, key); }, Math.max(50, ctx.holds.retryInMs)); return; }
+      // WHY a budget per ASKING device (review 8, finding 2): one hostile device asking at full speed made this device send megabytes a second and starved the honest askers and the live lines. The batches and
+      // bytes this device sends in a window are shared by the devices asking now; an asker past its share waits for its own oldest batch to leave the window (the others are not held up by it).
+      { const w = serveWait(ctx, s.peer, 0); if (w > 0) { ctx.bump('serve-asker-paced'); ctx.clock.setTimeout(() => { void pump(ctx, key); }, w); return; } }
       const peer = ctx.peers.get(s.peer);
       const batch = await ctx.run(s.wire, async () => {
         const v = await ctx.localOf(s.wire);
@@ -201,13 +219,16 @@ async function pump(ctx: RepCtx, key: string): Promise<void> {
       if ('nak' in batch.r) { sendNak(ctx, peer, s.wire, s.next, batch.r.nak); releaseSession(ctx, key); return; }
       const bytes = batch.r.lines.reduce((n, l) => n + l.length, 0);
       if (!ctx.readBytes.take(bytes)) { ctx.runOf(s.wire).serveWait = true; ctx.bump('serve-read-budget-wait'); ctx.clock.setTimeout(() => { void pump(ctx, key); }, 500); return; }
+      { const w = serveWait(ctx, s.peer, bytes); if (w > 0) { ctx.bump('serve-asker-paced-bytes'); ctx.readBytes.give(bytes); ctx.clock.setTimeout(() => { void pump(ctx, key); }, w); return; } }
       ctx.runOf(s.wire).serveWait = false;
+      peer.served.push({ t: ctx.clock.now(), bytes });
       const from = s.next; s.next = batch.r.end; s.inFlight.push({ end: batch.r.end, bytes });
       try { await sendBatch(ctx, s.wire, batch.v.desc.chatId, peer.id, from, batch.r); } catch (e) {
         releaseSession(ctx, key); noteFailure(ctx, { what: 'send chat lines to another device', cause: e, where: 'mesh.replicator' }); return;
       } finally { ctx.readBytes.give(bytes); }
-      // WHY the slot is freed when the LAST batch has been sent, not when it is acknowledged (review 7, finding 7): a tiny chat is one batch, and its slot sat idle for the whole round trip of the ack; four slots then
-      // carried a few chats a second. The batch is durable and the asker's stall timer asks again if it never arrives (a new session then); an ack that comes later is recorded without a session (`onAck`).
+      // WHY the slot is freed when the LAST batch has been SENT, not when it is acknowledged (kept in review 8 because the per-asker budget above makes it harmless): a tiny chat is one batch and its slot sat idle
+      // for a round trip, and a device that never acknowledges held a slot until the stall timer, so two such devices held every slot and an honest asker waited behind them. What an asker may take is bounded by its
+      // own share of the window now, so nothing is gained by holding a slot; the batch is durable and the asker's stall timer asks again if it never arrives (a new session then); a late ack is recorded without a session.
       if (ctx.sessions.get(key) === s && s.next >= s.through) { s.timer?.cancel(); releaseSession(ctx, key); return; }
     }
   } finally { s.pumping = false; }
@@ -266,7 +287,7 @@ export async function pushNew(ctx: RepCtx, wire: Buffer): Promise<void> {
       if (!step || 'nak' in step.r) return;
       if (!ctx.pushRate.take()) { ctx.clock.setTimeout(() => { void pushNew(ctx, wire).catch((e: unknown) => noteFailure(ctx, { what: 'push new chat lines', cause: e, where: 'mesh.replicator' })); }, Math.max(20, ctx.pushRate.retryInMs)); return; }
       run.pushedThrough = step.r.end;
-      await sendBatch(ctx, wire, step.v.desc.chatId, undefined, step.from, step.r);
+      await sendBatch(ctx, wire, step.v.desc.chatId, undefined, step.from, step.r, true);   // (live lines go ahead of bulk catch-up frames in the link's outbox)
     }
   } finally { run.pushing = false; }
 }

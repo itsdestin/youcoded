@@ -36,7 +36,8 @@ const listedLines = async (world: World, n: string): Promise<Set<string>> => { c
 
 describe('what a hostile device may cost this device in disk', () => {
   it('the allowance of announced versions per device does not start again from nothing when the replicator folder is wiped: the copies it left in the store are held against the allowance', async () => {
-    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w;
+    // WHY the relay is unlimited here (review 8): the test sends over a thousand announcements from ONE device in one instant to test the receiver's allowance; the real relay would close that sender's connection, which is the relay's defence and not this test's subject
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, relay: false }); const world = w;
     const sent: Array<ReturnType<typeof introBodyOf>> = [];
     const flood = async (from: number, n: number, tag: string, again?: typeof sent): Promise<void> => {
       if (again) { for (let i = 0; i < again.length; i++) { world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_INTRO, body: again[i] }); if (i % 100 === 99) await world.settle(60_000); } await world.settle(60_000); return; }
@@ -64,7 +65,8 @@ describe('what a hostile device may cost this device in disk', () => {
 
 describe('copies the device itself wrote, taught again after a wipe', () => {
   it('stop being held against the allowance once taught: room is left for new announcements', async () => {
-    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w;
+    // WHY the relay is unlimited here (review 8): the test sends over a thousand announcements from ONE device in one instant to test the receiver's allowance; the real relay would close that sender's connection, which is the relay's defence and not this test's subject
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, relay: false }); const world = w;
     const mk = (tag: string, i: number): ReturnType<typeof introBodyOf> => { const d = { version: deriveRootId(world.setId, `${tag}-${i}`, world.ids.B.deviceId, randomBytes(16)), chatId: `${tag}-${i}`, runtime: 'claude-code' as const, parent: null, forkLine: null, forkHash: null, token: null, writer: world.ids.B.deviceId }; return introBodyOf({ ...d, sig: signWith(world.ids.B, introMessage(d)) }); };
     const send = async (bodies: Array<ReturnType<typeof introBodyOf>>): Promise<void> => { for (let i = 0; i < bodies.length; i++) { world.devs.B.link.sendLive({ group: GROUP_LIVE, kind: KIND_INTRO, body: bodies[i] }); if (i % 100 === 99) await world.settle(60_000); } await world.settle(60_000); };
     const first = Array.from({ length: 600 }, (_, i) => mk('one', i)); await send(first);

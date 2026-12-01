@@ -10,6 +10,7 @@ import { makeAddEntry, makeGenesisEntry, seenForNextEntry } from '../../src/main
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
 import { MemoryCarrier, MemoryHub } from '../../src/main/mesh/carrier-memory';
 import { Link } from '../../src/main/mesh/link';
+import { SendBudget } from '../../src/main/mesh/send-budget';
 import { RosterStore } from '../../src/main/mesh/roster-store';
 import { ChatStore, type StoreOptions } from '../../src/main/mesh/store';
 import { realFs, type Fs } from '../../src/main/mesh/store/fsio';
@@ -49,7 +50,7 @@ export class VirtualClock implements Clock {
 }
 
 export interface WDev { name: string; id: DeviceIdentity; dir: string; carrier: MemoryCarrier; link: Link; store: ChatStore; rep: Replicator; roster: RosterStore }
-export interface WorldOptions { serveQueueLimits?: { total?: number; perPeer?: number; ttlMs?: number }; writerBytesBudget?: number; scrubEveryMs?: number; stepLimitMs?: number; fsFor?: (name: string) => Fs | undefined; storeOpts?: StoreOptions; discoveryMs?: number; stallMs?: number; autoStart?: boolean; /** true: the product's directory (root ids must be derived from the writer); default false: ids may be arbitrary (older tests) */ bound?: boolean }
+export interface WorldOptions { /** `false`: an UNLIMITED relay (a test that needs one says why). Default: the relay's own per-connection rules (more than 300 messages in 10 s closes the connection, more than 100 holds in 10 s is refused), in virtual time (review 8). */ relay?: false; serveQueueLimits?: { total?: number; perPeer?: number; ttlMs?: number }; writerBytesBudget?: number; scrubEveryMs?: number; stepLimitMs?: number; fsFor?: (name: string) => Fs | undefined; storeOpts?: StoreOptions; discoveryMs?: number; stallMs?: number; autoStart?: boolean; /** true: the product's directory (root ids must be derived from the writer); default false: ids may be arbitrary (older tests) */ bound?: boolean }
 
 const secret = newSetSecret();
 
@@ -75,6 +76,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
     if (roster.size === 0) for (const e of entries) await roster.append(e);
     const carrier = hub.members.get(n) ?? hub.carrier(n);
     carrier.deviceHex = ids[n].deviceId.toString('hex');
+    if (o.relay !== false) carrier.rules = { now: () => clock.now(), timer: (fn, ms) => { clock.setTimeout(fn, ms); } };
     // WHY counted (review 5, finding 1): "no virtual time passes yet frames keep flowing" is the signature of a peer-driven loop; the world counts, per sending device, the live frames passed at one
     // instant of the virtual clock, and a test or the fuzz model can ask for the worst instant seen (a loop shows as thousands, ordinary bursts as dozens)
     if (!(carrier as unknown as { __counted?: boolean }).__counted) {
@@ -89,6 +91,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
       identity: ids[n], setId, carrier, meshDir: dirs[n], secrets: () => new Map([[1, secret]]), signKeyFor: (d) => roster.signKeyFor(d), isRemoved: (d) => roster.isRemoved(d),
       counter: { get: () => saves[n].n, set: async (v) => { saves[n].n = Math.max(saves[n].n, v); } },
       onFrame: (f) => (rep ? rep.onFrame(f) : undefined),
+      now: () => clock.now(), budget: new SendBudget(() => clock.now()), timer: (fn, ms) => clock.setTimeout(fn, ms),
     });
     await link.start([]);
     const crypto = {
@@ -120,6 +123,8 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
   const world = {
     hub, clock, devs, ids, setId, dirs, names, secret,
     /** The most live frames one device passed at a single instant of the virtual clock so far. */
+    /** What the modelled relay did to each device: connections closed (more than 300 messages in 10 s) and holds refused (more than 100 in 10 s). */
+    relayStats: (): Record<string, { closes: number; overLimit: number }> => Object.fromEntries(names.map((n) => [n, { ...devs[n].carrier.relayStats }])),
     worstInstant: (): { n: number; dev: string; at: number } => ({ ...instantWorst }),
     /** The same for one device (a test whose hostile device is the one flooding asks about the others). */
     worstInstantOf: (dev: string): number => perDevWorst.get(dev) ?? 0,
@@ -188,6 +193,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
       d.rep.stop(); d.link.stop();
       if (opts.graceful !== false) await d.store.close();
       else { const lp = path.join(dirs[n], 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' })); }
+      d.carrier.newConnection();                                                  // (a restarted process is a new connection: the relay counts it from zero)
       const fresh = await make(n, opts.fs ?? realFs, opts.start !== false);
       devs[n] = fresh;
       return fresh;

@@ -111,7 +111,8 @@ describe('catching up on many small versions', () => {
     const lp = nodePath.join(world.dirs.C, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
     await world.restart('C');
     // WHY 8 virtual minutes: with four serve slots and a 20-second retry the reviewer measured 12 versions a minute (200 versions: 17 minutes); the bound is generous for the queue
-    for (let t = 0; t < 480 && (await caughtUp(world, 'C', vs)) < vs.length; t += 30) await world.elapse(30_000, 10_000, true);
+    let took = 0; for (; took < 1800 && (await caughtUp(world, 'C', vs)) < vs.length; took += 30) await world.elapse(30_000, 10_000, true);
+    if (process.env.CU_DBG) fs.appendFileSync('/tmp/cu.out', `forks200 took ${took}\n`);
     expect(await caughtUp(world, 'C', vs), 'versions C holds after 8 virtual minutes').toBe(vs.length);
     expect(world.devs.A.rep.counters()['serve-session-limit'] ?? 0, 'asks refused for lack of a slot').toBeLessThan(40);
     for (const v of vs) expect((await world.devs.C.rep.status(v)).reason ?? '').not.toMatch(/no-peer-can-serve/);

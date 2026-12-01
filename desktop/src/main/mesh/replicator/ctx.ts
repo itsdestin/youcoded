@@ -1,4 +1,5 @@
 // Shared types and small helpers of the replicator parts (receive, serve, repair, forks), so each file takes ONE context object and none imports another's internals.
+import type { SendBudget } from '../send-budget';
 import { createHash } from 'node:crypto';
 import type { CborValue } from '../crypto/cbor';
 import type { ChatStore, Head } from '../store';
@@ -12,11 +13,13 @@ import type { AdvertisedState, WantBody } from './wire';
 import { reportFailure } from '../../report-failure';
 export interface ReplicatorLink {
   sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer }): boolean;
-  sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean }): Promise<{ counter: number }>;
+  sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean; urgent?: boolean }): Promise<{ counter: number }>;
   follow(group: string): void;
   unfollow(group: string): Promise<void>;
   sync(group: string): Promise<void>;
   retryPending(): void;
+  /** The connection's shared send budget (review 8). */
+  readonly budget: SendBudget;
 }
 
 export interface Clock { now(): number; setTimeout(fn: () => void, ms: number): { cancel(): void } }
@@ -38,7 +41,7 @@ export interface VersionStatus { state: VState; reason: string | null; lines: nu
 export interface PeerAck { holder: string; version: string; lines: number; hash: string; signature: string; round: number; receivedAt: number }
 
 interface PeerHead { lines: number; hash: string; state: AdvertisedState; at: number; /** came from an equal summary digest, which a hostile device can echo: never evidence for the writer's own gate (review 2, finding 1) */ echo?: boolean }
-export interface PeerInfo { /** When I last pushed my announcements to this peer after its heads, and the pace limiter for that push (review 7, finding 7). */ introPushAt: number | null; introPush: RateLimiter; /** Asks I send to this peer, paced so they are never dropped by its answer limit (review 7, finding 7). */ wantOut: RateLimiter; /** Asks I will answer from this peer (review 5, finding 1): bounded per instant of the clock, so a flood of asks is not a flood of answers. */ wantsIn: RateLimiter; /** Announcement requests I will send to this peer outside the per-period announcement budget. */ introOut: RateLimiter; hex: string; id: Buffer; lastSeen: number; heads: Map<string, PeerHead>; acks: Map<string, { lines: number; hash: string; sig: Buffer; at: number; round: number }>; /** when this peer last finished sending ALL its head pages in this process (null = not yet); the writer's start-up evidence (review 2, finding 1) */ headsComplete: number | null; /** pages of the list being received (review 3) */ pages: { of: number; seen: Set<number>; keys: Set<string> } | null; /** The versions in the peer's LAST COMPLETE heads list (review 7): what it lists NOW, not what it once claimed. */ listed: Set<string> | null; /** version hex -> when this peer's claim of more lines (or another chain value) was first heard; reset only by a batch from it (review 3, finding 6) */ claimSince: Map<string, number>; /** version hex -> when the claim was FIRST heard; ends only when this device's claim is backed by held lines (absolute cap, review 4, F3) */ claimFirst: Map<string, number>; /** when anything from this device was first heard in this process (the gate waits for its heads only for a bounded time, review 4, F4) */ heardAt: number; /** unknown-version intro requests sent in the current period (F6) */ introAsks: number; introPeriodStart: number; /** sum and heads frames of this peer that ask for work are answered at a bounded rate (F6) */ answers: RateLimiter }
+export interface PeerInfo { /** When I last pushed my announcements to this peer after its heads, and the pace limiter for that push (review 7, finding 7). */ introPushAt: number | null; /** Asks I send to this peer, paced so they are never dropped by its answer limit (review 7, finding 7). */ served: Array<{ t: number; bytes: number }>; /** Asks I will answer from this peer (review 5, finding 1): bounded per instant of the clock, so a flood of asks is not a flood of answers. */ wantsIn: RateLimiter; /** Announcement requests I will send to this peer outside the per-period announcement budget. */ introOut: RateLimiter; hex: string; id: Buffer; lastSeen: number; heads: Map<string, PeerHead>; acks: Map<string, { lines: number; hash: string; sig: Buffer; at: number; round: number }>; /** when this peer last finished sending ALL its head pages in this process (null = not yet); the writer's start-up evidence (review 2, finding 1) */ headsComplete: number | null; /** pages of the list being received (review 3) */ pages: { of: number; seen: Set<number>; keys: Set<string> } | null; /** The versions in the peer's LAST COMPLETE heads list (review 7): what it lists NOW, not what it once claimed. */ listed: Set<string> | null; /** version hex -> when this peer's claim of more lines (or another chain value) was first heard; reset only by a batch from it (review 3, finding 6) */ claimSince: Map<string, number>; /** version hex -> when the claim was FIRST heard; ends only when this device's claim is backed by held lines (absolute cap, review 4, F3) */ claimFirst: Map<string, number>; /** when anything from this device was first heard in this process (the gate waits for its heads only for a bounded time, review 4, F4) */ heardAt: number; /** unknown-version intro requests sent in the current period (F6) */ introAsks: number; introPeriodStart: number; /** sum and heads frames of this peer that ask for work are answered at a bounded rate (F6) */ answers: RateLimiter }
 
 /** The source of lines no peer holds (the writer's own chat file, via an adapter): `resupply(wire, from, to)` gives raw lines [from, to) or null. */
 export type SourceRefill = (wire: Buffer, from: number, to: number) => Promise<Buffer[] | null>;
@@ -111,7 +114,15 @@ export interface RepCtx {
   ids: IdMap;
   clock: Clock;
   setId: Buffer;
-  holds: RateLimiter;
+  /** This connection's send budget (the link's own): every message counts in it, bulk work waits for it (review 8). */
+  budget: SendBudget;
+  /** Asks sent and announcements pushed, each at most its share of the message budget, over all peers. */
+  askRate: RateLimiter;
+  /** Asks answered over all peers together (review 8). */
+  answerRate: RateLimiter;
+  introRate: RateLimiter;
+  /** The devices that asked me for lines in the last window (hex -> last ask), so the serving budget is shared by them. */
+  askers: Map<string, number>;
   /** Bytes of lines taken in this run per writer device (hex), and the most one writer may have (review 5, finding 6). */
   writerBytes: Map<string, number>;
   writerBytesBudget: number;

@@ -39,7 +39,7 @@ import { realFs, type Fs } from '../store/fsio';
 import { FrameReject, FrameWait, type LinkFrame } from '../link';
 import { noteFailure, type UnlistedCopy } from './ctx';
 import { reportFailure } from '../../report-failure';
-import { ByteBudget, CLAIM_ABSOLUTE_MS, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, INTRO_PERIOD_MS, WRITER_ALONE_MS, MAX_HOLDS_PER_SECOND, MAX_INTRO_ASKS_PER_PERIOD, MAX_PEER_HEADS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, WANTS_IN_PER_SECOND, WANTS_IN_BURST, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST, MAX_WRITER_BYTES, STALE_ASK_REPEAT_MS, INTRO_PUSH_PER_SECOND, INTRO_PUSH_GAP_MS, WANT_OUT_PER_SECOND, OWN_LINES_WAIT_MS, MAX_QUEUED_WANTS, MAX_QUEUED_PER_PEER, QUEUED_WANT_TTL_MS } from './budget';
+import { ByteBudget, CLAIM_ABSOLUTE_MS, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, INTRO_PERIOD_MS, WRITER_ALONE_MS, MAX_INTRO_ASKS_PER_PERIOD, MAX_PEER_HEADS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, WANTS_IN_PER_SECOND, WANTS_IN_BURST, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST, MAX_WRITER_BYTES, STALE_ASK_REPEAT_MS, INTRO_PUSH_PER_SECOND, INTRO_PUSH_GAP_MS, ASKS_PER_SECOND, ANSWERS_PER_SECOND, LIVE_PUSH_PER_SECOND, OWN_LINES_WAIT_MS, MAX_QUEUED_WANTS, MAX_QUEUED_PER_PEER, QUEUED_WANT_TTL_MS } from './budget';
 import { compareHeads, type HeadView, type MineAtTheirs } from './compare';
 import { chatGroup, hex8, realClock, repairFrom, type Clock, type PeerAck, type PeerInfo, type RepCtx, type ReplicatorLink, type SourceRefill, type VersionStatus, type VRun } from './ctx';
 import { InterimDirectory, type ReplicatorCrypto, type VersionDescriptor, type VersionDirectory } from './directory';
@@ -55,7 +55,6 @@ import { GROUP_LIVE, headMessage, headsBodyOf, introBodyOf, KIND_ACK, KIND_HEADS
 const HEADS_PER_PAGE = 500;
 const DEFAULT_DISCOVERY_MS = 60_000;
 const DEFAULT_STALL_MS = 20_000;
-const PUSH_RATE_PER_SECOND = 40;
 /** A peer whose last word is older than this is not chosen as a source (its heads may be long out of date). */
 const PEER_FRESH_MS = 10 * 60_000;
 /** A roster device counts as reachable for the writer gate when something from it arrived this recently. */
@@ -135,7 +134,7 @@ export class Replicator {
     const self = this;
     this.#ctx = {
       store: o.store, link: o.link, crypto: o.crypto, directory, heads: new SignedHeads(fs, o.dir), ids: new IdMap(probe), clock, setId: o.setId,
-      holds: new RateLimiter(MAX_HOLDS_PER_SECOND, () => clock.now()), pushRate: new RateLimiter(PUSH_RATE_PER_SECOND, () => clock.now()),
+      budget: o.link.budget, askRate: new RateLimiter(ASKS_PER_SECOND, () => clock.now()), answerRate: new RateLimiter(ANSWERS_PER_SECOND, () => clock.now(), 2 * ANSWERS_PER_SECOND), introRate: new RateLimiter(INTRO_PUSH_PER_SECOND, () => clock.now()), askers: new Map(), pushRate: new RateLimiter(LIVE_PUSH_PER_SECOND, () => clock.now(), 40),
       writerBytes: new Map(), writerBytesBudget: o.writerBytesBudget ?? MAX_WRITER_BYTES,
       readBytes: new ByteBudget(READ_BUFFER_BUDGET_BYTES), reassemblyBytes: new ByteBudget(REASSEMBLY_BUDGET_BYTES), sourceRefill: o.sourceRefill,
       peers: new Map(), runs: new Map(), counters: new Map(), reasm: new Map(), sessions: new Map(), serveQueue: [], serveLimits: { total: o.serveQueueLimits?.total ?? MAX_QUEUED_WANTS, perPeer: o.serveQueueLimits?.perPeer ?? MAX_QUEUED_PER_PEER, ttlMs: o.serveQueueLimits?.ttlMs ?? QUEUED_WANT_TTL_MS },
@@ -411,7 +410,7 @@ export class Replicator {
   private peerOf(id: Buffer): PeerInfo {
     const k = id.toString('hex');
     let p = this.#ctx.peers.get(k);
-    if (!p) { p = { hex: k, id, lastSeen: this.#ctx.clock.now(), heads: new Map(), acks: new Map(), headsComplete: null, pages: null, listed: null, claimSince: new Map(), claimFirst: new Map(), heardAt: this.#ctx.clock.now(), introAsks: 0, introPeriodStart: this.#ctx.clock.now(), answers: new RateLimiter(0.5, () => this.#ctx.clock.now(), 6), wantsIn: new RateLimiter(WANTS_IN_PER_SECOND, () => this.#ctx.clock.now(), WANTS_IN_BURST), introOut: new RateLimiter(INTRO_OUT_PER_SECOND, () => this.#ctx.clock.now(), INTRO_OUT_BURST), introPushAt: null, introPush: new RateLimiter(INTRO_PUSH_PER_SECOND, () => this.#ctx.clock.now(), INTRO_PUSH_PER_SECOND), wantOut: new RateLimiter(WANT_OUT_PER_SECOND, () => this.#ctx.clock.now(), WANT_OUT_PER_SECOND) }; this.#ctx.peers.set(k, p); }
+    if (!p) { p = { hex: k, id, lastSeen: this.#ctx.clock.now(), heads: new Map(), acks: new Map(), headsComplete: null, pages: null, listed: null, claimSince: new Map(), claimFirst: new Map(), heardAt: this.#ctx.clock.now(), introAsks: 0, introPeriodStart: this.#ctx.clock.now(), answers: new RateLimiter(0.5, () => this.#ctx.clock.now(), 6), wantsIn: new RateLimiter(WANTS_IN_PER_SECOND, () => this.#ctx.clock.now(), WANTS_IN_BURST), introOut: new RateLimiter(INTRO_OUT_PER_SECOND, () => this.#ctx.clock.now(), INTRO_OUT_BURST), introPushAt: null, served: [] }; this.#ctx.peers.set(k, p); }
     return p;
   }
 
@@ -729,8 +728,8 @@ export class Replicator {
     peer.introPushAt = now; this.#ctx.bump('intro-push-started');
     const step = (): void => {
       if (this.#stopped || this.#ctx.peers.get(peer.hex) !== peer) return;
-      while (todo.length > 0 && peer.introPush.take()) { const i = this.#directory.intro(todo.shift() as Buffer); if (i) { this.#ctx.sendLive(KIND_INTRO, introBodyOf(i), peer.id); this.#ctx.bump('intro-pushed'); } }
-      if (todo.length > 0) this.#ctx.clock.setTimeout(step, Math.max(50, peer.introPush.retryInMs));
+      while (todo.length > 0 && this.#ctx.introRate.take() && this.#ctx.budget.hasMessageRoom()) { const i = this.#directory.intro(todo.shift() as Buffer); if (i) { this.#ctx.sendLive(KIND_INTRO, introBodyOf(i), peer.id); this.#ctx.bump('intro-pushed'); } }
+      if (todo.length > 0) this.#ctx.clock.setTimeout(step, Math.max(50, this.#ctx.introRate.retryInMs, this.#ctx.budget.hasMessageRoom() ? 0 : this.#ctx.budget.retryInMs()));
       // WHY my heads follow the announcements: the peer ignored my earlier claims about versions it had not heard of (nothing is stored for an unannounced version), so once it knows them it must hear what I hold again,
       // or it waits for the next heads exchange (minutes) before it asks for a single line.
       else void this.sendHeads(peer, false).catch((e: unknown) => this.#fail({ what: 'tell a device what this device holds after announcing chats to it', cause: e, where: 'mesh.replicator' }));
@@ -786,8 +785,8 @@ export class Replicator {
       if (lastHave !== undefined && lastAt !== undefined && opts.haveLines <= lastHave && nowE - lastAt < WANT_GAP_MS) { this.#ctx.bump('want-held-back'); this.armWantRetry(wire, run, WANT_GAP_MS - (nowE - lastAt)); return; }
     }
     // WHY paced here (review 7, finding 7): a device learning of hundreds of chats at once asked for all of them in one instant; the peer answers only WANTS_IN_PER_SECOND (burst 250) and the rest waited for the
-    // stall timer, seconds each. Asks to one peer now leave at most WANT_OUT_PER_SECOND a second (under that limit), the rest a moment later, so none is dropped. (A confirmation request is not an ask for lines.)
-    if (!opts.solicit && !peer.wantOut.take()) { this.#ctx.bump('want-paced'); this.armWantRetry(wire, run, Math.max(50, peer.wantOut.retryInMs)); return; }
+    // stall timer, seconds each. Asks now leave at most ASKS_PER_SECOND a second over all peers, and only while the connection's shared send budget has room (review 8), the rest a moment later, so none is dropped. (A confirmation request is not an ask for lines.)
+    if (!opts.solicit && !(this.#ctx.budget.hasMessageRoom() && this.#ctx.askRate.take())) { this.#ctx.bump('want-paced'); this.armWantRetry(wire, run, Math.max(50, this.#ctx.askRate.retryInMs, this.#ctx.budget.hasMessageRoom() ? 0 : this.#ctx.budget.retryInMs())); return; }
     const head = await this.#o.store.head(v.local);
     let have = opts.haveLines ?? (repairFrom(head) ?? head.lines);
     let hash: string | null = null;

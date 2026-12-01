@@ -5,7 +5,7 @@ import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { compareHeads, type HeadView } from './compare';
-import { ByteBudget, RateLimiter, MAX_HOLDS_PER_SECOND } from './budget';
+import { ByteBudget, RateLimiter, LIVE_PUSH_PER_SECOND } from './budget';
 import { IdMap, incarnationId, MAX_INCARNATIONS, type Probe } from './idmap';
 import { SignedHeads, RECORD_BYTES, THIN_AT, UNKNOWN_SPAN, type Point } from './signed-heads';
 import { LegacyDirectory } from '../../../../tests/mesh/legacy-directory';
@@ -55,12 +55,12 @@ describe('budgets', () => {
     expect(() => b.give(1)).toThrow(); expect(() => b.take(-1)).toThrow();
   });
   it('the rate limiter allows a burst then one per interval on the given clock', () => {
-    let t = 0; const r = new RateLimiter(MAX_HOLDS_PER_SECOND, () => t);
-    for (let i = 0; i < MAX_HOLDS_PER_SECOND; i++) expect(r.take()).toBe(true);
+    let t = 0; const r = new RateLimiter(LIVE_PUSH_PER_SECOND, () => t);
+    for (let i = 0; i < LIVE_PUSH_PER_SECOND; i++) expect(r.take()).toBe(true);
     expect(r.take()).toBe(false);
     expect(r.retryInMs).toBeGreaterThan(0);
     t += r.retryInMs; expect(r.take()).toBe(true);
-    t += 10_000; for (let i = 0; i < MAX_HOLDS_PER_SECOND; i++) expect(r.take()).toBe(true); expect(r.take()).toBe(false); // never more than a burst
+    t += 10_000; for (let i = 0; i < LIVE_PUSH_PER_SECOND; i++) expect(r.take()).toBe(true); expect(r.take()).toBe(false); // never more than a burst
   });
 });
 
