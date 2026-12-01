@@ -39,6 +39,7 @@ function rng(seed: number): () => number {
 }
 
 /** The most live frames one device may pass at a single instant of the virtual clock before the run calls it a loop (ordinary runs: at most 52 in 240 seeds; the review-5 loop: 900 and rising). */
+/** (scaled by the number of peers in a seed: a device that announces to fifteen peers at once passes fifteen times the frames of one that has two, review 7) */
 export const MAX_FRAMES_AT_ONE_INSTANT = 400;
 
 export interface SeedReport { seed: number; ops: Record<string, number>; excuses: string[]; steps: number }
@@ -120,7 +121,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
     };
     for (let s = 0; s < steps; s++) {
       // WHY (review 5, finding 1): a peer-driven loop shows as many live frames from one device at ONE instant of the virtual clock; ordinary bursts are dozens. Checked after every step so the failing step is named.
-      { const wi = world.worstInstant(); if (process.env.MESH_REPLICATOR_WORST) fs.appendFileSync(process.env.MESH_REPLICATOR_WORST, `${wi.n}\n`); if (wi.n > MAX_FRAMES_AT_ONE_INSTANT) fail(`device ${wi.dev} passed ${wi.n} live frames at one instant of virtual time (a loop driven by a peer)`); }
+      { const wi = world.worstInstant(); if (process.env.MESH_REPLICATOR_WORST) fs.appendFileSync(process.env.MESH_REPLICATOR_WORST, `${wi.n}\n`); if (wi.n > MAX_FRAMES_AT_ONE_INSTANT * Math.max(1, (NAMES.length - 1) / 2)) fail(`device ${wi.dev} passed ${wi.n} live frames at one instant of virtual time (a loop driven by a peer)`); }
       if (process.env.MESH_REPLICATOR_FAILTRACE) {
         const parts: string[] = [];
         for (const n of NAMES) for (const wv of world.devs[n].rep.versions()) { const lc = await world.localOf(n, wv); const hh = lc ? await world.devs[n].store.head(lc).catch(() => null) : null; const dd = world.devs[n].rep.describe(wv); parts.push(`${n}:${wv.toString('hex').slice(0, 4)}${dd?.parent ? '<' + dd.parent.toString('hex').slice(0, 4) : ''}=${hh?.lines ?? '-'}${(await world.devs[n].rep.status(wv)).state.slice(0, 4)}`); }
@@ -559,7 +560,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
       if (have < a.lines && st.state === 'in-sync') fail(`${a.holder} acknowledged ${a.lines} lines of ${a.v.toString('hex').slice(0, 6)}, holds ${have} and says in-sync (P3)`);
     }
     return { seed, ops, excuses, steps };
-    } catch (e) { if (e instanceof Error && !e.message.startsWith('replicator fuzz seed')) throw new Error(`replicator fuzz seed ${seed}: ${e.message} [ops: ${trace.join(',')}]`, { cause: e }); throw e; }
+    } catch (e) { if (e instanceof Error && !e.message.startsWith('replicator fuzz seed')) throw new Error(`replicator fuzz seed ${seed}: ${e.message}${(e.stack ?? '').match(/replicator-model\.ts:\d+/g)?.slice(0, 2).map((x) => ` at ${x}`).join('') ?? ''} [ops: ${trace.join(',')}]`, { cause: e }); throw e; }
   } finally {
     for (const s of snaps.values()) fs.rmSync(s.dir, { recursive: true, force: true });
     // (the profile snapshots of the writer and the whole-folder snapshots were left in the temp folder after every seed; thousands of them, some holding a 17 MiB line each)

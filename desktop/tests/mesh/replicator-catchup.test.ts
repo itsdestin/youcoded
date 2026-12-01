@@ -42,6 +42,6 @@ describe('a device that lost everything catches up on many tiny chats', () => {
     const r = await run(300, 2); expect(r.all, 'every chat complete').toBe(true); expect(r.virtualSeconds).toBeLessThanOrEqual(40);
   }, 1_800_000);
   it.skipIf(!process.env.MESH_REPLICATOR_BIG)('1,000 chats within well under 5 virtual minutes, with and without two hostile devices (MESH_REPLICATOR_BIG=1; about 10 minutes of real time)', async () => {
-    for (const h of [0, 2]) { const r = await run(1000, h); expect(r.all, `every chat complete (hostile ${h})`).toBe(true); expect(r.virtualSeconds, `virtual seconds (hostile ${h})`).toBeLessThanOrEqual(120); await w?.stopAll(); w?.cleanup(); w = null; }
+    for (const h of [0, 2]) { const r = await run(1000, h); if (process.env.MESH_REPLICATOR_BIG_OUT) fs.appendFileSync(process.env.MESH_REPLICATOR_BIG_OUT, `1000 chats, hostile ${h}: ${r.virtualSeconds} virtual seconds, complete ${r.all}\n`); expect(r.all, `every chat complete (hostile ${h})`).toBe(true); expect(r.virtualSeconds, `virtual seconds (hostile ${h})`).toBeLessThanOrEqual(120); await w?.stopAll(); w?.cleanup(); w = null; }
   }, 7_200_000);
 });
