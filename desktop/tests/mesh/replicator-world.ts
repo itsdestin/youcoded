@@ -65,6 +65,8 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
   const dirs = Object.fromEntries(names.map((n) => [n, tmp(`rep-${n}-`)]));
   const devs: Record<string, WDev> = {};
   const saves = Object.fromEntries(names.map((n) => [n, { n: 0 }]));
+  // WHY (review 7): the settle limit is a REAL-time gate (progress is judged on state); a set of eight or sixteen devices does proportionally more real work per virtual step, and a loaded machine ran 8-device seeds over 20 s
+  const SETTLE_MS = names.length > 3 ? 60_000 : 20_000;
   const instantWorst = { n: 0, dev: '', at: 0 }; const perDevWorst = new Map<string, number>();
 
   async function make(n: string, storeFs?: Fs, start = true): Promise<WDev> {
@@ -122,7 +124,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
     /** The same for one device (a test whose hostile device is the one flooding asks about the others). */
     worstInstantOf: (dev: string): number => perDevWorst.get(dev) ?? 0,
     /** Wait until nothing changes any more (all queues empty, no frame in flight): the "settle" for the negative. Time is real but only gates the check; progress is judged on state. */
-    async settle(maxMs = 20_000, pollMs = 15, rounds = 4): Promise<void> {
+    async settle(maxMs = SETTLE_MS, pollMs = 15, rounds = 4): Promise<void> {
       const t0 = Date.now(); let last = ''; let same = 0;
       while (Date.now() - t0 < maxMs) {
         for (const n of names) await devs[n].rep.idle();
@@ -135,7 +137,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
     },
     /** Advance the virtual clock in steps, settling in between (so timers and frames interleave the way they would). */
     async elapse(ms: number, step = 5_000, fast = false): Promise<void> {
-      for (let t = 0; t < ms; t += step) { await clock.advance(Math.min(step, ms - t)); await (fast ? world.settle(20_000, 4, 3) : world.settle()); }
+      for (let t = 0; t < ms; t += step) { await clock.advance(Math.min(step, ms - t)); await (fast ? world.settle(SETTLE_MS, 4, 3) : world.settle(SETTLE_MS)); }
     },
     /** An append as an adapter does it: the expected head is the writer's own current head unless the test names another (the product API requires it, review 3, finding 7). */
     async append(n: string, v: Buffer, ls: Buffer[], expected?: { lines: number; hash: string }): ReturnType<Replicator['appendLocal']> {
