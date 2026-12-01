@@ -13,7 +13,6 @@ import { returnToApp } from './headless/host-bridge';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { generateText } from 'ai';
 import { hasRealTitle } from '../shared/session-title';
 import type { SessionProvider } from '../shared/types';
 import { isLocalEndpoint, type ModelBinding } from '../shared/provider-types';
@@ -618,6 +617,8 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     // path, which is why nothing is caught here.
     generate: async (binding: ModelBinding, prompt: string) => {
       const model = await providerRegistry.languageModel(binding);
+      // WHY (launch speed, 2026-12-01): `ai` loads here on the first naming call, not at app start.
+      const { generateText } = await import('ai');
       const { text } = await generateText({ model, prompt, abortSignal: AbortSignal.timeout(15_000) });
       return text;
     },
