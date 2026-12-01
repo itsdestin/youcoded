@@ -99,6 +99,8 @@ export const ASKS_PER_SECOND = 0.2 * perSecond(RELAY_MAX_MESSAGES);
 export const INTRO_PUSH_PER_SECOND = 0.2 * perSecond(RELAY_MAX_MESSAGES);
 /** Asks I will answer from ONE peer (an honest asker sends at most ASKS_PER_SECOND), and from ALL peers together (20% of the message share): a hostile device's asks cannot use up the messages of the connection (review 8, finding 2). */
 export const ANSWERS_PER_SECOND = 0.2 * perSecond(RELAY_MAX_MESSAGES);
+/** The first asks and pushes of a burst go out at once (a device that has just learned of a handful of chats does not wait a second for each): this many, then the per-second rate above. */
+export const BULK_BURST = 20;
 /** The least gap between two announcement pushes to one peer. */
 export const INTRO_PUSH_GAP_MS = 30_000;
 /** A writer's live push of new lines: at most the device's hold share a second (frames of live lines also go ahead of bulk frames in the link's outbox). */

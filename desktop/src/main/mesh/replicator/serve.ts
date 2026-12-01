@@ -90,7 +90,7 @@ async function sendBatch(ctx: RepCtx, wire: Buffer, chatId: string, to: Buffer |
 function takeAnswer(ctx: RepCtx, peer: PeerInfo): boolean {
   const now = ctx.clock.now();
   for (const [k, t] of ctx.askers) if (now - t >= SERVE_WINDOW_MS) ctx.askers.delete(k);
-  const share = Math.max(1, ctx.askers.size); const rate = ANSWERS_PER_SECOND / share; const cap = Math.max(2, 2 * rate);
+  const share = Math.max(1, ctx.askers.size); const rate = ANSWERS_PER_SECOND / share; const cap = Math.max(8, 4 * rate);
   peer.ansTokens = Math.min(cap, peer.ansTokens + (peer.ansAt === 0 ? 0 : ((now - peer.ansAt) / 1000) * rate)); peer.ansAt = now;
   if (peer.ansTokens < 1) return false;
   peer.ansTokens -= 1; return true;
