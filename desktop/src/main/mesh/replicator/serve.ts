@@ -130,6 +130,9 @@ export async function onWant(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue
     }
     const key = keyOf(peer.hex, wire);
     const old = ctx.sessions.get(key);
+    // WHY a repeat of the ask is not served while the first is still being SENT (review 8): at the relay's rates a big line takes seconds to send, longer than the asker's stall timer, and the asker asked again; the new
+    // session sent its parts of the same line into the same stream, the asker saw part 0, part 1, part 0, ... (hundreds of `part-out-of-order`), and neither finished.
+    if (old?.pumping) { ctx.bump('serve-repeat-ask-while-sending'); return; }
     if (!old && !admit(ctx, peer, w, fromQueue)) return;
     old?.timer?.cancel();
     const s: ServeSession = { cover: w.cover, peer: peer.hex, wire, next: w.haveLines, acked: w.haveLines, through, inFlight: [], lastProgress: ctx.clock.now(), timer: null, pumping: false };

@@ -2,6 +2,7 @@
 import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
+import { chatGroup } from '../../src/main/mesh/replicator/ctx';
 import { repWorld, wireId, lineSet, type World } from './replicator-world';
 import { GROUP_LIVE, KIND_HEADS, KIND_WANT, headsBodyOf, wantBodyOf } from '../../src/main/mesh/replicator/wire';
 
@@ -138,4 +139,17 @@ describe('the relay\'s limits hold under the things that used to break them', ()
     expect((world.devs.A.rep.counters()['intro-push-started'] ?? 0) - startsBefore, 'pushes started by sixty triggers in sixty seconds (each announcement is queued once per window)').toBeLessThanOrEqual(4);
     expect(peak, 'the most messages A had used in one window while it was being triggered (its share is 150)').toBeLessThanOrEqual(90);
   }, 3_600_000);
+  it('an ask repeated while the first one is still being SENT does not start a second stream of the same big line (the asker would see part 0, part 1, part 0 ... and neither would finish)', async () => {
+    w = await repWorld(['A', 'D'], { discoveryMs: 600_000 }); const world = w; const V = wireId('big-line'); const group = chatGroup(world.setId, 'synthetic:big-line');
+    world.devs.D.carrier.setOnline(false);
+    await world.create('A', V, { chatId: 'synthetic:big-line' }); await world.append('A', V, [Buffer.concat([Buffer.from('{"type":"user","message":{"content":"'), Buffer.alloc(3 * 1024 * 1024, 0x62), Buffer.from('"}}\n')])]);
+    world.hub.releaseThrough(group, 1_000_000);                                                    // nothing waits at the relay: D can only ask A
+    // A's link sends slowly (each part takes a long time to get its hold), longer than D's stall timer
+    const link = world.devs.A.link as unknown as { sendDurable: (a: unknown) => Promise<{ counter: number }> }; const real = link.sendDurable.bind(link);
+    link.sendDurable = async (a: unknown) => { await new Promise<void>((r) => { world.clock.setTimeout(() => r(), 6_000); }); return real(a); };
+    world.devs.D.carrier.setOnline(true);
+    for (let t = 0; t < 40; t++) { await world.clock.advance(3000); await world.settle(300_000, 15, 3); if ((await world.heads('D', V)).lines === 1) break; }
+    expect((await world.heads('D', V)).lines, 'the big line arrived whole').toBe(1);
+    expect(world.devs.A.rep.counters()['serve-repeat-ask-while-sending'] ?? 0, 'D asked again while A was still sending').toBeGreaterThan(0);
+  }, 1_800_000);
 });
