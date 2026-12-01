@@ -160,19 +160,25 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
     /** `localOf` that must exist. */
     async local(n: string, v: Buffer): Promise<Buffer> { const l = await world.localOf(n, v); if (!l) throw new Error(`${n} holds no copy of the version${process.env.MESH_REPLICATOR_STACK ? " " + (new Error().stack ?? "").split("\n").slice(2, 5).join(" | ") : ""}`); return l; },
     async heads(n: string, v: Buffer): Promise<{ lines: number; hash: string; conv: string }> {
-      const local = await world.localOf(n, v);
-      if (!local) return { lines: 0, hash: '', conv: '' };
-      const h = await devs[n].store.head(local);
-      return { lines: h.lines, hash: h.hash, conv: h.conversationHash };
+      // WHY retried (review 7; the `damaged: <id>-1` family): the copy the lookup found can be retired by the replicator before the read; the next lookup finds the new one
+      for (let k = 0; ; k++) {
+        const local = await world.localOf(n, v);
+        if (!local) return { lines: 0, hash: '', conv: '' };
+        try { const h = await devs[n].store.head(local); return { lines: h.lines, hash: h.hash, conv: h.conversationHash }; } catch (e) { if ((e as { code?: string })?.code !== 'damaged' || k >= 5) throw e; await new Promise((r) => setTimeout(r, 20)); }
+      }
     },
     /** Every line of version `v` on device `n` (current incarnation). */
     async readAll(n: string, v: Buffer): Promise<Buffer[]> {
-      const local = await world.localOf(n, v);
-      if (!local) return [];
-      const h = await devs[n].store.head(local);
-      if (h.lines === 0) return [];
-      const r = await devs[n].store.read(local, 0, 0, h.lines);
-      return r === 'evicted' ? [] : r;
+      for (let k = 0; ; k++) {                                    // (retried for the same reason as `heads`)
+        const local = await world.localOf(n, v);
+        if (!local) return [];
+        try {
+          const h = await devs[n].store.head(local);
+          if (h.lines === 0) return [];
+          const r = await devs[n].store.read(local, 0, 0, h.lines);
+          return r === 'evicted' ? [] : r;
+        } catch (e) { if ((e as { code?: string })?.code !== 'damaged' || k >= 5) throw e; await new Promise((r) => setTimeout(r, 20)); }
+      }
     },
     /** Take a device down and bring it up again over the same folder (its store reopened with the real file system). */
     async restart(n: string, opts: { graceful?: boolean; start?: boolean; fs?: Fs } = {}): Promise<WDev> {
