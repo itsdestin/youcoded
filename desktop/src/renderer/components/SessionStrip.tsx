@@ -355,10 +355,6 @@ function blankDragImage(): HTMLCanvasElement {
 
 // WHY: the close "x" takes no room until its row is hovered, then widens in and the row slides over (Destin, 2026-10-30: a reserved empty gap read as a ragged edge); touch screens can't hover, so there it always shows, like ProjectSwitcher's remove button.
 const CLOSE_X_CLASS = 'shrink-0 h-5 w-0 opacity-0 overflow-hidden flex items-center justify-center rounded-sm text-fg-faint hover:text-red-400 hover:bg-inset transition-[width,opacity] duration-150 motion-reduce:transition-none group-hover/row:w-5 group-hover/row:opacity-100 group-focus-within/row:w-5 group-focus-within/row:opacity-100 pointer-coarse:w-5 pointer-coarse:opacity-100';
-/** The session menu's one warm-up draw: this long after the chats first appear (then when the app is idle), held this long. */
-export const MENU_WARMUP_DELAY_MS = 4000;
-export const MENU_WARMUP_HOLD_MS = 400;
-
 export default function SessionStrip({
   sessions: sourceSessions, activeSessionId, onSelectSession: selectSession,
   onCreateSession, onCloseSession, sessionStatuses,
@@ -417,44 +413,6 @@ export default function SessionStrip({
   hoveredRef.current = hoveredId;
   const enterTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  // ── Warm-up draw of the session menu ──
-  // WHY (desktop lane, 2026-11-30): the menu's FIRST open after launch took ~170 ms from letting go of the button, later
-  // opens ~35 ms. The difference was one-time setup in the graphics process (~130 ms of GPU work on the first open,
-  // ~35 ms after): drawing the blurred glass panel and its text for the first time. So the menu is drawn once, invisibly
-  // (opacity 0.001, no pointer, hidden from screen readers), a few seconds after the chats first appear and while the
-  // app is idle, then removed. The person's first open then costs what every later one does. Look and behaviour are
-  // unchanged (Destin, 2026-11-30: "optimise without changing the look"). Once per window; skipped while hidden,
-  // since a hidden window draws nothing; never while the menu is really open.
-  const [menuWarming, setMenuWarming] = useState(false);
-  const menuWarmed = useRef(false);
-  const hasSessions = sessions.length > 0;
-  useEffect(() => {
-    if (menuWarmed.current || !hasSessions) return;
-    let idle: number | null = null;
-    const go = () => {
-      if (menuWarmed.current || document.visibilityState !== 'visible') return;
-      menuWarmed.current = true;
-      setMenuWarming(true);
-    };
-    const timer = setTimeout(() => {
-      const ric = (window as any).requestIdleCallback as ((cb: () => void, o?: { timeout: number }) => number) | undefined;
-      if (ric) idle = ric(go, { timeout: 2000 }); else go();
-    }, MENU_WARMUP_DELAY_MS);
-    const onVis = () => { if (document.visibilityState === 'visible') go(); };
-    document.addEventListener('visibilitychange', onVis);
-    return () => {
-      clearTimeout(timer);
-      if (idle !== null) (window as any).cancelIdleCallback?.(idle);
-      document.removeEventListener('visibilitychange', onVis);
-    };
-  }, [hasSessions]);
-  useEffect(() => {
-    if (!menuWarming) return;
-    // Long enough for the frame carrying the panel to be drawn by the graphics process.
-    const t = setTimeout(() => setMenuWarming(false), MENU_WARMUP_HOLD_MS);
-    return () => clearTimeout(t);
-  }, [menuWarming]);
-  const menuWarmOnly = menuWarming && !menuOpen;
   const [shiftNavIdx, setShiftNavIdx] = useState<number>(-1);
   const shiftNavActive = useRef(false);
   // Photo-only build: `shoot` opens the list, or the Shift-hold switcher (the same list, Shift-navigation armed).
@@ -2315,11 +2273,9 @@ export default function SessionStrip({
       </div>
 
       {/* ── Dropdown menu (portal — escapes overflow-hidden + backdrop-filter) ── */}
-      {(menuOpen || menuWarmOnly) && createPortal(
+      {menuOpen && createPortal(
         <div
           ref={dropdownRef}
-          data-warmup={menuWarmOnly ? '' : undefined}
-          aria-hidden={menuWarmOnly || undefined}
           // P-8 (2026-08-28): w-72 was too narrow for a name and its project side by
           // side; 24rem fits both, 88vw keeps it inside a phone. session-menu: class
           // hook only, for the 'float' chrome style's matching surface (float-chrome.css).
@@ -2353,13 +2309,10 @@ export default function SessionStrip({
                 ? Math.min(Math.max(0, pillCenter - halfDropdown), window.innerWidth - halfDropdown * 2)
                 : `calc(50% - ${halfDropdown}px)`,
               animation: 'dropdown-in 120ms var(--ease-out) both',
-              // The warm-up draw (see menuWarming): drawn, but neither seen nor reachable. No entrance animation, which
-              // would set the opacity itself; a real open during the warm-up drops these and plays the entrance.
-              ...(menuWarmOnly ? { opacity: 0.001, pointerEvents: 'none' as const, animation: 'none' } : {}),
             };
           })()}
         >
-          {!menuWarmOnly && <ScreenMark name="chat/sessions" />}
+          <ScreenMark name="chat/sessions" />
           {shiftNavActive.current && <ScreenMark name="chat/switcher" />}
           {/* Android only ever has one window, so the "in this window" scoping label is meaningless there */}
           {sessions.length > 0 && !isAndroid() && (
