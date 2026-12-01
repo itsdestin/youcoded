@@ -18,8 +18,8 @@ export const REASSEMBLY_IDLE_MS = 30_000;
 /** A version-queue step that has not finished after this long is reported blocked (F8). */
 export const QUEUE_STEP_LIMIT_MS = 120_000;
 export const REASSEMBLY_BUDGET_BYTES = 64 * 1024 * 1024;
-/** The relay allows 100 holds a second per device (RATE_MAX_HOLDS); the replicator stays far under it so control traffic always has room. */
-export const MAX_HOLDS_PER_SECOND = 30;
+/** The relay allows 100 holds a second per device (RATE_MAX_HOLDS); the replicator takes at most 60 so control traffic always has room (it was 6: a late joiner then got one tiny chat every few seconds, review 7). */
+export const MAX_HOLDS_PER_SECOND = 60;
 
 /** A pool of bytes. `take` is all-or-nothing; `give` returns what was taken. Going below zero or above the ceiling is a programming error and throws. */
 export class ByteBudget {

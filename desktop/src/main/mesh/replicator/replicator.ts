@@ -729,6 +729,9 @@ export class Replicator {
       if (this.#stopped || this.#ctx.peers.get(peer.hex) !== peer) return;
       while (todo.length > 0 && peer.introPush.take()) { const i = this.#directory.intro(todo.shift() as Buffer); if (i) { this.#ctx.sendLive(KIND_INTRO, introBodyOf(i), peer.id); this.#ctx.bump('intro-pushed'); } }
       if (todo.length > 0) this.#ctx.clock.setTimeout(step, Math.max(50, peer.introPush.retryInMs));
+      // WHY my heads follow the announcements: the peer ignored my earlier claims about versions it had not heard of (nothing is stored for an unannounced version), so once it knows them it must hear what I hold again,
+      // or it waits for the next heads exchange (minutes) before it asks for a single line.
+      else void this.sendHeads(peer, false).catch((e: unknown) => this.#fail({ what: 'tell a device what this device holds after announcing chats to it', cause: e, where: 'mesh.replicator' }));
     };
     step();
   }

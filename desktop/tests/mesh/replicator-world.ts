@@ -60,7 +60,8 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
   const first = ids[names[0]];
   const setId = setIdFor(first.signKey);
   const entries = [makeGenesisEntry(first, names[0], 'linux', 1)];
-  for (const n of names.slice(1)) entries.push(makeAddEntry(first, { name: n, platform: 'linux', signKey: ids[n].signKey, agreeKey: ids[n].agreeKey }, seenForNextEntry(entries, first.deviceId), 2));
+  // WHY (review 7): one signer may admit at most 4 devices (MAX_ADMISSIONS_PER_SIGNER), so device i is admitted by device floor((i-1)/4): sets of up to 16 devices (the set limit) can be built
+  names.slice(1).forEach((n, k) => { const sg = ids[names[Math.floor(k / 4)]]; entries.push(makeAddEntry(sg, { name: n, platform: 'linux', signKey: ids[n].signKey, agreeKey: ids[n].agreeKey }, seenForNextEntry(entries, sg.deviceId), 2)); });
   const dirs = Object.fromEntries(names.map((n) => [n, tmp(`rep-${n}-`)]));
   const devs: Record<string, WDev> = {};
   const saves = Object.fromEntries(names.map((n) => [n, { n: 0 }]));

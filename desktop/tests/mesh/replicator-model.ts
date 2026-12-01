@@ -42,10 +42,13 @@ function rng(seed: number): () => number {
 export const MAX_FRAMES_AT_ONE_INSTANT = 400;
 
 export interface SeedReport { seed: number; ops: Record<string, number>; excuses: string[]; steps: number }
-const NAMES = ['A', 'B', 'C'];
+const LETTERS = 'ABCDEFGHIJKLMNOP'.split('');
+/** The devices of one seed (review 7): three as before; every 20th seed (5%) has eight, every 100th (1%) has sixteen, the set limit. The extra devices are honest copies; any device may also be the one forging and flooding. */
+const namesFor = (seed: number): string[] => LETTERS.slice(0, seed % 100 === 17 ? 16 : seed % 20 === 3 ? 8 : 3);
 
 export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
   const rand = rng(seed);
+  const NAMES = namesFor(seed);
   const pick = <T>(xs: readonly T[]): T => xs[Math.floor(rand() * xs.length)];
   const world = await repWorld(NAMES, { discoveryMs: 20_000, stallMs: 8_000, scrubEveryMs: 60_000, bound: true });
   const told = new Set<string>(); const toldBy = new Map<string, string>(); // the ledger: every line the adapter was told `saved` for, and the chat it was told for
