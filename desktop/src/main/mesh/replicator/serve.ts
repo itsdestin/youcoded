@@ -237,10 +237,8 @@ async function pump(ctx: RepCtx, key: string): Promise<void> {
       try { await sendBatch(ctx, s.wire, batch.v.desc.chatId, peer.id, from, batch.r); } catch (e) {
         releaseSession(ctx, key); noteFailure(ctx, { what: 'send chat lines to another device', cause: e, where: 'mesh.replicator' }); return;
       } finally { ctx.readBytes.give(bytes); }
-      // WHY the slot is freed when the LAST batch has been SENT, not when it is acknowledged (kept in review 8 because the per-asker budget above makes it harmless): a tiny chat is one batch and its slot sat idle
-      // for a round trip, and a device that never acknowledges held a slot until the stall timer, so two such devices held every slot and an honest asker waited behind them. What an asker may take is bounded by its
-      // own share of the window now, so nothing is gained by holding a slot; the batch is durable and the asker's stall timer asks again if it never arrives (a new session then); a late ack is recorded without a session.
-      if (ctx.sessions.get(key) === s && s.next >= s.through) { s.timer?.cancel(); releaseSession(ctx, key); return; }
+      // (review 8: a slot is freed at the ACK again, as before review 7. Freeing it at the last batch SENT was kept only if a test pinned it and the per-asker budget made it harmless; no test could tell the two apart,
+      // and at the rates the relay allows (a few chats a second) a slot is never the limit, so the simpler rule, which also holds a slot against an unacknowledging device, stands.)
     }
   } finally { s.pumping = false; }
 }
