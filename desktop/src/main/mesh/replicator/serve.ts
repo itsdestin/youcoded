@@ -129,9 +129,6 @@ export async function onWant(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue
 //   * a want that finds no slot WAITS in a bounded queue (per peer and in all) instead of being refused: the asker is never told `unavailable` for a device that is merely busy (so `stuck(no-peer-can-serve)` means what it says);
 //   * a freed slot goes to the waiting peer with the fewest sessions (first come first served among equals);
 //   * while another device waits, a device may hold only its share (slots divided by the devices that hold or wait, at least one); a device past its share while one under its share waits loses its oldest session, which it can ask for again.
-const MAX_QUEUED_WANTS = 4096;
-const MAX_QUEUED_PER_PEER = 512;
-const QUEUED_WANT_TTL_MS = 120_000;
 const starting = new WeakMap<RepCtx, number>();
 const sessionsOf = (ctx: RepCtx, peer: string): number => { let n = 0; for (const x of ctx.sessions.values()) if (x.peer === peer) n++; return n; };
 function shareOf(ctx: RepCtx, peer: string): number {
@@ -150,7 +147,7 @@ function admit(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue: boolean): bo
   // which already gives the first free slot to the waiting peer with the fewest sessions)
   const k = `${peer.hex}/${w.version.toString('hex')}`; const have = ctx.serveQueue.findIndex((q) => `${q.peer.hex}/${q.w.version.toString('hex')}` === k);
   if (have >= 0) { ctx.serveQueue[have] = { peer, w, at: ctx.clock.now() }; return false; }              // the same ask again: refreshed, not doubled
-  if (ctx.serveQueue.length >= MAX_QUEUED_WANTS || ctx.serveQueue.filter((q) => q.peer.hex === peer.hex).length >= MAX_QUEUED_PER_PEER) { ctx.bump('serve-queue-full'); sendNak(ctx, peer, w.version, w.haveLines, 'unavailable'); return false; }
+  if (ctx.serveQueue.length >= ctx.serveLimits.total || ctx.serveQueue.filter((q) => q.peer.hex === peer.hex).length >= ctx.serveLimits.perPeer) { ctx.bump('serve-queue-full'); ctx.bump(ctx.serveQueue.length >= ctx.serveLimits.total ? 'serve-queue-full-total' : 'serve-queue-full-peer'); sendNak(ctx, peer, w.version, w.haveLines, 'unavailable'); return false; }
   ctx.serveQueue.push({ peer, w, at: ctx.clock.now() }); ctx.bump('serve-queued');
   return false;
 }
@@ -158,7 +155,7 @@ function admit(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue: boolean): bo
 function releaseSession(ctx: RepCtx, key: string): void { ctx.sessions.delete(key); serveNext(ctx); }
 function serveNext(ctx: RepCtx): void {
   const now = ctx.clock.now();
-  ctx.serveQueue = ctx.serveQueue.filter((q) => now - q.at <= QUEUED_WANT_TTL_MS);
+  { const kept = ctx.serveQueue.filter((q) => now - q.at <= ctx.serveLimits.ttlMs); if (kept.length < ctx.serveQueue.length) ctx.bump('serve-queue-expired'); ctx.serveQueue = kept; }
   while (ctx.serveQueue.length > 0 && ctx.sessions.size + (starting.get(ctx) ?? 0) < MAX_SESSIONS) {
     let best = -1; let bestN = Infinity;
     for (let i = 0; i < ctx.serveQueue.length; i++) {

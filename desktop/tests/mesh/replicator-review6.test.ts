@@ -66,6 +66,14 @@ describe('a writer whose own record is ahead of its restored store', () => {
     expect(later.reason ?? '').toMatch(/own-newer-lines-missing.*not heard from: /);
     await expect(world.append('A', V, lineSet(1, 'z', 3))).rejects.toThrow(/writer-behind-own-signed-head/);
   }, 900_000);
+  it('a device that claims to hold the missing lines keeps it at `refilling` and is named as the holder: stuck is never raised while someone says it holds them', async () => {
+    const { world, V } = await build(true, true);
+    world.devs.C.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to: world.ids.A.deviceId, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: V, lines: 9, hash: randomBytes(32), conversationHash: randomBytes(32), stamp: 1, state: 'ok' }] }) });
+    await world.elapse(OWN_LINES_WAIT_MS + 60_000, 30_000, true);
+    const st = await world.devs.A.rep.status(V);
+    expect(st.state, 'someone claims to hold the lines: not stuck, even after the wait').not.toBe('stuck');
+    expect(st.reason ?? '').toMatch(/held by /);
+  }, 900_000);
   it('a device that sends part of its heads and never the rest keeps it at `refilling` only until the same wait, then `stuck`, named', async () => {
     const { world, V } = await build(true, true);
     // C is paired and "connected": it sends page 0 of 2 of its heads, and never page 1
@@ -135,4 +143,33 @@ describe('the byte budget for what another device writes here', () => {
     const dbg = JSON.stringify(world.devs.B.rep.counters()) + JSON.stringify(await world.devs.B.rep.status(V));
     expect((await world.heads('B', V)).lines, 'no fresh budget after the restart ' + dbg).toBe(held);
   }, 900_000);
+});
+
+describe('the serve queue keeps its bounds', () => {
+  // WHY the limits are small here: the real ones (4096 in all, 512 per device, 2 minutes) need thousands of chats to reach; the bounds are options of the replicator so a test can reach them with a handful.
+  const build = async (limits: { total: number; perPeer: number; ttlMs: number }): Promise<{ world: World; vs: Buffer[]; ask: (from: string, i: number) => void }> => {
+    w = await repWorld(['A', 'X', 'Y'], { discoveryMs: 600_000, serveQueueLimits: limits }); const world = w;
+    for (const h of ['X', 'Y']) world.devs[h].rep.stop();                                    // pure frame sources
+    const vs: Buffer[] = [];
+    for (let i = 0; i < 8; i++) { const V = wireId(`q${i}`); await world.create('A', V, { chatId: `synthetic:q-${i}` }); await world.append('A', V, lineSet(1100, `q${i}-`)); vs.push(V); }   // more than four frames each: a session waits for acknowledgements
+    await world.elapse(5_000, 5_000, true);
+    const zeros: string[] = []; for (const V of vs) zeros.push((await world.devs.A.store.hashAt((await world.localOf('A', V)) as Buffer, 0, 0)) as string);   // (the chain starts from a seed that depends on the chat)
+    const ask = (from: string, i: number): void => { world.devs[from].link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: world.ids.A.deviceId, body: wantBodyOf({ version: vs[i], haveLines: 0, haveHash: Buffer.from(zeros[i], 'hex'), through: null, intro: false, round: 0, cover: null }) }); };
+    return { world, vs, ask };
+  };
+  it('a device past its share of the queue and the whole queue past its total are refused by name, and nothing more is kept', async () => {
+    const { world, ask } = await build({ total: 5, perPeer: 3, ttlMs: 600_000 });
+    for (let i = 0; i < 8; i++) ask('X', i); await world.settle(); for (let i = 0; i < 8; i++) ask('Y', i); await world.settle();
+    const c = world.devs.A.rep.counters();
+    expect(c['serve-queued'], 'X keeps 3 (its cap), Y keeps 2 (the total of 5)').toBe(5);
+    expect(c['serve-queue-full-peer'], 'X was refused three times for its own share of the queue').toBe(3);
+    expect(c['serve-queue-full-total'], 'Y was refused four times because the whole queue was full').toBe(4);
+  }, 600_000);
+  it('a want that is not asked again is dropped when its time is up, and counted', async () => {
+    const { world, ask } = await build({ total: 50, perPeer: 50, ttlMs: 5_000 });
+    for (let i = 0; i < 8; i++) { ask('X', i); ask('Y', i); } await world.settle();
+    expect(world.devs.A.rep.counters()['serve-queued']).toBeGreaterThan(0);
+    await world.elapse(60_000, 10_000, true);                                               // the sessions nobody acknowledges end after 30 s and free their places: the queue is looked at then
+    expect(world.devs.A.rep.counters()['serve-queue-expired'], 'waiting wants dropped for age').toBeGreaterThan(0);
+  }, 600_000);
 });

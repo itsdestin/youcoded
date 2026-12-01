@@ -49,7 +49,7 @@ export class VirtualClock implements Clock {
 }
 
 export interface WDev { name: string; id: DeviceIdentity; dir: string; carrier: MemoryCarrier; link: Link; store: ChatStore; rep: Replicator; roster: RosterStore }
-export interface WorldOptions { writerBytesBudget?: number; scrubEveryMs?: number; stepLimitMs?: number; fsFor?: (name: string) => Fs | undefined; storeOpts?: StoreOptions; discoveryMs?: number; stallMs?: number; autoStart?: boolean; /** true: the product's directory (root ids must be derived from the writer); default false: ids may be arbitrary (older tests) */ bound?: boolean }
+export interface WorldOptions { serveQueueLimits?: { total?: number; perPeer?: number; ttlMs?: number }; writerBytesBudget?: number; scrubEveryMs?: number; stepLimitMs?: number; fsFor?: (name: string) => Fs | undefined; storeOpts?: StoreOptions; discoveryMs?: number; stallMs?: number; autoStart?: boolean; /** true: the product's directory (root ids must be derived from the writer); default false: ids may be arbitrary (older tests) */ bound?: boolean }
 
 const secret = newSetSecret();
 
@@ -96,7 +96,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
     const dirFs = fsx ?? realFs; const Dir = o.bound ? InterimDirectory : LegacyDirectory;
     const directory = new Dir(dirFs, path.join(dirs[n], 'replicator'), crypto, { setId }); await directory.load();
     rep = await Replicator.create({
-      store, link, dir: path.join(dirs[n], 'replicator'), setId, clock, ...(fsx ? { fs: fsx } : {}), discoveryMs: o.discoveryMs, stallMs: o.stallMs, scrubEveryMs: o.scrubEveryMs ?? 0, stepLimitMs: o.stepLimitMs, writerBytesBudget: o.writerBytesBudget, 
+      store, link, dir: path.join(dirs[n], 'replicator'), setId, clock, ...(fsx ? { fs: fsx } : {}), discoveryMs: o.discoveryMs, stallMs: o.stallMs, scrubEveryMs: o.scrubEveryMs ?? 0, stepLimitMs: o.stepLimitMs, writerBytesBudget: o.writerBytesBudget, serveQueueLimits: o.serveQueueLimits, 
       crypto, directory,
       devices: () => names.filter((x) => x !== n).map((x) => ids[x].deviceId),
     });

@@ -101,3 +101,8 @@ export const WANT_OUT_PER_SECOND = 80;
 
 /** How long after a start a writer missing its own newer lines keeps saying `refilling` for a device that has not completed its answer, before it says `stuck` (review 7, finding 5). */
 export const OWN_LINES_WAIT_MS = 300_000;
+
+/** The serve queue (serve.ts): wants that found no free slot wait here, at most this many in all and per asking device, and this long unless asked again (review 6, finding 4). */
+export const MAX_QUEUED_WANTS = 4096;
+export const MAX_QUEUED_PER_PEER = 512;
+export const QUEUED_WANT_TTL_MS = 120_000;

@@ -127,6 +127,8 @@ export interface RepCtx {
   sessions: Map<string, ServeSession>;
   /** Wants that found no serve slot and wait for one (serve.ts); bounded. */
   serveQueue: Array<{ peer: PeerInfo; w: WantBody; at: number }>;
+  /** The queue's bounds (serve.ts): in all, per asking device, and how long a want that is not asked again waits. Defaults in budget.ts; a test may set small ones. */
+  serveLimits: { total: number; perPeer: number; ttlMs: number };
   /** All work on one version runs one at a time (replicator.ts invariant 9's companion). */
   run<T>(wire: Buffer, fn: () => Promise<T>): Promise<T>;
   runOf(wire: Buffer): VRun;
