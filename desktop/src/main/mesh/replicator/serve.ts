@@ -101,6 +101,9 @@ export async function onWant(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue
   const wire = w.version;
   // WHY (review 5, finding 1): what this device sends because of a peer's ask is bounded per instant of the clock; the asker re-asks on its stall timer, an honest one far below this rate
   if (!w.intro) ctx.askers.set(peer.hex, ctx.clock.now());                               // (counts as asking now, answered or not: the answers and the serving budget are shared by these devices)
+  // WHY a repeat of a want that is already waiting costs the asker nothing (review 8): an asker whose wants wait for a slot re-asks on its stall timer, and each re-ask spent one of its answers, so the asks that could
+  // have been answered were refused and its waiting entries aged out of the queue (an honest device beside two that never acknowledge held 18 of 31 chats after ten minutes). A repeat only keeps its place alive.
+  if (!fromQueue && !w.intro) { const qk = `${peer.hex}/${wire.toString('hex')}`; const at = ctx.serveQueue.findIndex((q) => `${q.peer.hex}/${q.w.version.toString('hex')}` === qk); if (at >= 0) { ctx.serveQueue[at] = { peer, w, at: ctx.clock.now() }; ctx.bump('serve-queue-refreshed'); serveNext(ctx); return; } }   // (a place may have become free and this want may be the one that may now take it)
   if (!fromQueue && !takeAnswer(ctx, peer)) { ctx.bump('want-rate-limited'); return; }
   if (w.intro) { const i = ctx.directory.intro(wire); if (i) ctx.sendLive(KIND_INTRO, introBodyOf(i), peer.id); return; }
   // F6: a version nobody announced to me gets one cheap nak and creates no queue, run or session
@@ -142,6 +145,10 @@ export async function onWant(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue
 //   * a freed slot goes to the waiting peer with the fewest sessions (first come first served among equals);
 //   * while another device waits, a device may hold only its share (slots divided by the devices that hold or wait, at least one); a device past its share while one under its share waits loses its oldest session, which it can ask for again.
 const starting = new WeakMap<RepCtx, number>();
+/** Wants taken from the queue whose session is not registered yet, per asking device: they count as that device's sessions at once (review 8: a device whose wants were started in one sweep took every freed place, because none of them was counted until it was registered). */
+const startingBy = new WeakMap<RepCtx, Map<string, number>>();
+const startingOf = (ctx: RepCtx, peerHex: string): number => startingBy.get(ctx)?.get(peerHex) ?? 0;
+const bumpStarting = (ctx: RepCtx, peerHex: string, d: number): void => { let m = startingBy.get(ctx); if (!m) { m = new Map(); startingBy.set(ctx, m); } m.set(peerHex, Math.max(0, (m.get(peerHex) ?? 0) + d)); };
 const sessionsOf = (ctx: RepCtx, peer: string): number => { let n = 0; for (const x of ctx.sessions.values()) if (x.peer === peer) n++; return n; };
 function shareOf(ctx: RepCtx, peer: string): number {
   const others = new Set<string>(); for (const x of ctx.sessions.values()) if (x.peer !== peer) others.add(x.peer); for (const q of ctx.serveQueue) if (q.peer.hex !== peer) others.add(q.peer.hex);
@@ -151,7 +158,7 @@ function shareOf(ctx: RepCtx, peer: string): number {
 function admit(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue: boolean): boolean {
   // (a want started FROM the queue already holds one of the `starting` places: it must not count itself)
   const begun = Math.max(0, (starting.get(ctx) ?? 0) - (fromQueue ? 1 : 0));
-  if (mayStartNow(ctx, peer.hex, begun)) return true;
+  if (mayStartNow(ctx, peer.hex, begun, fromQueue ? 1 : 0)) return true;
   // (no slot, or this peer is past its share while another waits: the want waits its turn)
   const k = `${peer.hex}/${w.version.toString('hex')}`; const have = ctx.serveQueue.findIndex((q) => `${q.peer.hex}/${q.w.version.toString('hex')}` === k);
   if (have >= 0) { ctx.serveQueue[have] = { peer, w, at: ctx.clock.now() }; return false; }              // the same ask again: refreshed, not doubled
@@ -162,22 +169,22 @@ function admit(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue: boolean): bo
 /** A session ended: its slot goes to the waiting want of the peer holding the fewest sessions. */
 function releaseSession(ctx: RepCtx, key: string): void { ctx.sessions.delete(key); serveNext(ctx); }
 /** The one rule for starting a session now: a free place, fewer than MAX_SESSIONS_PER_PEER of this peer's own, and not past its share while another device waits. */
-function mayStartNow(ctx: RepCtx, peerHex: string, begun: number): boolean {
-  const mine = sessionsOf(ctx, peerHex); const othersWaiting = ctx.serveQueue.some((q) => q.peer.hex !== peerHex);
+function mayStartNow(ctx: RepCtx, peerHex: string, begun: number, own = 0): boolean {
+  const mine = sessionsOf(ctx, peerHex) + startingOf(ctx, peerHex) - own; const othersWaiting = ctx.serveQueue.some((q) => q.peer.hex !== peerHex);
   return ctx.sessions.size + begun < MAX_SESSIONS && mine < MAX_SESSIONS_PER_PEER && !(othersWaiting && mine >= shareOf(ctx, peerHex));
 }
 function serveNext(ctx: RepCtx): void {
   const now = ctx.clock.now();
   { const kept = ctx.serveQueue.filter((q) => now - q.at <= ctx.serveLimits.ttlMs); if (kept.length < ctx.serveQueue.length) ctx.bump('serve-queue-expired'); ctx.serveQueue = kept; }
   while (ctx.serveQueue.length > 0 && ctx.sessions.size + (starting.get(ctx) ?? 0) < MAX_SESSIONS) {
-    // FIFO among the wants that may start now, by the SAME rule `admit` applies (one function, so a want taken from the queue can never be put straight back and taken again). The pick used to prefer the
-    // device with the fewest sessions; no test could tell that from first come first served, because a device is held to its share and to two sessions anyway, so it was removed (review 8).
-    let best = -1;
-    for (let i = 0; i < ctx.serveQueue.length; i++) if (mayStartNow(ctx, ctx.serveQueue[i].peer.hex, starting.get(ctx) ?? 0)) { best = i; break; }
+    // Among the wants that may start now (by the SAME rule `admit` applies, so a want taken from the queue can never be put straight back), the device with the FEWEST sessions goes first, first come among equals:
+    // with a slot freed at the acknowledgement, two devices that never acknowledge hold every slot, and first come first served let their steady re-asks keep an honest asker at the back (review 8: 18 of 31 versions in ten minutes).
+    let best = -1; let bestN = Infinity;
+    for (let i = 0; i < ctx.serveQueue.length; i++) { const pk = ctx.serveQueue[i].peer.hex; if (!mayStartNow(ctx, pk, starting.get(ctx) ?? 0)) continue; const n = sessionsOf(ctx, pk) + startingOf(ctx, pk); if (n < bestN) { best = i; bestN = n; } }
     if (best < 0) return;
     const [e] = ctx.serveQueue.splice(best, 1);
-    starting.set(ctx, (starting.get(ctx) ?? 0) + 1);
-    void onWant(ctx, e.peer, e.w, true).catch((err: unknown) => noteFailure(ctx, { what: 'serve a chat copy that was waiting for a free place', cause: err, where: 'mesh.replicator' })).finally(() => { starting.set(ctx, Math.max(0, (starting.get(ctx) ?? 1) - 1)); serveNext(ctx); });
+    starting.set(ctx, (starting.get(ctx) ?? 0) + 1); bumpStarting(ctx, e.peer.hex, 1);
+    void onWant(ctx, e.peer, e.w, true).catch((err: unknown) => noteFailure(ctx, { what: 'serve a chat copy that was waiting for a free place', cause: err, where: 'mesh.replicator' })).finally(() => { bumpStarting(ctx, e.peer.hex, -1); starting.set(ctx, Math.max(0, (starting.get(ctx) ?? 1) - 1)); serveNext(ctx); });
   }
 }
 
