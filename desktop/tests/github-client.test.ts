@@ -62,6 +62,20 @@ const tokenFile = () => path.join(tmp, 'github-token.json');
 // ---------------------------------------------------------------------------
 
 describe('github-client token custody', () => {
+  it('works with a keychain whose calls return promises (the desktop passes its non-blocking wrapper)', async () => {
+    const sync = fakeSafeStorage();
+    const asyncStore: SafeStorageLike = {
+      isEncryptionAvailable: async () => true,
+      encryptString: async (s) => sync.encryptString(s) as Buffer,
+      decryptString: async (b) => sync.decryptString(b) as string,
+    };
+    const c = createGithubClient({ storageDir: tmp, safeStorage: asyncStore, execFn: ghExec(null) });
+    expect((await c.setToken(SECRET)).degraded).toBe(false);
+    expect(fs.readFileSync(tokenFile(), 'utf8')).not.toContain(SECRET);
+    await expect(createGithubClient({ storageDir: tmp, safeStorage: asyncStore, execFn: ghExec(null) }).getToken())
+      .resolves.toEqual({ token: SECRET, source: 'app' });
+  });
+
   it('setToken encrypts via safeStorage and getToken round-trips it (source: app)', async () => {
     const c = createGithubClient({ storageDir: tmp, safeStorage: fakeSafeStorage(), execFn: ghExec(null) });
     const { degraded } = await c.setToken(SECRET, 'octocat');

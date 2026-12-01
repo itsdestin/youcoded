@@ -131,6 +131,13 @@ export class KeychainClient {
     child.kill('SIGKILL');
   }
 
+  /** Stop an idle helper without closing the client; a later request starts a fresh one. WHY: on Linux the helper now takes
+   *  the first wallet call at every launch (recoverable-safe-storage.ts), and an idle second Electron process kept for the
+   *  whole session would cost memory for nothing. Never interrupts a request in flight. */
+  release(): void {
+    if (!this.active && !this.queue.length) this.retire();
+  }
+
   dispose(): void {
     this.closed = true;
     this.fail(new KeychainTransportError('The keychain helper is closed.'));

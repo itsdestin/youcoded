@@ -912,9 +912,6 @@
   "main/providers/chatgpt-request-diagnostics.ts": {
     "write": 1
   },
-  "main/providers/keychain-warmup.ts": {
-    "createKeychainWarmup": 1
-  },
   "main/providers/model-catalog.ts": {
     "ensureFresh": 1,
     "fetchBoth": 2,
@@ -940,9 +937,6 @@
     "setKey": 1,
     "languageModel": 1,
     "refreshOpenRouter": 1
-  },
-  "main/providers/recoverable-safe-storage.ts": {
-    "warm": 1
   },
   "main/publish.ts": {
     "createPublish": 3
