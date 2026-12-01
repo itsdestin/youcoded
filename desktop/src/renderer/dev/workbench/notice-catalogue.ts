@@ -1,7 +1,7 @@
 // Every floating notice the app can raise, with its real words, for the waiting-notice review deck (2026-11-23).
 // WHY a list here: most of these fire only after a failure deep in the code, so no click reaches them; ToastPractice raises each
 // through the app's own announce() so the real notice draws it. Photo-only build only (index.tsx). Never ships.
-// Words copied from the code on 2026-11-23 (catalogue in docs/active/design/2026-11-22-waiting-notice/notices.json).
+// Words copied from the code on 2026-11-23 (catalogue in docs/archive/design/2026-11-22-waiting-notice/notices.json).
 // strip: where the notice now lives (the chat's own strip, raised through showChatNotice) with its tone, when it leaves and its buttons;
 // null/absent: still a floating notice (untilClosed: stays until closed).
 export interface PracticeNotice {

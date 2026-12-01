@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// One test per bug found by the waiting-notice code review (docs/active/reviews/2026-11-26-waiting-notice-code-review.md).
+// One test per bug found by the waiting-notice code review (docs/archive/reviews/2026-11-26-waiting-notice-code-review.md).
 // Each was written to fail against the code as reviewed. F5 (close detail) lives in instant-buttons.test.tsx, F8 in ipc-handlers.test.ts.
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
