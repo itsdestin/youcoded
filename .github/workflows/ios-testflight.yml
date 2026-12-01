@@ -31,7 +31,10 @@ concurrency:
 jobs:
   upload:
     name: Build, sign and upload to TestFlight
-    runs-on: macos-15
+    # WHY macos-26: Apple refuses uploads built with anything older than the iOS 26 tools ("SDK version issue",
+    # second run, 2026-12-01). This image's default Xcode is 26. Apple raises this floor every April (next: the
+    # iOS 27 tools from April 2027), so this line has to move with it.
+    runs-on: macos-26
     timeout-minutes: 60
     # The same protected environment as the Mac app's signing: the Apple API key lives there and nowhere else.
     environment: macos-signing
