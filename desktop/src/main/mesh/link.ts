@@ -387,6 +387,7 @@ export class Link {
     if (!this.#o.carrier.connected) return;
     for (;;) {
       { const w = this.roomForMessage(); if (w) await w; }                                    // (a fetch is a message to the relay like any other; a reconnect with a thousand followed chats must not be a burst; waited for BEFORE the position is read)
+      if (this.#stopped) return;                                                              // (a link that was stopped while it waited for room fetches nothing: the next one owns the connection)
       const cursor = this.position(group);
       const res = await this.#o.carrier.fetchAfter(group, cursor);
       if (res.gap) {
