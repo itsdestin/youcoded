@@ -707,7 +707,7 @@ export class SessionManager extends EventEmitter {
       if (preparingControls) {
         // WHY asynchronous: staging and version discovery must not block every window;
         // createSession still claims ownership synchronously, while input is gated until spawned.
-        this.controlSupport ??= (this.controlOptions.detectClaudeMods ?? detectClaudeMods)().catch(() => false);
+        this.controlSupport ??= (this.controlOptions.detectClaudeMods ?? detectClaudeMods)().catch(() => false); // benign: unknown support means the terminal-controls path, as before
         void this.controlSupport.then(async (supported) => {
           if (!this.sessions.has(id) || workerGone || this.handoffStopping.has(id)) return;
           const attachment = supported ? await this.controlOptions.claudeControls!.prepare(id) : null;
