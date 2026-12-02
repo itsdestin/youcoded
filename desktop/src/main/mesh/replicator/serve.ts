@@ -9,7 +9,7 @@
 import { hex, unhex } from '../store/chain';
 import { StoreError } from '../store';
 import type { Head } from '../store';
-import { ANSWERS_PER_SECOND, MAX_SESSIONS, MAX_SESSIONS_PER_PEER, SERVE_BYTES_PER_WINDOW, SERVE_HOLDS_PER_WINDOW, SERVE_WINDOW_MS, WINDOW_FRAMES } from './budget';
+import { ANSWERS_PER_SECOND, MAX_SESSIONS, MAX_SESSIONS_PER_PEER, SERVE_HOLDS_PER_WINDOW, SERVE_WINDOW_MS, WINDOW_FRAMES } from './budget';
 import { UNKNOWN_SPAN } from './signed-heads';
 import { chatGroup, repairFrom, type PeerInfo, type RepCtx, type ServeSession, noteFailure } from './ctx';
 import { sendAck, sendNak } from './receive';
@@ -209,7 +209,7 @@ function serveWait(ctx: RepCtx, peerHex: string, bytes: number): number {
   for (const [k, t] of ctx.askers) if (now - t >= SERVE_WINDOW_MS) ctx.askers.delete(k);
   while (peer.served.length && now - peer.served[0].t >= SERVE_WINDOW_MS) peer.served.shift();
   const share = Math.max(1, ctx.askers.size);
-  const maxHolds = Math.max(1, Math.floor(SERVE_HOLDS_PER_WINDOW / share)); const maxBytes = SERVE_BYTES_PER_WINDOW / share;
+  const maxHolds = Math.max(1, Math.floor(SERVE_HOLDS_PER_WINDOW / share)); const maxBytes = ctx.serveLimits.bytesPerWindow / share;
   let wait = 0;
   if (peer.served.length >= maxHolds) wait = peer.served[peer.served.length - maxHolds].t + SERVE_WINDOW_MS - now;
   const used = peer.served.reduce((n, x) => n + x.bytes, 0);

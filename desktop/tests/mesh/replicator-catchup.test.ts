@@ -157,4 +157,15 @@ describe('the relay\'s limits hold under the things that used to break them', ()
     expect((await world.heads('D', V)).lines, 'the big line arrived whole').toBe(1);
     expect(world.devs.A.rep.counters()['serve-repeat-ask-while-sending'] ?? 0, 'D asked again while A was still sending').toBeGreaterThan(0);
   }, 1_800_000);
+  it('an asker is also held to its share of the BYTES of a window: with a small allowance, an asker is paced after its first batch even though the window would allow four', async () => {
+    w = await repWorld(['A', 'X'], { discoveryMs: 600_000, serveQueueLimits: { bytesPerWindow: 1024 * 1024 } }); const world = w; world.devs.X.rep.stop();
+    const V = wireId('bytes-chat'); await world.create('A', V, { chatId: 'synthetic:bytes-chat' });
+    const fat = Array.from({ length: 1000 }, (_, i) => Buffer.from(`{"type":"user","message":{"content":"${String(i).padStart(4, '0')}${'x'.repeat(2000)}"}}\n`));
+    for (let i = 0; i < 1000; i += 50) expect((await world.append('A', V, fat.slice(i, i + 50))).result).toBe('saved');
+    await world.elapse(20_000, 5_000, true);
+    const l = (await world.localOf('A', V)) as Buffer; const zero = (await world.devs.A.store.hashAt(l, 0, 0)) as string;
+    world.devs.X.link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: world.ids.A.deviceId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.from(zero, 'hex'), through: null, intro: false, round: 0, cover: null }) });
+    for (let t = 0; t < 10; t++) { await world.clock.advance(1000); await world.settle(300_000, 15, 3); }
+    expect(world.devs.A.rep.counters()['serve-asker-paced-bytes'] ?? 0, 'the asker was held back by the bytes of the window').toBeGreaterThan(0);
+  }, 900_000);
 });
