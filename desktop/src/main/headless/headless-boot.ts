@@ -181,7 +181,17 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
       log('ERROR', 'Headless', 'Failed to reconcile MCP servers', { error: String(e) });
     }
   })();
-  sessionManager.setLaunchGate(startupChores);
+  // A ceiling, so a hung chore can never hold every terminal back forever without a word (review 2026-12-01). Before the
+  // chores ran in the background, the same hang stopped the whole backend; now terminals start after 15 s, logged.
+  let choresSettled = false;
+  void startupChores.finally(() => { choresSettled = true; });
+  sessionManager.setLaunchGate(Promise.race([startupChores, new Promise<void>((resolve) => {
+    const t = setTimeout(() => {
+      if (!choresSettled) log('WARN', 'Headless', 'Start-up chores still running after 15 s; starting terminals without waiting');
+      resolve();
+    }, 15_000);
+    (t as { unref?: () => void }).unref?.();
+  })]));
   try {
     const { startAnnouncementService } = require('../announcement-service');
     startAnnouncementService();

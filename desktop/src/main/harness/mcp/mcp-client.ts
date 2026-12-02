@@ -185,7 +185,19 @@ export class McpConnection {
   // session that's trying to use it. Every failure path records `state` +
   // `lastError` and returns instead.
   async connect(): Promise<void> {
-    await loadMcpSdk();
+    // WHY (review 2026-12-01): the SDK now loads on first use, so connect() waits once before it builds a client.
+    // A failed load must be recorded like any other failure (this method never throws), and must not stick: the next
+    // connect tries again. A close() during that wait must win, or the server program would start with nobody to stop it.
+    const closesBefore = this.closes;
+    try {
+      await loadMcpSdk();
+    } catch (err) {
+      sdkLoading = null;
+      this._state = 'error';
+      this._lastError = `Could not load the MCP connection code: ${errorMessage(err)}`;
+      return;
+    }
+    if (this.closes !== closesBefore) return;
     const client = this.clientFactory();
     this.client = client;
     // Fix (Finding 1): race connect()+listTools() against connectTimeoutMs
@@ -338,7 +350,11 @@ export class McpConnection {
     }
   }
 
+  /** Counts close() calls, so a connect() that was waiting for the SDK can tell it was cancelled meanwhile. */
+  private closes = 0;
+
   async close(): Promise<void> {
+    this.closes++;
     const client = this.client;
     this.client = null;
     this._state = 'idle';

@@ -572,9 +572,12 @@ export class SessionManager extends EventEmitter {
     // it the command would never be typed and the terminal would sit blank
     // forever with no hint of what the user was meant to run. Waiting is still
     // the rule; this only decides how long "waiting" lasts.
-    const commandFallbackTimer = pendingCommand === null
-      ? undefined
-      : setTimeout(flushCommand, SessionManager.COMMAND_FALLBACK_MS);
+    // WHY started at launch, not here (review 2026-12-01): the phone's launch gate can hold the spawn back; a clock
+    // started at creation could run out first and type the command into a worker with no terminal yet, losing it.
+    let commandFallbackTimer: ReturnType<typeof setTimeout> | undefined;
+    const startCommandFallback = () => {
+      if (pendingCommand !== null && commandFallbackTimer === undefined) commandFallbackTimer = setTimeout(flushCommand, SessionManager.COMMAND_FALLBACK_MS);
+    };
 
     worker.on('message', (msg: any) => {
       switch (msg.type) {
@@ -698,6 +701,7 @@ export class SessionManager extends EventEmitter {
           sessionId: isShell ? '' : id, pipeName: isShell ? '' : this.pipeName,
           ...(attachment ? { controlEnv: attachment.env } : {}),
         });
+        startCommandFallback();
       } catch {
         // The existing error callback handles failed workers; never report an input receipt meanwhile.
         if (preparingControls) this.destroySession(id);

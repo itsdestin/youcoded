@@ -932,6 +932,7 @@ describe('shell sessions', () => {
 
   describe('the command is typed, not run', () => {
     const COMMAND = 'sudo pacman -S rocm-hip-runtime';
+    const COMMAND_FALLBACK_MS = 3000; // SessionManager's private backstop for a shell that never prints
 
     it('writes NOTHING before the PTY has produced output', () => {
       // The rule this pins: a command written at spawn time can be swallowed by
@@ -965,6 +966,22 @@ describe('shell sessions', () => {
       handlers.message({ type: 'data', data: '$ ' });
       handlers.message({ type: 'data', data: 'more' });
       expect(inputMessages()).toHaveLength(1);
+    });
+
+    it('starts its backstop clock when the terminal launches, so a held launch cannot lose the command', async () => {
+      vi.useFakeTimers();
+      try {
+        let open!: () => void;
+        manager.setLaunchGate(new Promise<void>((r) => { open = r; }));
+        manager.createSession({
+          name: 'fish', cwd: tmpDir, skipPermissions: false, provider: 'shell', ...shellGate(), initialCommand: COMMAND,
+        });
+        await vi.advanceTimersByTimeAsync(COMMAND_FALLBACK_MS + 1000);
+        expect(inputMessages()).toEqual([]);
+        open();
+        await vi.advanceTimersByTimeAsync(COMMAND_FALLBACK_MS + 1);
+        expect(inputMessages().map((m: any) => m.data)).toEqual([COMMAND]);
+      } finally { vi.useRealTimers(); }
     });
 
     it('writes nothing when no command was given', () => {
