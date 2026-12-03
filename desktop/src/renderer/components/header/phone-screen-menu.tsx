@@ -72,6 +72,9 @@ export function ScreenMenuTop({ onClose, onNew }: { onClose: () => void; onNew?:
         <h2 key={t} className="text-base font-semibold text-fg truncate" style={{ animation: 'row-fade-in 180ms var(--ease-out) both' }}>{t}</h2>
         <CloseButton onClick={onClose} label="Close menu" />
       </div>
+      {/* The popup header's tapered line under the title (guide "Popups and side panels"; Destin,
+          D-2: "use the right ones for youcoded menus with tapered edges"). */}
+      <div className="tapered-rule -mx-4" />
       <TextInput type="search" value={q} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats" aria-label="Search chats" />
       <Button variant="primary" size="md" className="w-full" onClick={onNew}>+ New session</Button>
     </div>
@@ -83,8 +86,8 @@ export interface PlaceTile { key: string; label: string; icon: React.ReactNode; 
 /** D-2 (Destin: "settings appear as a normal icon next to projects/pages/etc. and keep pinnable
  *  pages in the list as their own icons"): one row of boxed tiles at the foot of the menu —
  *  Projects, Pages, Games, each pinned page, then Settings. It scrolls sideways under the app's
- *  edge fade when it does not fit (design guide: a row never wraps at phone width), and no line
- *  divides it from the chats above (Spacing: "no dividing lines"); 16px of space does. */
+ *  edge fade when it does not fit (design guide: a row never wraps at phone width). The tapered
+ *  line above it is drawn by the session list (SessionStrip), as popups draw theirs. */
 export function ScreenMenuPlaces({ tiles }: { tiles: PlaceTile[] }) {
   const row = useRef<HTMLDivElement>(null);
   // Settings is the LAST tile (Destin: "setting should be at the righthand side"); with several
@@ -102,9 +105,13 @@ export function ScreenMenuPlaces({ tiles }: { tiles: PlaceTile[] }) {
             onClick={() => leaveMenuTo(t.label, t.onOpen)}
             className="coarse-roomy relative shrink-0 w-[4.5rem] flex flex-col items-center gap-1 px-1 py-2.5 rounded-lg bg-inset text-fg-2 hover:text-fg hover:bg-well transition-colors"
           >
-            <span className="shrink-0 [&_svg]:w-5 [&_svg]:h-5">{t.icon}</span>
+            {/* The warning dot sits on the icon itself, like the wide header's gear (Destin, D-2:
+                "the red status dot should be on the gear icon itself, not the outer container"). */}
+            <span className="relative shrink-0 [&_svg]:w-5 [&_svg]:h-5">
+              {t.icon}
+              {t.dot && <span className={`absolute -top-0.5 -right-1 w-2 h-2 rounded-full ${t.dot}`} />}
+            </span>
             <span className="max-w-full truncate text-2xs">{t.label}</span>
-            {t.dot && <span className={`absolute top-1.5 right-1.5 w-2 h-2 rounded-full ${t.dot}`} />}
           </button>
         ))}
       </div>

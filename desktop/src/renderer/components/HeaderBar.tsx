@@ -679,9 +679,13 @@ export default React.memo(function HeaderBar({
           reduced so they appear more like a single unit/button"): -ml-3 pulls the name 12px into the
           ☰'s own padding (both open the list, so no tap target is lost); the lights go 2px right and
           2px up ("very very slightly to the right, and also move up a bit more"). */}
-      <div className="flex flex-col items-start justify-center min-w-0 gap-px -ml-3">
+      {/* Round 4 (Destin: "gap between 3-line menu and text is still much too big", "dots should move
+          *slightly* further rightward", and the space above the name should match the space below
+          the lights): -ml-5 pulls the name 8px closer again, -mt-1.5 lifts the pair 3px to centre it
+          in the bar, pl-4 moves the lights 2px right. */}
+      <div className="flex flex-col items-start justify-center min-w-0 gap-px -ml-5 -mt-1.5">
       {sessionStrip}
-      <span className="pl-3.5 -mt-1.5 h-2 flex items-center"><SessionLights ids={sessions.map((s) => s.id)} activeId={activeSessionId} statuses={sessionStatuses} ringActive /></span>
+      <span className="pl-4 -mt-1.5 h-2 flex items-center"><SessionLights ids={sessions.map((s) => s.id)} activeId={activeSessionId} statuses={sessionStatuses} ringActive /></span>
       </div>
       </div>
       ) : narrowTop === 'lights' ? (

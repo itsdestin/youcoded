@@ -2682,7 +2682,7 @@ export default function SessionStrip({
             let remoteIdx = 0;
             return (
               <>
-                {menuShape !== 'screen' /* phone menu alt (D-2): no lines, space divides */ && <div className="border-t border-edge" />}
+                <div className={menuShape === 'screen' ? 'tapered-rule' /* phone menu alt: tapered, D-2 */ : 'border-t border-edge'} />
                 {/* Margin, not padding — see the sibling label above for why. */}
                 <SectionLabel className="mx-3 mt-1.5">Sessions in other windows</SectionLabel>
                 {/* WHY: Peer windows can hold an unbounded number of sessions.
@@ -2788,7 +2788,7 @@ export default function SessionStrip({
             );
           })()}
 
-          {menuShape !== 'screen' /* phone menu alt (D-2, "no horizontal lines allowed") */ && <div className="border-t border-edge" />}
+          <div className={menuShape === 'screen' ? 'tapered-rule' /* phone menu alt (D-2: "lines … with tapered edges") */ : 'border-t border-edge'} />
 
           {showNewForm ? (
             <div
