@@ -685,7 +685,7 @@ export class Replicator {
         const r = this.#ctx.runs.get(k);
         // WHY the fault kinds that a writer's signed head can end are looked at too (seed 10496): a version under such a fault, once its peers are level with it, was woken by nothing (equal digests woke only diverged,
         // pulling and recopied versions), so the ask that ends the fault was never made. One look per heartbeat; the ask itself stays spaced to one per STALE_ASK_REPEAT_MS per writer and chat.
-        if (r && (r.diverged || r.pull || r.retiredRecopy || !r.caughtUp || r.fault === 'writer-signed-two-histories' || r.fault === 'unsigned-lines-contradicted')) void this.reconsider(e.version);
+        if (r && (r.diverged || r.pull || r.retiredRecopy || !r.caughtUp || r.fault === 'writer-signed-two-histories' || r.fault === 'unsigned-lines-contradicted')) void this.reconsider(e.version).catch((e: unknown) => { if (!this.#stopped) this.#fail({ what: 'look at a chat copy again', cause: e, where: 'mesh.replicator' }); });
       }
       return;
     }
@@ -821,7 +821,7 @@ export class Replicator {
   /** One re-look at the version after a held-back want (not one per held-back call). */
   private armWantRetry(wire: Buffer, run: VRun, inMs: number): void {
     if (run.stall) return; // a stall timer is already going to look again
-    run.stall = this.#ctx.clock.setTimeout(() => { run.stall = null; void this.reconsider(wire); }, Math.max(100, inMs));
+    run.stall = this.#ctx.clock.setTimeout(() => { run.stall = null; void this.reconsider(wire).catch((e: unknown) => { if (!this.#stopped) this.#fail({ what: 'look at a chat copy again', cause: e, where: 'mesh.replicator' }); }); }, Math.max(100, inMs));   // (WHY the catch: a timer that fires after the device stopped and closed its store must not leave an unhandled rejection)
   }
   /** No progress since the want: the peer is gone or slow. Do not ask it again until someone else has been tried. */
   private async stalled(wire: Buffer, haveLines: number): Promise<void> {
@@ -923,7 +923,7 @@ export class Replicator {
   private async adoptWaitingChildren(wire: Buffer): Promise<void> {
     for (const w of this.#directory.list()) {
       const d = this.#directory.describe(w);
-      if (d?.parent?.equals(wire) && !this.#adopting.has(w.toString('hex')) && !(await this.#ctx.ids.current(w).then((c) => c.registered, () => true))) { this.#adopting.add(w.toString('hex')); void this.adopt(w).finally(() => this.#adopting.delete(w.toString('hex'))); }
+      if (d?.parent?.equals(wire) && !this.#adopting.has(w.toString('hex')) && !(await this.#ctx.ids.current(w).then((c) => c.registered, () => true))) { this.#adopting.add(w.toString('hex')); void this.adopt(w).catch((e: unknown) => { if (!this.#stopped) this.#fail({ what: 'start copying a new chat version', cause: e, where: 'mesh.replicator' }); /* (WHY: a copy started as the device stops must not be an unhandled rejection) */ }).finally(() => this.#adopting.delete(w.toString('hex'))); }
     }
   }
   /** I am the writer and my copy lost lines no peer has: only my own chat file can supply them (an adapter); otherwise say so, loudly. */

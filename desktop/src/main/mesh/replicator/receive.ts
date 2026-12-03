@@ -280,7 +280,7 @@ async function storeFailed(ctx: RepCtx, peer: PeerInfo, wire: Buffer, e: unknown
   if (code === 'disk-full') {
     run.stuck = 'disk-full'; ctx.bump('disk-full');
     sendNak(ctx, peer, wire, at, 'disk-full');
-    ctx.clock.setTimeout(() => { run.stuck = null; void ctx.reconsider(wire); }, DISK_FULL_BACKOFF_MS);
+    ctx.clock.setTimeout(() => { run.stuck = null; void ctx.reconsider(wire).catch(() => undefined /* benign: the device stopped while the timer waited */); }, DISK_FULL_BACKOFF_MS);
     return;
   }
   if (code === 'damaged') { await retireAndRecopy(ctx, wire, 'store-damaged:receive'); return; }
