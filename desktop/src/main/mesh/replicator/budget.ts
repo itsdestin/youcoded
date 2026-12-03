@@ -117,3 +117,6 @@ export const OWN_LINES_WAIT_MS = 300_000;
 export const MAX_QUEUED_WANTS = 4096;
 export const MAX_QUEUED_PER_PEER = 512;
 export const QUEUED_WANT_TTL_MS = 120_000;
+
+/** What a new asker starts with, and the least its cap can be (review 9, finding 2: the start was 12 above a cap of 8). */
+export const ANSWER_START_TOKENS = 8;

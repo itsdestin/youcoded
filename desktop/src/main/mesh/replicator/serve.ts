@@ -9,7 +9,7 @@
 import { hex, unhex } from '../store/chain';
 import { StoreError } from '../store';
 import type { Head } from '../store';
-import { ANSWERS_PER_SECOND, MAX_SESSIONS, MAX_SESSIONS_PER_PEER, SERVE_HOLDS_PER_WINDOW, SERVE_WINDOW_MS, WINDOW_FRAMES } from './budget';
+import { ANSWERS_PER_SECOND, ANSWER_START_TOKENS, MAX_SESSIONS, MAX_SESSIONS_PER_PEER, SERVE_HOLDS_PER_WINDOW, SERVE_WINDOW_MS, WINDOW_FRAMES } from './budget';
 import { UNKNOWN_SPAN } from './signed-heads';
 import { chatGroup, repairFrom, type PeerInfo, type RepCtx, type ServeSession, noteFailure } from './ctx';
 import { sendAck, sendNak } from './receive';
@@ -87,13 +87,16 @@ async function sendBatch(ctx: RepCtx, wire: Buffer, chatId: string, to: Buffer |
 
 /** May I answer this peer's ask now? WHY each asker has its OWN share (review 8): one global bucket for answers was emptied by a hostile device at the start of every tick, so an honest asker's one ask, a moment later, always found it empty and one chat never finished. The answers this device gives per second are ANSWERS_PER_SECOND, divided by the devices
  *  asking in the last window; each asker's tokens refill at its own share and are not spent by anyone else's asks. */
-function takeAnswer(ctx: RepCtx, peer: PeerInfo): boolean {
+/** The most answers one asker may have saved up; a new asker starts with this many too (it never starts above its cap: review 9, finding 2). */
+export function answerCap(rate: number): number { return Math.max(ANSWER_START_TOKENS, 4 * rate); }
+
+function answerWait(ctx: RepCtx, peer: PeerInfo): number {
   const now = ctx.clock.now();
   for (const [k, t] of ctx.askers) if (now - t >= SERVE_WINDOW_MS) ctx.askers.delete(k);
-  const share = Math.max(1, ctx.askers.size); const rate = ANSWERS_PER_SECOND / share; const cap = Math.max(8, 4 * rate);
+  const share = Math.max(1, ctx.askers.size); const rate = ANSWERS_PER_SECOND / share; const cap = answerCap(rate);
   peer.ansTokens = Math.min(cap, peer.ansTokens + (peer.ansAt === 0 ? 0 : ((now - peer.ansAt) / 1000) * rate)); peer.ansAt = now;
-  if (peer.ansTokens < 1) return false;
-  peer.ansTokens -= 1; return true;
+  if (peer.ansTokens >= 1) { peer.ansTokens -= 1; return 0; }
+  return Math.ceil(((1 - peer.ansTokens) / rate) * 1000) + 1;                              // (when one answer will have come back: the ask waits that long instead of being refused)
 }
 
 /** A peer's `want`. */
@@ -104,7 +107,32 @@ export async function onWant(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue
   // WHY a repeat of a want that is already waiting costs the asker nothing (review 8): an asker whose wants wait for a slot re-asks on its stall timer, and each re-ask spent one of its answers, so the asks that could
   // have been answered were refused and its waiting entries aged out of the queue (an honest device beside two that never acknowledge held 18 of 31 chats after ten minutes). A repeat only keeps its place alive.
   if (!fromQueue && !w.intro) { const qk = `${peer.hex}/${wire.toString('hex')}`; const at = ctx.serveQueue.findIndex((q) => `${q.peer.hex}/${q.w.version.toString('hex')}` === qk); if (at >= 0) { ctx.serveQueue[at] = { peer, w, at: ctx.clock.now() }; ctx.bump('serve-queue-refreshed'); serveNext(ctx); return; } }   // (a place may have become free and this want may be the one that may now take it)
-  if (!fromQueue && !takeAnswer(ctx, peer)) { ctx.bump('want-rate-limited'); return; }
+  // WHY an answer waits instead of being refused or sent outside the budget (review 9, finding 2): answers were sent whether or not the relay's limit had room, so a dozen hostile askers at once pushed this device past it
+  // and the relay closed its connection; and an ask refused for want of an answer token was simply forgotten (an announcement asked for once is never asked for again, so one chat stayed unknown for good). An ask that finds
+  // no room in the connection's message budget, or no answer left in the asker's own share, is kept (one per asker, version and kind, the newest) and answered when it would fit: delayed, never dropped.
+  if (!fromQueue) {
+    const wait = ctx.budget.hasMessageRoom() ? answerWait(ctx, peer) : ctx.budget.retryInMs();
+    if (wait > 0) {
+      const dk = `${peer.hex}/${wire.toString('hex')}/${w.intro ? 'i' : 'w'}`; const had = ctx.delayedAnswers.has(dk);
+      const mineWaiting = had ? 0 : [...ctx.delayedAnswers.values()].filter((e) => e.peer.hex === peer.hex).length;
+      if (had || (ctx.delayedAnswers.size < ctx.serveLimits.total && mineWaiting < ctx.serveLimits.perPeer)) {
+        ctx.delayedAnswers.set(dk, { peer, w }); ctx.bump('answer-delayed');
+        if (!had) ctx.clock.setTimeout(function again(): void {
+          const e = ctx.delayedAnswers.get(dk); if (!e) return;
+          const wt = ctx.budget.hasMessageRoom() ? answerWait(ctx, e.peer) : ctx.budget.retryInMs();
+          if (wt > 0) { ctx.clock.setTimeout(again, wt); return; }
+          ctx.delayedAnswers.delete(dk); void answerNow(ctx, e.peer, e.w);
+        }, wait);
+      } else { ctx.bump('want-rate-limited'); ctx.bump('answer-delay-full'); }
+      return;
+    }
+  }
+  return answerNow(ctx, peer, w, fromQueue);
+}
+
+/** The answer itself, once the budget and the asker's share allow it. */
+async function answerNow(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue = false): Promise<void> {
+  const wire = w.version;
   if (w.intro) { const i = ctx.directory.intro(wire); if (i) ctx.sendLive(KIND_INTRO, introBodyOf(i), peer.id); return; }
   // F6: a version nobody announced to me gets one cheap nak and creates no queue, run or session
   if (!ctx.directory.describe(wire)) { sendNak(ctx, peer, wire, 0, 'unknown-version'); return; }

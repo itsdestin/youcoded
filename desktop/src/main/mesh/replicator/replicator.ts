@@ -39,7 +39,7 @@ import { realFs, type Fs } from '../store/fsio';
 import { FrameReject, FrameWait, type LinkFrame } from '../link';
 import { noteFailure, type UnlistedCopy } from './ctx';
 import { reportFailure } from '../../report-failure';
-import { ByteBudget, CLAIM_ABSOLUTE_MS, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, INTRO_PERIOD_MS, WRITER_ALONE_MS, MAX_INTRO_ASKS_PER_PERIOD, MAX_PEER_HEADS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST, MAX_WRITER_BYTES, STALE_ASK_REPEAT_MS, INTRO_PUSH_PER_SECOND, INTRO_PUSH_GAP_MS, ASKS_PER_SECOND, BULK_BURST, LIVE_PUSH_PER_SECOND, OWN_LINES_WAIT_MS, MAX_QUEUED_WANTS, MAX_QUEUED_PER_PEER, QUEUED_WANT_TTL_MS, SERVE_BYTES_PER_WINDOW } from './budget';
+import { ANSWER_START_TOKENS, ByteBudget, CLAIM_ABSOLUTE_MS, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, INTRO_PERIOD_MS, WRITER_ALONE_MS, MAX_INTRO_ASKS_PER_PERIOD, MAX_PEER_HEADS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST, MAX_WRITER_BYTES, STALE_ASK_REPEAT_MS, INTRO_PUSH_PER_SECOND, INTRO_PUSH_GAP_MS, ASKS_PER_SECOND, BULK_BURST, LIVE_PUSH_PER_SECOND, OWN_LINES_WAIT_MS, MAX_QUEUED_WANTS, MAX_QUEUED_PER_PEER, QUEUED_WANT_TTL_MS, SERVE_BYTES_PER_WINDOW } from './budget';
 import { compareHeads, type HeadView, type MineAtTheirs } from './compare';
 import { chatGroup, hex8, realClock, repairFrom, type Clock, type PeerAck, type PeerInfo, type RepCtx, type ReplicatorLink, type SourceRefill, type VersionStatus, type VRun } from './ctx';
 import { InterimDirectory, type ReplicatorCrypto, type VersionDescriptor, type VersionDirectory } from './directory';
@@ -137,7 +137,7 @@ export class Replicator {
       budget: o.link.budget, askRate: new RateLimiter(ASKS_PER_SECOND, () => clock.now(), BULK_BURST), introRate: new RateLimiter(INTRO_PUSH_PER_SECOND, () => clock.now(), BULK_BURST), askers: new Map(), pushRate: new RateLimiter(LIVE_PUSH_PER_SECOND, () => clock.now(), 40),
       writerBytes: new Map(), writerBytesBudget: o.writerBytesBudget ?? MAX_WRITER_BYTES,
       readBytes: new ByteBudget(READ_BUFFER_BUDGET_BYTES), reassemblyBytes: new ByteBudget(REASSEMBLY_BUDGET_BYTES), sourceRefill: o.sourceRefill,
-      peers: new Map(), runs: new Map(), counters: new Map(), reasm: new Map(), sessions: new Map(), serveQueue: [], serveLimits: { total: o.serveQueueLimits?.total ?? MAX_QUEUED_WANTS, perPeer: o.serveQueueLimits?.perPeer ?? MAX_QUEUED_PER_PEER, ttlMs: o.serveQueueLimits?.ttlMs ?? QUEUED_WANT_TTL_MS, bytesPerWindow: o.serveQueueLimits?.bytesPerWindow ?? SERVE_BYTES_PER_WINDOW },
+      peers: new Map(), runs: new Map(), counters: new Map(), reasm: new Map(), sessions: new Map(), serveQueue: [], delayedAnswers: new Map(), serveLimits: { total: o.serveQueueLimits?.total ?? MAX_QUEUED_WANTS, perPeer: o.serveQueueLimits?.perPeer ?? MAX_QUEUED_PER_PEER, ttlMs: o.serveQueueLimits?.ttlMs ?? QUEUED_WANT_TTL_MS, bytesPerWindow: o.serveQueueLimits?.bytesPerWindow ?? SERVE_BYTES_PER_WINDOW },
       run: (wire, fn) => self.queue(wire, fn),
       runOf: (wire) => { const k = wire.toString('hex'); let r = self.#ctx.runs.get(k); if (!r) { r = newRun(); r.fault = self.#savedFaults.get(k) ?? null; self.#ctx.runs.set(k, r); } return r; },
       fault: (wire, reason) => self.recordFault(wire, reason),
@@ -411,7 +411,7 @@ export class Replicator {
   private peerOf(id: Buffer): PeerInfo {
     const k = id.toString('hex');
     let p = this.#ctx.peers.get(k);
-    if (!p) { p = { hex: k, id, lastSeen: this.#ctx.clock.now(), heads: new Map(), acks: new Map(), headsComplete: null, pages: null, listed: null, claimSince: new Map(), claimFirst: new Map(), heardAt: this.#ctx.clock.now(), introAsks: 0, introPeriodStart: this.#ctx.clock.now(), answers: new RateLimiter(0.5, () => this.#ctx.clock.now(), 6), ansTokens: 12, ansAt: 0, introOut: new RateLimiter(INTRO_OUT_PER_SECOND, () => this.#ctx.clock.now(), INTRO_OUT_BURST), introPushedAt: new Map(), served: [] }; this.#ctx.peers.set(k, p); }
+    if (!p) { p = { hex: k, id, lastSeen: this.#ctx.clock.now(), heads: new Map(), acks: new Map(), headsComplete: null, pages: null, listed: null, claimSince: new Map(), claimFirst: new Map(), heardAt: this.#ctx.clock.now(), introAsks: 0, introPeriodStart: this.#ctx.clock.now(), answers: new RateLimiter(0.5, () => this.#ctx.clock.now(), 6), ansTokens: ANSWER_START_TOKENS, ansAt: 0, introOut: new RateLimiter(INTRO_OUT_PER_SECOND, () => this.#ctx.clock.now(), INTRO_OUT_BURST), introPushedAt: new Map(), served: [] }; this.#ctx.peers.set(k, p); }
     return p;
   }
 

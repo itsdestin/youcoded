@@ -121,6 +121,8 @@ export interface RepCtx {
   introRate: RateLimiter;
   /** The devices that asked me for lines in the last window (hex -> last ask), so the serving budget is shared by them. */
   askers: Map<string, number>;
+  /** Answers that found the connection's message budget spent: kept (one per asker and version, the latest) and given when room opens (review 9, finding 2). */
+  delayedAnswers: Map<string, { peer: PeerInfo; w: WantBody }>;
   /** Bytes of lines taken in this run per writer device (hex), and the most one writer may have (review 5, finding 6). */
   writerBytes: Map<string, number>;
   writerBytesBudget: number;

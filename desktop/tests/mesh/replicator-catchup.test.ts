@@ -5,12 +5,13 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { chatGroup } from '../../src/main/mesh/replicator/ctx';
 import { repWorld, wireId, lineSet, type World } from './replicator-world';
 import { GROUP_LIVE, KIND_ACK, KIND_HEADS, KIND_WANT, ackBodyOf, ackMessage, headsBodyOf, wantBodyOf } from '../../src/main/mesh/replicator/wire';
+import { RELAY_MAX_MESSAGES } from '../../src/main/mesh/relay-limits';
 import { signWith } from '../../src/main/mesh/crypto/identity';
 
 let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
 
-async function run(K: number, hostile: number): Promise<{ virtualSeconds: number; all: boolean; closes: Record<string, number>; over: Record<string, number> }> {
+async function run(K: number, hostile: number, junk = false): Promise<{ peakA: number; virtualSeconds: number; all: boolean; closes: Record<string, number>; over: Record<string, number> }> {
   const hn = Array.from({ length: hostile }, (_, i) => `X${i}`); const names = ['A', 'D', ...hn];
   w = await repWorld(names, { discoveryMs: 600_000 }); const world = w;
   const KS = ['store', 'replicator', 'witness']; const snapD = world.dirs.D + '-empty'; fs.rmSync(snapD, { recursive: true, force: true }); fs.mkdirSync(snapD, { recursive: true });
@@ -29,13 +30,16 @@ async function run(K: number, hostile: number): Promise<{ virtualSeconds: number
   const lp = nodePath.join(world.dirs.D, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
   world.hub.stored.length = 0;
   const zero = (await world.devs.A.store.hashAt((await world.localOf('A', vs[0])) as Buffer, 0, 0)) as string; const aId = world.ids.A.deviceId;
-  const flood = (): void => { for (const h of hn) for (const V of vs.slice(0, 40)) world.devs[h].link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: aId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.from(zero, 'hex'), through: null, intro: false, round: 0, cover: null }) }); };
+  // `junk`: the reviewer's flooder (review 9): wants whose first lines do not match (one cheap nak each), intro asks and a heads ask, so no slot is held and the flood is pure answer traffic
+  const bogus = Buffer.alloc(32, 7); let round = 0;
+  const junkFlood = (): void => { round++; for (const h of hn) { const dl = world.devs[h].link; const vv = vs.slice((round * 7) % K, (round * 7) % K + 30); for (const V of vv) dl.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: aId, body: wantBodyOf({ version: V, haveLines: 3, haveHash: bogus, through: null, intro: false, round: 0, cover: null }) }); for (const V of vs.slice(0, 30)) dl.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: aId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.alloc(32), through: null, intro: true, round: 0, cover: null }) }); dl.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to: aId, body: headsBodyOf({ page: 0, of: 1, ask: true, heads: [] }) }); } };
+  const flood = (): void => { if (junk) { junkFlood(); return; } for (const h of hn) for (const V of vs.slice(0, 40)) world.devs[h].link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: aId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.from(zero, 'hex'), through: null, intro: false, round: 0, cover: null }) }); };
   const base = world.relayStats();
   await world.restart('D');
-  let t = 0; let all = false;
-  for (; t < (K > 300 ? 720 : 120); t++) { if (hostile) flood(); await tick(); if (process.env.CU_DBG) fs.appendFileSync('/tmp/cu.out', `${t} ${await linesOf('D')} Dver${world.devs.D.rep.versions().length} Abud${JSON.stringify(world.devs.A.link.budget.used())} Dbud${JSON.stringify(world.devs.D.link.budget.used())} Dops${JSON.stringify(world.devs.D.carrier.windowOps())} Aops${JSON.stringify(world.devs.A.carrier.windowOps())} relay${JSON.stringify(world.relayStats())} A${JSON.stringify(world.devs.A.rep.counters())} D${JSON.stringify(world.devs.D.rep.counters())}\n`); if ((await linesOf('D')) === K * 30) { all = true; t += 1; break; } }
+  let t = 0; let all = false; let peakA = 0;
+  for (; t < (K > 300 ? 720 : 120); t++) { if (hostile) flood(); await world.clock.advance(STEP / 5); peakA = Math.max(peakA, world.devs.A.link.budget.used().messages); await q(); peakA = Math.max(peakA, world.devs.A.link.budget.used().messages); await world.clock.advance(STEP * 4 / 5); await q(); if (process.env.CU_DBG) fs.appendFileSync('/tmp/cu.out', `${t} ${await linesOf('D')} Dver${world.devs.D.rep.versions().length} Abud${JSON.stringify(world.devs.A.link.budget.used())} Dbud${JSON.stringify(world.devs.D.link.budget.used())} Dops${JSON.stringify(world.devs.D.carrier.windowOps())} Aops${JSON.stringify(world.devs.A.carrier.windowOps())} relay${JSON.stringify(world.relayStats())} A${JSON.stringify(world.devs.A.rep.counters())} D${JSON.stringify(world.devs.D.rep.counters())}\n`); if ((await linesOf('D')) === K * 30) { all = true; t += 1; break; } }
   const now = world.relayStats(); const closes = Object.fromEntries(names.map((n) => [n, now[n].closes - base[n].closes])); const over = Object.fromEntries(names.map((n) => [n, now[n].overLimit - base[n].overLimit]));
-  const out = { virtualSeconds: t * (STEP / 1000), all, closes, over, lastClose: Object.fromEntries(names.map((n) => [n, world.devs[n].carrier.relayStats.lastClose])) };
+  const out = { peakA, virtualSeconds: t * (STEP / 1000), all, closes, over, lastClose: Object.fromEntries(names.map((n) => [n, world.devs[n].carrier.relayStats.lastClose])) };
   if (process.env.MESH_REPLICATOR_BIG_OUT) fs.appendFileSync(process.env.MESH_REPLICATOR_BIG_OUT, `${K} chats, hostile ${hostile}: ${JSON.stringify(out)}\n`);
   return out;
 }
@@ -58,6 +62,37 @@ describe('a device that lost everything catches up on many tiny chats, inside th
 
 describe('the relay\'s limits hold under the things that used to break them', () => {
   const sum = (o: Record<string, number>): number => Object.values(o).reduce((a, b) => a + b, 0);
+  // WHY (review 9, finding 2): answers used to be sent whether or not the connection had room, and each asker started with more answers than its cap, so 14 hostile askers at once pushed the honest device past the
+  // relay's limit and it was closed. Answers now wait for room in the same budget as everything else.
+  it('fifteen hostile roster devices asking for lines at once: the honest device is never cut off by the relay, its own catch-up completes, and a live line still reaches it', async () => {
+    const r = await run(30, 15, true); expect(r.all, 'every chat complete').toBe(true);
+    expect(Object.entries(r.closes).filter(([n]) => !n.startsWith('X')).reduce((a, [, b]) => a + b, 0), 'honest devices closed by the relay').toBe(0);
+    expect(Object.entries(r.over).filter(([n]) => !n.startsWith('X')).reduce((a, [, b]) => a + b, 0), 'honest holds refused').toBe(0);
+    fs.appendFileSync('/tmp/peak.out', 'PEAKA ' + r.peakA + ' ' + r.virtualSeconds + '\n');
+    expect(r.peakA, 'most messages the honest device sent in any ten seconds (the relay closes a connection above 300)').toBeLessThanOrEqual(RELAY_MAX_MESSAGES);
+    const world = w as World; const V = wireId('cu0');
+    const before = (await world.heads('D', V)).lines; await world.append('A', V, lineSet(1, 'live', before));
+    for (let i = 0; i < 4; i++) { await world.clock.advance(500); await world.settle(300_000, 15, 3); }
+    expect((await world.heads('D', V)).lines, 'the live line reached D within two virtual seconds').toBe(before + 1);
+  }, 3_000_000);
+  it('an answer is counted in the connection\'s message budget: with the budget spent it waits (the budget never goes over, nothing is dropped) and is sent once there is room', async () => {
+    w = await repWorld(['A', 'X'], { discoveryMs: 600_000 }); const world = w; const V = wireId('ans-budget');
+    await world.create('A', V, { chatId: 'synthetic:chat-x' }); await world.append('A', V, lineSet(3, 'q')); await world.settle(300_000, 15, 3);
+    world.devs.X.rep.stop();
+    const A = world.devs.A; const aId = world.ids.A.deviceId; const bud = A.link.budget;
+    for (let i = 0; i < RELAY_MAX_MESSAGES; i++) bud.spend();                                   // the connection has used everything the relay allows in this window
+    const ops = (): number => Object.values(A.carrier.windowOps()).reduce((a, b) => a + b, 0);      // what the relay counted from A in the last ten seconds
+    await world.clock.advance(11_000); await world.settle(300_000, 15, 3); for (let i = 0; i < RELAY_MAX_MESSAGES; i++) bud.spend();
+    const sent0 = ops();
+    world.devs.X.link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: aId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.alloc(32), through: null, intro: true, round: 0, cover: null }) });
+    await world.settle(300_000, 15, 3);
+    let peak = 0; let peakOps = 0; for (let i = 0; i < 8; i++) { await world.clock.advance(1_000); peak = Math.max(peak, bud.used().messages); peakOps = Math.max(peakOps, ops()); }
+    expect(peak, 'messages in the window while the answer waits').toBeLessThanOrEqual(RELAY_MAX_MESSAGES);
+    expect(A.rep.counters()['answer-delayed'] ?? 0, 'the answer was kept, not dropped').toBeGreaterThanOrEqual(1);
+    expect(peakOps, 'nothing was sent while the budget was spent').toBeLessThanOrEqual(sent0);
+    for (let i = 0; i < 6; i++) { await world.clock.advance(1_000); await world.settle(300_000, 15, 3); }
+    expect(ops(), 'the answer went out once there was room').toBeGreaterThan(0);
+  }, 600_000);
   it('a reconnect of all sixteen devices at once, each following forty chats, closes nobody and refuses nothing', async () => {
     const names = 'ABCDEFGHIJKLMNOP'.split(''); w = await repWorld(names, { discoveryMs: 600_000 }); const world = w;
     const vs: Buffer[] = []; for (let i = 0; i < 40; i++) { const V = wireId(`rc${i}`); await world.create('A', V, { chatId: `synthetic:rc-${i}` }); await world.append('A', V, lineSet(3, `r${i}`)); vs.push(V); }
