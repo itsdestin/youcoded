@@ -156,7 +156,9 @@ describe('Browser, live', { timeout: 60_000 }, () => {
     expect(gone.isError).toBeFalsy(); expect(gone.text).toContain('has no visible matches');
     const absent = await runBrowserTool(env, 'BrowserWait', { text: 'Shared ready' }, { ...c, deadline: Date.now() + 15_100 });
     expect(absent.isError).toBe(true); expect(absent.text).toContain('no visible match appeared');
-  });
+  // WHY 120s (2026-12-03): two waits here are MEANT to run out (15s each), and as the file's first live test it
+  // also pays for starting the browser. On a slow GitHub Linux machine that passed the shared 60s budget.
+  }, 120_000);
 
   live()('continues historical cached text and invalidates on reload, tab switches and assistant mutation', async () => {
     const c = ctx('s-continuation');
