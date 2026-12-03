@@ -31,7 +31,9 @@ export const BROWSER_TOOL_SPECS = {
   BrowserNavigate: {
     description: [
       'Open a URL in the assistant\'s browser, with its own saved sign-ins separate from the user\'s (unless My Chrome is selected). Minimum call: {"url":"https://example.com"}. Creates a tab if none is open; otherwise replaces the current tab unless newTab is true. Returns the page outline with temporary [ref=e12] handles for BrowserAct; refresh with BrowserSnapshot after page changes.',
-      'Use this (instead of WebFetch) when a page needs a sign-in, clicking, typing, or runs scripts to show its content. http and https only. Opening an address on this computer or the home network asks the user first.',
+      'Use this (instead of WebFetch) when a page needs a sign-in, clicking, typing, or runs scripts to show its content. http and https only. For an address on this computer or the home network, call this tool directly: the app itself shows the user an Allow card. Do not ask for permission in chat first.',
+      // WHY reworded (2026-12-03 walk-through): "asks the user first" read as an instruction, so the assistant asked in
+      // chat and never called the tool; a real user would then be asked twice (chat, then the app's card).
       'For history use BrowserHistory {"direction":"back"}; for layout size use BrowserZoom {"zoom":50}. Do not combine URL opening, history and zoom in one call. Reports opened, loading, blocked, http_error or failed with the actual current page when available. On failure inspect that page before deciding what to do next.',
       UNTRUSTED,
     ].join(' '),

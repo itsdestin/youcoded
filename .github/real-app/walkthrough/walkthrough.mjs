@@ -84,8 +84,7 @@ if (process.platform === 'linux') env.XDG_CURRENT_DESKTOP = env.XDG_CURRENT_DESK
 // keychain helper — a second copy of the app that doesn't inherit it — crashed and no key could be saved.)
 // --inspect opens the app's main process to the walk-through too, used ONLY to answer the computer's own
 // "choose a file" window (a native dialog no page tool can click) with the file a user would pick.
-const INSPECT = 9339;
-const args = [`--remote-debugging-port=${PORT}`, `--inspect=${INSPECT}`];
+const args = [`--remote-debugging-port=${PORT}`];
 const log = fs.createWriteStream(path.join(out, 'app.log'));
 let app, exited = null;
 // Start the app as this user (same home folder every time, so a restart keeps what they did).
@@ -177,16 +176,16 @@ async function restart() {
   await page.waitForSelector('h1, h2, button', { timeout: 60_000 });
 }
 
-// Answer the next "choose a file" window(s) with these files, as a person picking them would.
-async function answerFilePicker(paths) {
-  const list = await (await fetch(`http://127.0.0.1:${INSPECT}/json/list`)).json();
-  const ws = new WebSocket(list[0].webSocketDebuggerUrl);
-  await new Promise((ok, bad) => { ws.onopen = ok; ws.onerror = bad; });
-  const expression = `(() => { const { dialog } = process.mainModule.require('electron');
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: ${JSON.stringify(paths)} }); return 'ok'; })()`;
-  const reply = await new Promise((ok) => { ws.onmessage = (e) => ok(JSON.parse(e.data)); ws.send(JSON.stringify({ id: 1, method: 'Runtime.evaluate', params: { expression } })); });
-  ws.close();
-  if (reply?.result?.result?.value !== 'ok') throw new Error(`could not answer the file chooser: ${JSON.stringify(reply).slice(0, 200)}`);
+// Drop a file onto part of the window, as a person dragging it from their file manager would.
+// WHY not the "choose a file" window (2026-12-03): answering that window needed the app's --inspect switch, and
+// packaged builds switch it off on purpose (security audit F2/F4), so the step could never pass on a real build.
+async function dropFile(file, target) {
+  const b = await target.boundingBox();
+  const x = Math.round(b.x + b.width / 2), y = Math.round(b.y + b.height / 2);
+  const cdp = await page.context().newCDPSession(page);
+  const data = { items: [], files: [file], dragOperationsMask: 1 };
+  for (const type of ['dragEnter', 'dragOver', 'drop']) await cdp.send('Input.dispatchDragEvent', { type, x, y, data });
+  await cdp.detach();
 }
 
 // ---- the steps -----------------------------------------------------------------------------------------------
@@ -375,8 +374,7 @@ try {
   await step('attach-file', 'The user attaches a file to a message and the assistant reads it', async () => {
     const file = path.join(home, 'walkthrough-attach.txt');
     fs.writeFileSync(file, 'The secret fruit is kumquat.\n');
-    await answerFilePicker([file]);
-    await page.getByRole('button', { name: WORDS.attach }).click();
+    await dropFile(file, page.getByPlaceholder(WORDS.messageBox));
     await page.getByText('walkthrough-attach.txt').first().waitFor({ timeout: 15_000 });
     // The answer is only in the attached file, never in the question.
     return await askAndExpect('What is the secret fruit in the attached file? Answer with one word.', /kumquat/i);
