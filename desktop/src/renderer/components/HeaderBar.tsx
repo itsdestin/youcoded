@@ -674,10 +674,14 @@ export default React.memo(function HeaderBar({
           center/balance the combined text/dots against the 3-line menu"): name and lights are one
           block in normal flow, centred on the ☰ as a pair; the lights sit 1px under the name
           (they used to hang in the bar's bottom padding, about 6px lower). pl-3 lines the first light
-          up with the name's first letter (the strip and its pill each pad the name by 6px). */}
-      <div className="flex flex-col items-start justify-center min-w-0 gap-px">
+          up with the name's first letter (the strip and its pill each pad the name by 6px).
+          Round 3 (Destin: "the space between the 3-line menu and the session name needs to be greatly
+          reduced so they appear more like a single unit/button"): -ml-3 pulls the name 12px into the
+          ☰'s own padding (both open the list, so no tap target is lost); the lights go 2px right and
+          2px up ("very very slightly to the right, and also move up a bit more"). */}
+      <div className="flex flex-col items-start justify-center min-w-0 gap-px -ml-3">
       {sessionStrip}
-      <span className="pl-3 -mt-1 h-2 flex items-center"><SessionLights ids={sessions.map((s) => s.id)} activeId={activeSessionId} statuses={sessionStatuses} ringActive /></span>
+      <span className="pl-3.5 -mt-1.5 h-2 flex items-center"><SessionLights ids={sessions.map((s) => s.id)} activeId={activeSessionId} statuses={sessionStatuses} ringActive /></span>
       </div>
       </div>
       ) : narrowTop === 'lights' ? (

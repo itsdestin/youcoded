@@ -82,13 +82,19 @@ export interface PlaceTile { key: string; label: string; icon: React.ReactNode; 
 
 /** D-2 (Destin: "settings appear as a normal icon next to projects/pages/etc. and keep pinnable
  *  pages in the list as their own icons"): one row of boxed tiles at the foot of the menu —
- *  Settings, Projects, Pages, Games, then each pinned page. It scrolls sideways under the app's
+ *  Projects, Pages, Games, each pinned page, then Settings. It scrolls sideways under the app's
  *  edge fade when it does not fit (design guide: a row never wraps at phone width), and no line
  *  divides it from the chats above (Spacing: "no dividing lines"); 16px of space does. */
 export function ScreenMenuPlaces({ tiles }: { tiles: PlaceTile[] }) {
+  const row = useRef<HTMLDivElement>(null);
+  // Settings is the LAST tile (Destin: "setting should be at the righthand side"); with several
+  // pinned pages it starts off-screen, so when it carries a warning the row opens scrolled to
+  // its end and the dot is in view. Once per opening: it never moves under the reader's thumb.
+  const lastDot = !!tiles[tiles.length - 1]?.dot;
+  useEffect(() => { if (lastDot && row.current) row.current.scrollLeft = row.current.scrollWidth; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="shrink-0 pt-2 pb-3" style={{ order: 1 }}>
-      <div role="group" aria-label="Places" className="scroll-mask-x scroll-mask--chips flex gap-2 overflow-x-auto px-4 scrollbar-none">
+      <div ref={row} role="group" aria-label="Places" className="scroll-mask-x scroll-mask--chips flex gap-2 overflow-x-auto px-4 scrollbar-none">
         {tiles.map((t) => (
           <button
             key={t.key}

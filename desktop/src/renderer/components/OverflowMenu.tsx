@@ -178,7 +178,7 @@ export function ScreenMenuFooter(props: Props) {
   const { pages } = usePages();
   const pick = (k: string) => rows.find((r) => r.key === k)!;
   const tiles: PlaceTile[] = [
-    ...['settings', 'projects', 'pages', 'games'].map((k) => {
+    ...['projects', 'pages', 'games'].map((k) => {
       const r = pick(k);
       // "Games — challenge!" keeps its word on the dot; the tile shows one word.
       return { key: r.key, label: r.label.split(' — ')[0], icon: r.icon, dot: r.dot, onOpen: r.onClick };
@@ -188,6 +188,10 @@ export function ScreenMenuFooter(props: Props) {
       key: `page:${p.id}`, label: p.name, icon: <PageGlyph icon={p.icon} customIcon={p.customIcon} />,
       onOpen: () => dispatch({ type: 'PAGE_OPENED', pageId: p.id, focus: true }),
     })),
+    // Settings last, at the row's right-hand end (Destin, D-2 round 3: "setting should be at the
+    // righthand side"). Pinned pages can push it off-screen, so ScreenMenuPlaces opens the row
+    // scrolled to the end when the last tile carries a warning dot.
+    (({ key, label, icon, dot, onClick }) => ({ key, label, icon, dot, onOpen: onClick }))(pick('settings')),
   ];
   return <ScreenMenuPlaces tiles={tiles} />;
 }
