@@ -182,6 +182,22 @@ describe('the relay\'s limits hold under the things that used to break them', ()
     expect((world.devs.A.rep.counters()['intro-push-started'] ?? 0) - startsBefore, 'pushes started by sixty triggers in sixty seconds (each announcement is queued once per window)').toBeLessThanOrEqual(4);
     expect(peak, 'the most messages A had used in one window while it was being triggered (its share is 150)').toBeLessThanOrEqual(90);
   }, 3_600_000);
+  // WHY (review 9, finding 3): a session was released after thirty seconds without an acknowledgement even while its parts were still going out, so the asker's next ask started a SECOND stream of the same line (hundreds of
+  // `part-out-of-order` restarts, two to four times slower). A part leaving is progress.
+  it('a 60 MiB line that takes longer than the thirty-second stall timer to send goes out as ONE stream: the session is not released while parts are still leaving', async () => {
+    w = await repWorld(['A', 'D'], { discoveryMs: 600_000 }); const world = w; const V = wireId('huge-line'); const group = chatGroup(world.setId, 'synthetic:huge-line');
+    world.devs.D.carrier.setOnline(false);
+    await world.create('A', V, { chatId: 'synthetic:huge-line' }); await world.append('A', V, [Buffer.concat([Buffer.from('{"type":"user","message":{"content":"'), Buffer.alloc(60 * 1024 * 1024, 0x62), Buffer.from('"}}\n')])]);
+    for (let i = 0; i < 12; i++) { await world.clock.advance(5_000); await world.settle(300_000, 15, 8); }       // a minute of the clock: the link paces the 120 parts of a 60 MiB line, so the push takes a while; (the writer's own push of the new line is finished before the test slows the link: it must not be a second stream)
+    world.hub.releaseThrough(group, 1_000_000);
+    const link = world.devs.A.link as unknown as { sendDurable: (a: unknown) => Promise<{ counter: number }> }; const real = link.sendDurable.bind(link);
+    link.sendDurable = async (a: unknown) => { await new Promise<void>((r) => { world.clock.setTimeout(() => r(), 500); }); return real(a); };       // 120 parts at half a second each: a minute, twice the stall timer
+    world.devs.D.carrier.setOnline(true);
+    for (let t = 0; t < 120; t++) { await world.clock.advance(2000); await world.settle(300_000, 15, 3); if ((await world.heads('D', V)).lines === 1) break; }
+    expect((await world.heads('D', V)).lines, 'the big line arrived whole').toBe(1);
+    expect(world.devs.D.rep.counters()['part-out-of-order'] ?? 0, 'restarts of the stream seen by the receiver').toBe(0);
+    expect(world.devs.A.rep.counters()['serve-stalled'] ?? 0, 'sessions released by the stall timer').toBe(0);
+  }, 1_800_000);
   it('an ask repeated while the first one is still being SENT does not start a second stream of the same big line (the asker would see part 0, part 1, part 0 ... and neither would finish)', async () => {
     w = await repWorld(['A', 'D'], { discoveryMs: 600_000 }); const world = w; const V = wireId('big-line'); const group = chatGroup(world.setId, 'synthetic:big-line');
     world.devs.D.carrier.setOnline(false);

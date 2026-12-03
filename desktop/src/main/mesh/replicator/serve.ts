@@ -73,12 +73,13 @@ async function buildBatchOnce(ctx: RepCtx, wire: Buffer, local: Buffer, writer: 
 }
 
 /** Hand one batch to the durable lane (a line over the budget goes alone, in parts). Resolves when the carrier stored every frame. */
-async function sendBatch(ctx: RepCtx, wire: Buffer, chatId: string, to: Buffer | undefined, from: number, b: Batch): Promise<void> {
+async function sendBatch(ctx: RepCtx, wire: Buffer, chatId: string, to: Buffer | undefined, from: number, b: Batch, progress?: () => void): Promise<void> {
   const group = chatGroup(ctx.setId, chatId);
   if (b.lines.length === 1 && b.lines[0].length > PAYLOAD_BUDGET_BYTES) {
     const l = b.lines[0]; const of = Math.ceil(l.length / PART_BYTES);
     for (let i = 0; i < of; i++) {
       await ctx.link.sendDurable({ group, kind: KIND_LINES, line: true, ...(to ? { to } : {}), body: linesBody({ version: wire, from, lines: [l.subarray(i * PART_BYTES, (i + 1) * PART_BYTES)], head: b.head, part: { index: i, of, totalBytes: l.length } }) });
+      progress?.();                                                                      // WHY: a part leaving is progress; a session still sending a big line must not be released by the stall timer (review 9, finding 3)
     }
     return;
   }
@@ -269,7 +270,7 @@ async function pump(ctx: RepCtx, key: string): Promise<void> {
       ctx.runOf(s.wire).serveWait = false;
       peer.served.push({ t: ctx.clock.now(), bytes });
       const from = s.next; s.next = batch.r.end; s.inFlight.push({ end: batch.r.end, bytes });
-      try { await sendBatch(ctx, s.wire, batch.v.desc.chatId, peer.id, from, batch.r); } catch (e) {
+      try { await sendBatch(ctx, s.wire, batch.v.desc.chatId, peer.id, from, batch.r, () => { s.lastProgress = ctx.clock.now(); }); } catch (e) {
         releaseSession(ctx, key); noteFailure(ctx, { what: 'send chat lines to another device', cause: e, where: 'mesh.replicator' }); return;
       } finally { ctx.readBytes.give(bytes); }
       // (review 8: a slot is freed at the ACK again, as before review 7. Freeing it at the last batch SENT was kept only if a test pinned it and the per-asker budget made it harmless; no test could tell the two apart,
