@@ -192,7 +192,7 @@ function DeletePage({ page }: { page: PageSummary }) {
   return (
     <div ref={ref}><Callout tone="danger" actionsPlacement="below" data-page-delete-confirm
       actions={<><Button variant="secondary" size="sm" onClick={() => setAsking(false)}>Keep it</Button><Button variant="danger" size="sm" onClick={() => { void remove(); }}>Delete</Button></>}>
-      <div>Delete &ldquo;{page.name}&rdquo;? The page, its earlier versions and its chats are removed. This can&rsquo;t be undone.</div>
+      <div>Delete &ldquo;{page.name}&rdquo;? The page and its earlier versions are removed. Its chats stay in Resume. This can&rsquo;t be undone.</div>
       {mine.length > 0 && (
         <div className="mt-2 flex flex-col gap-1.5" data-page-delete-automations>
           <div className="text-fg-2">Its automations</div>

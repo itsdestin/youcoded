@@ -147,9 +147,10 @@ describe('which of these a phone may call: exactly what it could before', () => 
       'artifacts:list-project', 'artifacts:list-projects-index', 'artifacts:list-session', 'artifacts:read-binary',
       'artifacts:resolve-path', 'artifacts:search-content', 'artifacts:unwatch-project', 'artifacts:watch-project',
       'chatsearch:read', 'chatsearch:resolve', 'file:upload', 'fs:read-head', 'get-home-path',
-      'pages:approve', 'pages:assistant-chats', 'pages:delete-saved-key', 'pages:fetch', 'pages:files', 'pages:forget-file', 'pages:forget-open-site', 'pages:get', 'pages:list', 'pages:list-folder', 'pages:open-website', 'pages:refresh',
+      'pages:approve', 'pages:assistant-chats', 'pages:delete', 'pages:delete-saved-key', 'pages:fetch', 'pages:files', 'pages:forget-file', 'pages:forget-open-site', 'pages:get', 'pages:list', 'pages:list-folder', 'pages:open-website', 'pages:refresh',
       'pages:remove-connection', 'pages:restore-version', 'pages:saved-keys', 'pages:set-data', 'pages:set-pinned',
       // The live socket and camera video (HA-pages branch): open to a phone, each owned by the phone that opened it.
+      // pages:delete: Destin, step 4 after-build deck, Q-phones (2026-12-02): a paired phone may do everything the computer can.
       // pages:versions (with assistant-chats and restore-version above): the page's assistant on a phone (pages-finish step 3).
       'pages:socket-close', 'pages:socket-open', 'pages:socket-ping', 'pages:socket-send', 'pages:versions', 'pages:video-ping', 'pages:video-start', 'pages:video-stop',
       'project:list-context', 'project:list-conversations', 'project:read-context-file', 'project:repo-info',
@@ -164,8 +165,6 @@ describe('which of these a phone may call: exactly what it could before', () => 
       'git:commit', 'git:commit-file-diff', 'git:discard', 'git:file-review', 'git:file-status', 'git:stage', 'git:unstage', 'git:unwatch', 'git:watch',
       // Choosing a page's folder shows the computer's Choose folder window (pages-finish step 2).
       'pages:choose-folder',
-      // Deleting a page: closed to a paired phone until Destin decides (pages-finish step 4).
-      'pages:delete',
       // A bank sign-in opens a browser on the computer, so a phone never reaches Plaid.
       'pages:plaid',
       // A program runs with the computer account's full access; a phone is refused until Destin widens it (spec 2026-10-16).

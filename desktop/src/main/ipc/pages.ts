@@ -115,9 +115,9 @@ export const pagesChannels: MainChannelDef[] = [
     name: IPC.PAGES_ASSISTANT_CHATS, kind: 'handle', remoteOnError: () => [],
     handler: async (p) => (await getPagesService()?.assistantChatsOf(str(p?.id))) ?? [],
   }),
-  // Delete a page (Page settings). Closed to a paired phone until Destin decides (phone-open-channels.json).
+  // Delete a page (Page settings). Open to a paired phone: Destin, step 4 after-build deck, Q-phones (2026-12-02), "Everything".
   defineChannel({
-    name: IPC.PAGES_DELETE, kind: 'handle', remoteAllowed: false,
+    name: IPC.PAGES_DELETE, kind: 'handle',
     handler: async (p) => {
       const svc = getPagesService();
       if (!svc) throw new Error(NOT_AVAILABLE);
