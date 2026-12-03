@@ -11,7 +11,7 @@ import { signWith } from '../../src/main/mesh/crypto/identity';
 let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w?.cleanup(); w = null; });
 
-async function run(K: number, hostile: number, junk = false): Promise<{ peakA: number; virtualSeconds: number; all: boolean; closes: Record<string, number>; over: Record<string, number> }> {
+async function run(K: number, hostile: number, junk = false): Promise<{ dPaced: number; peakA: number; virtualSeconds: number; all: boolean; closes: Record<string, number>; over: Record<string, number> }> {
   const hn = Array.from({ length: hostile }, (_, i) => `X${i}`); const names = ['A', 'D', ...hn];
   w = await repWorld(names, { discoveryMs: 600_000 }); const world = w;
   const KS = ['store', 'replicator', 'witness']; const snapD = world.dirs.D + '-empty'; fs.rmSync(snapD, { recursive: true, force: true }); fs.mkdirSync(snapD, { recursive: true });
@@ -39,7 +39,7 @@ async function run(K: number, hostile: number, junk = false): Promise<{ peakA: n
   let t = 0; let all = false; let peakA = 0;
   for (; t < (K > 300 ? 720 : 120); t++) { if (hostile) flood(); await world.clock.advance(STEP / 5); peakA = Math.max(peakA, world.devs.A.link.budget.used().messages); await q(); peakA = Math.max(peakA, world.devs.A.link.budget.used().messages); await world.clock.advance(STEP * 4 / 5); await q(); if (process.env.CU_DBG) fs.appendFileSync('/tmp/cu.out', `${t} ${await linesOf('D')} Dver${world.devs.D.rep.versions().length} Abud${JSON.stringify(world.devs.A.link.budget.used())} Dbud${JSON.stringify(world.devs.D.link.budget.used())} Dops${JSON.stringify(world.devs.D.carrier.windowOps())} Aops${JSON.stringify(world.devs.A.carrier.windowOps())} relay${JSON.stringify(world.relayStats())} A${JSON.stringify(world.devs.A.rep.counters())} D${JSON.stringify(world.devs.D.rep.counters())}\n`); if ((await linesOf('D')) === K * 30) { all = true; t += 1; break; } }
   const now = world.relayStats(); const closes = Object.fromEntries(names.map((n) => [n, now[n].closes - base[n].closes])); const over = Object.fromEntries(names.map((n) => [n, now[n].overLimit - base[n].overLimit]));
-  const out = { peakA, virtualSeconds: t * (STEP / 1000), all, closes, over, lastClose: Object.fromEntries(names.map((n) => [n, world.devs[n].carrier.relayStats.lastClose])) };
+  const out = { dPaced: world.devs.D.rep.counters()['want-paced'] ?? 0, peakA, virtualSeconds: t * (STEP / 1000), all, closes, over, lastClose: Object.fromEntries(names.map((n) => [n, world.devs[n].carrier.relayStats.lastClose])) };
   if (process.env.MESH_REPLICATOR_BIG_OUT) fs.appendFileSync(process.env.MESH_REPLICATOR_BIG_OUT, `${K} chats, hostile ${hostile}: ${JSON.stringify(out)}\n`);
   return out;
 }
@@ -48,7 +48,7 @@ describe('a device that lost everything catches up on many tiny chats, inside th
   // WHY these bounds (review 8): the world models the relay's per-connection rules (a connection that sends more than 300 messages in 10 s is CLOSED, a hold past 100 in 10 s is refused) and every device plans
   // to use half of that. Each tiny chat costs the catching-up device about four messages (the link's fetches, the ask, the acknowledgement), so the honest speed is a few chats a second, not hundreds.
   it('100 chats of 30 lines from its one holder: complete, no connection closed, no hold refused', async () => {
-    const r = await run(100, 0); expect(r.all, 'every chat complete').toBe(true); expect(r.virtualSeconds).toBeLessThanOrEqual(90);
+    const r = await run(100, 0); expect(r.all, 'every chat complete').toBe(true); expect(r.dPaced, 'asks the catching-up device held back for its own ask rate and the connection\'s room (a hundred chats are more than one burst of asks)').toBeGreaterThan(0); expect(r.virtualSeconds).toBeLessThanOrEqual(90);
     expect(Object.values(r.closes).reduce((a, b) => a + b, 0), 'connections closed by the relay').toBe(0); expect(Object.values(r.over).reduce((a, b) => a + b, 0), 'holds refused').toBe(0);
   }, 1_800_000);
   it('the same with two hostile roster devices asking for lines every few seconds and never acknowledging', async () => {

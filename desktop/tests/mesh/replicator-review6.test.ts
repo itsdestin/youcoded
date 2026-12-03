@@ -231,6 +231,26 @@ describe('a writer whose store was refilled from its peers', () => {
     await world.elapse(300_000, 10_000, true);
     expect((await world.heads('A', V)).lines, 'and the refill then completes').toBe(11); expect((await world.append('A', V, lineSet(1, 'y', 11))).result).toBe('saved');
   }, 900_000);
+  // WHY (review 9, finding 5, mutant M2): a refill that ends BELOW the record (a peer that only holds signed points up to 7 while the writer signed up to 10) must not lower the record: the writer stays unable to write on top
+  // of lines 8 to 10 it signed and no device holds.
+  it('a refill that ends BELOW the record does not lower it: the writer that signed ten lines, refilled to seven, still refuses to write', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r9-lower'); const KS = ['store', 'replicator', 'witness'];
+    const snap = (n: string, to: string, kinds: string[]): void => { fs.rmSync(to, { recursive: true, force: true }); fs.mkdirSync(to, { recursive: true }); for (const k of kinds) if (fs.existsSync(nodePath.join(world.dirs[n], k))) fs.cpSync(nodePath.join(world.dirs[n], k), nodePath.join(to, k), { recursive: true }); };
+    const restore = (n: string, from: string, kinds: string[]): void => { for (const k of kinds) { fs.rmSync(nodePath.join(world.dirs[n], k), { recursive: true, force: true }); if (fs.existsSync(nodePath.join(from, k))) fs.cpSync(nodePath.join(from, k), nodePath.join(world.dirs[n], k), { recursive: true }); } const lp = nodePath.join(world.dirs[n], 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' })); };
+    await world.create('A', V); await world.append('A', V, lineSet(4, 'p')); await world.elapse(20_000, 5_000, true);
+    const s4 = nodePath.join(world.dirs.A, '..', 'r9-lower-s4'); snap('A', s4, ['store']);
+    await world.append('A', V, lineSet(3, 'q', 4)); await world.elapse(20_000, 5_000, true);
+    const b7 = nodePath.join(world.dirs.A, '..', 'r9-lower-b7'); await down(world, 'B'); snap('B', b7, KS); await world.restart('B');
+    await world.append('A', V, lineSet(3, 'r', 7)); await world.elapse(20_000, 5_000, true);
+    await down(world, 'B'); restore('B', b7, KS);                                              // B now holds only 7 lines (and the signed points up to 7)
+    await down(world, 'A'); restore('A', s4, ['store']);                                        // A: its store has 4 lines, its record names 10
+    await world.restart('B', { graceful: false }); await world.restart('A', { graceful: false });
+    await world.elapse(1_800_000, 20_000, true);
+    const st = await world.devs.A.rep.status(V);
+    expect(['stuck', 'refilling', 'diverged'], `A is in a named state, not in sync: ${st.state}`).toContain(st.state);
+    let wrote = false; try { wrote = (await world.append('A', V, lineSet(1, 'n', 7))).result === 'saved'; } catch { /* benign (test): refused is the expected answer */ }
+    expect(wrote, 'the writer must not write on top of 7 lines when it signed 10').toBe(false);
+  }, 3_000_000);
   it('a refill that ends at the SAME line count as the record but on another history re-points the record to the lines that came back (before any write)', async () => {
     w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r9-equal');
     await world.create('A', V);
