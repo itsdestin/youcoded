@@ -209,10 +209,12 @@ function serveNext(ctx: RepCtx): void {
   const now = ctx.clock.now();
   { const kept = ctx.serveQueue.filter((q) => now - q.at <= ctx.serveLimits.ttlMs); if (kept.length < ctx.serveQueue.length) ctx.bump('serve-queue-expired'); ctx.serveQueue = kept; }
   while (ctx.serveQueue.length > 0 && ctx.sessions.size + (starting.get(ctx) ?? 0) < MAX_SESSIONS) {
-    // Among the wants that may start now (by the SAME rule `admit` applies, so a want taken from the queue can never be put straight back), the device with the FEWEST sessions goes first, first come among equals:
-    // with a slot freed at the acknowledgement, two devices that never acknowledge hold every slot, and first come first served let their steady re-asks keep an honest asker at the back (review 8: 18 of 31 versions in ten minutes).
-    let best = -1; let bestN = Infinity;
-    for (let i = 0; i < ctx.serveQueue.length; i++) { const pk = ctx.serveQueue[i].peer.hex; if (!mayStartNow(ctx, pk, starting.get(ctx) ?? 0)) continue; const n = sessionsOf(ctx, pk) + startingOf(ctx, pk); if (n < bestN) { best = i; bestN = n; } }
+    // The first waiting want that may start now (by the SAME rule `admit` applies, so a want taken from the queue can never be put straight back). WHY no "fewest sessions first" pick (review 9, finding 5): it could never
+    // choose differently. A queue only forms when every place is taken, and `mayStartNow` already refuses a device that holds its share while another waits (share = places divided by the devices holding or waiting), so the
+    // devices that may start are exactly those under their share, and two of them under a share of two or more cannot both hold places while the queue is non-empty. Two devices that never acknowledge no longer
+    // keep an honest one back because their steady re-asks are refused by the share rule, not by the order of this scan (review 8: 18 of 31 versions in ten minutes).
+    let best = -1;
+    for (let i = 0; i < ctx.serveQueue.length; i++) { if (mayStartNow(ctx, ctx.serveQueue[i].peer.hex, starting.get(ctx) ?? 0)) { best = i; break; } }
     if (best < 0) return;
     const [e] = ctx.serveQueue.splice(best, 1);
     starting.set(ctx, (starting.get(ctx) ?? 0) + 1); bumpStarting(ctx, e.peer.hex, 1);

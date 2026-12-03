@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { chatGroup } from '../../src/main/mesh/replicator/ctx';
 import { repWorld, wireId, lineSet, type World } from './replicator-world';
 import { GROUP_LIVE, KIND_ACK, KIND_HEADS, KIND_WANT, ackBodyOf, ackMessage, headsBodyOf, wantBodyOf } from '../../src/main/mesh/replicator/wire';
-import { RELAY_MAX_MESSAGES } from '../../src/main/mesh/relay-limits';
+import { RELAY_MAX_MESSAGES, RELAY_SELF_SHARE } from '../../src/main/mesh/relay-limits';
 import { signWith } from '../../src/main/mesh/crypto/identity';
 
 let w: World | null = null;
@@ -93,6 +93,31 @@ describe('the relay\'s limits hold under the things that used to break them', ()
     for (let i = 0; i < 6; i++) { await world.clock.advance(1_000); await world.settle(300_000, 15, 3); }
     expect(ops(), 'the answer went out once there was room').toBeGreaterThan(0);
   }, 600_000);
+  // WHY (review 9, finding 5): the link's pacing is what keeps a device inside the relay's limits, so each of its guards is pinned by a test that fails when it is removed.
+  it('the link acknowledges received frames only when the connection has room: with one message of room left, the fetch goes and the acknowledgement waits for the window', async () => {
+    w = await repWorld(['A', 'D'], { discoveryMs: 600_000 }); const world = w; const V = wireId('ack-pace');
+    await world.create('A', V, { chatId: 'synthetic:ack-pace' }); await world.append('A', V, lineSet(2, 'a')); await world.settle(300_000, 15, 3);
+    const D = world.devs.D; const bud = D.link.budget; const recv = (): number => D.carrier.windowOps().received ?? 0;
+    await world.clock.advance(12_000); await world.settle(300_000, 15, 3);                              // a quiet window
+    for (let i = 0; i < Math.floor(RELAY_MAX_MESSAGES * RELAY_SELF_SHARE) - 1; i++) bud.spend();                                       // one message of room left
+    const before = recv();
+    await world.append('A', V, lineSet(1, 'b', 2)); await world.settle(300_000, 15, 3);
+    for (let i = 0; i < 4; i++) { await world.clock.advance(1_000); await world.settle(300_000, 15, 3); }
+    expect(recv() - before, 'acknowledgements sent while the connection had no room').toBe(0);
+    for (let i = 0; i < 12; i++) { await world.clock.advance(1_000); await world.settle(300_000, 15, 3); }
+    expect(recv() - before, 'the acknowledgement went once there was room').toBeGreaterThan(0);
+  }, 600_000);
+  it('an asker\'s serving is paced by ITS share of the window, which is divided among the devices asking: with thirteen askers, no more than a few batches in a window each', async () => {
+    const ys = Array.from({ length: 13 }, (_, i) => `Y${i}`); w = await repWorld(['A', ...ys], { discoveryMs: 600_000 }); const world = w; for (const y of ys) world.devs[y].rep.stop();
+    const V = wireId('share-chat'); await world.create('A', V, { chatId: 'synthetic:share-chat' });
+    const fat = Array.from({ length: 1000 }, (_, i) => Buffer.from(`{"type":"user","message":{"content":"${String(i).padStart(4, '0')}${'x'.repeat(2000)}"}}\n`));
+    for (let i = 0; i < 1000; i += 50) expect((await world.append('A', V, fat.slice(i, i + 50))).result).toBe('saved');
+    await world.elapse(20_000, 5_000, true);
+    const l = (await world.localOf('A', V)) as Buffer; const zero = (await world.devs.A.store.hashAt(l, 0, 0)) as string;
+    for (const y of ys) world.devs[y].link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: world.ids.A.deviceId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.from(zero, 'hex'), through: null, intro: false, round: 0, cover: null }) });
+    for (let t = 0; t < 10; t++) { await world.clock.advance(1000); await world.settle(300_000, 15, 3); }
+    expect(world.devs.A.rep.counters()['serve-asker-paced'] ?? 0, 'askers held to their share of the batches in a window').toBeGreaterThan(0);
+  }, 900_000);
   // WHY eight quiet looks, not three (review 9, finding 2): the world calls the devices quiet after a few real-time looks with nothing moving, then advances the VIRTUAL clock. On a machine already running other work, sixteen devices'
   // answers can still be in flight after three looks, and the clock then advances over work that has not been done yet, so what the relay counts in one virtual window is more than the devices chose to send. That is the test's own
   // clock, not the product (the one failure seen under a load of 8 to 13 did not repeat alone); more looks make it far less likely.
