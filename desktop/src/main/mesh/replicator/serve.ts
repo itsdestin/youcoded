@@ -122,7 +122,7 @@ export async function onWant(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue
           const e = ctx.delayedAnswers.get(dk); if (!e) return;
           const wt = ctx.budget.hasMessageRoom() ? answerWait(ctx, e.peer) : ctx.budget.retryInMs();
           if (wt > 0) { ctx.clock.setTimeout(again, wt); return; }
-          ctx.delayedAnswers.delete(dk); void answerNow(ctx, e.peer, e.w);
+          ctx.delayedAnswers.delete(dk); void answerNow(ctx, e.peer, e.w).catch((err: unknown) => noteFailure(ctx, { what: 'answer a chat copy request that was waiting for room', cause: err, where: 'mesh.replicator' }));
         }, wait);
       } else { ctx.bump('want-rate-limited'); ctx.bump('answer-delay-full'); }
       return;

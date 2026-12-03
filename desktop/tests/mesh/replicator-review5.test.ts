@@ -248,7 +248,7 @@ describe('what one peer can make an honest device send in no time at all', () =>
     for (let i = 0; i < 3000; i++) world.devs.C.link.sendLive({ group: GROUP_LIVE, kind: KIND_WANT, to: bId, body: wantBodyOf({ version: V, haveLines: 0, haveHash: Buffer.alloc(32), through: null, intro: false, round: 0, cover: null }) });
     await new Promise((r) => setTimeout(r, 2500));                  // settle: real time only: no virtual time passes
     expect(world.worstInstantOf('B'), 'live frames B passed at one instant of virtual time').toBeLessThan(400);
-    expect(world.devs.B.rep.counters()['want-rate-limited'] ?? 0, 'asks refused for rate').toBeGreaterThan(0);
+    expect(world.devs.B.rep.counters()['answer-delayed'] ?? 0, 'asks held back (delayed) for rate').toBeGreaterThan(0);
   }, 120_000);
 
   it('a flood of lines for versions nobody announced gets a bounded number of announcement requests back, not one per frame (a peer cannot make the two of us answer each other for ever)', async () => {

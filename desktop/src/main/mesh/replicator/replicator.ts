@@ -575,6 +575,7 @@ export class Replicator {
     this.#scrub?.cancel();
     for (const s of this.#ctx.sessions.values()) s.timer?.cancel();
     this.#ctx.sessions.clear();
+    this.#ctx.delayedAnswers.clear();                                                      // (answers kept for later are forgotten with the process: the asker asks again)
     for (const r of this.#ctx.runs.values()) r.stall?.cancel();
     dropReassembly(this.#ctx);
   }
