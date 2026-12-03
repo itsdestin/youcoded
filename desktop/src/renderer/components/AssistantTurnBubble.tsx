@@ -797,16 +797,15 @@ function ToolGroupInline({
 }
 
 /** The bubble's own box. Outside the read-aloud practice designs (READ_ALOUD_VARIANT null: every real build) it is
- *  exactly the plain div it replaced. With them on, a bubble with text carries data-read-key (the menu's Read aloud
- *  and the floating pill find it by that), the outline design rings it while it reads, and the in-bubble designs
- *  draw at its foot. */
+ *  exactly the plain div it replaced. With it on, a bubble with text carries data-read-key (the menu's Read aloud
+ *  finds it by that), and while it reads it is ringed in the accent colour with the Reading tab on its top edge. */
 function ReadAloudShell({ bubbleKey, readable, className, children }: { bubbleKey: string; readable: boolean; className: string; children: React.ReactNode }) {
   if (!READ_ALOUD_VARIANT || !readable) return <div className={className}>{children}</div>;
   return <ReadAloudShellOn bubbleKey={bubbleKey} className={className}>{children}</ReadAloudShellOn>;
 }
 function ReadAloudShellOn({ bubbleKey, className, children }: { bubbleKey: string; className: string; children: React.ReactNode }) {
   const reading = useIsReading(bubbleKey);
-  const ring = reading && READ_ALOUD_VARIANT === 'outline' ? ' relative ring-2 ring-accent' : ' relative';
+  const ring = reading ? ' relative ring-2 ring-accent' : ' relative';
   return (
     <div className={className + ring} data-read-key={bubbleKey}>
       {children}

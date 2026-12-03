@@ -204,12 +204,12 @@ export function workbenchNetworkOffline(): boolean {
 }
 
 
-/** Read aloud (card #267), three designs drawn in the real chat for Destin to try:
- *  `?readAloud=player-line|outline|float`. With it on, every reply's right-click menu offers Read aloud and the
- *  chosen design shows while the (silent, practice) reading runs — components/read-aloud/ReadAloudPreview.tsx.
- *  null outside the workbench and the photo-only build, so the app never shows any of it. Delete once he picks. */
-export type ReadAloudVariant = 'player-line' | 'outline' | 'float';
-const READ_ALOUD_VARIANTS: readonly ReadAloudVariant[] = ['player-line', 'outline', 'float'];
+/** Read aloud (card #267), Destin's picked design (the outline) drawn in the real chat: `?readAloud=outline`.
+ *  With it on, every reply's right-click menu offers Read aloud and the outline shows while the (silent, practice)
+ *  reading runs — components/read-aloud/ReadAloudPreview.tsx. null outside the workbench and the photo-only build,
+ *  so the app never shows any of it. The other two designs went when he picked (2026-12-02). */
+export type ReadAloudVariant = 'outline';
+const READ_ALOUD_VARIANTS: readonly ReadAloudVariant[] = ['outline'];
 export function workbenchReadAloud(): ReadAloudVariant | null {
   if (!isWorkbenchMode()) return null;
   const raw = new URLSearchParams(location.search).get('readAloud');
