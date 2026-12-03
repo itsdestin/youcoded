@@ -499,19 +499,20 @@ export class Replicator {
    *  (the app will show it as such). Identical copies are one entry. Cost: one pass over the candidates and the versions of the SAME chat, not every pair (review 8). */
   async unlistedView(): Promise<UnlistedCopy[]> {
     const self = this.#ctx.crypto.self.toString('hex'); const byChat = await this.listedCopiesByChat();
-    const cands: Array<{ xk: string; x: Buffer; hx: Head; c: { chatId: string; anc: Buffer | null } }> = [];
+    const cands: Array<{ xk: string; x: Buffer; hx: Head; good: number; c: { chatId: string; anc: Buffer | null } }> = [];
     for (const [xk, c] of [...this.#candidates].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
       if (this.#quarantined.has(xk)) continue;                                                // (a copy taught again has left #candidates: known again, no residue)
       const x = Buffer.from(xk, 'hex'); const hx = await this.#o.store.head(x).catch(() => null /* benign: unreadable now: not shown now */);
       if (!hx || hx.lines === 0 || (await this.coveredBy(byChat.get(c.chatId), x, hx))) continue;
-      cands.push({ xk, x, hx, c });
+      // how many of its first lines are good: a longer copy that is damaged, rolled back, partial or being refilled vouches only for the lines before that mark (review 9, finding 4)
+      cands.push({ xk, x, hx, c, good: Math.min(hx.lines, repairFrom(hx) ?? Infinity, hx.damagedFromLine ?? Infinity, hx.rolledBack?.from ?? Infinity, hx.partial?.from ?? Infinity) });
     }
     // a copy that is a strict prefix of ANOTHER unlisted copy of the same chat adds nothing either (the longer one carries its lines)
     const sameChat = new Map<string, typeof cands>(); for (const e of cands) { const l = sameChat.get(e.c.chatId) ?? []; l.push(e); sameChat.set(e.c.chatId, l); }
     const out = new Map<string, UnlistedCopy>();
     for (const e of cands) {
       let inLonger = false;
-      for (const y of sameChat.get(e.c.chatId) ?? []) if (y.hx.lines > e.hx.lines && (await this.#o.store.hashAt(y.x, 0, e.hx.lines).catch(() => null /* benign: not a cover */)) === e.hx.hash) { inLonger = true; break; }
+      for (const y of sameChat.get(e.c.chatId) ?? []) if (y.hx.lines > e.hx.lines && y.good >= e.hx.lines && (await this.#o.store.hashAt(y.x, 0, e.hx.lines).catch(() => null /* benign: not a cover */)) === e.hx.hash) { inLonger = true; break; }
       if (inLonger) continue;
       const key = `${e.hx.lines}:${e.hx.hash}`; const have = out.get(key); if (have) { have.copies.push(e.xk); continue; }
       const av = e.c.anc ? await this.localOf(e.c.anc) : null; let partingPoint: number | null = null;

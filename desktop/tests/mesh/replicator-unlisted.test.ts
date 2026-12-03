@@ -181,4 +181,19 @@ describe('the view does not misjudge what covers a copy, and is cheap', () => {
     const view = await dev.rep.unlistedView();
     expect(view.length).toBe(N); expect(calls, 'store reads for sixty copies (a pass over all pairs would be thousands)').toBeLessThan(10 * N);
   }, 900_000);
+
+  // WHY (review 9, finding 4): a longer unlisted copy that is damaged vouches only for the lines before the damage, so it must not hide a healthy shorter unlisted copy that its damaged part would "cover".
+  it('a damaged longer unlisted copy does not hide a healthy shorter unlisted copy', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r9-view');
+    await world.create('A', V); await world.append('A', V, lineSet(5, 'old')); await world.settle();
+    await down(world, 'B'); const dev = await world.restart('B', { graceful: true, start: false });
+    const vl = (await world.localOf('B', V)) as Buffer; const X1 = Buffer.alloc(32, 1); const X2 = Buffer.alloc(32, 2);
+    await dev.store.forkVersion(vl, 3, X1); await dev.store.append(X1, 0, 3, lineSet(2, 'first', 3));
+    await dev.store.forkVersion(X1, 5, X2); await dev.store.append(X2, 0, 5, lineSet(2, 'second', 5));
+    await dev.rep.start(); await world.elapse(60_000, 10_000, true);
+    expect((await world.devs.B.rep.unlistedView()).map((x) => x.lines), 'undamaged: only the longer copy').toEqual([7]);
+    const st = world.devs.B.store; const orig = st.head.bind(st);
+    st.head = (async (v: Buffer) => { const h = await orig(v); return v.equals(X2) ? { ...h, damagedFromLine: 1 } : h; }) as typeof st.head;
+    expect((await world.devs.B.rep.unlistedView()).map((x) => x.lines).sort(), 'the damaged longer copy and the healthy shorter one are both shown').toEqual([5, 7]);
+  }, 300_000);
 });
