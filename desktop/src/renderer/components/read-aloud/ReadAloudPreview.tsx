@@ -53,40 +53,48 @@ function useReading(): Reading | null { return React.useSyncExternalStore(subscr
 /** The switch, read once: it comes from the page address, which never changes while the page is open. */
 export const READ_ALOUD_VARIANT: ReadAloudVariant | null = workbenchReadAloud();
 
-// ── glyphs in the app's icon style, drawn small for the 16px tab ────────────────────────────
-const G = ({ children }: { children: React.ReactNode }) => (
-  <svg width={10} height={10} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{children}</svg>
+// ── glyphs in the app's icon style ──────────────────────────────────────────────────────────
+const G = ({ children, size }: { children: React.ReactNode; size: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.25} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{children}</svg>
 );
-const SpeakGlyph = () => <G><path d="M11 5 6 9H2v6h4l5 4V5Z" /><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" /></G>;
-const PauseGlyph = () => <G><path d="M8 5v14M16 5v14" /></G>;
-const PlayGlyph = () => <G><path d="M7 5v14l11-7z" /></G>;
-const StopGlyph = () => <G><rect x="6" y="6" width="12" height="12" rx="2" /></G>;
+const SpeakGlyph = ({ size }: { size: number }) => <G size={size}><path d="M11 5 6 9H2v6h4l5 4V5Z" /><path d="M15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14" /></G>;
+const PauseGlyph = ({ size }: { size: number }) => <G size={size}><path d="M8 5v14M16 5v14" /></G>;
+const PlayGlyph = ({ size }: { size: number }) => <G size={size}><path d="M7 5v14l11-7z" /></G>;
+const StopGlyph = ({ size }: { size: number }) => <G size={size}><rect x="6" y="6" width="12" height="12" rx="2" /></G>;
 
-/** The tab's small buttons: PanelIconButton is 28px, taller than the whole 16px tab. */
-function TabButton({ title, onClick, children }: { title: string; onClick: () => void; children: React.ReactNode }) {
+// The two tab sizes Destin is choosing between (2026-12-03, "a bit too small", "margins are too tight" on a 16px tab):
+// outline: 20px, still inside the reply's ~14px top margin, so a long first line can reach under its end.
+// outline-row: 24px, and the bubble adds top room while reading (AssistantTurnBubble), so it never touches text.
+const TAB = {
+  outline: { box: 'h-5 gap-1 pl-2.5 pr-1 text-xs', btn: 'h-5 w-5', glyph: 12 },
+  'outline-row': { box: 'h-6 gap-1.5 pl-3 pr-1.5 text-xs', btn: 'h-6 w-6', glyph: 13 },
+} as const;
+
+/** The tab's buttons: PanelIconButton is 28px, taller than the whole tab. */
+function TabButton({ title, onClick, cls, children }: { title: string; onClick: () => void; cls: string; children: React.ReactNode }) {
   return (
     <Tooltip text={title}>
-      <button type="button" aria-label={title} onClick={onClick} className="inline-flex h-4 w-4 items-center justify-center rounded hover:bg-on-accent/20">{children}</button>
+      <button type="button" aria-label={title} onClick={onClick} className={`inline-flex items-center justify-center rounded-md hover:bg-on-accent/20 ${cls}`}>{children}</button>
     </Tooltip>
   );
 }
 
 /** Mounted inside every reply bubble while the switch is on; draws only on the one being read (the bubble draws
  *  the outline itself, from `useIsReading`).
- *  WHY a tab hanging DOWN from the bubble's top edge, filled with the outline's colour (Destin, 2026-12-02: "half as
- *  tall", "blend into the outline of the text bubble", "shouldn't overlap the bubble above, but we also cant change
- *  the spacing"): two replies in a row sit only 4px apart (py-0.5 each), so anything poking above the bubble would
- *  touch the one above. Hanging inside the bubble's top padding it never leaves the bubble, and the accent fill
- *  joins the accent ring so the two read as one shape. 16px tall: half the old 34px pill. */
+ *  WHY a tab hanging DOWN from the bubble's top edge, filled with the outline's colour (Destin, 2026-12-02: "blend
+ *  into the outline of the text bubble", "shouldn't overlap the bubble above, but we also cant change the
+ *  spacing"): two replies in a row sit only 4px apart (py-0.5 each), so anything poking above the bubble would touch
+ *  the one above. Hanging from the edge it never leaves the bubble, and the accent fill joins the accent ring. */
 export function ReadAloudInBubble({ bubbleKey }: { bubbleKey: string }) {
   const r = useReading();
-  if (!r || r.key !== bubbleKey) return null;
+  if (!r || r.key !== bubbleKey || !READ_ALOUD_VARIANT) return null;
+  const t = TAB[READ_ALOUD_VARIANT];
   return (
-    <div className="absolute top-0 right-6 flex h-4 items-center gap-0.5 rounded-b-md bg-accent pl-1.5 pr-0.5 text-on-accent text-2xs leading-none select-none">
-      <span className="inline-flex mr-0.5"><SpeakGlyph /></span>
-      <span className="mr-0.5">Reading</span>
-      <TabButton title={r.playing ? 'Pause' : 'Play'} onClick={readAloud.toggle}>{r.playing ? <PauseGlyph /> : <PlayGlyph />}</TabButton>
-      <TabButton title="Stop" onClick={readAloud.stop}><StopGlyph /></TabButton>
+    <div className={`absolute top-0 right-6 flex items-center rounded-b-lg bg-accent text-on-accent leading-none select-none ${t.box}`}>
+      <span className="inline-flex"><SpeakGlyph size={t.glyph} /></span>
+      <span className="mr-1">Reading</span>
+      <TabButton cls={t.btn} title={r.playing ? 'Pause' : 'Play'} onClick={readAloud.toggle}>{r.playing ? <PauseGlyph size={t.glyph} /> : <PlayGlyph size={t.glyph} />}</TabButton>
+      <TabButton cls={t.btn} title="Stop" onClick={readAloud.stop}><StopGlyph size={t.glyph} /></TabButton>
     </div>
   );
 }
@@ -97,7 +105,7 @@ export function useIsReading(bubbleKey: string): boolean {
   return !!r && r.key === bubbleKey;
 }
 
-/** The photo: `?readAloud=outline&readAloudDemo=1` starts the newest long reply part-way through, frozen, so the
+/** The photo: `?readAloud=outline|outline-row&readAloudDemo=1` starts the newest long reply part-way through, frozen, so the
  *  picture shows a reading in progress. Without it nothing reads until you choose Read aloud. Mounted only when the
  *  switch is on. */
 export function ReadAloudDemo() {

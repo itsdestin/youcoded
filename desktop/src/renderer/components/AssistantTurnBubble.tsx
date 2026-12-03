@@ -806,8 +806,12 @@ function ReadAloudShell({ bubbleKey, readable, className, children }: { bubbleKe
 function ReadAloudShellOn({ bubbleKey, className, children }: { bubbleKey: string; className: string; children: React.ReactNode }) {
   const reading = useIsReading(bubbleKey);
   const ring = reading ? ' relative ring-2 ring-accent' : ' relative';
+  // outline-row: the reply grows a little at the top while it reads, so the bigger tab never sits on its first line.
+  // WHY inline, not a pt- class: the "pill" bubble style sets padding-top in globals.css with a stronger selector,
+  // which beat the class in Devil's Garden (the tab sat on the text in its photo, 2026-12-03).
+  const room = reading && READ_ALOUD_VARIANT === 'outline-row' ? { paddingTop: '2.25rem' } : undefined;
   return (
-    <div className={className + ring} data-read-key={bubbleKey}>
+    <div className={className + ring} style={room} data-read-key={bubbleKey}>
       {children}
       <ReadAloudInBubble bubbleKey={bubbleKey} />
     </div>
