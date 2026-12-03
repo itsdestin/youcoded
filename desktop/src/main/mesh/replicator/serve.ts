@@ -89,7 +89,7 @@ async function sendBatch(ctx: RepCtx, wire: Buffer, chatId: string, to: Buffer |
 /** May I answer this peer's ask now? WHY each asker has its OWN share (review 8): one global bucket for answers was emptied by a hostile device at the start of every tick, so an honest asker's one ask, a moment later, always found it empty and one chat never finished. The answers this device gives per second are ANSWERS_PER_SECOND, divided by the devices
  *  asking in the last window; each asker's tokens refill at its own share and are not spent by anyone else's asks. */
 /** The most answers one asker may have saved up; a new asker starts with this many too (it never starts above its cap: review 9, finding 2). */
-export function answerCap(rate: number): number { return Math.max(ANSWER_START_TOKENS, 4 * rate); }
+function answerCap(rate: number): number { return Math.max(ANSWER_START_TOKENS, 4 * rate); }
 
 function answerWait(ctx: RepCtx, peer: PeerInfo): number {
   const now = ctx.clock.now();
