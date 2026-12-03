@@ -12,6 +12,8 @@ import { FaultFs } from '../../src/main/mesh/store/fault-fs';
 import { deriveForkId } from '../../src/main/mesh/store';
 import { incarnationId } from '../../src/main/mesh/replicator/idmap';
 import { randomBytes } from 'node:crypto';
+import { OwnRecords } from '../../src/main/mesh/replicator/own-record';
+import { realFs } from '../../src/main/mesh/store/fsio';
 
 const FULL = process.env.MESH_REPLICATOR_CRASH_FULL === '1';
 const SAMPLE = FULL ? 1 : 9;
@@ -19,11 +21,12 @@ let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w = null; });
 
 /** `diverges`: the device deliberately STARTS with lines the writer never signed (the retire scenario), so "a true prefix of the writer's history" is only promised once it has been repaired. */
-interface Scenario { /** devices left cut off after the kill until `after` has run */ keepOffline?: string[]; /** runs after the owner restarted and ran for a minute (the devices in `keepOffline` are still away) */ after?: (world: World) => Promise<void>; diverges?: boolean; name: string; names: string[]; owner: string; versions: Buffer[]; /** the first file operation (counted from the end of setup) at which a kill is meaningful for this scenario; set by `run` through its second argument */ fromOp?: number; run: (world: World, startKills: () => void) => Promise<void> }
+interface Scenario { /** devices left cut off after the kill until `after` has run */ keepOffline?: string[]; /** runs after the owner restarted and ran for a minute (the devices in `keepOffline` are still away) */ after?: (world: World) => Promise<void>; diverges?: boolean; name: string; names: string[]; owner: string; versions: Buffer[]; /** the first file operation (counted from the end of setup) at which a kill is meaningful for this scenario; set by `run` through its second argument */ fromOp?: number; /** the same for the disk-full sweep (space-allocating operations) */ fromAlloc?: number; run: (world: World, startKills: () => void, ffs: FaultFs) => Promise<void> }
 
 /** `k` counts from the first operation AFTER the device was set up (`base`): a kill inside ChatStore.open is the store's own crash test's business. */
-async function once(sc: Scenario, k: number, tear: boolean, base = 0): Promise<{ ops: number; base: number }> {
-  const ffs = new FaultFs(k === 0 ? 0 : base + k, { tear });
+async function once(sc: Scenario, k: number, tear: boolean, base = 0, mode: 'kill' | 'full' = 'kill', allocBase = 0): Promise<{ ops: number; base: number; allocs: number; allocBase: number }> {
+  // 'full': the disk is full from the k-th space-allocating operation on (counted from the end of setup) and stays full until the restart; 'kill': the process dies at the k-th operation
+  const ffs = mode === 'full' ? new FaultFs(0, k === 0 ? {} : { enospcFrom: allocBase + k }) : new FaultFs(k === 0 ? 0 : base + k, { tear });
   const world = await repWorld(sc.names, { fsFor: (n) => (n === sc.owner ? ffs : undefined), discoveryMs: 20_000, stallMs: 8_000 });
   w = world;
   // A kill makes every later file operation of the dead device throw. A store read that was already floating somewhere inside that device then rejects with nobody waiting (an unhandled rejection that is the
@@ -31,8 +34,8 @@ async function once(sc: Scenario, k: number, tear: boolean, base = 0): Promise<{
   { const st = world.devs[sc.owner].store; const orig = st.head.bind(st); st.head = ((v: Buffer) => { const p = orig(v); p.catch(() => undefined /* benign (test): the simulated kill */); return p; }) as typeof st.head; }
   // a killed process stops everything it was doing: the moment the simulated kill fires, the device's replicator and link stop too (nothing keeps running against a dead disk)
   const killWatch = setInterval(() => { if ((ffs as unknown as { crashed: boolean }).crashed) { clearInterval(killWatch); world.devs[sc.owner].rep.stop(); world.devs[sc.owner].link.stop(); } }, 1);
-  const setupOps = ffs.ops;
-  await sc.run(world, () => { sc.fromOp = ffs.ops - setupOps; }).catch(() => undefined /* benign (test): the owner dies mid-run by design; what matters is checked below */);
+  const setupOps = ffs.ops; const setupAllocs = ffs.allocs; (sc as unknown as { cur: string }).cur = `k=${k} tear=${tear} mode=${mode}`;
+  await sc.run(world, () => { sc.fromOp = ffs.ops - setupOps; sc.fromAlloc = ffs.allocs - setupAllocs; }, ffs).catch((e) => { if (k === 0) console.log('CLEAN-RUN-ERROR', sc.name, String(e?.stack ?? e).slice(0, 400)); });
   const ops = ffs.ops - setupOps;
   // 1. restart the dead device over its folder with the real file system, WITHOUT starting it, and look at what it holds
   const dev = await world.restart(sc.owner, { graceful: false, start: false });
@@ -70,15 +73,16 @@ async function once(sc: Scenario, k: number, tear: boolean, base = 0): Promise<{
   }
   clearInterval(killWatch);
   await world.stopAll(); w = null;
-  return { ops, base: setupOps };
+  return { ops, base: setupOps, allocs: ffs.allocs - setupAllocs, allocBase: setupAllocs };
 }
 
-async function sweep(sc: Scenario): Promise<void> {
+async function sweep(sc: Scenario, modes: Array<'kill' | 'full'> = ['kill'], minRuns = 5): Promise<void> {
   const clean = await once(sc, 0, false);
   expect(clean.ops).toBeGreaterThan(5);
   let runs = 0;
-  for (let k = Math.max(1, sc.fromOp ?? 1) + (SAMPLE > 1 ? 3 : 0); k <= clean.ops; k += SAMPLE) for (const tear of [false, true]) { await once(sc, k, tear, clean.base); runs++; }
-  expect(runs).toBeGreaterThan(5);
+  if (modes.includes('kill')) for (let k = Math.max(1, sc.fromOp ?? 1) + (SAMPLE > 1 ? 3 : 0); k <= clean.ops; k += SAMPLE) for (const tear of [false, true]) { await once(sc, k, tear, clean.base); runs++; }
+  if (modes.includes('full')) for (let k = Math.max(1, sc.fromAlloc ?? 1); k <= clean.allocs; k += SAMPLE) { await once(sc, k, false, clean.base, 'full', clean.allocBase); runs++; }
+  expect(runs).toBeGreaterThan(minRuns);
 }
 
 const V = wireId('crash');
@@ -270,4 +274,37 @@ describe('a kill at any file operation', () => {
     expect(runs).toBeGreaterThan(0);
     } finally { process.emit = realEmit as typeof process.emit; }
   }, 1_800_000);
+
+  // WHY (review 9, finding 1): the signed-head fix (the writer's own record follows lines refilled from its peers) must leave no kill point, and no full disk, after which the writer cannot write again once its peers are back.
+  const REFILL = (name: string): Scenario => { const sc: Scenario = { name, names: ['A', 'B'], owner: 'A', versions: [V], run: async (world, mark, ffs) => {
+    await world.create('A', V);
+    const sA = nodePath.join(world.dirs.A, '..', `${name}-sA`); fs.rmSync(sA, { recursive: true, force: true }); fs.mkdirSync(sA, { recursive: true }); fs.cpSync(nodePath.join(world.dirs.A, 'store'), nodePath.join(sA, 'store'), { recursive: true });
+    await world.append('A', V, lineSet(11, 'x')); await world.settle();
+    await world.devs.A.rep.idle(); world.devs.A.rep.stop(); world.devs.A.link.stop(); await world.devs.A.store.close();
+    await new OwnRecords(realFs, nodePath.join(world.dirs.A, 'replicator', 'own'), nodePath.join(world.dirs.A, 'witness')).save(V, { lines: 7, hash: randomBytes(32).toString('hex') });   // an older history, signed before a restore
+    fs.rmSync(nodePath.join(world.dirs.A, 'store'), { recursive: true, force: true }); fs.cpSync(nodePath.join(sA, 'store'), nodePath.join(world.dirs.A, 'store'), { recursive: true });
+    const lp = nodePath.join(world.dirs.A, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+    const dev = await world.restart('A', { graceful: true, start: false, fs: ffs }); mark();
+    await dev.rep.start(); await world.elapse(120_000, 10_000);
+  }, after: async (world) => {
+    // the peers are back and the writer must be able to write again (it may need a little time for its gate)
+    let saved = false;
+    for (let i = 0; i < 8 && !saved; i++) { try { saved = (await world.append('A', V, lineSet(1, 'z', 11))).result === 'saved'; } catch { /* benign (test): the writer's gate is not open yet */ } if (!saved) await world.elapse(30_000, 10_000); }
+    const dbg = saved ? '' : JSON.stringify([await world.devs.A.rep.status(V), world.devs.A.rep.counters(), await world.heads('A', V), await world.heads('B', V)]);
+    expect(saved, `the writer can write again after a kill or a full disk during its refill (${(sc as unknown as { cur: string }).cur}) ${dbg}`).toBe(true);
+  } }; return sc; };
+  it('at every file operation of the WRITER refilling its own lines from its peers (kill, torn writes, and a full disk from every point): the writer writes again once its peers are back', async () => {
+    await sweep(REFILL('refill'), ['kill', 'full']);
+  }, 3_600_000);
+  it('at every file operation of a damaged answer from a copy that is no longer the current one (the stale-copy path): nothing is set aside that should not be, and everything agrees afterwards', async () => {
+    await sweep({ name: 'stale', names: ['A', 'B'], owner: 'B', versions: [V], run: async (world, mark) => {
+      await world.create('A', V); await world.append('A', V, lineSet(4, 'k')); await world.settle();
+      await world.devs.B.store.setAsideDamaged(incarnationId(V, 0)); await world.devs.B.rep.localId(V); await world.elapse(30_000, 10_000); mark();
+      const rep = world.devs.B.rep as unknown as { localOf(w: Buffer): Promise<{ local: Buffer; desc: unknown; incarnation: number } | null>; reconsider(w: Buffer): Promise<void> };
+      const real = rep.localOf.bind(rep); let once = true;
+      rep.localOf = async (x: Buffer) => { const r = await real(x); if (once && r && x.equals(V)) { once = false; return { ...r, local: incarnationId(V, 0), incarnation: 0 }; } return r; };
+      await rep.reconsider(V).catch(() => undefined /* benign (test): the kill may land inside this call */); rep.localOf = real;
+      await world.append('A', V, lineSet(2, 'more', 4)); await world.settle();
+    } }, ['kill', 'full'], 1);
+  }, 3_600_000);
 });
