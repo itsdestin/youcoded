@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { READ_ALOUD_VARIANT, ReadAloudInBubble, useIsReading } from './read-aloud/ReadAloudPreview';
+import { READ_ALOUD_VARIANT, ReadAloudInBubble, useIsReading, readingRoom } from './read-aloud/ReadAloudPreview';
 import { AssistantTurn, abnormalStopReason } from '../state/chat-types';
 import { ToolCallState, ToolGroupState, SessionProvider } from '../../shared/types';
 import { assistantName } from '../utils/assistant-name';
@@ -798,7 +798,7 @@ function ToolGroupInline({
 
 /** The bubble's own box. Outside the read-aloud practice designs (READ_ALOUD_VARIANT null: every real build) it is
  *  exactly the plain div it replaced. With it on, a bubble with text carries data-read-key (the menu's Read aloud
- *  finds it by that), and while it reads it is ringed in the accent colour with the Reading tab on its top edge. */
+ *  finds it by that), and while it reads it is ringed in the accent colour and carries the Reading pill. */
 function ReadAloudShell({ bubbleKey, readable, className, children }: { bubbleKey: string; readable: boolean; className: string; children: React.ReactNode }) {
   if (!READ_ALOUD_VARIANT || !readable) return <div className={className}>{children}</div>;
   return <ReadAloudShellOn bubbleKey={bubbleKey} className={className}>{children}</ReadAloudShellOn>;
@@ -806,10 +806,10 @@ function ReadAloudShell({ bubbleKey, readable, className, children }: { bubbleKe
 function ReadAloudShellOn({ bubbleKey, className, children }: { bubbleKey: string; className: string; children: React.ReactNode }) {
   const reading = useIsReading(bubbleKey);
   const ring = reading ? ' relative ring-2 ring-accent' : ' relative';
-  // The reply grows a little at the top while it reads, so the Reading pill never sits on its first line.
-  // WHY inline, not a pt- class: the "pill" bubble style sets padding-top in globals.css with a stronger selector,
+  // While it reads, the reply makes room where the pill's placement needs it, so the pill never sits on its text.
+  // WHY inline, not a pt-/pb- class: the "pill" bubble style sets padding in globals.css with a stronger selector,
   // which beat the class in Devil's Garden (the pill sat on the text in its photo, 2026-12-03).
-  const room = reading ? { paddingTop: '2.25rem' } : undefined;
+  const room = reading ? readingRoom() : undefined;
   return (
     <div className={className + ring} style={room} data-read-key={bubbleKey}>
       {children}

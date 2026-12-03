@@ -1,7 +1,7 @@
 // Read aloud, practice preview (card #267). WHY this file exists before the feature does: Destin could not
 // picture the ways of showing a message being read ("confused about the controls, i think i need to see this"),
 // and design pictures must come from the real app (deck rule, 2026-11-23). So the design is drawn INSIDE the real
-// chat, switched on only by the workbench's `?readAloud=outline` (workbench-mode.ts). Outside the workbench and the
+// chat, switched on only by the workbench's `?readAloud=edge|foot` (workbench-mode.ts). Outside the workbench and the
 // photo-only build the switch is null, nothing here mounts, and no message carries a Read aloud item. Nothing
 // speaks: playing is a timer. He picked the outline (2026-12-02; the box under the message and the floating strip
 // were dropped); once its final look is approved this becomes the real component and the practice store goes.
@@ -71,25 +71,40 @@ function PillButton({ title, onClick, children }: { title: string; onClick: () =
   );
 }
 
+// Two placements of the Reading pill on the outlined reply, drawn side by side because four rounds of describing
+// one in words missed (Destin, 2026-12-03: "positioning and border blending need a lot of work ... looks super out
+// of place"). Each joins the outline differently:
+//   edge   — sits ACROSS the top outline like a label on a box: the yellow line runs into the pill's sides. Pokes
+//            ~10px above the reply, so it can touch a reply right above it (they sit 4px apart).
+// (A third, "corner" — the pill filling the reply's top-right corner — was dropped before he saw it: the bubble's
+// corner curve is 30px, taller than the pill, so the pill can't follow it without being as tall as the one he
+// called too big.)
+//   foot   — no border of its own: the words and buttons on a line added at the reply's foot; the outline is the frame.
+const PLACE: Record<ReadAloudVariant, { box: string; style?: React.CSSProperties }> = {
+  edge: { box: 'right-5 h-5 rounded-full border-2 border-accent bg-inset', style: { top: '-11px' } },
+  foot: { box: 'left-4 h-6', style: { bottom: '0.5rem' } },
+};
+
 /** Mounted inside every reply bubble while the switch is on; draws only on the one being read (the bubble draws
- *  the outline itself, from `useIsReading`, and makes room at its top).
- *  WHY this shape (Destin, 2026-12-03: "keeping this as a pill/bubble instead of the little flag/banner thing ...
- *  just smaller, with yellow outline that blends into the bubbles outline, and offset down a bit"): the first
- *  outline round's pill, smaller (24px, was 34px) and outlined in the accent like the reply. Its top edge sits ON the
- *  reply's outline (-2px: the ring is drawn 2px outside the bubble), so the two yellow lines run together, and it
- *  never pokes above the reply: two replies in a row sit only 4px apart (2026-12-02: "shouldn't overlap the bubble
- *  above, but we also cant change the spacing"). */
+ *  the outline itself, from `useIsReading`, and makes room where the placement needs it). */
 export function ReadAloudInBubble({ bubbleKey }: { bubbleKey: string }) {
   const r = useReading();
-  if (!r || r.key !== bubbleKey) return null;
+  if (!r || r.key !== bubbleKey || !READ_ALOUD_VARIANT) return null;
+  const p = PLACE[READ_ALOUD_VARIANT];
   return (
-    <div style={{ top: '-2px' }} className="absolute right-4 flex h-6 items-center gap-1 rounded-full border-2 border-accent bg-inset pl-2.5 pr-1 text-xs leading-none text-fg-2 select-none">
-      <span className="inline-flex text-fg-dim"><SpeakGlyph size={12} /></span>
+    <div style={p.style} className={`absolute flex items-center gap-1 pl-2.5 pr-1 text-xs leading-none text-fg-2 select-none ${p.box}`}>
+      <span className="inline-flex text-accent"><SpeakGlyph size={12} /></span>
       <span className="mr-0.5">Reading</span>
       <PillButton title={r.playing ? 'Pause' : 'Play'} onClick={readAloud.toggle}>{r.playing ? <PauseGlyph size={12} /> : <PlayGlyph size={12} />}</PillButton>
       <PillButton title="Stop" onClick={readAloud.stop}><StopGlyph size={12} /></PillButton>
     </div>
   );
+}
+
+/** Where the reading reply makes room for the pill (none for edge, which sits on the outline itself). */
+export function readingRoom(): React.CSSProperties | undefined {
+  if (READ_ALOUD_VARIANT === 'foot') return { paddingBottom: '2.5rem' };
+  return undefined;
 }
 
 /** True while this bubble is being read — the bubble rings itself in the accent colour. */
@@ -98,7 +113,7 @@ export function useIsReading(bubbleKey: string): boolean {
   return !!r && r.key === bubbleKey;
 }
 
-/** The photo: `?readAloud=outline&readAloudDemo=1` starts the newest long reply part-way through, frozen, so the
+/** The photo: `?readAloud=edge|foot&readAloudDemo=1` starts the newest long reply part-way through, frozen, so the
  *  picture shows a reading in progress. Without it nothing reads until you choose Read aloud. Mounted only when the
  *  switch is on. */
 export function ReadAloudDemo() {
