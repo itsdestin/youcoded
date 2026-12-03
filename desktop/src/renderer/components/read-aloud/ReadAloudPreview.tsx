@@ -53,7 +53,7 @@ function useReading(): Reading | null { return React.useSyncExternalStore(subscr
 /** The switch, read once: it comes from the page address, which never changes while the page is open. */
 export const READ_ALOUD_VARIANT: ReadAloudVariant | null = workbenchReadAloud();
 
-// ── glyphs in the app's icon style ──────────────────────────────────────────────────────────
+// ── glyphs in the app's icon style, drawn small for the pill ──────────────────────────────────────────────────────────
 const G = ({ children, size }: { children: React.ReactNode; size: number }) => (
   <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.25} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{children}</svg>
 );
@@ -62,39 +62,32 @@ const PauseGlyph = ({ size }: { size: number }) => <G size={size}><path d="M8 5v
 const PlayGlyph = ({ size }: { size: number }) => <G size={size}><path d="M7 5v14l11-7z" /></G>;
 const StopGlyph = ({ size }: { size: number }) => <G size={size}><rect x="6" y="6" width="12" height="12" rx="2" /></G>;
 
-// The two tab sizes Destin is choosing between (2026-12-03, "a bit too small", "margins are too tight" on a 16px tab):
-// outline: 20px, still inside the reply's ~14px top margin, so a long first line can reach under its end.
-// outline-row: 24px, and the bubble adds top room while reading (AssistantTurnBubble), so it never touches text.
-const TAB = {
-  outline: { box: 'h-5 gap-1 pl-2.5 pr-1 text-xs', btn: 'h-5 w-5', glyph: 12 },
-  'outline-row': { box: 'h-6 gap-1.5 pl-3 pr-1.5 text-xs', btn: 'h-6 w-6', glyph: 13 },
-} as const;
-
-/** The tab's buttons: PanelIconButton is 28px, taller than the whole tab. */
-function TabButton({ title, onClick, cls, children }: { title: string; onClick: () => void; cls: string; children: React.ReactNode }) {
+/** The pill's round buttons: PanelIconButton is 28px, taller than the whole pill. */
+function PillButton({ title, onClick, children }: { title: string; onClick: () => void; children: React.ReactNode }) {
   return (
     <Tooltip text={title}>
-      <button type="button" aria-label={title} onClick={onClick} className={`inline-flex items-center justify-center rounded-md hover:bg-on-accent/20 ${cls}`}>{children}</button>
+      <button type="button" aria-label={title} onClick={onClick} className="inline-flex h-5 w-5 items-center justify-center rounded-full text-fg-dim hover:text-fg hover:bg-well">{children}</button>
     </Tooltip>
   );
 }
 
 /** Mounted inside every reply bubble while the switch is on; draws only on the one being read (the bubble draws
- *  the outline itself, from `useIsReading`).
- *  WHY a tab hanging DOWN from the bubble's top edge, filled with the outline's colour (Destin, 2026-12-02: "blend
- *  into the outline of the text bubble", "shouldn't overlap the bubble above, but we also cant change the
- *  spacing"): two replies in a row sit only 4px apart (py-0.5 each), so anything poking above the bubble would touch
- *  the one above. Hanging from the edge it never leaves the bubble, and the accent fill joins the accent ring. */
+ *  the outline itself, from `useIsReading`, and makes room at its top).
+ *  WHY this shape (Destin, 2026-12-03: "keeping this as a pill/bubble instead of the little flag/banner thing ...
+ *  just smaller, with yellow outline that blends into the bubbles outline, and offset down a bit"): the first
+ *  outline round's pill, smaller (24px, was 34px) and outlined in the accent like the reply. Its top edge sits ON the
+ *  reply's outline (-2px: the ring is drawn 2px outside the bubble), so the two yellow lines run together, and it
+ *  never pokes above the reply: two replies in a row sit only 4px apart (2026-12-02: "shouldn't overlap the bubble
+ *  above, but we also cant change the spacing"). */
 export function ReadAloudInBubble({ bubbleKey }: { bubbleKey: string }) {
   const r = useReading();
-  if (!r || r.key !== bubbleKey || !READ_ALOUD_VARIANT) return null;
-  const t = TAB[READ_ALOUD_VARIANT];
+  if (!r || r.key !== bubbleKey) return null;
   return (
-    <div className={`absolute top-0 right-6 flex items-center rounded-b-lg bg-accent text-on-accent leading-none select-none ${t.box}`}>
-      <span className="inline-flex"><SpeakGlyph size={t.glyph} /></span>
-      <span className="mr-1">Reading</span>
-      <TabButton cls={t.btn} title={r.playing ? 'Pause' : 'Play'} onClick={readAloud.toggle}>{r.playing ? <PauseGlyph size={t.glyph} /> : <PlayGlyph size={t.glyph} />}</TabButton>
-      <TabButton cls={t.btn} title="Stop" onClick={readAloud.stop}><StopGlyph size={t.glyph} /></TabButton>
+    <div style={{ top: '-2px' }} className="absolute right-4 flex h-6 items-center gap-1 rounded-full border-2 border-accent bg-inset pl-2.5 pr-1 text-xs leading-none text-fg-2 select-none">
+      <span className="inline-flex text-fg-dim"><SpeakGlyph size={12} /></span>
+      <span className="mr-0.5">Reading</span>
+      <PillButton title={r.playing ? 'Pause' : 'Play'} onClick={readAloud.toggle}>{r.playing ? <PauseGlyph size={12} /> : <PlayGlyph size={12} />}</PillButton>
+      <PillButton title="Stop" onClick={readAloud.stop}><StopGlyph size={12} /></PillButton>
     </div>
   );
 }
@@ -105,7 +98,7 @@ export function useIsReading(bubbleKey: string): boolean {
   return !!r && r.key === bubbleKey;
 }
 
-/** The photo: `?readAloud=outline|outline-row&readAloudDemo=1` starts the newest long reply part-way through, frozen, so the
+/** The photo: `?readAloud=outline&readAloudDemo=1` starts the newest long reply part-way through, frozen, so the
  *  picture shows a reading in progress. Without it nothing reads until you choose Read aloud. Mounted only when the
  *  switch is on. */
 export function ReadAloudDemo() {

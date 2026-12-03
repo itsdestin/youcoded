@@ -204,14 +204,13 @@ export function workbenchNetworkOffline(): boolean {
 }
 
 
-/** Read aloud (card #267), Destin's picked design (the outline) drawn in the real chat: `?readAloud=outline` (a roomier
- *  tab in the reply's top margin) or `outline-row` (a bigger tab, the reply making room for it while it reads).
+/** Read aloud (card #267), Destin's picked design (the outline with a small pill) drawn in the real chat:
+ *  `?readAloud=outline`.
  *  With it on, every reply's right-click menu offers Read aloud and the outline shows while the (silent, practice)
  *  reading runs — components/read-aloud/ReadAloudPreview.tsx. null outside the workbench and the photo-only build,
- *  so the app never shows any of it. The other two designs went when he picked (2026-12-02); the tab's size is the
- *  open question (2026-12-03: "a bit too small", "margins are too tight"). */
-export type ReadAloudVariant = 'outline' | 'outline-row';
-const READ_ALOUD_VARIANTS: readonly ReadAloudVariant[] = ['outline', 'outline-row'];
+ *  so the app never shows any of it. The other two designs went when he picked (2026-12-02). */
+export type ReadAloudVariant = 'outline';
+const READ_ALOUD_VARIANTS: readonly ReadAloudVariant[] = ['outline'];
 export function workbenchReadAloud(): ReadAloudVariant | null {
   if (!isWorkbenchMode()) return null;
   const raw = new URLSearchParams(location.search).get('readAloud');
