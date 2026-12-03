@@ -995,6 +995,17 @@ export class Replicator {
     return false;
   }
   /** See receive.ts: raise (or re-point, at an equal count) the own record to the signed head a refill just brought; never lower it (a record above the store means lines are missing, which is a different named state). */
+  /** Do the devices that have sent complete heads since this start say they hold exactly this head (state ok), and none of them more lines or another chain value at this count? At least one must agree. */
+  private peersAgreeWithStore(wire: Buffer, head: Head): boolean {
+    const wk = wire.toString('hex'); let agree = 0;
+    for (const d of this.#o.devices()) {
+      const p = this.#ctx.peers.get(d.toString('hex')); if (!p || p.headsComplete === null || p.headsComplete < this.#startedAt) continue;
+      const h = p.heads.get(wk); if (!h || h.state !== 'ok') continue;
+      if (h.lines > head.lines || (h.lines === head.lines && h.hash !== head.hash)) return false;
+      if (h.lines === head.lines) agree++;
+    }
+    return agree > 0;
+  }
   private async ownRefilled(wire: Buffer, lines: number, hash: string): Promise<void> {
     const ev = await this.#own.read(wire, false);
     if (ev.effective && lines < ev.effective.lines) return;
@@ -1051,7 +1062,12 @@ export class Replicator {
       for (const rec of [eff]) {
         let mine: string | null = null;
         try { mine = await this.#o.store.hashAt(v.local, 0, rec.lines); } catch (e) { if (!(e instanceof StoreError && e.code === 'evicted')) throw e; mine = rec.hash; /* evicted: the chain value was lost with the index, cannot be compared here */ }
-        if (mine !== rec.hash) return { reason: 'diverged-from-own-signed-head' };
+        if (mine !== rec.hash) {
+          // WHY an exit (review 9, finding 1): whatever wrote it (an older build, a kill between a refill and its record), a record that names a history the store does not have at that count, while the store holds at least as many
+          // lines and every device that has answered holds exactly the store's head and none holds more, is stale: the record is re-pointed to the store's head (never lowered: the store is not behind it).
+          if (this.peersAgreeWithStore(wire, head)) { if (opts.heal) { this.#ctx.bump('own-record-rederived-from-peers'); await this.saveOwnHead(wire, head.lines, head.hash); } }   // (a status look only reports; the next append writes)
+          else return { reason: 'diverged-from-own-signed-head' };
+        }
       }
     } else if (v.incarnation > 0 && !run.caughtUp) return { reason: 'recopy-not-confirmed' }; // no usable record of its own: only a level peer can say it is not behind
     const wk = wire.toString('hex'); const now = this.#ctx.clock.now();

@@ -166,6 +166,10 @@ async function applyLines(ctx: RepCtx, peer: PeerInfo, b: LinesBody, lines: Buff
   // WHY (review 5, finding 6): what one other device may write into its versions here is bounded in bytes, not only in versions
   const wkey = desc.writer.toString('hex'); const newBytes = lines.reduce((n, l) => n + l.length, 0); const usedBytes = ctx.writerBytes.get(wkey) ?? 0;
   if (!iAmWriter && usedBytes + newBytes > ctx.writerBytesBudget) { ctx.bump('writer-bytes-over-budget'); run.stuck = 'writer-over-byte-budget'; return; }
+  // WHY the record is raised BEFORE the store takes the lines (review 8 seed 600096; review 9 finding 1): lines that come back to a WRITER carry its own signature, so the head they end at is one it has signed, and its record of its
+  // highest signed head must follow, or it keeps naming an older history the store no longer has at that count and refuses every append for good (`diverged-from-own-signed-head`). Raised AFTER the append, a kill between the two
+  // left exactly that state. Raised before, a kill leaves the record ABOVE the store: the existing `refilling` / `own-newer-lines-missing` state, which heals as the lines arrive and never lets the writer sign on top of lines it lacks.
+  if (iAmWriter && end > head.lines) await ctx.ownRefilled(wire, b.head.lines, b.head.hash.toString('hex'));
   try { res = await ctx.store.append(v.local, 0, b.from, lines); } catch (e) { await storeFailed(ctx, peer, wire, e, b.from); return; }
   if (res === 'ok') {
     if (!iAmWriter) ctx.writerBytes.set(wkey, usedBytes + newBytes);
@@ -178,9 +182,6 @@ async function applyLines(ctx: RepCtx, peer: PeerInfo, b: LinesBody, lines: Buff
     if (end > head.lines) peer.claimSince.delete(sk);
     const claimed = peer.heads.get(sk);
     if (!claimed || end >= claimed.lines) peer.claimFirst.delete(sk);
-    // WHY (review 8, finding 4; seed 600096): lines that came back to a WRITER carry its own signature, so the head it now holds is one it has signed; the record of its highest signed head must follow, or it keeps naming an
-    // older history (signed before a restore) that the store no longer has at that count, and the writer refuses every append for good with `diverged-from-own-signed-head` while all other devices hold its bytes.
-    if (iAmWriter && end > head.lines) await ctx.ownRefilled(wire, b.head.lines, b.head.hash.toString('hex'));
     await sendAck(ctx, peer, wire, v.local);
     if (run.pull) run.pull = { ...run.pull, at: ctx.clock.now() };
     await checkRepair(ctx, wire);

@@ -214,6 +214,33 @@ describe('a writer whose store was refilled from its peers', () => {
     expect((await world.append('A', V, lineSet(1, 'y', 11))).result).toBe('saved');
     expect(world.devs.A.rep.counters()['own-record-follows-refill'] ?? 0).toBeGreaterThanOrEqual(1);
   }, 900_000);
+  it('raises the record BEFORE the store takes the refilled lines: a kill between the two leaves the record above the store (a healing state), never a record naming another history below it', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r9-order');
+    await world.create('A', V);
+    const sA = nodePath.join(world.dirs.A, '..', 'r9-order-sA'); fs.rmSync(sA, { recursive: true, force: true }); fs.mkdirSync(sA, { recursive: true }); fs.cpSync(nodePath.join(world.dirs.A, 'store'), nodePath.join(sA, 'store'), { recursive: true });
+    await world.append('A', V, lineSet(11, 'x')); await world.settle();
+    await down(world, 'A');
+    const recs = new OwnRecords(realFs, nodePath.join(world.dirs.A, 'replicator', 'own'), nodePath.join(world.dirs.A, 'witness'));
+    await recs.save(V, { lines: 7, hash: randomBytes(32).toString('hex') });
+    fs.rmSync(nodePath.join(world.dirs.A, 'store'), { recursive: true, force: true }); fs.cpSync(nodePath.join(sA, 'store'), nodePath.join(world.dirs.A, 'store'), { recursive: true });
+    const lp = nodePath.join(world.dirs.A, 'store', 'LOCK'); if (fs.existsSync(lp)) fs.writeFileSync(lp, JSON.stringify({ ...JSON.parse(fs.readFileSync(lp, 'utf8')), pid: 2147483646, start: 'dead' }));
+    const dev = await world.restart('A', { graceful: true, start: false });
+    const st = dev.store; const real = st.append.bind(st); st.append = (async () => { throw new Error('killed before the store took the lines (test)'); }) as typeof st.append;   // the kill lands right after the record
+    await dev.rep.start(); await world.elapse(60_000, 10_000, true); st.append = real;
+    expect((await recs.read(V, false)).effective?.lines, 'the record was already raised to the signed head the lines carry').toBe(11);
+    await world.elapse(300_000, 10_000, true);
+    expect((await world.heads('A', V)).lines, 'and the refill then completes').toBe(11); expect((await world.append('A', V, lineSet(1, 'y', 11))).result).toBe('saved');
+  }, 900_000);
+  it('a record that names a history the store does not have, while the store holds more lines and every answering device holds exactly the store\'s head, is re-pointed to the store (whatever wrote it)', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r9-heal');
+    await world.create('A', V); await world.append('A', V, lineSet(11, 'x')); await world.settle();
+    await down(world, 'A');
+    await new OwnRecords(realFs, nodePath.join(world.dirs.A, 'replicator', 'own'), nodePath.join(world.dirs.A, 'witness')).save(V, { lines: 7, hash: randomBytes(32).toString('hex') });   // the state a kill between a refill and its record used to leave
+    await world.restart('A'); await world.elapse(120_000, 10_000, true);
+    expect((await world.append('A', V, lineSet(1, 'y', 11))).result, 'the writer writes again').toBe('saved');
+    expect((await world.devs.A.rep.status(V)).state).toBe('in-sync');
+    expect(world.devs.A.rep.counters()['own-record-rederived-from-peers'] ?? 0).toBeGreaterThanOrEqual(1);
+  }, 900_000);
 });
 
 describe('a damaged answer from a copy that is no longer the current one', () => {
@@ -234,4 +261,3 @@ describe('a damaged answer from a copy that is no longer the current one', () =>
     expect(world.devs.B.rep.counters()['retire-skipped-stale-copy'] ?? 0).toBeGreaterThanOrEqual(1);
   }, 300_000);
 });
-
