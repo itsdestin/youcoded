@@ -1,0 +1,35 @@
+// A mesh test must never reach the live app's own files (coordinator, review 10, item 0): from 2026-11-27, mesh test runs under configs that did not
+// move HOME appended 3,327 warning lines to the real ~/.claude/desktop.log. The log has one funnel (src/main/logger.ts), and it is test-aware itself,
+// so the guarantee holds whatever the caller's vitest config says.
+import * as os from 'node:os';
+import * as nodePath from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { logFilePath } from '../../src/main/logger';
+
+const realHome = os.userInfo().homedir;                       // asked of the operating system on purpose: not process.env.HOME, which a test config redirects
+const inside = (p: string, dir: string): boolean => p === dir || p.startsWith(dir + nodePath.sep);
+
+describe('no mesh test can write to the real home folder', () => {
+  it('the log a test run writes to is not under the real home, with the project config', () => {
+    expect(inside(logFilePath(), realHome), `log path ${logFilePath()}`).toBe(false);
+  });
+  it('and not under it either when the caller\'s config did not move HOME at all (every reviewer\'s config, and some scratch ones, did not)', () => {
+    const saved = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+    try {
+      process.env.HOME = realHome; process.env.USERPROFILE = realHome;                 // the state a config without a HOME redirect leaves
+      const p = logFilePath();
+      expect(inside(p, realHome), `log path ${p}`).toBe(false);
+      expect(inside(p, os.tmpdir()), `log path ${p} is in the temp folder`).toBe(true);
+    } finally {
+      if (saved.HOME === undefined) delete process.env.HOME; else process.env.HOME = saved.HOME;
+      if (saved.USERPROFILE === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = saved.USERPROFILE;
+    }
+  });
+  it('the mesh code resolves no other path from the home folder', async () => {
+    const fs = await import('node:fs'); const dir = nodePath.join(__dirname, '../../src/main/mesh');
+    const hits: string[] = [];
+    const walk = (d: string): void => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = nodePath.join(d, e.name); if (e.isDirectory()) walk(f); else if (/\.ts$/.test(e.name) && !/\.test\.ts$/.test(e.name) && /os\.homedir\(|process\.env\.(HOME|USERPROFILE)\b|\.claude\b/.test(fs.readFileSync(f, 'utf8'))) hits.push(f); } };
+    walk(dir);
+    expect(hits, 'mesh source files that look at the home folder or ~/.claude').toEqual([]);
+  });
+});
