@@ -17,7 +17,8 @@ import os from 'os';
 import path from 'path';
 
 export const DESKTOP = path.resolve(__dirname, '..', '..');
-export const WORKER = path.resolve(DESKTOP, '..', '..', 'wecoded-marketplace', 'worker');
+// WHY the override: a session's worktree may not have the worker checked out beside it (or its dependencies installed); MESH_RIG_WORKER points at a copy that does.
+export const WORKER = process.env.MESH_RIG_WORKER ? path.resolve(process.env.MESH_RIG_WORKER) : path.resolve(DESKTOP, '..', '..', 'wecoded-marketplace', 'worker');
 export const REAL_HOME = os.userInfo().homedir; // asked of the OS on purpose: NOT process.env.HOME (which tests redirect)
 const UID = process.getuid?.() ?? 1000;
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
