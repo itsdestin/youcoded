@@ -546,7 +546,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
           const rs = per.get(n) ?? []; if (!rs.length || !rs.every((r) => r && r.state === 'in-sync')) continue; // a device in a named state is excused by that state
           if (!rs.some((r) => r?.lines.includes(line)) && viewLines.has(line)) { ops['ledger-line-in-local-unlisted-view'] = (ops['ledger-line-in-local-unlisted-view'] ?? 0) + 1; continue; }
           if (!rs.some((r) => r?.lines.includes(line)) && orphanLines.has(line)) fail(`a line told saved is on ${n}'s disk in a copy that is neither listed nor in any holder's unlisted view (ledger)`);
-          if (!rs.some((r) => r?.lines.includes(line))) fail(`a line told saved (${(line.match(/[a-z]+\d+-\d+(?:-\d+)? \d+/) ?? [line.slice(0, 60)])[0]}) is held by ${n} in neither ${vk.slice(0, 6)} nor its second version (ledger); version #${vs.indexOf(V)}; holders ${JSON.stringify(NAMES.map((x) => [x, group.map((_, gi) => (per.get(x)?.[gi]?.lines.includes(line) ? 1 : 0) + ':' + per.get(x)?.[gi]?.state + ':' + per.get(x)?.[gi]?.lines.length)]))}; group ${group.length}`);
+          if (!rs.some((r) => r?.lines.includes(line))) fail((await explain(V)) + `a line told saved (${(line.match(/[a-z]+\d+-\d+(?:-\d+)? \d+/) ?? [line.slice(0, 60)])[0]}) is held by ${n} in neither ${vk.slice(0, 6)} nor its second version (ledger); version #${vs.indexOf(V)}; holders ${JSON.stringify(NAMES.map((x) => [x, group.map((_, gi) => (per.get(x)?.[gi]?.lines.includes(line) ? 1 : 0) + ':' + per.get(x)?.[gi]?.state + ':' + per.get(x)?.[gi]?.lines.length)]))}; group ${group.length}`);
         }
       }
     }
@@ -577,10 +577,17 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
           // a replicator folder put back forgets announcements it never passed on: the device says `unknown` (named), never anything calmer; the peers that know the version teach it again when they are heard
           if (st.state === 'unknown' && lostIntro.has(n)) { excuses.push(`${n}:limit:announcement-lost-with-the-replicator-folder`); continue; }
           const key = allDamaged ? 'state:all-copies-damaged' : `state:${st.state}`; excuses.push(`${n}:${v.toString('hex').slice(0, 6)}:${st.state}:${st.reason ?? ''}`);
-          if (!EXCUSE_LIMITS[key] && st.state !== 'stuck') fail(`${n} ends ${st.state} (${st.reason}) with no documented limit that explains it; version #${vs.indexOf(v)} writer ${writer.get(v.toString('hex'))} oracle ${O.length} lines, ${n} holds ${h.lines} (inc ${st.incarnation}) counters ${JSON.stringify(dev.rep.counters())} peers ${JSON.stringify(dev.rep.peerView(v))}`);
+          if (!EXCUSE_LIMITS[key] && st.state !== 'stuck') fail((await explain(v)) + ` ${n} ends ${st.state} (${st.reason}) with no documented limit that explains it; version #${vs.indexOf(v)} writer ${writer.get(v.toString('hex'))} oracle ${O.length} lines, ${n} holds ${h.lines} (inc ${st.incarnation}) counters ${JSON.stringify(dev.rep.counters())} peers ${JSON.stringify(dev.rep.peerView(v))}`);
           // review 2: both of a writer's own records rotted is a NAMED, loud stop (it cannot tell what it has signed); the model damages them on purpose, so only that exact reason is excused
           if (st.state === 'stuck' && /^own-record/.test(st.reason ?? '') && writer.get(v.toString('hex')) === n) excuses.push(`${n}:limit:own-records-damaged-on-purpose`);
-          else if (st.state === 'stuck') fail(`${n} ends stuck (${st.reason})`);
+          else if (st.state === 'stuck' && writer.get(v.toString('hex')) === n && /^own-newer-lines-missing/.test(st.reason ?? '') && await (async () => {
+            // inventory limit 1 (a fault that destroys the ONLY intact copy destroys it): the writer's own record names N lines; named loud stop when no OTHER device holds N intact lines (each is shorter, or reports damage, a roll-back or a
+            // refill below N), and this device's own copy was retired. Anything else (some device could still supply them) is a failure.
+            const need = Number(/up to (\d+)/.exec(st.reason ?? '')?.[1] ?? Infinity);
+            for (const x of NAMES.filter((y) => y !== n)) { const hx = await headNow(x, v); const hh = hx?.head; if (!hh) continue; const cut = Math.min(hh.lines, hh.damagedFromLine ?? Infinity, hh.rolledBack?.from ?? Infinity, hh.partial?.from ?? Infinity); if (cut >= need) return false; }
+            return true;
+          })()) excuses.push(`${n}:limit:only-intact-copy-of-own-lines-destroyed`);
+          else if (st.state === 'stuck') fail((await explain(v)) + ` ${n} ends stuck (${st.reason})`);
         }
         const parked = await dev.store.parkedList(local);
         if (parked.length) fail(`${n} holds ${parked.length} parked peer lines (P4)`);

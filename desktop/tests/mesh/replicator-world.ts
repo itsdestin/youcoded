@@ -147,16 +147,31 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
     /** The same for one device (a test whose hostile device is the one flooding asks about the others). */
     worstInstantOf: (dev: string): number => perDevWorst.get(dev) ?? 0,
     /** Wait until nothing changes any more (all queues empty, no frame in flight): the "settle" for the negative. Time is real but only gates the check; progress is judged on state. */
-    async settle(maxMs = SETTLE_MS, pollMs = 15, rounds = 4): Promise<void> {
-      const t0 = Date.now(); let last = ''; let same = 0;
+    async settle(maxMs = SETTLE_MS, _pollMs = 15, rounds = 4): Promise<void> {
+      // WHY it counts pending work instead of sampling real time (coordinator, after seeds 4013007 and 4012873): this used to call the world quiet after `rounds` looks, 15 real ms apart, at which the state had not changed, and then
+      // the caller moved the VIRTUAL clock. On a loaded machine a frame or a disk write could still be in flight at the last look, and the clock then moved over work that had not been done (with a random real delay of
+      // 12 ms before each relay call, nine of twelve fuzz workers failed within minutes). Now the world is quiet only when the process itself says nothing is outstanding: no file-system request, no
+      // pending real timer (a live frame in flight, a jittered relay call) and no immediate, on two looks one turn of the event loop apart, with every replicator's queue empty and the state unchanged between the looks. Work that
+      // only waits for the virtual clock (a retry timer) is not pending work: it is dormant until the clock moves, which is the point.
+      if (process.env.MESH_WORLD_OLD_SETTLE) {                                  // (the previous rule, kept only to reproduce and show the failure it caused: quiet after `rounds` looks of unchanged state 15 real ms apart)
+        const t1 = Date.now(); let l2 = ''; let sm = 0;
+        while (Date.now() - t1 < maxMs) { for (const n of names) await devs[n].rep.idle(); await new Promise((r) => setTimeout(r, _pollMs)); const nw = await snapshot(); sm = nw === l2 ? sm + 1 : 0; l2 = nw; if (sm >= rounds) { const pend = process.getActiveResourcesInfo().filter((k) => !/Wrap$/.test(k) && k !== 'CloseReq'); log(`OLD-RULE called the world quiet; outstanding work at that moment: ${JSON.stringify(pend)}`); return; } }
+        throw new Error(`world did not settle in ${maxMs} ms: ${l2}`);
+      }
+      const t0 = Date.now(); let last = ''; let same = 0; const need = Math.max(2, Math.min(rounds, 3));
+      const livePending = (): string[] => process.getActiveResourcesInfo().filter((k) => !/Wrap$/.test(k) && k !== 'CloseReq');      // (a CloseReq stays outstanding for ever on the test runner's own pipes; a file close changes no state the world looks at)
+      const pending = (): number => livePending().length;
+      const turn = (): Promise<void> => new Promise((r) => setImmediate(r));
       while (Date.now() - t0 < maxMs) {
         for (const n of names) await devs[n].rep.idle();
-        await new Promise((r) => setTimeout(r, pollMs));
+        await turn(); await turn();
+        if (pending() > 0) { same = 0; await new Promise((r) => setTimeout(r, 2)); continue; }
         const now = await snapshot();
+        if (pending() > 0) { same = 0; continue; }
         same = now === last ? same + 1 : 0; last = now;
-        if (same >= rounds) return;
+        if (same >= need - 1) return;
       }
-      throw new Error(`world did not settle in ${maxMs} ms: ${last}`);
+      throw new Error(`world did not settle in ${maxMs} ms: ${last} pending ${JSON.stringify(livePending())}`);
     },
     /** Advance the virtual clock in steps, settling in between (so timers and frames interleave the way they would). */
     async elapse(ms: number, step = 5_000, fast = false): Promise<void> {
