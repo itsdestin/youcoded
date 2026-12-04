@@ -39,7 +39,7 @@ import { realFs, type Fs } from '../store/fsio';
 import { FrameReject, FrameWait, type LinkFrame } from '../link';
 import { noteFailure, type UnlistedCopy } from './ctx';
 import { reportFailure } from '../../report-failure';
-import { ANSWER_START_TOKENS, ByteBudget, CLAIM_ABSOLUTE_MS, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, INTRO_PERIOD_MS, WRITER_ALONE_MS, MAX_INTRO_ASKS_PER_PERIOD, MAX_PEER_HEADS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST, MAX_WRITER_BYTES, STALE_ASK_REPEAT_MS, INTRO_PUSH_PER_SECOND, INTRO_PUSH_GAP_MS, ASKS_PER_SECOND, BULK_BURST, LIVE_PUSH_PER_SECOND, OWN_LINES_WAIT_MS, MAX_QUEUED_WANTS, MAX_QUEUED_PER_PEER, QUEUED_WANT_TTL_MS, SERVE_BYTES_PER_WINDOW } from './budget';
+import { WAITING_TURN_MS, ANSWER_START_TOKENS, ByteBudget, CLAIM_ABSOLUTE_MS, CLAIM_UNBACKED_MS, GATE_HEADS_WAIT_MS, INTRO_PERIOD_MS, WRITER_ALONE_MS, MAX_INTRO_ASKS_PER_PERIOD, MAX_PEER_HEADS, QUEUE_STEP_LIMIT_MS, WANT_GAP_MS, RateLimiter, READ_BUFFER_BUDGET_BYTES, REASSEMBLY_BUDGET_BYTES, INTRO_OUT_PER_SECOND, INTRO_OUT_BURST, MAX_WRITER_BYTES, STALE_ASK_REPEAT_MS, INTRO_PUSH_PER_SECOND, INTRO_PUSH_GAP_MS, ASKS_PER_SECOND, BULK_BURST, LIVE_PUSH_PER_SECOND, OWN_LINES_WAIT_MS, MAX_QUEUED_WANTS, MAX_QUEUED_PER_PEER, QUEUED_WANT_TTL_MS, SERVE_BYTES_PER_WINDOW } from './budget';
 import { compareHeads, type HeadView, type MineAtTheirs } from './compare';
 import { chatGroup, hex8, realClock, repairFrom, type Clock, type PeerAck, type PeerInfo, type RepCtx, type ReplicatorLink, type SourceRefill, type VersionStatus, type VRun } from './ctx';
 import { InterimDirectory, type ReplicatorCrypto, type VersionDescriptor, type VersionDirectory } from './directory';
@@ -92,7 +92,7 @@ export interface ReplicatorOptions {
   serveQueueLimits?: { total?: number; perPeer?: number; ttlMs?: number; bytesPerWindow?: number };
 }
 
-const newRun = (): VRun => ({ selfForking: false, rounds: [], ownNote: null, discounted: null, stuck: null, diverged: null, retiredRecopy: false, refill: null, pull: null, seenRejected: 0, lastHead: { lines: 0, incarnation: 0 }, recopies: 0, rewanted: new Set(), stall: null, pushedThrough: null, pushing: false, skip: new Set(), fault: null, caughtUp: false, serveWait: false, incarnationSeen: null, wantAt: new Map(), askHave: new Map(), moveAttempts: 0, moveError: null, parentAskAt: null, parentAskLines: null, unavailable: new Set(), unavailableRounds: 0, ownPending: null, evidence: false });
+const newRun = (): VRun => ({ waitingSince: null, selfForking: false, rounds: [], ownNote: null, discounted: null, stuck: null, diverged: null, retiredRecopy: false, refill: null, pull: null, seenRejected: 0, lastHead: { lines: 0, incarnation: 0 }, recopies: 0, rewanted: new Set(), stall: null, pushedThrough: null, pushing: false, skip: new Set(), fault: null, caughtUp: false, serveWait: false, incarnationSeen: null, wantAt: new Map(), askHave: new Map(), moveAttempts: 0, moveError: null, parentAskAt: null, parentAskLines: null, unavailable: new Set(), unavailableRounds: 0, ownPending: null, evidence: false });
 
 export class Replicator {
   readonly #o: ReplicatorOptions;
@@ -149,6 +149,7 @@ export class Replicator {
       sendLive: (kind, body, to) => o.link.sendLive({ group: GROUP_LIVE, kind, body, ...(to ? { to } : {}) }),
       want: (wire, peer, opts) => self.want(wire, peer, opts),
       reconsider: (wire) => self.reconsider(wire),
+      isStopped: () => self.#stopped,
       advertise: () => { void self.broadcastHeads().catch((e: unknown) => self.#fail({ what: 'tell the other devices what this device holds', cause: e, where: 'mesh.replicator' })); },
     };
   }
@@ -411,7 +412,7 @@ export class Replicator {
   private peerOf(id: Buffer): PeerInfo {
     const k = id.toString('hex');
     let p = this.#ctx.peers.get(k);
-    if (!p) { p = { hex: k, id, lastSeen: this.#ctx.clock.now(), heads: new Map(), acks: new Map(), headsComplete: null, pages: null, listed: null, claimSince: new Map(), claimFirst: new Map(), heardAt: this.#ctx.clock.now(), introAsks: 0, introPeriodStart: this.#ctx.clock.now(), answers: new RateLimiter(0.5, () => this.#ctx.clock.now(), 6), ansTokens: ANSWER_START_TOKENS, ansAt: 0, introOut: new RateLimiter(INTRO_OUT_PER_SECOND, () => this.#ctx.clock.now(), INTRO_OUT_BURST), introPushedAt: new Map(), served: [] }; this.#ctx.peers.set(k, p); }
+    if (!p) { p = { heldMs: 0, heldAt: 0, hex: k, id, lastSeen: this.#ctx.clock.now(), heads: new Map(), acks: new Map(), headsComplete: null, pages: null, listed: null, claimSince: new Map(), claimFirst: new Map(), heardAt: this.#ctx.clock.now(), introAsks: 0, introPeriodStart: this.#ctx.clock.now(), answers: new RateLimiter(0.5, () => this.#ctx.clock.now(), 6), ansTokens: ANSWER_START_TOKENS, ansAt: 0, introOut: new RateLimiter(INTRO_OUT_PER_SECOND, () => this.#ctx.clock.now(), INTRO_OUT_BURST), introPushedAt: new Map(), served: [] }; this.#ctx.peers.set(k, p); }
     return p;
   }
 
@@ -814,7 +815,7 @@ export class Replicator {
     if (opts.solicit && opts.round !== undefined) { run.rounds.push(opts.round); if (run.rounds.length > 8) run.rounds.shift(); }
     this.#ctx.sendLive(KIND_WANT, wantBodyOf({ version: wire, haveLines: have, haveHash: unhex(hash as string), through: opts.through ?? null, intro: false, round: opts.solicit ? (opts.round ?? 0) : 0, cover: opts.solicit ? null : cover }), peer.id);
     if (opts.solicit) return; // asking a peer to confirm what it holds is not a pull
-    run.pull = { peer: peer.hex, haveLines: have, at: this.#ctx.clock.now() };
+    run.pull = { peer: peer.hex, haveLines: have, at: this.#ctx.clock.now() }; run.waitingSince ??= this.#ctx.clock.now();
     run.stall?.cancel();
     run.stall = this.#ctx.clock.setTimeout(() => { void this.stalled(wire, have); }, this.#o.stallMs ?? DEFAULT_STALL_MS);
   }
@@ -898,12 +899,12 @@ export class Replicator {
         run.diverged = `peer ${hex8(diverged.id)} claims a different history at the same point (not backed by a signed batch from it)`;
         // ask the WRITER (or the divergent peer) from line 0 once: signed batches decide what is true, never a count
         if (!run.rewanted.has(diverged.hex)) { run.rewanted.add(diverged.hex); await this.want(wire, diverged, { haveLines: await restartPoint(this.#ctx, wire), restart: true }); }
-      } else if (!pulls.length && allSync && anySeen) { run.diverged = null; run.pull = null; run.skip.clear(); run.stall?.cancel(); run.stall = null; }
+      } else if (!pulls.length && allSync && anySeen) { run.diverged = null; run.pull = null; run.waitingSince = null; run.skip.clear(); run.stall?.cancel(); run.stall = null; }
       // a copy that was recopied (or restarted after being recopied) counts as caught up once at least one fresh peer claim exists and none of them holds more or something else (F1)
       // WHY at least one peer must be level with me AND none unsure (fuzz seed 300584): the only fresh peer being one that was repairing made a recopied writer believe it was caught up, and it began a second history at line 0
       if (inSyncPeers > 0 && unsureHolders === 0 && !pulls.length && !diverged) { run.caughtUp = true; run.retiredRecopy = false; } // a recopy that finished by forking (no batch to clear it) is finished all the same
       // WHY separate: nobody claims more than I hold, so nothing is being pulled, even if some peer's (older) claim is still shorter than mine
-      if (!pulls.length && !diverged && run.pull) { run.pull = null; run.skip.clear(); run.stall?.cancel(); run.stall = null; }
+      if (!pulls.length && !diverged && run.pull) { run.pull = null; run.waitingSince = null; run.skip.clear(); run.stall?.cancel(); run.stall = null; }
       if (pulls.length) {
         let cand = pulls.filter((p) => !run.skip.has(p.hex));
         if (!cand.length) { run.skip.clear(); cand = pulls; }
@@ -999,9 +1000,14 @@ export class Replicator {
   /** See receive.ts: raise (or re-point, at an equal count) the own record to the signed head a refill just brought; never lower it (a record above the store means lines are missing, which is a different named state). */
   /** Do the devices that have sent complete heads since this start say they hold exactly this head (state ok), and none of them more lines or another chain value at this count? At least one must agree. */
   private peersAgreeWithStore(wire: Buffer, head: Head): boolean {
+    // WHY the bounded wait (review 10, finding 3): a heads list is a CLAIM in a frame, nothing in it is signed, and one hostile paired device could say "I hold exactly the store's head" in the first seconds, before the honest devices that hold the
+    // writer's real newer lines had answered, and the writer would sign on top of the older history. The set of devices this writer has ever had an acknowledgement from is not recorded across restarts, so "wait for all of them" cannot be
+    // stated; the same bounded wait used for the writer's other gates (OWN_LINES_WAIT_MS, five minutes since the start) is, and by then every device that is going to answer has. The rule then: at least one device that sent a COMPLETE
+    // list says it holds exactly the store's head (state ok), and no answering device says it holds more lines or another history at that count (also when its claim is old).
+    if (this.#ctx.clock.now() - this.#startedAt < OWN_LINES_WAIT_MS) return false;
     const wk = wire.toString('hex'); let agree = 0;
     for (const d of this.#o.devices()) {
-      const p = this.#ctx.peers.get(d.toString('hex')); if (!p || p.headsComplete === null || p.headsComplete < this.#startedAt) continue;
+      const p = this.#ctx.peers.get(d.toString('hex')); if (!p || p.headsComplete === null) continue;
       const h = p.heads.get(wk); if (!h || h.state !== 'ok') continue;
       if (h.lines > head.lines || (h.lines === head.lines && h.hash !== head.hash)) return false;
       if (h.lines === head.lines) agree++;
@@ -1202,6 +1208,12 @@ export class Replicator {
       const cands = [...ctx.peers.values()].filter((p) => { const h = p.heads.get(wire.toString('hex')); return h && h.lines > lines && ctx.clock.now() - h.at <= PEER_FRESH_MS; });
       if (desc && desc.writer.equals(ctx.crypto.self) && run.discounted) return mk('pulling', `peer-claim-discounted ${run.discounted}`);
       if (cands.length > 0 && run.unavailableRounds >= 2 * cands.length && cands.every((p) => run.unavailable.has(p.hex))) return mk('stuck', 'no-peer-can-serve');
+      // WHY named (review 10, finding 1): a device that asks for lines and gets neither lines nor a refusal is usually waiting for a turn at a busy peer (a peer serves four devices at a time and the others wait in a queue); after a
+      // minute without progress the status says so and names who was asked, instead of a bare `pulling`.
+      if (run.waitingSince !== null && ctx.clock.now() - run.waitingSince >= WAITING_TURN_MS) {
+        const asked = [...run.wantAt.keys()].filter((k) => !k.includes(':')).slice(0, 3).map((k) => k.slice(0, 8));
+        return mk('pulling', `waiting-for-a-turn (no lines for ${Math.round((ctx.clock.now() - run.waitingSince) / 1000)} s; asked ${asked.join(', ') || 'no one yet'}; they may be busy serving other devices)`);
+      }
       return mk('pulling', run.skip.size > 0 ? 'peers-not-answering' : null);
     }
     if ([...ctx.sessions.values()].some((s) => s.wire.equals(wire))) return mk('serving', run.serveWait ? 'waiting-for-read-memory' : null);

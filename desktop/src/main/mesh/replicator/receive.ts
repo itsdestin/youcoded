@@ -21,10 +21,9 @@ import { ackBodyOf, ackMessage, headMessage, KIND_ACK, KIND_NAK, KIND_WANT, nakB
 import { UNKNOWN_SPAN } from './signed-heads';
 import { repairFrom, vouchLines, type PeerInfo, type RepCtx, noteFailure } from './ctx';
 import { checkRepair, retireAndRecopy, scrubAll } from './repair';
-import { REASSEMBLY_IDLE_MS } from './budget';
+import { DISK_FULL_BACKOFF_MS, REASSEMBLY_IDLE_MS } from './budget';
 
 const REASSEMBLY_STALE_MS = 60_000;
-const DISK_FULL_BACKOFF_MS = 30_000;
 
 export function sendNak(ctx: RepCtx, peer: PeerInfo, wire: Buffer, at: number, why: NakWhy, mine: string | null = null): void {
   ctx.sendLive(KIND_NAK, nakBodyOf({ version: wire, at, why, hashAtYourCount: mine ? unhex(mine) : null }), peer.id);
@@ -184,6 +183,7 @@ async function applyLines(ctx: RepCtx, peer: PeerInfo, b: LinesBody, lines: Buff
     if (!claimed || end >= claimed.lines) peer.claimFirst.delete(sk);
     await sendAck(ctx, peer, wire, v.local);
     if (run.pull) run.pull = { ...run.pull, at: ctx.clock.now() };
+    run.waitingSince = null;                                                            // (lines arrived: the wait is over)
     await checkRepair(ctx, wire);
     // F6 (review 4): the restart-from-zero ask that a divergence causes is answered one signed point at a time. The first points are usually lines both histories share, so the batch is a no-op for me and nothing
     // asked for the next one: both devices sat in `diverged` for good. Now the ask CONTINUES from where the batch ended for as long as that device claims more than that, until the lines part (and the
@@ -280,7 +280,7 @@ async function storeFailed(ctx: RepCtx, peer: PeerInfo, wire: Buffer, e: unknown
   if (code === 'disk-full') {
     run.stuck = 'disk-full'; ctx.bump('disk-full');
     sendNak(ctx, peer, wire, at, 'disk-full');
-    ctx.clock.setTimeout(() => { run.stuck = null; void ctx.reconsider(wire).catch(() => undefined /* benign: the device stopped while the timer waited */); }, DISK_FULL_BACKOFF_MS);
+    ctx.clock.setTimeout(() => { run.stuck = null; void ctx.reconsider(wire).catch((e: unknown) => { if (!ctx.isStopped()) noteFailure(ctx, { what: 'look at a chat copy again after the disk was full', cause: e, where: 'mesh.replicator' }); /* (a stop while the timer waited is not a failure) */ }); }, DISK_FULL_BACKOFF_MS);
     return;
   }
   if (code === 'damaged') { await retireAndRecopy(ctx, wire, 'store-damaged:receive'); return; }

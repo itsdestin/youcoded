@@ -118,9 +118,9 @@ describe('link: restart and saved state', () => {
   it('replay state and the save counter are written (state first, counter second)', async () => {
     const w = await world(['A', 'B']);
     await send(w.devs.A, 'one');
-    await settle();
-    expect(fs.existsSync(path.join(w.devs.B.dir, 'link-state.bin'))).toBe(true);
-    expect(w.devs.B.saves.n).toBeGreaterThanOrEqual(1);
+    // WHY waited for, not a fixed 30 ms sleep (review 10): the delivery, the state file and the counter are written by real asynchronous work, and on a machine running other programs it took longer than the sleep (the one
+    // load failure of this test, in 118 ms); the test now waits for what it checks.
+    await vi.waitFor(() => { expect(fs.existsSync(path.join(w.devs.B.dir, 'link-state.bin'))).toBe(true); expect(w.devs.B.saves.n).toBeGreaterThanOrEqual(1); }, { timeout: 30_000, interval: 10 });
   });
   it('an OLDER state file than the recorded save counter is detected as rolled back: the link says so and re-reads from the start', async () => {
     const w = await world(['A', 'B']);

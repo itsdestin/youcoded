@@ -163,10 +163,15 @@ async function answerNow(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue = f
     // session sent its parts of the same line into the same stream, the asker saw part 0, part 1, part 0, ... (hundreds of `part-out-of-order`), and neither finished.
     if (old?.pumping) { ctx.bump('serve-repeat-ask-while-sending'); return; }
     if (!old && !admit(ctx, peer, w, fromQueue)) return;
-    old?.timer?.cancel();
-    const s: ServeSession = { cover: w.cover, peer: peer.hex, wire, next: w.haveLines, acked: w.haveLines, through, inFlight: [], lastProgress: ctx.clock.now(), timer: null, pumping: false };
-    ctx.sessions.set(key, s);
-    armSession(ctx, key);
+    // WHY a repeat ask does not renew the hold on the place (review 10, finding 1): every repeat replaced the session with a fresh one whose stall timer started again, so a device that asked continuously and
+    // never acknowledged kept its place for ever (three releases in thirteen minutes in the reviewer's run) and an honest device never got one. The resend is still given (the sending state starts again from what the
+    // asker holds), but it is the SAME session: its timer and its last real progress (an acknowledgement or a part leaving) are untouched, so the place is released 30 s after the last real progress, however often it is asked for again.
+    if (old) { old.cover = w.cover; old.next = w.haveLines; old.acked = w.haveLines; old.through = through; old.inFlight = []; }
+    else {
+      const s: ServeSession = { cover: w.cover, peer: peer.hex, wire, next: w.haveLines, acked: w.haveLines, through, inFlight: [], startedAt: ctx.clock.now(), lastProgress: ctx.clock.now(), timer: null, pumping: false };
+      ctx.sessions.set(key, s);
+      armSession(ctx, key);
+    }
   });
   await pump(ctx, keyOf(peer.hex, wire));
 }
@@ -199,7 +204,14 @@ function admit(ctx: RepCtx, peer: PeerInfo, w: WantBody, fromQueue: boolean): bo
   return false;
 }
 /** A session ended: its slot goes to the waiting want of the peer holding the fewest sessions. */
-function releaseSession(ctx: RepCtx, key: string): void { ctx.sessions.delete(key); serveNext(ctx); }
+/** The place-time a device has recently held, halving every minute (so a device that held places long ago is not held against it for ever). */
+const HELD_HALF_LIFE_MS = 60_000;
+const heldNow = (p: { heldMs: number; heldAt: number }, now: number): number => p.heldMs * Math.pow(0.5, (now - p.heldAt) / HELD_HALF_LIFE_MS);
+function releaseSession(ctx: RepCtx, key: string): void {
+  const s = ctx.sessions.get(key); const p = s ? ctx.peers.get(s.peer) : undefined; const now = ctx.clock.now();
+  if (s && p) { p.heldMs = heldNow(p, now) + Math.max(0, now - s.startedAt); p.heldAt = now; }   // (what the device held the place for is counted against it when it gives the place up)
+  ctx.sessions.delete(key); serveNext(ctx);
+}
 /** The one rule for starting a session now: a free place, fewer than MAX_SESSIONS_PER_PEER of this peer's own, and not past its share while another device waits. */
 function mayStartNow(ctx: RepCtx, peerHex: string, begun: number, own = 0): boolean {
   const mine = sessionsOf(ctx, peerHex) + startingOf(ctx, peerHex) - own; const othersWaiting = ctx.serveQueue.some((q) => q.peer.hex !== peerHex);
@@ -209,12 +221,12 @@ function serveNext(ctx: RepCtx): void {
   const now = ctx.clock.now();
   { const kept = ctx.serveQueue.filter((q) => now - q.at <= ctx.serveLimits.ttlMs); if (kept.length < ctx.serveQueue.length) ctx.bump('serve-queue-expired'); ctx.serveQueue = kept; }
   while (ctx.serveQueue.length > 0 && ctx.sessions.size + (starting.get(ctx) ?? 0) < MAX_SESSIONS) {
-    // The first waiting want that may start now (by the SAME rule `admit` applies, so a want taken from the queue can never be put straight back). WHY no "fewest sessions first" pick (review 9, finding 5): it could never
-    // choose differently. A queue only forms when every place is taken, and `mayStartNow` already refuses a device that holds its share while another waits (share = places divided by the devices holding or waiting), so the
-    // devices that may start are exactly those under their share, and two of them under a share of two or more cannot both hold places while the queue is non-empty. Two devices that never acknowledge no longer
-    // keep an honest one back because their steady re-asks are refused by the share rule, not by the order of this scan (review 8: 18 of 31 versions in ten minutes).
-    let best = -1;
-    for (let i = 0; i < ctx.serveQueue.length; i++) { if (mayStartNow(ctx, ctx.serveQueue[i].peer.hex, starting.get(ctx) ?? 0)) { best = i; break; } }
+    // WHY the device that has held places LEAST, not the first waiting entry (review 10, finding 1): a device that asks continuously keeps its queued entries old (a repeat refreshes in place and keeps the position), so "the
+    // first that may start" always chose one of four such devices and an honest device that asked late waited behind all of them. Among the wants that may start now (by the SAME rule `admit` applies, so a want taken from
+    // the queue can never be put straight back) the place goes to the device that has recently held places for the least time (a decaying sum, halving each minute); first come among equals. It counts TIME held, not turns:
+    // a device that never acknowledges holds each place for the full 30 s, one that acknowledges holds it for a second, so by turns alone the honest device got one chat a minute (measured) and by time it is served at once.
+    let best = -1; let bestHeld = Infinity; const nowP = ctx.clock.now();
+    for (let i = 0; i < ctx.serveQueue.length; i++) { const q = ctx.serveQueue[i]; if (!mayStartNow(ctx, q.peer.hex, starting.get(ctx) ?? 0)) continue; const hm = heldNow(q.peer, nowP); if (hm < bestHeld) { best = i; bestHeld = hm; } }
     if (best < 0) return;
     const [e] = ctx.serveQueue.splice(best, 1);
     starting.set(ctx, (starting.get(ctx) ?? 0) + 1); bumpStarting(ctx, e.peer.hex, 1);

@@ -120,3 +120,8 @@ export const QUEUED_WANT_TTL_MS = 120_000;
 
 /** What a new asker starts with, and the least its cap can be (review 9, finding 2: the start was 12 above a cap of 8). */
 export const ANSWER_START_TOKENS = 8;
+
+/** How long a chat that could not be written for want of disk space waits before it looks again. */
+export const DISK_FULL_BACKOFF_MS = 30_000;
+/** A pull that has not moved for this long is said to be waiting for its turn (review 10, finding 1). */
+export const WAITING_TURN_MS = 60_000;

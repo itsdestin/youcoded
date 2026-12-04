@@ -271,7 +271,7 @@ describe('a writer whose store was refilled from its peers', () => {
     await world.create('A', V); await world.append('A', V, lineSet(11, 'x')); await world.settle();
     await down(world, 'A');
     await new OwnRecords(realFs, nodePath.join(world.dirs.A, 'replicator', 'own'), nodePath.join(world.dirs.A, 'witness')).save(V, { lines: 7, hash: randomBytes(32).toString('hex') });   // the state a kill between a refill and its record used to leave
-    await world.restart('A'); await world.elapse(120_000, 10_000, true);
+    await world.restart('A'); await world.elapse(OWN_LINES_WAIT_MS + 60_000, 30_000, true);                   // (the exit waits the bounded five minutes: review 10)
     expect((await world.append('A', V, lineSet(1, 'y', 11))).result, 'the writer writes again').toBe('saved');
     expect((await world.devs.A.rep.status(V)).state).toBe('in-sync');
     expect(world.devs.A.rep.counters()['own-record-rederived-from-peers'] ?? 0).toBeGreaterThanOrEqual(1);

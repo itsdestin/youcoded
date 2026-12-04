@@ -207,7 +207,10 @@ describe('the space probe', () => {
     const rep = world.devs.A.rep as unknown as { startSpaceProbe(rk: string, go: () => void): void };
     rep.startSpaceProbe('a'.repeat(64), () => undefined); rep.startSpaceProbe('b'.repeat(64), () => undefined);
     await world.elapse(40_000, 10_000, true);
-    expect(fs.readdirSync(nodePath.join(world.dirs.A, 'replicator', 'probe')), 'probe files left by two chats').toHaveLength(1);
+    // WHY stopped first and then waited for (review 10): the probe writes its one file through a temporary name and a rename, and the world calls itself quiet after a few real-time looks, so on a loaded machine the
+    // folder was read while a probe write was still in flight (a second, temporary entry). Stopping the device ends the ticks; the wait lets the last write finish; what is left must be ONE file.
+    world.devs.A.rep.stop();
+    await vi.waitFor(() => { expect(fs.readdirSync(nodePath.join(world.dirs.A, 'replicator', 'probe')), 'probe files left by two chats').toHaveLength(1); }, { timeout: 30_000, interval: 20 });
   }, 300_000);
   it('leaves nothing behind after a kill: a probe file from a killed run is removed at the next start', async () => {
     w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w;
