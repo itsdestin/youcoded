@@ -253,10 +253,10 @@ describe('replay, order and catching up', () => {
     expect(w.frames - before).toBeLessThan(10);
   });
 
-  it('entries of a kind this build does not read (a Phase 5 kind) are kept, passed on and ignored', async () => {
+  it('entries of a kind this build does not read (a later kind) are kept, passed on and ignored', async () => {
     const w = new World(); const a = await w.add('A'); const b = await w.add('B'); const c = await w.add('C');
     c.offline = true;
-    const e = signEntry(a.id, { kind: 'takeover', chat: CHAT, at: 1, body: { parent: [], to: a.id.deviceId } });
+    const e = signEntry(a.id, { kind: 'witness', chat: CHAT, at: 1, body: { removal: a.id.deviceId } });
     await expect(a.log.accept(encodeEntry(e))).resolves.toBe('new');
     await b.log.accept(encodeEntry(e));
     c.offline = false; await w.sync();

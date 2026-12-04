@@ -27,6 +27,7 @@ import type { ControlEntry } from '../store';
 import { FrameReject } from '../link';
 import { ControlRefused, makeEntry, openEntry, readStored, toStoreEntry, type NewEntry } from './entries';
 import { digestOf, fold, headsOf, type ChatControl, type ParsedEntry } from './fold';
+import { decide, type DecideRoster, type Decision, type DecisionTools } from './decide';
 
 const KIND_CTL_ENTRIES = 'ctl.entries';
 const KIND_CTL_SUM = 'ctl.sum';
@@ -57,7 +58,7 @@ export interface ControlFrame { group: string; header: { kind: string; from: Buf
 export interface ControlLogOptions {
   store: ControlStoreLike;
   identity: DeviceIdentity;
-  /** Public signing key of a device that is on the roster and not removed, or null/undefined. Anything else is refused. */
+  /** Public signing key of a device the roster introduced, REMOVED ones included (use `RosterVerifier.keyFor`): an entry a removed device wrote inside its cut-off still counts (decide.ts rule 2), so it must not be refused on arrival. Unknown devices are refused. */
   signKeyFor: (device: Buffer) => Buffer | null | undefined;
   link: ControlLink;
   setId: Buffer;
@@ -102,6 +103,28 @@ export class ControlLog {
   segment(chat: string, a: { segment: number; previousHead?: { segment: number; lines: number; hash: string } | null }): Promise<SignedEntry> {
     return this.make(chat, { kind: 'segment', ...a });
   }
+
+  // ---- Phase 5 (host changes): the entries a device writes when hosting changes, and the answer decide gives. The RULES for when to write each are in decide.ts's header;
+  // the service decides WHEN (a user tapped Continue here, a takeover learned of, a pending chat needs a relation).
+  takeover(chat: string, a: { parent: string[]; segment: number; atLines: number; atHash: string; reason: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean }): Promise<SignedEntry> {
+    return this.make(chat, { kind: 'takeover', to: this.#o.identity.deviceId, ...a });
+  }
+  released(chat: string, a: { takeover: string; role: 'self' | 'parent'; owner: Buffer; tailLines: number; tailHash: string; lastReplyEndInTail: number | null; segment?: number }): Promise<SignedEntry> {
+    return this.make(chat, { kind: 'released', ...a });
+  }
+  relation(chat: string, a: { a: string; b: string; prefix: boolean }): Promise<SignedEntry> { return this.make(chat, { kind: 'relation', ...a }); }
+  bound(chat: string, runtimeSessionId: string): Promise<SignedEntry> { return this.make(chat, { kind: 'bound', runtimeSessionId }); }
+  talkOnly(chat: string, on: boolean, version?: string | null): Promise<SignedEntry> { return this.make(chat, { kind: 'talk-only', on, version }); }
+  deleted(chat: string, version?: string | null): Promise<SignedEntry> { return this.make(chat, { kind: 'deleted', version }); }
+  restored(chat: string, deleted: string): Promise<SignedEntry> { return this.make(chat, { kind: 'restored', deleted }); }
+  format(chat: string, minAppVersion: number): Promise<SignedEntry> { return this.make(chat, { kind: 'format', minAppVersion }); }
+
+  /** The full host-change answer for one chat (decide.ts) against the roster as it is NOW. The service builds `roster` with `rosterView(verifier, rosterEntries)`. */
+  decision(chat: string, roster: DecideRoster): Promise<Decision & DecisionTools> {
+    return this.serial(async () => decide(chat, (await this.load(chat)).parsed, roster));
+  }
+  /** The ids a new entry of this chat should cite, and every entry held (for the duties the service writes: relations, releases). */
+  entries(chat: string): Promise<ParsedEntry[]> { return this.serial(async () => [...(await this.load(chat)).parsed]); }
 
   private make(chat: string, n: NewEntry): Promise<SignedEntry> {
     return this.serial(async () => {
