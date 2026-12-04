@@ -1,0 +1,389 @@
+// Same-wifi direct path: the connections themselves (design 5.2). One TCP connection per paired device that is on this network, both directions
+// of discovery feeding one set of connections, speaking the handshake in proto.ts and the messages in messages.ts.
+//
+// THE RULES THIS FILE ENFORCES (security MUST 7, threat model W-2 to W-5):
+//  * LISTEN only on private-range interfaces we were told about, never a VPN or public address; refuse a caller whose address is not private.
+//  * Plain TCP and the handshake only: a web page can only speak HTTP, which is not a valid first message, so it is hung up on silently.
+//    (The listener never reads an `Origin` header because it never speaks HTTP at all.)
+//  * BEFORE the handshake finishes: exactly one fixed-size message in, nothing out unless the proof checks, a 5-second deadline, a limit
+//    per caller address and a limit overall. No byte of the frames is parsed before the caller is proven a current member.
+//  * AFTER: every record is encrypted and numbered; a record that fails ends that connection and nothing else.
+//  * A device removed from the roster is dropped (revalidate()), not just refused the next time.
+//
+// THE DURABLE LANE OVER A DIRECT LINK. The relay stores frames; a direct peer cannot store for a device that is away, so `hold` here means
+// "the device(s) it was meant for took it": the receiving link (Link.receiveOffered) saves the frame and its replay record to disk and only
+// THEN does this side get its acknowledgement. No acknowledgement (a dead wifi, a crash) fails the hold, the link keeps the same sealed bytes
+// and offers them again, on this path or another: the receiver's replay table makes the second copy harmless.
+import net from 'net';
+import { reportFailure } from '../../report-failure';
+import { peekHeader } from '../crypto/frames';
+import { u32 } from '../crypto/bytes';
+import type { DeviceIdentity } from '../crypto/identity';
+import type { Carrier } from '../link';
+import { type Discovery, isLoopback, isPrivateAddress } from './discovery';
+import { encodeAsk, parseAsk, type Ask } from './messages';
+import { candidateSlotKeys, type Channel, HandshakeRefused, Initiator, M1_BYTES, M2_BYTES, M3_BYTES, MAX_RECORD_BYTES, ReplayCache, Responder } from './proto';
+
+export interface DirectLimits {
+  /** The whole handshake must finish within this (design: 5 s). */
+  handshakeMs: number;
+  /** A hold with no acknowledgement within this fails and the connection is dropped (the path is dead; the link tries another). */
+  ackMs: number;
+  /** A ping this often, and a connection silent this long is dropped. */
+  pingMs: number;
+  idleMs: number;
+  /** A caller must deliver a whole, keyed first message within this, or it is dropped (an idle connection costs a socket for this long and nothing else). */
+  firstMs: number;
+  /** Callers that have NOT yet passed the keyed first check: from one address, and overall. Only a socket, so the overall number is large. */
+  perAddress: number;
+  global: number;
+  /** Callers that HAVE passed it and are finishing the handshake (each cost real work): overall. Strangers never count here (review F4). */
+  keyedGlobal: number;
+  /** First wait before dialling an address again after a failure (doubles up to 60 s). */
+  dialRetryMs: number;
+}
+const DEFAULT_LIMITS: DirectLimits = { handshakeMs: 5_000, firstMs: 1_000, ackMs: 8_000, pingMs: 10_000, idleMs: 30_000, perAddress: 4, global: 256, keyedGlobal: 32, dialRetryMs: 5_000 };
+const MAX_INBOUND_QUEUE = 256;
+
+export interface DirectOptions {
+  identity: DeviceIdentity;
+  /** Every set secret this device holds, by generation label. */
+  secrets: () => Map<number, Buffer>;
+  /** The signing key of a CURRENT member; undefined for an unknown or removed device. */
+  signKeyFor: (deviceId: Buffer) => Buffer | undefined;
+  /** Where to listen: private-range addresses (privateInterfaceAddresses()), fixed or recomputed on refreshInterfaces(). */
+  bindHosts: string[] | (() => string[]);
+  /** TESTS ONLY: also allow 127.x. A real run never sets it. */
+  allowLoopback?: boolean;
+  /** 0 (default): the system picks. */
+  port?: number;
+  /** How other devices are found. Omitted: only devices that dial us (or that `dial()` is told about) connect. */
+  discovery?: Discovery | null;
+  now?: () => number;
+  limits?: Partial<DirectLimits>;
+  log?: (event: string, fields?: Record<string, string | number>) => void;
+}
+
+/** The link's way of taking a frame a peer handed over. true = this device now holds it (applied, a repeat, refused for good, or parked) and has saved that to disk. false = not taken: the sender keeps it and offers it again. */
+export type Acceptor = (group: string, wire: Buffer, writerHex: string) => Promise<boolean>;
+
+class Peer {
+  readonly hex: string;
+  lastRx: number;
+  readonly pending = new Map<number, { done: (r: 'kept' | 'retry' | 'skip') => void; timer: NodeJS.Timeout }>();
+  nextId = 1;
+  chain: Promise<void> = Promise.resolve();
+  queued = 0;
+  closed = false;
+  ping: NodeJS.Timeout | null = null;
+  constructor(readonly sock: net.Socket, readonly chan: Channel, readonly weDialed: boolean, readonly endpoint: string | null, now: number) { this.hex = chan.peer.toString('hex'); this.lastRx = now; }
+}
+
+export class DirectCarrier implements Carrier {
+  readonly #o: DirectOptions;
+  readonly #lim: DirectLimits;
+  readonly #peers = new Map<string, Peer>();
+  readonly #servers = new Map<string, net.Server>();
+  readonly #pre = new Map<string, number>();   // handshakes in progress, by caller address
+  #preTotal = 0;
+  #keyed = 0;
+  readonly #replay = new ReplayCache();
+  readonly #dialing = new Set<string>();
+  readonly #retry = new Map<string, { until: number; wait: number }>();
+  readonly #sockets = new Set<net.Socket>();
+  #port = 0;
+  #started = false;
+  #stopped = false;
+  #acceptor: Acceptor | null = null;
+  readonly #pass: Array<(g: string, from: string, frame: Buffer) => void> = [];
+  readonly #conn: Array<() => void> = [];
+  readonly #change: Array<() => void> = [];
+  #recheck: NodeJS.Timeout | null = null;
+
+  constructor(o: DirectOptions) { this.#o = o; this.#lim = { ...DEFAULT_LIMITS, ...o.limits }; }
+
+  private now(): number { return (this.#o.now ?? Date.now)(); }
+  private log(e: string, f?: Record<string, string | number>): void { this.#o.log?.(e, f); }
+  get port(): number { return this.#port; }
+
+  // ---------------------------------------------------------------- Carrier surface (see link.ts)
+  get connected(): boolean { return this.#peers.size > 0; }
+  /** Nothing this carrier sends reaches the relay, so the relay's rate limits do not apply to it (see Carrier.metered). */
+  metered(): boolean { return false; }
+  /** Ids (hex) of the devices connected right now. */
+  peerIds(): string[] { return [...this.#peers.keys()]; }
+  hasPeer(hex: string): boolean { return this.#peers.has(hex); }
+  setAcceptor(a: Acceptor): void { this.#acceptor = a; }
+  onPass(cb: (g: string, from: string, frame: Buffer) => void): void { this.#pass.push(cb); }
+  onConnected(cb: () => void): void { this.#conn.push(cb); }
+  /** Fired when a peer connects or goes away (the path chooser re-reads who is reachable). */
+  onPeerChange(cb: () => void): void { this.#change.push(cb); }
+  // Nothing is stored here, so there is nothing to fetch, acknowledge or ring about: frames arrive through the acceptor.
+  onRing(): void { /* intentionally nothing: a direct peer hands the frame itself over */ }
+  ring(): void { /* intentionally nothing: the frame itself was delivered by hold() */ }
+  async fetchAfter(): Promise<{ frames: []; more: false }> { return { frames: [], more: false }; }
+  async received(): Promise<void> { /* intentionally nothing: the acknowledgement already went to the sender as part of accepting the frame */ }
+
+  /** Hand one sealed frame to the device it is addressed to (or every connected device when it is for all). Resolves 'stored' once EVERY intended device saved it; throws when there is no route or any of them did not. */
+  async hold(group: string, session: string, n: number, frame: Uint8Array, line?: boolean): Promise<'stored' | 'duplicate'> {
+    const wire = Buffer.from(frame);
+    let to: string | null = null;
+    // WHY the header is read here: this device made the frame, so its `to` is trustworthy; it lets a line meant for one device skip the others.
+    try { const h = peekHeader(wire).to; to = h ? h.toString('hex') : null; } catch { /* benign: not a readable header means treat it as for everyone */ }
+    const targets = to ? [...this.#peers.values()].filter((p) => p.hex === to) : [...this.#peers.values()];
+    if (targets.length === 0) throw new Error('offline');
+    const results = await Promise.all(targets.map((p) => this.holdOne(p, { t: 'hold', i: 0, g: group, s: session, n, l: line === true, f: wire })));
+    if (results.some((r) => r === 'retry')) throw new Error('direct-not-taken');
+    return 'stored';
+  }
+  private holdOne(p: Peer, a: Extract<Ask, { t: 'hold' }>): Promise<'kept' | 'retry' | 'skip'> {
+    return new Promise((resolve) => {
+      const id = p.nextId++;
+      const timer = setTimeout(() => { p.pending.delete(id); this.log('direct-ack-timeout'); this.drop(p, 'ack-timeout'); resolve('retry'); }, this.#lim.ackMs);
+      timer.unref?.();
+      p.pending.set(id, { done: (r) => { clearTimeout(timer); resolve(r); }, timer });
+      if (!this.write(p, { ...a, i: id })) { clearTimeout(timer); p.pending.delete(id); resolve('retry'); }
+    });
+  }
+  /** Live lane: to one device (hex) or all. true when at least one connected device was handed it. */
+  pass(group: string, to: string, frame: Uint8Array): boolean {
+    const targets = to === 'all' ? [...this.#peers.values()] : [...this.#peers.values()].filter((p) => p.hex === to);
+    let sent = false;
+    for (const p of targets) if (this.write(p, { t: 'pass', g: group, f: Buffer.from(frame) })) sent = true;
+    return sent;
+  }
+
+  // ---------------------------------------------------------------- start / stop
+  /** Start listening and discovering. Returns the port. Idempotent. */
+  async start(): Promise<number> {
+    if (this.#started) return this.#port;
+    this.#started = true;
+    await this.syncServers();
+    this.#o.discovery?.start({
+      port: () => this.#port,
+      secrets: () => this.newestSecret(), // WHY the newest only: announcements made or accepted under an older generation could come from a removed device
+      now: () => this.now(),
+      found: (h, p) => this.dial(h, p),
+    });
+    // WHY a periodic membership check: a device removed while connected must lose the path, not only the next handshake.
+    this.#recheck = setInterval(() => this.revalidate(), 5_000);
+    this.#recheck.unref?.();
+    return this.#port;
+  }
+  /** The wifi changed: listen on the interfaces that exist now. */
+  async refreshInterfaces(): Promise<void> { if (this.#started && !this.#stopped) await this.syncServers(); }
+  private hosts(): string[] {
+    const want = typeof this.#o.bindHosts === 'function' ? this.#o.bindHosts() : this.#o.bindHosts;
+    return want.filter((h) => {
+      const ok = isPrivateAddress(h) || (this.#o.allowLoopback === true && isLoopback(h));
+      if (!ok) this.log('direct-bind-refused'); // WHY refused loudly: a public or VPN address must never get a listener
+      return ok;
+    });
+  }
+  private async syncServers(): Promise<void> {
+    const want = new Set(this.hosts());
+    for (const [h, s] of this.#servers) if (!want.has(h)) { s.close(); this.#servers.delete(h); }
+    for (const h of want) {
+      if (this.#servers.has(h)) continue;
+      const s = net.createServer((sock) => this.accept(sock));
+      s.on('error', () => this.log('direct-listen-error'));
+      try {
+        await new Promise<void>((resolve, reject) => { s.once('error', reject); s.listen(this.#port || this.#o.port || 0, h, () => { s.off('error', reject); resolve(); }); });
+      } catch { this.log('direct-listen-failed'); continue; }
+      if (!this.#port) this.#port = (s.address() as net.AddressInfo).port;
+      this.#servers.set(h, s);
+    }
+  }
+  async stop(): Promise<void> {
+    this.#stopped = true;
+    if (this.#recheck) clearInterval(this.#recheck);
+    this.#o.discovery?.stop();
+    for (const p of [...this.#peers.values()]) this.drop(p, 'stopped');
+    for (const s of this.#sockets) s.destroy();
+    await Promise.all([...this.#servers.values()].map((s) => new Promise<void>((r) => s.close(() => r()))));
+    this.#servers.clear();
+  }
+  /** Close every connection to a device that is no longer a current member. */
+  revalidate(): void {
+    for (const p of [...this.#peers.values()]) if (!this.#o.signKeyFor(p.chan.peer)) this.drop(p, 'removed');
+  }
+
+  // ---------------------------------------------------------------- the two sides of a handshake
+  private okCaller(addr: string | undefined): boolean {
+    return !!addr && (isPrivateAddress(addr) || (this.#o.allowLoopback === true && isLoopback(addr)));
+  }
+  private track(sock: net.Socket): void {
+    this.#sockets.add(sock);
+    sock.setNoDelay(true);
+    sock.on('error', () => { /* benign: a reset or refused connection ends this socket, which its close handler handles */ });
+    sock.on('close', () => this.#sockets.delete(sock));
+  }
+  private deps() { return { identity: this.#o.identity, signKeyFor: this.#o.signKeyFor }; }
+
+  private accept(sock: net.Socket): void {
+    this.track(sock);
+    const addr = sock.remoteAddress?.replace(/^::ffff:/, '');
+    // Refused BEFORE any read: not a private caller, or too many handshakes already (W-3).
+    if (!this.okCaller(addr) || this.#stopped || (this.#pre.get(addr as string) ?? 0) >= this.#lim.perAddress || this.#preTotal >= this.#lim.global) { sock.destroy(); return; }
+    const a = addr as string;
+    this.#pre.set(a, (this.#pre.get(a) ?? 0) + 1); this.#preTotal++;
+    // Two clocks: a short one for the whole first message (idle callers are dropped fast), a longer one for the finish. A caller counts as "raw" until
+    // its first message passes the keyed check; only then does it take one of the few real-work slots (review F4).
+    let raw = true; let keyed = false;
+    const releaseRaw = (): void => { if (!raw) return; raw = false; const c = (this.#pre.get(a) ?? 1) - 1; if (c <= 0) this.#pre.delete(a); else this.#pre.set(a, c); this.#preTotal--; };
+    const releaseKeyed = (): void => { if (keyed) { keyed = false; this.#keyed--; } };
+    const finish = (): void => { releaseRaw(); releaseKeyed(); clearTimeout(first); clearTimeout(deadline); };
+    const first = setTimeout(() => { if (raw) { finish(); sock.destroy(); } }, this.#lim.firstMs);
+    first.unref?.();
+    const deadline = setTimeout(() => { finish(); sock.destroy(); }, this.#lim.handshakeMs);
+    deadline.unref?.();
+    const resp = new Responder(this.deps(), candidateSlotKeys(this.newestSecret(), this.now()), this.now(), this.#replay);
+    let buf = Buffer.alloc(0);
+    let stage: 'm1' | 'm3' = 'm1';
+    const fail = (e: unknown): void => { this.log('direct-inbound-refused', { why: e instanceof HandshakeRefused ? e.code : 'error' }); finish(); sock.destroy(); };
+    const onData = (d: Buffer): void => {
+      buf = Buffer.concat([buf, d]);
+      try {
+        if (stage === 'm1') {
+          if (buf.length > M1_BYTES) throw new HandshakeRefused('bad-length'); // WHY: more than the one fixed message is not a handshake
+          if (buf.length < M1_BYTES) return;
+          if (this.#keyed >= this.#lim.keyedGlobal) throw new HandshakeRefused('bad-proof'); // (all real-work slots busy: refused before the work)
+          const m2 = resp.m1(buf); buf = Buffer.alloc(0); stage = 'm3';
+          releaseRaw(); keyed = true; this.#keyed++; clearTimeout(first);
+          sock.write(m2);
+        } else {
+          if (buf.length < M3_BYTES) return;
+          // WHY more than M3 is allowed here (and not at M1): the initiator may send its first record right behind M3 in the same packet; those bytes are
+          // only read AFTER M3 verified, and are encrypted records, so nothing unauthenticated is parsed.
+          const chan = resp.m3(buf.subarray(0, M3_BYTES)); const rest = buf.subarray(M3_BYTES); buf = Buffer.alloc(0);
+          sock.off('data', onData); finish();
+          this.adopt(sock, chan, false, null, rest);
+        }
+      } catch (e) { fail(e); }
+    };
+    sock.on('data', onData);
+    sock.on('close', finish);
+  }
+  /** The newest set secret only: it alone opens the direct door and keys the announcements (a removed device never receives it). */
+  private newestSecret(): Buffer[] {
+    const s = this.#o.secrets(); const labels = [...s.keys()];
+    return labels.length ? [s.get(Math.max(...labels)) as Buffer] : [];
+  }
+
+  /** Offer an address to try. Called by discovery. Does nothing for an address we are connected to, dialling, or recently failed on. */
+  dial(host: string, port: number): void {
+    const ep = `${host}:${port}`;
+    if (this.#stopped || this.#dialing.has(ep) || !this.okCaller(host)) return;
+    for (const p of this.#peers.values()) if (p.endpoint === ep) return;
+    const r = this.#retry.get(ep);
+    if (r && this.now() < r.until) return;
+    if (this.#dialing.size >= 8) return;
+    this.#dialing.add(ep);
+    const newest = this.newestSecret()[0];
+    if (!newest) { this.#dialing.delete(ep); return; }
+    const ini = new Initiator(this.deps(), newest, this.now());
+    const sock = net.connect({ host, port });
+    this.track(sock);
+    let buf = Buffer.alloc(0);
+    let m3: Buffer | null = null;
+    let finished = false;
+    const end = (ok: boolean): void => {
+      if (finished) return; finished = true; clearTimeout(deadline); this.#dialing.delete(ep);
+      if (ok) { this.#retry.delete(ep); return; }
+      const wait = Math.min(60_000, (r?.wait ?? this.#lim.dialRetryMs / 2) * 2);
+      this.#retry.set(ep, { until: this.now() + wait, wait });
+      sock.destroy();
+    };
+    const deadline = setTimeout(() => end(false), this.#lim.handshakeMs);
+    deadline.unref?.();
+    sock.on('connect', () => { try { sock.write(ini.m1()); } catch { end(false); } });
+    const onData = (d: Buffer): void => {
+      buf = Buffer.concat([buf, d]);
+      try {
+        if (buf.length < M2_BYTES) return;
+        m3 = ini.m2(buf.subarray(0, M2_BYTES)); const rest = buf.subarray(M2_BYTES); sock.write(m3);
+        sock.off('data', onData);
+        const chan = ini.channel(m3);
+        end(true);
+        this.adopt(sock, chan, true, ep, rest);
+      } catch (e) { this.log('direct-outbound-refused', { why: e instanceof HandshakeRefused ? e.code : 'error' }); end(false); }
+    };
+    sock.on('data', onData);
+    sock.on('close', () => end(false));
+  }
+
+  // ---------------------------------------------------------------- after the handshake
+  private adopt(sock: net.Socket, chan: Channel, weDialed: boolean, endpoint: string | null, leftover: Buffer = Buffer.alloc(0)): void {
+    if (chan.peer.equals(this.#o.identity.deviceId)) { sock.destroy(); return; }
+    const p = new Peer(sock, chan, weDialed, endpoint, this.now());
+    const old = this.#peers.get(p.hex);
+    if (old) {
+      // Two connections to the same device (both sides dialled at once): keep the one the LOWER id started, so both ends keep the same one. Same direction twice: the newer.
+      const lower = this.#o.identity.deviceId.compare(chan.peer) < 0;
+      const startedByLower = (x: Peer): boolean => (x.weDialed ? lower : !lower);
+      const keepNew = startedByLower(p) || !startedByLower(old);
+      if (!keepNew) { sock.destroy(); return; }
+      this.drop(old, 'duplicate');
+    }
+    this.#peers.set(p.hex, p);
+    const chunks: Buffer[] = []; let have = 0;
+    const feed = (d: Buffer): void => {
+      p.lastRx = this.now(); chunks.push(d); have += d.length;
+      try {
+        for (;;) {
+          if (have < 4) return;
+          const head = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks);
+          chunks.length = 0; chunks.push(head);
+          const len = head.readUInt32BE(0);
+          if (len < 16 || len > MAX_RECORD_BYTES) throw new RangeError('record length'); // WHY before reading the body: a hostile length must not make us wait for or allocate gigabytes
+          if (have < 4 + len) return;
+          const rec = head.subarray(4, 4 + len);
+          const rest = head.subarray(4 + len);
+          chunks.length = 0; if (rest.length) chunks.push(rest); have = rest.length;
+          this.onRecord(p, parseAsk(p.chan.open(rec)));
+        }
+      } catch { this.log('direct-protocol-error'); this.drop(p, 'protocol-error'); }
+    };
+    sock.on('data', feed);
+    sock.on('close', () => this.drop(p, 'closed'));
+    p.ping = setInterval(() => {
+      if (this.now() - p.lastRx > this.#lim.idleMs) { this.drop(p, 'idle'); return; }
+      this.write(p, { t: 'ping' });
+    }, this.#lim.pingMs);
+    p.ping.unref?.();
+    this.log('direct-connected', { peer: p.hex.slice(0, 8) });
+    if (leftover.length) feed(leftover);
+    this.#conn.forEach((cb) => cb());
+    this.#change.forEach((cb) => cb());
+  }
+  private write(p: Peer, a: Ask): boolean {
+    if (p.closed) return false;
+    try {
+      const rec = p.chan.seal(encodeAsk(a));
+      return p.sock.write(Buffer.concat([u32(rec.length), rec])) || true;
+    } catch { this.drop(p, 'write-failed'); return false; }
+  }
+  private drop(p: Peer, why: string): void {
+    if (p.closed) return;
+    p.closed = true;
+    if (p.ping) clearInterval(p.ping);
+    p.sock.destroy();
+    for (const e of p.pending.values()) { clearTimeout(e.timer); e.done('retry'); } // a hold in flight fails; the link offers the same bytes again
+    p.pending.clear();
+    if (this.#peers.get(p.hex) === p) { this.#peers.delete(p.hex); this.log('direct-disconnected', { why }); this.#change.forEach((cb) => cb()); }
+  }
+  private onRecord(p: Peer, a: Ask): void {
+    if (a.t === 'ping') return;
+    if (a.t === 'ack') { const e = p.pending.get(a.i); if (e) { p.pending.delete(a.i); e.done(a.r); } return; }
+    if (a.t === 'pass') { this.#pass.forEach((cb) => cb(a.g, p.hex, a.f)); return; }
+    // A hold: answered in the order received, one at a time, so acknowledgements keep the sender's order.
+    if (p.queued >= MAX_INBOUND_QUEUE) throw new RangeError('queue');
+    p.queued++;
+    p.chain = p.chain.then(async () => {
+      let r: 'kept' | 'retry' = 'retry';
+      try { r = this.#acceptor && (await this.#acceptor(a.g, a.f, p.hex)) ? 'kept' : 'retry'; } catch (cause) { reportFailure({ what: 'accept a frame handed over on the direct path (the sender offers it again)', cause, where: 'mesh.direct' }); }
+      p.queued--;
+      this.write(p, { t: 'ack', i: a.i, r });
+    });
+  }
+}
