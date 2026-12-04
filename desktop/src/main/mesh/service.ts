@@ -5,7 +5,9 @@
 // WHAT "IN A SET" MEANS: this device has keys, a set id, at least one set secret AND a non-empty roster log. Until then
 // it only holds its identity (made on first enable) and waits for createSet() or a pairing.
 //
-// WHAT IS NOT HERE (later parts, listed so nobody assumes): the chat store and replicator (nothing replicates chats yet), who MAY add or
+// CHATS: in test mode with the replicator flag the service also runs the chat store, the replicator and (given `chatRoots`) the chat feed that copies the app's real chat files
+// into the store (chat-feed.ts), and exposes the read path (`chats()`, `chatLines()`; chat-read.ts). No screen uses it yet.
+// WHAT IS NOT HERE (later parts, listed so nobody assumes): switching the chat copying on outside test mode (it needs a relay address there first), who MAY add or
 // remove whom (today ANY member may remove ANY other, the first device included: a deliberate reading of "all devices are equal" that the
 // product owner still has to confirm; pinned by a test), real unlock prompts, and a durable outbox for frames (the roster needs none: see below).
 //
