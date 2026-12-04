@@ -4,7 +4,6 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.security.keystore.StrongBoxUnavailableException
-import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.UnrecoverableKeyException
 import javax.crypto.AEADBadTagException
@@ -27,7 +26,7 @@ class AndroidKeystoreWrapper(private val alias: String = "youcoded_secret_wrap_v
         store().getKey(alias, null) as? SecretKey
     } catch (e: KeystoreUnavailable) { throw e
     } catch (e: UnrecoverableKeyException) { null // the entry exists but can no longer be used: treated as gone
-    } catch (e: GeneralSecurityException) { throw KeystoreUnavailable("Keystore key could not be read", e) }
+    } catch (e: Exception) { throw KeystoreUnavailable("Keystore key could not be read", e) } // WHY every Exception: flaky hardware throws runtime exceptions (ProviderException), which must never stop the app from starting
 
     private fun create(): SecretKey {
         fun spec(strongBox: Boolean) = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
@@ -38,8 +37,9 @@ class AndroidKeystoreWrapper(private val alias: String = "youcoded_secret_wrap_v
             .build()
         val gen = { sb: Boolean -> KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(spec(sb)) }.generateKey() }
         return try {
-            try { gen(true) } catch (_: StrongBoxUnavailableException) { gen(false) } // WHY: not every phone has a secure chip; the normal Keystore still never exports the key
-        } catch (e: GeneralSecurityException) { throw KeystoreUnavailable("Keystore key could not be created", e) }
+            // WHY any failure of the secure-chip attempt (not only "no chip"): flaky chips throw other runtime errors; the normal Keystore still never exports the key
+            try { gen(true) } catch (_: StrongBoxUnavailableException) { gen(false) } catch (_: Exception) { gen(false) }
+        } catch (e: Exception) { throw KeystoreUnavailable("Keystore key could not be created", e) }
     }
 
     override fun wrap(plain: ByteArray): ByteArray {
@@ -48,7 +48,7 @@ class AndroidKeystoreWrapper(private val alias: String = "youcoded_secret_wrap_v
             val c = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, key) } // the Keystore picks a fresh random IV
             val ct = c.doFinal(plain)
             return byteArrayOf(1, c.iv.size.toByte()) + c.iv + ct
-        } catch (e: GeneralSecurityException) { throw KeystoreUnavailable("Keystore could not wrap the secret", e) }
+        } catch (e: Exception) { throw KeystoreUnavailable("Keystore could not wrap the secret", e) }
     }
 
     override fun unwrap(blob: ByteArray): ByteArray {
@@ -61,8 +61,8 @@ class AndroidKeystoreWrapper(private val alias: String = "youcoded_secret_wrap_v
             c.doFinal(blob, 2 + ivLen, blob.size - 2 - ivLen)
         } catch (e: KeyPermanentlyInvalidatedException) { throw KeyGone("the Keystore key was invalidated")
         } catch (e: AEADBadTagException) { throw KeyGone("the blob does not open with this key") // a different key, or damage
-        } catch (e: GeneralSecurityException) { throw KeystoreUnavailable("Keystore could not unwrap the secret", e) }
+        } catch (e: Exception) { throw KeystoreUnavailable("Keystore could not unwrap the secret", e) }
     }
 
-    override fun reset() { try { store().deleteEntry(alias) } catch (e: java.security.KeyStoreException) { throw KeystoreUnavailable("Keystore key could not be deleted", e) } }
+    override fun reset() { try { store().deleteEntry(alias) } catch (e: Exception) { throw KeystoreUnavailable("Keystore key could not be deleted", e) } }
 }

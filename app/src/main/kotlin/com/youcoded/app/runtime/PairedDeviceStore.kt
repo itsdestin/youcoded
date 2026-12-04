@@ -41,18 +41,32 @@ object PairedDeviceStore {
         encrypted?.let { return it }
         val app = context.applicationContext
         return try {
-            synchronized(this) {
-                encrypted ?: EncryptedSharedPreferences.create(
-                    ENCRYPTED_PREFS,
-                    MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC),
-                    app,
-                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-                ).also { encrypted = it }
-            }
+            encryptedOrThrow(app)
         } catch (e: Exception) {
             android.util.Log.w("PairedDeviceStore", "EncryptedSharedPreferences unavailable, using fallback: ${e.message}")
             app.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
+        }
+    }
+
+    /** The plain fallback file prefs() uses when the encrypted store cannot be built (SecretKeyStore reads it for the old secret). */
+    fun plainFallback(context: Context): SharedPreferences =
+        context.applicationContext.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE)
+
+    /**
+     * The encrypted store, or an exception: NO fallback. WHY (2026-12-04 review B1): the secret migration must tell "the old store
+     * holds no secret" apart from "the old store could not be opened", which prefs() hides by quietly returning the plain file.
+     */
+    fun encryptedOrThrow(context: Context): SharedPreferences {
+        encrypted?.let { return it }
+        val app = context.applicationContext
+        return synchronized(this) {
+            encrypted ?: EncryptedSharedPreferences.create(
+                ENCRYPTED_PREFS,
+                MasterKeys.getOrCreate(MasterKeys.AES256_GCM_SPEC),
+                app,
+                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
+            ).also { encrypted = it }
         }
     }
 
