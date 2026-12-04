@@ -36,6 +36,8 @@ export class FakeRelay {
   /** Test knob: refuse the next N authentications with close 4002 (a device the relay has not been told about yet). */
   failAuth = 0;
   /** Test knob: the host name the relay claims in its challenge (to prove the client refuses a mismatch). */
+  /** The relay's per-set holding switch. */
+  holdingOn = true;
   audOverride: string | null = null;
   constructor() {
     this.wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
@@ -127,14 +129,23 @@ export class FakeRelay {
       const v = c.verifier.verify({ room: Buffer.from(c.room, 'hex'), nonce: Buffer.from(c.nonceHex, 'hex'), dev: Buffer.from(h.dev, 'hex'), sig: Buffer.from(h.sig, 'hex') });
       if (!v.ok) return c.ws.close(CLOSE_AUTH_FAILED, 'refused');
       c.dev = h.dev;
-      this.send(c, { op: 'auth-result', r: 'ok', created: false, devices: [...room.roster.keys()] });
+      this.send(c, { op: 'auth-result', r: 'ok', created: false, devices: [...room.roster.keys()], usage: { bytes: 0, cap: 1, fill: 'ok', paired: false, holding: this.holdingOn } });
       for (const o of this.conns) if (o !== c && o.dev && o.room === c.room && o.dev !== c.dev) this.send(o, { op: 'presence-change', device: c.dev, state: 'on' });
       return;
     }
     const row = room.roster.get(c.dev);
     if (!row || row.removed) return c.ws.close(CLOSE_DEVICE_REMOVED, 'removed');
     switch (h.op) {
+      case 'holding': {
+        // modelled on relay-room.ts setHolding: the switch is stored, the sender gets ok, everyone else is told when it changed
+        if (typeof h.on !== 'boolean') return this.send(c, { op: 'refused', ...id, reason: 'bad-header' });
+        const changed = h.on !== this.holdingOn; this.holdingOn = h.on;
+        this.send(c, { op: 'ok', ...id });
+        if (changed) for (const o of this.conns) if (o !== c && o.dev && o.room === c.room) this.send(o, { op: 'holding-changed', on: h.on, by: c.dev });
+        return;
+      }
       case 'hold': {
+        if (!this.holdingOn) return this.send(c, { op: 'refused', ...id, reason: 'relay-off' });
         if (h.from !== c.dev) return this.send(c, { op: 'refused', ...id, reason: 'forged-sender' });
         const key = `${c.dev}/${h.session}`;
         if (h.n <= (room.lastN.get(key) ?? 0)) return this.send(c, { op: 'duplicate', ...id, g: h.g, n: h.n });

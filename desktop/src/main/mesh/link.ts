@@ -139,7 +139,10 @@ type Waiting =
   | { kind: 'opened'; group: string; seq: number; since: number; fkind: string; from: Buffer; counter: number; body: CborValue };
 const waitingBytes = (w: Waiting): number => (w.kind === 'wire' ? w.wire.length : encode(w.body).length + 64);
 
+const RELAY_OFF_RETRY_MS = 15_000;
 class NoSecretYet extends Error {}
+/** The relay's per-set holding switch is OFF: the relay did not store the frame. NOT an error: the frame stays in the outbox and is offered again later (and at once when the relay says holding is back on). */
+export class RelayOff extends Error { constructor() { super('relay-off'); this.name = 'RelayOff'; } }
 interface Outgoing { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean; resolve: (r: { counter: number }) => void; reject: (e: Error) => void; sealed?: { wire: Buffer; counter: number } }
 
 const WAITABLE = new Set(['unknown-signer', 'unknown-generation']);
@@ -325,6 +328,13 @@ export class Link {
             return; // no usable secret yet: kick() resumes when one arrives
           }
           if (e instanceof MeshCryptoError) { this.#outbox.shift(); head.reject(e); continue; } // cannot seal: not retryable
+          if (e instanceof RelayOff) {
+            // WHY a slow retry and the frame kept: the relay is switched off for this set on purpose, so hammering it every 2 s helps nobody; the other devices still get live
+            // traffic, and the moment the relay announces "holding is on again" the service calls kick(), which sends this frame at once. Nothing is dropped, not even optional frames.
+            this.log('relay-off');
+            this.later(() => { void this.flush(); }, RELAY_OFF_RETRY_MS);
+            return;
+          }
           this.log('send-retry'); // carrier trouble (offline, timeout): keep the same sealed bytes and try again
           // A reconnect also triggers a flush; the timer covers a hiccup on a connection that stays up.
           const t = setTimeout(() => { void this.flush(); }, 2000);

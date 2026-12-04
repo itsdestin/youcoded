@@ -125,6 +125,8 @@ export interface MeshStatus {
   removalsPending: string[];
   /** Own roster changes the relay has not accepted yet, and refusals it gave, by reason. */
   relayPending: number;
+  /** Whether the relay is storing frames for this set (its per-set switch): true/false as the relay last said, null before it has said or with no relay. */
+  holding: boolean | null;
   relayRefusals: Record<string, number>;
   /** Members judged to be flooding the roster (entries ignored), roster entries refused by reason, and entries still allowed in the log. */
   flaggedDevices: string[];
@@ -250,6 +252,8 @@ export class MeshService {
       // WHY the link is stopped too: its queued frames would otherwise wait forever for a connection that will never return.
       this.#relay.on('removed', () => { this.#removed = true; this.#link?.stop(); this.o.log('removed-from-set'); });
       this.#relay.on('doorbell', () => { this.#doorbells++; });
+      // WHY kick on "on": frames kept while the relay was off are offered again at once, not at the next slow retry.
+      this.#relay.on('holding-changed', (m: { on: boolean }) => { this.o.log('relay-holding', { on: m.on }); if (m.on) this.#link?.kick(); });
       this.#relay.on('version-refused', () => this.o.log('relay-version-refused'));
       // The relay is reachable (again): the queue of roster changes it still owes is worked off, and devices seen online confirm pairings.
       // WHY `presence()` and not the `devices` list in the sign-in answer: that list is the whole roster, online or not, so it proves nothing about a
@@ -393,6 +397,8 @@ export class MeshService {
     const sum = await store.summary(local);
     await ctl.summary(c.chatId, { title: sum.title ?? title, projectName: sum.cwd, lastLineAt: sum.lastAppendMs ?? this.now(), lines: sum.lines, replyEndLines: sum.replyEnds, model: sum.model });
   }
+  /** The relay's holding switch for this set (a settings screen will call this later; no screen does today). Resolves 'ok' or the relay's reason; throws when the relay is not connected. */
+  async setRelayHolding(on: boolean): Promise<string> { if (!this.#relay) throw new Error('no relay'); return this.#relay.setHolding(on); }
   /** Rename a chat everywhere (a `renamed` control entry). The settings/chat screens call this later. */
   async renameChat(chatId: string, title: string): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.rename(chatId, title); }
 
@@ -894,6 +900,7 @@ export class MeshService {
       waitingFrames: this.#link?.waitingCount ?? 0,
       removalsPending: this.removalsPending(),
       relayPending: this.#sync.pending.length,
+      holding: this.#relay?.holding ?? null,
       relayRefusals: Object.fromEntries(this.#refusals),
       flaggedDevices: [...this.roster.flagged],
       rosterRejected: Object.fromEntries(this.#rosterRejected),

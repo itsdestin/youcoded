@@ -1,7 +1,7 @@
 // The relay as a link Carrier: adapts RelayClient (shared/mesh-protocol.ts wire) to the Carrier interface in link.ts.
 // No logic of its own beyond translation: the relay's `stored` / `duplicate` become 'stored' / 'duplicate', anything
 // else (over-limit, refused, offline) throws so the link keeps the frame and retries.
-import type { Carrier } from './link';
+import { RelayOff, type Carrier } from './link';
 import type { RelayClient } from './relay-client';
 
 export function relayCarrier(client: RelayClient): Carrier {
@@ -20,6 +20,8 @@ export function relayCarrier(client: RelayClient): Carrier {
       const r = await client.hold({ group, session, n, frame, ...(line ? { line: true } : {}) });
       if (r.op === 'stored') return 'stored';
       if (r.op === 'duplicate') return 'duplicate';
+      // the relay's holding switch is off for this set: a named, calm answer (the link keeps the frame and offers it again later), not a failure
+      if (r.op === 'refused' && r.reason === 'relay-off') throw new RelayOff();
       throw new Error(`hold refused: ${r.op === 'over-limit' ? r.why : r.op === 'refused' ? r.reason : 'unknown'}`);
     },
     fetchAfter: (g, seq) => client.fetchAfter(g, seq),

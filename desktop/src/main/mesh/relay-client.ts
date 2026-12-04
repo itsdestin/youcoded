@@ -88,6 +88,8 @@ export class RelayClient extends EventEmitter {
   readonly #o: RelayClientOptions;
   /** Result of the most recent sign-in, for diagnostics ("not-on-roster" while a pairing finishes, and so on). */
   lastAuthResult = '';
+  /** The relay's per-set holding switch as last told (sign-in answer, a `holding-changed` push, our own change or a refused hold). null until the relay has said. */
+  holding: boolean | null = null;
   #stable: NodeJS.Timeout | null = null;
   constructor(o: RelayClientOptions) {
     super();
@@ -197,6 +199,7 @@ export class RelayClient extends EventEmitter {
     if (h.op === 'version-refused') { this.log('version-refused'); return; } // the close (4005) that follows does the work
     if (h.op === 'auth-result') {
       this.lastAuthResult = h.r;
+      if (typeof h.usage?.holding === 'boolean') this.setHoldingKnown(h.usage.holding);
       if (h.r === 'ok') {
         // WHY not `this.#attempt = 0` here (review 15): a relay that says "ok" and hangs up reset the delay every time, so the device
         // redialled about once a second. The delay starts over only after the connection has stayed healthy for a while.
@@ -237,7 +240,10 @@ export class RelayClient extends EventEmitter {
     else if (h.op === 'roster-changed') this.emit('roster-changed', { change: h.change, dev: h.dev });
     else if (h.op === 'released') this.emit('released', { group: h.g, throughSeq: h.throughSeq });
     else if (h.op === 'presence-change') this.emit('presence-change', { device: h.device, state: h.state });
+    else if (h.op === 'holding-changed') this.setHoldingKnown(h.on);
   }
+
+  private setHoldingKnown(on: boolean): void { const changed = this.holding !== on; this.holding = on; if (changed) this.emit('holding-changed', { on }); }
 
   private answerChallenge(aud: string, nonceHex: string): void {
     try {
@@ -270,7 +276,15 @@ export class RelayClient extends EventEmitter {
     if (h.op === 'stored') return { op: 'stored', seq: h.seq as number, fill: String(h.fill) };
     if (h.op === 'duplicate') return { op: 'duplicate' };
     if (h.op === 'over-limit') return { op: 'over-limit', why: String(h.why) };
+    if (h.reason === 'relay-off') this.setHoldingKnown(false);
     return { op: 'refused', reason: String(h.reason ?? h.op) };
+  }
+  /** Switch the relay's holding for this whole set on or off (any member may). Off stops the relay storing NEW frames; frames already held are kept and delivered. Resolves 'ok' or the relay's reason. */
+  async setHolding(on: boolean): Promise<string> {
+    const r = await this.request({ op: 'holding', on });
+    if (r.header.op !== 'ok') return String(r.header.reason ?? r.header.op);
+    this.setHoldingKnown(on);
+    return 'ok';
   }
   async fetchAfter(group: string, seq: number): Promise<FetchResult> {
     const r = await this.request({ op: 'fetch-after', g: group, seq }, undefined, true);

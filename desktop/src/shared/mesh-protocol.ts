@@ -183,7 +183,8 @@ export function isCount(v: unknown, max = Number.MAX_SAFE_INTEGER): v is number 
 
 // ---- Fill state (T7: "Relay full" wording is the app's; the relay only reports the state) ----
 export type MeshFill = "ok" | "nearly-full" | "full";
-export interface MeshUsage { bytes: number; cap: number; fill: MeshFill; paired: boolean }
+// `holding` is the per-set relay on/off switch: false means the relay refuses NEW holds for this set (see relay-room.ts `holding`).
+export interface MeshUsage { bytes: number; cap: number; fill: MeshFill; paired: boolean; holding: boolean }
 
 // ---- Messages. Client to relay (every one is a binary message: header JSON + optional payload). ----
 // `id` is an optional caller-chosen correlation string (max 64 chars) echoed in the reply.
@@ -207,7 +208,10 @@ export type MeshClientMessage =
   | { op: "meet-join"; role: "host" | "guest"; ticket?: string; id?: string }
   | { op: "meet-relay"; n: number; id?: string }                                                           // + payload
   | { op: "meet-close"; id?: string }
-  | { op: "usage"; id?: string };
+  | { op: "usage"; id?: string }
+  // The per-set relay on/off switch (design 2.5, 5.6). `on:false` stops the relay from HOLDING new frames for this set; live pass-through,
+  // presence and delivery of what is already held carry on. Any current member may flip it; every connected device is told.
+  | { op: "holding"; on: boolean; id?: string };
 
 // Relay to client.
 export type MeshServerMessage =
@@ -240,6 +244,7 @@ export type MeshServerMessage =
   | { op: "meet-ended"; why: string }
   | { op: "ok"; id?: string }
   | { op: "usage-result"; id?: string; usage: MeshUsage }
+  | { op: "holding-changed"; on: boolean; by: string }
   | { op: "error"; id?: string; reason: string };
 
 // ---- Framing: [u32 big-endian header length][header JSON][payload bytes] ----

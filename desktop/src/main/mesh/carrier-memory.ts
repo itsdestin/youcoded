@@ -1,6 +1,6 @@
 // In-memory carrier for tests: a hub that keeps frames per group (like the relay) and hands each device a Carrier.
 // Can be taken offline per device, and can record every stored byte (to assert nothing readable is ever stored).
-import type { Carrier } from './link';
+import { RelayOff, type Carrier } from './link';
 import { RELAY_MAX_HOLDS, RELAY_MAX_MESSAGES, RELAY_RATE_WINDOW_MS } from './relay-limits';
 
 /** The relay's per-connection rules, modelled (review 8): more than RELAY_MAX_MESSAGES messages of any kind in the window CLOSES the connection (the client reconnects after 1 s, doubling to 30 s, as relay-client.ts does); a hold past RELAY_MAX_HOLDS in the window is refused. `now` and `timer` are the test's virtual clock. */
@@ -16,6 +16,8 @@ export class MemoryHub {
   inflight = 0;
   /** Test hook (tests/mesh/replicator-world.ts): what the relay does with a held frame. 'drop' = it says stored and loses it; 'dup' = it stores it twice. Default: store. */
   holdFilter: ((dev: string, group: string, frame: Buffer) => 'store' | 'drop' | 'dup') | null = null;
+  /** The relay's per-set holding switch (relay-room.ts `holding`): false = it refuses NEW holds with `relay-off`. Live pass-through is unaffected. */
+  holdingOn = true;
   /** The relay released everything in a group through this sequence number (it was kept too long): a fetch from below answers `gap`. */
   readonly floor = new Map<string, number>();
   releaseThrough(group: string, seq: number): void {
@@ -76,6 +78,7 @@ export class MemoryCarrier implements Carrier {
   async hold(group: string, session: string, n: number, frame: Uint8Array, _line?: boolean): Promise<'stored' | 'duplicate'> {
     if (!this.online) throw new Error('offline');
     { const c = this.count(true, 'hold'); if (c === 'closed') throw new Error('offline'); if (c === 'over') throw new Error('over-limit'); }
+    if (!this.hub.holdingOn) throw new RelayOff();
     const key = `${this.dev}/${session}`;
     if (n <= (this.hub.lastN.get(key) ?? 0)) return 'duplicate';
     this.hub.lastN.set(key, n);
