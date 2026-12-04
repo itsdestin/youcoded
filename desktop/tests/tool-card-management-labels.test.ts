@@ -46,6 +46,28 @@ describe('Claude Code helper and background-task cards', () => {
     expect(friendlyToolDisplay(card('SendMessage', { to: 'zz' })).label).toBe('Sent a note to a helper');
   });
 
+  it('SendMessage to another of Claude\'s sessions names that session, never "a helper"', () => {
+    // Claude Code 2.1.336's own result for a session send (real wording, trimmed).
+    const sent = card('SendMessage', { to: 'youcoded-dev-5f', summary: 'Agree the boundary', message: 'long text' },
+      { response: '{"success":true,"message":"“Agree the boundary” → youcoded-dev-5f (another Claude session on this machine; in that session\'s inbox, not yet read by its Claude)"}' });
+    expect(friendlyToolDisplay(sent).label).toBe('Sent a message to the session "youcoded-dev-5f"');
+    expect(friendlyToolDisplay(sent).detail).toContain('Agree the boundary');
+    const byAddress = card('SendMessage', { to: 'uds:/run/user/1000/cc-socks/5198.sock', message: 'hi' }, { status: 'running' });
+    expect(friendlyToolDisplay(byAddress).label).toBe('Messaging another session');
+    expect(buildToolGroupHeadline([sent, card('Read', { file_path: '/a.ts' })])).toBe('Messaged another session and read a file');
+    expect(buildToolGroupHeadline([sent, card('Read', { file_path: '/a.ts' })])).not.toContain('sub-agent');
+  });
+
+  it('a named helper is still a helper: only Claude Code\'s own result marks a session', () => {
+    const named = card('SendMessage', { to: 'researcher', message: 'also check X' }, { response: '{"success":true,"message":"Message queued for delivery to researcher at its next tool round."}' });
+    expect(friendlyToolDisplay(named).label).toBe('Sent a note to a helper');
+  });
+
+  it('ListAgents reads as looking up the other sessions, not a bare tool name', () => {
+    expect(friendlyToolDisplay(card('ListAgents', {})).label).toBe('Looked up your other sessions');
+    expect(friendlyToolDisplay(card('ListAgents', {}, { status: 'running' })).label).toBe('Looking up your other sessions');
+  });
+
   it('TaskStop and TaskOutput name what they act on, falling back to TaskStop\'s own result', () => {
     expect(friendlyToolDisplay(card('TaskStop', { task_id: 'b1' }), { targetLabel: 'Start the dev server' }).label).toBe('Stopped "Start the dev server"');
     const fromResult = card('TaskStop', { task_id: 'b1' }, { response: '{"message":"Successfully stopped task: b1 (Fetch the ROM seed)","task_id":"b1"}' });

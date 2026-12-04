@@ -1196,7 +1196,58 @@ function WebSearchView({ tool }: { tool: ToolCallState }) {
   );
 }
 
+// --- Claude Code Workflow ---
+
+/** A workflow's final value as something to read: Claude Code's <result> is the script's return value
+ *  JSON-encoded — a plain string reads as text, anything else as pretty JSON in a code block. */
+function workflowResultText(raw: string): string {
+  try {
+    const v = JSON.parse(raw);
+    if (typeof v === 'string') return v;
+    return '```json\n' + JSON.stringify(v, null, 2) + '\n```';
+  } catch {
+    return raw;
+  }
+}
+
+/**
+ * WHY (Destin, 2026-12-04: "youcoded doesn't really know how to handle claudes workflows"): a Workflow card fell to
+ * RawFallbackView — the whole script dumped as JSON, then Claude Code's launch receipt ("Workflow launched in
+ * background. Task ID … Transcript dir …", a note to the model), and the workflow's actual result, which arrives
+ * later in its <task-notification> (ccBackground.result), was never shown. This shows the result, or how it ended,
+ * and keeps the script one click away. Live per-step progress is a separate, designed surface.
+ */
+function WorkflowView({ tool }: { tool: ToolCallState }) {
+  const bg = tool.ccBackground;
+  const script = asString(tool.input.script);
+  const description = /description:\s*['"]([^'"]+)['"]/.exec(script)?.[1];
+  const ended = bg && bg.status !== 'running';
+  const result = bg?.result ? workflowResultText(bg.result) : undefined;
+  return (
+    <div className="space-y-2">
+      {description && <div className="text-sm text-fg-dim">{description}</div>}
+      {!ended && !tool.error && (
+        <div className="text-xs text-fg-muted">Running in the background. Its result appears here when it finishes.</div>
+      )}
+      {ended && (result
+        ? (
+          <AgentSection title={bg.status === 'failed' ? 'Result — failed' : 'Result'} defaultOpen={true}>
+            <div className="text-sm text-fg-dim"><MarkdownContent content={result} /></div>
+          </AgentSection>
+        )
+        : bg.summary ? <div className="text-xs text-fg-muted">{bg.summary}</div> : null)}
+      {script && (
+        <AgentSection title="Script" defaultOpen={false}>
+          <CollapsibleBlock maxLines={40}>{script}</CollapsibleBlock>
+        </AgentSection>
+      )}
+      {tool.error && <ErrorBlock error={tool.error} />}
+    </div>
+  );
+}
+
 // --- Raw fallback ---
+
 
 function RawFallbackView({ tool }: { tool: ToolCallState }) {
   // ExitPlanMode renders its plan in a separate bubble — strip to avoid dupe.
@@ -1313,6 +1364,8 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
       case 'Agent':
       case 'Task':
         return <AgentView tool={tool} sessionId={sessionId} />;
+      case 'Workflow':
+        return <WorkflowView tool={tool} />;
       case 'Grep':
         return <GrepView tool={tool} />;
       case 'Glob':

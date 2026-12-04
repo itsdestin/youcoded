@@ -10,7 +10,7 @@
 // a menu that leaves is dismissed after a debounce; a different menu replaces the card; an answered, navigated card whose identical dialog is still up a
 // second later gets a fresh one (Claude Code asked the same question again).
 import { parseInkSelect, menuToButtons, type ParsedMenu } from './ink-select-parser';
-import { cardTitleFor, PROMPT_DEBOUNCE_MS, GENERIC_CARD_DEBOUNCE_MS, POST_PERMISSION_COOLDOWN_MS, DISMISS_DEBOUNCE_MS, REISSUE_MS } from './prompt-card-rules';
+import { cardTitleFor, cardDescriptionFor, PROMPT_DEBOUNCE_MS, GENERIC_CARD_DEBOUNCE_MS, POST_PERMISSION_COOLDOWN_MS, DISMISS_DEBOUNCE_MS, REISSUE_MS } from './prompt-card-rules';
 import { readInputFocus } from './cc-input-focus';
 import type { PromptCardButton } from './session-live-types';
 
@@ -157,7 +157,8 @@ export class PromptCardReader {
       this.genericShownId = generic ? promptId : null;
       this.deps.show({
         promptId, title,
-        ...(menu.description !== undefined ? { description: menu.description } : {}),
+        // The held-message dialog's raw text is rewritten into who sent it and what it says (prompt-card-rules).
+        ...(cardDescriptionFor(menu, title) !== undefined ? { description: cardDescriptionFor(menu, title) } : {}),
         buttons: buttons.map((b) => ({
           label: b.label, input: b.input,
           ...(b.submitInput !== undefined ? { submitInput: b.submitInput } : {}),

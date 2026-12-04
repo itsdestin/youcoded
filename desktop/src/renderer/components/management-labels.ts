@@ -15,6 +15,20 @@ function truncate(s: string, max: number): string {
   return s.length > max ? s.slice(0, max) + '…' : s;
 }
 
+/**
+ * A SendMessage to one of Claude's OTHER sessions rather than to a helper of this chat (Destin, 2026-12-04: such
+ * cards read "Sent a note to a helper"). Claude Code's own result says which it was: "→ youcoded-dev-5f (another
+ * Claude session on this machine; in that session's inbox …)" — 14 of 14 session sends across this computer's
+ * transcripts (2.1.3xx), never on a helper's; a "uds:" address is always a session. A bare name alone cannot
+ * decide it: a helper can be given a name too. Shared with the collapsed group's sentence (tool-group-summary).
+ */
+export function isSessionMessage(tool: Pick<ToolCallState, 'toolName' | 'input' | 'response'>): boolean {
+  if (tool.toolName !== 'SendMessage') return false;
+  const to = asString(tool.input?.to) || asString(tool.input?.recipient);
+  const resp = tool.response ?? '';
+  return !!to && (/^uds:/.test(to) || resp.includes("session's inbox") || resp.includes('another Claude session'));
+}
+
 export function managementDisplay(
   tool: Pick<ToolCallState, 'toolName' | 'input' | 'status' | 'response' | 'ccBackground'>,
   active: boolean,
@@ -23,8 +37,17 @@ export function managementDisplay(
   const { toolName, input } = tool;
   switch (toolName) {
     case 'SendMessage': {
-      const who = targetLabel ? `"${truncate(targetLabel, 50)}"` : 'a helper';
       const note = asString(input.summary) || asString(input.message);
+      const to = asString(input.to) || asString(input.recipient);
+      const toSession = !targetLabel && isSessionMessage(tool);
+      if (toSession) {
+        const name = /^uds:/.test(to) ? 'another session' : `the session "${truncate(to.replace(/\s*\[[0-9a-f]+\]$/, ''), 50)}"`;
+        return {
+          label: active ? `Messaging ${name}` : tool.status === 'failed' ? `Couldn't message ${name}` : `Sent a message to ${name}`,
+          detail: note ? `· ${truncate(note.replace(/\n/g, ' '), 80)}` : '',
+        };
+      }
+      const who = targetLabel ? `"${truncate(targetLabel, 50)}"` : 'a helper';
       // A message to a FINISHED helper starts it again: Claude Code says so in the result.
       const resumed = (tool.response ?? '').includes('"resumedAgentId"');
       const label = active ? `Messaging ${who}`
@@ -32,6 +55,11 @@ export function managementDisplay(
         : `Sent a note to ${who}`;
       return { label, detail: note ? `· ${truncate(note.replace(/\n/g, ' '), 80)}` : '' };
     }
+
+    case 'ListAgents':
+      // Claude looking up its other sessions (and its own helpers) before messaging one (2026-12-04: the card
+      // showed the bare tool name).
+      return { label: active ? 'Looking up your other sessions' : 'Looked up your other sessions', detail: '' };
 
     case 'TaskOutput':
     case 'TaskStop':

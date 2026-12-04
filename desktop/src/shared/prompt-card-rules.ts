@@ -3,7 +3,7 @@
 // WHY (2026-10-01 one-core R5-4b): these lived in the renderer's usePromptDetector, which read each screen's own copy of the terminal. The
 // computer now reads every Claude Code terminal itself (main/session-screens.ts) and publishes the card once, so the rules moved here where
 // main and the renderer's remaining startup-dialog check can both use them. Pure.
-import type { ParsedMenu } from './ink-select-parser';
+import { HELD_MESSAGE_TITLE, type ParsedMenu } from './ink-select-parser';
 import { readInputFocus } from './cc-input-focus';
 
 /**
@@ -57,6 +57,11 @@ export const GENERIC_CARD_DEBOUNCE_MS = 1000;
  */
 export function cardTitleFor(menu: ParsedMenu, starting: boolean, screen: string): { title: string; generic: boolean } | null {
   if (SETUP_PROMPT_TITLES.has(menu.title)) return { title: menu.title, generic: false };
+  // WHY (Destin, 2026-12-04): Claude Code holds a message another session sent when the two run in different permission
+  // modes, and asks with an UNNUMBERED, footerless dialog — exactly the "loose" shape refused mid-session below, so the
+  // chat showed nothing and the session sat waiting. It is named by its own option label (ink-select-parser), and still
+  // only carded while it really holds the keyboard (message box gone), so a reply quoting it never gets buttons.
+  if (menu.title === HELD_MESSAGE_TITLE && readInputFocus(screen).kind === 'popup') return { title: menu.title, generic: false };
   // WHY the footer is not required once the message box is gone (2026-10-02, one-core sync-fix1): the real "Switch model?" pop-up, captured from Claude Code
   // 2.1.287 (tests/fixtures/popup-corpus/switch-model-confirm.json), has NO "Enter to confirm · Esc to cancel" footer, so it never got a card. What marks it
   // a live dialog is the shape the pop-up reader already measures: Claude Code's message box is not on screen, and a numbered menu is. A reply that merely
@@ -80,6 +85,32 @@ export function cardTitleFor(menu: ParsedMenu, starting: boolean, screen: string
   const readable = (t: string) => /[A-Za-z]{3,}/.test(t) && !/^\d+\s*[+-]/.test(t);
   const title = [heading, menu.title].find((t) => t && readable(t)) ?? 'Claude Code is asking';
   return { title, generic: !starting };
+}
+
+/**
+ * The words a card shows under its title: the dialog's own text, except for the held-message dialog, whose text is
+ * a socket path, a process id and rows of dashes (2026-12-04). That one says who sent it and what it says, from the
+ * dialog's own lines: the sender's name ("peer claims name: X", which can wrap onto the next line) and the "│ " body
+ * rows Claude Code shows, ending with its "…[N lines, M chars total …]" note when it shortened the message.
+ */
+export function cardDescriptionFor(menu: ParsedMenu, title: string): string | undefined {
+  if (title !== HELD_MESSAGE_TITLE || !menu.promptLines) return menu.description;
+  const flat = menu.promptLines.map((l) => l.trim()).join(' ').replace(/\s+/g, ' ');
+  const name = /peer claims name:\s*([^)]+?)\s*\)/.exec(flat)?.[1];
+  const body: string[] = [];
+  let shortened = false;
+  for (const line of menu.promptLines) {
+    const m = /^\s*│ ?(.*)$/.exec(line);
+    if (!m) continue;
+    if (/^…\[\d+ lines?, [\d,]+ chars total/.test(m[1].trim())) { shortened = true; continue; }
+    body.push(m[1].trimEnd());
+  }
+  const who = name ? `Your session "${name}"` : 'Another of your sessions';
+  const parts = [
+    `${who} sent Claude a message. Claude Code held it because the two sessions use different permission settings.`,
+  ];
+  if (body.length) parts.push(body.join('\n') + (shortened ? '\n…(shortened here; Deliver sends the whole message)' : ''));
+  return parts.join('\n\n');
 }
 
 /**

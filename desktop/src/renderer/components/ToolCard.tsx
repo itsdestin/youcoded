@@ -355,6 +355,7 @@ export function friendlyToolDisplay(
     // Claude Code's helper and background-task management, and the native command checks
     // (2026-10-22): their wording lives in management-labels.ts.
     case 'SendMessage':
+    case 'ListAgents':
     case 'TaskOutput':
     case 'TaskStop':
     case 'BashOutput':

@@ -76,3 +76,33 @@ describe('command output block', () => {
     expect(pre().className).toContain('scroll-box-cap');
   });
 });
+
+describe('a Claude Code Workflow card', () => {
+  // Real shapes (Claude Code 2.1.336): the launch receipt is a note to the model; the result is the script's
+  // return value, JSON-encoded, from the workflow's <task-notification>.
+  const SCRIPT = "export const meta = { name: 'demo-wf', description: 'Two quick checks', phases: [{ title: 'Check' }] }\nreturn { ok: true }";
+  const RECEIPT = 'Workflow launched in background. Task ID: w0jp1p0s1\nTranscript dir: /tmp/x\nRun ID: wf_b5cf32f6-95c';
+  const wf = (ccBackground?: ToolCallState['ccBackground']) =>
+    ({ ...tool('Workflow', { script: SCRIPT }, RECEIPT), ...(ccBackground ? { ccBackground } : {}) } as ToolCallState);
+
+  it('shows its result when it ends, never the raw script or the launch receipt', () => {
+    const c = renderBody(wf({ taskId: 'w0jp1p0s1', status: 'completed', result: '{"checks":["a passed","b passed"]}' }));
+    expect(c.textContent).toContain('Two quick checks');
+    expect(c.textContent).toContain('Result');
+    expect(c.textContent).toContain('"a passed"');
+    expect(c.textContent).not.toContain('Workflow launched in background');
+    expect(c.textContent).not.toContain('export const meta');
+  });
+
+  it('says it is still running until the result lands, with the script one click away', () => {
+    const c = renderBody(wf({ taskId: 'w0jp1p0s1', status: 'running' }));
+    expect(c.textContent).toContain('Its result appears here when it finishes');
+    fireEvent.click(screen.getByRole('button', { name: /Script/ }));
+    expect(c.textContent).toContain('export const meta');
+  });
+
+  it('a stopped workflow with no result says how it ended', () => {
+    const c = renderBody(wf({ taskId: 'w0jp1p0s1', status: 'stopped', summary: 'Dynamic workflow "Two quick checks" was stopped' }));
+    expect(c.textContent).toContain('was stopped');
+  });
+});
