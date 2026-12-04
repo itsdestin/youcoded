@@ -1,0 +1,135 @@
+// Mesh project files (design 5.7 "Bounds", threat model G-12 / G-14): the ONE way the mesh carrier runs git.
+//
+// WHY a runner of its own: the carrier reads history that a paired device wrote. Git will run programs named in
+// config (a pager, an external diff, a file-watcher, hooks, a custom ssh), in attributes (merge drivers, filters) and
+// in the user's global or system config. Every carrier call therefore:
+//   - ignores the user's global and system config and attributes (GIT_CONFIG_GLOBAL / GIT_CONFIG_NOSYSTEM / GIT_ATTR_NOSYSTEM),
+//   - neutralises each program-starting key on the command line (command line beats the repository's own config),
+//   - never runs gc by itself, never prompts, never uses a pager or editor,
+//   - has a wall-clock limit (a stuck git is killed, not waited on),
+//   - is ASYNC (the main process has one thread; tests/main-blocking-calls.test.ts).
+// `git submodule`, `git lfs` and `git merge` are never called by the carrier (a guard in git-run.test.ts reads this folder).
+import os from 'os';
+import path from 'path';
+import { spawn } from 'child_process';
+import { SAFE_GIT_OVERRIDES } from '../../sync-spaces/git-transport';
+
+/** The first git version with the fixes for CVE-2024-32002 and its sisters (design 5.7, "Symlinks and gitlinks"). */
+export const MIN_GIT_VERSION: readonly [number, number, number] = [2, 45, 1];
+
+/** Keys that start a program or change how files are read, forced to a harmless value on EVERY carrier call.
+ *  A test plants each one in the repository's config and asserts no program starts. */
+export const NEUTRALISED_KEYS: readonly string[] = [
+  'core.hooksPath', 'core.fsmonitor', 'core.sshCommand', 'protocol.ext.allow', // (from SAFE_GIT_OVERRIDES)
+  'core.pager', 'core.editor', 'core.askPass', 'core.attributesFile', 'core.excludesFile',
+  'diff.external', 'core.autocrlf', 'core.symlinks', 'gc.auto', 'maintenance.auto',
+  'core.fsync', 'core.fsyncMethod', 'transfer.fsckObjects', 'fetch.fsckObjects', 'receive.fsckObjects', 'core.untrackedCache',
+];
+
+const DEFAULT_TIMEOUT_MS = 2 * 60 * 1000;
+
+export interface GitResult { code: number; out: string; err: string }
+export interface GitBytesResult { code: number; out: Buffer; err: string }
+export interface RunOpts {
+  /** Bytes for stdin. */
+  input?: string | Buffer;
+  /** Extra environment (author and date for commit-tree, GIT_INDEX_FILE). Never passes through the user's environment otherwise. */
+  env?: Record<string, string>;
+  /** A non-zero exit is an answer, not an error. */
+  ok?: boolean;
+  /** Also set GIT_WORK_TREE (only the calls that touch the user's folder). */
+  workTree?: string;
+  timeoutMs?: number;
+}
+
+export class CarrierGitError extends Error {
+  constructor(readonly args: string[], readonly code: number, readonly stderr: string) {
+    // The command name only: arguments can hold file names, which are the user's business and not for logs.
+    super(`git ${args.find((a) => !a.startsWith('-') && !a.includes('=')) ?? '?'} failed (${code}): ${stderr.trim().split('\n').slice(-3).join(' | ').slice(0, 400)}`);
+    this.name = 'CarrierGitError';
+  }
+}
+
+/** Parse "git version 2.56.0" or "git version 2.43.0.windows.1"; null when it does not look like one. */
+export function parseGitVersion(text: string): [number, number, number] | null {
+  const m = /git version (\d+)\.(\d+)(?:\.(\d+))?/.exec(text);
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3] ?? 0)] : null;
+}
+export function versionAtLeast(v: readonly number[], min: readonly number[]): boolean {
+  for (let i = 0; i < min.length; i++) { if ((v[i] ?? 0) !== min[i]) return (v[i] ?? 0) > min[i]; }
+  return true;
+}
+
+export class CarrierGit {
+  constructor(private readonly o: { gitDir: string; cwd: string; timeoutMs?: number }) {}
+  get gitDir(): string { return this.o.gitDir; }
+
+  /** The full argument list a call gets, exposed so a test can assert it. */
+  static fullArgs(args: string[]): string[] {
+    return [
+      ...SAFE_GIT_OVERRIDES,
+      '-c', 'core.pager=cat', '-c', 'core.editor=true', '-c', 'core.askPass=',
+      '-c', `core.attributesFile=${os.devNull}`, '-c', `core.excludesFile=${os.devNull}`,
+      '-c', 'diff.external=', '-c', 'core.autocrlf=false', '-c', 'core.symlinks=false',
+      '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', '-c', 'core.untrackedCache=false',
+      '-c', 'core.fsync=committed', '-c', 'core.fsyncMethod=batch',
+      '-c', 'transfer.fsckObjects=true', '-c', 'fetch.fsckObjects=true', '-c', 'receive.fsckObjects=true',
+      ...args,
+    ];
+  }
+
+  private env(o: RunOpts): NodeJS.ProcessEnv {
+    // WHY an allow-list and not process.env: a variable such as GIT_EXTERNAL_DIFF or GIT_SSH_COMMAND in the user's environment must not reach the carrier.
+    const e: NodeJS.ProcessEnv = {
+      PATH: process.env.PATH, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, SystemRoot: process.env.SystemRoot,
+      TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP,
+      GIT_DIR: this.o.gitDir, GIT_LITERAL_PATHSPECS: '1', GIT_TERMINAL_PROMPT: '0',
+      GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_ATTR_NOSYSTEM: '1', GIT_OPTIONAL_LOCKS: '0',
+      LC_ALL: 'C', TZ: 'UTC',
+      ...(o.env ?? {}),
+    };
+    if (o.workTree) e.GIT_WORK_TREE = o.workTree;
+    return e;
+  }
+
+  /** Run git; output as bytes. */
+  async bytes(args: string[], o: RunOpts = {}): Promise<GitBytesResult> {
+    const timeout = o.timeoutMs ?? this.o.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+    return new Promise((resolve, reject) => {
+      const child = spawn('git', CarrierGit.fullArgs(args), { cwd: this.o.cwd, env: this.env(o), stdio: ['pipe', 'pipe', 'pipe'] });
+      const out: Buffer[] = []; const err: Buffer[] = [];
+      let size = 0;
+      const MAX = 512 * 1024 * 1024; // output ceiling: a listing of a huge tree is the largest honest answer
+      let killed = false;
+      const timer = setTimeout(() => { killed = true; child.kill('SIGKILL'); }, timeout);
+      child.stdout.on('data', (d: Buffer) => { size += d.length; if (size > MAX) { killed = true; child.kill('SIGKILL'); } else out.push(d); });
+      child.stderr.on('data', (d: Buffer) => { if (err.reduce((n, b) => n + b.length, 0) < 64 * 1024) err.push(d); });
+      child.on('error', (e) => { clearTimeout(timer); reject(e); });
+      child.stdin.on('error', () => { /* git exited before reading its input: its exit code says why */ });
+      child.on('close', (code) => {
+        clearTimeout(timer);
+        const stderr = Buffer.concat(err).toString('utf8') + (killed ? '\n(stopped: over the time or size limit)' : '');
+        const r = { code: killed ? 124 : (code ?? 1), out: Buffer.concat(out), err: stderr };
+        if (r.code !== 0 && !o.ok) reject(new CarrierGitError(args, r.code, stderr));
+        else resolve(r);
+      });
+      if (o.input !== undefined) child.stdin.end(o.input); else child.stdin.end();
+    });
+  }
+
+  /** Run git; output as text. */
+  async run(args: string[], o: RunOpts = {}): Promise<GitResult> {
+    const r = await this.bytes(args, o);
+    return { code: r.code, out: r.out.toString('utf8'), err: r.err };
+  }
+  /** Trimmed stdout of a call that must succeed. */
+  async out(args: string[], o: RunOpts = {}): Promise<string> { return (await this.run(args, o)).out.trim(); }
+}
+
+/** The installed git's version, read with the same neutral environment. */
+export async function installedGitVersion(): Promise<[number, number, number] | null> {
+  const g = new CarrierGit({ gitDir: path.join(os.tmpdir(), 'no-such-git-dir'), cwd: os.tmpdir() });
+  // `git --version` needs no repository: GIT_DIR pointing nowhere is harmless for it.
+  const r = await g.run(['--version'], { ok: true });
+  return parseGitVersion(r.out);
+}

@@ -1,0 +1,694 @@
+// Mesh project files, the carrier for ONE synced folder (design 5.7, S8). Everything a device does with one project lives here:
+// snapshot, send its history to the other devices, import theirs, check it, merge it, write it to the folder.
+//
+// HOW the pieces fit (design 5.7 "Carrier"):
+//   <project>/.youcoded/sync.git          the hidden history GitTransport already keeps (staging, secrets guard, size cap, repair stay its job)
+//   <project>/.youcoded/mesh-remote.git   the carrier repository: what other devices sent, unpacked here FIRST and checked before it is
+//                                         brought into sync.git. Also holds our own head so bundles can name it as a prerequisite.
+//   <project>/.youcoded/mesh-files/       state.json (decisions), journal.json (an apply in progress), in/ (chunks being received),
+//                                         parked/ (bundles waiting for earlier history), tmp/
+// Outgoing history leaves as incremental git bundles in durable frames, then the tip is told (live): "upload the bundle, then change the tip".
+//
+// THE LOOP (one `pump`): recover a crashed apply -> snapshot local edits (GitTransport's own stage+commit, no remote) -> import what arrived ->
+// check it -> choose a head (merge.ts) -> apply to the folder -> publish our head -> send to each peer that lacks it. Correctness never depends on
+// timing or on who sends first: a lost message is repaired by the next pump.
+//
+// SAFETY, in the order it happens to an incoming tip:
+//   1. the bundle must name exactly refs/tips/<verified sender> and its prerequisites must be here (else it is PARKED and retried);
+//   2. git's own strict object check runs on import (fetch.fsckObjects);
+//   3. the WHOLE tree of the tip is scanned (inbound.ts): unsafe names, links, size, collisions -> REFUSED, named, never merged;
+//   4. a tip that shares no root commit with our history is DIVERGED, ignored, never merged;
+//   5. a tip that adds or changes a file that executes is HELD until the user approves it (approve()); nothing of it is merged meanwhile;
+//   6. secrets are kept in history but never written to the folder (skip-worktree), duplicate conflict copies likewise;
+//   7. the folder is written only after a journal says what is about to happen, no existing file is overwritten without being kept, and a
+//      crash at any point is finished or rolled forward by recover() (never half-applied).
+import fs from 'fs';
+import path from 'path';
+import { createHash, randomBytes } from 'crypto';
+import { GitTransport } from '../../sync-spaces/git-transport';
+import type { PullResult, PushResult, SyncSpace } from '../../sync-spaces/types';
+import { conflictCopyName } from '../../sync-spaces/guards';
+import { inspectSyncRepo, untrustedRepoError } from '../../sync-spaces/repo-trust';
+import { reportFailure } from '../../report-failure';
+import { ensureDir, readFileIfExists, writeFileDurable } from '../fs-durable';
+import { CarrierGit, installedGitVersion, MIN_GIT_VERSION, versionAtLeast, CarrierGitError } from './git-run';
+import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
+import { execRule, parseLsTree, scanTree, type Issue, type Scan } from './inbound';
+import { Inbox, InboxRefusal, type Assembled } from './inbox';
+import { CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_TIP, chunkBody, tipBody, type ChunkBody, type TipBody } from './wire';
+import type { CborValue } from '../crypto/cbor';
+
+/** The part of the link this carrier uses (a real `Link` satisfies it; so does a fake in a test). */
+export interface FilesLink {
+  sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer }): boolean;
+  sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer }): Promise<{ counter: number }>;
+}
+
+/** Everything the user should be told, named. Each one is also logged (names and counts only, never file contents). */
+export type FilesEvent =
+  | { type: 'refused'; project: string; sender: string; tip: string; issues: Issue[] }
+  | { type: 'held'; project: string; sender: string; tip: string; paths: string[] }
+  | { type: 'dropped'; project: string; sender: string; paths: string[] }
+  | { type: 'diverged'; project: string; sender: string; tip: string }
+  | { type: 'bundle-rejected'; project: string; sender: string; why: string }
+  | { type: 'unsafe-outgoing'; project: string; issues: Issue[] }
+  | { type: 'blocked'; project: string; why: string }
+  | { type: 'kept-local'; project: string; paths: string[] }
+  | { type: 'merged'; project: string; copies: string[] };
+
+export interface ProjectOptions {
+  space: SyncSpace;
+  projectId: string;
+  deviceName: string;
+  /** This device's 32-hex id (names its bundle ref). */
+  selfId: string;
+  link: FilesLink;
+  /** Link group for this project's frames. */
+  group: string;
+  /** The other devices to send to (32-hex ids). */
+  peers: () => string[];
+  onEvent?: (e: FilesEvent) => void;
+  log?: (m: string) => void;
+  maxBundleBytes?: number;
+  maxFileBytes?: number;
+  /** Does the user's file system fold names (collision check)? Default: Windows and macOS. */
+  foldsNames?: boolean;
+  /** Test hook: throw at a named point to model a crash. Never set in production. */
+  crash?: (point: string) => void;
+  now?: () => number;
+  /** Test only: let the inner GitTransport run against a planted repository config. */
+  unsafeRepoForTests?: boolean;
+  gitTransport?: GitTransport;
+}
+
+interface State {
+  peerHeads: Record<string, string>;
+  refused: Record<string, string>;
+  held: Record<string, { sender: string; paths: string[] }>;
+  approved: string[];
+  diverged: Record<string, string>;
+  noted: string[];
+}
+const emptyState = (): State => ({ peerHeads: {}, refused: {}, held: {}, approved: [], diverged: {}, noted: [] });
+const HEX32 = /^[0-9a-f]{32}$/;
+const SHA = /^[0-9a-f]{40}$/;
+
+export interface PumpResult { committed?: string; oversize: string[]; updated: boolean; copies: string[]; sent: number; sendFailures: number; head: string | null }
+
+export class MeshProject {
+  readonly inner: GitTransport;
+  private readonly root: string;
+  private readonly histDir: string;
+  private readonly mrDir: string;
+  private readonly meshDir: string;
+  private readonly sgit: CarrierGit; // sync.git
+  private readonly mgit: CarrierGit; // mesh-remote.git
+  private readonly hist: HistoryRepo;
+  private readonly inbox: Inbox;
+  private state: State = emptyState();
+  private loaded = false;
+  private chain: Promise<unknown> = Promise.resolve();
+  private readonly scanCache = new Map<string, Scan>();
+  private readonly ownScan = new Map<string, Scan>();
+  private readonly sentHead = new Map<string, string>();
+  private readonly sentBase = new Map<string, string | null>();
+  private readonly owe = new Set<string>();
+  private readonly warnedOutgoing = new Set<string>();
+  private viewHead: string | null | undefined;
+  readonly stats = { bundlesSent: 0, bundleBytes: 0, imports: 0, parked: 0, rejected: 0, unknownProject: 0 };
+
+  constructor(readonly o: ProjectOptions) {
+    this.root = o.space.root;
+    this.histDir = path.join(this.root, '.youcoded', 'sync.git');
+    this.mrDir = path.join(this.root, '.youcoded', 'mesh-remote.git');
+    this.meshDir = path.join(this.root, '.youcoded', 'mesh-files');
+    this.sgit = new CarrierGit({ gitDir: this.histDir, cwd: this.root });
+    this.mgit = new CarrierGit({ gitDir: this.mrDir, cwd: this.root });
+    this.hist = new HistoryRepo(this.sgit, defaultTmpDir(this.histDir));
+    this.inbox = new Inbox(path.join(this.meshDir, 'in'), { quotaBytes: 2 * (o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES), now: o.now, crash: o.crash });
+    this.inner = o.gitTransport ?? new GitTransport({ deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests });
+  }
+
+  private log(m: string): void { (this.o.log ?? (() => {}))(`[mesh-files] ${this.o.projectId}: ${m}`); }
+  private now(): number { return (this.o.now ?? Date.now)(); }
+  /** Say something to the user's side and to the log: names and counts only. */
+  private emit(e: FilesEvent): void {
+    const detail = 'paths' in e ? `${e.paths.length} path(s)` : 'issues' in e ? `${e.issues.length} issue(s): ${[...new Set(e.issues.map((i) => i.code))].join(',')}` : 'copies' in e ? `${e.copies.length} copy(ies)` : 'why' in e ? e.why : '';
+    if (e.type !== 'merged') reportFailure({ what: `use project files from another device (${e.type}: ${detail})`, where: 'mesh.files' });
+    this.log(`${e.type} ${detail}`);
+    this.o.onEvent?.(e);
+  }
+
+  /** Run `fn` after everything queued before it: one operation at a time per project (a pump, a received chunk, an approval). */
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(fn, fn);
+    this.chain = run.catch(() => {});
+    return run;
+  }
+
+  // ---- setup ------------------------------------------------------------------------------------------------------------------
+
+  async init(): Promise<void> {
+    return this.serial(async () => {
+      const v = await installedGitVersion();
+      // WHY refuse: older gits have known ways for a crafted history to write outside the folder (design 5.7)
+      if (!v || !versionAtLeast(v, MIN_GIT_VERSION)) throw new Error(`Project files cannot be shared: this computer's git is ${v ? v.join('.') : 'unknown'}, and version ${MIN_GIT_VERSION.join('.')} or newer is needed.`);
+      await this.inner.init(this.o.space);
+      const bad = await inspectSyncRepo(this.mrDir, this.root);
+      if (bad) throw untrustedRepoError(bad);
+      if (!fs.existsSync(path.join(this.mrDir, 'HEAD'))) {
+        await fs.promises.mkdir(this.mrDir, { recursive: true });
+        await this.mgit.run(['init', '--bare', '--initial-branch=main', this.mrDir]);
+        await this.mgit.run(['config', 'core.symlinks', 'false']);
+      }
+      await ensureDir(this.meshDir);
+      await this.loadState();
+      await this.recoverLocked();
+    });
+  }
+
+  private emptyTreeMade = false;
+  private async loadState(): Promise<void> {
+    // WHY: git does not store the empty tree until asked, and a merge of unrelated histories or a first download is measured against it
+    if (!this.emptyTreeMade) { await this.sgit.run(['hash-object', '-w', '-t', 'tree', '--stdin'], { input: '' }); this.emptyTreeMade = true; }
+    if (this.loaded) return;
+    const b = await readFileIfExists(path.join(this.meshDir, 'state.json'));
+    this.state = b ? { ...emptyState(), ...(JSON.parse(b.toString('utf8')) as Partial<State>) } : emptyState();
+    this.loaded = true;
+  }
+  private async saveState(): Promise<void> { await writeFileDurable(path.join(this.meshDir, 'state.json'), Buffer.from(JSON.stringify(this.state))); }
+
+  async head(): Promise<string | null> {
+    const r = await this.sgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true });
+    return r.code === 0 ? r.out.trim() : null;
+  }
+
+  // ---- snapshot ---------------------------------------------------------------------------------------------------------------
+
+  /** GitTransport's own stage-and-commit: with no remote configured its push() does exactly "stage everything, keep secrets and over-cap
+   *  files out, commit" and returns. Reusing it keeps one set of staging rules (the guards, the lock handling, the corruption classifier). */
+  private async snapshot(): Promise<{ commit?: string; oversize: string[] }> {
+    const before = await this.head();
+    const r = await this.inner.push(this.o.space, `sync from ${this.o.deviceName}`);
+    const after = await this.head();
+    if (after !== before) await this.syncView(before, after);
+    return { commit: r.commit, oversize: r.oversize };
+  }
+
+  // ---- what is hidden or kept out of the folder -----------------------------------------------------------------------------------
+
+  private async scanOf(commit: string, git: CarrierGit): Promise<Scan> {
+    const out = (await git.run(['ls-tree', '-r', '-l', '-z', commit])).out;
+    return scanTree(parseLsTree(out), { maxFileBytes: this.o.maxFileBytes, foldsNames: this.o.foldsNames });
+  }
+  private async ownScanOf(commit: string): Promise<Scan> {
+    let s = this.ownScan.get(commit);
+    if (!s) { s = await this.scanOf(commit, this.sgit); this.ownScan.set(commit, s); }
+    return s;
+  }
+  private async entriesOf(commit: string | null): Promise<Map<string, string>> {
+    if (!commit) return new Map();
+    const m = new Map<string, string>();
+    for (const [p, e] of await this.hist.treeEntries(commit)) m.set(p, e.oid);
+    return m;
+  }
+
+  /** Make the folder and the index agree with `cur` where a plain checkout would not: hidden duplicate copies are removed from the folder
+   *  (they stay in history), copies that stopped being duplicates are written, and secrets and hidden copies are marked skip-worktree so
+   *  the next `add -A` neither records their absence as a deletion nor picks up this device's own version (change 4; design "secrets rule"). */
+  private async syncView(prev: string | null, cur: string | null): Promise<void> {
+    this.viewHead = cur;
+    if (!cur) return;
+    const curEntries = await this.entriesOf(cur);
+    const prevEntries = await this.entriesOf(prev);
+    const hiddenCur = hiddenCopies(curEntries);
+    const hiddenPrev = hiddenCopies(prevEntries);
+    const scan = await this.ownScanOf(cur);
+    for (const p of hiddenCur) await this.removeIfUnchanged(p, curEntries.get(p)!);
+    for (const p of hiddenPrev) {
+      if (hiddenCur.has(p) || !curEntries.has(p) || scan.dropped.includes(p)) continue;
+      if (!(await this.lstatOrNull(path.join(this.root, p)))) await this.writeBlob(p, curEntries.get(p)!, (await this.hist.treeEntries(cur)).get(p)!.mode);
+    }
+    const skip = [...new Set([...hiddenCur, ...scan.dropped])].filter((p) => curEntries.has(p));
+    // clear the mark first for paths that are visible again, so a stale mark never hides a real edit
+    if (skip.length) await this.sgit.run(['update-index', '--skip-worktree', '-z', '--stdin'], { input: skip.join('\0') + '\0' });
+    const unmark = [...hiddenPrev, ...(prev ? (await this.ownScanOf(prev)).dropped : [])].filter((p) => !skip.includes(p) && curEntries.has(p));
+    if (unmark.length) await this.sgit.run(['update-index', '--no-skip-worktree', '-z', '--stdin'], { input: unmark.join('\0') + '\0' });
+  }
+
+  private async lstatOrNull(p: string): Promise<fs.Stats | null> {
+    try { return await fs.promises.lstat(p); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null; throw e; }
+  }
+  /** git's id for a file's bytes, with no conversion of any kind. */
+  private async blobIdOfFile(file: string): Promise<string> { return (await this.sgit.out(['hash-object', '--no-filters', '--', file])).trim(); }
+  private async removeIfUnchanged(rel: string, oid: string): Promise<boolean> {
+    const full = path.join(this.root, rel);
+    const st = await this.lstatOrNull(full);
+    if (!st || !st.isFile() || (await this.blobIdOfFile(full)) !== oid) return false;
+    await fs.promises.rm(full);
+    return true;
+  }
+
+  /** Every existing component of the path must be a plain folder (a symlink in the way could send the write elsewhere). */
+  private async assertPlainPath(rel: string): Promise<void> {
+    const parts = rel.split('/'); let cur = this.root;
+    for (let i = 0; i < parts.length - 1; i++) {
+      cur = path.join(cur, parts[i]);
+      const st = await this.lstatOrNull(cur);
+      if (!st) return; // from here down nothing exists: mkdir will create plain folders
+      if (st.isSymbolicLink() || !st.isDirectory()) throw new Error(`unsafe: "${parts.slice(0, i + 1).join('/')}" in the project folder is not a plain folder`);
+    }
+    const leaf = await this.lstatOrNull(path.join(this.root, rel));
+    if (leaf?.isSymbolicLink()) throw new Error(`unsafe: "${rel}" in the project folder is a link`);
+  }
+
+  private tmpCounter = 0;
+  /** Write one blob into the folder atomically: temp file in our own folder (same file system), then rename. */
+  private async writeBlob(rel: string, oid: string, mode: string): Promise<void> {
+    const bytes = (await this.sgit.bytes(['cat-file', 'blob', oid])).out;
+    const tmpDir = path.join(this.meshDir, 'tmp');
+    await ensureDir(tmpDir);
+    const tmp = path.join(tmpDir, `w-${process.pid}-${this.tmpCounter++}`);
+    await fs.promises.writeFile(tmp, bytes, { mode: mode === '100755' ? 0o755 : 0o644 });
+    const full = path.join(this.root, rel);
+    await fs.promises.mkdir(path.dirname(full), { recursive: true });
+    await fs.promises.rename(tmp, full);
+  }
+
+  private async freeCopyPath(rel: string): Promise<string> {
+    let cand = conflictCopyName(rel, this.o.deviceName, new Date(this.now())); let i = 2;
+    while (await this.lstatOrNull(path.join(this.root, cand))) cand = conflictCopyName(rel, `${this.o.deviceName} ${i++}`, new Date(this.now()));
+    return cand;
+  }
+
+  // ---- applying a head to the folder (journaled) ----------------------------------------------------------------------------------
+
+  private journalFile(): string { return path.join(this.meshDir, 'journal.json'); }
+
+  /** Move this device's history and folder from `from` to `to`. Nothing is overwritten without being kept; a crash is finished by recover(). */
+  private async apply(from: string | null, to: string): Promise<string[]> {
+    // the final tree is checked once more: it is made of our own tree and scanned tips, so a problem here is OURS (for example a link in this
+    // project) and must be said, not written around
+    const scan = await this.ownScanOf(to);
+    if (scan.issues.length) {
+      this.emit({ type: 'blocked', project: this.o.projectId, why: `the combined project holds files this app will not write (${scan.issues[0].detail}: ${scan.issues[0].path})` });
+      throw new Error('blocked: unsafe entries in the combined project');
+    }
+    await writeFileDurable(this.journalFile(), Buffer.from(JSON.stringify({ from, to })));
+    this.o.crash?.('apply:after-journal');
+    return this.finishApply(from, to);
+  }
+
+  private async finishApply(from: string | null, to: string): Promise<string[]> {
+    const fromTree = from ? (await this.hist.meta(from)).tree : EMPTY_TREE;
+    const toTree = (await this.hist.meta(to)).tree;
+    const toEntries = await this.hist.treeEntries(to);
+    const scan = await this.ownScanOf(to);
+    const skip = new Set([...scan.dropped, ...hiddenCopies(new Map([...toEntries].map(([p, e]) => [p, e.oid])))]);
+    const raw = (await this.sgit.run(['diff-tree', '-r', '--raw', '-z', '--no-renames', fromTree, toTree])).out.split('\0');
+    const changes: Array<{ path: string; base: string | null; next: { oid: string; mode: string } | null }> = [];
+    for (let i = 0; i + 1 < raw.length; i += 2) {
+      if (!raw[i]) break;
+      const f = raw[i].slice(1).split(' ');
+      changes.push({ path: raw[i + 1], base: /^0+$/.test(f[2]) ? null : f[2], next: /^0+$/.test(f[3]) ? null : { mode: f[1], oid: f[3] } });
+    }
+    // pass 1: nothing is written until every path is known to be safe to write (a link in the way stops the whole apply, loudly)
+    for (const c of changes) if (!skip.has(c.path)) await this.assertPlainPath(c.path);
+    const copies: string[] = []; const keptLocal: string[] = [];
+    for (const c of changes) {
+      if (skip.has(c.path)) continue;
+      const full = path.join(this.root, c.path);
+      const st = await this.lstatOrNull(full);
+      if (c.next === null) {
+        // deleted by the merge: remove the file only when it is still exactly the old version; anything else is a newer local edit and stays
+        if (st?.isFile()) { if (c.base && (await this.blobIdOfFile(full)) === c.base) { await fs.promises.rm(full); await this.pruneEmptyDirs(path.dirname(full)); } else keptLocal.push(c.path); }
+        continue;
+      }
+      if (st?.isDirectory()) { this.emit({ type: 'blocked', project: this.o.projectId, why: `a folder in the way of the incoming file "${c.path}"` }); throw new Error('blocked: a folder is in the way'); }
+      if (st) {
+        const cur = await this.blobIdOfFile(full);
+        if (cur === c.next.oid) { if (c.next.mode === '100755') await fs.promises.chmod(full, 0o755); continue; } // already there (a re-run after a crash)
+        if (c.base === null) {
+          // WHY move aside: an untracked local file has this name. "An import never overwrites an existing path": the local bytes are kept
+          // under a copy name (written by rename, so there is no moment when they exist nowhere) and the incoming version takes the name
+          const copy = await this.freeCopyPath(c.path);
+          await fs.promises.mkdir(path.dirname(path.join(this.root, copy)), { recursive: true });
+          await fs.promises.rename(full, path.join(this.root, copy));
+          copies.push(copy);
+        } else if (cur !== c.base) { keptLocal.push(c.path); continue; } // edited here since the snapshot: the edit stays, the next snapshot commits it
+      }
+      await this.writeBlob(c.path, c.next.oid, c.next.mode);
+    }
+    this.o.crash?.('apply:after-files');
+    // the index now matches the new head; a crash before the ref moves is finished by recover()
+    await this.sgit.run(['read-tree', to]);
+    this.o.crash?.('apply:after-index');
+    await this.sgit.run(['update-ref', 'refs/heads/main', to, from ?? '0000000000000000000000000000000000000000']);
+    this.o.crash?.('apply:after-ref');
+    this.viewHead = undefined;
+    await this.syncView(from, to);
+    await fs.promises.rm(this.journalFile(), { force: true });
+    if (keptLocal.length) this.emit({ type: 'kept-local', project: this.o.projectId, paths: keptLocal });
+    return copies;
+  }
+
+  private async pruneEmptyDirs(dir: string): Promise<void> {
+    let d = dir;
+    while (d.startsWith(this.root + path.sep) && !d.startsWith(path.join(this.root, '.youcoded'))) {
+      try { await fs.promises.rmdir(d); } catch (e) { const c = (e as NodeJS.ErrnoException).code; if (c === 'ENOTEMPTY' || c === 'ENOENT' || c === 'EEXIST') return; throw e; }
+      d = path.dirname(d);
+    }
+  }
+
+  /** Finish an apply a crash interrupted: the journal names where it was going, and every step is safe to repeat. */
+  private async recoverLocked(): Promise<boolean> {
+    const b = await readFileIfExists(this.journalFile());
+    if (!b) return false;
+    const { from, to } = JSON.parse(b.toString('utf8')) as { from: string | null; to: string };
+    const head = await this.head();
+    if (head === to) { await fs.promises.rm(this.journalFile(), { force: true }); await this.syncViewFresh(from, to); return true; }
+    if (head !== from) { // neither where it started nor where it was going: someone else moved the branch; leave the folder alone and say so
+      await fs.promises.rm(this.journalFile(), { force: true });
+      this.emit({ type: 'blocked', project: this.o.projectId, why: 'an interrupted update found the history somewhere unexpected; it was dropped and will be redone from the latest copies' });
+      return true;
+    }
+    await this.finishApply(from, to);
+    return true;
+  }
+  private async syncViewFresh(from: string | null, to: string): Promise<void> { this.viewHead = undefined; await this.syncView(from, to); }
+  /** Public: finish any interrupted update now. */
+  recover(): Promise<boolean> { return this.serial(() => this.recoverLocked()); }
+
+  // ---- importing -------------------------------------------------------------------------------------------------------------
+
+  /** A verified `files.tip` frame from `sender`. */
+  onTip(sender: string, b: TipBody): Promise<void> {
+    return this.serial(async () => {
+      await this.loadState();
+      if (!HEX32.test(sender)) return;
+      this.state.peerHeads[sender] = b.tip;
+      await this.saveState();
+      if (!b.ack) this.owe.add(sender);
+    });
+  }
+
+  /** A verified `files.bundle-chunk` frame from `sender`. When it completes a bundle the bundle is imported. */
+  onChunk(sender: string, c: ChunkBody): Promise<void> {
+    return this.serial(async () => {
+      await this.loadState();
+      if (!HEX32.test(sender)) return;
+      let done: Assembled | null = null;
+      try { done = await this.inbox.accept(sender, c); }
+      catch (e) {
+        if (e instanceof InboxRefusal) { this.stats.rejected++; this.emit({ type: 'bundle-rejected', project: this.o.projectId, sender: sender.slice(0, 8), why: e.message }); return; }
+        throw e;
+      }
+      if (done) await this.importBundle(done.sender, done.file, done.newTip);
+    });
+  }
+
+  /** Bring one assembled bundle into the carrier repository. Missing earlier history parks it; anything else wrong refuses it. */
+  private async importBundle(sender: string, file: string, claimedTip: string): Promise<boolean> {
+    const keep = (): Promise<void> => fs.promises.rm(file, { force: true });
+    const reject = async (why: string): Promise<false> => { this.stats.rejected++; await keep(); this.emit({ type: 'bundle-rejected', project: this.o.projectId, sender: sender.slice(0, 8), why }); return false; };
+    let heads: string;
+    try { heads = (await this.mgit.run(['bundle', 'list-heads', file])).out; } catch (e) { return reject(`not a readable bundle (${(e as Error).message.slice(0, 80)})`); }
+    const lines = heads.split('\n').filter(Boolean);
+    // WHY exactly this one name: refs outside refs/mesh/* are refused (design 5.7); the name comes from the VERIFIED sender, not the bundle
+    if (lines.length !== 1 || lines[0].split(' ')[1] !== `refs/tips/${sender}`) return reject('the bundle carries a reference this app does not accept');
+    if (lines[0].split(' ')[0] !== claimedTip) return reject('the bundle does not hold the head it says it does');
+    const v = await this.mgit.run(['bundle', 'verify', file], { ok: true });
+    if (v.code !== 0) {
+      if (/prerequisite/i.test(v.err)) { await this.park(sender, file); return false; }
+      return reject('the bundle failed git\'s own check');
+    }
+    const f = await this.mgit.run(['fetch', '--quiet', file, `+refs/tips/${sender}:refs/mesh/${sender}`], { ok: true });
+    if (f.code !== 0) return reject(`git refused the bundle's objects (${f.err.trim().split('\n').pop()?.slice(0, 120) ?? ''})`);
+    await keep();
+    this.stats.imports++;
+    await this.retryParked();
+    return true;
+  }
+
+  private async park(sender: string, file: string): Promise<void> {
+    const dir = path.join(this.meshDir, 'parked'); await ensureDir(dir);
+    const dest = path.join(dir, `${sender}-${path.basename(file)}`);
+    await fs.promises.rename(file, dest);
+    this.stats.parked++;
+    // bounded: at most 8 parked bundles per sender; the oldest goes (the sender re-sends what its peer still lacks)
+    const mine = (await fs.promises.readdir(dir)).filter((n) => n.startsWith(`${sender}-`)).sort((a, b) => fs.statSync(path.join(dir, a)).mtimeMs - fs.statSync(path.join(dir, b)).mtimeMs);
+    while (mine.length > 8) await fs.promises.rm(path.join(dir, mine.shift()!), { force: true });
+  }
+
+  /** A bundle that was waiting for earlier history is tried again after any later import. */
+  private async retryParked(): Promise<void> {
+    const dir = path.join(this.meshDir, 'parked');
+    let progress = true;
+    while (progress) {
+      progress = false;
+      let names: string[] = [];
+      try { names = await fs.promises.readdir(dir); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+      for (const n of names) {
+        const sender = n.split('-')[0]; const file = path.join(dir, n);
+        const v = await this.mgit.run(['bundle', 'verify', file], { ok: true });
+        if (v.code !== 0) continue;
+        if (await this.importBundleQuiet(sender, file)) progress = true;
+      }
+    }
+  }
+  private async importBundleQuiet(sender: string, file: string): Promise<boolean> {
+    const f = await this.mgit.run(['fetch', '--quiet', file, `+refs/tips/${sender}:refs/mesh/${sender}`], { ok: true });
+    await fs.promises.rm(file, { force: true });
+    if (f.code !== 0) { this.emit({ type: 'bundle-rejected', project: this.o.projectId, sender: sender.slice(0, 8), why: 'git refused a parked bundle' }); return false; }
+    this.stats.imports++; return true;
+  }
+
+  // ---- integrating -----------------------------------------------------------------------------------------------------------
+
+  private async candidates(head: string | null): Promise<string[]> {
+    const refs = (await this.mgit.run(['for-each-ref', '--format=%(refname) %(objectname)', 'refs/mesh/'])).out.split('\n').filter(Boolean);
+    const cands: string[] = [];
+    for (const line of refs) {
+      const [ref, tip] = line.split(' ');
+      const sender = ref.slice('refs/mesh/'.length);
+      if (!HEX32.test(sender) || !SHA.test(tip)) continue;
+      if (this.state.diverged[sender] || this.state.refused[tip]) continue;
+      if (this.state.held[tip] && !this.state.approved.includes(tip)) continue;
+      if (head && (await this.hist.has(tip)) && (await this.hist.isAnc(tip, head))) continue; // already inside our history
+      // 3. the whole tree, in the carrier repository, before anything of it reaches sync.git
+      let scan = this.scanCache.get(tip);
+      if (!scan) { scan = await this.scanOf(tip, this.mgit); this.scanCache.set(tip, scan); }
+      if (scan.issues.length) {
+        this.state.refused[tip] = `${scan.issues[0].code}: ${scan.issues[0].detail}`;
+        await this.saveState();
+        this.emit({ type: 'refused', project: this.o.projectId, sender: sender.slice(0, 8), tip, issues: scan.issues.slice(0, 20) });
+        continue;
+      }
+      if (!(await this.hist.has(tip))) await this.sgit.run(['fetch', '--quiet', this.mrDir, `+refs/mesh/${sender}:refs/remotes/mesh/${sender}`]);
+      if (!(await this.hist.has(tip))) continue;
+      // 4. unrelated history is never merged
+      const bases = head ? await this.hist.mergeBases(head, tip) : [];
+      if (head && bases.length === 0) {
+        this.state.diverged[sender] = tip; await this.saveState();
+        this.emit({ type: 'diverged', project: this.o.projectId, sender: sender.slice(0, 8), tip });
+        continue;
+      }
+      // 5. files that execute need the user's say-so
+      if (!this.state.approved.includes(tip)) {
+        const paths = await this.execChanges(head, bases, tip, scan);
+        if (paths.length) {
+          this.state.held[tip] = { sender, paths }; await this.saveState();
+          this.emit({ type: 'held', project: this.o.projectId, sender: sender.slice(0, 8), tip, paths });
+          continue;
+        }
+      }
+      if (scan.dropped.length && !this.state.noted.includes(tip)) {
+        this.state.noted.push(tip); await this.saveState();
+        this.emit({ type: 'dropped', project: this.o.projectId, sender: sender.slice(0, 8), paths: scan.dropped });
+      }
+      cands.push(tip);
+    }
+    return cands;
+  }
+
+  /** Paths that execute which the tip adds or changes against what we already have. Compared with every merge base (a path the tip changed
+   *  against ANY shared ancestor counts) and skipped when our own head already holds exactly the same bytes. */
+  private async execChanges(head: string | null, bases: string[], tip: string, scan: Scan): Promise<string[]> {
+    if (scan.exec.length === 0) return [];
+    const execPaths = new Set(scan.exec.map((e) => e.path));
+    const changed = new Set<string>();
+    const baseTrees = bases.length ? await Promise.all(bases.map(async (b) => (await this.hist.meta(b)).tree)) : [EMPTY_TREE];
+    const tipTree = (await this.hist.meta(tip)).tree;
+    for (const bt of baseTrees) {
+      const out = (await this.sgit.run(['diff-tree', '-r', '--name-only', '--diff-filter=AMT', '-z', '--no-renames', bt, tipTree])).out;
+      for (const p of out.split('\0').filter(Boolean)) if (execPaths.has(p) && execRule(p)) changed.add(p);
+    }
+    const headEntries = head ? await this.hist.treeEntries(head) : new Map();
+    const tipEntries = await this.hist.treeEntries(tip);
+    return [...changed].filter((p) => headEntries.get(p)?.oid !== tipEntries.get(p)?.oid).sort();
+  }
+
+  /** The user's yes for one held tip (the unlock-protected confirmation belongs to the caller). Merged on the next pump. */
+  approve(tip: string): Promise<void> {
+    return this.serial(async () => {
+      await this.loadState();
+      if (!this.state.held[tip]) throw new Error('that update is not waiting for approval');
+      if (!this.state.approved.includes(tip)) this.state.approved.push(tip);
+      await this.saveState();
+    });
+  }
+  /** The user's no: this exact update is ignored from now on (a newer one that still changes those files is held again). */
+  decline(tip: string): Promise<void> {
+    return this.serial(async () => {
+      await this.loadState();
+      delete this.state.held[tip];
+      this.state.refused[tip] = 'declined by the user';
+      await this.saveState();
+    });
+  }
+  /** Held updates and refusals, for a screen to show. */
+  async status(): Promise<{ held: Array<{ tip: string; sender: string; paths: string[] }>; refused: Record<string, string>; diverged: Record<string, string>; head: string | null; peers: Record<string, string> }> {
+    await this.loadState();
+    return {
+      held: Object.entries(this.state.held).filter(([t]) => !this.state.approved.includes(t)).map(([tip, v]) => ({ tip, ...v })),
+      refused: { ...this.state.refused }, diverged: { ...this.state.diverged }, head: await this.head(), peers: { ...this.state.peerHeads },
+    };
+  }
+
+  private async integrateLocked(): Promise<{ updated: boolean; copies: string[] }> {
+    await this.loadState();
+    const head = await this.head();
+    const cands = await this.candidates(head);
+    if (cands.length === 0) return { updated: false, copies: [] };
+    const r = await this.hist.chooseHead(head, cands);
+    if (!r.head || r.head === head) return { updated: false, copies: [] };
+    const placed = await this.apply(head, r.head);
+    const copies = [...r.copies, ...placed];
+    if (copies.length) this.emit({ type: 'merged', project: this.o.projectId, copies });
+    return { updated: true, copies };
+  }
+
+  // ---- sending ---------------------------------------------------------------------------------------------------------------
+
+  /** Our head goes into the carrier repository too, so a bundle (ours or a peer's) can name it as a prerequisite. */
+  private async publishLocal(): Promise<void> {
+    await this.sgit.run(['push', '--quiet', this.mrDir, '+refs/heads/main:refs/heads/main']);
+  }
+
+  private tipFrame(head: string, count: number, ack: boolean): { kind: string; body: CborValue } {
+    return { kind: KIND_TIP, body: tipBody({ project: this.o.projectId, tip: head, count, ack }) };
+  }
+
+  /** Tell every peer our head (a hello). */
+  async hello(): Promise<void> {
+    return this.serial(async () => {
+      const head = await this.head();
+      // no history yet: say so with the all-zero id, so peers send the whole project instead of assuming what we hold
+      const tip = head ?? '0'.repeat(40);
+      const count = head ? await this.hist.count(head) : 0;
+      for (const p of this.o.peers()) { const f = this.tipFrame(tip, count, false); this.o.link.sendLive({ group: this.o.group, ...f, to: Buffer.from(p, 'hex') }); }
+    });
+  }
+
+  private async sendRound(head: string): Promise<{ sent: number; failures: number }> {
+    await this.publishLocal();
+    const out = await this.ownScanOf(head);
+    if (out.issues.length) {
+      // WHY not sent: the other devices would refuse it anyway and say "unsafe"; the user is told here, where the cause is
+      if (!this.warnedOutgoing.has(head)) { this.warnedOutgoing.add(head); this.emit({ type: 'unsafe-outgoing', project: this.o.projectId, issues: out.issues.slice(0, 20) }); }
+      return { sent: 0, failures: 0 };
+    }
+    const count = await this.hist.count(head);
+    let sent = 0; let failures = 0;
+    for (const peer of this.o.peers()) {
+      const ph = this.state.peerHeads[peer];
+      const known = ph && (await this.hist.has(ph));
+      if (known && (await this.hist.isAnc(head, ph))) {
+        // it has everything we have; answer a tip ONCE so it learns where we are (answers are not answered)
+        if (this.owe.delete(peer)) { this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, true), to: Buffer.from(peer, 'hex') }); sent++; }
+        continue;
+      }
+      this.owe.delete(peer);
+      // WHY "fresh" is about what we last assumed the peer had: a bundle is cut relative to the peer's REPORTED head, so it can never name history
+      // the peer lacks. Sending again is only useful when our head moved or the peer reported a different head since. (A timer-based re-send made
+      // two devices that both hold a tip they will not merge answer each other for ever.) Offline peers are served by the relay holding the durable frames.
+      const base = known ? ph : null;
+      if (this.sentHead.get(peer) === head && this.sentBase.get(peer) === base) continue;
+      this.sentHead.set(peer, head); this.sentBase.set(peer, base);
+      try { await this.sendBundle(peer, head, count, base); sent++; }
+      catch (e) { failures++; this.sentHead.delete(peer); this.log(`could not send to ${peer.slice(0, 8)}: ${(e as Error).message}`); }
+    }
+    return { sent, failures };
+  }
+
+  /** Cut an incremental bundle (everything since `base`, or the whole history when the peer's head is unknown) and send it in durable chunks,
+   *  THEN the tip. */
+  private async sendBundle(peer: string, head: string, count: number, base: string | null): Promise<void> {
+    const outDir = path.join(this.meshDir, 'out'); await ensureDir(outDir);
+    const file = path.join(outDir, `${peer}-${randomBytes(6).toString('hex')}.bundle`);
+    await this.sgit.run(['update-ref', `refs/tips/${this.o.selfId}`, head]);
+    try {
+      await this.sgit.run(['bundle', 'create', '--quiet', file, `refs/tips/${this.o.selfId}`, ...(base ? [`^${base}`] : [])]);
+      const bytes = await fs.promises.readFile(file);
+      if (bytes.length > (this.o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES)) throw new Error('the update is bigger than the limit for one transfer');
+      const sha = createHash('sha256').update(bytes).digest();
+      const id = randomBytes(16);
+      const of = Math.max(1, Math.ceil(bytes.length / CHUNK_BYTES));
+      const to = Buffer.from(peer, 'hex');
+      const sends: Array<Promise<unknown>> = [];
+      for (let i = 0; i < of; i++) {
+        const body = chunkBody({ project: this.o.projectId, bundle: id, index: i, of, total: bytes.length, sha, newTip: head, baseTip: base, bytes: bytes.subarray(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES) });
+        sends.push(this.o.link.sendDurable({ group: this.o.group, kind: KIND_CHUNK, body, to }));
+      }
+      await Promise.all(sends); // every part stored before the tip changes
+      this.stats.bundlesSent++; this.stats.bundleBytes += bytes.length;
+      this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, false), to });
+    } finally { await fs.promises.rm(file, { force: true }); }
+  }
+
+  // ---- the loop --------------------------------------------------------------------------------------------------------------
+
+  /** One round: finish a crashed update, snapshot, import-and-merge what arrived, send. Safe to call as often as you like. */
+  pump(): Promise<PumpResult> {
+    return this.serial(async () => {
+      await this.loadState();
+      await this.recoverLocked();
+      await this.leftoverBundles();
+      const snap = await this.snapshot();
+      const merged = await this.integrateLocked();
+      const head = await this.head();
+      const sendRes = head ? await this.sendRound(head) : { sent: 0, failures: 0 };
+      return { committed: snap.commit, oversize: snap.oversize, updated: merged.updated, copies: merged.copies, sent: sendRes.sent, sendFailures: sendRes.failures, head };
+    });
+  }
+
+  /** Pull-only half of the loop (the SyncTransport `pull`). */
+  integrate(): Promise<PullResult> {
+    return this.serial(async () => {
+      await this.loadState(); await this.recoverLocked(); await this.leftoverBundles();
+      await this.snapshot();
+      const m = await this.integrateLocked();
+      return { updated: m.updated, conflictCopies: m.copies, contacted: true };
+    });
+  }
+
+  /** Bundles that were whole on disk when a crash hit before they were imported are imported now. */
+  private async leftoverBundles(): Promise<void> {
+    await this.inbox.sweep();
+    for (const l of await this.inbox.leftovers()) {
+      const tip = (await this.mgit.run(['bundle', 'list-heads', l.file], { ok: true })).out.split(' ')[0];
+      if (HEX32.test(l.sender) && SHA.test(tip)) await this.importBundle(l.sender, l.file, tip);
+      else await fs.promises.rm(l.file, { force: true });
+    }
+  }
+
+  /** The PushResult shape the engine expects, from one pump. */
+  static toPushResult(r: PumpResult): PushResult {
+    return { pushed: r.sent > 0, contacted: r.sent > 0, commit: r.committed, oversize: r.oversize, updated: r.updated, conflictCopies: r.copies };
+  }
+
+  /** Forget remembered answers (after the hidden history was repaired). */
+  resetCaches(): void { this.hist.reset(); this.scanCache.clear(); this.ownScan.clear(); this.viewHead = undefined; this.emptyTreeMade = false; }
+}
+
+export { CarrierGitError };
