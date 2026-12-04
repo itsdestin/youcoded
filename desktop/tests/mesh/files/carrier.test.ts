@@ -137,6 +137,33 @@ describe('the clash rule (design 5.7, T4 change 1)', () => {
   }, 240_000);
 });
 
+describe('hidden copies stay consistent on every device (seed 4002: heads equal, status clean, folders different)', () => {
+  it('a copy edited into a duplicate of its original is hidden on EVERY device, including one that still had the old text on disk', async () => {
+    const w = await pair();
+    w.write('A', 'f.txt', 'one\nFROM-A\nthree\n'); w.write('B', 'f.txt', 'one\nFROM-B\nthree\n');
+    expect(await w.quiesce()).not.toBeNull(); same(w, 'A', 'B');
+    const copy = w.files('A').find((f) => COPY.test(f))!;
+    // A edits the COPY so that it equals the original: it becomes a duplicate and must disappear from the folder everywhere.
+    // B still has the copy's OLD text on disk when the update arrives (the update changes the copy AND hides it in one step).
+    w.write('A', copy, w.read('A', 'f.txt')!);
+    expect(await w.quiesce()).not.toBeNull();
+    for (const d of w.devs.values()) expect(d.events.some((e) => e.type === 'folder-mismatch'), `${d.name} reported a mismatch after the fix`).toBe(false);
+    expect(w.files('A')).not.toContain(copy);
+    expect(w.files('B'), 'B kept a stale hidden copy').not.toContain(copy);
+    same(w, 'A', 'B');
+    expect(w.git('B', ['ls-tree', '-r', '--name-only', 'HEAD'])).toContain(copy);
+  }, 240_000);
+  it('after an update is applied, a folder that does not equal the new head is reported by name (safety net)', async () => {
+    const w = await pair();
+    w.write('A', 'f.txt', 'one\ntwo\nCHANGED\n'); await w.devs.get('A')!.project.pump();
+    // the folder is damaged right after the apply moved the history (a stand-in for any bug or outside writer in that window)
+    const b = await w.device('B', { crash: (p) => { if (p === 'apply:after-ref') fs.writeFileSync(path.join(w.devs.get('B')!.root, 'g.txt'), 'DAMAGED\n'); } });
+    await w.deliver(); await b.project.pump();
+    const hit = b.events.find((e) => e.type === 'folder-mismatch');
+    expect(hit && hit.type === 'folder-mismatch' && hit.paths).toEqual(['g.txt']); // named, and only the damaged path (not the files the update wrote)
+  }, 120_000);
+});
+
 describe('inbound files are checked before anything is written (G-1 to G-14)', () => {
   async function victim(opts: ConstructorParameters<typeof FilesWorld>[1] = {}) {
     const w = new FilesWorld(['V', 'W'], opts); await w.all();

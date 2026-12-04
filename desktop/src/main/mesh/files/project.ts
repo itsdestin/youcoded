@@ -54,6 +54,7 @@ export type FilesEvent =
   | { type: 'unsafe-outgoing'; project: string; issues: Issue[] }
   | { type: 'blocked'; project: string; why: string }
   | { type: 'kept-local'; project: string; paths: string[] }
+  | { type: 'folder-mismatch'; project: string; paths: string[] }
   | { type: 'merged'; project: string; copies: string[] };
 
 export interface ProjectOptions {
@@ -225,7 +226,10 @@ export class MeshProject {
     const hiddenCur = hiddenCopies(curEntries);
     const hiddenPrev = hiddenCopies(prevEntries);
     const scan = await this.ownScanOf(cur);
-    for (const p of hiddenCur) await this.removeIfUnchanged(p, curEntries.get(p)!);
+    // WHY the old blob too: an update can change a copy AND make it a duplicate in one step. The file on disk then still holds the OLD text, which
+    // matches neither the new bytes nor "unchanged", so comparing with the new blob alone left a stale file that no later check could see (the file is
+    // skip-worktree, so `status` is silent): heads equal, status clean, folders different (seed 4002)
+    for (const p of hiddenCur) { if (!(await this.removeIfUnchanged(p, curEntries.get(p)!)) && prevEntries.has(p)) await this.removeIfUnchanged(p, prevEntries.get(p)!); }
     for (const p of hiddenPrev) {
       if (hiddenCur.has(p) || !curEntries.has(p) || scan.dropped.includes(p)) continue;
       if (!(await this.lstatOrNull(path.join(this.root, p)))) await this.writeBlob(p, curEntries.get(p)!, (await this.hist.treeEntries(cur)).get(p)!.mode);
@@ -352,9 +356,20 @@ export class MeshProject {
     this.o.crash?.('apply:after-ref');
     this.viewHead = undefined;
     await this.syncView(from, to);
+    await this.verifyFolder(new Set([...keptLocal, ...copies]), new Set(hiddenCopies(new Map([...toEntries].map(([p, e]) => [p, e.oid])))));
     await fs.promises.rm(this.journalFile(), { force: true });
     if (keptLocal.length) this.emit({ type: 'kept-local', project: this.o.projectId, paths: keptLocal });
     return copies;
+  }
+
+  /** Safety net after every apply: the folder must equal the new head for every path that is not deliberately hidden (secrets) or knowingly kept
+   *  (a newer local edit, a file moved aside). A tracked file that differs, or a hidden copy still on disk, is reported BY NAME: a quiet difference
+   *  between devices in a user's project files is the failure this project must never have. Reports; never rewrites the user's files. */
+  private async verifyFolder(allowed: Set<string>, hidden: Set<string>): Promise<void> {
+    const st = (await this.sgit.run(['status', '--porcelain', '-z', '--no-renames', '--untracked-files=no'], { workTree: this.root })).out.split('\0').filter(Boolean);
+    const bad = new Set(st.map((l) => l.slice(3)).filter((p) => !allowed.has(p)));
+    for (const p of hidden) if (await this.lstatOrNull(path.join(this.root, p))) bad.add(p);
+    if (bad.size) this.emit({ type: 'folder-mismatch', project: this.o.projectId, paths: [...bad].sort().slice(0, 50) });
   }
 
   private async pruneEmptyDirs(dir: string): Promise<void> {

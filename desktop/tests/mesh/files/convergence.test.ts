@@ -67,6 +67,7 @@ async function schedule(seed: number, nDev: number): Promise<string[]> {
   if (settled === null) fails.push('never settled within cap');
   const heads = await w.heads();
   if (!heads.every((h) => h === heads[0])) fails.push(`heads differ: ${heads.map((h) => h?.slice(0, 7)).join(',')}`);
+  for (const n of names) { const m = w.devs.get(n)!.events.find((e) => e.type === 'folder-mismatch'); if (m && m.type === 'folder-mismatch') fails.push(`${n}: the post-apply folder check reported ${m.paths.slice(0, 3).join(', ')}`); }
   const sig = (n: string): string => JSON.stringify(listFiles(w.devs.get(n)!.root).map((f) => [f, createHash('sha1').update(fs.readFileSync(path.join(w.devs.get(n)!.root, f))).digest('hex')]));
   if (!names.every((n) => sig(n) === sig('A'))) {
     fails.push('work folders differ on disk');
