@@ -30,7 +30,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1  # v7
         with: { node-version: '22' }
       - name: Get the packaged app
-        # TEMPORARY (2026-12-03): Linux tests this branch's own build, to prove the first-chat and browser fixes on a packaged app; removed before any merge.
+        # TEMPORARY (2026-12-03): Linux tests this branch's own build, to prove the first-chat and browser fixes on a packaged app (run 3); removed before any merge.
         env: { GH_TOKEN: '${{ github.token }}', RUN: '${{ inputs.run || 47090615962 }}' }
         run: |
           [ -n "$RUN" ] || RUN=$(gh run list -R "$GITHUB_REPOSITORY" --workflow 'Desktop CI' --event schedule --limit 1 --json databaseId -q '.[0].databaseId')

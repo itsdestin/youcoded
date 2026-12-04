@@ -114,6 +114,9 @@ async function step(name, what, fn, { critical = true } = {}) {
     console.log(`FAIL  ${what} — ${results.at(-1).detail}`);
     await shot(name + '-FAILED');
     if (critical) throw e;
+    // WHY (2026-12-03): a failed step once left a popup open, and it covered the next five steps' buttons. Close
+    // whatever is open, as a person would, so one failure is reported as one failure.
+    for (let i = 0; i < 2; i++) { await page.keyboard.press('Escape').catch(() => {}); await sleep(300); }
   }
 }
 function finish() {
@@ -313,6 +316,9 @@ try {
     const note = page.getByLabel(WORDS.noteBox, { exact: true });
     await note.fill(NOTE);
     await note.blur();
+    // WHY wait for the saved note to show (2026-12-03): one run lost the note across the restart, and this step
+    // could not say whether the app never saved it or saved it and lost it. Now the step fails here if it never saved.
+    await page.getByText(NOTE).first().waitFor({ timeout: 10_000 });
     await page.keyboard.press('Escape');
     await sleep(1500);
   });
