@@ -12,6 +12,8 @@ export class MemoryHub {
   readonly members = new Map<string, MemoryCarrier>();
   /** Every byte string ever stored, for "the relay cannot read it" assertions. */
   readonly stored: Buffer[] = [];
+  /** Live frames handed to `pass` whose delivery has not happened yet (a real timer is waiting). The test world's `settle` is not quiet while this is above zero. */
+  inflight = 0;
   /** Test hook (tests/mesh/replicator-world.ts): what the relay does with a held frame. 'drop' = it says stored and loses it; 'dup' = it stores it twice. Default: store. */
   holdFilter: ((dev: string, group: string, frame: Buffer) => 'store' | 'drop' | 'dup') | null = null;
   /** The relay released everything in a group through this sequence number (it was kept too long): a fetch from below answers `gap`. */
@@ -116,7 +118,7 @@ export class MemoryCarrier implements Carrier {
       if (dev === this.dev || !c.online) continue;
       if (to !== 'all' && c.deviceHex !== to) continue;
       // WHY a macrotask: a real pass arrives on another socket, never inside the sender's own call stack.
-      for (let i = 0; i < (verdict === 'dup' ? 2 : 1); i++) setTimeout(() => { if (c.online) c.#pass.forEach((cb) => cb(group, this.deviceHex ?? this.dev, Buffer.from(copy))); }, typeof verdict === 'number' ? verdict : 0);
+      for (let i = 0; i < (verdict === 'dup' ? 2 : 1); i++) { this.hub.inflight++; setTimeout(() => { try { if (c.online) c.#pass.forEach((cb) => cb(group, this.deviceHex ?? this.dev, Buffer.from(copy))); } finally { this.hub.inflight--; } }, typeof verdict === 'number' ? verdict : 0); }
     }
     return true;
   }

@@ -72,6 +72,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
   const events: Array<{ v: number; r: number; e: string }> = [];
   const log = (e: string): void => { events.push({ v: clock.now(), r: Date.now(), e }); if (events.length > 200) events.shift(); };
   { const adv = clock.advance.bind(clock); clock.advance = async (ms: number): Promise<void> => { log(`clock.advance ${ms}`); await adv(ms); log('clock.advance done'); }; }
+  const jitterInflight = { n: 0 };
   const instantWorst = { n: 0, dev: '', at: 0 }; const perDevWorst = new Map<string, number>();
 
   async function make(n: string, storeFs?: Fs, start = true): Promise<WDev> {
@@ -95,7 +96,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
       // longer in real time than the world's quiet detection expects, as it does on a loaded machine
       const J = Number(process.env.MESH_WORLD_JITTER_MS ?? 0);
       if (J > 0) {
-        const c2 = carrier as unknown as Record<string, (...a: unknown[]) => unknown>; const jit = (): Promise<void> => new Promise((r) => setTimeout(r, Math.floor(Math.random() * J)));
+        const c2 = carrier as unknown as Record<string, (...a: unknown[]) => unknown>; const jit = (): Promise<void> => { jitterInflight.n++; return new Promise((r) => setTimeout(() => { jitterInflight.n--; r(); }, Math.floor(Math.random() * J))); };
         for (const k of ['hold', 'fetchAfter', 'received']) { const f = c2[k].bind(carrier); c2[k] = async (...a: unknown[]): Promise<unknown> => { await jit(); return f(...a); }; }
         const op = carrier.onPass.bind(carrier); let chain: Promise<void> = Promise.resolve();
         carrier.onPass = (cb: (g: string, from: string, frame: Buffer) => void): void => { op((g, from, frame) => { chain = chain.then(async () => { await jit(); cb(g, from, frame); }); }); };
@@ -150,8 +151,8 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
     async settle(maxMs = SETTLE_MS, _pollMs = 15, rounds = 4): Promise<void> {
       // WHY it counts pending work instead of sampling real time (coordinator, after seeds 4013007 and 4012873): this used to call the world quiet after `rounds` looks, 15 real ms apart, at which the state had not changed, and then
       // the caller moved the VIRTUAL clock. On a loaded machine a frame or a disk write could still be in flight at the last look, and the clock then moved over work that had not been done (with a random real delay of
-      // 12 ms before each relay call, nine of twelve fuzz workers failed within minutes). Now the world is quiet only when the process itself says nothing is outstanding: no file-system request, no
-      // pending real timer (a live frame in flight, a jittered relay call) and no immediate, on two looks one turn of the event loop apart, with every replicator's queue empty and the state unchanged between the looks. Work that
+      // 12 ms before each relay call, nine of twelve fuzz workers failed within minutes). Now the world is quiet only when the process itself says nothing is outstanding: no file-system request and no
+      // live frame in flight or jittered relay call, on two looks one turn of the event loop apart, with every replicator's queue empty and the state unchanged between the looks. Work that
       // only waits for the virtual clock (a retry timer) is not pending work: it is dormant until the clock moves, which is the point.
       if (process.env.MESH_WORLD_OLD_SETTLE) {                                  // (the previous rule, kept only to reproduce and show the failure it caused: quiet after `rounds` looks of unchanged state 15 real ms apart)
         const t1 = Date.now(); let l2 = ''; let sm = 0;
@@ -159,13 +160,15 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
         throw new Error(`world did not settle in ${maxMs} ms: ${l2}`);
       }
       const t0 = Date.now(); let last = ''; let same = 0; const need = Math.max(2, Math.min(rounds, 3));
-      const livePending = (): string[] => process.getActiveResourcesInfo().filter((k) => !/Wrap$/.test(k) && k !== 'CloseReq');      // (a CloseReq stays outstanding for ever on the test runner's own pipes; a file close changes no state the world looks at)
+      // WHAT counts as outstanding: a file-system request (the process lists those itself), a live frame handed to the relay and not yet delivered (`hub.inflight`), and a jittered relay call (`jitterInflight`). NOT counted: a CloseReq (it stays
+      // outstanding for ever on the test runner's own pipes), the product's own real timers (the step ceiling is a long timer by design and a hung step is a thing some tests make on purpose), and immediates.
+      const livePending = (): string[] => [...process.getActiveResourcesInfo().filter((k) => !/Wrap$/.test(k) && k !== 'CloseReq' && k !== 'Timeout' && k !== 'Immediate'), ...Array(hub.inflight + jitterInflight.n).fill('delivery')];
       const pending = (): number => livePending().length;
       const turn = (): Promise<void> => new Promise((r) => setImmediate(r));
       while (Date.now() - t0 < maxMs) {
         for (const n of names) await devs[n].rep.idle();
         await turn(); await turn();
-        if (pending() > 0) { same = 0; await new Promise((r) => setTimeout(r, 2)); continue; }
+        if (pending() > 0) { same = 0; if (process.env.MESH_WORLD_SETTLE_DEBUG && Date.now() - t0 > 5_000) fs.appendFileSync(process.env.MESH_WORLD_SETTLE_DEBUG, `${Date.now() - t0} ms waiting; outstanding ${JSON.stringify(livePending())}\n`); await new Promise((r) => setTimeout(r, 2)); continue; }
         const now = await snapshot();
         if (pending() > 0) { same = 0; continue; }
         same = now === last ? same + 1 : 0; last = now;
