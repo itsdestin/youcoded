@@ -101,8 +101,10 @@ export class CarrierGit {
       let size = 0;
       const MAX = 512 * 1024 * 1024; // output ceiling: a listing of a huge tree is the largest honest answer
       let killed = false;
-      const timer = setTimeout(() => { killed = true; child.kill('SIGKILL'); }, timeout);
-      child.stdout.on('data', (d: Buffer) => { size += d.length; if (size > MAX) { killed = true; child.kill('SIGKILL'); } else out.push(d); });
+      // WHY the pipes are closed too: a program git started (and that outlived it) can hold them open, and the call must still end
+      const stop = (): void => { killed = true; child.kill('SIGKILL'); child.stdout.destroy(); child.stderr.destroy(); };
+      const timer = setTimeout(stop, timeout);
+      child.stdout.on('data', (d: Buffer) => { size += d.length; if (size > MAX) stop(); else out.push(d); });
       child.stderr.on('data', (d: Buffer) => { if (err.reduce((n, b) => n + b.length, 0) < 64 * 1024) err.push(d); });
       child.on('error', (e) => { clearTimeout(timer); reject(e); });
       child.stdin.on('error', () => { /* git exited before reading its input: its exit code says why */ });
@@ -132,4 +134,15 @@ export async function installedGitVersion(): Promise<[number, number, number] | 
   // `git --version` needs no repository: GIT_DIR pointing nowhere is harmless for it.
   const r = await g.run(['--version'], { ok: true });
   return parseGitVersion(r.out);
+}
+
+/** What `<git dir>/info/attributes` must say. WHY: that file outranks every `.gitattributes` in the project's tree, which is written by whoever
+ *  sent the files. Without it a crafted `.gitattributes` could name a `filter`, `diff` or `merge` driver; git runs such a driver only if the
+ *  repository's own config defines it (a config this app guards, repo-trust.ts), but one line here removes the whole class. `-text` is what
+ *  GitTransport already writes (byte-faithful files). */
+export const HARDENED_ATTRIBUTES = '* -text -filter -diff -merge -ident -working-tree-encoding\n';
+export async function writeHardenedAttributes(gitDir: string): Promise<void> {
+  const fs = await import('fs');
+  await fs.promises.mkdir(path.join(gitDir, 'info'), { recursive: true });
+  await fs.promises.writeFile(path.join(gitDir, 'info', 'attributes'), HARDENED_ATTRIBUTES);
 }

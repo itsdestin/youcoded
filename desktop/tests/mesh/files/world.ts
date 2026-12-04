@@ -74,7 +74,8 @@ export class FilesWorld {
       if (!m.durable && this.r.chance(pDropLive)) continue;
       if (!this.r.chance(pDeliver)) { this.queue.push(m); continue; }
       if (this.r.chance(pDup)) this.queue.push({ ...m, ready: this.tick + 1 + this.r.int(3) });
-      const dev = this.devs.get(this.nameOf(m.to)); if (!dev) continue;
+      const dev = this.devs.get(this.nameOf(m.to));
+      if (!dev) { if (m.durable) this.queue.push(m); continue; } // a device that is not running: the relay holds durable frames for it, live ones are lost
       await dev.transport.handleFrame({ header: { kind: m.kind, from: Buffer.from(m.from, 'hex') }, body: decode(m.body) });
       n++;
     }
@@ -85,7 +86,7 @@ export class FilesWorld {
     this.tick++;
     await this.deliver(o.net);
     let sent = 0; let updated = false;
-    for (const n of o.only ?? this.names) { const r = await this.devs.get(n)!.project.pump(); sent += r.sent; updated ||= r.updated; }
+    for (const n of (o.only ?? this.names).filter((x) => this.devs.has(x))) { const r = await this.devs.get(n)!.project.pump(); sent += r.sent; updated ||= r.updated; }
     return { sent, updated };
   }
 
@@ -94,13 +95,13 @@ export class FilesWorld {
     let quiet = 0;
     for (let i = 0; i < (o.cap ?? 60); i++) {
       const r = await this.step({ net: o.net });
-      const hs = await this.heads(); const same = hs.every((h) => h === hs[0]);
-      if (!r.sent && !r.updated && this.queue.length === 0 && same) quiet++; else quiet = 0;
+      const hs = (await this.heads()).filter((_, i) => this.devs.has(this.names[i])); const same = hs.every((h) => h === hs[0]);
+      if (!r.sent && !r.updated && this.queue.every((m) => !this.devs.has(this.nameOf(m.to))) && same) quiet++; else quiet = 0;
       if (quiet >= 3) return i + 1;
     }
     return null;
   }
-  async heads(): Promise<Array<string | null>> { return Promise.all(this.names.map((n) => this.devs.get(n)!.project.head())); }
+  async heads(): Promise<Array<string | null>> { return Promise.all(this.names.map((n) => this.devs.get(n)?.project.head() ?? Promise.resolve(null))); }
 
   // ---- folder helpers ----------------------------------------------------------------------------------------------------------
   write(name: string, rel: string, text: string): void { const p = path.join(this.devs.get(name)!.root, rel); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, text); }

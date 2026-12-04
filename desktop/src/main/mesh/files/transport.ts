@@ -71,10 +71,7 @@ export class MeshFilesTransport implements SyncTransport {
   gitDirSizeBytes(space: SyncSpace): Promise<number> { return this.project(space).inner.gitDirSizeBytes(space); }
   ignoredDirs(space: SyncSpace): Promise<string[] | null> { return this.project(space).inner.ignoredDirs(space); }
   async repair(space: SyncSpace): Promise<RepairOutcome | void> {
-    const p = this.project(space);
-    const r = await p.inner.repair(space);
-    p.resetCaches(); // remembered answers may name objects the repair removed
-    return r;
+    return this.project(space).repair();
   }
 
   // ---- frames ------------------------------------------------------------------------------------------------------------------

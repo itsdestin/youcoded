@@ -31,7 +31,7 @@ import { conflictCopyName } from '../../sync-spaces/guards';
 import { inspectSyncRepo, untrustedRepoError } from '../../sync-spaces/repo-trust';
 import { reportFailure } from '../../report-failure';
 import { ensureDir, readFileIfExists, writeFileDurable } from '../fs-durable';
-import { CarrierGit, installedGitVersion, MIN_GIT_VERSION, versionAtLeast, CarrierGitError } from './git-run';
+import { CarrierGit, writeHardenedAttributes, installedGitVersion, MIN_GIT_VERSION, versionAtLeast, CarrierGitError } from './git-run';
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
 import { execRule, parseLsTree, scanTree, type Issue, type Scan } from './inbound';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
@@ -170,7 +170,7 @@ export class MeshProject {
   private emptyTreeMade = false;
   private async loadState(): Promise<void> {
     // WHY: git does not store the empty tree until asked, and a merge of unrelated histories or a first download is measured against it
-    if (!this.emptyTreeMade) { await this.sgit.run(['hash-object', '-w', '-t', 'tree', '--stdin'], { input: '' }); this.emptyTreeMade = true; }
+    if (!this.emptyTreeMade) { await writeHardenedAttributes(this.histDir); await this.sgit.run(['hash-object', '-w', '-t', 'tree', '--stdin'], { input: '' }); this.emptyTreeMade = true; }
     if (this.loaded) return;
     const b = await readFileIfExists(path.join(this.meshDir, 'state.json'));
     this.state = b ? { ...emptyState(), ...(JSON.parse(b.toString('utf8')) as Partial<State>) } : emptyState();
@@ -312,18 +312,22 @@ export class MeshProject {
       const f = raw[i].slice(1).split(' ');
       changes.push({ path: raw[i + 1], base: /^0+$/.test(f[2]) ? null : f[2], next: /^0+$/.test(f[3]) ? null : { mode: f[1], oid: f[3] } });
     }
-    // pass 1: nothing is written until every path is known to be safe to write (a link in the way stops the whole apply, loudly)
-    for (const c of changes) if (!skip.has(c.path)) await this.assertPlainPath(c.path);
     const copies: string[] = []; const keptLocal: string[] = [];
+    // deletions first: a file that the merge turns into a folder (or the reverse) must be gone before the new path can be written
     for (const c of changes) {
-      if (skip.has(c.path)) continue;
+      if (skip.has(c.path) || c.next !== null) continue;
+      await this.assertPlainPath(c.path);
       const full = path.join(this.root, c.path);
       const st = await this.lstatOrNull(full);
-      if (c.next === null) {
-        // deleted by the merge: remove the file only when it is still exactly the old version; anything else is a newer local edit and stays
-        if (st?.isFile()) { if (c.base && (await this.blobIdOfFile(full)) === c.base) { await fs.promises.rm(full); await this.pruneEmptyDirs(path.dirname(full)); } else keptLocal.push(c.path); }
-        continue;
-      }
+      // remove the file only when it is still exactly the old version; anything else is a newer local edit and stays
+      if (st?.isFile()) { if (c.base && (await this.blobIdOfFile(full)) === c.base) { await fs.promises.rm(full); await this.pruneEmptyDirs(path.dirname(full)); } else keptLocal.push(c.path); }
+    }
+    // pass 1 for the rest: nothing more is written until every path is known to be safe to write (a link in the way stops the apply, loudly)
+    for (const c of changes) if (!skip.has(c.path) && c.next !== null) await this.assertPlainPath(c.path);
+    for (const c of changes) {
+      if (skip.has(c.path) || c.next === null) continue;
+      const full = path.join(this.root, c.path);
+      const st = await this.lstatOrNull(full);
       if (st?.isDirectory()) { this.emit({ type: 'blocked', project: this.o.projectId, why: `a folder in the way of the incoming file "${c.path}"` }); throw new Error('blocked: a folder is in the way'); }
       if (st) {
         const cur = await this.blobIdOfFile(full);
@@ -397,6 +401,7 @@ export class MeshProject {
     return this.serial(async () => {
       await this.loadState();
       if (!HEX32.test(sender)) return;
+      await this.checkMr();
       let done: Assembled | null = null;
       try { done = await this.inbox.accept(sender, c); }
       catch (e) {
@@ -466,6 +471,7 @@ export class MeshProject {
   // ---- integrating -----------------------------------------------------------------------------------------------------------
 
   private async candidates(head: string | null): Promise<string[]> {
+    await this.checkMr();
     const refs = (await this.mgit.run(['for-each-ref', '--format=%(refname) %(objectname)', 'refs/mesh/'])).out.split('\n').filter(Boolean);
     const cands: string[] = [];
     for (const line of refs) {
@@ -570,9 +576,46 @@ export class MeshProject {
 
   // ---- sending ---------------------------------------------------------------------------------------------------------------
 
-  /** Our head goes into the carrier repository too, so a bundle (ours or a peer's) can name it as a prerequisite. */
+  private published: string | null = null;
+  /** Our head goes into the carrier repository too, so a bundle (ours or a peer's) can name it as a prerequisite.
+   *  WHY by bundle and not `git push`: a local push starts `git receive-pack` INSIDE mesh-remote.git, which runs that folder's own hooks and drops
+   *  our command-line overrides; a project folder that arrived with its own `.youcoded/mesh-remote.git/hooks` would run them. A bundle fetch runs no
+   *  second program in the other repository (the same reason the incoming side uses bundles). */
   private async publishLocal(): Promise<void> {
-    await this.sgit.run(['push', '--quiet', this.mrDir, '+refs/heads/main:refs/heads/main']);
+    const head = await this.head(); if (!head || this.published === head) return;
+    await this.checkMr();
+    const pub = this.published;
+    if (pub && (await this.hist.has(pub)) && (await this.hist.isAnc(head, pub))) {
+      await this.mgit.run(['update-ref', 'refs/heads/main', head]); // the objects are already there; only the name moves
+    } else {
+      const dir = path.join(this.meshDir, 'out'); await ensureDir(dir);
+      const file = path.join(dir, `self-${randomBytes(6).toString('hex')}.bundle`);
+      try {
+        await this.sgit.run(['bundle', 'create', '--quiet', file, 'refs/heads/main', ...(pub && (await this.hist.has(pub)) ? [`^${pub}`] : [])]);
+        const f = await this.mgit.run(['fetch', '--quiet', file, '+refs/heads/main:refs/heads/main'], { ok: true });
+        if (f.code !== 0 && pub) { // the carrier lost what we published before (repaired or replaced): send everything
+          await fs.promises.rm(file, { force: true });
+          await this.sgit.run(['bundle', 'create', '--quiet', file, 'refs/heads/main']);
+          await this.mgit.run(['fetch', '--quiet', file, '+refs/heads/main:refs/heads/main']);
+        } else if (f.code !== 0) throw new CarrierGitError(['fetch'], f.code, f.err);
+      } finally { await fs.promises.rm(file, { force: true }); }
+    }
+    this.published = head;
+  }
+
+  private mrSig = '';
+  /** The carrier repository is inside the project folder, which may have come from anywhere: it gets the same trust check as sync.git, before
+   *  any call that reads it: an unexpected setting (a helper program, an include, an alternate object store) refuses the project loudly. */
+  private async checkMr(): Promise<void> {
+    let sig = 'none';
+    try {
+      const cs = await fs.promises.stat(path.join(this.mrDir, 'config')); const hs = await this.lstatOrNull(path.join(this.mrDir, 'hooks'));
+      sig = `${cs.mtimeMs}:${cs.size}:${hs ? hs.mtimeMs : 'nohooks'}`;
+    } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+    if (sig === this.mrSig) return;
+    const bad = await inspectSyncRepo(this.mrDir, this.root);
+    if (bad) throw untrustedRepoError(bad);
+    this.mrSig = sig;
   }
 
   private tipFrame(head: string, count: number, ack: boolean): { kind: string; body: CborValue } {
@@ -613,8 +656,9 @@ export class MeshProject {
       // the peer lacks. Sending again is only useful when our head moved or the peer reported a different head since. (A timer-based re-send made
       // two devices that both hold a tip they will not merge answer each other for ever.) Offline peers are served by the relay holding the durable frames.
       const base = known ? ph : null;
-      if (this.sentHead.get(peer) === head && this.sentBase.get(peer) === base) continue;
-      this.sentHead.set(peer, head); this.sentBase.set(peer, base);
+      // the peer's report is compared as it was REPORTED (an all-zero "I have nothing" counts as a change even though it names no commit we hold)
+      if (this.sentHead.get(peer) === head && this.sentBase.get(peer) === (ph ?? null)) continue;
+      this.sentHead.set(peer, head); this.sentBase.set(peer, ph ?? null);
       try { await this.sendBundle(peer, head, count, base); sent++; }
       catch (e) { failures++; this.sentHead.delete(peer); this.log(`could not send to ${peer.slice(0, 8)}: ${(e as Error).message}`); }
     }
@@ -687,8 +731,30 @@ export class MeshProject {
     return { pushed: r.sent > 0, contacted: r.sent > 0, commit: r.committed, oversize: r.oversize, updated: r.updated, conflictCopies: r.copies };
   }
 
+  /** GitTransport's repair, then bring the history back. WHY: its second tier moves a broken hidden history aside and starts an EMPTY one, whose
+   *  first snapshot would be a new root that shares nothing with the other devices ("diverged"). The carrier repository holds the last head this
+   *  device published, so the history is restored from it; the folder is untouched, so anything changed since shows up as an ordinary local edit. */
+  repair(): Promise<import('../../sync-spaces/types').RepairOutcome | void> {
+    return this.serial(async () => {
+      const r = await this.inner.repair(this.o.space);
+      this.resetCaches();
+      await this.loadState();
+      if (await this.head()) return r;
+      await this.checkMr();
+      const mrHead = (await this.mgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true })).out.trim();
+      if (SHA.test(mrHead)) {
+        await this.sgit.run(['fetch', '--quiet', this.mrDir, '+refs/heads/main:refs/remotes/mesh/self']);
+        await this.sgit.run(['update-ref', 'refs/heads/main', mrHead]);
+        await this.sgit.run(['read-tree', mrHead]);
+        await this.syncView(null, mrHead);
+        this.log('history restored from the carrier copy after a repair');
+      }
+      return r;
+    });
+  }
+
   /** Forget remembered answers (after the hidden history was repaired). */
-  resetCaches(): void { this.hist.reset(); this.scanCache.clear(); this.ownScan.clear(); this.viewHead = undefined; this.emptyTreeMade = false; }
+  resetCaches(): void { this.hist.reset(); this.scanCache.clear(); this.ownScan.clear(); this.viewHead = undefined; this.emptyTreeMade = false; this.published = null; this.mrSig = ''; }
 }
 
 export { CarrierGitError };
