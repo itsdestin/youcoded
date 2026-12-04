@@ -19,32 +19,11 @@
 // and the remote WS surface (remote-server.ts) decide which files are
 // native-format vs. sidecar-backed.
 import { promises as fs } from 'fs';
-import {
-  readDocxComments,
-  type DocxReadResult,
-  addDocxComment,
-  replyToDocxComment,
-  resolveDocxComment,
-  reopenDocxComment,
-  moveDocxComment,
-  editDocxComment,
-  editDocxReply,
-  deleteDocxComment,
-  deleteDocxReply,
-} from './docx-comments';
-import {
-  readXlsxComments,
-  type XlsxReadResult,
-  addXlsxComment,
-  replyToXlsxComment,
-  resolveXlsxComment,
-  reopenXlsxComment,
-  moveXlsxComment,
-  editXlsxComment,
-  editXlsxReply,
-  deleteXlsxComment,
-  deleteXlsxReply,
-} from './xlsx-comments';
+// WHY (launch speed, 2026-12-01): docx-comments / xlsx-comments pull in jszip and the linkedom XML
+// parser (~100 ms at startup, more on the phone). They are only needed once a Word/Excel comment is
+// actually read or written, so they load on that first use (every call site below is already async).
+import type { DocxReadResult } from './docx-comments';
+import type { XlsxReadResult } from './xlsx-comments';
 import { resolveSourceFilePath, resolveNativeFormat, type Refusal } from './doc-comments-store';
 import { authorizeBytesRead } from '../artifacts/read-service';
 import type { CommentAuthor, CommentReply, CommentSelector } from '../../shared/doc-comments-types';
@@ -133,7 +112,7 @@ export async function addNativeDocxComment(args: {
 }): Promise<{ ok: true; id: string; text: string } | Refusal | UntrackedSourceRefusal | { ok: false; error: string } | Queued> {
   const resolved = await resolveDocxTarget(args);
   if (!resolved.ok) return resolved;
-  const file = () => addDocxComment({ absolutePath: resolved.absolutePath, path: args.path, selector: args.selector, text: args.text, author: args.author });
+  const file = async () => (await import('./docx-comments')).addDocxComment({ absolutePath: resolved.absolutePath, path: args.path, selector: args.selector, text: args.text, author: args.author });
   return (await liveAdd(native('docx', resolved.absolutePath, args.path), args, file)) ?? file();
 }
 
@@ -147,7 +126,7 @@ export async function replyToNativeDocxComment(args: {
 }): Promise<{ ok: true; reply: CommentReply } | Refusal | UntrackedSourceRefusal | { ok: false; error: string } | Queued> {
   const resolved = await resolveDocxTarget(args);
   if (!resolved.ok) return resolved;
-  const file = () => replyToDocxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id, text: args.text, author: args.author });
+  const file = async () => (await import('./docx-comments')).replyToDocxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id, text: args.text, author: args.author });
   return (await liveReply(native('docx', resolved.absolutePath, args.path), args, file)) ?? file();
 }
 
@@ -164,7 +143,7 @@ export async function resolveNativeDocxComment(args: {
 }): Promise<{ ok: true } | Refusal | UntrackedSourceRefusal | { ok: false; error: string } | Queued> {
   const resolved = await resolveDocxTarget(args);
   if (!resolved.ok) return resolved;
-  const file = () => resolveDocxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id });
+  const file = async () => (await import('./docx-comments')).resolveDocxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id });
   return (await liveSimple(native('docx', resolved.absolutePath, args.path), 'resolve', args.id, file)) ?? file();
 }
 
@@ -177,7 +156,7 @@ export async function reopenNativeDocxComment(args: {
 }): Promise<{ ok: true } | Refusal | UntrackedSourceRefusal | { ok: false; error: string } | Queued> {
   const resolved = await resolveDocxTarget(args);
   if (!resolved.ok) return resolved;
-  const file = () => reopenDocxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id });
+  const file = async () => (await import('./docx-comments')).reopenDocxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id });
   return (await liveSimple(native('docx', resolved.absolutePath, args.path), 'reopen', args.id, file)) ?? file();
 }
 
@@ -190,7 +169,7 @@ export async function moveNativeDocxComment(args: {
 }): Promise<{ ok: true } | Refusal | UntrackedSourceRefusal | { ok: false; error: string } | Queued> {
   const resolved = await resolveDocxTarget(args);
   if (!resolved.ok) return resolved;
-  const file = () => moveDocxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id, newSelector: args.newSelector });
+  const file = async () => (await import('./docx-comments')).moveDocxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id, newSelector: args.newSelector });
   return (await liveMove(native('docx', resolved.absolutePath, args.path), args, file)) ?? file();
 }
 
@@ -205,7 +184,7 @@ export async function editNativeDocxComment(args: {
 }): Promise<{ ok: true; text: string } | Refusal | UntrackedSourceRefusal | { ok: false; error: string } | Queued> {
   const resolved = await resolveDocxTarget(args);
   if (!resolved.ok) return resolved;
-  const file = () => editDocxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id, text: args.text });
+  const file = async () => (await import('./docx-comments')).editDocxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id, text: args.text });
   return (await liveEdit(native('docx', resolved.absolutePath, args.path), args, file)) ?? file();
 }
 
@@ -219,7 +198,7 @@ export async function editNativeDocxReply(args: {
 }): Promise<{ ok: true; reply: CommentReply } | Refusal | UntrackedSourceRefusal | { ok: false; error: string } | Queued> {
   const resolved = await resolveDocxTarget(args);
   if (!resolved.ok) return resolved;
-  const file = () => editDocxReply({ absolutePath: resolved.absolutePath, path: args.path, id: args.id, replyId: args.replyId, text: args.text });
+  const file = async () => (await import('./docx-comments')).editDocxReply({ absolutePath: resolved.absolutePath, path: args.path, id: args.id, replyId: args.replyId, text: args.text });
   return (await liveEditReply(native('docx', resolved.absolutePath, args.path), args, file)) ?? file();
 }
 
@@ -231,7 +210,7 @@ export async function deleteNativeDocxComment(args: {
 }): Promise<{ ok: true } | Refusal | UntrackedSourceRefusal | { ok: false; error: string } | Queued> {
   const resolved = await resolveDocxTarget(args);
   if (!resolved.ok) return resolved;
-  const file = () => deleteDocxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id });
+  const file = async () => (await import('./docx-comments')).deleteDocxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id });
   return (await liveSimple(native('docx', resolved.absolutePath, args.path), 'delete', args.id, file)) ?? file();
 }
 
@@ -244,7 +223,7 @@ export async function deleteNativeDocxReply(args: {
 }): Promise<{ ok: true } | Refusal | UntrackedSourceRefusal | { ok: false; error: string } | Queued> {
   const resolved = await resolveDocxTarget(args);
   if (!resolved.ok) return resolved;
-  const file = () => deleteDocxReply({ absolutePath: resolved.absolutePath, path: args.path, id: args.id, replyId: args.replyId });
+  const file = async () => (await import('./docx-comments')).deleteDocxReply({ absolutePath: resolved.absolutePath, path: args.path, id: args.id, replyId: args.replyId });
   return (await liveDeleteReply(native('docx', resolved.absolutePath, args.path), args, file)) ?? file();
 }
 
@@ -273,7 +252,7 @@ export async function addNativeXlsxComment(args: {
 }): Promise<{ ok: true; id: string; text: string } | Refusal | UntrackedSourceRefusal | { ok: false; error: string; features?: string[] } | Queued> {
   const resolved = await resolveXlsxTarget(args);
   if (!resolved.ok) return resolved;
-  const file = () => addXlsxComment({ absolutePath: resolved.absolutePath, path: args.path, selector: args.selector, text: args.text, author: args.author });
+  const file = async () => (await import('./xlsx-comments')).addXlsxComment({ absolutePath: resolved.absolutePath, path: args.path, selector: args.selector, text: args.text, author: args.author });
   return (await liveAdd(native('xlsx', resolved.absolutePath, args.path), args, file)) ?? file();
 }
 
@@ -295,7 +274,7 @@ export async function replyToNativeXlsxComment(args: {
 }): Promise<{ ok: true; reply: CommentReply } | Refusal | UntrackedSourceRefusal | { ok: false; error: string; features?: string[] } | Queued> {
   const resolved = await resolveXlsxTarget(args);
   if (!resolved.ok) return resolved;
-  const file = () => replyToXlsxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id, text: args.text, author: args.author });
+  const file = async () => (await import('./xlsx-comments')).replyToXlsxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id, text: args.text, author: args.author });
   return (await liveReply(native('xlsx', resolved.absolutePath, args.path), args, file)) ?? file();
 }
 
@@ -312,7 +291,7 @@ export async function resolveNativeXlsxComment(args: {
 }): Promise<{ ok: true } | Refusal | UntrackedSourceRefusal | { ok: false; error: string; features?: string[] } | Queued> {
   const resolved = await resolveXlsxTarget(args);
   if (!resolved.ok) return resolved;
-  const file = () => resolveXlsxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id });
+  const file = async () => (await import('./xlsx-comments')).resolveXlsxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id });
   return (await liveSimple(native('xlsx', resolved.absolutePath, args.path), 'resolve', args.id, file)) ?? file();
 }
 
@@ -325,7 +304,7 @@ export async function reopenNativeXlsxComment(args: {
 }): Promise<{ ok: true } | Refusal | UntrackedSourceRefusal | { ok: false; error: string; features?: string[] } | Queued> {
   const resolved = await resolveXlsxTarget(args);
   if (!resolved.ok) return resolved;
-  const file = () => reopenXlsxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id });
+  const file = async () => (await import('./xlsx-comments')).reopenXlsxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id });
   return (await liveSimple(native('xlsx', resolved.absolutePath, args.path), 'reopen', args.id, file)) ?? file();
 }
 
@@ -343,7 +322,7 @@ export async function moveNativeXlsxComment(args: {
 }): Promise<{ ok: true; id: string } | Refusal | UntrackedSourceRefusal | { ok: false; error: string; features?: string[] } | Queued> {
   const resolved = await resolveXlsxTarget(args);
   if (!resolved.ok) return resolved;
-  const file = () => moveXlsxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id, newSelector: args.newSelector });
+  const file = async () => (await import('./xlsx-comments')).moveXlsxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id, newSelector: args.newSelector });
   return (await liveMove(native('xlsx', resolved.absolutePath, args.path), args, file)) ?? file();
 }
 
@@ -358,7 +337,7 @@ export async function editNativeXlsxComment(args: {
 }): Promise<{ ok: true; text: string } | Refusal | UntrackedSourceRefusal | { ok: false; error: string; features?: string[] } | Queued> {
   const resolved = await resolveXlsxTarget(args);
   if (!resolved.ok) return resolved;
-  const file = () => editXlsxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id, text: args.text });
+  const file = async () => (await import('./xlsx-comments')).editXlsxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id, text: args.text });
   return (await liveEdit(native('xlsx', resolved.absolutePath, args.path), args, file)) ?? file();
 }
 
@@ -372,7 +351,7 @@ export async function editNativeXlsxReply(args: {
 }): Promise<{ ok: true; reply: CommentReply } | Refusal | UntrackedSourceRefusal | { ok: false; error: string; features?: string[] } | Queued> {
   const resolved = await resolveXlsxTarget(args);
   if (!resolved.ok) return resolved;
-  const file = () => editXlsxReply({ absolutePath: resolved.absolutePath, path: args.path, id: args.id, replyId: args.replyId, text: args.text });
+  const file = async () => (await import('./xlsx-comments')).editXlsxReply({ absolutePath: resolved.absolutePath, path: args.path, id: args.id, replyId: args.replyId, text: args.text });
   return (await liveEditReply(native('xlsx', resolved.absolutePath, args.path), args, file)) ?? file();
 }
 
@@ -384,7 +363,7 @@ export async function deleteNativeXlsxComment(args: {
 }): Promise<{ ok: true } | Refusal | UntrackedSourceRefusal | { ok: false; error: string; features?: string[] } | Queued> {
   const resolved = await resolveXlsxTarget(args);
   if (!resolved.ok) return resolved;
-  const file = () => deleteXlsxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id });
+  const file = async () => (await import('./xlsx-comments')).deleteXlsxComment({ absolutePath: resolved.absolutePath, path: args.path, id: args.id });
   return (await liveSimple(native('xlsx', resolved.absolutePath, args.path), 'delete', args.id, file)) ?? file();
 }
 
@@ -397,7 +376,7 @@ export async function deleteNativeXlsxReply(args: {
 }): Promise<{ ok: true } | Refusal | UntrackedSourceRefusal | { ok: false; error: string; features?: string[] } | Queued> {
   const resolved = await resolveXlsxTarget(args);
   if (!resolved.ok) return resolved;
-  const file = () => deleteXlsxReply({ absolutePath: resolved.absolutePath, path: args.path, id: args.id, replyId: args.replyId });
+  const file = async () => (await import('./xlsx-comments')).deleteXlsxReply({ absolutePath: resolved.absolutePath, path: args.path, id: args.id, replyId: args.replyId });
   return (await liveDeleteReply(native('xlsx', resolved.absolutePath, args.path), args, file)) ?? file();
 }
 
@@ -442,5 +421,5 @@ export async function listNativeComments(
     // exception into the IPC layer.
     return { ok: false, error: 'read-failed' };
   }
-  return format === 'docx' ? readDocxComments(bytes, args.path) : readXlsxComments(bytes, args.path);
+  return format === 'docx' ? (await import('./docx-comments')).readDocxComments(bytes, args.path) : (await import('./xlsx-comments')).readXlsxComments(bytes, args.path);
 }

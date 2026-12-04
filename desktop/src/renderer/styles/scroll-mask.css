@@ -131,6 +131,12 @@
     animation-timeline: --scroll-mask-source, --scroll-mask-source;
   }
   .scroll-mask-source { scroll-timeline: --scroll-mask-source block; }
+  /* WHY (desktop lane, 2026-11-29): a hidden chat pane stays laid out (visibility, not display:none — ChatView says
+     why), so every code block, table and tool output in every background chat kept its scroll-linked animations:
+     366 were running while typing in an EMPTY chat, and the browser services every animation on every frame it
+     draws (particles, streaming text, the caret). A hidden pane shows nothing, so its fades have nothing to do.
+     They come back the moment the pane is shown, read straight from the current scroll position. */
+  [data-chat-session-id][aria-hidden="true"] :is(.scroll-mask, .scroll-mask-x, .scroll-mask-y) { animation: none; }
 }
 /* The followed scroller keeps what it reveals (the caret's line) clear of its wrapper's fade. */
 .scroll-mask-source { scroll-padding-block: var(--scroll-mask-s); }

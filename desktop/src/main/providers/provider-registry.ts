@@ -10,13 +10,9 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { bindOpenAIContinuationModel } from '../harness/openai-continuation';
 import { ChatGptRequestDiagnostics } from './chatgpt-request-diagnostics';
-import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { openRouterCostExtractor, localTimingsExtractor, compatibleCacheExtractor } from '../harness/pricing';
 import { withPrefillProgress, type PrefillProgress } from './prefill-progress';
-import { createAnthropic } from '@ai-sdk/anthropic';
-import { createOpenAI } from '@ai-sdk/openai';
-import { createGoogleGenerativeAI } from '@ai-sdk/google';
-import { wrapLanguageModel, type LanguageModel } from 'ai';
+import type { LanguageModel } from 'ai';
 import type { ProviderConfig, ProviderStatus, ModelBinding } from '../../shared/provider-types';
 import type { LocalEngineHook } from '../engine/engine-manager';
 import { slotField } from '../engine/slot-pins';
@@ -323,6 +319,13 @@ export class ProviderRegistry {
     binding: ModelBinding,
     opts?: { serialToolCalls?: boolean; onPrefillProgress?: (p: PrefillProgress) => void; cacheKey?: string; helper?: boolean },
   ): Promise<LanguageModel> {
+    // WHY (launch speed, 2026-12-01): the AI SDK and the four provider packages were loaded at every
+    // app start (~80 ms on a PC, more on the phone). This method is already async and runs when a
+    // chat (or the namer) first needs a model, so they load here on first use and are kept.
+    // The names match the old top-of-file imports so the code below is unchanged.
+    const [{ createOpenAICompatible }, { createAnthropic }, { createOpenAI }, { createGoogleGenerativeAI }, { wrapLanguageModel }] = await Promise.all([
+      import('@ai-sdk/openai-compatible'), import('@ai-sdk/anthropic'), import('@ai-sdk/openai'), import('@ai-sdk/google'), import('ai'),
+    ]);
     // WHY wrap only with a cacheKey: the registry's structural tests reach the
     // inner SDK model's `config` (metadataExtractor, transformRequestBody) on
     // the unwrapped handle, and the one caller without a key — session naming —

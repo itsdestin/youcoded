@@ -53,6 +53,7 @@ import { reconcileInstalls } from '../install-reconcile';
 import { startSocial } from '../social-handlers';
 import { initArcadeOps } from '../arcade-handlers';
 import { startDailyHeartbeat, setAndroidId } from '../analytics-service';
+import { markBackendAsPhone } from '../device-noun';
 import { safeStorage } from 'electron';
 import { hostSecretStoreBackend } from './electron-headless';
 import type { Platform } from '../platform';
@@ -136,6 +137,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
   // only ever runs inside the Android app, which checked in as "desktop" from
   // 1.3.1 to 1.3.3 and minted a new random ID on every reinstall. The ID is
   // read once and removed so programs this backend starts never inherit it.
+  markBackendAsPhone(); // WHY: so backend messages say "phone", not "this computer" (device-noun.ts)
   setAndroidId(process.env.YOUCODED_ANDROID_ID);
   delete process.env.YOUCODED_ANDROID_ID;
   startDailyHeartbeat({ platform: 'android' });
@@ -147,34 +149,51 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
   }
 
   // Hooks: Claude Code reaches this backend through the relay scripts it is told about in its settings.
-  let installLocked = false; // card #11 b: a locked settings.json is retried once in the background (startLaunchSettingsRetry)
-  try {
-    const { runInstallHooksChore } = require('../launch-settings-chores');
-    const r = await runInstallHooksChore({ version: app.getVersion(), packaged: true });
-    installLocked = r.refused === 'locked';
-    log('INFO', 'Headless', 'Hooks installed', { copied: r.copied, written: r.written, refused: r.refused });
-  } catch (e) {
-    log('ERROR', 'Headless', 'Failed to install hooks', { error: String(e) });
-  }
-  try { await hookRelay.start(); } catch (e) {
-    log('ERROR', 'Headless', 'Failed to start hook relay', { error: String(e) });
-    // Same fail-closed rule as main.ts: no socket we own means no socket name handed to sessions.
-    sessionManager.setPipeName('');
-  }
-  try {
-    const { runSettingsChores, startLaunchSettingsRetry } = require('../launch-settings-chores');
-    // phone: also start Claude Code in fullscreen when no display mode is set (tui-fullscreen-default.ts).
-    const r = await runSettingsChores({ phone: true });
-    startLaunchSettingsRetry({ installLocked, choresLocked: r.refused === 'locked' }, (level: 'INFO' | 'WARN', msg: string, data?: Record<string, unknown>) => log(level, 'Headless', msg, data), true);
-  } catch (e) {
-    log('ERROR', 'Headless', 'Failed to run settings chores', { error: String(e) });
-  }
-  try {
-    const { reconcileMcp } = require('../mcp-reconciler');
-    await reconcileMcp();
-  } catch (e) {
-    log('ERROR', 'Headless', 'Failed to reconcile MCP servers', { error: String(e) });
-  }
+  // WHY not awaited here (launch speed, 2026-12-01): these chores took ~0.25 s of every phone launch before the app
+  // could even list chats, and listing chats needs none of them. They run while the rest starts; a terminal session
+  // waits for them before its program starts (sessionManager.setLaunchGate), because Claude Code reads the settings and
+  // hook scripts when it starts. Same steps, same order, same error handling as before.
+  const startupChores = (async () => {
+    let installLocked = false; // card #11 b: a locked settings.json is retried once in the background (startLaunchSettingsRetry)
+    try {
+      const { runInstallHooksChore } = require('../launch-settings-chores');
+      const r = await runInstallHooksChore({ version: app.getVersion(), packaged: true });
+      installLocked = r.refused === 'locked';
+      log('INFO', 'Headless', 'Hooks installed', { copied: r.copied, written: r.written, refused: r.refused });
+    } catch (e) {
+      log('ERROR', 'Headless', 'Failed to install hooks', { error: String(e) });
+    }
+    try { await hookRelay.start(); } catch (e) {
+      log('ERROR', 'Headless', 'Failed to start hook relay', { error: String(e) });
+      // Same fail-closed rule as main.ts: no socket we own means no socket name handed to sessions.
+      sessionManager.setPipeName('');
+    }
+    try {
+      const { runSettingsChores, startLaunchSettingsRetry } = require('../launch-settings-chores');
+      // phone: also start Claude Code in fullscreen when no display mode is set (tui-fullscreen-default.ts).
+      const r = await runSettingsChores({ phone: true });
+      startLaunchSettingsRetry({ installLocked, choresLocked: r.refused === 'locked' }, (level: 'INFO' | 'WARN', msg: string, data?: Record<string, unknown>) => log(level, 'Headless', msg, data), true);
+    } catch (e) {
+      log('ERROR', 'Headless', 'Failed to run settings chores', { error: String(e) });
+    }
+    try {
+      const { reconcileMcp } = require('../mcp-reconciler');
+      await reconcileMcp();
+    } catch (e) {
+      log('ERROR', 'Headless', 'Failed to reconcile MCP servers', { error: String(e) });
+    }
+  })();
+  // A ceiling, so a hung chore can never hold every terminal back forever without a word (review 2026-12-01). Before the
+  // chores ran in the background, the same hang stopped the whole backend; now terminals start after 15 s, logged.
+  let choresSettled = false;
+  void startupChores.finally(() => { choresSettled = true; });
+  sessionManager.setLaunchGate(Promise.race([startupChores, new Promise<void>((resolve) => {
+    const t = setTimeout(() => {
+      if (!choresSettled) log('WARN', 'Headless', 'Start-up chores still running after 15 s; starting terminals without waiting');
+      resolve();
+    }, 15_000);
+    (t as { unref?: () => void }).unref?.();
+  })]));
   try {
     const { startAnnouncementService } = require('../announcement-service');
     startAnnouncementService();

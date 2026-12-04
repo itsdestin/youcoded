@@ -230,3 +230,16 @@ describe('every scroll area fades (the one scroll fade)', { timeout: CPU_BOUND_W
 function stripCssComments(css: string): string {
   return css.replace(/\/\*[\s\S]*?\*\//g, '');
 }
+
+// A hidden chat pane stays laid out, so its fades would keep running for nothing (styles/scroll-mask.css says what
+// was measured). WHY a source test: it ties a CSS selector to the attributes ChatView puts on a hidden pane, which no
+// rule can check across the two languages.
+describe('fades in a hidden chat pane are switched off', () => {
+  it('the stylesheet stops them, keyed on the attributes ChatView sets on a hidden pane', () => {
+    const css = readFileSync(join(SRC, 'styles', 'scroll-mask.css'), 'utf8');
+    expect(css).toMatch(/\[data-chat-session-id\]\[aria-hidden="true"\] :is\(\.scroll-mask, \.scroll-mask-x, \.scroll-mask-y\) \{ animation: none; \}/);
+    const chat = readFileSync(join(SRC, 'components', 'ChatView.tsx'), 'utf8');
+    expect(chat).toContain('data-chat-session-id={sessionId}');
+    expect(chat).toContain('aria-hidden={visible ? undefined : true}');
+  });
+});
