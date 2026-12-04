@@ -1481,6 +1481,8 @@ export class ChatStore {
   controlLog(chat: string): Promise<ControlEntry[]> { return this.exclusive(() => this.control.log(chat)); }
   /** Byte ranges of a chat's control log that could not be read and were skipped; the rest of the log is served (N2). Empty when clean. */
   controlDamage(chat: string): Promise<ControlDamage[]> { return this.exclusive(() => this.control.damage(chat)); }
+  /** Every chat that has a stored control entry (the control service tells peers which chats it holds). */
+  controlChats(): Promise<string[]> { return this.exclusive(() => this.control.chats()); }
   parkedControl(chat: string): Promise<ControlEntry[]> { return this.exclusive(() => this.control.parked(chat)); }
   appendControl(entry: ControlEntry): Promise<'ok' | 'parked' | 'duplicate'> {
     return this.exclusive(() => this.control.append(entry));
