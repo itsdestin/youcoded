@@ -161,6 +161,8 @@ export class MeshService {
   #joinState: { stage: string; sas?: string; done: boolean; failed?: string } = { stage: 'none', done: false };
   readonly #sync: RelaySyncState;
   #draining = false;
+  /** Roster changes between "queued for the relay" and "written to the log" (see drainRelay). */
+  #queueingEntry = 0;
   #drainAgain = false;
   #retryTimer: NodeJS.Timeout | null = null;
   #retryAttempt = 0;
@@ -555,12 +557,16 @@ export class MeshService {
   // ---------------------------------------------------------------- the relay queue (finding 1)
   /** Work off the entries the relay still owes an answer on, in log order. Safe to call any time; calls overlap into one run. */
   private async drainRelay(): Promise<void> {
+    // WHY: a roster change is queued for the relay BEFORE its entry is written (crash order). A drain that ran in between found an id with no entry, took it for
+    // "never reached the log" and dropped it, so the removal was never told to the relay (seen under load). The writer calls drain itself right after the write.
+    if (this.#queueingEntry > 0) return;
     if (this.#draining) { this.#drainAgain = true; return; }
     this.#draining = true;
     try {
       for (;;) {
         const id = this.#sync.pending[0];
         if (!id) break;
+        if (this.#queueingEntry > 0) break; // a run already in progress must stop too: the id at the head may be one whose entry is still being written (the writer drains right after)
         if (!this.#relay || this.#relay.state !== 'ready' || this.#stopped) break;
         const entry = this.roster.entryById(Buffer.from(id, 'hex'));
         if (!entry) { await this.#sync.settle(id, false); this.settled(id, 'refused'); continue; } // never reached the log: nothing to tell
@@ -826,8 +832,8 @@ export class MeshService {
     const entry = makeRemoveEntry(this.id, target, seenForNextEntry(this.roster.entries, this.id.deviceId), this.now());
     // Queue for the relay BEFORE the log write (a kill between the two leaves an id with no entry, which the queue drops), then write.
     const id = toHex(entry.id);
-    await this.#sync.enqueue(id);
-    await this.roster.append(entry);
+    this.#queueingEntry++;
+    try { await this.#sync.enqueue(id); await this.roster.append(entry); } finally { this.#queueingEntry--; }
     this.#settled.delete(id);
     this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay());
     // The new shared secret is made by whoever's turn it is (device-core.ts), not necessarily this device: nothing here waits on a bundle
@@ -846,8 +852,8 @@ export class MeshService {
     return this.serial(async () => {
       if (!this.inSet()) throw new Error('not in a set');
       const entry = makeRenameEntry(this.id, name, seenForNextEntry(this.roster.entries, this.id.deviceId), this.now());
-      await this.#sync.enqueue(toHex(entry.id));
-      await this.roster.append(entry);
+      this.#queueingEntry++;
+      try { await this.#sync.enqueue(toHex(entry.id)); await this.roster.append(entry); } finally { this.#queueingEntry--; }
       this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay());
       void this.publishRoster([entry]).catch((cause) => reportFailure({ what: 'send the updated device list to the other devices (it is offered again with the next change)', cause, where: 'mesh.roster' }));
       this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true));

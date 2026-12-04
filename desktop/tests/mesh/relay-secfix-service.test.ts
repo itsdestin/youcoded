@@ -6,11 +6,13 @@ import { MeshService } from '../../src/main/mesh/service';
 import { FakeRelay } from './fake-relay';
 import { tmp } from './helpers';
 
+const lines: string[] = [];
+const reset = (): void => { lines.length = 0; };
 const live: Array<{ stop(): Promise<void> }> = [];
 let relay: FakeRelay;
 afterEach(async () => { while (live.length) await live.pop()!.stop(); await relay?.close(); });
 const mk = async (name: string): Promise<MeshService> => {
-  const s = new MeshService({ userData: tmp(`sf-${name}-`), sealer: insecureTestSealer({ testMode: true }), testMode: true, relayUrl: relay.url, deviceName: name, platform: 'linux', log: () => undefined, relayBaseDelayMs: 20, genTakeoverMs: 150, headsEveryMs: 1000 });
+  const s = new MeshService({ userData: tmp(`sf-${name}-`), sealer: insecureTestSealer({ testMode: true }), testMode: true, relayUrl: relay.url, deviceName: name, platform: 'linux', log: (e, f) => { lines.push(name + ':' + e + JSON.stringify(f ?? {})); }, relayBaseDelayMs: 20, genTakeoverMs: 150, headsEveryMs: 1000 });
   await s.start(); live.push(s); return s;
 };
 const until = async (cond: () => boolean, what: string, ms = 8000): Promise<void> => {
@@ -58,6 +60,7 @@ describe('relay refuses a device the roster lists', () => {
 
 describe('the service sends only its own roster statements over its own connection', () => {
   it('pairing, rename and removal produce no signer-not-connection refusal', async () => {
+    reset();
     relay = await new FakeRelay().ready();
     const A = await mk('A'); const B = await mk('B');
     await A.createSet();
@@ -71,8 +74,9 @@ describe('the service sends only its own roster statements over its own connecti
     await B.renameSelf('B2');
     await A.renameSelf('A2');
     await until(() => relay.accepted.filter((a) => a.kind === 'rename').length >= 2, 'both renames reached the relay');
-    await A.removeDevice(B.status().deviceId);
-    await until(() => relay.accepted.some((a) => a.kind === 'remove'), 'the removal reached the relay');
+    const outcome = await A.removeDevice(B.status().deviceId);
+    try { await until(() => relay.accepted.some((a) => a.kind === 'remove'), 'the removal reached the relay'); }
+    catch (e) { throw new Error(`${(e as Error).message} outcome=${outcome} accepted=${JSON.stringify(relay.accepted.map((a) => a.kind))} pending=${A.status().relayPending} refusals=${JSON.stringify(A.status().relayRefusals)} removed=${JSON.stringify(A.status().removedDevices)} relayRoster=${JSON.stringify([...[...relay.rooms.values()][0].roster].map(([d, r]) => d.slice(0, 6) + ':' + r.removed))} ids=${A.status().deviceId.slice(0, 6)},${B.status().deviceId.slice(0, 6)} log=${lines.filter((l) => /^A:(relay|sync|refus|remov|DBG)/.test(l)).slice(-14).join(';')}`); }
     expect(relay.signerMismatches).toBe(0);
   });
 });
