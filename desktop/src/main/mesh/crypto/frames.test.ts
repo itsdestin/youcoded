@@ -165,7 +165,7 @@ describe('rejections (each path has a test)', () => {
 
 describe('replay window', () => {
   it('constants: the bounds and a 2^32 frame limit are the documented defaults', () => {
-    expect(DEFAULT_MAX_RANGES).toBe(4096);
+    expect(DEFAULT_MAX_RANGES).toBe(65_536);
     expect(DEFAULT_MAX_SESSIONS).toBe(10_000);
     expect(MAX_FRAMES_PER_SESSION).toBe(2 ** 32);
   });
