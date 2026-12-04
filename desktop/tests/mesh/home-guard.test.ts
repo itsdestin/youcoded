@@ -25,10 +25,13 @@ describe('no mesh test can write to the real home folder', () => {
       if (saved.USERPROFILE === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = saved.USERPROFILE;
     }
   });
+  // WHY boot-hook.ts is the one exception: it names Claude Code's chat folder (`~/.claude/projects`) for the chat feed, but only in test mode behind two environment variables, under the
+  // HOME of the process (a rig's throwaway home). Nothing else in the mesh may look at the home folder.
+  const ALLOWED = new Set(['boot-hook.ts']);
   it('the mesh code resolves no other path from the home folder', async () => {
     const fs = await import('node:fs'); const dir = nodePath.join(__dirname, '../../src/main/mesh');
     const hits: string[] = [];
-    const walk = (d: string): void => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = nodePath.join(d, e.name); if (e.isDirectory()) walk(f); else if (/\.ts$/.test(e.name) && !/\.test\.ts$/.test(e.name) && /os\.homedir\(|process\.env\.(HOME|USERPROFILE)\b|\.claude\b/.test(fs.readFileSync(f, 'utf8'))) hits.push(f); } };
+    const walk = (d: string): void => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = nodePath.join(d, e.name); if (e.isDirectory()) walk(f); else if (/\.ts$/.test(e.name) && !/\.test\.ts$/.test(e.name) && !ALLOWED.has(e.name) && /os\.homedir\(|process\.env\.(HOME|USERPROFILE)\b|\.claude\b/.test(fs.readFileSync(f, 'utf8'))) hits.push(f); } };
     walk(dir);
     expect(hits, 'mesh source files that look at the home folder or ~/.claude').toEqual([]);
   });
