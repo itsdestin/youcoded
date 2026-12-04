@@ -103,7 +103,7 @@ describe('rename, removal and pairing against a relay that follows ancestry', ()
     // nothing the relay was told contains a device name
     expect(JSON.stringify(relay.accepted)).not.toContain('Renamed');
     expect(await A.removeDevice(idOf(B))).toBe('done');
-    await until(() => B.status().relay === 'removed', 'B cut off at the relay');
+    await until(() => B.status().relay === 'removed' || B.status().relayRefusesListedDevice, 'B cut off at the relay (told "removed" if its roster already shows it, else the named refusal)');
   });
 
   it('entries the relay never heard of (renames written while it was unreachable) do not block a later pairing or removal', async () => {
@@ -286,7 +286,7 @@ describe('a set secret is taken only from a verified generation statement', () =
   it('POLICY (a decision for the product owner, deliberately NOT changed here): any member may remove any other, the first device included', async () => {
     const { A, B } = await trio();
     expect(await B.removeDevice(idOf(A))).toBe('done'); // B removes the set's creator
-    await until(() => A.status().relay === 'removed', 'A, the creator, is cut off');
+    await until(() => A.status().relay === 'removed' || A.status().relayRefusesListedDevice, 'A, the creator, is cut off (told "removed" if its roster already shows it, else the named refusal)');
     expect(B.status().removedDevices).toContain(idOf(A));
   });
 });

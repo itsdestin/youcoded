@@ -40,11 +40,7 @@ export class MeshRosterRejected extends Error {
  *  writes a handful of entries a year); a hostile member is bounded by its own per-device quota of 512 anyway. */
 export const REMOTE_OWN_ENTRIES_PER_HOUR = 120;
 const HOUR_MS = 3_600_000;
-/** How long after this device first learned of a removal it will still take the "other half" of a MUTUAL removal (white-hat review S1).
- *  WHY: A removes B and B removes A at the same moment, neither seeing the other. B's entry is then genuine, and it reaches us within moments of A's.
- *  But an entry a removed device signed with its OLD ancestry looks exactly the same however late it is handed over (nothing in it says when it was
- *  signed), so a stolen device could remove the device that removed it at any time. A genuine one arrives together with the removal; a late one is refused. */
-export const MUTUAL_REMOVAL_WINDOW_MS = 10 * 60_000;
+// WHY there is no time window any more: a removal by a device already shown removed is judged by the verifier alone (crypto/roster.ts DEFAULT_MUTUAL_RULE), a pure function of the entries, so every device ends with the same answer whatever the delivery order.
 
 const MAX_RECORD = 1 << 20; // far above any entry; stops a damaged length field from allocating gigabytes
 const checkOf = (len: Buffer, body: Buffer): Buffer => sha256(len, body).subarray(0, 4);
@@ -65,7 +61,6 @@ export class RosterStore {
   #ids = new Set<string>();
   readonly #byId = new Map<string, SignedEntry>();
   /** When THIS run first held each removal entry (hex id -> ms). Memory only: after a restart a removal's arrival time is unknown, which counts as long ago (strict). */
-  readonly #removalHeldAt = new Map<string, number>();
   #queue: Promise<unknown> = Promise.resolve();
   #opened = false;
   /** Bytes of a torn last record trimmed at load (0 on a clean file). Diagnostic and test evidence only. */
@@ -244,7 +239,6 @@ export class RosterStore {
       if (this.#ids.has(toHex(entry.id))) return 'duplicate';
       // prepare() checks one entry (its signature against the key of an `add` we hold, its place in the log); commit() adds it to the set
       // after the record is on disk, so memory never gets ahead of the file. A throw leaves both untouched.
-      this.refuseLateMutualRemoval(entry);
       const v = this.#v ?? new RosterVerifier(this.#mutual, this.#adopted);
       const commit = v.prepare(entry);
       // WHY here, after the signature checked (review N2): the allowance belongs to the member that DELIVERED the entry and is spent only by
@@ -265,7 +259,6 @@ export class RosterStore {
         if (fresh) await syncDir(path.dirname(this.file)); // a brand-new file's directory entry must survive too
       }
       commit();
-      if (entry.kind === 'remove') this.#removalHeldAt.set(toHex(entry.id), this.now());
       this.#v = v;
       this.#entries = [...this.#entries, entry];
       this.#ids.add(toHex(entry.id));
@@ -275,23 +268,6 @@ export class RosterStore {
     const p = this.#queue.then(run, run);
     this.#queue = p.catch(() => undefined); /* benign: p itself is returned, so its caller gets the failure; this copy only keeps one failed write from blocking the queue */
     return p;
-  }
-
-  /** White-hat review S1. A `remove` signed by a device we already show as removed, aimed at the very device that removed it, is the one shape that can still
-   *  count (the other half of a mutual removal). It is taken only when it arrives within MUTUAL_REMOVAL_WINDOW_MS of our learning that removal; later it is a
-   *  removed device reaching back to throw out its remover, and it is refused loudly (counted by device-core as invalid-bad-entry). Anything else a removed
-   *  signer writes is already void in the verifier and is not touched here. */
-  private refuseLateMutualRemoval(entry: SignedEntry): void {
-    if (entry.kind !== 'remove' || !this.#v) return;
-    const signer = toHex(entry.device);
-    if (!this.#v.removed.has(signer)) return;
-    const target = toHex((entry.body as { target?: Uint8Array } | null)?.target ?? new Uint8Array());
-    for (const rid of this.#v.removalsOf(signer)) {
-      const rem = this.#byId.get(rid);
-      if (!rem || toHex(rem.device) !== target) continue; // not the mutual shape: the verifier voids it anyway
-      const heldAt = this.#removalHeldAt.get(rid);
-      if (heldAt === undefined || this.now() - heldAt > MUTUAL_REMOVAL_WINDOW_MS) throw new MeshCryptoError('bad-entry', 'late-mutual-removal');
-    }
   }
 
   /** WHY (third review, finding 5): the allowance used to be spent by every entry a member handed over, relayed ones included, and the flag it set

@@ -15,7 +15,8 @@
 //        signed after seeing its own removal is void as well. So a removed member can never hand out further changes, and devices it admitted
 //        concurrently are not members (N7);
 //      - exception, MUTUAL removal (A removes B and B removes A, neither seeing the other): one swappable rule, `MutualRule`. Default 'both'
-//        (both removals stand, both devices are out, the security review's choice); 'first-admitted' (the earlier-admitted device stays).
+//        (both removals stand, both devices are out, the security review's choice); 'first-admitted' (the earlier-admitted device stays). The DEFAULT is now
+//        'first-admitted' (see DEFAULT_MUTUAL_RULE): exactly one of the two stands, the same on every device.
 //  * Which removals are effective is settled deterministically (compute()): removals are tried from the most senior signer down; one is taken
 //    when it stands on its own in the state that results, and one taken earlier is dropped if the new one voids it (its signer was removed by
 //    the new one without having seen it). This makes "A removes B while B removes C while C removes A" come out the same everywhere. If that
@@ -227,7 +228,13 @@ export const ROSTER_REMOVE_RESERVE = 64;
  *  decision, review N3 / gap G6). One swappable rule: 'both' (default, the security review's choice: both removals stand, both devices
  *  are out) or 'first-admitted' (the device admitted earlier survives; the later one is removed). Both variants are tested. */
 export type MutualRule = 'both' | 'first-admitted';
-export const DEFAULT_MUTUAL_RULE: MutualRule = 'both';
+/** DEFAULT (owner's round-15 note "confusing"; coordinator decision, wave 2): removals are FIRST-COME, matching the relay, and a set can never lose both of two devices that remove each other.
+ *  'first-admitted': of the two removals of a mutual pair, the one signed by the device admitted EARLIER (its `add` comes first in the entry order) stands; the other is void.
+ *  WHY this and not "the removal with the newer picture of the roster": nothing in an entry says when it was signed, and a thief can lengthen its own ancestry at will, so any
+ *  rule that rewards "newer" can be gamed; admission order cannot be forged. It is a pure function of the entries, so every device agrees whatever the delivery order.
+ *  Residual, stated plainly: a thief holding an EARLIER-admitted device (e.g. the first laptop) wins a mutual removal against a later-admitted remover. The relay still
+ *  refuses the thief's statement ('signer-removed'), so the other devices learn of the removal there; offline devices decide by this rule alone. */
+export const DEFAULT_MUTUAL_RULE: MutualRule = 'first-admitted';
 /** What happens to the devices a removed device admitted (third review, finding 2). OPEN PRODUCT DECISION; both variants are tested.
  *  'stay' (default, unchanged behaviour): they stay members until removed by hand (they may be honest: the owner's phone, paired through a laptop
  *  that was later lost). 'cascade': they are removed together with the device that added them (closes "ghosts outlive the removal"). */

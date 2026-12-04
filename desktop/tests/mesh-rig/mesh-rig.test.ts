@@ -212,9 +212,10 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
     const bId = (await status(devs.B)).deviceId;
     const bKeys = await keysOf(devs.B); // read BEFORE it is cut off, to prove the refusal below from the relay itself
     await devs.A.control!.post('/remove', { device: bId });
-    await until(async () => (await status(devs.B)).relay === 'removed', 'B told it was removed');
+    await until(async () => { const b = await status(devs.B); return b.relay === 'removed' || b.relayRefusesListedDevice === true; }, 'B told it was removed (or, its roster not yet showing it, shown the named refusal)');
     await until(async () => { const c = await status(devs.C); return c.removedDevices.includes(bId) && (c.currentGeneration ?? 1) !== 1; }, 'C knows of the removal and holds the new generation');
-    await expect(devs.B.control!.post('/send', { text: 'from the removed device' })).rejects.toThrow();
+    // B's own roster may not show its removal (the relay's close cannot carry it), so the send is not refused up front; it waits unsent. Never awaited: the checks below prove nobody receives it.
+    void devs.B.control!.post('/send', { text: 'from the removed device' }).catch(() => undefined /* benign: refused if B's roster did learn of the removal */);
     await devs.A.control!.post('/send', { text: notes[3] });
     await until(async () => (await inbox(devs.C)).includes(notes[3]), 'C gets the post-removal note');
     expect(await inbox(devs.B)).not.toContain(notes[3]);
@@ -253,7 +254,17 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
       expect(['signer-removed', 'bad-ancestry']).toContain(await put(bKeys.identity, 'remove', null, cKeys.identity.deviceId, anySeen));
       // A, a real member with a real history, is asked to re-add B: the relay's ban refuses it
       const seenA = seenForNextEntry(aRoster.entries, aKeys.identity.deviceId);
-      expect(await put(aKeys.identity, 'add', bKeys.identity.signKey, bKeys.identity.deviceId, seenA)).toBe('banned');
+      // carried over C's connection it is refused for what it is: another device's statement on someone else's connection (relay rule, wave 2)
+      expect(await put(aKeys.identity, 'add', bKeys.identity.signKey, bKeys.identity.deviceId, seenA)).toBe('signer-not-connection');
+      // over A's OWN connection the relay's ban refuses it
+      const own = new RelayClient({ url: relay.url, setId, identity: aKeys.identity, baseDelayMs: 50 });
+      own.start();
+      try {
+        await until(() => own.state === 'ready', 'A\'s own connection');
+        const entry = randomBytes(32); const at = Date.now();
+        const { sig } = signRosterStatement(aKeys.identity, { kind: 'add', room: setId, target: bKeys.identity.deviceId, targetKey: bKeys.identity.signKey, entry, seen: seenA, at });
+        expect(await own.rosterPut({ kind: 'add', signer: aKeys.identity.deviceId.toString('hex'), target: bKeys.identity.deviceId.toString('hex'), targetKey: bKeys.identity.signKey.toString('hex'), entry: entry.toString('hex'), seen: seenA.map((x) => x.toString('hex')), at, sig: sig.toString('hex') })).toBe('banned');
+      } finally { own.stop(); }
     } finally { carrier.stop(); }
     // and B itself still cannot sign in
     const probe = new RelayClient({ url: relay.url, setId, identity: bKeys.identity, baseDelayMs: 50 });
@@ -316,7 +327,7 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
     const rId = (await status(devs.R)).deviceId;
     const r = await devs.P.control!.post<any>('/remove', { device: rId });
     expect(r.outcome).toBe('done');
-    await until(async () => (await status(devs.R)).relay === 'removed', 'R cut off at the relay');
+    await until(async () => { const r = await status(devs.R); return r.relay === 'removed' || r.relayRefusesListedDevice === true; }, 'R cut off at the relay');
     expect((await status(devs.P)).removalsPending).toEqual([]);
     expect((await status(devs.P)).relayRefusals).toEqual({});
   }, 240_000);
@@ -331,7 +342,7 @@ describe.skipIf(!enabled || !avail.ok)('mesh rig: three jailed backends and the 
     expect((await status(devs.Q)).relay).toBe('ready'); // the relay has not been told: Q is not cut off yet
     await killDevice(devs.P); // between the steps: the entry is in the log, the new secret saved, nothing reached the relay
     await startDevice(devs.P, opts.P);
-    await until(async () => (await status(devs.Q)).relay === 'removed', 'Q cut off after the restart', 40_000);
+    await until(async () => { const q = await status(devs.Q); return q.relay === 'removed' || q.relayRefusesListedDevice === true; }, 'Q cut off after the restart', 40_000);
     await until(async () => { const s = await status(devs.P); return s.removalsPending.length === 0 && s.relayPending === 0 && (s.currentGeneration ?? 1) !== 1; }, 'P finished the removal and holds the new generation', 40_000);
     await until(async () => { const t = await status(devs.T); return t.removedDevices.includes(qId) && (t.currentGeneration ?? 1) !== 1; }, 'T learned of the removal and holds the new generation', 40_000);
     // and the survivors still talk to each other under the new generation

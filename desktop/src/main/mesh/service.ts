@@ -127,6 +127,8 @@ export interface MeshStatus {
   relayPending: number;
   /** Whether the relay is storing frames for this set (its per-set switch): true/false as the relay last said, null before it has said or with no relay. */
   holding: boolean | null;
+  /** True while the relay refuses this device although its own device list still shows it as a member (it keeps retrying; nothing is treated as removal). */
+  relayRefusesListedDevice: boolean;
   relayRefusals: Record<string, number>;
   /** Members judged to be flooding the roster (entries ignored), roster entries refused by reason, and entries still allowed in the log. */
   flaggedDevices: string[];
@@ -178,6 +180,8 @@ export class MeshService {
   #offline = false;
   #doorbells = 0;
   #removed = false;
+  /** The relay refuses this device although its own roster lists it (see the `refused-while-listed` handler). */
+  #relayRefusesMe = false;
   #stopped = false;
   /** The replicator and its store: both are created only by `startReplicator`, only in test mode with its own flag. */
   #rep: import('./replicator').Replicator | null = null;
@@ -247,7 +251,13 @@ export class MeshService {
       this.#relay = new RelayClient({
         url: this.o.relayUrl, setId, identity: this.id, createSet: !!isGenesis, log: this.o.log,
         baseDelayMs: this.o.relayBaseDelayMs,
+        // WHY: the relay closing the door on a device this roster still lists is NOT proof of removal (the relay's own list may be wrong); the client then reports
+        // 'refused-while-listed' and retries instead of going quiet for good. Only this device's own VERIFIED roster counts (listed and not removed).
+        rosterListsMe: () => this.roster.activeDevices().some((d) => d.deviceId.equals(this.id.deviceId)) && !this.roster.isRemoved(this.id.deviceId),
       });
+      // Loud and named in status(); cleared when the relay lets this device in again. NEVER sets #removed: only a removal in the roster does.
+      this.#relay.on('refused-while-listed', () => { this.#relayRefusesMe = true; this.o.log('relay-refuses-listed-device'); });
+      this.#relay.on('ready', () => { this.#relayRefusesMe = false; });
       // A removed device learns it here: nothing more is sent, and the screen (later) says so.
       // WHY the link is stopped too: its queued frames would otherwise wait forever for a connection that will never return.
       this.#relay.on('removed', () => { this.#removed = true; this.#link?.stop(); this.o.log('removed-from-set'); });
@@ -901,6 +911,7 @@ export class MeshService {
       removalsPending: this.removalsPending(),
       relayPending: this.#sync.pending.length,
       holding: this.#relay?.holding ?? null,
+      relayRefusesListedDevice: this.#relayRefusesMe,
       relayRefusals: Object.fromEntries(this.#refusals),
       flaggedDevices: [...this.roster.flagged],
       rosterRejected: Object.fromEntries(this.#rosterRejected),

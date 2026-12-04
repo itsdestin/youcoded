@@ -427,12 +427,14 @@ describe('roster state is a function of the SET of entries (convergence by const
       }
     }
   });
-  it('mutual removal: both are out by default; with the other rule the earlier-admitted device stays', () => {
+  it('mutual removal: the legacy both-out rule puts both out; the DEFAULT (first-admitted) leaves exactly the earlier-admitted device', () => {
     const both = verifyRosterLog([g, addB, addC, rBA, rAB], 'both');
     expect(both.removed.has(hex(A.deviceId)) && both.removed.has(hex(B.deviceId))).toBe(true);
     const first = verifyRosterLog([g, addB, addC, rBA, rAB], 'first-admitted');
     expect(first.removed.has(hex(B.deviceId))).toBe(true);
     expect(first.removed.has(hex(A.deviceId))).toBe(false);
+    const dflt = verifyRosterLog([g, addB, addC, rBA, rAB]);
+    expect(dflt.removed.has(hex(B.deviceId)) && !dflt.removed.has(hex(A.deviceId))).toBe(true);
   });
   it('a ghost admitted by a member at the moment it is removed is not a member', () => {
     const v = verifyRosterLog([g, addB, addC, ghost, rAC]);

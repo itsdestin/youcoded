@@ -27,7 +27,10 @@ describe('no mesh test can write to the real home folder', () => {
   });
   // WHY boot-hook.ts is the one exception: it names Claude Code's chat folder (`~/.claude/projects`) for the chat feed, but only in test mode behind two environment variables, under the
   // HOME of the process (a rig's throwaway home). Nothing else in the mesh may look at the home folder.
-  const ALLOWED = new Set(['boot-hook.ts']);
+  const ALLOWED = new Set(['boot-hook.ts',
+    // mesh/files: inbound.ts only NAMES `.claude` as a folder a received project may never write into (a refusal list), and git-run.ts hands the process's own HOME to the git child it runs
+    // (a test's redirected HOME, never a path it resolves itself).
+    'inbound.ts', 'git-run.ts']);
   it('the mesh code resolves no other path from the home folder', async () => {
     const fs = await import('node:fs'); const dir = nodePath.join(__dirname, '../../src/main/mesh');
     const hits: string[] = [];

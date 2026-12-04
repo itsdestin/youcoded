@@ -10,6 +10,7 @@ import { verifySig, type DeviceIdentity } from '../../src/main/mesh/crypto/ident
 import type { RelayClient } from '../../src/main/mesh/relay-client';
 import { randomBytes } from 'crypto';
 import { deviceIdFor, setIdFor } from '../../src/main/mesh/crypto/identity';
+import { isControlGroup } from '../../src/shared/mesh-protocol';
 import {
   CLOSE_AUTH_FAILED, CLOSE_DEVICE_REMOVED, CLOSE_VERSION_REFUSED, MESH_MAX_VERSION_FOR_TESTS,
   packMessage, unpackMessage,
@@ -39,6 +40,17 @@ export class FakeRelay {
   /** The relay's per-set holding switch. */
   holdingOn = true;
   audOverride: string | null = null;
+  /** Device ids (hex) removed before an idle erase: the real relay carries them over so a removed device's key cannot re-create the room (F-2). */
+  readonly banned = new Set<string>();
+  /** Roster statements refused because their signer was not the connection's own device (the service must never cause one). */
+  signerMismatches = 0;
+  /** Test helper: the relay erased an idle room. The room is empty again, but removed devices stay banned from starting it. */
+  idleErase(room: string): void {
+    const r = this.rooms.get(room); if (!r) return;
+    for (const [d, row] of r.roster) if (row.removed) this.banned.add(d);
+    for (const c of this.conns) if (c.room === room) c.ws.close(4010, 'set erased');
+    this.rooms.delete(room);
+  }
   constructor() {
     this.wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
     this.wss.on('connection', (ws, req) => this.onConnection(ws, req.url ?? '', req.headers.host ?? ''));
@@ -120,7 +132,7 @@ export class FakeRelay {
     if (c.dev === null) {
       if (h.op !== 'auth') return c.ws.close(4001, 'auth first');
       if (this.failAuth > 0) { this.failAuth--; return c.ws.close(CLOSE_AUTH_FAILED, 'refused'); }
-      if (room.roster.size === 0 && typeof h.signKey === 'string') {
+      if (room.roster.size === 0 && typeof h.signKey === 'string' && !this.banned.has(h.dev)) {
         const key = Buffer.from(h.signKey, 'hex');
         if (setIdFor(key).toString('hex') === c.room && deviceIdFor(key).toString('hex') === h.dev) room.roster.set(h.dev, { signKey: key, removed: false });
       }
@@ -146,6 +158,8 @@ export class FakeRelay {
       }
       case 'hold': {
         if (!this.holdingOn) return this.send(c, { op: 'refused', ...id, reason: 'relay-off' });
+        // the relay fixes a group's retention class by its name: a chat line in a control group is refused (relay-room.ts hold)
+        if (isControlGroup(h.g) && h.line === true) return this.send(c, { op: 'refused', ...id, reason: 'control-group' });
         if (h.from !== c.dev) return this.send(c, { op: 'refused', ...id, reason: 'forged-sender' });
         const key = `${c.dev}/${h.session}`;
         if (h.n <= (room.lastN.get(key) ?? 0)) return this.send(c, { op: 'duplicate', ...id, g: h.g, n: h.n });
@@ -164,6 +178,11 @@ export class FakeRelay {
         for (const f of list) this.send(c, { op: 'frame', ...id, g: h.g, seq: f.seq, w: f.w ?? null }, f.bytes);
         return this.send(c, { op: 'frames-end', ...id, g: h.g, more: false, last: list.at(-1)?.seq ?? h.seq, empty: list.length === 0 });
       }
+      case 'drop-group':
+        // control groups (the roster) are never dropped: any member could empty the removal bundles an offline device still needs (white-hat S5)
+        if (isControlGroup(h.g)) return this.send(c, { op: 'refused', ...id, reason: 'control-group' });
+        room.groups.delete(h.g);
+        return this.send(c, { op: 'ok', ...id });
       case 'received': return this.send(c, { op: 'ok', ...id });
       case 'presence': return this.send(c, { op: 'presence-result', ...id, devices: [...new Set([...this.conns].filter((o) => o.dev && o.room === c.room).map((o) => o.dev as string))] });
       case 'pass':
@@ -172,6 +191,8 @@ export class FakeRelay {
       case 'roster-put': {
         const signer = room.roster.get(h.signer);
         if (!signer || signer.removed) return this.send(c, { op: 'refused', ...id, reason: signer ? 'signer-removed' : 'not-a-member' });
+        // the signer must be THIS connection's own device (relay-room.ts rosterPut): nobody forwards another device's statement over their own connection
+        if (h.signer !== c.dev) { this.signerMismatches++; return this.send(c, { op: 'refused', ...id, reason: 'signer-not-connection' }); }
         const st = { kind: h.kind, room: Buffer.from(c.room, 'hex'), signer: Buffer.from(h.signer, 'hex'), target: Buffer.from(h.target, 'hex'), targetKey: h.targetKey ? Buffer.from(h.targetKey, 'hex') : null, entry: Buffer.from(h.entry, 'hex'), seen: (h.seen as string[]).map((x) => Buffer.from(x, 'hex')), at: h.at };
         if (!verifySig(signer.signKey, rosterStatementMessage(st), Buffer.from(h.sig, 'hex'))) return this.send(c, { op: 'refused', ...id, reason: 'bad-signature' });
         if (this.rosterPutRefusal) return this.send(c, { op: 'refused', ...id, reason: this.rosterPutRefusal });
