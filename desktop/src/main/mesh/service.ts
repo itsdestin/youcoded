@@ -110,6 +110,10 @@ export interface MeshServiceOptions {
   appVersion?: string;
   /** Project files over the mesh (mesh/files). Passed ONLY by boot-hook.ts in test mode; it also needs `env.YOUCODED_MESH_FILES === '1'` and the replicator flag, so nothing exists otherwise. */
   files?: { env: NodeJS.ProcessEnv };
+  /** SUPER-HOST ROLE (design 2.5 / 5.10), default OFF. This device is one of the owner's always-on computers: it keeps EVERY chat of the set (no eviction: the only
+   *  storage policy that exists is keep-everything), follows every group and serves catch-up to the others while they sleep. It is an ordinary roster device, not a fork:
+   *  the flag changes only (1) start() REFUSES when the chat store is not running, so a "keeper" can never quietly hold nothing, and (2) status().keeper says so. */
+  keeper?: boolean;
   /** The same-wifi direct path (mesh/direct). Passed ONLY by boot-hook.ts in test mode; the fence inside startDirect() still needs `env.YOUCODED_MESH_DIRECT === '1'`, so nothing opens a socket otherwise. */
   direct?: { env: NodeJS.ProcessEnv; /** TESTS ONLY: allow 127.x */ allowLoopback?: boolean; port?: number; discovery?: Discovery | null; bindHosts?: string[] };
 }
@@ -159,6 +163,8 @@ export interface MeshStatus {
   rosterGaps: number;
   /** How many doorbells the relay has rung on this device (each makes the link fetch). The rig asserts catch-up is bell-driven. */
   doorbells: number;
+  /** This device runs as a super-host (the `keeper` option). */
+  keeper: boolean;
 }
 
 // WHY these relay answers are retried and the rest are not: a rate limit or a network trouble passes, a refusal such as `banned` or
@@ -239,6 +245,8 @@ export class MeshService {
 
   /** Create the folder, load (or, on first enable, create) the identity, load the roster, and go live if already in a set. */
   async start(): Promise<void> {
+    // WHY before anything is created: a keeper without the chat store would pass for a keeper in the roster of an owner who trusts it to hold every chat while the laptop sleeps. Loud and named, nothing written.
+    if (this.o.keeper && !(this.o.testMode && this.o.replicator)) { this.o.log('keeper-refused', { reason: 'no-chat-store' }); throw new Error('keeper-needs-chat-store'); }
     await ensureDir(this.dir);
     this.#k = await this.keys.loadOrCreate();
     await this.roster.load();
@@ -1091,6 +1099,7 @@ export class MeshService {
       unconfirmedJoins: this.#sync.joins.map((j) => j.dev),
       rosterGaps: this.#rosterGaps,
       doorbells: this.#doorbells,
+      keeper: this.o.keeper === true,
     };
   }
 }

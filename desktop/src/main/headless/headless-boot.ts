@@ -54,6 +54,7 @@ import { startSocial } from '../social-handlers';
 import { initArcadeOps } from '../arcade-handlers';
 import { startDailyHeartbeat, setAndroidId } from '../analytics-service';
 import { markBackendAsPhone } from '../device-noun';
+import { hostOs } from './host-os';
 import { safeStorage } from 'electron';
 import { hostSecretStoreBackend } from './electron-headless';
 import type { Platform } from '../platform';
@@ -137,10 +138,11 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
   // only ever runs inside the Android app, which checked in as "desktop" from
   // 1.3.1 to 1.3.3 and minted a new random ID on every reinstall. The ID is
   // read once and removed so programs this backend starts never inherit it.
-  markBackendAsPhone(); // WHY: so backend messages say "phone", not "this computer" (device-noun.ts)
+  if (hostOs() !== 'linux') markBackendAsPhone(); // WHY: so backend messages say "phone", not "this computer" (device-noun.ts)
   setAndroidId(process.env.YOUCODED_ANDROID_ID);
   delete process.env.YOUCODED_ANDROID_ID;
-  startDailyHeartbeat({ platform: 'android' });
+  // WHY not for a super-host: it would check in as a phone; a desktop super-host sends no usage ping of its own until the owner decides what it should say.
+  if (hostOs() !== 'linux') startDailyHeartbeat({ platform: 'android' });
   let firstRunManager: FirstRunManager | undefined;
   try {
     if (FirstRunManager.isFirstRun()) firstRunManager = new FirstRunManager();
@@ -324,7 +326,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
     .catch((e) => log('ERROR', 'Headless', 'SyncSpaces start failed', { error: String(e) }));
   try {
     const pr = getManagedRoots()?.personalRoot;
-    if (pr && machineIdentity) void upsertSelf(pr, { id: machineIdentity.id, platform: 'android' /* WHY: process.platform is the bundled Linux's "linux"; this backend only runs on phones */ }).catch(() => {});
+    if (pr && machineIdentity) void upsertSelf(pr, { id: machineIdentity.id, platform: hostOs() /* WHY: process.platform is the bundled Linux's "linux" on a phone; the answer comes from host-os.ts (phone unless the super-host launcher says linux) */ }).catch(() => {});
     if (pr) sweepLegacyLeaseDir(pr);
   } catch { /* sync not configured */ }
   void startConversationStore({ pauseSweeps: true })
@@ -337,7 +339,7 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
   // Mesh ("Chats on every device"), SWITCHED OFF: one guarded call. Off by default it reads one optional file and does nothing else;
   // the wiring lives in mesh/boot-hook.ts because this file has a line budget. The phone's backend reports itself as 'android', or 'ios' when the iPhone host says so (YOUCODED_HOST_OS), so an iPhone is not listed as an Android phone.
   // WHY not awaited (Mesh-off regression review C1): with the switch off this is one tiny file read, but the phone's door must never wait on it; shutdown stops it once it has started.
-  const meshStarting = import('../mesh/boot-hook').then((m) => m.startMeshIfEnabled({ userData, safeStorage, packaged: false, platform: process.env.YOUCODED_HOST_OS === 'ios' ? 'ios' : 'android', secretStoreBackend: () => hostSecretStoreBackend() })).catch((cause) => { reportFailure({ what: 'start Mesh', cause, where: 'mesh.start' }); return null; });
+  const meshStarting = import('../mesh/boot-hook').then((m) => m.startMeshIfEnabled({ userData, safeStorage, packaged: false, platform: hostOs(), secretStoreBackend: () => hostSecretStoreBackend() })).catch((cause) => { reportFailure({ what: 'start Mesh', cause, where: 'mesh.start' }); return null; });
 
   // Last: open the door. The app waits for this line before it loads its page.
   await remoteServer.start();
