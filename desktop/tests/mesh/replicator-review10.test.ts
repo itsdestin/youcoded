@@ -99,15 +99,18 @@ describe('the answers kept for later', () => {
     for (let i = 0; i < 14; i++) { await world.clock.advance(1_000); await world.settle(300_000, 15, 3); }
     const o = ops(world); expect(o.pass ?? 0, 'the announcement went out').toBeGreaterThanOrEqual(1); expect(o.hold ?? 0, 'the lines went out').toBeGreaterThanOrEqual(1);
   }, 600_000);
-  it('the table is bounded in all and per asker: with limits of 4 and 3, three asks from one device and two from another are kept and the rest refused by name', async () => {
+  it('the table is bounded in all and per asker: with limits of 4 and 3, six asks from one device keep three (its cap), and a second device then keeps one more (the table was full at four)', async () => {
     w = await repWorld(['A', 'X', 'Y'], { discoveryMs: 600_000, serveQueueLimits: { total: 4, perPeer: 3 } }); const world = w;
     await world.settle(300_000, 15, 3); world.devs.X.rep.stop(); world.devs.Y.rep.stop(); spendAll(world, 'A');
     for (let i = 0; i < 6; i++) askOf(world, 'X', randomBytes(32), true);
+    await world.settle(300_000, 15, 3);
+    expect(world.devs.A.rep.counters()['answer-delayed'] ?? 0, 'kept from X: its cap, not the table\'s').toBe(3);
+    expect(world.devs.A.rep.counters()['answer-delay-full'] ?? 0, 'refused from X').toBe(3);
     for (let i = 0; i < 6; i++) askOf(world, 'Y', randomBytes(32), true);
     await world.settle(300_000, 15, 3);
     const c = world.devs.A.rep.counters();
-    expect(c['answer-delayed'] ?? 0, 'kept: three from X (its cap), one from Y (the table was full at four)').toBe(4);
-    expect(c['answer-delay-full'] ?? 0, 'refused: the rest').toBe(8);
+    expect(c['answer-delayed'] ?? 0, 'kept in all: three from X, one from Y (the table was full at four)').toBe(4);
+    expect(c['answer-delay-full'] ?? 0, 'refused in all').toBe(8);
   }, 600_000);
   it('answers kept for later are forgotten when the device stops: nothing is sent after the stop even when there is room', async () => {
     w = await repWorld(['A', 'X'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r10-stop');
