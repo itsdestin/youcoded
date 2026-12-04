@@ -64,7 +64,8 @@ export class Inbox {
 
   private async assemble(sender: string, k: string, c: ChunkBody): Promise<Assembled> {
     const out = path.join(this.dir, `${k}.bundle`);
-    const tmp = `${out}.tmp`;
+    // WHY the pid: two processes sharing a folder must not write one temp path (repo invariant atomic-tmp-name-per-process)
+    const tmp = `${out}.${process.pid}.tmp`;
     const h = createHash('sha256');
     let size = 0;
     const fh = await fs.promises.open(tmp, 'w', 0o600);

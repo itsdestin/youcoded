@@ -10,7 +10,6 @@
 //   4. The engine's existing timers then call push()/pull(), which run one `pump` (snapshot, import, merge, send). Wait about 2 s after the last edit.
 //   5. Show `FilesEvent`s (refused, held, diverged, unsafe-outgoing...) to the user; `p.status()` lists what is waiting, `p.approve(tip)` / `p.decline(tip)`
 //      answer a held update after the unlock prompt.
-export { MeshFilesTransport, type FilesTransportOptions, type RegisterOptions } from './transport';
-export { MeshProject, type FilesEvent, type FilesLink, type PumpResult, type ProjectOptions } from './project';
-export { scanTree, parseLsTree, neverSyncRule, execRule, unsafeNameReason, NEVER_SYNC_INBOUND, EXEC_RULES } from './inbound';
+export { MeshFilesTransport } from './transport';
+export { MeshProject } from './project';
 export { KIND_TIP, KIND_CHUNK, FILES_KINDS } from './wire';

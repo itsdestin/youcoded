@@ -140,7 +140,7 @@ export async function installedGitVersion(): Promise<[number, number, number] | 
  *  sent the files. Without it a crafted `.gitattributes` could name a `filter`, `diff` or `merge` driver; git runs such a driver only if the
  *  repository's own config defines it (a config this app guards, repo-trust.ts), but one line here removes the whole class. `-text` is what
  *  GitTransport already writes (byte-faithful files). */
-export const HARDENED_ATTRIBUTES = '* -text -filter -diff -merge -ident -working-tree-encoding\n';
+const HARDENED_ATTRIBUTES = '* -text -filter -diff -merge -ident -working-tree-encoding\n';
 export async function writeHardenedAttributes(gitDir: string): Promise<void> {
   const fs = await import('fs');
   await fs.promises.mkdir(path.join(gitDir, 'info'), { recursive: true });

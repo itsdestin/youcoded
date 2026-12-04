@@ -1,6 +1,6 @@
 // Fixes for the white-hat review of the device layer (docs/active/reviews/2026-12-04-mesh-device-relay-security-review-whitehat.md).
 // Each test below is the reviewer's attack, copied in; it FAILED on the code before the fix.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { FrameReceiver, FrameSender } from '../../src/main/mesh/crypto/frames';
 import { generateIdentity, setIdFor, type DeviceIdentity } from '../../src/main/mesh/crypto/identity';
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
@@ -155,9 +155,8 @@ describe('S4: a relay "removed" close on a device its own roster still lists is 
       cb.on('removed', () => { removed = true; });
       cb.on('refused-while-listed', () => { named++; });
       expect(await putRoster(ca, a, room, 'remove', b)).toBe('ok'); // a member evicts it at the relay; its own roster says nothing of the sort
-      await sleep(300);
+      await vi.waitFor(() => expect(named).toBeGreaterThanOrEqual(2)); // it kept trying (the proof that the refusal arrived, and was named, more than once)
       expect(removed).toBe(false);
-      expect(named).toBeGreaterThanOrEqual(2); // it kept trying
       expect(cb.state).not.toBe('removed');
       expect(logs).toContain('refused-while-listed');
     } finally { ca.stop(); cb.stop(); await relay.close(); }

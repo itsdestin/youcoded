@@ -782,4 +782,3 @@ export class MeshProject {
   resetCaches(): void { this.hist.reset(); this.scanCache.clear(); this.ownScan.clear(); this.viewHead = undefined; this.emptyTreeMade = false; this.published = null; this.mrSig = ''; }
 }
 
-export { CarrierGitError };

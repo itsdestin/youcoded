@@ -16,15 +16,15 @@
 //   (kept, not refused) never-sync paths are DROPPED (stay in history, never written) and "executes" paths are HELD for confirmation: see classify().
 import { DEFAULT_IGNORES, MAX_SYNC_FILE_BYTES, isNeverSyncPath } from '../../sync-spaces/guards';
 
-export type IssueCode = 'unsafe-name' | 'link' | 'too-big' | 'too-many' | 'too-deep' | 'collision';
+type IssueCode = 'unsafe-name' | 'link' | 'too-big' | 'too-many' | 'too-deep' | 'collision';
 export interface Issue { code: IssueCode; path: string; detail: string }
 
 /** One entry of `git ls-tree -r -l`. */
 export interface TreeEntry { mode: string; type: string; oid: string; size: number | null; path: string }
 
-export const MAX_TREE_ENTRIES = 250_000;
-export const MAX_TREE_DEPTH = 64;
-export const MAX_PATH_BYTES = 1024;
+const MAX_TREE_ENTRIES = 250_000;
+const MAX_TREE_DEPTH = 64;
+const MAX_PATH_BYTES = 1024;
 
 // ---- names -----------------------------------------------------------------------------------------------------------------
 
@@ -85,7 +85,7 @@ export interface NeverSyncRule {
 
 /** Versioned, one test per entry (design 5.7: "documented as a versioned file with a test per entry"). Matching is case-insensitive and
  *  Unicode-normalised, and also sees through a conflict-copy suffix ("x.env (from A, 2026-01-01)"). */
-export const NEVER_SYNC_VERSION = 1;
+const NEVER_SYNC_VERSION = 1;
 export const NEVER_SYNC_INBOUND: readonly NeverSyncRule[] = [
   // the list outgoing staging already applies (guards.ts NEVER_SYNC)
   { id: 'env', kind: 'name', pattern: '.env', sample: 'app/.env' },

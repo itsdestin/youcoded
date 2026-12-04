@@ -234,6 +234,7 @@ describe('settings.json has one reader and one writer', () => {
     'claude-settings.ts': 'the module itself',
     'sync-service.ts': 'copies the file into the sync space by path — never parses or edits it',
     'sync-state.ts': 'checks whether the file exists by path',
+    'mesh/files/inbound.ts': 'names `.claude/settings.json` as a path a received project may never write (a refusal list and its sample string) — never reads or parses it',
     'harness/tools/protected-config.ts': 'lists the path so the assistant must ask before changing it — never reads or parses it',
   };
   // WHY the look-behind: only Claude's own file, named exactly "settings.json". Other stores whose

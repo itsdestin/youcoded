@@ -25,7 +25,7 @@ export const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const SHA = /^[0-9a-f]{40}$/;
 
 export interface Ent { mode: string; oid: string }
-export const MESH_AUTHOR = { GIT_AUTHOR_NAME: 'YouCoded Mesh', GIT_AUTHOR_EMAIL: 'mesh@youcoded.invalid', GIT_COMMITTER_NAME: 'YouCoded Mesh', GIT_COMMITTER_EMAIL: 'mesh@youcoded.invalid' };
+const MESH_AUTHOR = { GIT_AUTHOR_NAME: 'YouCoded Mesh', GIT_AUTHOR_EMAIL: 'mesh@youcoded.invalid', GIT_COMMITTER_NAME: 'YouCoded Mesh', GIT_COMMITTER_EMAIL: 'mesh@youcoded.invalid' };
 
 /** A merge's outcome: the commit and the conflict copies it created (relative paths). */
 export interface MergeOutcome { id: string; copies: string[]; events: string[] }
@@ -35,14 +35,14 @@ export interface MergeOutcome { id: string; copies: string[]; events: string[] }
 /** WHY from the commit and not from "who delivered it": every device must name a copy identically, so the name can only come from data
  *  inside the commit. Raw commit text is never used as it is (threat model G-8): the device name is cut out of the author line, reduced
  *  to letters, digits and a few marks, capped at 40 characters; the date is formatted from a validated UTC number. */
-export function copyLabelFromAuthor(author: string): string {
+function copyLabelFromAuthor(author: string): string {
   const m = /^YouCoded Sync \((.*)\)$/s.exec(author);
   const raw = (m ? m[1] : author).normalize('NFC');
   // parentheses are removed because the copy-suffix pattern relies on "(from X, date)" having none inside
   const s = raw.replace(/[^\p{L}\p{N} _.-]/gu, '_').replace(/^[. ]+/, '').slice(0, 40).trim();
   return s || 'device';
 }
-export function validDate(at: number): Date {
+function validDate(at: number): Date {
   // 2000-01-01 .. 2100-01-01; anything else is shown as the epoch, so a forged timestamp cannot produce an odd name
   return new Date(Number.isInteger(at) && at >= 946_684_800 && at <= 4_102_444_800 ? at * 1000 : 0);
 }
