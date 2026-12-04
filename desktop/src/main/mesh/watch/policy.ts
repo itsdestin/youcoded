@@ -4,6 +4,7 @@
 //   2. WATCHER_LIMITS - what a device that is only watching cannot do (the phone's limits, on a computer too).
 //   3. peer context   - who a peer is when the host serves its call.
 import type { Capabilities } from '../../../shared/capabilities';
+import { capabilitiesForChat, type ChatCapabilities } from '../../../shared/watch-limits';
 import { isClaudeControlRequest } from '../../../shared/claude-control-types';
 
 // ---------------------------------------------------------------- 1. what a peer may call
@@ -52,25 +53,9 @@ export function checkPeerCall(channel: string, payload: unknown): PeerVerdict {
 }
 
 // ---------------------------------------------------------------- 2. what a watcher cannot do
-/** THE list (design 2.1). Each key is a feature a chat's capabilities switch off while this device only watches. `label` fills the one sentence. */
-export const WATCHER_LIMITS = [
-  { key: 'assistantBrowser', label: 'The assistant browser' },
-  { key: 'office', label: 'Office documents' },
-  { key: 'imagePaste', label: 'Pasting images' },
-  { key: 'fileDrop', label: 'Dragging files in' },
-] as const;
-export type LimitKey = (typeof WATCHER_LIMITS)[number]['key'];
-
-/** The sentence the owner decided (2.1): "X is not currently supported from a remote client." */
-export const limitSentence = (key: LimitKey): string => `${WATCHER_LIMITS.find((l) => l.key === key)?.label ?? key} is not currently supported from a remote client.`;
-
-/** Per-chat capabilities: the window's own set, minus the limits when the chat is hosted elsewhere. `typeHere` is false when the host has not
- *  allowed other devices to type (S-6 / P-7) or the host is not reachable. */
-export type ChatCapabilities = Capabilities & { office: boolean; imagePaste: boolean; fileDrop: boolean; typeHere: boolean };
-export function capabilitiesForChat(windowCaps: Capabilities, own: { office: boolean; imagePaste: boolean; fileDrop: boolean }, state: { hostedHere: boolean; typeHere?: boolean }): ChatCapabilities {
-  if (state.hostedHere) return { ...windowCaps, ...own, typeHere: true };
-  return { ...windowCaps, assistantBrowser: false, office: false, imagePaste: false, fileDrop: false, typeHere: state.typeHere ?? true };
-}
+// WHY these live in shared/watch-limits.ts now: the renderer asks the same question ("what can this chat do from here?") and must not import from main/. Re-exported so the
+// mesh code and its tests keep one import path.
+export { WATCHER_LIMITS, limitSentence, capabilitiesForChat, type LimitKey, type ChatCapabilities } from '../../../shared/watch-limits';
 
 /** A tiny store so screens can follow a chat's capabilities (design 5.5 requirement 3: a subscription, shaped for useSyncExternalStore). */
 export class ChatCapabilityStore {

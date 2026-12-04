@@ -361,6 +361,8 @@ export const IPC = {
   // Computer windows only: a phone's terminal copy is not read for cards, it draws the host's.
   // Push to ONE window: its fill never completed (the hold expired), so it must fill that conversation again (R5-2 review fix).
   SESSION_REFILL: 'session:refill',
+  // Mesh watching (main -> a window that shows a chat running on another device): that chat's connection state, as data. Nothing draws it yet. Never sent to a phone.
+  SESSION_WATCH_STATE: 'session:watch-state',
   // The asks still open in a session, replayed at the end of every fill (a push in the answer's `after`, never sent by itself).
   HOOK_REPLAY_COMPLETE: 'hook:replay-complete',
   SESSION_DETACH_START: 'session:detach-start',
@@ -1074,6 +1076,8 @@ interface SessionBridge {
   play(pushes: Array<{ type: string; payload: unknown }>): void;
   /** The computer asks this screen to fill a conversation again (its first fill never completed). */
   onRefill(cb: (sessionId: string) => void): () => void;
+  /** Mesh watching: the connection state of a chat this window shows but another device runs (connecting / live / host-offline / ...). Data only. */
+  onWatchState(cb: (e: { sessionId: string; hostDevice: string; version: string; state: string; typingRefused: boolean }) => void): () => void;
   destroy(sessionId: string): Promise<boolean>;
   list(): Promise<any[]>;
   /** False on a remote client whose connection is down; always true on desktop. */

@@ -101,6 +101,7 @@ export class SessionProxy {
   readonly #listeners = new Set<ProxyListener>();
   #state: ProxyState = 'connecting';
   #hostEntry: string | null = null;
+  #hostSessionId: string | undefined;
   #bootId: string | null = null;
   #lastBeat = 0;
   #lastBeatAt = 0;
@@ -123,6 +124,8 @@ export class SessionProxy {
   }
   get state(): ProxyState { return this.#state; }
   get hostEntry(): string | null { return this.#hostEntry; }
+  /** The host app's own session id for this chat, learned from the first fill (undefined before it). */
+  get hostSessionId(): string | undefined { return this.#hostSessionId; }
   subscribe(l: ProxyListener): () => void { this.#listeners.add(l); return () => { this.#listeners.delete(l); }; }
   /** Resolves with the first fill (the same shape as a local `session:open` answer). */
   open(): Promise<OpenReply> { return this.#firstOpen; }
@@ -182,6 +185,7 @@ export class SessionProxy {
     try { reply = JSON.parse(s.parts.join('')) as OpenReply; } catch { this.#o.log?.('snapshot-bad-json'); this.set('gone'); return; }
     if (!reply.ok) { this.set('gone'); return; }
     this.#n = reply.headSeq;
+    this.#hostSessionId = reply.hostSessionId ?? this.#hostSessionId;
     this.set('live');
     this.#resolveFirst(reply);
     for (const l of [...this.#listeners]) l.onOpen?.(reply);

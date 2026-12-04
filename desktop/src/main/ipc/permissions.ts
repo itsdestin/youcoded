@@ -8,6 +8,7 @@ import { IPC } from '../../shared/backend-contract';
 import type { HookRelay } from '../hook-relay';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { takeCommentAnswer } from '../cc-outside-comments';
+import { remoteChats } from '../mesh-remote-chats';
 
 let hookRelay: HookRelay | undefined;
 /** Called by registerIpcHandlers with the hook relay (the same object the phone door holds). It is the
@@ -20,6 +21,9 @@ export const permissionsChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.PERMISSION_RESPOND, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: ({ requestId, decision }, ctx) => {
+      // An ask raised in a chat this window only watches goes back to the device running it (allow once / deny only: mesh-remote-chats.ts).
+      const watching = remoteChats();
+      if (watching?.hasAsk(requestId)) return watching.respond(requestId, decision).then((r) => r === true);
       if (ctx.runtime?.nativeHost.respondPermission(requestId, decision as Record<string, unknown>)) return true;
       // Card #207: an outside-file comment answer may carry "Allow for this chat"; it is
       // recorded and stripped here, since Claude Code's hook answer has no such field.

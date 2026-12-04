@@ -8,6 +8,7 @@
 //
 // SHIPS SWITCHED OFF: nothing here does anything unless the mesh service (test mode, replicator on) listens, and the app binds only the functions.
 import type { PeerContext } from './policy';
+import type { SessionProxy } from './proxy';
 
 export interface MeshHostApp {
   /** The app's session id for a chat id (`claude-code:<id>` / `native:<id>`) that THIS device runs, or null. */
@@ -23,6 +24,15 @@ export interface MeshHostApp {
 let hostApp: MeshHostApp | null = null;
 export function bindMeshHost(next: MeshHostApp | null): void { hostApp = next; }
 export function meshHost(): MeshHostApp | null { return hostApp; }
+
+/** The WATCHING side of the same seam: what the app does with a proxy (shows the chat in a window). Bound by the app; the mesh test-control route asks for it. No screen reaches it yet. */
+export interface MeshWatcherApp {
+  show(proxy: SessionProxy, o: { windowId?: number; name?: string }): Promise<{ ok: true; sessionId: string } | { ok: false; reason: string }>;
+  close(sessionId: string): void;
+}
+let watcherApp: MeshWatcherApp | null = null;
+export function bindMeshWatcher(next: MeshWatcherApp | null): void { watcherApp = next; }
+export function meshWatcher(): MeshWatcherApp | null { return watcherApp; }
 
 export type SessionPublishListener = (sessionId: string, seq: number | null, push: { type: string; payload: unknown }) => void;
 const listeners = new Set<SessionPublishListener>();

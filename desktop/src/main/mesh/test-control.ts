@@ -12,6 +12,7 @@ import http from 'http';
 import { timingSafeEqual } from 'crypto';
 import type { AddressInfo } from 'net';
 import type { MeshService } from './service';
+import { meshWatcher } from './watch/app-bridge';
 
 const MAX_BODY = 8 * 1024 * 1024;
 const b64 = (b: Buffer): string => b.toString('base64');
@@ -49,6 +50,13 @@ async function route(svc: MeshService, path: string, q: Json): Promise<Json> {
     // The READ PATH (read only): the chat list rows and a chat's lines, as a chat list / chat view will later ask for them; and the feed's status.
     case '/chats': return { chats: await svc.chats(), feed: svc.chatFeedStatus() };
     case '/chat/lines': return { lines: (await svc.chatLines(String(q.version), Number(q.from) || 0, Number(q.to) || 0)).map(b64) };
+    // Show a chat that runs on another device in an app window (engine plumbing; no screen asks for this yet). The window gets the chat as an ordinary session.
+    case '/watch/open': {
+      const app = meshWatcher(); if (!app) throw Object.assign(new Error('no app window layer'), { status: 409 });
+      const proxy = svc.watchChat(String(q.host), String(q.version));
+      return { ...(await app.show(proxy, { windowId: q.window === undefined ? undefined : Number(q.window), name: q.name === undefined ? undefined : String(q.name) })) };
+    }
+    case '/watch/close': meshWatcher()?.close(String(q.sessionId)); return { ok: true };
     case '/direct/info': return { port: svc.directPort() };
     case '/direct/dial': svc.directDial(String(q.host), Number(q.port)); return { ok: true };
     case '/feed/poke': await svc.chatFeedPoke(); return { ok: true };

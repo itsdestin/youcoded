@@ -234,6 +234,7 @@ const IPC = {
   SESSION_LIVE: 'session:live',
   SESSION_PERMISSION_MODE: 'session:permission-mode',
   SESSION_REFILL: 'session:refill',
+  SESSION_WATCH_STATE: 'session:watch-state',
   HOOK_REPLAY_COMPLETE: 'hook:replay-complete',
   SESSION_DETACH_START: 'session:detach-start',
   SESSION_DETACH_LIVE: 'session:detach-live',
@@ -1101,6 +1102,11 @@ contextBridge.exposeInMainWorld('claude', {
       const handler = (_e: IpcRendererEvent, sessionId: string) => cb(sessionId);
       ipcRenderer.on(IPC.SESSION_REFILL, handler);
       return () => { ipcRenderer.removeListener(IPC.SESSION_REFILL, handler); };
+    },
+    onWatchState: (cb: (e: any) => void) => {
+      const handler = (_e: IpcRendererEvent, e: any) => cb(e);
+      ipcRenderer.on(IPC.SESSION_WATCH_STATE, handler);
+      return () => { ipcRenderer.removeListener(IPC.SESSION_WATCH_STATE, handler); };
     },
     play: (pushes: Array<{ type: string; payload: unknown }>) => {
       for (const p of pushes ?? []) {

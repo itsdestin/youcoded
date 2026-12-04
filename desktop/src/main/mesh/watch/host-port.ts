@@ -35,7 +35,8 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
       if (!s) return { ok: false, gone: true };
       // the peer is not known to `open` (the snapshot is the same for every watcher); the app serves it as a remote reader that holds no socket audience
       const reply = (await s.app.open(s.sessionId, { door: 'remote', peer: true, deviceId: '', name: '', audienceId: 0 })) as { ok?: boolean; gone?: boolean };
-      return reply && reply.ok === false ? { ok: false, gone: reply.gone === true } : { ok: true, reply };
+      // WHY hostSessionId rides along: the events in the snapshot and the live stream name the host's session id; the watching window needs that id to file them under (see OpenReply)
+      return reply && reply.ok === false ? { ok: false, gone: reply.gone === true } : { ok: true, reply: { ...(reply as object), hostSessionId: s.sessionId } };
     },
     async call(peer, version, channel, payload) {
       const s = sessionOf(version);

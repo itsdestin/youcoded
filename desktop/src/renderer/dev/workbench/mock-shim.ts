@@ -1133,6 +1133,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     },
     play: () => {},
     onRefill: () => () => {},
+    onWatchState: () => () => {},
     browse: async () => store.getState().past,
     // Welcome back — MOCK_ONLY until the per-install list lands in main.
     reopenList: async () => delay(store.getState().reopen.map((id) => ({ id, skipPermissions: false }))),
