@@ -7,6 +7,7 @@
 // When the switch is OFF this returns null having done nothing but read `<userData>/mesh-switch.json` (and found nothing):
 // no folder, no file, no socket, no timer.
 import os from 'os';
+import path from 'path';
 import { meshSwitch } from './config';
 import type { SafeStorageLike } from './keystore';
 import { log } from '../logger';
@@ -54,6 +55,12 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
       headsEveryMs: sw.testMode && process.env.YOUCODED_MESH_HEADS_MS ? Number(process.env.YOUCODED_MESH_HEADS_MS) : undefined,
       // The chat replicator (and so the chat store folder) exists only in test mode AND behind its own variable: no adapter feeds it yet, so a real run must never create its folders.
       replicator: sw.testMode && process.env.YOUCODED_MESH_REPLICATOR === '1',
+      // The real chat files flow into the store only in test mode, with the replicator on AND its own variable. WHY the same fence as the replicator: the product path (a relay address
+      // outside test mode) does not exist yet, so nothing may start reading a user's chats because of this; the product switch-on is a one-line change here when that exists.
+      // The folders are the ones the app writes: Claude Code's `projects` and YouCoded's own `sessions` (design 3.1), under THIS process's home (a dev or rig instance has its own).
+      chatRoots: sw.testMode && process.env.YOUCODED_MESH_REPLICATOR === '1' && process.env.YOUCODED_MESH_CHAT_FEED === '1'
+        ? [{ runtime: 'claude-code' as const, dir: path.join(os.homedir(), '.claude', 'projects') }, { runtime: 'native' as const, dir: path.join(os.homedir(), '.youcoded', 'sessions') }] : undefined,
+      feedScanMs: sw.testMode && process.env.YOUCODED_MESH_FEED_SCAN_MS ? Number(process.env.YOUCODED_MESH_FEED_SCAN_MS) : undefined,
     });
     await svc.start();
     let control: { close(): Promise<void> } | null = null;

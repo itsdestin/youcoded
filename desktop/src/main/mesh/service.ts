@@ -39,7 +39,11 @@ import { deriveRootId } from './replicator/directory';
 import { makeGenesisEntry, makeRemoveEntry, makeRenameEntry, parseEntry, encodeEntry, seenForNextEntry, type SignedEntry } from './crypto/roster';
 import { MeshCryptoError } from './crypto/errors';
 import { relayCarrier } from './carrier-relay';
-import { FrameReject, FrameWait, Link, type LinkFrame } from './link';
+import { FrameReject, FrameWait, Link, type Carrier, type LinkFrame } from './link';
+import { SendBudget } from './send-budget';
+import { ChatFeed, type ChatRoot, type FeedStatus } from './chat-feed';
+import { listChats, readChatLines, type ChatRow } from './chat-read';
+import { realClock, type Clock } from './replicator/ctx';
 import { MeshKeyStore, type MeshKeys, type SecretSealer } from './keystore';
 import { RelaySyncState } from './relay-sync';
 import { MeetingClient } from './meeting-client';
@@ -77,6 +81,15 @@ export interface MeshServiceOptions {
   relayRetryMs?: number;
   /** Start the chat replicator (and so create `<mesh>/store` and `<mesh>/replicator`). TEST MODE ONLY and OFF by default: until adapters exist nothing in a real run may create those folders (plan section 9). */
   replicator?: boolean;
+  /** The chat folders to copy into the store (Claude Code's `projects` folder and YouCoded's own `sessions` folder). Used only when the replicator runs; omitted: no chat file is read. */
+  chatRoots?: ChatRoot[];
+  /** TEST SEAM: a ready-made connection in place of the relay client (the in-memory relay of the test world). With it no relay URL is needed. Never set by the app. */
+  carrier?: Carrier;
+  /** TEST SEAM: one clock for every timer of the link, the replicator, the chat feed and this service's own repeat timers (default: the real one). Also supplies `now` when none is given. */
+  clock?: Clock;
+  /** Chat feed: the slow safety scan (default 30 s) and whether folder watchers run (default yes). */
+  feedScanMs?: number;
+  feedWatch?: boolean;
 }
 export type RemovalOutcome = 'done' | 'pending';
 
@@ -149,8 +162,9 @@ export class MeshService {
   readonly #rosterRejected = new Map<string, number>();
   #core: DeviceCore | null = null;
   readonly #book = new GenBook();
-  #planTimer: NodeJS.Timeout | null = null;
-  #headsTimer: NodeJS.Timeout | null = null;
+  #planTimer: { cancel(): void } | null = null;
+  #headsTimer: { cancel(): void } | null = null;
+  readonly #clock: Clock;
   #afterChain: Promise<unknown> = Promise.resolve();
   #opChain: Promise<unknown> = Promise.resolve();
   #rosterGaps = 0;
@@ -162,7 +176,13 @@ export class MeshService {
   /** The replicator and its store: both are created only by `startReplicator`, only in test mode with its own flag. */
   #rep: import('./replicator').Replicator | null = null;
   #repStore: import('./store').ChatStore | null = null;
-  constructor(readonly o: MeshServiceOptions) {
+  #feed: ChatFeed | null = null;
+  readonly o: MeshServiceOptions;
+  constructor(opts: MeshServiceOptions) {
+    // WHY one clock: a test that moves time by hand must move every timer of this service together (a day offline is one jump); with no clock given everything is as it was.
+    this.#clock = opts.clock ?? realClock;
+    this.o = opts.clock && !opts.now ? { ...opts, now: () => (opts.clock as Clock).now() } : opts;
+    const o = this.o;
     this.dir = path.join(o.userData, 'mesh');
     this.keys = new MeshKeyStore(this.dir, o.sealer);
     this.roster = new RosterStore(this.dir, o.now);
@@ -181,8 +201,10 @@ export class MeshService {
   async stop(): Promise<void> {
     this.#stopped = true;
     if (this.#retryTimer) clearTimeout(this.#retryTimer);
-    if (this.#planTimer) clearTimeout(this.#planTimer);
-    if (this.#headsTimer) clearInterval(this.#headsTimer);
+    this.#planTimer?.cancel();
+    this.#headsTimer?.cancel();
+    // the feed stops first: a copy of a chat file in flight finishes before the store closes
+    await this.#feed?.stop().catch((cause) => reportFailure({ what: 'stop copying chat files when the mesh stops', cause, where: 'mesh.service' }));
     this.#rep?.stop();
     await this.#repStore?.close().catch((cause) => reportFailure({ what: 'close the chat store when the mesh stops', cause, where: 'mesh.service' }));
     this.#link?.stop();
@@ -233,8 +255,10 @@ export class MeshService {
     this.#core = new DeviceCore({ identity: this.id, setId, roster: this.roster, book: this.#book, takeoverMs: this.o.genTakeoverMs ?? 15_000 });
     this.#core.adoptWelcome(this.#k.secrets, this.#k.stmts ?? new Map());
     this.#book.dirty = false;
-    const carrier = this.#relay ? relayCarrier(this.#relay) : null;
+    const carrier = this.o.carrier ?? (this.#relay ? relayCarrier(this.#relay) : null);
     if (!carrier) return; // no relay configured: identity and roster work, nothing connects
+    // An injected connection (test world) has no relay client to say "ready", so its own reconnect signal starts the same work.
+    if (this.o.carrier) carrier.onConnected(() => { this.#rep?.hello(); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
     this.#link = new Link({
       identity: this.id, setId, carrier, meshDir: this.dir,
       secrets: () => this.#book.secrets(),
@@ -247,6 +271,8 @@ export class MeshService {
       signKeyFor: (d) => this.roster.knownSignKeyFor(d),
       isRemoved: (d) => this.roster.isRemoved(d),
       now: this.o.now,
+      // the budget and timers follow the one clock (a test's virtual one); with the real clock this is what the link made for itself anyway
+      ...(this.o.clock ? { budget: new SendBudget(() => (this.o.clock as Clock).now()), timer: (fn: () => void, ms: number) => (this.o.clock as Clock).setTimeout(fn, ms) } : {}),
       // The receiver save number lives in the sealed key file (see link.ts for why and where it falls short).
       counter: { get: () => this.#k.receiverSaves, set: async (n) => { this.#k = await this.keys.update((k) => { k.receiverSaves = Math.max(k.receiverSaves, n); }); } },
       onFrame: (f) => this.onFrame(f),
@@ -261,8 +287,10 @@ export class MeshService {
     if (this.o.testMode && this.o.replicator) await this.startReplicator(setId, this.#link);
     if (!this.#offline) this.#relay?.start();
     // Heads are repeated now and then so that a frame the relay dropped, or an entry that never left its author, still reaches everyone.
-    this.#headsTimer = setInterval(() => { this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); }, this.o.headsEveryMs ?? 30_000);
-    this.#headsTimer.unref?.();
+    const armHeads = (): void => {
+      this.#headsTimer = this.#clock.setTimeout(() => { this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); if (!this.#stopped) armHeads(); }, this.o.headsEveryMs ?? 30_000);
+    };
+    armHeads();
     // Whatever a previous run left half done is finished now (a killed backend between the steps of a pairing).
     void this.resume().catch(() => this.o.log('resume-failed'));
     this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(false));
@@ -281,10 +309,9 @@ export class MeshService {
       const r = await core.tick(this.now(), announce);
       await this.persistBook();
       this.emit(r.out);
-      if (this.#planTimer) { clearTimeout(this.#planTimer); this.#planTimer = null; }
+      if (this.#planTimer) { this.#planTimer.cancel(); this.#planTimer = null; }
       if (r.nextAt !== null) {
-        this.#planTimer = setTimeout(() => { this.#planTimer = null; this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(false)); }, Math.max(10, r.nextAt - this.now()));
-        this.#planTimer.unref?.();
+        this.#planTimer = this.#clock.setTimeout(() => { this.#planTimer = null; this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(false)); }, Math.max(10, r.nextAt - this.now()));
       }
       this.#link?.retryPending();
       this.#link?.kick();
@@ -321,9 +348,32 @@ export class MeshService {
       crypto: { self: id.deviceId, sign: (m) => signWith(id, m), knows: (d) => this.roster.signKeyFor(d) !== undefined, verify: (d, m, sig) => { const k = this.roster.signKeyFor(d); return !!k && verifySig(k, m, sig); } },
       devices: () => this.roster.activeDevices().map((d) => d.deviceId).filter((d) => !d.equals(id.deviceId)), 
       discoveryMs: this.o.headsEveryMs,
+      clock: this.#clock,
+      // the writer's own chat file is the last source for lines that its copy lost and no other device holds
+      sourceRefill: (wire, from, to) => (this.#feed ? this.#feed.resupply(wire, from, to) : Promise.resolve(null)),
     });
     await this.#rep.start();
+    // The chat files flow into the store only after the replicator is running (a version is announced through it).
+    if (this.o.chatRoots && this.o.chatRoots.length > 0) {
+      const feed = new ChatFeed({ dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch });
+      this.#feed = feed;
+      // WHY not awaited: the first look at a big history must not hold up going online; the feed reports its own failures and the next scan retries.
+      this.bg('start copying chat files into the mesh store (the next scan tries again)', feed.start());
+    }
   }
+
+  // ---------------------------------------------------------------- the read path (no screen yet): what a chat list and a chat view will consume
+  /** Chat-list rows (design 6.5) for every chat this device holds, from the store and the replicator. Read only. */
+  async chats(): Promise<ChatRow[]> { return listChats({ rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId }); }
+  /** Lines [from, to) of one version (hex id) as raw bytes, each checked by the store. Throws 'evicted' or 'unknown version' by name. */
+  async chatLines(versionHex: string, from: number, to: number): Promise<Buffer[]> {
+    if (!/^[0-9a-f]{2,128}$/.test(versionHex)) throw new Error('bad version id');
+    return readChatLines({ rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId }, Buffer.from(versionHex, 'hex'), from, to);
+  }
+  /** What the chat feed has copied and what it is stuck on (named reasons, never chat text). Null when no chat folders are given. */
+  chatFeedStatus(): FeedStatus | null { return this.#feed?.status() ?? null; }
+  /** TEST CONTROL: look at every chat folder now and copy what grew, as a folder watcher would. */
+  async chatFeedPoke(): Promise<void> { await this.#feed?.poke(); }
   /** TEST CONTROL (rig): the replicator's surface, so a real process can be driven the way an adapter will drive it later. */
   private get rep(): import('./replicator').Replicator { if (!this.#rep || !this.#repStore) throw new Error('the replicator is not running (needs test mode, the replicator flag and a set)'); return this.#rep; }
   /** The rig's way to start a chat: the version id is DERIVED from the set, the chat, this device and a nonce (the first 16 bytes of `nonce`), like any adapter must; the derived id is returned. */

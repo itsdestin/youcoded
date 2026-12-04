@@ -1,0 +1,111 @@
+// A world of REAL MeshServices (key store, roster, link, replicator, chat feed) joined by the in-memory relay with the relay's own per-connection limits modelled
+// (more than 300 messages in 10 s closes the connection, more than 100 holds in 10 s is refused: MemoryCarrier.rules), on a virtual clock the test moves by hand.
+// This is the replicator test world (replicator-world.ts) one level up: there the replicator is built by hand; here `MeshService` builds it, exactly as the app does.
+// Synthetic data only; temp folders only.
+import fs from 'node:fs';
+import path from 'node:path';
+import { insecureTestSealer } from '../../src/main/mesh/keystore';
+import { MeshService } from '../../src/main/mesh/service';
+import { MemoryCarrier, MemoryHub } from '../../src/main/mesh/carrier-memory';
+import type { Clock } from '../../src/main/mesh/replicator';
+import { tmp } from './helpers';
+
+/** A clock the test moves by hand. It starts at the real time of day so timestamps look real. */
+export class Virtual implements Clock {
+  #t = Date.now();
+  #timers: Array<{ at: number; fn: () => void; dead: boolean }> = [];
+  now(): number { return this.#t; }
+  setTimeout(fn: () => void, ms: number): { cancel(): void } {
+    const t = { at: this.#t + ms, fn, dead: false };
+    this.#timers.push(t);
+    return { cancel: () => { t.dead = true; } };
+  }
+  async advance(ms: number, between: () => Promise<void> = async () => undefined): Promise<void> {
+    const end = this.#t + ms;
+    for (;;) {
+      const due = this.#timers.filter((t) => !t.dead && t.at <= end).sort((a, b) => a.at - b.at)[0];
+      if (!due) break;
+      this.#t = Math.max(this.#t, due.at); due.dead = true; due.fn();
+      await between();
+    }
+    this.#t = end;
+    this.#timers = this.#timers.filter((t) => !t.dead);
+  }
+}
+
+export interface SDev { name: string; dir: string; home: string; claudeDir: string; nativeDir: string; carrier: MemoryCarrier; svc: MeshService }
+
+const turn = (): Promise<void> => new Promise((r) => setImmediate(r));
+
+export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: boolean; headsEveryMs?: number; /** real time and real timers (a test of the folder watcher); the virtual helpers are not used */ real?: boolean } = {}) {
+  const hub = new MemoryHub();
+  const clock = new Virtual();
+  const devs: Record<string, SDev> = {};
+  const dirs: Record<string, string> = Object.fromEntries(names.map((n) => [n, tmp(`svcworld-${n}-`)]));
+  const logs: string[] = [];
+
+  /** Start (or restart, same folders) one device's service. */
+  async function boot(n: string): Promise<SDev> {
+    const dir = dirs[n];
+    const claudeDir = path.join(dir, 'home', '.claude', 'projects');
+    const nativeDir = path.join(dir, 'home', '.youcoded', 'sessions');
+    fs.mkdirSync(claudeDir, { recursive: true }); fs.mkdirSync(nativeDir, { recursive: true });
+    const carrier = hub.carrier(n);                       // a restart is a NEW connection: its limit counters start again
+    if (o.relay !== false && !o.real) carrier.rules = { now: () => clock.now(), timer: (fn, ms) => { clock.setTimeout(fn, ms); } };
+    const svc = new MeshService({
+      userData: dir, sealer: insecureTestSealer({ testMode: true }), testMode: true, deviceName: n, platform: 'linux', log: (e, f) => logs.push(`${n} ${e} ${JSON.stringify(f ?? {})}`),
+      carrier, ...(o.real ? {} : { clock }), replicator: true, chatRoots: [{ runtime: 'claude-code', dir: claudeDir }, { runtime: 'native', dir: nativeDir }], feedWatch: o.feedWatch ?? false,
+      genTakeoverMs: 150, headsEveryMs: o.headsEveryMs ?? 5_000, removeWaitMs: 200,
+    });
+    await svc.start();
+    carrier.deviceHex = svc.status().deviceId;           // the relay stamps the sender's id on live frames; the world does it from the identity the service just made
+    const d = { name: n, dir, home: path.join(dir, 'home'), claudeDir, nativeDir, carrier, svc };
+    devs[n] = d;
+    return d;
+  }
+
+  const pending = (): number => process.getActiveResourcesInfo().filter((k) => !/Wrap$/.test(k) && k !== 'CloseReq' && k !== 'Timeout').length + hub.inflight;
+  /** Wait (real time) until no file-system request or live frame is in flight on two looks, so a virtual step is never taken over work that has not run. */
+  async function quiet(maxMs = 60_000): Promise<void> {
+    const t0 = Date.now(); let calm = 0;
+    while (Date.now() - t0 < maxMs) {
+      await turn(); await turn();
+      if (pending() > 0) { calm = 0; await new Promise((r) => setTimeout(r, 2)); continue; }
+      if (++calm >= 3) return;
+    }
+    throw new Error(`world did not go quiet in ${maxMs} ms: ${JSON.stringify(process.getActiveResourcesInfo())}`);
+  }
+  /** Advance virtual time in small steps, letting real work finish after every step, until `cond` holds. Returns the virtual milliseconds used; throws past `limitMs`. */
+  async function until(cond: () => Promise<boolean> | boolean, what: string, limitMs: number, stepMs = 50): Promise<number> {
+    let used = 0;
+    await quiet();
+    for (;;) {
+      if (await cond()) return used;
+      if (used >= limitMs) throw new Error(`not true within ${limitMs} virtual ms: ${what}\n${logs.slice(-15).join('\n')}`);
+      await clock.advance(stepMs, quiet); used += stepMs;
+      await quiet();
+    }
+  }
+  /** Move virtual time forward by `ms` in steps of `stepMs`, quiet after each. */
+  async function elapse(ms: number, stepMs = 5_000): Promise<void> {
+    for (let t = 0; t < ms; t += stepMs) { await clock.advance(Math.min(stepMs, ms - t), quiet); await quiet(); }
+  }
+  /** In-process pairing through the function-call pipe (the same as tests/mesh/service.test.ts). */
+  async function pair(host: string, joiner: string): Promise<void> {
+    const H = devs[host].svc; const J = devs[joiner].svc;
+    const { room, code } = H.openPairing();
+    let toHost: Buffer[] = [J.joinStart({ room: Buffer.from(room, 'hex'), code })];
+    let decided = false;
+    for (let i = 0; i < 20 && toHost.length; i++) {
+      const toJoiner = toHost.flatMap((m) => H.hostPairingMessage('c', m));
+      toHost = [];
+      for (const m of toJoiner) toHost.push(...(await J.joinMessage(m)).out);
+      const p = H.pairingPrompt();
+      if (p && !decided) { decided = true; for (const m of await H.hostPairingDecide(p.conn, true)) toHost.push(...(await J.joinMessage(m)).out); }
+    }
+    if (!J.inSet()) throw new Error('pairing did not finish');
+  }
+  async function stop(n: string): Promise<void> { await devs[n].svc.stop(); }
+  async function stopAll(): Promise<void> { for (const d of Object.values(devs)) await d.svc.stop().catch(() => undefined /* benign (test cleanup): a service already stopped */); }
+  return { hub, clock, devs, dirs, logs, boot, quiet, until, elapse, pair, stop, stopAll };
+}
