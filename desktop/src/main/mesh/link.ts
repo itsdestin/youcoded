@@ -71,6 +71,12 @@ export interface Carrier {
    *  `to` is 'all' or one device's 32-hex id. Returns false when it could not be handed over (offline): the caller must never treat a pass as delivered. */
   pass(group: string, to: string, frame: Uint8Array): boolean;
   onPass(cb: (group: string, fromDevice: string, frame: Buffer) => void): void;
+  /** OPTIONAL, for a path that hands frames over itself instead of keeping them for later (the same-wifi direct path, direct/peers.ts). The link gives the carrier
+   *  a function; the carrier calls it with each frame a peer offers and sends its acknowledgement back only when it resolves true (the frame is on disk here). */
+  /** OPTIONAL: does what the link sends right now count against the RELAY's per-connection limits? A carrier that sends only over the same-wifi direct path says false, so the
+   *  link's relay pacing (about 50 holds per 10 s) does not slow a path the relay never sees. Omitted: yes (the relay). */
+  metered?(): boolean;
+  setAcceptor?(accept: (group: string, wire: Buffer, writerHex: string) => Promise<boolean>): void;
 }
 
 /** Where the receiver save number lives (see the header). keys.bin implements it today. */
@@ -200,6 +206,7 @@ export class Link {
     for (const g of groups) if (!this.#cursors.has(g)) this.#cursors.set(g, 0);
     this.#o.carrier.onRing((g) => { if (this.#cursors.has(g)) void this.sync(g); });
     this.#o.carrier.onPass((g, _from, wire) => { void this.handleLive(g, wire); });
+    this.#o.carrier.setAcceptor?.((g, wire, writer) => this.receiveOffered(g, wire, writer));
     // WHY the soft position is forgotten on every (re)connect: a lying relay must not leave a position behind that an honest one then inherits.
     this.#o.carrier.onConnected(() => { this.#soft.clear(); void this.flush(); void this.syncAll(); });
     if (this.#o.carrier.connected) { void this.flush(); void this.syncAll(); }
@@ -251,6 +258,25 @@ export class Link {
       this.log('send-live-dropped', { reason: e instanceof MeshCryptoError ? e.code : e instanceof NoSecretYet ? 'no-secret' : 'error' });
       return false;
     }
+  }
+  /** A durable frame HANDED OVER by a peer on a path with no mailbox (the same-wifi direct path). Judged exactly like a fetched frame (opened, parked if it cannot be
+   *  judged yet, delivered, refused), but with no read position: there is no sequence number to move. Resolves true only when the frame AND its replay record are on disk
+   *  (or it is a harmless repeat / not for a chat this device follows), so the sender may forget it; false means "offer it again".
+   *  WHY not for a group this device does not follow: the relay would keep it for a later follow, a direct peer cannot; chat lines reach a device that starts following by the
+   *  replicator's own announce-and-ask (heads / want), which is how every copy of a chat is repaired anyway. */
+  async receiveOffered(group: string, wire: Buffer, writerHex: string): Promise<boolean> {
+    if (this.#stopped) return false;
+    if (!this.#cursors.has(group)) return true;
+    const out = this.tryOpen(group, 0, wire);
+    if (out === 'waiting') this.park({ kind: 'wire', group, seq: 0, since: this.now(), wire, writer: writerHex });
+    else if (out !== 'rejected' && out !== 'quiet' && !out.opened.header.from.equals(this.#o.identity.deviceId)) {
+      const o = out.opened;
+      await this.deliverLinkFrame({ group, seq: 0, header: { kind: o.header.kind, from: o.header.from, counter: o.header.counter }, body: o.body as CborValue }, this.now());
+    }
+    // WHY a repeat also saves: it may be the second offer of a frame whose first offer could not save (a failed handler elsewhere held the save back).
+    if (this.#failedOpen.size > 0) return false; // (saving now could record a half-handled frame as seen; the sender offers again)
+    await this.persist();
+    return true;
   }
   /** A live frame arrived. Opened like any frame; anything that cannot be judged right now is dropped and counted (see the header). */
   private async handleLive(group: string, wire: Buffer): Promise<void> {
@@ -321,9 +347,10 @@ export class Link {
             head.sealed = { wire, counter: this.#sender.framesSealed - 1 };
           }
           // WHY paced (review 8, finding 1): the relay closes a connection over 300 messages in 10 s and refuses holds past 100; a hold waits for room under this device's share
-          if (!this.budget.tryHold()) { this.later(() => { void this.flush(); }, this.budget.retryInMs(true)); return; }
+          const metered = this.#o.carrier.metered?.() !== false;
+          if (metered && !this.budget.tryHold()) { this.later(() => { void this.flush(); }, this.budget.retryInMs(true)); return; }
           const r = await this.#o.carrier.hold(head.group, this.sessionHex, head.sealed.counter + 1, head.sealed.wire, head.line === true);
-          if (r === 'stored') { this.budget.spend(); this.#o.carrier.ring(head.group); }
+          if (r === 'stored') { if (metered) this.budget.spend(); this.#o.carrier.ring(head.group); }
           this.#outbox.shift();
           head.resolve({ counter: head.sealed.counter });
         } catch (e) {
@@ -623,7 +650,15 @@ export class Link {
   private get stateFile(): string {
     return path.join(this.#o.meshDir, 'link-state.bin');
   }
-  async persist(): Promise<void> {
+  #persistChain: Promise<void> = Promise.resolve();
+  /** WHY one at a time: the sync loop, the live-save timer and direct-path offers can all save. Each save writes the receiver's state as of its own start, so with two in flight
+   *  the older one could be renamed last and put a frame the newer one saved (an acknowledged, parked frame) out of the file. Serialised, the last save is always the newest. */
+  persist(): Promise<void> {
+    const p = this.#persistChain.then(() => this.persistNow(), () => this.persistNow());
+    this.#persistChain = p.catch(() => undefined); /* benign: p itself is returned, so its caller gets the failure; this copy only keeps one failed save from blocking the next */
+    return p;
+  }
+  private async persistNow(): Promise<void> {
     const bytes = this.#receiver.exportState();
     const cursors: { [g: string]: CborValue } = {};
     for (const [g, c] of this.#cursors) cursors[g] = c;

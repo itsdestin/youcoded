@@ -1,0 +1,28 @@
+// The one place that may START the same-wifi direct path, and the fence that keeps it off.
+//
+// OFF BY DEFAULT, TWICE OVER: a listener starts only when the mesh is on AND in TEST MODE (config.ts: never in an official build) AND the
+// explicit environment variable YOUCODED_MESH_DIRECT=1 is set. Until the owner decides the user-visible parts (firewall prompts, Android local
+// network permission, a settings switch, the "listening" indicator; see the report), there is no way to turn it on in a shipped app.
+//
+// HOW mesh/service.ts SHOULD START IT (not done here; service.ts is not touched by this piece):
+//   const direct = await startDirect({ switch: sw, env: process.env, carrier: { identity, secrets, signKeyFor, bindHosts: privateInterfaceAddresses, discovery } });
+//   if (direct) carrier = new PathCarrier({ relay: relayCarrier(relay) /* or null with the relay off */, direct, members: () => otherActiveMemberHexIds() });
+//   // pass `carrier` as the link's carrier; call direct.revalidate() after every roster change and direct.refreshInterfaces() when the network changes;
+//   // direct.stop() when the service stops. `members` is roster.activeDevices() minus this device, as hex ids.
+import type { MeshSwitch } from '../config';
+import { DirectCarrier, type DirectOptions } from './peers';
+
+const DIRECT_ENV = 'YOUCODED_MESH_DIRECT';
+
+/** Is the direct path allowed to start in this process? */
+export function directAllowed(sw: MeshSwitch, env: NodeJS.ProcessEnv): boolean {
+  return sw.on && sw.testMode && env[DIRECT_ENV] === '1';
+}
+
+/** Start the direct path, or return null (and open nothing) when the fence says no. */
+export async function startDirect(o: { switch: MeshSwitch; env: NodeJS.ProcessEnv; carrier: DirectOptions }): Promise<DirectCarrier | null> {
+  if (!directAllowed(o.switch, o.env)) return null;
+  const c = new DirectCarrier(o.carrier);
+  await c.start();
+  return c;
+}

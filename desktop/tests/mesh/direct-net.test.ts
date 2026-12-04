@@ -1,0 +1,330 @@
+// Same-wifi direct path over REAL sockets on 127.0.0.1 (ephemeral ports): frames travel with no relay, a stranger and a removed device are
+// refused, a path switch loses and doubles nothing, and hostile input cannot crash or hang a device. (Phase 6; security MUST 7; threat model W-1..W-5.)
+import fs from 'fs';
+import net from 'net';
+import path from 'path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MemoryHub } from '../../src/main/mesh/carrier-memory';
+import { generateIdentity } from '../../src/main/mesh/crypto/identity';
+import { newSetSecret } from '../../src/main/mesh/crypto/keys';
+import { DirectCarrier } from '../../src/main/mesh/direct/peers';
+import { Initiator, slotKey, slotOf, M2_BYTES } from '../../src/main/mesh/direct/proto';
+import { ManualPeers, UdpDiscovery, type PacketSocket } from '../../src/main/mesh/direct/discovery';
+import { directAllowed, startDirect } from '../../src/main/mesh/direct';
+import { secret, send, waitUntil, world } from './direct-world';
+import { noteBody } from '../../src/main/mesh/wire';
+
+type World = Awaited<ReturnType<typeof world>>;
+const open: World[] = [];
+const mk = async (names: string[], o: Parameters<typeof world>[1] = {}): Promise<World> => { const w = await world(names, o); open.push(w); return w; };
+afterEach(async () => { while (open.length) await (open.pop() as World).stop(); });
+const listed = (n: number): string[] => Array.from({ length: n }, (_, i) => `m${i + 1}`);
+
+/** A raw TCP client that records every byte it is sent and whether the other side hung up. */
+function probe(port: number) {
+  const s = net.connect({ host: '127.0.0.1', port });
+  const got: Buffer[] = []; let closed = false;
+  s.on('data', (d) => got.push(d)); s.on('close', () => { closed = true; }); s.on('error', () => { /* reset by the listener: expected */ });
+  return { s, bytes: () => Buffer.concat(got).length, closed: () => closed };
+}
+
+describe('direct path: frames with no relay', () => {
+  it('two devices on the same wifi exchange link frames directly, once each, both ways', async () => {
+    const w = await mk(['A', 'B'], { connect: true });
+    await send(w.devs.A, 'hello B'); await send(w.devs.B, 'hello A');
+    expect(w.devs.B.got).toEqual(['hello B']);
+    expect(w.devs.A.got).toEqual(['hello A']);
+  });
+  it('three devices: a frame for everyone reaches both others once; the sender does not see its own', async () => {
+    const w = await mk(['A', 'B', 'C'], { connect: true });
+    for (const t of ['1', '2', '3']) await send(w.devs.A, t);
+    expect(w.devs.B.got).toEqual(['1', '2', '3']);
+    expect(w.devs.C.got).toEqual(['1', '2', '3']);
+    expect(w.devs.A.got).toEqual([]);
+  });
+  it('a frame addressed to one device goes only to that device', async () => {
+    const w = await mk(['A', 'B', 'C'], { connect: true });
+    await w.devs.A.link.sendDurable({ group: 'g', kind: 'note', body: noteBody('just B'), to: w.devs.B.id.deviceId });
+    expect(w.devs.B.got).toEqual(['just B']);
+    // settle: nothing should ever reach C
+    await new Promise((r) => setTimeout(r, 100));
+    expect(w.devs.C.got).toEqual([]);
+  });
+  it('live frames (the replicator lane) also go directly', async () => {
+    const w = await mk(['A', 'B'], { connect: true });
+    const seen: string[] = [];
+    w.devs.B.direct.onPass((g, from) => seen.push(`${g}:${from === w.devs.A.hex}`));
+    expect(w.devs.A.direct.pass('g', 'all', Buffer.from('x'))).toBe(true);
+    await vi.waitFor(() => expect(seen).toEqual(['g:true']));
+  });
+  it('with nobody connected a hold fails loudly ("offline") and the link keeps the frame, delivering it when the peer appears', async () => {
+    const w = await mk(['A', 'B']);
+    const p = send(w.devs.A, 'later');
+    // settle: not connected, so not delivered
+    await new Promise((r) => setTimeout(r, 50));
+    expect(w.devs.B.got).toEqual([]);
+    w.devs.A.direct.dial('127.0.0.1', w.devs.B.direct.port);
+    await p; // (resolves when stored)
+    await vi.waitFor(() => expect(w.devs.B.got).toEqual(['later']));
+  });
+  it('the frame is on disk at the receiver BEFORE the sender is told: a receiver restart does not deliver a re-offered frame twice', async () => {
+    const w = await mk(['A', 'B'], { connect: true });
+    const wires: Buffer[] = [];
+    const orig = w.devs.A.direct.hold.bind(w.devs.A.direct);
+    w.devs.A.direct.hold = (g, s, n, f, l) => { wires.push(Buffer.from(f)); return orig(g, s, n, f, l); };
+    await send(w.devs.A, 'once');
+    expect(w.devs.B.got).toEqual(['once']);
+    expect(fs.existsSync(path.join(w.devs.B.dir, 'link-state.bin'))).toBe(true);
+    // B restarts (new link over the same folder) and A offers the SAME sealed bytes again, as a retry after a lost acknowledgement would
+    w.devs.B.link.stop();
+    const { Link } = await import('../../src/main/mesh/link');
+    const again: string[] = [];
+    const link2 = new Link({ identity: w.devs.B.id, setId: w.setId, carrier: w.devs.B.direct, meshDir: w.devs.B.dir, secrets: () => new Map([[1, secret]]), signKeyFor: (d) => w.devs.B.roster.signKeyFor(d), counter: { get: () => w.devs.B.saves.n, set: async () => undefined }, onFrame: () => { again.push('applied'); } });
+    await link2.start(['g']);
+    await w.devs.A.direct.hold('g', 's', 99, wires[0]);
+    // settle: a repeat must not be applied
+    await new Promise((r) => setTimeout(r, 50));
+    expect(again).toEqual([]);
+    link2.stop();
+  });
+});
+
+describe('direct path: who may connect (security MUST 7, threat model W-2/W-3/R-2)', () => {
+  it('a machine that holds no secret is refused: it gets zero bytes back and never becomes a peer', async () => {
+    const w = await mk(['A', 'B'], { connect: true });
+    const stranger = new DirectCarrier({ identity: generateIdentity(), secrets: () => new Map([[1, newSetSecret()]]), signKeyFor: () => undefined, bindHosts: ['127.0.0.1'], allowLoopback: true });
+    await stranger.start();
+    stranger.dial('127.0.0.1', w.devs.A.direct.port);
+    // settle: the attempt fails; nothing may ever connect
+    await new Promise((r) => setTimeout(r, 200));
+    expect(stranger.connected).toBe(false);
+    expect(w.devs.A.direct.peerIds()).toEqual([w.devs.B.hex]);
+    await stranger.stop();
+  });
+  it('a device that knows the set secret but is not on the roster (a removed device) gets zero bytes back and is not served', async () => {
+    const w = await mk(['A', 'B'], { connect: true });
+    const outsider = generateIdentity();
+    const heard: Buffer[] = [];
+    // the outsider has the secret (a removed device keeps it) and names itself in a perfectly formed first message
+    const { Initiator: Ini } = await import('../../src/main/mesh/direct/proto');
+    const ini = new Ini({ identity: outsider, signKeyFor: () => outsider.signKey }, slotKey(secret, slotOf(Date.now())));
+    const s = net.connect({ host: '127.0.0.1', port: w.devs.A.direct.port });
+    s.on('data', (d) => heard.push(d)); s.on('error', () => { /* expected */ });
+    const closed = new Promise<void>((r) => s.on('close', () => r()));
+    s.on('connect', () => s.write(ini.m1()));
+    await closed;
+    expect(Buffer.concat(heard).length).toBe(0);
+  });
+  it('CONTROL (the test can fail): with the roster check switched off the same outsider IS answered, so the two tests above prove the check', async () => {
+    const w = await mk(['A', 'B']);
+    const lax = new DirectCarrier({ identity: w.devs.A.id, secrets: () => new Map([[1, secret]]), signKeyFor: () => w.devs.A.id.signKey /* accepts anyone */, bindHosts: ['127.0.0.1'], allowLoopback: true });
+    await lax.start();
+    const outsider = generateIdentity();
+    const ini = new Initiator({ identity: outsider, signKeyFor: () => outsider.signKey }, slotKey(secret, slotOf(Date.now())));
+    const heard: Buffer[] = [];
+    const s = net.connect({ host: '127.0.0.1', port: lax.port });
+    s.on('data', (d) => heard.push(d)); s.on('error', () => { /* expected */ });
+    s.on('connect', () => s.write(ini.m1()));
+    await vi.waitFor(() => expect(Buffer.concat(heard).length).toBe(M2_BYTES));
+    s.destroy(); await lax.stop();
+  });
+  it('a device removed while connected is dropped (not just refused next time), and cannot reconnect', async () => {
+    const w = await mk(['A', 'B', 'C'], { connect: true });
+    await w.remove('A', 'C');
+    w.devs.A.direct.revalidate();
+    expect(w.devs.A.direct.hasPeer(w.devs.C.hex)).toBe(false);
+    expect(w.devs.A.direct.hasPeer(w.devs.B.hex)).toBe(true);
+    await vi.waitFor(() => expect(w.devs.C.direct.hasPeer(w.devs.A.hex)).toBe(false));
+    w.devs.C.direct.dial('127.0.0.1', w.devs.A.direct.port);
+    // settle: the refused attempt must not connect
+    await new Promise((r) => setTimeout(r, 200));
+    expect(w.devs.A.direct.hasPeer(w.devs.C.hex)).toBe(false);
+    // and what C signs is not delivered over the remaining direct path
+    await send(w.devs.A, 'for B only');
+    expect(w.devs.B.got).toEqual(['for B only']);
+    expect(w.devs.C.got).toEqual([]);
+  });
+  it('without a proven peer the frame door is closed: a well-formed record written with no handshake is never handed to the link', async () => {
+    const w = await mk(['A', 'B']);
+    const calls: string[] = [];
+    w.devs.A.direct.setAcceptor(async (g) => { calls.push(g); return true; });
+    const p = probe(w.devs.A.direct.port);
+    p.s.on('connect', () => p.s.write(Buffer.concat([Buffer.from([0, 0, 0, 40]), Buffer.alloc(40, 9)])));
+    await vi.waitFor(() => expect(p.closed()).toBe(true));
+    expect(calls).toEqual([]); expect(p.bytes()).toBe(0);
+  });
+});
+
+describe('direct path: only private addresses, only when switched on (threat model W-5)', () => {
+  it('a public, wildcard or VPN address never gets a listener', async () => {
+    const c = new DirectCarrier({ identity: generateIdentity(), secrets: () => new Map([[1, secret]]), signKeyFor: () => undefined, bindHosts: ['0.0.0.0', '8.8.8.8', '100.64.1.1', '127.0.0.1'] });
+    const logs: string[] = [];
+    const c2 = new DirectCarrier({ identity: generateIdentity(), secrets: () => new Map([[1, secret]]), signKeyFor: () => undefined, bindHosts: ['0.0.0.0', '8.8.8.8', '100.64.1.1'], allowLoopback: true, log: (e) => logs.push(e) });
+    await c.start(); await c2.start();
+    expect(c.port).toBe(0); // loopback is refused too unless a TEST says so
+    expect(c2.port).toBe(0);
+    expect(logs.filter((l) => l === 'direct-bind-refused').length).toBe(3);
+    await c.stop(); await c2.stop();
+  });
+  it('nothing starts unless the mesh is on, in test mode, AND YOUCODED_MESH_DIRECT=1', async () => {
+    const opts = { identity: generateIdentity(), secrets: () => new Map([[1, secret]]), signKeyFor: () => undefined, bindHosts: ['127.0.0.1'], allowLoopback: true };
+    for (const [sw, env] of [[{ on: false, testMode: false }, {}], [{ on: true, testMode: false }, { YOUCODED_MESH_DIRECT: '1' }], [{ on: true, testMode: true }, {}], [{ on: true, testMode: true }, { YOUCODED_MESH_DIRECT: '0' }], [{ on: false, testMode: true }, { YOUCODED_MESH_DIRECT: '1' }]] as const) {
+      expect(directAllowed(sw, env)).toBe(false);
+      expect(await startDirect({ switch: sw, env, carrier: opts })).toBeNull();
+    }
+    const on = await startDirect({ switch: { on: true, testMode: true }, env: { YOUCODED_MESH_DIRECT: '1' }, carrier: opts });
+    expect(on?.port).toBeGreaterThan(0);
+    await on?.stop();
+  });
+});
+
+describe('direct path: hostile or broken input from the network', () => {
+  it('HTTP and WebSocket requests (what a web page can send), garbage, and huge uploads get no answer and a hang-up, and the device keeps working', async () => {
+    const w = await mk(['A', 'B'], { connect: true });
+    const port = w.devs.A.direct.port;
+    const inputs = [
+      Buffer.from('GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://evil.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: x\r\n\r\n'),
+      Buffer.alloc(112, 0), Buffer.alloc(113, 1), Buffer.alloc(5 * 1024 * 1024, 7), Buffer.alloc(1), Buffer.alloc(0),
+    ];
+    const probes = inputs.map((b) => { const p = probe(port); p.s.on('connect', () => { if (b.length) p.s.write(b); }); return p; });
+    await vi.waitFor(() => { for (const p of probes.slice(0, 4)) expect(p.closed()).toBe(true); });
+    for (const p of probes) expect(p.bytes()).toBe(0);
+    for (const p of probes) p.s.destroy();
+    await send(w.devs.A, 'still fine');
+    expect(w.devs.B.got).toEqual(['still fine']);
+  });
+  it('a caller that starts the handshake and stalls is dropped at the deadline, and its slot is freed', async () => {
+    const w = await mk(['A', 'B'], { limits: { handshakeMs: 150 } });
+    const p = probe(w.devs.A.direct.port);
+    p.s.on('connect', () => p.s.write(Buffer.alloc(50, 1))); // half a first message, then silence
+    await vi.waitFor(() => expect(p.closed()).toBe(true));
+  });
+  it('too many half-open callers from one address are cut off beyond the limit; a real device still gets through', async () => {
+    const w = await mk(['A', 'B'], { limits: { perAddress: 3, handshakeMs: 30_000 } });
+    const holds = Array.from({ length: 8 }, () => probe(w.devs.A.direct.port));
+    await vi.waitFor(() => expect(holds.filter((h) => h.closed()).length).toBeGreaterThanOrEqual(5));
+    // the slots are held by the first three, so a real handshake from the same address waits its turn (refused now); once they go it works
+    for (const h of holds) h.s.destroy();
+    await waitUntil(() => true);
+    await vi.waitFor(() => { w.devs.B.direct.dial('127.0.0.1', w.devs.A.direct.port); expect(w.devs.A.direct.hasPeer(w.devs.B.hex)).toBe(true); }, { timeout: 15_000, interval: 300 });
+  });
+  it('after the handshake, an oversized length, a bad record and junk each drop only that one connection', async () => {
+    const w = await mk(['A', 'B', 'C'], { connect: true });
+    // a real, authenticated B-to-A socket of our own, to write hostile records through
+    const hostile = (payload: Buffer): Promise<boolean> => new Promise((resolve) => {
+      const ini = new Initiator({ identity: w.devs.C.id, signKeyFor: (d) => w.devs.C.roster.signKeyFor(d) }, slotKey(secret, slotOf(Date.now())));
+      const s = net.connect({ host: '127.0.0.1', port: w.devs.A.direct.port });
+      let buf = Buffer.alloc(0);
+      s.on('error', () => { /* expected */ }); s.on('close', () => resolve(true));
+      s.on('connect', () => s.write(ini.m1()));
+      s.on('data', (d) => { buf = Buffer.concat([buf, d]); if (buf.length === M2_BYTES) { const m3 = ini.m2(buf); s.write(Buffer.concat([m3, payload])); } });
+    });
+    expect(await hostile(Buffer.from([0xff, 0xff, 0xff, 0xff, 1, 2, 3]))).toBe(true);   // a 4 GiB length
+    expect(await hostile(Buffer.concat([Buffer.from([0, 0, 0, 32]), Buffer.alloc(32, 5)]))).toBe(true); // a record that does not decrypt
+    expect(await hostile(Buffer.alloc(300, 3))).toBe(true);
+    await send(w.devs.A, 'unaffected');
+    expect(w.devs.B.got).toEqual(['unaffected']);
+  });
+});
+
+describe('direct path: choosing a path and switching mid-stream (no frame lost or doubled)', () => {
+  const count = (arr: string[]): Map<string, number> => { const m = new Map<string, number>(); for (const x of arr) m.set(x, (m.get(x) ?? 0) + 1); return m; };
+  it('relay, then direct (relay cut), then relay again: every frame arrives exactly once', async () => {
+    const hub = new MemoryHub();
+    const w = await mk(['A', 'B'], { hub });
+    const sent: string[] = [];
+    const go = async (from: number, to: number): Promise<void> => { for (let i = from; i < to; i++) { sent.push(`n${i}`); await send(w.devs.A, `n${i}`); } };
+    await go(0, 10);                                                       // relay only
+    await vi.waitFor(() => expect(w.devs.B.got.length).toBe(10));
+    w.devs.A.direct.dial('127.0.0.1', w.devs.B.direct.port);
+    await waitUntil(() => w.devs.A.direct.hasPeer(w.devs.B.hex) && w.devs.B.direct.hasPeer(w.devs.A.hex));
+    const stored = hub.stored.length;
+    w.devs.A.relay?.setOnline(false); w.devs.B.relay?.setOnline(false);    // the relay goes away
+    await go(10, 20);                                                      // direct only
+    expect(hub.stored.length).toBe(stored);                                // (the relay was not used)
+    // the direct path dies in the middle of a send; the relay comes back
+    const pending = Promise.all([20, 21, 22, 23, 24].map(async (i) => { sent.push(`n${i}`); await send(w.devs.A, `n${i}`); }));
+    await w.devs.B.direct.stop();
+    w.devs.A.relay?.setOnline(true); w.devs.B.relay?.setOnline(true);
+    await pending;
+    await go(25, 30);
+    await vi.waitFor(() => expect(w.devs.B.got.length).toBeGreaterThanOrEqual(30), { timeout: 20_000 });
+    const c = count(w.devs.B.got);
+    expect([...c.keys()].sort()).toEqual([...sent].sort());
+    expect([...c.values()].every((n) => n === 1)).toBe(true);
+  });
+  it('with the relay up and every member reachable directly the relay is NOT used for a broadcast; a member out of reach makes the relay store it for them', async () => {
+    const hub = new MemoryHub();
+    const w = await mk(['A', 'B', 'C'], { hub });
+    for (const x of ['B']) w.devs.A.direct.dial('127.0.0.1', w.devs[x].direct.port);
+    await waitUntil(() => w.devs.A.direct.hasPeer(w.devs.B.hex));
+    await send(w.devs.A, 'B is direct, C is not');
+    expect(hub.stored.length).toBe(1);                    // C is out of reach: the relay stored it
+    await vi.waitFor(() => expect(w.devs.C.got).toEqual(['B is direct, C is not']));
+    w.devs.A.direct.dial('127.0.0.1', w.devs.C.direct.port);
+    await waitUntil(() => w.devs.A.direct.hasPeer(w.devs.C.hex));
+    await send(w.devs.A, 'everyone direct');
+    expect(hub.stored.length).toBe(1);                    // unchanged: nobody needed the relay
+    await vi.waitFor(() => { expect(w.devs.B.got).toEqual(['B is direct, C is not', 'everyone direct']); expect(w.devs.C.got).toEqual(['B is direct, C is not', 'everyone direct']); });
+  });
+  it('a direct peer that stops answering: the hold times out, the connection is dropped, the relay delivers the same frame once', async () => {
+    const hub = new MemoryHub();
+    const w = await mk(['A', 'B'], { hub, limits: { ackMs: 150 } });
+    w.devs.A.direct.dial('127.0.0.1', w.devs.B.direct.port);
+    await waitUntil(() => w.devs.A.direct.hasPeer(w.devs.B.hex) && w.devs.B.direct.hasPeer(w.devs.A.hex));
+    w.devs.B.direct.setAcceptor(() => new Promise<boolean>(() => undefined)); // B's side hangs: no acknowledgement ever
+    await send(w.devs.A, 'via relay after a dead direct');
+    await vi.waitFor(() => expect(w.devs.B.got).toEqual(['via relay after a dead direct']));
+    expect(w.devs.A.direct.hasPeer(w.devs.B.hex)).toBe(false);
+    // settle: it must not arrive a second time
+    await new Promise((r) => setTimeout(r, 100));
+    expect(w.devs.B.got).toEqual(['via relay after a dead direct']);
+  });
+  it('two devices that dial each other at the same moment end with ONE connection, the same one on both sides', async () => {
+    const w = await mk(['A', 'B']);
+    w.devs.A.direct.dial('127.0.0.1', w.devs.B.direct.port); w.devs.B.direct.dial('127.0.0.1', w.devs.A.direct.port);
+    await waitUntil(() => w.devs.A.direct.hasPeer(w.devs.B.hex) && w.devs.B.direct.hasPeer(w.devs.A.hex));
+    await send(w.devs.A, 'x'); await send(w.devs.B, 'y');
+    expect(w.devs.B.got).toEqual(['x']); expect(w.devs.A.got).toEqual(['y']);
+    await vi.waitFor(() => expect(w.devs.A.direct.peerIds().length + w.devs.B.direct.peerIds().length).toBe(2));
+  });
+});
+
+describe('direct path: discovery', () => {
+  it('devices found through announcements on a shared (fake) multicast bus connect by themselves; a stranger on the bus is ignored', async () => {
+    const bus: Array<(pkt: Buffer, from: string) => void> = [];
+    const mkSock = (): PacketSocket => { let cb: (p: Buffer, f: string) => void = () => undefined; bus.push((p, f) => cb(p, f)); return { send: (pkt) => { for (const b of bus) b(Buffer.from(pkt), '127.0.0.1'); }, onPacket: (c) => { cb = c; }, close: () => undefined }; };
+    const names = ['A', 'B'];
+    const w = await mk(names);
+    const found = new Map<string, number>();
+    const discs = names.map((n) => { const d = new UdpDiscovery({ socket: mkSock, interfaces: () => ['127.0.0.1'], everyMs: 50, allowLoopback: true }); return { n, d }; });
+    // (stranger: a different secret, announcing on the same bus)
+    const strangerSock = mkSock();
+    const stranger = new DirectCarrier({ identity: generateIdentity(), secrets: () => new Map([[1, newSetSecret()]]), signKeyFor: () => undefined, bindHosts: ['127.0.0.1'], allowLoopback: true, discovery: new UdpDiscovery({ socket: () => strangerSock, interfaces: () => ['127.0.0.1'], everyMs: 50, allowLoopback: true }) });
+    await stranger.start();
+    for (const { n, d } of discs) {
+      const dev = w.devs[n];
+      d.start({ port: () => dev.direct.port, secrets: () => [secret], now: Date.now, found: (h, p) => { found.set(`${n}->${p}`, 1); dev.direct.dial(h, p); } });
+    }
+    await vi.waitFor(() => { expect(w.devs.A.direct.hasPeer(w.devs.B.hex)).toBe(true); expect(w.devs.B.direct.hasPeer(w.devs.A.hex)).toBe(true); }, { timeout: 15_000 });
+    expect(stranger.connected).toBe(false);
+    for (const { d } of discs) d.stop();
+    await stranger.stop();
+  });
+  it('a fixed address list (the rig/config input) connects without any announcement', async () => {
+    const w = await mk(['A', 'B']);
+    const a = new DirectCarrier({ identity: w.devs.A.id, secrets: () => new Map([[1, secret]]), signKeyFor: (d) => w.devs.A.roster.signKeyFor(d), bindHosts: ['127.0.0.1'], allowLoopback: true, discovery: new ManualPeers([{ host: '127.0.0.1', port: w.devs.B.direct.port }], 50) });
+    await a.start();
+    await vi.waitFor(() => expect(a.hasPeer(w.devs.B.hex)).toBe(true));
+    await a.stop();
+  });
+});
+
+describe('direct path: a lot of frames', () => {
+  it('200 frames in a row, three devices, each exactly once and in order', async () => {
+    const w = await mk(listed(3), { connect: true });
+    for (let i = 0; i < 200; i++) await send(w.devs.m1, `f${i}`);
+    const want = Array.from({ length: 200 }, (_, i) => `f${i}`);
+    expect(w.devs.m2.got).toEqual(want); expect(w.devs.m3.got).toEqual(want);
+  });
+});
