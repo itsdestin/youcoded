@@ -162,7 +162,15 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
       const t0 = Date.now(); let last = ''; let same = 0; const need = Math.max(2, Math.min(rounds, 3));
       // WHAT counts as outstanding: a file-system request (the process lists those itself), a live frame handed to the relay and not yet delivered (`hub.inflight`), and a jittered relay call (`jitterInflight`). NOT counted: a CloseReq (it stays
       // outstanding for ever on the test runner's own pipes), the product's own real timers (the step ceiling is a long timer by design and a hung step is a thing some tests make on purpose), and immediates.
-      const livePending = (): string[] => [...process.getActiveResourcesInfo().filter((k) => !/Wrap$/.test(k) && k !== 'CloseReq' && k !== 'Timeout' && k !== 'Immediate'), ...Array(hub.inflight + jitterInflight.n).fill('delivery')];
+      // A real timer counts as outstanding work only while it is young: the world's own live-frame timers and the product's short retry waits are milliseconds, while the product's step ceiling is a long real timer by design (and some tests
+      // hang a step on purpose). A timer count that has stood unchanged for a quarter of a second is a dormant long timer, not work in flight.
+      let timeoutBase = Infinity; const tStart = Date.now();
+      const livePending = (): string[] => {
+        const act = process.getActiveResourcesInfo(); const cnt = act.filter((k) => k === 'Timeout').length;
+        if (Date.now() - tStart > 250) timeoutBase = Math.min(timeoutBase, cnt);
+        const young = Math.max(0, cnt - (Number.isFinite(timeoutBase) ? timeoutBase : 0));
+        return [...act.filter((k) => !/Wrap$/.test(k) && k !== 'CloseReq' && k !== 'Timeout' && k !== 'Immediate'), ...Array(young).fill('Timeout'), ...Array(hub.inflight + jitterInflight.n).fill('delivery')];
+      };
       const pending = (): number => livePending().length;
       const turn = (): Promise<void> => new Promise((r) => setImmediate(r));
       while (Date.now() - t0 < maxMs) {
