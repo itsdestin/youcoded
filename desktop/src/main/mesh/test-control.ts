@@ -49,6 +49,8 @@ async function route(svc: MeshService, path: string, q: Json): Promise<Json> {
     // The READ PATH (read only): the chat list rows and a chat's lines, as a chat list / chat view will later ask for them; and the feed's status.
     case '/chats': return { chats: await svc.chats(), feed: svc.chatFeedStatus() };
     case '/chat/lines': return { lines: (await svc.chatLines(String(q.version), Number(q.from) || 0, Number(q.to) || 0)).map(b64) };
+    case '/direct/info': return { port: svc.directPort() };
+    case '/direct/dial': svc.directDial(String(q.host), Number(q.port)); return { ok: true };
     case '/feed/poke': await svc.chatFeedPoke(); return { ok: true };
     default: throw Object.assign(new Error('no such route'), { status: 404 });
   }

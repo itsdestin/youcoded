@@ -60,6 +60,8 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
       // The folders are the ones the app writes: Claude Code's `projects` and YouCoded's own `sessions` (design 3.1), under THIS process's home (a dev or rig instance has its own).
       chatRoots: sw.testMode && process.env.YOUCODED_MESH_REPLICATOR === '1' && process.env.YOUCODED_MESH_CHAT_FEED === '1'
         ? [{ runtime: 'claude-code' as const, dir: path.join(os.homedir(), '.claude', 'projects') }, { runtime: 'native' as const, dir: path.join(os.homedir(), '.youcoded', 'sessions') }] : undefined,
+      // The same-wifi direct path: test mode only, and still needs YOUCODED_MESH_DIRECT=1 (direct/index.ts fence).
+      direct: sw.testMode ? { env: process.env } : undefined,
       feedScanMs: sw.testMode && process.env.YOUCODED_MESH_FEED_SCAN_MS ? Number(process.env.YOUCODED_MESH_FEED_SCAN_MS) : undefined,
     });
     await svc.start();

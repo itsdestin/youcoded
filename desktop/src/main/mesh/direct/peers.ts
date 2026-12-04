@@ -203,6 +203,8 @@ export class DirectCarrier implements Carrier {
     await Promise.all([...this.#servers.values()].map((s) => new Promise<void>((r) => s.close(() => r()))));
     this.#servers.clear();
   }
+  /** TEST CONTROL (through the service): cut every connection as a network failure would; nothing redials unless discovery or a caller does. */
+  dropAll(): void { for (const p of [...this.#peers.values()]) this.drop(p, 'cut'); }
   /** Close every connection to a device that is no longer a current member. */
   revalidate(): void {
     for (const p of [...this.#peers.values()]) if (!this.#o.signKeyFor(p.chan.peer)) this.drop(p, 'removed');

@@ -41,6 +41,10 @@ import { deriveRootId } from './replicator/directory';
 import { makeGenesisEntry, makeRemoveEntry, makeRenameEntry, parseEntry, encodeEntry, seenForNextEntry, type SignedEntry } from './crypto/roster';
 import { MeshCryptoError } from './crypto/errors';
 import { relayCarrier } from './carrier-relay';
+import { startDirect } from './direct';
+import { PathCarrier } from './direct/path-carrier';
+import { privateInterfaceAddresses, type Discovery } from './direct/discovery';
+import type { DirectCarrier } from './direct/peers';
 import { FrameReject, FrameWait, Link, type Carrier, type LinkFrame } from './link';
 import { SendBudget } from './send-budget';
 import { ChatFeed, type ChatRoot, type FeedStatus } from './chat-feed';
@@ -94,6 +98,8 @@ export interface MeshServiceOptions {
   /** Chat feed: the slow safety scan (default 30 s) and whether folder watchers run (default yes). */
   feedScanMs?: number;
   feedWatch?: boolean;
+  /** The same-wifi direct path (mesh/direct). Passed ONLY by boot-hook.ts in test mode; the fence inside startDirect() still needs `env.YOUCODED_MESH_DIRECT === '1'`, so nothing opens a socket otherwise. */
+  direct?: { env: NodeJS.ProcessEnv; /** TESTS ONLY: allow 127.x */ allowLoopback?: boolean; port?: number; discovery?: Discovery | null; bindHosts?: string[] };
 }
 export type RemovalOutcome = 'done' | 'pending';
 
@@ -129,6 +135,8 @@ export interface MeshStatus {
   holding: boolean | null;
   /** True while the relay refuses this device although its own device list still shows it as a member (it keeps retrying; nothing is treated as removal). */
   relayRefusesListedDevice: boolean;
+  /** Devices connected over the same-wifi direct path right now (empty when that path is off). */
+  directPeers: string[];
   relayRefusals: Record<string, number>;
   /** Members judged to be flooding the roster (entries ignored), roster entries refused by reason, and entries still allowed in the log. */
   flaggedDevices: string[];
@@ -184,6 +192,8 @@ export class MeshService {
   #removed = false;
   /** The relay refuses this device although its own roster lists it (see the `refused-while-listed` handler). */
   #relayRefusesMe = false;
+  /** The same-wifi direct path, when the fence allowed it (null otherwise). */
+  #direct: DirectCarrier | null = null;
   #stopped = false;
   /** The replicator and its store: both are created only by `startReplicator`, only in test mode with its own flag. */
   #rep: import('./replicator').Replicator | null = null;
@@ -222,6 +232,7 @@ export class MeshService {
     this.#rep?.stop();
     await this.#repStore?.close().catch((cause) => reportFailure({ what: 'close the chat store when the mesh stops', cause, where: 'mesh.service' }));
     this.#link?.stop();
+    await this.#direct?.stop().catch((cause) => reportFailure({ what: 'close the same-wifi connections when the mesh stops', cause, where: 'mesh.service' }));
     this.#relay?.stop();
     this.closeHostMeeting();
     this.#joinMeeting?.close();
@@ -277,7 +288,15 @@ export class MeshService {
     this.#core = new DeviceCore({ identity: this.id, setId, roster: this.roster, book: this.#book, takeoverMs: this.o.genTakeoverMs ?? 15_000 });
     this.#core.adoptWelcome(this.#k.secrets, this.#k.stmts ?? new Map());
     this.#book.dirty = false;
-    const carrier = this.o.carrier ?? (this.#relay ? relayCarrier(this.#relay) : null);
+    const baseCarrier = this.o.carrier ?? (this.#relay ? relayCarrier(this.#relay) : null);
+    // The same-wifi direct path: one PathCarrier over the relay (or none) and the direct connections; the link sees one carrier. startDirect() returns null (and opens nothing) unless the fence allows it.
+    const dopt = this.o.direct;
+    this.#direct = dopt ? await startDirect({ switch: { on: true, testMode: this.o.testMode }, env: dopt.env, carrier: {
+      identity: this.id, secrets: () => this.#book.secrets(), signKeyFor: (d) => this.roster.signKeyFor(d),
+      bindHosts: dopt.bindHosts ?? (() => privateInterfaceAddresses()), allowLoopback: dopt.allowLoopback, port: dopt.port, discovery: dopt.discovery,
+      log: (e, f) => this.o.log(`direct-${e}`, f),
+    } }) : null;
+    const carrier = this.#direct ? new PathCarrier({ relay: baseCarrier, direct: this.#direct, members: () => this.roster.activeDevices().filter((d) => !d.deviceId.equals(this.id.deviceId)).map((d) => toHex(d.deviceId)) }) : baseCarrier;
     if (!carrier) return; // no relay configured: identity and roster work, nothing connects
     // An injected connection (test world) has no relay client to say "ready", so its own reconnect signal starts the same work.
     if (this.o.carrier) carrier.onConnected(() => { this.#rep?.hello(); this.announceControl(); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
@@ -327,6 +346,8 @@ export class MeshService {
       // WHY not stopped for good (convergence): a removal this roster shows can later turn out to have no effect (its signer was itself removed
       // at the same moment, see roster.ts VOID), so a device that sees itself removed only goes QUIET (no secrets made, nothing sent of its own,
       // no notes) and still reads and answers roster traffic; it resumes by itself if the removal is voided. A removal by the RELAY is final.
+      // a device the roster no longer lists loses its direct socket at once (the carrier's own 5 s re-check is only the backstop)
+      this.#direct?.revalidate();
       if (this.#removed) return;
       const r = await core.tick(this.now(), announce);
       await this.persistBook();
@@ -409,6 +430,12 @@ export class MeshService {
     const sum = await store.summary(local);
     await ctl.summary(c.chatId, { title: sum.title ?? title, projectName: sum.cwd, lastLineAt: sum.lastAppendMs ?? this.now(), lines: sum.lines, replyEndLines: sum.replyEnds, model: sum.model });
   }
+  /** The network changed (wifi joined or left): look at the interfaces again. A later settings/engine hook calls this. */
+  async refreshNetwork(): Promise<void> { await this.#direct?.refreshInterfaces(); }
+  /** TEST CONTROL (rig): where the direct listener is, and a way to introduce two devices (a real run uses discovery). Null/no-op when the direct path is off. */
+  directPort(): number | null { return this.#direct ? this.#direct.port : null; }
+  directDial(host: string, port: number): void { this.#direct?.dial(host, port); }
+  directCut(): void { this.#direct?.dropAll(); }
   /** The relay's holding switch for this set (a settings screen will call this later; no screen does today). Resolves 'ok' or the relay's reason; throws when the relay is not connected. */
   async setRelayHolding(on: boolean): Promise<string> { if (!this.#relay) throw new Error('no relay'); return this.#relay.setHolding(on); }
   /** Rename a chat everywhere (a `renamed` control entry). The settings/chat screens call this later. */
@@ -918,6 +945,7 @@ export class MeshService {
       relayPending: this.#sync.pending.length,
       holding: this.#relay?.holding ?? null,
       relayRefusesListedDevice: this.#relayRefusesMe,
+      directPeers: this.#direct?.peerIds() ?? [],
       relayRefusals: Object.fromEntries(this.#refusals),
       flaggedDevices: [...this.roster.flagged],
       rosterRejected: Object.fromEntries(this.#rosterRejected),
