@@ -61,6 +61,7 @@ export async function listenLoopback(port: number, handler: LoopbackHandler, log
     const bound = typeof address === 'object' && address ? address.port : p;
     servers = [v4];
     // Best effort: a device with IPv6 switched off, or another program on that port, just leaves the IPv4 one.
+    // benign: the IPv4 listener above is already open and is the one every sign-in worked on before this file
     try { servers.push(await bind(bound, '::1', handler, log)); } catch { /* IPv4 alone still works */ }
     return bound;
   };
@@ -92,5 +93,5 @@ export async function listenLoopback(port: number, handler: LoopbackHandler, log
 /** Check every sign-in listener that is open and reopen the ones that stopped answering. Called when the phone app
  *  comes back on screen. Never throws: a sign-in that cannot be saved times out with its own message. */
 export async function reviveSignInListeners(): Promise<void> {
-  await Promise.all([...open].map((l) => l.revive().catch(() => false)));
+  await Promise.all([...open].map((l) => l.revive().catch(() => false))); // benign: a listener that cannot be reopened leaves its sign-in to time out with its own message
 }
