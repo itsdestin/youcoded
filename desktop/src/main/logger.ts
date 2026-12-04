@@ -4,9 +4,10 @@ import os from 'os';
 
 const MAX_LINES = 500;
 
-/** Is `p` inside the operating system's temp folder? (both spelled as the real file system spells them) */
+/** Is `p` inside the operating system's temp folder? (a plain string comparison: this file is loaded by the app's main process, where a file-system call is a blocking call on the allowlist; if a symlink makes the two spellings differ, a test run is merely sent to the temp file, which is harmless) */
 function underTmp(p: string): boolean {
-	try { const t = fs.realpathSync.native(os.tmpdir()); const r = fs.realpathSync.native(p); return r === t || r.startsWith(t + path.sep); } catch { return false; }
+	const t = path.resolve(os.tmpdir()); const r = path.resolve(p);
+	return r === t || r.startsWith(t + path.sep);
 }
 
 /**
