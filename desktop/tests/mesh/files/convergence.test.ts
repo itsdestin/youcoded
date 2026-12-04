@@ -68,7 +68,10 @@ async function schedule(seed: number, nDev: number): Promise<string[]> {
   const heads = await w.heads();
   if (!heads.every((h) => h === heads[0])) fails.push(`heads differ: ${heads.map((h) => h?.slice(0, 7)).join(',')}`);
   const sig = (n: string): string => JSON.stringify(listFiles(w.devs.get(n)!.root).map((f) => [f, createHash('sha1').update(fs.readFileSync(path.join(w.devs.get(n)!.root, f))).digest('hex')]));
-  if (!names.every((n) => sig(n) === sig('A'))) fails.push('work folders differ on disk');
+  if (!names.every((n) => sig(n) === sig('A'))) {
+    fails.push('work folders differ on disk');
+    for (const n of names.slice(1)) { const a = new Map(JSON.parse(sig('A')) as Array<[string, string]>); const b = new Map(JSON.parse(sig(n)) as Array<[string, string]>); for (const f of new Set([...a.keys(), ...b.keys()])) if (a.get(f) !== b.get(f)) fails.push(`  ${n} differs from A at ${f}: A ${a.has(f) ? 'has' : 'lacks'}, ${n} ${b.has(f) ? 'has' : 'lacks'}; in history of head: ${(() => { try { return w.git('A', ['cat-file', '-t', `HEAD:${f}`]); } catch { return 'no'; } })()}`); }
+  }
   for (const n of names) { const st = w.git(n, ['status', '--porcelain']).trim(); if (st) fails.push(`${n}: folder differs from head: ${st.split('\n')[0]}`); }
   const list = (n: string): string[] => w.git(n, ['rev-list', '--count', 'HEAD', '--no-merges']).split('\n');
   void list;

@@ -142,6 +142,7 @@ export class MeshProject {
   /** Run `fn` after everything queued before it: one operation at a time per project (a pump, a received chunk, an approval). */
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.chain.then(fn, fn);
+    // benign: the failure reaches the caller through `run`; this copy only keeps the queue moving for the next operation
     this.chain = run.catch(() => {});
     return run;
   }
@@ -156,7 +157,7 @@ export class MeshProject {
       await this.inner.init(this.o.space);
       const bad = await inspectSyncRepo(this.mrDir, this.root);
       if (bad) throw untrustedRepoError(bad);
-      if (!fs.existsSync(path.join(this.mrDir, 'HEAD'))) {
+      if (!(await this.lstatOrNull(path.join(this.mrDir, 'HEAD')))) {
         await fs.promises.mkdir(this.mrDir, { recursive: true });
         await this.mgit.run(['init', '--bare', '--initial-branch=main', this.mrDir]);
         await this.mgit.run(['config', 'core.symlinks', 'false']);
@@ -443,7 +444,9 @@ export class MeshProject {
     await fs.promises.rename(file, dest);
     this.stats.parked++;
     // bounded: at most 8 parked bundles per sender; the oldest goes (the sender re-sends what its peer still lacks)
-    const mine = (await fs.promises.readdir(dir)).filter((n) => n.startsWith(`${sender}-`)).sort((a, b) => fs.statSync(path.join(dir, a)).mtimeMs - fs.statSync(path.join(dir, b)).mtimeMs);
+    const named = (await fs.promises.readdir(dir)).filter((n) => n.startsWith(`${sender}-`));
+    const aged = await Promise.all(named.map(async (n) => ({ n, t: (await fs.promises.stat(path.join(dir, n))).mtimeMs })));
+    const mine = aged.sort((a, b) => a.t - b.t).map((x) => x.n);
     while (mine.length > 8) await fs.promises.rm(path.join(dir, mine.shift()!), { force: true });
   }
 

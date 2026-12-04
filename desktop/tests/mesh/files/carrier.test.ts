@@ -263,7 +263,12 @@ describe('inbound files are checked before anything is written (G-1 to G-14)', (
     evil.commit([{ path: 'n.txt', content: 'n\n' }], { keepHead: true });
     await evil.send(v, evil.bundle({ ref: 'refs/heads/main' })); await v.project.pump();
     await evil.send(v, evil.bundle({ ref: `refs/tips/${'dd'.repeat(16)}` })); await v.project.pump(); // another device's name
-    expect(v.events.filter((e) => e.type === 'bundle-rejected')).toHaveLength(2);
+    // a bundle that carries its own tip AND a second reference (here one that would overwrite the victim's branch name): git would happily fetch the
+    // one we ask for, so only the exact-list check stops a bundle that smuggles more
+    const tip = evil.head(); evil.g(['update-ref', `refs/tips/${EVIL_HEX}`, tip]); evil.g(['update-ref', 'refs/heads/extra', tip]);
+    const file = path.join(evil.dir, 'two.bundle'); evil.g(['bundle', 'create', '-q', file, `refs/tips/${EVIL_HEX}`, 'refs/heads/extra']);
+    await evil.send(v, { bytes: fs.readFileSync(file), tip }); await v.project.pump();
+    expect(v.events.filter((e) => e.type === 'bundle-rejected')).toHaveLength(3);
     expect(w.files('V')).toEqual(['a.txt']);
   }, 120_000);
   it('a bundle that does not hold the head it claims is refused', async () => {

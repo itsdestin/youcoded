@@ -58,7 +58,7 @@ export class Inbox {
     await writeFileDurable(path.join(this.dir, `${k}.${c.index}.part`), c.bytes);
     this.o.crash?.('inbox:after-part');
     // complete?
-    for (let i = 0; i < c.of; i++) if (!fs.existsSync(path.join(this.dir, `${k}.${i}.part`))) return null;
+    for (let i = 0; i < c.of; i++) { try { await fs.promises.access(path.join(this.dir, `${k}.${i}.part`)); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null; throw e; } }
     return this.assemble(sender, k, c);
   }
 
