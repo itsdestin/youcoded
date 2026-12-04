@@ -7,7 +7,8 @@
 // DECISIONS
 //  * Version refusal (close 4005 or a `version-refused` message) STOPS reconnecting and says so: retrying an
 //    update-needed refusal would only hammer the relay (design 5.11, threat model L-8).
-//  * Removal (close 4003) and set erasure (4004) also stop for good; the caller decides what the user sees.
+//  * Removal (close 4003) and set erasure (4004) also stop for good; the caller decides what the user sees. EXCEPT a 4003 for a device the caller's own
+//    roster still lists (rosterListsMe): that is a loud 'refused-while-listed' and the client keeps retrying with backoff (review S4).
 //  * Any other close, including a failed sign-in (a device the relay has not heard of yet, for example one that
 //    was just paired), retries with backoff. Equal jitter: half the delay is fixed, half random, so a crowd of
 //    devices after a relay restart does not reconnect in lockstep and no device waits near zero.
@@ -42,6 +43,7 @@ export function assertSafeRelayUrl(url: string): void {
 }
 
 export type RelayState = 'idle' | 'connecting' | 'authenticating' | 'ready' | 'backoff' | 'stopped' | 'refused-version' | 'removed' | 'erased';
+// ('refused-while-listed' is an EVENT, not a state: the client goes on to 'backoff' and retries.)
 type LogFields = Record<string, string | number | boolean>;
 
 export interface RelayClientOptions {
@@ -60,6 +62,10 @@ export interface RelayClientOptions {
   keepaliveMs?: number;
   /** TEST SEAM: how long a connection must stay ready before the reconnect delay starts over. */
   stableReadyMs?: number;
+  /** True while this device's OWN verified roster still lists it as a member. WHY (white-hat review S4): the relay's "removed" close rests on a statement the
+   *  relay cannot check against the roster, so another member (or a hostile relay) could silence a listed device for good. With this given, a close 4003 for
+   *  a listed device is a loud, named, retried refusal, never a final "removed". Omitted: the old behaviour (4003 is final). */
+  rosterListsMe?: () => boolean;
   /** TEST SEAM: dial with another protocol version to prove the refusal path. */
   protocolVersion?: number;
 }
@@ -170,7 +176,17 @@ export class RelayClient extends EventEmitter {
     this.failAll(new Error('connection closed'));
     this.log('closed', { code });
     if (code === CLOSE_VERSION_REFUSED) { this.setState('refused-version'); this.emit('version-refused'); return; }
-    if (code === CLOSE_DEVICE_REMOVED) { this.setState('removed'); this.emit('removed'); return; }
+    if (code === CLOSE_DEVICE_REMOVED) {
+      let listed = false;
+      try { listed = this.#o.rosterListsMe?.() === true; } catch { /* benign: if the roster cannot be read, treat the close as final as before */ }
+      if (!listed) { this.setState('removed'); this.emit('removed'); return; }
+      // The relay refused this device although its own roster lists it: say so by name, keep trying with backoff (the relay's list may be corrected by a member).
+      this.log('refused-while-listed');
+      this.emit('refused-while-listed');
+      if (this.#state === 'stopped') return;
+      this.scheduleReconnect();
+      return;
+    }
     if (code === CLOSE_SET_ERASED) { this.setState('erased'); this.emit('erased'); return; }
     if (this.#state === 'stopped') return;
     this.scheduleReconnect();

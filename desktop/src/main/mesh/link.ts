@@ -111,6 +111,8 @@ const MAX_HANDLER_TRIES = 3;
 const RECENT_REJECTIONS = 50;
 
 export interface LinkOptions {
+  /** TEST SEAM: intervals of replay memory per sender session (default: the receiver's own). */
+  maxRangesPerSession?: number;
   identity: DeviceIdentity;
   setId: Buffer;
   carrier: Carrier;
@@ -147,7 +149,9 @@ interface Outgoing { group: string; kind: string; body: CborValue; to?: Buffer; 
 
 const WAITABLE = new Set(['unknown-signer', 'unknown-generation']);
 // Normal traffic, not an attack: repeats, and frames addressed to another device.
-const QUIET = new Set(['replay', 'out-of-window', 'not-addressed-to-me']);
+// WHY 'out-of-window' is NOT here (standards review F-4): it is how a GENUINE frame looks once the replay memory had to close its oldest gaps, so it must be
+// counted and named like any refusal, never ignored as a repeat.
+const QUIET = new Set(['replay', 'not-addressed-to-me']);
 const STATE_VERSION = 1;
 
 export class Link {
@@ -180,6 +184,7 @@ export class Link {
       selfDeviceId: o.identity.deviceId,
       secretFor: (g) => this.#o.secrets().get(g),
       signKeyFor: (id) => this.#o.signKeyFor(id),
+      maxRangesPerSession: o.maxRangesPerSession,
     });
   }
   private log(event: string, f?: Record<string, string | number>): void {
@@ -529,6 +534,16 @@ export class Link {
   }
   /** Open a frame. 'waiting' when it cannot be judged yet, 'rejected' (already counted) when it is refused, 'quiet' for traffic that is simply not for us / a repeat. */
   private tryOpen(group: string, seq: number, wire: Buffer): 'waiting' | 'rejected' | 'quiet' | { opened: OpenedFrame } {
+    // WHY the sealed group is compared with the group the frame was FETCHED from, before opening (white-hat review S2): the relay names the group in clear
+    // and a hostile one could serve a frame sealed for chat-1 in chat-2's mailbox. Checking first (not after open, as the live path used to) also means a
+    // moved copy cannot use up the frame's replay record and so cost the genuine copy its delivery. The header is unauthenticated here, but a flipped
+    // group fails the real open anyway; this only refuses what would be refused later.
+    let claimed: string | null = null;
+    try { claimed = peekHeader(wire).group; } catch { /* benign: bytes that are not a frame header fall through to the normal open, which names the real problem */ }
+    if (claimed !== null && claimed !== group) {
+      this.reject(group, seq, this.prefixOf(wire), seq === 0 ? 'live-group-mismatch' : 'group-mismatch');
+      return 'rejected';
+    }
     try {
       return { opened: this.#receiver.open(wire) };
     } catch (e) {

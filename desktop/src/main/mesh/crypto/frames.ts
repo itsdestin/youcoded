@@ -39,7 +39,7 @@
 //    durably BEFORE it tells the relay a frame was handled or deletes it; call importState() with the
 //    latest bytes at start. The state holds counters and device/session ids only, no secrets.
 //  * Bounded memory, stated honestly: at most `maxRangesPerSession` intervals per session (default
-//    4096) and `maxSessions` sessions (default 10,000). Over the interval limit the OLDEST gaps are
+//    65,536) and `maxSessions` sessions (default 10,000). Over the interval limit the OLDEST gaps are
 //    closed (counters below the closed point are refused as 'out-of-window', never accepted again);
 //    recent gaps always stay fillable. Over the session limit the least recently active session is
 //    forgotten, which means a replay of that old session's frames would be accepted once more.
@@ -65,7 +65,10 @@ export const FRAME_VERSION = 1;
 export const MAX_FRAMES_PER_SESSION = 2 ** 32;
 /** Cap on one wire frame. Larger input is refused before any parsing work (design L-7). */
 export const MAX_FRAME_BYTES = 8 * 1024 * 1024;
-export const DEFAULT_MAX_RANGES = 4096;
+// WHY 65,536 (was 4,096; standards review F-4): counters run across ALL groups in one session, so a device catching up many chats group by group sees sparse
+// counters, and past the cap the oldest gaps were closed and genuine frames below them refused for good (proved: 1,808 of 15,000). 65,536 intervals is about
+// a megabyte per session and covers catch-up of tens of thousands of lines over many chats; past it the refusal is still possible but the link now names it.
+export const DEFAULT_MAX_RANGES = 65_536;
 export const DEFAULT_MAX_SESSIONS = 10_000;
 const MIN_PAD_BUCKET = 256;
 
@@ -304,7 +307,19 @@ export class FrameReceiver {
     s.addRange(h.counter, h.counter);
     s.bound(this.#maxRanges);
     this.#sessions.set(k, s);
-    while (this.#sessions.size > this.#maxSessions) this.#sessions.delete(this.#sessions.keys().next().value as string);
+    this.evictOverflow();
+  }
+  /** WHY the sender holding the MOST sessions loses its oldest, not the globally oldest (white-hat review S6): a member opening many sessions used to push an
+   *  honest sender's record out, after which the relay could replay that sender's old frames once more. Now the member that opens many only ever loses its own. */
+  private evictOverflow(): void {
+    while (this.#sessions.size > this.#maxSessions) {
+      const per = new Map<string, number>();
+      for (const k of this.#sessions.keys()) { const f = k.slice(0, k.indexOf('/')); per.set(f, (per.get(f) ?? 0) + 1); }
+      let top = '';
+      let topN = 0;
+      for (const [f, n] of per) if (n > topN) { top = f; topN = n; }
+      for (const k of this.#sessions.keys()) if (k.startsWith(top + '/')) { this.#sessions.delete(k); break; }
+    }
   }
 
   /** Authenticate and decrypt one frame. Throws MeshCryptoError for every rejection; records the counter only AFTER everything verified. */
@@ -389,7 +404,7 @@ export class FrameReceiver {
         const s = this.#sessions.get(k) as SeenSet;
         s.bound(this.#maxRanges);
       }
-      while (this.#sessions.size > this.#maxSessions) this.#sessions.delete(this.#sessions.keys().next().value as string);
+      this.evictOverflow();
       this.#saves = Math.max(this.#saves, n);
     });
   }
