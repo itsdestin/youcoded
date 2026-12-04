@@ -17,6 +17,8 @@ import path from 'path';
 import { toHex, sha256, ctEqual, type Bytes } from './crypto/bytes';
 import { MeshCryptoError } from './crypto/errors';
 import { deviceIdFor } from './crypto/identity';
+import { rosterView } from './control/roster-view';
+import type { DecideRoster } from './control/decide';
 import { DEFAULT_ADOPTED_RULE, DEFAULT_MUTUAL_RULE, RosterVerifier, type AdoptedRule, type MutualRule, verifyRosterLog, encodeEntry, parseEntry, rosterHeads, type SignedEntry, type VerifiedRoster, type RosterDevice } from './crypto/roster';
 import { ensureDir, readFileIfExists, syncDir } from './fs-durable';
 
@@ -201,6 +203,11 @@ export class RosterStore {
   activeDevices(): RosterDevice[] {
     if (!this.#v) return [];
     return this.#v.active();
+  }
+  /** The roster as the host-change rules (control/decide.ts) read it: who was introduced, who was removed, and what each removal's cut-off said. Built from the verifier on every call, so it is always the current answer. */
+  decideView(): DecideRoster {
+    if (!this.#v) return { devices: () => [], isKnown: () => false, isRemoved: () => false, removalsOf: () => [] };
+    return rosterView(this.#v, this.#entries);
   }
   removedIds(): Set<string> {
     return new Set(this.#v?.removed ?? []);

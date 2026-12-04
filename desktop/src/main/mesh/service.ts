@@ -50,6 +50,7 @@ import { SendBudget } from './send-budget';
 import { ChatFeed, type ChatRoot, type FeedStatus } from './chat-feed';
 import { listChats, readChatLines, type ChatRow } from './chat-read';
 import { ControlLog, CONTROL_KINDS } from './control';
+import { HostChange } from './host-change';
 import { readSessionTranscriptMeta } from '../session-browser';
 import { realClock, type Clock } from './replicator/ctx';
 import { MeshKeyStore, type MeshKeys, type SecretSealer } from './keystore';
@@ -214,6 +215,9 @@ export class MeshService {
   #feed: ChatFeed | null = null;
   /** The control log (claim, summary, renamed, ...): who hosts a chat and what it is called. Created with the replicator, same fence. */
   #ctl: ControlLog | null = null;
+  /** The host-change actions and duties (takeover, release, delete, restore); created with the control log. */
+  #hostChange: HostChange | null = null;
+  #removedSeen = 0;
   readonly o: MeshServiceOptions;
   constructor(opts: MeshServiceOptions) {
     // WHY one clock: a test that moves time by hand must move every timer of this service together (a day offline is one jump); with no clock given everything is as it was.
@@ -364,6 +368,8 @@ export class MeshService {
       this.#direct?.revalidate();
       // a removed device stops being a watcher at once (its frames are refused too: isMember)
       if (this.#watching) for (const id of this.roster.removedIds()) this.#watching.router.dropDevice(id);
+      // a removal can change a chat's host or what a device owes (a release on behalf of a removed owner): look at every chat again when the removed set changed
+      if (this.#ctl && this.roster.removedIds().size !== this.#removedSeen) { this.#removedSeen = this.roster.removedIds().size; for (const c of await this.#ctl.chats()) this.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(c)); }
       if (this.#removed) return;
       const r = await core.tick(this.now(), announce);
       await this.persistBook();
@@ -414,12 +420,15 @@ export class MeshService {
     await this.#rep.start();
     // The control log rides the same link. WHY started before the feed: the feed's first ingest writes a claim into it.
     const ctl = new ControlLog({
-      store, identity: id, signKeyFor: (d) => this.roster.signKeyFor(d), link, setId, now: this.o.now, log: this.o.log,
-      onChange: (chat) => { this.bg('note who hosts a chat (the next control change notes it again)', ctl.row(chat).then((r) => this.noteHostRow(r.chat, r.host, r.hostEntry))); },
+      store, identity: id,
+      // WHY the key of ANY introduced device, removed ones too: an entry a removed device wrote inside its cut-off still counts (decide rule 2), so it must not be refused on arrival.
+      signKeyFor: (d) => this.roster.knownSignKeyFor(d), link, setId, now: this.o.now, log: this.o.log,
+      onChange: (chat) => { this.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(chat)); },
     });
+    this.#hostChange = new HostChange({ ctl, roster: this.roster, rep: this.#rep, store, self: id.deviceId, log: this.o.log });
     this.#ctl = ctl;
     await ctl.start();
-    for (const r of await ctl.rows()) this.noteHostRow(r.chat, r.host, r.hostEntry);
+    for (const c of await ctl.chats()) this.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(c));
     await this.loadSettings();
     this.startWatchingNow(link);
     // The chat files flow into the store only after the replicator is running (a version is announced through it).
@@ -432,6 +441,14 @@ export class MeshService {
   }
 
   // ---------------------------------------------------------------- watching a chat that runs on another device (design 5.5)
+  /** A chat's control entries changed (or the roster did): note who hosts it, then do what this device owes for it (releases, relations, a rule-9 claim). */
+  private async onControlChanged(chat: string): Promise<void> {
+    const hc = this.#hostChange; if (!hc || this.#stopped) return;
+    const dec = await hc.decision(chat);
+    const mv = dec.versions[dec.main];
+    this.noteHostRow(chat, mv && typeof mv.host === 'string' && mv.host !== 'pending' ? mv.host : null, mv?.hostEntry ?? null);
+    await hc.duties(chat);
+  }
   private noteHostRow(chat: string, host: string | null, hostEntry: string | null): void {
     const mine = host === toHex(this.id.deviceId) ? hostEntry : null;
     const before = this.#hostEntries.get(chat) ?? null;
@@ -493,9 +510,12 @@ export class MeshService {
   private async recordChat(c: { chatId: string; path: string; head: { lines: number; hash: string } }): Promise<void> {
     const ctl = this.#ctl; const store = this.#repStore;
     if (!ctl || !store) return;
-    const row = await ctl.row(c.chatId);
-    if (row.host === toHex(this.id.deviceId) && row.summary) return;
-    if (row.host === null) await ctl.claim(c.chatId, { head: { segment: 0, lines: c.head.lines, hash: c.head.hash } });
+    const dec = await this.#hostChange!.decision(c.chatId);
+    // only the host writes a chat's summary, and only a chat with no host at all gets a first claim (a chat another device took over is not ours to claim again)
+    const host = dec.control.host;
+    if (host !== null && host !== toHex(this.id.deviceId)) return;
+    if (host === toHex(this.id.deviceId) && dec.control.summary) return;
+    if (host === null) await ctl.claim(c.chatId, { head: { segment: 0, lines: c.head.lines, hash: c.head.hash } });
     // WHY the app's own title reader: the chat list on this device derives a chat's title from the transcript this way (session-browser), so the title other devices see matches.
     let title: string | null = null;
     try { title = (await readSessionTranscriptMeta(c.path, true)).fallbackTitle ?? null; } catch (cause) { reportFailure({ what: 'read a chat title for the mesh (the chat is listed untitled)', cause, where: 'mesh.service' }); }
@@ -513,12 +533,22 @@ export class MeshService {
   directCut(): void { this.#direct?.dropAll(); }
   /** The relay's holding switch for this set (a settings screen will call this later; no screen does today). Resolves 'ok' or the relay's reason; throws when the relay is not connected. */
   async setRelayHolding(on: boolean): Promise<string> { if (!this.#relay) throw new Error('no relay'); return this.#relay.setHolding(on); }
+  // ---------------------------------------------------------------- host changes (design 5.4, 2.1, 2.6, 2.7): engine actions, no screen yet
+  private get hostChange(): HostChange { if (!this.#hostChange) throw new Error('the control log is not running'); return this.#hostChange; }
+  /** Make THIS device the chat's host ("Continue here" when the host is offline, the chip when it is on). Returns the takeover entry's id; throws by name: no-such-chat, checking, already-host. */
+  takeOver(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean }): Promise<string> { return this.hostChange.takeOver(chat, o); }
+  /** Write what this device owes for the chat now (the old host speaking for the tail it holds). Done by itself when the device learns of a takeover. */
+  releaseChat(chat: string): Promise<string[]> { return this.hostChange.releaseChat(chat); }
+  /** Delete one version of a chat everywhere. The version is ALWAYS named by its stableId (chats()[i].logicalVersions[].stableId), the one being looked at. */
+  deleteChat(chat: string, stableId: string): Promise<string> { return this.hostChange.deleteChat(chat, stableId); }
+  /** Bring a deleted version back. */
+  restoreChat(chat: string, stableId: string): Promise<string[]> { return this.hostChange.restoreChat(chat, stableId); }
   /** Rename a chat everywhere (a `renamed` control entry). The settings/chat screens call this later. */
   async renameChat(chatId: string, title: string): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.rename(chatId, title); }
 
   // ---------------------------------------------------------------- the read path (no screen yet): what a chat list and a chat view will consume
   /** Chat-list rows (design 6.5) for every chat this device holds, from the store and the replicator. Read only. */
-  async chats(): Promise<ChatRow[]> { return listChats({ control: this.#ctl ?? undefined, rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId }); }
+  async chats(): Promise<ChatRow[]> { const hc = this.#hostChange; const ctl = this.#ctl; return listChats({ control: hc && ctl ? { decision: (c) => hc.decision(c), chats: () => ctl.chats() } : undefined, rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId }); }
   /** Lines [from, to) of one version (hex id) as raw bytes, each checked by the store. Throws 'evicted' or 'unknown version' by name. */
   async chatLines(versionHex: string, from: number, to: number): Promise<Buffer[]> {
     if (!/^[0-9a-f]{2,128}$/.test(versionHex)) throw new Error('bad version id');

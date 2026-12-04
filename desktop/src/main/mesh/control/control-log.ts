@@ -123,6 +123,8 @@ export class ControlLog {
   decision(chat: string, roster: DecideRoster): Promise<Decision & DecisionTools> {
     return this.serial(async () => decide(chat, (await this.load(chat)).parsed, roster));
   }
+  /** Every chat that has control entries. */
+  chats(): Promise<string[]> { return this.serial(() => this.#o.store.controlChats()); }
   /** The ids a new entry of this chat should cite, and every entry held (for the duties the service writes: relations, releases). */
   entries(chat: string): Promise<ParsedEntry[]> { return this.serial(async () => [...(await this.load(chat)).parsed]); }
 

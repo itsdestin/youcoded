@@ -13,7 +13,8 @@
 import type { Replicator } from './replicator';
 import type { ChatStore } from './store';
 import type { RosterStore } from './roster-store';
-import type { ChatControl } from './control';
+import type { Decision, DecisionTools, NoticeRow } from './control';
+import { noticesFor } from './control';
 
 interface ChatVersionRow {
   /** Version id, hex. */
@@ -42,16 +43,26 @@ export interface ChatRow {
   project: string | null;
   model: string | null;
   lastUsedMs: number | null;
-  /** INTERIM: the writer of the main version. */
+  /** The chat's host device (hex). For a chat that is `checking` it is the last known host. */
   hostDevice: string;
   hostDeviceName: string | null;
   behindBy: number;
   waiting: number;
   /** Main version first, then the others. */
   versions: ChatVersionRow[];
+  /** 'checking' = the chat cannot be settled yet (two takeovers waiting for a relation, or control entries held but not applied, e.g. a takeover whose device was never introduced). Everything the device holds is still counted in `lines`. */
+  state: 'ok' | 'checking';
+  /** The most lines this device holds of any copy of the chat (counted even while checking, so nothing a device holds is absent from the list). */
+  lines: number;
+  /** The chat's main version is deleted (it stays listed so "Recently deleted" and restore can show it). */
+  deleted: boolean;
+  /** The chat's versions as the host-change rules see them (the main one and "Two versions"). `stableId` is what delete and restore name. */
+  logicalVersions: Array<{ id: string; stableId: string | null; main: boolean; host: string | null; hostName: string | null; tail: boolean; deliberate: boolean; deleted: boolean; talkOnly: boolean; pending: boolean }>;
+  /** The notice rows (design 2.7) that apply to THIS device; names, never wording. */
+  notices: NoticeRow[];
 }
 
-export interface ChatReadDeps { /** The control log: the final word on host and title. Absent (a bare read) = the interim rules below. */ control?: { row(chat: string): Promise<ChatControl> }; rep: Replicator; store: ChatStore; roster: RosterStore; self: Buffer }
+export interface ChatReadDeps { /** The control log through the host-change rules (decide): the final word on host, title, versions and notices. Absent (a bare read) = the interim rules below. */ control?: { decision(chat: string): Promise<Decision & DecisionTools>; chats(): Promise<string[]> }; rep: Replicator; store: ChatStore; roster: RosterStore; self: Buffer }
 
 const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 
@@ -82,18 +93,34 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
     byChat.set(desc.chatId, list);
   }
   const out: ChatRow[] = [];
-  for (const [chatId, list] of byChat) {
+  // WHY the union with the control log's chats: a chat this device only knows from control entries (all of them parked, say a takeover by a device that was never
+  // introduced) holds no copy here yet, but it must still be listed: nothing known to a device is ever absent from the list.
+  const chatIds = new Set<string>(byChat.keys());
+  if (d.control) for (const c of await d.control.chats()) chatIds.add(c);
+  for (const chatId of chatIds) {
+    const list = byChat.get(chatId) ?? [];
     list.sort((a, b) => b.v.lines - a.v.lines || (a.v.version < b.v.version ? -1 : 1));
     const main = list[0];
-    const ctl = d.control ? await d.control.row(chatId) : null;
-    // WHY the claim wins: it is a signed statement by the host itself; "who wrote the biggest copy" is only a guess for when no claim has arrived.
-    const hostId = ctl?.host ?? main.v.writer;
-    const hostName = ctl?.host ? (names.get(ctl.host) ?? null) : main.v.writerName;
+    const dec = d.control ? await d.control.decision(chatId) : null;
+    const mv = dec ? dec.versions[dec.main] : null;
+    // WHY the decision wins: it is the same answer on every device (decide.ts), made from signed entries; "who wrote the biggest copy" is only a guess for when no entry has arrived.
+    const hostId = dec?.control.host ?? main?.v.writer ?? '';
+    const hostName = dec?.control.host ? (names.get(dec.control.host) ?? null) : main?.v.writerName ?? null;
+    const checking = !!dec && (!!mv?.pending || dec.parked.length > 0);
+    const runtime = main?.runtime ?? (chatId.startsWith('native:') ? 'native' : 'claude-code');
     out.push({
-      chatId, runtime: main.runtime, title: ctl?.title ?? main.title, project: main.cwd, model: main.model,
+      chatId, runtime, title: dec?.control.title ?? main?.title ?? null, project: main?.cwd ?? null, model: main?.model ?? null,
       lastUsedMs: list.reduce<number | null>((m, x) => (x.lastMs === null ? m : m === null ? x.lastMs : Math.max(m, x.lastMs)), null),
-      hostDevice: hostId, hostDeviceName: hostName, behindBy: main.v.behindBy, waiting: list.reduce((n, x) => n + x.v.waiting, 0),
+      hostDevice: hostId, hostDeviceName: hostName, behindBy: main?.v.behindBy ?? 0, waiting: list.reduce((n, x) => n + x.v.waiting, 0),
       versions: list.map((x) => x.v),
+      state: checking ? 'checking' : 'ok',
+      lines: list.reduce((m, x) => Math.max(m, x.v.lines), 0),
+      deleted: !!mv?.deleted,
+      logicalVersions: dec ? Object.values(dec.versions).map((v) => ({
+        id: v.id, stableId: v.stableId ?? null, main: v.id === dec.main, host: v.host === 'pending' ? null : v.host, hostName: typeof v.host === 'string' && v.host !== 'pending' ? names.get(v.host) ?? null : null,
+        tail: v.tail === true, deliberate: v.deliberate, deleted: v.deleted, talkOnly: v.talkOnly, pending: v.pending,
+      })).sort((a, b) => (a.main === b.main ? (a.id < b.id ? -1 : 1) : a.main ? -1 : 1)) : [],
+      notices: dec ? noticesFor(dec, { self: toHex(d.self), hostOnline: null, localLines: main ? main.v.lines : null }) : [],
     });
   }
   return out.sort((a, b) => (b.lastUsedMs ?? 0) - (a.lastUsedMs ?? 0) || (a.chatId < b.chatId ? -1 : 1));
