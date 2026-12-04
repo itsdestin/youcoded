@@ -16,23 +16,23 @@ import { verifyEntry, signEntry, encodeEntry, parseEntry, type SignedEntry } fro
 import type { DeviceIdentity } from '../crypto/identity';
 import type { ControlEntry } from '../store';
 
-export const KIND_CLAIM = 'claim';
-export const KIND_SUMMARY = 'summary';
-export const KIND_RENAMED = 'renamed';
-export const KIND_FLAG = 'flag';
-export const KIND_SEGMENT = 'segment';
+const KIND_CLAIM = 'claim';
+const KIND_SUMMARY = 'summary';
+const KIND_RENAMED = 'renamed';
+const KIND_FLAG = 'flag';
+const KIND_SEGMENT = 'segment';
 /** Read by this build. */
-export const PHASE2_KINDS: readonly string[] = [KIND_CLAIM, KIND_SUMMARY, KIND_RENAMED, KIND_FLAG, KIND_SEGMENT];
+const PHASE2_KINDS: readonly string[] = [KIND_CLAIM, KIND_SUMMARY, KIND_RENAMED, KIND_FLAG, KIND_SEGMENT];
 /** Named by the design, built in Phase 5: stored and relayed, never interpreted here. */
-export const RESERVED_KINDS: readonly string[] = ['takeover', 'released', 'relation', 'version', 'bound', 'talk-only', 'deleted', 'restored', 'format', 'witness'];
+const RESERVED_KINDS: readonly string[] = ['takeover', 'released', 'relation', 'version', 'bound', 'talk-only', 'deleted', 'restored', 'format', 'witness'];
 
-export const MAX_TITLE = 200;
-export const MAX_NAME = 120;
+const MAX_TITLE = 200;
+const MAX_NAME = 120;
 const MAX_FLAG_NAME = 32;
 const MAX_MODEL = 80;
 const MAX_PROJECT_ID = 256;
 
-export interface Head { segment: number; lines: number; hash: string }
+interface Head { segment: number; lines: number; hash: string }
 export interface ClaimBody { kind: 'claim'; host: string; ranHere: string | null; head: Head }
 export interface SummaryBody { kind: 'summary'; title: string | null; projectId: string | null; projectName: string | null; lastLineAt: number; lines: number; replyEndLines: number; model: string | null }
 export interface RenamedBody { kind: 'renamed'; title: string }
@@ -49,7 +49,7 @@ export class ControlRefused extends Error {
 // Text that comes from outside becomes a value in ONE place. Same character list as device names (crypto/roster.ts sanitizeDeviceName):
 // control and format characters, bidi marks, zero-width and blank-looking letters are removed, spaces collapse.
 const UNSAFE_CHARS = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}͏ᅟᅠ឴឵⠀ㅤﾠ]/gu;
-export function cleanText(raw: string, max: number): string {
+function cleanText(raw: string, max: number): string {
   return Array.from(String(raw).replace(UNSAFE_CHARS, '').replace(/\p{Z}+/gu, ' ').trim()).slice(0, max).join('').trim();
 }
 const optText = (v: unknown, what: string, max: number): string | null => (v === null ? null : cleanText(asText(v, what, max * 4), max) || null);
@@ -87,7 +87,7 @@ const KIND_READERS: Record<string, (body: unknown) => ParsedBody> = {
 };
 
 /** The body of a kind this build reads, or null for a kind it does not read (kept and relayed, ignored by the fold). Throws on a malformed body of a known kind. */
-export function readBody(kind: string, body: unknown): ParsedBody | null {
+function readBody(kind: string, body: unknown): ParsedBody | null {
   const r = KIND_READERS[kind];
   return r ? guard(() => r(body)) : null;
 }
@@ -100,7 +100,7 @@ export type NewEntry =
   | { kind: 'flag'; name: string; on: boolean }
   | { kind: 'segment'; segment: number; previousHead?: Head | null };
 
-export function bodyValue(n: NewEntry): CborValue {
+function bodyValue(n: NewEntry): CborValue {
   switch (n.kind) {
     case 'claim': return { host: n.host, ranHere: n.ranHere ?? null, head: headValue(n.head) };
     case 'summary': return { title: n.title ? cleanText(n.title, MAX_TITLE) || null : null, projectId: n.projectId ?? null, projectName: n.projectName ? cleanText(n.projectName, MAX_NAME) || null : null, lastLineAt: n.lastLineAt, lines: n.lines, replyEndLines: n.replyEndLines ?? 0, model: n.model ? cleanText(n.model, MAX_MODEL) || null : null };

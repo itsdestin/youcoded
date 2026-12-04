@@ -28,12 +28,12 @@ import { FrameReject } from '../link';
 import { ControlRefused, makeEntry, openEntry, readStored, toStoreEntry, type NewEntry } from './entries';
 import { digestOf, fold, headsOf, type ChatControl, type ParsedEntry } from './fold';
 
-export const KIND_CTL_ENTRIES = 'ctl.entries';
-export const KIND_CTL_SUM = 'ctl.sum';
-export const KIND_CTL_HAVE = 'ctl.have';
+const KIND_CTL_ENTRIES = 'ctl.entries';
+const KIND_CTL_SUM = 'ctl.sum';
+const KIND_CTL_HAVE = 'ctl.have';
 export const CONTROL_KINDS: ReadonlySet<string> = new Set([KIND_CTL_ENTRIES, KIND_CTL_SUM, KIND_CTL_HAVE]);
 /** The group every control frame travels in. Hashed so the relay, which sees group names, learns nothing about the set. */
-export const controlGroup = (setId: Buffer): string => 'ctl.' + createHash('sha256').update('youcoded-mesh/v1/control-group\0').update(setId).digest('hex').slice(0, 32);
+const controlGroup = (setId: Buffer): string => 'ctl.' + createHash('sha256').update('youcoded-mesh/v1/control-group\0').update(setId).digest('hex').slice(0, 32);
 
 const MAX_ENTRIES_PER_FRAME = 32;
 const MAX_CHATS_PER_SUM = 200;
@@ -48,7 +48,7 @@ export interface ControlStoreLike {
   controlChats(): Promise<string[]>;
 }
 /** The part of the link this service uses (the replicator's `ReplicatorLink` is the same shape). */
-export interface ControlLink {
+interface ControlLink {
   sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer }): boolean;
   sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer }): Promise<{ counter: number }>;
   follow(group: string): void;

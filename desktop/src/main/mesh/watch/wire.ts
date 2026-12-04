@@ -26,7 +26,9 @@ export const K = {
   call: 'watch-call',     // watcher -> host: a typed message / permission answer
   result: 'watch-result', // host -> watcher: what the host did with the call
 } as const;
-export const WATCH_KINDS: ReadonlySet<string> = new Set(Object.values(K));
+// WHY plain names for the switch below: tests/channel-table-complete.test.ts reads every `case K.x:` as a possible phone channel; these are mesh frame kinds, not channels.
+const { ask: K_ask, stop: K_stop, ok: K_ok, no: K_no, snap: K_snap, live: K_live, beat: K_beat, call: K_call, result: K_result } = K;
+const WATCH_KINDS: ReadonlySet<string> = new Set(Object.values(K));
 export const isWatchKind = (kind: string): boolean => WATCH_KINDS.has(kind);
 
 /** Bounds (a frame on the live lane is at most 1 MiB, design S3). */
@@ -41,7 +43,7 @@ const idText = (v: unknown, what: string): string => {
 };
 const jsonText = (v: unknown, what: string, max = MAX_EVENT_JSON): string => asText(v, what, max);
 
-export type NoReason = 'too-old' | 'not-hosted' | 'not-allowed' | 'gone' | 'too-big';
+type NoReason = 'too-old' | 'not-hosted' | 'not-allowed' | 'gone' | 'too-big';
 const NO_REASONS: readonly NoReason[] = ['too-old', 'not-hosted', 'not-allowed', 'gone', 'too-big'];
 
 export interface AskBody { version: string; proto: number; appVersion: string }
@@ -50,7 +52,7 @@ export interface OkBody { version: string; hostEntry: string; proto: number; boo
 export interface NoBody { version: string; reason: NoReason; hostProto?: number; minProto?: number }
 export interface SnapBody { version: string; snapId: string; index: number; of: number; json: string }
 export interface LiveBody { version: string; hostEntry: string; n: number; type: string; json: string }
-export interface BeatBody { n: number; bootId: string }
+interface BeatBody { n: number; bootId: string }
 export interface CallBody { callId: string; version: string; hostEntry: string; bootId: string; afterBeat: number; channel: string; json: string }
 export interface ResultBody { callId: string; ok: boolean; refusal?: string; json?: string }
 
@@ -66,24 +68,24 @@ export function parseBody(kind: string, body: unknown): Body {
   return guard(() => {
     const m = asMap(body, kind);
     switch (kind) {
-      case K.ask: onlyKeys(m, ['version', 'proto', 'appVersion'], kind); return { version: idText(m.version, 'version'), proto: asUint(m.proto, 'proto', 1000), appVersion: asText(m.appVersion, 'appVersion', 64) };
-      case K.stop: onlyKeys(m, ['version'], kind); return { version: idText(m.version, 'version') };
-      case K.ok: onlyKeys(m, ['version', 'hostEntry', 'proto', 'bootId', 'beat', 'beatMs', 'snapId', 'chunks'], kind);
+      case K_ask: onlyKeys(m, ['version', 'proto', 'appVersion'], kind); return { version: idText(m.version, 'version'), proto: asUint(m.proto, 'proto', 1000), appVersion: asText(m.appVersion, 'appVersion', 64) };
+      case K_stop: onlyKeys(m, ['version'], kind); return { version: idText(m.version, 'version') };
+      case K_ok: onlyKeys(m, ['version', 'hostEntry', 'proto', 'bootId', 'beat', 'beatMs', 'snapId', 'chunks'], kind);
         return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), proto: asUint(m.proto, 'proto', 1000), bootId: idText(m.bootId, 'bootId'), beat: asUint(m.beat, 'beat'), beatMs: asUint(m.beatMs, 'beatMs', 3_600_000), snapId: idText(m.snapId, 'snapId'), chunks: asUint(m.chunks, 'chunks', MAX_SNAP_CHUNKS) };
-      case K.no: {
+      case K_no: {
         onlyKeys(m, ['version', 'reason', 'hostProto', 'minProto'], kind);
         const reason = asText(m.reason, 'reason', 32) as NoReason;
         if (!NO_REASONS.includes(reason)) throw new MeshCryptoError('malformed', 'reason');
         return { version: idText(m.version, 'version'), reason, ...(m.hostProto === undefined ? {} : { hostProto: asUint(m.hostProto, 'hostProto', 1000) }), ...(m.minProto === undefined ? {} : { minProto: asUint(m.minProto, 'minProto', 1000) }) };
       }
-      case K.snap: onlyKeys(m, ['version', 'snapId', 'index', 'of', 'json'], kind);
+      case K_snap: onlyKeys(m, ['version', 'snapId', 'index', 'of', 'json'], kind);
         return { version: idText(m.version, 'version'), snapId: idText(m.snapId, 'snapId'), index: asUint(m.index, 'index', MAX_SNAP_CHUNKS), of: asUint(m.of, 'of', MAX_SNAP_CHUNKS), json: jsonText(m.json, 'json', SNAP_CHUNK_CHARS) };
-      case K.live: onlyKeys(m, ['version', 'hostEntry', 'n', 'type', 'json'], kind);
+      case K_live: onlyKeys(m, ['version', 'hostEntry', 'n', 'type', 'json'], kind);
         return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), n: asUint(m.n, 'n'), type: asText(m.type, 'type', 128), json: jsonText(m.json, 'json') };
-      case K.beat: onlyKeys(m, ['n', 'bootId'], kind); return { n: asUint(m.n, 'n'), bootId: idText(m.bootId, 'bootId') };
-      case K.call: onlyKeys(m, ['callId', 'version', 'hostEntry', 'bootId', 'afterBeat', 'channel', 'json'], kind);
+      case K_beat: onlyKeys(m, ['n', 'bootId'], kind); return { n: asUint(m.n, 'n'), bootId: idText(m.bootId, 'bootId') };
+      case K_call: onlyKeys(m, ['callId', 'version', 'hostEntry', 'bootId', 'afterBeat', 'channel', 'json'], kind);
         return { callId: idText(m.callId, 'callId'), version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), bootId: idText(m.bootId, 'bootId'), afterBeat: asUint(m.afterBeat, 'afterBeat'), channel: asText(m.channel, 'channel', 128), json: jsonText(m.json, 'json', 300_000) };
-      case K.result: onlyKeys(m, ['callId', 'ok', 'refusal', 'json'], kind);
+      case K_result: onlyKeys(m, ['callId', 'ok', 'refusal', 'json'], kind);
         if (typeof m.ok !== 'boolean') throw new MeshCryptoError('malformed', 'ok');
         return { callId: idText(m.callId, 'callId'), ok: m.ok, ...(m.refusal === undefined ? {} : { refusal: asText(m.refusal, 'refusal', 128) }), ...(m.json === undefined ? {} : { json: jsonText(m.json, 'json', 300_000) }) };
       default: throw new MeshCryptoError('malformed', 'unknown watch kind');

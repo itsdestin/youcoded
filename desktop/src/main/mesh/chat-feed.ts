@@ -36,13 +36,13 @@ export interface ChatRoot { runtime: RuntimeKind; dir: string }
 type FeedLog = (event: string, fields?: Record<string, string | number | boolean>) => void;
 
 /** The parts of the replicator and the store the feed uses (narrow on purpose: a test can hand in the real ones). */
-export interface FeedReplicator {
+interface FeedReplicator {
   describe(wire: Buffer): unknown | null;
   createVersion(d: { version: Buffer; chatId: string; runtime: RuntimeKind; parent: null; forkLine: null; forkHash: null; token: null; nonce: Buffer }): Promise<void>;
   appendLocal(wire: Buffer, lines: Buffer[], expected: { lines: number; hash: string }): Promise<{ lines: number; hash: string; result: 'saved' | 'already-saved' | 'durable-not-recorded' }>;
   localId(wire: Buffer): Promise<Buffer>;
 }
-export interface FeedStore {
+interface FeedStore {
   head(v: Buffer): Promise<{ lines: number; hash: string }>;
   hashAt(v: Buffer, segment: number, n: number): Promise<string | null>;
 }

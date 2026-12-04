@@ -28,7 +28,7 @@ export type SendResult =
   | { state: 'sent'; callId: string; result: unknown }
   | { state: 'not-sent'; reason: string; keepText: true; callId?: string };
 
-export interface WatchLinkOut {
+interface WatchLinkOut {
   sendLive(a: { group: string; kind: string; body: ReturnType<typeof enc>; to?: Buffer }): boolean;
 }
 export interface ClientOptions {

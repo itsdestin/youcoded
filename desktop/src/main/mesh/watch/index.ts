@@ -16,9 +16,9 @@ import { isWatchKind } from './wire';
 
 export * from './wire';
 export * from './policy';
-export { SessionRouter, MAX_BEAT_LAG, type HostSessionPort, type RouterOptions } from './router';
-export { WatchClient, SessionProxy, type ProxyState, type SendResult, type ProxyListener, type ClientOptions } from './proxy';
-export { realClock, type WatchClock } from './clock';
+export { SessionRouter, type HostSessionPort, type RouterOptions } from './router';
+export { WatchClient, type ProxyState, type ClientOptions } from './proxy';
+export { type WatchClock } from './clock';
 
 export function startWatching(o: RouterOptions & { appVersion: string; client?: Partial<ClientOptions> }): { router: SessionRouter; client: WatchClient; onFrame(f: LinkFrame): Promise<boolean>; stop(): void } {
   const router = new SessionRouter(o);

@@ -204,7 +204,7 @@ describe('typing and permission answers from a watcher', () => {
 });
 
 /** Send a call frame exactly as a watcher would, with any channel and payload, and wait for the host's answer. */
-async function rawCall(w: Awaited<ReturnType<typeof setup>>, p: import('../../src/main/mesh/watch').SessionProxy, channel: string, payload: unknown) {
+async function rawCall(w: Awaited<ReturnType<typeof setup>>, p: import('../../src/main/mesh/watch/proxy').SessionProxy, channel: string, payload: unknown) {
   const watcher = w.devs.watcher;
   const out = new Promise<unknown>((resolve) => {
     const orig = watcher.watching.client.onFrame.bind(watcher.watching.client);

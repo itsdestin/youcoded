@@ -34,7 +34,7 @@ export interface ChatControl {
   entryCount: number;
 }
 
-export const parseOrder = (a: ParsedEntry, b: ParsedEntry): number => (a.idHex < b.idHex ? -1 : a.idHex > b.idHex ? 1 : 0);
+const parseOrder = (a: ParsedEntry, b: ParsedEntry): number => (a.idHex < b.idHex ? -1 : a.idHex > b.idHex ? 1 : 0);
 
 /** Order-independent fingerprint of the SET of entry ids, for "do we hold the same entries?" (sync). */
 export function digestOf(ids: readonly string[]): string {

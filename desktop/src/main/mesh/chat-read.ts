@@ -15,7 +15,7 @@ import type { ChatStore } from './store';
 import type { RosterStore } from './roster-store';
 import type { ChatControl } from './control';
 
-export interface ChatVersionRow {
+interface ChatVersionRow {
   /** Version id, hex. */
   version: string;
   /** Device id (hex) that wrote this version and its name on the roster (null when the device is not on the roster any more). */

@@ -22,7 +22,7 @@ import { realClock, type Timer, type WatchClock } from './clock';
 import { checkPeerCall, PeerRegistry, type PeerContext } from './policy';
 import { enc, GROUP_WATCH, K, MAX_EVENT_JSON, MAX_SNAP_CHUNKS, MIN_WATCHER_PROTO, parseBody, SNAP_CHUNK_CHARS, WATCH_PROTO, type AskBody, type CallBody, type NoBody, type StopBody } from './wire';
 
-export interface WatchLinkOut {
+interface WatchLinkOut {
   sendLive(a: { group: string; kind: string; body: ReturnType<typeof enc>; to?: Buffer }): boolean;
 }
 
@@ -53,7 +53,7 @@ export interface RouterOptions {
 }
 
 /** A call may name a heartbeat at most this many beats old (design: "more than a few beats old"). */
-export const MAX_BEAT_LAG = 3;
+const MAX_BEAT_LAG = 3;
 /** Most permission ids kept as settled; the oldest are let go (a settled request stays settled long after anyone could answer it). */
 const SETTLED_MAX = 2000;
 

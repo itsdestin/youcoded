@@ -16,7 +16,7 @@ const BAD_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/;
 
 /** One entry per channel a peer may call. The check REBUILDS the payload from a closed schema, so an extra field a modified watcher adds never
  *  reaches the host's own handler (S-3 spirit). Adding a channel to the app's table never makes it peer-callable; only a line here does. */
-export const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>> = {
+const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>> = {
   'session:claude-control': (p) => {
     // only typing and stopping; `command` (model, clear, compact) changes host state and is refused for peers
     if (!isClaudeControlRequest(p)) return { ok: false, refusal: 'bad-request' };
