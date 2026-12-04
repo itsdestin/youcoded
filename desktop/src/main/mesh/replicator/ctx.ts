@@ -100,6 +100,8 @@ export interface VRun {
   ownPending: { lines: number; hash: string } | null;
   /** This process has seen evidence the writer is at its own latest head (review 2, finding 1). Set only by `Replicator.evidence`. */
   evidence: boolean;
+  /** Storage policy: this device asked for the bodies it let go of (`Replicator.fetchBodies`). `lines` are the lines from 0 gathered so far (kept in memory until the store takes them all at once), `done` is set once the store restored them. Null when nobody asked. */
+  restore: { lines: Buffer[]; done: boolean } | null;
 }
 
 /** A line larger than one frame, arriving in parts from one peer (receive.ts). Held in memory under `reassemblyBytes`, one per (peer, version). */
@@ -184,7 +186,9 @@ export function repairFrom(h: Head): number | null {
 /** What this device can VOUCH for in a version: its head, cut back to the first line the store reports damaged, and (for a device that is not the writer) to the newest line a writer signature
  *  covers (a forked child's copied prefix counts as covered by its parent's signatures). Acks and adverts say this and no more (review 2, findings 2 and 3). */
 export async function vouchLines(ctx: RepCtx, wire: Buffer, local: Buffer, desc: { writer: Buffer; forkLine: number | null }, head: Head): Promise<{ lines: number; unsignable: boolean }> {
-  let lines = repairFrom(head) ?? head.lines;
+  // WHY an evicted copy vouches for 0 (storage policy): a device that let a chat's bodies go no longer HOLDS it, so it must not sign "I hold N lines". A signed ack of a count it cannot serve is how another device
+  // would wrongly believe a copy still exists (design 5.8, INV-1). 0 is not "unsignable": nothing is claimed, so nothing needs a writer signature.
+  let lines = repairFrom(head) ?? (head.evictedLines > 0 ? 0 : head.lines);
   if (desc.writer.equals(ctx.crypto.self)) return { lines, unsignable: false };
   // the newest saved writer-signed point that is NOT beyond my head and lies on MY chain (a point beyond my head covers nothing I hold; one on another chain covers other lines)
   let cap = desc.forkLine ?? 0;

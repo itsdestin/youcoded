@@ -134,6 +134,9 @@ async function applyLines(ctx: RepCtx, peer: PeerInfo, b: LinesBody, lines: Buff
     if (baseIsMine && b.from > 0 && !run.rewanted.has(peer.hex)) { run.rewanted.add(peer.hex); run.diverged = 'chain-mismatch'; await ctx.want(wire, peer, { haveLines: await restartPoint(ctx, wire), restart: true }); }
     throw new FrameReject('chain-mismatch');
   }
+  // STORAGE POLICY (design 5.8): lines that start inside the part this device let go of are the answer to an explicit fetch (`Replicator.fetchBodies`), never to a normal catch-up; they go to `restoreBody`, not `append`
+  // (append only CHECKS an evicted range, it never writes it back). Nobody asked: ignored, so a device never downloads a chat it let go of by itself.
+  if (head.evictedLines > 0 && b.from < head.evictedLines) { await takeBodies(ctx, peer, wire, v.local, head, b.from, lines); return; }
   if (staleFault) {
     // (the base of a faulted copy is always read from MY store, see above, so the chain check already proved the batch continues MY lines)
     // a batch that ENDS at my head must also reproduce my own chain value there: then the writer's current signed head is exactly my copy (nothing to append, the fault is just stale)
@@ -303,4 +306,24 @@ export async function restartPoint(ctx: RepCtx, wire: Buffer): Promise<number> {
   if (!h || h.lines < d.forkLine) return 0;
   const at = await ctx.store.hashAt(v.local, 0, d.forkLine).catch(() => null /* benign: cannot be read; ask from the start as before */);
   return at === d.forkHash.toString('hex') ? d.forkLine : 0;
+}
+
+/** Gather the lines a fetch asked for. They must arrive in order from line 0 (anything else is dropped and asked for again by the fetch's own retry). When every let-go line is here the store takes them in ONE call, which
+ *  checks every one against the kept chain values before writing anything (crash-safe: either all back or none). Memory: a chat's let-go part is held until then (listed limitation). */
+async function takeBodies(ctx: RepCtx, peer: PeerInfo, wire: Buffer, local: Buffer, head: Head, from: number, lines: Buffer[]): Promise<void> {
+  const run = ctx.runOf(wire); const r = run.restore;
+  if (!r) { ctx.bump('lines-below-evicted-ignored'); return; }
+  const have = r.lines.length;
+  if (from > have) { ctx.bump('restore-gap'); return; }
+  const fresh = lines.slice(have - from, Math.max(0, head.lines - from));
+  for (const l of fresh) r.lines.push(l);
+  const n = r.lines.length;
+  // acknowledge the progress so the sender's window moves on; the lines are not on disk yet, but peers cross-check my heads (which say "refilling from 0") before they believe any ack of mine
+  const hash = await ctx.store.hashAt(local, 0, n);
+  if (hash !== null) { const raw = unhex(hash); ctx.sendLive(KIND_ACK, ackBodyOf({ version: wire, lines: n, hash: raw, round: 0, sig: ctx.crypto.sign(ackMessage(ctx.crypto.self, wire, n, raw, 0)) }), peer.id); }
+  if (n < head.evictedLines) return;
+  try { await ctx.store.restoreBody(local, r.lines); } catch (e) { r.lines = []; await storeFailed(ctx, peer, wire, e, from); return; }
+  r.lines = []; r.done = true; ctx.bump('bodies-restored');
+  ctx.advertise();
+  await ctx.reconsider(wire);
 }
