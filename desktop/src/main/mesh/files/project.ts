@@ -427,7 +427,9 @@ export class MeshProject {
       if (/prerequisite/i.test(v.err)) { await this.park(sender, file); return false; }
       return reject('the bundle failed git\'s own check');
     }
-    const f = await this.mgit.run(['fetch', '--quiet', file, `+refs/tips/${sender}:refs/mesh/${sender}`], { ok: true });
+    // WHY one reference per tip (refs/mesh/<sender>/<tip>) and never a moving one per sender: durable frames can arrive late or twice, and an OLD bundle
+    // landing after a newer one must not move anything backwards (found by the four-device schedule 4001)
+    const f = await this.mgit.run(['fetch', '--quiet', file, `+refs/tips/${sender}:refs/mesh/${sender}/${claimedTip}`], { ok: true });
     if (f.code !== 0) return reject(`git refused the bundle's objects (${f.err.trim().split('\n').pop()?.slice(0, 120) ?? ''})`);
     await keep();
     this.stats.imports++;
@@ -457,12 +459,13 @@ export class MeshProject {
         const sender = n.split('-')[0]; const file = path.join(dir, n);
         const v = await this.mgit.run(['bundle', 'verify', file], { ok: true });
         if (v.code !== 0) continue;
-        if (await this.importBundleQuiet(sender, file)) progress = true;
+        const tip = (await this.mgit.run(['bundle', 'list-heads', file], { ok: true })).out.split(' ')[0];
+        if (SHA.test(tip) && (await this.importBundleQuiet(sender, file, tip))) progress = true;
       }
     }
   }
-  private async importBundleQuiet(sender: string, file: string): Promise<boolean> {
-    const f = await this.mgit.run(['fetch', '--quiet', file, `+refs/tips/${sender}:refs/mesh/${sender}`], { ok: true });
+  private async importBundleQuiet(sender: string, file: string, tip: string): Promise<boolean> {
+    const f = await this.mgit.run(['fetch', '--quiet', file, `+refs/tips/${sender}:refs/mesh/${sender}/${tip}`], { ok: true });
     await fs.promises.rm(file, { force: true });
     if (f.code !== 0) { this.emit({ type: 'bundle-rejected', project: this.o.projectId, sender: sender.slice(0, 8), why: 'git refused a parked bundle' }); return false; }
     this.stats.imports++; return true;
@@ -476,11 +479,15 @@ export class MeshProject {
     const cands: string[] = [];
     for (const line of refs) {
       const [ref, tip] = line.split(' ');
-      const sender = ref.slice('refs/mesh/'.length);
-      if (!HEX32.test(sender) || !SHA.test(tip)) continue;
+      const [sender, named] = ref.slice('refs/mesh/'.length).split('/');
+      if (!HEX32.test(sender) || !SHA.test(tip) || named !== tip) continue;
+      // a tip that is already inside our history needs no more attention, and its reference is removed so the list stays short
+      if (head && (await this.hist.has(tip)) && (await this.hist.isAnc(tip, head))) {
+        await this.mgit.run(['update-ref', '-d', ref]); await this.sgit.run(['update-ref', '-d', `refs/remotes/mesh/${sender}/${tip}`], { ok: true });
+        continue;
+      }
       if (this.state.diverged[sender] || this.state.refused[tip]) continue;
       if (this.state.held[tip] && !this.state.approved.includes(tip)) continue;
-      if (head && (await this.hist.has(tip)) && (await this.hist.isAnc(tip, head))) continue; // already inside our history
       // 3. the whole tree, in the carrier repository, before anything of it reaches sync.git
       let scan = this.scanCache.get(tip);
       if (!scan) { scan = await this.scanOf(tip, this.mgit); this.scanCache.set(tip, scan); }
@@ -490,7 +497,7 @@ export class MeshProject {
         this.emit({ type: 'refused', project: this.o.projectId, sender: sender.slice(0, 8), tip, issues: scan.issues.slice(0, 20) });
         continue;
       }
-      if (!(await this.hist.has(tip))) await this.sgit.run(['fetch', '--quiet', this.mrDir, `+refs/mesh/${sender}:refs/remotes/mesh/${sender}`]);
+      if (!(await this.hist.has(tip))) await this.sgit.run(['fetch', '--quiet', this.mrDir, `+refs/mesh/${sender}/${tip}:refs/remotes/mesh/${sender}/${tip}`]);
       if (!(await this.hist.has(tip))) continue;
       // 4. unrelated history is never merged
       const bases = head ? await this.hist.mergeBases(head, tip) : [];
