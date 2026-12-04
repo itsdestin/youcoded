@@ -83,6 +83,6 @@ export function createPublish(deps: PublishDeps): Publish {
     try { options?.afterWindows?.(); } catch { /* independent bookkeeping */ }
     try { deps.toSockets({ type, payload, ...(stamp ?? {}) }, options?.everyPhone ? undefined : deps.socketsFor?.(sessionId), options?.everyPhone ? undefined : holdSocket); } catch { /* disconnected phone */ }
     // The Mesh watchers' leg (a conversation-level push is not a session event, so it is not offered): isolated like the others.
-    if (!options?.everyPhone && stamp) try { deps.toMesh?.(sessionId, stamp.seq, { type, payload }); } catch { /* a watching device is never allowed to cost a screen its event */ }
+    if (!options?.everyPhone && stamp) try { deps.toMesh?.(sessionId, stamp.seq, { type, payload }); } catch { /* benign: a watching device is never allowed to cost a screen its event */ }
   };
 }

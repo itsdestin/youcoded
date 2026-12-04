@@ -98,7 +98,7 @@ describe('local meeting point', () => {
   });
 });
 
-describe('local meeting point: security review fixes', () => {
+describe('local meeting point: hostile callers and wrong codes', () => {
   it('F16: a recorded hello replayed on a new connection does not take the seat (the proof covers a challenge made for that connection)', async () => {
     const { h, port } = await host();
     const key = localMeetingKey(part); const nonce = randomBytes(16);

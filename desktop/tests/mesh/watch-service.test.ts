@@ -74,7 +74,7 @@ describe('watching a chat that runs on another device', () => {
     expect(refused).toMatchObject({ state: 'not-sent', reason: 'typing-not-allowed' });
     expect(app.calls.length).toBe(0);                                  // nothing reached A's session
     await A.svc.setPeerMayType(true);
-    expect(JSON.parse(fs.readFileSync(path.join(A.dir, 'mesh', 'settings.json'), 'utf8'))).toEqual({ peerMayType: true });
+    expect(JSON.parse(fs.readFileSync(path.join(A.dir, 'mesh', 'mesh-settings.json'), 'utf8'))).toEqual({ peerMayType: true });
     const sent = await proxy.sendText('hello from B', 'send-fedcba9876543210fedc');
     expect(sent.state).toBe('sent');
     expect(app.calls.map((c) => [c.channel, c.payload])).toEqual([['session:claude-control', { sessionId: APP_SESSION, request: { kind: 'send-text', text: 'hello from B', sendId: 'send-fedcba9876543210fedc' } }]]);

@@ -329,7 +329,7 @@ describe('direct path: a lot of frames', () => {
   });
 });
 
-describe('direct path: security review fixes', () => {
+describe('direct path: hostile callers, dropped connections and removed devices', () => {
   it('F11: a durable frame for a group the receiver does not follow YET is not lost: it is refused directly, the relay stores it, and following later reads it', async () => {
     const hub = new MemoryHub();
     const w = await mk(['A', 'B'], { hub });
