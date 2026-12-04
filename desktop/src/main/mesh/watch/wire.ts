@@ -1,0 +1,92 @@
+// Watching, wire shapes (design 5.5 / 6.3): what goes INSIDE a sealed live-lane frame when a device watches or types into a chat
+// another device hosts. Pure: parsers return plain values or throw MeshCryptoError('malformed'), so hostile input never escapes as a raw error.
+//
+// WHY one group and plain JSON text for payloads: the link already seals, authenticates and signs every frame (header and body) with the
+// sender's device key, so a call here is "signed" without any extra signature code. Chat pushes and channel payloads already are JSON in the
+// app (session-open.ts `Push`), and CBOR cannot carry floats or undefined, so the payload travels as one bounded JSON string.
+import { asMap, asText, asUint, onlyKeys, type CborValue } from '../crypto/cbor';
+import { MeshCryptoError, guard } from '../crypto/errors';
+
+/** All watching frames ride the live lane in this group (design 6.3: group "live"). Never stored by the relay. */
+export const GROUP_WATCH = 'live';
+
+/** The version of the watching protocol this build speaks. Bumped when a change would make an older watcher draw or send wrongly. */
+export const WATCH_PROTO = 1;
+/** The oldest watcher this build's host will serve live. An older one is told so and shows the durable copy only (design 5.5 "Version mismatch"). */
+export const MIN_WATCHER_PROTO = 1;
+
+export const K = {
+  ask: 'watch-ask',       // watcher -> host: "let me watch this chat"
+  stop: 'watch-stop',     // watcher -> host: "I closed it"
+  ok: 'watch-ok',         // host -> watcher: you are in; a snapshot of `chunks` pieces follows
+  no: 'watch-no',         // host -> watcher: you are not (reason)
+  snap: 'watch-snap',     // host -> watcher: one piece of the snapshot
+  live: 'watch-live',     // host -> watcher: one numbered live event
+  beat: 'watch-beat',     // host -> watcher: the host is alive (numbered)
+  call: 'watch-call',     // watcher -> host: a typed message / permission answer
+  result: 'watch-result', // host -> watcher: what the host did with the call
+} as const;
+export const WATCH_KINDS: ReadonlySet<string> = new Set(Object.values(K));
+export const isWatchKind = (kind: string): boolean => WATCH_KINDS.has(kind);
+
+/** Bounds (a frame on the live lane is at most 1 MiB, design S3). */
+export const MAX_EVENT_JSON = 900_000;
+export const SNAP_CHUNK_CHARS = 256_000;
+export const MAX_SNAP_CHUNKS = 32;
+const ID = /^[A-Za-z0-9._:-]{1,128}$/;
+const idText = (v: unknown, what: string): string => {
+  const s = asText(v, what, 128);
+  if (!ID.test(s)) throw new MeshCryptoError('malformed', what);
+  return s;
+};
+const jsonText = (v: unknown, what: string, max = MAX_EVENT_JSON): string => asText(v, what, max);
+
+export type NoReason = 'too-old' | 'not-hosted' | 'not-allowed' | 'gone' | 'too-big';
+const NO_REASONS: readonly NoReason[] = ['too-old', 'not-hosted', 'not-allowed', 'gone', 'too-big'];
+
+export interface AskBody { version: string; proto: number; appVersion: string }
+export interface StopBody { version: string }
+export interface OkBody { version: string; hostEntry: string; proto: number; bootId: string; beat: number; beatMs: number; snapId: string; chunks: number }
+export interface NoBody { version: string; reason: NoReason; hostProto?: number; minProto?: number }
+export interface SnapBody { version: string; snapId: string; index: number; of: number; json: string }
+export interface LiveBody { version: string; hostEntry: string; n: number; type: string; json: string }
+export interface BeatBody { n: number; bootId: string }
+export interface CallBody { callId: string; version: string; hostEntry: string; bootId: string; afterBeat: number; channel: string; json: string }
+export interface ResultBody { callId: string; ok: boolean; refusal?: string; json?: string }
+
+export type Body = AskBody | StopBody | OkBody | NoBody | SnapBody | LiveBody | BeatBody | CallBody | ResultBody;
+/** Encoders return CborValue (no undefined keys are written: the canonical encoder skips them, but we omit them anyway). */
+export const enc = (b: Body): CborValue => {
+  const o: Record<string, CborValue> = {};
+  for (const [k, v] of Object.entries(b)) if (v !== undefined) o[k] = v as CborValue;
+  return o;
+};
+
+export function parseBody(kind: string, body: unknown): Body {
+  return guard(() => {
+    const m = asMap(body, kind);
+    switch (kind) {
+      case K.ask: onlyKeys(m, ['version', 'proto', 'appVersion'], kind); return { version: idText(m.version, 'version'), proto: asUint(m.proto, 'proto', 1000), appVersion: asText(m.appVersion, 'appVersion', 64) };
+      case K.stop: onlyKeys(m, ['version'], kind); return { version: idText(m.version, 'version') };
+      case K.ok: onlyKeys(m, ['version', 'hostEntry', 'proto', 'bootId', 'beat', 'beatMs', 'snapId', 'chunks'], kind);
+        return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), proto: asUint(m.proto, 'proto', 1000), bootId: idText(m.bootId, 'bootId'), beat: asUint(m.beat, 'beat'), beatMs: asUint(m.beatMs, 'beatMs', 3_600_000), snapId: idText(m.snapId, 'snapId'), chunks: asUint(m.chunks, 'chunks', MAX_SNAP_CHUNKS) };
+      case K.no: {
+        onlyKeys(m, ['version', 'reason', 'hostProto', 'minProto'], kind);
+        const reason = asText(m.reason, 'reason', 32) as NoReason;
+        if (!NO_REASONS.includes(reason)) throw new MeshCryptoError('malformed', 'reason');
+        return { version: idText(m.version, 'version'), reason, ...(m.hostProto === undefined ? {} : { hostProto: asUint(m.hostProto, 'hostProto', 1000) }), ...(m.minProto === undefined ? {} : { minProto: asUint(m.minProto, 'minProto', 1000) }) };
+      }
+      case K.snap: onlyKeys(m, ['version', 'snapId', 'index', 'of', 'json'], kind);
+        return { version: idText(m.version, 'version'), snapId: idText(m.snapId, 'snapId'), index: asUint(m.index, 'index', MAX_SNAP_CHUNKS), of: asUint(m.of, 'of', MAX_SNAP_CHUNKS), json: jsonText(m.json, 'json', SNAP_CHUNK_CHARS) };
+      case K.live: onlyKeys(m, ['version', 'hostEntry', 'n', 'type', 'json'], kind);
+        return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), n: asUint(m.n, 'n'), type: asText(m.type, 'type', 128), json: jsonText(m.json, 'json') };
+      case K.beat: onlyKeys(m, ['n', 'bootId'], kind); return { n: asUint(m.n, 'n'), bootId: idText(m.bootId, 'bootId') };
+      case K.call: onlyKeys(m, ['callId', 'version', 'hostEntry', 'bootId', 'afterBeat', 'channel', 'json'], kind);
+        return { callId: idText(m.callId, 'callId'), version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), bootId: idText(m.bootId, 'bootId'), afterBeat: asUint(m.afterBeat, 'afterBeat'), channel: asText(m.channel, 'channel', 128), json: jsonText(m.json, 'json', 300_000) };
+      case K.result: onlyKeys(m, ['callId', 'ok', 'refusal', 'json'], kind);
+        if (typeof m.ok !== 'boolean') throw new MeshCryptoError('malformed', 'ok');
+        return { callId: idText(m.callId, 'callId'), ok: m.ok, ...(m.refusal === undefined ? {} : { refusal: asText(m.refusal, 'refusal', 128) }), ...(m.json === undefined ? {} : { json: jsonText(m.json, 'json', 300_000) }) };
+      default: throw new MeshCryptoError('malformed', 'unknown watch kind');
+    }
+  }) as Body;
+}
