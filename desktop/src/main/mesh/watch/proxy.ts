@@ -1,0 +1,256 @@
+// The session proxy, WATCHER side (design 5.5). A local stand-in for a chat that runs on another device. The app's session consumers use it the way
+// they use a local session: they are filled once (`onOpen`, the same OpenReply session-open.ts answers with), then receive pushes (`onPush`, the same
+// `{type, payload}` shape the renderer already applies), and they type through it. Typing and permission answers are forwarded to the host as signed
+// calls (the link signs every frame with this device's key).
+//
+// STATES (what the UI can show later; names are the contract):
+//   connecting     asked, waiting for the host's snapshot
+//   live           filled and the host's heartbeat is being heard
+//   host-offline   no heartbeat for MISS_BEATS beats, or the link says the host is gone. Typing is refused here (see `send`)
+//   update-needed  this app is older than the host's live protocol: draw from the durable copy only, cannot type, show the update notice
+//   not-hosted     the host says it no longer hosts this chat (the host changed): the caller re-points the proxy
+//   gone           the host no longer has the chat
+//   closed         `close()` was called
+//
+// A TYPED MESSAGE (design 2.1): `send()` resolves
+//   { state: 'sent' }                                  the host confirmed it took the line
+//   { state: 'not-sent', reason, keepText: true }      anything else; the text stays in the box and the UI offers "Continue here". Never retried
+//                                                      or queued: a live-lane frame is not stored anywhere, so it can never arrive late.
+//   If the host's answer was only slow, a later confirmation arrives as `onLateConfirm(callId)` so the UI can clear the box instead of leaving a
+//   duplicate waiting to be re-sent.
+import type { OpenReply, Push } from '../../../shared/session-open-types';
+import type { LinkFrame } from '../link';
+import { realClock, type Timer, type WatchClock } from './clock';
+import { enc, GROUP_WATCH, K, parseBody, WATCH_PROTO, type LiveBody, type NoBody, type OkBody, type ResultBody, type SnapBody } from './wire';
+
+export type ProxyState = 'connecting' | 'live' | 'host-offline' | 'update-needed' | 'not-hosted' | 'gone' | 'closed';
+export type SendResult =
+  | { state: 'sent'; callId: string; result: unknown }
+  | { state: 'not-sent'; reason: string; keepText: true; callId?: string };
+
+export interface WatchLinkOut {
+  sendLive(a: { group: string; kind: string; body: ReturnType<typeof enc>; to?: Buffer }): boolean;
+}
+export interface ClientOptions {
+  link: WatchLinkOut;
+  appVersion: string;
+  clock?: WatchClock;
+  /** How long to wait for a call's answer. */
+  callTimeoutMs?: number;
+  /** How long to wait for the snapshot before asking again. */
+  snapTimeoutMs?: number;
+  /** Heartbeats missed before the host counts as offline. */
+  missBeats?: number;
+  /** Test hook / seam: a protocol number to claim instead of this build's own (to prove version fallback). */
+  proto?: number;
+  log?: (event: string, fields?: Record<string, string | number>) => void;
+}
+
+export interface ProxyListener {
+  onOpen?(reply: OpenReply): void;
+  onPush?(push: Push): void;
+  onState?(state: ProxyState): void;
+  onLateConfirm?(callId: string): void;
+}
+
+let callSeq = 0;
+const newCallId = (): string => `c${Date.now().toString(36)}-${(++callSeq).toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+/** One per device. Owns every proxy and receives the watching frames. */
+export class WatchClient {
+  readonly #o: ClientOptions;
+  readonly clock: WatchClock;
+  readonly #proxies = new Map<string, SessionProxy>(); // by version
+  constructor(o: ClientOptions) { this.#o = o; this.clock = o.clock ?? realClock; }
+  get options(): ClientOptions { return this.#o; }
+  /** Start (or reuse) watching `version`, hosted by `hostDevice` (hex). */
+  watch(hostDevice: string, version: string): SessionProxy {
+    const have = this.#proxies.get(version);
+    if (have && have.hostDevice === hostDevice && have.state !== 'closed') return have;
+    have?.close();
+    const p = new SessionProxy(this, hostDevice, version);
+    this.#proxies.set(version, p);
+    p.ask();
+    return p;
+  }
+  proxy(version: string): SessionProxy | undefined { return this.#proxies.get(version); }
+  /** The link says a device came or went. A host going offline is shown at once instead of after the missed beats. */
+  setDevicePresent(deviceHex: string, present: boolean): void { for (const p of this.#proxies.values()) if (p.hostDevice === deviceHex) p.hostPresence(present); }
+  /** Frames of the watching kinds from the link. false = not ours. Only the chat's own host may speak for it: a frame from anyone else is dropped. */
+  onFrame(f: LinkFrame): boolean {
+    const kind = f.header.kind;
+    if (kind !== K.ok && kind !== K.no && kind !== K.snap && kind !== K.live && kind !== K.beat && kind !== K.result) return false;
+    const from = f.header.from.toString('hex');
+    const body = parseBody(kind, f.body);
+    if (kind === K.beat) { for (const p of this.#proxies.values()) if (p.hostDevice === from) p.onBeat(body as { n: number; bootId: string }); return true; }
+    if (kind === K.result) { for (const p of this.#proxies.values()) if (p.hostDevice === from) p.onResult(body as ResultBody); return true; }
+    const p = this.#proxies.get((body as { version: string }).version);
+    if (!p || p.hostDevice !== from) { this.#o.log?.('watch-frame-not-from-host', { kind: 0 }); return true; }
+    if (kind === K.ok) p.onOk(body as OkBody);
+    else if (kind === K.no) p.onNo(body as NoBody);
+    else if (kind === K.snap) p.onSnap(body as SnapBody);
+    else p.onLive(body as LiveBody);
+    return true;
+  }
+  forget(version: string, p: SessionProxy): void { if (this.#proxies.get(version) === p) this.#proxies.delete(version); }
+}
+
+export class SessionProxy {
+  readonly #c: WatchClient;
+  readonly #o: ClientOptions;
+  readonly #listeners = new Set<ProxyListener>();
+  #state: ProxyState = 'connecting';
+  #hostEntry: string | null = null;
+  #bootId: string | null = null;
+  #lastBeat = 0;
+  #lastBeatAt = 0;
+  #beatMs = 2000;
+  /** Highest event number applied (from the snapshot's headSeq, then each event). */
+  #n = 0;
+  #snap: { id: string; of: number; parts: string[] } | null = null;
+  #expectSnap: string | null = null;
+  #awaitingSnapTimer: Timer | null = null;
+  #beatTimer: Timer | null = null;
+  readonly #calls = new Map<string, { resolve: (r: SendResult) => void; timer: Timer }>();
+  readonly #timedOut = new Set<string>();
+  /** The first answer to an open, for callers that just want to wait for it. */
+  #firstOpen: Promise<OpenReply>;
+  #resolveFirst!: (r: OpenReply) => void;
+  constructor(client: WatchClient, readonly hostDevice: string, readonly version: string) {
+    this.#c = client;
+    this.#o = client.options;
+    this.#firstOpen = new Promise((r) => { this.#resolveFirst = r; });
+  }
+  get state(): ProxyState { return this.#state; }
+  get hostEntry(): string | null { return this.#hostEntry; }
+  subscribe(l: ProxyListener): () => void { this.#listeners.add(l); return () => { this.#listeners.delete(l); }; }
+  /** Resolves with the first fill (the same shape as a local `session:open` answer). */
+  open(): Promise<OpenReply> { return this.#firstOpen; }
+
+  private set(state: ProxyState): void {
+    if (this.#state === state) return;
+    this.#state = state;
+    for (const l of [...this.#listeners]) l.onState?.(state);
+  }
+  private out(kind: string, body: Parameters<typeof enc>[0]): boolean {
+    return this.#o.link.sendLive({ group: GROUP_WATCH, kind, body: enc(body), to: Buffer.from(this.hostDevice, 'hex') });
+  }
+
+  /** Ask the host for a (fresh) snapshot. Used at the start, after a gap, and after the host comes back. */
+  ask(): void {
+    if (this.#state === 'closed') return;
+    if (this.#state !== 'update-needed') this.set('connecting');
+    this.#snap = null;
+    this.#awaitingSnapTimer?.cancel();
+    const sent = this.out(K.ask, { version: this.version, proto: this.#o.proto ?? WATCH_PROTO, appVersion: this.#o.appVersion });
+    // no answer in time (or the link could not send): the host is not reachable now. Say so, and keep listening for its heartbeat to ask again.
+    this.#awaitingSnapTimer = this.#c.clock.setTimeout(() => { if (this.#state === 'connecting') this.set('host-offline'); }, sent ? (this.#o.snapTimeoutMs ?? 5000) : 0);
+  }
+  close(): void {
+    if (this.#state === 'closed') return;
+    this.out(K.stop, { version: this.version });
+    this.set('closed');
+    this.#awaitingSnapTimer?.cancel(); this.#beatTimer?.cancel();
+    for (const [id, c] of this.#calls) { c.timer.cancel(); c.resolve({ state: 'not-sent', reason: 'closed', keepText: true, callId: id }); }
+    this.#calls.clear();
+    this.#c.forget(this.version, this);
+  }
+
+  // ---- frames in
+  onOk(b: OkBody): void {
+    this.#hostEntry = b.hostEntry; this.#bootId = b.bootId; this.#lastBeat = b.beat; this.#lastBeatAt = this.#c.clock.now(); this.#beatMs = b.beatMs;
+    this.#expectSnap = b.snapId;
+    this.#snap = { id: b.snapId, of: b.chunks, parts: [] };
+    this.#startBeatWatch();
+  }
+  onNo(b: NoBody): void {
+    this.#awaitingSnapTimer?.cancel();
+    if (b.reason === 'too-old') this.set('update-needed');
+    else if (b.reason === 'not-hosted') this.set('not-hosted');
+    else this.set('gone');   // 'gone', 'too-big', 'not-allowed': the live copy is not available; the durable copy still is
+  }
+  onSnap(b: SnapBody): void {
+    const s = this.#snap;
+    if (!s || b.snapId !== s.id || b.snapId !== this.#expectSnap || b.index >= s.of) return;
+    s.parts[b.index] = b.json;
+    let have = 0;
+    for (let i = 0; i < s.of; i++) if (s.parts[i] !== undefined) have++;
+    if (have < s.of) return;
+    this.#snap = null;
+    this.#awaitingSnapTimer?.cancel();
+    let reply: OpenReply;
+    try { reply = JSON.parse(s.parts.join('')) as OpenReply; } catch { this.#o.log?.('snapshot-bad-json'); this.set('gone'); return; }
+    if (!reply.ok) { this.set('gone'); return; }
+    this.#n = reply.headSeq;
+    this.set('live');
+    this.#resolveFirst(reply);
+    for (const l of [...this.#listeners]) l.onOpen?.(reply);
+  }
+  onLive(b: LiveBody): void {
+    // a superseded host's events are ignored (design 5.5)
+    if (b.hostEntry !== this.#hostEntry || this.#state === 'closed' || this.#state === 'connecting') return;
+    if (b.n <= this.#n) return;                               // already in the snapshot, or a repeat
+    if (b.n !== this.#n + 1) { this.#o.log?.('live-gap', { n: b.n }); this.ask(); return; }  // a gap: a fresh snapshot, never a guess
+    let payload: unknown;
+    try { payload = JSON.parse(b.json); } catch { this.#o.log?.('live-bad-json'); this.ask(); return; }
+    this.#n = b.n;
+    for (const l of [...this.#listeners]) l.onPush?.({ type: b.type, payload });
+  }
+  onBeat(b: { n: number; bootId: string }): void {
+    if (this.#state === 'closed' || this.#state === 'update-needed') return;
+    this.#lastBeatAt = this.#c.clock.now();
+    if (this.#bootId !== null && b.bootId !== this.#bootId) { this.#bootId = b.bootId; this.ask(); return; } // the host restarted: fill again
+    this.#lastBeat = b.n;
+    if (this.#state === 'host-offline') this.ask();                                                          // it is back: events may have been missed, so refill
+  }
+  hostPresence(present: boolean): void {
+    if (this.#state === 'closed' || this.#state === 'update-needed') return;
+    if (!present) this.set('host-offline');
+    else if (this.#state === 'host-offline') this.ask();
+  }
+  #startBeatWatch(): void {
+    this.#beatTimer?.cancel();
+    this.#beatTimer = this.#c.clock.setInterval(() => {
+      if (this.#state !== 'live') return;
+      if (this.#c.clock.now() - this.#lastBeatAt > (this.#o.missBeats ?? 3) * this.#beatMs) this.set('host-offline');
+    }, this.#beatMs);
+  }
+
+  // ---- frames out
+  /** Type a message into the chat. See the header for what the result means. */
+  sendText(text: string, sendId: string): Promise<SendResult> {
+    return this.#call('session:claude-control', { kind: 'send-text', text, sendId });
+  }
+  stopReply(): Promise<SendResult> { return this.#call('session:claude-control', { kind: 'stop' }); }
+  /** Answer a permission prompt from this device: only allow once or deny (design 5.5). */
+  answerPermission(requestId: string, decision: 'allow-once' | 'deny'): Promise<SendResult> {
+    return this.#call('permission:respond', { requestId, decision });
+  }
+  #call(channel: string, payload: unknown): Promise<SendResult> {
+    if (this.#state !== 'live' || this.#hostEntry === null || this.#bootId === null) {
+      return Promise.resolve({ state: 'not-sent', reason: this.#state === 'live' ? 'no-host' : this.#state, keepText: true });
+    }
+    const callId = newCallId();
+    return new Promise<SendResult>((resolve) => {
+      const ok = this.out(K.call, { callId, version: this.version, hostEntry: this.#hostEntry as string, bootId: this.#bootId as string, afterBeat: this.#lastBeat, channel, json: JSON.stringify(payload) });
+      if (!ok) { resolve({ state: 'not-sent', reason: 'host-offline', keepText: true, callId }); return; }
+      const timer = this.#c.clock.setTimeout(() => {
+        this.#calls.delete(callId);
+        this.#timedOut.add(callId);
+        // no answer: the box keeps the text. The host may still have taken it; a late result clears the box (onLateConfirm).
+        resolve({ state: 'not-sent', reason: 'no-answer', keepText: true, callId });
+      }, this.#o.callTimeoutMs ?? 8000);
+      this.#calls.set(callId, { resolve, timer });
+    });
+  }
+  onResult(r: ResultBody): void {
+    const c = this.#calls.get(r.callId);
+    if (c) {
+      this.#calls.delete(r.callId); c.timer.cancel();
+      if (r.ok) c.resolve({ state: 'sent', callId: r.callId, result: r.json === undefined ? null : JSON.parse(r.json) });
+      else c.resolve({ state: 'not-sent', reason: r.refusal ?? 'refused', keepText: true, callId: r.callId });
+      return;
+    }
+    if (this.#timedOut.delete(r.callId) && r.ok) for (const l of [...this.#listeners]) l.onLateConfirm?.(r.callId);
+  }
+}

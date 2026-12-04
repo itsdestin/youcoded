@@ -1,0 +1,332 @@
+// Watching a chat hosted on another device (design 5.5, 2.1, walk-through "watcher drives a reply"), over real Links and the in-memory relay.
+import { describe, expect, it } from 'vitest';
+import { enc, GROUP_WATCH, K, WATCH_PROTO, parseBody, type ProxyState } from '../../src/main/mesh/watch';
+import { settle, watchWorld } from './watch-world';
+
+const V = 'chat-1';
+async function setup(names = ['host', 'watcher', 'other']) {
+  const w = await watchWorld(names);
+  w.devs.host.chat.hosted.set(V, 'claim-1');
+  return w;
+}
+const watch = async (w: Awaited<ReturnType<typeof setup>>, who = 'watcher') => {
+  const p = w.devs[who].watching.client.watch(w.devs.host.hex, V);
+  await settle();
+  return p;
+};
+
+describe('router and proxy: filling and live events', () => {
+  it('a watcher is filled with the host snapshot, then gets every live event in order, in the shapes the renderer applies', async () => {
+    const w = await setup();
+    w.devs.host.chat.history.push('old line');
+    const p = await watch(w);
+    expect(p.state).toBe('live');
+    const reply = await p.open();
+    expect(reply).toMatchObject({ ok: true, headSeq: 0, history: ['old line'] });
+    const pushes: unknown[] = [];
+    p.subscribe({ onPush: (x) => pushes.push(x) });
+    for (const word of ['Hel', 'lo', ' there']) w.devs.host.chat.emit(V, 'transcript:event', { type: 'assistant-text-delta', text: word });
+    await settle();
+    expect(pushes).toEqual(['Hel', 'lo', ' there'].map((text) => ({ type: 'transcript:event', payload: { type: 'assistant-text-delta', text } })));
+  });
+
+  it('a member that did not ask to watch gets no event (no frame of that kind reaches it); nor does the host see its own', async () => {
+    const w = await setup();
+    await watch(w);
+    w.devs.host.chat.emit(V, 'transcript:event', { secret: 'plans' });
+    await settle();
+    expect(w.devs.other.framesSeen.filter((k) => k === K.live)).toEqual([]);
+    expect(w.devs.watcher.framesSeen).toContain(K.live);
+    // and the relay never stored it (live lane), nothing readable passed through stored bytes
+    expect(w.hub.stored.some((b) => b.includes(Buffer.from('plans')))).toBe(false);
+  });
+
+  it('a device outside the set cannot be heard: a stranger with another key is dropped by the link, never reaching the router', async () => {
+    const w = await setup(['host', 'watcher']);
+    const { generateIdentity } = await import('../../src/main/mesh/crypto/identity');
+    const { Link } = await import('../../src/main/mesh/link');
+    const { tmp } = await import('./helpers');
+    const stranger = generateIdentity();
+    const link = new Link({ identity: stranger, setId: w.setId, carrier: w.hub.carrier('stranger'), meshDir: tmp('stranger-'), secrets: () => new Map([[1, w.secret]]), signKeyFor: () => undefined, counter: { get: () => 0, set: async () => {} }, onFrame: () => {} });
+    await link.start([]);
+    link.sendLive({ group: GROUP_WATCH, kind: K.ask, body: enc({ version: V, proto: WATCH_PROTO, appVersion: 'x' }), to: w.ids.host.deviceId });
+    await settle();
+    expect(w.devs.host.watching.router.watchersOf(V)).toEqual([]);
+    expect(w.devs.host.chat.openCalls).toBe(0);
+  });
+
+  it('a removed member that still has a verifying key is refused by the router and never joins', async () => {
+    const w = await setup();
+    w.devs.host.members.delete(w.devs.watcher.hex);
+    const p = await watch(w);
+    expect(w.devs.host.chat.openCalls).toBe(0);
+    expect(p.state).not.toBe('live');
+  });
+
+  it('a gap in event numbers makes the watcher ask for a fresh snapshot instead of guessing', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    let fills = 0;
+    p.subscribe({ onOpen: () => fills++ });
+    w.devs.host.chat.emit(V, 't', { a: 1 });
+    await settle();
+    // lose one event on the way: the host numbers it, the watcher never sees it
+    w.devs.host.chat.seq.set(V, (w.devs.host.chat.seq.get(V) ?? 0) + 1);
+    w.devs.host.chat.emit(V, 't', { a: 3 });
+    await settle();
+    expect(fills).toBe(1);
+    expect(w.devs.host.chat.openCalls).toBe(2);
+  });
+
+  it('a snapshot bigger than one frame arrives whole', async () => {
+    const w = await setup();
+    w.devs.host.chat.history.push('x'.repeat(600_000));
+    const p = await watch(w);
+    expect(((await p.open()) as unknown as { history: string[] }).history[0].length).toBe(600_000);
+  });
+
+  it('events from a device that is not the chat host are ignored by the watcher', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    const pushes: unknown[] = [];
+    p.subscribe({ onPush: (x) => pushes.push(x) });
+    // "other" (a member) tries to speak for the chat
+    w.devs.other.link.sendLive({ group: GROUP_WATCH, kind: K.live, body: enc({ version: V, hostEntry: 'claim-1', n: 1, type: 't', json: '{"forged":true}' }), to: w.ids.watcher.deviceId });
+    await settle();
+    expect(pushes).toEqual([]);
+  });
+
+  it('a superseded host entry is ignored', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    const pushes: unknown[] = [];
+    p.subscribe({ onPush: (x) => pushes.push(x) });
+    w.devs.host.chat.hosted.set(V, 'claim-2');            // the host entry changed under the watcher
+    w.devs.host.chat.emit(V, 't', { a: 1 });
+    await settle();
+    expect(pushes).toEqual([]);
+  });
+
+  it('when the chat moves, the router tells its watchers and the proxy says not-hosted', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    w.devs.host.chat.hosted.delete(V);
+    w.devs.host.watching.router.chatMoved(V);
+    await settle();
+    expect(p.state).toBe('not-hosted');
+    expect(w.devs.host.watching.router.watchersOf(V)).toEqual([]);
+  });
+});
+
+describe('typing and permission answers from a watcher', () => {
+  it('a watcher drives a full reply: types, the host takes it, streams the reply word by word, asks permission, the watcher answers, the reply ends', async () => {
+    const w = await setup();
+    const host = w.devs.host.chat;
+    const p = await watch(w);
+    const seen: Array<{ type: string; payload: any }> = [];
+    p.subscribe({ onPush: (x) => seen.push(x as never) });
+    host.onCall = async (c) => {
+      const pl = c.payload as { kind?: string; text?: string; decision?: string };
+      if (c.channel === 'session:claude-control' && pl.kind === 'send-text') {
+        host.emit(V, 'transcript:event', { type: 'user-message', text: pl.text });
+        setTimeout(() => { host.emit(V, 'transcript:event', { type: 'assistant-text-delta', text: 'Sure' }); host.emit(V, 'permission:request', { requestId: 'native-' + 'a'.repeat(32), tool: 'Bash', command: 'ls' }); }, 0);
+      } else if (c.channel === 'permission:respond') {
+        setTimeout(() => { host.emit(V, 'transcript:event', { type: 'assistant-text-delta', text: ' done' }); host.emit(V, 'transcript:event', { type: 'turn-end' }); }, 0);
+      }
+      return { accepted: true };
+    };
+    const sent = await p.sendText('list files', 'send-1');
+    expect(sent.state).toBe('sent');
+    await settle();
+    const ask = seen.find((s) => s.type === 'permission:request');
+    expect(ask).toBeTruthy();
+    expect((await p.answerPermission(ask!.payload.requestId, 'allow-once')).state).toBe('sent');
+    await settle();
+    expect(seen.map((s) => s.payload.type ?? s.type)).toEqual(['user-message', 'assistant-text-delta', 'permission:request', 'assistant-text-delta', 'turn-end']);
+    // the host saw exactly the peer's calls, as the peer, with the closed-schema payloads, and noted who did it
+    expect(host.calls.map((c) => [c.peer.name, c.channel])).toEqual([['watcher', 'session:claude-control'], ['watcher', 'permission:respond']]);
+    expect(host.calls[0].peer.audienceId).toBeLessThan(-999_999_999);
+    expect(host.notes).toEqual(['watcher:session:claude-control', 'watcher:permission:respond']);
+  });
+
+  it('the first permission answer wins; the second device is told it is settled', async () => {
+    const w = await setup();
+    const a = await watch(w, 'watcher'); const b = await watch(w, 'other');
+    const id = 'native-' + 'b'.repeat(32);
+    expect((await a.answerPermission(id, 'allow-once')).state).toBe('sent');
+    const second = await b.answerPermission(id, 'deny');
+    expect(second).toMatchObject({ state: 'not-sent', reason: 'settled' });
+    expect(w.devs.host.chat.calls.length).toBe(1);
+  });
+
+  it.each([
+    ['raw terminal input', 'session:input', { sessionId: V, data: '!rm -rf\r' }, 'not-for-peers'],
+    ['a model change', 'session:claude-control', { kind: 'command', command: 'model', args: 'x' }, 'not-for-peers'],
+    ['session create', 'session:create', { cwd: '/' }, 'not-for-peers'],
+    ['a settings write', 'settings:set', { k: 1 }, 'not-for-peers'],
+    ['control characters in typed text', 'session:claude-control', { kind: 'send-text', text: 'a\u001b[Z', sendId: 's1' }, 'control-characters'],
+    ['an extra field on a send', 'session:claude-control', { kind: 'send-text', text: 'hi', sendId: 's1', skipPermissions: true }, 'bad-request'],
+    ['always allow', 'permission:respond', { requestId: 'native-' + 'c'.repeat(32), decision: 'allow-always' }, 'not-for-peers'],
+    ['a permission answer with an extra grant field', 'permission:respond', { requestId: 'native-' + 'c'.repeat(32), decision: 'deny', projectWide: true }, 'bad-request'],
+    ['a short request id', 'permission:respond', { requestId: '12', decision: 'deny' }, 'bad-request'],
+  ])('refused at the host, called directly as a peer: %s', async (_n, channel, payload, refusal) => {
+    const w = await setup();
+    const p = await watch(w);
+    // reach the host's door directly, as a modified watcher would, bypassing the proxy's own helpers
+    const r = await (p as unknown as { '#call'?: never } & { sendRaw?: never }) && await rawCall(w, p, channel, payload);
+    expect(r).toMatchObject({ state: 'not-sent', reason: refusal });
+    expect(w.devs.host.chat.calls).toEqual([]);
+  });
+
+  it('a newline and a tab in typed text are fine', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    expect((await p.sendText('a\n\tb', 's9')).state).toBe('sent');
+  });
+
+  it('typing is refused when the host has not allowed other devices to type', async () => {
+    const w = await setup();
+    w.devs.host.chat.typeAllowed = false;
+    const p = await watch(w);
+    expect(await p.sendText('hi', 's1')).toMatchObject({ state: 'not-sent', reason: 'typing-not-allowed', keepText: true });
+    expect(w.devs.host.chat.calls).toEqual([]);
+  });
+
+  it('a device that is not watching the chat cannot call it', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    await w.devs.other.watching.client.watch(w.devs.host.hex, V).open();   // other joins ...
+    w.devs.host.watching.router.dropDevice(w.devs.other.hex);              // ... then is dropped
+    const q = w.devs.other.watching.client.proxy(V)!;
+    expect(await q.sendText('hi', 's2')).toMatchObject({ state: 'not-sent', reason: 'not-watching' });
+    expect(p.state).toBe('live');
+  });
+});
+
+/** Send a call frame exactly as a watcher would, with any channel and payload, and wait for the host's answer. */
+async function rawCall(w: Awaited<ReturnType<typeof setup>>, p: import('../../src/main/mesh/watch').SessionProxy, channel: string, payload: unknown) {
+  const watcher = w.devs.watcher;
+  const out = new Promise<unknown>((resolve) => {
+    const orig = watcher.watching.client.onFrame.bind(watcher.watching.client);
+    watcher.watching.client.onFrame = (f) => {
+      if (f.header.kind === K.result) { const b = parseBody(K.result, f.body) as { ok: boolean; refusal?: string }; resolve(b.ok ? { state: 'sent' } : { state: 'not-sent', reason: b.refusal }); }
+      return orig(f);
+    };
+  });
+  watcher.link.sendLive({ group: GROUP_WATCH, kind: K.call, to: w.ids.host.deviceId, body: enc({ callId: 'raw-' + Math.random().toString(36).slice(2), version: V, hostEntry: p.hostEntry!, bootId: 'boot-host-1', afterBeat: 0, channel, json: JSON.stringify(payload) }) });
+  return out;
+}
+
+describe('replays, restarts and stale calls', () => {
+  it('the same call id twice is refused the second time', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    const send = (id: string) => w.devs.watcher.link.sendLive({ group: GROUP_WATCH, kind: K.call, to: w.ids.host.deviceId, body: enc({ callId: id, version: V, hostEntry: p.hostEntry!, bootId: 'boot-host-1', afterBeat: 0, channel: 'session:claude-control', json: JSON.stringify({ kind: 'stop' }) }) });
+    send('dup-1'); await settle(); send('dup-1'); await settle();
+    expect(w.devs.host.chat.calls.length).toBe(1);
+  });
+
+  it('a call older than the beat window is refused whatever its id', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    await w.clock.advance(10_000);                      // ten beats on the host, none of them named by the call
+    const r = await rawCall(w, p, 'session:claude-control', { kind: 'stop' });
+    expect(r).toMatchObject({ reason: 'stale' });
+    expect(w.devs.host.chat.calls).toEqual([]);
+  });
+
+  it('a call recorded before the host restarted is refused after it (different boot)', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    // the host process restarts: same device, new router with a new boot id
+    const h = w.devs.host;
+    const { startWatching } = await import('../../src/main/mesh/watch');
+    h.watching.stop();
+    h.watching = startWatching({ link: h.link, port: h.chat, isMember: () => true, clock: w.clock, bootId: 'boot-host-2', appVersion: '1', beatMs: 1000 });
+    h.chat.publishTo = (v, s, pu) => h.watching.router.publish(v, s, pu);
+    // the new process knows nobody: the old proxy's call is refused outright
+    expect(await rawCall(w, p, 'session:claude-control', { kind: 'stop' })).toMatchObject({ reason: 'not-watching' });
+    // the watcher asks again and is registered with the NEW process; a call still carrying the OLD boot id is refused for that reason alone
+    p.ask(); await settle();
+    expect(await rawCall(w, p, 'session:claude-control', { kind: 'stop' })).toMatchObject({ reason: 'host-restarted' });
+    expect(h.chat.calls).toEqual([]);
+  });
+
+  it('a call aimed at an older host entry is refused', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    w.devs.host.chat.hosted.set(V, 'claim-2');
+    expect(await p.sendText('hi', 's3')).toMatchObject({ state: 'not-sent', reason: 'host-changed' });
+  });
+});
+
+describe('the host drops mid-message', () => {
+  it('no heartbeat: the proxy says host-offline and a typed message is not sent, text kept, nothing queued to arrive later', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    const states: ProxyState[] = [];
+    p.subscribe({ onState: (s) => states.push(s) });
+    w.devs.host.carrier.setOnline(false);
+    await w.clock.advance(5_000);
+    expect(p.state).toBe('host-offline');
+    expect(await p.sendText('hello?', 's1')).toEqual({ state: 'not-sent', reason: 'host-offline', keepText: true });
+    w.devs.host.carrier.setOnline(true);
+    await w.clock.advance(1_000);
+    // the old attempt never reached anyone: when the host returns, it has no call to act on
+    expect(w.devs.host.chat.calls).toEqual([]);
+    expect(states[0]).toBe('host-offline');
+  });
+
+  it('the host goes silent right after the call is sent: the box keeps the text (not-sent), and a late confirmation is reported, not lost', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    let release!: () => void;
+    w.devs.host.chat.onCall = () => new Promise((r) => { release = () => r({ accepted: true }); });
+    const late: string[] = [];
+    p.subscribe({ onLateConfirm: (id) => late.push(id) });
+    const pending = p.sendText('x', 's1');
+    await settle();
+    await w.clock.advance(9_000);
+    const r = await pending;
+    expect(r).toMatchObject({ state: 'not-sent', reason: 'no-answer', keepText: true });
+    release();
+    await settle();
+    expect(late.length).toBe(1);
+  });
+
+  it('when the host returns the proxy refills itself and goes live again', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    w.devs.host.carrier.setOnline(false);
+    await w.clock.advance(5_000);
+    expect(p.state).toBe('host-offline');
+    w.devs.host.carrier.setOnline(true);
+    await w.clock.advance(2_000);
+    await settle();
+    expect(p.state).toBe('live');
+  });
+
+  it('the link saying the host is gone shows offline at once', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    w.devs.watcher.watching.client.setDevicePresent(w.devs.host.hex, false);
+    expect(p.state).toBe('host-offline');
+  });
+});
+
+describe('version fallback', () => {
+  it('a watcher older than the host\'s live protocol is told, cannot type, and is not filled', async () => {
+    const w = await setup();
+    const { WatchClient } = await import('../../src/main/mesh/watch');
+    // a watcher claiming an older protocol than this host serves (the host's floor is raised for the test)
+    const w2 = w.devs.watcher;
+    const old = new WatchClient({ link: w2.link, appVersion: '0.9', clock: w.clock, proto: 0 });
+    w2.watching.client.onFrame = old.onFrame.bind(old);
+    const p = old.watch(w.devs.host.hex, V);
+    await settle();
+    // proto 0 is below the host's floor (1)
+    expect(p.state).toBe('update-needed');
+    expect(await p.sendText('hi', 's1')).toMatchObject({ state: 'not-sent', reason: 'update-needed', keepText: true });
+    expect(w.devs.host.chat.openCalls).toBe(0);
+  });
+});
