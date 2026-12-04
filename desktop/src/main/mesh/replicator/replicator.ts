@@ -485,7 +485,7 @@ export class Replicator {
     for (const w of this.#directory.list()) {
       const d = this.#directory.describe(w); const lv = d ? await this.localOf(w) : null; if (!d || !lv) continue;
       const hd = await this.#o.store.head(lv.local).catch(() => null /* benign: an unreadable copy covers nothing */); if (!hd) continue;
-      const good = Math.min(hd.lines, repairFrom(hd) ?? Infinity, hd.damagedFromLine ?? Infinity, hd.rolledBack?.from ?? Infinity, hd.partial?.from ?? Infinity);
+      const good = Math.min(hd.lines, repairFrom(hd) ?? Infinity);                        // (`repairFrom` is already the least of the partial, rolled-back and damaged marks: review 10 removed the three copies of it that were listed beside it, which no test could tell from this)
       const list = out.get(d.chatId) ?? []; list.push({ local: lv.local, good }); out.set(d.chatId, list);
     }
     return out;
@@ -506,7 +506,7 @@ export class Replicator {
       const x = Buffer.from(xk, 'hex'); const hx = await this.#o.store.head(x).catch(() => null /* benign: unreadable now: not shown now */);
       if (!hx || hx.lines === 0 || (await this.coveredBy(byChat.get(c.chatId), x, hx))) continue;
       // how many of its first lines are good: a longer copy that is damaged, rolled back, partial or being refilled vouches only for the lines before that mark (review 9, finding 4)
-      cands.push({ xk, x, hx, c, good: Math.min(hx.lines, repairFrom(hx) ?? Infinity, hx.damagedFromLine ?? Infinity, hx.rolledBack?.from ?? Infinity, hx.partial?.from ?? Infinity) });
+      cands.push({ xk, x, hx, c, good: Math.min(hx.lines, repairFrom(hx) ?? Infinity) });
     }
     // a copy that is a strict prefix of ANOTHER unlisted copy of the same chat adds nothing either (the longer one carries its lines)
     const sameChat = new Map<string, typeof cands>(); for (const e of cands) { const l = sameChat.get(e.c.chatId) ?? []; l.push(e); sameChat.set(e.c.chatId, l); }

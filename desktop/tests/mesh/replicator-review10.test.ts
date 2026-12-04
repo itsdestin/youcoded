@@ -140,3 +140,21 @@ describe('a disk-full back-off that cannot look again says so', () => {
     broken = false; full = false;
   }, 600_000);
 });
+
+describe('a want-retry timer that cannot look again says so', () => {
+  it('when the look after a stalled ask fails while the device is running, the failure is reported (it is only quiet when the device has stopped)', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, stallMs: 5_000 }); const world = w; const V = wireId('r10-wantretry');
+    await world.create('A', V); await world.settle();
+    world.devs.B.carrier.setOnline(false); await world.append('A', V, lineSet(3, 'w')); await world.settle(300_000, 15, 3); world.hub.groups.clear();   // (the relay no longer holds the lines for B: it can only ask)
+    const rep = world.devs.B.rep as unknown as { reconsider(w: Buffer): Promise<void> }; const real = rep.reconsider.bind(rep); let broken = false;
+    rep.reconsider = (async (x: Buffer) => { if (broken) throw new Error('the look failed (test)'); return real(x); }) as typeof rep.reconsider;
+    world.devs.A.rep.stop();                                                                     // A cannot answer an ask: it only says what it holds
+    const h3 = Buffer.from((await world.devs.A.store.hashAt((await world.localOf('A', V)) as Buffer, 0, 3)) as string, 'hex');
+    const say = (): void => { world.devs.A.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to: world.ids.B.deviceId, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: V, lines: 3, hash: h3, conversationHash: randomBytes(32), stamp: 1, state: 'ok' }] }) }); };
+    world.devs.B.carrier.setOnline(true); await world.elapse(3_000, 1_000, true);
+    for (let i = 0; i < RELAY_MAX_MESSAGES; i++) world.devs.B.link.budget.spend();                 // B's connection has no room: its ask is paced and a retry timer is armed
+    say(); await world.settle(300_000, 15, 3); broken = true; await world.elapse(60_000, 5_000, true);
+    expect(Object.keys(world.devs.B.rep.counters()).some((k) => k.startsWith('failure:look-at-a-chat-copy-again')), 'the failure of the look was counted and reported ').toBe(true);
+    broken = false;
+  }, 300_000);
+});
