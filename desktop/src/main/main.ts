@@ -1941,7 +1941,7 @@ void app.whenReady().then(async () => {
   startTagRegistry();
 
   // After the store AND tag registry — the index denormalizes both.
-  startChatsearchIndex(); void import('./mesh/boot-hook').then((m) => m.startMeshIfEnabled({ userData: app.getPath('userData'), safeStorage, packaged: app.isPackaged })).catch((cause) => import('./report-failure').then((r) => r.reportFailure({ what: 'start Mesh', cause, where: 'mesh.start' }))); /* same line: main.ts is at its line budget; the dynamic import keeps the top imports unchanged */ // Mesh, SWITCHED OFF by default: one guarded call (same line: main.ts is at its line budget); see mesh/boot-hook.ts
+  startChatsearchIndex(); void Promise.all([import('./mesh/boot-hook'), import('electron')]).then(([m, e]) => m.startMeshIfEnabled({ userData: app.getPath('userData'), safeStorage: e.safeStorage /* WHY Electron's own, not getSecretStorage(): the mesh key sealer is synchronous and master's Linux helper storage is async; only reached when the mesh switch is on */, packaged: app.isPackaged })).catch((cause) => import('./report-failure').then((r) => r.reportFailure({ what: 'start Mesh', cause, where: 'mesh.start' }))); /* same line: main.ts is at its line budget; the dynamic import keeps the top imports unchanged */ // Mesh, SWITCHED OFF by default: one guarded call (same line: main.ts is at its line budget); see mesh/boot-hook.ts
   // WHY after the index: the drainer reads the same store root; requests it
   // applies trigger the index rebuild through emitConversationMetaChanged.
   startOutboxDrain(outboxBroadcast);
