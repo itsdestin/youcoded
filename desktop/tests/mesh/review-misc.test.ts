@@ -243,5 +243,19 @@ describe('the key-store rule can refuse on the phone path', () => {
     shim.holdSecretStoreBackend(undefined);
     expect(shim.hostSecretStoreBackend()).toBe('unknown');
   });
+  // The phone host's "my Keystore key is gone" word (app/.../SecretVault.kt). Must be passed through by name, never folded into
+  // 'unknown', and must make the mesh refuse with its own named reason so the device can say "pair again".
+  it('key_lost passes through the shim and the mesh refuses it with the named reason key-lost, never minting a new identity', async () => {
+    const codeOf = (f: () => unknown): string | undefined => { try { f(); } catch (e) { return (e as { code?: string }).code; } return undefined; };
+    const shim = await import('../../src/main/headless/electron-headless');
+    shim.holdSecretStoreBackend('key_lost');
+    expect(shim.hostSecretStoreBackend()).toBe('key_lost');
+    shim.holdSecretStoreBackend(undefined);
+    expect(codeOf(() => safeStorageSealer({ ...fakeSafeStorage('android_keystore'), getSelectedStorageBackend: () => 'key_lost' }, 'android' as NodeJS.Platform))).toBe('key-lost');
+    const d = tmp('phone-'); fs.writeFileSync(path.join(d, 'mesh-switch.json'), '{"enabled": true}');
+    const shim2 = fakeSafeStorage('android_keystore');
+    expect(await startMeshIfEnabled({ userData: d, safeStorage: shim2, packaged: true, platform: 'android', secretStoreBackend: () => 'key_lost' })).toBeNull();
+    expect(fs.existsSync(path.join(d, 'mesh'))).toBe(false);
+  });
 });
 void createHash;
