@@ -18,6 +18,8 @@
 //                                   (for example the plain-preferences fallback in PairedDeviceStore.kt:50-52) must
 //                                   be reported as 'basic_text' so the mesh refuses to start.
 // If the host cannot say, it must say 'unknown'; this module treats 'unknown' as refusal.
+// If the Keystore key that wrapped the secret was lost or invalidated the host says 'key_lost' (and may still hand over a fresh key for
+// the older features); the mesh refuses with 'key-lost' so the device can say it needs to pair again. Kotlin side: app/.../SecretVault.kt.
 //
 // NOTHING IN THIS FILE LOGS. Identity, secrets and counters are returned to the caller and never printed
 // (an ast-grep/lint rule and tests/no-secret-logging pin the whole mesh folder).
@@ -37,6 +39,7 @@ export interface SecretSealer {
 
 export type KeyStoreRefusal =
   | 'no-secret-store' // Linux basic_text / unknown: the OS keeps no real secret
+  | 'key-lost' // the phone's Keystore key is gone or invalidated: the sealed keys can never open again; the device must pair again (never mint a new identity silently)
   | 'unavailable' // safeStorage says it cannot encrypt right now
   | 'wrong-kind' // a file sealed by the other kind of sealer
   | 'corrupt' // not a mesh key file, or it failed to open
@@ -62,6 +65,9 @@ const REFUSED_BACKENDS = new Set(['basic_text', 'unknown']);
 export function safeStorageSealer(ss: SafeStorageLike, platform: NodeJS.Platform = process.platform): SecretSealer {
   if (!ss.isEncryptionAvailable()) throw new MeshKeyStoreRefused('unavailable');
   const backend = ss.getSelectedStorageBackend?.();
+  // WHY before the other checks and a separate code: a lost Keystore key is not "this phone has no secret store", it is "this phone HAD an identity and
+  // lost the key to it". Refusing loudly (and creating nothing) keeps the old keys.bin for the pair-again flow instead of replacing the identity quietly.
+  if (backend === 'key_lost') throw new MeshKeyStoreRefused('key-lost');
   // WHY: on Linux a missing answer is treated like 'unknown'. Electron falls back to a hard-coded password
   // (basic_text) there, which is plaintext in all but name.
   // WHY 'android' too (review finding 10): Node on the phone reports that platform, and a missing answer there must refuse like on Linux.

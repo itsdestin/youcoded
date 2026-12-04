@@ -185,7 +185,11 @@ class BackendService : Service() {
         pb.environment().putAll(env)
         val p = pb.start()
         p.outputStream.use { stdin ->
-            val secrets = org.json.JSONObject().put("token", token).put("key", SecretKeyStore.key(applicationContext))
+            // WHY keyStore travels with the key: the backend must know whether the Android Keystore really holds it, and whether it was lost
+            // (SecretVault.kt). No key at all is sent when the Keystore is unusable; nothing is written in plain text instead.
+            val opened = SecretKeyStore.open(applicationContext)
+            val secrets = org.json.JSONObject().put("token", token).put("keyStore", opened.storeWord)
+            opened.keyHex?.let { secrets.put("key", it) }
             stdin.write((secrets.toString() + "\n").toByteArray())
         }
         synchronized(this) {

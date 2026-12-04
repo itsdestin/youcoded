@@ -157,7 +157,9 @@ export function holdSecretKey(hex: string | undefined): void {
 // `getSelectedStorageBackend` below is unchanged, so no other feature sees a different answer.
 let hostSecretStore = 'unknown';
 export function holdSecretStoreBackend(word: string | undefined): void {
-  hostSecretStore = word === 'android_keystore' || word === 'ios_keychain' ? word : word === 'basic_text' ? 'basic_text' : 'unknown';
+  // WHY 'key_lost' is passed through by name: the phone says it when the Android Keystore key that wrapped the secret is gone or
+  // invalidated (app/.../SecretVault.kt). Folding it into 'unknown' would hide the one case where the device must tell its owner to pair again.
+  hostSecretStore = word === 'android_keystore' || word === 'ios_keychain' || word === 'key_lost' ? word : word === 'basic_text' ? 'basic_text' : 'unknown';
 }
 export function hostSecretStoreBackend(): string {
   return hostSecretStore;
