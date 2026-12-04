@@ -22,7 +22,7 @@ import type { DeviceIdentity } from '../crypto/identity';
 import type { Carrier } from '../link';
 import { type Discovery, isLoopback, isPrivateAddress } from './discovery';
 import { encodeAsk, parseAsk, type Ask } from './messages';
-import { candidateSlotKeys, type Channel, HandshakeRefused, Initiator, M1_BYTES, M2_BYTES, M3_BYTES, MAX_RECORD_BYTES, Responder, slotKey, slotOf } from './proto';
+import { candidateSlotKeys, type Channel, HandshakeRefused, Initiator, M1_BYTES, M2_BYTES, M3_BYTES, MAX_RECORD_BYTES, ReplayCache, Responder } from './proto';
 
 export interface DirectLimits {
   /** The whole handshake must finish within this (design: 5 s). */
@@ -32,13 +32,17 @@ export interface DirectLimits {
   /** A ping this often, and a connection silent this long is dropped. */
   pingMs: number;
   idleMs: number;
-  /** Handshakes in progress from one address, and overall. */
+  /** A caller must deliver a whole, keyed first message within this, or it is dropped (an idle connection costs a socket for this long and nothing else). */
+  firstMs: number;
+  /** Callers that have NOT yet passed the keyed first check: from one address, and overall. Only a socket, so the overall number is large. */
   perAddress: number;
   global: number;
+  /** Callers that HAVE passed it and are finishing the handshake (each cost real work): overall. Strangers never count here (review F4). */
+  keyedGlobal: number;
   /** First wait before dialling an address again after a failure (doubles up to 60 s). */
   dialRetryMs: number;
 }
-const DEFAULT_LIMITS: DirectLimits = { handshakeMs: 5_000, ackMs: 8_000, pingMs: 10_000, idleMs: 30_000, perAddress: 4, global: 32, dialRetryMs: 5_000 };
+const DEFAULT_LIMITS: DirectLimits = { handshakeMs: 5_000, firstMs: 1_000, ackMs: 8_000, pingMs: 10_000, idleMs: 30_000, perAddress: 4, global: 256, keyedGlobal: 32, dialRetryMs: 5_000 };
 const MAX_INBOUND_QUEUE = 256;
 
 export interface DirectOptions {
@@ -82,6 +86,8 @@ export class DirectCarrier implements Carrier {
   readonly #servers = new Map<string, net.Server>();
   readonly #pre = new Map<string, number>();   // handshakes in progress, by caller address
   #preTotal = 0;
+  #keyed = 0;
+  readonly #replay = new ReplayCache();
   readonly #dialing = new Set<string>();
   readonly #retry = new Map<string, { until: number; wait: number }>();
   readonly #sockets = new Set<net.Socket>();
@@ -155,7 +161,7 @@ export class DirectCarrier implements Carrier {
     await this.syncServers();
     this.#o.discovery?.start({
       port: () => this.#port,
-      secrets: () => [...this.#o.secrets().entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1]),
+      secrets: () => this.newestSecret(), // WHY the newest only: announcements made or accepted under an older generation could come from a removed device
       now: () => this.now(),
       found: (h, p) => this.dial(h, p),
     });
@@ -221,11 +227,17 @@ export class DirectCarrier implements Carrier {
     if (!this.okCaller(addr) || this.#stopped || (this.#pre.get(addr as string) ?? 0) >= this.#lim.perAddress || this.#preTotal >= this.#lim.global) { sock.destroy(); return; }
     const a = addr as string;
     this.#pre.set(a, (this.#pre.get(a) ?? 0) + 1); this.#preTotal++;
-    let done = false;
-    const finish = (): void => { if (done) return; done = true; clearTimeout(deadline); const c = (this.#pre.get(a) ?? 1) - 1; if (c <= 0) this.#pre.delete(a); else this.#pre.set(a, c); this.#preTotal--; };
+    // Two clocks: a short one for the whole first message (idle callers are dropped fast), a longer one for the finish. A caller counts as "raw" until
+    // its first message passes the keyed check; only then does it take one of the few real-work slots (review F4).
+    let raw = true; let keyed = false;
+    const releaseRaw = (): void => { if (!raw) return; raw = false; const c = (this.#pre.get(a) ?? 1) - 1; if (c <= 0) this.#pre.delete(a); else this.#pre.set(a, c); this.#preTotal--; };
+    const releaseKeyed = (): void => { if (keyed) { keyed = false; this.#keyed--; } };
+    const finish = (): void => { releaseRaw(); releaseKeyed(); clearTimeout(first); clearTimeout(deadline); };
+    const first = setTimeout(() => { if (raw) { finish(); sock.destroy(); } }, this.#lim.firstMs);
+    first.unref?.();
     const deadline = setTimeout(() => { finish(); sock.destroy(); }, this.#lim.handshakeMs);
     deadline.unref?.();
-    const resp = new Responder(this.deps(), candidateSlotKeys(this.#o.secrets().values(), this.now()));
+    const resp = new Responder(this.deps(), candidateSlotKeys(this.newestSecret(), this.now()), this.now(), this.#replay);
     let buf = Buffer.alloc(0);
     let stage: 'm1' | 'm3' = 'm1';
     const fail = (e: unknown): void => { this.log('direct-inbound-refused', { why: e instanceof HandshakeRefused ? e.code : 'error' }); finish(); sock.destroy(); };
@@ -235,7 +247,10 @@ export class DirectCarrier implements Carrier {
         if (stage === 'm1') {
           if (buf.length > M1_BYTES) throw new HandshakeRefused('bad-length'); // WHY: more than the one fixed message is not a handshake
           if (buf.length < M1_BYTES) return;
-          const m2 = resp.m1(buf); buf = Buffer.alloc(0); stage = 'm3'; sock.write(m2);
+          if (this.#keyed >= this.#lim.keyedGlobal) throw new HandshakeRefused('bad-proof'); // (all real-work slots busy: refused before the work)
+          const m2 = resp.m1(buf); buf = Buffer.alloc(0); stage = 'm3';
+          releaseRaw(); keyed = true; this.#keyed++; clearTimeout(first);
+          sock.write(m2);
         } else {
           if (buf.length < M3_BYTES) return;
           // WHY more than M3 is allowed here (and not at M1): the initiator may send its first record right behind M3 in the same packet; those bytes are
@@ -249,6 +264,11 @@ export class DirectCarrier implements Carrier {
     sock.on('data', onData);
     sock.on('close', finish);
   }
+  /** The newest set secret only: it alone opens the direct door and keys the announcements (a removed device never receives it). */
+  private newestSecret(): Buffer[] {
+    const s = this.#o.secrets(); const labels = [...s.keys()];
+    return labels.length ? [s.get(Math.max(...labels)) as Buffer] : [];
+  }
 
   /** Offer an address to try. Called by discovery. Does nothing for an address we are connected to, dialling, or recently failed on. */
   dial(host: string, port: number): void {
@@ -259,11 +279,9 @@ export class DirectCarrier implements Carrier {
     if (r && this.now() < r.until) return;
     if (this.#dialing.size >= 8) return;
     this.#dialing.add(ep);
-    const secrets = this.#o.secrets();
-    const labels = [...secrets.keys()];
-    if (labels.length === 0) { this.#dialing.delete(ep); return; }
-    const newest = secrets.get(Math.max(...labels)) as Buffer;
-    const ini = new Initiator(this.deps(), slotKey(newest, slotOf(this.now())));
+    const newest = this.newestSecret()[0];
+    if (!newest) { this.#dialing.delete(ep); return; }
+    const ini = new Initiator(this.deps(), newest, this.now());
     const sock = net.connect({ host, port });
     this.track(sock);
     let buf = Buffer.alloc(0);

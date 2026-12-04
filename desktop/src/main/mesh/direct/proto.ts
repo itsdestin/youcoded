@@ -11,26 +11,36 @@
 //  * Device ids are sent encrypted, so a passive watcher of the wifi sees only random-looking bytes.
 //  * After that every message is encrypted and numbered (a replayed or reordered message fails and the connection ends).
 //
-// THE THREE HANDSHAKE MESSAGES (all fixed size, so the pre-authentication reader needs no length field to trust):
-//   M1 initiator -> responder  ephI(32) | nonce(16) | AEAD(k1, devI)(32) | mac(32)             = 112 bytes
+// THE THREE HANDSHAKE MESSAGES (all fixed size, so the pre-authentication reader needs no length field to trust). Full byte layouts: PROTOCOL.md.
+//   M1 initiator -> responder  ephI(32) | nonce(16) | AEAD(k1, devI | time | sigI0)(104) | mac(32)   = 184 bytes
 //        mac = HMAC(slotKey, "m1" | everything before it); k1 = HKDF(slotKey, nonce)
-//        slotKey = HMAC(a set secret, 15-minute slot): proves "I hold a secret of this set" and hides devI from watchers.
+//        slotKey = HMAC(the NEWEST set secret, 15-minute slot): proves "I hold the current secret of this set" and hides devI from watchers.
+//        sigI0 = the initiator's signature (roster key) over ephI | nonce | time | slot: it PROVES the sender is the device it names.
 //   M2 responder -> initiator  ephR(32) | AEAD(k2, devR | sigR)(96)                              = 128 bytes
 //        k2 = HKDF(DH(ephI, ephR), salt slotKey, hash(M1));  sigR signs hash(M1) | ephR
 //   M3 initiator -> responder  AEAD(k3, sigI)(80)                                                = 80 bytes
 //        k3 = HKDF(same DH, slotKey, hash(M1 | M2));  sigI signs hash(M1 | M2)
 // Traffic keys come from the same DH and the hash of all three messages, one key per direction.
 //
-// WHY the slot key is tried under EVERY set secret the responder holds (not only the newest): a member that is merely behind (has not
-// yet received the newest generation) must still be able to catch up over this path. The secret check is only a cheap gate against
-// strangers; who may talk is decided by the roster (a removed device holds an old secret and passes the gate, then is refused by the roster).
+// WHY THE FIRST MESSAGE IS SIGNED AND TIMED (security review F1, F2): the responder answers ONLY a message that (a) passes the keyed check,
+// (b) names a current roster member, (c) carries that member's own signature over it and (d) is fresh (a small time window) and not seen
+// before. So a device that was removed (it still holds old secrets and can name a current member) gets zero bytes: it cannot sign for the
+// member it names, and it cannot sign for itself because it is no longer on the roster. A recorded M1 replayed later gets zero bytes.
+//
+// WHY ONLY THE NEWEST SECRET (F1, F13): a removed device keeps every secret it ever held, and the oldest is shared by everybody ever paired.
+// The direct door and the announcements are keyed by the NEWEST generation only, which a removed device never receives. COST, said plainly:
+// a member that is merely behind (has not yet received the newest generation) cannot use the direct door; it catches up through the relay
+// (the removal bundle is a relay frame sealed for exactly this), after which the door opens for it. With no relay, a behind member stays out
+// until it gets the secret some other way.
 import { LABEL, concat, ctEqual, hkdfSha256, hmacSha256, random, sha256, u64, utf8 } from '../crypto/bytes';
 import { aeadOpen, aeadSeal } from '../crypto/aead';
 import { x25519Dh, x25519PublicFromSecret } from '../crypto/curves';
 import { DEVICE_ID_LENGTH, signWith, verifySig, type DeviceIdentity } from '../crypto/identity';
 
 export const SLOT_MS = 15 * 60_000;
-export const M1_BYTES = 112;
+export const M1_BYTES = 184;
+/** How far the initiator's clock may be from the responder's (design review F2). Wider than a slot edge needs, narrow enough to shrink a replay oracle to minutes. */
+export const M1_WINDOW_MS = 120_000;
 export const M2_BYTES = 128;
 export const M3_BYTES = 80;
 /** Biggest sealed frame the link makes (crypto/frames.ts MAX_FRAME_BYTES) plus room for the envelope; a longer length is refused before anything is allocated. */
@@ -43,12 +53,28 @@ export const slotOf = (now: number): number => Math.floor(now / SLOT_MS);
 /** The key for one 15-minute slot, from one set secret. */
 export const slotKey = (secret: Uint8Array, slot: number): Buffer => hmacSha256(secret, concat(label('slot'), u64(slot)));
 
-/** Every key a responder will try: each secret it holds, for the previous, current and next slot (clock skew, a slot boundary mid-handshake). */
+/** Every key a responder will try: for the previous, current and next slot (clock skew, a slot boundary mid-handshake). Callers pass the NEWEST secret only (see the header). */
 export function candidateSlotKeys(secrets: Iterable<Uint8Array>, now: number): Buffer[] {
   const s = slotOf(now);
   const out: Buffer[] = [];
   for (const sec of secrets) for (const d of [0, -1, 1]) if (s + d >= 0) out.push(slotKey(sec, s + d));
   return out;
+}
+
+/** Remembers recent valid first messages so a recorded one is refused when replayed. Bounded; only entries that already passed every check are added, so a stranger cannot fill it. */
+export class ReplayCache {
+  readonly #seen = new Map<string, number>();
+  constructor(private readonly max = 128, private readonly ttlMs = 2 * M1_WINDOW_MS + 60_000) {}
+  /** true if `mac` was already seen (and still remembered); otherwise remember it and return false. */
+  check(mac: Uint8Array, now: number): boolean {
+    for (const [k, t] of this.#seen) if (now - t > this.ttlMs) this.#seen.delete(k); else break;
+    const k = Buffer.from(mac).toString('hex');
+    if (this.#seen.has(k)) return true;
+    // WHY the oldest is dropped when full: a flood of GENUINE members' handshakes is out of scope; memory must stay bounded.
+    if (this.#seen.size >= this.max) this.#seen.delete(this.#seen.keys().next().value as string);
+    this.#seen.set(k, now);
+    return false;
+  }
 }
 
 export interface HandshakeDeps {
@@ -59,7 +85,7 @@ export interface HandshakeDeps {
 
 /** A refusal. `code` is for logs (never bytes); the connection is simply closed. */
 export class HandshakeRefused extends Error {
-  constructor(readonly code: 'bad-length' | 'bad-proof' | 'not-member' | 'self' | 'bad-signature' | 'bad-key') { super(`direct handshake refused: ${code}`); this.name = 'HandshakeRefused'; }
+  constructor(readonly code: 'bad-length' | 'bad-proof' | 'not-member' | 'self' | 'bad-signature' | 'bad-key' | 'stale' | 'replay') { super(`direct handshake refused: ${code}`); this.name = 'HandshakeRefused'; }
 }
 
 export interface Channel {
@@ -87,15 +113,17 @@ function trafficKeys(dh: Buffer, key: Buffer, th: Buffer): { i2r: Buffer; r2i: B
 }
 
 export class Initiator {
-  readonly #d: HandshakeDeps; readonly #key: Buffer; readonly #sk: Buffer; readonly #eph: Buffer;
+  readonly #d: HandshakeDeps; readonly #key: Buffer; readonly #sk: Buffer; readonly #eph: Buffer; readonly #now: number; readonly #slot: number;
   #m1: Buffer | null = null; #m2: Buffer | null = null; #dh: Buffer | null = null; #peer: Buffer | null = null;
-  /** `key` is the slot key under the newest secret this device holds. */
-  constructor(deps: HandshakeDeps, key: Buffer) {
-    this.#d = deps; this.#key = key; this.#sk = random(32); this.#eph = x25519PublicFromSecret(this.#sk);
+  /** `newest` is the newest set secret this device holds; `now` is this device's clock (ms). */
+  constructor(deps: HandshakeDeps, newest: Uint8Array, now: number) {
+    this.#d = deps; this.#slot = slotOf(now); this.#key = slotKey(newest, this.#slot); this.#now = now; this.#sk = random(32); this.#eph = x25519PublicFromSecret(this.#sk);
   }
   m1(): Buffer {
     const nonce = random(16);
-    const enc = aeadSeal(k1Of(this.#key, nonce), ZERO_NONCE, this.#eph, this.#d.identity.deviceId);
+    const t = u64(this.#now);
+    const sig0 = signWith(this.#d.identity, concat(label('sig-I0'), this.#eph, nonce, t, u64(this.#slot)));
+    const enc = aeadSeal(k1Of(this.#key, nonce), ZERO_NONCE, this.#eph, concat(this.#d.identity.deviceId, t, sig0));
     const body = concat(this.#eph, nonce, enc);
     this.#m1 = concat(body, hmacSha256(this.#key, concat(label('m1'), body)));
     return this.#m1;
@@ -129,26 +157,37 @@ export class Initiator {
 }
 
 export class Responder {
-  readonly #d: HandshakeDeps; readonly #keys: Buffer[];
+  readonly #d: HandshakeDeps; readonly #keys: Buffer[]; readonly #now: number; readonly #replay: ReplayCache;
   #sk: Buffer | null = null; #key: Buffer | null = null; #m1: Buffer | null = null; #m2: Buffer | null = null; #dh: Buffer | null = null; #peer: Buffer | null = null;
-  /** `keys` = candidateSlotKeys(all secrets held, now). */
-  constructor(deps: HandshakeDeps, keys: Buffer[]) { this.#d = deps; this.#keys = keys; }
-  /** Judge M1. Returns M2 to send, or throws HandshakeRefused: the caller then sends NOTHING and closes (a stranger learns no more than "a port is open"). */
+  /** `keys` = candidateSlotKeys([newest secret], now); `replay` is shared by every handshake of the listener. */
+  constructor(deps: HandshakeDeps, keys: Buffer[], now: number, replay: ReplayCache) { this.#d = deps; this.#keys = keys; this.#now = now; this.#replay = replay; }
+  /** Judge M1. Returns M2 to send, or throws HandshakeRefused: the caller then sends NOTHING and closes (a stranger, a removed device or a replayer learns no more than "a port is open"). */
   m1(bytes: Uint8Array): Buffer {
     if (bytes.length !== M1_BYTES) throw new HandshakeRefused('bad-length');
     const m1 = Buffer.from(bytes);
-    const body = m1.subarray(0, 80);
-    const mac = m1.subarray(80);
+    const body = m1.subarray(0, 152);
+    const mac = m1.subarray(152);
     // Every candidate is tried even after a match, so the time taken does not tell a prober which key was close.
     let key: Buffer | null = null;
     for (const k of this.#keys) if (ctEqual(hmacSha256(k, concat(label('m1'), body)), mac) && !key) key = k;
     if (!key) throw new HandshakeRefused('bad-proof');
-    let devI: Buffer;
-    try { devI = aeadOpen(k1Of(key, body.subarray(32, 48)), ZERO_NONCE, body.subarray(0, 32), body.subarray(48)); } catch { throw new HandshakeRefused('bad-proof'); }
+    const nonce = body.subarray(32, 48);
+    let plain: Buffer;
+    try { plain = aeadOpen(k1Of(key, nonce), ZERO_NONCE, body.subarray(0, 32), body.subarray(48)); } catch { throw new HandshakeRefused('bad-proof'); }
+    const devI = plain.subarray(0, DEVICE_ID_LENGTH); const t = plain.subarray(16, 24); const sig0 = plain.subarray(24);
     if (devI.equals(this.#d.identity.deviceId)) throw new HandshakeRefused('self');
     // The membership check comes BEFORE any reply: a removed or unknown device gets silence (security MUST 7, threat model R-2/W-6).
-    if (!this.#d.signKeyFor(devI)) throw new HandshakeRefused('not-member');
-    this.#key = key; this.#m1 = m1; this.#peer = devI;
+    const signKey = this.#d.signKeyFor(devI);
+    if (!signKey) throw new HandshakeRefused('not-member');
+    // Fresh: within the window of this device's clock. (The slot is the one the key belongs to; it is signed too, below.)
+    const sent = Number(t.readBigUInt64BE());
+    if (!Number.isSafeInteger(sent) || Math.abs(sent - this.#now) > M1_WINDOW_MS) throw new HandshakeRefused('stale');
+    // WHY the initiator's own signature before ANY reply (review F1): the keyed check only shows the sender holds a secret, and a removed
+    // device holds secrets; naming a current member is free. Only the member itself can sign this.
+    const slot = slotOf(sent);
+    if (!verifySig(signKey, concat(label('sig-I0'), body.subarray(0, 32), nonce, t, u64(slot)), sig0)) throw new HandshakeRefused('bad-signature');
+    if (this.#replay.check(mac, this.#now)) throw new HandshakeRefused('replay'); // (after the signature, so only genuine messages are remembered)
+    this.#key = key; this.#m1 = m1; this.#peer = Buffer.from(devI);
     this.#sk = random(32);
     const ephR = x25519PublicFromSecret(this.#sk);
     try { this.#dh = x25519Dh(this.#sk, body.subarray(0, 32)); } catch { throw new HandshakeRefused('bad-key'); }

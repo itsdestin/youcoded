@@ -45,10 +45,11 @@ describe('local meeting point', () => {
   });
   it('junk, HTTP, an oversized message and a stalled start never crash it or get an answer; a real guest still joins afterwards', async () => {
     const { h, port } = await host({ handshakeMs: 200 });
-    const heard: Buffer[] = [];
-    const bad = (b: Buffer): Promise<void> => new Promise((r) => { const s = net.connect({ host: '127.0.0.1', port }); s.on('data', (d) => heard.push(d)); s.on('error', () => undefined); s.on('close', () => r()); s.on('connect', () => { if (b.length) s.write(b); }); });
-    await Promise.all([bad(Buffer.from('GET / HTTP/1.1\r\nOrigin: https://evil\r\n\r\n')), bad(Buffer.alloc(4000, 2)), bad(Buffer.alloc(10)), bad(Buffer.alloc(0))]);
-    expect(Buffer.concat(heard).length).toBe(0);
+    const lens: number[] = [];
+    const bad = (b: Buffer): Promise<void> => new Promise((r) => { let n = 0; const s = net.connect({ host: '127.0.0.1', port }); s.on('data', (d) => { n += d.length; }); s.on('error', () => undefined); s.on('close', () => { lens.push(n); r(); }); s.on('connect', () => { if (b.length) s.write(b); }); });
+    for (const b of [Buffer.from('GET / HTTP/1.1\r\nOrigin: https://evil\r\n\r\n'), Buffer.alloc(4000, 2), Buffer.alloc(10), Buffer.alloc(0)]) await bad(b);
+    // all a stranger ever hears is the host's 16-byte random challenge (never an acknowledgement, never an error)
+    expect(lens.every((n) => n <= 16)).toBe(true);
     const g = guest(); await g.connectTo('127.0.0.1', port);
     // an oversized pairing message ends that connection (only), it is never emitted
     const got: number[] = []; h.on('message', (m: { bytes: Buffer }) => got.push(m.bytes.length));
@@ -62,9 +63,10 @@ describe('local meeting point', () => {
     const states: string[] = []; h.on('peer', (p: { state: string }) => states.push(p.state));
     const s = net.connect({ host: '127.0.0.1', port }); s.on('error', () => undefined);
     const closed = new Promise<void>((r) => s.on('close', () => r()));
-    s.on('connect', () => s.write(Buffer.concat([nonce, createHmac('sha256', key).update(Buffer.concat([Buffer.from('hello'), nonce])).digest()])));
+    // the host speaks first with a challenge; the proof covers it
+    s.once('data', (c: Buffer) => s.write(Buffer.concat([nonce, createHmac('sha256', key).update(Buffer.concat([Buffer.from('hello'), c.subarray(0, 16), nonce])).digest()])));
     // a valid proof is acknowledged; then a 4 GiB length
-    s.once('data', () => s.write(Buffer.from([0xff, 0xff, 0xff, 0xff])));
+    let n = 0; s.on('data', () => { if (++n === 1) s.write(Buffer.from([0xff, 0xff, 0xff, 0xff])); });
     await closed;
     await vi.waitFor(() => expect(states).toEqual(['on', 'off']));
     expect(await guest().connectTo('127.0.0.1', port)).toEqual({ gen: 1, peer: true });
@@ -93,5 +95,34 @@ describe('local meeting point', () => {
     h.close();
     await closed;
     expect(g.isOpen).toBe(false);
+  });
+});
+
+describe('local meeting point: security review fixes', () => {
+  it('F16: a recorded hello replayed on a new connection does not take the seat (the proof covers a challenge made for that connection)', async () => {
+    const { h, port } = await host();
+    const key = localMeetingKey(part); const nonce = randomBytes(16);
+    const proof = (c: Buffer): Buffer => Buffer.concat([nonce, createHmac('sha256', key).update(Buffer.concat([Buffer.from('hello'), c, nonce])).digest()]);
+    // first connection: a real guest's exchange, recorded (then dropped)
+    const states: string[] = []; h.on('peer', (p: { state: string }) => states.push(p.state));
+    const recorded = await new Promise<Buffer>((resolve) => { const s = net.connect({ host: '127.0.0.1', port }); s.on('error', () => undefined); s.once('data', (c: Buffer) => { const hello = proof(c.subarray(0, 16)); s.write(hello); s.once('data', () => { s.destroy(); resolve(hello); }); }); });
+    await vi.waitFor(() => expect(states).toEqual(['on', 'off']));
+    // the replay
+    const heard: Buffer[] = [];
+    await new Promise<void>((r) => { const s = net.connect({ host: '127.0.0.1', port }); s.on('error', () => undefined); let first = true; s.on('data', (d) => { if (first) { first = false; s.write(recorded); } else heard.push(d); }); s.on('close', () => r()); });
+    expect(Buffer.concat(heard).length).toBe(0);
+    expect(states).toEqual(['on', 'off']);
+    // and the real guest can still join
+    expect(await guest().connectTo('127.0.0.1', port)).toEqual({ gen: 1, peer: true });
+  });
+  it('F17: one address holding an idle connection cannot lock out the real guest from ANOTHER address; a second idle one from the same address is refused', async () => {
+    const { port } = await host({ handshakeMs: 30_000 });
+    const idle = net.connect({ host: '127.0.0.1', port, localAddress: '127.0.0.5' }); idle.on('error', () => undefined);
+    await new Promise<void>((r) => idle.once('connect', () => r()));
+    const second = net.connect({ host: '127.0.0.1', port, localAddress: '127.0.0.5' }); second.on('error', () => undefined);
+    const secondClosed = new Promise<void>((r) => second.on('close', () => r()));
+    await secondClosed; // (refused: one unproven connection per address)
+    expect(await guest().connectTo('127.0.0.1', port)).toEqual({ gen: 1, peer: true });
+    idle.destroy();
   });
 });

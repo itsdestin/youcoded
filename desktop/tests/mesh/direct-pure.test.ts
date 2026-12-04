@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { generateIdentity, type DeviceIdentity } from '../../src/main/mesh/crypto/identity';
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
 import { setIdFor } from '../../src/main/mesh/crypto/identity';
-import { candidateSlotKeys, HandshakeRefused, Initiator, M1_BYTES, M2_BYTES, M3_BYTES, Responder, slotKey, slotOf, SLOT_MS } from '../../src/main/mesh/direct/proto';
-import { ANNOUNCE_BYTES, isPrivateAddress, makeAnnouncement, parsePeerList, privateInterfaceAddresses, readAnnouncement } from '../../src/main/mesh/direct/discovery';
+import { candidateSlotKeys, HandshakeRefused, Initiator, M1_BYTES, M1_WINDOW_MS, M2_BYTES, M3_BYTES, ReplayCache, Responder, slotKey, slotOf, SLOT_MS } from '../../src/main/mesh/direct/proto';
+import { ANNOUNCE_BYTES, isLoopback, isPrivateAddress, looksLikeAnnouncement, makeAnnouncement, parsePeerList, privateInterfaceAddresses, readAnnouncement } from '../../src/main/mesh/direct/discovery';
 import { encodeAsk, parseAsk } from '../../src/main/mesh/direct/messages';
 import { arbiterOf, KIND_REG_ANSWER, KIND_REG_ASK, PeerArbiter } from '../../src/main/mesh/direct/arbiter';
 import type { CborValue } from '../../src/main/mesh/crypto/cbor';
@@ -16,10 +16,10 @@ interface Pair { a: DeviceIdentity; b: DeviceIdentity; members: Set<string> }
 const pair = (): Pair => { const a = generateIdentity(); const b = generateIdentity(); return { a, b, members: new Set([a.deviceId.toString('hex'), b.deviceId.toString('hex')]) }; };
 const signKeys = (ids: DeviceIdentity[], members: Set<string>) => (d: Buffer): Buffer | undefined => (members.has(d.toString('hex')) ? ids.find((i) => i.deviceId.equals(d))?.signKey : undefined);
 
-function run(p: Pair, opts: { initSecret?: Buffer; respSecrets?: Buffer[]; now?: number } = {}) {
+function run(p: Pair, opts: { initSecret?: Buffer; respSecrets?: Buffer[]; now?: number; replay?: ReplayCache } = {}) {
   const sk = signKeys([p.a, p.b], p.members);
-  const ini = new Initiator({ identity: p.a, signKeyFor: sk }, slotKey(opts.initSecret ?? secret, slotOf(opts.now ?? NOW)));
-  const resp = new Responder({ identity: p.b, signKeyFor: sk }, candidateSlotKeys(opts.respSecrets ?? [secret], NOW));
+  const ini = new Initiator({ identity: p.a, signKeyFor: sk }, opts.initSecret ?? secret, opts.now ?? NOW);
+  const resp = new Responder({ identity: p.b, signKeyFor: sk }, candidateSlotKeys(opts.respSecrets ?? [secret], NOW), NOW, opts.replay ?? new ReplayCache());
   return { ini, resp };
 }
 
@@ -58,19 +58,20 @@ describe('direct handshake (security MUST 7)', () => {
   });
   it('the initiator also checks the responder is a current member and signed this very exchange', () => {
     const p = pair(); const sk = signKeys([p.a, p.b], p.members);
-    const ini = new Initiator({ identity: p.a, signKeyFor: (d) => (d.equals(p.b.deviceId) ? undefined : sk(d)) }, slotKey(secret, slotOf(NOW)));
-    const resp = new Responder({ identity: p.b, signKeyFor: sk }, candidateSlotKeys([secret], NOW));
+    const ini = new Initiator({ identity: p.a, signKeyFor: (d) => (d.equals(p.b.deviceId) ? undefined : sk(d)) }, secret, NOW);
+    const resp = new Responder({ identity: p.b, signKeyFor: sk }, candidateSlotKeys([secret], NOW), NOW, new ReplayCache());
     expect(() => ini.m2(resp.m1(ini.m1()))).toThrow(HandshakeRefused);
   });
-  it('a member that is behind (holds only an older secret than the responder) still connects: the responder tries every secret it holds', () => {
+  it('only the NEWEST secret opens the door: a device holding only an older one (a removed device, or a member that is merely behind) gets nothing; the behind member catches up by relay', () => {
     const p = pair(); const older = newSetSecret(); const newer = newSecretOther();
-    const { ini, resp } = run(p, { initSecret: older, respSecrets: [older, newer] });
-    expect(() => ini.channel(ini.m2(resp.m1(ini.m1())))).not.toThrow();
+    const { ini, resp } = run(p, { initSecret: older, respSecrets: [newer] });
+    expect(() => resp.m1(ini.m1())).toThrow(HandshakeRefused);
   });
   it('a slot boundary in the middle (clock a little apart) still works; an hour apart does not', () => {
     const p = pair();
-    expect(() => { const { ini, resp } = run(p, { now: NOW + SLOT_MS }); resp.m3(ini.m2(resp.m1(ini.m1()))); }).not.toThrow();
+    expect(() => { const { ini, resp } = run(p, { now: NOW + 100_000 }); resp.m3(ini.m2(resp.m1(ini.m1()))); }).not.toThrow();
     expect(() => { const { ini, resp } = run(p, { now: NOW + 4 * SLOT_MS }); resp.m1(ini.m1()); }).toThrow(HandshakeRefused);
+    expect(SLOT_MS).toBeGreaterThan(M1_WINDOW_MS);
   });
   it('wrong sizes and any single flipped bit anywhere in any message are refused', () => {
     const p = pair();
@@ -79,12 +80,36 @@ describe('direct handshake (security MUST 7)', () => {
     for (let i = 0; i < M2_BYTES; i += 9) { const { ini, resp } = run(p); const m2 = resp.m1(ini.m1()); m2[i] ^= 1; expect(() => ini.m2(m2)).toThrow(HandshakeRefused); }
     for (let i = 0; i < M3_BYTES; i += 9) { const { ini, resp } = run(p); const m3 = ini.m2(resp.m1(ini.m1())); m3[i] ^= 1; expect(() => resp.m3(m3)).toThrow(HandshakeRefused); }
   });
-  it('a recorded M1 replayed later gives the replayer a reply it cannot open and never a channel', () => {
-    const p = pair(); const { ini, resp } = run(p); const m1 = ini.m1();
-    const other = run(p).resp; const m2 = other.m1(m1);
-    // the replayer has no ephemeral secret for m1, so it cannot answer M3 correctly: a forged M3 is refused
-    expect(() => other.m3(Buffer.alloc(M3_BYTES, 7))).toThrow(HandshakeRefused);
-    expect(m2.length).toBe(M2_BYTES); void resp;
+  it('F1: a REMOVED device that holds the current secret and names a current member in its first message gets nothing, not even M2 (it cannot sign for the member it names)', () => {
+    const p = pair(); const removed = generateIdentity(); const third = generateIdentity(); p.members.add(third.deviceId.toString('hex'));
+    const sk = signKeys([p.a, p.b, third], p.members);
+    const liar = { deviceId: third.deviceId, signSeed: removed.signSeed } as unknown as DeviceIdentity; // (names `third`, can only sign with its own seed)
+    const ini = new Initiator({ identity: liar, signKeyFor: sk }, secret, NOW);
+    const resp = new Responder({ identity: p.b, signKeyFor: sk }, candidateSlotKeys([secret], NOW), NOW, new ReplayCache());
+    let err: unknown; try { resp.m1(ini.m1()); } catch (e) { err = e; }
+    expect((err as HandshakeRefused).code).toBe('bad-signature');
+  });
+  it('F2: a recorded first message replayed gets nothing (second copy refused), and one from outside the time window is refused as stale', () => {
+    const p = pair(); const replay = new ReplayCache();
+    const { ini, resp } = run(p, { replay }); const m1 = ini.m1();
+    expect(resp.m1(m1).length).toBe(M2_BYTES);
+    let e: unknown; try { run(p, { replay }).resp.m1(m1); } catch (x) { e = x; }
+    expect((e as HandshakeRefused).code).toBe('replay');
+    const late = run(p, { now: NOW - M1_WINDOW_MS - 5_000 });
+    let e2: unknown; try { late.resp.m1(late.ini.m1()); } catch (x) { e2 = x; }
+    expect((e2 as HandshakeRefused).code).toBe('stale');
+  });
+  it('the replay memory is bounded and forgets old entries', () => {
+    const c = new ReplayCache(4, 1000);
+    for (let i = 0; i < 10; i++) expect(c.check(Buffer.from([i]), 0)).toBe(false);
+    expect(c.check(Buffer.from([9]), 10)).toBe(true);
+    expect(c.check(Buffer.from([0]), 10)).toBe(false); // (pushed out: bounded)
+    expect(c.check(Buffer.from([9]), 5000)).toBe(false); // (expired)
+  });
+  it('a recorded M1 replayed later gives the replayer nothing', () => {
+    const p = pair(); const replay = new ReplayCache(); const { ini, resp } = run(p, { replay }); const m1 = ini.m1();
+    resp.m1(m1);
+    expect(() => run(p, { replay }).resp.m1(m1)).toThrow(HandshakeRefused);
   });
   it('nothing on the wire shows a device id, a signing key or the set id to a watcher', () => {
     const p = pair(); const { ini, resp } = run(p);
@@ -100,26 +125,48 @@ describe('direct announcement (threat model W-1, W-2, W-8)', () => {
   const key = slotKey(secret, slotOf(NOW));
   it('carries a port and a check, and nothing that identifies a device or set; each one looks different', () => {
     const id = generateIdentity();
-    const a = makeAnnouncement(key, 5555); const b = makeAnnouncement(key, 5555);
+    const a = makeAnnouncement(key, 5555, '192.168.1.5'); const b = makeAnnouncement(key, 5555, '192.168.1.5');
     expect(a.length).toBe(ANNOUNCE_BYTES);
     expect(a.equals(b)).toBe(false); // (a stranger cannot tell two sightings of one device or set apart)
     for (const x of [id.deviceId, id.signKey, setIdFor(id.signKey), secret, key]) expect(a.includes(x)).toBe(false);
     expect(a.toString('latin1')).not.toMatch(/name|device|linux|v1\.|version/i);
   });
   it('a member recognises it (any held secret, neighbouring slots); a stranger, a wrong secret, a flipped bit and junk do not', () => {
-    const pkt = makeAnnouncement(key, 5555);
-    expect(readAnnouncement(pkt, candidateSlotKeys([secret], NOW))).toEqual({ port: 5555 });
-    expect(readAnnouncement(pkt, candidateSlotKeys([secret], NOW + SLOT_MS))).toEqual({ port: 5555 });
-    expect(readAnnouncement(pkt, candidateSlotKeys([newSetSecret()], NOW))).toBeNull();
-    expect(readAnnouncement(pkt, candidateSlotKeys([secret], NOW + 5 * SLOT_MS))).toBeNull();
-    for (let i = 0; i < pkt.length; i++) { const c = Buffer.from(pkt); c[i] ^= 1; expect(readAnnouncement(c, candidateSlotKeys([secret], NOW))).toBeNull(); }
-    expect(readAnnouncement(Buffer.alloc(0), [key])).toBeNull();
-    expect(readAnnouncement(Buffer.alloc(5000, 1), [key])).toBeNull();
-    expect(readAnnouncement(makeAnnouncement(key, 0), [key])).toBeNull();
+    const pkt = makeAnnouncement(key, 5555, '192.168.1.5');
+    expect(readAnnouncement(pkt, candidateSlotKeys([secret], NOW), '192.168.1.5')).toEqual({ port: 5555 });
+    expect(readAnnouncement(pkt, candidateSlotKeys([secret], NOW + SLOT_MS), '192.168.1.5')).toEqual({ port: 5555 });
+    expect(readAnnouncement(pkt, candidateSlotKeys([newSetSecret()], NOW), '192.168.1.5')).toBeNull();
+    expect(readAnnouncement(pkt, candidateSlotKeys([secret], NOW + 5 * SLOT_MS), '192.168.1.5')).toBeNull();
+    for (let i = 0; i < pkt.length; i++) { const c = Buffer.from(pkt); c[i] ^= 1; expect(readAnnouncement(c, candidateSlotKeys([secret], NOW), '192.168.1.5')).toBeNull(); }
+    expect(readAnnouncement(Buffer.alloc(0), [key], '192.168.1.5')).toBeNull();
+    expect(readAnnouncement(Buffer.alloc(5000, 1), [key], '192.168.1.5')).toBeNull();
+    expect(readAnnouncement(makeAnnouncement(key, 0, '192.168.1.5'), [key], '192.168.1.5')).toBeNull();
+  });
+});
+
+describe('direct announcement: review F12, F13, F14', () => {
+  const key = slotKey(secret, slotOf(NOW));
+  it('F12: an announcement replayed from another address is ignored; only the address it was made for accepts it', () => {
+    const pkt = makeAnnouncement(key, 5555, '192.168.1.5');
+    expect(readAnnouncement(pkt, [key], '192.168.1.5')).toEqual({ port: 5555 });
+    expect(readAnnouncement(pkt, [key], '192.168.1.99')).toBeNull();
+  });
+  it('F13: an announcement made under an older generation is not accepted when only the newest is held', () => {
+    const older = newSetSecret(); const pkt = makeAnnouncement(slotKey(older, slotOf(NOW)), 5555, '192.168.1.5');
+    expect(readAnnouncement(pkt, candidateSlotKeys([secret], NOW), '192.168.1.5')).toBeNull();
+  });
+  it('F14: junk is recognised as junk by size and magic alone, before any key is derived', () => {
+    expect(looksLikeAnnouncement(Buffer.alloc(ANNOUNCE_BYTES))).toBe(false);
+    expect(looksLikeAnnouncement(Buffer.alloc(5))).toBe(false);
+    expect(looksLikeAnnouncement(makeAnnouncement(key, 5555, '10.0.0.1'))).toBe(true);
   });
 });
 
 describe('direct addresses (threat model W-5)', () => {
+  it('F15: non-canonical forms are not addresses (octal, hex, short, leading zeros, spaces)', () => {
+    for (const bad of ['010.0.0.1', '10.0.0.01', '192.168.001.1', '0x0a.0.0.1', '10.1', '10.0.0.1 ', '10.0.0.1\n', ' 10.0.0.1', '192.168.1.256', '::ffff:010.0.0.1']) expect(isPrivateAddress(bad), bad).toBe(false);
+    expect(isLoopback('127.0.0.01')).toBe(false); expect(isLoopback('127.0.0.1')).toBe(true);
+  });
   it('private ranges only: never public, never Tailscale/carrier NAT, never a VPN or bridge interface', () => {
     for (const ok of ['10.1.2.3', '172.16.0.1', '172.31.255.1', '192.168.1.20', '169.254.4.4', 'fd12::1', 'fe80::1%eth0', '::ffff:192.168.1.2']) expect(isPrivateAddress(ok)).toBe(true);
     for (const no of ['8.8.8.8', '172.32.0.1', '100.64.0.1', '100.101.102.103', '0.0.0.0', '127.0.0.1', '2001:db8::1', '192.169.0.1', '10.0.0', 'x', '']) expect(isPrivateAddress(no)).toBe(false);

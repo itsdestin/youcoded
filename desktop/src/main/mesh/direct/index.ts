@@ -7,7 +7,8 @@
 // HOW mesh/service.ts SHOULD START IT (not done here; service.ts is not touched by this piece):
 //   const direct = await startDirect({ switch: sw, env: process.env, carrier: { identity, secrets, signKeyFor, bindHosts: privateInterfaceAddresses, discovery } });
 //   if (direct) carrier = new PathCarrier({ relay: relayCarrier(relay) /* or null with the relay off */, direct, members: () => otherActiveMemberHexIds() });
-//   // pass `carrier` as the link's carrier; call direct.revalidate() after every roster change and direct.refreshInterfaces() when the network changes;
+//   // pass `carrier` as the link's carrier. REVIEW F7: call direct.revalidate() from the service's roster-change hook (where it calls link.retryPending() after a
+//   // roster or secret change), so a removed device loses its socket at once; the 5 s re-check inside the carrier stays as the backstop. Call direct.refreshInterfaces() when the network changes;
 //   // direct.stop() when the service stops. `members` is roster.activeDevices() minus this device, as hex ids.
 import type { MeshSwitch } from '../config';
 import { DirectCarrier, type DirectOptions } from './peers';

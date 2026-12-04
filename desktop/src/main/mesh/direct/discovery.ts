@@ -26,28 +26,35 @@ const MULTICAST_GROUP = '239.255.77.67';
 const MULTICAST_PORT = 47653;
 const ANNOUNCE_EVERY_MS = 5_000;
 
-const macOf = (key: Buffer, nonce: Buffer, port: Buffer): Buffer => hmacSha256(key, concat(utf8(`${LABEL}direct/announce\0`), nonce, port)).subarray(0, 16);
+// WHY the sender's address is inside the check (review F12): a recorded announcement re-sent from another address would otherwise make members dial
+// that address and hand over a valid first message. The receiver knows the packet's source address, so a copy sent from anywhere else fails the check.
+const macOf = (key: Buffer, nonce: Buffer, port: Buffer, from: string): Buffer => hmacSha256(key, concat(utf8(`${LABEL}direct/announce\0`), nonce, port, utf8(from))).subarray(0, 16);
 
-/** One announcement packet for `port`, made with the slot key of the newest secret. */
-export function makeAnnouncement(key: Buffer, port: number): Buffer {
+/** One announcement packet for `port`, sent FROM the address `from` (the interface it goes out of), made with the slot key of the newest secret. */
+export function makeAnnouncement(key: Buffer, port: number, from: string): Buffer {
   const nonce = random(8);
   const p = Buffer.alloc(2); p.writeUInt16BE(port);
-  return concat(ANNOUNCE_MAGIC, nonce, p, macOf(key, nonce, p));
+  return concat(ANNOUNCE_MAGIC, nonce, p, macOf(key, nonce, p, from));
 }
-/** The port a packet announces, if it was made with one of `keys`; null for anything else (never throws: this reads the open network). */
-export function readAnnouncement(pkt: Uint8Array, keys: Buffer[]): { port: number } | null {
-  if (pkt.length !== ANNOUNCE_BYTES) return null;
+/** Cheap first look (review F14): right size and magic. Everything keyed comes after this, so junk costs almost nothing. */
+export function looksLikeAnnouncement(pkt: Uint8Array): boolean { return pkt.length === ANNOUNCE_BYTES && pkt[0] === ANNOUNCE_MAGIC[0] && pkt[1] === ANNOUNCE_MAGIC[1] && pkt[2] === ANNOUNCE_MAGIC[2] && pkt[3] === ANNOUNCE_MAGIC[3]; }
+/** The port a packet announces, if it was made with one of `keys` for sender address `from`; null for anything else (never throws: this reads the open network). */
+export function readAnnouncement(pkt: Uint8Array, keys: Buffer[], from: string): { port: number } | null {
+  if (!looksLikeAnnouncement(pkt)) return null;
   const b = Buffer.from(pkt);
-  if (!b.subarray(0, 4).equals(ANNOUNCE_MAGIC)) return null;
   const nonce = b.subarray(4, 12); const p = b.subarray(12, 14); const mac = b.subarray(14);
   let ok = false;
-  for (const k of keys) if (ctEqual(macOf(k, nonce, p), mac)) ok = true; // (every key tried: no early exit to time)
+  for (const k of keys) if (ctEqual(macOf(k, nonce, p, from), mac)) ok = true; // (every key tried: no early exit to time)
   const port = p.readUInt16BE();
   return ok && port > 0 ? { port } : null;
 }
 
 // ---------------------------------------------------------------- addresses
-const v4 = (ip: string): number[] | null => { const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip); return m ? m.slice(1).map(Number) : null; };
+// WHY canonical only (review F15): "010.0.0.1" looks like 10.x here but the system's resolver reads the leading zero as octal and connects to 8.0.0.1.
+// Octal, hex and short forms are not addresses we accept; each number is 0 or has no leading zero.
+const OCTET = '(0|[1-9]\\d{0,2})';
+const V4 = new RegExp(`^${OCTET}\\.${OCTET}\\.${OCTET}\\.${OCTET}$`);
+const v4 = (ip: string): number[] | null => { const m = V4.exec(ip); return m ? m.slice(1).map(Number) : null; };
 /** Private ranges only (W-5): 10/8, 172.16/12, 192.168/16, link-local 169.254/16 and IPv6 unique-local fc00::/7 and link-local fe80::/10. Never 100.64/10 (Tailscale and carrier NAT), never public. */
 export function isPrivateAddress(ip: string): boolean {
   const a = v4(ip.replace(/^::ffff:/, ''));
@@ -55,7 +62,7 @@ export function isPrivateAddress(ip: string): boolean {
   const l = ip.toLowerCase().split('%')[0];
   return /^f[cd][0-9a-f]{2}:/.test(l) || /^fe[89ab][0-9a-f]:/.test(l);
 }
-export const isLoopback = (ip: string): boolean => ip === '::1' || ip.replace(/^::ffff:/, '').startsWith('127.');
+export const isLoopback = (ip: string): boolean => { if (ip === '::1') return true; const a = v4(ip.replace(/^::ffff:/, '')); return !!a && a[0] === 127 && a.every((x) => x <= 255); };
 // WHY by name too: a VPN's address can sit in a private range (a company VPN hands out 10.x), but a listener must never be offered to it (W-5).
 const VPN_NAME = /^(tailscale|ts\d|wg|tun|tap|utun|ppp|zt|ipsec|vpn|docker|br-|veth|virbr|vmnet|vboxnet)/i;
 /** The IPv4 addresses this device may listen on and announce from: private range, not a VPN or virtual bridge, not loopback. */
@@ -110,7 +117,11 @@ function multicastSocket(ifaces: () => string[], onError: (why: string) => void)
   const joined = new Set<string>();
   sock.on('error', (e) => onError((e as NodeJS.ErrnoException).code ?? 'error'));
   sock.on('message', (m, r) => { if (m.length === ANNOUNCE_BYTES) cbs.forEach((cb) => cb(m, r.address)); });
-  sock.bind(MULTICAST_PORT, () => { try { sock.setMulticastTTL(1); sock.setMulticastLoopback(true); } catch { onError('multicast-setup'); } });
+  // F5 (review): bound to the GROUP address where the platform allows it (Linux, macOS), so the socket receives only our group's packets and not unicast to the
+  // port on any interface. Windows cannot bind a group address, so there it stays on every interface and the sender-address check is the only guard.
+  // WHAT STILL LEAKS: group membership is per interface (we join only private ones), but Linux's IP_MULTICAST_ALL delivers a joined group's packets from ANY
+  // interface to a socket bound to it, so a VPN with a 10.x address can still deliver an announcement; it fails the keyed check unless the sender holds the newest secret.
+  sock.bind(MULTICAST_PORT, process.platform === 'win32' ? undefined : MULTICAST_GROUP, () => { try { sock.setMulticastTTL(1); sock.setMulticastLoopback(true); } catch { onError('multicast-setup'); } });
   const join = (iface: string): void => { if (joined.has(iface)) return; try { sock.addMembership(MULTICAST_GROUP, iface); joined.add(iface); } catch { onError('multicast-join'); } };
   return {
     send(pkt, iface) { join(iface); try { sock.setMulticastInterface(iface); sock.send(pkt, MULTICAST_PORT, MULTICAST_GROUP, (e) => { if (e) onError('multicast-send'); }); } catch { onError('multicast-send'); } },
@@ -122,6 +133,13 @@ function multicastSocket(ifaces: () => string[], onError: (why: string) => void)
 export class UdpDiscovery implements Discovery {
   #timer: ReturnType<typeof setInterval> | null = null;
   #sock: PacketSocket | null = null;
+  #keyMemo: { id: string; keys: Buffer[] } | null = null;
+  /** Slot keys are computed once per slot and secret, not per packet (review F14: 191 us per packet at 16 secrets let junk saturate a core). */
+  private keys(secrets: Iterable<Uint8Array>, now: number): Buffer[] {
+    const list = [...secrets]; const id = `${slotOf(now)}:${Buffer.concat(list).toString('hex')}`;
+    if (this.#keyMemo?.id !== id) this.#keyMemo = { id, keys: candidateSlotKeys(list, now) };
+    return this.#keyMemo.keys;
+  }
   /** `allowLoopback` is for tests (a fake network on 127.0.0.1); a real run never sets it. */
   constructor(private readonly o: { /** Omitted: the real multicast socket. */ socket?: () => PacketSocket; interfaces: () => string[]; everyMs?: number; allowLoopback?: boolean }) {}
   start(a: { port: () => number; secrets: () => Iterable<Uint8Array>; now: () => number; found: (host: string, port: number) => void }): void {
@@ -130,7 +148,8 @@ export class UdpDiscovery implements Discovery {
     sock.onPacket((pkt, from) => {
       // Only private-range senders (an announcement from anywhere else is not from this wifi), and only packets made with a secret we hold.
       if (!isPrivateAddress(from) && !(this.o.allowLoopback === true && isLoopback(from))) return;
-      const r = readAnnouncement(pkt, candidateSlotKeys(a.secrets(), a.now()));
+      if (!looksLikeAnnouncement(pkt)) return; // (review F14: junk is dropped before any keyed work)
+      const r = readAnnouncement(pkt, this.keys(a.secrets(), a.now()), from);
       if (r) a.found(from, r.port);
     });
     const tick = (): void => {
@@ -139,8 +158,9 @@ export class UdpDiscovery implements Discovery {
       // The newest secret's key for this slot: the key every member can check (members try all their secrets).
       let newest: Uint8Array | null = null; for (const s of a.secrets()) newest = s;
       if (!newest) return;
-      const pkt = makeAnnouncement(slotKey(newest, slotOf(a.now())), port);
-      for (const i of this.o.interfaces()) sock.send(pkt, i);
+      const key = slotKey(newest, slotOf(a.now()));
+      // One packet per interface, each made for the address it leaves from (the receiver checks that address).
+      for (const i of this.o.interfaces()) sock.send(makeAnnouncement(key, port, i), i);
     };
     tick();
     this.#timer = setInterval(tick, this.o.everyMs ?? ANNOUNCE_EVERY_MS);

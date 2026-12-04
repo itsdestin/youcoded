@@ -18,12 +18,15 @@ import { LABEL, concat, ctEqual, hmacSha256, random, sha256, u32, utf8 } from '.
 import { type Discovery, isLoopback, isPrivateAddress } from './discovery';
 
 export const MEETING_MAX_MESSAGE = 64 * 1024;
-const HELLO_BYTES = 48;   // nonce(16) | mac(32)
+const CHALLENGE_BYTES = 16; // host -> guest, first, fresh per connection
+const HELLO_BYTES = 48;     // guest -> host: guestNonce(16) | mac(32) over the host's challenge AND the guest's nonce
 const ACK_BYTES = 32;
 
 export const localMeetingKey = (meetingPart: Uint8Array): Buffer => sha256(utf8(`${LABEL}direct/local-meet\0`), meetingPart);
-const hello = (key: Buffer, nonce: Buffer): Buffer => hmacSha256(key, concat(utf8('hello'), nonce));
-const ackOf = (key: Buffer, nonce: Buffer): Buffer => hmacSha256(key, concat(utf8('ack'), nonce));
+// WHY the host speaks first (review F16): a hello that only covered a guest-chosen number could be recorded and replayed to take the guest's seat. Now the proof covers
+// a challenge the host made for THIS connection, so a recorded hello is useless on any other connection.
+const hello = (key: Buffer, challenge: Buffer, nonce: Buffer): Buffer => hmacSha256(key, concat(utf8('hello'), challenge, nonce));
+const ackOf = (key: Buffer, challenge: Buffer, nonce: Buffer): Buffer => hmacSha256(key, concat(utf8('ack'), challenge, nonce));
 
 export interface LocalMeetingOptions {
   meetingPart: Uint8Array;
@@ -67,7 +70,7 @@ export class LocalMeetingHost extends EventEmitter {
   #port = 0;
   #closed = false;
   #life: NodeJS.Timeout | null = null;
-  #pre = 0;
+  readonly #pre = new Set<string>();
   constructor(o: LocalMeetingOptions) { super(); this.#o = o; this.#key = localMeetingKey(o.meetingPart); }
   get port(): number { return this.#port; }
   async start(): Promise<number> {
@@ -89,25 +92,29 @@ export class LocalMeetingHost extends EventEmitter {
     this.#socks.add(sock);
     sock.on('error', () => { /* benign: a reset ends this socket; the close handler cleans up */ });
     sock.on('close', () => { this.#socks.delete(sock); });
-    // One guest at a time, private callers only, a few unproven callers at once.
-    if (this.#closed || this.#guest || this.#pre >= 4 || !okAddr(sock.remoteAddress, this.#o.allowLoopback === true)) { sock.destroy(); return; }
-    this.#pre++;
-    let proven = false;
-    const settle = (): void => { if (this.#pre > 0 && !proven) this.#pre--; };
-    const deadline = setTimeout(() => { if (!proven) { settle(); sock.destroy(); } }, this.#o.handshakeMs ?? 5_000);
+    // One guest at a time, private callers only, and ONE unproven connection per address (review F17: one idle address used to lock everyone out).
+    const addr = sock.remoteAddress ?? '';
+    if (this.#closed || this.#guest || this.#pre.has(addr) || this.#pre.size >= 4 || !okAddr(sock.remoteAddress, this.#o.allowLoopback === true)) { sock.destroy(); return; }
+    this.#pre.add(addr);
+    let proven = false; let released = false;
+    const release = (): void => { if (!released) { released = true; this.#pre.delete(addr); } };
+    sock.on('close', release);
+    const deadline = setTimeout(() => { if (!proven) { release(); sock.destroy(); } }, this.#o.handshakeMs ?? 5_000);
     deadline.unref?.();
+    const challenge = random(CHALLENGE_BYTES);
+    sock.write(challenge);
     let buf = Buffer.alloc(0);
     const onData = (d: Buffer): void => {
       buf = Buffer.concat([buf, d]);
       if (buf.length < HELLO_BYTES) return;
       const nonce = buf.subarray(0, 16);
-      // Wrong proof: silence and hang up (a stranger learns nothing). The first 48 bytes only; anything behind them is a record, read after the proof.
-      if (!ctEqual(hello(this.#key, nonce), buf.subarray(16, HELLO_BYTES)) || this.#guest) { settle(); clearTimeout(deadline); sock.destroy(); return; }
-      proven = true; this.#pre--; clearTimeout(deadline);
+      // Wrong proof: hang up (a stranger learns nothing but the random challenge). The first 48 bytes only; anything behind them is a record, read after the proof.
+      if (!ctEqual(hello(this.#key, challenge, nonce), buf.subarray(16, HELLO_BYTES)) || this.#guest) { release(); clearTimeout(deadline); sock.destroy(); return; }
+      proven = true; release(); clearTimeout(deadline);
       sock.off('data', onData);
       this.#guest = sock;
       const gen = ++this.#gen;
-      sock.write(ackOf(this.#key, nonce));
+      sock.write(ackOf(this.#key, challenge, nonce));
       this.emit('peer', { state: 'on', gen });
       sock.on('close', () => { if (this.#guest === sock) { this.#guest = null; this.emit('peer', { state: 'off', gen }); } });
       records(sock, (bytes) => this.emit('message', { gen, bytes }), () => sock.destroy(), buf.subarray(HELLO_BYTES));
@@ -150,12 +157,17 @@ export class LocalMeetingGuest extends EventEmitter {
       const deadline = setTimeout(() => { fail('meeting-timeout'); sock.destroy(); }, this.o.handshakeMs ?? 5_000);
       deadline.unref?.();
       sock.on('error', () => fail('meeting-connect-failed'));
-      sock.on('connect', () => sock.write(concat(nonce, hello(this.#key, nonce))));
       let buf: Buffer = Buffer.alloc(0);
+      let challenge: Buffer | null = null;
       const onData = (d: Buffer): void => {
         buf = Buffer.concat([buf, d]);
+        if (!challenge) {
+          if (buf.length < CHALLENGE_BYTES) return;
+          challenge = Buffer.from(buf.subarray(0, CHALLENGE_BYTES)); buf = buf.subarray(CHALLENGE_BYTES);
+          sock.write(concat(nonce, hello(this.#key, challenge, nonce)));
+        }
         if (buf.length < ACK_BYTES) return;
-        if (!ctEqual(ackOf(this.#key, nonce), buf.subarray(0, ACK_BYTES))) { fail('meeting-refused'); sock.destroy(); return; }
+        if (!ctEqual(ackOf(this.#key, challenge, nonce), buf.subarray(0, ACK_BYTES))) { fail('meeting-refused'); sock.destroy(); return; }
         clearTimeout(deadline); sock.off('data', onData);
         this.#open = true; settled = true;
         records(sock, (bytes) => this.emit('message', { gen: 1, bytes }), () => sock.destroy(), buf.subarray(ACK_BYTES));

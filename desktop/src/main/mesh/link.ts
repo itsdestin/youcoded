@@ -261,12 +261,12 @@ export class Link {
   }
   /** A durable frame HANDED OVER by a peer on a path with no mailbox (the same-wifi direct path). Judged exactly like a fetched frame (opened, parked if it cannot be
    *  judged yet, delivered, refused), but with no read position: there is no sequence number to move. Resolves true only when the frame AND its replay record are on disk
-   *  (or it is a harmless repeat / not for a chat this device follows), so the sender may forget it; false means "offer it again".
-   *  WHY not for a group this device does not follow: the relay would keep it for a later follow, a direct peer cannot; chat lines reach a device that starts following by the
-   *  replicator's own announce-and-ask (heads / want), which is how every copy of a chat is repaired anyway. */
+   *  (or it is a harmless repeat), so the sender may forget it; false means "offer it again" (also for a group this device does not follow: see below). */
   async receiveOffered(group: string, wire: Buffer, writerHex: string): Promise<boolean> {
     if (this.#stopped) return false;
-    if (!this.#cursors.has(group)) return true;
+    // WHY false (security review F11, a loss path): taking a frame for a group this device does not follow and saying "stored" lost it, because the path chooser then leaves
+    // the relay out. Refused, the sender keeps it, the relay also stores it, and a later follow() reads it from there.
+    if (!this.#cursors.has(group)) return false;
     const out = this.tryOpen(group, 0, wire);
     if (out === 'waiting') this.park({ kind: 'wire', group, seq: 0, since: this.now(), wire, writer: writerHex });
     else if (out !== 'rejected' && out !== 'quiet' && !out.opened.header.from.equals(this.#o.identity.deviceId)) {

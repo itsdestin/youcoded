@@ -8,7 +8,7 @@ import { MemoryHub } from '../../src/main/mesh/carrier-memory';
 import { generateIdentity } from '../../src/main/mesh/crypto/identity';
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
 import { DirectCarrier } from '../../src/main/mesh/direct/peers';
-import { Initiator, slotKey, slotOf, M2_BYTES } from '../../src/main/mesh/direct/proto';
+import { Initiator, M1_BYTES, M2_BYTES } from '../../src/main/mesh/direct/proto';
 import { ManualPeers, UdpDiscovery, type PacketSocket } from '../../src/main/mesh/direct/discovery';
 import { directAllowed, startDirect } from '../../src/main/mesh/direct';
 import { secret, send, waitUntil, world } from './direct-world';
@@ -107,7 +107,7 @@ describe('direct path: who may connect (security MUST 7, threat model W-2/W-3/R-
     const heard: Buffer[] = [];
     // the outsider has the secret (a removed device keeps it) and names itself in a perfectly formed first message
     const { Initiator: Ini } = await import('../../src/main/mesh/direct/proto');
-    const ini = new Ini({ identity: outsider, signKeyFor: () => outsider.signKey }, slotKey(secret, slotOf(Date.now())));
+    const ini = new Ini({ identity: outsider, signKeyFor: () => outsider.signKey }, secret, Date.now());
     const s = net.connect({ host: '127.0.0.1', port: w.devs.A.direct.port });
     s.on('data', (d) => heard.push(d)); s.on('error', () => { /* expected */ });
     const closed = new Promise<void>((r) => s.on('close', () => r()));
@@ -117,10 +117,10 @@ describe('direct path: who may connect (security MUST 7, threat model W-2/W-3/R-
   });
   it('CONTROL (the test can fail): with the roster check switched off the same outsider IS answered, so the two tests above prove the check', async () => {
     const w = await mk(['A', 'B']);
-    const lax = new DirectCarrier({ identity: w.devs.A.id, secrets: () => new Map([[1, secret]]), signKeyFor: () => w.devs.A.id.signKey /* accepts anyone */, bindHosts: ['127.0.0.1'], allowLoopback: true });
-    await lax.start();
     const outsider = generateIdentity();
-    const ini = new Initiator({ identity: outsider, signKeyFor: () => outsider.signKey }, slotKey(secret, slotOf(Date.now())));
+    const lax = new DirectCarrier({ identity: w.devs.A.id, secrets: () => new Map([[1, secret]]), signKeyFor: (d) => (d.equals(outsider.deviceId) ? outsider.signKey : undefined) /* the roster check switched off: accepts the outsider */, bindHosts: ['127.0.0.1'], allowLoopback: true });
+    await lax.start();
+    const ini = new Initiator({ identity: outsider, signKeyFor: () => outsider.signKey }, secret, Date.now());
     const heard: Buffer[] = [];
     const s = net.connect({ host: '127.0.0.1', port: lax.port });
     s.on('data', (d) => heard.push(d)); s.on('error', () => { /* expected */ });
@@ -184,7 +184,7 @@ describe('direct path: hostile or broken input from the network', () => {
     const port = w.devs.A.direct.port;
     const inputs = [
       Buffer.from('GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nOrigin: https://evil.example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: x\r\n\r\n'),
-      Buffer.alloc(112, 0), Buffer.alloc(113, 1), Buffer.alloc(5 * 1024 * 1024, 7), Buffer.alloc(1), Buffer.alloc(0),
+      Buffer.alloc(M1_BYTES, 0), Buffer.alloc(M1_BYTES + 1, 1), Buffer.alloc(5 * 1024 * 1024, 7), Buffer.alloc(1), Buffer.alloc(0),
     ];
     const probes = inputs.map((b) => { const p = probe(port); p.s.on('connect', () => { if (b.length) p.s.write(b); }); return p; });
     await vi.waitFor(() => { for (const p of probes.slice(0, 4)) expect(p.closed()).toBe(true); });
@@ -194,7 +194,7 @@ describe('direct path: hostile or broken input from the network', () => {
     expect(w.devs.B.got).toEqual(['still fine']);
   });
   it('a caller that starts the handshake and stalls is dropped at the deadline, and its slot is freed', async () => {
-    const w = await mk(['A', 'B'], { limits: { handshakeMs: 150 } });
+    const w = await mk(['A', 'B'], { limits: { handshakeMs: 150, firstMs: 150 } });
     const p = probe(w.devs.A.direct.port);
     p.s.on('connect', () => p.s.write(Buffer.alloc(50, 1))); // half a first message, then silence
     await vi.waitFor(() => expect(p.closed()).toBe(true));
@@ -212,7 +212,7 @@ describe('direct path: hostile or broken input from the network', () => {
     const w = await mk(['A', 'B', 'C'], { connect: true });
     // a real, authenticated B-to-A socket of our own, to write hostile records through
     const hostile = (payload: Buffer): Promise<boolean> => new Promise((resolve) => {
-      const ini = new Initiator({ identity: w.devs.C.id, signKeyFor: (d) => w.devs.C.roster.signKeyFor(d) }, slotKey(secret, slotOf(Date.now())));
+      const ini = new Initiator({ identity: w.devs.C.id, signKeyFor: (d) => w.devs.C.roster.signKeyFor(d) }, secret, Date.now());
       const s = net.connect({ host: '127.0.0.1', port: w.devs.A.direct.port });
       let buf = Buffer.alloc(0);
       s.on('error', () => { /* expected */ }); s.on('close', () => resolve(true));
@@ -326,5 +326,93 @@ describe('direct path: a lot of frames', () => {
     for (let i = 0; i < 200; i++) await send(w.devs.m1, `f${i}`);
     const want = Array.from({ length: 200 }, (_, i) => `f${i}`);
     expect(w.devs.m2.got).toEqual(want); expect(w.devs.m3.got).toEqual(want);
+  });
+});
+
+describe('direct path: security review fixes', () => {
+  it('F11: a durable frame for a group the receiver does not follow YET is not lost: it is refused directly, the relay stores it, and following later reads it', async () => {
+    const hub = new MemoryHub();
+    const w = await mk(['A', 'B'], { hub });
+    w.devs.A.direct.dial('127.0.0.1', w.devs.B.direct.port);
+    await waitUntil(() => w.devs.A.direct.hasPeer(w.devs.B.hex) && w.devs.B.direct.hasPeer(w.devs.A.hex));
+    // every member is directly connected, so the path chooser WOULD leave the relay out if the receiver acknowledged
+    await w.devs.A.link.sendDurable({ group: 'h', kind: 'note', body: noteBody('for a later chat') });
+    expect(hub.stored.length).toBe(1);
+    expect(w.devs.B.got).toEqual([]);
+    w.devs.B.link.follow('h');
+    await w.devs.B.link.syncAll();
+    await vi.waitFor(() => expect(w.devs.B.got).toEqual(['for a later chat']));
+  });
+  it('F11 (relay off): the sender keeps the frame loudly instead of losing it, and delivers when the receiver follows', async () => {
+    const w = await mk(['A', 'B'], { connect: true });
+    const p = w.devs.A.link.sendDurable({ group: 'h', kind: 'note', body: noteBody('kept') });
+    // settle: not followed, so not taken
+    await new Promise((r) => setTimeout(r, 100));
+    expect(w.devs.B.got).toEqual([]);
+    w.devs.B.link.follow('h');
+    await p;
+    await vi.waitFor(() => expect(w.devs.B.got).toEqual(['kept']), { timeout: 15_000 });
+  });
+  it('F1: a removed device that holds the current secret and NAMES a current member gets zero bytes back', async () => {
+    const w = await mk(['A', 'B', 'C'], { connect: true });
+    await w.remove('A', 'C');
+    const liar = { deviceId: w.devs.B.id.deviceId, signSeed: w.devs.C.id.signSeed } as unknown as typeof w.devs.C.id;
+    const ini = new Initiator({ identity: liar, signKeyFor: () => undefined }, secret, Date.now());
+    const heard: Buffer[] = [];
+    const s = net.connect({ host: '127.0.0.1', port: w.devs.A.direct.port });
+    s.on('data', (d) => heard.push(d)); s.on('error', () => undefined);
+    const closed = new Promise<void>((r) => s.on('close', () => r()));
+    s.on('connect', () => s.write(ini.m1()));
+    await closed;
+    expect(Buffer.concat(heard).length).toBe(0);
+  });
+  it('F2: a copy of a real first message replayed at the listener gets zero bytes (the first copy is answered, the second is not)', async () => {
+    const w = await mk(['A', 'B']);
+    const ini = new Initiator({ identity: w.devs.B.id, signKeyFor: (d) => w.devs.B.roster.signKeyFor(d) }, secret, Date.now());
+    const m1 = ini.m1();
+    const ask = (): Promise<number> => new Promise((resolve) => { const got: Buffer[] = []; const s = net.connect({ host: '127.0.0.1', port: w.devs.A.direct.port }); s.on('error', () => undefined); s.on('data', (d) => got.push(d)); s.on('connect', () => s.write(m1)); setTimeout(() => { s.destroy(); resolve(Buffer.concat(got).length); }, 300); });
+    expect(await ask()).toBe(M2_BYTES);
+    expect(await ask()).toBe(0);
+  });
+  it('F1/F13: only the NEWEST generation opens the door; a member behind stays out until it holds it (it catches up by relay), then connects', async () => {
+    const a = generateIdentity(); const b = generateIdentity();
+    const older = newSetSecret(); const newer = newSetSecret();
+    const keys = (d: Buffer): Buffer | undefined => (d.equals(a.deviceId) ? a.signKey : d.equals(b.deviceId) ? b.signKey : undefined);
+    const mine = new Map([[1, older]]);
+    const A = new DirectCarrier({ identity: a, secrets: () => new Map([[1, older], [2, newer]]), signKeyFor: keys, bindHosts: ['127.0.0.1'], allowLoopback: true, limits: { dialRetryMs: 1 } });
+    const B = new DirectCarrier({ identity: b, secrets: () => mine, signKeyFor: keys, bindHosts: ['127.0.0.1'], allowLoopback: true, limits: { dialRetryMs: 1 } });
+    await A.start(); await B.start();
+    B.dial('127.0.0.1', A.port);
+    // settle: refused, nothing connects
+    await new Promise((r) => setTimeout(r, 200));
+    expect(A.connected || B.connected).toBe(false);
+    mine.set(2, newer);                                         // the removal bundle arrived by relay
+    await vi.waitFor(() => { B.dial('127.0.0.1', A.port); expect(A.hasPeer(b.deviceId.toString('hex'))).toBe(true); }, { timeout: 20_000, interval: 300 });
+    await A.stop(); await B.stop();
+  });
+  it('F4: idle strangers (many addresses, several sockets each) cannot lock a real device out', async () => {
+    const w = await mk(['A', 'B']);
+    const idle: net.Socket[] = [];
+    for (let host = 2; host < 12; host++) for (let k = 0; k < 4; k++) { const s = net.connect({ host: '127.0.0.1', port: w.devs.A.direct.port, localAddress: `127.0.0.${host}` }); s.on('error', () => undefined); idle.push(s); }
+    await waitUntil(() => idle.every((s) => !s.connecting));
+    w.devs.B.direct.dial('127.0.0.1', w.devs.A.direct.port);
+    await vi.waitFor(() => expect(w.devs.A.direct.hasPeer(w.devs.B.hex)).toBe(true));
+    for (const s of idle) s.destroy();
+  });
+  it('F12: an announcement copied and re-sent from another address makes nobody dial; the real sender is dialled', async () => {
+    const sent: Buffer[] = [];
+    const announcer = new UdpDiscovery({ socket: () => ({ send: (p) => { sent.push(Buffer.from(p)); }, onPacket: () => undefined, close: () => undefined }), interfaces: () => ['127.0.0.1'], everyMs: 1_000_000, allowLoopback: true });
+    announcer.start({ port: () => 4242, secrets: () => [secret], now: Date.now, found: () => undefined });
+    announcer.stop();
+    expect(sent.length).toBe(1);
+    const found: string[] = [];
+    let deliver: (p: Buffer, from: string) => void = () => undefined;
+    const listener = new UdpDiscovery({ socket: () => ({ send: () => undefined, onPacket: (c) => { deliver = c; }, close: () => undefined }), interfaces: () => [], everyMs: 1_000_000, allowLoopback: true });
+    listener.start({ port: () => 0, secrets: () => [secret], now: Date.now, found: (h, p) => found.push(`${h}:${p}`) });
+    deliver(sent[0], '127.0.0.9');
+    expect(found).toEqual([]);
+    deliver(sent[0], '127.0.0.1');
+    expect(found).toEqual(['127.0.0.1:4242']);
+    listener.stop();
   });
 });
