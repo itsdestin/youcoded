@@ -69,6 +69,7 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
       files: sw.testMode ? { env: process.env } : undefined,
       // Super-host role (design 2.5): explicit, default off. The service itself refuses it without the chat store.
       keeper: process.env[KEEPER_ENV] === '1',
+      keeperPath: process.env.YOUCODED_MESH_KEEPER_PATH === '1', // an ordinary device that should speak the super-host path (a keeper always does)
       feedScanMs: sw.testMode && process.env.YOUCODED_MESH_FEED_SCAN_MS ? Number(process.env.YOUCODED_MESH_FEED_SCAN_MS) : undefined,
     });
     await svc.start();

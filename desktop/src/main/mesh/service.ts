@@ -38,11 +38,13 @@ import { encodeStatement, signStatement } from './crypto/generation';
 import { DeviceCore, GenBook, type Out } from './device-core';
 import { deviceIdFor, setIdFor, type DeviceIdentity } from './crypto/identity';
 import { deriveRootId } from './replicator/directory';
-import { makeGenesisEntry, makeRemoveEntry, makeRenameEntry, parseEntry, encodeEntry, seenForNextEntry, type SignedEntry } from './crypto/roster';
+import { makeGenesisEntry, makeKeeperEntry, makeRemoveEntry, makeRenameEntry, parseEntry, encodeEntry, seenForNextEntry, type SignedEntry } from './crypto/roster';
 import { MeshCryptoError } from './crypto/errors';
 import { relayCarrier } from './carrier-relay';
 import { startDirect } from './direct';
 import { PathCarrier } from './direct/path-carrier';
+import { KeeperPath } from './keeper-path';
+import { HoldingPolicy } from './holding-policy';
 import { privateInterfaceAddresses, type Discovery } from './direct/discovery';
 import type { DirectCarrier } from './direct/peers';
 import { FrameReject, FrameWait, Link, type Carrier, type LinkFrame } from './link';
@@ -114,6 +116,10 @@ export interface MeshServiceOptions {
    *  storage policy that exists is keep-everything), follows every group and serves catch-up to the others while they sleep. It is an ordinary roster device, not a fork:
    *  the flag changes only (1) start() REFUSES when the chat store is not running, so a "keeper" can never quietly hold nothing, and (2) status().keeper says so. */
   keeper?: boolean;
+  /** The super-host path over the relay (keeper-path.ts): offer frames to and from a keeper over the live lane. Default OFF; a keeper always speaks it. Both ends must speak it for it to be used; otherwise the relay is used as before. */
+  keeperPath?: boolean;
+  /** Holding automation grace times (holding-policy.ts); defaults 20 s each. The rig shrinks them. */
+  holdingGraceMs?: number;
   /** The same-wifi direct path (mesh/direct). Passed ONLY by boot-hook.ts in test mode; the fence inside startDirect() still needs `env.YOUCODED_MESH_DIRECT === '1'`, so nothing opens a socket otherwise. */
   direct?: { env: NodeJS.ProcessEnv; /** TESTS ONLY: allow 127.x */ allowLoopback?: boolean; port?: number; discovery?: Discovery | null; bindHosts?: string[] };
 }
@@ -165,6 +171,12 @@ export interface MeshStatus {
   doorbells: number;
   /** This device runs as a super-host (the `keeper` option). */
   keeper: boolean;
+  /** Devices (hex ids) that have said they are super-hosts and are still on the roster. */
+  keepers: string[];
+  /** A frame is waiting because the relay will not hold it and no super-host is reachable. */
+  waitingForSuperHost: boolean;
+  /** The owner switched the relay fallback off. */
+  fallbackOff: boolean;
 }
 
 // WHY these relay answers are retried and the rest are not: a rate limit or a network trouble passes, a refusal such as `banned` or
@@ -231,6 +243,13 @@ export class MeshService {
   /** Project files carrier (mesh/files); null unless the fence allows it. */
   #files: MeshFilesTransport | null = null;
   #removedSeen = 0;
+  /** Super-host path: the relay-side carrier before any wrapping, the wrapper (when used) and the offers. */
+  #base: Carrier | null = null;
+  #pathCarrier: PathCarrier | null = null;
+  /** The owner's own switch: relay fallback OFF (never hold). Saved in <mesh>/relay-fallback.json. */
+  #fallbackOff = false;
+  #holdPolicy: HoldingPolicy | null = null;
+  #holdWake: { cancel(): void } | null = null;
   readonly o: MeshServiceOptions;
   constructor(opts: MeshServiceOptions) {
     // WHY one clock: a test that moves time by hand must move every timer of this service together (a day offline is one jump); with no clock given everything is as it was.
@@ -251,6 +270,9 @@ export class MeshService {
     this.#k = await this.keys.loadOrCreate();
     await this.roster.load();
     await this.#sync.load();
+    // the owner's relay-fallback switch (absent file: not switched off); a damaged file is reported and treated as "not switched off"
+    const fb = await readFileIfExists(path.join(this.dir, 'relay-fallback.json'));
+    if (fb) { try { this.#fallbackOff = (JSON.parse(fb.toString('utf8')) as { off?: unknown }).off === true; } catch (cause) { reportFailure({ what: 'read the relay fallback setting (treated as not switched off)', cause, where: 'mesh.service' }); } }
     if (this.inSet()) await this.activate();
     this.o.log('started', { inSet: this.inSet(), keystore: this.keys.kind });
   }
@@ -329,8 +351,18 @@ export class MeshService {
       bindHosts: dopt.bindHosts ?? (() => privateInterfaceAddresses()), allowLoopback: dopt.allowLoopback, port: dopt.port, discovery: dopt.discovery,
       log: (e, f) => this.o.log(`direct-${e}`, f),
     } }) : null;
-    const carrier = this.#direct ? new PathCarrier({ relay: baseCarrier, direct: this.#direct, members: () => this.roster.activeDevices().filter((d) => !d.deviceId.equals(this.id.deviceId)).map((d) => toHex(d.deviceId)) }) : baseCarrier;
+    this.#base = baseCarrier;
+    // The super-host path (keeper-path.ts) is wrapped in only when asked for (a keeper always asks); everything else is exactly as before.
+    const selfHex = toHex(this.id.deviceId);
+    const kpOn = (this.o.keeperPath === true || this.o.keeper === true) && baseCarrier !== null;
+    const keeperOpts = kpOn ? {
+      path: new KeeperPath({ relay: baseCarrier as Carrier, identity: this.id, signKeyFor: (h) => this.roster.signKeyFor(Buffer.from(h, 'hex')), timer: (fn, ms) => this.#clock.setTimeout(fn, ms), log: (e, f) => this.o.log(`keeper-${e}`, f) }),
+      keepers: () => this.keepers().filter((h) => h !== selfHex), selfKeeper: () => this.isKeeper(selfHex), log: (e: string) => this.o.log(e),
+    } : undefined;
+    const carrier = this.#direct || keeperOpts ? (this.#pathCarrier = new PathCarrier({ relay: baseCarrier, direct: this.#direct, keeper: keeperOpts, members: () => this.roster.activeDevices().filter((d) => !d.deviceId.equals(this.id.deviceId)).map((d) => toHex(d.deviceId)) })) : baseCarrier;
     if (!carrier) return; // no relay configured: identity and roster work, nothing connects
+    // WHY presence is watched: the holding automation needs to know when a super-host comes or goes (holding-policy.ts). Only a device that has a keeper path cares.
+    if (kpOn && !this.o.keeper) carrier.onPresence?.(() => this.reviewHolding());
     // An injected connection (test world) has no relay client to say "ready", so its own reconnect signal starts the same work.
     if (this.o.carrier) carrier.onConnected(() => { this.#rep?.hello(); this.announceControl(); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
     this.#link = new Link({
@@ -368,7 +400,48 @@ export class MeshService {
     // Whatever a previous run left half done is finished now (a killed backend between the steps of a pairing).
     void this.resume().catch(() => this.o.log('resume-failed'));
     this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(false));
+    // The super-host marker follows the setting: on for a keeper, and withdrawn if this device used to be one and no longer is (revocable).
+    this.bg('publish whether this device is a super-host (it is checked again at the next start)', this.syncKeeperMarker());
+    this.reviewHolding();
   }
+
+  // ---------------------------------------------------------------- super-host marker, path and relay-holding automation (design 2.5, 5.10)
+  /** Devices on the roster (not removed) that have said, in their own signed `keeper` entry, that they are super-hosts. A removed device never counts. */
+  keepers(): string[] { return this.roster.activeDevices().filter((d) => d.keeper === true).map((d) => toHex(d.deviceId)); }
+  isKeeper(deviceHex: string): boolean { return this.keepers().includes(deviceHex); }
+  /** Say, about THIS device only, whether it is a super-host. A signed roster entry, so every device can verify it and the latest one wins; saying it again with the same answer writes nothing. */
+  setKeeper(on: boolean): Promise<void> {
+    return this.serial(async () => {
+      if (!this.inSet()) throw new Error('not in a set');
+      if (this.isKeeper(toHex(this.id.deviceId)) === on) return;
+      const entry = makeKeeperEntry(this.id, on, seenForNextEntry(this.roster.entries, this.id.deviceId), this.now());
+      // WHY not queued for the relay: the relay only vouches for who may connect (add, remove, rename); a keeper statement is between devices.
+      await this.roster.append(entry);
+      void this.publishRoster([entry]).catch((cause) => reportFailure({ what: 'send the super-host statement to the other devices (it is offered again with the next change)', cause, where: 'mesh.roster' }));
+      this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true));
+    });
+  }
+  private async syncKeeperMarker(): Promise<void> {
+    if (this.#removed || this.#stopped) return;
+    const want = this.o.keeper === true;
+    if (this.isKeeper(toHex(this.id.deviceId)) !== want) await this.setKeeper(want);
+  }
+  /** The relay's holding switch under the rules in holding-policy.ts. Keepers never run it; a device with no keeper in the set does nothing. */
+  private reviewHolding(): void {
+    const base = this.#pathCarrier ?? this.#base;
+    if (this.#stopped || this.#removed || this.o.keeper || !base?.setHolding || !base.connected) return;
+    this.#holdWake?.cancel(); this.#holdWake = null;
+    const g = this.o.holdingGraceMs ?? 20_000;
+    const policy = (this.#holdPolicy ??= new HoldingPolicy({ onGraceMs: g, offGraceMs: g }));
+    const self = toHex(this.id.deviceId);
+    const keepers = this.keepers().filter((h) => h !== self);
+    const on = new Set(base.peersOn?.() ?? []);
+    const a = policy.review({ now: this.now(), haveKeepers: keepers.length > 0, keeperReachable: keepers.some((k) => on.has(k) || this.#direct?.hasPeer(k) === true), userOff: this.#fallbackOff, holding: base.holding?.() ?? null });
+    if (a.action) this.bg('change the relay holding switch for the super-host rules (they are checked again at the next change)', base.setHolding(a.action === 'on').then(() => undefined));
+    if (a.wakeInMs !== null) this.#holdWake = this.#clock.setTimeout(() => { this.#holdWake = null; this.reviewHolding(); }, Math.max(10, a.wakeInMs));
+  }
+  /** True while a frame cannot leave because the relay will not hold it and no super-host is reachable (shown as "waiting for the super-host"). */
+  waitingForSuperHost(): boolean { return this.#pathCarrier?.waitingForKeeper === true; }
 
   /** Everything that follows a change to the roster or the secrets, one at a time: save new secrets, wake waiting frames, and send what
    *  DeviceCore says to send (hello, a new secret when it is our turn, requests, heads when `announce`). */
@@ -395,6 +468,7 @@ export class MeshService {
       }
       this.#link?.retryPending();
       this.#link?.kick();
+      this.reviewHolding(); // a keeper statement may have arrived or been withdrawn
     };
     const p = this.#afterChain.then(run, run);
     this.#afterChain = p.catch(() => undefined); /* benign: p itself is returned, so its caller gets the failure; this copy only keeps one failed step from blocking the chain */
@@ -569,7 +643,16 @@ export class MeshService {
   directDial(host: string, port: number): void { this.#direct?.dial(host, port); }
   directCut(): void { this.#direct?.dropAll(); }
   /** The relay's holding switch for this set (a settings screen will call this later; no screen does today). Resolves 'ok' or the relay's reason; throws when the relay is not connected. */
-  async setRelayHolding(on: boolean): Promise<string> { if (!this.#relay) throw new Error('no relay'); return this.#relay.setHolding(on); }
+  async setRelayHolding(on: boolean): Promise<string> {
+    const set = this.#relay ? (v: boolean) => (this.#relay as RelayClient).setHolding(v) : this.#base?.setHolding ? (v: boolean) => (this.#base as Carrier).setHolding!(v) : null;
+    if (!set) throw new Error('no relay');
+    // WHY recorded: this is the owner's own switch ("fallback off"), and it always wins over the super-host automation (holding-policy.ts rule 1); it survives a restart.
+    this.#fallbackOff = !on;
+    await writeFileDurable(path.join(this.dir, 'relay-fallback.json'), Buffer.from(JSON.stringify({ off: !on })));
+    // Off: applied now. On: with a super-host in the set the automation decides (the relay may stay off while the keeper is reachable); without one the relay is simply on again.
+    if (on && this.keepers().filter((h) => h !== toHex(this.id.deviceId)).length > 0) { this.reviewHolding(); return 'ok'; }
+    return set(on);
+  }
   // ---------------------------------------------------------------- host changes (design 5.4, 2.1, 2.6, 2.7): engine actions, no screen yet
   private get hostChange(): HostChange { if (!this.#hostChange) throw new Error('the control log is not running'); return this.#hostChange; }
   /** Make THIS device the chat's host ("Continue here" when the host is offline, the chip when it is on). Returns the takeover entry's id; throws by name: no-such-chat, checking, already-host. */
@@ -1100,6 +1183,9 @@ export class MeshService {
       rosterGaps: this.#rosterGaps,
       doorbells: this.#doorbells,
       keeper: this.o.keeper === true,
+      keepers: this.keepers(),
+      waitingForSuperHost: this.waitingForSuperHost(),
+      fallbackOff: this.#fallbackOff,
     };
   }
 }

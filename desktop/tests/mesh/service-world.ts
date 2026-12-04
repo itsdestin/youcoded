@@ -37,7 +37,7 @@ export interface SDev { name: string; dir: string; home: string; claudeDir: stri
 
 const turn = (): Promise<void> => new Promise((r) => setImmediate(r));
 
-export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: boolean; headsEveryMs?: number; /** the same-wifi direct path over real loopback sockets (test fence: env flag) */ direct?: boolean; /** project files over the mesh (test fence: env flag) */ files?: boolean; /** real time and real timers (a test of the folder watcher); the virtual helpers are not used */ real?: boolean; /** devices that run as a super-host (the `keeper` option) */ keepers?: string[] } = {}) {
+export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: boolean; headsEveryMs?: number; /** the same-wifi direct path over real loopback sockets (test fence: env flag) */ direct?: boolean; /** project files over the mesh (test fence: env flag) */ files?: boolean; /** real time and real timers (a test of the folder watcher); the virtual helpers are not used */ real?: boolean; /** devices that run as a super-host (the `keeper` option) */ keepers?: string[]; /** every device speaks the keeper path (offers over the relay's live lane) */ keeperPath?: boolean } = {}) {
   const hub = new MemoryHub();
   const clock = new Virtual();
   const devs: Record<string, SDev> = {};
@@ -58,10 +58,12 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
       ...(o.files ? { files: { env: { YOUCODED_MESH_FILES: '1' } } } : {}),
       ...(o.direct ? { direct: { env: { YOUCODED_MESH_DIRECT: '1' }, allowLoopback: true, bindHosts: ['127.0.0.1'] } } : {}),
       ...(o.keepers?.includes(n) ? { keeper: true } : {}),
+      ...(o.keeperPath ? { keeperPath: true, holdingGraceMs: 2_000 } : {}),
       genTakeoverMs: 150, headsEveryMs: o.headsEveryMs ?? 5_000, removeWaitMs: 200,
     });
     await svc.start();
     carrier.deviceHex = svc.status().deviceId;           // the relay stamps the sender's id on live frames; the world does it from the identity the service just made
+    carrier.announcePresence();                          // the relay tells the others a device came on
     const d = { name: n, dir, home: path.join(dir, 'home'), claudeDir, nativeDir, carrier, svc };
     devs[n] = d;
     return d;
@@ -108,7 +110,7 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
     }
     if (!J.inSet()) throw new Error('pairing did not finish');
   }
-  async function stop(n: string): Promise<void> { await devs[n].svc.stop(); }
+  async function stop(n: string): Promise<void> { await devs[n].svc.stop(); devs[n].carrier.setOnline(false); /* the relay sees the connection go */ }
   async function stopAll(): Promise<void> { for (const d of Object.values(devs)) await d.svc.stop().catch(() => undefined /* benign (test cleanup): a service already stopped */); }
   return { hub, clock, devs, dirs, logs, boot, quiet, until, elapse, pair, stop, stopAll };
 }

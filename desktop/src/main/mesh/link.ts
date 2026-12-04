@@ -77,6 +77,12 @@ export interface Carrier {
    *  link's relay pacing (about 50 holds per 10 s) does not slow a path the relay never sees. Omitted: yes (the relay). */
   metered?(): boolean;
   setAcceptor?(accept: (group: string, wire: Buffer, writerHex: string) => Promise<boolean>): void;
+  /** OPTIONAL (super-host path): hex ids of the OTHER devices connected to the relay right now, and a signal that the answer changed. Omitted: unknown (no keeper path). */
+  peersOn?(): string[];
+  onPresence?(cb: () => void): void;
+  /** OPTIONAL: the relay's per-set holding switch (the app's own switch for it), and the last answer the relay gave (null = not known yet). */
+  setHolding?(on: boolean): Promise<string>;
+  holding?(): boolean | null;
 }
 
 /** Where the receiver save number lives (see the header). keys.bin implements it today. */
