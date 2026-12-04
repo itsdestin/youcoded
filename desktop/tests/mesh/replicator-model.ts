@@ -10,6 +10,7 @@
 // excuse must map to a documented store limit (see `EXCUSE_LIMITS`); an unmapped one fails the seed.
 import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
+import * as os from 'node:os';
 import { createHash, randomBytes } from 'node:crypto';
 import { isSelfForkToken } from '../../src/main/mesh/replicator/selffork';
 import { deriveRootId } from '../../src/main/mesh/replicator/directory';
@@ -20,6 +21,9 @@ import { chainStep, deriveForkId } from '../../src/main/mesh/store';
 import { KIND_WANT, wantBodyOf } from '../../src/main/mesh/replicator/wire';
 import { introMessage, headMessage, headsBodyOf, introBodyOf, KIND_ACK, KIND_HEADS, KIND_INTRO, KIND_LINES, KIND_NAK, linesBody, nakBodyOf, ackBodyOf, ackMessage } from '../../src/main/mesh/replicator/wire';
 import { signWith } from '../../src/main/mesh/crypto/identity';
+import { SignedHeads } from '../../src/main/mesh/replicator/signed-heads';
+import { OwnRecords } from '../../src/main/mesh/replicator/own-record';
+import { realFs } from '../../src/main/mesh/store/fsio';
 
 /** Documented store limits (inventory.ts) that may leave a device in a named non-in-sync state at the end of a run. Key = the status reason or state. */
 export const EXCUSE_LIMITS: Record<string, string> = {
@@ -99,10 +103,35 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
   const online = new Set(NAMES);
   let noisy = false; let counter = 0; let forked = false;
   const trace: string[] = [];
-  const note = (k: string): void => { ops[k] = (ops[k] ?? 0) + 1; trace.push(k); if (process.env.MESH_REPLICATOR_FUZZ_TRACE) fs.appendFileSync(process.env.MESH_REPLICATOR_FUZZ_TRACE, `seed ${seed} step ${trace.length}: ${k} t=${Date.now() % 1_000_000}\n`); };
+  const note = (k: string): void => { ops[k] = (ops[k] ?? 0) + 1; trace.push(k); world.log(`op ${k}`); if (process.env.MESH_REPLICATOR_FUZZ_TRACE) fs.appendFileSync(process.env.MESH_REPLICATOR_FUZZ_TRACE, `seed ${seed} step ${trace.length}: ${k} t=${Date.now() % 1_000_000}\n`); };
   const history: string[] = []; // (debug) a compact state line per step, written out only when the seed fails: MESH_REPLICATOR_FAILTRACE=<dir>
   let finalSnapshot = '';
   const failTrace = (msg: string): void => { if (process.env.MESH_REPLICATOR_FAILTRACE) { fs.mkdirSync(process.env.MESH_REPLICATOR_FAILTRACE, { recursive: true }); fs.writeFileSync(nodePath.join(process.env.MESH_REPLICATOR_FAILTRACE, `seed-${seed}.txt`), `${msg}\n${history.join('\n')}\n${finalSnapshot}\n`); } };
+  /** A failing content check explains itself (coordinator, after seeds 4013007 and 4012873): every device's actual lines of the version (index, short content hash) in EVERY incarnation the store holds, whether the store's own chain
+   *  verification passes on the bytes as stored, the signed points and own record on disk, the oracle's sequence, and the last 200 events of the world with virtual and real times. Written to MESH_REPLICATOR_DUMP_DIR (default the temp folder). */
+  const explain = async (v: Buffer): Promise<string> => {
+    const sh = (b: Buffer): string => createHash('sha256').update(b).digest('hex').slice(0, 8);
+    const O = oracle.get(v.toString('hex')) ?? [];
+    const out: Record<string, unknown> = { seed, version: v.toString('hex').slice(0, 12), writer: writer.get(v.toString('hex')), oracle: O.map((l, i) => `${i}:${sh(l)}`), trace: trace.join(',') };
+    for (const n of NAMES) {
+      const dev = world.devs[n]; const per: Record<string, unknown> = {};
+      for (let inc = 0; inc <= 32; inc++) {
+        const local = incarnationId(v, inc); let h; try { h = await dev.store.head(local); } catch { continue; }
+        const rec: Record<string, unknown> = { lines: h.lines, hash: h.hash.slice(0, 12), damagedFrom: h.damagedFromLine ?? null, rolledBackFrom: h.rolledBack?.from ?? null, partialFrom: h.partial?.from ?? null };
+        try { const r = h.lines > 0 ? await dev.store.read(local, 0, 0, h.lines) : []; rec.content = r === 'evicted' ? 'evicted' : r.map((l, i) => `${i}:${sh(l)}${O[i] && l.equals(O[i]) ? '' : '!'}`); } catch (e) { rec.content = `unreadable: ${String(e).slice(0, 80)}`; }
+        try { const vr = await dev.store.verify(local); rec.chainVerifies = vr.ok; if (!vr.ok) rec.verifyDetail = JSON.stringify(vr).slice(0, 200); } catch (e) { rec.chainVerifies = `threw ${String(e).slice(0, 80)}`; }
+        per[`inc${inc}`] = rec;
+      }
+      try { per.signedPoints = (await new SignedHeads(realFs, nodePath.join(world.dirs[n], 'replicator')).load(v)).map((p) => `${p.lines}:${String(p.hash).slice(0, 8)}`); } catch (e) { per.signedPoints = `unreadable ${String(e).slice(0, 60)}`; }
+      try { const rr = await new OwnRecords(realFs, nodePath.join(world.dirs[n], 'replicator', 'own'), nodePath.join(world.dirs[n], 'witness')).read(v, false); per.ownRecord = rr.effective ? `${rr.effective.lines}:${rr.effective.hash.slice(0, 8)}` : null; } catch (e) { per.ownRecord = `unreadable ${String(e).slice(0, 60)}`; }
+      try { const st = await dev.rep.status(v); per.status = `${st.state}${st.reason ? ' ' + st.reason : ''}`; } catch { /* benign (diagnostics) */ }
+      out[n] = per;
+    }
+    out.events = world.events.map((e) => `v${e.v} r${e.r % 1_000_000} ${e.e}`);
+    const dir = process.env.MESH_REPLICATOR_DUMP_DIR ?? nodePath.join(os.tmpdir(), 'rep-fuzz-dumps'); fs.mkdirSync(dir, { recursive: true }); const file = nodePath.join(dir, `seed-${seed}.json`);
+    fs.writeFileSync(file, JSON.stringify(out, null, 1));
+    return ` DUMP ${file}`;
+  };
   const fail = (msg: string): never => { failTrace(msg); throw new Error(`replicator fuzz seed ${seed}: ${msg} [ops: ${trace.join(',')}]`); };
   try {
     try {
@@ -531,12 +560,13 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
         // status and the store listing are two separate reads: a retire finishing between them (a background step) is not a wrong answer, so only two `in-sync` answers around the listing count
         if (!local) { if (st.state === 'in-sync' && (await dev.rep.status(v)).state === 'in-sync') fail(`${n} calls version ${v.toString('hex').slice(0, 6)} in-sync with nothing registered`); continue; }
         const h = (await headNow(n, v))?.head; if (!h) continue;
-        if (h.lines > O.length) fail(`${n} holds ${h.lines} lines of ${v.toString('hex').slice(0, 6)}; only ${O.length} were ever appended (P1)`);
+        if (process.env.MESH_REPLICATOR_FORCE_DUMP && v.equals(vs[0])) await explain(v);   // (self-test of the explanation: written for the first version of every seed)
+        if (h.lines > O.length) fail((await explain(v)) + `${n} holds ${h.lines} lines of ${v.toString('hex').slice(0, 6)}; only ${O.length} were ever appended (P1)`);
         let readable = h.lines; const dmg = Math.min(h.damagedFromLine ?? Infinity, h.rolledBack?.from ?? Infinity, h.partial?.from ?? Infinity);
         if (dmg !== Infinity) readable = Math.min(readable, dmg);
         const got = readable > 0 ? await dev.store.read(local, 0, 0, readable).catch(() => 'unreadable' as const) : [];
         if (got === 'unreadable') { if (st.state === 'in-sync') { let firstBad = -1; for (let i = 0; i < readable; i++) { const r1 = await dev.store.read(local, 0, i, i + 1).catch(() => 'bad'); if (r1 === 'bad') { firstBad = i; break; } } fail(`${n} reads corrupt (first bad line ${firstBad}) but says in-sync (P3/P4) head=${JSON.stringify(h)} counters=${JSON.stringify(dev.rep.counters())}`); }; }
-        else if (got !== 'evicted') for (let i = 0; i < readable; i++) if (!got[i].equals(O[i])) fail(`${n} line ${i} of ${v.toString('hex').slice(0, 6)} (version #${vs.indexOf(v)}, writer ${writer.get(v.toString('hex'))}, oracle ${O.length}, holds ${h.lines}) differs from what the writer appended (P1): got ${got[i].toString().slice(0, 70)} want ${O[i].toString().slice(0, 70)} counters ${JSON.stringify(dev.rep.counters())} incarnations ${(await Promise.all([0, 1, 2, 3].map(async (k) => `${k}:` + (await world.devs[writer.get(v.toString('hex')) as string].store.head(incarnationId(v, k)).then((x) => `${x.lines}L dmg=${x.damagedFromLine} rb=${JSON.stringify(x.rolledBack)}`, (e: { code?: string }) => e.code ?? 'err')))) ).join(' ')}`);
+        else if (got !== 'evicted') for (let i = 0; i < readable; i++) if (!got[i].equals(O[i])) fail((await explain(v)) + `${n} line ${i} of ${v.toString('hex').slice(0, 6)} (version #${vs.indexOf(v)}, writer ${writer.get(v.toString('hex'))}, oracle ${O.length}, holds ${h.lines}) differs from what the writer appended (P1): got ${got[i].toString().slice(0, 70)} want ${O[i].toString().slice(0, 70)} counters ${JSON.stringify(dev.rep.counters())} incarnations ${(await Promise.all([0, 1, 2, 3].map(async (k) => `${k}:` + (await world.devs[writer.get(v.toString('hex')) as string].store.head(incarnationId(v, k)).then((x) => `${x.lines}L dmg=${x.damagedFromLine} rb=${JSON.stringify(x.rolledBack)}`, (e: { code?: string }) => e.code ?? 'err')))) ).join(' ')}`);
         if (st.state === 'in-sync') {
           if (h.lines !== O.length || readable !== h.lines) fail(`${n} says in-sync but holds ${h.lines}/${O.length} lines, readable ${readable} (P2); version #${vs.indexOf(v)} writer ${writer.get(v.toString('hex'))} holds ${(await Promise.all(NAMES.map(async (x) => `${x}:${(await world.heads(x, v)).lines}/${(await world.devs[x].rep.status(v)).state}`))).join(' ')} peers ${JSON.stringify(dev.rep.peerView(v))} counters ${JSON.stringify(dev.rep.counters())}`);
           if (dmg !== Infinity) fail(`${n} says in-sync while the store reports a refill (P4)`);

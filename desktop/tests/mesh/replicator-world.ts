@@ -68,6 +68,10 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
   const saves = Object.fromEntries(names.map((n) => [n, { n: 0 }]));
   // WHY (review 7): the settle limit is a REAL-time gate (progress is judged on state, never on the clock); on a loaded machine (twelve fuzz workers beside other sessions) ordinary steps ran past 20 s, eight in 4,800 seeds, each passing alone
   const SETTLE_MS = 60_000;
+  // WHY an event ring (coordinator, after seeds 4013007 and 4012873): a failure must explain itself. The last 200 things the world saw, each with the virtual AND the real time, are kept and printed with a failing seed.
+  const events: Array<{ v: number; r: number; e: string }> = [];
+  const log = (e: string): void => { events.push({ v: clock.now(), r: Date.now(), e }); if (events.length > 200) events.shift(); };
+  { const adv = clock.advance.bind(clock); clock.advance = async (ms: number): Promise<void> => { log(`clock.advance ${ms}`); await adv(ms); log('clock.advance done'); }; }
   const instantWorst = { n: 0, dev: '', at: 0 }; const perDevWorst = new Map<string, number>();
 
   async function make(n: string, storeFs?: Fs, start = true): Promise<WDev> {
@@ -83,6 +87,20 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
       (carrier as unknown as { __counted?: boolean }).__counted = true;
       const orig = carrier.pass.bind(carrier); const st = { at: -1, n: 0 };
       carrier.pass = (g: string, to: string, f: Uint8Array): boolean => { const t = clock.now(); if (t !== st.at) { st.at = t; st.n = 0; } st.n++; if (st.n > instantWorst.n) { instantWorst.n = st.n; instantWorst.dev = n; instantWorst.at = t; } if (st.n > (perDevWorst.get(n) ?? 0)) perDevWorst.set(n, st.n); return orig(g, to, f); };
+    }
+    if (!(carrier as unknown as { __logged?: boolean }).__logged) {
+      (carrier as unknown as { __logged?: boolean }).__logged = true;
+      const c = carrier as unknown as Record<string, (...a: unknown[]) => unknown>;
+      // MESH_WORLD_JITTER_MS=<n>: stress for finding load-dependent behaviour: a random real delay of up to n ms before every relay call (hold, fetch, acknowledge) and before every live delivery (in order per receiver), so work takes
+      // longer in real time than the world's quiet detection expects, as it does on a loaded machine
+      const J = Number(process.env.MESH_WORLD_JITTER_MS ?? 0);
+      if (J > 0) {
+        const c2 = carrier as unknown as Record<string, (...a: unknown[]) => unknown>; const jit = (): Promise<void> => new Promise((r) => setTimeout(r, Math.floor(Math.random() * J)));
+        for (const k of ['hold', 'fetchAfter', 'received']) { const f = c2[k].bind(carrier); c2[k] = async (...a: unknown[]): Promise<unknown> => { await jit(); return f(...a); }; }
+        const op = carrier.onPass.bind(carrier); let chain: Promise<void> = Promise.resolve();
+        carrier.onPass = (cb: (g: string, from: string, frame: Buffer) => void): void => { op((g, from, frame) => { chain = chain.then(async () => { await jit(); cb(g, from, frame); }); }); };
+      }
+      for (const k of ['pass', 'hold', 'fetchAfter', 'received', 'ring', 'setOnline']) { const f = c[k].bind(carrier); c[k] = (...a: unknown[]): unknown => { log(`${n}.${k}${k === 'pass' || k === 'hold' ? ' ' + String(a[0]).slice(0, 12) + ' ' + String(a[1]).slice(0, 8) : k === 'setOnline' ? ' ' + String(a[0]) : ''}`); return f(...a); }; }
     }
     const fsx = storeFs ?? o.fsFor?.(n);
     const store = await ChatStore.open(path.join(dirs[n], 'store'), { ...o.storeOpts, ...(fsx ? { fs: fsx } : {}), proofVerifier: () => true });
@@ -121,7 +139,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
     return parts.join('|');
   };
   const world = {
-    hub, clock, devs, ids, setId, dirs, names, secret,
+    hub, clock, devs, ids, setId, dirs, names, secret, events, log,
     /** The most live frames one device passed at a single instant of the virtual clock so far. */
     /** What the modelled relay did to each device: connections closed (more than 300 messages in 10 s) and holds refused (more than 100 in 10 s). */
     relayStats: (): Record<string, { closes: number; overLimit: number }> => Object.fromEntries(names.map((n) => [n, { ...devs[n].carrier.relayStats }])),
@@ -188,7 +206,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
     },
     /** Take a device down and bring it up again over the same folder (its store reopened with the real file system). */
     async restart(n: string, opts: { graceful?: boolean; start?: boolean; fs?: Fs } = {}): Promise<WDev> {
-      const d = devs[n];
+      const d = devs[n]; log(`restart ${n} graceful=${opts.graceful !== false}`);
       // WHY idle first: a real kill ends in-flight work; here the old objects would otherwise keep writing into the folder the new ones are opening
       await d.rep.idle();
       d.rep.stop(); d.link.stop();
