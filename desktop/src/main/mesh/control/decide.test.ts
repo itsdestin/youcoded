@@ -340,7 +340,7 @@ describe('independent-test defects (review 2026-12-04), each from the tester\'s 
     const d = decide(CHAT, l.all, r.view);
     expect(d.versions[CHAT].host).toBe(id(B));
     expect(noticesFor(d, { self: id(B), hostOnline: true, localLines: 4 }).map((n) => n.row)).not.toContain('lost-race');
-    // B still owes a (possibly empty) release for its older takeover: skipping it for a same-device winner loses replies (T12b P3 caught that), so only the notice is silenced.
+    expect(d.tails.filter((t) => t.owner === id(B) && t.loser)).toHaveLength(0);   // B's older takeover is on the winner's own line: nothing owed
   });
   it('F4: a chain of 6,000 takeovers does not overflow the stack, and decides in time', () => {
     const l = new Log(); let prev = l.mk(A, claim(A)); const who = [A, B];

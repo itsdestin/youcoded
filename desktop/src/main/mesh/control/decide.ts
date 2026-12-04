@@ -487,7 +487,11 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
     for (const es of byAuthor.values()) { const l = latest(es); if (l) loserSet.add(l.idHex); }
   }
   for (const E of hostEntries) {
-    if (loserSet.has(E.idHex)) addTail(E, hostDev(E), true);
+    // An absorbed entry the winner itself descends from (through a removed device's void takeover) owes no `self` tail: the lines it wrote are the winner's
+    // own chain, and what lies past each takeover point is already owed as a `parent` tail (independent review D9).
+    const absorbedBy = relVoid.get(E.idHex); const winner = absorbedBy === undefined ? undefined : all.get(absorbedBy);
+    const winnerDescends = winner !== undefined && hostAncestors(winner.idHex).has(E.idHex);
+    if (loserSet.has(E.idHex) && !winnerDescends) addTail(E, hostDev(E), true);
     // A takeover that itself LOST still ended its parent's hosting at its point: the parent's author still owes the tail beyond that point.
     if (E.body?.kind === 'takeover') {
       const ps = parentsOf(E);

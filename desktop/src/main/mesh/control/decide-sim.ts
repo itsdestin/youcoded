@@ -589,6 +589,9 @@ export function check(w: any): Fail[] {
       // a delete is per version (rule 13): a reply written under a deleted version goes with it (30 days, restorable), it is not "lost"
       if (V.versions[V.entryVersion[r.E] ?? V.main]?.deleted) continue;
       if (out.void.includes(r.E) || V.unbacked.includes(r.E)) continue;                      // writer's host entry itself void (beyond removal cut-off)
+      // writer's host entry parked for ever because its signer was never effectively introduced (the introducer was removed before anyone else saw the add): the
+      // lines stay set aside on the devices that held them, nothing is deleted, and the design shows such an entry as "checking" (round 15 C-13), not as a version
+      if (out.parked.includes(r.E)) continue;
       // a reply that only a removed device ever held is void by design; one a remaining device holds must be accounted for
       const heldByRemaining = act.some((d: any) => !out.isRemoved(d.id) && out.members[d.id] === 'member' && (d.chain.some((l: any) => l.id === r.id) || Object.values<any>(d.tails).some((tl) => tl.some((l: any) => l.id === r.id)) || Object.values<any>(d.lost || {}).some((tl) => tl.some((l: any) => l.id === r.id))));
       if (!heldByRemaining) continue;
