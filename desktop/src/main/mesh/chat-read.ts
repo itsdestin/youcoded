@@ -5,13 +5,15 @@
 // last said (their heads); nothing in a row is a claim another device could use to make this device show a wrong chat: a peer's number only ever
 // appears as "behind by N" / "waiting", never as lines.
 //
-// INTERIM RULES (the control log is another builder's piece; these are the stand-ins, named so nobody mistakes them for the final rules):
-//  * "host device" is the device that WROTE the main version (the control log's `claim` replaces this).
-//  * the MAIN version of a chat is the one with the most lines (ties: lowest version id); the control log's cluster rule replaces this.
-//  * title, project, model and last-used come from the main version's summary (a `renamed` entry would override the title later).
+// WHO SAYS WHAT: the control log (`deps.control.row(chat)`) is asked first. Its `claim` names the host device and its `renamed`/`summary` entries the title.
+// FALLBACKS, used only when the control log has no answer for that part (no claim or no title held yet, e.g. a chat just arrived and its entries have not):
+//  * "host device" falls back to the device that WROTE the main version.
+//  * the MAIN version of a chat is the one with the most lines (ties: lowest version id); the control log has no cluster rule yet (takeover is Phase 5), so this stays.
+//  * title, project, model and last-used come from the main version's summary.
 import type { Replicator } from './replicator';
 import type { ChatStore } from './store';
 import type { RosterStore } from './roster-store';
+import type { ChatControl } from './control';
 
 export interface ChatVersionRow {
   /** Version id, hex. */
@@ -49,7 +51,7 @@ export interface ChatRow {
   versions: ChatVersionRow[];
 }
 
-export interface ChatReadDeps { rep: Replicator; store: ChatStore; roster: RosterStore; self: Buffer }
+export interface ChatReadDeps { /** The control log: the final word on host and title. Absent (a bare read) = the interim rules below. */ control?: { row(chat: string): Promise<ChatControl> }; rep: Replicator; store: ChatStore; roster: RosterStore; self: Buffer }
 
 const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 
@@ -83,10 +85,14 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
   for (const [chatId, list] of byChat) {
     list.sort((a, b) => b.v.lines - a.v.lines || (a.v.version < b.v.version ? -1 : 1));
     const main = list[0];
+    const ctl = d.control ? await d.control.row(chatId) : null;
+    // WHY the claim wins: it is a signed statement by the host itself; "who wrote the biggest copy" is only a guess for when no claim has arrived.
+    const hostId = ctl?.host ?? main.v.writer;
+    const hostName = ctl?.host ? (names.get(ctl.host) ?? null) : main.v.writerName;
     out.push({
-      chatId, runtime: main.runtime, title: main.title, project: main.cwd, model: main.model,
+      chatId, runtime: main.runtime, title: ctl?.title ?? main.title, project: main.cwd, model: main.model,
       lastUsedMs: list.reduce<number | null>((m, x) => (x.lastMs === null ? m : m === null ? x.lastMs : Math.max(m, x.lastMs)), null),
-      hostDevice: main.v.writer, hostDeviceName: main.v.writerName, behindBy: main.v.behindBy, waiting: list.reduce((n, x) => n + x.v.waiting, 0),
+      hostDevice: hostId, hostDeviceName: hostName, behindBy: main.v.behindBy, waiting: list.reduce((n, x) => n + x.v.waiting, 0),
       versions: list.map((x) => x.v),
     });
   }

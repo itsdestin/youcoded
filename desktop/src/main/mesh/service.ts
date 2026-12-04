@@ -45,6 +45,8 @@ import { FrameReject, FrameWait, Link, type Carrier, type LinkFrame } from './li
 import { SendBudget } from './send-budget';
 import { ChatFeed, type ChatRoot, type FeedStatus } from './chat-feed';
 import { listChats, readChatLines, type ChatRow } from './chat-read';
+import { ControlLog, CONTROL_KINDS } from './control';
+import { readSessionTranscriptMeta } from '../session-browser';
 import { realClock, type Clock } from './replicator/ctx';
 import { MeshKeyStore, type MeshKeys, type SecretSealer } from './keystore';
 import { RelaySyncState } from './relay-sync';
@@ -179,6 +181,8 @@ export class MeshService {
   #rep: import('./replicator').Replicator | null = null;
   #repStore: import('./store').ChatStore | null = null;
   #feed: ChatFeed | null = null;
+  /** The control log (claim, summary, renamed, ...): who hosts a chat and what it is called. Created with the replicator, same fence. */
+  #ctl: ControlLog | null = null;
   readonly o: MeshServiceOptions;
   constructor(opts: MeshServiceOptions) {
     // WHY one clock: a test that moves time by hand must move every timer of this service together (a day offline is one jump); with no clock given everything is as it was.
@@ -250,8 +254,8 @@ export class MeshService {
       // The relay is reachable (again): the queue of roster changes it still owes is worked off, and devices seen online confirm pairings.
       // WHY `presence()` and not the `devices` list in the sign-in answer: that list is the whole roster, online or not, so it proves nothing about a
       // pairing; the presence answer is who is connected right now.
-      this.#relay.on('ready', () => { this.#rep?.hello(); this.#retryAttempt = 0; this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
-      this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (p.state === 'on') this.confirmJoin(p.device); });
+      this.#relay.on('ready', () => { this.#rep?.hello(); this.announceControl(); this.#retryAttempt = 0; this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
+      this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (p.state === 'on') { this.confirmJoin(p.device); this.announceControl(); } });
     }
     // The device-layer decisions (parked entries, which secret is current, who makes the next one) live in DeviceCore; see device-core.ts.
     this.#core = new DeviceCore({ identity: this.id, setId, roster: this.roster, book: this.#book, takeoverMs: this.o.genTakeoverMs ?? 15_000 });
@@ -260,7 +264,7 @@ export class MeshService {
     const carrier = this.o.carrier ?? (this.#relay ? relayCarrier(this.#relay) : null);
     if (!carrier) return; // no relay configured: identity and roster work, nothing connects
     // An injected connection (test world) has no relay client to say "ready", so its own reconnect signal starts the same work.
-    if (this.o.carrier) carrier.onConnected(() => { this.#rep?.hello(); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
+    if (this.o.carrier) carrier.onConnected(() => { this.#rep?.hello(); this.announceControl(); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
     this.#link = new Link({
       identity: this.id, setId, carrier, meshDir: this.dir,
       secrets: () => this.#book.secrets(),
@@ -290,7 +294,7 @@ export class MeshService {
     if (!this.#offline) this.#relay?.start();
     // Heads are repeated now and then so that a frame the relay dropped, or an entry that never left its author, still reaches everyone.
     const armHeads = (): void => {
-      this.#headsTimer = this.#clock.setTimeout(() => { this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); if (!this.#stopped) armHeads(); }, this.o.headsEveryMs ?? 30_000);
+      this.#headsTimer = this.#clock.setTimeout(() => { this.announceControl(); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); if (!this.#stopped) armHeads(); }, this.o.headsEveryMs ?? 30_000);
     };
     armHeads();
     // Whatever a previous run left half done is finished now (a killed backend between the steps of a pairing).
@@ -355,18 +359,46 @@ export class MeshService {
       sourceRefill: (wire, from, to) => (this.#feed ? this.#feed.resupply(wire, from, to) : Promise.resolve(null)),
     });
     await this.#rep.start();
+    // The control log rides the same link. WHY started before the feed: the feed's first ingest writes a claim into it.
+    const ctl = new ControlLog({
+      store, identity: id, signKeyFor: (d) => this.roster.signKeyFor(d), link, setId, now: this.o.now, log: this.o.log,
+    });
+    this.#ctl = ctl;
+    await ctl.start();
     // The chat files flow into the store only after the replicator is running (a version is announced through it).
     if (this.o.chatRoots && this.o.chatRoots.length > 0) {
-      const feed = new ChatFeed({ dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch });
+      const feed = new ChatFeed({ dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, onChatIngested: (c) => this.recordChat(c) });
       this.#feed = feed;
       // WHY not awaited: the first look at a big history must not hold up going online; the feed reports its own failures and the next scan retries.
       this.bg('start copying chat files into the mesh store (the next scan tries again)', feed.start());
     }
   }
 
+  /** Tell the other devices what this one holds of the control log (live, best effort; repeated on the heads timer). */
+  private announceControl(): void { if (this.#ctl) this.bg('tell the other devices which chats have control entries (repeated on the timer)', this.#ctl.announce()); }
+
+  /** First time this device writes a chat into the store: say "I host it" and give it a title. Skipped when this device's claim already exists (a restart). No chat text is logged. */
+  private async recordChat(c: { chatId: string; path: string; head: { lines: number; hash: string } }): Promise<void> {
+    const ctl = this.#ctl; const store = this.#repStore;
+    if (!ctl || !store) return;
+    const row = await ctl.row(c.chatId);
+    if (row.host === toHex(this.id.deviceId) && row.summary) return;
+    if (row.host === null) await ctl.claim(c.chatId, { head: { segment: 0, lines: c.head.lines, hash: c.head.hash } });
+    // WHY the app's own title reader: the chat list on this device derives a chat's title from the transcript this way (session-browser), so the title other devices see matches.
+    let title: string | null = null;
+    try { title = (await readSessionTranscriptMeta(c.path, true)).fallbackTitle ?? null; } catch (cause) { reportFailure({ what: 'read a chat title for the mesh (the chat is listed untitled)', cause, where: 'mesh.service' }); }
+    const ver = this.#feed?.versionOf(c.chatId);
+    if (!ver) return;
+    const local = await this.rep.localId(Buffer.from(ver, 'hex'));
+    const sum = await store.summary(local);
+    await ctl.summary(c.chatId, { title: sum.title ?? title, projectName: sum.cwd, lastLineAt: sum.lastAppendMs ?? this.now(), lines: sum.lines, replyEndLines: sum.replyEnds, model: sum.model });
+  }
+  /** Rename a chat everywhere (a `renamed` control entry). The settings/chat screens call this later. */
+  async renameChat(chatId: string, title: string): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.rename(chatId, title); }
+
   // ---------------------------------------------------------------- the read path (no screen yet): what a chat list and a chat view will consume
   /** Chat-list rows (design 6.5) for every chat this device holds, from the store and the replicator. Read only. */
-  async chats(): Promise<ChatRow[]> { return listChats({ rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId }); }
+  async chats(): Promise<ChatRow[]> { return listChats({ control: this.#ctl ?? undefined, rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId }); }
   /** Lines [from, to) of one version (hex id) as raw bytes, each checked by the store. Throws 'evicted' or 'unknown version' by name. */
   async chatLines(versionHex: string, from: number, to: number): Promise<Buffer[]> {
     if (!/^[0-9a-f]{2,128}$/.test(versionHex)) throw new Error('bad version id');
@@ -407,6 +439,8 @@ export class MeshService {
   private async onFrame(f: LinkFrame): Promise<void> {
     // the replicator's own kinds (all start with `rep.`) belong to it; with no replicator running they are ignored like any unknown kind
     if (f.header.kind.startsWith('rep.')) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); return this.#rep?.onFrame(f); }
+    // control-log frames (`ctl.`) belong to the control log; with it not running they are ignored like any unknown kind
+    if (CONTROL_KINDS.has(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); return this.#ctl?.onFrame(f); }
     // A verified frame from a device proves it exists and holds the set secret: a pairing it came out of is complete.
     this.confirmJoin(toHex(f.header.from));
     const core = this.#core;

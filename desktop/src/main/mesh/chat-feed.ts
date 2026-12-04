@@ -60,6 +60,8 @@ export interface ChatFeedOptions {
   scanMs?: number;
   /** Turn the folder watchers off (a test that moves its own clock). */
   watch?: boolean;
+  /** Called once per chat per run, after the chat's first lines are in the store on THIS device (the writing device): the service writes the chat's claim and summary here. A throw is reported and the call is made again at the next look. Never given chat lines. */
+  onChatIngested?: (c: { chatId: string; runtime: RuntimeKind; path: string; head: { lines: number; hash: string } }) => Promise<void>;
   /** Rewrites of one chat a device will follow with new versions before it stops and says so (default 16). */
   maxGenerations?: number;
 }
@@ -75,6 +77,8 @@ interface Chat {
   /** size, mtime and inode seen BEFORE the last read: a file that still looks the same needs no read at all. */
   seen: string | null;
   fault: string | null; missing: boolean;
+  /** `onChatIngested` has been called for this chat in this run. */
+  announced?: boolean;
 }
 
 export interface FeedStatus { chats: number; copied: number; faults: Array<{ chat: string; why: string }>; scans: number }
@@ -342,6 +346,12 @@ export class ChatFeed {
       if (!r.more) break;
     }
     c.seen = sig;
+    // WHY here and once: the chat's first lines are now safely in the store; telling the control log is a separate durable step that must not block copying
+    // (a failure is reported and retried at the next look, because `announced` stays false).
+    if (!c.announced && c.state.lines > 0 && !c.fault && this.#o.onChatIngested) {
+      try { await this.#o.onChatIngested({ chatId: c.chatId, runtime: c.runtime, path: c.path, head: { lines: c.state.lines, hash: c.state.chain } }); c.announced = true; }
+      catch (cause) { reportFailure({ what: 'record a new chat in the mesh control log (tried again at the next look)', cause, where: 'mesh.chat-feed' }); c.seen = null; }
+    }
   }
 
   // ---------------------------------------------------------------- the replicator's source of last resort
