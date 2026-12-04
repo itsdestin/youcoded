@@ -211,8 +211,6 @@ export class MeshService {
   #unsubPublish: (() => void) | null = null;
   /** chat id -> the id of the claim that makes THIS device the chat's host (null: not the host). Kept from the control log so the router can ask synchronously. */
   readonly #hostEntries = new Map<string, string | null>();
-  /** The host's switch "let my other devices type into my chats". OFF until the owner approves a setting for it; saved in <mesh>/mesh-settings.json. */
-  #peerMayType = false;
   #stopped = false;
   /** The replicator and its store: both are created only by `startReplicator`, only in test mode with its own flag. */
   #rep: import('./replicator').Replicator | null = null;
@@ -436,7 +434,6 @@ export class MeshService {
     this.#ctl = ctl;
     await ctl.start();
     for (const c of await ctl.chats()) this.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(c));
-    await this.loadSettings();
     this.startWatchingNow(link);
     if (this.o.files?.env.YOUCODED_MESH_FILES === '1') this.startFilesNow(link);
     // The chat files flow into the store only after the replicator is running (a version is announced through it).
@@ -464,19 +461,6 @@ export class MeshService {
     // this device stopped being the chat's host: the devices watching it are told ("not hosted") and drop it
     if (before && !mine) { const v = this.#feed?.versionOf(chat); if (v) this.#watching?.router.chatMoved(v); }
   }
-  private async loadSettings(): Promise<void> {
-    const raw = await readFileIfExists(path.join(this.dir, 'mesh-settings.json'));
-    if (!raw) return;
-    try { this.#peerMayType = (JSON.parse(raw.toString('utf8')) as { peerMayType?: unknown }).peerMayType === true; }
-    catch (cause) { reportFailure({ what: 'read the mesh settings file (other devices stay unable to type, the safe default)', cause, where: 'mesh.service' }); this.#peerMayType = false; }
-  }
-  /** Whether other devices may type into the chats THIS device hosts. false (the default) until the owner's switch exists and is on. */
-  peerMayType(): boolean { return this.#peerMayType; }
-  /** The engine side of that switch (no screen yet): saved before it takes effect, so a restart keeps it. */
-  async setPeerMayType(on: boolean): Promise<void> {
-    await writeFileDurable(path.join(this.dir, 'mesh-settings.json'), Buffer.from(JSON.stringify({ peerMayType: on })));
-    this.#peerMayType = on;
-  }
   private startWatchingNow(link: Link): void {
     const rep = this.#rep;
     if (!rep) return;
@@ -491,7 +475,6 @@ export class MeshService {
       app: () => meshHost(),
       chatOfVersion: (v) => rep.describe(Buffer.from(v, 'hex'))?.chatId ?? null,
       hostEntryOfChat: (c) => this.#hostEntries.get(c) ?? null,
-      peerMayType: () => this.#peerMayType,
     });
     const names = (): Map<string, string> => new Map(this.roster.activeDevices().map((d) => [toHex(d.deviceId), d.name]));
     this.#watching = startWatching({

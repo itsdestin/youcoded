@@ -4,6 +4,7 @@ import { enc, GROUP_WATCH, K, WATCH_PROTO, parseBody, type ProxyState } from '..
 import { settle, watchWorld } from './watch-world';
 
 const V = 'chat-1';
+const ALLOW = { decision: { behavior: 'allow' } }; const DENY = { decision: { behavior: 'deny' } };   // the app's own permission answers (ToolCard)
 async function setup(names = ['host', 'watcher', 'other']) {
   const w = await watchWorld(names);
   w.devs.host.chat.hosted.set(V, 'claim-1');
@@ -140,7 +141,7 @@ describe('typing and permission answers from a watcher', () => {
     await settle();
     const ask = seen.find((s) => s.type === 'permission:request');
     expect(ask).toBeTruthy();
-    expect((await p.answerPermission(ask!.payload.requestId, 'allow-once')).state).toBe('sent');
+    expect((await p.answerPermission(ask!.payload.requestId, ALLOW)).state).toBe('sent');
     await settle();
     expect(seen.map((s) => s.payload.type ?? s.type)).toEqual(['user-message', 'assistant-text-delta', 'permission:request', 'assistant-text-delta', 'turn-end']);
     // the host saw exactly the peer's calls, as the peer, with the closed-schema payloads, and noted who did it
@@ -153,8 +154,8 @@ describe('typing and permission answers from a watcher', () => {
     const w = await setup();
     const a = await watch(w, 'watcher'); const b = await watch(w, 'other');
     const id = 'native-' + 'b'.repeat(32);
-    expect((await a.answerPermission(id, 'allow-once')).state).toBe('sent');
-    const second = await b.answerPermission(id, 'deny');
+    expect((await a.answerPermission(id, ALLOW)).state).toBe('sent');
+    const second = await b.answerPermission(id, DENY);
     expect(second).toMatchObject({ state: 'not-sent', reason: 'settled' });
     expect(w.devs.host.chat.calls.length).toBe(1);
   });
@@ -166,9 +167,11 @@ describe('typing and permission answers from a watcher', () => {
     ['a settings write', 'settings:set', { k: 1 }, 'not-for-peers'],
     ['control characters in typed text', 'session:claude-control', { kind: 'send-text', text: 'a\u001b[Z', sendId: 's1' }, 'control-characters'],
     ['an extra field on a send', 'session:claude-control', { kind: 'send-text', text: 'hi', sendId: 's1', skipPermissions: true }, 'bad-request'],
-    ['always allow', 'permission:respond', { requestId: 'native-' + 'c'.repeat(32), decision: 'allow-always' }, 'not-for-peers'],
-    ['a permission answer with an extra grant field', 'permission:respond', { requestId: 'native-' + 'c'.repeat(32), decision: 'deny', projectWide: true }, 'bad-request'],
-    ['a short request id', 'permission:respond', { requestId: '12', decision: 'deny' }, 'bad-request'],
+    ['a string where the app\'s answer object belongs', 'permission:respond', { requestId: 'native-' + 'c'.repeat(32), decision: 'allow-always' }, 'bad-request'],
+    ['a permission answer with an extra top-level field', 'permission:respond', { requestId: 'native-' + 'c'.repeat(32), decision: DENY, projectWide: true }, 'bad-request'],
+    ['an answer with a field that is not one of the app\'s', 'permission:respond', { requestId: 'native-' + 'c'.repeat(32), decision: { ...ALLOW, skipPermissions: true } }, 'bad-request'],
+    ['an answer whose behavior is not allow or deny', 'permission:respond', { requestId: 'native-' + 'c'.repeat(32), decision: { decision: { behavior: 'bypass' } } }, 'bad-request'],
+    ['a short request id', 'permission:respond', { requestId: '12', decision: DENY }, 'bad-request'],
   ])('refused at the host, called directly as a peer: %s', async (_n, channel, payload, refusal) => {
     const w = await setup();
     const p = await watch(w);
@@ -184,12 +187,23 @@ describe('typing and permission answers from a watcher', () => {
     expect((await p.sendText('a\n\tb', 's9')).state).toBe('sent');
   });
 
-  it('typing is refused when the host has not allowed other devices to type', async () => {
+  it('typing needs no setting anywhere: a watching member types and stops a reply, and the host session gets exactly that', async () => {
     const w = await setup();
-    w.devs.host.chat.typeAllowed = false;
     const p = await watch(w);
-    expect(await p.sendText('hi', 's1')).toMatchObject({ state: 'not-sent', reason: 'typing-not-allowed', keepText: true });
-    expect(w.devs.host.chat.calls).toEqual([]);
+    expect((await p.sendText('hi', 's1')).state).toBe('sent');
+    expect((await p.stopReply()).state).toBe('sent');
+    expect(w.devs.host.chat.calls.map((c) => [c.channel, c.payload])).toEqual([['session:claude-control', { kind: 'send-text', text: 'hi', sendId: 's1' }], ['session:claude-control', { kind: 'stop' }]]);
+  });
+
+  it('"Always allow" from a watching device reaches the host exactly as the app\'s own always-allow answer, and the second answer is settled', async () => {
+    const w = await setup();
+    const a = await watch(w, 'watcher'); const b = await watch(w, 'other');
+    const id = 'native-' + 'd'.repeat(32);
+    const always = { decision: { behavior: 'allow' }, updatedPermissions: [{ type: 'native-always-allow' }], grantScope: 'folder' };
+    expect((await a.answerPermission(id, always)).state).toBe('sent');
+    expect(w.devs.host.chat.calls[0]).toMatchObject({ channel: 'permission:respond', payload: { requestId: id, decision: always } });
+    expect(await b.answerPermission(id, ALLOW)).toMatchObject({ state: 'not-sent', reason: 'settled' });
+    expect(w.devs.host.chat.calls.length).toBe(1);
   });
 
   it('a device that is not watching the chat cannot call it', async () => {

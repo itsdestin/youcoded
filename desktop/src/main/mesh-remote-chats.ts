@@ -26,8 +26,6 @@ export interface WatchStateEvent {
   hostDevice: string;
   version: string;
   state: ProxyState;
-  /** The host said no to typing from other devices (by name) since the chat last filled. Drives the "this device cannot type here" notice. */
-  typingRefused: boolean;
 }
 
 export interface RemoteChatsDeps {
@@ -58,7 +56,6 @@ interface Entry {
   since: Push[];
   windows: Set<number>;
   filled: boolean;
-  typingRefused: boolean;
   /** Permission asks still waiting, so an answer typed in a window finds its chat (the answer names only the request). */
   asks: Set<string>;
   off: () => void;
@@ -72,7 +69,6 @@ const idOfAsk = (p: unknown): string | undefined => {
 /** The words a refused or unconfirmed typed line gets. The `reason` itself travels too (WatchNotSent), so a screen can say it its own way later. */
 function notSentMessage(reason: string): string {
   switch (reason) {
-    case 'typing-not-allowed': return 'The device running this chat is not letting other devices type into it.';
     case 'host-offline': case 'connecting': return 'The device running this chat is not reachable right now.';
     case 'no-answer': return 'The device running this chat did not confirm it got your message.';
     case 'update-needed': return 'This app is older than the device running this chat. Update it to type here.';
@@ -114,7 +110,7 @@ export class RemoteChats {
       id: sessionId, name: o.name ?? 'Chat on another device', cwd: o.cwd ?? '', permissionMode: 'normal' as SessionInfo['permissionMode'], skipPermissions: false,
       status: 'active', createdAt: Date.now(), provider: o.provider ?? 'claude',
     };
-    const e: Entry = { proxy, sessionId, hostDevice: proxy.hostDevice, version: proxy.version, info, latest: filled.reply, since: [], windows: new Set([windowId]), filled: false, typingRefused: false, asks: new Set(), off: () => undefined };
+    const e: Entry = { proxy, sessionId, hostDevice: proxy.hostDevice, version: proxy.version, info, latest: filled.reply, since: [], windows: new Set([windowId]), filled: false, asks: new Set(), off: () => undefined };
     this.trackFill(e, filled.reply);
     // The listener that feeds the window from now on. Subscribed AFTER the first fill was captured above (the proxy hands out no push before its fill), in the same tick.
     e.off = proxy.subscribe({
@@ -149,23 +145,19 @@ export class RemoteChats {
       const host = r.result as { status?: unknown } | null;
       return host && typeof host === 'object' && typeof host.status === 'string' ? (host as ClaudeControlResult) : { status: 'unknown', message: 'The device running this chat answered in a way this app did not understand.' };
     }
-    if (r.reason === 'typing-not-allowed' && !e.typingRefused) { e.typingRefused = true; this.sendState(e); }
     return { status: r.reason === 'no-answer' ? 'unknown' : 'rejected', message: notSentMessage(r.reason), notSent: { reason: r.reason, keepText: true } };
   }
 
   /**
    * A permission answer from a window. Returns null when no watched chat is waiting on that request (the caller then serves it as a local one), else whether the host took it.
-   * Only "allow once" and "deny" are sent: anything wider ("always allow", a project grant, an admin scope) needs the host's own window (design 5.5, S-4), so it is refused here by name.
+   * The answer goes exactly as a local window would send it, "Always allow" included (owner decision, design 2.1: permission requests can be approved from any device). The host checks the
+   * shape against the app's own answer list (policy.ts) and settles the first answer; a second answerer is told it is settled.
    */
   async respond(requestId: string, decision: unknown): Promise<boolean | null> {
     const e = [...this.#by.values()].find((x) => x.asks.has(requestId));
     if (!e) return null;
-    const d = decision as { decision?: { behavior?: unknown } } | null;
-    const keys = (v: unknown): string[] => (v && typeof v === 'object' ? Object.keys(v) : []);
-    const behavior = d?.decision?.behavior;
-    const plain = keys(d).length === 1 && keys(d?.decision).length === 1;
-    if (!plain || (behavior !== 'allow' && behavior !== 'deny')) return false;
-    const r = await e.proxy.answerPermission(requestId, behavior === 'allow' ? 'allow-once' : 'deny');
+    if (!decision || typeof decision !== 'object' || Array.isArray(decision)) return false;
+    const r = await e.proxy.answerPermission(requestId, decision as Record<string, unknown>);
     if (r.state === 'sent') e.asks.delete(requestId);
     return r.state === 'sent';
   }
@@ -195,7 +187,7 @@ export class RemoteChats {
   closeAll(): void { for (const id of [...this.#by.keys()]) this.close(id); }
 
   // ---------------------------------------------------------------- inside
-  private event(e: Entry): WatchStateEvent { return { sessionId: e.sessionId, hostDevice: e.hostDevice, version: e.version, state: e.proxy.state, typingRefused: e.typingRefused }; }
+  private event(e: Entry): WatchStateEvent { return { sessionId: e.sessionId, hostDevice: e.hostDevice, version: e.version, state: e.proxy.state }; }
   private sendState(e: Entry, only?: number): void {
     const ev = this.event(e);
     for (const w of only !== undefined ? [only] : e.windows) this.#d.toWindow(w, IPC.SESSION_WATCH_STATE, [ev]);
@@ -212,7 +204,7 @@ export class RemoteChats {
 
   private onRefill(e: Entry, reply: Extract<OpenReply, { ok: true }>): void {
     if (!e.filled) { e.filled = true; return; }            // the first fill was captured by show()
-    e.latest = reply; e.since = []; e.typingRefused = false;
+    e.latest = reply; e.since = [];
     this.trackFill(e, reply);
     // a refill (the host came back, or a gap was found): every window shows it again from the new fill, the way a window whose fill expired does
     for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_REFILL, [e.sessionId]);

@@ -65,31 +65,27 @@ describe('watching a chat that runs on another device', () => {
     expect(got.every((g) => g.type === 'transcript:event')).toBe(true);
   }, 120_000);
 
-  it('typing from B is refused by name while the host switch is off (the default), and reaches A\'s session once it is on', async () => {
+  it('typing from B needs no setting anywhere and reaches A\'s session; no settings file is created', async () => {
     const { A, B, app, version } = await setup();
-    expect(A.svc.peerMayType()).toBe(false);
     const proxy = B.svc.watchChat(A.svc.status().deviceId, version);
     await W.until(() => proxy.state === 'live', 'the proxy is live', 10_000);
-    const refused = await proxy.sendText('hello from B', SEND_ID);
-    expect(refused).toMatchObject({ state: 'not-sent', reason: 'typing-not-allowed' });
-    expect(app.calls.length).toBe(0);                                  // nothing reached A's session
-    await A.svc.setPeerMayType(true);
-    expect(JSON.parse(fs.readFileSync(path.join(A.dir, 'mesh', 'mesh-settings.json'), 'utf8'))).toEqual({ peerMayType: true });
-    const sent = await proxy.sendText('hello from B', 'send-fedcba9876543210fedc');
+    const sent = await proxy.sendText('hello from B', SEND_ID);
     expect(sent.state).toBe('sent');
-    expect(app.calls.map((c) => [c.channel, c.payload])).toEqual([['session:claude-control', { sessionId: APP_SESSION, request: { kind: 'send-text', text: 'hello from B', sendId: 'send-fedcba9876543210fedc' } }]]);
+    expect(app.calls.map((c) => [c.channel, c.payload])).toEqual([['session:claude-control', { sessionId: APP_SESSION, request: { kind: 'send-text', text: 'hello from B', sendId: SEND_ID } }]]);
     expect(app.calls[0].peer).toMatchObject({ peer: true, name: 'B' });
     expect(app.calls[0].peer.audienceId).toBeLessThan(-100_000_000);   // the peers' own range
+    expect(fs.existsSync(path.join(A.dir, 'mesh', 'mesh-settings.json'))).toBe(false);   // there is no typing switch, so nothing is saved for one
   }, 120_000);
 
-  it('a permission answer from B reaches A\'s session as allow-once or deny only, and the first answer settles it', async () => {
+  it('a permission answer from B reaches A\'s session as the app\'s own answer (allow, deny or always allow), and the first answer settles it', async () => {
     const { A, B, app, version } = await setup();
     const proxy = B.svc.watchChat(A.svc.status().deviceId, version);
     await W.until(() => proxy.state === 'live', 'the proxy is live', 10_000);
-    const first = await proxy.answerPermission(PERM_ID, 'allow-once');
+    const always = { decision: { behavior: 'allow' }, updatedPermissions: [{ type: 'native-always-allow' }], grantScope: 'folder' };
+    const first = await proxy.answerPermission(PERM_ID, always);
     expect(first.state).toBe('sent');
-    expect(app.calls[0]).toMatchObject({ channel: 'permission:respond', payload: { requestId: PERM_ID, decision: { decision: { behavior: 'allow' } } } });
-    const second = await proxy.answerPermission(PERM_ID, 'deny');
+    expect(app.calls[0]).toMatchObject({ channel: 'permission:respond', payload: { requestId: PERM_ID, decision: always } });
+    const second = await proxy.answerPermission(PERM_ID, { decision: { behavior: 'deny' } });
     expect(second).toMatchObject({ state: 'not-sent', reason: 'settled' });
     expect(app.calls.length).toBe(1);
     void A;

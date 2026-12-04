@@ -1077,7 +1077,7 @@ interface SessionBridge {
   /** The computer asks this screen to fill a conversation again (its first fill never completed). */
   onRefill(cb: (sessionId: string) => void): () => void;
   /** Mesh watching: the connection state of a chat this window shows but another device runs (connecting / live / host-offline / ...). Data only. */
-  onWatchState(cb: (e: { sessionId: string; hostDevice: string; version: string; state: string; typingRefused: boolean }) => void): () => void;
+  onWatchState(cb: (e: { sessionId: string; hostDevice: string; version: string; state: string }) => void): () => void;
   destroy(sessionId: string): Promise<boolean>;
   list(): Promise<any[]>;
   /** False on a remote client whose connection is down; always true on desktop. */

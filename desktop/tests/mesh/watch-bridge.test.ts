@@ -112,36 +112,31 @@ describe('a window showing a chat that runs on another device', () => {
     const again = await win.open() as Extract<OpenReply, { ok: true }>;
     const replayed = again.after.filter((p) => p.type === 'transcript:event' && (p.payload as { type?: string }).type === 'assistant-text').map((p) => (p.payload as { seq: number }).seq);
     expect(replayed).toEqual([1, 2, 3, 4, 5]);
-    expect(win.states().at(-1)).toMatchObject({ sessionId: APP_SESSION, state: 'live', typingRefused: false });
+    expect(win.states().at(-1)).toMatchObject({ sessionId: APP_SESSION, state: 'live' });
     void B;
   }, 120_000);
 
-  it('typed text is refused by name while the host switch is off (text kept), and reaches A once it is on', async () => {
-    const { A, app, win, shown } = await setup();
+  it('typed text needs no setting and reaches A; a model/clear command is still refused here', async () => {
+    const { app, win, shown } = await setup();
     expect(shown.ok).toBe(true);
     const control = win.handler(IPC.SESSION_CLAUDE_CONTROL);
-    const req = { sessionId: APP_SESSION, request: { kind: 'send-text', text: 'hello from B', sendId: 'send-0123456789abcdef0123' } };
-    const refused = await control(req, win.ctx);
-    expect(refused).toMatchObject({ status: 'rejected', notSent: { reason: 'typing-not-allowed', keepText: true } });
-    expect(app.calls.length).toBe(0);
-    expect(win.states().at(-1)?.typingRefused).toBe(true);   // the data a later "cannot type here" notice reads
-    await A.svc.setPeerMayType(true);
-    const sent = await control({ ...req, request: { ...req.request, sendId: 'send-fedcba9876543210fedc' } }, win.ctx);
+    const sent = await control({ sessionId: APP_SESSION, request: { kind: 'send-text', text: 'hello from B', sendId: 'send-0123456789abcdef0123' } }, win.ctx);
     expect(sent).toMatchObject({ status: 'accepted' });
     expect(app.calls.map((c) => c.channel)).toEqual(['session:claude-control']);
     expect(await control({ sessionId: APP_SESSION, request: { kind: 'command', command: 'clear' } }, win.ctx)).toMatchObject({ status: 'rejected', notSent: { reason: 'not-for-watchers' } });
   }, 120_000);
 
-  it('a permission answer from the window settles at A (allow once / deny only; anything wider is refused here)', async () => {
+  it('a permission answer from the window settles at A (allow, deny or always allow, exactly as a local window sends it; a shape that is not the app’s own is refused)', async () => {
     const { app, win, shown } = await setup();
     expect(shown.ok).toBe(true);
     app.publish(APP_SESSION, 'hook:event', { type: 'PermissionRequest', payload: { _requestId: PERM_ID, tool_name: 'Bash' }, sessionId: APP_SESSION });
     await W.until(() => win.rc.hasAsk(PERM_ID), 'B knows the ask is waiting', 5_000);
     const respond = win.handler(IPC.PERMISSION_RESPOND);
-    expect(await respond({ requestId: PERM_ID, decision: { decision: { behavior: 'allow' }, updatedPermissions: [{ rule: 'x' }] } }, win.ctx)).toBe(false);   // "always allow" needs the host's own window
+    expect(await respond({ requestId: PERM_ID, decision: { decision: { behavior: 'allow' }, skipPermissions: true } }, win.ctx)).toBe(false);   // not one of the app's own answer shapes
     expect(app.calls.length).toBe(0);
-    expect(await respond({ requestId: PERM_ID, decision: { decision: { behavior: 'allow' } } }, win.ctx)).toBe(true);
-    expect(app.calls[0]).toMatchObject({ channel: 'permission:respond', payload: { requestId: PERM_ID, decision: { decision: { behavior: 'allow' } } } });
+    const always = { decision: { behavior: 'allow' }, updatedPermissions: [{ type: 'native-always-allow' }], grantScope: 'folder' };
+    expect(await respond({ requestId: PERM_ID, decision: always }, win.ctx)).toBe(true);
+    expect(app.calls[0]).toMatchObject({ channel: 'permission:respond', payload: { requestId: PERM_ID, decision: always } });
   }, 120_000);
 
   it('the host going offline reaches the window as data, and typed text is reported not-sent with the text kept', async () => {

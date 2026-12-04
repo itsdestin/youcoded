@@ -66,16 +66,16 @@ describe('watch state data and capabilities', () => {
     expect(getWatchState('x')).toBeUndefined();
     expect(chatCapabilities('x', caps, own)).toMatchObject({ assistantBrowser: true, office: true, imagePaste: true, fileDrop: true, typeHere: true });
   });
-  it('a watched chat loses exactly the listed limits; typing needs a live host that has not said no', () => {
-    applyWatchState({ sessionId: 'x', hostDevice: 'ab', version: 'cd', state: 'live', typingRefused: false });
+  it('a watched chat loses exactly the listed limits; typing needs only a live host (and a new-enough app)', () => {
+    applyWatchState({ sessionId: 'x', hostDevice: 'ab', version: 'cd', state: 'live' });
     const c = chatCapabilities('x', caps, own);
     for (const l of WATCHER_LIMITS) expect(c[l.key]).toBe(false);
     expect(c.typeHere).toBe(true);
-    applyWatchState({ sessionId: 'x', hostDevice: 'ab', version: 'cd', state: 'live', typingRefused: true });
+    applyWatchState({ sessionId: 'x', hostDevice: 'ab', version: 'cd', state: 'update-needed' });
     expect(chatCapabilities('x', caps, own).typeHere).toBe(false);
-    applyWatchState({ sessionId: 'x', hostDevice: 'ab', version: 'cd', state: 'host-offline', typingRefused: false });
+    applyWatchState({ sessionId: 'x', hostDevice: 'ab', version: 'cd', state: 'host-offline' });
     expect(chatCapabilities('x', caps, own).typeHere).toBe(false);
-    applyWatchState({ sessionId: 'x', hostDevice: 'ab', version: 'cd', state: 'closed', typingRefused: false });
+    applyWatchState({ sessionId: 'x', hostDevice: 'ab', version: 'cd', state: 'closed' });
     expect(getWatchState('x')).toBeUndefined();
   });
 });

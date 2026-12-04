@@ -226,8 +226,8 @@ export class SessionProxy {
     return this.#call('session:claude-control', { kind: 'send-text', text, sendId });
   }
   stopReply(): Promise<SendResult> { return this.#call('session:claude-control', { kind: 'stop' }); }
-  /** Answer a permission prompt from this device: only allow once or deny (design 5.5). */
-  answerPermission(requestId: string, decision: 'allow-once' | 'deny'): Promise<SendResult> {
+  /** Answer a permission prompt from this device, in the app's own answer shape (allow, deny or always allow, as a local window sends it). The host re-checks the shape. */
+  answerPermission(requestId: string, decision: Record<string, unknown>): Promise<SendResult> {
     return this.#call('permission:respond', { requestId, decision });
   }
   #call(channel: string, payload: unknown): Promise<SendResult> {

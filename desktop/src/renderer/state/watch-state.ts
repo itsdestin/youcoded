@@ -7,7 +7,7 @@
 //   host chip "On <device>"          state.hostDevice (hex id; the device list names it)
 //   "Not sent" notice + Continue here the typed-text result: window.claude.session.claudeControl(...) answers { status, notSent: { reason, keepText } } (shared/claude-control-types.ts)
 //   offline / update notices          state.state: 'host-offline' | 'update-needed' | 'not-hosted' | 'gone' | 'connecting'
-//   "this device cannot type here"    state.typingRefused (the host said no by name) or state.state !== 'live'  -> chatCapabilities(...).typeHere
+//   "this device cannot type here"    state.state !== 'live' (no host switch exists: any member watching a chat may type)  -> chatCapabilities(...).typeHere
 //   per-chat limits sentence          chatCapabilities(...) + WATCHER_LIMITS / limitSentence (shared/watch-limits.ts)
 import { useSyncExternalStore } from 'react';
 import type { Capabilities } from '../../shared/capabilities';
@@ -19,7 +19,6 @@ export interface WatchState {
   version: string;
   /** 'connecting' | 'live' | 'host-offline' | 'update-needed' | 'not-hosted' | 'gone' | 'closed' (mesh/watch/proxy.ts ProxyState) */
   state: string;
-  typingRefused: boolean;
 }
 
 const by = new Map<string, WatchState>();
@@ -31,7 +30,7 @@ const emit = (): void => { for (const cb of [...subs]) cb(); };
 export function applyWatchState(e: WatchState): void {
   const had = by.get(e.sessionId);
   if (e.state === 'closed') { if (by.delete(e.sessionId)) emit(); return; }
-  if (had && had.state === e.state && had.typingRefused === e.typingRefused && had.hostDevice === e.hostDevice && had.version === e.version) return;
+  if (had && had.state === e.state && had.hostDevice === e.hostDevice && had.version === e.version) return;
   by.set(e.sessionId, e);
   emit();
 }
@@ -53,11 +52,11 @@ export function useWatchState(sessionId: string | null | undefined): WatchState 
 
 /**
  * THE one function a screen calls to learn what a chat can do on this device (design 2.1 limits). A local chat (no watch state) is exactly `windowCaps` plus the window's own
- * flags; a watched chat has the watcher limits switched off, and `typeHere` is false while the host is unreachable or has said no to typing.
+ * flags; a watched chat has the watcher limits switched off, and `typeHere` is true only while the host is live (an app too old for the host's live protocol is its own state, 'update-needed').
  */
 export function chatCapabilities(sessionId: string, windowCaps: Capabilities, own: { office: boolean; imagePaste: boolean; fileDrop: boolean }): ChatCapabilities {
   const w = by.get(sessionId);
-  return capabilitiesForChat(windowCaps, own, w ? { hostedHere: false, typeHere: w.state === 'live' && !w.typingRefused } : { hostedHere: true });
+  return capabilitiesForChat(windowCaps, own, w ? { hostedHere: false, typeHere: w.state === 'live' } : { hostedHere: true });
 }
 
 /** For tests: forget everything. */

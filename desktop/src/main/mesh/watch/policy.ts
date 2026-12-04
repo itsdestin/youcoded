@@ -15,11 +15,39 @@ export type PeerVerdict = { ok: true; payload: unknown } | { ok: false; refusal:
 // eslint-disable-next-line no-control-regex
 const BAD_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/;
 
+/** The app's permission answer: `{ decision: { behavior: 'allow' | 'deny' }, ...optional extras }` (ToolCard.tsx). A closed list: unknown keys or wrong types make it NOT an app answer. Rebuilt, so nothing extra rides along. */
+const ANSWER_FLAGS = ['allowOutsideCommentsForSession', 'allowEditsForChat'] as const;
+export function permissionAnswer(v: unknown): Record<string, unknown> | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const o = v as Record<string, unknown>;
+  const allowed = ['decision', 'updatedPermissions', 'adminApprovalScope', 'grantScope', ...ANSWER_FLAGS];
+  if (Object.keys(o).some((k) => !allowed.includes(k))) return null;
+  const d = o.decision as Record<string, unknown> | null;
+  if (!d || typeof d !== 'object' || Array.isArray(d) || Object.keys(d).length !== 1 || (d.behavior !== 'allow' && d.behavior !== 'deny')) return null;
+  const out: Record<string, unknown> = { decision: { behavior: d.behavior } };
+  if (o.updatedPermissions !== undefined) {
+    // a suggestion list (CC) or the native selector marker: plain JSON, small
+    if (!Array.isArray(o.updatedPermissions) || o.updatedPermissions.length > 8 || JSON.stringify(o.updatedPermissions).length > 8192) return null;
+    out.updatedPermissions = o.updatedPermissions;
+  }
+  for (const k of ['adminApprovalScope', 'grantScope'] as const) {
+    if (o[k] === undefined) continue;
+    if (typeof o[k] !== 'string' || (o[k] as string).length > 32) return null;
+    out[k] = o[k];
+  }
+  for (const k of ANSWER_FLAGS) {
+    if (o[k] === undefined) continue;
+    if (o[k] !== true) return null;
+    out[k] = true;
+  }
+  return out;
+}
+
 /** One entry per channel a peer may call. The check REBUILDS the payload from a closed schema, so an extra field a modified watcher adds never
  *  reaches the host's own handler (S-3 spirit). Adding a channel to the app's table never makes it peer-callable; only a line here does. */
 const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>> = {
   'session:claude-control': (p) => {
-    // only typing and stopping; `command` (model, clear, compact) changes host state and is refused for peers
+    // typing and stopping (any member that is watching may, no switch); `command` (model, clear, compact) changes host state and is refused for peers
     if (!isClaudeControlRequest(p)) return { ok: false, refusal: 'bad-request' };
     if (p.kind === 'stop') return { ok: true, payload: { kind: 'stop' } };
     if (p.kind === 'send-text') {
@@ -29,14 +57,15 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
     return { ok: false, refusal: 'not-for-peers' };
   },
   'permission:respond': (p) => {
-    // only "allow once" and "deny"; "always allow" and project grants need the host's own window (S-4)
+    // the app's OWN permission answer shapes only (what ToolCard sends), including "Always allow" (owner decision, design 2.1: permission requests can be approved from any device, no extra tap).
+    // Anything that is not one of those shapes is refused; the host's own handler still re-derives any rule from the selector, never from text a peer wrote.
     if (!p || typeof p !== 'object' || Array.isArray(p)) return { ok: false, refusal: 'bad-request' };
     const { requestId, decision, ...rest } = p as Record<string, unknown>;
     if (Object.keys(rest).length) return { ok: false, refusal: 'bad-request' };
     // 128 random bits = 32 hex characters at least; native asks are 'native-' prefixed, so allow that prefix (S-9)
     if (typeof requestId !== 'string' || !/^(native-)?[A-Za-z0-9_-]{22,128}$/.test(requestId)) return { ok: false, refusal: 'bad-request' };
-    if (decision !== 'allow-once' && decision !== 'deny') return { ok: false, refusal: 'not-for-peers' };
-    return { ok: true, payload: { requestId, decision } };
+    const answer = permissionAnswer(decision);
+    return answer ? { ok: true, payload: { requestId, decision: answer } } : { ok: false, refusal: 'bad-request' };
   },
 };
 
@@ -64,7 +93,7 @@ export class ChatCapabilityStore {
   constructor(private readonly windowCaps: () => Capabilities, private readonly own: () => { office: boolean; imagePaste: boolean; fileDrop: boolean }) {}
   /** What this chat can do right now. A chat never told about is local. */
   get(sessionId: string): ChatCapabilities { return this.#by.get(sessionId) ?? capabilitiesForChat(this.windowCaps(), this.own(), { hostedHere: true }); }
-  /** The chat's host changed (or its typing switch did). Subscribers are told only when something actually changed. */
+  /** The chat's host changed (or the host's liveness did). Subscribers are told only when something actually changed. */
   set(sessionId: string, state: { hostedHere: boolean; typeHere?: boolean }): void {
     const next = capabilitiesForChat(this.windowCaps(), this.own(), state);
     if (JSON.stringify(this.#by.get(sessionId)) === JSON.stringify(next)) return;
