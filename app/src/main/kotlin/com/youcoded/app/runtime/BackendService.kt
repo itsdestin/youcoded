@@ -177,6 +177,8 @@ class BackendService : Service() {
             // and removes it, so programs the backend starts never see it.
             "YOUCODED_ANDROID_ID" to androidId(),
         ))
+        // WHY before the process starts (review A1): a secret-store problem must never leave a half-started backend; open() never throws.
+        val opened = SecretKeyStore.open(applicationContext)
         val launchedAt = System.currentTimeMillis() // logged when ready: how long "Starting the assistant…" stays up
         val pb = ProcessBuilder(File(installer.bin, "node").path, "dist/main/headless/headless-main.js")
             .directory(installer.backend)
@@ -186,8 +188,7 @@ class BackendService : Service() {
         val p = pb.start()
         p.outputStream.use { stdin ->
             // WHY keyStore travels with the key: the backend must know whether the Android Keystore really holds it, and whether it was lost
-            // (SecretVault.kt). No key at all is sent when the Keystore is unusable; nothing is written in plain text instead.
-            val opened = SecretKeyStore.open(applicationContext)
+            // (SecretVault.kt). When the Keystore is unusable the backend gets the old secret with word basic_text (Mesh refuses, saved keys keep working).
             val secrets = org.json.JSONObject().put("token", token).put("keyStore", opened.storeWord)
             opened.keyHex?.let { secrets.put("key", it) }
             stdin.write((secrets.toString() + "\n").toByteArray())
