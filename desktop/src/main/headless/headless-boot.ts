@@ -57,6 +57,7 @@ import { safeStorage } from 'electron';
 import type { Platform } from '../platform';
 import { hasHost, hostNotify, hostOs, onHostEvent, returnToApp } from './host-bridge';
 import { startBackgroundStatus } from '../background-status';
+import { reviveSignInListeners } from '../providers/loopback-listener';
 
 export interface HeadlessOptions {
   /** Loopback port the app's page connects to. */
@@ -243,6 +244,8 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
       bg.setForeground(on);
       // Back on screen: iOS may have taken the page's door away while the app was suspended (reviveLocalListener).
       if (on) void remoteServer.reviveLocalListener().catch((e) => log('ERROR', 'Headless', 'Could not reopen the local door', { error: String(e) }));
+      // The same for a sign-in that is waiting on the browser (the person left the app to fetch a code).
+      if (on) void reviveSignInListeners();
     });
   }
 

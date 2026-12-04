@@ -15,7 +15,7 @@
 //
 // Free of Electron: the caller passes openExternal, fetch and the key handler.
 import { callbackPage, type CallbackTone } from './callback-page';
-import http from 'node:http';
+import { listenLoopback } from './loopback-listener';
 import { randomBytes as nodeRandomBytes } from 'node:crypto';
 import { generatePkce, type RandomBytesFn } from './chatgpt-oauth';
 import type { OpenRouterSignInStatus } from '../../shared/provider-types';
@@ -60,23 +60,19 @@ export interface OpenRouterSignInDeps {
   clearTimeout?: (t: unknown) => void;
 }
 
-const defaultListen: ListenFn = (handler) => new Promise((resolve, reject) => {
-  const server = http.createServer((req, res) => handler(req, res));
-  server.once('error', reject);
-  // Port 0: the system picks a free one, so a busy port can never block the
-  // sign-in (OpenRouter accepts a localhost callback on any port).
-  server.listen(0, '127.0.0.1', () => {
-    server.off('error', reject);
-    server.on('error', () => { /* a post-bind error must not take down main */ });
-    const addr = server.address();
-    resolve({
-      port: typeof addr === 'object' && addr ? addr.port : 0,
-      // Stop accepting now; drop lingering sockets a moment later, so the
-      // "you can close this tab" page finishes reaching the browser first.
-      close: () => { server.close(); setTimeout(() => server.closeAllConnections?.(), 1000).unref?.(); },
-    });
-  });
-});
+// Port 0: the system picks a free one, so a busy port can never block the sign-in (OpenRouter accepts a localhost
+// callback on any port). WHY listenLoopback: the listener can be reopened after iOS suspends the app (see
+// loopback-listener.ts).
+const defaultListen: ListenFn = async (handler) => {
+  const listener = await listenLoopback(0, (req, res) => handler(req, res));
+  const address = listener.address();
+  return {
+    port: typeof address === 'object' && address ? address.port : 0,
+    // Stop accepting now; drop lingering sockets a moment later, so the
+    // "you can close this tab" page finishes reaching the browser first.
+    close: () => { listener.close(); setTimeout(() => listener.closeAllConnections(), 1000).unref?.(); },
+  };
+};
 
 /** The page the browser shows after coming back (brand page, callback-page.ts). Every
  *  response closes its connection so a keep-alive socket can't hold the listener open.
