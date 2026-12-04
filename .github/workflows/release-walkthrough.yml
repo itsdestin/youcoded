@@ -31,7 +31,7 @@ jobs:
         with: { node-version: '22' }
       - name: Get the packaged app
         # TEMPORARY (2026-12-03): Linux tests this branch's own build, to prove the first-chat fix on a packaged app; removed before any merge.
-        env: { GH_TOKEN: '${{ github.token }}', RUN: '${{ inputs.run || 47087193560 }}' }
+        env: { GH_TOKEN: '${{ github.token }}', RUN: '${{ inputs.run || 47090615962 }}' }
         run: |
           [ -n "$RUN" ] || RUN=$(gh run list -R "$GITHUB_REPOSITORY" --workflow 'Desktop CI' --event schedule --limit 1 --json databaseId -q '.[0].databaseId')
           echo "Testing builds from Desktop CI run $RUN" >> "$GITHUB_STEP_SUMMARY"
