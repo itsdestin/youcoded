@@ -62,6 +62,8 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
         ? [{ runtime: 'claude-code' as const, dir: path.join(os.homedir(), '.claude', 'projects') }, { runtime: 'native' as const, dir: path.join(os.homedir(), '.youcoded', 'sessions') }] : undefined,
       // The same-wifi direct path: test mode only, and still needs YOUCODED_MESH_DIRECT=1 (direct/index.ts fence).
       direct: sw.testMode ? { env: process.env } : undefined,
+      // Project files over the mesh: test mode only, and still needs YOUCODED_MESH_FILES=1 (service.ts fence).
+      files: sw.testMode ? { env: process.env } : undefined,
       feedScanMs: sw.testMode && process.env.YOUCODED_MESH_FEED_SCAN_MS ? Number(process.env.YOUCODED_MESH_FEED_SCAN_MS) : undefined,
     });
     await svc.start();

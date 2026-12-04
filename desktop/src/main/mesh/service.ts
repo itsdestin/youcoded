@@ -64,6 +64,9 @@ import { ensureDir, readFileIfExists, writeFileDurable } from './fs-durable';
 import { generateIdentity, signWith, verifySig } from './crypto/identity';
 import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_NOTE, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from './wire';
 import { reportFailure } from '../report-failure';
+import { MeshFilesTransport } from './files';
+import type { MeshProject } from './files';
+import type { SyncSpace } from '../sync-spaces/types';
 import { startWatching, GROUP_WATCH } from './watch';
 import type { SessionProxy } from './watch/proxy';
 import { makeHostPort } from './watch/host-port';
@@ -105,6 +108,8 @@ export interface MeshServiceOptions {
   feedWatch?: boolean;
   /** The app version a watching device announces to a host (the version fallback of design 5.5). */
   appVersion?: string;
+  /** Project files over the mesh (mesh/files). Passed ONLY by boot-hook.ts in test mode; it also needs `env.YOUCODED_MESH_FILES === '1'` and the replicator flag, so nothing exists otherwise. */
+  files?: { env: NodeJS.ProcessEnv };
   /** The same-wifi direct path (mesh/direct). Passed ONLY by boot-hook.ts in test mode; the fence inside startDirect() still needs `env.YOUCODED_MESH_DIRECT === '1'`, so nothing opens a socket otherwise. */
   direct?: { env: NodeJS.ProcessEnv; /** TESTS ONLY: allow 127.x */ allowLoopback?: boolean; port?: number; discovery?: Discovery | null; bindHosts?: string[] };
 }
@@ -217,6 +222,8 @@ export class MeshService {
   #ctl: ControlLog | null = null;
   /** The host-change actions and duties (takeover, release, delete, restore); created with the control log. */
   #hostChange: HostChange | null = null;
+  /** Project files carrier (mesh/files); null unless the fence allows it. */
+  #files: MeshFilesTransport | null = null;
   #removedSeen = 0;
   readonly o: MeshServiceOptions;
   constructor(opts: MeshServiceOptions) {
@@ -431,6 +438,7 @@ export class MeshService {
     for (const c of await ctl.chats()) this.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(c));
     await this.loadSettings();
     this.startWatchingNow(link);
+    if (this.o.files?.env.YOUCODED_MESH_FILES === '1') this.startFilesNow(link);
     // The chat files flow into the store only after the replicator is running (a version is announced through it).
     if (this.o.chatRoots && this.o.chatRoots.length > 0) {
       const feed = new ChatFeed({ dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, onChatIngested: (c) => this.recordChat(c) });
@@ -497,6 +505,27 @@ export class MeshService {
       const chat = meshHost()?.chatIdForSession(sessionId); if (!chat) return;
       const v = this.#feed?.versionOf(chat); if (v) this.#watching?.router.publish(v, seq, push);
     });
+  }
+  // ---------------------------------------------------------------- project files over the mesh (design 5.7): engine only, no screen, no setting
+  private startFilesNow(link: Link): void {
+    const selfHex = toHex(this.id.deviceId);
+    this.#files = new MeshFilesTransport({
+      deviceName: this.o.deviceName, selfId: selfHex, link,
+      // the roster minus this device and removed ones (activeDevices already leaves removed devices out)
+      peers: () => this.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => h !== selfHex),
+      onEvent: (e) => this.o.log(`files-${e.type}`),
+      log: (m) => this.o.log('files', { note: m.slice(0, 80) }),
+    });
+  }
+  /** Turn project sharing on for one folder of THIS device (a project this device chose to hold; nothing is downloaded otherwise). Returns the project to drive rounds with `pump()`. Throws when project files are not running. */
+  async registerProject(space: SyncSpace, projectId: string): Promise<MeshProject> {
+    const files = this.#files; const link = this.#link;
+    if (!files || !link) throw new Error('project files are not running (needs test mode, the replicator flag, YOUCODED_MESH_FILES=1 and a set)');
+    const p = files.register(space, { projectId });
+    link.follow(`project:${projectId}`);
+    await files.init(space);
+    await p.hello();
+    return p;
   }
   /** Watch a chat that runs on another device: the proxy fills itself from the host and then streams. Stops at this proxy (no screen yet). Throws when watching is not running. */
   watchChat(hostDeviceHex: string, version: string): SessionProxy {
@@ -591,6 +620,8 @@ export class MeshService {
     if (f.header.kind.startsWith('rep.')) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); return this.#rep?.onFrame(f); }
     // watching frames (live lane, group `live`): the host router and the watcher's proxies; with watching not running they are ignored like any unknown kind
     if (f.group === GROUP_WATCH) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#watching?.onFrame(f); return; }
+    // project-files frames (`files.*`): the carrier of the project this device holds; ignored when project files are not running
+    if (MeshFilesTransport.handles(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#files?.handleFrame(f); return; }
     // control-log frames (`ctl.`) belong to the control log; with it not running they are ignored like any unknown kind
     if (CONTROL_KINDS.has(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); return this.#ctl?.onFrame(f); }
     // A verified frame from a device proves it exists and holds the set secret: a pairing it came out of is complete.
