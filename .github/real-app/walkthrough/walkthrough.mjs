@@ -267,7 +267,9 @@ try {
       .catch(() => { throw new Error(`no chat opened after Start (default model shown: ${model.trim()})`); });
     await askAndExpect('What is six times seven? Answer with digits only.', /\b42\b/);
     return `default model: ${model.trim()}`;
-  }, { critical: false });
+  // WHY critical again (2026-12-03): the Start-does-nothing fault is fixed and proven on a packaged build, so a new
+  // user's first chat failing must stop the walk-through and be the headline, not one line among twenty.
+  });
 
   await step('first-chat-assistant', "A new user chats with the app's own assistant and gets a reply", async () => {
     if (!(await page.getByPlaceholder(WORDS.messageBox).isVisible().catch(() => false))) {
