@@ -1004,7 +1004,7 @@
   },
   "main/session-manager.ts": {
     "<top-level>": 1,
-    "createSession": 3,
+    "createSession": 2,
     "flushCommand": 1,
     "destroySession": 1
   },
