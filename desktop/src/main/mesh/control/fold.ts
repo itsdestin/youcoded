@@ -34,7 +34,7 @@ export interface ChatControl {
   entryCount: number;
 }
 
-const parseOrder = (a: ParsedEntry, b: ParsedEntry): number => (a.idHex < b.idHex ? -1 : a.idHex > b.idHex ? 1 : 0);
+export const parseOrder = (a: ParsedEntry, b: ParsedEntry): number => (a.idHex < b.idHex ? -1 : a.idHex > b.idHex ? 1 : 0);
 
 /** Order-independent fingerprint of the SET of entry ids, for "do we hold the same entries?" (sync). */
 export function digestOf(ids: readonly string[]): string {
@@ -43,10 +43,10 @@ export function digestOf(ids: readonly string[]): string {
   return h.digest('hex');
 }
 
-interface Closed { list: ParsedEntry[]; index: Map<string, number>; anc: Uint32Array[]; waiting: number }
+export interface Closed { list: ParsedEntry[]; index: Map<string, number>; anc: Uint32Array[]; waiting: number }
 
 /** Entries whose causes are ALL held (transitively), in an order where causes come first; plus a bitset of each one's ancestors. */
-function close(sorted: ParsedEntry[]): Closed {
+export function close(sorted: ParsedEntry[]): Closed {
   const byId = new Map(sorted.map((e) => [e.idHex, e]));
   const missing = new Map<string, number>(); const dependents = new Map<string, string[]>();
   const ready: string[] = [];
@@ -69,7 +69,7 @@ function close(sorted: ParsedEntry[]): Closed {
   list.forEach((e, i) => { for (const s of new Set(e.seenHex)) { const j = index.get(s) as number; const a = anc[i]; const b = anc[j]; for (let w = 0; w < words; w++) a[w] |= b[w]; a[j >> 5] |= 1 << (j & 31); } });
   return { list, index, anc, waiting: sorted.length - list.length };
 }
-const inPast = (c: Closed, older: number, newer: number): boolean => (c.anc[newer][older >> 5] & (1 << (older & 31))) !== 0;
+export const inPast = (c: Closed, older: number, newer: number): boolean => (c.anc[newer][older >> 5] & (1 << (older & 31))) !== 0;
 
 /** Of `candidates` (indexes), the winner: those no other candidate had seen (the latest), and of those the lowest id (rule 14). */
 function latest(c: Closed, candidates: number[]): number | null {
@@ -81,12 +81,16 @@ function latest(c: Closed, candidates: number[]): number | null {
   return best;
 }
 
-export function fold(chat: string, entries: readonly ParsedEntry[]): ChatControl {
+/**
+ * `ignore` (Phase 5, decide.ts): ids of entries that are held but must not count (void, or parked until their signer is known). They stay in the
+ * causal order, so an entry that saw one is still ordered after it; they just never win a name, flag, summary or segment.
+ */
+export function fold(chat: string, entries: readonly ParsedEntry[], ignore?: ReadonlySet<string>): ChatControl {
   const distinct = new Map<string, ParsedEntry>();
   for (const e of entries) if (!distinct.has(e.idHex)) distinct.set(e.idHex, e);
   const sorted = [...distinct.values()].sort(parseOrder);
   const c = close(sorted);
-  const of = (kind: string): number[] => c.list.flatMap((e, i) => (e.body?.kind === kind ? [i] : []));
+  const of = (kind: string): number[] => c.list.flatMap((e, i) => (e.body?.kind === kind && !ignore?.has(e.idHex) ? [i] : []));
   const body = <T extends ParsedBody>(i: number | null): T | null => (i === null ? null : (c.list[i].body as T));
 
   // host: claims. Phase 2 has no takeover, so every claim is a tip; the winner is the claim marked ran-here, then the lower id (rule 6), and a second
@@ -123,7 +127,7 @@ export function fold(chat: string, entries: readonly ParsedEntry[]): ChatControl
     flags,
     segment: segment ? { segment: segment.segment, previousHead: segment.previousHead } : null,
     waiting: c.waiting,
-    unknownKinds: c.list.filter((e) => e.body === null).length,
+    unknownKinds: c.list.filter((e) => e.body === null && !ignore?.has(e.idHex)).length,
     entryCount: sorted.length,
   };
 }

@@ -1,16 +1,16 @@
-// Control entries, Phase 2 subset (design 5.4, 6.2): `claim`, `summary`, `renamed`, `flag`, `segment`.
+// Control entries (design 5.4, 6.2). Phase 2 kinds: `claim`, `summary`, `renamed`, `flag`, `segment`. Phase 5 (host changes) adds
+// `takeover`, `released`, `relation`, `version`, `bound`, `talk-only`, `deleted`, `restored` and `format`; their MEANING is decide.ts.
 // This file is PURE: it builds, signs, checks and reads entries. It stores nothing and sends nothing.
 //
 // An entry is the same signed envelope the device roster uses (crypto/roster.ts: id = SHA-256 of the content, signature over the id,
 // `seen` = ids of the entries its author had seen), so there is ONE signing scheme in the Mesh, not two. What this file adds is the
 // meaning of each `kind`'s body, with a strict reader for every one (hostile or broken members send these).
 //
-// FOR PHASE 5: add a kind by adding a reader to KIND_READERS and a case to fold.ts. Entries of a kind this build does not read (the
-// Phase 5 kinds listed in RESERVED_KINDS, or any later one) are STILL stored and passed on, so a device on an older build never
-// blocks a newer one from reaching the others; the fold simply ignores them and counts them.
+// Entries of a kind this build does not read (`witness`, or any later one) are STILL stored and passed on, so a device on an older build
+// never blocks a newer one from reaching the others; the fold simply ignores them and counts them.
 import { createHash } from 'node:crypto';
 import type { CborValue } from '../crypto/cbor';
-import { asBytes, asMap, asText, asUint, onlyKeys } from '../crypto/cbor';
+import { asArray, asBytes, asMap, asText, asUint, onlyKeys } from '../crypto/cbor';
 import { MeshCryptoError, guard } from '../crypto/errors';
 import { verifyEntry, signEntry, encodeEntry, parseEntry, type SignedEntry } from '../crypto/roster';
 import type { DeviceIdentity } from '../crypto/identity';
@@ -21,10 +21,15 @@ const KIND_SUMMARY = 'summary';
 const KIND_RENAMED = 'renamed';
 const KIND_FLAG = 'flag';
 const KIND_SEGMENT = 'segment';
-/** Read by this build. */
-const PHASE2_KINDS: readonly string[] = [KIND_CLAIM, KIND_SUMMARY, KIND_RENAMED, KIND_FLAG, KIND_SEGMENT];
-/** Named by the design, built in Phase 5: stored and relayed, never interpreted here. */
-const RESERVED_KINDS: readonly string[] = ['takeover', 'released', 'relation', 'version', 'bound', 'talk-only', 'deleted', 'restored', 'format', 'witness'];
+const KIND_TAKEOVER = 'takeover';
+const KIND_RELEASED = 'released';
+const KIND_RELATION = 'relation';
+const KIND_VERSION = 'version';
+const KIND_BOUND = 'bound';
+const KIND_TALK_ONLY = 'talk-only';
+const KIND_DELETED = 'deleted';
+const KIND_RESTORED = 'restored';
+const KIND_FORMAT = 'format';
 
 const MAX_TITLE = 200;
 const MAX_NAME = 120;
@@ -32,13 +37,31 @@ const MAX_FLAG_NAME = 32;
 const MAX_MODEL = 80;
 const MAX_PROJECT_ID = 256;
 
-interface Head { segment: number; lines: number; hash: string }
+export interface Head { segment: number; lines: number; hash: string }
+export const TAKEOVER_REASONS = ['chip', 'host-offline', 'host-removed', 'no-connection'] as const;
+export type TakeoverReason = (typeof TAKEOVER_REASONS)[number];
+/** Which of the two tails one device can owe for one takeover (design 5.4 rule 10c). */
+export type ReleaseRole = 'self' | 'parent';
 export interface ClaimBody { kind: 'claim'; host: string; ranHere: string | null; head: Head }
 export interface SummaryBody { kind: 'summary'; title: string | null; projectId: string | null; projectName: string | null; lastLineAt: number; lines: number; replyEndLines: number; model: string | null }
 export interface RenamedBody { kind: 'renamed'; title: string }
 export interface FlagBody { kind: 'flag'; name: string; on: boolean }
 export interface SegmentBody { kind: 'segment'; segment: number; previousHead: Head | null }
-export type ParsedBody = ClaimBody | SummaryBody | RenamedBody | FlagBody | SegmentBody;
+/** WHY `parent` is a list: a takeover names the host entry it takes over AND every host entry its own device wrote that is still a tip (rule 4). Empty only for `host-removed` (rule 9). */
+export interface TakeoverBody { kind: 'takeover'; parent: string[]; to: string; segment: number; atLines: number; atHash: string; knowing: boolean; reason: TakeoverReason }
+/** The old host (or whoever speaks for it) says how long its tail beyond a takeover's point is (rule 10). `owner` is whose lines these are; `onBehalfOf` is kept only as the design's name for owner != author. */
+export interface ReleasedBody { kind: 'released'; takeover: string; role: ReleaseRole; owner: string; segment: number; tailLines: number; tailHash: string; lastReplyEndInTail: number | null }
+/** "a and b are host entries neither of which names the other as parent: is one a prefix of the other?" (rule 5). */
+export interface RelationBody { kind: 'relation'; a: string; b: string; prefix: boolean }
+/** Never written by any rule (design 6.2 note); read strictly so a later build can give it a role. decide ignores it. */
+export interface VersionBody { kind: 'version'; from: string; atLines: number; deliberate: boolean; splitBy: string[] }
+export interface BoundBody { kind: 'bound'; runtimeSessionId: string }
+/** `version` null = the chat's main version (the chat id). */
+export interface TalkOnlyBody { kind: 'talk-only'; on: boolean; version: string | null }
+export interface DeletedBody { kind: 'deleted'; version: string | null }
+export interface RestoredBody { kind: 'restored'; deleted: string }
+export interface FormatBody { kind: 'format'; minAppVersion: number }
+export type ParsedBody = ClaimBody | SummaryBody | RenamedBody | FlagBody | SegmentBody | TakeoverBody | ReleasedBody | RelationBody | VersionBody | BoundBody | TalkOnlyBody | DeletedBody | RestoredBody | FormatBody;
 
 /** What a loud refusal is called, so a caller (and a test) can tell WHY an entry was not taken. */
 export type RefusalWhy = 'malformed' | 'unknown-author' | 'bad-signature' | 'bad-body' | 'no-chat' | 'host-not-author';
@@ -61,6 +84,11 @@ const readHead = (v: unknown, what: string): Head => {
   return { segment: asUint(m.segment, 'segment', 1 << 20), lines: asUint(m.lines, 'lines'), hash: hex(asBytes(m.hash, 'hash', 32)) };
 };
 const headValue = (h: Head): CborValue => ({ segment: h.segment, lines: h.lines, hash: Buffer.from(h.hash, 'hex') });
+const id32 = (v: unknown, what: string): string => hex(asBytes(v, what, 32));
+const idList = (v: unknown, what: string, max: number): string[] => asArray(v, what, max).map((x) => id32(x, what));
+const optVersion = (v: unknown): string | null => (v === null ? null : id32(v, 'version'));
+const MAX_PARENTS = 16;
+const MAX_RUNTIME_ID = 128;
 
 /** Strict readers, one per kind. A reader returns the cleaned body or throws MeshCryptoError('malformed'). */
 const KIND_READERS: Record<string, (body: unknown) => ParsedBody> = {
@@ -84,6 +112,41 @@ const KIND_READERS: Record<string, (body: unknown) => ParsedBody> = {
     return { kind: 'flag', name, on: m.on };
   },
   [KIND_SEGMENT]: (b) => { const m = asMap(b, 'segment'); onlyKeys(m, ['segment', 'previousHead'], 'segment'); return { kind: 'segment', segment: asUint(m.segment, 'segment', 1 << 20), previousHead: m.previousHead === null ? null : readHead(m.previousHead, 'previousHead') }; },
+  [KIND_TAKEOVER]: (b) => {
+    const m = asMap(b, 'takeover'); onlyKeys(m, ['parent', 'to', 'segment', 'atLines', 'atHash', 'knowing', 'reason'], 'takeover');
+    const reason = asText(m.reason, 'reason', 16) as TakeoverReason;
+    if (!TAKEOVER_REASONS.includes(reason)) throw new MeshCryptoError('malformed', 'takeover reason');
+    const parent = [...new Set(idList(m.parent, 'parent', MAX_PARENTS))].sort();
+    // WHY: an empty parent list means "there was no host entry left to take over", which only a host-removed takeover can honestly say (rule 4).
+    if (parent.length === 0 && reason !== 'host-removed') throw new MeshCryptoError('malformed', 'takeover: no parent');
+    if (typeof m.knowing !== 'boolean') throw new MeshCryptoError('malformed', 'takeover knowing');
+    return { kind: 'takeover', parent, to: hex(asBytes(m.to, 'to', 16)), segment: asUint(m.segment, 'segment', 1 << 20), atLines: asUint(m.atLines, 'atLines'), atHash: id32(m.atHash, 'atHash'), knowing: m.knowing, reason };
+  },
+  [KIND_RELEASED]: (b) => {
+    const m = asMap(b, 'released'); onlyKeys(m, ['takeover', 'role', 'owner', 'segment', 'tailLines', 'tailHash', 'lastReplyEndInTail'], 'released');
+    const role = asText(m.role, 'role', 8);
+    if (role !== 'self' && role !== 'parent') throw new MeshCryptoError('malformed', 'released role');
+    const tailLines = asUint(m.tailLines, 'tailLines');
+    const last = m.lastReplyEndInTail === null ? null : asUint(m.lastReplyEndInTail, 'lastReplyEndInTail');
+    return { kind: 'released', takeover: id32(m.takeover, 'takeover'), role, owner: hex(asBytes(m.owner, 'owner', 16)), segment: asUint(m.segment, 'segment', 1 << 20), tailLines, tailHash: id32(m.tailHash, 'tailHash'), lastReplyEndInTail: last };
+  },
+  [KIND_RELATION]: (b) => {
+    const m = asMap(b, 'relation'); onlyKeys(m, ['a', 'b', 'prefix'], 'relation');
+    const a = id32(m.a, 'a'); const bb = id32(m.b, 'b');
+    if (a === bb) throw new MeshCryptoError('malformed', 'relation: a == b');
+    if (typeof m.prefix !== 'boolean') throw new MeshCryptoError('malformed', 'relation prefix');
+    return { kind: 'relation', a, b: bb, prefix: m.prefix };
+  },
+  [KIND_VERSION]: (b) => {
+    const m = asMap(b, 'version'); onlyKeys(m, ['from', 'atLines', 'deliberate', 'splitBy'], 'version');
+    if (typeof m.deliberate !== 'boolean') throw new MeshCryptoError('malformed', 'version deliberate');
+    return { kind: 'version', from: id32(m.from, 'from'), atLines: asUint(m.atLines, 'atLines'), deliberate: m.deliberate, splitBy: idList(m.splitBy, 'splitBy', MAX_PARENTS) };
+  },
+  [KIND_BOUND]: (b) => { const m = asMap(b, 'bound'); onlyKeys(m, ['runtimeSessionId'], 'bound'); const id = asText(m.runtimeSessionId, 'runtimeSessionId', MAX_RUNTIME_ID); if (!id) throw new MeshCryptoError('malformed', 'bound: empty'); return { kind: 'bound', runtimeSessionId: id }; },
+  [KIND_TALK_ONLY]: (b) => { const m = asMap(b, 'talk-only'); onlyKeys(m, ['on', 'version'], 'talk-only'); if (typeof m.on !== 'boolean') throw new MeshCryptoError('malformed', 'talk-only on'); return { kind: 'talk-only', on: m.on, version: optVersion(m.version) }; },
+  [KIND_DELETED]: (b) => { const m = asMap(b, 'deleted'); onlyKeys(m, ['version'], 'deleted'); return { kind: 'deleted', version: optVersion(m.version) }; },
+  [KIND_RESTORED]: (b) => { const m = asMap(b, 'restored'); onlyKeys(m, ['deleted'], 'restored'); return { kind: 'restored', deleted: id32(m.deleted, 'deleted') }; },
+  [KIND_FORMAT]: (b) => { const m = asMap(b, 'format'); onlyKeys(m, ['minAppVersion'], 'format'); return { kind: 'format', minAppVersion: asUint(m.minAppVersion, 'minAppVersion', 1 << 20) }; },
 };
 
 /** The body of a kind this build reads, or null for a kind it does not read (kept and relayed, ignored by the fold). Throws on a malformed body of a known kind. */
@@ -98,7 +161,17 @@ export type NewEntry =
   | { kind: 'summary'; title?: string | null; projectId?: string | null; projectName?: string | null; lastLineAt: number; lines: number; replyEndLines?: number; model?: string | null }
   | { kind: 'renamed'; title: string }
   | { kind: 'flag'; name: string; on: boolean }
-  | { kind: 'segment'; segment: number; previousHead?: Head | null };
+  | { kind: 'segment'; segment: number; previousHead?: Head | null }
+  | { kind: 'takeover'; parent: string[]; to: Buffer; segment: number; atLines: number; atHash: string; knowing?: boolean; reason: TakeoverReason }
+  | { kind: 'released'; takeover: string; role: ReleaseRole; owner: Buffer; segment?: number; tailLines: number; tailHash: string; lastReplyEndInTail: number | null }
+  | { kind: 'relation'; a: string; b: string; prefix: boolean }
+  | { kind: 'version'; from: string; atLines: number; deliberate: boolean; splitBy?: string[] }
+  | { kind: 'bound'; runtimeSessionId: string }
+  | { kind: 'talk-only'; on: boolean; version?: string | null }
+  | { kind: 'deleted'; version?: string | null }
+  | { kind: 'restored'; deleted: string }
+  | { kind: 'format'; minAppVersion: number };
+const bytes32 = (h: string): Buffer => Buffer.from(h, 'hex');
 
 function bodyValue(n: NewEntry): CborValue {
   switch (n.kind) {
@@ -107,6 +180,15 @@ function bodyValue(n: NewEntry): CborValue {
     case 'renamed': return { title: cleanText(n.title, MAX_TITLE) };
     case 'flag': return { name: n.name, on: n.on };
     case 'segment': return { segment: n.segment, previousHead: n.previousHead ? headValue(n.previousHead) : null };
+    case 'takeover': return { parent: [...new Set(n.parent)].sort().map(bytes32), to: n.to, segment: n.segment, atLines: n.atLines, atHash: bytes32(n.atHash), knowing: n.knowing === true, reason: n.reason };
+    case 'released': return { takeover: bytes32(n.takeover), role: n.role, owner: n.owner, segment: n.segment ?? 0, tailLines: n.tailLines, tailHash: bytes32(n.tailHash), lastReplyEndInTail: n.lastReplyEndInTail };
+    case 'relation': return { a: bytes32(n.a), b: bytes32(n.b), prefix: n.prefix };
+    case 'version': return { from: bytes32(n.from), atLines: n.atLines, deliberate: n.deliberate, splitBy: (n.splitBy ?? []).map(bytes32) };
+    case 'bound': return { runtimeSessionId: n.runtimeSessionId };
+    case 'talk-only': return { on: n.on, version: n.version ? bytes32(n.version) : null };
+    case 'deleted': return { version: n.version ? bytes32(n.version) : null };
+    case 'restored': return { deleted: bytes32(n.deleted) };
+    case 'format': return { minAppVersion: n.minAppVersion };
   }
 }
 
@@ -125,6 +207,8 @@ function checkShape(e: SignedEntry): ParsedBody | null {
   try { body = readBody(e.kind, e.body); } catch (err) { throw new ControlRefused('bad-body', err instanceof Error ? err.message : 'body'); }
   // WHY: a `claim` says "this device hosts this chat". If any member could name another device as host, one device could make another the host of every chat.
   if (body?.kind === 'claim' && body.host !== hex(e.device)) throw new ControlRefused('host-not-author');
+  // WHY the same for takeover: `to` is the new host; if any member could name another device there, one device could make another host every chat.
+  if (body?.kind === 'takeover' && body.to !== hex(e.device)) throw new ControlRefused('host-not-author');
   return body;
 }
 
