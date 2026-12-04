@@ -19,7 +19,7 @@ function underTmp(p: string): boolean {
  */
 export function logFilePath(): string {
 	const home = os.homedir();
-	if (process.env.VITEST && !underTmp(home)) return path.join(os.tmpdir(), `youcoded-test-desktop-log.log`);
+	if (process.env.VITEST && process.env.NODE_ENV === 'test' && !underTmp(home)) return path.join(os.tmpdir(), `youcoded-test-desktop-log.log`);
 	return path.join(home, '.claude', 'desktop.log');
 }
 

@@ -128,3 +128,45 @@ describe('the chat store and the replicator create their folders only on request
     } finally { for (const s of made) await s.stop(); await relay.close(); }
   });
 });
+
+describe('what Phase 3 to 5 added still creates and opens nothing unless asked (Mesh-off regression review C1, wave 4)', () => {
+  it('with the switch off, booting leaves no new handle (no socket, timer, watcher, child process) and the app bridge holds no listener', async () => {
+    const { notifyPublish, onSessionPublish } = await import('../../src/main/mesh/watch/app-bridge');
+    // only the kinds that mean a socket, a listener, a watcher, a child process or a datagram socket (file requests and one-shot timers come and go on their own)
+    const kinds = (): Record<string, number> => { const o: Record<string, number> = {}; for (const k of process.getActiveResourcesInfo()) if (/Wrap$|Watcher|ChildProcess|Server/.test(k)) o[k] = (o[k] ?? 0) + 1; return o; };
+    const d = tmp('profile-');
+    const before = kinds();
+    const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false });
+    expect(h).toBeNull();
+    // (an earlier test's sockets may still be closing, so "nothing new" means no kind went UP)
+    const after = kinds();
+    for (const k of Object.keys(after)) expect(after[k], k).toBeLessThanOrEqual(before[k] ?? 0);
+    expect(listFiles(d)).toEqual([]);
+    // a session event with nobody listening does nothing (and an app that never started the mesh reaches this on every event)
+    let heard = 0; const off = onSessionPublish(() => { heard++; }); off();
+    notifyPublish('s', 1, { type: 't', payload: {} });
+    expect(heard).toBe(0);
+  });
+  it('a live set in test mode with the replicator flag but WITHOUT the direct, files and chat-feed variables opens no listener and makes no feed, direct or project folder; the flags are the control', async () => {
+    const relay = await new FakeRelay().ready();
+    const made: MeshService[] = [];
+    try {
+      const mk = async (extra: Partial<ConstructorParameters<typeof MeshService>[0]>): Promise<{ s: MeshService; d: string }> => {
+        const d = tmp('profile-');
+        const s = new MeshService({ userData: d, sealer: insecureTestSealer({ testMode: true }), testMode: true, relayUrl: relay.url, deviceName: 'X', platform: 'linux', log: () => {}, relayBaseDelayMs: 20, replicator: true, ...extra });
+        await s.start(); made.push(s); await s.createSet();
+        const t0 = Date.now(); while (s.status().relay !== 'ready') { if (Date.now() - t0 > 8000) throw new Error('relay not ready'); await new Promise((r) => setTimeout(r, 15)); }
+        return { s, d };
+      };
+      // options handed over by the boot hook but the explicit variables absent: still nothing
+      const closed = await mk({ direct: { env: {}, allowLoopback: true, bindHosts: ['127.0.0.1'] }, files: { env: {} } });
+      expect(closed.s.directPort()).toBeNull();
+      await expect(closed.s.registerProject({ id: 'project:p', kind: 'project', root: tmp('w-') }, 'p')).rejects.toThrow('project files are not running');
+      expect(listFiles(closed.d).filter((f) => /(^|\/)(feed|direct|files|project)/.test(f))).toEqual([]);
+      // the same service with the variables set: the listener exists (so the check above can fail)
+      const open = await mk({ direct: { env: { YOUCODED_MESH_DIRECT: '1' }, allowLoopback: true, bindHosts: ['127.0.0.1'] }, files: { env: { YOUCODED_MESH_FILES: '1' } } });
+      expect(typeof open.s.directPort()).toBe('number');
+      await open.s.registerProject({ id: 'project:p', kind: 'project', root: tmp('w-') }, 'p');
+    } finally { for (const s of made) await s.stop(); await relay.close(); }
+  });
+});
