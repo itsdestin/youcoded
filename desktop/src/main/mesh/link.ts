@@ -7,6 +7,20 @@
 // session and refuses a number it has seen, so re-sealing a retry would burn counters out of order. A retry the relay
 // calls "duplicate" counts as acknowledged (it already holds those exact bytes).
 //   Not durable across a crash: the outbox is in memory. The replicator (a later part) keeps its own durable queue.
+//   ONE QUEUE PER DESTINATION AND GROUP (review F2): frames to one device in one group keep their order; a destination the relay refuses (its holding switch is off) waits with a pause that grows
+//   to 15 s and does not hold up frames for any other device or group. The relay's hold number is handed out per attempt, not taken from the frame counter (see #holdCounter).
+//
+// WHAT HEALS A FRAME LOST FROM THE OUTBOX. Because the outbox is memory only, a kill of the sender while a frame waits (or a relay or keeper that said "stored" and lost it) must be repaired by the kind's own
+// mechanism, which needs some device that still holds the content to be online together with the device that lacks it. Every durable kind and what repairs it (KIND_HEALS below pins the list: a frame kind
+// without an entry fails tests/mesh/link-kinds.test.ts):
+//   roster / removal        device-list entries and the new-secret bundle: ALWAYS held by the relay (owner's decision), and every device repeats its roster heads (30 s and at connect), asks for what is missing, and any holder answers
+//   heads / need            roster heads and requests: not durable in effect (optional, dropped when no secret), repeated on the 30 s timer
+//   rep.lines               chat lines: replicator heads -> want, served by any device that holds the lines (the writer re-reads its own chat file as the last source)
+//   ctl.entries             chat control entries (title, host, delete): ctl.sum (live, repeated) -> ctl.have -> the missing entries
+//   files.bundle-chunk      project-file bundles: the sender's tip is repeated live; a device that is told a tip it still does not hold after 30 s sends files.want and the sender re-sends (files/project.ts); a
+//                           restart re-sends from scratch
+//   note                    test mode stand-in; nothing heals it (never sent in a real run)
+//   LIVE ONLY (no outbox, repeated by their senders, nothing to heal): rep.sum rep.heads rep.intro rep.want rep.ack rep.nak, ctl.sum ctl.have, files.tip files.want, reg-ask reg-answer
 //
 // RECEIVING. A carrier "ring" (live doorbell) or a (re)connect makes the link fetch each followed group after its
 // cursor. Every frame goes through FrameReceiver.open, which authenticates, decrypts and verifies the signature.
@@ -153,11 +167,14 @@ type Waiting =
   | { kind: 'opened'; group: string; seq: number; since: number; fkind: string; from: Buffer; counter: number; body: CborValue };
 const waitingBytes = (w: Waiting): number => (w.kind === 'wire' ? w.wire.length : encode(w.body).length + 64);
 
+/** The longest wait before a frame the relay refused (switched off) is offered again; it starts at 1 s and doubles. */
 const RELAY_OFF_RETRY_MS = 15_000;
+/** One queue per destination and group: frames of one key keep their order; a key that cannot go does not hold the others up. */
+const outKey = (o: Outgoing): string => `${o.to ? o.to.toString('hex') : '*'}|${o.group}`;
 class NoSecretYet extends Error {}
 /** The relay's per-set holding switch is OFF: the relay did not store the frame. NOT an error: the frame stays in the outbox and is offered again later (and at once when the relay says holding is back on). */
 export class RelayOff extends Error { constructor() { super('relay-off'); this.name = 'RelayOff'; } }
-interface Outgoing { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean; resolve: (r: { counter: number }) => void; reject: (e: Error) => void; sealed?: { wire: Buffer; counter: number } }
+interface Outgoing { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean; /** the relay hold number of the CURRENT attempt, kept across ambiguous failures (so a retry is a recognised repeat) and dropped when the relay refused outright (so the retry takes a fresh, higher one) */ holdN?: number; resolve: (r: { counter: number }) => void; reject: (e: Error) => void; sealed?: { wire: Buffer; counter: number } }
 
 const WAITABLE = new Set(['unknown-signer', 'unknown-generation']);
 // Normal traffic, not an attack: repeats, and frames addressed to another device.
@@ -184,6 +201,12 @@ export class Link {
    *  wire bytes would be refused as a replay and the frame would be lost; the retry uses this copy instead. */
   readonly #failedOpen = new Map<string, { opened: OpenedFrame; tries: number }>();
   #outbox: Outgoing[] = [];
+  /** Keys (destination|group) the relay refused outright, with the time they may be tried again and how many times they were refused. */
+  readonly #blocked = new Map<string, { until: number; tries: number }>();
+  /** The next relay hold number. WHY not the frame counter + 1 (F2): frames of different keys may now succeed out of order, and the relay refuses a number at or below the last it took
+   *  from a session as "duplicate", which the link reads as stored. Numbers are handed out at the moment of a hold attempt, so they rise in the order holds are made. */
+  #holdCounter = 0;
+  #blockWake = false;
   #flushing = false;
   #stopped = false;
   constructor(o: LinkOptions) {
@@ -274,15 +297,28 @@ export class Link {
     // the relay out. Refused, the sender keeps it, the relay also stores it, and a later follow() reads it from there.
     if (!this.#cursors.has(group)) return false;
     const out = this.tryOpen(group, 0, wire);
+    // AUDIT (review F1): `true` means "this exact frame and its replay record are on disk, or it was already there", and nothing else. Every way out, in order:
+    //   rejected (bad signature, wrong set, a sealed group that differs from the group offered, a removed signer ...) -> false: it was NOT kept, and a sender must never forget a frame this device threw away
+    //   quiet because it is addressed to another device (not-addressed-to-me)                                          -> false: not ours to keep
+    //   quiet because it is a replay                                                                                   -> true after the save below: it is already here
+    //   cannot be judged yet                                                                                            -> parked (kept in link-state.bin by the save below) -> true
+    //   opened and handed to the handler: applied -> true; parked by the handler (FrameWait) -> true; refused by the handler -> false (the replay record is saved, so an offer of the same bytes again is a replay
+    //   and is answered true: a frame a member made that this device refuses for good is not held up forever); a handler that failed with a disk error -> parked for retry (kept in link-state.bin by the save below) -> true
+    //   my own frame sealed by me and offered back -> true after the save (nothing to apply; its replay record is saved)
+    if (out === 'rejected') return false;
+    if (out === 'quiet' && this.#quietWhy !== 'replay') return false;
+    let refused = false;
     if (out === 'waiting') this.park({ kind: 'wire', group, seq: 0, since: this.now(), wire, writer: writerHex });
-    else if (out !== 'rejected' && out !== 'quiet' && !out.opened.header.from.equals(this.#o.identity.deviceId)) {
+    else if (out !== 'quiet' && !out.opened.header.from.equals(this.#o.identity.deviceId)) {
       const o = out.opened;
-      await this.deliverLinkFrame({ group, seq: 0, header: { kind: o.header.kind, from: o.header.from, counter: o.header.counter }, body: o.body as CborValue }, this.now());
+      const note: { refused?: boolean } = {};
+      await this.deliverLinkFrame({ group, seq: 0, header: { kind: o.header.kind, from: o.header.from, counter: o.header.counter }, body: o.body as CborValue }, this.now(), undefined, undefined, note);
+      refused = note.refused === true;
     }
     // WHY a repeat also saves: it may be the second offer of a frame whose first offer could not save (a failed handler elsewhere held the save back).
     if (this.#failedOpen.size > 0) return false; // (saving now could record a half-handled frame as seen; the sender offers again)
     await this.persist();
-    return true;
+    return !refused;
   }
   /** A live frame arrived. Opened like any frame; anything that cannot be judged right now is dropped and counted (see the header). */
   private async handleLive(group: string, wire: Buffer): Promise<void> {
@@ -313,6 +349,7 @@ export class Link {
   }
   /** Call when a generation arrived or the roster changed: frames that were waiting for a usable secret are sealed and sent. */
   kick(): void {
+    this.#blocked.clear(); // anything that changed (holding on, a device or keeper came on, a new secret) is a reason to try every waiting key now
     void this.flush();
   }
   private currentGen(head?: Outgoing): number {
@@ -338,13 +375,17 @@ export class Link {
     if (this.budget.tryMessage()) return undefined;                                         // (room now: no extra turn of the event loop)
     return (async () => { do { if (this.#stopped) return; await this.pause(this.budget.retryInMs()); } while (!this.budget.tryMessage()); })();
   }
-  /** Send the outbox in order. Stops at the first frame the carrier cannot take right now and resumes on reconnect. */
+  /** Send the outbox. ONE QUEUE PER DESTINATION AND GROUP (review F2): frames of one key go in order; a key the relay refuses (its holding switch is off and nobody else can take the frame)
+   *  waits with a growing pause and does NOT hold up any other key. Any other trouble (the carrier is offline, no usable secret yet) still stops the whole pass, as before, and resumes on reconnect or kick(). */
   private async flush(): Promise<void> {
     if (this.#flushing || this.#stopped) return;
     this.#flushing = true;
     try {
       while (this.#outbox.length && this.#o.carrier.connected && !this.#stopped) {
-        const head = this.#outbox[0];
+        const t = this.now();
+        const head = this.#outbox.find((o) => { const b = this.#blocked.get(outKey(o)); return !b || b.until <= t; });
+        if (!head) break;
+        const done = (): void => { const i = this.#outbox.indexOf(head); if (i >= 0) this.#outbox.splice(i, 1); };
         try {
           if (!head.sealed) {
             const gen = this.currentGen(head);
@@ -355,34 +396,54 @@ export class Link {
           // WHY paced (review 8, finding 1): the relay closes a connection over 300 messages in 10 s and refuses holds past 100; a hold waits for room under this device's share
           const metered = this.#o.carrier.metered?.() !== false;
           if (metered && !this.budget.tryHold()) { this.later(() => { void this.flush(); }, this.budget.retryInMs(true)); return; }
-          const r = await this.#o.carrier.hold(head.group, this.sessionHex, head.sealed.counter + 1, head.sealed.wire, head.line === true);
+          const r = await this.#o.carrier.hold(head.group, this.sessionHex, (head.holdN ??= ++this.#holdCounter), head.sealed.wire, head.line === true);
           if (r === 'stored') { if (metered) this.budget.spend(); this.#o.carrier.ring(head.group); }
-          this.#outbox.shift();
+          done(); this.#blocked.delete(outKey(head));
           head.resolve({ counter: head.sealed.counter });
         } catch (e) {
           if (e instanceof NoSecretYet) {
             // an OPTIONAL frame (a repeatable control frame) is dropped instead of blocking everything behind it; the rest wait for kick()
-            if (head.optional) { this.#outbox.shift(); head.reject(new Error('no-usable-secret')); continue; }
+            if (head.optional) { done(); head.reject(new Error('no-usable-secret')); continue; }
             return; // no usable secret yet: kick() resumes when one arrives
           }
-          if (e instanceof MeshCryptoError) { this.#outbox.shift(); head.reject(e); continue; } // cannot seal: not retryable
+          if (e instanceof MeshCryptoError) { done(); head.reject(e); continue; } // cannot seal: not retryable
           if (e instanceof RelayOff) {
-            // WHY a slow retry and the frame kept: the relay is switched off for this set on purpose, so hammering it every 2 s helps nobody; the other devices still get live
-            // traffic, and the moment the relay announces "holding is on again" the service calls kick(), which sends this frame at once. Nothing is dropped, not even optional frames.
+            // WHY only this key waits, with a pause that grows to RELAY_OFF_RETRY_MS: the relay is switched off for this set on purpose, so hammering it helps nobody, but frames for OTHER devices or groups
+            // (above all those for a super-host) must not wait behind one it refuses. The moment holding is back on, a device or keeper comes on, or anything calls kick(), every pause is cleared. Nothing is dropped.
+            // WHY the hold number is forgotten: the relay did not take it, and a later successful hold of another key must not make this frame's old, lower number look like a repeat.
+            head.holdN = undefined;
+            const k = outKey(head); const tries = (this.#blocked.get(k)?.tries ?? 0) + 1;
+            this.#blocked.set(k, { until: t + Math.min(RELAY_OFF_RETRY_MS, 1000 * 2 ** (tries - 1)), tries });
             this.log('relay-off');
-            this.later(() => { void this.flush(); }, RELAY_OFF_RETRY_MS);
-            return;
+            continue;
           }
           this.log('send-retry'); // carrier trouble (offline, timeout): keep the same sealed bytes and try again
           // A reconnect also triggers a flush; the timer covers a hiccup on a connection that stays up.
-          const t = setTimeout(() => { void this.flush(); }, 2000);
-          t.unref?.();
+          const timer = setTimeout(() => { void this.flush(); }, 2000);
+          timer.unref?.();
           return;
         }
       }
     } finally {
       this.#flushing = false;
+      this.scheduleBlockWake();
     }
+  }
+  /** One timer for the earliest pause that is still running, so a blocked key is tried again by itself. */
+  private scheduleBlockWake(): void {
+    if (this.#blockWake || this.#stopped || this.#blocked.size === 0) return;
+    const live = new Set(this.#outbox.map(outKey));
+    for (const k of [...this.#blocked.keys()]) if (!live.has(k)) this.#blocked.delete(k);
+    if (this.#blocked.size === 0) return;
+    const wait = Math.max(10, Math.min(...[...this.#blocked.values()].map((b) => b.until)) - this.now());
+    this.#blockWake = true;
+    this.later(() => { this.#blockWake = false; void this.flush(); }, wait);
+  }
+  /** What is waiting because the relay refused it: one entry per destination ('*' = everyone) with the number of frames. The service names these ("waiting for Phone"). */
+  outboxBlocked(): Array<{ to: string | null; frames: number }> {
+    const out = new Map<string, number>();
+    for (const o of this.#outbox) if (this.#blocked.has(outKey(o))) out.set(o.to ? o.to.toString('hex') : '*', (out.get(o.to ? o.to.toString('hex') : '*') ?? 0) + 1);
+    return [...out].map(([to, frames]) => ({ to: to === '*' ? null : to, frames }));
   }
 
   // ---------------------------------------------------------------- receiving
@@ -566,6 +627,8 @@ export class Link {
     try { return peekHeader(wire).from.toString('hex').slice(0, 8); } catch { return 'unknown'; }
   }
   /** Open a frame. 'waiting' when it cannot be judged yet, 'rejected' (already counted) when it is refused, 'quiet' for traffic that is simply not for us / a repeat. */
+  /** Why the last tryOpen answered 'quiet' ('replay' or 'not-addressed-to-me'); read right after the call, in the same turn. */
+  #quietWhy = '';
   private tryOpen(group: string, seq: number, wire: Buffer): 'waiting' | 'rejected' | 'quiet' | { opened: OpenedFrame } {
     // WHY the sealed group is compared with the group the frame was FETCHED from, before opening (white-hat review S2): the relay names the group in clear
     // and a hostile one could serve a frame sealed for chat-1 in chat-2's mailbox. Checking first (not after open, as the live path used to) also means a
@@ -581,7 +644,7 @@ export class Link {
       return { opened: this.#receiver.open(wire) };
     } catch (e) {
       const code = e instanceof MeshCryptoError ? e.code : 'error';
-      if (QUIET.has(code)) return 'quiet';
+      if (QUIET.has(code)) { this.#quietWhy = code; return 'quiet'; }
       const from = this.prefixOf(wire);
       if (code === 'unknown-signer') {
         let removed = false;
@@ -618,7 +681,7 @@ export class Link {
   }
   /** `opened` is given for a frame fresh off the wire (so a transient handler failure can retry it in place); a frame replayed from the
    *  waiting list has no such handle and goes back to the waiting list instead. */
-  private async deliverLinkFrame(f: LinkFrame, since: number, key?: string, opened?: OpenedFrame): Promise<'verified' | 'waited' | 'soft' | 'blocked'> {
+  private async deliverLinkFrame(f: LinkFrame, since: number, key?: string, opened?: OpenedFrame, note?: { refused?: boolean }): Promise<'verified' | 'waited' | 'soft' | 'blocked'> {
     const fromPrefix = f.header.from.toString('hex').slice(0, 8);
     const rewait = (): 'waited' => {
       this.park({ kind: 'opened', group: f.group, seq: f.seq, since, fkind: f.header.kind, from: f.header.from, counter: f.header.counter, body: f.body });
@@ -634,6 +697,7 @@ export class Link {
       if (e instanceof FrameReject || e instanceof MeshCryptoError) {
         if (key) this.#failedOpen.delete(key);
         this.reject(f.group, f.seq, fromPrefix, e instanceof FrameReject ? e.why : `bad-${(e as MeshCryptoError).code}`);
+        if (note) note.refused = true;
         return 'verified'; // authenticated, just refused
       }
       // Anything else (a disk error): retry a few times, then give the frame up instead of freezing the group.
@@ -642,6 +706,7 @@ export class Link {
       if (tries >= MAX_HANDLER_TRIES) {
         this.#failedOpen.delete(key);
         this.reject(f.group, f.seq, fromPrefix, 'handler-failed');
+        if (note) note.refused = true;
         return 'verified';
       }
       this.log('handler-failed', { group: f.group });
@@ -719,3 +784,27 @@ export class Link {
     }
   }
 }
+
+/** Every frame kind and how a loss of one is repaired (the table in the header, as data). tests/mesh/link-kinds.test.ts fails when a frame kind exists that is not listed here. */
+export const KIND_HEALS: Record<string, { durable: boolean; heal: string }> = {
+  roster: { durable: true, heal: 'always held by the relay; roster heads repeated and asked for' },
+  removal: { durable: true, heal: 'always held by the relay; roster heads repeated and asked for' },
+  heads: { durable: false, heal: 'repeated on the 30 s timer' },
+  need: { durable: false, heal: 'repeated on the 30 s timer' },
+  'rep.lines': { durable: true, heal: 'replicator heads, want, served by any holder' },
+  'ctl.entries': { durable: true, heal: 'ctl.sum then ctl.have then the missing entries' },
+  'files.bundle-chunk': { durable: true, heal: 'tip repeated live; files.want after 30 s unheld; restart re-sends' },
+  note: { durable: true, heal: 'none (test mode only)' },
+  'rep.sum': { durable: false, heal: 'live, repeated by its sender' },
+  'rep.heads': { durable: false, heal: 'live, repeated by its sender' },
+  'rep.intro': { durable: false, heal: 'live, repeated by its sender' },
+  'rep.want': { durable: false, heal: 'live, repeated by its sender' },
+  'rep.ack': { durable: false, heal: 'live, repeated by its sender' },
+  'rep.nak': { durable: false, heal: 'live, repeated by its sender' },
+  'ctl.sum': { durable: false, heal: 'live, repeated by its sender' },
+  'ctl.have': { durable: false, heal: 'live, repeated by its sender' },
+  'files.tip': { durable: false, heal: 'live, repeated by its sender' },
+  'files.want': { durable: false, heal: 'live, repeated by its sender' },
+  'reg-ask': { durable: false, heal: 'live, repeated by its sender' },
+  'reg-answer': { durable: false, heal: 'live, repeated by its sender' },
+};

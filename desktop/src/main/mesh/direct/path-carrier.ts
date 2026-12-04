@@ -7,6 +7,10 @@
 //   * A frame meant for EVERYONE: every directly connected device gets it directly. If every other active member is connected directly, that is
 //     all (the relay is not touched, which is what "relay off" means). If any member is NOT reachable directly, the relay also stores it for
 //     them, as it always did.
+//   * DEVICE-LIST FRAMES (group `roster`) are the exception to everything below: the relay holds them always (see hold()).
+//   * WHAT HEALS A CHAT OR CONTROL-LOG FRAME the shortcuts below may leave without a relay copy: chat lines are asked for again by the replicator (heads -> want, served by ANY device that holds the
+//     lines, super-host included); chat control entries (title, host change, delete) by the control log's repeated `ctl.sum` -> `ctl.have` exchange. Both need a holder online together with the device that lacks
+//     them, which a super-host is by design. (Full table of every durable kind: link.ts header.)
 //   * When the relay is not reachable at all, the direct hand-over decides: taken by the connected devices = stored; nobody connected =
 //     "offline", the link keeps the SAME sealed bytes and tries again.  A device out of reach then gets the frame the way it gets anything the
 //     relay lost: the device layer's repeated heads and the replicator's announce-and-ask.
@@ -18,6 +22,7 @@ import { peekHeader } from '../crypto/frames';
 import { RelayOff, type Carrier } from '../link';
 import type { Acceptor, DirectCarrier } from './peers';
 import { canOffer, OFFER_GROUP, type KeeperPath } from '../keeper-path';
+import { isControlGroup } from '../../../shared/mesh-protocol';
 
 export interface PathOptions {
   /** The relay carrier, or null when this device has none (relay off in settings, or no relay configured). */
@@ -45,6 +50,10 @@ export class PathCarrier implements Carrier {
 
   async hold(group: string, session: string, n: number, frame: Uint8Array, line?: boolean): Promise<'stored' | 'duplicate'> {
     const { relay, direct, keeper } = this.o;
+    // DEVICE-LIST FRAMES ARE ALWAYS HELD BY THE RELAY (owner's decision, review F4): they are small, the relay already keeps them under its own long rule, and a removal must reach a device that
+    // sleeps through it even when the remover and the super-host are both gone. So they ignore the holding switch (the relay accepts them while it is off) and the keeper shortcut below,
+    // and go to the relay whenever it is reachable. Only when the relay cannot be reached do they fall through to the direct and offer paths.
+    if (isControlGroup(group) && relay?.connected) return relay.hold(group, session, n, frame, line);
     let to: string | null = null;
     try { const h = peekHeader(Buffer.from(frame)).to; to = h ? h.toString('hex') : null; } catch { /* benign: an unreadable header is treated as meant for everyone */ }
     // Who must be reached directly for the relay to be left out: decided BEFORE the hand-over, from who is connected now.
@@ -76,7 +85,8 @@ export class PathCarrier implements Carrier {
           // The relay is switched off on purpose for this set: calm, not an error. What the direct or offered devices took is stored; the rest wait as before.
           if (directOk || offeredOk) return 'stored';
           // Nothing took it, the relay will not hold it, and a super-host exists: say so by name (the service reports `waitingForSuperHost`); the link keeps the frame.
-          if (keeper && keeper.keepers().length > 0) { if (!this.waitingForKeeper) keeper.log?.('waiting-for-super-host'); this.waitingForKeeper = true; }
+          // WHY only a frame for everyone blames the super-host (review F3): a frame for ONE ordinary device is waiting for THAT device (the link names it), whatever the keeper is doing.
+          if (keeper && to === null && keeper.keepers().length > 0) { if (!this.waitingForKeeper) keeper.log?.('waiting-for-super-host'); this.waitingForKeeper = true; }
         }
         throw e; // anything else: the link keeps the frame and offers it again (the direct copy, if any, is a harmless repeat)
       }

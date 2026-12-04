@@ -173,8 +173,10 @@ export interface MeshStatus {
   keeper: boolean;
   /** Devices (hex ids) that have said they are super-hosts and are still on the roster. */
   keepers: string[];
-  /** A frame is waiting because the relay will not hold it and no super-host is reachable. */
+  /** A frame for everyone is waiting because the relay will not hold it and no super-host is reachable. */
   waitingForSuperHost: boolean;
+  /** Who frames are waiting for because the relay refused them: device names, or "everyone". Empty when nothing waits. */
+  waitingFor: string[];
   /** The owner switched the relay fallback off. */
   fallbackOff: boolean;
 }
@@ -363,6 +365,8 @@ export class MeshService {
     if (!carrier) return; // no relay configured: identity and roster work, nothing connects
     // WHY presence is watched: the holding automation needs to know when a super-host comes or goes (holding-policy.ts). Only a device that has a keeper path cares.
     if (kpOn && !this.o.keeper) carrier.onPresence?.(() => this.reviewHolding());
+    // a device or keeper coming on is a reason to try every frame the relay refused (the link keeps them, one pause per destination)
+    if (kpOn) carrier.onPresence?.(() => this.#link?.kick());
     // An injected connection (test world) has no relay client to say "ready", so its own reconnect signal starts the same work.
     if (this.o.carrier) carrier.onConnected(() => { this.#rep?.hello(); this.announceControl(); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
     this.#link = new Link({
@@ -435,10 +439,17 @@ export class MeshService {
     const policy = (this.#holdPolicy ??= new HoldingPolicy({ onGraceMs: g, offGraceMs: g }));
     const self = toHex(this.id.deviceId);
     const keepers = this.keepers().filter((h) => h !== self);
+    // WHY the relay's presence list ONLY (review F5): the holding switch is one switch for the whole set, so every device must decide from what every device sees the same way. A keeper seen only over
+    // a same-wifi link does not count here, or a device on that wifi and a device away from it would flip the switch in opposite directions for ever.
     const on = new Set(base.peersOn?.() ?? []);
-    const a = policy.review({ now: this.now(), haveKeepers: keepers.length > 0, keeperReachable: keepers.some((k) => on.has(k) || this.#direct?.hasPeer(k) === true), userOff: this.#fallbackOff, holding: base.holding?.() ?? null });
+    const a = policy.review({ now: this.now(), haveKeepers: keepers.length > 0, keeperReachable: keepers.some((k) => on.has(k)), userOff: this.#fallbackOff, holding: base.holding?.() ?? null });
     if (a.action) this.bg('change the relay holding switch for the super-host rules (they are checked again at the next change)', base.setHolding(a.action === 'on').then(() => undefined));
     if (a.wakeInMs !== null) this.#holdWake = this.#clock.setTimeout(() => { this.#holdWake = null; this.reviewHolding(); }, Math.max(10, a.wakeInMs));
+  }
+  /** Names of the devices frames are waiting for (the link keeps one queue per destination, so a stuck frame for Phone is shown as "Phone", never blamed on the super-host). */
+  waitingFor(): string[] {
+    const names = new Map(this.roster.activeDevices().map((d) => [toHex(d.deviceId), d.name]));
+    return (this.#link?.outboxBlocked() ?? []).map((b) => (b.to === null ? 'everyone' : (names.get(b.to) ?? b.to.slice(0, 8))));
   }
   /** True while a frame cannot leave because the relay will not hold it and no super-host is reachable (shown as "waiting for the super-host"). */
   waitingForSuperHost(): boolean { return this.#pathCarrier?.waitingForKeeper === true; }
@@ -592,7 +603,7 @@ export class MeshService {
   private startFilesNow(link: Link): void {
     const selfHex = toHex(this.id.deviceId);
     this.#files = new MeshFilesTransport({
-      deviceName: this.o.deviceName, selfId: selfHex, link,
+      deviceName: this.o.deviceName, selfId: selfHex, link, now: () => this.now(),
       // the roster minus this device and removed ones (activeDevices already leaves removed devices out)
       peers: () => this.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => h !== selfHex),
       onEvent: (e) => this.o.log(`files-${e.type}`),
@@ -1185,6 +1196,7 @@ export class MeshService {
       keeper: this.o.keeper === true,
       keepers: this.keepers(),
       waitingForSuperHost: this.waitingForSuperHost(),
+      waitingFor: this.waitingFor(),
       fallbackOff: this.#fallbackOff,
     };
   }

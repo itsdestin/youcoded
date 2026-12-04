@@ -35,7 +35,7 @@ import { CarrierGit, writeHardenedAttributes, installedGitVersion, MIN_GIT_VERSI
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
 import { execRule, parseLsTree, scanTree, type Issue, type Scan } from './inbound';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
-import { CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_TIP, chunkBody, tipBody, type ChunkBody, type TipBody } from './wire';
+import { CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_TIP, KIND_WANT, chunkBody, tipBody, wantBody, type ChunkBody, type TipBody, type WantBody } from './wire';
 import type { CborValue } from '../crypto/cbor';
 
 /** The part of the link this carrier uses (a real `Link` satisfies it; so does a fake in a test). */
@@ -92,6 +92,10 @@ interface State {
 }
 const emptyState = (): State => ({ peerHeads: {}, refused: {}, held: {}, approved: [], diverged: {}, noted: [] });
 const HEX32 = /^[0-9a-f]{32}$/;
+/** F6 repair timing: how long a tip may be unheld before we ask, how many times we ask, and the least gap between two re-sends to one peer. */
+const WANT_AFTER_MS = 30_000;
+const WANT_TRIES = 5;
+const RESEND_EVERY_MS = 20_000;
 const SHA = /^[0-9a-f]{40}$/;
 
 export interface PumpResult { committed?: string; oversize: string[]; updated: boolean; copies: string[]; sent: number; sendFailures: number; head: string | null }
@@ -114,6 +118,10 @@ export class MeshProject {
   private readonly sentHead = new Map<string, string>();
   private readonly sentBase = new Map<string, string | null>();
   private readonly owe = new Set<string>();
+  /** Tips peers told us about that we did not hold when told: key `${sender}:${tip}` -> when first seen and how many times we asked. Memory only (a restart simply starts waiting again). */
+  private readonly unheldTips = new Map<string, { sender: string; tip: string; since: number; asked: number; lastAsk: number }>();
+  /** When each peer last asked us to send again (rate limit for onWant). */
+  private readonly lastResend = new Map<string, number>();
   private readonly warnedOutgoing = new Set<string>();
   private viewHead: string | null | undefined;
   readonly stats = { bundlesSent: 0, bundleBytes: 0, imports: 0, parked: 0, rejected: 0, unknownProject: 0 };
@@ -409,7 +417,33 @@ export class MeshProject {
       this.state.peerHeads[sender] = b.tip;
       await this.saveState();
       if (!b.ack) this.owe.add(sender);
+      // F6 repair: a tip we do not hold may only mean its bundle is still on the way; it is asked about at a later pump if it is STILL missing (askForMissing)
+      if (!/^0+$/.test(b.tip) && !this.unheldTips.has(`${sender}:${b.tip}`)) this.unheldTips.set(`${sender}:${b.tip}`, { sender, tip: b.tip, since: this.now(), asked: 0, lastAsk: 0 });
     });
+  }
+
+  /** A peer says it does not hold the tip we told it about although we sent its bundle (the carrier said "stored" and lost it, or the bundle was refused on arrival). Forget that we "already sent"
+   *  so the next pump sends the bundle again. WHY rate limited: a peer that can never take the bundle (it keeps refusing it) must not make this device cut and send it in a loop. */
+  onWant(sender: string, _want: WantBody): void {
+    if (!HEX32.test(sender)) return;
+    const last = this.lastResend.get(sender) ?? -Infinity;
+    if (this.now() - last < RESEND_EVERY_MS) return;
+    this.lastResend.set(sender, this.now());
+    this.sentHead.delete(sender); this.sentBase.delete(sender);
+    this.log(`asked to send again by ${sender.slice(0, 8)}`);
+  }
+
+  /** Ask for every tip we were told about, do not hold, and have waited long enough for (its bundle may simply be late). At most WANT_TRIES asks per tip, spaced out. */
+  private async askForMissing(): Promise<void> {
+    for (const [key, u] of [...this.unheldTips]) {
+      if (this.now() - u.since < WANT_AFTER_MS || this.now() - u.lastAsk < WANT_AFTER_MS) continue;
+      const held = (await this.hist.has(u.tip))
+        || (await this.mgit.run(['rev-parse', '--verify', '--quiet', `refs/mesh/${u.sender}/${u.tip}`], { ok: true })).out.trim() !== ''
+        || !!this.state.refused[u.tip] || this.state.diverged[u.sender] === u.tip || !!this.state.held[u.tip];
+      if (held || u.asked >= WANT_TRIES) { this.unheldTips.delete(key); continue; }
+      u.asked++; u.lastAsk = this.now();
+      this.o.link.sendLive({ group: this.o.group, kind: KIND_WANT, body: wantBody({ project: this.o.projectId, tip: u.tip }), to: Buffer.from(u.sender, 'hex') });
+    }
   }
 
   /** A verified `files.bundle-chunk` frame from `sender`. When it completes a bundle the bundle is imported. */
@@ -723,6 +757,7 @@ export class MeshProject {
       await this.loadState();
       await this.recoverLocked();
       await this.leftoverBundles();
+      await this.askForMissing();
       const snap = await this.snapshot();
       const merged = await this.integrateLocked();
       const head = await this.head();

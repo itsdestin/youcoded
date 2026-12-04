@@ -1,5 +1,6 @@
 // In-memory carrier for tests: a hub that keeps frames per group (like the relay) and hands each device a Carrier.
 // Can be taken offline per device, and can record every stored byte (to assert nothing readable is ever stored).
+import { isControlGroup } from '../../shared/mesh-protocol';
 import { RelayOff, type Carrier } from './link';
 import { RELAY_MAX_HOLDS, RELAY_MAX_MESSAGES, RELAY_RATE_WINDOW_MS } from './relay-limits';
 
@@ -87,7 +88,8 @@ export class MemoryCarrier implements Carrier {
   async hold(group: string, session: string, n: number, frame: Uint8Array, _line?: boolean): Promise<'stored' | 'duplicate'> {
     if (!this.online) throw new Error('offline');
     { const c = this.count(true, 'hold'); if (c === 'closed') throw new Error('offline'); if (c === 'over') throw new Error('over-limit'); }
-    if (!this.hub.holdingOn) throw new RelayOff();
+    // the device-list group is always held (same rule as the Worker): a removal must reach a device that sleeps through it
+    if (!this.hub.holdingOn && !isControlGroup(group)) throw new RelayOff();
     const key = `${this.dev}/${session}`;
     if (n <= (this.hub.lastN.get(key) ?? 0)) return 'duplicate';
     this.hub.lastN.set(key, n);

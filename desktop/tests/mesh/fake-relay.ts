@@ -157,7 +157,7 @@ export class FakeRelay {
         return;
       }
       case 'hold': {
-        if (!this.holdingOn) return this.send(c, { op: 'refused', ...id, reason: 'relay-off' });
+        if (!this.holdingOn && !isControlGroup(String(h.g))) return this.send(c, { op: 'refused', ...id, reason: 'relay-off' }); // the device-list group is always held (same rule as the Worker)
         // the relay fixes a group's retention class by its name: a chat line in a control group is refused (relay-room.ts hold)
         if (isControlGroup(h.g) && h.line === true) return this.send(c, { op: 'refused', ...id, reason: 'control-group' });
         if (h.from !== c.dev) return this.send(c, { op: 'refused', ...id, reason: 'forged-sender' });

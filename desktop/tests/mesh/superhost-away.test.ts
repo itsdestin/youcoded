@@ -10,6 +10,9 @@ import { serviceWorld } from './service-world';
 
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { await W?.stopAll(); });
+/** Frames the relay holds outside the device-list group (the relay always holds that one, by the owner's decision). */
+const heldBeyondRoster = (): number => [...W.hub.groups].filter(([g]) => g !== 'roster').reduce((n, [, l]) => n + l.length, 0);
+
 
 const SESSION = '3d8a1f66-2b5c-4e90-a7d4-1c6e9b0f5a22';
 const SESSION2 = '9e4c7b13-6a20-4d85-b1f9-3a8d2c5e7041';
@@ -19,10 +22,10 @@ type Dev = Awaited<ReturnType<ReturnType<typeof serviceWorld>['boot']>>;
 const chatFile = (d: Dev, id: string): string => { const dir = path.join(d.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true }); return path.join(dir, `${id}.jsonl`); };
 const bytesOn = async (d: Dev, chat: string): Promise<Buffer> => {
   const row = (await d.svc.chats()).find((r) => r.chatId === chat);
-  if (!row || row.versions[0].lines === 0) return Buffer.alloc(0);
+  if (!row || !row.versions[0] || row.versions[0].lines === 0) return Buffer.alloc(0);
   return Buffer.concat(await d.svc.chatLines(row.versions[0].version, 0, row.versions[0].lines));
 };
-const linesOn = async (d: Dev, chat: string): Promise<number> => (await d.svc.chats()).find((r) => r.chatId === chat)?.versions[0].lines ?? 0;
+const linesOn = async (d: Dev, chat: string): Promise<number> => (await d.svc.chats()).find((r) => r.chatId === chat)?.versions[0]?.lines ?? 0;
 
 async function threeDevices() {
   W = serviceWorld(['A', 'S', 'B'], { keeperPath: true, keepers: ['S'] });   // no `direct`: every byte goes through the relay carrier
@@ -72,7 +75,7 @@ describe('away from home: the super-host path over the relay, relay holding off'
     await W.until(() => A.svc.status().keepers.length === 1 && B.svc.status().keepers.length === 1, 'marker everywhere', 30_000);
     // the automation (not the test) switches the relay's holding off once the super-host has been reachable for a while
     await W.until(() => W.hub.holdingOn === false, 'the relay stopped holding by itself', 60_000, 500);
-    const stored0 = W.hub.stored.length;
+    const stored0 = heldBeyondRoster();
     expect(A.svc.status().waitingForSuperHost).toBe(false);
 
     // ---- A -> S while B sleeps; A sleeps; B wakes and gets it from S
@@ -93,23 +96,23 @@ describe('away from home: the super-host path over the relay, relay holding off'
     B = await W.boot('B');
     await W.until(async () => (await bytesOn(B, CHAT)).equals(fs.readFileSync(file)), 'B gets the chat from S alone', 120_000, 500);
     expect(await linesOn(B, CHAT)).toBe(await linesOn(S, CHAT));
-    const stored1 = W.hub.stored.length;
+    const stored1 = heldBeyondRoster();
     // ---- S unreachable with the fallback on
     S.carrier.setOnline(false);
     A = await W.boot('A');
     await W.until(() => W.hub.holdingOn === true, 'the relay holds again while the super-host is unreachable', 60_000, 500);
     const file2 = chatFile(B, SESSION2);
     fs.writeFileSync(file2, Buffer.concat(exchange(SESSION2, 1))); await B.svc.chatFeedPoke();
-    await W.until(() => W.hub.stored.length > stored1, 'the relay is holding B\'s frames', 30_000, 500);
+    await W.until(() => heldBeyondRoster() > stored1, 'the relay is holding B\'s frames', 30_000, 500);
     // S returns, drains, and the relay stops holding again
     S.carrier.setOnline(true);
     await W.until(async () => (await bytesOn(S, CHAT2)).equals(fs.readFileSync(file2)), 'S drained what the relay held', 120_000, 500);
     await W.until(() => W.hub.holdingOn === false, 'the relay stops holding again', 60_000, 500);
-    const stored2 = W.hub.stored.length;
+    const stored2 = heldBeyondRoster();
     // new writing after S is back stores nothing at the relay
     fs.appendFileSync(file2, Buffer.concat(exchange(SESSION2, 2))); await B.svc.chatFeedPoke();
     await W.until(async () => (await bytesOn(S, CHAT2)).equals(fs.readFileSync(file2)), 'S holds the new writing', 60_000, 500);
-    expect(W.hub.stored.length).toBe(stored2);
+    expect(heldBeyondRoster()).toBe(stored2);
     await W.until(async () => (await bytesOn(A, CHAT2)).equals(fs.readFileSync(file2)), 'A gets B\'s chat too', 120_000, 500);
     expect(await linesOn(A, CHAT2)).toBe(fs.readFileSync(file2).toString().split('\n').length - 1);
     expect(stored0).toBeLessThanOrEqual(stored1);

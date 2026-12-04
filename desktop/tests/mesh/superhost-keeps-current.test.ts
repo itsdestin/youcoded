@@ -11,6 +11,9 @@ import { serviceWorld } from './service-world';
 
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { await W?.stopAll(); });
+/** Frames the relay holds outside the device-list group (the relay always holds that one, by the owner's decision). */
+const heldBeyondRoster = (): number => [...W.hub.groups].filter(([g]) => g !== 'roster').reduce((n, [, l]) => n + l.length, 0);
+
 
 const SESSION = '5c1d7e30-9a42-4b8e-b0f3-6e2a8d1c4f55';
 const SESSION2 = '7a9e2c14-3b60-4d7a-8c15-0f4b6e9d2a31';
@@ -39,7 +42,7 @@ describe('a super-host keeps two sleeping devices current, relay holding off', (
     await A.svc.createSet();
     await W.pair('A', 'S'); await W.pair('A', 'B');
     await W.until(() => [A, S, B].every((d) => d.svc.status().rosterCount >= 5), 'everyone knows everyone', 120_000);
-    W.hub.holdingOn = false; const storedBefore = W.hub.stored.length;      // the relay keeps nothing from here on
+    W.hub.holdingOn = false; const storedBefore = heldBeyondRoster();      // the relay keeps nothing from here on
 
     // ---- 1. A -> S while B sleeps; A sleeps; S restarts; B wakes
     await W.stop('B');
@@ -76,7 +79,7 @@ describe('a super-host keeps two sleeping devices current, relay holding off', (
     expect((await bytesOn(A, CHAT)).equals(fs.readFileSync(file))).toBe(true);
 
     // the relay stored nothing the whole time, and no device ever lost its connection to a flood
-    expect(W.hub.stored.length).toBe(storedBefore);
+    expect(heldBeyondRoster()).toBe(storedBefore);
     // the super-host kept everything: no chat on it has evicted lines
     for (const r of await S.svc.chats()) for (const v of r.versions) expect(v.lines).toBeGreaterThan(0);
     // chat text is never in a log
