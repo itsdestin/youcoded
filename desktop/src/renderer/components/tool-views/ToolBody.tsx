@@ -1204,6 +1204,14 @@ function workflowResultText(raw: string): string {
   try {
     const v = JSON.parse(raw);
     if (typeof v === 'string') return v;
+    // A flat object of short answers ({ build: "Installer built", tests: "5,216 passed" }) reads as a list of
+    // named lines; anything nested stays code, since flattening it would invent structure.
+    if (v && typeof v === 'object' && !Array.isArray(v)) {
+      const entries = Object.entries(v);
+      if (entries.length && entries.every(([, x]) => x === null || ['string', 'number', 'boolean'].includes(typeof x))) {
+        return entries.map(([k, x]) => `- **${k}**: ${String(x)}`).join('\n');
+      }
+    }
     return '```json\n' + JSON.stringify(v, null, 2) + '\n```';
   } catch {
     return raw;

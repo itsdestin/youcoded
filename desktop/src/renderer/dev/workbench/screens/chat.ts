@@ -31,6 +31,11 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#remote-reconnecting-wide', 'view'), session: 'wb-1', params: { connection: 'remote', conversation: 'reconnecting' } },
   // Card #213 (phone retest, 2026-11-02): Claude Code's Trust this folder card next to a permission card, on a phone, for the
   // compact prompt-card review.
+  // Claude Code's cross-session messages and workflows (2026-12-04): the held-message card, and a message to another
+  // session beside a finished workflow's card. Both are new cards, so 'after' only.
+  { ...chat('chat#held-message-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-held-message-cc' }, newIn: 'after' as const },
+  { ...chat('chat#messages-workflow-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-messages-workflow-cc' } },
+  { ...chat('chat#messages-workflow-cc-open', 'view'), session: 'wb-1', params: { seed: 'bubbles-messages-workflow-cc' }, open: ['Looked up your other sessions and messaged another session (+1 more)', 'Ran a workflow · release-checks'], newIn: 'after' as const },
   { ...chat('chat#trust-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-trust-cc', platform: 'android' } },
   { ...chat('chat#phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
   // The Browser's approval card on a phone (card #205): the card the computer publishes, drawn like every other approval card.
