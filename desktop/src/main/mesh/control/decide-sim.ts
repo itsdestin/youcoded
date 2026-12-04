@@ -482,7 +482,8 @@ function attr(w: any, d: any, ev: any): void {
   if (!d || !d.active) return; const v = view(w, d); if (v.members[d.id] !== 'member') return;
   if (ev.t === 'rename') emitCtl(w, d, { kind: 'renamed', title: ev.v }); else if (ev.t === 'flag') emitCtl(w, d, { kind: 'flag', name: ev.name, on: ev.on });
   else if (ev.t === 'talk') emitCtl(w, d, { kind: 'talk-only', on: ev.on }); else if (ev.t === 'format') emitCtl(w, d, { kind: 'format', minAppVersion: ev.v });
-  else if (ev.t === 'delete') emitCtl(w, d, { kind: 'deleted' });
+  // WHY the explicit version: a delete is about the version its author was looking at (design 5.4 rule 13, review F2b). The writer names that version by its stable id.
+  else if (ev.t === 'delete') emitCtl(w, d, { kind: 'deleted', version: mainV(v).stableId ?? null });
   else if (ev.t === 'restore') {
     const ds = [...d.pool.values()].filter((e: any) => e.kind === 'deleted' && v.isReady(e.id) && !v.void.includes(e.id)).sort((a: any, b: any) => (a.id < b.id ? -1 : 1));
     if (!ds.length) return;
@@ -545,12 +546,18 @@ export function check(w: any): Fail[] {
   // P10 format: the answer is the highest minAppVersion among valid `format` entries (never an older one)
   { const fmts = es.filter((e) => e.body?.kind === 'format' && live(e)); const want = fmts.length ? Math.max(...fmts.map((e) => (e.body as any).minAppVersion)) : null;
     if (V.minAppVersion !== want) fails.push({ prop: 'P10-format', detail: 'minVersion ' + V.minAppVersion + ' expected ' + want }); }
-  // P6 restore completeness: deleted unless a restore had seen every delete
+  // P6 restore completeness (per version, rule 13): the main version is deleted unless a restore of one of ITS deletes had seen every one of them
   {
-    const dels = es.filter((e) => e.body?.kind === 'deleted' && live(e));
-    const rests = es.filter((e) => e.body?.kind === 'restored' && live(e));
+    const mainName = V.versions[V.main].stableId;
+    const ofMain = (e: ParsedEntry): boolean => { const v = (e.body as any).version as string | null; return v === null || v === C || v === mainName || V.aliases[v] === V.main; };
+    // A delete written while the version had no stable id (the chat was pending) carries no version and means "what its author had seen": the oracle cannot
+    // judge that independently, so the run is skipped for P6 (directed tests and the independent tester cover it).
+    const nullDel = es.some((e) => e.body?.kind === 'deleted' && live(e) && (e.body as any).version === null);
+    const dels = nullDel ? [] : es.filter((e) => e.body?.kind === 'deleted' && live(e) && ofMain(e));
+    const delIds = new Set(dels.map((e) => e.idHex));
+    const rests = es.filter((e) => e.body?.kind === 'restored' && live(e) && delIds.has((e.body as any).deleted));
     const expected = dels.some((dd) => !rests.some((r) => closure(pool, r.idHex).has(dd.idHex)));
-    if (V.versions[V.main].deleted !== expected) fails.push({ prop: 'P6-restore', detail: 'deleted=' + V.versions[V.main].deleted + ' but a restore had seen every delete (expected ' + expected + ')' });
+    if (!nullDel && V.versions[V.main].deleted !== expected) fails.push({ prop: 'P6-restore', detail: 'deleted=' + V.versions[V.main].deleted + ' but a restore had seen every delete (expected ' + expected + ')' });
   }
   // P7 a version id shown at any time still resolves at the end (as a current id or an alias), unless its defining entry was cancelled or its chat deleted
   for (const id of w.seenVersionIds) {
@@ -570,7 +577,7 @@ export function check(w: any): Fail[] {
     else fails.push({ prop: 'P7-id-vanished', detail: id.slice(0, 8) });
   }
   // P3 no finished reply discarded
-  if (!V.versions[V.main].deleted) {
+  {
     const A = new Set<string>();
     for (const v of Object.values<any>(V.versions)) if (v.host && v.host !== 'pending') { const hd = devOf(w, v.host); for (const l of hd.chain) A.add(l.id); }
     // a version whose host was removed still has its lines on every remaining device that holds the version's head
@@ -579,6 +586,8 @@ export function check(w: any): Fail[] {
     for (const t of V.tails) if (t.fate === 'version' && t.release) for (const id of (w.relSnaps[t.release] || [])) A.add(id);
     for (const r of w.replies) {
       if (A.has(r.id)) continue;
+      // a delete is per version (rule 13): a reply written under a deleted version goes with it (30 days, restorable), it is not "lost"
+      if (V.versions[V.entryVersion[r.E] ?? V.main]?.deleted) continue;
       if (out.void.includes(r.E) || V.unbacked.includes(r.E)) continue;                      // writer's host entry itself void (beyond removal cut-off)
       // a reply that only a removed device ever held is void by design; one a remaining device holds must be accounted for
       const heldByRemaining = act.some((d: any) => !out.isRemoved(d.id) && out.members[d.id] === 'member' && (d.chain.some((l: any) => l.id === r.id) || Object.values<any>(d.tails).some((tl) => tl.some((l: any) => l.id === r.id)) || Object.values<any>(d.lost || {}).some((tl) => tl.some((l: any) => l.id === r.id))));

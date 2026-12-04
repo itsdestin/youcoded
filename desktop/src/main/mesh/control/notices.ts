@@ -57,8 +57,10 @@ export function noticesFor(d: Decision, ctx: NoticeContext): NoticeRow[] {
   } else if (host === null && mv.hostRemoved) rows.push({ row: 'host-removed', host: mv.hostRemoved });
 
   for (const t of d.tails) {
-    if (t.owner === ctx.self && !t.loser && t.by !== ctx.self && t.fate !== 'none') rows.push({ row: 'continued-elsewhere', by: t.by, discardedUnfinished: t.fate === 'unfinished' });
-    if (t.owner === ctx.self && t.loser && t.kind === 'takeover') rows.push({ row: 'lost-race', winner: typeof host === 'string' && host !== 'pending' ? host : null, by: t.by });
+    // WHY onLineage: a takeover that lost (or was superseded) never moved the chat, so the old host is told nothing about it (review F3a).
+    if (t.owner === ctx.self && !t.loser && t.onLineage && t.by !== ctx.self && t.fate !== 'none') rows.push({ row: 'continued-elsewhere', by: t.by, discardedUnfinished: t.fate === 'unfinished' });
+    // WHY the host check: a device that is the host now was not beaten, whatever an older takeover of its own did (review F3b).
+    if (t.owner === ctx.self && t.loser && t.kind === 'takeover' && host !== ctx.self) rows.push({ row: 'lost-race', winner: typeof host === 'string' && host !== 'pending' ? host : null, by: t.by });
   }
   // 2.7 "Versions": a deliberate fork is an equal and raises no archive prompt.
   const live = Object.values(d.versions).filter((v) => !v.deleted && !v.deliberate && (!v.tail || v.id !== d.main));
