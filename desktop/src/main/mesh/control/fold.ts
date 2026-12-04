@@ -1,0 +1,142 @@
+// The fold: a chat's control entries -> the fields of its chat-list row (design 6.5: host, title, summary, flags, segment).
+// PURE. No clock, no disk, no roster. The same SET of entries gives the same answer on every device, in any order and with any duplication
+// (the permutation test in fold.test.ts is the guard; the function sorts by id before it does anything else).
+//
+// This is the Phase 2 subset of `decide` (design 5.4). The rules it keeps are 1 (order: an entry that had seen another is later, otherwise
+// they are concurrent) and 14 (name, flags, segment: the latest entry of that kind, concurrent ones the lower id). Phase 5 extends this file
+// with the host-change rules (takeover, relation, void and the roster); the shape `ChatControl` is what the chat list reads, and stays.
+import type { SignedEntry } from '../crypto/roster';
+import { MAX_SEEN } from '../crypto/roster';
+import { createHash } from 'node:crypto';
+import type { ClaimBody, FlagBody, ParsedBody, RenamedBody, SegmentBody, SummaryBody } from './entries';
+
+export interface ParsedEntry { entry: SignedEntry; idHex: string; seenHex: string[]; body: ParsedBody | null }
+
+export interface ChatControl {
+  chat: string;
+  /** Device id (hex) of the host, or null when no claim is held. Phase 3 changes who is host only through `claim`; takeover is Phase 5. */
+  host: string | null;
+  hostEntry: string | null;
+  /** True when claims name more than one device. Phase 5 turns this into "pending" with `relation` entries; Phase 2 only reports it and picks deterministically. */
+  hostConflict: boolean;
+  /** The name shown: the latest `renamed` beats the latest summary's title (6.5). */
+  title: string | null;
+  titleSource: 'renamed' | 'summary' | null;
+  summary: { title: string | null; projectId: string | null; projectName: string | null; lastLineAt: number; lines: number; replyEndLines: number; model: string | null } | null;
+  /** Latest value of each flag ever set (`complete`, ...). A flag that was switched off reads false. */
+  flags: Record<string, boolean>;
+  segment: { segment: number; previousHead: SegmentBody['previousHead'] } | null;
+  /** Entries held but not yet counted because something they saw is missing. They count as soon as it arrives. */
+  waiting: number;
+  /** Entries of a kind this build does not read (kept, relayed, ignored). */
+  unknownKinds: number;
+  /** Distinct entries held, waiting ones included. */
+  entryCount: number;
+}
+
+export const parseOrder = (a: ParsedEntry, b: ParsedEntry): number => (a.idHex < b.idHex ? -1 : a.idHex > b.idHex ? 1 : 0);
+
+/** Order-independent fingerprint of the SET of entry ids, for "do we hold the same entries?" (sync). */
+export function digestOf(ids: readonly string[]): string {
+  const h = createHash('sha256');
+  for (const id of [...new Set(ids)].sort()) h.update(Buffer.from(id, 'hex'));
+  return h.digest('hex');
+}
+
+interface Closed { list: ParsedEntry[]; index: Map<string, number>; anc: Uint32Array[]; waiting: number }
+
+/** Entries whose causes are ALL held (transitively), in an order where causes come first; plus a bitset of each one's ancestors. */
+function close(sorted: ParsedEntry[]): Closed {
+  const byId = new Map(sorted.map((e) => [e.idHex, e]));
+  const missing = new Map<string, number>(); const dependents = new Map<string, string[]>();
+  const ready: string[] = [];
+  for (const e of sorted) {
+    let m = 0;
+    for (const s of new Set(e.seenHex)) { if (byId.has(s)) { m++; (dependents.get(s) ?? dependents.set(s, []).get(s)!).push(e.idHex); } else { m = Number.POSITIVE_INFINITY; } }
+    missing.set(e.idHex, m);
+    if (m === 0) ready.push(e.idHex);
+  }
+  const list: ParsedEntry[] = []; const index = new Map<string, number>();
+  while (ready.length) {
+    ready.sort((a, b) => (a < b ? 1 : -1));            // pop the lowest id first: the order is the same whatever the input order was
+    const id = ready.pop() as string;
+    index.set(id, list.length); list.push(byId.get(id) as ParsedEntry);
+    for (const d of dependents.get(id) ?? []) { const left = (missing.get(d) as number) - 1; missing.set(d, left); if (left === 0) ready.push(d); }
+  }
+  // WHY a bitset per entry: "is A in B's past?" has to be asked for every pair of entries of one kind; one pass here makes each answer a bit test.
+  const words = Math.ceil(list.length / 32);
+  const anc = list.map(() => new Uint32Array(words));
+  list.forEach((e, i) => { for (const s of new Set(e.seenHex)) { const j = index.get(s) as number; const a = anc[i]; const b = anc[j]; for (let w = 0; w < words; w++) a[w] |= b[w]; a[j >> 5] |= 1 << (j & 31); } });
+  return { list, index, anc, waiting: sorted.length - list.length };
+}
+const inPast = (c: Closed, older: number, newer: number): boolean => (c.anc[newer][older >> 5] & (1 << (older & 31))) !== 0;
+
+/** Of `candidates` (indexes), the winner: those no other candidate had seen (the latest), and of those the lowest id (rule 14). */
+function latest(c: Closed, candidates: number[]): number | null {
+  let best: number | null = null;
+  for (const i of candidates) {
+    if (candidates.some((j) => j !== i && inPast(c, i, j))) continue;
+    if (best === null || c.list[i].idHex < c.list[best].idHex) best = i;
+  }
+  return best;
+}
+
+export function fold(chat: string, entries: readonly ParsedEntry[]): ChatControl {
+  const distinct = new Map<string, ParsedEntry>();
+  for (const e of entries) if (!distinct.has(e.idHex)) distinct.set(e.idHex, e);
+  const sorted = [...distinct.values()].sort(parseOrder);
+  const c = close(sorted);
+  const of = (kind: string): number[] => c.list.flatMap((e, i) => (e.body?.kind === kind ? [i] : []));
+  const body = <T extends ParsedBody>(i: number | null): T | null => (i === null ? null : (c.list[i].body as T));
+
+  // host: claims. Phase 2 has no takeover, so every claim is a tip; the winner is the claim marked ran-here, then the lower id (rule 6), and a second
+  // device claiming is reported, not hidden.
+  const claims = of('claim');
+  let hostIdx: number | null = null;
+  for (const i of claims) {
+    const bi = c.list[i].body as ClaimBody;
+    if (hostIdx === null) { hostIdx = i; continue; }
+    const bh = c.list[hostIdx].body as ClaimBody;
+    const iRan = bi.ranHere !== null; const hRan = bh.ranHere !== null;
+    if ((iRan && !hRan) || (iRan === hRan && c.list[i].idHex < c.list[hostIdx].idHex)) hostIdx = i;
+  }
+  const hostBody = body<ClaimBody>(hostIdx);
+
+  const summary = body<SummaryBody>(latest(c, of('summary')));
+  const renamed = body<RenamedBody>(latest(c, of('renamed')));
+  const segment = body<SegmentBody>(latest(c, of('segment')));
+
+  const flags: Record<string, boolean> = {};
+  const byName = new Map<string, number[]>();
+  for (const i of of('flag')) { const n = (c.list[i].body as FlagBody).name; (byName.get(n) ?? byName.set(n, []).get(n)!).push(i); }
+  for (const name of [...byName.keys()].sort()) flags[name] = body<FlagBody>(latest(c, byName.get(name) as number[]))!.on;
+
+  const title = renamed ? renamed.title : summary?.title ?? null;
+  return {
+    chat,
+    host: hostBody ? hostBody.host : null,
+    hostEntry: hostIdx === null ? null : c.list[hostIdx].idHex,
+    hostConflict: new Set(claims.map((i) => (c.list[i].body as ClaimBody).host)).size > 1,
+    title,
+    titleSource: renamed ? 'renamed' : summary?.title ? 'summary' : null,
+    summary: summary ? { title: summary.title, projectId: summary.projectId, projectName: summary.projectName, lastLineAt: summary.lastLineAt, lines: summary.lines, replyEndLines: summary.replyEndLines, model: summary.model } : null,
+    flags,
+    segment: segment ? { segment: segment.segment, previousHead: segment.previousHead } : null,
+    waiting: c.waiting,
+    unknownKinds: c.list.filter((e) => e.body === null).length,
+    entryCount: sorted.length,
+  };
+}
+
+/**
+ * The ids a NEW entry should list in `seen`: the entries no other held entry has seen (the log's tips). Listing them is what makes the new entry
+ * later than all of them, so a rename made after seeing a rename wins over it instead of racing it. Only entries whose causes are all held are listed.
+ */
+export function headsOf(entries: readonly ParsedEntry[]): Buffer[] {
+  const sorted = [...new Map(entries.map((e) => [e.idHex, e])).values()].sort(parseOrder);
+  const c = close(sorted);
+  const seenBy = new Set<string>();
+  for (const e of c.list) for (const s of e.seenHex) seenBy.add(s);
+  // WHY capped at MAX_SEEN (64): the roster's own limit on one entry. More than 64 simultaneous tips needs 64 devices writing at once; the lowest ids are kept.
+  return c.list.filter((e) => !seenBy.has(e.idHex)).slice(0, MAX_SEEN).map((e) => Buffer.from(e.idHex, 'hex'));
+}

@@ -1,0 +1,336 @@
+// Control log, Phase 2 subset: entries are signed, ordered by what their author had seen, copied between devices over the link,
+// and folded into the same chat-list row on every device. Synthetic data only; no network, no timers (the fake link delivers when the test says).
+import { describe, it, expect, afterEach } from 'vitest';
+import * as path from 'node:path';
+import { createHash } from 'node:crypto';
+import { ChatStore } from '../store';
+import { ControlStore } from '../store/control';
+import { realFs } from '../store/fsio';
+import { FaultFs, InjectedCrash } from '../store/fault-fs';
+import { tmpRoot, rng } from '../store/testkit';
+import { generateIdentity, type DeviceIdentity } from '../crypto/identity';
+import { decode, encode, type CborValue } from '../crypto/cbor';
+import { encodeEntry, signEntry } from '../crypto/roster';
+import { FrameReject } from '../link';
+import { ControlLog, ControlRefused, fold, headsOf, makeEntry, type ControlFrame, type ControlStoreLike, type ParsedEntry } from './index';
+import { readStored, toStoreEntry } from './entries';
+
+const CHAT = 'synthetic:chat-1';
+const HEAD = { segment: 0, lines: 4, hash: 'ab'.repeat(32) };
+const cleanups: Array<() => Promise<void>> = [];
+afterEach(async () => { for (const c of cleanups.splice(0)) await c(); });
+
+/** A set of devices on one fake link. `pump()` delivers every queued frame (as bytes, like the real link) until the world is quiet. */
+class World {
+  readonly roster = new Map<string, Buffer>();
+  readonly devs = new Map<string, Dev>();
+  queue: Array<{ from: Dev; to?: string; kind: string; body: CborValue }> = [];
+  dropAll = false;
+  frames = 0;
+  async add(name: string, dir?: string): Promise<Dev> {
+    const t = dir ? null : await tmpRoot('mesh-control-');
+    if (t) cleanups.push(t.cleanup);
+    const d = new Dev(this, name, dir ?? t!.dir);
+    await d.open();
+    this.devs.set(name, d);
+    this.roster.set(d.id.deviceId.toString('hex'), d.id.signKey);
+    return d;
+  }
+  async pump(): Promise<void> {
+    for (let guard = 0; this.queue.length && guard < 10000; guard++) {
+      const m = this.queue.shift()!;
+      if (this.dropAll) continue;
+      for (const d of this.devs.values()) {
+        if (d === m.from || d.offline || (m.to && m.to !== d.id.deviceId.toString('hex'))) continue;
+        this.frames++;
+        const f: ControlFrame = { group: d.groupSeen(m), header: { kind: m.kind, from: m.from.id.deviceId }, body: decode(encode(m.body)) };
+        try { await d.log.onFrame(f); } catch (e) { d.refusals.push(e instanceof FrameReject ? e.why : String(e)); }
+      }
+    }
+    expect(this.queue.length).toBe(0);
+  }
+  /** Both ways: each device says what it holds; the exchange runs until quiet. */
+  async sync(): Promise<void> { for (const d of this.devs.values()) if (!d.offline) await d.log.announce(); await this.pump(); }
+}
+class Dev {
+  store!: ChatStore; log!: ControlLog; offline = false; refusals: string[] = []; changed: string[] = [];
+  readonly id: DeviceIdentity = generateIdentity();
+  #group = '';
+  constructor(readonly w: World, readonly name: string, readonly dir: string) {}
+  groupSeen(m: { body: CborValue }): string { return this.#group; }
+  async open(): Promise<void> {
+    this.store = await ChatStore.open(this.dir);
+    this.log = new ControlLog({
+      store: this.store, identity: this.id, setId: Buffer.alloc(32, 7), now: () => 1_700_000_000_000,
+      signKeyFor: (dev) => this.w.roster.get(dev.toString('hex')) ?? null,
+      onChange: (c) => this.changed.push(c),
+      link: {
+        follow: (g) => { this.#group = g; },
+        sendLive: (a) => { this.#group = a.group; this.w.queue.push({ from: this, to: a.to?.toString('hex'), kind: a.kind, body: a.body }); return true; },
+        sendDurable: async (a) => { this.#group = a.group; this.w.queue.push({ from: this, to: a.to?.toString('hex'), kind: a.kind, body: a.body }); return { counter: 1 }; },
+      },
+    });
+    await this.log.start();
+  }
+  /** A process restart: the store is closed (everything it acknowledged is on disk) and a new service opens the same folder. */
+  async restart(): Promise<void> { await this.store.close(); await this.open(); }
+}
+
+describe('a change made on one device shows on another', () => {
+  it('rename and flag made on A show on B, and the fold fields are the same', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    await a.log.claim(CHAT, { head: HEAD, ranHere: true });
+    await a.log.summary(CHAT, { title: 'Auto title', projectName: 'Proj', lastLineAt: 5, lines: 4, replyEndLines: 4, model: 'm-1' });
+    await w.pump();
+    expect((await b.log.row(CHAT)).title).toBe('Auto title');
+    await a.log.rename(CHAT, 'My name');
+    await a.log.flag(CHAT, 'complete', true);
+    await w.pump();
+    const rb = await b.log.row(CHAT);
+    expect(rb).toEqual(await a.log.row(CHAT));
+    expect(rb).toMatchObject({ host: a.id.deviceId.toString('hex'), title: 'My name', titleSource: 'renamed', flags: { complete: true }, hostConflict: false, waiting: 0 });
+    expect(rb.summary).toMatchObject({ projectName: 'Proj', model: 'm-1', lines: 4 });
+    expect(b.changed).toContain(CHAT);
+  });
+
+  it('a rename made after seeing another rename wins over it, on both devices', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    await a.log.rename(CHAT, 'zzz first'); await w.pump();
+    await b.log.rename(CHAT, 'aaa second'); await w.pump();
+    expect((await a.log.row(CHAT)).title).toBe('aaa second');
+    expect((await b.log.row(CHAT)).title).toBe('aaa second');
+  });
+
+  it('a flag switched off later reads off', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    await a.log.flag(CHAT, 'complete', true); await w.pump();
+    await b.log.flag(CHAT, 'complete', false); await w.pump();
+    expect((await a.log.row(CHAT)).flags).toEqual({ complete: false });
+  });
+});
+
+describe('concurrent changes converge', () => {
+  it('two devices renaming at the same time (neither saw the other) end with the same name, whichever order they hear it in', async () => {
+    for (const order of [0, 1]) {
+      const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+      a.offline = true; b.offline = true;
+      await a.log.rename(CHAT, 'name from A'); await b.log.rename(CHAT, 'name from B');
+      await w.pump();
+      a.offline = false; b.offline = false;
+      if (order) { await b.log.announce(); await a.log.announce(); } else { await a.log.announce(); await b.log.announce(); }
+      await w.pump();
+      const ra = await a.log.row(CHAT); const rb = await b.log.row(CHAT);
+      expect(ra).toEqual(rb);
+      expect(['name from A', 'name from B']).toContain(ra.title);
+    }
+  });
+
+  it('the winner of two concurrent renames is the one with the lower id (rule 14)', async () => {
+    const x = generateIdentity(); const y = generateIdentity();
+    const e1 = makeEntry(x, CHAT, { kind: 'renamed', title: 'one' }, [], 1); const e2 = makeEntry(y, CHAT, { kind: 'renamed', title: 'two' }, [], 2);
+    const low = e1.id.toString('hex') < e2.id.toString('hex') ? 'one' : 'two';
+    const parse = (e: typeof e1): ParsedEntry => ({ entry: e, idHex: e.id.toString('hex'), seenHex: [], body: readStored(encodeEntry(e)).body });
+    expect(fold(CHAT, [parse(e1), parse(e2)]).title).toBe(low);
+    expect(fold(CHAT, [parse(e2), parse(e1)]).title).toBe(low);
+  });
+
+  it('PROPERTY: any order and any duplication of the same entries gives the same row; entries missing a cause wait and then count', () => {
+    const ids = [generateIdentity(), generateIdentity(), generateIdentity()];
+    const r = rng(42);
+    for (let run = 0; run < 60; run++) {
+      const es: ReturnType<typeof makeEntry>[] = []; const parsed: ParsedEntry[] = [];
+      const add = (e: ReturnType<typeof makeEntry>): void => { es.push(e); parsed.push({ entry: e, idHex: e.id.toString('hex'), seenHex: e.seen.map((s) => s.toString('hex')), body: readStored(encodeEntry(e)).body }); };
+      for (let i = 0; i < 12; i++) {
+        const who = ids[Math.floor(r() * 3)];
+        // each author sees a random subset of what exists: a mix of chains and concurrency
+        const seen = es.filter(() => r() < 0.4).slice(0, 5).map((e) => e.id);
+        const k = Math.floor(r() * 4);
+        const n = k === 0 ? { kind: 'renamed' as const, title: `t${i}` } : k === 1 ? { kind: 'flag' as const, name: r() < 0.5 ? 'complete' : 'star', on: r() < 0.5 } : k === 2 ? { kind: 'summary' as const, title: `s${i}`, lastLineAt: i, lines: i } : { kind: 'claim' as const, host: who.deviceId, head: HEAD };
+        add(makeEntry(who, CHAT, n, seen, i));
+      }
+      const want = fold(CHAT, parsed);
+      for (let p = 0; p < 8; p++) {
+        const shuffled = [...parsed, ...parsed.filter(() => r() < 0.3)].sort(() => r() - 0.5);
+        expect(fold(CHAT, shuffled)).toEqual(want);
+      }
+      // headsOf is order-free too
+      expect(headsOf([...parsed].reverse()).map((b) => b.toString('hex'))).toEqual(headsOf(parsed).map((b) => b.toString('hex')));
+      // drop one entry: everything that rests on it waits, the rest still counts, and putting it back restores the full answer
+      const gone = parsed[0]; const rest = parsed.slice(1);
+      const partial = fold(CHAT, rest);
+      expect(partial.entryCount).toBe(rest.length);
+      expect(partial.waiting).toBeGreaterThanOrEqual(0);
+      expect(fold(CHAT, [...rest, gone])).toEqual(want);
+    }
+  });
+});
+
+describe('refusals are loud and by name', () => {
+  it('an entry from a device that is not in the set is refused, and a frame carrying it is rejected', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    const stranger = generateIdentity();
+    const e = makeEntry(stranger, CHAT, { kind: 'renamed', title: 'evil' }, [], 1);
+    await expect(b.log.accept(encodeEntry(e))).rejects.toMatchObject({ name: 'ControlRefused', why: 'unknown-author' });
+    // as a frame from a member (a peer passing it on)
+    await expect(b.log.onFrame({ group: (await headGroup(b)), header: { kind: 'ctl.entries', from: a.id.deviceId }, body: decode(encode({ entries: [encodeEntry(e)] })) })).rejects.toBeInstanceOf(FrameReject);
+    // and as a frame from the stranger itself
+    await expect(b.log.onFrame({ group: (await headGroup(b)), header: { kind: 'ctl.entries', from: stranger.deviceId }, body: decode(encode({ entries: [encodeEntry(e)] })) })).rejects.toMatchObject({ why: 'control-sender-unknown' });
+    expect((await b.log.row(CHAT)).entryCount).toBe(0);
+    expect(b.refusals).toEqual([]);
+  });
+
+  it('a device that was removed from the set can no longer have entries taken', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    const e = makeEntry(a.id, CHAT, { kind: 'renamed', title: 'late' }, [], 1);
+    w.roster.delete(a.id.deviceId.toString('hex'));
+    await expect(b.log.accept(encodeEntry(e))).rejects.toMatchObject({ why: 'unknown-author' });
+  });
+
+  it('a bad signature is refused (a forged edit of a real entry)', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    const e = makeEntry(a.id, CHAT, { kind: 'renamed', title: 'real' }, [], 1);
+    const forged = { ...e, body: { title: 'forged' } };                       // content changed, id and signature kept
+    await expect(b.log.accept(encodeEntry(forged))).rejects.toMatchObject({ why: 'bad-signature' });
+    const wrongSig = { ...e, signature: Buffer.alloc(64, 1) };
+    await expect(b.log.accept(encodeEntry(wrongSig))).rejects.toMatchObject({ why: 'bad-signature' });
+    // and one signed by A but claiming to be from B's device id
+    const spoof = { ...e, device: b.id.deviceId };
+    await expect(b.log.accept(encodeEntry(spoof))).rejects.toMatchObject({ why: 'bad-signature' });
+    expect((await b.log.row(CHAT)).entryCount).toBe(0);
+  });
+
+  it('a claim that names another device as host is refused (one device cannot make another host)', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    const e = signEntry(a.id, { kind: 'claim', chat: CHAT, at: 1, body: { host: b.id.deviceId, ranHere: null, head: { segment: 0, lines: 1, hash: Buffer.alloc(32, 1) } } });
+    await expect(b.log.accept(encodeEntry(e))).rejects.toMatchObject({ why: 'host-not-author' });
+    expect(() => makeEntry(a.id, CHAT, { kind: 'claim', host: b.id.deviceId, head: HEAD }, [], 1)).toThrow(ControlRefused);
+  });
+
+  it('a body that does not read, an empty name, odd characters and unknown fields are refused or cleaned', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    for (const body of [{ title: '' }, { title: 5 }, { title: 'x', extra: 1 }, { title: '​‮  ' }] as CborValue[]) {
+      await expect(b.log.accept(encodeEntry(signEntry(a.id, { kind: 'renamed', chat: CHAT, at: 1, body })))).rejects.toMatchObject({ why: 'bad-body' });
+    }
+    await expect(b.log.accept(encodeEntry(signEntry(a.id, { kind: 'flag', chat: null, at: 1, body: { name: 'complete', on: true } })))).rejects.toMatchObject({ why: 'no-chat' });
+    await expect(b.log.accept(encodeEntry(signEntry(a.id, { kind: 'flag', chat: CHAT, at: 1, body: { name: 'bad name!', on: true } })))).rejects.toMatchObject({ why: 'bad-body' });
+    await a.log.rename(CHAT, 'He‮llo​   there'); await w.pump();
+    expect((await b.log.row(CHAT)).title).toBe('Hello there');
+  });
+});
+
+describe('replay, order and catching up', () => {
+  it('delivering the same frames twice, or in reverse, changes nothing', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    b.offline = true;
+    for (let i = 0; i < 5; i++) await a.log.rename(CHAT, `n${i}`);
+    await a.log.flag(CHAT, 'complete', true);
+    const sent = [...w.queue]; w.queue = [];
+    // reversed, twice over: causes arrive AFTER their effects, so entries wait and then count
+    b.offline = false;
+    w.queue = [...sent].reverse().concat(sent);
+    await w.pump();
+    const rb = await b.log.row(CHAT);
+    expect(rb).toEqual(await a.log.row(CHAT));
+    expect(rb).toMatchObject({ title: 'n4', flags: { complete: true }, waiting: 0, entryCount: 6 });
+    expect((await b.store.controlLog(CHAT)).length).toBe(6);
+  });
+
+  it('a device that was off for a long time (frames lost) catches up from the sums, and a brand-new device gets every chat', async () => {
+    const w = new World(); const a = await w.add('A');
+    w.dropAll = true;                                                 // the relay forgot everything: no frame reaches anyone
+    for (let c = 0; c < 3; c++) { await a.log.claim(`chat-${c}`, { head: HEAD }); for (let i = 0; i < 20; i++) await a.log.summary(`chat-${c}`, { title: `t${i}`, lastLineAt: i, lines: i }); }
+    w.queue = [];
+    w.dropAll = false;
+    const b = await w.add('B');                                       // joins now, holds nothing
+    await w.sync();
+    const ra = await a.log.rows(); const rb = await b.log.rows();
+    expect(rb).toHaveLength(3);
+    expect(rb).toEqual(ra);
+    expect(rb[0].title).toBe('t19');
+    // nothing more to say once equal: a second round sends no entries
+    const before = w.frames; await w.sync();
+    expect(w.queue.length).toBe(0);
+    expect(w.frames - before).toBeLessThan(10);
+  });
+
+  it('entries of a kind this build does not read (a Phase 5 kind) are kept, passed on and ignored', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B'); const c = await w.add('C');
+    c.offline = true;
+    const e = signEntry(a.id, { kind: 'takeover', chat: CHAT, at: 1, body: { parent: [], to: a.id.deviceId } });
+    await expect(a.log.accept(encodeEntry(e))).resolves.toBe('new');
+    await b.log.accept(encodeEntry(e));
+    c.offline = false; await w.sync();
+    for (const d of [a, b, c]) expect(await d.log.row(CHAT)).toMatchObject({ unknownKinds: 1, host: null, entryCount: 1 });
+  });
+});
+
+describe('a restart in the middle loses nothing', () => {
+  it('entries made while the link was down survive a restart and reach the peer afterwards', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    w.dropAll = true;                                                 // sends are lost
+    await a.log.claim(CHAT, { head: HEAD }); await a.log.rename(CHAT, 'kept');
+    await w.pump(); w.dropAll = false;
+    await a.restart();                                                // a fresh process on the same folder
+    expect((await a.log.row(CHAT)).title).toBe('kept');
+    await w.sync();
+    expect(await b.log.row(CHAT)).toEqual(await a.log.row(CHAT));
+    await b.restart(); await w.sync();
+    expect((await b.log.row(CHAT)).title).toBe('kept');
+  });
+
+  it('a new entry after a restart follows the old ones (heads are re-read from the store)', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    await a.log.rename(CHAT, 'zzz'); await w.pump();
+    await b.restart();
+    await b.log.rename(CHAT, 'aaa'); await w.pump();
+    expect((await a.log.row(CHAT)).title).toBe('aaa');
+  });
+
+  it('killed at EVERY disk step of making an entry: after reopening, the entry is wholly there or wholly absent, the log reads, and redoing converges', async () => {
+    const id = generateIdentity();
+    const signKeyFor = (d: Buffer): Buffer | null => (d.equals(id.deviceId) ? id.signKey : null);
+    const link = { follow: () => {}, sendLive: () => true, sendDurable: async () => ({ counter: 1 }) };
+    const mk = (cs: ControlStore): ControlStoreLike => ({ appendControl: (e) => cs.append(e), controlLog: (c) => cs.log(c), controlChats: () => cs.chats() });
+    const scenario = async (cs: ControlStore): Promise<void> => {
+      const log = new ControlLog({ store: mk(cs), identity: id, signKeyFor, link, setId: Buffer.alloc(32, 1), now: () => 1 });
+      await log.claim(CHAT, { head: HEAD }); await log.rename(CHAT, 'one'); await log.rename(CHAT, 'two'); await log.flag(CHAT, 'complete', true);
+    };
+    const count = new FaultFs(Number.MAX_SAFE_INTEGER);
+    const t0 = await tmpRoot('mesh-control-crash-'); cleanups.push(t0.cleanup);
+    await scenario(new ControlStore(count, path.join(t0.dir, 'control')));
+    const total = count.ops; expect(total).toBeGreaterThan(10);
+    for (const tear of [false, true]) for (let k = 1; k <= total; k++) {
+      const t = await tmpRoot('mesh-control-crash-'); cleanups.push(t.cleanup);
+      const root = path.join(t.dir, 'control');
+      let crashed = false;
+      try { await scenario(new ControlStore(new FaultFs(k, { tear }), root)); } catch (e) { if (!(e instanceof InjectedCrash)) throw e; crashed = true; }
+      expect(crashed).toBe(true);
+      const cs = new ControlStore(realFs, root);
+      expect(await cs.damage(CHAT)).toEqual([]);                      // a torn tail is cut and kept, never reported as damage
+      const log = new ControlLog({ store: mk(cs), identity: id, signKeyFor, link, setId: Buffer.alloc(32, 1), now: () => 1 });
+      const row = await log.row(CHAT);
+      expect(row.waiting).toBe(0);                                    // every kept entry is whole and its causes are kept (the log is written in order)
+      // redo everything: converges to the full answer
+      await log.claim(CHAT, { head: HEAD }); await log.rename(CHAT, 'final'); await log.flag(CHAT, 'complete', true);
+      expect(await log.row(CHAT)).toMatchObject({ title: 'final', flags: { complete: true }, host: id.deviceId.toString('hex') });
+    }
+  });
+});
+
+describe('storage helpers', () => {
+  it('controlChats lists every chat with an entry, and nothing else', async () => {
+    const w = new World(); const a = await w.add('A');
+    expect(await a.store.controlChats()).toEqual([]);
+    await a.log.rename('b-chat', 'x'); await a.log.rename('a-chat', 'y');
+    expect(await a.store.controlChats()).toEqual(['a-chat', 'b-chat']);
+  });
+  it('the store id of an entry is the SHA-256 of its canonical bytes', () => {
+    const e = makeEntry(generateIdentity(), CHAT, { kind: 'renamed', title: 'x' }, [], 1);
+    expect(toStoreEntry(e).id).toBe(createHash('sha256').update(encodeEntry(e)).digest('hex'));
+  });
+});
+
+async function headGroup(d: Dev): Promise<string> {
+  // the group a device follows (what the service would route by): read it back from the link the device was given
+  return (d as unknown as { groupSeen(m: { body: CborValue }): string }).groupSeen({ body: null });
+}

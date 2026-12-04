@@ -278,6 +278,33 @@ export class ControlStore {
     return name;
   }
 
+  /**
+   * Every chat that has at least one stored (or parked) entry. WHY it is here: folder names are a hash of the chat id, so the ids cannot be read
+   * back from the names; the control service needs the list to tell a peer which chats it holds. Read-only: nothing is created, cut or rewritten.
+   * A chat whose log and parked folder hold no readable entry is not listed (it has nothing to share).
+   */
+  async chats(): Promise<string[]> {
+    const out = new Set<string>();
+    for (const d of await this.fs.readdir(this.root)) {
+      const dir = nodePath.join(this.root, d);
+      const buf = await this.fs.readFile(nodePath.join(dir, 'log.bin'));
+      let found = false;
+      for (let pos = 0; buf && pos < buf.length && !found;) {
+        const r = readRecord(buf, pos);
+        if (r.kind === 'ok') { out.add(r.entry.chat); found = true; }
+        else if (r.kind === 'torn') break;
+        else pos = r.end !== null ? r.end : resync(buf, pos + 1) === -1 ? buf.length : resync(buf, pos + 1);
+      }
+      if (found) continue;
+      for (const n of await this.fs.readdir(nodePath.join(dir, 'parked'))) {
+        if (!n.endsWith('.ent')) continue;
+        const e = await this.readParked(nodePath.join(dir, 'parked', n));
+        if (e) { out.add(e.chat); break; }
+      }
+    }
+    return [...out].sort();
+  }
+
   /** Byte ranges of this chat's log that could not be read and were skipped (empty when the log is clean). They stay in log.bin. */
   async damage(chat: string): Promise<ControlDamage[]> { return [...(await this.safe(chat, (l) => l.damage))]; }
 
