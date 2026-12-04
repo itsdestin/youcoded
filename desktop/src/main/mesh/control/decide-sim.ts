@@ -27,9 +27,9 @@ import { makeHeld, rosterView } from './roster-view';
 
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
 const sk = (o: unknown): unknown => Array.isArray(o) ? o.map(sk) : (o && typeof o === 'object') ? Object.fromEntries(Object.keys(o).sort().map((k) => [k, sk((o as any)[k])])) : o;
-export const canon = (o: unknown): string => JSON.stringify(sk(o));
+const canon = (o: unknown): string => JSON.stringify(sk(o));
 
-export const C = 'chat1';
+const C = 'chat1';
 /** Synthetic identities (fixed seeds, test only): the same device ids in every run, so a failing seed replays exactly. */
 const IDS: DeviceIdentity[] = Array.from({ length: 24 }, (_, i) => identityFromSecrets(Buffer.alloc(32, i + 1), Buffer.alloc(32, i + 101)));
 const HEX: string[] = IDS.map((i) => i.deviceId.toString('hex'));
@@ -43,7 +43,7 @@ type DecideFn = (chat: string, es: ParsedEntry[], r: DecideRoster) => ReturnType
 let DECIDE: DecideFn = realDecide;
 export const setDecideImpl = (f: DecideFn | null): void => { DECIDE = f ?? realDecide; };
 
-export const W0 = (o: any): boolean => !!o.wide;
+const W0 = (o: any): boolean => !!o.wide;
 function mulberry(seed: number): () => number {
   let a = seed >>> 0;
   return () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
@@ -69,7 +69,7 @@ const headOf = (e: any): { segment: number; lines: number; hash: string } => (e.
 const parentsOf = (e: any): string[] => (e.kind === 'takeover' ? e.body.parent : []);
 
 // ---------------------------------------------------------------------------------------------------------------- world
-export function makeWorld(cfg: any): any {
+function makeWorld(cfg: any): any {
   const w: any = { cfg, t: 0, devs: [], part: null, snaps: {}, relSnaps: {}, replies: [], ctr: 0, seenVersionIds: new Set(), stat: { parkedMoments: 0, entries: 0 }, restores: [], notes: [], rcache: new Map(), readded: false };
   const n = cfg.n;
   for (let i = 0; i < n; i++) w.devs.push(newDev(w, i, cfg.skews[i % cfg.skews.length]));
@@ -133,7 +133,7 @@ function rosterState(w: any, d: any): { verifier: RosterVerifier; list: SignedEn
 }
 const rosterSeen = (w: any, d: any): Buffer[] => seenForNextEntry(rosterState(w, d).list, d.ident.deviceId);
 
-export function view(w: any, d: any): any {
+function view(w: any, d: any): any {
   if (d.cache && d.cache.size === d.pool.size) return d.cache.out;
   const es = [...d.pool.values()].filter((e: any) => !isRoster(e)).map((e: any) => e.p as ParsedEntry);
   const rs = rosterState(w, d);
@@ -226,7 +226,7 @@ function reconcile(w: any, d: any): void {
 
 // A witness records what the device held WHEN IT LEARNED of a removal (5.1). So it is taken atomically on first holding the removal.
 function learnAll(w: any): void { for (const d of w.devs) if (d.active) witness(w, d); }
-export function applyEvent(w: any, ev: any): void { applyEvent0(w, ev); learnAll(w); }
+function applyEvent(w: any, ev: any): void { applyEvent0(w, ev); learnAll(w); }
 function applyEvent0(w: any, ev: any): void {
   const devs = w.devs; const d = ev.d !== undefined ? devs[ev.d] : null;
   const rng = mulberry(ev.seed || 1);
@@ -332,7 +332,7 @@ function orphan(w: any, d: any): void {
   claim(w, d, false); d.fenced = false;
 }
 /** The user re-pairs every device that ended up removed or unknown: a NEW device identity takes over its lines (the roster never re-adds a key). */
-export function readdAll(w: any): number {
+function readdAll(w: any): number {
   w.readded = true;
   const m0 = w.devs.find((d: any) => d.active && view(w, d).members[d.id] === 'member'); if (!m0) return 0; let n = 0;
   for (const t of [...w.devs]) {
@@ -493,7 +493,7 @@ function attr(w: any, d: any, ev: any): void {
 
 // ---------------------------------------------------------------------------------------------------------------- quiescence
 const stateKey = (w: any): string => sha(w.devs.map((d: any) => [[...d.pool.keys()].sort().join(','), d.chain.map((l: any) => l.id).join(','), Object.entries<any>(d.tails).sort().map(([k, v]) => k + ':' + v.map((l: any) => l.id).join('/')).join(';'), Object.entries<any>(d.lost || {}).sort().map(([k, v]) => k + ':' + v.map((l: any) => l.id).join('/')).join(';')].join('|')).join('||'));
-export function settle(w: any): number {
+function settle(w: any): number {
   w.part = null;
   for (let round = 0; round < 40; round++) {
     const before = stateKey(w);
@@ -652,7 +652,7 @@ export function runCase(cfg: any, events: any[]): { w: any; rounds: number } {
 
 // ---------------------------------------------------------------------------------------------------------------- campaigns (fuzz.mjs and t13.mjs)
 /** Phase 0 counted these id properties separately: a version id that was shown changed (it still resolves by alias), or its defining entry was legitimately cancelled by a removal or a delete. Only `P7-id-vanished` (shown, now unresolvable, and NOT explained) is a failure. */
-export const isInformational = (prop: string): boolean => prop.startsWith('P7') && prop !== 'P7-id-vanished';
+const isInformational = (prop: string): boolean => prop.startsWith('P7') && prop !== 'P7-id-vanished';
 export interface Tally { runs: number; exceptions: number; failures: Record<string, number>; info: Record<string, number>; firstSeeds: Record<string, number[]>; coverage: Record<string, number> }
 /** fuzz.mjs: `runs` random runs from `seed`. `wide` = the T12b wide generator; `readd` = after settling, re-pair every removed device and settle again. */
 export function runFuzz(o: { runs: number; seed: number; wide?: boolean; readd?: boolean; noRemove?: boolean; len?: number; n?: number }): Tally {

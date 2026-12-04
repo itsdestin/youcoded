@@ -29,7 +29,7 @@ export function makeHeld(chats: Record<string, HeldInput>): CborValue {
   }
   return out;
 }
-export function readHeld(v: unknown): Record<string, CutHeld> {
+function readHeld(v: unknown): Record<string, CutHeld> {
   const out: Record<string, CutHeld> = {};
   if (!isMap(v)) return out;
   for (const [chat, h] of Object.entries(v)) {

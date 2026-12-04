@@ -37,11 +37,11 @@ const MAX_FLAG_NAME = 32;
 const MAX_MODEL = 80;
 const MAX_PROJECT_ID = 256;
 
-export interface Head { segment: number; lines: number; hash: string }
-export const TAKEOVER_REASONS = ['chip', 'host-offline', 'host-removed', 'no-connection'] as const;
-export type TakeoverReason = (typeof TAKEOVER_REASONS)[number];
+interface Head { segment: number; lines: number; hash: string }
+const TAKEOVER_REASONS = ['chip', 'host-offline', 'host-removed', 'no-connection'] as const;
+type TakeoverReason = (typeof TAKEOVER_REASONS)[number];
 /** Which of the two tails one device can owe for one takeover (design 5.4 rule 10c). */
-export type ReleaseRole = 'self' | 'parent';
+type ReleaseRole = 'self' | 'parent';
 export interface ClaimBody { kind: 'claim'; host: string; ranHere: string | null; head: Head }
 export interface SummaryBody { kind: 'summary'; title: string | null; projectId: string | null; projectName: string | null; lastLineAt: number; lines: number; replyEndLines: number; model: string | null }
 export interface RenamedBody { kind: 'renamed'; title: string }
@@ -54,7 +54,7 @@ export interface ReleasedBody { kind: 'released'; takeover: string; role: Releas
 /** "a and b are host entries neither of which names the other as parent: is one a prefix of the other?" (rule 5). */
 export interface RelationBody { kind: 'relation'; a: string; b: string; prefix: boolean }
 /** Never written by any rule (design 6.2 note); read strictly so a later build can give it a role. decide ignores it. */
-export interface VersionBody { kind: 'version'; from: string; atLines: number; deliberate: boolean; splitBy: string[] }
+interface VersionBody { kind: 'version'; from: string; atLines: number; deliberate: boolean; splitBy: string[] }
 export interface BoundBody { kind: 'bound'; runtimeSessionId: string }
 /** `version` null = the chat's main version (the chat id). */
 export interface TalkOnlyBody { kind: 'talk-only'; on: boolean; version: string | null }
