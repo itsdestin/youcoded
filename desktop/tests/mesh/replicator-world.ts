@@ -173,16 +173,22 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
       };
       const pending = (): number => livePending().length;
       const turn = (): Promise<void> => new Promise((r) => setImmediate(r));
-      while (Date.now() - t0 < maxMs) {
+      // WHY the limit is a guard against a hang, not the thing that decides the result (sixteen-device reconnect test, failed once in a full verify run at a load of about 10 with "did not settle in 300000 ms"): a real-time limit on
+      // the WHOLE wait made a slow but progressing world fail by the clock on the wall. The limit now applies to a world that makes NO progress (neither the state nor the set of outstanding work changes) for `maxMs`, and an
+      // absolute ceiling of ten times that stops a world that changes for ever; either way the error says what work was outstanding and what the state was.
+      let progressAt = Date.now(); let lastPend = -1; const hardEnd = t0 + 10 * maxMs;
+      while (Date.now() < hardEnd && Date.now() - progressAt < maxMs) {
         for (const n of names) await devs[n].rep.idle();
         await turn(); await turn();
+        { const pn = pending(); if (pn !== lastPend) { lastPend = pn; progressAt = Date.now(); } }
         if (pending() > 0) { same = 0; if (process.env.MESH_WORLD_SETTLE_DEBUG && Date.now() - t0 > 5_000) fs.appendFileSync(process.env.MESH_WORLD_SETTLE_DEBUG, `${Date.now() - t0} ms waiting; outstanding ${JSON.stringify(livePending())}\n`); await new Promise((r) => setTimeout(r, 2)); continue; }
         const now = await snapshot();
+        if (now !== last) progressAt = Date.now();
         if (pending() > 0) { same = 0; continue; }
         same = now === last ? same + 1 : 0; last = now;
         if (same >= need - 1) { if (process.env.MESH_WORLD_SETTLE_TRACE) fs.appendFileSync(`${process.env.MESH_WORLD_SETTLE_TRACE}.${process.pid}`, `v${clock.now()} r${Date.now() % 1_000_000} quiet after ${Date.now() - t0} ms; A ${JSON.stringify(devs[names[0]].rep.counters())}\n`); return; }
       }
-      throw new Error(`world did not settle in ${maxMs} ms: ${last} pending ${JSON.stringify(livePending())}`);
+      throw new Error(`world did not settle (${Date.now() - progressAt < maxMs ? 'ceiling of ' + 10 * maxMs : 'no progress for ' + maxMs} ms): ${last} outstanding work ${JSON.stringify(livePending())} (in flight ${hub.inflight}, jittered ${jitterInflight.n})`);
     },
     /** Advance the virtual clock in steps, settling in between (so timers and frames interleave the way they would). */
     async elapse(ms: number, step = 5_000, fast = false): Promise<void> {
