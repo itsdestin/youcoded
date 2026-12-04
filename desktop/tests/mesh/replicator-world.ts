@@ -169,7 +169,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
         const act = process.getActiveResourcesInfo(); const cnt = act.filter((k) => k === 'Timeout').length;
         if (Date.now() - tStart > 250) timeoutBase = Math.min(timeoutBase, cnt);
         const young = Math.max(0, cnt - (Number.isFinite(timeoutBase) ? timeoutBase : 0));
-        return [...act.filter((k) => !/Wrap$/.test(k) && k !== 'CloseReq' && k !== 'Timeout' && k !== 'Immediate'), ...Array(young).fill('Timeout'), ...Array(hub.inflight + jitterInflight.n).fill('delivery')];
+        return [...act.filter((k) => !/Wrap$/.test(k) && k !== 'CloseReq' && k !== 'Timeout'), ...Array(young).fill('Timeout'), ...Array(hub.inflight + jitterInflight.n).fill('delivery')];
       };
       const pending = (): number => livePending().length;
       const turn = (): Promise<void> => new Promise((r) => setImmediate(r));
@@ -180,7 +180,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
         const now = await snapshot();
         if (pending() > 0) { same = 0; continue; }
         same = now === last ? same + 1 : 0; last = now;
-        if (same >= need - 1) return;
+        if (same >= need - 1) { if (process.env.MESH_WORLD_SETTLE_TRACE) fs.appendFileSync(`${process.env.MESH_WORLD_SETTLE_TRACE}.${process.pid}`, `v${clock.now()} r${Date.now() % 1_000_000} quiet after ${Date.now() - t0} ms; A ${JSON.stringify(devs[names[0]].rep.counters())}\n`); return; }
       }
       throw new Error(`world did not settle in ${maxMs} ms: ${last} pending ${JSON.stringify(livePending())}`);
     },
