@@ -262,7 +262,7 @@ const sessionEntries: MainChannelDef[] = [
 
   // WHY a separate channel: terminal keys and plan/menu answers must never be inferred as chat controls.
   defineChannel({
-    name: IPC.SESSION_CLAUDE_CONTROL, kind: 'handle',
+    name: IPC.SESSION_CLAUDE_CONTROL, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: async (payload, ctx): Promise<ClaudeControlResult> => {
       const { sessionId, request } = payload ?? {};
       if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 128 || !isClaudeControlRequest(request)
@@ -414,7 +414,7 @@ const sessionEntries: MainChannelDef[] = [
   // memory holds, or just the events a reconnecting screen missed. From the moment it arrives until the answer is sent, this
   // screen's pushes for the session are held (audience-fill.ts), so the answer and the live stream never overlap or leave a gap.
   defineChannel({
-    name: IPC.SESSION_OPEN, kind: 'handle',
+    name: IPC.SESSION_OPEN, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: async (req, ctx) => {
       const o = ops();
       const rt = ctx.runtime;

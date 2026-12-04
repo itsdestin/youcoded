@@ -1,0 +1,32 @@
+// The seam between the app's session code (main/ipc-handlers.ts, which owns the session manager, the session records and the channel table) and the Mesh
+// (which must not import any of that). Electron-free and tiny on purpose: the app BINDS what it can do, the mesh service ASKS for it, and nothing else crosses.
+//
+// Two directions:
+//   app -> mesh  `notifyPublish`: every numbered event of every session (called from publish.ts's `toMesh` leg). The mesh service listens with `onSessionPublish` and
+//                forwards the events of chats this device hosts to the devices watching them. With nobody listening this is a no-op loop over an empty set.
+//   mesh -> app  `bindMeshHost`: what the host side needs from the app: which session runs a chat, the snapshot, and running a peer's call through the channel table.
+//
+// SHIPS SWITCHED OFF: nothing here does anything unless the mesh service (test mode, replicator on) listens, and the app binds only the functions.
+import type { PeerContext } from './policy';
+
+export interface MeshHostApp {
+  /** The app's session id for a chat id (`claude-code:<id>` / `native:<id>`) that THIS device runs, or null. */
+  sessionIdForChat(chatId: string): string | null;
+  /** The reverse: the chat id of an app session, or null when it has none the mesh knows (a plain terminal). */
+  chatIdForSession(sessionId: string): string | null;
+  /** The snapshot a watcher is filled from (the session:open answer), served for a peer. */
+  open(sessionId: string, peer: PeerContext): Promise<unknown>;
+  /** Run a table channel for a peer (only `peerAllowed` entries run; see channel-table.ts). */
+  call(peer: PeerContext, channel: string, payload: unknown): Promise<unknown>;
+}
+
+let hostApp: MeshHostApp | null = null;
+export function bindMeshHost(next: MeshHostApp | null): void { hostApp = next; }
+export function meshHost(): MeshHostApp | null { return hostApp; }
+
+export type SessionPublishListener = (sessionId: string, seq: number | null, push: { type: string; payload: unknown }) => void;
+const listeners = new Set<SessionPublishListener>();
+/** The mesh service listens; returns the way to stop. */
+export function onSessionPublish(cb: SessionPublishListener): () => void { listeners.add(cb); return () => { listeners.delete(cb); }; }
+/** publish.ts calls this for every numbered session event. */
+export function notifyPublish(sessionId: string, seq: number | null, push: { type: string; payload: unknown }): void { for (const cb of [...listeners]) cb(sessionId, seq, push); }

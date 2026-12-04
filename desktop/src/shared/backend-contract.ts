@@ -965,6 +965,10 @@ export interface ChannelDef<Ctx = ChannelCtx, Payload = any, Result = any> {
    *  file:upload exists only for a phone's attach button; registering it on the computer would add a
    *  write-to-disk channel to the window surface that never existed. */
   remoteOnly?: boolean;
+  /** A paired DEVICE of this person's own set (the Mesh), not a phone, may call it: the third door (design 5.5 "peer door"). Default false = refused. WHY a flag on the entry and not a list elsewhere: a feature added to the table can never become peer-callable by accident; only this line makes it so (tests/mesh/peer-channels-parity.test.ts pins it against mesh/watch/policy.ts). */
+  peerAllowed?: boolean;
+  /** The call is about ONE session (its payload names it, or the mesh router fills it in from the chat the peer is watching). Documents which peer channels are per-session. */
+  scope?: 'session';
 }
 
 /** The request and response type of every channel a table family owns. ONE place: the table

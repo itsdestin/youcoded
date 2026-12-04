@@ -42,6 +42,8 @@ import { bindIntegrations } from './ipc/integrations';
 import { bindBuddy } from './ipc/buddy';
 import { bindRemoteAdmin } from './ipc/remote-admin';
 import { registerDesktopChannels } from './ipc/channel-table';
+import { bindMeshHost, notifyPublish as notifyMeshPublish } from './mesh/watch/app-bridge';
+import { makeMeshHostApp } from './mesh-host-app';
 import { bindSkillsDeps } from './ipc/skills';
 import { bindSyncSpacesDeps } from './ipc/sync-spaces';
 import { bindSessionOps, sessionProviderFor, findTranscriptSlug } from './ipc/session';
@@ -424,6 +426,8 @@ export function registerIpcHandlers(
     toWindows: (sessionId, channel, args, hold) => sendForSession(sessionId, channel, args, hold),
     toSockets: (message, socketIds, hold) => remoteServer?.broadcast(message, socketIds, hold),
     socketsFor: (sessionId) => windowRegistry?.resolveAudience(sessionId).socketIds,
+    // The Mesh's leg: devices watching a chat this device hosts (mesh/watch). A no-op loop unless the mesh service listens (test mode only today).
+    toMesh: (sessionId, seq, push) => notifyMeshPublish(sessionId, seq, push),
   });
 
   // WHY (one-core R5-4a): the computer's one reading of a Claude Code session's live facts (permission mode, /model, /compact, "Conversation
@@ -2496,6 +2500,15 @@ export function registerIpcHandlers(
   // into the table registers here, and its hand-written ipcMain.handle blocks are gone from this file.
   // Kept last so a table entry can never shadow a hand-written one (Electron refuses a second
   // handler for the same name, which surfaces as a startup throw).
+  // What the mesh may ask of the app's sessions (watching a chat from another device). Only functions; nothing runs until the mesh service asks.
+  bindMeshHost(makeMeshHostApp({
+    isLive: (id) => { const i = sessionManager.getSession(id); return !!i && i.status !== 'destroyed'; },
+    providerOf: (id) => sessionManager.getSession(id)?.provider,
+    claudeIdOf: (id) => sessionIdMap.get(id),
+    claudePairs: () => sessionIdMap.entries(),
+    runtime: () => runtime,
+    broadcast: (channel, payload) => { remoteServer?.broadcast({ type: channel, payload }); broadcastToAllWindows(channel, payload); },
+  }));
   registerDesktopChannels(ipcMain, () => runtime, (channel, payload) => {
     // Every screen: the phones, then this computer's own windows (the same pair tagsChanged fires).
     remoteServer?.broadcast({ type: channel, payload });

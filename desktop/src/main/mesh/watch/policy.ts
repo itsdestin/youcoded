@@ -39,6 +39,10 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
   },
 };
 
+/** The channels a peer may CALL (the keys of the list above), and the one a host answers when a watcher opens a chat. The channel table marks exactly these `peerAllowed` (tests/mesh/peer-channels-parity.test.ts). */
+export const PEER_CALL_CHANNELS: readonly string[] = Object.keys(PEER_CHANNELS);
+export const PEER_OPEN_CHANNEL = 'session:open';
+
 /** Channels that are raw terminal input or reshape the host: named so a refusal says "never" and a test pins them. */
 export const NEVER_FOR_PEERS = ['session:input', 'session:resize', 'terminal-ready', 'session:create', 'settings:set', 'native:submit-admin-password'] as const;
 

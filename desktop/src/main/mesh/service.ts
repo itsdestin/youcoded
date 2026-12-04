@@ -63,6 +63,10 @@ import { ensureDir, readFileIfExists, writeFileDurable } from './fs-durable';
 import { generateIdentity, signWith, verifySig } from './crypto/identity';
 import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_NOTE, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from './wire';
 import { reportFailure } from '../report-failure';
+import { startWatching, GROUP_WATCH } from './watch';
+import type { SessionProxy } from './watch/proxy';
+import { makeHostPort } from './watch/host-port';
+import { meshHost, onSessionPublish } from './watch/app-bridge';
 
 type MeshLog = (event: string, fields?: Record<string, string | number | boolean>) => void;
 export interface MeshServiceOptions {
@@ -98,6 +102,8 @@ export interface MeshServiceOptions {
   /** Chat feed: the slow safety scan (default 30 s) and whether folder watchers run (default yes). */
   feedScanMs?: number;
   feedWatch?: boolean;
+  /** The app version a watching device announces to a host (the version fallback of design 5.5). */
+  appVersion?: string;
   /** The same-wifi direct path (mesh/direct). Passed ONLY by boot-hook.ts in test mode; the fence inside startDirect() still needs `env.YOUCODED_MESH_DIRECT === '1'`, so nothing opens a socket otherwise. */
   direct?: { env: NodeJS.ProcessEnv; /** TESTS ONLY: allow 127.x */ allowLoopback?: boolean; port?: number; discovery?: Discovery | null; bindHosts?: string[] };
 }
@@ -194,6 +200,13 @@ export class MeshService {
   #relayRefusesMe = false;
   /** The same-wifi direct path, when the fence allowed it (null otherwise). */
   #direct: DirectCarrier | null = null;
+  /** Watching chats across devices (mesh/watch): the host router and the watcher's proxies. Created with the replicator, same fence. */
+  #watching: ReturnType<typeof startWatching> | null = null;
+  #unsubPublish: (() => void) | null = null;
+  /** chat id -> the id of the claim that makes THIS device the chat's host (null: not the host). Kept from the control log so the router can ask synchronously. */
+  readonly #hostEntries = new Map<string, string | null>();
+  /** The host's switch "let my other devices type into my chats". OFF until the owner approves a setting for it; saved in <mesh>/settings.json. */
+  #peerMayType = false;
   #stopped = false;
   /** The replicator and its store: both are created only by `startReplicator`, only in test mode with its own flag. */
   #rep: import('./replicator').Replicator | null = null;
@@ -228,6 +241,7 @@ export class MeshService {
     this.#planTimer?.cancel();
     this.#headsTimer?.cancel();
     // the feed stops first: a copy of a chat file in flight finishes before the store closes
+    this.#unsubPublish?.(); this.#watching?.stop();
     await this.#feed?.stop().catch((cause) => reportFailure({ what: 'stop copying chat files when the mesh stops', cause, where: 'mesh.service' }));
     this.#rep?.stop();
     await this.#repStore?.close().catch((cause) => reportFailure({ what: 'close the chat store when the mesh stops', cause, where: 'mesh.service' }));
@@ -348,6 +362,8 @@ export class MeshService {
       // no notes) and still reads and answers roster traffic; it resumes by itself if the removal is voided. A removal by the RELAY is final.
       // a device the roster no longer lists loses its direct socket at once (the carrier's own 5 s re-check is only the backstop)
       this.#direct?.revalidate();
+      // a removed device stops being a watcher at once (its frames are refused too: isMember)
+      if (this.#watching) for (const id of this.roster.removedIds()) this.#watching.router.dropDevice(id);
       if (this.#removed) return;
       const r = await core.tick(this.now(), announce);
       await this.persistBook();
@@ -399,9 +415,13 @@ export class MeshService {
     // The control log rides the same link. WHY started before the feed: the feed's first ingest writes a claim into it.
     const ctl = new ControlLog({
       store, identity: id, signKeyFor: (d) => this.roster.signKeyFor(d), link, setId, now: this.o.now, log: this.o.log,
+      onChange: (chat) => { this.bg('note who hosts a chat (the next control change notes it again)', ctl.row(chat).then((r) => this.noteHostRow(r.chat, r.host, r.hostEntry))); },
     });
     this.#ctl = ctl;
     await ctl.start();
+    for (const r of await ctl.rows()) this.noteHostRow(r.chat, r.host, r.hostEntry);
+    await this.loadSettings();
+    this.startWatchingNow(link);
     // The chat files flow into the store only after the replicator is running (a version is announced through it).
     if (this.o.chatRoots && this.o.chatRoots.length > 0) {
       const feed = new ChatFeed({ dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, onChatIngested: (c) => this.recordChat(c) });
@@ -411,6 +431,61 @@ export class MeshService {
     }
   }
 
+  // ---------------------------------------------------------------- watching a chat that runs on another device (design 5.5)
+  private noteHostRow(chat: string, host: string | null, hostEntry: string | null): void {
+    const mine = host === toHex(this.id.deviceId) ? hostEntry : null;
+    const before = this.#hostEntries.get(chat) ?? null;
+    this.#hostEntries.set(chat, mine);
+    // this device stopped being the chat's host: the devices watching it are told ("not hosted") and drop it
+    if (before && !mine) { const v = this.#feed?.versionOf(chat); if (v) this.#watching?.router.chatMoved(v); }
+  }
+  private async loadSettings(): Promise<void> {
+    const raw = await readFileIfExists(path.join(this.dir, 'settings.json'));
+    if (!raw) return;
+    try { this.#peerMayType = (JSON.parse(raw.toString('utf8')) as { peerMayType?: unknown }).peerMayType === true; }
+    catch (cause) { reportFailure({ what: 'read the mesh settings file (other devices stay unable to type, the safe default)', cause, where: 'mesh.service' }); this.#peerMayType = false; }
+  }
+  /** Whether other devices may type into the chats THIS device hosts. false (the default) until the owner's switch exists and is on. */
+  peerMayType(): boolean { return this.#peerMayType; }
+  /** The engine side of that switch (no screen yet): saved before it takes effect, so a restart keeps it. */
+  async setPeerMayType(on: boolean): Promise<void> {
+    await writeFileDurable(path.join(this.dir, 'settings.json'), Buffer.from(JSON.stringify({ peerMayType: on })));
+    this.#peerMayType = on;
+  }
+  private startWatchingNow(link: Link): void {
+    const rep = this.#rep;
+    if (!rep) return;
+    const clock = this.#clock;
+    // the watching code wants an interval too; the service's clock has only a timeout, so one is made of repeated timeouts (and works on a virtual clock)
+    const wclock = {
+      now: () => clock.now(),
+      setTimeout: (fn: () => void, ms: number) => clock.setTimeout(fn, ms),
+      setInterval: (fn: () => void, ms: number) => { let live = true; let t: { cancel(): void }; const arm = (): void => { t = clock.setTimeout(() => { if (!live) return; fn(); arm(); }, ms); }; arm(); return { cancel: () => { live = false; t.cancel(); } }; },
+    };
+    const port = makeHostPort({
+      app: () => meshHost(),
+      chatOfVersion: (v) => rep.describe(Buffer.from(v, 'hex'))?.chatId ?? null,
+      hostEntryOfChat: (c) => this.#hostEntries.get(c) ?? null,
+      peerMayType: () => this.#peerMayType,
+    });
+    const names = (): Map<string, string> => new Map(this.roster.activeDevices().map((d) => [toHex(d.deviceId), d.name]));
+    this.#watching = startWatching({
+      link, port, appVersion: this.o.appVersion ?? 'dev', clock: wclock, log: this.o.log,
+      isMember: (hex) => this.roster.signKeyFor(Buffer.from(hex, 'hex')) !== undefined,
+      nameOf: (hex) => names().get(hex) ?? hex.slice(0, 8),
+    });
+    // events of the chats this device runs reach the devices watching them
+    this.#unsubPublish = onSessionPublish((sessionId, seq, push) => {
+      if (seq === null) return;
+      const chat = meshHost()?.chatIdForSession(sessionId); if (!chat) return;
+      const v = this.#feed?.versionOf(chat); if (v) this.#watching?.router.publish(v, seq, push);
+    });
+  }
+  /** Watch a chat that runs on another device: the proxy fills itself from the host and then streams. Stops at this proxy (no screen yet). Throws when watching is not running. */
+  watchChat(hostDeviceHex: string, version: string): SessionProxy {
+    if (!this.#watching) throw new Error('watching is not running (needs test mode, the replicator flag and a set)');
+    return this.#watching.client.watch(hostDeviceHex, version);
+  }
   /** Tell the other devices what this one holds of the control log (live, best effort; repeated on the heads timer). */
   private announceControl(): void { if (this.#ctl) this.bg('tell the other devices which chats have control entries (repeated on the timer)', this.#ctl.announce()); }
 
@@ -484,6 +559,8 @@ export class MeshService {
   private async onFrame(f: LinkFrame): Promise<void> {
     // the replicator's own kinds (all start with `rep.`) belong to it; with no replicator running they are ignored like any unknown kind
     if (f.header.kind.startsWith('rep.')) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); return this.#rep?.onFrame(f); }
+    // watching frames (live lane, group `live`): the host router and the watcher's proxies; with watching not running they are ignored like any unknown kind
+    if (f.group === GROUP_WATCH) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#watching?.onFrame(f); return; }
     // control-log frames (`ctl.`) belong to the control log; with it not running they are ignored like any unknown kind
     if (CONTROL_KINDS.has(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); return this.#ctl?.onFrame(f); }
     // A verified frame from a device proves it exists and holds the set secret: a pairing it came out of is complete.

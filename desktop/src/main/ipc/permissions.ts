@@ -18,7 +18,7 @@ export const permissionsChannels: MainChannelDef[] = [
   // Native asks share the channel; their ids are 'native-'-prefixed so routing is exact: the native broker
   // first, then the Claude Code hook relay (absent in a native-only run, which answers false).
   defineChannel({
-    name: IPC.PERMISSION_RESPOND, kind: 'handle',
+    name: IPC.PERMISSION_RESPOND, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: ({ requestId, decision }, ctx) => {
       if (ctx.runtime?.nativeHost.respondPermission(requestId, decision as Record<string, unknown>)) return true;
       // Card #207: an outside-file comment answer may carry "Allow for this chat"; it is

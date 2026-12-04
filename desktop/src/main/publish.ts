@@ -35,6 +35,8 @@ export interface PublishDeps {
    * `socketIds` is the registry's answer to "which phones watch this session"; undefined means every connected phone.
    */
   toSockets(message: { type: string; payload: unknown; epoch?: string; seq?: number }, socketIds: number[] | undefined, hold?: HoldFn): void;
+  /** The Mesh's leg (watching a chat from another device): told of every numbered event of a session, after the phones' leg. Failures never block anything. */
+  toMesh?(sessionId: string, seq: number | null, push: { type: string; payload: unknown }): void;
   /** The registry's socket audience for a session; omitted in tests that do not model one. */
   socketsFor?(sessionId: string): number[] | undefined;
 }
@@ -80,5 +82,7 @@ export function createPublish(deps: PublishDeps): Publish {
     try { (options?.windows ?? deps.toWindows)(sessionId, type, options?.windowArgs ?? [payload], holdWindow); } catch { /* page loss is isolated */ }
     try { options?.afterWindows?.(); } catch { /* independent bookkeeping */ }
     try { deps.toSockets({ type, payload, ...(stamp ?? {}) }, options?.everyPhone ? undefined : deps.socketsFor?.(sessionId), options?.everyPhone ? undefined : holdSocket); } catch { /* disconnected phone */ }
+    // The Mesh watchers' leg (a conversation-level push is not a session event, so it is not offered): isolated like the others.
+    if (!options?.everyPhone && stamp) try { deps.toMesh?.(sessionId, stamp.seq, { type, payload }); } catch { /* a watching device is never allowed to cost a screen its event */ }
   };
 }

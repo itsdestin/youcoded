@@ -205,6 +205,9 @@ export async function serveRemoteChannel(
   opts: { owner?: boolean } = {},
 ): Promise<RemoteOutcome> {
   const owner = opts.owner === true;
+  // WHY first and for every kind: a mesh peer (a paired device of the same set) is a third kind of caller. It may run ONLY the entries that say `peerAllowed`; everything
+  // else is refused by name before any other policy applies, so a table entry added later can never be reached from another device by accident.
+  if (ctx.peer === true && def.peerAllowed !== true) return { reply: true, payload: { ok: false, error: `This is not available from another of your devices (${def.name}).`, unsupported: true, peerRefused: true } };
   if (((def.desktopOnly || def.remoteAllowed === false) && !owner) || def.kind === 'push') {
     const refusal = def.refusal ?? { kind: 'unsupported' as const };
     if (refusal.kind === 'silent') return { reply: false };
