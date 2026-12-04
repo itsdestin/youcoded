@@ -1,0 +1,95 @@
+// Receiving a bundle in pieces: nothing is applied until whole and checked; a crash loses at most the piece being written.
+import fs from 'fs';
+import path from 'path';
+import { createHash, randomBytes } from 'crypto';
+import { describe, expect, it } from 'vitest';
+import { Inbox, InboxRefusal } from '../../../src/main/mesh/files/inbox';
+import { CHUNK_BYTES, type ChunkBody } from '../../../src/main/mesh/files/wire';
+import { tmp } from '../helpers';
+
+const SENDER = 'ab'.repeat(16); const OTHER = 'cd'.repeat(16);
+function parts(bytes: Buffer, id = Buffer.alloc(16, 7)): ChunkBody[] {
+  const of = Math.ceil(bytes.length / CHUNK_BYTES); const sha = createHash('sha256').update(bytes).digest();
+  return Array.from({ length: of }, (_, i) => ({ project: 'p', bundle: id, index: i, of, total: bytes.length, sha, newTip: 'a'.repeat(40), baseTip: null, bytes: bytes.subarray(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES) }));
+}
+const data = randomBytes(CHUNK_BYTES * 2 + 100);
+
+describe('inbox', () => {
+  it('assembles in any order, once, and only when whole', async () => {
+    const dir = tmp('inbox-'); const ib = new Inbox(dir, { quotaBytes: 10 * 1024 * 1024 });
+    const ps = parts(data);
+    expect(await ib.accept(SENDER, ps[2])).toBeNull();
+    expect(await ib.accept(SENDER, ps[0])).toBeNull();
+    const done = await ib.accept(SENDER, ps[1]);
+    expect(done).not.toBeNull();
+    expect(fs.readFileSync(done!.file).equals(data)).toBe(true);
+    // parts and notes are gone
+    expect(fs.readdirSync(dir).filter((n) => !n.endsWith('.bundle'))).toEqual([]);
+  });
+  it('a repeated part changes nothing', async () => {
+    const dir = tmp('inbox-'); const ib = new Inbox(dir, { quotaBytes: 10 * 1024 * 1024 });
+    const ps = parts(data);
+    await ib.accept(SENDER, ps[0]); await ib.accept(SENDER, ps[0]); await ib.accept(SENDER, ps[1]);
+    const done = await ib.accept(SENDER, ps[2]);
+    expect(fs.readFileSync(done!.file).equals(data)).toBe(true);
+  });
+  it('a crash after any part loses nothing: a new inbox on the same folder finishes the transfer', async () => {
+    const dir = tmp('inbox-'); const ps = parts(data);
+    for (const point of ['inbox:before-part', 'inbox:after-part']) {
+      fs.rmSync(dir, { recursive: true, force: true });
+      const a = new Inbox(dir, { quotaBytes: 10 * 1024 * 1024 });
+      await a.accept(SENDER, ps[0]);
+      const crashing = new Inbox(dir, { quotaBytes: 10 * 1024 * 1024, crash: (p) => { if (p === point) throw new Error('crash'); } });
+      await expect(crashing.accept(SENDER, ps[1])).rejects.toThrow('crash');
+      const b = new Inbox(dir, { quotaBytes: 10 * 1024 * 1024 }); // a restart
+      await b.accept(SENDER, ps[1]); // the sender's frame is redelivered
+      const done = await b.accept(SENDER, ps[2]);
+      expect(fs.readFileSync(done!.file).equals(data), point).toBe(true);
+    }
+  });
+  it('a crash after assembling, before import, leaves a whole bundle that leftovers() finds', async () => {
+    const dir = tmp('inbox-'); const ps = parts(data);
+    const ib = new Inbox(dir, { quotaBytes: 10 * 1024 * 1024 });
+    await ib.accept(SENDER, ps[0]); await ib.accept(SENDER, ps[1]); await ib.accept(SENDER, ps[2]);
+    expect((await new Inbox(dir, { quotaBytes: 1 }).leftovers()).map((l) => l.sender)).toEqual([SENDER]);
+  });
+  it('a bundle whose checksum does not match is deleted and refused, never offered for import', async () => {
+    const dir = tmp('inbox-'); const ib = new Inbox(dir, { quotaBytes: 10 * 1024 * 1024 });
+    const ps = parts(data).map((p) => ({ ...p, sha: Buffer.alloc(32, 9) }));
+    await ib.accept(SENDER, ps[0]); await ib.accept(SENDER, ps[1]);
+    await expect(ib.accept(SENDER, ps[2])).rejects.toMatchObject({ code: 'checksum' });
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+  it('a chunk that disagrees with its transfer is refused', async () => {
+    const dir = tmp('inbox-'); const ib = new Inbox(dir, { quotaBytes: 10 * 1024 * 1024 });
+    const ps = parts(data);
+    await ib.accept(SENDER, ps[0]);
+    await expect(ib.accept(SENDER, { ...ps[1], sha: Buffer.alloc(32, 1) })).rejects.toBeInstanceOf(InboxRefusal);
+  });
+  it('the quota is enforced for the whole declared size at the first chunk', async () => {
+    const dir = tmp('inbox-'); const ib = new Inbox(dir, { quotaBytes: CHUNK_BYTES });
+    await expect(ib.accept(SENDER, parts(data)[0])).rejects.toMatchObject({ code: 'quota' });
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+  it('one device cannot add parts to another device\'s transfer', async () => {
+    const dir = tmp('inbox-'); const ib = new Inbox(dir, { quotaBytes: 10 * 1024 * 1024 });
+    const ps = parts(data);
+    await ib.accept(SENDER, ps[0]); await ib.accept(SENDER, ps[1]);
+    expect(await ib.accept(OTHER, ps[2])).toBeNull(); // a different (sender, id): its own transfer, still incomplete
+    const done = await ib.accept(SENDER, ps[2]);
+    expect(done!.sender).toBe(SENDER);
+  });
+  it('half-received transfers go stale and are removed', async () => {
+    const dir = tmp('inbox-'); let t = 1000;
+    const ib = new Inbox(dir, { quotaBytes: 10 * 1024 * 1024, staleMs: 500, now: () => t });
+    await ib.accept(SENDER, parts(data)[0]);
+    t += 400; expect(await ib.sweep()).toBe(0);
+    t += 200; expect(await ib.sweep()).toBe(1);
+    expect(fs.readdirSync(dir)).toEqual([]);
+  });
+  it('files are private to the owner', async () => {
+    const dir = tmp('inbox-'); const ib = new Inbox(path.join(dir, 'in'), { quotaBytes: 10 * 1024 * 1024 });
+    await ib.accept(SENDER, parts(data)[0]);
+    if (process.platform !== 'win32') expect(fs.statSync(path.join(dir, 'in')).mode & 0o077).toBe(0);
+  });
+});
