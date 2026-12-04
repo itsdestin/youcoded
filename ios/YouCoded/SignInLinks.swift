@@ -1,6 +1,6 @@
 import Foundation
 
-/// Sign-in pages worth keeping inside the app (they open in an in-app browser page, so YouCoded stays in front and
+/// Sign-in pages worth keeping inside the app (they open in Apple's sign-in sheet, so YouCoded stays in front and
 /// can close the page when the sign-in finishes). Other links go to the person's browser.
 /// The same list as Android's SignInReturn.isSignInLink, for the same sign-in flows. Unit tested.
 enum SignInLinks {

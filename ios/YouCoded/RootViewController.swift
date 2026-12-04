@@ -1,7 +1,7 @@
+import AuthenticationServices
 import Network
 import PhotosUI
 import QuickLook
-import SafariServices
 import UIKit
 import UniformTypeIdentifiers
 import WebKit
@@ -20,7 +20,7 @@ final class RootViewController: UIViewController {
     private var pageShown = false
     private var loadedToken: String?
     private var backStackEmpty = true
-    private var signInBrowser: SFSafariViewController?
+    private var signInSession: ASWebAuthenticationSession?
     private var keepAwake = false
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var pickCompletion: (([URL]) -> Void)?
@@ -181,8 +181,8 @@ final class RootViewController: UIViewController {
             reply(.success(nil))
         // The backend says a sign-in just finished: put YouCoded back in front of the sign-in page.
         case "bringToFront":
-            signInBrowser?.dismiss(animated: true)
-            signInBrowser = nil
+            signInSession?.cancel()
+            signInSession = nil
             reply(.success(nil))
         case "keepAwake":
             setKeepAwake((params["on"] as? Bool) ?? false)
@@ -203,11 +203,27 @@ final class RootViewController: UIViewController {
         // Sign-in pages open INSIDE the app, so the app is still in front (and its backend still running) when the
         // sign-in sends the browser back to the phone's own address, and so "bringToFront" can close the page.
         if SignInLinks.isSignInLink(url) {
-            signInBrowser?.dismiss(animated: false)
-            let browser = SFSafariViewController(url: url)
-            browser.dismissButtonStyle = .cancel
-            signInBrowser = browser
-            topPresenter().present(browser, animated: true)
+            // WHY Apple's sign-in sheet (ASWebAuthenticationSession) and not a plain in-app browser page
+            // (SFSafariViewController, used until 2026-12-03): the plain page starts with no logins at all, so
+            // somebody already signed in to OpenRouter in Safari was treated as a stranger and sent to
+            // OpenRouter's sign-UP page, where "Continue with Google" failed for the owner on a real iPhone while
+            // the same sign-in worked in Safari. This sheet shares Safari's logins. iOS asks once per sign-in
+            // whether the app may use that site to sign in; that question is Apple's and cannot be removed.
+            // No callback scheme: these sign-ins come back to the phone's own loopback address, which loads
+            // inside the sheet, and the backend then says "bringToFront", which closes it.
+            signInSession?.cancel()
+            let session = ASWebAuthenticationSession(url: url, callbackURLScheme: nil) { [weak self] _, _ in
+                // Runs when the person taps Cancel or the sheet is closed by "bringToFront".
+                DispatchQueue.main.async { self?.signInSession = nil }
+            }
+            session.presentationContextProvider = self
+            session.prefersEphemeralWebBrowserSession = false
+            signInSession = session
+            if !session.start() {
+                // The sheet could not open; the person's browser is better than nothing happening.
+                signInSession = nil
+                UIApplication.shared.open(url)
+            }
         } else {
             UIApplication.shared.open(url)
         }
@@ -655,5 +671,11 @@ extension UIColor {
         // A fully transparent answer means the page has not painted its theme yet.
         if numbers.count >= 4, numbers[3] == 0 { return nil }
         self.init(red: numbers[0] / 255, green: numbers[1] / 255, blue: numbers[2] / 255, alpha: 1)
+    }
+}
+
+extension RootViewController: ASWebAuthenticationPresentationContextProviding {
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        view.window ?? ASPresentationAnchor()
     }
 }

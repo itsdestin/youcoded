@@ -1,3 +1,3 @@
 # Changing the line below and pushing it to session/89-iphone-app asks GitHub to build the iPhone app,
 # sign it and upload it to TestFlight (see .github/workflows/ios-testflight.yml). Nothing reads its value.
-request: 5 (2026-12-03, sign-in listener answers on localhost and survives the app being suspended)
+request: 6 (2026-12-03, sign-in pages share Safari logins)
