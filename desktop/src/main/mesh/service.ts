@@ -56,6 +56,7 @@ import { FrameReject, FrameWait, Link, type Carrier, type LinkFrame } from './li
 import { SendBudget } from './send-budget';
 import { ChatFeed, type ChatRoot, type FeedStatus } from './chat-feed';
 import { listChats, readChatLines, type ChatRow } from './chat-read';
+import { ConfirmedPairs } from './confirmed-pairs';
 import { ControlLog, CONTROL_KINDS } from './control';
 import { HostChange } from './host-change';
 import { importSinkFromReplicator, mineByChatFromReplicator } from './switchover/import';
@@ -270,6 +271,8 @@ export class MeshService {
   #storageMode: StorageMode | null = null;
   /** The storage policy (let go of old chats on a "recent" device, fetch them back on opening); created with the replicator. */
   #policy: StoragePolicy | null = null;
+  /** Pairs of chat copies this device confirmed by content (kept after bodies are let go; chat-read.ts). */
+  #confirmed: ConfirmedPairs | null = null;
   #stopped = false;
   /** A set switch is committing: nothing may write the old set's secrets into the key file any more. */
   #switching = false;
@@ -382,7 +385,7 @@ export class MeshService {
     this.#stopped = true;
     await this.shutdownLive();
     this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
-    this.#watching = null; this.#unsubPublish = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#hostChange = null; this.#files = null;
+    this.#watching = null; this.#unsubPublish = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#confirmed = null; this.#hostChange = null; this.#files = null;
     this.#hostMeeting = null; this.#joinMeeting = null;
     this.#book = new GenBook(); this.#removed = false; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear();
     this.#settled.clear(); this.#waiters.clear(); this.#queueingEntry = 0; this.#draining = false; this.#drainAgain = false; this.#retryAttempt = 0; this.#rosterGaps = 0;
@@ -699,6 +702,8 @@ export class MeshService {
       hostedNow: (chatId) => this.hostedHereNow(chatId),
     });
     this.bg('load the storage state (chats count as not opened here)', this.#policy.start());
+    // WHY loaded in the background is safe: until it is read every evicted duplicate is simply listed, never hidden; a damaged file is reported and treated as empty
+    this.#confirmed = new ConfirmedPairs(this.dir); this.bg('load the record of confirmed duplicate chat copies (copies are listed until it is read)', this.#confirmed.start());
   }
   /** Does this device host any version of the chat according to the control decision AS IT STANDS NOW (read fresh, never from a list made earlier). */
   private async hostedHereNow(chatId: string): Promise<boolean> {
@@ -878,7 +883,7 @@ export class MeshService {
 
   // ---------------------------------------------------------------- the read path (no screen yet): what a chat list and a chat view will consume
   /** Chat-list rows (design 6.5) for every chat this device holds, from the store and the replicator. Read only. */
-  async chats(): Promise<ChatRow[]> { const hc = this.#hostChange; const ctl = this.#ctl; return listChats({ control: hc && ctl ? { decision: (c) => hc.decision(c), chats: () => ctl.chats(), entries: (c) => ctl.entries(c) } : undefined, rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId }); }
+  async chats(): Promise<ChatRow[]> { const hc = this.#hostChange; const ctl = this.#ctl; return listChats({ control: hc && ctl ? { decision: (c) => hc.decision(c), chats: () => ctl.chats(), entries: (c) => ctl.entries(c) } : undefined, rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId, confirmed: this.#confirmed ?? undefined }); }
   /** Lines [from, to) of one version (hex id) as raw bytes, each checked by the store. Throws 'evicted' or 'unknown version' by name. */
   async chatLines(versionHex: string, from: number, to: number): Promise<Buffer[]> {
     if (!/^[0-9a-f]{2,128}$/.test(versionHex)) throw new Error('bad version id');

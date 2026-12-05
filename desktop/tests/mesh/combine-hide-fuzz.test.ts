@@ -27,9 +27,9 @@ function tokens() {
 
 async function history(seed: number, mode: Mode) {
   const rnd = rng(seed * 2654435761 + 7); const pick = <T,>(a: T[]): T => a[Math.floor(rnd() * a.length)];
-  const nd = 2 + Math.floor(rnd() * 3); const net = new SimNet(nd); const tok = tokens();
+  const nd = 2 + Math.floor(rnd() * 3); const net = new SimNet(nd, CHAT, false); const tok = tokens();
   const trunk: string[] = Array.from({ length: 2 + Math.floor(rnd() * 7) }, (_, i) => (rnd() < 0.2 ? `v${i}` : `c${i}`));
-  const trace: string[] = []; let uniq = 0;
+  const trace: string[] = []; let uniq = 0; let evictions = 0; let reappeared = 0;
   const own = (d: SimDev) => d.own;
   for (const d of net.devs) {
     if (rnd() < 0.15) continue;
@@ -68,6 +68,11 @@ async function history(seed: number, mode: Mode) {
     else if (r < 0.72) { try { await d.hc.takeOver(CHAT, { reason: 'chip' }); trace.push(`takeover${d.idx}`); } catch { trace.push(`takeover-refused${d.idx}`); } }
     else if (r < 0.78 && (mode === 'rewrite' || mode === 'rollback' || mode === 'hostile') && own(d)) { const g = own(d)!.gen + 1; if (g < 4) { d.setOwn([tok(`x${seed}-g${g}-${d.idx}`), tok(`c${g}`)].slice(0, 1 + Math.floor(rnd() * 2)), g); trace.push(`REWRITE${d.idx}`); } }
     else if (r < 0.84 && (mode === 'rollback' || mode === 'hostile') && own(d) && own(d)!.lines.length > 1) { own(d)!.lines.splice(Math.floor(rnd() * own(d)!.lines.length)); trace.push(`ROLLBACK${d.idx}`); }
+    else if (r >= 0.95 && r < 0.99) {
+      // a device lets go of the bodies of one copy it holds (the "recent" storage setting). A pair it had already hidden must STAY hidden: count any copy that was out of the list and is listed after.
+      const keys = [...d.held.values()].map((h) => ({ writer: h.writer, gen: h.gen })); const tgt = keys.length ? pick(keys) : null;
+      if (tgt) { const before = new Set((await d.list())[0].versions.map((v: { version: string }) => v.version)); d.evict(tgt); const after = (await d.list())[0].versions.map((v: { version: string }) => v.version); evictions++; reappeared += after.filter((v: string) => !before.has(v)).length; trace.push(`EVICT${d.idx}`); }
+    }
     else if (r < 0.95 && (mode === 'hostile' || mode === 'forge')) {
       const claims = [...d.entries.values()].filter((e) => e.body?.kind === 'claim');
       if (rnd() < 0.5 || claims.length < 2) { const copyOf = claims.length ? (pick(claims).body as { combine?: { hash: string }; head: { hash: string } }) : null; const ln = 1 + Math.floor(rnd() * 12);
@@ -78,24 +83,25 @@ async function history(seed: number, mode: Mode) {
   }
   // quiesce: everything arrives, duties until quiet, then check again (and in-flight: every partial state was checked above)
   net.syncAll(); await net.dutiesAll(); trace.push('quiesce'); await check(steps);
-  return { violations, trace };
+  return { violations, trace, evictions, reappeared };
 }
 
 for (const mode of (process.env.FUZZ_MODES ?? 'honest,rewrite,rollback,hostile,forge').split(',') as Mode[]) {
   describe(`hide-fuzz ${mode}`, () => {
     it(`${RUNS} histories`, async () => {
-      let ran = 0; let withReal = 0; let withLag = 0; let thrown = 0; const causes = new Map<string, number>(); let sample: { seed: number; v: unknown } | null = null;
+      let ran = 0; let evs = 0; let reapp = 0; let withReal = 0; let withLag = 0; let thrown = 0; const causes = new Map<string, number>(); let sample: { seed: number; v: unknown } | null = null;
       for (let s = 0; s < RUNS; s++) {
-        const h = await history(s, mode); if (!h) continue; ran++;
+        const h = await history(s, mode); if (!h) continue; ran++; evs += h.evictions; reapp += h.reappeared;
         const real = h.violations.filter((v) => v.kind === 'REAL'); if (real.length) withReal++;
         if (h.violations.some((v) => v.kind === 'lag')) withLag++;
         if (h.violations.some((v) => v.kind.startsWith('throw'))) thrown++;
         if (real.length) { const t = real[0].trace; const key = ['REWRITE', 'ROLLBACK', 'FORGEDCLAIM', 'FORGEDREL', 'takeover', 'restart'].filter((k) => t.some((x) => x.startsWith(k))).join('+') || 'plain'; causes.set(key, (causes.get(key) ?? 0) + 1); if (!sample || (mode === 'honest' && !sample)) sample = { seed: s, v: real[0] }; }
       }
-      out(`FUZZ ${mode}: ${ran} histories, with a REAL hidden counted line: ${withReal}, with transient lag-only: ${withLag}, throws: ${thrown}, causes ${JSON.stringify([...causes])}`);
+      out(`FUZZ ${mode}: ${ran} histories, with a REAL hidden counted line: ${withReal}, with transient lag-only: ${withLag}, throws: ${thrown}, evictions ${evs}, duplicate rows caused by eviction ${reapp}, causes ${JSON.stringify([...causes])}`);
       if (sample) out(`FUZZ ${mode} sample ${JSON.stringify(sample).slice(0, 700)}`);
       // the list decides from lines held HERE, so there is no "lag" excuse either: any hidden counted line, in any mode, is a failure
       expect(withReal).toBe(0); expect(withLag).toBe(0); expect(thrown).toBe(0);
-    });
+      expect(reapp, 'a pair already hidden came back as a second version after eviction').toBe(0);
+    }, 180_000);
   });
 }

@@ -4,6 +4,10 @@ import { createHash } from 'node:crypto';
 import { Log, roster, DEVS, hexId, decide, planRelation, relatedPairs, makeEntry, readStored, encodeEntry, CHAT, M, type ParsedEntry, type DeviceIdentity, type NewEntry } from './harness';
 import { combineHeadFor, scanCombine, countsForCombine, COMBINE_RULE, type LineSource } from '../../../src/main/mesh/control/combine-chain';
 import { HostChange } from '../../../src/main/mesh/host-change';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { ConfirmedPairs } from '../../../src/main/mesh/confirmed-pairs';
 import { listChats } from '../../../src/main/mesh/chat-read';
 export { Log, roster, DEVS, hexId, decide, planRelation, relatedPairs, makeEntry, readStored, encodeEntry, CHAT, M, countsForCombine, combineHeadFor, scanCombine, COMBINE_RULE, HostChange, listChats };
 export type { ParsedEntry, DeviceIdentity, NewEntry, LineSource };
@@ -29,8 +33,20 @@ export class SimDev {
   /** every copy this device holds, by wire hex (its own, and replicas of the others' as of the last replication) */
   readonly held = new Map<string, Held>();
   clock = 0;
+  /** copies (`writer:gen`) whose line bodies this device let go (the chain values stay, as in the real store) */
+  readonly evicted = new Set<string>();
+  /** the durable record of confirmed duplicate copies, in a folder of its own (a test can reload it or break its writes) */
+  readonly dir: string;
+  confirmed: ConfirmedPairs;
+  /** Let this device's bodies of one copy go. */
+  evict(h: { writer: number; gen: number }): void { this.evicted.add(`${h.writer}:${h.gen}`); }
   hc!: HostChange;
-  constructor(readonly net: SimNet, readonly idx: number, readonly id: DeviceIdentity) { this.restart(); }
+  constructor(readonly net: SimNet, readonly idx: number, readonly id: DeviceIdentity) {
+    // a fuzz of thousands of histories keeps its records in memory only (no disk); a directed test writes the real file
+    this.dir = net.disk ? fs.mkdtempSync(path.join(os.tmpdir(), 'combine-kit-')) : '/nonexistent-combine-kit';
+    this.confirmed = new ConfirmedPairs(this.dir, net.disk ? undefined : async () => undefined);
+    this.restart();
+  }
   get hex(): string { return hexId(this.id); }
   /** A restart: the engine object (and its memory-only claim memo) is rebuilt; entries and copies persist. */
   restart(): void {
@@ -53,15 +69,15 @@ export class SimDev {
       localId: async (w: Buffer) => w, status: async () => ({ state: 'in-sync' }), peerView: () => [], peerAcks: () => [],
     };
     const store = {
-      head: async (l: Buffer) => { const c = copyOf(l); return { lines: c.lines.length, hash: rawHashAt(c.lines, c.lines.length), evictedLines: 0 }; },
-      read: async (l: Buffer, _s: number, a: number, b: number) => copyOf(l).lines.slice(a, b),
+      head: async (l: Buffer) => { const c = copyOf(l); return { lines: c.lines.length, hash: rawHashAt(c.lines, c.lines.length), evictedLines: me.evicted.has(`${c.writer}:${c.gen}`) ? c.lines.length : 0 }; },
+      read: async (l: Buffer, _s: number, a: number, b: number) => { const c = copyOf(l); return me.evicted.has(`${c.writer}:${c.gen}`) ? 'evicted' : c.lines.slice(a, b); },
       hashAt: async (l: Buffer, _s: number, n: number) => rawHashAt(copyOf(l).lines, n),
       replyEnds: async (l: Buffer) => ({ confirmed: copyOf(l).lines.flatMap((x, i) => (JSON.parse(x.toString()).type === 'assistant' ? [i + 1] : [])), pending: null }),
       summary: async (l: Buffer) => { const c = copyOf(l); return { lines: c.lines.length, conversationLines: c.lines.length, replyEnds: 0, title: null, cwd: null, model: null, lastAppendMs: 1 }; },
     };
     const rv = { decideView: () => ({ devices: () => this.net.devs.map((d) => d.hex), isKnown: () => true, isRemoved: () => false, removalsOf: () => [] }) };
     this.hc = new HostChange({ ctl: ctl as never, roster: rv as never, rep: rep as never, store: store as never, self: this.id.deviceId });
-    this.listDeps = { control: { decision: (c: string) => this.hc.decision(c), chats: async () => [this.net.chat], entries: async () => [...this.entries.values()] }, rep, store, roster: { activeDevices: () => this.net.devs.map((d) => ({ deviceId: d.id.deviceId, name: d.hex.slice(0, 4) })) }, self: this.id.deviceId };
+    this.listDeps = { control: { decision: (c: string) => this.hc.decision(c), chats: async () => [this.net.chat], entries: async () => [...this.entries.values()] }, rep, store, roster: { activeDevices: () => this.net.devs.map((d) => ({ deviceId: d.id.deviceId, name: d.hex.slice(0, 4) })) }, self: this.id.deviceId, confirmed: this.confirmed };
   }
   listDeps!: Record<string, unknown>;
   tips(): ParsedEntry[] { const cited = new Set([...this.entries.values()].flatMap((p) => p.seenHex)); return [...this.entries.values()].filter((p) => !cited.has(p.idHex)); }
@@ -83,7 +99,7 @@ export class SimDev {
 
 export class SimNet {
   devs: SimDev[] = []; tick = 0;
-  constructor(n: number, readonly chat = CHAT) { for (let i = 0; i < n; i++) this.devs.push(new SimDev(this, i, DEVS[i])); }
+  constructor(n: number, readonly chat = CHAT, readonly disk = true) { for (let i = 0; i < n; i++) this.devs.push(new SimDev(this, i, DEVS[i])); }
   /** Control entries travel: b learns everything a holds (and the reverse when both=true). */
   syncEntries(a: SimDev, b: SimDev, both = true): void { for (const e of a.entries.values()) b.entries.set(e.idHex, e); if (both) for (const e of b.entries.values()) a.entries.set(e.idHex, e); }
   /** Chat lines travel: `to` holds `from`'s own copies as they are now (append-only: never replaces a longer replica it already holds unless the new one extends it). */

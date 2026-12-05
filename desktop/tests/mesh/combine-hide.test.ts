@@ -135,3 +135,86 @@ describe('a claim waits for the host\'s lines instead of judging a half-arrived 
     expect(B.hc.waitingChats()).toEqual([]);
   });
 });
+
+// ---------------------------------------------------------------- evicted absorbed copies (the "recent" storage setting lets bodies go)
+import fs from 'node:fs';
+import path from 'node:path';
+import { ConfirmedPairs } from '../../src/main/mesh/confirmed-pairs';
+
+describe('an absorbed copy this device confirmed by content stays one chat after its bodies are let go', () => {
+  /** B holds a prefix of A's chat; the list at B has been looked at once (so the pair was compared and remembered). */
+  async function confirmed() {
+    const n = new SimNet(2); const [A, B] = n.devs;
+    A.setOwn([u1, a1, u2, a2]); B.setOwn([u1, a1, u2]);
+    await claimNow(A, true); n.syncAll(); await n.dutiesAll();
+    expect(await listedWriters(B)).toEqual([A.hex]);                     // compared here, recorded
+    return { n, A, B };
+  }
+  const reload = async (d: SimDev): Promise<void> => { d.confirmed = new ConfirmedPairs(d.dir); await d.confirmed.start(); d.restart(); };
+
+  it('confirm -> evict -> still hidden (also after the app restarts), no duplicate row', async () => {
+    const { A, B } = await confirmed();
+    B.evict(B.own!);
+    expect(await listedWriters(B)).toEqual([A.hex]);
+    expect((await B.list())[0].versions).toHaveLength(1);
+    await reload(B);
+    expect((await B.list())[0].versions).toHaveLength(1);
+    expect((await hiddenOnly(B)).counted).toEqual([]);
+  });
+
+  it('confirm -> evict -> the absorbed copy\'s head changes (it grew, or a new generation starts): LISTED', async () => {
+    const { n, A, B } = await confirmed();
+    B.evict(B.own!); B.append([L.user('typed later on the phone')]);
+    expect((await listedWriters(B)).includes(B.hex)).toBe(true);
+    const n2 = await confirmed(); n2.B.evict(n2.B.own!); n2.B.setOwn([L.user('new generation')], 1);
+    expect((await listedWriters(n2.B)).includes(n2.B.hex)).toBe(true);
+    expect((await hiddenOnly(n2.B)).counted).toEqual([]); void n; void A;
+  });
+
+  it('confirm -> evict -> the winner is rolled back below what was compared: LISTED', async () => {
+    const { A, B } = await confirmed();
+    B.evict(B.own!);
+    B.held.set(`${A.idx}:0`, { writer: A.idx, gen: 0, lines: [u1] });         // the replica of the host copy is now a short one
+    expect((await listedWriters(B)).includes(B.hex)).toBe(true);
+  });
+
+  it('crash between confirming and saving: after the restart the pair is judged again from its lines (still held) and never wrongly hidden once they are not', async () => {
+    const n = new SimNet(2); const [A, B] = n.devs;
+    B.confirmed = new ConfirmedPairs(B.dir, async () => { throw new Error('power cut before the write'); }); B.restart();
+    A.setOwn([u1, a1, u2, a2]); B.setOwn([u1, a1, u2]);
+    await claimNow(A, true); n.syncAll(); await n.dutiesAll();
+    expect(await listedWriters(B)).toEqual([A.hex]);                        // the comparison was real: hidden now
+    await reload(B);                                                          // restart: the record never reached the disk
+    expect(fs.existsSync(path.join(B.dir, 'confirmed-pairs.json'))).toBe(false);
+    expect(await listedWriters(B)).toEqual([A.hex]);                        // bodies held: judged again, hidden again
+    const rec = path.join(B.dir, 'confirmed-pairs.json'); expect(fs.existsSync(rec)).toBe(true);   // and remembered this time
+    // the same crash, then the bodies are let go before anyone looked again: no record, no bodies: listed
+    const m = new SimNet(2); const [A2, B2] = m.devs;
+    B2.confirmed = new ConfirmedPairs(B2.dir, async () => { throw new Error('power cut'); }); B2.restart();
+    A2.setOwn([u1, a1, u2, a2]); B2.setOwn([u1, a1, u2]);
+    await claimNow(A2, true); m.syncAll(); await m.dutiesAll(); await B2.list();
+    await reload(B2); B2.evict(B2.own!);
+    expect((await listedWriters(B2)).includes(B2.hex)).toBe(true);
+  });
+
+  it('a corrupt or absent record means listed', async () => {
+    for (const how of ['garbage', 'wrong-shape', 'bad-hash', 'absent'] as const) {
+      const { B } = await confirmed();
+      const rec = path.join(B.dir, 'confirmed-pairs.json'); expect(fs.existsSync(rec)).toBe(true);
+      if (how === 'garbage') fs.writeFileSync(rec, 'not json at all {');
+      else if (how === 'wrong-shape') fs.writeFileSync(rec, JSON.stringify({ v: 9, pairs: 'x' }));
+      else if (how === 'bad-hash') fs.writeFileSync(rec, JSON.stringify({ v: 1, pairs: JSON.parse(fs.readFileSync(rec, 'utf8')).pairs.map((p: Record<string, unknown>) => ({ ...p, xHash: 'zz' })) }));
+      else fs.rmSync(rec);
+      B.evict(B.own!); await reload(B);
+      expect((await listedWriters(B)).includes(B.hex), how).toBe(true);
+    }
+  });
+
+  it('never from a claim: an evicted copy that was never compared here is LISTED even with a perfect verdict', async () => {
+    const n = new SimNet(2); const [A, B] = n.devs;
+    A.setOwn([u1, a1, u2, a2]); B.setOwn([u1, a1, u2]);
+    B.evict(B.own!);                                                          // let go before any list looked at it
+    await claimNow(A, true); n.syncAll(); await n.dutiesAll();
+    expect((await listedWriters(B)).includes(B.hex)).toBe(true);
+  });
+});
