@@ -28,19 +28,21 @@ import fs from 'fs';
 import { toHex, ctEqual } from './crypto/bytes';
 import { asArray, asBytes, asMap, asUint, encode, onlyKeys, type CborValue } from './crypto/cbor';
 import { MeshCryptoError } from './crypto/errors';
-import { deviceIdFor, setIdFor, type DeviceIdentity } from './crypto/identity';
+import { fingerprintFor, setIdFor, type DeviceIdentity } from './crypto/identity';
 import { openSecret, sealSecretTo } from './crypto/keygen';
 import { parseStatement, secretMatches, verifyStatement } from './crypto/generation';
-import { entryToValue, makeAddEntry, parseEntryValue, seenForNextEntry, signEntry, verifyRosterLog, MAX_ROSTER_ENTRIES, type RosterDevice, type RosterVerifier, type SignedEntry } from './crypto/roster';
+import { parseApproval, verifyApproval } from './crypto/join-approval';
+import { encodeEntry, entryToValue, parseEntry, parseEntryValue, seenForNextEntry, signEntry, verifyRosterLog, MAX_ROSTER_ENTRIES, type RosterDevice, type RosterVerifier, type SignedEntry } from './crypto/roster';
 import { MAX_ADMISSIONS_PER_SIGNER, MAX_SET_DEVICES } from './crypto/limits';
 import { ensureDir, readFileIfExists, syncDir, writeFileDurable } from './fs-durable';
 import { MeshKeyStore, type MeshKeys, type SecretSealer } from './keystore';
 import { RelaySyncState } from './relay-sync';
 import { RosterStore } from './roster-store';
+import { reportFailure } from '../report-failure';
 
 /** A join refused BEFORE anything changed: a named reason, never silence. */
 export class JoinRefused extends Error {
-  constructor(readonly why: 'too-many-devices' | 'too-many-companions' | 'device-known' | 'same-set' | 'removed-device' | 'too-big' | 'offer-mismatch' | 'not-in-set' | 'bad-offer', readonly detail?: string) {
+  constructor(readonly why: 'too-many-devices' | 'too-many-companions' | 'device-known' | 'same-set' | 'removed-device' | 'too-big' | 'offer-mismatch' | 'not-in-set' | 'bad-offer' | 'joining-another' | 'hosting-invite', readonly detail?: string) {
     super(`join refused: ${why}${detail ? ` (${detail})` : ''}`);
     this.name = 'JoinRefused';
   }
@@ -60,7 +62,7 @@ export const makeMovedEntry = (signer: DeviceIdentity, body: CborValue, seen: Bu
   signEntry(signer, { kind: 'moved', body, seen, at });
 
 const memo = new WeakMap<readonly SignedEntry[], Buffer[]>();
-/** Every set id this set has absorbed, from the `merge` entries that have an effect (signature checked by the roster, signer introduced, not removed). A pure function of the roster entries, so every device agrees. */
+/** Every set id this set has absorbed, from the `merge` entries that have an effect (signature checked by the roster, signer introduced, not voided). A pure function of the roster entries, so every device agrees. */
 export function legacySetIds(entries: readonly SignedEntry[], v: RosterVerifier | null): Buffer[] {
   const hit = memo.get(entries);
   if (hit) return hit;
@@ -68,7 +70,10 @@ export function legacySetIds(entries: readonly SignedEntry[], v: RosterVerifier 
   if (v) for (const e of entries) {
     if (e.kind !== 'merge') continue;
     const f = v.facts.get(toHex(e.id));
-    if (!f || f.void || v.removed.has(toHex(e.device))) continue;
+    // WHY no check on the signer being a member NOW (security review finding 3): an effective `merge` stays effective when its signer is removed later. Whether it is effective at all is the roster's
+    // own verdict (signed by a device introduced among its ancestors, not voided by a removal that preceded it). A member can sign a merge naming ANY set ids; that is harmless, because a chat
+    // version id binds chat, writer and nonce and the writer signs every announcement, so naming a set id never lets anyone claim an id for someone else.
+    if (!f || f.void) continue;
     try {
       const m = asMap(e.body, 'merge body');
       onlyKeys(m, ['from'], 'merge body');
@@ -86,21 +91,27 @@ export interface JoinPlan {
   /** The surviving set's secrets and statements (the welcome's). */
   secrets: Map<number, Buffer>;
   stmts: Map<number, Buffer>;
-  /** The merged roster: the welcome's entries, then this device's adds for its companions, then its `merge` entry. */
+  /** The merged roster at the moment of the switch: the welcome's entries, then this device's `merge` entry. Companions are added later, one by one, after each says yes. */
   roster: SignedEntry[];
-  /** Devices that moved along (the old set's other members), in the order their adds were signed. */
+  /** The companions: exactly the devices of the roster this device DECLARED in its hello and the host's person approved (the same list as the approval names). */
   companions: RosterDevice[];
   /** The set ids recorded as merged. */
   legacy: Buffer[];
+  /** The host's signed approval of this join. */
+  approval: Buffer;
 }
 
 /**
- * Build the merged roster. `welcomeRoster` is the surviving set's log as the host sent it (it already contains this device's own add).
+ * Build the merged roster. `declared` is the joining set's roster EXACTLY as this device sent it in its hello (what the host's person approved);
+ * `welcomeRoster` is the surviving set's log as the host sent it (it already contains this device's own add).
  * Refuses by name, before anything is written: a device the surviving set already knows (removed or not), too many companions for one signer,
  * a merged set over MAX_SET_DEVICES.
+ * WHY from `declared` and not from the roster this device holds now (late companion, review finding 2): a device admitted to the old set after the two people looked at the lists is
+ * not on what they approved, so it is never brought; it is told so by name (classifyMoved 'left-behind').
  */
-export function planJoin(o: { me: DeviceIdentity; oldRoster: readonly SignedEntry[]; welcomeRoster: readonly SignedEntry[]; secrets: Map<number, Buffer>; stmts: Map<number, Buffer>; now: number }): JoinPlan {
-  const old = verifyRosterLog(o.oldRoster);
+export function planJoin(o: { me: DeviceIdentity; declared: readonly SignedEntry[]; welcomeRoster: readonly SignedEntry[]; approval: Buffer | undefined; secrets: Map<number, Buffer>; stmts: Map<number, Buffer>; now: number }): JoinPlan {
+  if (!o.approval) throw new JoinRefused('bad-offer', 'no approval');
+  const old = verifyRosterLog(o.declared);
   const x = verifyRosterLog(o.welcomeRoster);
   if (ctEqual(old.setId, x.setId)) throw new JoinRefused('same-set');
   const companions = old.active().filter((d) => !d.deviceId.equals(o.me.deviceId)).sort((a, b) => Buffer.compare(a.deviceId, b.deviceId));
@@ -109,77 +120,137 @@ export function planJoin(o: { me: DeviceIdentity; oldRoster: readonly SignedEntr
   if (companions.length > MAX_ADMISSIONS_PER_SIGNER) throw new JoinRefused('too-many-companions', `${companions.length} other devices`);
   if (x.active().length + companions.length > MAX_SET_DEVICES) throw new JoinRefused('too-many-devices', `${x.active().length + companions.length} of ${MAX_SET_DEVICES}`);
   const roster = [...o.welcomeRoster];
-  for (const c of companions) roster.push(makeAddEntry(o.me, { name: c.name, platform: c.platform, signKey: c.signKey, agreeKey: c.agreeKey }, seenForNextEntry(roster, o.me.deviceId), o.now));
-  const legacy = [old.setId, ...legacySetIds(o.oldRoster, old).filter((s) => !s.equals(old.setId))].slice(0, MAX_LEGACY);
+  const legacy = [old.setId, ...legacySetIds(o.declared, old).filter((s) => !s.equals(old.setId))].slice(0, MAX_LEGACY);
   roster.push(makeMergeEntry(o.me, legacy, seenForNextEntry(roster, o.me.deviceId), o.now));
   // the whole result must verify as one log (a refusal here means the plan itself is wrong, not that anything was written)
-  const merged = verifyRosterLog(roster);
-  for (const c of companions) if (merged.facts.get(toHex(roster.find((e) => e.kind === 'add' && e.device.equals(o.me.deviceId) && ctEqual((asMap(e.body, 'add').signKey as Buffer), c.signKey))!.id))?.void) throw new JoinRefused('too-many-devices', 'the roster would void an add');
-  return { toSetId: x.setId, secrets: o.secrets, stmts: o.stmts, roster, companions, legacy };
+  verifyRosterLog(roster);
+  return { toSetId: x.setId, secrets: o.secrets, stmts: o.stmts, roster, companions, legacy, approval: o.approval };
 }
 
-// ---------------------------------------------------------------- the `moved` body
-/** Body of a `moved` entry in the OLD set. The roster is public data; each companion's secrets are sealed to its own agreement key by the signer. */
-export function movedBody(o: { me: DeviceIdentity; plan: JoinPlan; oldActive: RosterDevice[] }): CborValue {
-  const offers: { [dev: string]: CborValue } = {};
-  for (const d of o.oldActive) {
-    if (d.deviceId.equals(o.me.deviceId)) continue;
-    const per: { [gen: string]: CborValue } = {};
-    for (const [g, S] of o.plan.secrets) per[String(g)] = sealSecretTo(d.agreeKey, o.plan.toSetId, g, S, o.me.deviceId, d.deviceId);
-    offers[toHex(d.deviceId)] = per;
-  }
-  const body: CborValue = { to: o.plan.toSetId, roster: o.plan.roster.map(entryToValue), stmts: Object.fromEntries([...o.plan.stmts].map(([g, m]) => [String(g), Buffer.from(m)])), offers };
+// ---------------------------------------------------------------- the `moved` entry and the three that answer it
+/** In the abandoned set, signed by the joining device: "this set is moving to `to`". It carries the HOST SET'S OWN EVIDENCE (the host's signed approval, the carried roster with this
+ *  device's admission and `merge` entry) and the list of devices that may come along. It carries NO secret: a companion gets the surviving set's secrets only after it says yes. */
+export function movedBody(o: { plan: JoinPlan }): CborValue {
+  const body: CborValue = { to: o.plan.toSetId, roster: o.plan.roster.map(entryToValue), approval: o.plan.approval, list: o.plan.companions.map((d) => d.deviceId) };
   if (encode(body).length > MAX_MOVED_BYTES) throw new JoinRefused('too-big', 'the merged device list is too large to hand over');
   return body;
 }
+/** A companion's signed yes (in the old set). */
+export const makeAcceptEntry = (signer: DeviceIdentity, moved: Buffer, to: Buffer, seen: Buffer[], at: number): SignedEntry => signEntry(signer, { kind: 'moved-accept', body: { moved, to }, seen, at });
+/** A companion's signed no. */
+export const makeDeclineEntry = (signer: DeviceIdentity, moved: Buffer, to: Buffer, seen: Buffer[], at: number): SignedEntry => signEntry(signer, { kind: 'moved-decline', body: { moved, to }, seen, at });
+/** The joining device's answer to a yes: the surviving set's roster (with this companion's admission in it) and its secrets sealed to the companion's own key. Sent only after the yes. */
+export function welcomeBody(o: { me: DeviceIdentity; to: Buffer; accept: Buffer; roster: readonly SignedEntry[]; companion: RosterDevice; secrets: Map<number, Buffer>; stmts: Map<number, Buffer> }): CborValue {
+  const per: { [gen: string]: CborValue } = {};
+  for (const [g, S] of o.secrets) per[String(g)] = sealSecretTo(o.companion.agreeKey, o.to, g, S, o.me.deviceId, o.companion.deviceId);
+  const body: CborValue = { to: o.to, accept: o.accept, roster: o.roster.map(entryToValue), secrets: per, stmts: Object.fromEntries([...o.stmts].map(([g, m]) => [String(g), Buffer.from(m)])) };
+  if (encode(body).length > MAX_MOVED_BYTES) throw new JoinRefused('too-big', 'the merged device list is too large to hand over');
+  return body;
+}
+export const makeWelcomeEntry = (signer: DeviceIdentity, body: CborValue, seen: Buffer[], at: number): SignedEntry => signEntry(signer, { kind: 'moved-welcome', body, seen, at });
 
-export interface MoveOffer {
-  /** The `moved` entry (id hex) this came from, and who signed it. */
+export interface ListedDevice { id: string; name: string; platform: string; fingerprint: string; /** this device's own set already knows it */ known: boolean }
+/** An invitation that checks out. Nothing in it is secret. */
+export interface MoveInvite {
+  /** The `moved` entry (id hex), who signed it (id and name), and the set it points at. */
   entry: string;
   from: Buffer;
   fromName: string;
   toSetId: Buffer;
   roster: SignedEntry[];
-  secrets: Map<number, Buffer>;
-  stmts: Map<number, Buffer>;
-  /** Everyone who ends up together (names), for the optional "your devices joined another set" prompt. */
-  devices: Array<{ id: string; name: string; platform: string }>;
+  approval: Buffer;
+  /** Every device that will end up together, host set and joining set, with whether THIS device has seen it before. */
+  devices: ListedDevice[];
 }
+export type MovedVerdict = { kind: 'invite'; invite: MoveInvite } | { kind: 'left-behind'; fromName: string; toSetId: Buffer; entry: string };
+
+const shortFp = (d: RosterDevice): string => Buffer.from(fingerprintFor(d.signKey, d.agreeKey)).toString('hex').slice(0, 8);
 
 /**
- * A companion reads a `moved` entry of its own set. Returns the offer, or null when it does not apply to this device or does not check out (never throws:
- * an entry that does not read is simply not an invitation).
- *  - the entry must have an effect in the roster (not void) and its signer must be a member of THIS set that has not been removed, so a removed device (or
- *    a replay of an old entry of one) cannot move anybody;
- *  - this device must itself still be a member;
- *  - X's roster must verify, hash to the set id the entry names, list this device (our keys) and list the signer as a member;
- *  - the secrets open with OUR key from the signer's id, and their statements verify and commit to them.
+ * A device of the old set reads a `moved` entry. Returns the invitation, `left-behind` (a genuine move that does not list this device), or null (not for it, or it does not check out; never throws).
+ * A device acts on it only if ALL hold (security review finding 1, the owner's decision):
+ *  (a) it is signed by a current, non-removed member of THIS device's own set (and this device is itself still a member);
+ *  (b) it carries the host set's own evidence of a real join: the host's signed approval (signed by a device that is a member of the carried roster), J's admission in that roster signed by the same
+ *      host device, and the approval names this device among the companions, the signer as the joiner, this device's set as the joinerSet;
+ *  (c) the carried roster verifies, names the set the entry says, and holds J's `merge` entry naming this device's set id.
+ * A compromised member can still build all of that around a set of its own; that is why the answer is a person's yes with every unseen device named, never an automatic follow.
  */
-export function readMoved(o: { entry: SignedEntry; me: DeviceIdentity; v: RosterVerifier }): MoveOffer | null {
+export function classifyMoved(o: { entry: SignedEntry; me: DeviceIdentity; v: RosterVerifier }): MovedVerdict | null {
   const { entry, me, v } = o;
   try {
     if (entry.kind !== 'moved') return null;
     const f = v.facts.get(toHex(entry.id));
     if (!f || f.void) return null;
     const signer = toHex(entry.device);
-    if (entry.device.equals(me.deviceId) || v.removed.has(signer) || !v.devices.has(signer)) return null;
+    if (entry.device.equals(me.deviceId) || v.removed.has(signer) || !v.devices.has(signer)) return null; // (a)
     const mine = toHex(me.deviceId);
     if (v.removed.has(mine) || !v.devices.has(mine)) return null;
     const b = asMap(entry.body, 'moved body');
-    onlyKeys(b, ['to', 'roster', 'stmts', 'offers'], 'moved body');
+    onlyKeys(b, ['to', 'roster', 'approval', 'list'], 'moved body');
     const to = asBytes(b.to, 'to', 32);
-    const offers = asMap(b.offers, 'offers');
-    const mineOffer = offers[mine];
-    if (mineOffer === undefined) return null;
     const entries = asArray(b.roster, 'roster', MAX_ROSTER_ENTRIES).map((e) => parseEntryValue(e));
     const x = verifyRosterLog(entries);
-    if (!ctEqual(x.setId, to) || ctEqual(to, v.setId)) return null;
+    if (!ctEqual(x.setId, to) || ctEqual(to, v.setId)) return null; // (c)
+    const approvalBytes = asBytes(b.approval, 'approval');
+    const parsed = parseApproval(approvalBytes);
+    const host = x.devices.get(toHex(parsed.approval.signer));
+    if (!host || x.removed.has(toHex(parsed.approval.signer))) return null; // (b)
+    const ap = verifyApproval(approvalBytes, host.signKey);
+    if (!ap || !ctEqual(ap.hostSet, to) || !ctEqual(ap.joinerSet, v.setId) || !ap.joiner.equals(entry.device)) return null;
+    // the admission of the joiner in the carried roster, signed by the approving host device, and the joiner's merge entry naming this set
+    const jDev = x.devices.get(signer);
+    if (!jDev || x.removed.has(signer) || !jDev.signKey.equals(v.devices.get(signer)?.signKey ?? Buffer.alloc(0))) return null;
+    const admission = entries.find((e) => e.kind === 'add' && e.device.equals(ap.signer) && Buffer.from((asMap(e.body, 'add').signKey as Uint8Array)).equals(jDev.signKey));
+    if (!admission || x.facts.get(toHex(admission.id))?.void) return null;
+    const merge = entries.find((e) => e.kind === 'merge' && e.device.equals(entry.device) && !x.facts.get(toHex(e.id))?.void);
+    if (!merge || !legacySetIds(entries, x).some((s) => s.equals(v.setId))) return null;
+    const list = asArray(b.list, 'list', 16).map((i) => asBytes(i, 'device id', 16));
+    if (list.length !== ap.companions.length || list.some((i) => !ap.companions.some((c) => c.equals(i)))) return null; // the list is the approved one, byte for byte
+    const fromName = v.devices.get(signer)?.name ?? '';
+    if (!list.some((i) => i.equals(me.deviceId))) return { kind: 'left-behind', fromName, toSetId: to, entry: toHex(entry.id) };
+    const known = new Set(v.knownDeviceIds());
+    const devices: ListedDevice[] = x.active().map((d) => ({ id: toHex(d.deviceId), name: d.name, platform: d.platform, fingerprint: shortFp(d), known: known.has(toHex(d.deviceId)) }));
+    // the joining set's own companions are not in the carried roster yet (they are added one by one after each says yes): list them from the roster this device holds, since they are its own set
+    for (const i of list) { const d = v.devices.get(toHex(i)); if (d && !devices.some((q) => q.id === toHex(i))) devices.push({ id: toHex(i), name: d.name, platform: d.platform, fingerprint: shortFp(d), known: true }); }
+    return { kind: 'invite', invite: { entry: toHex(entry.id), from: entry.device, fromName, toSetId: to, roster: entries, approval: approvalBytes, devices } };
+  } catch (e) {
+    if (e instanceof MeshCryptoError) return null;
+    throw e;
+  }
+}
+
+/** What a companion that said yes holds while it waits for the welcome. */
+export interface AcceptedMove { moved: string; from: string; to: string; accept: string }
+
+export interface MoveWelcome {
+  toSetId: Buffer;
+  roster: SignedEntry[];
+  secrets: Map<number, Buffer>;
+  stmts: Map<number, Buffer>;
+  from: Buffer;
+}
+/**
+ * The joining device's answer to this device's yes. Returns the roster and secrets, or null. It must be signed by the SAME device that sent the invitation this device accepted, answer THIS device's
+ * accept entry, name the set that was accepted, carry a roster that verifies and lists this device (admitted by that device) with its keys, and its secrets must open with this device's own key and
+ * check against their signed statements.
+ */
+export function readWelcome(o: { entry: SignedEntry; me: DeviceIdentity; accepted: AcceptedMove }): MoveWelcome | null {
+  const { entry, me, accepted } = o;
+  try {
+    if (entry.kind !== 'moved-welcome' || toHex(entry.device) !== accepted.from) return null;
+    const b = asMap(entry.body, 'welcome body');
+    onlyKeys(b, ['to', 'accept', 'roster', 'secrets', 'stmts'], 'welcome body');
+    const to = asBytes(b.to, 'to', 32);
+    if (toHex(to) !== accepted.to || toHex(asBytes(b.accept, 'accept', 32)) !== accepted.accept) return null;
+    const entries = asArray(b.roster, 'roster', MAX_ROSTER_ENTRIES).map((e) => parseEntryValue(e));
+    const x = verifyRosterLog(entries);
+    const mine = toHex(me.deviceId);
     const meX = x.devices.get(mine);
-    if (!meX || x.removed.has(mine) || !ctEqual(meX.signKey, me.signKey) || !ctEqual(meX.agreeKey, me.agreeKey)) return null;
-    const signerX = x.devices.get(signer);
-    if (!signerX || x.removed.has(signer)) return null;
+    if (!ctEqual(x.setId, to) || !meX || x.removed.has(mine) || !ctEqual(meX.signKey, me.signKey) || !ctEqual(meX.agreeKey, me.agreeKey)) return null;
+    const from = x.devices.get(accepted.from);
+    if (!from || x.removed.has(accepted.from)) return null;
+    const sealedMap = asMap(b.secrets, 'secrets');
     const stmtMap = asMap(b.stmts, 'stmts');
-    const sealedMap = asMap(mineOffer, 'my offer');
     const secrets = new Map<number, Buffer>();
     const stmts = new Map<number, Buffer>();
     const creator = asMap(entries[0].body, 'add').signKey as Buffer;
@@ -189,17 +260,17 @@ export function readMoved(o: { entry: SignedEntry; me: DeviceIdentity; v: Roster
       const S = openSecret(me.agreeSecret, asBytes(sealedMap[g], 'sealed'), to, gen, entry.device, me.deviceId);
       const rawStmt = stmtMap[g];
       if (rawStmt !== undefined) {
-        // a statement that does not verify against its secret is dropped (the secret is kept for reading), exactly as a welcome's are
+        // a statement that does not verify against its secret is dropped (the secret is kept for reading), exactly as a pairing welcome's are
         try {
-          const s = parseStatement(asBytes(rawStmt, 'stmt'));
-          const mk = x.devices.get(toHex(s.minter));
-          if (mk && s.label === gen && verifyStatement(s, mk.signKey, to, creator) && secretMatches(s, S)) stmts.set(gen, asBytes(rawStmt, 'stmt'));
+          const st = parseStatement(asBytes(rawStmt, 'stmt'));
+          const mk = x.devices.get(toHex(st.minter));
+          if (mk && st.label === gen && verifyStatement(st, mk.signKey, to, creator) && secretMatches(st, S)) stmts.set(gen, asBytes(rawStmt, 'stmt'));
         } catch { /* benign: see above */ }
       }
       secrets.set(gen, S);
     }
     if (secrets.size === 0 || secrets.size > 256) return null;
-    return { entry: toHex(entry.id), from: entry.device, fromName: v.devices.get(signer)?.name ?? '', toSetId: to, roster: entries, secrets, stmts, devices: x.active().map((d) => ({ id: toHex(d.deviceId), name: d.name, platform: d.platform })) };
+    return { toSetId: to, roster: entries, secrets, stmts, from: entry.device };
   } catch (e) {
     if (e instanceof MeshCryptoError) return null;
     throw e;
@@ -208,7 +279,7 @@ export function readMoved(o: { entry: SignedEntry; me: DeviceIdentity; v: Roster
 
 // ---------------------------------------------------------------- the durable switch
 /** The steps of a switch in order, named so a test can stop the process between any two of them. */
-export const SWITCH_STEPS = ['feed-base', 'next-roster-written', 'next-keys-written', 'keys-committed', 'link-state-removed', 'relay-queue-written', 'reissue-written', 'roster-archived', 'roster-in-place'] as const;
+export const SWITCH_STEPS = ['feed-base', 'next-roster-written', 'plan-written', 'next-keys-written', 'keys-committed', 'link-state-removed', 'relay-queue-written', 'reissue-written', 'gateway-written', 'roster-archived', 'roster-in-place'] as const;
 export type SwitchStep = (typeof SWITCH_STEPS)[number];
 
 export interface SwitchMaterial {
@@ -220,6 +291,8 @@ export interface SwitchMaterial {
   tellRelay: string[];
   /** Removals this device signed in the old set whose targets are members of the new one: signed again in the new set. */
   reissue: string[];
+  /** The joining device keeps a small gateway into its OLD set until every listed companion has answered (see service.ts): the `moved` entry's id and the listed devices. */
+  gateway?: { listed: string[]; moved: string };
   /** 'joiner' paired with the other set and owes its companions the news; 'companion' only follows. */
   role: 'joiner' | 'companion';
 }
@@ -253,7 +326,7 @@ export class SetSwitch {
     return liveSetId && nextSet.equals(liveSetId) ? 'committed' : 'partial';
   }
   /** Step 1: write everything for the new set beside the live files. The device is unchanged until commit(). */
-  async prepare(cur: MeshKeys, m: SwitchMaterial, feedSetId: Buffer | null): Promise<void> {
+  async prepare(cur: MeshKeys, m: SwitchMaterial, feedSetId: Buffer | null, moved: SignedEntry | null = null): Promise<void> {
     await ensureDir(this.next);
     await fs.promises.rm(path.join(this.next, 'building'), { recursive: true, force: true });
     if (feedSetId) { await writeFeedBase(this.o.dir, feedSetId); }
@@ -262,6 +335,14 @@ export class SetSwitch {
     await r.load();
     for (const e of m.roster) await r.append(e); // each entry verified and fsynced
     this.step('next-roster-written');
+    // WHY the plan is written BEFORE the keys move into place (security review finding 6): moving the keys is what makes the folder "prepared", and a kill between the two used to leave a prepared
+    // folder with no plan (nobody would then tell the relay about the admitted devices). Now "prepared" always has its plan.
+    await writeFileDurable(path.join(this.next, 'plan.json'), Buffer.from(JSON.stringify({ tellRelay: m.tellRelay, reissue: m.reissue, role: m.role, gateway: m.gateway ?? null })), 0o600);
+    // the `moved` entry, signed now and kept: a restart after a kill delivers exactly this entry (no second one with another id)
+    if (moved) await writeFileDurable(path.join(this.next, 'moved.bin'), encodeEntry(moved), 0o600);
+    // the old set's keys, kept for the gateway (only a joining device with companions keeps one)
+    if (m.gateway) { const old = await readFileIfExists(path.join(this.o.dir, 'keys.bin')); if (old) await writeFileDurable(path.join(this.next, 'old-keys.bin'), old, 0o600); }
+    this.step('plan-written');
     // WHY built in a side folder and moved in whole: a keys file with a generated identity and no secrets must never exist under the name that means "prepared"
     const side = path.join(this.next, 'building');
     const ks = new MeshKeyStore(side, this.o.sealer);
@@ -269,7 +350,6 @@ export class SetSwitch {
     await fs.promises.rename(path.join(side, 'keys.bin'), path.join(this.next, 'keys.bin'));
     await syncDir(this.next);
     await fs.promises.rm(side, { recursive: true, force: true });
-    await writeFileDurable(path.join(this.next, 'plan.json'), Buffer.from(JSON.stringify({ tellRelay: m.tellRelay, reissue: m.reissue, role: m.role })), 0o600);
     this.step('next-keys-written');
   }
   /** Step 2: the commit, then finish moving files (also what a restart runs for a 'committed' folder). */
@@ -281,7 +361,7 @@ export class SetSwitch {
   /** Idempotent: every step can run again after a kill. */
   async finish(): Promise<void> {
     const dir = this.o.dir;
-    const plan = JSON.parse((await readFileIfExists(path.join(this.next, 'plan.json')))?.toString('utf8') ?? '{"tellRelay":[],"reissue":[]}') as { tellRelay: string[]; reissue: string[] };
+    const plan = await this.loadPlan();
     // the old set's read positions mean nothing in the new room
     await fs.promises.rm(path.join(dir, 'link-state.bin'), { force: true });
     this.step('link-state-removed');
@@ -291,16 +371,28 @@ export class SetSwitch {
     this.step('relay-queue-written');
     if (plan.reissue.length > 0) await writeFileDurable(path.join(dir, 'reissue-removals.json'), Buffer.from(JSON.stringify(plan.reissue)), 0o600);
     this.step('reissue-written');
+    // the joining device's gateway into its old set: the old keys and (below) the old roster become a small folder of their own, started by the service
+    let gwDir: string | null = null;
+    if (plan.gateway) {
+      const oldRosterFile = path.join(dir, 'roster.log');
+      const oldSet = await this.oldSetHex(oldRosterFile);
+      if (oldSet) {
+        gwDir = path.join(dir, 'sets', oldSet, 'ud', 'mesh');
+        await ensureDir(gwDir);
+        if (await readFileIfExists(path.join(this.next, 'old-keys.bin'))) { await fs.promises.rename(path.join(this.next, 'old-keys.bin'), path.join(gwDir, 'keys.bin')); await syncDir(gwDir); }
+        const gj = path.join(dir, 'sets', oldSet, 'gateway.json');
+        if (!(await readFileIfExists(gj))) await writeFileDurable(gj, Buffer.from(JSON.stringify({ listed: plan.gateway.listed, moved: plan.gateway.moved, welcomed: [], declined: [], at: this.o.now() })), 0o600);
+      }
+    }
+    this.step('gateway-written');
     const live = path.join(dir, 'roster.log');
     const nextRoster = path.join(this.next, 'roster.log');
     if (await readFileIfExists(nextRoster)) {
       // the old log goes to sets/<id>/ (only when it IS the old one: after the first rename a rerun finds none)
       const old = await readFileIfExists(live);
       if (old) {
-        const r = new RosterStore(dir, this.o.now);
-        await r.load();
-        const oldSet = r.size > 0 ? toHex(setIdFor(asMap(r.entries[0].body, 'add').signKey as Buffer)) : 'unknown';
-        const arch = path.join(dir, 'sets', oldSet);
+        const oldSet = (await this.oldSetHex(live)) ?? 'unknown';
+        const arch = gwDir ?? path.join(dir, 'sets', oldSet);
         await ensureDir(arch);
         await fs.promises.rename(live, path.join(arch, 'roster.log'));
         await syncDir(dir);
@@ -312,13 +404,33 @@ export class SetSwitch {
     }
     await fs.promises.rm(this.next, { recursive: true, force: true });
   }
+  /** The set id (hex) of the roster log in `file`, or null when there is none. */
+  private async oldSetHex(file: string): Promise<string | null> {
+    if (!(await readFileIfExists(file))) return null;
+    const r = new RosterStore(path.dirname(file), this.o.now);
+    await r.load();
+    return r.size > 0 ? toHex(setIdFor(asMap(r.entries[0].body, 'add').signKey as Buffer)) : null;
+  }
   /** Remove an unfinished preparation (the merge did not happen). */
   async discard(): Promise<void> { await fs.promises.rm(this.next, { recursive: true, force: true }); }
-  /** Which part this device plays in the prepared switch. */
-  async preparedRole(): Promise<'joiner' | 'companion'> {
+  /** The plan of the prepared switch. WHY the fallback: the plan is written BEFORE the keys move now, so a prepared folder always has one; but if it is ever missing or unreadable, the part this device plays and the
+   *  devices it owes an answer to are worked out again from what the folder does hold (the `moved` entry kept beside the keys), never guessed as "nothing to do". */
+  private async loadPlan(): Promise<{ tellRelay: string[]; reissue: string[]; role: 'joiner' | 'companion'; gateway?: { listed: string[]; moved: string } | null }> {
     const raw = await readFileIfExists(path.join(this.next, 'plan.json'));
-    try { return (JSON.parse(raw?.toString('utf8') ?? '{}') as { role?: string }).role === 'companion' ? 'companion' : 'joiner'; } catch { return 'joiner'; }
+    if (raw) {
+      try {
+        const j = JSON.parse(raw.toString('utf8')) as { tellRelay?: string[]; reissue?: string[]; role?: string; gateway?: { listed: string[]; moved: string } | null };
+        return { tellRelay: j.tellRelay ?? [], reissue: j.reissue ?? [], role: j.role === 'companion' ? 'companion' : 'joiner', gateway: j.gateway ?? null };
+      } catch (cause) { reportFailure({ what: 'read the plan of a device-set switch (it is worked out again from the prepared folder)', cause, where: 'mesh.join' }); }
+    }
+    const moved = await readFileIfExists(path.join(this.next, 'moved.bin'));
+    if (!moved) return { tellRelay: [], reissue: [], role: 'companion', gateway: null };
+    const e = parseEntry(moved);
+    const list = asArray((asMap(e.body, 'moved body') as { list: CborValue }).list, 'list', 16).map((i) => toHex(asBytes(i, 'id', 16)));
+    return { tellRelay: [], reissue: [], role: 'joiner', gateway: list.length > 0 ? { listed: list, moved: toHex(e.id) } : null };
   }
+  /** Which part this device plays in the prepared switch. */
+  async preparedRole(): Promise<'joiner' | 'companion'> { return (await this.loadPlan()).role; }
   /** The prepared keys' set id (what the device will be a member of once it commits), or null. */
   async preparedKeys(): Promise<MeshKeys | null> { return new MeshKeyStore(this.next, this.o.sealer).load(); }
 }

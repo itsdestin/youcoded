@@ -38,7 +38,8 @@ import { encodeStatement, signStatement } from './crypto/generation';
 import { DeviceCore, GenBook, type Out } from './device-core';
 import { deviceIdFor, setIdFor, type DeviceIdentity } from './crypto/identity';
 import { deriveRootId } from './replicator/directory';
-import { makeGenesisEntry, makeRemoveEntry, makeRenameEntry, parseEntry, encodeEntry, seenForNextEntry, type SignedEntry } from './crypto/roster';
+import { makeAddEntry, makeGenesisEntry, makeRemoveEntry, makeRenameEntry, parseEntry, encodeEntry, seenForNextEntry, signEntry, type RosterDevice, type SignedEntry } from './crypto/roster';
+import type { CborValue } from './crypto/cbor';
 import { MeshCryptoError } from './crypto/errors';
 import { JoinFlow } from './join-flow';
 import { JoinRefused, legacySetIds, readFeedBase, writeFeedBase, type SwitchStep } from './join-sets';
@@ -116,8 +117,10 @@ export interface MeshServiceOptions {
   files?: { env: NodeJS.ProcessEnv };
   /** Two device sets joining (join-sets.ts): what this device holds, shown on both screens ("212 chats, 4 projects"). Omitted: chats are counted from the store when it runs, projects are unknown. */
   holdings?: () => Promise<HoldingCounts>;
-  /** What a device of an abandoned set does when its companion joined another set: 'auto' (default: it follows, no action) or 'ask' (it waits for pendingMove()/decideMove(), the design's "may refuse"). */
+  /** What a device of an abandoned set does when a companion of it joined another set: 'ask' (the default and the only product behaviour: it waits for pendingMove()/decideMove()) or 'auto' (it says yes by itself: TESTS ONLY). */
   moveConsent?: 'auto' | 'ask';
+  /** Called after every change to this device's roster has been worked through (the gateway's owner listens: join-flow.ts). */
+  onRosterChange?: () => void;
   /** TEST SEAM: called before each durable step of a set switch; a test throws to play a kill between two steps. Never set by the app. */
   joinCrash?: (step: SwitchStep) => void;
   /** The same-wifi direct path (mesh/direct). Passed ONLY by boot-hook.ts in test mode; the fence inside startDirect() still needs `env.YOUCODED_MESH_DIRECT === '1'`, so nothing opens a socket otherwise. */
@@ -167,6 +170,10 @@ export interface MeshStatus {
   /** Pairings this device hosted whose new device has not been seen on the relay yet. */
   unconfirmedJoins: string[];
   rosterGaps: number;
+  /** Joining two sets: set when a genuine move of this device's old set did not list this device (it was added after the two people looked at the lists). Null otherwise. */
+  leftInOldSet: { by: string; toSet: string } | null;
+  /** Joining two sets: `moved` entries of this device's set that this device read and refused because they did not check out. */
+  ignoredMoves: number;
   /** How many doorbells the relay has rung on this device (each makes the link fetch). The rig asserts catch-up is bell-driven. */
   doorbells: number;
 }
@@ -195,6 +202,8 @@ export class MeshService {
   #holdings: HoldingCounts | null = null;
   /** The joiner's own merge declaration was sent: this pairing is a join of two sets. */
   #merging = false;
+  /** The roster this device sent in its hello when it began a join: exactly what the host's person approved (the companions are these devices and no others). */
+  #declared: SignedEntry[] = [];
   #sync: RelaySyncState;
   #draining = false;
   /** Roster changes between "queued for the relay" and "written to the log" (see drainRelay). */
@@ -256,17 +265,21 @@ export class MeshService {
     this.#join = new JoinFlow({
       dir: this.dir, sealer: o.sealer, keys: this.keys, roster: this.roster,
       identity: () => this.#k.identity,
-      held: () => new Map([...this.#book.held].map(([l, h]) => [l, { secret: h.secret, stmt: h.stmt ? encodeStatement(h.stmt) : null }])),
+      setId: () => this.#k.setId,
       now: () => this.now(), log: (e, f) => this.o.log(e, f),
       persist: () => this.persistBook(),
       // WHY not optional and not wide: the news must reach the companions (a frame that is dropped when no secret is usable yet would lose it) and a removed device must not read it
       publish: async (entries) => { const l = this.#link; if (!l) throw new Error('not connected'); await l.sendDurable({ group: GROUP_ROSTER, kind: KIND_ROSTER, body: rosterBody(entries), wide: false, optional: false }); },
       quiesce: async () => { this.#switching = true; this.#stopped = true; await this.shutdownLive(); },
+      signAndPublish: (kind, body) => this.signAndPublish(kind, body),
+      admitCompanion: (dev) => this.admitCompanion(dev),
+      startGateway: (ud) => this.startGateway(ud),
       restartLive: () => this.restartLive(),
       removeDevice: (hex) => this.removeDevice(hex),
-      later: (fn, ms) => { const t = setTimeout(() => { if (!this.#stopped) fn(); }, ms); t.unref?.(); },
+      later: (fn, ms) => { const t = setTimeout(() => { if (!this.#stopped || this.#switching) fn(); }, ms); t.unref?.(); },
       crash: o.joinCrash,
-    }, { consent: o.moveConsent ?? 'auto' });
+    // WHY 'ask' by default (the owner's decision): a device is never moved into another set because another device said so; its person is asked. 'auto' exists for tests only.
+    }, { consent: o.moveConsent ?? 'ask' });
   }
 
   /** Create the folder, load (or, on first enable, create) the identity, load the roster, and go live if already in a set. */
@@ -285,6 +298,7 @@ export class MeshService {
       // a merge this device had decided but not yet delivered to its companions is finished; removals to repeat after a move are repeated
       if (found === 'prepared') this.bg('finish joining two device sets (it is tried again after a restart)', this.#join.resumePrepared());
       this.bg('repeat device removals in the new device set', this.#join.reissueRemovals());
+      this.bg('start the gateways into old device sets that still wait for an answer', this.#join.startGateways());
     }
   }
   async stop(): Promise<void> {
@@ -306,6 +320,7 @@ export class MeshService {
     this.#relay?.stop();
     this.closeHostMeeting();
     this.#joinMeeting?.close();
+    await this.#join.stopGateways();
     // WHY wait: a save already in flight must finish before stop() returns, so nothing writes into this folder after the caller moves on (a restart on the same folder, or a test removing it).
     await this.#afterChain;
     await this.#sync.idle();
@@ -338,6 +353,7 @@ export class MeshService {
     await this.activate();
     this.o.log('switched-set', { setId: toHex(this.#k.setId as Buffer).slice(0, 8) });
     this.bg('repeat device removals in the new device set', this.#join.reissueRemovals());
+    this.bg('start the gateways into old device sets that still wait for an answer', this.#join.startGateways());
   }
 
   inSet(): boolean {
@@ -459,6 +475,7 @@ export class MeshService {
       }
       this.#link?.retryPending();
       this.#link?.kick();
+      this.o.onRosterChange?.();
     };
     const p = this.#afterChain.then(run, run);
     this.#afterChain = p.catch(() => undefined); /* benign: p itself is returned, so its caller gets the failure; this copy only keeps one failed step from blocking the chain */
@@ -919,6 +936,8 @@ export class MeshService {
   async openPairingViaRelay(): Promise<{ code: string; meeting: string }> {
     if (!this.inSet()) throw new Error('not in a set');
     if (!this.#relay || this.#relay.state !== 'ready') throw new Error('relay not connected');
+    // WHY (crossing joins, security review finding 5): a device that is joining another set does not also take in a join; the two would each add the other and neither could ever finish
+    if (this.#joiner || this.#merging) throw new JoinRefused('joining-another');
     this.closeHostMeeting();
     await this.refreshHoldings();
     const host = this.makeHost();
@@ -952,6 +971,8 @@ export class MeshService {
     await client.connect();
     return { code: newTypedCode(inv.code, meetingPart).display, meeting: id };
   }
+  /** Close this device's open invitation (the person changed their mind; also what frees a device to join another set instead). */
+  closeInvite(): void { this.closeHostMeeting(); }
   private closeHostMeeting(): void {
     const hm = this.#hostMeeting;
     if (!hm) return;
@@ -993,11 +1014,13 @@ export class MeshService {
 
   /** Joiner: begin pairing with a typed code. Returns the first message for the pipe. A device that is already in a set (even a set of one) joins the host's set: its own set's roster goes to the host in the sealed hello (join-sets.ts). */
   joinStart(invite: { room: Buffer; code: string }): Buffer {
+    if (this.inSet() && (this.#hostMeeting || this.#host?.prompt)) throw new JoinRefused('hosting-invite');
     const merge = this.inSet() ? { roster: [...this.roster.entries], counts: this.#holdings } : undefined;
     // WHY refused here: a device its own set has removed must not use someone else's pairing to look like a member of anything
     // (a relay that refuses this device while its own list still shows it is how a removed device finds out: that is a reason to refuse too, loudly)
     if (merge && (this.#removed || this.#relayRefusesMe || this.roster.isRemoved(this.id.deviceId))) throw new JoinRefused('removed-device');
     this.#merging = !!merge;
+    this.#declared = merge ? merge.roster : [];
     this.#joiner = { j: new PairingJoiner(this.id, invite, { name: this.o.deviceName, platform: this.o.platform }, merge), identity: this.id };
     return this.#joiner.j.start();
   }
@@ -1011,7 +1034,7 @@ export class MeshService {
       if (this.#merging) {
         // TWO SETS JOINING: nothing is adopted the ordinary way. The merge is made durable (prepared) here; delivering the news to the companions and committing follow in the background.
         let handle: ReturnType<JoinFlow['adoptWelcome']>;
-        try { handle = this.#join.adoptWelcome(res); await handle.prepared; }
+        try { handle = this.#join.adoptWelcome(res, this.#declared); await handle.prepared; }
         catch (e) {
           if (e instanceof JoinRefused) { this.#joiner = null; this.#merging = false; return { out, stage: 'failed', sas: res.sas, done: false, failed: `join-refused:${e.why}` }; }
           throw e;
@@ -1056,6 +1079,8 @@ export class MeshService {
    */
   async joinWithCode(typed: string): Promise<void> {
     if (!this.o.relayUrl) throw new Error('no relay configured');
+    // WHY (crossing joins): a device that holds an open invitation for another device does not also join one (see openPairingViaRelay); the person closes one of the two
+    if (this.inSet() && this.#hostMeeting) throw new JoinRefused('hosting-invite');
     const { meetingPart, secret } = parseTypedCode(typed);
     // a device already in a set joins the host's set (two sets joining) and keeps its identity: that identity IS its membership of its own set
     if (!this.inSet()) await this.freshIdentityForRetry();
@@ -1110,6 +1135,82 @@ export class MeshService {
     if (!this.#link) throw new Error('not connected to a set');
     // line: true marks a chat line for the relay (30-day keep, may be released under pressure); roster frames are control data and are not marked.
     return this.#link.sendDurable({ group: GROUP_TEST_NOTE, kind: KIND_NOTE, body: noteBody(text), to: to ? Buffer.from(to, 'hex') : undefined, line: true });
+  }
+
+  // ---------------------------------------------------------------- joining two sets: the pieces the join flow asks of this service (join-flow.ts)
+  /** Sign an entry of any kind in THIS device's set and publish it to the members; resolves once the relay (or carrier) holds it. */
+  signAndPublish(kind: string, body: CborValue): Promise<SignedEntry> {
+    return this.serial(async () => {
+      const l = this.#link;
+      if (!l) throw new Error('not connected');
+      const e = signEntry(this.id, { kind, body, seen: seenForNextEntry(this.roster.entries, this.id.deviceId), at: this.now() });
+      await this.roster.append(e);
+      // WHY not optional and not wide: the answer must arrive, and a removed device must not read it
+      await l.sendDurable({ group: GROUP_ROSTER, kind: KIND_ROSTER, body: rosterBody([e]), wide: false, optional: false });
+      return e;
+    });
+  }
+  /** Admit a device of an old set that said yes (joining two sets): sign its `add` (the relay is told through the ordinary durable queue), and return what its welcome holds. The caller has already checked, in the OLD set's roster, that the device is still a member there. */
+  admitCompanion(dev: RosterDevice): Promise<{ roster: SignedEntry[]; secrets: Map<number, Buffer>; stmts: Map<number, Buffer> }> {
+    return this.serial(async () => {
+      if (!this.#link || !this.#core) throw new Error('not in a set');
+      if (this.roster.isRemoved(dev.deviceId)) throw new Error('this device was removed from the set');
+      if (!this.roster.activeDevices().some((d) => d.deviceId.equals(dev.deviceId))) {
+        // a key this set has seen but does not list as a member is a removed one (or a void admission): never added again
+        if (this.roster.knownSignKeyFor(dev.deviceId)) throw new Error('this set already knows this device and does not list it');
+        const entry = makeAddEntry(this.id, { name: dev.name, platform: dev.platform, signKey: dev.signKey, agreeKey: dev.agreeKey }, seenForNextEntry(this.roster.entries, this.id.deviceId), this.now());
+        const id = toHex(entry.id);
+        this.#queueingEntry++;
+        try { await this.#sync.enqueue(id); await this.roster.append(entry); } finally { this.#queueingEntry--; }
+        this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay());
+        void this.publishRoster([entry]).catch((cause) => reportFailure({ what: 'send the updated device list to the other devices (it is offered again with the next change)', cause, where: 'mesh.roster' }));
+      }
+      await this.persistBook();
+      const secrets = new Map<number, Buffer>(); const stmts = new Map<number, Buffer>();
+      for (const [l, h] of this.#book.held) { secrets.set(l, h.secret); if (h.stmt) stmts.set(l, encodeStatement(h.stmt)); }
+      this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true));
+      return { roster: [...this.roster.entries], secrets, stmts };
+    });
+  }
+  /** Start a gateway into an old set: a small service on the old set's relay room, from the folder `ud` (old keys and old roster). Null when there is no relay to reach it by. */
+  async startGateway(ud: string): Promise<{ roster: RosterStore; signAndPublish(kind: string, body: CborValue): Promise<SignedEntry>; stop(): Promise<void> } | null> {
+    if (!this.o.relayUrl) return null;
+    const setHex = path.basename(path.dirname(ud));
+    const gw = new MeshService({
+      userData: ud, sealer: this.o.sealer, testMode: this.o.testMode, relayUrl: this.o.relayUrl, deviceName: this.o.deviceName, platform: this.o.platform,
+      log: (e, f) => this.o.log(`gateway-${e}`, f), now: this.o.now, relayBaseDelayMs: this.o.relayBaseDelayMs, genTakeoverMs: this.o.genTakeoverMs, headsEveryMs: this.o.headsEveryMs, removeWaitMs: this.o.removeWaitMs, relayRetryMs: this.o.relayRetryMs,
+      ...(this.o.clock ? { clock: this.o.clock } : {}), moveConsent: 'ask',
+      onRosterChange: () => this.#join.gatewayChanged(setHex),
+    });
+    await gw.start();
+    if (!gw.inSet()) { await gw.stop(); return null; }
+    return { roster: gw.roster, signAndPublish: (k, b) => gw.signAndPublish(k, b), stop: () => gw.stop() };
+  }
+  /** Devices that are new to this one, as "X was added by Y" rows (data only, no wording): every device the roster lists as added by another device that this device has not yet been shown. */
+  async newDeviceNotices(): Promise<Array<{ device: string; name: string; addedBy: string }>> {
+    const file = path.join(this.dir, 'devices-shown.json');
+    let shown: string[] = [];
+    try { const raw = await readFileIfExists(file); if (raw) shown = (JSON.parse(raw.toString('utf8')) as unknown[]).filter((x): x is string => typeof x === 'string'); } catch (cause) { reportFailure({ what: 'read which devices this device has been told about (it lists them again)', cause, where: 'mesh.service' }); }
+    const v = this.roster.verified;
+    if (!v) return [];
+    const self = toHex(this.id.deviceId);
+    const out: Array<{ device: string; name: string; addedBy: string }> = [];
+    for (const e of this.roster.entries) {
+      if (e.kind !== 'add' || v.facts.get(toHex(e.id))?.void) continue;
+      const key = (e.body as { signKey?: Uint8Array }).signKey;
+      if (!key) continue;
+      const dev = toHex(deviceIdFor(key));
+      if (dev === toHex(e.device) || dev === self || shown.includes(dev) || out.some((o) => o.device === dev)) continue;
+      out.push({ device: dev, name: v.devices.get(dev)?.name ?? dev.slice(0, 8), addedBy: v.devices.get(toHex(e.device))?.name ?? toHex(e.device).slice(0, 8) });
+    }
+    return out;
+  }
+  /** The device has shown these rows to its person: they are not listed again. */
+  async ackDeviceNotices(devices: string[]): Promise<void> {
+    const file = path.join(this.dir, 'devices-shown.json');
+    let shown: string[] = [];
+    try { const raw = await readFileIfExists(file); if (raw) shown = (JSON.parse(raw.toString('utf8')) as unknown[]).filter((x): x is string => typeof x === 'string'); } catch (cause) { reportFailure({ what: 'read which devices this device has been told about (it lists them again)', cause, where: 'mesh.service' }); }
+    await writeFileDurable(file, Buffer.from(JSON.stringify([...new Set([...shown, ...devices])])), 0o600);
   }
 
   /** Run roster operations one at a time (two removals at once would race on the generation number and on the log heads). */
@@ -1232,6 +1333,8 @@ export class MeshService {
       unconfirmedJoins: this.#sync.joins.map((j) => j.dev),
       rosterGaps: this.#rosterGaps,
       doorbells: this.#doorbells,
+      leftInOldSet: this.#join.leftBehind(),
+      ignoredMoves: this.#join.ignoredMoves(),
     };
   }
 }

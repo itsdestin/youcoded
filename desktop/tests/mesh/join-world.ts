@@ -35,6 +35,8 @@ export class JoinWorld {
       userData: dir, sealer: insecureTestSealer({ testMode: true }), testMode: true, relayUrl: this.relay.url, deviceName: name, platform: 'linux',
       log: (e, f) => this.logs.push(`${name} ${e} ${JSON.stringify(f ?? {})}`), relayBaseDelayMs: 20, genTakeoverMs: 150, headsEveryMs: 600, removeWaitMs: 3000, relayRetryMs: 100,
       replicator: true, chatRoots: [{ runtime: 'claude-code', dir: claudeDir }], feedWatch: false, feedScanMs: 3_600_000,
+      // a companion says yes by itself in these tests unless a test asks otherwise ('ask' is the product behaviour; 'auto' is a test option only)
+      moveConsent: 'auto',
       ...(this.extra.get(name) ?? {}),
     });
     await svc.start();

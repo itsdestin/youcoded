@@ -46,6 +46,7 @@ import { fingerprintFor, deviceIdFor, INSPECT_CUSTOM, requireAgreeKey, signWith,
 import { openSecret, sealSecretTo } from './keygen';
 import { SET_SECRET_LENGTH } from './keys';
 import { MAX_ROSTER_ENTRIES, entryToValue, makeAddEntry, parseEntryValue, sanitizeDeviceName, sanitizePlatform, seenForNextEntry, verifyRosterLog, type RosterDevice, type RosterVerifier, type SignedEntry } from './roster';
+import { signApproval, verifyApproval } from './join-approval';
 import { MAX_ADMISSIONS_PER_SIGNER, MAX_KNOWN_KEYS, MAX_SET_DEVICES } from './limits';
 
 // ---- product-format constants. The final code format is a PENDING product choice: change here only. ----
@@ -227,6 +228,8 @@ export interface MergeOffer {
   counts: HoldingCounts | null;
   /** How many devices the merged set will have. */
   total: number;
+  /** The host's signed approval of exactly this join (crypto/join-approval.ts); checked against the welcome and carried by the `moved` entry. */
+  approval: Buffer;
 }
 export interface MergeDeclaration {
   /** The joining device's own roster log (its set), so the host can read who comes along. */
@@ -565,11 +568,13 @@ export class Existing {
         const x = verifyRosterLog(this.#state.roster);
         const companions = p.merge.v.active().filter((d) => !d.deviceId.equals(deviceIdFor(p.signKey)));
         const meActive = x.active().some((d) => d.deviceId.equals(deviceIdFor(p.signKey)));
-        const offer: MergeOffer = { setId: toHex(this.#state.setId), devices: this.#o.testHooks?.lieInOffer ?? summarize(x), counts: this.#o.hostCounts?.() ?? null, total: x.active().length + companions.length + (meActive ? 0 : 1) };
+        // WHY signed HERE (the host's person just said yes): the approval names the joining device's declared companions and this set's devices, so every later step can check it was this list
+        const approval = signApproval(this.#id, { hostSet: Buffer.from(this.#state.setId), joinerSet: p.merge.v.setId, joiner: deviceIdFor(p.signKey), companions: companions.map((d) => d.deviceId), hostDevices: x.active().map((d) => d.deviceId), at: this.#now() });
+        const offer: MergeOffer = { setId: toHex(this.#state.setId), devices: this.#o.testHooks?.lieInOffer ?? summarize(x), counts: this.#o.hostCounts?.() ?? null, total: x.active().length + companions.length + (meActive ? 0 : 1), approval };
         c.stage = 'await-agree';
         p.deadline = this.#now() + PROMPT_LIFETIME_MS; // a fresh window: the second person needs time to read both lists
         this.events.push('offer-sent');
-        return [msg('offer', { ct: seal(c.k.kEN, c.sid, 'E2N', 1, { setId: Buffer.from(this.#state.setId), devices: summariesValue(offer.devices), counts: countsValue(offer.counts), total: offer.total }) })];
+        return [msg('offer', { ct: seal(c.k.kEN, c.sid, 'E2N', 1, { setId: Buffer.from(this.#state.setId), devices: summariesValue(offer.devices), counts: countsValue(offer.counts), total: offer.total, approval: offer.approval }) })];
       } catch (e) {
         this.#conns.delete(conn);
         if (e instanceof MeshCryptoError) return [msg('closed')];
@@ -637,7 +642,8 @@ export class PairingSuccess {
   /** Matching number to show; compare with the existing device's screen. */
   readonly sas: string;
   readonly #secrets: Map<number, Buffer>;
-  constructor(o: { setId: Buffer; secrets: Map<number, Buffer>; stmts?: Map<number, Buffer>; roster: SignedEntry[]; devices: Map<string, RosterDevice>; existing: { signKey: Buffer; agreeKey: Buffer; deviceId: Buffer }; sas: string }) {
+  constructor(o: { setId: Buffer; secrets: Map<number, Buffer>; stmts?: Map<number, Buffer>; roster: SignedEntry[]; devices: Map<string, RosterDevice>; existing: { signKey: Buffer; agreeKey: Buffer; deviceId: Buffer }; sas: string; approval?: Buffer }) {
+    this.approval = o.approval;
     this.setId = o.setId;
     this.roster = o.roster;
     this.devices = o.devices;
@@ -646,6 +652,8 @@ export class PairingSuccess {
     this.#secrets = o.secrets;
     this.stmts = o.stmts ?? new Map();
   }
+  /** Joining two sets: the host's signed approval of this join (checked against the welcome and the declared roster). */
+  readonly approval?: Buffer;
   /** generation -> signed statement, as the host held it (public data; checked by the device layer). */
   readonly stmts: Map<number, Buffer>;
   /** generation -> set secret. SECRET. */
@@ -785,8 +793,8 @@ export class NewDevice {
     if (t === 'offer' && this.stage === 'await-offer' && this.#k && this.#merge) {
       onlyKeys(m, ['t', 'ct'], 'offer');
       const o = asMap(open(this.#k.kEN, this.#sid, 'E2N', 1, asBytes(m.ct, 'ct')), 'offer body');
-      onlyKeys(o, ['setId', 'devices', 'counts', 'total'], 'offer body');
-      this.#offer = { setId: toHex(asBytes(o.setId, 'setId', 32)), devices: readSummaries(o.devices), counts: readCounts(o.counts), total: asUint(o.total, 'total', 1e6) };
+      onlyKeys(o, ['setId', 'devices', 'counts', 'total', 'approval'], 'offer body');
+      this.#offer = { setId: toHex(asBytes(o.setId, 'setId', 32)), devices: readSummaries(o.devices), counts: readCounts(o.counts), total: asUint(o.total, 'total', 1e6), approval: asBytes(o.approval, 'approval') };
       this.stage = 'await-agree'; // waits for THIS device's person: agree(true | false)
       return [];
     }
@@ -816,6 +824,7 @@ export class NewDevice {
     const eId = deviceIdFor(e.signKey);
     const eDev = verified.devices.get(toHex(eId));
     if (!eDev || !ctEqual(eDev.agreeKey, e.agreeKey)) return this.failWith('existing device not in roster');
+    let approval: Buffer | undefined;
     const me = verified.devices.get(toHex(this.#id.deviceId));
     if (!me || !ctEqual(me.signKey, this.#id.signKey) || !ctEqual(me.agreeKey, this.#id.agreeKey)) return this.failWith('roster does not contain me');
     if (this.#merge) {
@@ -827,6 +836,13 @@ export class NewDevice {
       const got = new Set(summarize(verified).map((d) => d.id));
       got.delete(toHex(this.#id.deviceId));
       if (!this.#offer || toHex(setId) !== this.#offer.setId || got.size !== offered.size || [...got].some((g) => !offered.has(g))) return this.failWith('welcome does not match offer');
+      // WHY (late companion): the approval must be signed by the device that welcomed us and name EXACTLY the companions this device declared and its own set; whatever else is
+      // in the old set by now is not brought (join-sets.ts planJoin).
+      const ap = verifyApproval(this.#offer.approval, e.signKey);
+      const old = verifyRosterLog(this.#merge.roster);
+      const declared = old.active().filter((d) => !d.deviceId.equals(this.#id.deviceId)).map((d) => d.deviceId).sort((a, b) => Buffer.compare(a, b));
+      if (!ap || !ctEqual(ap.hostSet, setId) || !ctEqual(ap.joinerSet, old.setId) || !ctEqual(ap.joiner, this.#id.deviceId) || ap.companions.length !== declared.length || ap.companions.some((c, i) => !ctEqual(c, declared[i]))) return this.failWith('approval does not match what this device declared');
+      approval = this.#offer.approval;
     }
     const sealed = asMap(w.secrets, 'secrets');
     const gens = Object.keys(sealed);
@@ -842,7 +858,7 @@ export class NewDevice {
     const stmts = new Map<number, Buffer>();
     if (w.stmts !== undefined) for (const [g, m] of Object.entries(asMap(w.stmts, 'stmts'))) stmts.set(asUint(Number(g), 'gen', 0xffffffff), asBytes(m, 'stmt'));
     this.stage = 'done';
-    this.result = new PairingSuccess({ setId, secrets, stmts, roster: entries, devices: verified.devices, existing: { ...e, deviceId: eId }, sas: this.#sas as string });
+    this.result = new PairingSuccess({ setId, secrets, stmts, roster: entries, devices: verified.devices, existing: { ...e, deviceId: eId }, sas: this.#sas as string, approval });
     return [];
   }
   /** The matching number, available once E's nonce has been revealed and checked against its commitment. */
