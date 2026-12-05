@@ -25,6 +25,9 @@ export interface MeshBootInput {
 /** Methods are called on the original object (a plain spread would lose `this`). */
 const hostBound = (s: SafeStorageLike): SafeStorageLike => ({ isEncryptionAvailable: () => s.isEncryptionAvailable(), encryptString: (v) => s.encryptString(v), decryptString: (v) => s.decryptString(v) });
 export interface MeshHandle { stop(): Promise<void> }
+/** The super-host launcher (headless/superhost-main.ts) sets these two; nobody else does. Both stay behind the Mesh switch and, today, behind test mode (no chat store otherwise). */
+const KEEPER_ENV = 'YOUCODED_MESH_KEEPER';
+const SUPERHOST_SOCKET_ENV = 'YOUCODED_SUPERHOST_SOCKET';
 
 export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle | null> {
   const sw = await meshSwitch({ userData: i.userData, packaged: i.packaged });
@@ -64,6 +67,9 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
       direct: sw.testMode ? { env: process.env } : undefined,
       // Project files over the mesh: test mode only, and still needs YOUCODED_MESH_FILES=1 (service.ts fence).
       files: sw.testMode ? { env: process.env } : undefined,
+      // Super-host role (design 2.5): explicit, default off. The service itself refuses it without the chat store.
+      keeper: process.env[KEEPER_ENV] === '1',
+      keeperPath: process.env.YOUCODED_MESH_KEEPER_PATH === '1', // an ordinary device that should speak the super-host path (a keeper always does)
       feedScanMs: sw.testMode && process.env.YOUCODED_MESH_FEED_SCAN_MS ? Number(process.env.YOUCODED_MESH_FEED_SCAN_MS) : undefined,
     });
     await svc.start();
@@ -73,7 +79,11 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
     // control token would otherwise sit in front of any program the assistant runs. Test mode only; a no-op otherwise.
     delete process.env.YOUCODED_MESH_TEST_TOKEN;
     if (sw.testMode && token && token.length >= 32) control = await (await import('./test-control')).startTestControl(svc, token);
-    return { stop: async () => { await control?.close(); await svc.stop(); } };
+    // The super-host's local control socket (pairing without a screen). WHY here: this is where the live service is, and headless-boot.ts keeps no handle to it.
+    const sockPath = process.env[SUPERHOST_SOCKET_ENV];
+    let superControl: { close(): Promise<void> } | null = null;
+    if (sockPath && process.env[KEEPER_ENV] === '1') superControl = await (await import('../headless/superhost-control')).startControlSocket(svc, sockPath);
+    return { stop: async () => { await control?.close(); await superControl?.close(); await svc.stop(); } };
   } catch {
     // A failing mesh must never take the app down with it; nothing from the error is logged (it could echo bytes).
     event('start-failed');

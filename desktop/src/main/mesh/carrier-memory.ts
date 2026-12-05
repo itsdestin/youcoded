@@ -1,5 +1,6 @@
 // In-memory carrier for tests: a hub that keeps frames per group (like the relay) and hands each device a Carrier.
 // Can be taken offline per device, and can record every stored byte (to assert nothing readable is ever stored).
+import { isControlGroup } from '../../shared/mesh-protocol';
 import { RelayOff, type Carrier } from './link';
 import { RELAY_MAX_HOLDS, RELAY_MAX_MESSAGES, RELAY_RATE_WINDOW_MS } from './relay-limits';
 
@@ -74,11 +75,21 @@ export class MemoryCarrier implements Carrier {
   setOnline(on: boolean): void {
     this.online = on;
     if (on) this.#conn.forEach((cb) => cb());
+    this.announcePresence();
   }
+  /** The relay's presence-change, modelled: every other device is told this one came or went (a world calls it too when it starts a device). */
+  announcePresence(): void { for (const [dev, c] of this.hub.members) if (dev !== this.dev) c.#presence.forEach((cb) => cb()); }
+  #presence: Array<() => void> = [];
+  /** Presence as the relay reports it: the other devices connected right now (by the 32-hex id the world stamped on them). */
+  peersOn(): string[] { return this.online ? [...this.hub.members.values()].filter((c) => c !== this && c.online && c.deviceHex).map((c) => c.deviceHex as string) : []; }
+  onPresence(cb: () => void): void { this.#presence.push(cb); }
+  async setHolding(on: boolean): Promise<string> { if (!this.online) throw new Error('offline'); this.hub.holdingOn = on; return 'ok'; }
+  holding(): boolean { return this.hub.holdingOn; }
   async hold(group: string, session: string, n: number, frame: Uint8Array, _line?: boolean): Promise<'stored' | 'duplicate'> {
     if (!this.online) throw new Error('offline');
     { const c = this.count(true, 'hold'); if (c === 'closed') throw new Error('offline'); if (c === 'over') throw new Error('over-limit'); }
-    if (!this.hub.holdingOn) throw new RelayOff();
+    // the device-list group is always held (same rule as the Worker): a removal must reach a device that sleeps through it
+    if (!this.hub.holdingOn && !isControlGroup(group)) throw new RelayOff();
     const key = `${this.dev}/${session}`;
     if (n <= (this.hub.lastN.get(key) ?? 0)) return 'duplicate';
     this.hub.lastN.set(key, n);

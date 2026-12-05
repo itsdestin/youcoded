@@ -1,0 +1,60 @@
+// youcoded-superhost: `node dist/main/headless/superhost-main.js <start|pair|install-unit|uninstall-unit>`.
+// `start` is the windowless desktop backend (headless-main.ts) started as a Mesh super-host on LINUX: no window, no phone app around it.
+// Everything else (pair, install-unit, uninstall-unit) is superhost-cli.ts and boots nothing.
+//
+// `start` REFUSES, with a named exit code and nothing created, when: the Mesh is switched off in this folder (a super-host without the Mesh does nothing), or the secret store
+// is not a real one (superhost-key.ts). Exit code 3 means "refused on purpose": the start-at-login unit does not retry it in a loop.
+// WHY the platform words are set here and not by the caller: so a super-host can never be started as a "phone" by mistake (host-os.ts).
+import { randomBytes } from 'crypto';
+import net from 'net';
+import { realCliEnv, runCli, superHostPaths } from './superhost-cli';
+
+const REFUSED = 3;
+const argv = process.argv.slice(2);
+const cli = realCliEnv(__filename);
+
+function terminalIo(): import('./superhost-pair').PairIo {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports -- only the pair command needs a terminal
+  const rl = (require('readline') as typeof import('readline')).createInterface({ input: process.stdin, output: process.stdout, terminal: false });
+  const lines: Array<(l: string | null) => void> = []; const queue: Array<string | null> = [];
+  rl.on('line', (l) => (lines.shift() ?? ((x) => queue.push(x)))(l));
+  rl.on('close', () => { for (const w of lines.splice(0)) w(null); queue.push(null); });
+  return {
+    readLine: (prompt) => { process.stdout.write(prompt); return new Promise((res) => { if (queue.length) res(queue.shift() as string | null); else lines.push(res); }); },
+    print: (l) => console.log(l),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  };
+}
+
+async function freePort(): Promise<number> {
+  return new Promise((res, rej) => { const s = net.createServer(); s.once('error', rej); s.listen(0, '127.0.0.1', () => { const p = (s.address() as net.AddressInfo).port; s.close(() => res(p)); }); });
+}
+
+async function start(): Promise<void> {
+  const p = superHostPaths(cli);
+  process.env.YOUCODED_USER_DATA = p.userData;
+  process.env.YOUCODED_HEADLESS_PLATFORM = 'linux';
+  process.env.YOUCODED_MESH_KEEPER = '1';
+  process.env.YOUCODED_SUPERHOST_SOCKET = p.socket;
+  // the electron stand-in first (every backend module imports `electron`)
+  await import('./install-electron-shim');
+  const shim = await import('./electron-headless');
+  shim.holdSecretKey(process.env.YOUCODED_SECRET_KEY);
+  shim.holdSecretStoreBackend(process.env.YOUCODED_SECRET_STORE);
+  const { meshSwitch } = await import('../mesh/config');
+  const sw = await meshSwitch({ userData: p.userData, packaged: false });
+  if (!sw.on) { console.error('[superhost] The Mesh is switched off in this folder, so there is nothing for a super-host to do. Nothing was created.'); process.exit(REFUSED); }
+  const { superHostKeyGate } = await import('./superhost-key');
+  const gate = superHostKeyGate({ safeStorage: shim.safeStorage, backend: () => shim.hostSecretStoreBackend(), testMode: sw.testMode });
+  if (!gate.ok) { console.error(`[superhost] ${gate.message}`); process.exit(REFUSED); }
+  // the local door the backend needs (loopback only, a random owner token nobody is given: a super-host has no phone app to hand it to)
+  process.env.YOUCODED_HEADLESS_PORT = String(await freePort());
+  process.env.YOUCODED_HEADLESS_TOKEN = randomBytes(32).toString('hex');
+  await import('./headless-main');
+}
+
+if (argv[0] === 'start') {
+  start().catch((e) => { console.error(`[superhost] Could not start: ${e instanceof Error ? e.message : String(e)}`); process.exit(1); });
+} else {
+  void runCli(argv, cli, terminalIo()).then((code) => process.exit(code));
+}

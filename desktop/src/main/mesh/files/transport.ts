@@ -8,7 +8,7 @@
 // never wired to the same project.
 import type { SyncSpace, SyncTransport, PushResult, PullResult, SpaceVersion, RepairOutcome } from '../../sync-spaces/types';
 import { MeshProject, type FilesEvent, type FilesLink, type ProjectOptions } from './project';
-import { FILES_KINDS, KIND_CHUNK, KIND_TIP, parseChunkBody, parseTipBody } from './wire';
+import { FILES_KINDS, KIND_CHUNK, KIND_TIP, KIND_WANT, parseChunkBody, parseTipBody, parseWantBody } from './wire';
 import { FrameReject } from '../link';
 import { reportFailure } from '../../report-failure';
 
@@ -33,6 +33,8 @@ export interface FilesTransportOptions {
   foldsNames?: boolean;
   /** Run a round right after a frame is handled (the service wants this; a test that drives rounds by hand turns it off). Default true. */
   pumpOnFrame?: boolean;
+  /** The clock the project uses for its own waits (the service passes its clock, a virtual one in the test world). Default: real time. */
+  now?: () => number;
 }
 
 export class MeshFilesTransport implements SyncTransport {
@@ -45,7 +47,7 @@ export class MeshFilesTransport implements SyncTransport {
     const p = new MeshProject({
       space, projectId: r.projectId, deviceName: this.o.deviceName, selfId: this.o.selfId, link: this.o.link,
       group: (this.o.groupFor ?? ((id: string) => `project:${id}`))(r.projectId), peers: this.o.peers,
-      onEvent: this.o.onEvent, log: this.o.log, maxBundleBytes: this.o.maxBundleBytes, maxFileBytes: this.o.maxFileBytes, foldsNames: this.o.foldsNames,
+      onEvent: this.o.onEvent, log: this.o.log, now: this.o.now, maxBundleBytes: this.o.maxBundleBytes, maxFileBytes: this.o.maxFileBytes, foldsNames: this.o.foldsNames,
       ...r.extra,
     });
     this.projects.set(space.id, p); this.byProjectId.set(r.projectId, p);
@@ -93,6 +95,11 @@ export class MeshFilesTransport implements SyncTransport {
       const p = this.byProjectId.get(b.project);
       if (!p) { this.unknown++; return; }
       await p.onChunk(sender, b);
+    } else if (f.header.kind === KIND_WANT) {
+      const b = parseWantBody(f.body);
+      const p = this.byProjectId.get(b.project);
+      if (!p) { this.unknown++; return; }
+      p.onWant(sender, b);
     } else throw new FrameReject('unknown files frame');
     // a received message is a reason to run a round now (the caller may also debounce): import, merge, answer
     if (this.o.pumpOnFrame === false) return;

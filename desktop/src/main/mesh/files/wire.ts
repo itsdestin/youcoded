@@ -7,7 +7,9 @@ import { guard } from '../crypto/errors';
 
 export const KIND_TIP = 'files.tip';
 export const KIND_CHUNK = 'files.bundle-chunk';
-export const FILES_KINDS: ReadonlySet<string> = new Set([KIND_TIP, KIND_CHUNK]);
+/** LIVE (never durable): "I was told you hold `tip` but I do not, and have not for a while: send it again." The repair for a bundle the carrier said it stored and then lost (project.ts onWant). */
+export const KIND_WANT = 'files.want';
+export const FILES_KINDS: ReadonlySet<string> = new Set([KIND_TIP, KIND_CHUNK, KIND_WANT]);
 
 /** One chunk's payload. WHY 512 KiB: the sealed frame (CBOR, signature, AEAD, padding buckets) must stay under the relay's 1 MiB (replicator PART_BYTES). */
 export const CHUNK_BYTES = 512 * 1024;
@@ -25,6 +27,16 @@ export function parseTipBody(body: unknown): TipBody {
     if (typeof m.ack !== 'boolean') throw new RangeError('ack flag');
     const tip = asText(m.tip, 'tip', 40); if (!SHA1_HEX.test(tip)) throw new RangeError('tip id');
     return { project: projectId(m.project), tip, count: asUint(m.count, 'count', 1 << 28), ack: m.ack };
+  });
+}
+
+export interface WantBody { project: string; tip: string }
+export const wantBody = (b: WantBody): CborValue => ({ project: b.project, tip: b.tip });
+export function parseWantBody(body: unknown): WantBody {
+  return guard(() => {
+    const m = asMap(body, 'want body'); onlyKeys(m, ['project', 'tip'], 'want body');
+    const tip = asText(m.tip, 'tip', 40); if (!SHA1_HEX.test(tip)) throw new RangeError('tip id');
+    return { project: projectId(m.project), tip };
   });
 }
 

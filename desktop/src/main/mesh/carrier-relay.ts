@@ -14,7 +14,18 @@ export function relayCarrier(client: RelayClient): Carrier {
   // which replaced the one-byte `pass` this carrier used to send after each hold.
   client.on('doorbell', (m: { group: string }) => ringCbs.forEach((cb) => cb(m.group)));
   client.on('ready', () => connCbs.forEach((cb) => cb()));
+  // WHY a kept set of who is connected (super-host path): the keeper path offers frames only to a device that is on right now, and the holding automation needs to know whether
+  // a keeper is reachable. Learned from the relay's own presence answer at connect and its presence-change messages; cleared when this connection drops.
+  const on = new Set<string>(); const presCbs: Array<() => void> = [];
+  const changed = (): void => presCbs.forEach((cb) => cb());
+  client.on('presence-change', (m: { device: string; state: string }) => { if (m.state === 'on') on.add(m.device); else on.delete(m.device); changed(); });
+  client.on('ready', () => { void client.presence().then((l) => { on.clear(); for (const d of l) on.add(d); changed(); }).catch(() => undefined /* benign: the next presence-change or reconnect refreshes it; "unknown" only means no offer is tried */); });
+  client.on('state', (st: string) => { if (st !== 'ready' && on.size > 0) { on.clear(); changed(); } });
   return {
+    peersOn: () => [...on],
+    onPresence: (cb) => { presCbs.push(cb); },
+    setHolding: (v) => client.setHolding(v),
+    holding: () => client.holding,
     get connected() { return client.state === 'ready'; },
     async hold(group, session, n, frame, line) {
       const r = await client.hold({ group, session, n, frame, ...(line ? { line: true } : {}) });

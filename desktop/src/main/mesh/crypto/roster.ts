@@ -154,6 +154,8 @@ export interface RosterDeviceInfo {
 }
 export interface RosterDevice extends RosterDeviceInfo {
   deviceId: Buffer;
+  /** The device's own latest signed statement "I am a super-host (keeper)" (`keeper` entry); absent/false otherwise. Counts only while the device is active (never for a removed one). */
+  keeper?: boolean;
 }
 
 const addBody = (d: RosterDeviceInfo): CborValue => ({ name: sanitizeDeviceName(d.name), platform: sanitizePlatform(d.platform), signKey: d.signKey, agreeKey: d.agreeKey });
@@ -169,6 +171,17 @@ export const makeRemoveEntry = (signer: DeviceIdentity, target: Bytes, seen: Byt
   signEntry(signer, { kind: 'remove', body: { target, cutoff }, seen, at });
 /** A device's first entry of its own: "I finished joining". Until a device has signed something it is only "pending" (review N8). */
 export const makeHelloEntry = (signer: DeviceIdentity, seen: Bytes[], at: number): SignedEntry => signEntry(signer, { kind: 'hello', body: {}, seen, at });
+/** A device says, about ITSELF only, whether it runs as a super-host (design 2.5/5.10). WHY a roster entry and not a control entry: it is already signed, causally ordered
+ *  (`seen`), replicated to every device by the existing roster exchange, and the verifier already passes entry kinds it does not act on, so this adds no second carrier. The same
+ *  device writing `on: false` later revokes it; the latest of ITS OWN entries wins. A removed device's statement is voided like a rename (GATED) and never counts (`active()`). */
+export const makeKeeperEntry = (signer: DeviceIdentity, on: boolean, seen: Bytes[], at: number): SignedEntry =>
+  signEntry(signer, { kind: 'keeper', body: { on }, seen, at });
+function readKeeper(body: unknown): boolean {
+  const m = asMap(body, 'keeper body');
+  onlyKeys(m, ['on'], 'keeper body');
+  if (typeof m.on !== 'boolean') throw new MeshCryptoError('malformed', 'keeper on');
+  return m.on;
+}
 export const makeRenameEntry = (signer: DeviceIdentity, name: string, seen: Bytes[], at: number): SignedEntry =>
   signEntry(signer, { kind: 'rename', body: { name: sanitizeDeviceName(name) }, seen, at });
 
@@ -250,7 +263,7 @@ export const DEFAULT_ADOPTED_RULE: AdoptedRule = 'stay';
  *  (MAX_REMOVALS_PER_SIGNER, one per target), parked entries per delivering member and stale secrets per minter (device-core.ts), waiting
  *  frames per relay-stamped writer (link.ts), roster entries answered per peer (device-core.ts). Generic test: tests/mesh/cap-invariant.test.ts. */
 export const MAX_REMOVALS_PER_SIGNER = 8;
-const GATED = new Set(['add', 'remove', 'rename']);
+const GATED = new Set(['add', 'remove', 'rename', 'keeper']);
 
 interface Computed {
   setId: Buffer;
@@ -400,6 +413,8 @@ export class RosterVerifier implements VerifiedRoster {
       }
     } else if (e.kind === 'rename') {
       sanitizeDeviceName(asText(asMap(e.body, 'rename body').name, 'name', 200));
+    } else if (e.kind === 'keeper') {
+      readKeeper(e.body); // shape only here; whether it counts is decided in compute()
     } else if (e.kind === 'remove') {
       asBytes(asMap(e.body, 'remove body').target, 'target', 16);
     }
@@ -630,6 +645,9 @@ export class RosterVerifier implements VerifiedRoster {
         } else if (e.kind === 'rename') {
           const cur = devices.get(signer);
           if (cur) devices.set(signer, { ...cur, name: sanitizeDeviceName(asText(asMap(e.body, 'rename body').name, 'name', 200)) });
+        } else if (e.kind === 'keeper') {
+          const cur = devices.get(signer);
+          if (cur) devices.set(signer, { ...cur, keeper: readKeeper(e.body) });
         } else if (e.kind === 'remove') {
           const target = targetOf(p);
           if (!devices.has(target)) { isVoid = true; why = 'unknown-target'; } // names a device nobody introduced
