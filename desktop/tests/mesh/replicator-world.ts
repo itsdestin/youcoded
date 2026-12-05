@@ -30,6 +30,8 @@ export const lineSet = (count: number, tag = 'm', from = 0): Buffer[] => Array.f
 export class VirtualClock implements Clock {
   #t = 1_000_000;
   #timers: Array<{ at: number; fn: () => void; dead: boolean }> = [];
+  /** Set by the world: resolves when the work a fired timer started has finished (see `repWorld`). Without it, one turn of the event loop is all a fired timer is given. */
+  drain: (() => Promise<void>) | null = null;
   now(): number { return this.#t; }
   setTimeout(fn: () => void, ms: number): { cancel(): void } {
     const t = { at: this.#t + ms, fn, dead: false };
@@ -42,7 +44,9 @@ export class VirtualClock implements Clock {
       const due = this.#timers.filter((t) => !t.dead && t.at <= end).sort((a, b) => a.at - b.at)[0];
       if (!due) break;
       this.#t = Math.max(this.#t, due.at); due.dead = true; due.fn();
-      await new Promise<void>((r) => setImmediate(r));
+      // WHY the world's drain and not one turn (60 MiB big-line test failing only under real-time jitter): a timer's work can take real time (a relay call, a disk write) and end by arming the NEXT timer; one turn let `advance`
+      // finish the whole window before that follow-up existed, so a chain of timers 500 virtual ms apart moved one link per window instead of all of them: virtual time then depended on how long the work took in real time.
+      await (this.drain ? this.drain() : new Promise<void>((r) => setImmediate(r)));
     }
     this.#t = end;
     this.#timers = this.#timers.filter((t) => !t.dead);
@@ -50,7 +54,7 @@ export class VirtualClock implements Clock {
 }
 
 export interface WDev { name: string; id: DeviceIdentity; dir: string; carrier: MemoryCarrier; link: Link; store: ChatStore; rep: Replicator; roster: RosterStore }
-export interface WorldOptions { /** `false`: an UNLIMITED relay (a test that needs one says why). Default: the relay's own per-connection rules (more than 300 messages in 10 s closes the connection, more than 100 holds in 10 s is refused), in virtual time (review 8). */ relay?: false; serveQueueLimits?: { total?: number; perPeer?: number; ttlMs?: number; bytesPerWindow?: number }; writerBytesBudget?: number; scrubEveryMs?: number; stepLimitMs?: number; fsFor?: (name: string) => Fs | undefined; storeOpts?: StoreOptions; discoveryMs?: number; stallMs?: number; autoStart?: boolean; /** true: the product's directory (root ids must be derived from the writer); default false: ids may be arbitrary (older tests) */ bound?: boolean }
+export interface WorldOptions { /** A random real delay of up to this many ms before every relay call and live delivery (default: the MESH_WORLD_JITTER_MS environment value, else none): work then takes real time, as it does on a loaded machine. */ jitterMs?: number; /** `false`: an UNLIMITED relay (a test that needs one says why). Default: the relay's own per-connection rules (more than 300 messages in 10 s closes the connection, more than 100 holds in 10 s is refused), in virtual time (review 8). */ relay?: false; serveQueueLimits?: { total?: number; perPeer?: number; ttlMs?: number; bytesPerWindow?: number }; writerBytesBudget?: number; scrubEveryMs?: number; stepLimitMs?: number; fsFor?: (name: string) => Fs | undefined; storeOpts?: StoreOptions; discoveryMs?: number; stallMs?: number; autoStart?: boolean; /** true: the product's directory (root ids must be derived from the writer); default false: ids may be arbitrary (older tests) */ bound?: boolean }
 
 const secret = newSetSecret();
 
@@ -73,6 +77,9 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
   const log = (e: string): void => { events.push({ v: clock.now(), r: Date.now(), e }); if (events.length > 200) events.shift(); };
   { const adv = clock.advance.bind(clock); clock.advance = async (ms: number): Promise<void> => { log(`clock.advance ${ms}`); await adv(ms); log('clock.advance done'); }; }
   const jitterInflight = { n: 0 };
+  const stoppedReps = new Set<Replicator>();
+  /** What each device's link reported (retries, relay-off, rejections ...), by event name: part of a failing run's evidence. */
+  const linkEvents: Record<string, Record<string, number>> = Object.fromEntries(names.map((n) => [n, {}]));
   const instantWorst = { n: 0, dev: '', at: 0 }; const perDevWorst = new Map<string, number>();
 
   async function make(n: string, storeFs?: Fs, start = true): Promise<WDev> {
@@ -94,7 +101,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
       const c = carrier as unknown as Record<string, (...a: unknown[]) => unknown>;
       // MESH_WORLD_JITTER_MS=<n>: stress for finding load-dependent behaviour: a random real delay of up to n ms before every relay call (hold, fetch, acknowledge) and before every live delivery (in order per receiver), so work takes
       // longer in real time than the world's quiet detection expects, as it does on a loaded machine
-      const J = Number(process.env.MESH_WORLD_JITTER_MS ?? 0);
+      const J = o.jitterMs ?? Number(process.env.MESH_WORLD_JITTER_MS ?? 0);
       if (J > 0) {
         const c2 = carrier as unknown as Record<string, (...a: unknown[]) => unknown>; const jit = (): Promise<void> => { jitterInflight.n++; return new Promise((r) => setTimeout(() => { jitterInflight.n--; r(); }, Math.floor(Math.random() * J))); };
         // (holds from one device reach the relay IN ORDER, as sequential sends on one socket do: a random delay per call would let a later part overtake an earlier one, which no relay does)
@@ -114,6 +121,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
       counter: { get: () => saves[n].n, set: async (v) => { saves[n].n = Math.max(saves[n].n, v); } },
       onFrame: (f) => (rep ? rep.onFrame(f) : undefined),
       now: () => clock.now(), budget: new SendBudget(() => clock.now()), timer: (fn, ms) => clock.setTimeout(fn, ms),
+      log: (event) => { linkEvents[n][event] = (linkEvents[n][event] ?? 0) + 1; },
     });
     await link.start([]);
     const crypto = {
@@ -127,23 +135,38 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
       crypto, directory,
       devices: () => names.filter((x) => x !== n).map((x) => ids[x].deviceId),
     });
+    // WHY the world remembers which replicators were stopped (the RECEIVING crash sweep took eight minutes, with the 900 s limit hit under load): a device killed by a simulated crash is stopped by the test, its store is dead, and
+    // asking it for a status waits out the product's own real-time ceiling for a store call that never answers (60 s). `settle` asked it after every step. A stopped replicator cannot change, so the world no longer asks it.
+    { const stopOrig = rep.stop.bind(rep); stoppedReps.add(rep); stoppedReps.delete(rep); rep.stop = (): void => { stoppedReps.add(rep as Replicator); stopOrig(); }; }
     carrier.onConnected(() => rep?.hello());
     if (o.autoStart !== false && start) await rep.start();
     return { name: n, id: ids[n], dir: dirs[n], carrier, link, store, rep, roster };
   }
   for (const n of names) devs[n] = await make(n);
 
+  // WHAT counts as outstanding work: a file-system request (the process lists those itself), a live frame handed to the relay and not yet delivered (`hub.inflight`), a jittered relay call, and an immediate (the product's repair
+  // and scrub loops yield with one, a slice per turn). NOT counted: a CloseReq (it stays outstanding for ever on the test runner's own pipes) and real timers of any age. A real timer is not "work in flight": the product's step
+  // ceiling is a long real timer by design, its failure-path retries (two real seconds) are things a virtual-time world cannot wait for, and the world's own deliveries are counted exactly through `hub.inflight`. (An earlier
+  // version counted a "young" real timer and made every `settle` wait a quarter of a second whenever a long timer existed: the RECEIVING crash sweep went from about a minute to eight.)
+  const livePending = (): string[] => [...process.getActiveResourcesInfo().filter((k) => !/Wrap$/.test(k) && k !== 'CloseReq' && k !== 'Timeout'), ...Array(hub.inflight + jitterInflight.n).fill('delivery')];
+  clock.drain = async (): Promise<void> => {
+    const turn = (): Promise<void> => new Promise((r) => setImmediate(r));
+    await turn(); await turn();
+    let waited = Date.now();
+    while (livePending().length > 0) { await new Promise((r) => setTimeout(r, 1)); await turn(); if (Date.now() - waited > 120_000) break; /* a hang guard only: whatever is still outstanding is the caller's `settle` to name */ }
+  };
   const snapshot = async (): Promise<string> => {
     const parts: string[] = [String(hub.stored.length)];
     for (const n of names) {
       const d = devs[n];
       parts.push(n, String(d.carrier.passed), JSON.stringify(d.rep.counters()));
+      if (stoppedReps.has(d.rep)) { parts.push('stopped'); continue; }
       for (const w of d.rep.versions()) { const s = await d.rep.status(w); parts.push(`${w.toString('hex').slice(0, 6)}:${s.lines}:${s.state}`); }
     }
     return parts.join('|');
   };
   const world = {
-    hub, clock, devs, ids, setId, dirs, names, secret, events, log,
+    hub, clock, devs, ids, setId, dirs, names, secret, events, log, linkEvents,
     /** The most live frames one device passed at a single instant of the virtual clock so far. */
     /** What the modelled relay did to each device: connections closed (more than 300 messages in 10 s) and holds refused (more than 100 in 10 s). */
     relayStats: (): Record<string, { closes: number; overLimit: number }> => Object.fromEntries(names.map((n) => [n, { ...devs[n].carrier.relayStats }])),
@@ -163,17 +186,6 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
         throw new Error(`world did not settle in ${maxMs} ms: ${l2}`);
       }
       const t0 = Date.now(); let last = ''; let same = 0; const need = Math.max(2, Math.min(rounds, 3));
-      // WHAT counts as outstanding: a file-system request (the process lists those itself), a live frame handed to the relay and not yet delivered (`hub.inflight`), and a jittered relay call (`jitterInflight`). NOT counted: a CloseReq (it stays
-      // outstanding for ever on the test runner's own pipes), the product's own real timers (the step ceiling is a long timer by design and a hung step is a thing some tests make on purpose), and immediates.
-      // A real timer counts as outstanding work only while it is young: the world's own live-frame timers and the product's short retry waits are milliseconds, while the product's step ceiling is a long real timer by design (and some tests
-      // hang a step on purpose). A timer count that has stood unchanged for a quarter of a second is a dormant long timer, not work in flight.
-      let timeoutBase = Infinity; const tStart = Date.now();
-      const livePending = (): string[] => {
-        const act = process.getActiveResourcesInfo(); const cnt = act.filter((k) => k === 'Timeout').length;
-        if (Date.now() - tStart > 250) timeoutBase = Math.min(timeoutBase, cnt);
-        const young = Math.max(0, cnt - (Number.isFinite(timeoutBase) ? timeoutBase : 0));
-        return [...act.filter((k) => !/Wrap$/.test(k) && k !== 'CloseReq' && k !== 'Timeout'), ...Array(young).fill('Timeout'), ...Array(hub.inflight + jitterInflight.n).fill('delivery')];
-      };
       const pending = (): number => livePending().length;
       const turn = (): Promise<void> => new Promise((r) => setImmediate(r));
       // WHY the limit is a guard against a hang, not the thing that decides the result (sixteen-device reconnect test, failed once in a full verify run at a load of about 10 with "did not settle in 300000 ms"): a real-time limit on

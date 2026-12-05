@@ -39,7 +39,7 @@ async function run(K: number, hostile: number, junk = false): Promise<{ dPaced: 
   let t = 0; let all = false; let peakA = 0;
   for (; t < (K > 300 ? 720 : 120); t++) { if (hostile) flood(); await world.clock.advance(STEP / 5); peakA = Math.max(peakA, world.devs.A.link.budget.used().messages); await q(); peakA = Math.max(peakA, world.devs.A.link.budget.used().messages); await world.clock.advance(STEP * 4 / 5); await q(); if (process.env.CU_DBG) fs.appendFileSync('/tmp/cu.out', `${t} ${await linesOf('D')} Dver${world.devs.D.rep.versions().length} Abud${JSON.stringify(world.devs.A.link.budget.used())} Dbud${JSON.stringify(world.devs.D.link.budget.used())} Dops${JSON.stringify(world.devs.D.carrier.windowOps())} Aops${JSON.stringify(world.devs.A.carrier.windowOps())} relay${JSON.stringify(world.relayStats())} A${JSON.stringify(world.devs.A.rep.counters())} D${JSON.stringify(world.devs.D.rep.counters())}\n`); if ((await linesOf('D')) === K * 30) { all = true; t += 1; break; } }
   const now = world.relayStats(); const closes = Object.fromEntries(names.map((n) => [n, now[n].closes - base[n].closes])); const over = Object.fromEntries(names.map((n) => [n, now[n].overLimit - base[n].overLimit]));
-  const out = { dPaced: world.devs.D.rep.counters()['want-paced'] ?? 0, peakA, virtualSeconds: t * (STEP / 1000), all, closes, over, lastClose: Object.fromEntries(names.map((n) => [n, world.devs[n].carrier.relayStats.lastClose])) };
+  const out = { linkEvents: { A: world.linkEvents.A, D: world.linkEvents.D }, dPaced: world.devs.D.rep.counters()['want-paced'] ?? 0, peakA, virtualSeconds: t * (STEP / 1000), all, closes, over, lastClose: Object.fromEntries(names.map((n) => [n, world.devs[n].carrier.relayStats.lastClose])) };
   if (process.env.MESH_REPLICATOR_BIG_OUT) fs.appendFileSync(process.env.MESH_REPLICATOR_BIG_OUT, `${K} chats, hostile ${hostile}: ${JSON.stringify(out)}\n`);
   return out;
 }
@@ -239,7 +239,8 @@ describe('the relay\'s limits hold under the things that used to break them', ()
   // WHY (review 9, finding 3): a session was released after thirty seconds without an acknowledgement even while its parts were still going out, so the asker's next ask started a SECOND stream of the same line (hundreds of
   // `part-out-of-order` restarts, two to four times slower). A part leaving is progress.
   it('a 60 MiB line that takes longer than the thirty-second stall timer to send goes out as ONE stream: the session is not released while parts are still leaving', async () => {
-    w = await repWorld(['A', 'D'], { discoveryMs: 600_000 }); const world = w; const V = wireId('huge-line'); const group = chatGroup(world.setId, 'synthetic:huge-line');
+    // (every relay call and delivery takes up to 20 real ms: the line must arrive whole when the relay is slow, as the product has to cope with; the virtual clock must not care how long that takes in real time)
+    w = await repWorld(['A', 'D'], { discoveryMs: 600_000, jitterMs: 20 }); const world = w; const V = wireId('huge-line'); const group = chatGroup(world.setId, 'synthetic:huge-line');
     world.devs.D.carrier.setOnline(false);
     await world.create('A', V, { chatId: 'synthetic:huge-line' }); await world.append('A', V, [Buffer.concat([Buffer.from('{"type":"user","message":{"content":"'), Buffer.alloc(60 * 1024 * 1024, 0x62), Buffer.from('"}}\n')])]);
     for (let i = 0; i < 12; i++) { await world.clock.advance(5_000); await world.settle(300_000, 15, 8); }       // a minute of the clock: the link paces the 120 parts of a 60 MiB line, so the push takes a while; (the writer's own push of the new line is finished before the test slows the link: it must not be a second stream)
@@ -252,6 +253,20 @@ describe('the relay\'s limits hold under the things that used to break them', ()
     expect(world.devs.D.rep.counters()['part-out-of-order'] ?? 0, 'restarts of the stream seen by the receiver').toBe(0);
     expect(world.devs.A.rep.counters()['serve-stalled'] ?? 0, 'sessions released by the stall timer').toBe(0);
   }, 1_800_000);
+  // WHY (the 60 MiB failure under real-time jitter was the test world's fault, proven by `world-clock.test.ts`; this pins that the PRODUCT does not lose a big line when the relay is slow and repeats frames): a 5 MiB line, every relay
+  // call delayed by up to 20 real ms and every held part stored twice, still arrives whole, once.
+  it('a big line arrives whole and once when the relay is slow and stores every part twice', async () => {
+    w = await repWorld(['A', 'D'], { discoveryMs: 600_000, jitterMs: 20 }); const world = w; const V = wireId('dup-line'); const group = chatGroup(world.setId, 'synthetic:dup-line');
+    world.devs.D.carrier.setOnline(false);
+    await world.create('A', V, { chatId: 'synthetic:dup-line' }); await world.append('A', V, [Buffer.concat([Buffer.from('{"type":"user","message":{"content":"'), Buffer.alloc(5 * 1024 * 1024, 0x62), Buffer.from('"}}\n')])]);
+    for (let i = 0; i < 6; i++) { await world.clock.advance(5_000); await world.settle(300_000, 15, 3); }
+    world.hub.groups.clear(); world.hub.holdFilter = () => 'dup';
+    world.devs.D.carrier.setOnline(true);
+    for (let t = 0; t < 120 && (await world.heads('D', V)).lines < 1; t++) { await world.clock.advance(2000); await world.settle(300_000, 15, 3); }
+    expect((await world.heads('D', V)).lines, 'the line arrived').toBe(1);
+    expect((await world.readAll('D', V))[0].length, 'whole').toBe((await world.readAll('A', V))[0].length);
+    void group;
+  }, 600_000);
   it('an ask repeated while the first one is still being SENT does not start a second stream of the same big line (the asker would see part 0, part 1, part 0 ... and neither would finish)', async () => {
     w = await repWorld(['A', 'D'], { discoveryMs: 600_000 }); const world = w; const V = wireId('big-line'); const group = chatGroup(world.setId, 'synthetic:big-line');
     world.devs.D.carrier.setOnline(false);

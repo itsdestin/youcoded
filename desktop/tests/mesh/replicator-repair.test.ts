@@ -41,7 +41,9 @@ describe('a copy that was rolled back or damaged', () => {
     expect((await b.store.head(await world.local('B', V))).rolledBack).toEqual({ from: 12, had: 30 });
     expect((await b.rep.status(V)).state).toBe('refilling');
     world.devs.A.carrier.setOnline(true);
-    await world.elapse(30_000, 2_000); // the rate limits and hold-backs between asks run on virtual time
+    // 90 s, not 30 (the world's clock now waits for the work a timer starts, see `VirtualClock.drain`): the refill goes through an ask spacing of 30 s and a re-ask after another 30 s, so it needs a little over a minute of virtual
+    // time; the old clock fired follow-up timers before the work they depended on had run, which made it look quicker than the real schedule is.
+    await world.elapse(90_000, 2_000); // the rate limits and hold-backs between asks run on virtual time
     await vi.waitFor(async () => expect((await b.store.head(await world.local('B', V))).lines).toBe(30), { timeout: 30_000 });
     await world.settle();
     const h = await b.store.head(await world.local('B', V));
