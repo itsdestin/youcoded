@@ -11,10 +11,15 @@ const get = (port: number, path: string, method = 'GET') => new Promise<{ status
   });
   req.on('error', reject); req.end();
 });
-const refused = (port: number) => get(port, '/youcoded-signin?secret=' + SECRET).then(() => false, () => true);
+// WHY "is it OUR listener" and not "does anything answer" (a flaky port conflict under load): once a listener has closed, its port number is free, and another process on a busy machine (another test file's server, a dev
+// server) can take that very port within milliseconds; connecting then succeeds and the old check said "still open". Only this listener answers a well-formed sign-in request with the 200 'return to YouCoded' page, so
+// "closed" means: refused, reset, or answered by something that is not that page.
+const FRESH = 'c3'.repeat(32);
+const isOurs = (port: number): Promise<boolean> => get(port, '/youcoded-signin?secret=' + FRESH).then((r) => r.status === 200 && r.body.includes('return to YouCoded'), () => false);
+const refused = async (port: number): Promise<boolean> => !(await isOurs(port));
 
-// WHY: polling with the real secret would hand the secret to a still-open listener; probe a harmless path.
-const gone = (port: number) => get(port, '/').then(() => false, () => true);
+// WHY: polling with the real secret would hand the secret to a still-open listener; probe with a made-up well-formed one (the listener only queues it).
+const gone = refused;
 
 let open: SigninListener | null = null;
 afterEach(() => { open?.close(); open = null; vi.useRealTimers(); });
@@ -94,12 +99,20 @@ describe('sign-in loopback listener', () => {
     await vi.waitFor(async () => expect(await refused(port)).toBe(true));
   });
 
+  it('a closed listener counts as closed even when another process has taken its port number (what a busy machine does)', async () => {
+    open = await startSigninListener(); const port = open.port; open.close();
+    await vi.waitFor(async () => expect(await isOurs(port)).toBe(false));
+    const stranger = http.createServer((_q, res) => { res.writeHead(200); res.end('something else'); });
+    await new Promise<void>((r, j) => { stranger.once('error', j); stranger.listen(port, '127.0.0.1', r); });
+    try { expect(await refused(port)).toBe(true); } finally { stranger.close(); stranger.closeAllConnections?.(); }
+  });
   it('closes by itself after its time limit with no secret', async () => {
     open = await startSigninListener(150);
     const port = open.port;
-    await vi.waitFor(async () => expect(await gone(port)).toBe(true), { timeout: 3000 });
+    // (the listener's own state first: probing a still-open listener would hand it a secret to queue, and the nothing-was-taken check below would then fail)
+    await vi.waitFor(() => expect(open!.isClosed()).toBe(true), { timeout: 3000 });
     expect(open.take()).toBeNull();
-    expect(open.isClosed()).toBe(true);
+    await vi.waitFor(async () => expect(await gone(port)).toBe(true), { timeout: 3000 });
   });
 });
 
