@@ -67,6 +67,8 @@ export interface ChatFeedOptions {
   /** The version this device's file lines of the chat must go into when it is NOT the chat's first (root) version: the child a takeover made (become-host.ts). Null: the ordinary root version.
    *  WHY asked at attach time (not remembered): a restart must find the same answer, and the answer lives in the replicator's own list of versions. */
   hostedVersion?: (chatId: string) => Promise<Buffer | null>;
+  /** Called after lines of a chat were saved into the store by this device (never given chat text): the service writes the host's `summary` here. A throw is reported and forgotten (the next batch calls again). */
+  onAppended?: (chatId: string) => Promise<void>;
   /** A chat set aside by "Continue in a new chat" (new-chat.ts): never read again, so nothing more is copied into the frozen chat from its old file. */
   isFrozen?: (chatId: string) => boolean;
 }
@@ -317,6 +319,7 @@ export class ChatFeed {
     try { const st = await fsp.lstat(c.path); sig = `${st.size}:${st.mtimeMs}:${st.ino}`; }
     catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') { c.missing = true; return; } throw e; }
     c.fault = null;
+    let appended = false;
     for (let guard = 0; guard < 100_000; guard++) {
       const wire = c.version as Buffer;
       let local: Buffer;
@@ -352,6 +355,7 @@ export class ChatFeed {
       if (lines.length > 0) {
         try {
           const res = await this.#o.rep.appendLocal(wire, lines, { lines: head.lines, hash: head.hash });
+          appended = true;
           if (res.result === 'durable-not-recorded') c.fault = 'waiting: the lines are saved; the device\'s own record of them could not be written yet';
         } catch (e) {
           const m = e instanceof Error ? e.message : 'unknown';
@@ -366,6 +370,7 @@ export class ChatFeed {
       if (!r.more) break;
     }
     c.seen = sig;
+    if (appended && !c.fault && this.#o.onAppended) await this.#o.onAppended(c.chatId).catch((cause) => reportFailure({ what: 'write the chat\'s summary after a finished reply (tried again after the next lines)', cause, where: 'mesh.chat-feed' }));
     // WHY here and once: the chat's first lines are now safely in the store; telling the control log is a separate durable step that must not block copying
     // (a failure is reported and retried at the next look, because `announced` stays false).
     if (!c.announced && c.state.lines > 0 && !c.fault && this.#o.onChatIngested) {

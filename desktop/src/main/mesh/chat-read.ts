@@ -96,6 +96,8 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
     byChat.set(desc.chatId, list);
   }
   const out: ChatRow[] = [];
+  // chats with a copy of old lines still waiting to be compared with a fresh copy that is on its way (after "Start this chat over"): shown as `checking`, not as a version that may vanish
+  const leftoverWait = await d.rep.unlistedWaiting();
   // WHY the union with the control log's chats: a chat this device only knows from control entries (all of them parked, say a takeover by a device that was never
   // introduced) holds no copy here yet, but it must still be listed: nothing known to a device is ever absent from the list.
   const chatIds = new Set<string>(byChat.keys());
@@ -137,7 +139,7 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
     // WHY the decision wins: it is the same answer on every device (decide.ts), made from signed entries; "who wrote the biggest copy" is only a guess for when no entry has arrived.
     const hostId = dec?.control.host ?? main?.v.writer ?? '';
     const hostName = dec?.control.host ? (names.get(dec.control.host) ?? null) : main?.v.writerName ?? null;
-    const checking = !!dec && (!!mv?.pending || dec.parked.length > 0);
+    const checking = (!!dec && (!!mv?.pending || dec.parked.length > 0)) || leftoverWait.has(chatId);
     const runtime = main?.runtime ?? (chatId.startsWith('native:') ? 'native' : 'claude-code');
     out.push({
       chatId, runtime, title: dec?.control.title ?? main?.title ?? null, project: main?.cwd ?? null, model: main?.model ?? null,

@@ -13,7 +13,7 @@ let W: JoinWorld;
 afterEach(async () => { await W?.close(); });
 
 describe('two sets of one join', () => {
-  it('B (a set of one) pairs to A (a set of one): both people are shown both device lists, both say yes, and they end as ONE set with A\'s identity', async () => {
+  it('B (a set of one) pairs to A (a set of one): A\'s person is asked "Add this device?" with both lists, B\'s person is NOT asked a second question (design 2.4), and they end as ONE set with A\'s identity', async () => {
     W = await new JoinWorld().init();
     await W.boot('A', { holdings: async () => ({ chats: 630, projects: 9 }) }); await W.boot('B', { holdings: async () => ({ chats: 212, projects: 4 }) });
     await W.get('A').createSet(); await W.get('B').createSet();
@@ -21,14 +21,10 @@ describe('two sets of one join', () => {
     const aSet = await W.setIdOf('A'); const bSet = await W.setIdOf('B');
     expect(aSet).not.toBe(bSet);
 
-    const { hostPrompt } = await W.pair('A', 'B', { onJoinPrompt: (p) => {
-      // the joining person's screen: both lists and what each side holds ("This device: 212 chats, 4 projects. Desktop: 630 chats, 9 projects")
-      expect(p.host.counts).toEqual({ chats: 630, projects: 9 });
-      expect(p.mine.counts).toEqual({ chats: 212, projects: 4 });
-      expect(p.host.devices.map((d) => d.name)).toEqual(['A']);
-      expect(p.mine.devices.map((d) => d.name)).toEqual(['B']);
-      expect(p.host.total).toBe(2);
-    } });
+    let asked = false;
+    expect(W.get('B').isSetOfOne()).toBe(true);
+    const { hostPrompt } = await W.pair('A', 'B', { onJoinPrompt: () => { asked = true; } });
+    expect(asked, 'a device whose set is only itself is not asked to combine').toBe(false);
     expect(hostPrompt!.joining!.counts).toEqual({ chats: 212, projects: 4 });
     // the host's screen names every device that will end up together (the joining one first), read from B's signed roster
     expect(hostPrompt!.joining!.devices.map((d) => d.name)).toEqual(['B']);
@@ -335,6 +331,31 @@ describe('a companion is asked first (the product behaviour): what it is shown, 
     const walk = (d: string): void => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else if (fs.readFileSync(f).includes(secret)) found.push(f); } };
     walk(W.devs.get('C')!.dir);
     expect(found).toEqual([]);
+  }, 120_000);
+});
+
+describe('a set of more than one device is still asked (the confirmation stays for real sets)', () => {
+  it('B+C (two devices) pairs to A: the joining person is shown both lists and what each side holds, and must say yes; a set that once had a companion, now removed, is asked too', async () => {
+    W = await new JoinWorld().init();
+    await W.boot('A', { holdings: async () => ({ chats: 630, projects: 9 }) }); await W.boot('B', { holdings: async () => ({ chats: 212, projects: 4 }) }); await W.boot('C');
+    await W.makeSet('A'); await W.makeSet('B', 'C');
+    await until(() => W.get('B').status().pendingDevices.length === 0, 'B and C finished pairing');
+    expect(W.get('B').isSetOfOne()).toBe(false);
+    let shown = false;
+    await W.pair('A', 'B', { onJoinPrompt: (p) => { shown = true; expect(p.host.counts).toEqual({ chats: 630, projects: 9 }); expect(p.mine.counts).toEqual({ chats: 212, projects: 4 }); expect(p.mine.devices.map((d) => d.name).sort()).toEqual(['B', 'C']); } });
+    expect(shown).toBe(true);
+  }, 120_000);
+  it('a former two-device set reduced to one device is NOT a set of one (the removed companion may still hold the secret): it is asked', async () => {
+    W = await new JoinWorld().init();
+    await W.boot('A'); await W.boot('B'); await W.boot('C');
+    await W.makeSet('A'); await W.makeSet('B', 'C');
+    await until(() => W.get('B').status().pendingDevices.length === 0, 'B and C finished pairing');
+    await W.get('B').removeDevice(W.deviceId('C'));
+    await until(() => W.get('B').status().activeDevices.length === 1, 'B is alone again');
+    expect(W.get('B').isSetOfOne(), 'one active device, but a companion existed: not a set of one').toBe(false);
+    let shown = false;
+    await W.pair('A', 'B', { onJoinPrompt: () => { shown = true; } });
+    expect(shown, 'the confirmation question is asked').toBe(true);
   }, 120_000);
 });
 

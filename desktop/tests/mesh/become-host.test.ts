@@ -61,6 +61,11 @@ describe('Continue here: the new host can carry the chat on', () => {
     await B.svc.chatFeedPoke();
     await W.until(async () => { for (const d of [B, C]) { const r = await rowOf(d); if (!r || !r.versions.some((v) => v.writer === hexOf(B) && v.lines === N + 3)) return false; } return true; }, 'B and C hold B\'s lines', 30_000);
     expect((await linesOf(C, B)).equals(cat([...hist.slice(0, N), ...done(4)]))).toBe(true);
+    // the new host says where the chat stands after its first finished reply (design 5.4 "Summary"), once per finished reply
+    const summaryOn = async (d: Dev) => (await (d.svc as unknown as { hostChange: { decision(c: string): Promise<{ control: { summary: { lines: number; replyEndLines: number } | null } }> } }).hostChange.decision(CHAT)).control.summary;
+    await W.until(async () => (await summaryOn(C))?.lines === N + 3, 'C holds the new host\'s summary of the finished reply', 30_000);
+    expect((await summaryOn(C))!.replyEndLines, 'it counts the reply the new host finished').toBeGreaterThanOrEqual(1);
+    const before = (await B.svc.chats()).length; void before;
     A.carrier.setOnline(true);
     await W.until(async () => { const r = await rowOf(A); return !!r && r.hostDevice === hexOf(B) && r.versions.some((v) => v.writer === hexOf(B) && v.lines === N + 3); }, 'A learns B is host and holds B\'s lines', 60_000);
     for (const d of [A, B, C]) {

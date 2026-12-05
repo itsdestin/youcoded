@@ -79,10 +79,13 @@ export class JoinWorld {
     await H.hostPairingDecide(hostPrompt.conn, o.hostYes !== false);
     if (o.hostYes === false) return { hostPrompt };
     if (hostPrompt.joining) {
-      await until(() => !!J.joinPrompt() || !!J.joinStatus().failed, 'the joiner prompt');
-      if (o.onJoinPrompt) o.onJoinPrompt(J.joinPrompt()!);
-      J.joinDecide(o.joinYes !== false);
-      if (o.joinYes === false) return { hostPrompt };
+      // (a joiner whose set is only itself answers by itself and is never asked: the wait ends when it has gone through instead of showing a prompt)
+      await until(() => !!J.joinPrompt() || !!J.joinStatus().failed || J.joinStatus().stage === 'merging' || J.joinStatus().done, 'the joiner prompt');
+      if (J.joinPrompt()) {
+        if (o.onJoinPrompt) o.onJoinPrompt(J.joinPrompt()!);
+        J.joinDecide(o.joinYes !== false);
+        if (o.joinYes === false) return { hostPrompt };
+      }
     }
     if (o.waitDone !== false) await until(() => J.joinStatus().done || !!J.joinStatus().failed, `${joiner} finished joining`);
     if (J.joinStatus().failed) throw new Error(`join failed: ${J.joinStatus().failed}`);

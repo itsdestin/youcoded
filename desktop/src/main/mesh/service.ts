@@ -258,6 +258,9 @@ export class MeshService {
   #holdings: HoldingCounts | null = null;
   /** The joiner's own merge declaration was sent: this pairing is a join of two sets. */
   #merging = false;
+  /** This join is by a device whose own set is only itself: it joins the other set without being asked (design 2.4); the host's person is still asked "Add this device?". */
+  #soloJoin = false;
+  #soloAgreed = false;
   /** The roster this device sent in its hello when it began a join: exactly what the host's person approved (the companions are these devices and no others). */
   #declared: SignedEntry[] = [];
   #sync: RelaySyncState;
@@ -316,6 +319,8 @@ export class MeshService {
   readonly #hostResult = new Map<string, BecomeHostResult>();
   readonly #hostWaiting = new Set<string>();
   readonly #hostSettled = new Map<string, string>();
+  /** The number of finished replies this device has already summarised, per chat (see `summaryIfHost`). */
+  readonly #summarizedReplies = new Map<string, number>();
   /** Chats continued in a new chat (old chat -> the new one): frozen, never read again by the feed. Loaded from `<mesh>/new-chat` before the feed starts. */
   #continued = new Map<string, { newChat: string; stage: 'begun' | 'placed' }>();
   /** Project files carrier (mesh/files); null unless the fence allows it. */
@@ -442,6 +447,17 @@ export class MeshService {
     this.bg('start the gateways into old device sets that still wait for an answer', this.#join.startGateways());
   }
 
+  /** A set of one that started with no relay (its stand-in carrier keeps nothing and holds every frame in its own outbox) is given the relay address once it is known: the live parts restart on the real carrier, and what the outbox held
+   *  (chat lines and control entries written before) is offered to it, while lines written after are fed by the same feed. Safe when no set exists yet (the address is only remembered). */
+  async useRelay(url: string): Promise<void> {
+    if (this.o.relayUrl === url) return;
+    (this.o as { relayUrl?: string }).relayUrl = url;
+    if (this.inSet() && !this.#halted) await this.restartLive();
+  }
+  /** True when this device's set has only ever had this device in it. Decided from the signed roster history, never from a claim: a companion that was added and later removed still counts (it may hold the set's secret), so a set that ever had one is NOT a set of one. */
+  isSetOfOne(): boolean {
+    return this.inSet() && !this.#removed && this.roster.activeDevices().length + this.roster.removedIds().size === 1 && this.roster.activeDevices().every((d) => d.deviceId.equals(this.id.deviceId));
+  }
   inSet(): boolean {
     return !!this.#k.setId && this.#k.secrets.size > 0 && this.roster.size > 0;
   }
@@ -693,7 +709,7 @@ export class MeshService {
       this.#continued = await loadContinued(this.o.chatFs ?? realFs, path.join(this.dir, 'new-chat'));
       const feedBase = (await readFeedBase(this.dir)) ?? setId;
       await writeFeedBase(this.dir, feedBase);
-      const feed = new ChatFeed({ dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, onChatIngested: (c) => this.recordChat(c), hostedVersion: (chat) => this.hostedChild(chat), isFrozen: (chat) => this.#continued.has(chat) });
+      const feed = new ChatFeed({ dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, onChatIngested: (c) => this.recordChat(c), onAppended: (chat) => this.summaryIfHost(chat), hostedVersion: (chat) => this.hostedChild(chat), isFrozen: (chat) => this.#continued.has(chat) });
       this.#feed = feed;
       // WHY not awaited: the first look at a big history must not hold up going online; the feed reports its own failures and the next scan retries.
       this.bg('start copying chat files into the mesh store (the next scan tries again)', feed.start());
@@ -750,6 +766,20 @@ export class MeshService {
     if (r === 'evicted') throw new Error('evicted');
     return r;
   }
+  /** The host says where its chat stands (design 5.4 "Summary"): once per FINISHED reply, only the host, only when the count of finished replies went up since its last summary. Called after lines were saved. */
+  private async summaryIfHost(chat: string): Promise<void> {
+    const hc = this.#hostChange; const ctl = this.#ctl; const rep = this.#rep; const store = this.#repStore;
+    if (!hc || !ctl || !rep || !store || this.#stopped || !this.#hostEntries.get(chat)) return;
+    const ver = this.#feed?.versionOf(chat); if (!ver) return;
+    const sum = await store.summary(await rep.localId(Buffer.from(ver, 'hex')));
+    if (sum.replyEnds === 0) return;
+    // WHY this device's own count and not the latest summary's: the latest one may be the PREVIOUS host's (it counted that host's unfinished reply, which a takeover dropped); "once per finished reply" is about replies this host finished.
+    // After a restart the count is unknown, so the first reply after it writes one summary (a repeat of the same facts, harmless).
+    if (sum.replyEnds <= (this.#summarizedReplies.get(chat) ?? 0)) return;
+    const dec = await hc.decision(chat); const last = dec.control.summary;
+    this.#summarizedReplies.set(chat, sum.replyEnds);
+    await ctl.summary(chat, { title: sum.title ?? last?.title ?? null, projectName: sum.cwd, lastLineAt: sum.lastAppendMs ?? this.now(), lines: sum.lines, replyEndLines: sum.replyEnds, model: sum.model });
+  }
   /** What the last "Continue here" data step answered for a chat (named outcome and, when waiting, why), or null when none ran. */
   hostStatus(chat: string): BecomeHostResult | null { return this.#hostResult.get(chat) ?? null; }
   /** The takeover child this device writes for a chat, if it took the chat over (the chat feed writes the file's lines into it). */
@@ -779,6 +809,7 @@ export class MeshService {
       if (r.outcome === 'placed') {
         // the feed now writes this device's lines of the chat into the child version (and ingests the placed file, which the child already holds)
         await this.#feed?.rebind(chat);
+        const v0 = this.#feed?.versionOf(chat); if (v0) this.#summarizedReplies.set(chat, (await store.summary(await rep.localId(Buffer.from(v0, 'hex')))).replyEnds);   // (the replies the chat already had when it was placed are not this host's to announce)
         this.o.onHostReady?.({ chat, file: r.file, lines: r.lines, version: r.version, outcome: r.outcome });
       } else if (r.outcome === 'already-placed') this.o.onHostReady?.({ chat, file: r.file, lines: 0, version: r.version ?? '', outcome: r.outcome });
     };
@@ -960,6 +991,7 @@ export class MeshService {
     if (!ver) return;
     const local = await this.rep.localId(Buffer.from(ver, 'hex'));
     const sum = await store.summary(local);
+    this.#summarizedReplies.set(c.chatId, sum.replyEnds);
     await ctl.summary(c.chatId, { title: sum.title ?? title, projectName: sum.cwd, lastLineAt: sum.lastAppendMs ?? this.now(), lines: sum.lines, replyEndLines: sum.replyEnds, model: sum.model });
   }
   /** The network changed (wifi joined or left): look at the interfaces again. A later settings/engine hook calls this. */
@@ -1361,6 +1393,7 @@ export class MeshService {
     // (a relay that refuses this device while its own list still shows it is how a removed device finds out: that is a reason to refuse too, loudly)
     if (merge && (this.#removed || this.#relayRefusesMe || this.roster.isRemoved(this.id.deviceId))) throw new JoinRefused('removed-device');
     this.#merging = !!merge;
+    this.#soloJoin = !!merge && this.isSetOfOne(); this.#soloAgreed = false;
     this.#declared = merge ? merge.roster : [];
     this.#joiner = { j: new PairingJoiner(this.id, invite, { name: this.o.deviceName, platform: this.o.platform }, merge), identity: this.id };
     return this.#joiner.j.start();
@@ -1370,6 +1403,13 @@ export class MeshService {
     const jn = this.#joiner;
     if (!jn) return { out: [], stage: 'none', done: false };
     const out = jn.j.onMessage(bytes);
+    // WHY the joiner answers by itself: a device whose set is only itself is not "already paired with others" (design 2.4); the person who typed the code has already said what they want. The offer is still
+    // taken through the same step as a person's yes (`joinDecide`: it also says no when this device's own set is taking a join in), so nothing about the merge itself is skipped.
+    if (this.#soloJoin && jn.j.offer && !this.#soloAgreed) {
+      this.#soloAgreed = true;
+      const more = this.joinDecide(true);
+      if (!this.#joinMeeting) out.push(...more);          // (through a meeting the answer is already sent; on a direct pipe it is returned with the rest)
+    }
     const res = jn.j.result;
     if (res && res.ok) {
       if (this.#merging) {

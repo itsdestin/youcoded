@@ -546,13 +546,33 @@ export class Replicator {
   }
   /** The local, derived list of store copies no announcement explains (review 7). Computed on every call: nothing here is stored as truth. A copy shown here is, on this device, an ordinary second version of its chat
    *  (the app will show it as such). Identical copies are one entry. Cost: one pass over the candidates and the versions of the SAME chat, not every pair (review 8). */
+  /** WHY a leftover is judged only against a listed copy that is no longer being fetched: right after "Start this chat over" the fresh copy is short, so a copy of the old lines looks like "lines nobody has" for a while and would show
+   *  as a second version that then vanishes. While the chat's listed copy is still on its way, the leftover is neither shown nor dropped (and the chat says so through `unlistedWaiting`). */
+  private async candidateSettled(anc: Buffer | null): Promise<boolean> {
+    if (!anc) return true;
+    // only a chat whose copy was set aside and is being fetched again (incarnation above the first): a copy that is merely damaged in place is judged as before (its leftovers show at once)
+    const cur = await this.#ctx.ids.current(anc).catch(() => null /* benign: unknown incarnation: judged now, as before */);
+    if (!cur || cur.incarnation === 0) return true;
+    const st = await this.status(anc);
+    return !['unknown', 'comparing', 'pulling', 'refilling', 'retired-recopy', 'peer-repairing'].includes(st.state);
+  }
+  /** Chats that have a copy waiting to be judged (see `candidateSettled`): the chat list shows these as "checking", never as a second version that may vanish. */
+  async unlistedWaiting(): Promise<Set<string>> {
+    const out = new Set<string>();
+    for (const [xk, c] of this.#candidates) {
+      if (this.#quarantined.has(xk) || out.has(c.chatId)) continue;
+      const hx = await this.#o.store.head(Buffer.from(xk, 'hex')).catch(() => null /* benign: unreadable now: not waiting on it */);
+      if (hx && hx.lines > 0 && !(await this.candidateSettled(c.anc))) out.add(c.chatId);
+    }
+    return out;
+  }
   async unlistedView(): Promise<UnlistedCopy[]> {
     const self = this.#ctx.crypto.self.toString('hex'); const byChat = await this.listedCopiesByChat();
     const cands: Array<{ xk: string; x: Buffer; hx: Head; good: number; c: { chatId: string; anc: Buffer | null } }> = [];
     for (const [xk, c] of [...this.#candidates].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
       if (this.#quarantined.has(xk)) continue;                                                // (a copy taught again has left #candidates: known again, no residue)
       const x = Buffer.from(xk, 'hex'); const hx = await this.#o.store.head(x).catch(() => null /* benign: unreadable now: not shown now */);
-      if (!hx || hx.lines === 0 || (await this.coveredBy(byChat.get(c.chatId), x, hx))) continue;
+      if (!hx || hx.lines === 0 || !(await this.candidateSettled(c.anc)) || (await this.coveredBy(byChat.get(c.chatId), x, hx))) continue;
       // how many of its first lines are good: a longer copy that is damaged, rolled back, partial or being refilled vouches only for the lines before that mark (review 9, finding 4)
       cands.push({ xk, x, hx, c, good: Math.min(hx.lines, repairFrom(hx) ?? Infinity) });
     }

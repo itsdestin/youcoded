@@ -92,3 +92,63 @@ describe('a device with nobody paired is its own set', () => {
     }
   }, 180_000);
 });
+
+describe('a set of one joins another set the ordinary way (no second question), its chats come along once each', () => {
+  it('X alone with three chats enters the code of a two-device set (A+C): X is not asked, and every chat is listed exactly once on all three devices, with every line', async () => {
+    J = await new JoinWorld().init();
+    await J.boot('A'); await J.boot('C'); await J.boot('X', { setOfOne: true });
+    await J.makeSet('A', 'C');
+    await until(() => J!.get('A').status().pendingDevices.length === 0, 'A and C paired');
+    const x = J.devs.get('X')!; const a = J.devs.get('A')!;
+    for (const [i, id] of IDS.slice(0, 3).entries()) fs.writeFileSync(chatPath(x.claudeDir, id), Buffer.concat([...exchange(i, id), ...exchange(i + 10, id)]));
+    fs.writeFileSync(chatPath(a.claudeDir, IDS[3]), Buffer.concat(exchange(9, IDS[3])));
+    await J.get('X').chatFeedPoke(); await J.get('A').chatFeedPoke();
+    expect(J.get('X').isSetOfOne()).toBe(true);
+    let asked = false;
+    await J.pair('A', 'X', { onJoinPrompt: () => { asked = true; } });
+    expect(asked).toBe(false);
+    const want = IDS.map((id) => `claude-code:${id}`).sort();
+    await until(async () => { for (const n of ['A', 'C', 'X']) { const s = await summarize(J!.get(n)); if (Object.keys(s).sort().join() !== want.join() || Object.values(s).some((v) => v.lines === 0)) return false; } return true; }, 'all three list all four chats with their lines', 90_000);
+    for (const n of ['A', 'C', 'X']) for (const v of Object.values(await summarize(J.get(n)))) expect(v.logical).toBe(1);
+  }, 240_000);
+
+  it('a set of one that HOSTS and is joined by a two-device set: the joining set is asked (a real set keeps its confirmation)', async () => {
+    J = await new JoinWorld().init();
+    await J.boot('X', { setOfOne: true }); await J.boot('B'); await J.boot('C');
+    await J.makeSet('B', 'C'); await J.ready('X');
+    await until(() => J!.get('B').status().pendingDevices.length === 0, 'B and C paired');
+    let asked = false;
+    await J.pair('X', 'B', { onJoinPrompt: () => { asked = true; } });
+    expect(asked).toBe(true);
+  }, 120_000);
+
+  it('hand-over from the offline stand-in to a real relay in the same process: lines written before, during and after reach the paired device once each, and nothing is listed twice', async () => {
+    J = await new JoinWorld().init();
+    await J.boot('X', { setOfOne: true, relayUrl: undefined });
+    const x = J.devs.get('X')!; const X = J.get('X');
+    expect(X.inSet()).toBe(true);
+    const f1 = chatPath(x.claudeDir, IDS[0]); const f2 = chatPath(x.claudeDir, IDS[1]);
+    fs.writeFileSync(f1, Buffer.concat(exchange(1, IDS[0]))); fs.writeFileSync(f2, Buffer.concat(exchange(2, IDS[1])));
+    await X.chatFeedPoke();                                                          // BEFORE: written while only the stand-in exists
+    const grow = (f: string, id: string, n: number): void => fs.appendFileSync(f, Buffer.concat(exchange(n, id)));
+    const handOver = X.useRelay(J.relay.url);                                        // the real carrier replaces the stand-in ...
+    grow(f1, IDS[0], 3);                                                             // DURING: while the live parts restart
+    await handOver;
+    await J.ready('X');
+    grow(f1, IDS[0], 4); grow(f2, IDS[1], 5);                                        // AFTER
+    await X.chatFeedPoke();
+    await J.boot('Y');
+    await J.pair('X', 'Y');
+    await until(async () => { const s = await summarize(J!.get('Y')); return Object.keys(s).length === 2 && s[`claude-code:${IDS[0]}`].lines === 9 && s[`claude-code:${IDS[1]}`].lines === 6; }, 'Y holds both chats with every line', 90_000);
+    for (const n of ['X', 'Y']) {
+      const rows = await J.get(n).chats();
+      expect(rows.length, `${n}: two chats, none twice`).toBe(2);
+      for (const r of rows) {
+        expect(r.versions.length, `${n} ${r.chatId}: one version`).toBe(1);
+        const file = r.chatId.endsWith(IDS[0]) ? f1 : f2;
+        const bytes = Buffer.concat(await J.get(n).chatLines(r.versions[0].version, 0, r.lines));
+        expect(bytes.equals(fs.readFileSync(file)), `${n} ${r.chatId}: the lines are exactly the file's: none lost, none doubled`).toBe(true);
+      }
+    }
+  }, 240_000);
+});

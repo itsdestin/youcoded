@@ -2,10 +2,11 @@
 // other devices, and what the stuck copy held that nobody else has stays on THIS device as an ordinary second version (`unlistedView`), with no new concept and nothing announced.
 import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { repWorld, wireId, lineSet, type World } from './replicator-world';
+import { repWorld, wireId, lineSet, CHAT, type World } from './replicator-world';
 import { headsBodyOf, KIND_HEADS } from '../../src/main/mesh/replicator/wire';
 import { incarnationId } from '../../src/main/mesh/replicator/idmap';
 import { FaultFs } from '../../src/main/mesh/store/fault-fs';
+import { listChats } from '../../src/main/mesh/chat-read';
 
 let w: World | null = null;
 afterEach(async () => { await w?.stopAll(); w = null; });
@@ -32,9 +33,22 @@ describe('start this chat over on this device', () => {
     const versionsBefore = ['A', 'B', 'C'].map((n) => world.devs[n].rep.versions().length);
     const r = await world.devs.B.rep.startOver(V);
     expect(r.outcome).toBe('started');
-    await world.elapse(120_000, 10_000, true);
+    const B = world.devs.B;
+    const rowsB = (): ReturnType<typeof listChats> => listChats({ rep: B.rep, store: B.store, roster: { activeDevices: () => [] } as never, self: world.ids.B.deviceId });
+    // WHILE THE FRESH COPY IS ON ITS WAY (C still lies, so it stays on its way): the leftover is not listed as a second version, and the chat says `checking`
+    await world.elapse(60_000, 10_000, true);
+    expect((await B.rep.status(V)).state).toBe('pulling');
+    expect(await B.rep.unlistedView(), 'no version is shown that may vanish').toEqual([]);
+    expect((await B.rep.unlistedWaiting()).has(CHAT), 'the chat is waiting to be compared').toBe(true);
+    expect((await rowsB()).find((x) => x.chatId === CHAT)?.state, 'the chat shows its existing checking state').toBe('checking');
+    // C stops lying (it restarts and says what it really holds): the copy is complete, the comparison shows what is truly left over, and only then does it appear
+    const seen: number[] = [];
+    await world.restart('C');
+    for (let i = 0; i < 12; i++) { await world.elapse(10_000, 10_000, true); seen.push((await B.rep.unlistedView()).length); }
+    expect(seen.join(), 'it appeared once and never flickered back to nothing').toMatch(/^(0,)*(1,)*1$/);
+    expect((await rowsB()).find((x) => x.chatId === CHAT)?.state).toBe('ok');
     expect(((await world.localOf('B', V)) as Buffer).equals(incarnationId(V, 1)), 'a new copy: the stuck one was set aside, not reused').toBe(true);
-    // (C still lies that it holds twelve lines, so the copy reads `pulling` rather than calm; what it HOLDS is the writer's ten lines)
+    expect((await B.rep.status(V)).state).toBe('in-sync');
     expect(await world.readAll('B', V)).toEqual(await world.readAll('A', V));
     const view = await world.devs.B.rep.unlistedView();
     expect(view.length, 'one leftover on this device').toBe(1);
