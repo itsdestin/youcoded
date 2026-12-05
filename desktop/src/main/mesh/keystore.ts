@@ -23,11 +23,12 @@
 //
 // NOTHING IN THIS FILE LOGS. Identity, secrets and counters are returned to the caller and never printed
 // (an ast-grep/lint rule and tests/no-secret-logging pin the whole mesh folder).
+import fs from 'fs';
 import path from 'path';
 import { asArray, asBytes, asMap, asText, asUint, decode, encode, onlyKeys } from './crypto/cbor';
 import { LABEL } from './crypto/bytes';
 import { generateIdentity, parseIdentity, serializeIdentity, type DeviceIdentity } from './crypto/identity';
-import { readFileIfExists, writeFileDurable } from './fs-durable';
+import { readFileIfExists, syncDir, writeFileDurable } from './fs-durable';
 import { OFFICIAL_BUILD } from '../official-build';
 
 export type KeyStoreKind = 'os-secret-store' | 'insecure-test-file';
@@ -159,6 +160,24 @@ export class MeshKeyStore {
       throw new MeshKeyStoreRefused('corrupt'); // never include the underlying error: it could echo bytes
     }
     return this.#cache;
+  }
+
+  /** Forget the cached copy so the next load() reads the file again. WHY: a set switch replaces keys.bin by an atomic rename outside this class (join-sets.ts), which this cache cannot see. */
+  forget(): void {
+    this.#cache = null;
+  }
+
+  /** Replace the key file by another file (an atomic rename) INSIDE this store's own write queue, then forget the cache. WHY (a set switch, join-sets.ts): a write that was already
+   *  queued against the old keys finishes first and is then replaced, and every later update reads the NEW file, so an old set's secrets can never be written over the new set's. */
+  adoptFile(source: string): Promise<void> {
+    const run = async (): Promise<void> => {
+      await fs.promises.rename(source, this.file);
+      await syncDir(path.dirname(this.file));
+      this.#cache = null;
+    };
+    const p = this.#queue.then(run, run);
+    this.#queue = p.catch(() => undefined); /* benign: p itself is returned, so its caller gets the failure; this copy only keeps one failed rename from blocking the queue */
+    return p;
   }
 
   /** Identity is created on FIRST ENABLE and kept; later calls return what is stored. */

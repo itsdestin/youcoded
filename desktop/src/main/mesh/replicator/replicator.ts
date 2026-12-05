@@ -70,6 +70,8 @@ export interface ReplicatorOptions {
   dir: string;
   crypto: ReplicatorCrypto;
   setId: Buffer;
+  /** Set ids this set absorbed in a join (see join-sets.ts): a root version id derived from any of them is accepted too. */
+  legacySetIds?: () => Buffer[];
   /** The OTHER devices of the set (the roster minus this device). */
   devices: () => Buffer[];
   fs?: Fs;
@@ -157,7 +159,7 @@ export class Replicator {
   /** Make a replicator over `o`. Reads nothing from disk except the saved announcements (a missing folder is an empty one). */
   static async create(o: ReplicatorOptions): Promise<Replicator> {
     let directory = o.directory;
-    if (!directory) { const d = new InterimDirectory(o.fs ?? realFs, o.dir, o.crypto, { setId: o.setId }); await d.load(); directory = d; }
+    if (!directory) { const d = new InterimDirectory(o.fs ?? realFs, o.dir, o.crypto, { setId: o.setId, legacySetIds: o.legacySetIds }); await d.load(); directory = d; }
     // sticky faults saved by an earlier run (F1): read back before anything else can touch a version
     const faults = new Map<string, string>();
     const fs = o.fs ?? realFs;

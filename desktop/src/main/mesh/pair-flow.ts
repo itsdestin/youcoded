@@ -18,7 +18,7 @@
 // JOINER (the new device):
 //  * adoptPairing() stores the received secrets in the key store and appends every roster entry, in order, through the
 //    verifying roster store. Nothing is stored unless the whole welcome verified (the crypto library checked it).
-import { CODE_ALPHABET, Existing, NewDevice, generateCode, normalizeCode, type AddPromptInfo, type ExistingState, type Invite, type PairingSuccess } from './crypto/pairing';
+import { CODE_ALPHABET, Existing, NewDevice, generateCode, normalizeCode, type AddPromptInfo, type ExistingState, type HoldingCounts, type Invite, type MergeDeclaration, type MergeOffer, type PairingSuccess } from './crypto/pairing';
 import { utf8 } from './crypto/bytes';
 import { MeshCryptoError } from './crypto/errors';
 import { encode } from './crypto/cbor';
@@ -41,6 +41,10 @@ export interface HostOptions {
   /** After the add is durable (publish it to the other devices here). Must not wait on the network: the welcome is released right after. */
   afterAdded?: (entry: SignedEntry) => Promise<void> | void;
   now?: () => number;
+  /** What this device holds, shown to a joining device that has a set of its own (two sets joining). */
+  hostCounts?: () => HoldingCounts | null;
+  /** TEST SEAMS only: see ExistingOptions.testHooks. */
+  testHooks?: ConstructorParameters<typeof Existing>[2]['testHooks'];
 }
 
 export class PairingHost {
@@ -57,6 +61,8 @@ export class PairingHost {
       onAddPrompt: (info, conn) => { this.#prompt = { conn, info }; return undefined; },
       onAdded: (entry) => { this.#added = entry; },
       now: o.now,
+      hostCounts: o.hostCounts,
+      testHooks: o.testHooks,
     });
   }
   /** Start a typed-code invite. `room` is the meeting point (the relay will hand one out; random here). */
@@ -74,21 +80,41 @@ export class PairingHost {
     return this.#existing.events;
   }
   onMessage(conn: string, bytes: Uint8Array): Buffer[] {
+    this.refreshState();
     return this.#existing.onMessage(conn, bytes);
+  }
+  private refreshState(): void {
+    // WHY each time: the welcome is built from the roster and secrets as they are WHEN it is built, which for two sets joining is a later message than the prompt
+    this.#state.roster = [...this.#o.roster.entries];
+    this.#state.secrets = this.#o.secrets();
+    this.#state.stmts = this.#o.stmts?.();
+  }
+  /** One message in, answers out, with the durable steps run before a welcome is released. Two sets joining ends in a message (the joiner's `agree`) that builds the welcome, so
+   *  the durable steps of decide() must follow it here too. `done` is true once the pairing is over (a welcome or a refusal went out). */
+  async onMessageAsync(conn: string, bytes: Uint8Array): Promise<{ out: Buffer[]; done: boolean }> {
+    this.#added = null;
+    const out = this.onMessage(conn, bytes);
+    const welcome = out.length > 0 && this.#existing.events[this.#existing.events.length - 1] === 'welcome-sent';
+    if (!welcome) return { out, done: this.#existing.events[this.#existing.events.length - 1] === 'joiner-declined' };
+    return { out: await this.release(out), done: true };
   }
   dropConnection(conn: string): void {
     this.#existing.dropConnection(conn);
   }
   /** The human's answer. Resolves with the messages to send back; the welcome is released only once everything is durable. */
   async decide(conn: string, approved: boolean): Promise<Buffer[]> {
-    this.#state.roster = [...this.#o.roster.entries];
-    this.#state.secrets = this.#o.secrets();
-    this.#state.stmts = this.#o.stmts?.();
+    this.refreshState();
     this.#added = null;
     const out = this.#existing.decide(conn, approved);
     this.#prompt = null;
+    // two sets joining: a yes here only sends the OFFER; the welcome (and the durable steps) wait for the other person's yes (onMessageAsync)
+    if (this.#existing.events[this.#existing.events.length - 1] === 'offer-sent') return out;
+    return this.release(out);
+  }
+  /** Run the durable steps for a welcome that was just built, then let it go. */
+  private async release(out: Buffer[]): Promise<Buffer[]> {
     const add = this.#added as SignedEntry | null;
-    if (!add) return out; // declined, expired or refused: nothing was added
+    if (!add) return out; // declined, expired, refused, or the device was already a member: nothing was added
     try {
       const key = (add.body as { signKey: Uint8Array }).signKey;
       await this.#o.admitAtRelay?.(Buffer.from(key).toString('hex'), add); // relay first: a refusal leaves nothing to undo
@@ -104,9 +130,21 @@ export class PairingHost {
 
 export class PairingJoiner {
   readonly #nd: NewDevice;
-  constructor(identity: DeviceIdentity, invite: { room: Buffer; code: string }, me: { name: string; platform: string }) {
+  /** `merge`: this device is already in a set of its own (two sets joining): that set's roster goes to the host inside the sealed hello. */
+  constructor(identity: DeviceIdentity, invite: { room: Buffer; code: string }, me: { name: string; platform: string }, merge?: MergeDeclaration) {
     // normalizeCode throws MeshCryptoError('invalid-code') for a typo: the screen shows "check the code".
-    this.#nd = new NewDevice(identity, { room: invite.room, secret: utf8(normalizeCode(invite.code)) }, 'code', me);
+    this.#nd = new NewDevice(identity, { room: invite.room, secret: utf8(normalizeCode(invite.code)) }, 'code', me, undefined, merge);
+  }
+  /** Two sets joining: what the host's set holds, once the host's person said yes (null before). */
+  get offer(): MergeOffer | undefined {
+    return this.#nd.offer;
+  }
+  get refusal(): { why: string; have: number; joining: number } | undefined {
+    return this.#nd.refusal;
+  }
+  /** This device's person's answer to the offer; returns the message for the pipe. */
+  agree(yes: boolean): Buffer[] {
+    return this.#nd.agree(yes);
   }
   start(): Buffer {
     return this.#nd.start();
