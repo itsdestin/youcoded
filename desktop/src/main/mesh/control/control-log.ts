@@ -92,8 +92,8 @@ export class ControlLog {
   async start(): Promise<void> { this.#o.link.follow(this.#group); await this.announce(); }
 
   // ---------------------------------------------------------------- making entries (the API the service and the host code call)
-  claim(chat: string, a: { head: { segment: number; lines: number; hash: string }; ranHere?: boolean }): Promise<SignedEntry> {
-    return this.make(chat, { kind: 'claim', host: this.#o.identity.deviceId, ranHere: a.ranHere ? this.#o.identity.deviceId : null, head: a.head });
+  claim(chat: string, a: { head: { segment: number; lines: number; hash: string }; ranHere?: boolean; combine?: { rule: number; lines: number; hash: string } }): Promise<SignedEntry> {
+    return this.make(chat, { kind: 'claim', host: this.#o.identity.deviceId, ranHere: a.ranHere ? this.#o.identity.deviceId : null, head: a.head, ...(a.combine ? { combine: a.combine } : {}) });
   }
   summary(chat: string, a: { title?: string | null; projectId?: string | null; projectName?: string | null; lastLineAt: number; lines: number; replyEndLines?: number; model?: string | null }): Promise<SignedEntry> {
     return this.make(chat, { kind: 'summary', ...a });
@@ -112,7 +112,7 @@ export class ControlLog {
   released(chat: string, a: { takeover: string; role: 'self' | 'parent'; owner: Buffer; tailLines: number; tailHash: string; lastReplyEndInTail: number | null; segment?: number }): Promise<SignedEntry> {
     return this.make(chat, { kind: 'released', ...a });
   }
-  relation(chat: string, a: { a: string; b: string; prefix: boolean }): Promise<SignedEntry> { return this.make(chat, { kind: 'relation', ...a }); }
+  relation(chat: string, a: { a: string; b: string; prefix: boolean; basis?: 'combine' }): Promise<SignedEntry> { return this.make(chat, { kind: 'relation', ...a }); }
   bound(chat: string, runtimeSessionId: string): Promise<SignedEntry> { return this.make(chat, { kind: 'bound', runtimeSessionId }); }
   talkOnly(chat: string, on: boolean, version?: string | null): Promise<SignedEntry> { return this.make(chat, { kind: 'talk-only', on, version }); }
   deleted(chat: string, version?: string | null): Promise<SignedEntry> { return this.make(chat, { kind: 'deleted', version }); }

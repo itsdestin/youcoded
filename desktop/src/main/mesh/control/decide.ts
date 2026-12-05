@@ -23,6 +23,7 @@
 //  * Deliberate forks: a takeover with `knowing: true` marks the version(s) it leads to as `deliberate` (2.7 "Versions": both stay, no archive prompt).
 import { createHash } from 'node:crypto';
 import type { ClaimBody, DeletedBody, FormatBody, BoundBody, RelationBody, ReleasedBody, RestoredBody, TakeoverBody, TalkOnlyBody } from './entries';
+import { acceptsCombineRelation, combineOf, orderPair } from './combine';
 import { close, fold, inPast, parseOrder, type ChatControl, type Closed, type ParsedEntry } from './fold';
 
 const sha = (s: string): string => createHash('sha256').update(s).digest('hex');
@@ -207,12 +208,32 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
   };
 
   // Rule 5: relations. Of several for one pair, the lowest id (every device agrees on which).
+  // WHY a combine-basis relation is filtered hard (independent review F2, F3, F4, R7): it can absorb a copy, so it counts only when
+  //  * both claims it names are valid claims of this chat (in `cv`: current members, not void, backed) carrying a current-rule `combine`;
+  //  * it is signed by the host of the LONGER claim (the one device that can have checked the shorter against its own copy), and says nothing impossible on the
+  //    face of the two heads (equal counts need equal hashes; an empty copy is a prefix of nothing) -- acceptsCombineRelation;
+  //  * the longer claim's device has not since claimed a SHORTER copy (a restore from an old backup): the winner no longer contains what it absorbed, so the
+  //    verdict is void and the pair is unrelated again (the chat shows `checking`; the absorbed copy is not hidden by a stale verdict).
+  // A raw-basis relation for a pair whose claims BOTH carry a current `combine` is ignored (mixed bases made the order cycle and decide throw).
+  const validClaims = new Map(cv.filter((e) => e.body?.kind === 'claim').map((e) => [e.idHex, e]));
+  const shortenedLater = (long: ParsedEntry): boolean => {
+    const lc = combineOf(long); if (!lc) return false;
+    for (const x of validClaims.values()) { const xc = combineOf(x); if (xc && xc.claim.host === lc.claim.host && xc.head.lines < lc.head.lines && before(long.idHex, x.idHex)) return true; }
+    return false;
+  };
   const rels = new Map<string, ParsedEntry>();
   for (const r of cv.filter((e) => e.body?.kind === 'relation')) {
     const b = r.body as RelationBody;
     const k = [b.a, b.b].sort().join('|');
     const have = rels.get(k);
-    if (all.has(b.a) && all.has(b.b) && (!have || r.idHex < have.idHex)) rels.set(k, r);
+    if (have && have.idHex < r.idHex) continue;
+    if (b.basis === 'combine') {
+      const A = validClaims.get(b.a); const B = validClaims.get(b.b);
+      if (!acceptsCombineRelation(b, A, B, dev(r))) continue;
+      const ord = orderPair(A as ParsedEntry, B as ParsedEntry) as [ParsedEntry, ParsedEntry];
+      if (shortenedLater(ord[1])) continue;
+    } else if (combineOf(all.get(b.a)) && combineOf(all.get(b.b))) continue;
+    if (all.has(b.a) && all.has(b.b)) rels.set(k, r);
   }
   const relOf = (a: string, b: string): RelationBody | undefined => rels.get([a, b].sort().join('|'))?.body as RelationBody | undefined;
 
@@ -294,17 +315,22 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
       return { pending: true, M, lastKnown: lk ? hostDev(lk) : null };
     }
     // Rule 6: a copy is absorbed only by a copy it is a prefix of, or an identical one ranked higher (a claim marked ran-here, then the lower id).
-    const key = (e: ParsedEntry): [number, number] => { const h = headOf(e); return [h.segment, h.lines]; };
+    // WHY the order depends on the relation's basis: a combine-basis relation says "compared by the combine chain", so which copy is LONGER is
+    // judged by counted lines too (a copy with extra invisible bookkeeping lines is not longer, it is the same chat; design 5.4 rule 5). Raw relations keep the raw order.
+    const key = (e: ParsedEntry, combine: boolean): [number, number] => { if (combine) return [0, (combineOf(e) as { head: { lines: number } }).head.lines]; const h = headOf(e); return [h.segment, h.lines]; };
     const lt = (x: [number, number], y: [number, number]): boolean => x[0] < y[0] || (x[0] === y[0] && x[1] < y[1]);
     const rank = (e: ParsedEntry): [number, string] => [e.body?.kind === 'claim' && e.body.ranHere !== null ? 0 : 1, e.idHex];
     const better = (y: ParsedEntry, x: ParsedEntry): boolean => { const a = rank(y); const b = rank(x); return a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]); };
     const dom = (y: ParsedEntry, x: ParsedEntry): boolean => {
       if (y === x) return false;
       const r = relOf(x.idHex, y.idHex); if (!r || !r.prefix) return false;
-      const kx = key(x); const ky = key(y);
+      const kx = key(x, r.basis === 'combine'); const ky = key(y, r.basis === 'combine');
       return lt(kx, ky) || (!lt(ky, kx) && better(y, x));
     };
-    const top = M.filter((x) => !M.some((y) => dom(y, x)));
+    // WHY the fallback (review F3): with mixed bases the order could cycle and leave no copy on top; decide must never throw for any entry set a member can sign.
+    // Every tip then stands as its own version: wrongly showing "two versions" is acceptable, wrongly absorbing a copy never is.
+    const topRaw = M.filter((x) => !M.some((y) => dom(y, x)));
+    const top = topRaw.length ? topRaw : M;
     const clusters: Cluster[] = top.map((t) => ({ entries: [t], host: t, losers: [], roots: [], minRoot: '', branches: [], minBranch: '', closure: new Set(), key: '' }));
     for (const x of M.filter((m) => !top.includes(m))) {
       const doms = top.filter((t) => dom(t, x) || M.some((y) => dom(y, x) && dom(t, y))).sort((a, b) => cmp(a.idHex, b.idHex));

@@ -7,3 +7,7 @@ export { ControlRefused, makeEntry } from './entries';
 export type { Decision, DecisionTools } from './decide';
 export { noticesFor } from './notices';
 export type { NoticeRow } from './notices';
+export { planRelation, relatedPairs } from './combine';
+export type { RelationPlan } from './combine';
+export { COMBINE_RULE, combineHeadFor, scanCombine, countsForCombine } from './combine-chain';
+export type { LineSource, CombineScan } from './combine-chain';
