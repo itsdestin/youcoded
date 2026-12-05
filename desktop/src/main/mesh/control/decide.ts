@@ -206,12 +206,16 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
     return mx[0];
   };
 
+  const convOf = (e: ParsedEntry | undefined): { lines: number; hash: string } | null => (e?.body?.kind === 'claim' && e.body.conv ? e.body.conv : null);
   // Rule 5: relations. Of several for one pair, the lowest id (every device agrees on which).
   const rels = new Map<string, ParsedEntry>();
   for (const r of cv.filter((e) => e.body?.kind === 'relation')) {
     const b = r.body as RelationBody;
     const k = [b.a, b.b].sort().join('|');
     const have = rels.get(k);
+    // WHY a conversation-basis relation needs a `conv` head on BOTH claims: the order of two copies is then their conversation line counts, and a claim without
+    // one has none. A hostile or broken relation that names such a pair is ignored (the pair stays unrelated, so the chat shows `checking`, never a guess).
+    if (b.basis === 'conversation' && !(convOf(all.get(b.a)) && convOf(all.get(b.b)))) continue;
     if (all.has(b.a) && all.has(b.b) && (!have || r.idHex < have.idHex)) rels.set(k, r);
   }
   const relOf = (a: string, b: string): RelationBody | undefined => rels.get([a, b].sort().join('|'))?.body as RelationBody | undefined;
@@ -294,14 +298,16 @@ export function decide(chat: string, entriesIn: readonly ParsedEntry[], roster: 
       return { pending: true, M, lastKnown: lk ? hostDev(lk) : null };
     }
     // Rule 6: a copy is absorbed only by a copy it is a prefix of, or an identical one ranked higher (a claim marked ran-here, then the lower id).
-    const key = (e: ParsedEntry): [number, number] => { const h = headOf(e); return [h.segment, h.lines]; };
+    // WHY the order depends on the relation's basis: a conversation-basis relation says "compared by conversation chain", so which copy is LONGER is
+    // judged by conversation lines too (a copy with extra bookkeeping lines is not longer, it is the same chat; design 5.4 rule 5). Raw relations keep the raw order.
+    const key = (e: ParsedEntry, conv: boolean): [number, number] => { if (conv) return [0, (convOf(e) as { lines: number }).lines]; const h = headOf(e); return [h.segment, h.lines]; };
     const lt = (x: [number, number], y: [number, number]): boolean => x[0] < y[0] || (x[0] === y[0] && x[1] < y[1]);
     const rank = (e: ParsedEntry): [number, string] => [e.body?.kind === 'claim' && e.body.ranHere !== null ? 0 : 1, e.idHex];
     const better = (y: ParsedEntry, x: ParsedEntry): boolean => { const a = rank(y); const b = rank(x); return a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]); };
     const dom = (y: ParsedEntry, x: ParsedEntry): boolean => {
       if (y === x) return false;
       const r = relOf(x.idHex, y.idHex); if (!r || !r.prefix) return false;
-      const kx = key(x); const ky = key(y);
+      const kx = key(x, r.basis === 'conversation'); const ky = key(y, r.basis === 'conversation');
       return lt(kx, ky) || (!lt(ky, kx) && better(y, x));
     };
     const top = M.filter((x) => !M.some((y) => dom(y, x)));

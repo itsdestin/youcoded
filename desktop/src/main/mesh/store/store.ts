@@ -575,6 +575,33 @@ export class ChatStore {
   }
 
   /**
+   * Conversation chain value after `n` CONVERSATION lines (user/assistant only; n = 0 is the seed), or null when the copy holds fewer than n of them or its
+   * conversation chain is stale (written by another classifier, N4).
+   * WHY (combining chats at pairing): two devices' copies of one chat differ in bookkeeping lines, so their RAW chains differ although the conversation is the
+   * same. A device that holds the longer copy proves "the shorter is a prefix of mine" by comparing the shorter's recorded conversation value with its own at
+   * the same count, without the other side's bytes. Every line record already stores the conversation chain value and count, so this reads one record (found
+   * by bisection over the line index, since the count only ever grows).
+   */
+  conversationHashAt(version: VersionId, n: number): Promise<string | null> {
+    return this.guard(() => this.exclusive(async () => {
+      const st = await this.state(version);
+      if (!Number.isSafeInteger(n) || n < 0 || n > st.convCount || st.staleConv) return null;
+      if (n === 0) return hex(st.seeds.conversation);
+      const f = await this.fs.open(this.ixPath(st.dir), { create: false });
+      try {
+        // the smallest line count L whose record says "n conversation lines so far": that record's c is the value after the n-th conversation line
+        let lo = Math.max(1, this.firstRealSlot(st)); let hi = st.count;
+        if (this.mustRec(await f.read(recPos(lo - 1), REC)).convCount > n) throw new StoreError('evicted', `conversation line ${n}: its chain value was lost with the evicted index`);
+        while (lo < hi) {
+          const mid = (lo + hi) >> 1;
+          if (this.mustRec(await f.read(recPos(mid - 1), REC)).convCount >= n) hi = mid; else lo = mid + 1;
+        }
+        return hex(this.mustRec(await f.read(recPos(lo - 1), REC)).c);
+      } finally { await f.close(); }
+    }));
+  }
+
+  /**
    * Lines [from, to), as raw bytes with their newlines, each checked against the chain (H3); `evicted` when
    * any of them has no body here. A range past the head is refused (L4), not silently clamped.
    * NOTE FOR CALLERS (review 6, B4): a `corrupt` throw here is the damage signal; head().damagedFromLine can still be null until the next scrub, so a screen must not decide "healthy" from head() alone.

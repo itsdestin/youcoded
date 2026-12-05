@@ -7,3 +7,5 @@ export { ControlRefused, makeEntry } from './entries';
 export type { Decision, DecisionTools } from './decide';
 export { noticesFor } from './notices';
 export type { NoticeRow } from './notices';
+export { convHeadOf, planRelation, relatedPairs } from './combine';
+export type { RelationPlan, HeadFacts } from './combine';
