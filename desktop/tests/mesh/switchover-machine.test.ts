@@ -86,7 +86,7 @@ function effectsFor(w: World, script: () => Outcome): SwitchEffects {
     async run(a: Action): Promise<Outcome | void> {
       const t = w.tick();
       expect(w.both(), `before ${a}`).toBe(false);
-      let out: Outcome | void;
+      let out: Outcome | void = undefined;
       switch (a) {
         case 'disable-old-pull': w.oldPull = false; break;
         case 'enable-old-pull': w.oldPull = true; break;
