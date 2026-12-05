@@ -85,8 +85,9 @@ export class PathCarrier implements Carrier {
           // The relay is switched off on purpose for this set: calm, not an error. What the direct or offered devices took is stored; the rest wait as before.
           if (directOk || offeredOk) return 'stored';
           // Nothing took it, the relay will not hold it, and a super-host exists: say so by name (the service reports `waitingForSuperHost`); the link keeps the frame.
-          // WHY only a frame for everyone blames the super-host (review F3): a frame for ONE ordinary device is waiting for THAT device (the link names it), whatever the keeper is doing.
-          if (keeper && to === null && keeper.keepers().length > 0) { if (!this.waitingForKeeper) keeper.log?.('waiting-for-super-host'); this.waitingForKeeper = true; }
+          // WHY only a frame for everyone, or one for the super-host itself, blames the super-host (review F3): a frame for ONE ordinary device is waiting for THAT device (the link names it), whatever
+          // the keeper is doing. A frame addressed to the keeper whose offers go unanswered (project files to the keeper, say) IS waiting for the super-host, so the existing notice must show it too.
+          if (keeper && (to === null ? keeper.keepers().length > 0 : keeper.keepers().includes(to))) { if (!this.waitingForKeeper) keeper.log?.('waiting-for-super-host'); this.waitingForKeeper = true; }
         }
         throw e; // anything else: the link keeps the frame and offers it again (the direct copy, if any, is a harmless repeat)
       }

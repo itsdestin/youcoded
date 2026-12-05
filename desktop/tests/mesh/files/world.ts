@@ -16,7 +16,7 @@ export function rng(seed: number) {
   return Object.assign(f, { int: (n: number) => Math.floor(f() * n), pick: <T>(a: T[]): T => a[Math.floor(f() * a.length)], chance: (p: number) => f() < p });
 }
 
-export interface Msg { to: string; from: string; kind: string; body: Buffer; durable: boolean; ready: number }
+export interface Msg { to: string; from: string; kind: string; body: Buffer; durable: boolean; ready: number; ack?: () => void }
 export interface Dev { name: string; hex: string; root: string; space: SyncSpace; transport: MeshFilesTransport; project: MeshProject; events: FilesEvent[]; log: string[] }
 
 export class FilesWorld {
@@ -27,7 +27,7 @@ export class FilesWorld {
   /** which devices can talk to which (default: everyone) */
   links = new Map<string, Set<string>>();
   private readonly base: string;
-  constructor(readonly names: string[], readonly opts: { seed?: number; projectId?: string; extra?: Partial<ProjectOptions>; foldsNames?: boolean; maxFileBytes?: number } = {}) {
+  constructor(readonly names: string[], readonly opts: { seed?: number; projectId?: string; extra?: Partial<ProjectOptions>; foldsNames?: boolean; maxFileBytes?: number; gateDurable?: boolean } = {}) {
     this.r = rng(opts.seed ?? 1);
     this.base = tmp('files-world-');
   }
@@ -43,7 +43,11 @@ export class FilesWorld {
     const self = this.hexOf(name);
     const link = {
       sendLive: (a: { group: string; kind: string; body: CborValue; to?: Buffer }): boolean => { this.enqueue(self, a, false); return true; },
-      sendDurable: async (a: { group: string; kind: string; body: CborValue; to?: Buffer }): Promise<{ counter: number }> => { this.enqueue(self, a, true); return { counter: 1 }; },
+      sendDurable: async (a: { group: string; kind: string; body: CborValue; to?: Buffer }): Promise<{ counter: number }> => {
+        // gateDurable: like a link whose durable send resolves only once the other device has TAKEN the frame (the super-host path's acknowledged offer)
+        if (this.opts.gateDurable) return new Promise((resolve) => { this.enqueue(self, a, true, () => resolve({ counter: 1 })); });
+        this.enqueue(self, a, true); return { counter: 1 };
+      },
     };
     const transport = new MeshFilesTransport({
       deviceName: name, selfId: self, link,
@@ -59,9 +63,9 @@ export class FilesWorld {
   }
   async all(): Promise<void> { for (const n of this.names) await this.device(n); }
 
-  private enqueue(from: string, a: { group: string; kind: string; body: CborValue; to?: Buffer }, durable: boolean): void {
+  private enqueue(from: string, a: { group: string; kind: string; body: CborValue; to?: Buffer }, durable: boolean, ack?: () => void): void {
     const targets = a.to ? [a.to.toString('hex')] : this.names.map((n) => this.hexOf(n)).filter((h) => h !== from);
-    for (const to of targets) this.queue.push({ to, from, kind: a.kind, body: encode(a.body), durable, ready: this.tick + this.r.int(3) });
+    for (const to of targets) this.queue.push({ to, from, kind: a.kind, body: encode(a.body), durable, ready: this.tick + this.r.int(3), ack });
   }
 
   /** Deliver a random subset in random order. Live frames may be dropped. */
@@ -77,9 +81,20 @@ export class FilesWorld {
       const dev = this.devs.get(this.nameOf(m.to));
       if (!dev) { if (m.durable) this.queue.push(m); continue; } // a device that is not running: the relay holds durable frames for it, live ones are lost
       await dev.transport.handleFrame({ header: { kind: m.kind, from: Buffer.from(m.from, 'hex') }, body: decode(m.body) });
-      n++;
+      m.ack?.(); n++;
     }
     return n;
+  }
+
+  /** Hand every ready frame over WITHOUT waiting for one to finish before the next starts (a receiver that is busy must not hold up the others). Resolves when all were handled. */
+  async deliverConcurrent(): Promise<void> {
+    const ready = this.queue.filter((m) => m.ready <= this.tick); this.queue = this.queue.filter((m) => m.ready > this.tick);
+    await Promise.all(ready.map(async (m) => {
+      const dev = this.devs.get(this.nameOf(m.to));
+      if (!dev) { if (m.durable) this.queue.push(m); return; }
+      await dev.transport.handleFrame({ header: { kind: m.kind, from: Buffer.from(m.from, 'hex') }, body: decode(m.body) });
+      m.ack?.();
+    }));
   }
 
   async step(o: { net?: Parameters<FilesWorld['deliver']>[0]; only?: string[] } = {}): Promise<{ sent: number; updated: boolean }> {

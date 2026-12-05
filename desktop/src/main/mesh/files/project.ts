@@ -98,6 +98,7 @@ const WANT_TRIES = 5;
 const RESEND_EVERY_MS = 20_000;
 const SHA = /^[0-9a-f]{40}$/;
 
+interface SendPlan { sent: number; /** waits for the other devices to take what was started; resolves to the number of failed sends */ finish(): Promise<number> }
 export interface PumpResult { committed?: string; oversize: string[]; updated: boolean; copies: string[]; sent: number; sendFailures: number; head: string | null }
 
 export class MeshProject {
@@ -692,16 +693,18 @@ export class MeshProject {
     });
   }
 
-  private async sendRound(head: string): Promise<{ sent: number; failures: number }> {
+  /** Runs INSIDE the queue: decides who gets what and cuts the bundles, and starts the sends. It does NOT wait for the other devices to take them: `finish`
+   *  does that, after the queue is released (see pump). */
+  private async sendRound(head: string): Promise<SendPlan> {
     await this.publishLocal();
     const out = await this.ownScanOf(head);
     if (out.issues.length) {
       // WHY not sent: the other devices would refuse it anyway and say "unsafe"; the user is told here, where the cause is
       if (!this.warnedOutgoing.has(head)) { this.warnedOutgoing.add(head); this.emit({ type: 'unsafe-outgoing', project: this.o.projectId, issues: out.issues.slice(0, 20) }); }
-      return { sent: 0, failures: 0 };
+      return { sent: 0, finish: async () => 0 };
     }
     const count = await this.hist.count(head);
-    let sent = 0; let failures = 0;
+    let sent = 0; let cutFailures = 0; const waits: Array<{ peer: string; done: Promise<void> }> = [];
     for (const peer of this.o.peers()) {
       const ph = this.state.peerHeads[peer];
       const known = ph && (await this.hist.has(ph));
@@ -718,15 +721,28 @@ export class MeshProject {
       // the peer's report is compared as it was REPORTED (an all-zero "I have nothing" counts as a change even though it names no commit we hold)
       if (this.sentHead.get(peer) === head && this.sentBase.get(peer) === (ph ?? null)) continue;
       this.sentHead.set(peer, head); this.sentBase.set(peer, ph ?? null);
-      try { await this.sendBundle(peer, head, count, base); sent++; }
-      catch (e) { failures++; this.sentHead.delete(peer); this.log(`could not send to ${peer.slice(0, 8)}: ${(e as Error).message}`); }
+      try {
+        const { done } = await this.sendBundle(peer, head, count, base);
+        // benign: a failure is counted by finish() below; this only stops it counting as unhandled in the time before finish() looks (the link stopping, say)
+        done.catch(() => {});
+        waits.push({ peer, done }); sent++;
+      }
+      catch (e) { cutFailures++; this.sentHead.delete(peer); this.log(`could not send to ${peer.slice(0, 8)}: ${(e as Error).message}`); }
     }
-    return { sent, failures };
+    // WHY a second step: the sends are only counted as failed or taken once the other devices answer, which must not happen inside the queue
+    return { sent, finish: async () => {
+      let failures = cutFailures;
+      for (const w of waits) {
+        try { await w.done; }
+        catch (e) { failures++; this.sentHead.delete(w.peer); this.log(`could not send to ${w.peer.slice(0, 8)}: ${(e as Error).message}`); }
+      }
+      return failures;
+    } };
   }
 
   /** Cut an incremental bundle (everything since `base`, or the whole history when the peer's head is unknown) and send it in durable chunks,
    *  THEN the tip. */
-  private async sendBundle(peer: string, head: string, count: number, base: string | null): Promise<void> {
+  private async sendBundle(peer: string, head: string, count: number, base: string | null): Promise<{ done: Promise<void> }> {
     const outDir = path.join(this.meshDir, 'out'); await ensureDir(outDir);
     const file = path.join(outDir, `${peer}-${randomBytes(6).toString('hex')}.bundle`);
     await this.sgit.run(['update-ref', `refs/tips/${this.o.selfId}`, head]);
@@ -743,9 +759,18 @@ export class MeshProject {
         const body = chunkBody({ project: this.o.projectId, bundle: id, index: i, of, total: bytes.length, sha, newTip: head, baseTip: base, bytes: bytes.subarray(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES) });
         sends.push(this.o.link.sendDurable({ group: this.o.group, kind: KIND_CHUNK, body, to }));
       }
-      await Promise.all(sends); // every part stored before the tip changes
-      this.stats.bundlesSent++; this.stats.bundleBytes += bytes.length;
-      this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, false), to });
+      // benign: a failed send is reported through `done` below; this only stops it counting as unhandled before then
+      for (const p of sends) p.catch(() => {});
+      // WHY the wait is handed back instead of done here: every part must be stored before the tip goes, but waiting for the other device to take them while
+      // this project's queue is held makes two devices that are both sending wait on each other for good (a received chunk needs the same queue). So the
+      // queue is released first (pump), then this runs. What the queue protected is untouched: the bundle is cut and the parts are handed to the link
+      // inside it (so each send reflects one consistent head), and the file is gone before it is released.
+      // (wrapped in an object: an async function returning a promise would be waited for right here, inside the queue)
+      return { done: (async () => {
+        await Promise.all(sends); // every part stored before the tip changes
+        this.stats.bundlesSent++; this.stats.bundleBytes += bytes.length;
+        this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, false), to });
+      })() };
     } finally { await fs.promises.rm(file, { force: true }); }
   }
 
@@ -753,7 +778,9 @@ export class MeshProject {
 
   /** One round: finish a crashed update, snapshot, import-and-merge what arrived, send. Safe to call as often as you like. */
   pump(): Promise<PumpResult> {
-    return this.serial(async () => {
+    // WHY only the local work is queued and the wait for acknowledgements is not: see sendBundle. Receiving chunks, approvals and the next pump are
+    // never held up by this device's own sends being waited on.
+    const round = this.serial(async () => {
       await this.loadState();
       await this.recoverLocked();
       await this.leftoverBundles();
@@ -761,8 +788,12 @@ export class MeshProject {
       const snap = await this.snapshot();
       const merged = await this.integrateLocked();
       const head = await this.head();
-      const sendRes = head ? await this.sendRound(head) : { sent: 0, failures: 0 };
-      return { committed: snap.commit, oversize: snap.oversize, updated: merged.updated, copies: merged.copies, sent: sendRes.sent, sendFailures: sendRes.failures, head };
+      const plan = head ? await this.sendRound(head) : { sent: 0, finish: async () => 0 };
+      return { snap, merged, head, plan };
+    });
+    return round.then(async ({ snap, merged, head, plan }) => {
+      const sendFailures = await plan.finish();
+      return { committed: snap.commit, oversize: snap.oversize, updated: merged.updated, copies: merged.copies, sent: plan.sent, sendFailures, head };
     });
   }
 
