@@ -123,6 +123,8 @@ export interface MeshServiceOptions {
   setOfOne?: boolean;
   /** TEST SEAM: the door the app's own chat files are written through when a chat is placed for "Continue here" (a fault-injecting one for crash tests). Never set by the app. */
   chatFs?: Fs;
+  /** TEST SEAM: is a session of this chat open on this device? Default: the app's own answer (`meshHost().sessionIdForChat`). A transcript file is never replaced while it is. */
+  chatInUse?: (chat: string) => boolean;
   /** Called after this device took a chat over and the chat's transcript is in the app's folder, ready for the app's own runtime to resume (data only: a screen or the app's session starter listens). Never given chat text. */
   onHostReady?: (c: { chat: string; file: string; lines: number; version: string; outcome: BecomeHostResult['outcome'] }) => void;
   /** Chat feed: the slow safety scan (default 30 s) and whether folder watchers run (default yes). */
@@ -769,7 +771,7 @@ export class MeshService {
       if (!key) { this.#hostWaiting.delete(chat); return; }
       if (this.#hostSettled.get(chat) === key) return;
       let r: BecomeHostResult;
-      try { r = await becomeHost({ fs: this.o.chatFs ?? realFs, self: this.id.deviceId, hostChange: hc, ctl, rep, store, roots: this.o.chatRoots }, chat); }
+      try { r = await becomeHost({ fs: this.o.chatFs ?? realFs, self: this.id.deviceId, hostChange: hc, ctl, rep, store, roots: this.o.chatRoots, inUse: (c) => (this.o.chatInUse ?? ((x) => meshHost()?.sessionIdForChat(x) != null))(c) }, chat); }
       catch (cause) { this.#hostWaiting.add(chat); this.#hostResult.set(chat, { outcome: 'waiting', why: `placing the chat failed (${cause instanceof Error ? cause.message.slice(0, 80) : 'error'})` }); reportFailure({ what: 'put a chat taken over here where the app can resume it (tried again shortly)', cause, where: 'mesh.service' }); return; }
       this.#hostResult.set(chat, r);
       if (r.outcome === 'waiting') { this.#hostWaiting.add(chat); this.o.log('host-place-waiting', {}); return; }

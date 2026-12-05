@@ -8,13 +8,14 @@
 //   2. the new chat's transcript is written whole (transcript-place.ts) beside the old chat's file: the chat feed then finds it like any chat (a new root version, this device the host);
 //   3. the journal is marked placed.
 // WHICH LINES: the app's own file for the old chat when this device has one (it holds what the user last saw, a superset of the store's copy in every case this exists for); otherwise the store's copy.
-// KNOWN LIMIT (reported): the copied lines still carry the OLD chat's id inside them (`sessionId` in Claude Code lines). Whether Claude Code resumes a file whose lines name another id is unverified.
+// THE ID INSIDE THE LINES: the copy carries the NEW chat's id in each line's top-level `sessionId`, as Claude Code's own fork does (transcript-place.ts `rewriteSessionId` states the evidence). The two chats
+// are therefore different chats in every way the mesh compares them (different chat id, different chain seed, separate claims): they can never be taken for copies of one chat.
 import * as nodePath from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import type { Replicator } from './replicator';
 import type { ChatStore } from './store';
 import type { ChatRootLike } from './transcript-place';
-import { defaultProjectFolder, findChatFile, placeTranscript, readFileLines, splitChatId } from './transcript-place';
+import { defaultProjectFolder, findChatFile, placeTranscript, readFileLines, rewritingWriter, splitChatId } from './transcript-place';
 import { mkdirDurable, writeFileAtomic, type Fs } from './store/fsio';
 import { scanChain } from './switchover/chainscan';
 
@@ -40,6 +41,8 @@ export type NewChatResult =
   | { outcome: 'started'; newChat: string; file: string; lines: number; resumed: boolean }
   | { outcome: 'refused'; why: 'unknown-chat' | 'not-missing-lines' | 'no-folder' | 'bad-chat-id' };
 
+const oldIdOf = (j: Journal): string => j.old.slice(j.old.indexOf(':') + 1);
+const newIdOf = (j: Journal): string => j.newChat.slice(j.newChat.indexOf(':') + 1);
 const journalPath = (d: NewChatDeps, chat: string): string => nodePath.join(d.dir, `${hash16(chat)}.json`);
 
 /** Every chat that was continued in a new chat: the old chat (frozen) and the new one. Read at start; the feed's `isFrozen` and the screens use it. */
@@ -71,17 +74,19 @@ async function carryOut(d: NewChatDeps, j: Journal): Promise<void> {
       // the old file must still start with exactly what the journal counted (it only ever grows); otherwise the copy stops, loudly, and nothing half-written exists
       const probe = await scanChain(file, j.old);
       if (probe.bytes < j.bytes || probe.lines < j.lines) throw new Error('the old chat file is shorter than when the new chat was started; nothing was copied');
-      await placeTranscript(d.fs, j.dest, (write) => readFileLines(file, j.bytes, write));
+      await placeTranscript(d.fs, j.dest, async (write) => { const rw = rewritingWriter(write, oldIdOf(j), newIdOf(j)); await readFileLines(file, j.bytes, (b) => rw.write(b)); await rw.end(); });
     } else {
       const wire = d.rep.versions().find((w) => { const x = d.rep.describe(w); return x?.chatId === j.old && x.writer.equals(d.self); });
       if (!wire) throw new Error('this device\'s copy of the old chat is not set up');
       const local = await d.rep.localId(wire);
       await placeTranscript(d.fs, j.dest, async (write) => {
+        const rw = rewritingWriter(write, oldIdOf(j), newIdOf(j));
         for (let from = 0; from < j.lines; from += BATCH) {
           const got = await d.store.read(local, 0, from, Math.min(j.lines, from + BATCH));
           if (got === 'evicted') throw new Error('the old chat lines are not on this device (evicted)');
-          await write(Buffer.concat(got));
+          await rw.write(Buffer.concat(got));
         }
+        await rw.end();
       });
     }
   }

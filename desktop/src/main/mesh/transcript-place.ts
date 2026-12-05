@@ -59,7 +59,10 @@ let seq = 0;
  * Write `dest` whole and durably. `feed` hands over the file's bytes in order through `write`. When `dest` already exists it is REPLACED by the rename (the caller has proved the old file is
  * a prefix of the new one: nothing in it is lost). Throws on any failure; the old file (or none) is still there then.
  */
-export async function placeTranscript(fs: Fs, dest: string, feed: (write: (bytes: Buffer) => Promise<void>) => Promise<void>): Promise<void> {
+/** Thrown by a placement whose last check before the rename said the old file is no longer what was proved a prefix (it grew, or the app opened it). Nothing was replaced. */
+export class PlacementRefused extends Error { constructor(readonly why: string) { super(`placement refused: ${why}`); this.name = 'PlacementRefused'; } }
+
+export async function placeTranscript(fs: Fs, dest: string, feed: (write: (bytes: Buffer) => Promise<void>) => Promise<void>, guard?: () => Promise<string | null>): Promise<void> {
   const dir = nodePath.dirname(dest);
   await mkdirDurable(fs, dir);
   await sweepOwnTemps(fs, dest);
@@ -70,6 +73,16 @@ export async function placeTranscript(fs: Fs, dest: string, feed: (write: (bytes
     await feed(async (bytes) => { await f.write(bytes, pos); pos += bytes.length; });
     await f.sync();
   } finally { await f.close(); }
+  // WHY a last look immediately before the swap (strict: this is the one place the mesh writes into the app's own chat folders): the old file may have grown, or a session may have opened it, since it
+  // was checked (the copy took time). `guard` answers null when replacing is still safe, else the reason; the temporary file is removed and the old file is untouched.
+  if (guard) {
+    const why = await guard();
+    if (why) {
+      // DESTRUCTIVE-OK(scratch): our own temporary file of this placement
+      await fs.unlink(tmp);
+      throw new PlacementRefused(why);
+    }
+  }
   // DESTRUCTIVE-OK(prefix-replace): the rename swaps in a file that begins with every byte of the old one (checked by the caller), so a kill leaves the old whole file or the new whole file
   await fs.rename(tmp, dest);
   await fs.fsyncDir(dir);
@@ -89,4 +102,44 @@ export async function readFileLines(file: string, throughBytes: number, write: (
       pos += bytesRead;
     }
   } finally { await fh.close(); }
+}
+
+/**
+ * The chat's own id inside a copied line. A COPY OF A CHAT UNDER A NEW ID ("Continue in a new chat") must carry the new id, because that is what Claude Code itself does when it copies a chat under a new id
+ * (its fork-on-resume rewrites `sessionId` on EVERY earlier line: design 5.3, Phase 0 T3 F3, 0 of 77 lines byte-identical). Nothing else in the app copies a chat under a new id (the mirror, the hand-off and the
+ * rollback export all keep the id and the file name), so there is no existing helper to reuse; this does the one thing the fork does that matters for resuming: the top-level `sessionId`. Everything else in
+ * the line is kept byte for byte (cwd, uuids and bookkeeping lines are NOT touched: Claude Code's fork also rewrites those, which this copy does not need to resume it and which would change more than the id).
+ * A line whose top-level `sessionId` is the old id gets the new one; a line without one is copied as it is; a line that is not an object, or where the replacement cannot be proved exact, stops the copy (loud).
+ */
+export function rewriteSessionId(line: Buffer, oldId: string, newId: string): Buffer {
+  const text = line.toString('utf8');
+  if (!text.includes(oldId)) return line;
+  let obj: unknown;
+  try { obj = JSON.parse(text); } catch (e) { throw new Error(`a chat line is not readable JSON, so its session id cannot be rewritten (${e instanceof Error ? e.message.slice(0, 60) : 'error'})`); }
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return line;
+  const rec = obj as Record<string, unknown>;
+  if (rec.sessionId !== oldId) return line;                                   // the id appears only inside some text: not the line's own id
+  const needle = `"sessionId":"${oldId}"`;
+  // WHY every textual match is tried: the first match may be a nested object's field; the one that is accepted is the one whose result is exactly the old line with ONLY the top-level field changed
+  let out: string | null = null; let ok = false;
+  for (let at = text.indexOf(needle); at >= 0 && !ok; at = text.indexOf(needle, at + 1)) {
+    const cand = text.slice(0, at) + `"sessionId":"${newId}"` + text.slice(at + needle.length);
+    try { const back = JSON.parse(cand) as Record<string, unknown>; if (back.sessionId === newId && JSON.stringify({ ...back, sessionId: oldId }) === JSON.stringify(rec)) { out = cand; ok = true; } } catch { /* benign: this match was not the field; the next one is tried, and none matching ends in the loud refusal below */ }
+  }
+  if (!ok) throw new Error('a chat line\'s session id could not be rewritten exactly; nothing was copied');
+  return Buffer.from(out as string, 'utf8');
+}
+
+/** A `write` that passes whole lines through `rewriteSessionId` (holding back a partial last line until the rest arrives). Call `.end()` after the last write. */
+export function rewritingWriter(write: (bytes: Buffer) => Promise<void>, oldId: string, newId: string): { write: (b: Buffer) => Promise<void>; end: () => Promise<void> } {
+  let carry = Buffer.alloc(0);
+  return {
+    async write(bytes) {
+      let buf = Buffer.concat([carry, bytes]); const out: Buffer[] = []; let nl: number;
+      while ((nl = buf.indexOf(0x0a)) !== -1) { out.push(rewriteSessionId(buf.subarray(0, nl), oldId, newId), Buffer.from('\n')); buf = buf.subarray(nl + 1); }
+      carry = Buffer.from(buf);
+      if (out.length) await write(Buffer.concat(out));
+    },
+    async end() { if (carry.length) { const rest = carry; carry = Buffer.alloc(0); await write(rewriteSessionId(rest, oldId, newId)); } },
+  };
 }

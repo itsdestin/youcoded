@@ -22,7 +22,7 @@ import type { TakeoverBody } from './control/entries';
 import { deriveForkId } from './store/fork';
 import type { Fs } from './store/fsio';
 import { scanChain } from './switchover/chainscan';
-import { defaultProjectFolder, findChatFile, placeTranscript, splitChatId, type ChatRootLike } from './transcript-place';
+import { defaultProjectFolder, findChatFile, placeTranscript, PlacementRefused, splitChatId, type ChatRootLike } from './transcript-place';
 
 const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 const BATCH = 2000;
@@ -122,12 +122,19 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
     dest = nodePath.join(root.dir, folder, `${parts.id}.jsonl`);
   }
   const total = src.lines; const local = src.local;
-  await placeTranscript(d.fs, dest, async (write) => {
+  // when an older file is being REPLACED, the proof is taken again right before the swap: unchanged (same lines, same chain value) and not open in a session
+  const proved = existing ? await scanChain(existing, chat) : null;
+  const guard = proved ? async (): Promise<string | null> => {
+    if (d.inUse?.(chat)) return 'the chat was opened on this device while its older file was being replaced';
+    const now = await scanChain(existing as string, chat);
+    return now.lines === proved.lines && now.hash === proved.hash && now.torn === proved.torn ? null : 'the older file changed while it was being replaced';
+  } : undefined;
+  try { await placeTranscript(d.fs, dest, async (write) => {
     for (let from = 0; from < total; from += BATCH) {
       const got = await d.store.read(local, 0, from, Math.min(total, from + BATCH));
       if (got === 'evicted') throw new Error('the chat lines are not on this device (evicted)');
       await write(Buffer.concat(got));
     }
-  });
+  }, guard); } catch (e) { if (e instanceof PlacementRefused) return { outcome: 'waiting', why: e.why }; throw e; }
   return { outcome: 'placed', file: dest, lines: total, version: toHex(src.wire), child: createdChild || src.parent !== null };
 }

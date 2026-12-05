@@ -21,6 +21,8 @@ const fileOf = (d: Dev, id = SESSION): string => { const dir = path.join(d.claud
 const rows = async (d: Dev) => d.svc.chats();
 const rowOf = async (d: Dev, chat = CHAT) => (await rows(d)).find((r) => r.chatId === chat);
 const hexOf = (d: Dev): string => d.svc.status().deviceId;
+/** The six lines as the NEW chat holds them: the same bytes with the chat's own id (top-level sessionId) changed to the new chat's id. */
+const asNew = (newId: string): Buffer => Buffer.from(cat([...done(1), ...done(2)]).toString().split(SESSION).join(newId));
 const copyDir = (from: string, to: string): void => { fs.rmSync(to, { recursive: true, force: true }); fs.cpSync(from, to, { recursive: true }); };
 
 /** A hosts a chat of three lines and then three more; B holds all six. A's store is then put back to the three-line state while A's own record still says six, B goes away, A restarts. */
@@ -57,11 +59,20 @@ describe('Continue in a new chat', () => {
     expect(r.outcome).toBe('started');
     if (r.outcome !== 'started') return;
     expect(r.newChat).not.toBe(CHAT); expect(r.lines).toBe(6);
-    // the new chat's file holds every line the app's file held
-    expect(fs.readFileSync(r.file).equals(cat([...done(1), ...done(2)]))).toBe(true);
+    // the new chat's file holds every line the app's file held, each carrying the NEW chat's id (as Claude Code's own fork does) and no trace of the old id
+    const newId = r.newChat.slice(r.newChat.indexOf(':') + 1);
+    expect(fs.readFileSync(r.file).equals(asNew(newId))).toBe(true);
+    expect(fs.readFileSync(r.file).toString()).not.toContain(SESSION);
+    expect(path.basename(r.file)).toBe(`${newId}.jsonl`);
+    expect(fs.readFileSync(fileOf(A)).equals(cat([...done(1), ...done(2)])), 'the old chat\'s own file is untouched').toBe(true);
     await W.until(async () => (await rowOf(A, r.newChat))?.lines === 6, 'the new chat is listed with six lines', 30_000);
     const nr = (await rowOf(A, r.newChat))!;
     expect(nr.hostDevice).toBe(hexOf(A));
+    // two DIFFERENT chats: separate versions, neither absorbing the other, one logical version each (rewriting the id did not make them copies of one chat)
+    const oldRow = (await rowOf(A))!;
+    expect(nr.versions.map((v) => v.version)).not.toContain(oldRow.versions[0].version);
+    expect(nr.logicalVersions.length).toBe(1); expect(oldRow.logicalVersions.length).toBe(1);
+    expect((await rows(A)).filter((x) => x.chatId.startsWith('claude-code:')).length).toBe(2);
     // the old chat is still listed, readable, and unchanged; the feed no longer copies its file
     const old = (await rowOf(A))!;
     expect(old.lines).toBe(3);
@@ -116,7 +127,7 @@ describe('Continue in a new chat: a kill at every disk step', () => {
       await A.svc.continueInNewChat(CHAT).catch((e) => { if (!(e instanceof InjectedCrash)) throw e; });
       expect(ffs.crashed, `kill ${k}: the kill happened`).toBe(k <= total);
       const dir = path.dirname(fileOf(A));
-      const whole = (): boolean => fs.readdirSync(dir).filter((n) => n.endsWith('.jsonl') && n !== `${SESSION}.jsonl`).every((n) => fs.readFileSync(path.join(dir, n)).equals(cat([...done(1), ...done(2)])));
+      const whole = (): boolean => fs.readdirSync(dir).filter((n) => n.endsWith('.jsonl') && n !== `${SESSION}.jsonl`).every((n) => fs.readFileSync(path.join(dir, n)).equals(asNew(n.slice(0, -'.jsonl'.length))));
       expect(whole(), `kill ${k}${tear ? ' torn' : ''}: a new chat file, if any, is whole`).toBe(true);
       await W.stop('A'); const A2 = await W.boot('A', { chatFs: realFs });
       // the person asks again (or the start finished it by itself): one new chat
@@ -131,4 +142,25 @@ describe('Continue in a new chat: a kill at every disk step', () => {
       await W.stopAll();
     }
   }, 1_800_000);
+});
+
+import { rewriteSessionId, rewritingWriter } from '../../src/main/mesh/transcript-place';
+describe('the id inside a copied line', () => {
+  const O = 'old-id-1'; const N = 'new-id-2';
+  const L = (o: object): Buffer => Buffer.from(JSON.stringify(o));
+  it('changes only the line\'s own top-level sessionId; text that merely mentions the id, lines without one and every other byte stay', () => {
+    const own = L({ type: 'user', sessionId: O, uuid: 'u1', message: { content: `see ${O}` } });
+    expect(JSON.parse(rewriteSessionId(own, O, N).toString())).toEqual({ type: 'user', sessionId: N, uuid: 'u1', message: { content: `see ${O}` } });
+    const mention = L({ type: 'assistant', message: { content: `the chat ${O} is old` } });
+    expect(rewriteSessionId(mention, O, N).equals(mention)).toBe(true);
+    const nested = L({ type: 'x', data: { sessionId: O }, sessionId: O });
+    const out = JSON.parse(rewriteSessionId(nested, O, N).toString()); expect(out.sessionId).toBe(N); expect(out.data.sessionId).toBe(O);
+    expect(() => rewriteSessionId(Buffer.from(`not json ${O}`), O, N)).toThrow(/not readable JSON/);
+  });
+  it('the writer holds back a half line until it is whole', async () => {
+    const got: Buffer[] = []; const w = rewritingWriter(async (b) => { got.push(b); }, O, N);
+    const full = Buffer.concat([L({ sessionId: O, a: 1 }), Buffer.from('\n'), L({ sessionId: O, a: 2 }), Buffer.from('\n')]);
+    await w.write(full.subarray(0, 10)); await w.write(full.subarray(10)); await w.end();
+    expect(Buffer.concat(got).toString()).toBe(full.toString().split(O).join(N));
+  });
 });
