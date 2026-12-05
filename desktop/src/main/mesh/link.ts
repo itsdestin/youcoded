@@ -419,8 +419,9 @@ export class Link {
           }
           this.log('send-retry'); // carrier trouble (offline, timeout): keep the same sealed bytes and try again
           // A reconnect also triggers a flush; the timer covers a hiccup on a connection that stays up.
-          const timer = setTimeout(() => { void this.flush(); }, 2000);
-          timer.unref?.();
+          // WHY `later` (the injected timer) and not a bare setTimeout (a test world on a virtual clock saw the length of its catch-up depend on how fast the machine was): in the app `later` IS a real unref'd setTimeout, so
+          // nothing changes there; under a virtual clock this wait now counts in virtual time like every other wait of the link, instead of leaking real milliseconds into it.
+          this.later(() => { void this.flush(); }, 2000);
           return;
         }
       }
@@ -537,8 +538,7 @@ export class Link {
         }
       }
       if (blocked) {
-        const t = setTimeout(() => { void this.sync(group); }, 2000);
-        t.unref?.();
+        this.later(() => { void this.sync(group); }, 2000);                  // (the injected timer, for the same reason as the flush retry above)
         return;
       }
       if (!res.more || res.frames.length === 0) return;

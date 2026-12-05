@@ -26,6 +26,7 @@ interface Scenario { /** devices left cut off after the kill until `after` has r
 /** `k` counts from the first operation AFTER the device was set up (`base`): a kill inside ChatStore.open is the store's own crash test's business. */
 async function once(sc: Scenario, k: number, tear: boolean, base = 0, mode: 'kill' | 'full' = 'kill', allocBase = 0): Promise<{ ops: number; base: number; allocs: number; allocBase: number }> {
   // 'full': the disk is full from the k-th space-allocating operation on (counted from the end of setup) and stays full until the restart; 'kill': the process dies at the k-th operation
+  const t0Run = Date.now(); const lap = (what: string): void => { if (process.env.MESH_CRASH_TRACE) fs.appendFileSync(process.env.MESH_CRASH_TRACE, `${sc.name} k=${k} ${what} +${Date.now() - t0Run} ms\n`); };
   const ffs = mode === 'full' ? new FaultFs(0, k === 0 ? {} : { enospcFrom: allocBase + k }) : new FaultFs(k === 0 ? 0 : base + k, { tear });
   const world = await repWorld(sc.names, { fsFor: (n) => (n === sc.owner ? ffs : undefined), discoveryMs: 20_000, stallMs: 8_000 });
   w = world;
@@ -34,9 +35,10 @@ async function once(sc: Scenario, k: number, tear: boolean, base = 0, mode: 'kil
   { const st = world.devs[sc.owner].store; const orig = st.head.bind(st); st.head = ((v: Buffer) => { const p = orig(v); p.catch(() => undefined /* benign (test): the simulated kill */); return p; }) as typeof st.head; }
   // a killed process stops everything it was doing: the moment the simulated kill fires, the device's replicator and link stop too (nothing keeps running against a dead disk)
   const killWatch = setInterval(() => { if ((ffs as unknown as { crashed: boolean }).crashed) { clearInterval(killWatch); world.devs[sc.owner].rep.stop(); world.devs[sc.owner].link.stop(); } }, 1);
-  const setupOps = ffs.ops; const setupAllocs = ffs.allocs; (sc as unknown as { cur: string }).cur = `k=${k} tear=${tear} mode=${mode}`;
+  lap('world built'); const setupOps = ffs.ops; const setupAllocs = ffs.allocs; (sc as unknown as { cur: string }).cur = `k=${k} tear=${tear} mode=${mode}`;
   await sc.run(world, () => { sc.fromOp = ffs.ops - setupOps; sc.fromAlloc = ffs.allocs - setupAllocs; }, ffs).catch((e) => { if (k === 0) console.log('CLEAN-RUN-ERROR', sc.name, String(e?.stack ?? e).slice(0, 400)); });
   const ops = ffs.ops - setupOps;
+  lap('scenario done');
   // 1. restart the dead device over its folder with the real file system, WITHOUT starting it, and look at what it holds
   const dev = await world.restart(sc.owner, { graceful: false, start: false });
   const truth = world.devs.A;
@@ -54,8 +56,8 @@ async function once(sc: Scenario, k: number, tear: boolean, base = 0, mode: 'kil
   // a device the scenario had cut off when the owner was killed is reachable again (the owner's restart is the only thing under test)
   for (const n of sc.names) if (!sc.keepOffline?.includes(n)) world.devs[n].carrier.setOnline(true);
   // 2. start it and let everything resume
-  await dev.rep.start();
-  await world.elapse(60_000, 10_000);
+  lap('checked store'); await dev.rep.start();
+  await world.elapse(60_000, 10_000); lap('after 60 s resume');
   if (sc.after) { await sc.after(world); for (const n of sc.names) world.devs[n].carrier.setOnline(true); await world.elapse(60_000, 10_000); }
   for (const v of sc.versions) {
     // a writer killed before its own announcement or its copy was ever saved has nothing of that version to check (the chat was never told "saved")
@@ -71,7 +73,7 @@ async function once(sc: Scenario, k: number, tear: boolean, base = 0, mode: 'kil
     const local = (await world.localOf(sc.owner, v)) as Buffer;
     expect((await dev.store.verify(local)).ok).toBe(true);
   }
-  clearInterval(killWatch);
+  clearInterval(killWatch); lap('checks done');
   await world.stopAll(); w = null;
   return { ops, base: setupOps, allocs: ffs.allocs - setupAllocs, allocBase: setupAllocs };
 }
@@ -79,9 +81,11 @@ async function once(sc: Scenario, k: number, tear: boolean, base = 0, mode: 'kil
 async function sweep(sc: Scenario, modes: Array<'kill' | 'full'> = ['kill'], minRuns = 5): Promise<void> {
   const clean = await once(sc, 0, false);
   expect(clean.ops).toBeGreaterThan(5);
+  if (process.env.MESH_CRASH_COUNT) fs.appendFileSync(process.env.MESH_CRASH_COUNT, `${sc.name}: clean run has ${clean.ops} file operations (kills start at operation ${Math.max(1, sc.fromOp ?? 1) + (SAMPLE > 1 ? 3 : 0)}, every ${SAMPLE}th, each with and without a torn write)\n`);
   let runs = 0;
   if (modes.includes('kill')) for (let k = Math.max(1, sc.fromOp ?? 1) + (SAMPLE > 1 ? 3 : 0); k <= clean.ops; k += SAMPLE) for (const tear of [false, true]) { await once(sc, k, tear, clean.base); runs++; }
   if (modes.includes('full')) for (let k = Math.max(1, sc.fromAlloc ?? 1); k <= clean.allocs; k += SAMPLE) { await once(sc, k, false, clean.base, 'full', clean.allocBase); runs++; }
+  if (process.env.MESH_CRASH_COUNT) fs.appendFileSync(process.env.MESH_CRASH_COUNT, `${sc.name}: ${clean.ops} file operations in the clean run, ${runs} crash runs\n`);
   expect(runs).toBeGreaterThan(minRuns);
 }
 
