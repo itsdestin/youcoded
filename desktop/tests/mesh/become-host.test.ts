@@ -295,6 +295,36 @@ describe('Continue here: the app\'s own chat file is replaced only when it is ce
   }, 300_000);
 });
 
+describe('Continue here: after a restart the feed never reads a chat whose placement is unfinished before that placement is recovered and bound', () => {
+  it('a takeover whose placement was killed at its first step, restarted with the placement held: the older file is not read as the chat\'s file meanwhile, and B ends with ONE version of its own lines', async () => {
+    const hist = [...done(1), ...done(2)];
+    const other = cat([cc.user('something else entirely', { sessionId: SESSION })]);
+    const ffs = new FaultFs(1_000_000, {});
+    const { A, B } = await three(hist, { chatFs: ffs, chatInUse: () => false });
+    fs.writeFileSync(fileOf(B), other); A.carrier.setOnline(false);
+    (ffs as unknown as { failAt: number }).failAt = ffs.ops + 1;
+    await B.svc.takeOver(CHAT, { reason: 'host-offline' }).catch((e) => { if (!(e instanceof InjectedCrash)) throw e; });
+    expect(ffs.crashed).toBe(true);
+    await W.stop('B');
+    // the placement is held at its first disk step while the device starts
+    let release: () => void = () => undefined; const gate = new Promise<void>((r) => { release = r; });
+    const door = { ...realFs, async mkdir(p: string) { await gate; return realFs.mkdir(p); } };
+    const B2 = await W.boot('B', { chatFs: door, chatInUse: () => false });
+    let polled = false; const poke = B2.svc.chatFeedPoke().then(() => { polled = true; });
+    // settle: a NEGATIVE assertion follows (nothing happened while the placement is held), so a short real wait is the honest way to give a wrongly-started feed time to act
+    await new Promise((r) => setTimeout(r, 400));
+    expect(polled, 'the feed has not looked at anything while the placement is unfinished').toBe(false);
+    expect(((await rowOf(B2))?.versions ?? []).filter((v) => v.writer === hexOf(B2)), 'no version of B\'s own was made from the older file').toEqual([]);
+    release(); await poke;
+    await W.until(() => B2.svc.hostStatus(CHAT)?.outcome === 'placed', 'placed once released', 60_000, 250);
+    const st = B2.svc.hostStatus(CHAT) as { file: string; lines: number };
+    fs.appendFileSync(st.file, cat(done(4))); await B2.svc.chatFeedPoke();
+    await W.until(async () => { const r = await rowOf(B2); return !!r && r.versions.some((v) => v.writer === hexOf(B2) && v.lines === st.lines + 3); }, 'B\'s lines arrive', 60_000, 250);
+    expect((await rowOf(B2))!.versions.filter((v) => v.writer === hexOf(B2)).length, 'one version of B\'s lines').toBe(1);
+    expect(fs.readFileSync(fileOf(B2)).equals(other)).toBe(true);
+  }, 300_000);
+});
+
 describe('Continue here: a kill at every disk step of placing the chat BESIDE an older file', () => {
   it('the older file is byte for byte as it was at every kill; the new file is absent or whole; after a restart there is exactly one fresh-id file and B\'s lines go into one version', async () => {
     const hist = [...done(1), ...done(2)];

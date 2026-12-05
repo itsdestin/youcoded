@@ -319,6 +319,8 @@ export class MeshService {
   readonly #hostResult = new Map<string, BecomeHostResult>();
   readonly #hostWaiting = new Set<string>();
   readonly #hostSettled = new Map<string, string>();
+  /** Settles when every chat's pending placement was looked at at start (the chat feed waits for it; see startReplicator). */
+  #recovery: Promise<void> = Promise.resolve();
   /** Chats whose file on this device has a fresh session id (placed BESIDE an older file): chat -> file, and file -> chat. Loaded from `<mesh>/placed` before the feed starts. */
   readonly #boundFile = new Map<string, string>();
   readonly #boundChat = new Map<string, string>();
@@ -701,7 +703,15 @@ export class MeshService {
     this.#hostChange = new HostChange({ ctl, roster: this.roster, rep: this.#rep, store, self: id.deviceId, log: this.o.log });
     this.#ctl = ctl;
     await ctl.start();
-    for (const c of await ctl.chats()) this.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(c));
+    // WHY the journals are read, and every chat's pending placement recovered, BEFORE the chat feed first looks at any file: a placement that a kill left half done (a version made, the file not yet bound or placed) must be
+    // bound to the right file first, or the feed would read the older file as this chat's file and start new generations (a second version after a crash). The feed starts only when this is done.
+    if (this.o.chatRoots && this.o.chatRoots.length > 0) {
+      this.#boundFile.clear(); this.#boundChat.clear();
+      for (const a of (await loadAliases(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))).sort((x, y) => x.at - y.at)) { this.#boundFile.set(a.chat, a.dest); }   // (the newest takeover's file wins)
+      for (const [chat, file] of this.#boundFile) this.#boundChat.set(file, chat);
+      this.#continued = await loadContinued(this.o.chatFs ?? realFs, path.join(this.dir, 'new-chat'));
+    }
+    this.#recovery = Promise.all((await ctl.chats()).map((c) => this.onControlChanged(c).catch((cause) => reportFailure({ what: 'apply a control change (host, duties; the next change applies it again)', cause, where: 'mesh.service' })))).then(() => undefined);
     await this.loadSettings();
     this.startStorageNow(link, store);
     this.startWatchingNow(link);
@@ -709,16 +719,12 @@ export class MeshService {
     // The chat files flow into the store only after the replicator is running (a version is announced through it).
     if (this.o.chatRoots && this.o.chatRoots.length > 0) {
       // WHY the feed keeps the set id its versions were first derived from (join-sets.ts feedBase): after a join the set id changes, and a derived id that changed with it would give every chat a second version
-      this.#boundFile.clear(); this.#boundChat.clear();
-      for (const a of (await loadAliases(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))).sort((x, y) => x.at - y.at)) { this.#boundFile.set(a.chat, a.dest); }   // (the newest takeover's file wins)
-      for (const [chat, file] of this.#boundFile) this.#boundChat.set(file, chat);
-      this.#continued = await loadContinued(this.o.chatFs ?? realFs, path.join(this.dir, 'new-chat'));
       const feedBase = (await readFeedBase(this.dir)) ?? setId;
       await writeFeedBase(this.dir, feedBase);
       const feed = new ChatFeed({ dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, onChatIngested: (c) => this.recordChat(c), onAppended: (chat) => this.summaryIfHost(chat), binding: { chatOf: (f) => this.#boundChat.get(f) ?? null, fileFor: (c) => this.#boundFile.get(c) ?? null }, hostedVersion: (chat) => this.hostedChild(chat), isFrozen: (chat) => this.#continued.has(chat) });
       this.#feed = feed;
       // WHY not awaited: the first look at a big history must not hold up going online; the feed reports its own failures and the next scan retries.
-      this.bg('start copying chat files into the mesh store (the next scan tries again)', feed.start());
+      this.bg('start copying chat files into the mesh store (the next scan tries again)', this.#recovery.then(() => feed.start()));
       // a "Continue in a new chat" that a kill interrupted is finished now (its journal says where it stopped)
       for (const [old, c] of this.#continued) if (c.stage === 'begun') this.bg('finish a new chat that was being started (tried again at the next start)', this.continueInNewChat(old).then((r) => {
         // a copy that can never be finished is taken back by `continueInNewChat` (journal removed): the chat is unfrozen and no new chat is listed; said loudly
@@ -816,7 +822,7 @@ export class MeshService {
       if (!key) { this.#hostWaiting.delete(chat); return; }
       if (this.#hostSettled.get(chat) === key) return;
       let r: BecomeHostResult;
-      try { r = await becomeHost({ fs: this.o.chatFs ?? realFs, self: this.id.deviceId, hostChange: hc, ctl, rep, store, roots: this.o.chatRoots, aliasDir: path.join(this.dir, 'placed'), now: () => this.now(), inUse: (c) => this.chatInUse(c) }, chat); }
+      try { r = await becomeHost({ fs: this.o.chatFs ?? realFs, self: this.id.deviceId, hostChange: hc, ctl, rep, store, roots: this.o.chatRoots, aliasDir: path.join(this.dir, 'placed'), now: () => this.now(), onBound: (j) => { const old = this.#boundFile.get(j.chat); if (old) this.#boundChat.delete(old); this.#boundFile.set(j.chat, j.dest); this.#boundChat.set(j.dest, j.chat); }, inUse: (c) => this.chatInUse(c) }, chat); }
       catch (cause) { this.#hostWaiting.add(chat); this.#hostResult.set(chat, { outcome: 'waiting', why: `placing the chat failed (${cause instanceof Error ? cause.message.slice(0, 80) : 'error'})` }); reportFailure({ what: 'put a chat taken over here where the app can resume it (tried again shortly)', cause, where: 'mesh.service' }); return; }
       this.#hostResult.set(chat, r);
       if (r.outcome === 'waiting') { this.#hostWaiting.add(chat); this.o.log('host-place-waiting', {}); return; }
@@ -1069,7 +1075,7 @@ export class MeshService {
   /** What the chat feed has copied and what it is stuck on (named reasons, never chat text). Null when no chat folders are given. */
   chatFeedStatus(): FeedStatus | null { return this.#feed?.status() ?? null; }
   /** TEST CONTROL: look at every chat folder now and copy what grew, as a folder watcher would. */
-  async chatFeedPoke(): Promise<void> { await this.#feed?.poke(); }
+  async chatFeedPoke(): Promise<void> { await this.#recovery; await this.#feed?.poke(); }
   /** TEST CONTROL (rig): the replicator's surface, so a real process can be driven the way an adapter will drive it later. */
   private get rep(): import('./replicator').Replicator { if (!this.#rep || !this.#repStore) throw new Error('the replicator is not running (needs test mode, the replicator flag and a set)'); return this.#rep; }
   /** The rig's way to start a chat: the version id is DERIVED from the set, the chat, this device and a nonce (the first 16 bytes of `nonce`), like any adapter must; the derived id is returned. */

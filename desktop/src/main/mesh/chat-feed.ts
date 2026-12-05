@@ -143,6 +143,7 @@ export class ChatFeed {
   }
   /** Look the chat's version up again at the next copy (a takeover just made a child version for it) and copy now. Resolves when done. */
   async rebind(chatId: string): Promise<void> {
+    if (!this.#active) return;   // (not started yet: the first look uses the binding as it already is)
     const c = this.#chats.get(chatId);
     // a chat now bound to a different file is forgotten and found again at that file (its progress note names the version, so nothing is skipped or repeated)
     const bound = this.#o.binding?.fileFor(chatId) ?? null;

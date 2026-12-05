@@ -42,6 +42,8 @@ export interface BecomeHostDeps {
   folderFor?: (chat: string, cwd: string | null) => string | null;
   /** `<mesh>/placed`: one small journal per takeover whose transcript was placed BESIDE an older file under a fresh session id (see `placeBeside`). Created on first use only. Absent: such a case is only named, as before. */
   aliasDir?: string;
+  /** Called as soon as a placement BESIDE an older file is durably begun (its journal is on disk), BEFORE anything else is done for it: the service binds the chat to the new file so the chat feed never reads the older file as this chat's file. */
+  onBound?: (j: { chat: string; dest: string; takeover: string; at: number }) => void;
   /** A new session id (test seam; default: a random UUID). */
   newId?: () => string;
   now?: () => number;
@@ -136,6 +138,19 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
     else return { outcome: 'kept-own-file', file: existing, why: 'differs' };
   }
 
+  // WHY the journal of a placement BESIDE an older file is written FIRST, before the new version or the file exist: from the moment this device has a version for the takeover, the chat feed would bind it to whatever
+  // file it finds for the chat (the older, different one) and start new generations. With the journal durable first, a restart finds the binding before the feed reads anything, and a kill before it leaves nothing bound.
+  let bound = prior;
+  if (mode === 'beside') {
+    if (!bound) {
+      const keptFile = existing as string; const newId = (d.newId ?? randomUUID)();
+      bound = { v: 1, chat, takeover: T.idHex, newId, dest: nodePath.join(nodePath.dirname(keptFile), `${newId}.jsonl`), keptFile, stage: 'begun', at: (d.now ?? Date.now)() };
+      await mkdirDurable(d.fs, d.aliasDir as string);
+      await writeFileAtomic(d.fs, aliasPath(d, chat, T.idHex), Buffer.from(JSON.stringify(bound)));
+    }
+    d.onBound?.({ chat, dest: bound.dest, takeover: T.idHex, at: bound.at });
+  }
+
   // the source of the file: this device's own copy when it already holds the point (it may hold more), otherwise the takeover child forked from the previous host's copy
   let src = own; let createdChild = false;
   if (!src) {
@@ -161,15 +176,8 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
   };
 
   if (mode === 'beside') {
-    // the fresh session id and the journal come FIRST and are durable: a kill at any later step is finished by the next pass with the same id, never a second file
-    let j = prior;
-    if (j && j.stage === 'placed' && (await d.fs.exists(j.dest))) return { outcome: 'already-placed', file: j.dest, version: toHex(src.wire), beside: besideOf(chat, j) };
-    if (!j) {
-      const keptFile = existing as string; const newId = (d.newId ?? randomUUID)();
-      j = { v: 1, chat, takeover: T.idHex, newId, dest: nodePath.join(nodePath.dirname(keptFile), `${newId}.jsonl`), keptFile, stage: 'begun', at: (d.now ?? Date.now)() };
-      await mkdirDurable(d.fs, d.aliasDir as string);
-      await writeFileAtomic(d.fs, aliasPath(d, chat, T.idHex), Buffer.from(JSON.stringify(j)));
-    }
+    const j = bound as AliasJournal;
+    if (j.stage === 'placed' && (await d.fs.exists(j.dest))) return { outcome: 'already-placed', file: j.dest, version: toHex(src.wire), beside: besideOf(chat, j) };
     // WHY the bytes are the chat's own, not rewritten: the mesh store holds exactly these lines, and the chat feed binds this file to this device's version of the chat by comparing bytes line for line; a copy with another
     // session id inside would be a different byte history (shown as a second version on every device). The file NAME is the fresh session id.
     if (!(await d.fs.exists(j.dest))) await placeTranscript(d.fs, j.dest, feed);
