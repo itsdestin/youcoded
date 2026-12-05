@@ -40,13 +40,13 @@ export const QUIET_MS = 10 * 60 * 1000;
 /** The most a fetch holds in memory: a chat bigger than this is never let go (and a fetch of one refuses by name). */
 export const MAX_FETCH_BYTES = 256 * 1024 * 1024;
 /** How many lines one range proof reads at most (what a device is asked to hash for another). */
-export const PROOF_LINES = 64;
+const PROOF_LINES = 64;
 export const GROUP_STORAGE = 'store.mode';
-export const KIND_STORAGE_MODE = 'storage.mode';
-export const KIND_STORAGE_PROOF = 'storage.proof';
+const KIND_STORAGE_MODE = 'storage.mode';
+const KIND_STORAGE_PROOF = 'storage.proof';
 const HOUR = 3600 * 1000; const DAY = 24 * HOUR;
-export const CLOCK_TICK_FORWARD_MS = DAY;
-export const CLOCK_TICK_BACK_MS = HOUR;
+const CLOCK_TICK_FORWARD_MS = DAY;
+const CLOCK_TICK_BACK_MS = HOUR;
 export const CLOCK_SETTLE_MS = HOUR;
 export const CLOCK_PEER_TOLERANCE_MS = HOUR;
 
@@ -55,8 +55,8 @@ export const defaultMode = (platform: string): StorageMode => (platform === 'and
 
 // ---------------------------------------------------------------- frames
 export interface ModeBody { anchor: boolean; nonce: Buffer | null; reply: boolean; at: number }
-export const modeBody = (b: ModeBody): CborValue => ({ anchor: b.anchor, nonce: b.nonce, reply: b.reply, at: b.at });
-export function parseModeBody(body: unknown): ModeBody {
+const modeBody = (b: ModeBody): CborValue => ({ anchor: b.anchor, nonce: b.nonce, reply: b.reply, at: b.at });
+function parseModeBody(body: unknown): ModeBody {
   return guard(() => {
     const m = asMap(body, 'storage mode body');
     onlyKeys(m, ['anchor', 'nonce', 'reply', 'at'], 'storage mode body');
@@ -65,8 +65,8 @@ export function parseModeBody(body: unknown): ModeBody {
   });
 }
 export interface ProofBody { nonce: Buffer; version: Buffer; reply: boolean; a: number; b: number; lines: number; hash: Buffer | null }
-export const proofBody = (p: ProofBody): CborValue => ({ nonce: p.nonce, version: p.version, reply: p.reply, a: p.a, b: p.b, lines: p.lines, hash: p.hash });
-export function parseProofBody(body: unknown): ProofBody {
+const proofBody = (p: ProofBody): CborValue => ({ nonce: p.nonce, version: p.version, reply: p.reply, a: p.a, b: p.b, lines: p.lines, hash: p.hash });
+function parseProofBody(body: unknown): ProofBody {
   return guard(() => {
     const m = asMap(body, 'storage proof body');
     onlyKeys(m, ['nonce', 'version', 'reply', 'a', 'b', 'lines', 'hash'], 'storage proof body');

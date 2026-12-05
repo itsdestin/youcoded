@@ -46,7 +46,8 @@ export function getWatchState(sessionId: string): WatchState | undefined { retur
 const subscribe = (cb: () => void): (() => void) => { attach(); subs.add(cb); return () => { subs.delete(cb); }; };
 
 /** The watching state of one chat, or undefined for a chat this device runs itself. */
-export function useWatchState(sessionId: string | null | undefined): WatchState | undefined {
+// WHY not exported yet: no screen reads it until the watching UI is built (the owner approves that on a deck); the ratchet counts an unused export, so the screen's change exports it.
+function useWatchState(sessionId: string | null | undefined): WatchState | undefined {
   return useSyncExternalStore(subscribe, () => (sessionId ? by.get(sessionId) : undefined));
 }
 

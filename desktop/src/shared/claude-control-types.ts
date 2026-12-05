@@ -7,7 +7,7 @@ export type ClaudeControlRequest =
 
 /** Mesh watching: a line typed in a window that only WATCHES a chat was not taken by the host. `reason` is the host's or the link's own word (host-offline,
  *  no-answer, ...); the text must stay in the box (`keepText`). Absent on every ordinary result. */
-export interface WatchNotSent { reason: string; keepText: true }
+interface WatchNotSent { reason: string; keepText: true }
 
 export type ClaudeControlResult =
   | { status: 'accepted'; requestId: string; model?: string; claudeSessionId?: string }

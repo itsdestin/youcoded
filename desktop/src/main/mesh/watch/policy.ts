@@ -17,7 +17,7 @@ const BAD_CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/;
 
 /** The app's permission answer: `{ decision: { behavior: 'allow' | 'deny' }, ...optional extras }` (ToolCard.tsx). A closed list: unknown keys or wrong types make it NOT an app answer. Rebuilt, so nothing extra rides along. */
 const ANSWER_FLAGS = ['allowOutsideCommentsForSession', 'allowEditsForChat'] as const;
-export function permissionAnswer(v: unknown): Record<string, unknown> | null {
+function permissionAnswer(v: unknown): Record<string, unknown> | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
   const o = v as Record<string, unknown>;
   const allowed = ['decision', 'updatedPermissions', 'adminApprovalScope', 'grantScope', ...ANSWER_FLAGS];
@@ -84,7 +84,7 @@ export function checkPeerCall(channel: string, payload: unknown): PeerVerdict {
 // ---------------------------------------------------------------- 2. what a watcher cannot do
 // WHY these live in shared/watch-limits.ts now: the renderer asks the same question ("what can this chat do from here?") and must not import from main/. Re-exported so the
 // mesh code and its tests keep one import path.
-export { WATCHER_LIMITS, limitSentence, capabilitiesForChat, type LimitKey, type ChatCapabilities } from '../../../shared/watch-limits';
+export { WATCHER_LIMITS, limitSentence, capabilitiesForChat, type ChatCapabilities } from '../../../shared/watch-limits';
 
 /** A tiny store so screens can follow a chat's capabilities (design 5.5 requirement 3: a subscription, shaped for useSyncExternalStore). */
 export class ChatCapabilityStore {
