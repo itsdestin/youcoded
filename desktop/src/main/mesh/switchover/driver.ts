@@ -76,7 +76,7 @@ export interface SwitchEffects {
 }
 
 /** When the saved phase cannot be read, NOTHING runs: not old sync, not the Mesh. Chat files are untouched, and the failure is loud. */
-export const NOTHING_RUNS: Flags = { oldTwoWay: false, mesh: false, backupLane: false };
+const NOTHING_RUNS: Flags = { oldTwoWay: false, mesh: false, backupLane: false };
 
 export class SwitchDriver {
   #state: SwitchState = initialState();

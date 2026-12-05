@@ -38,7 +38,7 @@ export interface RollbackSource {
   /** Lines [from, to) of one version as raw bytes (the service's `chatLines`). */
   lines(version: string, from: number, to: number): Promise<Buffer[]>;
 }
-export interface RollbackReport {
+interface RollbackReport {
   written: string[];            // chat ids with a file written or extended
   alreadyThere: number;
   keptLonger: string[];         // the destination was longer: left alone
@@ -82,7 +82,7 @@ async function writeStoreCopy(src: RollbackSource, v: { version: string; lines: 
   await syncDir(path.dirname(dest));
 }
 
-export interface RollbackOptions {
+interface RollbackOptions {
   source: RollbackSource;
   /** `<home>/YouCoded/Personal/Conversations` (absolute). */
   conversationsDir: string;

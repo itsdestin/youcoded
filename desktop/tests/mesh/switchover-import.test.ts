@@ -104,7 +104,7 @@ describe('what the import takes in', () => {
     const s = await setup(); const id = 'claude-code:clash'; const mirror = ccChat('mirror', 2);
     putMirror(s.h, 'clash', mirror);
     // the store already holds a different history under the feed's own version id for this chat (as if a different original had been copied earlier)
-    const v = s.sink.versionFor(id, feedNonce0(id)); await s.sink.create(v, id, 'claude-code', feedNonce0(id));
+    const v = await s.sink.ensure(id, 'claude-code', feedNonce0(id));
     const other = ccChat('other', 1); await s.sink.append(v, other, await s.sink.head(v));
     const r = await runImport(s.opts());
     expect(r).toMatchObject({ keptAsVersion: [id], conflicts: [], imported: 1, complete: true });

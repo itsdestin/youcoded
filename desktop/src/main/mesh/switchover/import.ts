@@ -35,11 +35,11 @@ import type { Outcome } from './driver';
 // ---------------------------------------------------------------------------------------------------------------------------------------------- the store, narrowly
 /** The four things the import needs from the replicator and store (a thin adapter over them; the service owner provides it, tests provide it from the test controls). */
 export interface ImportSink {
-  /** The version id this device uses for (chat, nonce): DERIVED (deriveRootId), so asking twice gives the same id. */
-  versionFor(chatId: string, nonce: Buffer): Buffer;
-  /** Has this version been created (announced) already? */
-  has(version: Buffer): boolean | Promise<boolean>;
-  create(version: Buffer, chatId: string, runtime: RuntimeKind, nonce: Buffer): Promise<void>;
+  /**
+   * Find or create this device's version of (chat, nonce) and return its id. The id is DERIVED (deriveRootId from the set, the chat, this device and the nonce), so asking twice, or after a
+   * restart, gives the same id and never a second version. Safe to call repeatedly.
+   */
+  ensure(chatId: string, runtime: RuntimeKind, nonce: Buffer): Promise<Buffer>;
   /** This device's own current head of one of its versions. */
   head(version: Buffer): Promise<{ lines: number; hash: string }>;
   /** The chain value after `n` lines of one of this device's versions, or null when it has fewer (the store's `hashAt`). */
@@ -51,12 +51,12 @@ export interface ImportSink {
 /** MUST stay equal to chat-feed.ts `nonceFor(chatId, 0)`: a test starts a real chat feed after an import and proves one version, not two. */
 export const feedNonce0 = (chatId: string): Buffer => createHash('sha256').update('youcoded-mesh/v1/feed-nonce\0').update(chatId).update('\0' + 0).digest().subarray(0, 16);
 /** A second version for a mirror copy that differs from the original; keyed by the mirror file's own relative path so it is the same on every run. */
-export const importNonce = (chatId: string, mirrorRel: string): Buffer => createHash('sha256').update('youcoded-mesh/v1/import-nonce\0').update(chatId).update('\0').update(mirrorRel).digest().subarray(0, 16);
+const importNonce = (chatId: string, mirrorRel: string): Buffer => createHash('sha256').update('youcoded-mesh/v1/import-nonce\0').update(chatId).update('\0').update(mirrorRel).digest().subarray(0, 16);
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------- planning
-export type ImportKind = 'mirror-only' | 'mirror-longer' | 'differs';
-export interface ImportItem { chatId: string; runtime: RuntimeKind; kind: ImportKind; mirrorFile: string; mirrorRel: string; lines: number }
-export interface ImportPlan {
+type ImportKind = 'mirror-only' | 'mirror-longer' | 'differs';
+interface ImportItem { chatId: string; runtime: RuntimeKind; kind: ImportKind; mirrorFile: string; mirrorRel: string; lines: number }
+interface ImportPlan {
   items: ImportItem[];
   /** Chats the feed will copy from their original file (no action here). */
   fromOriginals: number;
@@ -64,7 +64,7 @@ export interface ImportPlan {
   nothingToAdd: number;
   problems: string[];
 }
-export interface ImportRoots {
+interface ImportRoots {
   /** Chat folders as given to the chat feed: `<root>/<project>/<id>.jsonl`. */
   chatRoots: Array<{ runtime: RuntimeKind; dir: string }>;
   /** Today's sync: `<home>/YouCoded/Personal/Conversations`. Omit when the device has none. */
@@ -153,7 +153,7 @@ async function* linesFrom(file: string, chatId: string, fromLine: number, batchB
   } finally { await fh.close(); }
 }
 
-export type ChatResult = 'imported' | 'already-there' | 'conflict' | 'waiting';
+type ChatResult = 'imported' | 'already-there' | 'conflict' | 'waiting';
 export interface ImportReport {
   planned: number; imported: number; alreadyThere: number;
   /** Chats whose copy disagreed with what the store already held for the chat, so it was kept as a separate version (never merged, never dropped). */
@@ -165,8 +165,7 @@ export interface ImportReport {
 
 async function importOne(sink: ImportSink, it: ImportItem, batchBytes: number): Promise<ChatResult> {
   const nonce = it.kind === 'differs' ? importNonce(it.chatId, it.mirrorRel) : feedNonce0(it.chatId);
-  const version = sink.versionFor(it.chatId, nonce);
-  if (!(await sink.has(version))) await sink.create(version, it.chatId, it.runtime, nonce);
+  const version = await sink.ensure(it.chatId, it.runtime, nonce);
   let wrote = false;
   for (let attempt = 0; attempt < 5; attempt++) {
     const head = await sink.head(version);
@@ -232,7 +231,7 @@ export async function runImport(o: ImportOptions): Promise<ImportReport> {
     if (r === 'imported') rep.imported++; else if (r === 'already-there') rep.alreadyThere++; else if (r === 'conflict') rep.conflicts.push(it.chatId); else rep.waiting.push(it.chatId);
     if (r === 'imported' || r === 'already-there') {
       if (o.onChatImported && marker.done[key] !== it.lines) {
-        try { const head = await o.sink.head(o.sink.versionFor(it.chatId, it.kind === 'differs' ? importNonce(it.chatId, it.mirrorRel) : feedNonce0(it.chatId))); await o.onChatImported({ chatId: it.chatId, runtime: it.runtime, path: it.mirrorFile, head }); }
+        try { const head = await o.sink.head(await o.sink.ensure(it.chatId, it.runtime, it.kind === 'differs' ? importNonce(it.chatId, it.mirrorRel) : feedNonce0(it.chatId))); await o.onChatImported({ chatId: it.chatId, runtime: it.runtime, path: it.mirrorFile, head }); }
         catch (cause) { reportFailure({ what: 'record an imported chat in the control log (the import is tried again)', cause, where: 'mesh.switchover.import' }); rep.waiting.push(it.chatId); continue; }
       }
       marker.done[key] = it.lines;
@@ -278,9 +277,11 @@ interface SinkStore { head(v: Buffer): Promise<{ lines: number; hash: string }>;
 export function importSinkFromReplicator(d: { rep: SinkReplicator; store: SinkStore; setId: Buffer; self: Buffer }): ImportSink {
   const local = (v: Buffer): Promise<Buffer> => d.rep.localId(v);
   return {
-    versionFor: (chatId, nonce) => deriveRootId(d.setId, chatId, d.self, nonce),
-    has: (v) => d.rep.describe(v) !== null,
-    create: (version, chatId, runtime, nonce) => d.rep.createVersion({ version, chatId, runtime, parent: null, forkLine: null, forkHash: null, token: null, nonce }),
+    async ensure(chatId, runtime, nonce) {
+      const version = deriveRootId(d.setId, chatId, d.self, nonce);
+      if (d.rep.describe(version) === null) await d.rep.createVersion({ version, chatId, runtime, parent: null, forkLine: null, forkHash: null, token: null, nonce });
+      return version;
+    },
     head: async (v) => d.store.head(await local(v)),
     hashAt: async (v, n) => d.store.hashAt(await local(v), 0, n),
     async append(v, lines, expected) {

@@ -14,7 +14,7 @@ import { defaultChainSeeds, hex } from '../store/chain';
 /** h[0] for a chat, exactly as the chat feed seeds it (chat-feed.ts `seedsFor`), so file values and store values line up. */
 export const seedHash = (chatId: string): Buffer => defaultChainSeeds({ chatId, version: Buffer.alloc(0), segment: 0 }).raw;
 
-export interface ScanResult {
+interface ScanResult {
   /** Whole lines (an unfinished last line is not counted: the chat feed does not copy it either). */
   lines: number;
   /** Chain value after `lines` lines, 64 hex. */
@@ -68,7 +68,7 @@ export async function scanChain(file: string, chatId: string, o: { stopAtLine?: 
 /** What the comparison needs to know about one copy of a chat: its length, its chain value at the end, and (asked only when needed) its chain value after N lines. */
 export interface ChainView { lines: number; hash: string; chainAt(n: number): Promise<string | null> }
 
-export type Relation = 'same' | 'a-prefix-of-b' | 'b-prefix-of-a' | 'diverged';
+type Relation = 'same' | 'a-prefix-of-b' | 'b-prefix-of-a' | 'diverged';
 
 /**
  * The prefix rule. WHY the longer copy is asked for its value at the SHORTER copy's length: if the shorter is really the start of the longer, the two values are equal;

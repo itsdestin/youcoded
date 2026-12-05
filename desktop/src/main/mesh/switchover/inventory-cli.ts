@@ -11,7 +11,7 @@ import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { compareInventories, deviceFolders, summarizeComparison, summarizeInventory, takeInventory, type Basis, type Inventory, type Lens } from './inventory';
 
-export interface CliIo { out(s: string): void }
+interface CliIo { out(s: string): void }
 
 function flags(argv: string[]): { pos: string[]; f: Map<string, string | true> } {
   const pos: string[] = []; const f = new Map<string, string | true>();

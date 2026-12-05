@@ -16,7 +16,6 @@ import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import type { RuntimeKind } from '../store/chain';
 import { fingerprintFile } from './fingerprint';
-import { reportFailure } from '../../report-failure';
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------- shapes
 export interface Copy {
@@ -28,7 +27,7 @@ export interface Copy {
   /** Set (and the numbers above are 0) when the file could not be read; the reason is a name, never text of the chat. */
   unreadable?: string;
 }
-export interface MeshVersion {
+interface MeshVersion {
   version: string;
   lines: number; convLines: number; hash: string; convHash: string;
   /** `evicted` = the lines were let go on this device (kept on another device); the chain values are still known. */
@@ -37,8 +36,8 @@ export interface MeshVersion {
   /** A version the store itself calls damaged, with the store's own word for it. */
   damaged?: string;
 }
-export interface MeshChat { versions: MeshVersion[]; deleted: boolean }
-export interface ChatEntry {
+interface MeshChat { versions: MeshVersion[]; deleted: boolean }
+interface ChatEntry {
   chatId: string;
   runtime: RuntimeKind;
   /** The original chat files (more than one = the chat id exists in two folders). */
@@ -60,7 +59,7 @@ export interface Inventory {
 /** The Mesh store as the tool needs to see it. Adapters below build this from the running service or from a store handle. */
 export interface MeshView { chats(): Promise<Array<{ chatId: string; runtime?: RuntimeKind; versions: MeshVersion[]; deleted: boolean }>> }
 
-export interface InventoryInput {
+interface InventoryInput {
   /** A label for the device in the output ("Laptop"). */
   device: string;
   /** Absolute. The folder Claude Code writes chats under (`<home>/.claude/projects`). Omit when the device has none. */
@@ -171,8 +170,8 @@ export function meshViewFromService(svc: {
         chatId: c.chatId, runtime: c.runtime, deleted: c.deleted,
         versions: c.versions.map((v): MeshVersion => {
           const h = heads.get(v.version);
-          // a version listed but with no advertised head yet (not copied here): its numbers stay 0 and it says so through `stored`/lines, never invented
-          return { version: v.version, mine: v.mine, lines: v.lines, convLines: v.conversationLines, hash: h?.hash ?? '', convHash: h?.conversationHash ?? '', stored: v.stored };
+          // a version listed but with no advertised head yet (announced, not copied here): it is marked, never given invented numbers, so a comparison made too early says "cannot judge" instead of a wrong verdict
+          return { version: v.version, mine: v.mine, lines: v.lines, convLines: v.conversationLines, hash: h?.hash ?? '', convHash: h?.conversationHash ?? '', stored: v.stored, ...(h ? {} : { damaged: 'not copied to this device yet' }) };
         }),
       }));
     },
@@ -298,9 +297,4 @@ export function summarizeComparison(c: Comparison): string {
   if (c.secondVersions.length) lines.push(`  ${n(c.secondVersions.length, 'chat')} shown as "second versions" on a device.`);
   if (c.unreadable.length) lines.push(`  ${n(c.unreadable.length, 'chat')} with a copy that could not be read or is damaged.`);
   return lines.join('\n');
-}
-
-/** Warn once, loudly, that the comparison saw a folder it could not list: used by the command-line wrapper. */
-export function reportInventoryProblems(inv: Inventory): void {
-  for (const p of inv.problems) reportFailure({ what: `read part of ${inv.device}'s chat folders for the inventory: ${p}`, where: 'mesh.switchover.inventory' });
 }

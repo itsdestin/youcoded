@@ -20,7 +20,7 @@ import type { Flags } from './machine';
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------- the gate
 export type Visibility = 'private' | 'public' | 'unknown';
-export type PushVerdict = { allow: true } | { allow: false; why: 'lane-not-running' | 'repository-public' | 'repository-visibility-unknown' };
+type PushVerdict = { allow: true } | { allow: false; why: 'lane-not-running' | 'repository-public' | 'repository-visibility-unknown' };
 
 /** May the lane push right now? Both conditions, every time (the design checks visibility on EVERY push). */
 export function mayPush(flags: Flags, visibility: Visibility): PushVerdict {
@@ -40,7 +40,7 @@ export function backupBranch(id: string): string {
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------- status
 export const AMBER_AFTER_MS = 48 * 3_600_000;
-export type LaneStatus = { state: 'never'; lastOkMs: null } | { state: 'ok' | 'amber'; lastOkMs: number };
+type LaneStatus = { state: 'never'; lastOkMs: null } | { state: 'ok' | 'amber'; lastOkMs: number };
 /** "Last successful upload", amber after 48 hours. The caller records `lastOkMs` only on a push that succeeded. */
 export function laneStatus(lastOkMs: number | null, nowMs: number): LaneStatus {
   if (lastOkMs === null) return { state: 'never', lastOkMs: null };
@@ -49,7 +49,7 @@ export function laneStatus(lastOkMs: number | null, nowMs: number): LaneStatus {
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------- what GitHub never had
 /** GitHub's file cap in today's sync (`guards.ts`, 50 MiB): such a chat was never uploaded, so the restore must say it is missing. */
-export const GITHUB_FILE_CAP = 50 * 1024 * 1024;
+const GITHUB_FILE_CAP = 50 * 1024 * 1024;
 /** The chat ids on this device whose file is over the cap (read only; ids, never text). `roots` are the chat folders as the chat feed has them. */
 export async function chatsOverUploadCap(roots: Array<{ runtime: 'claude-code' | 'native'; dir: string }>, cap = GITHUB_FILE_CAP): Promise<string[]> {
   const out: string[] = [];
@@ -67,8 +67,8 @@ export async function chatsOverUploadCap(roots: Array<{ runtime: 'claude-code' |
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------- the one-time restore
-export interface RestoreTree { /** `main`, or `mesh-backup/<id>`. */ label: string; /** A checked-out copy shaped like the Personal repository's `Conversations/` folder. */ conversationsDir: string }
-export interface RestoreReport {
+interface RestoreTree { /** `main`, or `mesh-backup/<id>`. */ label: string; /** A checked-out copy shaped like the Personal repository's `Conversations/` folder. */ conversationsDir: string }
+interface RestoreReport {
   trees: Array<{ label: string; report: ImportReport }>;
   /** Chats on GitHub that this device did not hold at all before the restore ("N chats on GitHub are not on this device"). */
   notOnDevice: number;
