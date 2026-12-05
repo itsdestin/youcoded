@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { cc } from '../../src/main/mesh/store/fixtures';
 import { FaultFs, InjectedCrash } from '../../src/main/mesh/store/fault-fs';
 import { realFs } from '../../src/main/mesh/store/fsio';
+import type { BesideInfo } from '../../src/main/mesh/become-host';
 import { serviceWorld } from './service-world';
 
 let W: ReturnType<typeof serviceWorld>;
@@ -133,17 +134,20 @@ describe('Continue here: the new host can carry the chat on', () => {
 
   it('a different file with the chat\'s name is never replaced or changed: the chat is placed BESIDE it under a fresh session id, reported, and the app is told', async () => {
     const hist = [...done(1), ...done(2)];
-    const ready: Array<{ file: string; beside?: { sessionId: string; keptFile: string } }> = [];
+    const ready: Array<{ file: string; beside?: BesideInfo }> = [];
     const { A, B } = await three(hist, { onHostReady: (c) => ready.push({ file: c.file, beside: c.beside }) });
     const other = cat([cc.user('something else entirely', { sessionId: SESSION })]);
     fs.writeFileSync(fileOf(B), other);
     A.carrier.setOnline(false);
     await B.svc.takeOver(CHAT, { reason: 'host-offline' });
-    const st = B.svc.hostStatus(CHAT) as { outcome: string; file: string; lines: number; beside?: { sessionId: string; keptFile: string } };
+    const st = B.svc.hostStatus(CHAT) as { outcome: string; file: string; lines: number; beside?: BesideInfo };
     expect(st.outcome).toBe('placed'); expect(st.beside).toBeDefined();
     expect(st.beside!.keptFile).toBe(fileOf(B));
     expect(path.basename(st.file)).toBe(`${st.beside!.sessionId}.jsonl`);
     expect(st.beside!.sessionId).not.toBe(SESSION);
+    // the placed file's name differs from the id inside its lines, and the report says so with the lines' own id (whether the assistant resumes such a file is a dev-instance trial)
+    expect(st.beside).toMatchObject({ nameDiffersFromLines: true, lineSessionId: SESSION });
+    expect(ready[0].beside).toMatchObject({ nameDiffersFromLines: true, lineSessionId: SESSION });
     expect(fs.readFileSync(fileOf(B)).equals(other), 'the old file is byte for byte as it was').toBe(true);
     expect(fs.readFileSync(st.file).equals(cat(hist.slice(0, st.lines))), 'the chat as it stands at the takeover point').toBe(true);
     expect(ready.map((r) => r.beside?.sessionId)).toEqual([st.beside!.sessionId]);

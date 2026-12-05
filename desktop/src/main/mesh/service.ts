@@ -59,7 +59,7 @@ import { listChats, readChatLines, type ChatRow } from './chat-read';
 import { ConfirmedPairs } from './confirmed-pairs';
 import { ControlLog, CONTROL_KINDS } from './control';
 import { HostChange } from './host-change';
-import { becomeHost, loadAliases, type BecomeHostResult } from './become-host';
+import { becomeHost, loadAliases, type BecomeHostResult, type BesideInfo } from './become-host';
 import { continueInNewChat, loadContinued, type NewChatResult } from './new-chat';
 import { realFs, type Fs } from './store/fsio';
 import { importSinkFromReplicator, mineByChatFromReplicator } from './switchover/import';
@@ -126,7 +126,7 @@ export interface MeshServiceOptions {
   /** TEST SEAM: is a session of this chat open on this device? Default: the app's own answer (`meshHost().sessionIdForChat`). A transcript file is never replaced while it is. */
   chatInUse?: (chat: string) => boolean;
   /** Called after this device took a chat over and the chat's transcript is in the app's folder, ready for the app's own runtime to resume (data only: a screen or the app's session starter listens). Never given chat text. */
-  onHostReady?: (c: { chat: string; file: string; lines: number; version: string; outcome: BecomeHostResult['outcome']; /** set when the transcript was put BESIDE an older file under this fresh session id: the app resumes that session, the older file is untouched */ beside?: { sessionId: string; keptFile: string } }) => void;
+  onHostReady?: (c: { chat: string; file: string; lines: number; version: string; outcome: BecomeHostResult['outcome']; /** set when the transcript was put BESIDE an older file under this fresh session id: the app resumes that session, the older file is untouched */ beside?: BesideInfo }) => void;
   /** Chat feed: the slow safety scan (default 30 s) and whether folder watchers run (default yes). */
   feedScanMs?: number;
   feedWatch?: boolean;

@@ -50,7 +50,15 @@ export interface BecomeHostDeps {
 }
 
 /** The transcript was put beside an older file under a fresh session id: the app resumes THAT file; the older one is left exactly as it was. */
-interface BesideInfo { sessionId: string; keptFile: string }
+export interface BesideInfo {
+  sessionId: string; keptFile: string;
+  /** Always true: the placed file's NAME is the fresh `sessionId`, while the lines inside it still name `lineSessionId` (the bytes are the chat's own, not rewritten). Whether the assistant resumes a file whose name and inner id differ is not yet proven, so the caller is told plainly. */
+  nameDiffersFromLines: true;
+  /** The session id written inside the lines (the chat's own id). */
+  lineSessionId: string;
+}
+/** The `beside` report for a placement: the chat id is `<runtime>:<session id inside the lines>`. */
+const besideOf = (chat: string, j: { newId: string; keptFile: string }): BesideInfo => ({ sessionId: j.newId, keptFile: j.keptFile, nameDiffersFromLines: true, lineSessionId: chat.slice(chat.indexOf(':') + 1) });
 export interface AliasJournal { v: 1; chat: string; takeover: string; newId: string; dest: string; keptFile: string; stage: 'begun' | 'placed'; at: number }
 const hash16 = (x: string): string => createHash('sha256').update(x).digest('hex').slice(0, 40);
 const aliasPath = (d: BecomeHostDeps, chat: string, takeover: string): string => nodePath.join(d.aliasDir as string, `${hash16(`${chat}|${takeover}`)}.json`);
@@ -155,7 +163,7 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
   if (mode === 'beside') {
     // the fresh session id and the journal come FIRST and are durable: a kill at any later step is finished by the next pass with the same id, never a second file
     let j = prior;
-    if (j && j.stage === 'placed' && (await d.fs.exists(j.dest))) return { outcome: 'already-placed', file: j.dest, version: toHex(src.wire), beside: { sessionId: j.newId, keptFile: j.keptFile } };
+    if (j && j.stage === 'placed' && (await d.fs.exists(j.dest))) return { outcome: 'already-placed', file: j.dest, version: toHex(src.wire), beside: besideOf(chat, j) };
     if (!j) {
       const keptFile = existing as string; const newId = (d.newId ?? randomUUID)();
       j = { v: 1, chat, takeover: T.idHex, newId, dest: nodePath.join(nodePath.dirname(keptFile), `${newId}.jsonl`), keptFile, stage: 'begun', at: (d.now ?? Date.now)() };
@@ -166,7 +174,7 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
     // session id inside would be a different byte history (shown as a second version on every device). The file NAME is the fresh session id.
     if (!(await d.fs.exists(j.dest))) await placeTranscript(d.fs, j.dest, feed);
     if (j.stage !== 'placed') await writeFileAtomic(d.fs, aliasPath(d, chat, T.idHex), Buffer.from(JSON.stringify({ ...j, stage: 'placed' })));
-    return { outcome: 'placed', file: j.dest, lines: total, version: toHex(src.wire), child: createdChild || src.parent !== null, beside: { sessionId: j.newId, keptFile: j.keptFile } };
+    return { outcome: 'placed', file: j.dest, lines: total, version: toHex(src.wire), child: createdChild || src.parent !== null, beside: besideOf(chat, j) };
   }
 
   // where the file goes: the old file's place when there is one, else the project folder the runtime would use
