@@ -805,6 +805,8 @@ export const KIND_HEALS: Record<string, { durable: boolean; heal: string }> = {
   'ctl.have': { durable: false, heal: 'live, repeated by its sender' },
   'files.tip': { durable: false, heal: 'live, repeated by its sender' },
   'files.want': { durable: false, heal: 'live, repeated by its sender' },
+  'storage.mode': { durable: false, heal: 'live, repeated by its sender (announced on change, answered to every ask with a fresh nonce)' },
+  'storage.proof': { durable: false, heal: 'live, asked again by the next sweep of the device that wants the proof' },
   'reg-ask': { durable: false, heal: 'live, repeated by its sender' },
   'reg-answer': { durable: false, heal: 'live, repeated by its sender' },
 };

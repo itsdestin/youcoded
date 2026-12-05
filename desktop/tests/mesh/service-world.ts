@@ -20,6 +20,8 @@ export class Virtual implements Clock {
     this.#timers.push(t);
     return { cancel: () => { t.dead = true; } };
   }
+  /** Move time forward WITHOUT firing the timers in between (a month passing while nothing ran); overdue timers fire on the next `advance`, each once. Used by the storage-policy tests (30-day rule). */
+  jump(ms: number): void { this.#t += ms; }
   async advance(ms: number, between: () => Promise<void> = async () => undefined): Promise<void> {
     const end = this.#t + ms;
     for (;;) {
@@ -37,7 +39,7 @@ export interface SDev { name: string; dir: string; home: string; claudeDir: stri
 
 const turn = (): Promise<void> => new Promise((r) => setImmediate(r));
 
-export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: boolean; headsEveryMs?: number; /** the same-wifi direct path over real loopback sockets (test fence: env flag) */ direct?: boolean; /** project files over the mesh (test fence: env flag) */ files?: boolean; /** real time and real timers (a test of the folder watcher); the virtual helpers are not used */ real?: boolean; /** devices that run as a super-host (the `keeper` option) */ keepers?: string[]; /** every device speaks the keeper path (offers over the relay's live lane) */ keeperPath?: boolean } = {}) {
+export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: boolean; headsEveryMs?: number; /** the same-wifi direct path over real loopback sockets (test fence: env flag) */ direct?: boolean; /** project files over the mesh (test fence: env flag) */ files?: boolean; /** real time and real timers (a test of the folder watcher); the virtual helpers are not used */ real?: boolean; /** devices that run as a super-host (the `keeper` option) */ keepers?: string[]; /** every device speaks the keeper path (offers over the relay's live lane) */ keeperPath?: boolean; /** how often the storage policy sweeps by itself (default: the service's 6 hours) */ sweepEveryMs?: number } = {}) {
   const hub = new MemoryHub();
   const clock = new Virtual();
   const devs: Record<string, SDev> = {};
@@ -45,7 +47,7 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
   const logs: string[] = [];
 
   /** Start (or restart, same folders) one device's service. */
-  async function boot(n: string): Promise<SDev> {
+  async function boot(n: string, extra: Partial<ConstructorParameters<typeof MeshService>[0]> = {}): Promise<SDev> {
     const dir = dirs[n];
     const claudeDir = path.join(dir, 'home', '.claude', 'projects');
     const nativeDir = path.join(dir, 'home', '.youcoded', 'sessions');
@@ -59,6 +61,8 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
       ...(o.direct ? { direct: { env: { YOUCODED_MESH_DIRECT: '1' }, allowLoopback: true, bindHosts: ['127.0.0.1'] } } : {}),
       ...(o.keepers?.includes(n) ? { keeper: true } : {}),
       ...(o.keeperPath ? { keeperPath: true, holdingGraceMs: 2_000 } : {}),
+      ...(o.sweepEveryMs !== undefined ? { storageSweepEveryMs: o.sweepEveryMs } : {}),
+      ...extra,
       genTakeoverMs: 150, headsEveryMs: o.headsEveryMs ?? 5_000, removeWaitMs: 200,
     });
     await svc.start();

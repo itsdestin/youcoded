@@ -92,7 +92,7 @@ export interface ReplicatorOptions {
   serveQueueLimits?: { total?: number; perPeer?: number; ttlMs?: number; bytesPerWindow?: number };
 }
 
-const newRun = (): VRun => ({ waitingSince: null, selfForking: false, rounds: [], ownNote: null, discounted: null, stuck: null, diverged: null, retiredRecopy: false, refill: null, pull: null, seenRejected: 0, lastHead: { lines: 0, incarnation: 0 }, recopies: 0, rewanted: new Set(), stall: null, pushedThrough: null, pushing: false, skip: new Set(), fault: null, caughtUp: false, serveWait: false, incarnationSeen: null, wantAt: new Map(), askHave: new Map(), moveAttempts: 0, moveError: null, parentAskAt: null, parentAskLines: null, unavailable: new Set(), unavailableRounds: 0, ownPending: null, evidence: false });
+const newRun = (): VRun => ({ waitingSince: null, selfForking: false, rounds: [], ownNote: null, discounted: null, stuck: null, diverged: null, retiredRecopy: false, refill: null, pull: null, seenRejected: 0, lastHead: { lines: 0, incarnation: 0 }, recopies: 0, rewanted: new Set(), stall: null, pushedThrough: null, pushing: false, skip: new Set(), fault: null, caughtUp: false, serveWait: false, incarnationSeen: null, wantAt: new Map(), askHave: new Map(), moveAttempts: 0, moveError: null, parentAskAt: null, parentAskLines: null, unavailable: new Set(), unavailableRounds: 0, ownPending: null, evidence: false, restore: null });
 
 export class Replicator {
   readonly #o: ReplicatorOptions;
@@ -613,7 +613,9 @@ export class Replicator {
       if (!cur || !cur.registered) continue;
       let h: Head;
       try { h = await this.#o.store.head(cur.local); } catch (e) { if (!(e instanceof StoreError)) throw e; continue; }
-      const from = repairFrom(h);
+      // WHY evicted bodies advertise as "refilling from 0" (storage policy): the other devices must not count this device as a holder, and a `refilling` head already means "do not rely on me" to them (their acks of mine
+      // are dropped, they ignore my lines). It does NOT make this device ask for anything: its own look at itself (`reconsider`, `checkRepair`) still uses `repairFrom` alone, so nothing downloads by itself.
+      const from = repairFrom(h) ?? (h.evictedLines > 0 ? 0 : null);
       let lines = h.lines; let hash = h.hash; let state: AdvertisedState = 'ok';
       // WHY the point I can vouch for, not my full head, while I repair (plan "Advertising the full head while refilling" is a quiet wrong answer)
       if (from !== null) { lines = from; state = 'refilling'; try { hash = (await this.#o.store.hashAt(cur.local, 0, from)) ?? hash; } catch (e) { if (!(e instanceof StoreError)) throw e; lines = 0; hash = (await this.#o.store.hashAt(cur.local, 0, 0)) ?? hash; } }
@@ -1262,19 +1264,59 @@ export class Replicator {
     return out;
   }
   /** Ask every peer to confirm what it holds of `wire` (each answers with a signed ack of its head when it is level with me). Answers arrive through the normal ack path. */
-  async solicitAcks(wire: Buffer): Promise<void> {
+  async solicitAcks(wire: Buffer): Promise<number> {
     // one round for all peers: the same number goes to each, and an answer is credited only when it names it
     // a random 48-bit round per solicit: it needs no persistence, so a round can never repeat across a restart or a folder rollback (review 3, finding 9)
     const round = randomBytes(6).readUIntBE(0, 6) + 1;
     for (const p of this.#ctx.peers.values()) await this.want(wire, p, { solicit: true, round });
+    // WHY the round is returned (storage review F2): a caller that decides something irreversible accepts only an answer that names EXACTLY this round, never one that merely arrived in time
+    return round;
   }
-  /** Seam S9 (design): make sure the bodies of this version are present. NOT BUILT: restoring evicted bodies belongs to the storage policy; this only says whether they are readable. */
+  /** Seam S9 (design): are the bodies of this version readable here? (Bringing them back is `fetchBodies`.) */
   async ensureBody(wire: Buffer): Promise<'present' | 'evicted'> {
     const v = await this.localOf(wire);
     if (!v) throw new Error('unknown version');
     const h = await this.#o.store.head(v.local);
     if (h.lines === 0) return 'present';
     return (await this.#o.store.read(v.local, 0, h.lines - 1, h.lines)) === 'evicted' ? 'evicted' : 'present';
+  }
+  /** STORAGE POLICY seam 1: run `fn` on the version's store copy as one queued step, so a let-go cannot interleave with lines being applied to the same chat. */
+  withVersion<T>(wire: Buffer, fn: (local: Buffer) => Promise<T>): Promise<T> {
+    return this.queue(wire, async () => { const v = await this.localOf(wire); if (!v) throw new Error('unknown version'); return fn(v.local); }, { hold: true });
+  }
+  /** STORAGE POLICY seam 1b: tell the peers now what this device holds (after a let-go, so they stop counting it as a holder at once). */
+  advertiseNow(): void { this.#ctx.advertise(); }
+  /** STORAGE POLICY seam 2: devices (hex) that last said, with a fresh `ok` head, that they hold at least as many lines as this copy. A claim, never proof. */
+  holdersKnown(wire: Buffer, atLeast: number): string[] {
+    const wk = wire.toString('hex'); const now = this.#ctx.clock.now();
+    return [...this.#ctx.peers.values()].filter((p) => { const h = p.heads.get(wk); return !!h && h.state === 'ok' && h.lines >= atLeast && now - h.at <= PEER_FRESH_MS; }).map((p) => p.hex);
+  }
+  /** STORAGE POLICY seam 3: bring back the bodies this device let go of. Asks the devices that last said they hold the chat, one after another (the writer first), each for up to `perPeerMs`; resolves
+   *  'restored' once the store holds every line again, 'present' when nothing was let go, 'unreachable' when no device that holds it answered (the caller names who holds it). Nothing else ever asks for let-go lines. */
+  async fetchBodies(wire: Buffer, o: { perPeerMs?: number; maxBytes?: number } = {}): Promise<'present' | 'restored' | 'unreachable' | 'too-big'> {
+    const v = await this.localOf(wire); if (!v) throw new Error('unknown version');
+    const head = await this.#o.store.head(v.local);
+    if (head.evictedLines === 0) return 'present';
+    // WHY a cap (storage review): the let-go part is held in memory until the store takes it in one call; above the cap this refuses by name instead of risking the main process
+    if (o.maxBytes !== undefined && head.bodyBytes > o.maxBytes) return 'too-big';
+    const ctx = this.#ctx; const run = ctx.runOf(wire);
+    const r = run.restore ?? (run.restore = { lines: [], done: false });
+    const perPeer = o.perPeerMs ?? 20_000; const wk = wire.toString('hex'); const tried = new Set<string>();
+    const sleep = (ms: number): Promise<void> => new Promise((res) => { ctx.clock.setTimeout(res, ms); });
+    try {
+      while (!r.done && !this.#stopped) {
+        const now = ctx.clock.now();
+        const cand = [...ctx.peers.values()].filter((p) => { const h = p.heads.get(wk); return !tried.has(p.hex) && !!h && h.state === 'ok' && h.lines >= head.lines && now - h.at <= PEER_FRESH_MS; })
+          .sort((a, b) => Number(b.id.equals(v.desc.writer)) - Number(a.id.equals(v.desc.writer)));
+        if (!cand.length) break;
+        const p = cand[0]; tried.add(p.hex); r.lines = []; run.unavailable.delete(p.hex); run.skip.delete(p.hex);
+        // WHY a restart from line 0: the peer serves "after what I hold"; what this device holds of it is nothing (0), and the batches are checked against the kept chain values before the store takes them
+        await this.want(wire, p, { haveLines: 0, restart: true });
+        const until = ctx.clock.now() + perPeer;
+        while (!r.done && ctx.clock.now() < until && !run.unavailable.has(p.hex) && !this.#stopped) await sleep(250);
+      }
+      return r.done ? 'restored' : 'unreachable';
+    } finally { run.restore = null; }
   }
   /** What this device tells its peers it holds, per version (the point it can vouch for while repairing). */
   advertised(): Promise<HeadEntry[]> { return this.myEntries(); }
