@@ -49,7 +49,8 @@ export async function setup(names: string[], recent: string[], o: { exchanges?: 
   const jump = async (days: number): Promise<void> => { W.clock.jump(days * DAY); await W.elapse(30_000, 1_000); };
   return {
     W, drive, row, file: fs.readFileSync(fileOf(names[0])), fileOf, jump,
-    age: async (days: number) => { await jump(days); await W.elapse(75 * 60_000, 60_000); },
+    // WHY the last line: the sweep refuses a chat that is not in sync (by name, correctly); under a busy machine the heads exchange after the jump had not finished, so the test waits for the state the rule needs
+    age: async (days: number) => { await jump(days); await W.elapse(75 * 60_000, 60_000); await W.inSync(); },
     bytes: async (n: string) => { const r = await row(n); const v = r.versions[0]; return Buffer.concat(await W.devs[n].svc.chatLines(v.version, 0, v.lines)); },
     stored: async (n: string) => (await row(n))?.versions[0]?.stored,
   };

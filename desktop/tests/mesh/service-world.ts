@@ -99,6 +99,16 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
   async function elapse(ms: number, stepMs = 5_000): Promise<void> {
     for (let t = 0; t < ms; t += stepMs) { await clock.advance(Math.min(stepMs, ms - t), quiet); await quiet(); }
   }
+  /** Advance virtual time until every device that is on the relay reports every chat it advertises as in sync (a sweep or a let-go decided before that is refused by name, correctly, and the test would then measure timing, not the rule). */
+  async function inSync(limitMs = 600_000): Promise<void> {
+    await until(async () => {
+      for (const d of Object.values(devs)) {
+        if (d.svc.status().relay !== 'ready') continue;
+        for (const h of await d.svc.repHeads()) if (h.status !== 'in-sync') return false;
+      }
+      return true;
+    }, 'every device on the relay reports every chat in sync', limitMs, 1_000);
+  }
   /** In-process pairing through the function-call pipe (the same as tests/mesh/service.test.ts). */
   async function pair(host: string, joiner: string): Promise<void> {
     const H = devs[host].svc; const J = devs[joiner].svc;
@@ -116,5 +126,5 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
   }
   async function stop(n: string): Promise<void> { await devs[n].svc.stop(); devs[n].carrier.setOnline(false); /* the relay sees the connection go */ }
   async function stopAll(): Promise<void> { for (const d of Object.values(devs)) await d.svc.stop().catch(() => undefined /* benign (test cleanup): a service already stopped */); }
-  return { hub, clock, devs, dirs, logs, boot, quiet, until, elapse, pair, stop, stopAll };
+  return { hub, clock, devs, dirs, logs, boot, quiet, until, elapse, inSync, pair, stop, stopAll };
 }

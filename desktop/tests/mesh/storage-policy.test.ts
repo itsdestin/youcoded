@@ -44,7 +44,7 @@ async function drive<T>(p: Promise<T>): Promise<T> {
   return val as T;
 }
 // the clock guard needs the clock to run normally for an hour after a jump before it trusts it again
-const age = async (days: number): Promise<void> => { W.clock.jump(days * DAY); await W.elapse(30_000, 1_000); await W.elapse(75 * 60_000, 60_000); };
+const age = async (days: number): Promise<void> => { W.clock.jump(days * DAY); await W.elapse(30_000, 1_000); await W.elapse(75 * 60_000, 60_000); await W.inSync(); /* WHY: see storage-rig.ts age */ };
 
 describe('storage policy: the rules (pure)', () => {
   const ok: LetGoFacts = { mode: 'recent', keeper: false, hostedHere: false, wroteHere: false, openNow: false, state: 'in-sync', nowMs: 100 * DAY, lastUsedMs: 10 * DAY, lastLineArrivedMs: 10 * DAY, alreadyLetGo: false, headLines: 5, bodyBytes: 1000, anchorLines: 5 };
