@@ -69,6 +69,8 @@ export interface ImportRoots {
   chatRoots: Array<{ runtime: RuntimeKind; dir: string }>;
   /** Today's sync: `<home>/YouCoded/Personal/Conversations`. Omit when the device has none. */
   oldSyncConversationsDir?: string;
+  /** Names where the copies came from when it is not today's sync copy on this device (the one-time restore: `main`, `mesh-backup/<id>`): part of a second version's id, so copies from two branches never collide. */
+  label?: string;
 }
 const PROVIDERS: Array<[string, RuntimeKind]> = [['claude', 'claude-code'], ['native', 'native']];
 
@@ -99,7 +101,7 @@ export async function planImport(r: ImportRoots): Promise<ImportPlan> {
   if (!r.oldSyncConversationsDir) return plan;
   for (const [provider, runtime] of PROVIDERS) {
     for (const m of await listJsonl(path.join(r.oldSyncConversationsDir, provider, 'transcripts'), runtime, problems)) {
-      const rel = `${provider}/transcripts/${m.rel}`;
+      const rel = `${r.label ? `${r.label}:` : ''}${provider}/transcripts/${m.rel}`;
       let mv; try { mv = await fileView(m.file, m.chatId); } catch (e) { problems.push(`could not read a today's-sync copy (${(e as NodeJS.ErrnoException).code ?? 'error'}): ${rel}`); continue; }
       if (mv.lines === 0) { plan.nothingToAdd++; continue; }
       const origs = originals.get(m.chatId) ?? [];
@@ -153,7 +155,10 @@ async function* linesFrom(file: string, chatId: string, fromLine: number, batchB
 
 export type ChatResult = 'imported' | 'already-there' | 'conflict' | 'waiting';
 export interface ImportReport {
-  planned: number; imported: number; alreadyThere: number; conflicts: string[]; waiting: string[];
+  planned: number; imported: number; alreadyThere: number;
+  /** Chats whose copy disagreed with what the store already held for the chat, so it was kept as a separate version (never merged, never dropped). */
+  keptAsVersion: string[];
+  conflicts: string[]; waiting: string[];
   /** Chats whose copy in the store is complete (planned items finished; nothing waiting; no conflict). */
   complete: boolean;
 }
@@ -216,10 +221,14 @@ export interface ImportOptions {
 export async function runImport(o: ImportOptions): Promise<ImportReport> {
   const marker = await loadMarker(o.markerDir);
   const plan = await planImport(o.roots);
-  const rep: ImportReport = { planned: plan.items.length, imported: 0, alreadyThere: 0, conflicts: [], waiting: [], complete: false };
-  for (const it of plan.items) {
-    const key = `${it.chatId}|${it.kind}|${it.mirrorRel}`;
-    const r = await importOne(o.sink, it, o.batchBytes ?? BATCH_BYTES);
+  const rep: ImportReport = { planned: plan.items.length, imported: 0, alreadyThere: 0, keptAsVersion: [], conflicts: [], waiting: [], complete: false };
+  for (const planned of plan.items) {
+    // WHY a disagreement becomes a second version instead of a stuck import: "different: keep both as versions" (design 7.3). The store's history stays as it is, the other copy is kept
+    // beside it under its own derived id, and nothing is merged or dropped. Only a copy that cannot be kept even that way is a conflict.
+    let it = planned; let fell = false; let r = await importOne(o.sink, it, o.batchBytes ?? BATCH_BYTES);
+    if (r === 'conflict' && it.kind !== 'differs') { it = { ...planned, kind: 'differs' }; fell = true; r = await importOne(o.sink, it, o.batchBytes ?? BATCH_BYTES); }
+    const key = `${planned.chatId}|${planned.kind}|${planned.mirrorRel}`;
+    if (fell && (r === 'imported' || r === 'already-there')) rep.keptAsVersion.push(it.chatId);
     if (r === 'imported') rep.imported++; else if (r === 'already-there') rep.alreadyThere++; else if (r === 'conflict') rep.conflicts.push(it.chatId); else rep.waiting.push(it.chatId);
     if (r === 'imported' || r === 'already-there') {
       if (o.onChatImported && marker.done[key] !== it.lines) {
@@ -251,8 +260,7 @@ export async function runImport(o: ImportOptions): Promise<ImportReport> {
 export async function importOutcome(o: ImportOptions): Promise<Outcome> {
   const r = await runImport(o);
   if (r.complete) return { ok: true };
-  // WHY a conflict does not block forever: the chat IS safe (the feed has the original; the mirror's different copy is kept in today's folders), but the owner decides what the user sees;
-  // here it is reported as not finished so nothing claims "all chats are in" while one was set aside.
+  // a conflict here means a copy that could not even be kept as a second version: named, and the import is not called finished
   return { ok: false, reason: `${r.conflicts.length} chats differ from today's sync copy and ${r.waiting.length} are not copied yet` };
 }
 

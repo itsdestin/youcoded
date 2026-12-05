@@ -100,17 +100,20 @@ describe('what the import takes in', () => {
     expect((await s.versionsOf('claude-code:same')).length).toBe(1);
   });
 
-  it('a version whose first lines are NOT the mirror\'s is never appended to: it is named a conflict and the import says it is not finished', async () => {
-    const s = await setup(); const id = 'claude-code:clash';
-    putMirror(s.h, 'clash', ccChat('mirror', 2));
+  it('a version whose first lines are NOT the mirror\'s is never appended to: the mirror is kept beside it as its own version, and a rerun adds nothing', async () => {
+    const s = await setup(); const id = 'claude-code:clash'; const mirror = ccChat('mirror', 2);
+    putMirror(s.h, 'clash', mirror);
     // the store already holds a different history under the feed's own version id for this chat (as if a different original had been copied earlier)
     const v = s.sink.versionFor(id, feedNonce0(id)); await s.sink.create(v, id, 'claude-code', feedNonce0(id));
     const other = ccChat('other', 1); await s.sink.append(v, other, await s.sink.head(v));
     const r = await runImport(s.opts());
-    expect(r.conflicts).toEqual([id]); expect(r.complete).toBe(false);
-    expect((await s.sink.head(v)).lines).toBe(other.length);                 // nothing was added
-    const o = await importOutcome(s.opts());
-    expect(o.ok).toBe(false); expect(JSON.stringify(o)).toContain('1 chats differ');
+    expect(r).toMatchObject({ keptAsVersion: [id], conflicts: [], imported: 1, complete: true });
+    expect((await s.sink.head(v)).lines).toBe(other.length);                 // nothing was added to the other history
+    expect((await s.versionsOf(id)).map((x) => x.lines).sort((a, b) => a - b)).toEqual([other.length, mirror.length].sort((a, b) => a - b));
+    const again = await runImport(s.opts());
+    expect(again).toMatchObject({ imported: 0, alreadyThere: 1, keptAsVersion: [id], complete: true });
+    expect((await s.versionsOf(id)).length).toBe(2);
+    expect((await importOutcome(s.opts())).ok).toBe(true);
   });
 });
 
