@@ -569,6 +569,8 @@ export class MeshService {
       if (this.#watching) for (const id of this.roster.removedIds()) this.#watching.router.dropDevice(id);
       // a removal can change a chat's host or what a device owes (a release on behalf of a removed owner): look at every chat again when the removed set changed
       if (this.#ctl && this.roster.removedIds().size !== this.#removedSeen) { this.#removedSeen = this.roster.removedIds().size; for (const c of await this.#ctl.chats()) this.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(c)); }
+      // a claim that waits for the host's copy to arrive here (it needs the lines, not just the host's word) is looked at again at every tick
+      if (this.#hostChange) for (const c of this.#hostChange.waitingChats()) this.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(c));
       // a removed device may have been the only holder of chats this device let go: look at them again
       this.#policy?.rosterChanged();
       if (this.#removed) return;

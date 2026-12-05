@@ -77,6 +77,8 @@ describe('after all four are updated and paired', () => {
     await oldWorld();
     for (const n of NAMES) await R.switchDevice(n);
     await R.W.until(() => R.meshSettled(), 'every device holds every version of every chat', 600_000, 1_000);
+    // WHY also wait for the combining: lines arriving is not the same moment as the verdicts folding identical copies into one chat (a transient double made this test flaky)
+    await R.W.until(async () => (await R.compare('mesh')).duplicate.length === 0, 'identical copies combined into one chat on every device', 600_000, 1_000);
     const c = await R.compare('mesh');
     expect(c.missing).toEqual([]);
     if (process.env.MESH_REPORT) fs.appendFileSync(process.env.MESH_REPORT, summarizeComparison(c) + '\n');
@@ -88,15 +90,33 @@ describe('after all four are updated and paired', () => {
     expect(c.secondVersions.map((x) => x.chatId)).toContain('claude-code:diverged');   // different content on two devices: listed as second versions, as the design says to
   }, 900_000);
 
-  // THE ACCEPTANCE, as far as it can hold. Combining works: every chat that several devices held with the SAME (or a prefix) content shows exactly once on every device. The scenario also contains one
-  // chat whose content DIFFERS between devices (`diverged`): by the design (2.7 "Versions") that is listed as two versions, never merged, so "every chat exactly once" is false for it BY DESIGN.
-  // `it.fails` stays until the owner decides how a diverged chat counts in the acceptance (a diverged chat listed once with its second version grouped under it, or excluded from the check).
-  it.fails('ACCEPTANCE: the inventory shows every chat exactly once on every device', async () => {
+  // THE ACCEPTANCE. By the design (2.7 "Versions") a chat whose copies genuinely DIFFER between devices is never merged: it is listed ONCE, with its second version(s) shown under it.
+  // So the true statement is: on every device every chat is listed exactly once (nothing missing, nothing twice, nothing unreadable), and the only chat with a second version under it
+  // is the one whose copies really differ. (The older wording "the inventory is clean" was false for that chat by design, which is why this test used to be marked `fails`.)
+  it('ACCEPTANCE: every chat is listed exactly once on every device; a chat whose copies genuinely differ is listed once with its second version shown under it', async () => {
     await oldWorld();
     for (const n of NAMES) await R.switchDevice(n);
     await R.W.until(() => R.meshSettled(), 'every device holds every version of every chat', 600_000, 1_000);
+    // WHY wait for the combining as well: all the lines arriving is not the same moment as every device having written and received the verdicts that fold identical copies into one chat
+    // (the second "holds every chat" test above reads the same numbers and so can see a transient double). Combining is eventual; it either happens or this wait names it.
+    await R.W.until(async () => (await R.compare('mesh')).duplicate.length === 0, 'identical copies combined into one chat on every device', 600_000, 1_000);
     const c = await R.compare('mesh');
-    expect(c.ok, summarizeComparison(c)).toBe(true);
+    expect(c.missing, summarizeComparison(c)).toEqual([]);
+    expect(c.unreadable).toEqual([]); expect(c.diverged).toEqual([]);
+    expect(c.duplicate, 'a chat listed twice with identical content').toEqual([]);
+    // the one chat with genuinely different copies: once per device, with a second version under it
+    expect(c.secondVersions.map((x) => x.chatId)).toEqual(NAMES.map(() => 'claude-code:diverged'));
+    expect(new Set(c.secondVersions.map((x) => x.device)).size).toBe(NAMES.length);
+    expect(c.secondVersions.every((x) => x.versions >= 2)).toBe(true);
+    expect(c.good.length).toBeGreaterThan(0);
+    // and the chat LIST itself (what the owner will see): one row per chat on every device; only the diverged chat has more than one version under it
+    for (const n of NAMES) {
+      const rows = await R.devs[n].svc!.chats();
+      const ids = rows.map((r) => r.chatId);
+      expect(new Set(ids).size, `${n}: a chat listed twice`).toBe(ids.length);
+      for (const r of rows) if (r.chatId !== 'claude-code:diverged') expect(r.versions.length, `${n} ${r.chatId}`).toBe(1);
+      expect(rows.find((r) => r.chatId === 'claude-code:diverged')!.versions.length, `${n} diverged`).toBeGreaterThanOrEqual(2);
+    }
   }, 900_000);
 });
 
