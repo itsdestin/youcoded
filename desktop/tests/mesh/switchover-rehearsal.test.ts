@@ -82,15 +82,16 @@ describe('after all four are updated and paired', () => {
     if (process.env.MESH_REPORT) fs.appendFileSync(process.env.MESH_REPORT, summarizeComparison(c) + '\n');
     expect(c.good).toContain('native:native-1');                    // a chat only one device held: once on every device
     expect(c.unreadable).toEqual([]); expect(c.diverged).toEqual([]);
-    // the only things not yet "good" are chats several devices already held: each imported its own copy (the Phase 5 gap, pinned below)
+    // the chat several devices already held with the SAME content is combined (one chat, once per device); the only chat not "good" is the one whose content differs between devices
     const notGood = new Set([...c.duplicate.map((x) => x.chatId), ...c.secondVersions.map((x) => x.chatId)]);
-    expect([...notGood].sort()).toEqual(expect.arrayContaining(['claude-code:shared', 'claude-code:diverged']));
+    expect([...notGood].sort()).toEqual(['claude-code:diverged']);
     expect(c.secondVersions.map((x) => x.chatId)).toContain('claude-code:diverged');   // different content on two devices: listed as second versions, as the design says to
   }, 900_000);
 
-  // THE GAP, pinned. A chat several devices already held is imported by each of them as that device's own version, and combining them on pairing is Phase 5 engine work that is not built.
-  // So the owner's acceptance ("every chat once on every device") cannot pass yet for shared chats. `it.fails` flips to a failure the day combining lands: delete the `.fails` then.
-  it.fails('ACCEPTANCE (blocked on the Phase 5 combine): the inventory shows every chat exactly once on every device', async () => {
+  // THE ACCEPTANCE, as far as it can hold. Combining works: every chat that several devices held with the SAME (or a prefix) content shows exactly once on every device. The scenario also contains one
+  // chat whose content DIFFERS between devices (`diverged`): by the design (2.7 "Versions") that is listed as two versions, never merged, so "every chat exactly once" is false for it BY DESIGN.
+  // `it.fails` stays until the owner decides how a diverged chat counts in the acceptance (a diverged chat listed once with its second version grouped under it, or excluded from the check).
+  it.fails('ACCEPTANCE: the inventory shows every chat exactly once on every device', async () => {
     await oldWorld();
     for (const n of NAMES) await R.switchDevice(n);
     await R.W.until(() => R.meshSettled(), 'every device holds every version of every chat', 600_000, 1_000);

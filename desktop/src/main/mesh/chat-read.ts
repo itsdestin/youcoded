@@ -62,7 +62,7 @@ export interface ChatRow {
   notices: NoticeRow[];
 }
 
-export interface ChatReadDeps { /** The control log through the host-change rules (decide): the final word on host, title, versions and notices. Absent (a bare read) = the interim rules below. */ control?: { decision(chat: string): Promise<Decision & DecisionTools>; chats(): Promise<string[]> }; rep: Replicator; store: ChatStore; roster: RosterStore; self: Buffer }
+export interface ChatReadDeps { /** The control log through the host-change rules (decide): the final word on host, title, versions and notices. Absent (a bare read) = the interim rules below. */ control?: { decision(chat: string): Promise<Decision & DecisionTools>; chats(): Promise<string[]>; /** Every control entry held for the chat (to tell which device wrote which host entry). Omitted: no copy is treated as absorbed. */ entries?(chat: string): Promise<Array<{ idHex: string; entry: { device: Buffer }; body: { kind: string; host?: string; to?: string; head?: { lines: number } } | null }>> }; rep: Replicator; store: ChatStore; roster: RosterStore; self: Buffer }
 
 const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 
@@ -98,7 +98,25 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
   const chatIds = new Set<string>(byChat.keys());
   if (d.control) for (const c of await d.control.chats()) chatIds.add(c);
   for (const chatId of chatIds) {
-    const list = byChat.get(chatId) ?? [];
+    let list = byChat.get(chatId) ?? [];
+    // WHY absorbed copies are not listed: a copy the combine/prefix rules absorbed into another (decide: status 'loser') is the SAME chat; it stays on disk and keeps replicating, but the
+    // list shows the chat once. A device whose every host entry was absorbed has all its copies hidden; a device with no host entry (or any entry that stands) is always listed.
+    if (d.control?.entries) {
+      const dec0 = await d.control.decision(chatId);
+      const hostEntriesBy = new Map<string, boolean[]>();
+      const claimedLines = new Map<string, number>();      // the longest copy each device ever claimed (a copy that grew past it is no longer what was absorbed)
+      for (const e of await d.control.entries(chatId)) {
+        const st = dec0.status[e.idHex]; if (!st || !e.body) continue;
+        if (e.body.kind !== 'claim' && e.body.kind !== 'takeover') continue;
+        const dev = e.body.kind === 'claim' ? e.body.host : e.body.to; if (!dev) continue;
+        (hostEntriesBy.get(dev) ?? hostEntriesBy.set(dev, []).get(dev)!).push(st === 'loser');
+        if (e.body.head) claimedLines.set(dev, Math.max(claimedLines.get(dev) ?? 0, e.body.head.lines));
+      }
+      const absorbedWriters = new Set([...hostEntriesBy].filter(([, v]) => v.length > 0 && v.every(Boolean)).map(([k]) => k));
+      // WHY the length check: lines a device wrote after it claimed (its copy grew) were never part of what was absorbed; that copy is listed, never hidden
+      const kept = list.filter((x) => !(absorbedWriters.has(x.v.writer) && x.v.lines <= (claimedLines.get(x.v.writer) ?? 0)));
+      if (kept.length > 0) list = kept;
+    }
     list.sort((a, b) => b.v.lines - a.v.lines || (a.v.version < b.v.version ? -1 : 1));
     const main = list[0];
     const dec = d.control ? await d.control.decision(chatId) : null;

@@ -8,6 +8,7 @@
 //
 // WHAT IT DRIVES: the real state machine and driver (machine.ts, driver.ts), the real import (import.ts) and the real write-back (rollback.ts), with effects wired to the harness's devices.
 // `world.running(name)` tells which sync is ACTUALLY running on a device right now; the harness asserts after every step that it is never both.
+import { meshSwitchEffects } from '../../src/main/mesh/switchover/mesh-effects';
 import fs from 'node:fs';
 import path from 'node:path';
 import { expect } from 'vitest';
@@ -154,13 +155,11 @@ export function rehearsal(names: string[]) {
             d.meshRunning = false; break;
           }
           case 'run-import': {
-            const svc = d.svc as MeshService;
-            if (!svc.inSet()) return { ok: false, reason: 'this device is not paired yet, so it has no set to import into' };
-            return importOutcome({ sink: testControlSink(svc), roots: { chatRoots: [{ runtime: 'claude-code', dir: path.join(d.home, '.claude', 'projects') }], oldSyncConversationsDir: deviceFolders(d.home).oldSyncConversationsDir }, markerDir: path.join(d.dir, 'switchover'), drainFeed: () => svc.chatFeedPoke(), mineByChat: mineByChat(svc) });
+            // the product's own effect over the real service (switchover/mesh-effects.ts): the real import sink, claims with combine heads, the real chat list
+            return meshSwitchEffects(d.svc as MeshService, { chatRoots: [{ runtime: 'claude-code', dir: path.join(d.home, '.claude', 'projects') }], oldSyncConversationsDir: deviceFolders(d.home).oldSyncConversationsDir, folder: path.join(d.dir, 'switchover') }).runImport();
           }
           case 'export-store-to-old': {
-            const svc = d.svc as MeshService;
-            return exportOutcome({ source: rollbackSource(svc), conversationsDir: deviceFolders(d.home).oldSyncConversationsDir as string, deviceName: d.name, now: () => Date.UTC(2026, 11, 20), reportDir: path.join(d.dir, 'switchover') });
+            return meshSwitchEffects(d.svc as MeshService, { chatRoots: [], folder: path.join(d.dir, 'switchover') }).exportStore({ conversationsDir: deviceFolders(d.home).oldSyncConversationsDir as string, deviceName: d.name, now: () => Date.UTC(2026, 11, 20) });
           }
         }
         expect(d.oldPull && d.meshRunning, `${d.name} after ${action}`).toBe(false);   // THE RULE, after every single action

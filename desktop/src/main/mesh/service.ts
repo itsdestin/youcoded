@@ -58,6 +58,9 @@ import { ChatFeed, type ChatRoot, type FeedStatus } from './chat-feed';
 import { listChats, readChatLines, type ChatRow } from './chat-read';
 import { ControlLog, CONTROL_KINDS } from './control';
 import { HostChange } from './host-change';
+import { importSinkFromReplicator, mineByChatFromReplicator } from './switchover/import';
+import type { ImportSink } from './switchover/import';
+import type { RollbackSource } from './switchover/rollback';
 import { StoragePolicy, defaultMode, GROUP_STORAGE, type StorageMode, type FetchResult } from './storage-policy';
 import { readSessionTranscriptMeta } from '../session-browser';
 import { realClock, type Clock } from './replicator/ctx';
@@ -813,9 +816,10 @@ export class MeshService {
     const dec = await this.#hostChange!.decision(c.chatId);
     // only the host writes a chat's summary, and only a chat with no host at all gets a first claim (a chat another device took over is not ours to claim again)
     const host = dec.control.host;
-    if (host !== null && host !== toHex(this.id.deviceId)) return;
+    // another device is the host: say so with this device's own claim when its copy is the same chat (identical or a prefix); a longer or different copy is left as it is
+    if (host !== null && host !== toHex(this.id.deviceId)) { await this.#hostChange!.claimOwnCopy(c.chatId); return; }
     if (host === toHex(this.id.deviceId) && dec.control.summary) return;
-    if (host === null) await ctl.claim(c.chatId, { head: { segment: 0, lines: c.head.lines, hash: c.head.hash } });
+    if (host === null) await ctl.claim(c.chatId, { head: { segment: 0, lines: c.head.lines, hash: c.head.hash }, ...(await this.#hostChange!.combineHead(c.chatId).then((x) => (x ? { combine: x } : {}))) });
     // WHY the app's own title reader: the chat list on this device derives a chat's title from the transcript this way (session-browser), so the title other devices see matches.
     let title: string | null = null;
     try { title = (await readSessionTranscriptMeta(c.path, true)).fallbackTitle ?? null; } catch (cause) { reportFailure({ what: 'read a chat title for the mesh (the chat is listed untitled)', cause, where: 'mesh.service' }); }
@@ -850,12 +854,29 @@ export class MeshService {
   deleteChat(chat: string, stableId: string): Promise<string> { return this.hostChange.deleteChat(chat, stableId); }
   /** Bring a deleted version back. */
   restoreChat(chat: string, stableId: string): Promise<string[]> { return this.hostChange.restoreChat(chat, stableId); }
+  /** The real pieces the one-time switch-over (switchover/) works with: the import's way into the store (the same derived version ids as the chat feed, so a feed started later finds one version),
+   *  the Mesh's own list of this device's chats, the write-back source of a rollback, and `onChatImported`, which says "I hold this chat" with a claim carrying its combine head (the same call the chat feed
+   *  makes). Needs the replicator (test mode, flag, a set). Nothing here runs by itself. */
+  switchoverPieces(): { sink: ImportSink; mineByChat: ReturnType<typeof mineByChatFromReplicator>; rollbackSource: RollbackSource; onChatImported: (c: { chatId: string; path: string; head: { lines: number; hash: string } }) => Promise<void>; settleClaims: () => Promise<void> } {
+    const rep = this.rep; const store = this.#repStore as import('./store').ChatStore; const setId = this.#k.setId as Buffer;
+    return {
+      sink: importSinkFromReplicator({ rep, store, setId, self: this.id.deviceId }),
+      mineByChat: mineByChatFromReplicator({ rep, store, self: this.id.deviceId }),
+      rollbackSource: {
+        chats: async () => (await this.chats()).map((r) => ({ chatId: r.chatId, runtime: r.runtime, title: r.title, project: r.project, lastUsedMs: r.lastUsedMs, deleted: r.deleted, versions: r.versions.map((v) => ({ version: v.version, lines: v.lines, stored: v.stored })) })),
+        lines: (v, a, b) => this.chatLines(v, a, b),
+      },
+      onChatImported: (c) => this.recordChat(c),
+      // a chat another device already claimed is claimed here only once that device's copy has reached this one (claimOwnCopy waits for it): run the duties for every chat held
+      settleClaims: async () => { for (const r of await this.chats()) await this.hostChange.duties(r.chatId); },
+    };
+  }
   /** Rename a chat everywhere (a `renamed` control entry). The settings/chat screens call this later. */
   async renameChat(chatId: string, title: string): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.rename(chatId, title); }
 
   // ---------------------------------------------------------------- the read path (no screen yet): what a chat list and a chat view will consume
   /** Chat-list rows (design 6.5) for every chat this device holds, from the store and the replicator. Read only. */
-  async chats(): Promise<ChatRow[]> { const hc = this.#hostChange; const ctl = this.#ctl; return listChats({ control: hc && ctl ? { decision: (c) => hc.decision(c), chats: () => ctl.chats() } : undefined, rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId }); }
+  async chats(): Promise<ChatRow[]> { const hc = this.#hostChange; const ctl = this.#ctl; return listChats({ control: hc && ctl ? { decision: (c) => hc.decision(c), chats: () => ctl.chats(), entries: (c) => ctl.entries(c) } : undefined, rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId }); }
   /** Lines [from, to) of one version (hex id) as raw bytes, each checked by the store. Throws 'evicted' or 'unknown version' by name. */
   async chatLines(versionHex: string, from: number, to: number): Promise<Buffer[]> {
     if (!/^[0-9a-f]{2,128}$/.test(versionHex)) throw new Error('bad version id');

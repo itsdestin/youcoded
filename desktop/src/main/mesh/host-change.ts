@@ -5,12 +5,19 @@
 // WHY duties are idempotent: every duty first looks at the entries this device has already written and writes nothing it wrote before (design 5.4 rule 15), so
 // running them again (after every control change, every start) can never loop or pile up entries.
 //
-// NOT built here (listed in the Phase 5 report): roster `witness` writing, quit/sleep rules, combining at pairing, reservations on a keeper, the keeper register.
+// COMBINING (design 2.4/5.4, control/combine.ts): claims carry the copy's `combine` head; a pair of tips whose claims both carry one is related by planRelation (the
+// author of the LONGER copy writes it, after checking its own copy); a second device that holds a copy of a chat someone else already claims says so with its own claim
+// ONLY when its copy is identical to or a prefix of the host's, so decide can absorb it. A copy that is longer or different is never claimed here: it stays a separate version
+// ("wrongly showing two versions is acceptable; wrongly absorbing a copy never is").
+//
+// NOT built here (listed in the Phase 5 report): roster `witness` writing, quit/sleep rules, reservations on a keeper, the keeper register.
 import type { Replicator } from './replicator';
 import type { ChatStore } from './store';
 import type { ControlLog, ParsedEntry, Decision, DecisionTools } from './control';
 import type { ClaimBody, DeletedBody, ReleasedBody, RelationBody, RestoredBody, TakeoverBody } from './control/entries';
 import type { DecideRoster } from './control/decide';
+import { planRelation } from './control/combine';
+import { combineHeadFor, scanCombine, type LineSource } from './control/combine-chain';
 
 const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 const ZERO = '00'.repeat(32);
@@ -49,6 +56,16 @@ export class HostChange {
     return out;
   }
   private async linesOf(c: Copy): Promise<{ lines: number; hash: string }> { const h = await this.#d.store.head(c.local); return { lines: h.lines, hash: h.hash }; }
+
+  /** A copy's lines as the combine scan reads them. */
+  private source(c: Copy): LineSource {
+    return { lines: async () => (await this.#d.store.head(c.local)).lines, read: (a, b) => this.#d.store.read(c.local, 0, a, b) };
+  }
+  /** The `combine` head for the chat's copy THIS device wrote (null when it holds none, or cannot read it in full: the claim is then written without one). */
+  async combineHead(chat: string): Promise<{ rule: number; lines: number; hash: string } | null> {
+    const mine = (await this.copies(chat)).find((c) => c.writer === this.#self);
+    return mine ? combineHeadFor(chat, this.source(mine)) : null;
+  }
 
   // ---------------------------------------------------------------- actions
   /** "Continue here" / the chip: make THIS device the host. The point is this device's last finished reply of the host's copy. Throws by name when it must not. */
@@ -111,6 +128,7 @@ export class HostChange {
       await this.releases(chat, true);
       await this.relations(chat);
       await this.ruleNineClaim(chat);
+      await this.claimOwnCopy(chat);
     };
     const p = this.#queue.then(run, run);
     this.#queue = p.catch((e) => { this.#d.log?.('host-duty-failed', { reason: e instanceof Error ? e.message.slice(0, 60) : 'error' }); });
@@ -167,6 +185,15 @@ export class HostChange {
     for (let i = 0; i < cands.length; i++) for (let j = i + 1; j < cands.length; j++) {
       const A = byId.get(cands[i]); const B = byId.get(cands[j]);
       if (!A || !B || have.has([cands[i], cands[j]].sort().join('|'))) continue;
+      // both claims carry a current-rule combine head: the combine rule decides (and says what this device may sign); otherwise the raw-chain rule below
+      const mineCopy = copies.find((c) => c.writer === this.#self);
+      const plan = await planRelation(A, B, this.#self, async (counts) => {
+        if (!mineCopy) return null;
+        const scan = await scanCombine(chat, this.source(mineCopy), counts);
+        return scan ? counts.map((n) => scan.at.get(n) ?? null) : null;
+      });
+      if (plan.kind === 'not-mine' || plan.kind === 'cannot-verify') continue;
+      if (plan.kind === 'write') { await this.#d.ctl.relation(chat, plan.relation); have.add([cands[i], cands[j]].sort().join('|')); continue; }
       const ha = headOf(A); const hb = headOf(B);
       const [short, long] = ha.lines <= hb.lines ? [A, B] : [B, A];
       if (hostOf(long) !== this.#self) continue;         // only the author of the longer copy speaks
@@ -189,6 +216,45 @@ export class HostChange {
     if (h.lines === 0) return;
     const entries = await this.#d.ctl.entries(chat);
     if (entries.some((e) => e.body?.kind === 'claim' && toHex(e.entry.device) === this.#self && (e.body as ClaimBody).head.hash === h.hash)) return;
-    await this.#d.ctl.claim(chat, { head: { segment: 0, lines: h.lines, hash: h.hash } });
+    const combine = await combineHeadFor(chat, this.source(mine));
+    await this.#d.ctl.claim(chat, { head: { segment: 0, lines: h.lines, hash: h.hash }, ...(combine ? { combine } : {}) });
+  }
+
+  /** What was last decided about claiming this device's copy of a chat (so a long chat is not scanned again until something it depends on changed). */
+  readonly #claimMemo = new Map<string, string>();
+  /** A device that holds its OWN copy of a chat somebody else already claims (the same chat put on several devices by today's sync): if its copy is IDENTICAL to the host's or a PREFIX
+   *  of it (compared by the combine chain), it says so with its own claim, so decide can absorb it and the chat shows once. A longer or different copy is not claimed here (it stays a
+   *  separate version until someone takes over); a copy this device cannot check yet waits for the next pass. Written once per distinct copy. */
+  async claimOwnCopy(chat: string): Promise<'claimed' | 'skipped' | 'waiting'> {
+    const d = await this.decision(chat);
+    const mv = d.versions[d.main];
+    if (!mv || mv.deleted || mv.pending) return 'skipped';
+    const host = d.control.host;
+    if (host === null || host === this.#self || !mv.hostEntry) return 'skipped';
+    const copies = await this.copies(chat);
+    const mine = copies.find((c) => c.writer === this.#self);
+    if (!mine) return 'skipped';
+    const h = await this.linesOf(mine);
+    if (h.lines === 0) return 'skipped';
+    const memoKey = `${h.lines}:${h.hash}:${mv.hostEntry}`;
+    if (this.#claimMemo.get(chat) === memoKey) return 'skipped';
+    const entries = await this.#d.ctl.entries(chat);
+    if (entries.some((e) => e.body?.kind === 'claim' && toHex(e.entry.device) === this.#self && (e.body as ClaimBody).head.hash === h.hash)) { this.#claimMemo.set(chat, memoKey); return 'skipped'; }
+    const hostClaim = entries.find((e) => e.idHex === mv.hostEntry);
+    const hc = hostClaim?.body?.kind === 'claim' ? hostClaim.body.combine : undefined;
+    const my = await combineHeadFor(chat, this.source(mine));
+    if (!hc || !my || my.rule !== hc.rule) { this.#claimMemo.set(chat, memoKey); return 'skipped'; }
+    if (my.lines > hc.lines) { this.#claimMemo.set(chat, memoKey); return 'skipped'; }          // longer: a continuation, not an import of the same copy
+    if (my.lines === hc.lines) { if (my.hash !== hc.hash) { this.#claimMemo.set(chat, memoKey); return 'skipped'; } }   // different: stays a separate version
+    else {
+      const theirs = copies.find((c) => c.writer === host);
+      if (!theirs) return 'waiting';                                                              // the host's copy has not reached this device yet
+      const scan = await scanCombine(chat, this.source(theirs), [my.lines]);
+      if (!scan) return 'waiting';
+      if (scan.at.get(my.lines) !== my.hash) { this.#claimMemo.set(chat, memoKey); return 'skipped'; }   // not a prefix of the host's copy: different
+    }
+    await this.#d.ctl.claim(chat, { head: { segment: 0, lines: h.lines, hash: h.hash }, combine: my });
+    this.#claimMemo.set(chat, memoKey);
+    return 'claimed';
   }
 }
