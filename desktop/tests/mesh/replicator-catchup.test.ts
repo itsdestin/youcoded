@@ -44,6 +44,9 @@ async function run(K: number, hostile: number, junk = false): Promise<{ dPaced: 
   return out;
 }
 
+// Measured 125 to 160 over 17 quiet runs (see the test below).
+const HOSTILE_CATCHUP_MAX_VIRTUAL_S = 220;
+
 describe('a device that lost everything catches up on many tiny chats, inside the relay\'s real limits', () => {
   // WHY these bounds (review 8): the world models the relay's per-connection rules (a connection that sends more than 300 messages in 10 s is CLOSED, a hold past 100 in 10 s is refused) and every device plans
   // to use half of that. Each tiny chat costs the catching-up device about four messages (the link's fetches, the ask, the acknowledgement), so the honest speed is a few chats a second, not hundreds.
@@ -52,7 +55,10 @@ describe('a device that lost everything catches up on many tiny chats, inside th
     expect(Object.values(r.closes).reduce((a, b) => a + b, 0), 'connections closed by the relay').toBe(0); expect(Object.values(r.over).reduce((a, b) => a + b, 0), 'holds refused').toBe(0);
   }, 1_800_000);
   it('the same with two hostile roster devices asking for lines every few seconds and never acknowledging', async () => {
-    const r = await run(100, 2); expect(r.all, 'every chat complete').toBe(true); expect(r.virtualSeconds).toBeLessThanOrEqual(150);
+    // WHY 220 and not 150: the time it takes is not one number. Alone on a quiet machine, 17 runs took 125 to 160 virtual seconds (median 140; 2 of 17 above 150), because every run makes new random device
+    // identities and the fair-serving order follows them. 150 failed a full verify at 155 and passed alone. 220 is the bound the test had before it was tightened from a single measurement: a real slowdown
+    // (hostile asks starving the honest one) is a multiple of this, not a few seconds.
+    const r = await run(100, 2); expect(r.all, 'every chat complete').toBe(true); expect(r.virtualSeconds).toBeLessThanOrEqual(HOSTILE_CATCHUP_MAX_VIRTUAL_S);
     expect(Object.values(r.closes).reduce((a, b) => a + b, 0), 'connections closed by the relay').toBe(0); expect(Object.values(r.over).reduce((a, b) => a + b, 0), 'holds refused').toBe(0);
   }, 1_800_000);
   it.skipIf(!process.env.MESH_REPLICATOR_BIG)('300 and 1,000 chats, with and without two hostile devices (MESH_REPLICATOR_BIG=1; the numbers are in the plan)', async () => {
