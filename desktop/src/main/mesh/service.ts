@@ -59,6 +59,8 @@ import { listChats, readChatLines, type ChatRow } from './chat-read';
 import { ConfirmedPairs } from './confirmed-pairs';
 import { ControlLog, CONTROL_KINDS } from './control';
 import { HostChange } from './host-change';
+import { becomeHost, type BecomeHostResult } from './become-host';
+import { realFs, type Fs } from './store/fsio';
 import { importSinkFromReplicator, mineByChatFromReplicator } from './switchover/import';
 import type { ImportSink } from './switchover/import';
 import type { RollbackSource } from './switchover/rollback';
@@ -115,6 +117,10 @@ export interface MeshServiceOptions {
   carrier?: Carrier;
   /** TEST SEAM: one clock for every timer of the link, the replicator, the chat feed and this service's own repeat timers (default: the real one). Also supplies `now` when none is given. */
   clock?: Clock;
+  /** TEST SEAM: the door the app's own chat files are written through when a chat is placed for "Continue here" (a fault-injecting one for crash tests). Never set by the app. */
+  chatFs?: Fs;
+  /** Called after this device took a chat over and the chat's transcript is in the app's folder, ready for the app's own runtime to resume (data only: a screen or the app's session starter listens). Never given chat text. */
+  onHostReady?: (c: { chat: string; file: string; lines: number; version: string; outcome: BecomeHostResult['outcome'] }) => void;
   /** Chat feed: the slow safety scan (default 30 s) and whether folder watchers run (default yes). */
   feedScanMs?: number;
   feedWatch?: boolean;
@@ -288,6 +294,11 @@ export class MeshService {
   #ctl: ControlLog | null = null;
   /** The host-change actions and duties (takeover, release, delete, restore); created with the control log. */
   #hostChange: HostChange | null = null;
+  /** "Continue here" data step (become-host.ts): one at a time, the last answer per chat, the chats that wait for lines to arrive, and the takeover each chat was last settled for. */
+  #hostChain: Promise<unknown> = Promise.resolve();
+  readonly #hostResult = new Map<string, BecomeHostResult>();
+  readonly #hostWaiting = new Set<string>();
+  readonly #hostSettled = new Map<string, string>();
   /** Project files carrier (mesh/files); null unless the fence allows it. */
   #files: MeshFilesTransport | null = null;
   #removedSeen = 0;
@@ -579,7 +590,7 @@ export class MeshService {
       // a removal can change a chat's host or what a device owes (a release on behalf of a removed owner): look at every chat again when the removed set changed
       if (this.#ctl && this.roster.removedIds().size !== this.#removedSeen) { this.#removedSeen = this.roster.removedIds().size; for (const c of await this.#ctl.chats()) this.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(c)); }
       // a claim that waits for the host's copy to arrive here (it needs the lines, not just the host's word) is looked at again at every tick
-      if (this.#hostChange) for (const c of this.#hostChange.waitingChats()) this.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(c));
+      if (this.#hostChange) for (const c of [...this.#hostChange.waitingChats(), ...this.#hostWaiting]) this.bg('apply a control change (host, duties; the next change applies it again)', this.onControlChanged(c));
       // a removed device may have been the only holder of chats this device let go: look at them again
       this.#policy?.rosterChanged();
       if (this.#removed) return;
@@ -656,7 +667,7 @@ export class MeshService {
       // WHY the feed keeps the set id its versions were first derived from (join-sets.ts feedBase): after a join the set id changes, and a derived id that changed with it would give every chat a second version
       const feedBase = (await readFeedBase(this.dir)) ?? setId;
       await writeFeedBase(this.dir, feedBase);
-      const feed = new ChatFeed({ dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, onChatIngested: (c) => this.recordChat(c) });
+      const feed = new ChatFeed({ dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, onChatIngested: (c) => this.recordChat(c), hostedVersion: (chat) => this.hostedChild(chat) });
       this.#feed = feed;
       // WHY not awaited: the first look at a big history must not hold up going online; the feed reports its own failures and the next scan retries.
       this.bg('start copying chat files into the mesh store (the next scan tries again)', feed.start());
@@ -671,6 +682,43 @@ export class MeshService {
     const mv = dec.versions[dec.main];
     this.noteHostRow(chat, mv && typeof mv.host === 'string' && mv.host !== 'pending' ? mv.host : null, mv?.hostEntry ?? null);
     await hc.duties(chat);
+    await this.placeIfHost(chat);
+  }
+  /** What the last "Continue here" data step answered for a chat (named outcome and, when waiting, why), or null when none ran. */
+  hostStatus(chat: string): BecomeHostResult | null { return this.#hostResult.get(chat) ?? null; }
+  /** The takeover child this device writes for a chat, if it took the chat over (the chat feed writes the file's lines into it). */
+  private async hostedChild(chat: string): Promise<Buffer | null> {
+    const rep = this.#rep; if (!rep) return null;
+    const me = this.id.deviceId; const kids: Buffer[] = [];
+    for (const w of rep.versions()) { const d = rep.describe(w); if (d && d.chatId === chat && d.parent && d.writer.equals(me)) kids.push(w); }
+    if (kids.length <= 1) return kids[0] ?? null;
+    // several takeovers by this device: the one the winning host entry names
+    const dec = await this.#hostChange?.decision(chat); const he = dec?.versions[dec.main]?.hostEntry;
+    return kids.find((w) => rep.describe(w)?.token === `${toHex(me)}:${he}`) ?? kids[0];
+  }
+  /** If this device is the host of the chat through a takeover, make sure the app has the chat's transcript and the feed writes into this device's version of it. Safe to repeat. */
+  private placeIfHost(chat: string): Promise<void> {
+    const run = async (): Promise<void> => {
+      const hc = this.#hostChange; const ctl = this.#ctl; const rep = this.#rep; const store = this.#repStore;
+      if (!hc || !ctl || !rep || !store || this.#stopped || !this.o.chatRoots || this.o.chatRoots.length === 0) return;
+      const key = this.#hostEntries.get(chat) ?? null;
+      if (!key) { this.#hostWaiting.delete(chat); return; }
+      if (this.#hostSettled.get(chat) === key) return;
+      let r: BecomeHostResult;
+      try { r = await becomeHost({ fs: this.o.chatFs ?? realFs, self: this.id.deviceId, hostChange: hc, ctl, rep, store, roots: this.o.chatRoots }, chat); }
+      catch (cause) { this.#hostWaiting.add(chat); this.#hostResult.set(chat, { outcome: 'waiting', why: `placing the chat failed (${cause instanceof Error ? cause.message.slice(0, 80) : 'error'})` }); reportFailure({ what: 'put a chat taken over here where the app can resume it (tried again shortly)', cause, where: 'mesh.service' }); return; }
+      this.#hostResult.set(chat, r);
+      if (r.outcome === 'waiting') { this.#hostWaiting.add(chat); this.o.log('host-place-waiting', {}); return; }
+      this.#hostWaiting.delete(chat); this.#hostSettled.set(chat, key);
+      if (r.outcome === 'placed') {
+        // the feed now writes this device's lines of the chat into the child version (and ingests the placed file, which the child already holds)
+        await this.#feed?.rebind(chat);
+        this.o.onHostReady?.({ chat, file: r.file, lines: r.lines, version: r.version, outcome: r.outcome });
+      } else if (r.outcome === 'already-placed') this.o.onHostReady?.({ chat, file: r.file, lines: 0, version: r.version ?? '', outcome: r.outcome });
+    };
+    const p = this.#hostChain.then(run, run);
+    this.#hostChain = p.catch(() => undefined); /* benign: p itself is returned to the caller; this copy only keeps one failure from blocking the next */
+    return p;
   }
   private noteHostRow(chat: string, host: string | null, hostEntry: string | null): void {
     const mine = host === toHex(this.id.deviceId) ? hostEntry : null;
@@ -753,6 +801,12 @@ export class MeshService {
   storageStranded(): ReturnType<StoragePolicy['stranded']> { return this.#policy?.stranded() ?? []; }
   /** Make THIS device the chat's host ("Continue here" when the host is offline, the chip when it is on). Returns the takeover entry's id; throws by name: no-such-chat, checking, already-host, and (design 2.7) chat-body-on-no-device-that-is-on. The lines must be on this device first: If this device let them go and no device that holds them is reachable it refuses by name (design 2.7); a device never hosts a chat it cannot read. */
   async takeOver(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean }): Promise<string> {
+    const entry = await this.takeOverEntry(chat, o);
+    // WHY here and not only from the control-change callback: "Continue here" is done when the chat is resumable, so the caller gets the answer after the file is placed (a kill before it is finished again at the next start)
+    await this.onControlChanged(chat);
+    return entry;
+  }
+  private async takeOverEntry(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean }): Promise<string> {
     const p = this.#policy;
     const facts = p ? (await this.storageFacts()).find((c) => c.chatId === chat) : undefined;
     if (!p || !facts) return this.hostChange.takeOver(chat, o);

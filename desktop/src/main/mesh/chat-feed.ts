@@ -64,6 +64,11 @@ export interface ChatFeedOptions {
   onChatIngested?: (c: { chatId: string; runtime: RuntimeKind; path: string; head: { lines: number; hash: string } }) => Promise<void>;
   /** Rewrites of one chat a device will follow with new versions before it stops and says so (default 16). */
   maxGenerations?: number;
+  /** The version this device's file lines of the chat must go into when it is NOT the chat's first (root) version: the child a takeover made (become-host.ts). Null: the ordinary root version.
+   *  WHY asked at attach time (not remembered): a restart must find the same answer, and the answer lives in the replicator's own list of versions. */
+  hostedVersion?: (chatId: string) => Promise<Buffer | null>;
+  /** A chat set aside by "Continue in a new chat" (new-chat.ts): never read again, so nothing more is copied into the frozen chat from its old file. */
+  isFrozen?: (chatId: string) => boolean;
 }
 
 const DEBOUNCE_MS = 40;
@@ -131,6 +136,15 @@ export class ChatFeed {
     for (const c of this.#chats.values()) { if (c.fault) faults.push({ chat: c.chatId, why: c.fault }); if (c.state.lines > 0) copied++; }
     return { chats: this.#chats.size, copied, faults, scans: this.#scans };
   }
+  /** Look the chat's version up again at the next copy (a takeover just made a child version for it) and copy now. Resolves when done. */
+  async rebind(chatId: string): Promise<void> {
+    const c = this.#chats.get(chatId);
+    if (c) { c.attached = false; c.seen = null; c.announced = false; this.#dirty.add(chatId); }
+    else await this.scan();
+    await this.runNow();
+  }
+  /** The chat's file on this device (where the feed reads it), or null. */
+  pathOf(chatId: string): string | null { return this.#chats.get(chatId)?.path ?? null; }
   /** The version a chat is currently written into on this device (hex), or null. */
   versionOf(chatId: string): string | null { return this.#chats.get(chatId)?.version?.toString('hex') ?? null; }
 
@@ -256,25 +270,29 @@ export class ChatFeed {
     const max = this.#o.maxGenerations ?? 16;
     let gen = 0;
     while (gen + 1 < max && this.#o.rep.describe(this.versionFor(c.chatId, gen + 1))) gen++;
-    const version = this.versionFor(c.chatId, gen);
+    // WHY the takeover child replaces generation 0 only: a chat this device took over writes into the child of that takeover; a later rewrite of the file (generation 1 and up) is a new root version as ever
+    const hosted = gen === 0 ? (await this.#o.hostedVersion?.(c.chatId)) ?? null : null;
+    const version = hosted ?? this.versionFor(c.chatId, gen);
     let state = initAdapterState(this.seedsFor(c.chatId));
     const raw = await readFileIfExists(this.notePath(c.chatId));
     if (raw) {
       try {
-        const n = JSON.parse(raw.toString('utf8')) as { v?: number; chatId?: string; gen?: number; state?: AdapterState };
+        const n = JSON.parse(raw.toString('utf8')) as { v?: number; chatId?: string; gen?: number; ver?: string; state?: AdapterState };
         const s = n.state;
+        // WHY the version is checked when the note names one: a note written for the root version says nothing about the takeover child (and the other way round); it would make the feed skip or repeat lines
+        const sameVersion = n.ver === undefined ? hosted === null : n.ver === version.toString('hex');
         // WHY every field is checked: a note that is damaged or from another time is ignored (the file is read from line zero and the store reconciles), never trusted
-        if (n.v === NOTE_VERSION && n.chatId === c.chatId && n.gen === gen && s && Number.isSafeInteger(s.offset) && s.offset >= 0 && Number.isSafeInteger(s.lines) && s.lines >= 0 && typeof s.chain === 'string' && /^[0-9a-f]{64}$/.test(s.chain) && typeof s.conv === 'string') state = s;
+        if (n.v === NOTE_VERSION && n.chatId === c.chatId && n.gen === gen && sameVersion && s && Number.isSafeInteger(s.offset) && s.offset >= 0 && Number.isSafeInteger(s.lines) && s.lines >= 0 && typeof s.chain === 'string' && /^[0-9a-f]{64}$/.test(s.chain) && typeof s.conv === 'string') state = s;
       } catch (cause) { reportFailure({ what: 'read a chat progress note (the chat is read again from the start; nothing is lost)', cause, where: 'mesh.chat-feed' }); }
     }
-    if (!this.#o.rep.describe(version)) await this.create(c, gen, version);
+    if (!this.#o.rep.describe(version)) await this.create(c, gen, version);   // (a takeover child already exists: become-host.ts made it)
     c.gen = gen; c.version = version; c.state = state; c.attached = true;
   }
   private async create(c: Chat, gen: number, version: Buffer): Promise<void> {
     await this.#o.rep.createVersion({ version, chatId: c.chatId, runtime: c.runtime, parent: null, forkLine: null, forkHash: null, token: null, nonce: this.nonceFor(c.chatId, gen) });
   }
   private async saveNote(c: Chat, state: AdapterState): Promise<void> {
-    await writeFileDurable(this.notePath(c.chatId), Buffer.from(JSON.stringify({ v: NOTE_VERSION, chatId: c.chatId, gen: c.gen, state })));
+    await writeFileDurable(this.notePath(c.chatId), Buffer.from(JSON.stringify({ v: NOTE_VERSION, chatId: c.chatId, gen: c.gen, ver: (c.version as Buffer).toString('hex'), state })));
   }
 
   /** The file stopped being an extension of what was copied: start the next generation (a new version), from line zero. */
@@ -290,6 +308,8 @@ export class ChatFeed {
   }
 
   private async ingest(c: Chat): Promise<void> {
+    // WHY nothing is read for a frozen chat: "Continue in a new chat" left it exactly as it was; its old file may still grow, and that growth belongs to the new chat
+    if (this.#o.isFrozen?.(c.chatId)) { c.fault = 'frozen: this chat was continued in a new chat'; return; }
     if (!c.attached) await this.attach(c);
     const opts = { runtime: c.runtime, seeds: this.seedsFor(c.chatId) };
     // the file's look BEFORE the read: if it grows during the read the next look differs and it is read again
