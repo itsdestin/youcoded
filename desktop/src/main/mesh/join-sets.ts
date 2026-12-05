@@ -151,7 +151,7 @@ export const makeWelcomeEntry = (signer: DeviceIdentity, body: CborValue, seen: 
 
 export interface ListedDevice { id: string; name: string; platform: string; fingerprint: string; /** this device's own set already knows it */ known: boolean }
 /** An invitation that checks out. Nothing in it is secret. */
-export interface MoveInvite {
+interface MoveInvite {
   /** The `moved` entry (id hex), who signed it (id and name), and the set it points at. */
   entry: string;
   from: Buffer;

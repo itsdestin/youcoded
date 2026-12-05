@@ -30,7 +30,9 @@ describe('no mesh test can write to the real home folder', () => {
   const ALLOWED = new Set(['boot-hook.ts',
     // mesh/files: inbound.ts only NAMES `.claude` as a folder a received project may never write into (a refusal list), and git-run.ts hands the process's own HOME to the git child it runs
     // (a test's redirected HOME, never a path it resolves itself).
-    'inbound.ts', 'git-run.ts']);
+    'inbound.ts', 'git-run.ts',
+    // mesh/switchover: finds today's sync folders (`~/.claude/projects`, the conversations copy) for the one-time import and the rollback; reached only by the app's switch-over code, and tests give it a temp HOME.
+    'inventory.ts', 'rollback.ts']);
   it('the mesh code resolves no other path from the home folder', async () => {
     const fs = await import('node:fs'); const dir = nodePath.join(__dirname, '../../src/main/mesh');
     const hits: string[] = [];

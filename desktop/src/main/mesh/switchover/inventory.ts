@@ -18,7 +18,7 @@ import type { RuntimeKind } from '../store/chain';
 import { fingerprintFile } from './fingerprint';
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------- shapes
-export interface Copy {
+interface Copy {
   /** Path below the folder it was found in (never an absolute path). */
   where: string;
   lines: number; convLines: number; hash: string; convHash: string; bytes: number;

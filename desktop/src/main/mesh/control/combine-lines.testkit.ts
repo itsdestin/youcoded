@@ -1,5 +1,5 @@
 // Synthetic transcript lines in the real shapes (Claude Code .jsonl and the app's native chats). Invented text only.
-export const nl = (o: unknown): Buffer => Buffer.from(JSON.stringify(o) + '\n', 'utf8');
+const nl = (o: unknown): Buffer => Buffer.from(JSON.stringify(o) + '\n', 'utf8');
 let n = 0; const uid = (): string => `00000000-0000-4000-8000-${(n++).toString(16).padStart(12, '0')}`;
 const base = (): Record<string, unknown> => ({ uuid: uid(), parentUuid: null, isSidechain: false, sessionId: 'sess-1', timestamp: '2026-12-01T10:00:00.000Z', cwd: '/synthetic/proj', version: '2.1.0' });
 export const L = {
