@@ -300,6 +300,19 @@ export class StoragePolicy {
   // ---------------------------------------------------------------- asking the others (all answers nonce-bound)
   private sleep(ms: number): Promise<void> { return new Promise((res) => { this.#d.clock.setTimeout(res, ms); }); }
   private get wait(): number { return this.#d.waitMs ?? 2_000; }
+  /** How many more `wait`s a slow answer may take after the first (see `waitForAnswers`). */
+  private static readonly EXTRA_WAITS = 3;
+  /**
+   * Sleep one `wait`, then keep sleeping (up to EXTRA_WAITS more) while `missing()` says a device that SAID it is an anchor has not yet answered this sweep's ask.
+   * WHY (found with a loaded machine, evidence: the solicited device received the ask at once but its answer left exactly one `wait` later): a device that is alive but slow (a phone that is
+   * swapping, a disk busy re-reading the chat to vouch for it) answered just AFTER the fixed 2 s, so the sweep judged "nobody holds every line" and let nothing go until its next pass six hours
+   * later. That was safe but pointless; waiting a little longer for a device already known to be an anchor loses nothing: the answers are still nonce/round-bound and a device that never answers
+   * costs only these few extra seconds of a background pass. A device that is off simply is not in `missing()`.
+   */
+  private async waitForAnswers(missing: () => boolean): Promise<void> {
+    await this.sleep(this.wait);
+    for (let i = 0; i < StoragePolicy.EXTRA_WAITS && missing(); i++) await this.sleep(this.wait);
+  }
   /** "Are you an anchor right now?" with a fresh nonce; the answers of current members that echo it. */
   private async askAnchors(): Promise<Map<string, { anchor: boolean; at: number }>> {
     const nonce = randomBytes(16); const k = nonce.toString('hex'); const got = new Map<string, { anchor: boolean; at: number }>();
@@ -325,7 +338,7 @@ export class StoragePolicy {
         live.push({ k, req, nonce, a, b, mine: rangeHash(nonce, mine), got });
         for (const h of req.holders) this.send(KIND_STORAGE_PROOF, proofBody({ nonce, version: req.wire, reply: false, a, b, lines: req.lines, hash: null }), Buffer.from(h, 'hex'));
       }
-      if (live.length) await this.sleep(this.wait);
+      if (live.length) await this.waitForAnswers(() => live.some((x) => x.req.holders.some((h) => !x.got.has(h))));
       const members = new Set(this.#d.others());
       for (const x of live) {
         const ok = new Set<string>();
@@ -395,7 +408,9 @@ export class StoragePolicy {
     const versionsOf = (c: ChatFacts): string[] => c.versions;
     for (const x of candidates) for (const v of versionsOf(x.c)) rounds.set(v, await d.rep.solicitAcks(Buffer.from(v, 'hex')).catch((cause) => { reportFailure({ what: 'ask the other devices what they hold of an old chat', cause, where: 'mesh.storage' }); return -1; }));
     for (const id of reliedEvicted) { const c = chats.find((y) => y.chatId === id) as ChatFacts; for (const v of c.versions) if (!rounds.has(v)) rounds.set(v, await d.rep.solicitAcks(Buffer.from(v, 'hex')).catch(() => -1 /* benign: counted as no answer below */)); }
-    await this.sleep(this.wait);
+    // (an anchor that said "I am an anchor right now" owes an ack for every candidate version of this sweep)
+    const anchorHexes = [...anchors].filter(([, a]) => a.anchor).map(([h]) => h);
+    await this.waitForAnswers(() => candidates.some((x) => x.c.versions.some((v) => anchorHexes.some((h) => !d.rep.peerAcks(Buffer.from(v, 'hex')).some((a) => a.holder === h && a.round === rounds.get(v))))));
     // 4. the holders that answered with the right round, for every line, from an anchor of this sweep; then the byte-range proof against my own copy
     const ackers = (wire: Buffer, head: { lines: number; hash: string }, anchorsOnly: boolean): string[] => d.rep.peerAcks(wire).filter((a) => a.round === rounds.get(wire.toString('hex')) && a.round > 0 && a.lines === head.lines && a.hash === head.hash && (!anchorsOnly || anchors.get(a.holder)?.anchor === true)).map((a) => a.holder);
     const reqs: Array<{ wire: Buffer; local: Buffer; lines: number; holders: string[] }> = [];
