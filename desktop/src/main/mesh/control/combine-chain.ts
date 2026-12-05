@@ -106,3 +106,25 @@ export async function combineHeadFor(chatId: string, src: LineSource): Promise<{
   const s = await scanCombine(chatId, src);
   return s ? { rule: COMBINE_RULE, lines: s.lines, hash: s.hash } : null;
 }
+
+/**
+ * The chain value after the first `n` COUNTED lines of a copy, reading only as far as that, plus how many raw lines that took (so a caller can later check
+ * cheaply, by the store's raw hash at that line, that the part it read has not changed). `value` is null when the copy has fewer counted lines;
+ * the whole result is null when some body is not held (evicted). WHY it exists: the chat list confirms an absorbed copy against the winner's OWN lines; it must not rescan
+ * the whole winner every time the winner grows.
+ */
+export async function scanPrefix(chatId: string, src: LineSource, n: number, batch = 512): Promise<{ value: string | null; rawLines: number } | null> {
+  const total = await src.lines();
+  let h = combineSeed(chatId); let counted = 0;
+  if (n === 0) return { value: h, rawLines: 0 };
+  for (let from = 0; from < total; from += batch) {
+    const rows = await src.read(from, Math.min(total, from + batch));
+    if (rows === 'evicted') return null;
+    for (let i = 0; i < rows.length; i++) {
+      if (!countsForCombine(rows[i])) continue;
+      h = combineStep(h, rows[i]); counted++;
+      if (counted === n) return { value: h, rawLines: from + i + 1 };
+    }
+  }
+  return { value: null, rawLines: total };
+}

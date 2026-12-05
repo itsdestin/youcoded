@@ -129,6 +129,7 @@ export class HostChange {
       await this.relations(chat);
       await this.ruleNineClaim(chat);
       await this.claimOwnCopy(chat);
+      await this.refreshOwnClaim(chat);
     };
     const p = this.#queue.then(run, run);
     this.#queue = p.catch((e) => { this.#d.log?.('host-duty-failed', { reason: e instanceof Error ? e.message.slice(0, 60) : 'error' }); });
@@ -226,6 +227,14 @@ export class HostChange {
    *  of it (compared by the combine chain), it says so with its own claim, so decide can absorb it and the chat shows once. A longer or different copy is not claimed here (it stays a
    *  separate version until someone takes over); a copy this device cannot check yet waits for the next pass. Written once per distinct copy. */
   async claimOwnCopy(chat: string): Promise<'claimed' | 'skipped' | 'waiting'> {
+    const r = await this.claimOwnCopyOnce(chat);
+    if (r === 'waiting') this.#waiting.add(chat); else this.#waiting.delete(chat);
+    return r;
+  }
+  /** Chats whose claim waits for the host's copy to reach this device. WHY remembered: nothing else says "the host's lines just arrived", so the service looks at these again on its own timer. */
+  readonly #waiting = new Set<string>();
+  waitingChats(): string[] { return [...this.#waiting]; }
+  private async claimOwnCopyOnce(chat: string): Promise<'claimed' | 'skipped' | 'waiting'> {
     const d = await this.decision(chat);
     const mv = d.versions[d.main];
     if (!mv || mv.deleted || mv.pending) return 'skipped';
@@ -245,16 +254,39 @@ export class HostChange {
     const my = await combineHeadFor(chat, this.source(mine));
     if (!hc || !my || my.rule !== hc.rule) { this.#claimMemo.set(chat, memoKey); return 'skipped'; }
     if (my.lines > hc.lines) { this.#claimMemo.set(chat, memoKey); return 'skipped'; }          // longer: a continuation, not an import of the same copy
-    if (my.lines === hc.lines) { if (my.hash !== hc.hash) { this.#claimMemo.set(chat, memoKey); return 'skipped'; } }   // different: stays a separate version
-    else {
-      const theirs = copies.find((c) => c.writer === host);
-      if (!theirs) return 'waiting';                                                              // the host's copy has not reached this device yet
-      const scan = await scanCombine(chat, this.source(theirs), [my.lines]);
-      if (!scan) return 'waiting';
-      if (scan.at.get(my.lines) !== my.hash) { this.#claimMemo.set(chat, memoKey); return 'skipped'; }   // not a prefix of the host's copy: different
-    }
+    // WHY the host's HELD copy is always read, equal length included (review N3, P2): the host's claimed hash is only what the host SAYS; this device claims "same chat" only
+    // from lines it holds itself, so a host that signed another device's hash can never make this device claim a copy it does not contain.
+    const theirs = copies.find((c) => c.writer === host);
+    if (!theirs) return 'waiting';                                                                // the host's copy has not reached this device yet
+    const scan = await scanCombine(chat, this.source(theirs), [my.lines]);
+    if (!scan) return 'waiting';
+    // WHY wait, not "different", when the host's copy here is still SHORTER than my copy: it is only partly replicated so far (it is not a different chat, it has not all arrived)
+    if (scan.at.get(my.lines) === null) return 'waiting';
+    if (scan.at.get(my.lines) !== my.hash) { this.#claimMemo.set(chat, memoKey); return 'skipped'; }   // not the same lines / not a prefix of the host's copy: different
     await this.#d.ctl.claim(chat, { head: { segment: 0, lines: h.lines, hash: h.hash }, combine: my });
     this.#claimMemo.set(chat, memoKey);
     return 'claimed';
+  }
+
+  /**
+   * Keep this device's newest claim true. When the copy this device holds no longer matches its last claim (it is SHORTER after a restore from a backup, or was rewritten),
+   * say what it holds now, so other devices' hints about it do not stay stale (review N2). A copy that only GREW still matches (its claim is a prefix of it): nothing is written.
+   * Safe to call as often as you like: one claim per distinct copy. The chat list never depends on this (it checks content), it only makes the hints current.
+   */
+  async refreshOwnClaim(chat: string): Promise<'written' | 'skipped'> {
+    const mine = (await this.copies(chat)).find((c) => c.writer === this.#self);
+    if (!mine) return 'skipped';
+    const entries = await this.#d.ctl.entries(chat);
+    const own = entries.filter((e) => e.body?.kind === 'claim' && toHex(e.entry.device) === this.#self).map((e) => e.body as ClaimBody);
+    if (own.length === 0) return 'skipped';                       // nothing claimed yet: rule 9 / claimOwnCopy decide whether to claim at all
+    const h = await this.linesOf(mine);
+    if (h.lines === 0 || own.some((c) => c.head.hash === h.hash)) return 'skipped';
+    // the newest own claim still describes a prefix of the copy: it only grew
+    const last = own.reduce((m, c) => (c.head.lines >= m.head.lines ? c : m));
+    const at = await this.#d.store.hashAt(mine.local, 0, last.head.lines);
+    if (at !== null && at === last.head.hash) return 'skipped';
+    const combine = await combineHeadFor(chat, this.source(mine));
+    await this.#d.ctl.claim(chat, { head: { segment: 0, lines: h.lines, hash: h.hash }, ...(combine ? { combine } : {}) });
+    return 'written';
   }
 }
