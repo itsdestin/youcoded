@@ -88,6 +88,8 @@ export class JoinWorld {
     if (J.joinStatus().failed) throw new Error(`join failed: ${J.joinStatus().failed}`);
     return { hostPrompt };
   }
+  /** The answer to a pending question, or false when there is none or it fails. */
+  decideMoveSafe(n: string, yes: boolean): Promise<boolean> { return this.get(n).decideMove(yes).catch(() => false); }
   async note(from: string, text: string): Promise<void> { await this.get(from).sendNote(text); }
   inboxTexts(n: string): string[] { return this.get(n).inbox.map((i) => i.text); }
   /** Every device in `names` has heard every note in `expected` that another device sent. */

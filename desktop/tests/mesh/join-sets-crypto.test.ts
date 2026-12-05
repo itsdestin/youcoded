@@ -385,3 +385,53 @@ describe('what a companion removed in the old set can and cannot do (finding 7, 
     expect(removalsToReissue({ me: w.J, oldRoster: [...w.Y.log, rm], newRoster: withC })).toEqual([]);
   });
 });
+
+describe('the prompt shows only what this device itself knows (re-review F2/F3)', () => {
+  it('a destination made only of devices this device already knows is refused (F2: "all known" would show nothing to read)', () => {
+    const Y = makeSet(3, 'Y'); const J = Y.ids[1];
+    const hostOwn = generateIdentity();
+    // the member's "host set" is its own set of one: only J (familiar) is in it
+    const Z = [makeGenesisEntry(J, 'J', 'linux', 1)];
+    const comps = [Y.ids[0].deviceId, Y.ids[2].deviceId];
+    const approval = signApproval(J, { hostSet: setIdFor(J.signKey), joinerSet: Y.setId, joiner: J.deviceId, companions: comps, hostDevices: [J.deviceId], at: 5 });
+    void hostOwn;
+    const roster = [...Z, makeMergeEntry(J, [Y.setId], seenForNextEntry(Z, J.deviceId), 7)];
+    const moved = makeMovedEntry(J, { to: setIdFor(J.signKey), roster: roster.map((e) => ({ id: e.id, kind: e.kind, device: e.device, chat: e.chat, body: e.body, seen: e.seen, at: e.at, signature: e.signature })), approval, list: comps } as never, seenForNextEntry(Y.log, J.deviceId), 8);
+    const v = new RosterVerifier(); for (const e of [...Y.log, moved]) v.add(e);
+    expect(classifyMoved({ entry: moved, me: Y.ids[0], v })).toBeNull();
+  });
+  it('names and the familiar flag come from this device\'s own roster: a known device keeps its own name whatever the sender carried; only an unknown device shows the carried name', () => {
+    const Y = makeSet(3, 'Y'); const J = Y.ids[1]; const A = Y.ids[0]; const C = Y.ids[2];
+    const Z = generateIdentity();
+    const zl = [makeGenesisEntry(Z, 'Z0', 'linux', 1)];
+    zl.push(makeAddEntry(Z, { name: 'Dad\'s iPad', platform: 'linux', signKey: A.signKey, agreeKey: A.agreeKey }, seenForNextEntry(zl, Z.deviceId), 2)); // A relabelled
+    zl.push(makeAddEntry(Z, { name: 'J', platform: 'linux', signKey: J.signKey, agreeKey: J.agreeKey }, seenForNextEntry(zl, Z.deviceId), 3));
+    const comps = [A.deviceId, C.deviceId];
+    const approval = signApproval(Z, { hostSet: setIdFor(Z.signKey), joinerSet: Y.setId, joiner: J.deviceId, companions: comps, hostDevices: [Z.deviceId, A.deviceId], at: 5 });
+    const roster = [...zl, makeMergeEntry(J, [Y.setId], seenForNextEntry(zl, J.deviceId), 7)];
+    const moved = makeMovedEntry(J, { to: setIdFor(Z.signKey), roster: roster.map((e) => ({ id: e.id, kind: e.kind, device: e.device, chat: e.chat, body: e.body, seen: e.seen, at: e.at, signature: e.signature })), approval, list: comps } as never, seenForNextEntry(Y.log, J.deviceId), 8);
+    const v = new RosterVerifier(); for (const e of [...Y.log, moved]) v.add(e);
+    const verdict = classifyMoved({ entry: moved, me: C, v });
+    expect(verdict?.kind).toBe('invite');
+    if (verdict?.kind !== 'invite') return;
+    const byId = new Map(verdict.invite.devices.map((d) => [d.id, d]));
+    expect(byId.get(toHex(A.deviceId))).toMatchObject({ name: 'Y0', known: true }); // not "Dad's iPad"
+    expect(byId.get(toHex(Z.deviceId))).toMatchObject({ name: 'Z0', known: false });
+    expect(verdict.invite.devices.filter((d) => !d.known).map((d) => d.name)).toEqual(['Z0']);
+  });
+  it('the prompt data lists this device\'s own devices that would be left behind', () => {
+    const Y = makeSet(4, 'Y'); const J = Y.ids[1]; const C = Y.ids[2]; const stay = Y.ids[3];
+    const X = makeSet(2, 'X'); const H = X.ids[1];
+    const comps = [Y.ids[0].deviceId, C.deviceId]; // the approved list leaves Y3 out
+    const approval = signApproval(H, { hostSet: X.setId, joinerSet: Y.setId, joiner: J.deviceId, companions: comps, hostDevices: verifyRosterLog(X.log).active().map((d) => d.deviceId), at: 5 });
+    const welcome = [...X.log, makeAddEntry(H, { name: 'J', platform: 'linux', signKey: J.signKey, agreeKey: J.agreeKey }, seenForNextEntry(X.log, H.deviceId), 6)];
+    const declared = Y.log.filter((e) => !e.device.equals(Y.ids[0].deviceId) || e.kind !== 'add' || (e.body as { name: string }).name !== 'Y3'); // J declared the roster without Y3 (it was admitted later)
+    void declared;
+    const plan = planJoin({ me: J, declared: Y.log.slice(0, 3), welcomeRoster: welcome, approval, secrets: new Map([[1, X.secret]]), stmts: new Map(), now: 7 });
+    const moved = makeMovedEntry(J, movedBody({ plan }), seenForNextEntry(Y.log, J.deviceId), 8);
+    const v = new RosterVerifier(); for (const e of [...Y.log, moved]) v.add(e);
+    const verdict = classifyMoved({ entry: moved, me: C, v });
+    expect(verdict?.kind).toBe('invite');
+    if (verdict?.kind === 'invite') expect(verdict.invite.stays.map((d) => d.id)).toEqual([toHex(stay.deviceId)]);
+  });
+});

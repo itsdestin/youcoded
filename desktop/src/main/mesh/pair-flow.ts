@@ -18,7 +18,7 @@
 // JOINER (the new device):
 //  * adoptPairing() stores the received secrets in the key store and appends every roster entry, in order, through the
 //    verifying roster store. Nothing is stored unless the whole welcome verified (the crypto library checked it).
-import { CODE_ALPHABET, Existing, NewDevice, generateCode, normalizeCode, type AddPromptInfo, type ExistingState, type HoldingCounts, type Invite, type MergeDeclaration, type MergeOffer, type PairingSuccess } from './crypto/pairing';
+import { CODE_ALPHABET, Existing, NewDevice, generateCode, normalizeCode, type AddPromptInfo, type ExistingState, type HoldingCounts, type Invite, type JoiningInfo, type MergeDeclaration, type MergeOffer, type PairingSuccess } from './crypto/pairing';
 import { utf8 } from './crypto/bytes';
 import { MeshCryptoError } from './crypto/errors';
 import { encode } from './crypto/cbor';
@@ -37,6 +37,8 @@ export interface HostOptions {
   roster: RosterStore;
   /** Runs BEFORE the add is written to the log: tell the relay (when there is one) about the new device, and record the pairing as
    *  unconfirmed. Must throw if the relay refuses. */
+  /** Two sets joining: runs just before the relay is told and the add is written (after BOTH people said yes). Throwing refuses the join (the joining device is told the pairing was closed), nothing added. `joining` names the set that is joining. */
+  beforeAdd?: (entry: SignedEntry, joining: JoiningInfo | undefined) => Promise<void>;
   admitAtRelay?: (signKeyHex: string, entry: SignedEntry) => Promise<void>;
   /** After the add is durable (publish it to the other devices here). Must not wait on the network: the welcome is released right after. */
   afterAdded?: (entry: SignedEntry) => Promise<void> | void;
@@ -52,6 +54,8 @@ export class PairingHost {
   readonly #state: ExistingState;
   readonly #existing: Existing;
   #prompt: PendingPrompt | null = null;
+  /** The joining set of the prompt that was answered yes (kept for beforeAdd). */
+  #joining: JoiningInfo | undefined;
   #added: SignedEntry | null = null;
   constructor(o: HostOptions) {
     this.#o = o;
@@ -106,6 +110,7 @@ export class PairingHost {
     this.refreshState();
     this.#added = null;
     const out = this.#existing.decide(conn, approved);
+    if (this.#prompt?.info.joining) this.#joining = this.#prompt.info.joining;
     this.#prompt = null;
     // two sets joining: a yes here only sends the OFFER; the welcome (and the durable steps) wait for the other person's yes (onMessageAsync)
     if (this.#existing.events[this.#existing.events.length - 1] === 'offer-sent') return out;
@@ -117,6 +122,7 @@ export class PairingHost {
     if (!add) return out; // declined, expired, refused, or the device was already a member: nothing was added
     try {
       const key = (add.body as { signKey: Uint8Array }).signKey;
+      await this.#o.beforeAdd?.(add, this.#joining);
       await this.#o.admitAtRelay?.(Buffer.from(key).toString('hex'), add); // relay first: a refusal leaves nothing to undo
       await this.#o.roster.append(add); // verified + fsynced
       await this.#o.afterAdded?.(add);

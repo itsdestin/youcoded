@@ -217,6 +217,8 @@ export interface HoldingCounts {
 export interface JoiningInfo {
   /** The set the joining device leaves behind (hex). */
   setId: string;
+  /** The joining device's id (hex). */
+  joiner: string;
   /** Every device of that set that will end up together with the host's, the joining device first. Read from the signed roster, never from a claim. */
   devices: DeviceSummary[];
   counts: HoldingCounts | null;
@@ -505,7 +507,7 @@ export class Existing {
           this.events.push('refused:' + why.code);
           return [msg('refused', { why: why.code, have: why.have, joining: why.joining, max: MAX_SET_DEVICES })];
         }
-        joining = { setId: toHex(n.merge.v.setId), devices: summarize(n.merge.v), counts: n.merge.counts };
+        joining = { setId: toHex(n.merge.v.setId), joiner: toHex(deviceIdFor(n.signKey)), devices: summarize(n.merge.v), counts: n.merge.counts };
       }
       this.events.push('prompt'); // the only place "Add this device?" can be raised
       const answer = this.#o.onAddPrompt({ name: n.name, platform: n.platform, fingerprint: toBuf(fingerprintFor(n.signKey, n.agreeKey)).toString('hex').slice(0, 8), sas: c.sas, ...(joining ? { joining } : {}) }, conn);
