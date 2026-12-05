@@ -34,7 +34,10 @@ export function budgetCpuPerTest(budgetMs = CPU_BOUND_CPU_BUDGET_MS): void {
     if (!start) return;
     const used = process.cpuUsage(start);
     start = null;
-    const ms = (used.user + used.system) / 1000;
-    expect(ms, `"${ctx.task.name}" used ${Math.round(ms)} ms of CPU (budget ${budgetMs} ms)`).toBeLessThanOrEqual(budgetMs);
+    // WHY user time only (2026-12-05): system time is the kernel's work for this process — page faults when the machine is swapping, scheduler and lock waits when it is saturated. On a
+    // shared machine in that state the same tests alone took 1-6 s and in a full run were charged 32-65 s, with nothing regressed. The cost this budget exists to catch (a per-character cost
+    // turning per-message) is the program's own computation, which is user time.
+    const ms = used.user / 1000;
+    expect(ms, `"${ctx.task.name}" used ${Math.round(ms)} ms of user CPU (budget ${budgetMs} ms)`).toBeLessThanOrEqual(budgetMs);
   });
 }

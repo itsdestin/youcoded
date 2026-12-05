@@ -28,7 +28,9 @@ describe('F1: an anchor vouches for readable BYTES, not just chain values', () =
     expect(await R.W.devs.A.svc.repVerify(V)).toBe(false);       // A is damaged and has not noticed
     const sw = await R.drive(R.W.devs.B.svc.storageSweep());
     expect(sw.letGo, 'B let go although the only anchor holds damaged bytes').toEqual([]);
-    expect(sw.kept[CHAT]).toBe('no-anchor-holds-every-line');
+    // WHY either name: the anchor A damaged its own copy a moment ago. If A's "I am repairing" announcement had already reached B, B refuses for that reason; if not yet, for the anchor's missing bytes.
+    // Both keep B's good copy, which is the rule; which one is named depends only on whether the announcement has arrived.
+    expect(['no-anchor-holds-every-line', 'not-in-sync (peer-repairing)']).toContain(sw.kept[CHAT]);
     expect(await R.stored('B')).toBe('here'); expect(await R.bytes('B')).toEqual(R.file);
   });
   it('the byte-range proof: an anchor whose chain values are right but whose bytes differ in the asked range does not pass (the hash mixes in the nonce)', () => {
@@ -69,7 +71,7 @@ describe('F3 / F4: hosting', () => {
   });
   it('F4: "Continue here" on a chat this device let go, holder offline: refused by name, B is not the host', async () => {
     R = await setup(['A', 'B'], ['B']); await R.age(31);
-    expect((await R.drive(R.W.devs.B.svc.storageSweep())).letGo).toEqual([CHAT]);
+    { const sw = await R.drive(R.W.devs.B.svc.storageSweep()); expect(sw.letGo, `the sweep kept: ${JSON.stringify(sw.kept)} refused: ${sw.refused ?? 'no'}`).toEqual([CHAT]); } // WHY the message: a refusal is named, and a failure here should say which one
     R.W.devs.A.carrier.setOnline(false); await R.W.elapse(30_000, 2_000);
     await expect(R.drive(R.W.devs.B.svc.takeOver(CHAT, { reason: 'host-offline' }))).rejects.toThrow(/chat-body-on-no-device-that-is-on: A/);
     const row = await R.row('B');
@@ -77,7 +79,7 @@ describe('F3 / F4: hosting', () => {
   });
   it('F4: with the holder reachable, "Continue here" fetches the lines first and then B can read what it hosts', async () => {
     R = await setup(['A', 'B'], ['B']); await R.age(31);
-    expect((await R.drive(R.W.devs.B.svc.storageSweep())).letGo).toEqual([CHAT]);
+    { const sw = await R.drive(R.W.devs.B.svc.storageSweep()); expect(sw.letGo, `the sweep kept: ${JSON.stringify(sw.kept)} refused: ${sw.refused ?? 'no'}`).toEqual([CHAT]); } // WHY the message: a refusal is named, and a failure here should say which one
     await R.drive(R.W.devs.B.svc.takeOver(CHAT, { reason: 'chip' }));
     expect(await R.stored('B')).toBe('here'); expect(await R.bytes('B')).toEqual(R.file);
   });
@@ -86,7 +88,7 @@ describe('F3 / F4: hosting', () => {
 describe('F5: removing or losing the only holder', () => {
   it('strandedByRemoval names the chats whose only full holder is the device about to go; a chat held fully here is not on the list', async () => {
     R = await setup(['A', 'B'], ['B']); await R.age(31);
-    expect((await R.drive(R.W.devs.B.svc.storageSweep())).letGo).toEqual([CHAT]);
+    { const sw = await R.drive(R.W.devs.B.svc.storageSweep()); expect(sw.letGo, `the sweep kept: ${JSON.stringify(sw.kept)} refused: ${sw.refused ?? 'no'}`).toEqual([CHAT]); } // WHY the message: a refusal is named, and a failure here should say which one
     await R.W.elapse(20_000, 2_000);
     const s = await R.drive(R.W.devs.B.svc.strandedByRemoval(hexOf('A')));
     expect(s).toEqual({ count: 1, chats: [CHAT], unknown: [] });
@@ -97,14 +99,14 @@ describe('F5: removing or losing the only holder', () => {
     await R.W.elapse(120_000, 5_000);
     expect(R.W.devs.A.svc.status().heldOnlyHere).toBe(0);                                  // B holds it too
     await R.age(31);
-    expect((await R.drive(R.W.devs.B.svc.storageSweep())).letGo).toEqual([CHAT]);
+    { const sw = await R.drive(R.W.devs.B.svc.storageSweep()); expect(sw.letGo, `the sweep kept: ${JSON.stringify(sw.kept)} refused: ${sw.refused ?? 'no'}`).toEqual([CHAT]); } // WHY the message: a refusal is named, and a failure here should say which one
     await R.W.elapse(120_000, 5_000);
     expect(R.W.devs.A.svc.status().heldOnlyHere).toBe(1);
   });
   it('when the device a chat was let go on is removed, the chat is listed by state and the device\'s NAME, not a hex id', async () => {
     R = await setup(['A', 'B', 'C'], ['B']); await R.age(31);
     R.W.devs.C.carrier.setOnline(false);                       // only A holds it for B
-    expect((await R.drive(R.W.devs.B.svc.storageSweep())).letGo).toEqual([CHAT]);
+    { const sw = await R.drive(R.W.devs.B.svc.storageSweep()); expect(sw.letGo, `the sweep kept: ${JSON.stringify(sw.kept)} refused: ${sw.refused ?? 'no'}`).toEqual([CHAT]); } // WHY the message: a refusal is named, and a failure here should say which one
     await R.W.devs.B.svc.removeDevice(hexOf('A'));
     await R.W.elapse(60_000, 2_000);
     await R.W.until(() => R.W.devs.B.svc.storageStranded().length > 0, 'the stranded chat is listed', 120_000, 1_000);
@@ -112,7 +114,7 @@ describe('F5: removing or losing the only holder', () => {
   });
   it('an anchor that switches to "recent": the chats let go on its word are fetched back from any device that still holds them', async () => {
     R = await setup(['W', 'A', 'B'], ['B']); await R.age(31);
-    expect((await R.drive(R.W.devs.B.svc.storageSweep())).letGo).toEqual([CHAT]);
+    { const sw = await R.drive(R.W.devs.B.svc.storageSweep()); expect(sw.letGo, `the sweep kept: ${JSON.stringify(sw.kept)} refused: ${sw.refused ?? 'no'}`).toEqual([CHAT]); } // WHY the message: a refusal is named, and a failure here should say which one
     await R.W.devs.A.svc.setStorageMode('recent');              // A is no longer a holder B may rely on; W still holds the chat
     await R.W.until(async () => (await R.stored('B')) === 'here', 'B fetched the chat back', 300_000, 500);
     expect(await R.bytes('B')).toEqual(R.file);

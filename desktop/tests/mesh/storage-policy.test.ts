@@ -70,7 +70,7 @@ describe('storage policy: end to end', () => {
     expect((await drive(B0.svc.storageSweep())).letGo).toEqual([]);
     await age(31);
     const r = await drive(B0.svc.storageSweep());
-    expect(r.letGo).toEqual([CHAT]);
+    expect(r.letGo, `the sweep kept: ${JSON.stringify(r.kept)} refused: ${r.refused ?? 'no'}`).toEqual([CHAT]);
     // still listed, with its title and host, bodies gone
     let row = (await B0.svc.chats()).find((x) => x.chatId === CHAT)!;
     expect(row.versions[0].stored).toBe('evicted'); expect(row.hostDeviceName).toBe('A'); expect(row.lines).toBe(15);
