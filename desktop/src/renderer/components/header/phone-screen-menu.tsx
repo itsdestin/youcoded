@@ -54,9 +54,9 @@ function leaveMenuTo(label: string, open: () => void) {
   });
 }
 
-/** Height of the floating search + New session block (a 24px fade + two 40px controls + a 6px gap). The
+/** Height of the floating search + New session block (8px + two 30px controls + a 6px gap). The
  *  list ends in a spacer of this height (ScreenMenuPrevious) so its last row can scroll clear. */
-const ACTIONS_H = 110;
+const ACTIONS_H = 74;
 
 /** The menu's head is the shared popup header itself (Dialog.tsx's `dialog-header` classes at phone
  *  size, so Dialog.css draws the same tapered line under it): the Title heading at left, the ✕ at
@@ -83,11 +83,15 @@ export function ScreenMenuTop({ onClose, onNew }: { onClose: () => void; onNew?:
           above the chat list (chats scroll under button) … height/width of the search bar to match
           the new session button … reduce the spacing/gap between the two"). Pulled up over the list's
           foot by its own height; order 1 puts it after the list and before the tiles (also order 1,
-          later in the page). Its backing fades from clear to the menu's own surface over the top 24px,
-          so rows dim as they pass under instead of showing through the gap between the two. */}
-      <div className="relative z-10 shrink-0 px-4 pt-6 flex flex-col gap-1.5" style={{ order: 1, marginTop: -ACTIONS_H, height: ACTIONS_H, background: 'linear-gradient(to bottom, transparent, var(--panel) 24px)' }}>
-        <TextInput type="search" value={q} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats" aria-label="Search chats" className="w-full h-10" />
-        <Button variant="primary" size="md" className="w-full h-10" onClick={onNew}>+ New session</Button>
+          later in the page). Round 6 (Destin: "these should both be smaller … making search smaller to
+          match new session … the session cards should scroll behind these buttons and only fade closer
+          to the bottom divider line"): no backing of its own — rows show between and around the two
+          and fade only in the list's own edge fade, which ends at the line above the tiles. Both are
+          New session's normal height (30px); the search box's text stays 16px on phones (globals.css:
+          smaller makes iOS zoom the page on focus), so its padding gives way instead. */}
+      <div className="relative z-10 shrink-0 px-4 pt-2 flex flex-col gap-1.5" style={{ order: 1, marginTop: -ACTIONS_H, height: ACTIONS_H }}>
+        <TextInput type="search" value={q} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats" aria-label="Search chats" className="w-full h-7.5 py-0" />
+        <Button variant="primary" size="md" className="w-full h-7.5" onClick={onNew}>+ New session</Button>
       </div>
     </>
   );
