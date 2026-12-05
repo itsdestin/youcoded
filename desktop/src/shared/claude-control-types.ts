@@ -5,11 +5,15 @@ export type ClaudeControlRequest =
   | { kind: 'stop' }
   | { kind: 'command'; command: 'model' | 'clear' | 'compact'; args?: string; notice?: 'model-switch' }
 
+/** Mesh watching: a line typed in a window that only WATCHES a chat was not taken by the host. `reason` is the host's or the link's own word (host-offline,
+ *  no-answer, ...); the text must stay in the box (`keepText`). Absent on every ordinary result. */
+export interface WatchNotSent { reason: string; keepText: true }
+
 export type ClaudeControlResult =
   | { status: 'accepted'; requestId: string; model?: string; claudeSessionId?: string }
   | { status: 'unavailable' }
-  | { status: 'rejected'; message: string }
-  | { status: 'unknown'; message: string }
+  | { status: 'rejected'; message: string; notSent?: WatchNotSent }
+  | { status: 'unknown'; message: string; notSent?: WatchNotSent }
 
 export interface ClaudeControlState {
   claudeSessionId?: string

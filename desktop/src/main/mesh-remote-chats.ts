@@ -1,0 +1,230 @@
+// mesh-remote-chats.ts — a window that SHOWS a chat running on another device (design 5.5 "Watching: session router and proxy", 2.1).
+//
+// WHAT THIS IS: the app side of a mesh `SessionProxy` (mesh/watch/proxy.ts). A proxy is filled once with the same answer `session:open` gives and then receives pushes in
+// the same `{type, payload}` shape; this file makes a WINDOW treat it like a session of its own, through the SAME channels and reducers a local session uses:
+//   - `session:open` for the chat's id is answered from the proxy's fill (ipc/session.ts asks `owns()` first), with the same audience hold the local path uses, so the answer
+//     and the live stream never overlap or leave a gap (audience-fill.ts);
+//   - the proxy's pushes reach the window as the ordinary push channels (`transcript:event`, `hook:event`, ...), so the chat reducer cannot tell them from a local session's;
+//   - typed text, stop and permission answers from that window go to the proxy (`control()`, `respond()`), which signs them to the host;
+//   - the proxy's state (connecting / live / host-offline / ...) reaches the window as DATA on one typed channel (`session:watch-state`). Nothing draws it yet.
+//
+// THE CHAT'S ID IN THE WINDOW is the HOST app's own session id (the snapshot names it, OpenReply.hostSessionId): every event inside the snapshot and the live stream already carries
+// that id, so nothing is rewritten. A host session id is a random id, so a clash with a local session is refused by name (`id-clash`) rather than silently mixed.
+//
+// SWITCHED OFF BY DEFAULT: nothing here runs until the mesh test-control route (or a later screen) calls `show()`. Electron-free: every outward delivery is injected.
+import { IPC } from '../shared/backend-contract';
+import type { SessionInfo } from '../shared/types';
+import type { OpenReply, Push } from '../shared/session-open-types';
+import type { ClaudeControlRequest, ClaudeControlResult } from '../shared/claude-control-types';
+import type { AudienceFills } from './audience-fill';
+import type { ProxyState, SessionProxy } from './mesh/watch/proxy';
+
+/** What a window is told about a watched chat's connection. DATA only (the screens that draw it come from approved designs later). */
+export interface WatchStateEvent {
+  sessionId: string;
+  /** The chat's host device (hex id) and its version id (hex): what a "hosted on <device>" chip and a re-point need. */
+  hostDevice: string;
+  version: string;
+  state: ProxyState;
+}
+
+export interface RemoteChatsDeps {
+  fills: Pick<AudienceFills, 'begin' | 'release' | 'hold'>;
+  /** Deliver `(channel, ...args)` to one window. */
+  toWindow(windowId: number, channel: string, args: unknown[]): void;
+  /** Is this id a session this device runs itself? (a watched chat must never share an id with one) */
+  isLocalSession(sessionId: string): boolean;
+  /** The window to show a chat in when the caller names none. */
+  defaultWindowId(): number | null;
+}
+
+export type ShowResult =
+  | { ok: true; sessionId: string; windowId: number; info: SessionInfo }
+  | { ok: false; reason: string };
+
+/** Most pushes kept since the last fill (for a window that opens later). More than this and the chat is refilled from the host instead of guessing. */
+const MAX_SINCE = 5000;
+
+interface Entry {
+  proxy: SessionProxy;
+  sessionId: string;
+  hostDevice: string;
+  version: string;
+  info: SessionInfo;
+  /** The newest fill from the host, and every push since it: together exactly what a window that opens NOW needs. null while a refill is in flight. */
+  latest: Extract<OpenReply, { ok: true }> | null;
+  since: Push[];
+  windows: Set<number>;
+  filled: boolean;
+  /** Permission asks still waiting, so an answer typed in a window finds its chat (the answer names only the request). */
+  asks: Set<string>;
+  off: () => void;
+}
+
+const idOfAsk = (p: unknown): string | undefined => {
+  const id = (p as { payload?: { _requestId?: unknown } } | null)?.payload?._requestId;
+  return typeof id === 'string' ? id : undefined;
+};
+
+/** The words a refused or unconfirmed typed line gets. The `reason` itself travels too (WatchNotSent), so a screen can say it its own way later. */
+function notSentMessage(reason: string): string {
+  switch (reason) {
+    case 'host-offline': case 'connecting': return 'The device running this chat is not reachable right now.';
+    case 'no-answer': return 'The device running this chat did not confirm it got your message.';
+    case 'update-needed': return 'This app is older than the device running this chat. Update it to type here.';
+    default: return `Your message was not sent (${reason}).`;
+  }
+}
+
+export class RemoteChats {
+  readonly #d: RemoteChatsDeps;
+  readonly #by = new Map<string, Entry>();
+  constructor(d: RemoteChatsDeps) { this.#d = d; }
+
+  /** Is this id a chat this device only watches? */
+  owns(sessionId: string): boolean { return this.#by.has(sessionId); }
+  stateOf(sessionId: string): WatchStateEvent | null { const e = this.#by.get(sessionId); return e ? this.event(e) : null; }
+
+  /**
+   * Show a chat that runs on another device in a window: waits for the host's first fill, then announces the chat to the window as an ordinary new session. Fails by name
+   * when the host will not serve it (not hosted, gone, too old, unreachable) and closes the proxy so nothing keeps listening.
+   */
+  async show(proxy: SessionProxy, o: { windowId?: number; name?: string; cwd?: string; provider?: 'claude' | 'native' } = {}): Promise<ShowResult> {
+    const windowId = o.windowId ?? this.#d.defaultWindowId();
+    if (windowId == null) { proxy.close(); return { ok: false, reason: 'no-window' }; }
+    const filled = await new Promise<{ reply: Extract<OpenReply, { ok: true }> } | { reason: string }>((resolve) => {
+      let done = false;
+      const finish = (v: { reply: Extract<OpenReply, { ok: true }> } | { reason: string }): void => { if (done) return; done = true; off(); resolve(v); };
+      const off = proxy.subscribe({
+        onOpen: (reply) => { if (reply.ok) finish({ reply }); },
+        // a state that cannot lead to a fill without someone else acting: say so now ('connecting' and 'live' are the way in)
+        onState: (s) => { if (s !== 'connecting' && s !== 'live') finish({ reason: s }); },
+      });
+      if (proxy.state !== 'connecting' && proxy.state !== 'live') finish({ reason: proxy.state });
+    });
+    if ('reason' in filled) { proxy.close(); return { ok: false, reason: filled.reason }; }
+    const sessionId = filled.reply.hostSessionId;
+    if (!sessionId) { proxy.close(); return { ok: false, reason: 'host-did-not-name-the-session' }; }
+    if (this.#d.isLocalSession(sessionId) || this.#by.has(sessionId)) { proxy.close(); return { ok: false, reason: 'id-clash' }; }
+    const info: SessionInfo = {
+      id: sessionId, name: o.name ?? 'Chat on another device', cwd: o.cwd ?? '', permissionMode: 'normal' as SessionInfo['permissionMode'], skipPermissions: false,
+      status: 'active', createdAt: Date.now(), provider: o.provider ?? 'claude',
+    };
+    const e: Entry = { proxy, sessionId, hostDevice: proxy.hostDevice, version: proxy.version, info, latest: filled.reply, since: [], windows: new Set([windowId]), filled: false, asks: new Set(), off: () => undefined };
+    this.trackFill(e, filled.reply);
+    // The listener that feeds the window from now on. Subscribed AFTER the first fill was captured above (the proxy hands out no push before its fill), in the same tick.
+    e.off = proxy.subscribe({
+      onOpen: (reply) => { if (reply.ok) this.onRefill(e, reply); },
+      onPush: (push) => this.onPush(e, push),
+      onState: () => this.sendState(e),
+    });
+    this.#by.set(sessionId, e);
+    this.#d.toWindow(windowId, IPC.SESSION_CREATED, [info]);
+    this.sendState(e);
+    return { ok: true, sessionId, windowId, info };
+  }
+
+  /** `session:open` for a watched chat: the newest fill plus every push since it. The caller has begun the window's hold (see ipc/session.ts); everything after this is held until the answer is out. */
+  open(sessionId: string, windowId: number | undefined): OpenReply {
+    const e = this.#by.get(sessionId);
+    if (!e) return { ok: false, error: 'That conversation is not open on this device.', gone: true };
+    if (!e.latest) return { ok: false, error: 'The device running this chat has not answered yet. Try again.' };
+    if (windowId !== undefined) e.windows.add(windowId);
+    this.sendState(e, windowId);
+    // WHY the pushes since the fill ride in `after`: a window that opens later than the fill has not seen them, and a fill that resets the chat would otherwise lose them
+    return { ...e.latest, after: [...e.latest.after, ...e.since] };
+  }
+
+  /** Typed text / stop from a window that only watches. Never retried or queued (proxy.ts): the host confirms it or the text stays in the box. */
+  async control(sessionId: string, request: ClaudeControlRequest): Promise<ClaudeControlResult> {
+    const e = this.#by.get(sessionId);
+    if (!e) return { status: 'rejected', message: 'That conversation is not open on this device.' };
+    if (request.kind === 'command') return { status: 'rejected', message: 'Changing the model or clearing the chat has to be done on the device running it.', notSent: { reason: 'not-for-watchers', keepText: true } };
+    const r = request.kind === 'stop' ? await e.proxy.stopReply() : await e.proxy.sendText(request.text, request.sendId);
+    if (r.state === 'sent') {
+      const host = r.result as { status?: unknown } | null;
+      return host && typeof host === 'object' && typeof host.status === 'string' ? (host as ClaudeControlResult) : { status: 'unknown', message: 'The device running this chat answered in a way this app did not understand.' };
+    }
+    return { status: r.reason === 'no-answer' ? 'unknown' : 'rejected', message: notSentMessage(r.reason), notSent: { reason: r.reason, keepText: true } };
+  }
+
+  /**
+   * A permission answer from a window. Returns null when no watched chat is waiting on that request (the caller then serves it as a local one), else whether the host took it.
+   * The answer goes exactly as a local window would send it, "Always allow" included (owner decision, design 2.1: permission requests can be approved from any device). The host checks the
+   * shape against the app's own answer list (policy.ts) and settles the first answer; a second answerer is told it is settled.
+   */
+  async respond(requestId: string, decision: unknown): Promise<boolean | null> {
+    const e = [...this.#by.values()].find((x) => x.asks.has(requestId));
+    if (!e) return null;
+    if (!decision || typeof decision !== 'object' || Array.isArray(decision)) return false;
+    const r = await e.proxy.answerPermission(requestId, decision as Record<string, unknown>);
+    if (r.state === 'sent') e.asks.delete(requestId);
+    return r.state === 'sent';
+  }
+
+  /** Is a watched chat waiting on this permission request? */
+  hasAsk(requestId: string): boolean { for (const e of this.#by.values()) if (e.asks.has(requestId)) return true; return false; }
+
+  /** A window stopped showing the chat (closed it, or the window went). The proxy closes when nobody shows it. */
+  leave(sessionId: string, windowId?: number): void {
+    const e = this.#by.get(sessionId);
+    if (!e) return;
+    if (windowId !== undefined) e.windows.delete(windowId);
+    if (windowId === undefined || e.windows.size === 0) this.close(sessionId);
+  }
+  close(sessionId: string): void {
+    const e = this.#by.get(sessionId);
+    if (!e) return;
+    this.#by.delete(sessionId);
+    e.off();
+    e.proxy.close();
+    for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_DESTROYED, [sessionId, 0]);
+  }
+  /** Watched chats a window should list as its own (session:list). */
+  infosFor(windowId: number | undefined): SessionInfo[] {
+    return [...this.#by.values()].filter((e) => windowId !== undefined && e.windows.has(windowId)).map((e) => e.info);
+  }
+  closeAll(): void { for (const id of [...this.#by.keys()]) this.close(id); }
+
+  // ---------------------------------------------------------------- inside
+  private event(e: Entry): WatchStateEvent { return { sessionId: e.sessionId, hostDevice: e.hostDevice, version: e.version, state: e.proxy.state }; }
+  private sendState(e: Entry, only?: number): void {
+    const ev = this.event(e);
+    for (const w of only !== undefined ? [only] : e.windows) this.#d.toWindow(w, IPC.SESSION_WATCH_STATE, [ev]);
+  }
+  /** Keep the list of asks still waiting in step with what the window is shown (an ask is closed by its Resolved / Expired event). */
+  private trackAsk(e: Entry, p: Push): void {
+    if (p.type !== 'hook:event') return;
+    const ev = p.payload as { type?: string } | null; const id = idOfAsk(p.payload);
+    if (!id) return;
+    if (ev?.type === 'PermissionRequest') e.asks.add(id);
+    else if (ev?.type === 'PermissionResolved' || ev?.type === 'PermissionExpired') e.asks.delete(id);
+  }
+  private trackFill(e: Entry, r: Extract<OpenReply, { ok: true }>): void { e.asks.clear(); for (const p of r.before) this.trackAsk(e, p); for (const p of r.after) this.trackAsk(e, p); }
+
+  private onRefill(e: Entry, reply: Extract<OpenReply, { ok: true }>): void {
+    if (!e.filled) { e.filled = true; return; }            // the first fill was captured by show()
+    e.latest = reply; e.since = [];
+    this.trackFill(e, reply);
+    // a refill (the host came back, or a gap was found): every window shows it again from the new fill, the way a window whose fill expired does
+    for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_REFILL, [e.sessionId]);
+  }
+  private onPush(e: Entry, push: Push): void {
+    this.trackAsk(e, push);
+    e.since.push(push);
+    if (e.since.length > MAX_SINCE) {
+      // too much to keep: ask the host for a fresh fill instead of keeping an unbounded copy (never a guess)
+      e.since = []; e.latest = null;
+      e.proxy.ask();
+    }
+    for (const w of e.windows) {
+      const deliver = (): void => this.#d.toWindow(w, push.type, [push.payload]);
+      if (!this.#d.fills.hold(`w${w}`, e.sessionId, deliver)) deliver();
+    }
+  }
+}
+
+// ---------------------------------------------------------------- the binding (like mesh/watch/app-bridge.ts: the app binds, the session channels and the mesh ask)
+let bound: RemoteChats | null = null;
+export function bindRemoteChats(next: RemoteChats | null): void { bound = next; }
+export function remoteChats(): RemoteChats | null { return bound; }

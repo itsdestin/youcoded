@@ -42,7 +42,8 @@ import { bindIntegrations } from './ipc/integrations';
 import { bindBuddy } from './ipc/buddy';
 import { bindRemoteAdmin } from './ipc/remote-admin';
 import { registerDesktopChannels } from './ipc/channel-table';
-import { bindMeshHost, notifyPublish as notifyMeshPublish } from './mesh/watch/app-bridge';
+import { bindMeshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish } from './mesh/watch/app-bridge';
+import { RemoteChats, bindRemoteChats } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
 import { bindSkillsDeps } from './ipc/skills';
 import { bindSyncSpacesDeps } from './ipc/sync-spaces';
@@ -2509,6 +2510,15 @@ export function registerIpcHandlers(
     runtime: () => runtime,
     broadcast: (channel, payload) => { remoteServer?.broadcast({ type: channel, payload }); broadcastToAllWindows(channel, payload); },
   }));
+  // A window can show a chat another device runs (mesh-remote-chats.ts). Only functions: nothing happens until the mesh test-control route (or a later screen) opens one.
+  if (runtime) {
+    const remote = new RemoteChats({
+      fills: runtime.fills, toWindow: (id, channel, args) => sendToRenderer(webContents.fromId(id), channel, args),
+      isLocalSession: (id) => !!sessionManager.getSession(id), defaultWindowId: () => windowRegistry?.getLeaderId() ?? null,
+    });
+    bindRemoteChats(remote);
+    bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id) });
+  }
   registerDesktopChannels(ipcMain, () => runtime, (channel, payload) => {
     // Every screen: the phones, then this computer's own windows (the same pair tagsChanged fires).
     remoteServer?.broadcast({ type: channel, payload });

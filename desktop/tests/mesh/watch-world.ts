@@ -37,7 +37,6 @@ export const settle = async (): Promise<void> => { await new Promise((r) => setT
 export class FakeChatHost implements HostSessionPort {
   hosted = new Map<string, string>();       // version -> host entry
   seq = new Map<string, number>();
-  typeAllowed = true;
   calls: Array<{ peer: PeerContext; version: string; channel: string; payload: unknown }> = [];
   notes: string[] = [];
   openCalls = 0;
@@ -50,7 +49,6 @@ export class FakeChatHost implements HostSessionPort {
     return { ok: true as const, reply: { ok: true, epoch: 'e1', headSeq: this.seq.get(v) ?? 0, resume: 'page', before: [], page: null, after: [], facts: { working: false }, history: [...this.history] } };
   }
   async call(peer: PeerContext, version: string, channel: string, payload: unknown) { const c = { peer, version, channel, payload }; this.calls.push(c); return this.onCall(c); }
-  peerMayType(): boolean { return this.typeAllowed; }
   note(peer: PeerContext, _v: string, what: string): void { this.notes.push(`${peer.name}:${what}`); }
   /** The chat produced an event: numbered like the session record numbers them, then fanned out. */
   emit(version: string, type: string, payload: unknown): void {

@@ -2294,6 +2294,11 @@ export function installShim(): void {
       play: (pushes: Array<{ type: string; payload: unknown }>) => playPushes(pushes),
       // The host asks a PHONE to fill again by closing its connection (the reconnect fills everything), so this never fires here.
       // The computer's fill of one conversation never completed (its hold expired): App fills that one again.
+      // A phone never shows a chat another device runs (it watches this computer), so this never fires there; present for the one shared shape.
+      onWatchState: (cb: (e: any) => void) => {
+        const handler = addListener('session:watch-state', (p: any) => cb(p));
+        return () => removeListener('session:watch-state', handler);
+      },
       onRefill: (cb: (sessionId: string) => void) => {
         const handler = addListener('session:refill', (p: { sessionId?: unknown }) => { if (typeof p?.sessionId === 'string') cb(p.sessionId); });
         return () => removeListener('session:refill', handler);

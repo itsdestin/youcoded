@@ -44,6 +44,9 @@ export type OpenReply =
     after: Push[];
     facts: OpenFacts;
     pty?: { epoch: string; offset: number; data: string; reset: boolean };
+    /** Mesh watching only: the HOST app's own session id for this chat. Every push and page event inside this answer names that id, so a watching window uses it as the chat's id
+     *  on this device (no rewriting of the events). Absent on an ordinary local `session:open`. */
+    hostSessionId?: string;
   }
   | { ok: false; error: string; gone?: boolean };
 

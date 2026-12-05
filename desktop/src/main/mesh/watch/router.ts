@@ -34,8 +34,6 @@ export interface HostSessionPort {
   open(version: string): Promise<{ ok: true; reply: unknown } | { ok: false; gone?: boolean }>;
   /** Do a channel call as `peer`. Only called after the router's own checks and the closed-schema check. */
   call(peer: PeerContext, version: string, channel: string, payload: unknown): Promise<unknown>;
-  /** The host's "let my other devices type into this chat" switch, and the bypass-mode rule (S-6): false means typing is refused. */
-  peerMayType(version: string): boolean;
   /** A local note naming the device, for the host's own window (S-13). */
   note?(peer: PeerContext, version: string, what: string): void;
 }
@@ -171,7 +169,7 @@ export class SessionRouter {
     const verdict = checkPeerCall(c.channel, payload);
     if (!verdict.ok) return refuse(verdict.refusal);
     const peer = this.#peers.context(from);
-    if (c.channel === 'session:claude-control' && (verdict.payload as { kind: string }).kind === 'send-text' && !this.#o.port.peerMayType(c.version)) return refuse('typing-not-allowed');
+    // WHY no typing switch (owner decision, design 2.1): every current member of the set that is watching a chat may type into it and stop a reply, as if it ran there.
     if (c.channel === 'permission:respond') {
       // first answer wins; later answerers are told it is settled (design 5.5 "Permission prompts")
       const id = (verdict.payload as { requestId: string }).requestId;

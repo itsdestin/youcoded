@@ -47,6 +47,7 @@ import type { WindowRegistry } from '../window-registry';
 import type { WelcomeBackStore } from '../welcome-back-store';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { noteMilestone } from '../analytics-service';
+import { remoteChats } from '../mesh-remote-chats';
 
 /** What registerIpcHandlers hands over: the shared maps and objects, and the few bodies that lean on
  *  its private state. A phone and the computer's windows reach the same ones. */
@@ -229,7 +230,7 @@ const sessionEntries: MainChannelDef[] = [
     // A phone's failed start answers the request instead of leaving it to time out.
     remoteOnError: (error) => ({ ok: false, error: error instanceof Error ? error.message : 'Could not open this conversation.' }),
   }),
-  defineChannel({ name: IPC.SESSION_DESTROY, kind: 'handle', handler: ({ sessionId }) => ops().destroySession(sessionId) }),
+  defineChannel({ name: IPC.SESSION_DESTROY, kind: 'handle', handler: ({ sessionId }) => { const w = remoteChats(); if (w?.owns(sessionId)) { w.close(sessionId); return true; } return ops().destroySession(sessionId); } }),
   defineChannel({
     name: IPC.SESSION_LIST, kind: 'handle',
     // Stamp each native session with the TYPE of the provider it is bound to: two providers can list the
@@ -243,11 +244,13 @@ const sessionEntries: MainChannelDef[] = [
       if (ctx.door === 'remote' || !registry) return all;
       const callerId = ctx.windowId;
       const primaryId = registry.getLeaderId();
-      return all.filter((s) => {
+      const own = all.filter((s) => {
         const owner = registry.getOwner(s.id);
         if (owner == null) return callerId === primaryId;
         return owner === callerId;
       });
+      // chats this window shows but another device runs (mesh-remote-chats.ts): none unless something opened one
+      return [...own, ...(remoteChats()?.infosFor(callerId) ?? [])];
     },
   }),
   // Each window reports the session it shows; main caches it per window so the phone snapshot and
@@ -269,6 +272,9 @@ const sessionEntries: MainChannelDef[] = [
         || (request.kind === 'send-text' && !isSendId(request.sendId))) {
         return { status: 'rejected', message: 'This Claude control request is not supported.' };
       }
+      // A chat this window only watches: typed text and stop go to the device running it (never to a local session of the same id: there is none).
+      const watching = remoteChats();
+      if (watching?.owns(sessionId)) return watching.control(sessionId, request);
       // WHY: old remote bundles may still request mods Stop. Prove no dispatch so their existing Escape fallback is safe.
       if (request.kind === 'stop') return { status: 'unavailable' };
       const o = ops(); const records = ctx.runtime?.records;
@@ -416,6 +422,20 @@ const sessionEntries: MainChannelDef[] = [
   defineChannel({
     name: IPC.SESSION_OPEN, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: async (req, ctx) => {
+      // A chat this window only WATCHES (it runs on another device, mesh-remote-chats.ts): answered from the mesh proxy's fill, with the same hold the local path uses below so the
+      // answer and the live stream never overlap. Only a window can show one; a phone asking is told the chat is not here.
+      const watched = remoteChats();
+      const watchedId = typeof req?.sessionId === 'string' ? req.sessionId : '';
+      if (watched && watchedId && watched.owns(watchedId) && ctx.runtime) {
+        const rt = ctx.runtime; const sessionId = watchedId;
+        if (ctx.door !== 'desktop' || ctx.windowId === undefined) return { ok: false as const, error: 'That conversation is not open on this computer.', gone: true };
+        const key = `w${ctx.windowId}`;
+        rt.fills.begin(key, sessionId, { reset: true });
+        const answer = watched.open(sessionId, ctx.windowId);
+        if (ctx.afterReply) ctx.afterReply(() => rt.fills.release(key, sessionId));
+        else rt.fills.release(key, sessionId);
+        return answer;
+      }
       const o = ops();
       const rt = ctx.runtime;
       if (!rt) return { ok: false as const, error: 'The computer is still starting. Try again.' };
