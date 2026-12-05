@@ -186,7 +186,7 @@ export class FakeRelay {
       case 'received': return this.send(c, { op: 'ok', ...id });
       case 'presence': return this.send(c, { op: 'presence-result', ...id, devices: [...new Set([...this.conns].filter((o) => o.dev && o.room === c.room).map((o) => o.dev as string))] });
       case 'pass':
-        for (const o of this.conns) if (o !== c && o.dev && (h.to === 'all' || h.to === o.dev)) this.send(o, { op: 'pass', from: c.dev, g: h.g }, payload);
+        for (const o of this.conns) if (o !== c && o.dev && o.room === c.room && (h.to === 'all' || h.to === o.dev)) this.send(o, { op: 'pass', from: c.dev, g: h.g }, payload);
         return;
       case 'roster-put': {
         const signer = room.roster.get(h.signer);

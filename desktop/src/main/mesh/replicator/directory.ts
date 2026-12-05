@@ -52,6 +52,8 @@ export function deriveRootId(setId: Buffer, chatId: string, writer: Buffer, nonc
 export interface DirectoryOptions {
   /** The set this device belongs to (part of every root id). */
   setId: Buffer;
+  /** Set ids this set absorbed when another set joined it: a chat copied under one of them keeps its id (join-sets.ts). Read at every check, so a join recorded later takes effect. */
+  legacySetIds?: () => Buffer[];
 }
 
 export class InterimDirectory implements VersionDirectory {
@@ -103,7 +105,8 @@ export class InterimDirectory implements VersionDirectory {
   /** A root id must be derived from its writer and nonce, a child's token must start with its writer (review 2, finding 4): an announcement for someone else's id is dropped on its face and creates no conflict.
    *  There is no unbound mode (review 3, finding 10); only a TEST subclass may override this, to keep arbitrary ids in older tests. */
   protected bindingOk(b: IntroBody): 'ok' | AcceptResult {
-    if (b.parent === null && (!b.nonce || !b.version.equals(deriveRootId(this.opts.setId, b.chatId, b.writer, b.nonce)))) return 'bad-root-id';
+    // WHY any absorbed set id too (joining two sets): the id is still bound to chat, writer and nonce, so this only widens WHICH set id a writer may have used, never WHO may claim an id
+    if (b.parent === null && (!b.nonce || ![this.opts.setId, ...(this.opts.legacySetIds?.() ?? [])].some((s) => b.version.equals(deriveRootId(s, b.chatId, b.writer, b.nonce as Buffer))))) return 'bad-root-id';
     if (b.parent !== null && !(b.token as string).startsWith(`${b.writer.toString('hex')}:`)) return 'bad-token';
     return 'ok';
   }
