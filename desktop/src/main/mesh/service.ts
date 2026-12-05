@@ -52,7 +52,7 @@ import { KeeperPath } from './keeper-path';
 import { HoldingPolicy } from './holding-policy';
 import { privateInterfaceAddresses, type Discovery } from './direct/discovery';
 import type { DirectCarrier } from './direct/peers';
-import { FrameReject, FrameWait, Link, type Carrier, type LinkFrame } from './link';
+import { FrameReject, FrameWait, Link, RelayOff, type Carrier, type LinkFrame } from './link';
 import { SendBudget } from './send-budget';
 import { ChatFeed, type ChatRoot, type FeedStatus } from './chat-feed';
 import { listChats, readChatLines, type ChatRow } from './chat-read';
@@ -60,6 +60,7 @@ import { ConfirmedPairs } from './confirmed-pairs';
 import { ControlLog, CONTROL_KINDS } from './control';
 import { HostChange } from './host-change';
 import { becomeHost, type BecomeHostResult } from './become-host';
+import { continueInNewChat, loadContinued, type NewChatResult } from './new-chat';
 import { realFs, type Fs } from './store/fsio';
 import { importSinkFromReplicator, mineByChatFromReplicator } from './switchover/import';
 import type { ImportSink } from './switchover/import';
@@ -117,6 +118,9 @@ export interface MeshServiceOptions {
   carrier?: Carrier;
   /** TEST SEAM: one clock for every timer of the link, the replicator, the chat feed and this service's own repeat timers (default: the real one). Also supplies `now` when none is given. */
   clock?: Clock;
+  /** A device with the Mesh on that is not paired with anything works as its own set of one (design 4.3 A, step 1): keys and a one-device roster are made at start, its chats go into the store, are listed and hosted by
+   *  itself, so pairing later is an ordinary join and nothing is lost or listed twice. TEST MODE with the replicator only (same fence as the store); default OFF. */
+  setOfOne?: boolean;
   /** TEST SEAM: the door the app's own chat files are written through when a chat is placed for "Continue here" (a fault-injecting one for crash tests). Never set by the app. */
   chatFs?: Fs;
   /** Called after this device took a chat over and the chat's transcript is in the app's folder, ready for the app's own runtime to resume (data only: a screen or the app's session starter listens). Never given chat text. */
@@ -222,6 +226,17 @@ export interface MeshStatus {
 const TRANSIENT = new Set(['roster-rate-limited', 'rate-limited', 'too-fast', 'relay-busy']);
 const ADD_PATIENCE = new Set(['already-member']);
 
+/** A carrier that is never connected (see `activate`): holds are refused as "relay off" so the link keeps them, nothing is fetched, nothing is passed. */
+function offlineCarrier(): Carrier {
+  return {
+    connected: false,
+    hold: () => Promise.reject(new RelayOff()),
+    fetchAfter: () => Promise.resolve({ frames: [], more: false }),
+    received: () => Promise.resolve(),
+    ring: () => undefined, onRing: () => undefined, onConnected: () => undefined,
+    pass: () => false, onPass: () => undefined,
+  };
+}
 export class MeshService {
   readonly dir: string;
   readonly keys: MeshKeyStore;
@@ -299,6 +314,8 @@ export class MeshService {
   readonly #hostResult = new Map<string, BecomeHostResult>();
   readonly #hostWaiting = new Set<string>();
   readonly #hostSettled = new Map<string, string>();
+  /** Chats continued in a new chat (old chat -> the new one): frozen, never read again by the feed. Loaded from `<mesh>/new-chat` before the feed starts. */
+  #continued = new Map<string, { newChat: string; stage: 'begun' | 'placed' }>();
   /** Project files carrier (mesh/files); null unless the fence allows it. */
   #files: MeshFilesTransport | null = null;
   #removedSeen = 0;
@@ -354,6 +371,9 @@ export class MeshService {
     // the owner's relay-fallback switch (absent file: not switched off); a damaged file is reported and treated as "not switched off"
     const fb = await readFileIfExists(path.join(this.dir, 'relay-fallback.json'));
     if (fb) { try { this.#fallbackOff = (JSON.parse(fb.toString('utf8')) as { off?: unknown }).off === true; } catch (cause) { reportFailure({ what: 'read the relay fallback setting (treated as not switched off)', cause, where: 'mesh.service' }); } }
+    // WHY inside the existing fences: a set of one makes keys, a roster entry and (through activate) the chat store; none of that may exist for a user who has not switched the mesh on AND the replicator, so the
+    // option is honoured only with test mode and the replicator flag, exactly like the store itself
+    if (!this.inSet() && this.o.setOfOne === true && this.o.testMode && this.o.replicator) await this.createSet();
     if (this.inSet()) await this.activate();
     this.o.log('started', { inSet: this.inSet(), keystore: this.keys.kind });
     if (this.inSet()) {
@@ -479,7 +499,10 @@ export class MeshService {
       path: new KeeperPath({ relay: baseCarrier as Carrier, identity: this.id, signKeyFor: (h) => this.roster.signKeyFor(Buffer.from(h, 'hex')), timer: (fn, ms) => this.#clock.setTimeout(fn, ms), log: (e, f) => this.o.log(`keeper-${e}`, f) }),
       keepers: () => this.keepers().filter((h) => h !== selfHex), selfKeeper: () => this.isKeeper(selfHex), log: (e: string) => this.o.log(e),
     } : undefined;
-    const carrier = this.#direct || keeperOpts ? (this.#pathCarrier = new PathCarrier({ relay: baseCarrier, direct: this.#direct, keeper: keeperOpts, members: () => this.roster.activeDevices().filter((d) => !d.deviceId.equals(this.id.deviceId)).map((d) => toHex(d.deviceId)) })) : baseCarrier;
+    const carrier0 = this.#direct || keeperOpts ? (this.#pathCarrier = new PathCarrier({ relay: baseCarrier, direct: this.#direct, keeper: keeperOpts, members: () => this.roster.activeDevices().filter((d) => !d.deviceId.equals(this.id.deviceId)).map((d) => toHex(d.deviceId)) })) : baseCarrier;
+    // WHY an offline stand-in for a set of one with no relay: the chat store, the control log and the feed are built on the link, which needs a carrier; this one is never connected and keeps nothing, so the link
+    // holds every frame in its own outbox (relay-off is "not an error: offered again later") until a real carrier replaces it when the device pairs. Only for the set of one, only with the replicator.
+    const carrier = carrier0 ?? (this.o.setOfOne === true && this.o.testMode && this.o.replicator ? offlineCarrier() : null);
     if (!carrier) return; // no relay configured: identity and roster work, nothing connects
     // WHY presence is watched: the holding automation needs to know when a super-host comes or goes (holding-policy.ts). Only a device that has a keeper path cares.
     if (kpOn && !this.o.keeper) carrier.onPresence?.(() => this.reviewHolding());
@@ -665,12 +688,15 @@ export class MeshService {
     // The chat files flow into the store only after the replicator is running (a version is announced through it).
     if (this.o.chatRoots && this.o.chatRoots.length > 0) {
       // WHY the feed keeps the set id its versions were first derived from (join-sets.ts feedBase): after a join the set id changes, and a derived id that changed with it would give every chat a second version
+      this.#continued = await loadContinued(this.o.chatFs ?? realFs, path.join(this.dir, 'new-chat'));
       const feedBase = (await readFeedBase(this.dir)) ?? setId;
       await writeFeedBase(this.dir, feedBase);
-      const feed = new ChatFeed({ dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, onChatIngested: (c) => this.recordChat(c), hostedVersion: (chat) => this.hostedChild(chat) });
+      const feed = new ChatFeed({ dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, onChatIngested: (c) => this.recordChat(c), hostedVersion: (chat) => this.hostedChild(chat), isFrozen: (chat) => this.#continued.has(chat) });
       this.#feed = feed;
       // WHY not awaited: the first look at a big history must not hold up going online; the feed reports its own failures and the next scan retries.
       this.bg('start copying chat files into the mesh store (the next scan tries again)', feed.start());
+      // a "Continue in a new chat" that a kill interrupted is finished now (its journal says where it stopped)
+      for (const [old, c] of this.#continued) if (c.stage === 'begun') this.bg('finish a new chat that was being started (tried again at the next start)', this.continueInNewChat(old).then(() => undefined));
     }
   }
 
@@ -683,6 +709,44 @@ export class MeshService {
     this.noteHostRow(chat, mv && typeof mv.host === 'string' && mv.host !== 'pending' ? mv.host : null, mv?.hostEntry ?? null);
     await hc.duties(chat);
     await this.placeIfHost(chat);
+  }
+  /** "Continue in a new chat" (owner deck 17, R-1): for a chat that refuses new lines because newer lines of its own are missing. Starts a NEW chat holding every line this device still has; the old chat stays listed, frozen
+   *  and readable (see `continuedChats()`); lines that arrive later still land in the old chat. Refuses by name when the chat is not in that state. Safe to ask again. */
+  async continueInNewChat(chat: string): Promise<NewChatResult> {
+    const rep = this.#rep; const store = this.#repStore;
+    if (!rep || !store || !this.o.chatRoots) throw new Error('the replicator is not running (needs test mode, the replicator flag and chat folders)');
+    const r = await continueInNewChat({ fs: this.o.chatFs ?? realFs, dir: path.join(this.dir, 'new-chat'), self: this.id.deviceId, roots: this.o.chatRoots, rep, store, feedPath: (c) => this.#feed?.pathOf(c) ?? null }, chat);
+    if (r.outcome === 'started') {
+      this.#continued.set(chat, { newChat: r.newChat, stage: 'placed' });
+      // the new chat's file is found like any chat: a new version, this device its host
+      await this.#feed?.poke();
+    }
+    return r;
+  }
+  /** Chats that were continued in a new chat: the old one (frozen: listed and readable, never written again from this device's file) and the new one. */
+  continuedChats(): Array<{ chat: string; newChat: string }> { return [...this.#continued].map(([chat, c]) => ({ chat, newChat: c.newChat })); }
+  /** "Start this chat over on this device" (owner deck 17, R-3): for each copy of the chat that another device wrote and that is stuck here, set it aside (kept on disk) and fetch a fresh one. What the stuck copy held that
+   *  no other device is known to hold stays on this device as an ordinary second version (`leftovers()`). Returns what happened per copy; copies that are not stuck are not touched. */
+  async startChatOver(chat: string): Promise<Array<{ version: string; outcome: 'started' | 'refused'; leftover?: string | null; why?: string }>> {
+    const rep = this.rep; const out: Array<{ version: string; outcome: 'started' | 'refused'; leftover?: string | null; why?: string }> = [];
+    for (const w of rep.versions()) {
+      const d = rep.describe(w); if (!d || d.chatId !== chat || d.writer.equals(this.id.deviceId)) continue;
+      const r = await rep.startOver(w);
+      if (r.outcome === 'started') out.push({ version: toHex(w), outcome: 'started', leftover: r.leftover }); else if (r.why === 'not-stuck') continue; else out.push({ version: toHex(w), outcome: 'refused', why: r.why });
+    }
+    return out;
+  }
+  /** Copies this device holds that no other device lists (what a start-over left that nobody else has): shown on THIS device only as an ordinary second version. Data only; nothing here is announced. */
+  async leftovers(): Promise<Array<{ chat: string; copy: string; lines: number; partingPoint: number | null }>> {
+    return (await this.rep.unlistedView()).map((u) => ({ chat: u.chatId, copy: u.copies[0], lines: u.lines, partingPoint: u.partingPoint }));
+  }
+  /** Lines [from, to) of a leftover copy (its id from `leftovers()`), as raw bytes. Throws 'evicted' by name. */
+  async leftoverLines(copyHex: string, from: number, to: number): Promise<Buffer[]> {
+    if (!/^[0-9a-f]{2,128}$/.test(copyHex)) throw new Error('bad copy id');
+    if (!(await this.rep.unlistedView()).some((u) => u.copies.includes(copyHex))) throw new Error('not a leftover copy');
+    const r = await (this.#repStore as import('./store').ChatStore).read(Buffer.from(copyHex, 'hex'), 0, from, to);
+    if (r === 'evicted') throw new Error('evicted');
+    return r;
   }
   /** What the last "Continue here" data step answered for a chat (named outcome and, when waiting, why), or null when none ran. */
   hostStatus(chat: string): BecomeHostResult | null { return this.#hostResult.get(chat) ?? null; }

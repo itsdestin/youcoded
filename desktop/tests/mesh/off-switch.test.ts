@@ -11,7 +11,7 @@ import { MeshService } from '../../src/main/mesh/service';
 import { FakeRelay } from './fake-relay';
 import { fakeSafeStorage, listFiles, tmp } from './helpers';
 
-afterEach(() => { vi.restoreAllMocks(); delete process.env.YOUCODED_MESH; delete process.env.YOUCODED_MESH_TEST; delete process.env.YOUCODED_MESH_TOKEN; delete process.env.YOUCODED_MESH_REPLICATOR; });
+afterEach(() => { vi.restoreAllMocks(); delete process.env.YOUCODED_MESH; delete process.env.YOUCODED_MESH_TEST; delete process.env.YOUCODED_MESH_TOKEN; delete process.env.YOUCODED_MESH_REPLICATOR; delete process.env.YOUCODED_MESH_SET_OF_ONE; });
 
 /** Everything that could create a file, a folder, a socket or a timer. */
 function spyEverything() {
@@ -126,6 +126,26 @@ describe('the chat store and the replicator create their folders only on request
       expect(fs.existsSync(path.join(flagged.d, 'mesh', 'store'))).toBe(true);
       // (the replicator's own folder appears on its first write, so the store folder is the signal)
     } finally { for (const s of made) await s.stop(); await relay.close(); }
+  });
+});
+
+describe('the set of one, "Continue here" and "Continue in a new chat" create nothing unless asked', () => {
+  it('the set-of-one variable alone (switch on, but not in test mode, or without the replicator) makes no set, no store, no new-chat or aside folder; only its test-mode flags make one', async () => {
+    process.env.YOUCODED_MESH = '1'; process.env.YOUCODED_MESH_SET_OF_ONE = '1';
+    const d = tmp('profile-');
+    const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false });
+    expect(h).not.toBeNull();
+    expect(listFiles(d)).toEqual(['mesh/keys.bin']);          // identity only: no roster, no store, no folders of the new steps
+    for (const f of ['store', 'replicator', 'new-chat', 'aside', 'feed']) expect(fs.existsSync(path.join(d, 'mesh', f)), f).toBe(false);
+    await h!.stop();
+    // the control: test mode + replicator + the variable DO make a set of one (so the check above can fail)
+    process.env.YOUCODED_MESH_TEST = '1'; process.env.YOUCODED_MESH_REPLICATOR = '1';
+    const d2 = tmp('profile-');
+    const h2 = await startMeshIfEnabled({ userData: d2, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false });
+    expect(h2).not.toBeNull();
+    expect(listFiles(d2).some((f) => f.startsWith('mesh/roster'))).toBe(true);
+    for (const f of ['new-chat', 'aside']) expect(fs.existsSync(path.join(d2, 'mesh', f)), `${f} appears only when used`).toBe(false);
+    await h2!.stop();
   });
 });
 
