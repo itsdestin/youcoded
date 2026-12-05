@@ -16,7 +16,7 @@ import type { CborValue } from './crypto/cbor';
 import type { DeviceIdentity } from './crypto/identity';
 import { parseEntry, seenForNextEntry, type RosterDevice, type RosterVerifier, type SignedEntry } from './crypto/roster';
 import type { PairingSuccess } from './crypto/pairing';
-import { chatsEverCopied, classifyMoved, JoinRefused, makeAcceptEntry, makeDeclineEntry, makeMovedEntry, movedBody, planJoin, readFeedBase, readWelcome, removalsToReissue, SetSwitch, welcomeBody, type AcceptedMove, type ListedDevice, type MoveWelcome, type SwitchMaterial, type SwitchStep } from './join-sets';
+import { GATEWAY_MS, chatsEverCopied, classifyMoved, incomingJoins, outgoingMoves, JoinRefused, makeAcceptEntry, makeDeclineEntry, makeMovedEntry, movedBody, planJoin, readFeedBase, readWelcome, removalsToReissue, SetSwitch, welcomeBody, type AcceptedMove, type ListedDevice, type MoveWelcome, type SwitchMaterial, type SwitchStep } from './join-sets';
 import type { MeshKeyStore, SecretSealer } from './keystore';
 import { RosterStore } from './roster-store';
 import { readFileIfExists, writeFileDurable } from './fs-durable';
@@ -29,6 +29,8 @@ export interface Gateway {
   roster: RosterStore;
   /** Sign an entry of this kind in the old set and publish it to the old set's members; resolves once the relay holds it. */
   signAndPublish(kind: string, body: CborValue): Promise<SignedEntry>;
+  /** True when the old set turned this device away (it was removed there). */
+  refused(): boolean;
   stop(): Promise<void>;
 }
 
@@ -75,13 +77,18 @@ export interface PendingMove {
   devices: ListedDevice[];
   /** The ones this device has never seen before (name and short fingerprint), the part to read carefully. */
   unseen: ListedDevice[];
+  /** This device's own set's other devices that would stay behind. */
+  stays: ListedDevice[];
   entry: string;
 }
 /** A genuine move that does not list this device (it was added to the old set after the two people looked at the lists). */
 export interface LeftBehind { by: string; toSet: string }
 
 interface MoveFile { declined: string[]; accepted: AcceptedMove[] }
-interface GatewayState { listed: string[]; moved: string; welcomed: string[]; declined: string[]; at: number; done?: boolean }
+interface GatewayState { listed: string[]; moved: string; welcomed: string[]; declined: string[]; at: number; done?: boolean; /** why it ended without every companion answering */ ended?: 'removed-from-old-set' | 'expired' }
+
+/** How long a joining device waits before its last look at whether its own set is taking a join in. */
+const SETTLE_MS = 1500;
 
 export class JoinFlow {
   readonly #sw: SetSwitch;
@@ -90,6 +97,8 @@ export class JoinFlow {
   #left: LeftBehind | null = null;
   readonly #ignored = new Set<string>();
   readonly #gateways = new Map<string, Gateway>();
+  readonly #ended = new Map<string, string>();
+  #gwTimer = false;
   /** Test visibility: how a switch ended last. */
   lastResult: 'none' | 'merged' | 'refused' = 'none';
   constructor(private readonly h: JoinHost, private readonly o: { consent: 'auto' | 'ask' } = { consent: 'ask' }) {
@@ -124,7 +133,7 @@ export class JoinFlow {
   /** AFTER the service is live: a prepared switch (merge decided, news not yet delivered to the companions) is finished. */
   resumePrepared(): Promise<void> {
     return this.serial(async () => {
-      if ((await this.#sw.state(null)) !== 'prepared') return;
+      if ((await this.#sw.state()) !== 'prepared') return;
       await this.deliverAndCommit();
     });
   }
@@ -137,7 +146,14 @@ export class JoinFlow {
   }
   private async deliverAndCommit(): Promise<void> {
     // a companion that was stopped between preparing and committing only has to commit (the joiner owes the news, not it)
-    const { entry, fresh } = (await this.#sw.preparedRole()) === 'companion' ? { entry: null, fresh: false } : await this.movedEntry();
+    const role = await this.#sw.preparedRole();
+    if (role === 'joiner') {
+      // WHY the last look (crossing joins, re-review finding 3): the moment before this device tells anyone it is leaving is the last at which it can still stay. A short wait lets a flag written by a
+      // host of its own set at the same moment arrive; if this set is taking a join in, the prepared switch is dropped (the host's list shows this device as "has not joined yet", the join can be retried).
+      await new Promise<void>((r) => this.h.later(r, SETTLE_MS));
+      if (this.receiving()) { await this.#sw.discard(); throw new JoinRefused('set-receiving'); }
+    }
+    const { entry, fresh } = role === 'companion' ? { entry: null, fresh: false } : await this.movedEntry();
     if (entry) {
       if (fresh) await this.h.roster.append(entry); // durable in the old log first
       // WHY waits for the relay to HOLD it: this device leaves the old set next, and a companion that is off must find the news waiting
@@ -161,11 +177,14 @@ export class JoinFlow {
     const done = new Promise<void>((a, b) => { doneResolve = a; doneReject = b; });
     const prepared = this.serial(async () => {
       const me = this.h.identity();
-      if ((await this.#sw.state(null)) === 'partial') await this.#sw.discard();
-      if ((await this.#sw.state(null)) !== 'none') throw new JoinRefused('not-in-set', 'a join is already waiting to finish');
+      if ((await this.#sw.state()) === 'partial') await this.#sw.discard();
+      if ((await this.#sw.state()) !== 'none') throw new JoinRefused('not-in-set', 'a join is already waiting to finish');
       await this.h.persist();
       const cur = (await this.h.keys.load()) as NonNullable<Awaited<ReturnType<MeshKeyStore['load']>>>;
       if (this.h.roster.isRemoved(me.deviceId)) throw new JoinRefused('removed-device');
+      // WHY (crossing joins, re-review finding 3): a device whose set is taking a join in does not leave that set
+      const rv0 = this.h.roster.verified as RosterVerifier | null;
+      if (rv0 && incomingJoins(this.h.roster.entries, rv0, this.h.now()).length > 0) throw new JoinRefused('set-receiving');
       const plan = planJoin({ me, declared, welcomeRoster: res.roster, approval: res.approval, secrets: res.secrets, stmts: res.stmts, now: this.h.now() });
       // the `moved` entry's id is only known once it is signed; it is signed now so the gateway can recognise answers to exactly it
       const moved = plan.companions.length > 0 ? makeMovedEntry(me, movedBody({ plan }), seenForNextEntry(this.h.roster.entries, me.deviceId), this.h.now()) : null;
@@ -185,6 +204,7 @@ export class JoinFlow {
       // delivery and commit run in the background: they wait for the relay when it is not reachable and are finished by resumePrepared() after a restart
       const attempt = (): void => {
         this.serial(() => this.deliverAndCommit()).then(doneResolve, (cause) => {
+          if (cause instanceof JoinRefused) { doneReject(cause); return; } // a refusal is final (loud), not retried
           reportFailure({ what: 'finish joining two device sets (it is tried again in a few seconds and after a restart)', cause, where: 'mesh.join' });
           this.h.later(attempt, 3000);
         });
@@ -201,16 +221,31 @@ export class JoinFlow {
   ignoredMoves(): number { return this.#ignored.size; }
   /** Set when a genuine move does not list this device: "left in the old set; pair this device to join". */
   leftBehind(): LeftBehind | null { return this.#left; }
+  /** Joiner side of crossing joins: true when this device's own set is taking a join in right now (so this device must not leave it). Asked BEFORE the yes goes out, so the host has added nothing yet. */
+  receiving(): boolean {
+    const v = this.h.roster.verified as RosterVerifier | null;
+    return !!v && incomingJoins(this.h.roster.entries, v, this.h.now()).length > 0;
+  }
+  /** Host side of crossing joins: this device's person approved an incoming join. Refuses when this set is sending devices out; otherwise records "this set is taking a join in" in the roster before the offer goes out. */
+  async announceIncoming(joiner: Buffer, joinerSet: Buffer): Promise<void> {
+    const v = this.h.roster.verified as RosterVerifier | null;
+    if (v && outgoingMoves(this.h.roster.entries, v, this.h.now()).length > 0) throw new JoinRefused('set-leaving');
+    try { await this.h.signAndPublish('join-in', { joiner, joinerSet }); }
+    catch (e) { if (!(e instanceof Error && e.message === 'not connected')) throw e; /* benign: with no connection no other device of this set can be told, and none can be sending devices out */ }
+  }
   /** Look at the entries of this device's set for a move that invites it (a `moved` entry) or answers its yes (a `moved-welcome` entry). Returns true when this device switched. */
   maybeMove(): Promise<boolean> {
     return this.serial(async () => {
-      const v = this.h.roster.verified;
+      const v = this.h.roster.verified as RosterVerifier | null;
       if (!v || this.h.roster.size === 0) return false;
       // WHY: a preparation left unfinished by a failure in THIS run (nothing is mid-way: steps run one at a time) is cleared so the move can be tried again
-      if ((await this.#sw.state(null)) === 'partial') await this.#sw.discard();
-      if ((await this.#sw.state(null)) !== 'none') return false;
+      if ((await this.#sw.state()) === 'partial') await this.#sw.discard();
+      if ((await this.#sw.state()) !== 'none') return false;
       const me = this.h.identity();
       const moves = await this.loadMoves();
+      // WHY (re-review finding 2): a yes that was saved but whose entry never reached the log (a kill between the two) is forgotten, so the invitation is asked again; otherwise it was skipped as answered and nobody ever welcomed this device
+      const lost = moves.accepted.filter((a) => !this.h.roster.has(Buffer.from(a.accept, 'hex')));
+      if (lost.length > 0) { moves.accepted = moves.accepted.filter((a) => !lost.includes(a)); await this.saveMoves(moves); this.h.log('answer-not-written-asked-again'); }
       // 1. an answer to a yes this device gave
       for (const e of this.h.roster.entries) {
         if (e.kind !== 'moved-welcome') continue;
@@ -220,21 +255,42 @@ export class JoinFlow {
         if (w) return this.follow(w);
       }
       // 2. an invitation
+      const now = this.h.now();
+      const receiving = incomingJoins(this.h.roster.entries, v, now).length > 0;
+      const stale = (e: SignedEntry): boolean => now - e.at > GATEWAY_MS;
       let left: LeftBehind | null = null;
+      let pendingStill = false;
       for (const e of this.h.roster.entries) {
         if (e.kind !== 'moved' || moves.declined.includes(toHex(e.id)) || moves.accepted.some((a) => a.moved === toHex(e.id))) continue;
         const verdict = classifyMoved({ entry: e, me, v: v as never });
+        if (verdict && receiving && !e.device.equals(me.deviceId)) {
+          // a genuine move that this set must not follow while it takes a join in: said by the existing notice (this device is left in the set the mover left), and counted
+          if (!this.#ignored.has(toHex(e.id))) { this.#ignored.add(toHex(e.id)); this.h.log('move-ignored', { entry: toHex(e.id).slice(0, 8), receiving: true }); }
+          const inv0 = verdict.kind === 'invite' ? verdict.invite : null;
+          left = { by: inv0 ? inv0.fromName : (verdict as { fromName: string }).fromName, toSet: toHex(inv0 ? inv0.toSetId : (verdict as { toSetId: Buffer }).toSetId) };
+          continue;
+        }
         if (!verdict) {
-          // WHY said, not silent: a `moved` entry that does not check out (no host evidence, a removed signer, a list that is not the approved one) is counted and logged by id prefix
+          // WHY said, not silent: a `moved` entry that does not check out (no host evidence, a removed signer, a list that is not the approved one, a destination of only familiar devices) or
+          // that a set taking a join in must not follow is counted and logged by id prefix
           if (!this.#ignored.has(toHex(e.id)) && !e.device.equals(me.deviceId)) { this.#ignored.add(toHex(e.id)); this.h.log('move-ignored', { entry: toHex(e.id).slice(0, 8) }); }
           continue;
         }
-        if (verdict.kind === 'left-behind') { left = { by: verdict.fromName, toSet: toHex(verdict.toSetId) }; continue; }
+        // the joining device's mailbox is kept 400 days: a move older than that is no longer waiting for anyone
+        if (verdict.kind === 'left-behind' || stale(e)) { left = { by: verdict.kind === 'left-behind' ? verdict.fromName : verdict.invite.fromName, toSet: toHex(verdict.kind === 'left-behind' ? verdict.toSetId : verdict.invite.toSetId) }; continue; }
         const inv = verdict.invite;
         if (this.o.consent === 'auto') { await this.accept(inv.entry, inv.toSetId, inv.from); return false; }
-        if (!this.#pending || this.#pending.invite.entry !== inv.entry) this.#pending = { invite: { from: toHex(inv.from), fromName: inv.fromName, toSet: toHex(inv.toSetId), devices: inv.devices, unseen: inv.devices.filter((d) => !d.known), entry: inv.entry }, roster: inv.roster };
+        pendingStill = pendingStill || this.#pending?.invite.entry === inv.entry;
+        if (!this.#pending || this.#pending.invite.entry !== inv.entry) this.#pending = { invite: { from: toHex(inv.from), fromName: inv.fromName, toSet: toHex(inv.toSetId), devices: inv.devices, unseen: inv.devices.filter((d) => !d.known), stays: inv.stays, entry: inv.entry }, roster: inv.roster };
         this.h.log('move-offered');
         return false;
+      }
+      // WHY (re-review finding 4): a question that no longer checks out (the device that moved it was removed from this set meanwhile) is withdrawn, and the existing left-in-old-set notice is raised
+      if (this.#pending && !pendingStill) { left = { by: this.#pending.invite.fromName, toSet: this.#pending.invite.toSet }; this.#pending = null; this.h.log('move-withdrawn'); }
+      // the same for a yes that is waiting for a welcome the mover can no longer send
+      for (const a of moves.accepted) {
+        const mv = this.h.roster.entries.find((e) => toHex(e.id) === a.moved);
+        if (!mv || v.removed.has(toHex(mv.device)) || stale(mv)) { left = { by: v.devices.get(a.from)?.name ?? a.from.slice(0, 8), toSet: a.to }; }
       }
       if (left && !this.#pending) { if (!this.#left || this.#left.toSet !== left.toSet) this.h.log('left-in-old-set'); this.#left = left; }
       return false;
@@ -303,6 +359,7 @@ export class JoinFlow {
     for (const setHex of names) {
       if (this.#gateways.has(setHex)) continue;
       const st = await this.loadGw(setHex);
+      if (st?.ended) this.#ended.set(setHex, st.ended);
       if (!st || st.done) continue;
       const ud = path.join(this.gwDirOf(setHex), 'ud');
       if (!(await readFileIfExists(path.join(ud, 'mesh', 'keys.bin'))) || !(await readFileIfExists(path.join(ud, 'mesh', 'roster.log')))) continue;
@@ -312,6 +369,13 @@ export class JoinFlow {
       this.h.log('gateway-started');
       this.bgTick(setHex);
     }
+    this.armGatewayCheck();
+  }
+  /** A gateway that is refused by the relay never sees a roster change, so every gateway is looked at now and then (also what notices the 400 days). */
+  private armGatewayCheck(): void {
+    if (this.#gwTimer || this.#gateways.size === 0) return;
+    this.#gwTimer = true;
+    this.h.later(() => { this.#gwTimer = false; for (const k of this.#gateways.keys()) this.bgTick(k); this.armGatewayCheck(); }, 15_000);
   }
   /** The gateway's roster changed (or it just started): look at the answers. */
   bgTick(setHex: string): void {
@@ -327,6 +391,12 @@ export class JoinFlow {
     if (!gw || !st || st.done || !to) return;
     const v = gw.roster.verified as RosterVerifier | null;
     if (!v) return;
+    // WHY it ends (re-review findings 4 and 5): the old set turned this device away (it was removed there: nothing it signs there counts and the relay refuses it for good), or the design's 400 days passed.
+    // Either way the companions that never got a welcome are told by the existing left-in-old-set notice (they notice the removal, or the age of the entry, themselves).
+    const end = (why: 'removed-from-old-set' | 'expired'): Promise<void> => this.endGateway(setHex, gw, st, why);
+    if (gw.refused() || gw.roster.isRemoved(this.h.identity().deviceId)) return end('removed-from-old-set');
+    if (this.h.now() - st.at > GATEWAY_MS) return end('expired');
+    
     const me = this.h.identity();
     let changed = false;
     for (const e of gw.roster.entries) {
@@ -350,6 +420,16 @@ export class JoinFlow {
     if (changed || st.done) await writeFileDurable(path.join(this.gwDirOf(setHex), 'gateway.json'), Buffer.from(JSON.stringify(st)), 0o600);
     if (st.done) { this.#gateways.delete(setHex); await gw.stop(); this.h.log('gateway-done'); }
   }
+  private async endGateway(setHex: string, gw: Gateway, st: GatewayState, why: 'removed-from-old-set' | 'expired'): Promise<void> {
+    st.done = true; st.ended = why;
+    await writeFileDurable(path.join(this.gwDirOf(setHex), 'gateway.json'), Buffer.from(JSON.stringify(st)), 0o600);
+    this.#gateways.delete(setHex);
+    this.#ended.set(setHex, why);
+    await gw.stop();
+    this.h.log('gateway-ended', { why });
+  }
+  /** Old sets whose gateway ended before every companion answered, with why (status data). */
+  gatewayEnded(): string[] { return [...this.#ended.values()]; }
   async stopGateways(): Promise<void> {
     const all = [...this.#gateways.values()];
     this.#gateways.clear();

@@ -42,7 +42,7 @@ import { reportFailure } from '../report-failure';
 
 /** A join refused BEFORE anything changed: a named reason, never silence. */
 export class JoinRefused extends Error {
-  constructor(readonly why: 'too-many-devices' | 'too-many-companions' | 'device-known' | 'same-set' | 'removed-device' | 'too-big' | 'offer-mismatch' | 'not-in-set' | 'bad-offer' | 'joining-another' | 'hosting-invite', readonly detail?: string) {
+  constructor(readonly why: 'too-many-devices' | 'too-many-companions' | 'device-known' | 'same-set' | 'removed-device' | 'too-big' | 'offer-mismatch' | 'not-in-set' | 'bad-offer' | 'joining-another' | 'hosting-invite' | 'set-receiving' | 'set-leaving', readonly detail?: string) {
     super(`join refused: ${why}${detail ? ` (${detail})` : ''}`);
     this.name = 'JoinRefused';
   }
@@ -128,6 +128,29 @@ export function planJoin(o: { me: DeviceIdentity; declared: readonly SignedEntry
 }
 
 // ---------------------------------------------------------------- the `moved` entry and the three that answer it
+/** How long a join counts as "in progress" for the crossing-join rule, and how long an old set's gateway keeps waiting: the design's 400 days ("the old set's mailbox keeps the joining message at least 400 days"). */
+const IN_PROGRESS_MS = 3_600_000;
+export const GATEWAY_MS = 400 * 24 * 3_600_000;
+/**
+ * CROSSING JOINS (re-review finding 3). One rule, read from ONE roster so every device of a set reads the same thing: a set that is taking a join in does not send its devices out, and a set that is
+ * sending devices out does not take a join in. "Taking in" = an effective `join-in` entry younger than an hour whose joiner has not yet written its `merge` entry (the join is finished once it has);
+ * "sending out" = an effective `moved` entry younger than an hour.
+ */
+export function incomingJoins(entries: readonly SignedEntry[], v: RosterVerifier, now: number): string[] {
+  const out: string[] = [];
+  for (const e of entries) {
+    if (e.kind !== 'join-in' || v.facts.get(toHex(e.id))?.void || now - e.at > IN_PROGRESS_MS) continue;
+    try {
+      const joiner = Buffer.from(asBytes((asMap(e.body, 'join-in body') as { joiner: unknown }).joiner, 'joiner', 16));
+      const done = entries.some((m) => m.kind === 'merge' && m.device.equals(joiner) && !v.facts.get(toHex(m.id))?.void);
+      if (!done) out.push(toHex(joiner));
+    } catch { /* benign: a join-in entry whose body does not read is not a flag */ }
+  }
+  return out;
+}
+export function outgoingMoves(entries: readonly SignedEntry[], v: RosterVerifier, now: number): string[] {
+  return entries.filter((e) => e.kind === 'moved' && !v.facts.get(toHex(e.id))?.void && !v.removed.has(toHex(e.device)) && now - e.at <= IN_PROGRESS_MS).map((e) => toHex(e.id));
+}
 /** In the abandoned set, signed by the joining device: "this set is moving to `to`". It carries the HOST SET'S OWN EVIDENCE (the host's signed approval, the carried roster with this
  *  device's admission and `merge` entry) and the list of devices that may come along. It carries NO secret: a companion gets the surviving set's secrets only after it says yes. */
 export function movedBody(o: { plan: JoinPlan }): CborValue {
@@ -159,8 +182,10 @@ interface MoveInvite {
   toSetId: Buffer;
   roster: SignedEntry[];
   approval: Buffer;
-  /** Every device that will end up together, host set and joining set, with whether THIS device has seen it before. */
+  /** Every device that will end up together, host set and joining set, with whether THIS device has seen it before. Names and the seen-before flag come from THIS device's own roster; only a device it does not know shows the name the sender carried. */
   devices: ListedDevice[];
+  /** This device's own set's other devices that would NOT come along (the mover itself does come). Data only: a screen can say "these stay behind". */
+  stays: ListedDevice[];
 }
 export type MovedVerdict = { kind: 'invite'; invite: MoveInvite } | { kind: 'left-behind'; fromName: string; toSetId: Buffer; entry: string };
 
@@ -207,12 +232,20 @@ export function classifyMoved(o: { entry: SignedEntry; me: DeviceIdentity; v: Ro
     const list = asArray(b.list, 'list', 16).map((i) => asBytes(i, 'device id', 16));
     if (list.length !== ap.companions.length || list.some((i) => !ap.companions.some((c) => c.equals(i)))) return null; // the list is the approved one, byte for byte
     const fromName = v.devices.get(signer)?.name ?? '';
-    if (!list.some((i) => i.equals(me.deviceId))) return { kind: 'left-behind', fromName, toSetId: to, entry: toHex(entry.id) };
-    const known = new Set(v.knownDeviceIds());
-    const devices: ListedDevice[] = x.active().map((d) => ({ id: toHex(d.deviceId), name: d.name, platform: d.platform, fingerprint: shortFp(d), known: known.has(toHex(d.deviceId)) }));
+    // WHY names come from THIS device's own roster (security re-review F3): a device it already knows keeps the name it gave it, whatever the sender carried; only a device it has never seen shows the carried name
+    const listed = (d: RosterDevice): ListedDevice => {
+      const own = v.devices.get(toHex(d.deviceId));
+      return own ? { id: toHex(own.deviceId), name: own.name, platform: own.platform, fingerprint: shortFp(own), known: true } : { id: toHex(d.deviceId), name: d.name, platform: d.platform, fingerprint: shortFp(d), known: false };
+    };
+    const devices: ListedDevice[] = x.active().map(listed);
     // the joining set's own companions are not in the carried roster yet (they are added one by one after each says yes): list them from the roster this device holds, since they are its own set
-    for (const i of list) { const d = v.devices.get(toHex(i)); if (d && !devices.some((q) => q.id === toHex(i))) devices.push({ id: toHex(i), name: d.name, platform: d.platform, fingerprint: shortFp(d), known: true }); }
-    return { kind: 'invite', invite: { entry: toHex(entry.id), from: entry.device, fromName, toSetId: to, roster: entries, approval: approvalBytes, devices } };
+    for (const i of list) { const d = v.devices.get(toHex(i)); if (d && !devices.some((q) => q.id === toHex(i))) devices.push(listed(d)); }
+    // WHY (re-review F2): a real host set always holds a device this one has never seen (a join that only brings familiar devices is refused earlier as device-known), so a destination made only
+    // of familiar devices can only be a made-up set that would show "all known": it is refused, counted and logged like any entry that does not check out
+    if (!devices.some((d) => !d.known)) return null;
+    if (!list.some((i) => i.equals(me.deviceId))) return { kind: 'left-behind', fromName, toSetId: to, entry: toHex(entry.id) };
+    const stays = v.active().filter((d) => !d.deviceId.equals(me.deviceId) && !d.deviceId.equals(entry.device) && !list.some((i) => i.equals(d.deviceId))).map(listed);
+    return { kind: 'invite', invite: { entry: toHex(entry.id), from: entry.device, fromName, toSetId: to, roster: entries, approval: approvalBytes, devices, stays } };
   } catch (e) {
     if (e instanceof MeshCryptoError) return null;
     throw e;
@@ -313,7 +346,9 @@ export class SetSwitch {
   private step(s: SwitchStep): void { this.o.crash?.(s); }
 
   /** State of the folder: 'none' | 'prepared' | 'partial' (unfinished preparation) | 'committed' (finish moving files). */
-  async state(liveSetId: Buffer | null): Promise<'none' | 'prepared' | 'partial' | 'committed'> {
+  /** `liveSetId` defaults to the set id of the key file as it is now (a folder whose roster belongs to THAT set is a committed switch, never to be thrown away). */
+  async state(liveSetIdArg?: Buffer | null): Promise<'none' | 'prepared' | 'partial' | 'committed'> {
+    const liveSetId = liveSetIdArg !== undefined ? liveSetIdArg : ((await this.o.keys.load())?.setId ?? null);
     const hasKeys = !!(await readFileIfExists(path.join(this.next, 'keys.bin')));
     const hasRoster = !!(await readFileIfExists(path.join(this.next, 'roster.log')));
     if (hasKeys) return 'prepared';
