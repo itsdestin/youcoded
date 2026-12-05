@@ -114,9 +114,9 @@ describe('Continue here: the new host can carry the chat on', () => {
     expect(fs.readFileSync(fileOf(B)).equals(cat([...hist, ...done(8)]))).toBe(true);
   }, 300_000);
 
-  it('a shorter older copy of the chat on this device is extended to the takeover point; a file that is not part of the chat is kept and named', async () => {
+  it('a shorter older copy of the chat on this device is extended to the takeover point (no session open)', async () => {
     W = serviceWorld(['A', 'B']);
-    const A = await W.boot('A'); const B = await W.boot('B');
+    const A = await W.boot('A'); const B = await W.boot('B', { chatInUse: () => false });
     await A.svc.createSet(); await W.pair('A', 'B');
     await W.until(() => [A, B].every((d) => d.svc.status().rosterCount >= 3), 'both know both', 60_000);
     fs.writeFileSync(fileOf(A), cat([...done(1), ...done(2), ...done(3)]));
@@ -131,16 +131,94 @@ describe('Continue here: the new host can carry the chat on', () => {
     expect(fs.readFileSync(fileOf(B)).equals(cat([...done(1), ...done(2), ...done(3)].slice(0, N4.lines)))).toBe(true);
   }, 300_000);
 
-  it('a different file with the chat\'s name is never replaced', async () => {
+  it('a different file with the chat\'s name is never replaced or changed: the chat is placed BESIDE it under a fresh session id, reported, and the app is told', async () => {
     const hist = [...done(1), ...done(2)];
-    const { A, B } = await three(hist);
+    const ready: Array<{ file: string; beside?: { sessionId: string; keptFile: string } }> = [];
+    const { A, B } = await three(hist, { onHostReady: (c) => ready.push({ file: c.file, beside: c.beside }) });
     const other = cat([cc.user('something else entirely', { sessionId: SESSION })]);
     fs.writeFileSync(fileOf(B), other);
     A.carrier.setOnline(false);
     await B.svc.takeOver(CHAT, { reason: 'host-offline' });
-    expect(B.svc.hostStatus(CHAT)).toMatchObject({ outcome: 'kept-own-file', why: 'differs' });
+    const st = B.svc.hostStatus(CHAT) as { outcome: string; file: string; lines: number; beside?: { sessionId: string; keptFile: string } };
+    expect(st.outcome).toBe('placed'); expect(st.beside).toBeDefined();
+    expect(st.beside!.keptFile).toBe(fileOf(B));
+    expect(path.basename(st.file)).toBe(`${st.beside!.sessionId}.jsonl`);
+    expect(st.beside!.sessionId).not.toBe(SESSION);
+    expect(fs.readFileSync(fileOf(B)).equals(other), 'the old file is byte for byte as it was').toBe(true);
+    expect(fs.readFileSync(st.file).equals(cat(hist.slice(0, st.lines))), 'the chat as it stands at the takeover point').toBe(true);
+    expect(ready.map((r) => r.beside?.sessionId)).toEqual([st.beside!.sessionId]);
+    // the runtime continues in the fresh-id file: its lines reach the others as B's lines of the SAME chat, once
+    fs.appendFileSync(st.file, cat(done(4))); await B.svc.chatFeedPoke();
+    await W.until(async () => { const r = await rowOf(B); return !!r && r.versions.filter((v) => v.writer === hexOf(B)).some((v) => v.lines === st.lines + 3); }, 'B holds its new lines', 30_000);
+    expect((await B.svc.chats()).filter((r) => r.chatId === CHAT).length, 'one chat').toBe(1);
+    expect((await B.svc.chats()).some((r) => r.chatId.includes(st.beside!.sessionId)), 'the fresh id is not a chat of its own').toBe(false);
     expect(fs.readFileSync(fileOf(B)).equals(other)).toBe(true);
   }, 300_000);
+
+  it('A -> B -> C -> B: B comes back and resumes a file that contains C\'s reply; its older file keeps every byte', async () => {
+    const { A, B, C } = await three([...done(1), ...done(2)], { chatInUse: () => false });
+    A.carrier.setOnline(false);
+    await B.svc.takeOver(CHAT, { reason: 'host-offline' });
+    fs.appendFileSync(fileOf(B), cat(done(4))); await B.svc.chatFeedPoke();
+    const bOld = fs.readFileSync(fileOf(B));
+    await W.until(async () => (await rowOf(C))!.versions.some((v) => v.writer === hexOf(B) && v.lines >= bOld.toString().split('\n').length - 1), 'C holds B\'s lines', 30_000);
+    await C.svc.takeOver(CHAT, { reason: 'chip' });
+    fs.appendFileSync(fileOf(C), cat(done(6))); await C.svc.chatFeedPoke();
+    await W.until(async () => (await rowOf(B))!.versions.some((v) => v.writer === hexOf(C) && v.lines >= 3), 'B holds C\'s lines', 30_000);
+    await B.svc.takeOver(CHAT, { reason: 'chip' });
+    const st = B.svc.hostStatus(CHAT) as { outcome: string; file: string; beside?: { sessionId: string } };
+    expect(st.outcome).toBe('placed'); expect(st.beside, 'the old file does not reach the new takeover point, so the chat goes beside it').toBeDefined();
+    expect(fs.readFileSync(fileOf(B)).equals(bOld), 'B\'s older file is byte for byte as it was').toBe(true);
+    const placed = fs.readFileSync(st.file).toString();
+    expect(placed, 'the file B resumes contains C\'s reply').toContain('question 6');
+    fs.appendFileSync(st.file, cat(done(7))); await B.svc.chatFeedPoke();
+    await W.until(async () => (await rowOf(C))!.versions.some((v) => v.writer === hexOf(B) && v.lines === placed.split('\n').length - 1 + 3), 'C holds B\'s new lines after coming back', 60_000);
+    for (const d of [A, B, C]) expect((await d.svc.chats()).filter((r) => r.chatId === CHAT).length).toBe(1);
+  }, 600_000);
+
+  it('a read-only file, and a file that ends in a half line, are never replaced even when everything before is the start of the chat: the chat goes beside them', async () => {
+    for (const kind of ['read-only', 'torn'] as const) {
+      const { B } = await olderCopy({ chatInUse: () => false });
+      const f = fileOf(B);
+      if (kind === 'read-only') fs.chmodSync(f, 0o444); else fs.appendFileSync(f, Buffer.from('{"type":"user","half'));
+      const before = fs.readFileSync(f);
+      await B.svc.takeOver(CHAT, { reason: 'host-offline' });
+      const st = B.svc.hostStatus(CHAT) as { outcome: string; file: string; beside?: unknown };
+      expect(st.outcome, kind).toBe('placed'); expect(st.beside, kind).toBeDefined();
+      expect(fs.readFileSync(f).equals(before), `${kind}: the file is as it was`).toBe(true);
+      expect(st.file).not.toBe(f);
+      await W.stopAll(); memo.clear();
+    }
+  }, 300_000);
+
+  it('TWO takeovers at once (B and C tap together): every device ends with the same single host, nobody loses a line, and the loser\'s file is its own or a correct fresh-id one', async () => {
+    const hist = [...done(1), ...done(2)];
+    const { bindMeshHost } = await import('../../src/main/mesh/watch/app-bridge');
+    bindMeshHost({ sessionIdForChat: () => null, chatIdForSession: () => null, open: async () => null, call: async () => null });   // the app says no session of this chat is open anywhere
+    try {
+    const { A, B, C } = await three(hist);
+    A.carrier.setOnline(false); B.carrier.setOnline(false); C.carrier.setOnline(false);
+    fs.writeFileSync(fileOf(C), cat(done(1)));                 // C holds an older, shorter copy (it may be extended)
+    const cBefore = fs.readFileSync(fileOf(C));
+    await Promise.all([B.svc.takeOver(CHAT, { reason: 'no-connection' }), C.svc.takeOver(CHAT, { reason: 'no-connection' })]);
+    const stB = B.svc.hostStatus(CHAT) as { file: string; lines: number }; const stC = C.svc.hostStatus(CHAT) as { outcome: string; file: string; lines: number };
+    fs.appendFileSync(stB.file, cat(done(10))); fs.appendFileSync(stC.file, cat(done(20)));
+    await B.svc.chatFeedPoke(); await C.svc.chatFeedPoke();
+    B.carrier.setOnline(true); C.carrier.setOnline(true); A.carrier.setOnline(true);
+    await W.until(async () => { const rows = await Promise.all([A, B, C].map(rowOf)); return rows.every((r) => !!r && r.state === 'ok') && new Set(rows.map((r) => r!.hostDevice)).size === 1; }, 'one host on every device', 120_000, 500);
+    const rows = await Promise.all([A, B, C].map(rowOf));
+    expect([hexOf(B), hexOf(C)]).toContain(rows[0]!.hostDevice);
+    // nothing lost: every device holds every line of A, of B and of C
+    for (const d of [A, B, C]) {
+      expect((await linesOf(d, A)).equals(cat(hist)), `${d.name} holds A's lines`).toBe(true);
+      expect((await linesOf(d, B)).toString()).toContain('question 10');
+      expect((await linesOf(d, C)).toString()).toContain('question 20');
+    }
+    // C's older file was either extended (it was a start of the chat) or left as it was with the chat beside it; never altered otherwise
+    const cNow = fs.readFileSync(fileOf(C));
+    expect(cNow.subarray(0, cBefore.length).equals(cBefore), 'every byte C\'s older file had is still there, in place').toBe(true);
+    } finally { bindMeshHost(null); }
+  }, 600_000);
 
   it('with the mesh chat feed not running nothing is placed (no folders to write into)', async () => {
     // (covered by the guard in placeIfHost: no chat folders, no step) — the takeover itself still works
@@ -181,21 +259,71 @@ describe('Continue here: the app\'s own chat file is replaced only when it is ce
     expect(fs.readFileSync(fileOf(B)).equals(cat([...done(1), ...done(2), ...done(3)].slice(0, N)))).toBe(true);
   }, 300_000);
 
+  it('FAILS CLOSED: with no app bridge bound the mesh cannot tell whether a session has the file open, so it waits by name and replaces nothing; once the app says no session has it, it goes ahead', async () => {
+    const { bindMeshHost, meshHost } = await import('../../src/main/mesh/watch/app-bridge');
+    expect(meshHost(), 'no app bridge in this test process').toBeNull();
+    const { B } = await olderCopy({});                                      // (no chatInUse seam: the default answer is used)
+    await B.svc.takeOver(CHAT, { reason: 'host-offline' });
+    expect(B.svc.hostStatus(CHAT)).toMatchObject({ outcome: 'waiting' });
+    expect((B.svc.hostStatus(CHAT) as { why: string }).why).toMatch(/open on this device/);
+    await W.elapse(60_000);
+    expect(fs.readFileSync(fileOf(B)).equals(cat(done(1))), 'the file is untouched while the answer is unknown').toBe(true);
+    try {
+      bindMeshHost({ sessionIdForChat: () => null, chatIdForSession: () => null, open: async () => null, call: async () => null });
+      await W.until(() => B.svc.hostStatus(CHAT)?.outcome === 'placed', 'placed once the app answers "not open"', 120_000, 1_000);
+    } finally { bindMeshHost(null); }
+  }, 300_000);
+
   it('a file that GREW between the check and the swap is not replaced (the proof is taken again right before the rename), and nothing the app wrote is lost', async () => {
     let target = ''; let grown = false; const extra = cat(done(7));
     // the file door appends to the old file while the new one is being finished (after the first check, before the last)
     const door = { ...realFs, async open(p: string, o: { create: boolean }) { const f = await realFs.open(p, o); if (!p.includes('.tmp-')) return f; return { ...f, write: f.write.bind(f), read: f.read.bind(f), size: f.size.bind(f), truncate: f.truncate.bind(f), close: f.close.bind(f), async sync() { if (!grown && target) { grown = true; fs.appendFileSync(target, extra); } await f.sync(); } }; } };
-    const { B } = await olderCopy({ chatFs: door });
+    const { B } = await olderCopy({ chatFs: door, chatInUse: () => false });
     target = fileOf(B);
     await B.svc.takeOver(CHAT, { reason: 'host-offline' });
     expect(grown, 'the file grew during the placement').toBe(true);
-    // (the refusal was looked at again at once by the control-change pass: the file now holds a line that is not part of the chat, so it is kept as it is and named)
+    // (the refusal was looked at again at once by the control-change pass: the file now holds a line that is not part of the chat, so the chat is placed beside it)
     expect(fs.readFileSync(target).equals(cat([...done(1), extra])), 'the app\'s file keeps every byte it had, including the late ones').toBe(true);
     expect(fs.readdirSync(path.dirname(target)).filter((n) => !n.endsWith('.jsonl')), 'the temporary file was removed').toEqual([]);
-    await W.until(() => B.svc.hostStatus(CHAT)?.outcome === 'kept-own-file', 're-evaluated: kept', 120_000, 1_000);
-    expect(B.svc.hostStatus(CHAT)).toMatchObject({ outcome: 'kept-own-file', why: 'differs' });
+    await W.until(() => B.svc.hostStatus(CHAT)?.outcome === 'placed', 're-evaluated: the chat goes beside it', 120_000, 1_000);
+    expect(B.svc.hostStatus(CHAT)).toMatchObject({ outcome: 'placed', beside: { keptFile: target } });
     expect(fs.readFileSync(target).equals(cat([...done(1), extra]))).toBe(true);
   }, 300_000);
+});
+
+describe('Continue here: a kill at every disk step of placing the chat BESIDE an older file', () => {
+  it('the older file is byte for byte as it was at every kill; the new file is absent or whole; after a restart there is exactly one fresh-id file and B\'s lines go into one version', async () => {
+    const hist = [...done(1), ...done(2)];
+    const other = cat([cc.user('something else entirely', { sessionId: SESSION })]);
+    const build = async (ffs: FaultFs) => {
+      const r = await three(hist, { chatFs: ffs, chatInUse: () => false });
+      fs.writeFileSync(fileOf(r.B), other); r.A.carrier.setOnline(false);
+      return r;
+    };
+    let total = 0;
+    { const probe = new FaultFs(1_000_000, {}); const { B } = await build(probe); const b = probe.ops; await B.svc.takeOver(CHAT, { reason: 'host-offline' }); total = probe.ops - b; await W.stopAll(); memo.clear(); }
+    expect(total).toBeGreaterThan(5);
+    for (let k = 1; k <= total + 1; k++) for (const tear of [false, true]) {
+      const ffs = new FaultFs(1_000_000, { tear });
+      const { B } = await build(ffs);
+      (ffs as unknown as { failAt: number }).failAt = ffs.ops + k;
+      await B.svc.takeOver(CHAT, { reason: 'host-offline' }).catch((e) => { if (!(e instanceof InjectedCrash)) throw e; });
+      expect(ffs.crashed, `kill ${k}: the kill happened`).toBe(k <= total);
+      const dir = path.dirname(fileOf(B));
+      const fresh = (): string[] => fs.readdirSync(dir).filter((n) => n.endsWith('.jsonl') && n !== `${SESSION}.jsonl`);
+      expect(fs.readFileSync(fileOf(B)).equals(other), `kill ${k}${tear ? ' torn' : ''}: the older file is untouched`).toBe(true);
+      for (const n of fresh()) { const b = fs.readFileSync(path.join(dir, n)); expect([...Array(hist.length + 1).keys()].some((c) => cat(hist.slice(0, c)).equals(b)), `kill ${k}: a fresh-id file is whole`).toBe(true); }
+      await W.stop('B'); const B2 = await W.boot('B', { chatFs: realFs, chatInUse: () => false });
+      await W.until(() => B2.svc.hostStatus(CHAT)?.outcome === 'placed' || B2.svc.hostStatus(CHAT)?.outcome === 'already-placed', `kill ${k}: placed after the restart`, 120_000, 500);
+      expect(fresh().length, `kill ${k}${tear ? ' torn' : ''}: exactly one fresh-id file`).toBe(1);
+      expect(fs.readFileSync(fileOf(B2)).equals(other)).toBe(true);
+      expect(fs.readdirSync(dir).filter((n) => !n.endsWith('.jsonl')), `kill ${k}: no stray temporary file`).toEqual([]);
+      const f = path.join(dir, fresh()[0]); const N = fs.readFileSync(f).toString().split('\n').length - 1;
+      fs.appendFileSync(f, cat(done(4))); await B2.svc.chatFeedPoke();
+      await W.until(async () => { const r = await rowOf(B2); return !!r && r.versions.filter((v) => v.writer === hexOf(B2)).length === 1 && r.versions.some((v) => v.writer === hexOf(B2) && v.lines === N + 3); }, `kill ${k}: B's lines in one version`, 60_000, 250);
+      await W.stopAll(); memo.clear();
+    }
+  }, 2_400_000);
 });
 
 describe('Continue here: a kill at every disk step of placing the chat', () => {

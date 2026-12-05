@@ -64,6 +64,7 @@ export async function checkRepair(ctx: RepCtx, wire: Buffer): Promise<void> {
     noteFailure(ctx, { what: 'read a chat copy before repairing it', cause: e, where: 'mesh.replicator' });
     return;
   }
+  if (head.lines !== run.lastHead.lines || v.incarnation !== run.lastHead.incarnation) run.grewAt = ctx.clock.now();
   run.lastHead = { lines: head.lines, incarnation: v.incarnation };
   // 1. parks are never kept for peer lines (invariant 2): drain whatever the store holds so a stale park cannot refill an acknowledged position (rule v)
   const parked = await ctx.store.parkedList(v.local);

@@ -359,6 +359,20 @@ describe('a set of more than one device is still asked (the confirmation stays f
   }, 120_000);
 });
 
+describe('a set of one that stops being one before the offer arrives is asked after all', () => {
+  it('the answer is decided when the offer arrives, not when the join began', async () => {
+    W = await new JoinWorld().init();
+    await W.boot('A'); await W.boot('B');
+    await W.makeSet('A'); await W.get('B').createSet(); await W.ready('B');
+    const spy = vi.spyOn(W.get('B'), 'isSetOfOne');
+    spy.mockReturnValueOnce(true).mockReturnValue(false);                     // a set of one when the join begins; a companion has joined it by the time the offer comes
+    let asked = false;
+    await W.pair('A', 'B', { onJoinPrompt: () => { asked = true; } });
+    expect(asked, 'the person is asked: it is a real set now').toBe(true);
+    vi.restoreAllMocks();
+  }, 120_000);
+});
+
 describe('a late companion is told, by name, that it was left behind (review t6/t8b, real services)', () => {
   it('D is admitted to the old set after A\'s person saw the list: D stays in the old set, A\'s set never lists it, and D reports it', async () => {
     W = await new JoinWorld().init();

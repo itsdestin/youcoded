@@ -20,9 +20,10 @@ import type { ChatStore } from './store';
 import type { ParsedEntry, Decision, DecisionTools } from './control';
 import type { TakeoverBody } from './control/entries';
 import { deriveForkId } from './store/fork';
-import type { Fs } from './store/fsio';
+import { mkdirDurable, writeFileAtomic, type Fs } from './store/fsio';
+import { createHash, randomUUID } from 'node:crypto';
 import { scanChain } from './switchover/chainscan';
-import { defaultProjectFolder, findChatFile, placeTranscript, PlacementRefused, splitChatId, type ChatRootLike } from './transcript-place';
+import { defaultProjectFolder, findChatFile, isWritable, placeTranscript, PlacementRefused, splitChatId, type ChatRootLike } from './transcript-place';
 
 const toHex = (b: Uint8Array): string => Buffer.from(b).toString('hex');
 const BATCH = 2000;
@@ -39,13 +40,35 @@ export interface BecomeHostDeps {
   roots: ChatRootLike[];
   /** Where a chat's file goes when it has none here: the project folder name. Default: the runtime's own rule applied to the project the chat was started in. Null: not known. */
   folderFor?: (chat: string, cwd: string | null) => string | null;
+  /** `<mesh>/placed`: one small journal per takeover whose transcript was placed BESIDE an older file under a fresh session id (see `placeBeside`). Created on first use only. Absent: such a case is only named, as before. */
+  aliasDir?: string;
+  /** A new session id (test seam; default: a random UUID). */
+  newId?: () => string;
+  now?: () => number;
   /** True while the app has this chat open on this device (a file must not be replaced under a running session). */
   inUse?: (chat: string) => boolean;
 }
 
+/** The transcript was put beside an older file under a fresh session id: the app resumes THAT file; the older one is left exactly as it was. */
+interface BesideInfo { sessionId: string; keptFile: string }
+export interface AliasJournal { v: 1; chat: string; takeover: string; newId: string; dest: string; keptFile: string; stage: 'begun' | 'placed'; at: number }
+const hash16 = (x: string): string => createHash('sha256').update(x).digest('hex').slice(0, 40);
+const aliasPath = (d: BecomeHostDeps, chat: string, takeover: string): string => nodePath.join(d.aliasDir as string, `${hash16(`${chat}|${takeover}`)}.json`);
+function parseAlias(raw: Buffer | null): AliasJournal | null {
+  if (!raw) return null;
+  try { const j = JSON.parse(raw.toString('utf8')) as AliasJournal; return j.v === 1 && typeof j.chat === 'string' && typeof j.newId === 'string' && typeof j.dest === 'string' && (j.stage === 'begun' || j.stage === 'placed') ? j : null; }
+  catch { return null; /* benign: a damaged journal is treated as absent; the placement is then simply made again under a fresh id (nothing was bound to it before it was complete) */ }
+}
+/** Every alias journal under `dir` (read at start so the feed knows which file a chat is bound to). */
+export async function loadAliases(fs: Fs, dir: string): Promise<AliasJournal[]> {
+  const out: AliasJournal[] = [];
+  for (const name of await fs.readdir(dir)) { if (!/^[0-9a-f]{40}\.json$/.test(name)) continue; const j = parseAlias(await fs.readFile(nodePath.join(dir, name))); if (j) out.push(j); }
+  return out;
+}
+
 export type BecomeHostResult =
-  | { outcome: 'placed'; file: string; lines: number; version: string; child: boolean }
-  | { outcome: 'already-placed'; file: string; version: string | null }
+  | { outcome: 'placed'; file: string; lines: number; version: string; child: boolean; beside?: BesideInfo }
+  | { outcome: 'already-placed'; file: string; version: string | null; beside?: BesideInfo }
   /** This device already has the chat's file (it continued the chat itself, or holds work that is not a copy of the chat): nothing is touched, the chat feed hosts that file as it always did. */
   | { outcome: 'kept-own-file'; file: string; why: 'reaches-takeover-point' | 'differs' }
   | { outcome: 'not-host-by-takeover' }
@@ -79,20 +102,30 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
   const theirs = matching.find((c) => c.writer !== self);
   if (atLines === 0 && !own) return { outcome: 'nothing-to-place', why: 'no-lines-at-takeover-point' };
 
+  // a placement BESIDE an older file that an earlier pass began or finished for THIS takeover is carried on first (its journal says which fresh id and where): the older file is never looked at again
+  const prior = d.aliasDir ? parseAlias(await d.fs.readFile(aliasPath(d, chat, T.idHex))) : null;
+
   // the file the app already has for this chat, and how it relates to the takeover point
-  const existing = await findChatFile(d.fs, d.roots, chat);
-  if (existing) {
+  const existing = prior ? prior.keptFile : await findChatFile(d.fs, d.roots, chat);
+  let mode: 'none' | 'replace' | 'beside' = 'none';
+  if (prior) mode = 'beside';
+  else if (existing) {
     const probe = await scanChain(existing, chat, { stopAtLine: atLines });
     if (probe.lines >= atLines && (atLines === 0 || probe.atStop === atHash)) {
       // WHY not touched: this device already carries the chat past the takeover point (or equal to it): its file is the host's working file
       if (own && own.lines === probe.lines && own.token === token) return { outcome: 'already-placed', file: existing, version: toHex(own.wire) };
       return { outcome: 'kept-own-file', file: existing, why: 'reaches-takeover-point' };
     }
-    // a SHORTER file is replaced only when every line of it is the start of the chat as this device holds it (proved by the chain value); anything else is work the store does not have
-    const src = own ?? theirs;
-    const prefixOfChat = !!src && src.lines >= probe.lines && (probe.lines === 0 || (await d.store.hashAt(src.local, 0, probe.lines)) === probe.hash);
-    if (!prefixOfChat) return { outcome: 'kept-own-file', file: existing, why: 'differs' };
-    if (d.inUse?.(chat)) return { outcome: 'waiting', why: 'the chat is open on this device; its older file is not replaced under it' };
+    // A SHORTER file is replaced only when every line of it is the start of the chat as this device holds it (proved by the chain value), it ends on a whole line and this device may write to it.
+    // WHY anything else goes BESIDE it: a file that differs (for example it holds a trailing line of an earlier reply that the chain after the takeover point does not contain, which is what a chat that came back to
+    // this device looks like), is read-only or ends in a torn line is not this device's to change; "Continue here" must still resume the chat as it stands at the takeover point, so the transcript is placed next to it.
+    const src0 = own ?? theirs;
+    const prefixOfChat = !!src0 && src0.lines >= probe.lines && (probe.lines === 0 || (await d.store.hashAt(src0.local, 0, probe.lines)) === probe.hash);
+    if (prefixOfChat && probe.torn === 0 && (await isWritable(existing))) {
+      if (d.inUse?.(chat)) return { outcome: 'waiting', why: 'the chat is open on this device; its older file is not replaced under it' };
+      mode = 'replace';
+    } else if (d.aliasDir) mode = 'beside';
+    else return { outcome: 'kept-own-file', file: existing, why: 'differs' };
   }
 
   // the source of the file: this device's own copy when it already holds the point (it may hold more), otherwise the takeover child forked from the previous host's copy
@@ -110,8 +143,33 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
     if (h.lines < atLines || (atLines > 0 && (await d.store.hashAt(local, 0, atLines)) !== atHash)) return { outcome: 'waiting', why: 'the new version does not hold the takeover point yet' };
     src = { wire: child, local, writer: self, parent: theirs.wire, token, lines: h.lines };
   }
+  const total = src.lines; const local = src.local;
+  const feed = async (write: (b: Buffer) => Promise<void>): Promise<void> => {
+    for (let from = 0; from < total; from += BATCH) {
+      const got = await d.store.read(local, 0, from, Math.min(total, from + BATCH));
+      if (got === 'evicted') throw new Error('the chat lines are not on this device (evicted)');
+      await write(Buffer.concat(got));
+    }
+  };
 
-  // where the file goes: beside the old one when there is one, else the project folder the runtime would use
+  if (mode === 'beside') {
+    // the fresh session id and the journal come FIRST and are durable: a kill at any later step is finished by the next pass with the same id, never a second file
+    let j = prior;
+    if (j && j.stage === 'placed' && (await d.fs.exists(j.dest))) return { outcome: 'already-placed', file: j.dest, version: toHex(src.wire), beside: { sessionId: j.newId, keptFile: j.keptFile } };
+    if (!j) {
+      const keptFile = existing as string; const newId = (d.newId ?? randomUUID)();
+      j = { v: 1, chat, takeover: T.idHex, newId, dest: nodePath.join(nodePath.dirname(keptFile), `${newId}.jsonl`), keptFile, stage: 'begun', at: (d.now ?? Date.now)() };
+      await mkdirDurable(d.fs, d.aliasDir as string);
+      await writeFileAtomic(d.fs, aliasPath(d, chat, T.idHex), Buffer.from(JSON.stringify(j)));
+    }
+    // WHY the bytes are the chat's own, not rewritten: the mesh store holds exactly these lines, and the chat feed binds this file to this device's version of the chat by comparing bytes line for line; a copy with another
+    // session id inside would be a different byte history (shown as a second version on every device). The file NAME is the fresh session id.
+    if (!(await d.fs.exists(j.dest))) await placeTranscript(d.fs, j.dest, feed);
+    if (j.stage !== 'placed') await writeFileAtomic(d.fs, aliasPath(d, chat, T.idHex), Buffer.from(JSON.stringify({ ...j, stage: 'placed' })));
+    return { outcome: 'placed', file: j.dest, lines: total, version: toHex(src.wire), child: createdChild || src.parent !== null, beside: { sessionId: j.newId, keptFile: j.keptFile } };
+  }
+
+  // where the file goes: the old file's place when there is one, else the project folder the runtime would use
   let dest = existing;
   if (!dest) {
     const root = d.roots.find((r) => r.runtime === parts.runtime);
@@ -121,7 +179,6 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
     if (!folder || folder.includes('/') || folder.includes('\\') || folder === '..' || folder === '.') return { outcome: 'waiting', why: 'the project folder of this chat is not known on this device' };
     dest = nodePath.join(root.dir, folder, `${parts.id}.jsonl`);
   }
-  const total = src.lines; const local = src.local;
   // when an older file is being REPLACED, the proof is taken again right before the swap: unchanged (same lines, same chain value) and not open in a session
   const proved = existing ? await scanChain(existing, chat) : null;
   const guard = proved ? async (): Promise<string | null> => {
@@ -129,12 +186,6 @@ export async function becomeHost(d: BecomeHostDeps, chat: string): Promise<Becom
     const now = await scanChain(existing as string, chat);
     return now.lines === proved.lines && now.hash === proved.hash && now.torn === proved.torn ? null : 'the older file changed while it was being replaced';
   } : undefined;
-  try { await placeTranscript(d.fs, dest, async (write) => {
-    for (let from = 0; from < total; from += BATCH) {
-      const got = await d.store.read(local, 0, from, Math.min(total, from + BATCH));
-      if (got === 'evicted') throw new Error('the chat lines are not on this device (evicted)');
-      await write(Buffer.concat(got));
-    }
-  }, guard); } catch (e) { if (e instanceof PlacementRefused) return { outcome: 'waiting', why: e.why }; throw e; }
+  try { await placeTranscript(d.fs, dest, feed, guard); } catch (e) { if (e instanceof PlacementRefused) return { outcome: 'waiting', why: e.why }; throw e; }
   return { outcome: 'placed', file: dest, lines: total, version: toHex(src.wire), child: createdChild || src.parent !== null };
 }

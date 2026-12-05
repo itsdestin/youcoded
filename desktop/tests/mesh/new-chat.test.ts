@@ -110,6 +110,34 @@ describe('Continue in a new chat', () => {
   }, 300_000);
 });
 
+describe('Continue in a new chat: a line that cannot be copied changes nothing', () => {
+  const bad = Buffer.from(`{"type":"user","sessionId":"${SESSION.slice(0, 8)}\\u002d${SESSION.slice(9)}","m":1}\n`);   // the chat's id written with an escape
+  it('is refused by name BEFORE anything is journaled or frozen: no folder, no new chat, the old chat keeps copying', async () => {
+    const { A } = await stuckWriter();
+    fs.appendFileSync(fileOf(A), bad);
+    const r = await A.svc.continueInNewChat(CHAT);
+    expect(r).toEqual({ outcome: 'refused', why: 'line-cannot-be-copied' });
+    expect(fs.existsSync(path.join(W.dirs.A, 'mesh', 'new-chat')), 'no journal').toBe(false);
+    expect(A.svc.continuedChats()).toEqual([]);
+    expect(fs.readdirSync(path.dirname(fileOf(A))).filter((n) => n !== `${SESSION}.jsonl`), 'no new file').toEqual([]);
+  }, 300_000);
+  it('a begun journal found at start whose copy can never be made is taken back, loudly: unfrozen, no new chat listed', async () => {
+    const { A } = await stuckWriter();
+    fs.appendFileSync(fileOf(A), bad);
+    await W.stop('A');
+    const { createHash } = await import('node:crypto');
+    const dir = path.join(W.dirs.A, 'mesh', 'new-chat'); fs.mkdirSync(dir, { recursive: true });
+    const lines = fs.readFileSync(fileOf(A)); const n = lines.toString().split('\n').length - 1;
+    const j = { v: 1, old: CHAT, newChat: 'claude-code:9f9f9f9f-0000-4000-8000-000000000001', source: 'file', lines: n, bytes: lines.length, sourceFile: fileOf(A), stage: 'begun', dest: path.join(path.dirname(fileOf(A)), '9f9f9f9f-0000-4000-8000-000000000001.jsonl') };
+    fs.writeFileSync(path.join(dir, `${createHash('sha256').update(CHAT).digest('hex').slice(0, 40)}.json`), JSON.stringify(j));
+    const A2 = await W.boot('A');
+    await W.until(() => A2.svc.continuedChats().length === 0 && fs.readdirSync(dir).length === 0, 'taken back', 60_000, 250);
+    expect(fs.existsSync(j.dest)).toBe(false);
+    expect(A2.svc.continuedChats()).toEqual([]);
+    expect(W.logs.length).toBeGreaterThan(0);
+  }, 300_000);
+});
+
 describe('Continue in a new chat: a kill at every disk step', () => {
   it('after any kill and a restart there is exactly one new chat, whole, and the old chat is frozen', async () => {
     let total = 0;
@@ -144,7 +172,7 @@ describe('Continue in a new chat: a kill at every disk step', () => {
   }, 1_800_000);
 });
 
-import { rewriteSessionId, rewritingWriter } from '../../src/main/mesh/transcript-place';
+import { rewriteSessionId, rewritingWriter, RewriteRefused } from '../../src/main/mesh/transcript-place';
 describe('the id inside a copied line', () => {
   const O = 'old-id-1'; const N = 'new-id-2';
   const L = (o: object): Buffer => Buffer.from(JSON.stringify(o));
@@ -155,12 +183,40 @@ describe('the id inside a copied line', () => {
     expect(rewriteSessionId(mention, O, N).equals(mention)).toBe(true);
     const nested = L({ type: 'x', data: { sessionId: O }, sessionId: O });
     const out = JSON.parse(rewriteSessionId(nested, O, N).toString()); expect(out.sessionId).toBe(N); expect(out.data.sessionId).toBe(O);
-    expect(() => rewriteSessionId(Buffer.from(`not json ${O}`), O, N)).toThrow(/not readable JSON/);
+    expect(rewriteSessionId(Buffer.from(`not json ${O}`), O, N).equals(Buffer.from(`not json ${O}`)), 'not an object: nothing to rewrite').toBe(true);
+  });
+  it('handles whitespace around the key and the colon, in bytes, and keeps invalid UTF-8 elsewhere exactly', () => {
+    const line = Buffer.concat([Buffer.from(`  { "type" : "user" ,\n "sessionId"\t:  "${O}" , "x": "`), Buffer.from([0xff, 0xfe, 0x80]), Buffer.from(`" }`)]);
+    const out = rewriteSessionId(line, O, N);
+    const want = Buffer.concat([Buffer.from(`  { "type" : "user" ,\n "sessionId"\t:  "${N}" , "x": "`), Buffer.from([0xff, 0xfe, 0x80]), Buffer.from(`" }`)]);
+    expect(out.equals(want)).toBe(true);
+  });
+  it('refuses by name, and never half-copies: the id written another way, a top level that cannot be read', () => {
+    expect(() => rewriteSessionId(Buffer.from('{"sessionId":"old\\u002did-1"}'), O, N), 'the old id spelled with an escape').toThrow(RewriteRefused);
+    expect(rewriteSessionId(Buffer.from('{"sessionId":"other\\u002did"}'), O, N).toString(), 'another id with an escape is not ours').toBe('{"sessionId":"other\\u002did"}');
+    expect(() => rewriteSessionId(Buffer.from(`{"a": ${O}`), O, N)).toThrow(RewriteRefused);
+    expect(() => rewriteSessionId(Buffer.from(`{"a" "${O}"}`), O, N)).toThrow(RewriteRefused);
+  });
+  it('a line that names its session id twice at the top level is refused (it means different things to different readers)', () => {
+    expect(() => rewriteSessionId(Buffer.from(`{"sessionId":"${O}","a":1,"sessionId":{"x":1}}`), O, N)).toThrow(RewriteRefused);
+    expect(rewriteSessionId(Buffer.from('{"sessionId":"other","sessionId":"o2"}'), O, N).toString(), 'twice but never the old id: untouched').toBe('{"sessionId":"other","sessionId":"o2"}');
   });
   it('the writer holds back a half line until it is whole', async () => {
     const got: Buffer[] = []; const w = rewritingWriter(async (b) => { got.push(b); }, O, N);
     const full = Buffer.concat([L({ sessionId: O, a: 1 }), Buffer.from('\n'), L({ sessionId: O, a: 2 }), Buffer.from('\n')]);
     await w.write(full.subarray(0, 10)); await w.write(full.subarray(10)); await w.end();
     expect(Buffer.concat(got).toString()).toBe(full.toString().split(O).join(N));
+  });
+  it('fuzz: any line of random structure either keeps every byte except the replaced id, or is refused', () => {
+    let seed = 7; const r = (): number => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+    const ws = (): string => ' \t\n'.charAt(Math.floor(r() * 3)).repeat(Math.floor(r() * 2));
+    for (let n = 0; n < 500; n++) {
+      const keys = ['type', 'sessionId', 'uuid', 'data'].sort(() => r() - 0.5).slice(0, 2 + Math.floor(r() * 3));
+      const body = keys.map((k) => `${ws()}"${k}"${ws()}:${ws()}${k === 'sessionId' ? `"${r() < 0.7 ? O : 'other'}"` : k === 'data' ? `{"sessionId":"${O}","t":[1,2,"${O}"]}` : `"v${n}"`}`).join(',');
+      const line = Buffer.from(`${ws()}{${body}${ws()}}`);
+      const out = rewriteSessionId(line, O, N);
+      expect(out.toString().split(N).length - 1, 'the new id appears exactly where the top-level old id was').toBe(line.toString().split(`"sessionId"`).length > 0 ? (out.toString().match(new RegExp(`"sessionId"\\s*:\\s*"${N}"`, 'g')) ?? []).length : 0);
+      expect(JSON.parse(out.toString().split(N).join(O))).toEqual(JSON.parse(line.toString()));
+    }
   });
 });

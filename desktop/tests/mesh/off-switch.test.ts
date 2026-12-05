@@ -136,7 +136,7 @@ describe('the set of one, "Continue here" and "Continue in a new chat" create no
     const h = await startMeshIfEnabled({ userData: d, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false });
     expect(h).not.toBeNull();
     expect(listFiles(d)).toEqual(['mesh/keys.bin']);          // identity only: no roster, no store, no folders of the new steps
-    for (const f of ['store', 'replicator', 'new-chat', 'aside', 'feed']) expect(fs.existsSync(path.join(d, 'mesh', f)), f).toBe(false);
+    for (const f of ['store', 'replicator', 'new-chat', 'placed', 'aside', 'feed']) expect(fs.existsSync(path.join(d, 'mesh', f)), f).toBe(false);
     await h!.stop();
     // the control: test mode + replicator + the variable DO make a set of one (so the check above can fail)
     process.env.YOUCODED_MESH_TEST = '1'; process.env.YOUCODED_MESH_REPLICATOR = '1';
@@ -144,7 +144,7 @@ describe('the set of one, "Continue here" and "Continue in a new chat" create no
     const h2 = await startMeshIfEnabled({ userData: d2, safeStorage: fakeSafeStorage('gnome_libsecret'), packaged: false });
     expect(h2).not.toBeNull();
     expect(listFiles(d2).some((f) => f.startsWith('mesh/roster'))).toBe(true);
-    for (const f of ['new-chat', 'aside']) expect(fs.existsSync(path.join(d2, 'mesh', f)), `${f} appears only when used`).toBe(false);
+    for (const f of ['new-chat', 'placed', 'aside']) expect(fs.existsSync(path.join(d2, 'mesh', f)), `${f} appears only when used`).toBe(false);
     await h2!.stop();
   });
 });

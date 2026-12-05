@@ -1,7 +1,7 @@
 // Putting a chat's transcript where the app's own runtime reads it (design 5.4 "Becoming host"; used by "Continue here" and by "Continue in a new chat").
 //
 // WHAT THIS IS, in plain words. The mesh store holds a chat's lines; the app's runtime (Claude Code, or YouCoded's own native chats) resumes a chat from a FILE in its own
-// folder (`~/.claude/projects/<project>/<id>.jsonl`, `~/.youcoded/sessions/<project>/<id>.jsonl`). A device that is about to carry a chat on needs that file. This file writes it.
+// folder (`<projects folder>/<project>/<id>.jsonl` for Claude Code, `<sessions folder>/<project>/<id>.jsonl` for YouCoded's own chats). A device that is about to carry a chat on needs that file. This file writes it.
 // It is the same kind of write the rollback export does (a whole new file next to the destination, fsynced, moved into place), but it goes through the store's `Fs` door so a
 // test can kill it at every single disk operation (store/fault-fs.ts).
 //
@@ -83,6 +83,8 @@ export async function placeTranscript(fs: Fs, dest: string, feed: (write: (bytes
       throw new PlacementRefused(why);
     }
   }
+  // WHY a tiny window remains and is accepted: between the guard's last look and this rename the old file could still grow by one write. The file system offers no "replace only if unchanged", and the
+  // app's runtime is not open on it (the in-use check above), so the only writer that could land here is a program that appends to a closed chat file in those microseconds. Everything before this point is checked twice.
   // DESTRUCTIVE-OK(prefix-replace): the rename swaps in a file that begins with every byte of the old one (checked by the caller), so a kill leaves the old whole file or the new whole file
   await fs.rename(tmp, dest);
   await fs.fsyncDir(dir);
@@ -104,30 +106,92 @@ export async function readFileLines(file: string, throughBytes: number, write: (
   } finally { await fh.close(); }
 }
 
+/** Can this device write to the file (owner write bit)? A read-only chat file is never replaced. */
+export async function isWritable(file: string): Promise<boolean> {
+  try { await fsp.access(file, fsNode.constants.W_OK); return true; } catch { return false; /* benign: not writable (or gone): the caller treats it as "do not replace" */ }
+}
+
+/** A line that cannot be copied under a new session id exactly. Named, so a caller can return it as a refusal that changes nothing. */
+export class RewriteRefused extends Error { constructor(readonly why: string) { super(`session id rewrite refused: ${why}`); this.name = 'RewriteRefused'; } }
+
+const WS = new Set([0x20, 0x09, 0x0a, 0x0d]);
+/** The end (exclusive) of the JSON string starting at `i` (a quote), over BYTES (so invalid UTF-8 inside a string is simply skipped), or -1. */
+function stringEnd(b: Buffer, i: number): number {
+  for (let k = i + 1; k < b.length; k++) { if (b[k] === 0x5c) { k++; continue; } if (b[k] === 0x22) return k + 1; }
+  return -1;
+}
+/** The end (exclusive) of the JSON value starting at `i`, or -1. Objects and arrays are skipped by depth, strings by their quotes; numbers and words by their characters. */
+function valueEnd(b: Buffer, i: number): number {
+  const c = b[i];
+  if (c === 0x22) return stringEnd(b, i);
+  if (c === 0x7b || c === 0x5b) {
+    let depth = 0;
+    for (let k = i; k < b.length; k++) {
+      const d = b[k];
+      if (d === 0x22) { const e = stringEnd(b, k); if (e < 0) return -1; k = e - 1; continue; }
+      if (d === 0x7b || d === 0x5b) depth++;
+      else if (d === 0x7d || d === 0x5d) { depth--; if (depth === 0) return k + 1; }
+    }
+    return -1;
+  }
+  let k = i; while (k < b.length && !WS.has(b[k]) && b[k] !== 0x2c && b[k] !== 0x7d) k++;
+  return k > i ? k : -1;
+}
+
 /**
- * The chat's own id inside a copied line. A COPY OF A CHAT UNDER A NEW ID ("Continue in a new chat") must carry the new id, because that is what Claude Code itself does when it copies a chat under a new id
- * (its fork-on-resume rewrites `sessionId` on EVERY earlier line: design 5.3, Phase 0 T3 F3, 0 of 77 lines byte-identical). Nothing else in the app copies a chat under a new id (the mirror, the hand-off and the
- * rollback export all keep the id and the file name), so there is no existing helper to reuse; this does the one thing the fork does that matters for resuming: the top-level `sessionId`. Everything else in
- * the line is kept byte for byte (cwd, uuids and bookkeeping lines are NOT touched: Claude Code's fork also rewrites those, which this copy does not need to resume it and which would change more than the id).
- * A line whose top-level `sessionId` is the old id gets the new one; a line without one is copied as it is; a line that is not an object, or where the replacement cannot be proved exact, stops the copy (loud).
+ * The chat's own id inside a copied line, rewritten over BYTES. WHAT IT TOUCHES: only the value of the line's TOP-LEVEL `sessionId` key, and only when that value is the old id; the scan walks the line's own
+ * structure (whitespace around the key and the colon is fine), so a nested `sessionId`, text that merely mentions the id, key order, number formatting, escapes and bytes that are not valid UTF-8 elsewhere in the
+ * line are all kept exactly (the replaced byte range is the only change, and the result is checked to be exactly the old line with that range swapped).
+ * WHY at all: Claude Code's own fork-on-resume rewrites `sessionId` on every earlier line (design 5.3, Phase 0 T3 F3); nothing else in the app copies a chat under a new id, so there is no helper to reuse. cwd, uuids and
+ * bookkeeping lines are NOT touched (the fork rewrites those too; this copy does not need them to resume it).
+ * A line without the old id's bytes is returned as it is. A line that holds them but whose top level cannot be read (not an object, not valid JSON structure), or whose top-level `sessionId` is the old id written some
+ * other way (escapes), is REFUSED by name: never half copied.
  */
 export function rewriteSessionId(line: Buffer, oldId: string, newId: string): Buffer {
-  const text = line.toString('utf8');
-  if (!text.includes(oldId)) return line;
-  let obj: unknown;
-  try { obj = JSON.parse(text); } catch (e) { throw new Error(`a chat line is not readable JSON, so its session id cannot be rewritten (${e instanceof Error ? e.message.slice(0, 60) : 'error'})`); }
-  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return line;
-  const rec = obj as Record<string, unknown>;
-  if (rec.sessionId !== oldId) return line;                                   // the id appears only inside some text: not the line's own id
-  const needle = `"sessionId":"${oldId}"`;
-  // WHY every textual match is tried: the first match may be a nested object's field; the one that is accepted is the one whose result is exactly the old line with ONLY the top-level field changed
-  let out: string | null = null; let ok = false;
-  for (let at = text.indexOf(needle); at >= 0 && !ok; at = text.indexOf(needle, at + 1)) {
-    const cand = text.slice(0, at) + `"sessionId":"${newId}"` + text.slice(at + needle.length);
-    try { const back = JSON.parse(cand) as Record<string, unknown>; if (back.sessionId === newId && JSON.stringify({ ...back, sessionId: oldId }) === JSON.stringify(rec)) { out = cand; ok = true; } } catch { /* benign: this match was not the field; the next one is tried, and none matching ends in the loud refusal below */ }
+  const needle = Buffer.from(oldId, 'utf8');
+  // (a line with neither the id's bytes nor any escape cannot hold the id in any spelling: copied as it is)
+  if (line.indexOf(needle) === -1 && line.indexOf(0x5c) === -1) return line;
+  let i = 0; while (i < line.length && WS.has(line[i])) i++;
+  if (line[i] !== 0x7b) return line;                                      // not an object: no top-level key to rewrite (the id is only inside some text)
+  i++;
+  const edits: Array<[number, number]> = []; let idKeys = 0;
+  const bad = (why: string): never => { throw new RewriteRefused(why); };
+  for (;;) {
+    while (i < line.length && WS.has(line[i])) i++;
+    if (line[i] === 0x7d) break;
+    if (line[i] !== 0x22) bad('a line\'s top level is not readable');
+    const ke = stringEnd(line, i); if (ke < 0) bad('a line\'s key is not closed');
+    const keyRaw = line.subarray(i, ke); i = ke;
+    while (i < line.length && WS.has(line[i])) i++;
+    if (line[i] !== 0x3a) bad('a line has a key without a value'); i++;
+    while (i < line.length && WS.has(line[i])) i++;
+    const ve = valueEnd(line, i); if (ve < 0) bad('a line\'s value is not readable');
+    // WHY the key is compared as written: the id key is spelled `sessionId` by every writer of these files; a differently escaped spelling is not guessed at
+    if (keyRaw.equals(Buffer.from('"sessionId"'))) {
+      idKeys++;
+      const valRaw = line.subarray(i, ve);
+      if (valRaw.equals(Buffer.from(`"${oldId}"`))) edits.push([i, ve]);
+      else if (valRaw[0] === 0x22) { let dec: unknown; try { dec = JSON.parse(valRaw.toString('utf8')); } catch { dec = null; /* benign: not a readable string: left as it is, it is not this chat's id as far as can be told */ } if (dec === oldId) bad('a line\'s session id is the old id written another way'); }
+    }
+    i = ve;
+    while (i < line.length && WS.has(line[i])) i++;
+    if (line[i] === 0x2c) { i++; continue; }
+    if (line[i] === 0x7d) break;
+    bad('a line\'s top level is not readable');
   }
-  if (!ok) throw new Error('a chat line\'s session id could not be rewritten exactly; nothing was copied');
-  return Buffer.from(out as string, 'utf8');
+  // WHY refused: a line that names its session id twice at the top level means different things to different readers (most take the last); which one to change cannot be known, and a half change would be a quiet wrong answer
+  if (idKeys > 1 && edits.length > 0) bad('a line has its session id twice');
+  if (edits.length === 0) return line;
+  const parts: Buffer[] = []; let at = 0; const repl = Buffer.from(`"${newId}"`);
+  for (const [a, b] of edits) { parts.push(line.subarray(at, a), repl); at = b; }
+  parts.push(line.subarray(at));
+  const out = Buffer.concat(parts);
+  // proof of exactness: swapping the replaced ranges back gives the old line byte for byte
+  const back: Buffer[] = []; let cur = 0; let delta = 0; const oldQ = Buffer.from(`"${oldId}"`);
+  for (const [x, y] of edits) { const nx = x + delta; back.push(out.subarray(cur, nx), oldQ); cur = nx + repl.length; delta += repl.length - (y - x); }
+  back.push(out.subarray(cur));
+  if (!Buffer.concat(back).equals(line)) bad('the rewritten line could not be proved exact');
+  return out;
 }
 
 /** A `write` that passes whole lines through `rewriteSessionId` (holding back a partial last line until the rest arrives). Call `.end()` after the last write. */

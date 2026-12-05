@@ -97,7 +97,7 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
   }
   const out: ChatRow[] = [];
   // chats with a copy of old lines still waiting to be compared with a fresh copy that is on its way (after "Start this chat over"): shown as `checking`, not as a version that may vanish
-  const leftoverWait = await d.rep.unlistedWaiting();
+  const leftoverWait = (await d.rep.unlistedWaiting?.()) ?? new Set<string>();   // (optional: a bare read with a minimal replicator has nothing waiting)
   // WHY the union with the control log's chats: a chat this device only knows from control entries (all of them parked, say a takeover by a device that was never
   // introduced) holds no copy here yet, but it must still be listed: nothing known to a device is ever absent from the list.
   const chatIds = new Set<string>(byChat.keys());

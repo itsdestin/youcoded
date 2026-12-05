@@ -69,6 +69,9 @@ export interface ChatFeedOptions {
   hostedVersion?: (chatId: string) => Promise<Buffer | null>;
   /** Called after lines of a chat were saved into the store by this device (never given chat text): the service writes the host's `summary` here. A throw is reported and forgotten (the next batch calls again). */
   onAppended?: (chatId: string) => Promise<void>;
+  /** A chat whose file on this device has a fresh session id because the taken-over transcript was placed BESIDE an older file (become-host.ts): `chatOf` names the chat a file belongs to (null: by its name, as always),
+   *  `fileFor` the one file a chat is bound to (null: none). The older file of a bound chat is never read: it is left exactly as it was. */
+  binding?: { chatOf(file: string): string | null; fileFor(chatId: string): string | null };
   /** A chat set aside by "Continue in a new chat" (new-chat.ts): never read again, so nothing more is copied into the frozen chat from its old file. */
   isFrozen?: (chatId: string) => boolean;
 }
@@ -141,7 +144,10 @@ export class ChatFeed {
   /** Look the chat's version up again at the next copy (a takeover just made a child version for it) and copy now. Resolves when done. */
   async rebind(chatId: string): Promise<void> {
     const c = this.#chats.get(chatId);
-    if (c) { c.attached = false; c.seen = null; c.announced = false; this.#dirty.add(chatId); }
+    // a chat now bound to a different file is forgotten and found again at that file (its progress note names the version, so nothing is skipped or repeated)
+    const bound = this.#o.binding?.fileFor(chatId) ?? null;
+    if (c && bound !== null && c.path !== bound) { this.#chats.delete(chatId); for (const [f, id] of [...this.#byPath]) if (id === chatId) this.#byPath.delete(f); await this.scan(); }
+    else if (c) { c.attached = false; c.seen = null; c.announced = false; this.#dirty.add(chatId); }
     else await this.scan();
     await this.runNow();
   }
@@ -210,7 +216,10 @@ export class ChatFeed {
       reportFailure({ what: 'look at a chat file', cause: e, where: 'mesh.chat-feed' }); return;
     }
     if (!st.isFile()) return;                            // a link or anything else is never followed
-    const chatId = `${root.runtime}:${path.basename(file, '.jsonl')}`;
+    const chatId = this.#o.binding?.chatOf(file) ?? `${root.runtime}:${path.basename(file, '.jsonl')}`;
+    // WHY the older file of a bound chat is skipped: this device resumes the chat from the file it was bound to; the older one differs from the chat and must stay untouched and unread
+    const boundTo = this.#o.binding?.fileFor(chatId) ?? null;
+    if (boundTo !== null && boundTo !== file) return;
     let c = this.#chats.get(chatId);
     if (!c) {
       c = { chatId, runtime: root.runtime, path: file, gen: 0, version: null, state: initAdapterState(this.seedsFor(chatId)), attached: false, seen: null, fault: null, missing: false };

@@ -59,7 +59,7 @@ import { listChats, readChatLines, type ChatRow } from './chat-read';
 import { ConfirmedPairs } from './confirmed-pairs';
 import { ControlLog, CONTROL_KINDS } from './control';
 import { HostChange } from './host-change';
-import { becomeHost, type BecomeHostResult } from './become-host';
+import { becomeHost, loadAliases, type BecomeHostResult } from './become-host';
 import { continueInNewChat, loadContinued, type NewChatResult } from './new-chat';
 import { realFs, type Fs } from './store/fsio';
 import { importSinkFromReplicator, mineByChatFromReplicator } from './switchover/import';
@@ -126,7 +126,7 @@ export interface MeshServiceOptions {
   /** TEST SEAM: is a session of this chat open on this device? Default: the app's own answer (`meshHost().sessionIdForChat`). A transcript file is never replaced while it is. */
   chatInUse?: (chat: string) => boolean;
   /** Called after this device took a chat over and the chat's transcript is in the app's folder, ready for the app's own runtime to resume (data only: a screen or the app's session starter listens). Never given chat text. */
-  onHostReady?: (c: { chat: string; file: string; lines: number; version: string; outcome: BecomeHostResult['outcome'] }) => void;
+  onHostReady?: (c: { chat: string; file: string; lines: number; version: string; outcome: BecomeHostResult['outcome']; /** set when the transcript was put BESIDE an older file under this fresh session id: the app resumes that session, the older file is untouched */ beside?: { sessionId: string; keptFile: string } }) => void;
   /** Chat feed: the slow safety scan (default 30 s) and whether folder watchers run (default yes). */
   feedScanMs?: number;
   feedWatch?: boolean;
@@ -319,6 +319,9 @@ export class MeshService {
   readonly #hostResult = new Map<string, BecomeHostResult>();
   readonly #hostWaiting = new Set<string>();
   readonly #hostSettled = new Map<string, string>();
+  /** Chats whose file on this device has a fresh session id (placed BESIDE an older file): chat -> file, and file -> chat. Loaded from `<mesh>/placed` before the feed starts. */
+  readonly #boundFile = new Map<string, string>();
+  readonly #boundChat = new Map<string, string>();
   /** The number of finished replies this device has already summarised, per chat (see `summaryIfHost`). */
   readonly #summarizedReplies = new Map<string, number>();
   /** Chats continued in a new chat (old chat -> the new one): frozen, never read again by the feed. Loaded from `<mesh>/new-chat` before the feed starts. */
@@ -706,15 +709,21 @@ export class MeshService {
     // The chat files flow into the store only after the replicator is running (a version is announced through it).
     if (this.o.chatRoots && this.o.chatRoots.length > 0) {
       // WHY the feed keeps the set id its versions were first derived from (join-sets.ts feedBase): after a join the set id changes, and a derived id that changed with it would give every chat a second version
+      this.#boundFile.clear(); this.#boundChat.clear();
+      for (const a of (await loadAliases(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))).sort((x, y) => x.at - y.at)) { this.#boundFile.set(a.chat, a.dest); }   // (the newest takeover's file wins)
+      for (const [chat, file] of this.#boundFile) this.#boundChat.set(file, chat);
       this.#continued = await loadContinued(this.o.chatFs ?? realFs, path.join(this.dir, 'new-chat'));
       const feedBase = (await readFeedBase(this.dir)) ?? setId;
       await writeFeedBase(this.dir, feedBase);
-      const feed = new ChatFeed({ dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, onChatIngested: (c) => this.recordChat(c), onAppended: (chat) => this.summaryIfHost(chat), hostedVersion: (chat) => this.hostedChild(chat), isFrozen: (chat) => this.#continued.has(chat) });
+      const feed = new ChatFeed({ dir: path.join(this.dir, 'feed'), roots: this.o.chatRoots, setId: feedBase, self: id.deviceId, rep: this.#rep, store, clock: this.#clock, log: this.o.log, scanMs: this.o.feedScanMs, watch: this.o.feedWatch, onChatIngested: (c) => this.recordChat(c), onAppended: (chat) => this.summaryIfHost(chat), binding: { chatOf: (f) => this.#boundChat.get(f) ?? null, fileFor: (c) => this.#boundFile.get(c) ?? null }, hostedVersion: (chat) => this.hostedChild(chat), isFrozen: (chat) => this.#continued.has(chat) });
       this.#feed = feed;
       // WHY not awaited: the first look at a big history must not hold up going online; the feed reports its own failures and the next scan retries.
       this.bg('start copying chat files into the mesh store (the next scan tries again)', feed.start());
       // a "Continue in a new chat" that a kill interrupted is finished now (its journal says where it stopped)
-      for (const [old, c] of this.#continued) if (c.stage === 'begun') this.bg('finish a new chat that was being started (tried again at the next start)', this.continueInNewChat(old).then(() => undefined));
+      for (const [old, c] of this.#continued) if (c.stage === 'begun') this.bg('finish a new chat that was being started (tried again at the next start)', this.continueInNewChat(old).then((r) => {
+        // a copy that can never be finished is taken back by `continueInNewChat` (journal removed): the chat is unfrozen and no new chat is listed; said loudly
+        if (r.outcome === 'refused') { this.#continued.delete(old); reportFailure({ what: `a new chat that was being started could not be made (${r.why}); the old chat is unfrozen and continues as it was`, where: 'mesh.service' }); }
+      }));
     }
   }
 
@@ -738,11 +747,11 @@ export class MeshService {
       this.#continued.set(chat, { newChat: r.newChat, stage: 'placed' });
       // the new chat's file is found like any chat: a new version, this device its host
       await this.#feed?.poke();
-    }
+    } else if (r.why === 'cannot-complete') this.#continued.delete(chat);   // (taken back: unfrozen)
     return r;
   }
   /** Chats that were continued in a new chat: the old one (frozen: listed and readable, never written again from this device's file) and the new one. */
-  continuedChats(): Array<{ chat: string; newChat: string }> { return [...this.#continued].map(([chat, c]) => ({ chat, newChat: c.newChat })); }
+  continuedChats(): Array<{ chat: string; newChat: string }> { return [...this.#continued].filter(([, c]) => c.stage === 'placed').map(([chat, c]) => ({ chat, newChat: c.newChat })); }
   /** "Start this chat over on this device" (owner deck 17, R-3): for each copy of the chat that another device wrote and that is stuck here, set it aside (kept on disk) and fetch a fresh one. What the stuck copy held that
    *  no other device is known to hold stays on this device as an ordinary second version (`leftovers()`). Returns what happened per copy; copies that are not stuck are not touched. */
   async startChatOver(chat: string): Promise<Array<{ version: string; outcome: 'started' | 'refused'; leftover?: string | null; why?: string }>> {
@@ -780,6 +789,12 @@ export class MeshService {
     this.#summarizedReplies.set(chat, sum.replyEnds);
     await ctl.summary(chat, { title: sum.title ?? last?.title ?? null, projectName: sum.cwd, lastLineAt: sum.lastAppendMs ?? this.now(), lines: sum.lines, replyEndLines: sum.replyEnds, model: sum.model });
   }
+  /** Is a session of this chat open on this device? FAILS CLOSED: when the app has not told the mesh how to ask (no app bridge bound), the answer is "yes, in use", so a transcript file is never replaced on a guess. */
+  private chatInUse(chat: string): boolean {
+    if (this.o.chatInUse) return this.o.chatInUse(chat);
+    const app = meshHost();
+    return app === null ? true : app.sessionIdForChat(chat) != null;
+  }
   /** What the last "Continue here" data step answered for a chat (named outcome and, when waiting, why), or null when none ran. */
   hostStatus(chat: string): BecomeHostResult | null { return this.#hostResult.get(chat) ?? null; }
   /** The takeover child this device writes for a chat, if it took the chat over (the chat feed writes the file's lines into it). */
@@ -801,17 +816,21 @@ export class MeshService {
       if (!key) { this.#hostWaiting.delete(chat); return; }
       if (this.#hostSettled.get(chat) === key) return;
       let r: BecomeHostResult;
-      try { r = await becomeHost({ fs: this.o.chatFs ?? realFs, self: this.id.deviceId, hostChange: hc, ctl, rep, store, roots: this.o.chatRoots, inUse: (c) => (this.o.chatInUse ?? ((x) => meshHost()?.sessionIdForChat(x) != null))(c) }, chat); }
+      try { r = await becomeHost({ fs: this.o.chatFs ?? realFs, self: this.id.deviceId, hostChange: hc, ctl, rep, store, roots: this.o.chatRoots, aliasDir: path.join(this.dir, 'placed'), now: () => this.now(), inUse: (c) => this.chatInUse(c) }, chat); }
       catch (cause) { this.#hostWaiting.add(chat); this.#hostResult.set(chat, { outcome: 'waiting', why: `placing the chat failed (${cause instanceof Error ? cause.message.slice(0, 80) : 'error'})` }); reportFailure({ what: 'put a chat taken over here where the app can resume it (tried again shortly)', cause, where: 'mesh.service' }); return; }
       this.#hostResult.set(chat, r);
       if (r.outcome === 'waiting') { this.#hostWaiting.add(chat); this.o.log('host-place-waiting', {}); return; }
       this.#hostWaiting.delete(chat); this.#hostSettled.set(chat, key);
+      if ((r.outcome === 'placed' || r.outcome === 'already-placed') && r.beside) {
+        const old = this.#boundFile.get(chat); if (old) this.#boundChat.delete(old);
+        this.#boundFile.set(chat, r.file); this.#boundChat.set(r.file, chat);
+      }
       if (r.outcome === 'placed') {
         // the feed now writes this device's lines of the chat into the child version (and ingests the placed file, which the child already holds)
         await this.#feed?.rebind(chat);
         const v0 = this.#feed?.versionOf(chat); if (v0) this.#summarizedReplies.set(chat, (await store.summary(await rep.localId(Buffer.from(v0, 'hex')))).replyEnds);   // (the replies the chat already had when it was placed are not this host's to announce)
-        this.o.onHostReady?.({ chat, file: r.file, lines: r.lines, version: r.version, outcome: r.outcome });
-      } else if (r.outcome === 'already-placed') this.o.onHostReady?.({ chat, file: r.file, lines: 0, version: r.version ?? '', outcome: r.outcome });
+        this.o.onHostReady?.({ chat, file: r.file, lines: r.lines, version: r.version, outcome: r.outcome, ...(r.beside ? { beside: r.beside } : {}) });
+      } else if (r.outcome === 'already-placed') { if (r.beside) await this.#feed?.rebind(chat); this.o.onHostReady?.({ chat, file: r.file, lines: 0, version: r.version ?? '', outcome: r.outcome, ...(r.beside ? { beside: r.beside } : {}) }); }
     };
     const p = this.#hostChain.then(run, run);
     this.#hostChain = p.catch(() => undefined); /* benign: p itself is returned to the caller; this copy only keeps one failure from blocking the next */
@@ -1405,6 +1424,8 @@ export class MeshService {
     const out = jn.j.onMessage(bytes);
     // WHY the joiner answers by itself: a device whose set is only itself is not "already paired with others" (design 2.4); the person who typed the code has already said what they want. The offer is still
     // taken through the same step as a person's yes (`joinDecide`: it also says no when this device's own set is taking a join in), so nothing about the merge itself is skipped.
+    // WHY asked again here: the set may have grown since the join began (a companion was added meanwhile); then it is a real set and the person is asked as usual
+    if (this.#soloJoin && jn.j.offer && !this.#soloAgreed && !this.isSetOfOne()) this.#soloJoin = false;
     if (this.#soloJoin && jn.j.offer && !this.#soloAgreed) {
       this.#soloAgreed = true;
       const more = this.joinDecide(true);

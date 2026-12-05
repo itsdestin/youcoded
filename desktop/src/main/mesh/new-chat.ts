@@ -15,7 +15,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { Replicator } from './replicator';
 import type { ChatStore } from './store';
 import type { ChatRootLike } from './transcript-place';
-import { defaultProjectFolder, findChatFile, placeTranscript, readFileLines, rewritingWriter, splitChatId } from './transcript-place';
+import { defaultProjectFolder, findChatFile, placeTranscript, readFileLines, rewritingWriter, RewriteRefused, splitChatId } from './transcript-place';
 import { mkdirDurable, writeFileAtomic, type Fs } from './store/fsio';
 import { scanChain } from './switchover/chainscan';
 
@@ -39,7 +39,7 @@ export interface NewChatDeps {
 }
 export type NewChatResult =
   | { outcome: 'started'; newChat: string; file: string; lines: number; resumed: boolean }
-  | { outcome: 'refused'; why: 'unknown-chat' | 'not-missing-lines' | 'no-folder' | 'bad-chat-id' };
+  | { outcome: 'refused'; why: 'unknown-chat' | 'not-missing-lines' | 'no-folder' | 'bad-chat-id' | 'line-cannot-be-copied' | 'cannot-complete' };
 
 const oldIdOf = (j: Journal): string => j.old.slice(j.old.indexOf(':') + 1);
 const newIdOf = (j: Journal): string => j.newChat.slice(j.newChat.indexOf(':') + 1);
@@ -62,6 +62,25 @@ function parseJournal(raw: Buffer): Journal | null {
     if (j.v !== 1 || typeof j.old !== 'string' || typeof j.newChat !== 'string' || !Number.isSafeInteger(j.lines) || !Number.isSafeInteger(j.bytes) || (j.stage !== 'begun' && j.stage !== 'placed') || typeof j.dest !== 'string') return null;
     return j;
   } catch { return null; /* benign: a damaged journal is treated as absent; the chat is then simply not frozen and the person can ask again (nothing was written under it: the journal is the first step) */ }
+}
+
+/** Read every line the copy would write and let `rewritingWriter` look at each one, writing nothing. Throws `RewriteRefused` (or the source's own error) if any line cannot be copied. */
+async function dryPass(d: NewChatDeps, j: Pick<Journal, 'source' | 'sourceFile' | 'bytes' | 'lines' | 'old' | 'newChat'>, local: Buffer | null): Promise<void> {
+  const rw = rewritingWriter(async () => undefined, oldIdOf(j as Journal), newIdOf(j as Journal));
+  if (j.source === 'file') await readFileLines(j.sourceFile as string, j.bytes, (b) => rw.write(b));
+  else for (let from = 0; from < j.lines; from += BATCH) {
+    const got = await d.store.read(local as Buffer, 0, from, Math.min(j.lines, from + BATCH));
+    if (got === 'evicted') throw new Error('the old chat lines are not on this device (evicted)');
+    await rw.write(Buffer.concat(got));
+  }
+  await rw.end();
+}
+
+/** Take a begun journal back: the chat is unfrozen and no new chat is listed. Used when the copy can never be made. */
+async function rollBack(d: NewChatDeps, j: Journal): Promise<void> {
+  // DESTRUCTIVE-OK(our-own-journal): the journal of a copy that cannot be made; nothing else refers to it, and the old chat was never changed
+  await d.fs.unlink(journalPath(d, j.old));
+  await d.fs.fsyncDir(d.dir);
 }
 
 /** Finish what a journal says is begun (called by the person's action and again at every start). Idempotent. */
@@ -98,7 +117,15 @@ export async function continueInNewChat(d: NewChatDeps, chat: string): Promise<N
   // asked again (or finished after a kill): the one new chat is the same one
   const have = await d.fs.readFile(journalPath(d, chat));
   const prior = have ? parseJournal(have) : null;
-  if (prior) { await carryOut(d, prior); return { outcome: 'started', newChat: prior.newChat, file: prior.dest, lines: prior.lines, resumed: true }; }
+  if (prior) {
+    try { await carryOut(d, prior); }
+    catch (e) {
+      // WHY rolled back: a copy that can never be finished (a line that cannot be copied exactly, a source that shrank) must not leave the old chat frozen and a new chat listed that does not exist
+      if (e instanceof RewriteRefused || (e instanceof Error && /shorter than when the new chat was started/.test(e.message))) { await rollBack(d, prior); return { outcome: 'refused', why: 'cannot-complete' }; }
+      throw e;
+    }
+    return { outcome: 'started', newChat: prior.newChat, file: prior.dest, lines: prior.lines, resumed: true };
+  }
   // the version this device wrote, and whether it is refusing for the named reason
   const mine = d.rep.versions().filter((w) => { const x = d.rep.describe(w); return x?.chatId === chat && x.writer.equals(d.self); });
   if (mine.length === 0) return { outcome: 'refused', why: 'unknown-chat' };
@@ -116,6 +143,9 @@ export async function continueInNewChat(d: NewChatDeps, chat: string): Promise<N
   const folder = file ? nodePath.basename(nodePath.dirname(file)) : defaultProjectFolder(parts.runtime, (await d.store.summary(local)).cwd);
   if (!root || !folder) return { outcome: 'refused', why: 'no-folder' };
   const j: Journal = { v: 1, old: chat, newChat, source, lines, bytes, sourceFile: source === 'file' ? file : null, stage: 'begun', dest: nodePath.join(root.dir, folder, `${np.id}.jsonl`) };
+  // WHY every line is checked BEFORE the journal exists: the journal freezes the old chat. A line that cannot be copied exactly is a refusal by name that changes nothing (no freeze, no journal, no file).
+  try { await dryPass(d, j, local); }
+  catch (e) { if (e instanceof RewriteRefused) return { outcome: 'refused', why: 'line-cannot-be-copied' }; throw e; }
   await mkdirDurable(d.fs, d.dir);
   await writeFileAtomic(d.fs, journalPath(d, chat), Buffer.from(JSON.stringify(j)));
   await carryOut(d, j);
