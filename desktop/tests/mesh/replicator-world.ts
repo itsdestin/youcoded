@@ -97,7 +97,10 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
       const J = Number(process.env.MESH_WORLD_JITTER_MS ?? 0);
       if (J > 0) {
         const c2 = carrier as unknown as Record<string, (...a: unknown[]) => unknown>; const jit = (): Promise<void> => { jitterInflight.n++; return new Promise((r) => setTimeout(() => { jitterInflight.n--; r(); }, Math.floor(Math.random() * J))); };
-        for (const k of ['hold', 'fetchAfter', 'received']) { const f = c2[k].bind(carrier); c2[k] = async (...a: unknown[]): Promise<unknown> => { await jit(); return f(...a); }; }
+        // (holds from one device reach the relay IN ORDER, as sequential sends on one socket do: a random delay per call would let a later part overtake an earlier one, which no relay does)
+        let holdChain: Promise<unknown> = Promise.resolve();
+        { const f = c2.hold.bind(carrier); c2.hold = (...a: unknown[]): Promise<unknown> => { const run = holdChain.then(async () => { await jit(); return f(...a); }); holdChain = run.catch(() => undefined); return run; }; }
+        for (const k of ['fetchAfter', 'received']) { const f = c2[k].bind(carrier); c2[k] = async (...a: unknown[]): Promise<unknown> => { await jit(); return f(...a); }; }
         const op = carrier.onPass.bind(carrier); let chain: Promise<void> = Promise.resolve();
         carrier.onPass = (cb: (g: string, from: string, frame: Buffer) => void): void => { op((g, from, frame) => { chain = chain.then(async () => { await jit(); cb(g, from, frame); }); }); };
       }
