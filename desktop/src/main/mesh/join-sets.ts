@@ -353,7 +353,8 @@ export class SetSwitch {
     const hasRoster = !!(await readFileIfExists(path.join(this.next, 'roster.log')));
     if (hasKeys) return 'prepared';
     // a folder with nothing usable in it is what a kill during its first step leaves
-    if (!hasRoster) return fs.existsSync(this.next) ? 'partial' : 'none';
+    // WHY async stat: a synchronous existence check would block the main thread (tests/main-blocking-calls.test.ts)
+    if (!hasRoster) return (await pathExists(this.next)) ? 'partial' : 'none';
     const r = new RosterStore(this.next, this.o.now);
     await r.load();
     if (r.size === 0) return 'partial';
@@ -485,7 +486,12 @@ export async function writeFeedBase(dir: string, setId: Buffer): Promise<void> {
 }
 /** True when chats were ever copied on this device (so a base is needed). */
 export async function chatsEverCopied(dir: string): Promise<boolean> {
-  return fs.existsSync(path.join(dir, 'store'));
+  return pathExists(path.join(dir, 'store'));
+}
+/** Existence check that never blocks the main thread. Only "not there" counts as absent; any other failure is thrown, not hidden. */
+async function pathExists(p: string): Promise<boolean> {
+  try { await fs.promises.stat(p); return true; }
+  catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false; throw e; }
 }
 
 // ---------------------------------------------------------------- removals that must not be lost by the move

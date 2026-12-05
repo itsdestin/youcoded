@@ -50,12 +50,15 @@ describe('t1 / t5: a compromised member cannot move the others into a set of its
     const q = W.get('C').pendingMove()!;
     expect(q.fromName).toBe('B');
     expect(q.unseen.map((d) => d.name).sort()).toEqual(['Z0', 'Z1']);
-    await sleep(1500); // settle: nothing moves without a yes
+    // settle: nothing moves without a yes (a NEGATIVE assertion follows)
+    await sleep(1500);
     expect(await W.setIdOf('C')).toBe(before); expect(await W.setIdOf('A')).toBe(before);
     await W.get('C').decideMove(false);
+    // WHY: the question going away is the signal that the "no" was handled; the set id is then checked after a settle
+    await until(() => W.get('C').pendingMove() === null, 'the question is answered', 20_000);
+    // settle: a "no" moves nothing
     await sleep(500);
     expect(await W.setIdOf('C')).toBe(before);
-    expect(W.get('C').pendingMove()).toBeNull();
   }, 120_000);
 });
 
@@ -79,7 +82,9 @@ describe('t3: retiring the joining laptop later hides nobody else\'s chats', () 
     await until(async () => (await holds('A', S3)) === 1, 'A holds C\'s chat', 60_000);
     await W.get('A').removeDevice(W.deviceId('B'));
     await sleep(2000);
-    await W.stop('A'); await W.boot('A'); await W.ready('A'); await sleep(2000);
+    await W.stop('A'); await W.boot('A'); await W.ready('A');
+    // WHY a wait on the state itself: after the restart the chat list is rebuilt from disk, which takes longer on a busy machine than any fixed sleep
+    await until(async () => (await holds('A', S3)) === 1, 'A holds C\'s chat again after the restart', 60_000);
     expect(await holds('A', S3)).toBe(1); // C was never removed: its chat is still there, with its version
     expect(W.get('A').status().activeDevices).toContain(W.deviceId('C'));
     fs.writeFileSync(chatPath(W.devs.get('C')!.claudeDir, S4), Buffer.concat(exchange(1, S4)));

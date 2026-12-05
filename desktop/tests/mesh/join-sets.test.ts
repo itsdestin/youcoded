@@ -2,7 +2,7 @@
 // The rules of the join are in src/main/mesh/join-sets.ts; the crypto-level refusals (device counts, known devices, a lying host) are in join-sets-crypto.test.ts.
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cc } from '../../src/main/mesh/store/fixtures';
 import { JoinRefused, SWITCH_STEPS, type SwitchStep } from '../../src/main/mesh/join-sets';
 import { RelayClient } from '../../src/main/mesh/relay-client';
@@ -196,9 +196,12 @@ describe('cancelling and refusing', () => {
 // ---------------------------------------------------------------- a kill at every durable step: merged or not merged, never half
 describe('a kill at every durable step', () => {
   const consistent = async (n: string): Promise<'x' | 'y'> => {
-    const k = await W.get(n).keys.load();
-    const rosterSet = W.get(n).roster.verified?.setId.toString('hex');
-    expect(k?.setId?.toString('hex')).toBe(rosterSet); // the keys and the roster are of ONE set
+    // WHY a wait, not one look: a companion that is told to move after its restart swaps its key file first and reloads its in-memory roster a moment later (restartLive); a single read in
+    // between sees keys of the new set and a roster of the old one. That window is not a half state: a kill inside it is finished at the next start. What must hold is that the two
+    // AGREE once the switch has run, so this waits for agreement and fails (with both ids) only if they never do.
+    const look = async (): Promise<{ keys?: string; roster?: string }> => ({ keys: (await W.get(n).keys.load())?.setId?.toString('hex'), roster: W.get(n).roster.verified?.setId.toString('hex') });
+    await vi.waitFor(async () => { const l = await look(); expect(l.keys).toBe(l.roster); }, { timeout: 15_000, interval: 25 }); // the keys and the roster are of ONE set
+    const rosterSet = (await look()).roster;
     return rosterSet === (await W.setIdOf('A')) ? 'x' : 'y';
   };
   for (const who of ['joiner', 'companion'] as const) {

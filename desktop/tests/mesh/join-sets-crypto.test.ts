@@ -233,7 +233,7 @@ describe('planning the merged roster', () => {
   });
 });
 
-describe('KIDNAP: a companion acts on a moved entry only when the host set\'s own evidence is there (review finding 1, t1)', () => {
+describe('KIDNAP: a companion acts on a moved entry only when the host set\'s own evidence is there', () => {
   it('a genuine, evidenced entry is an invitation naming who moved it, the set, and the devices this companion has never seen', () => {
     const w = join(); const C = w.Y.ids[2];
     const verdict = classifyMoved({ entry: w.moved, me: C, v: w.v });
@@ -314,7 +314,7 @@ describe('KIDNAP: a companion acts on a moved entry only when the host set\'s ow
   });
 });
 
-describe('LATE COMPANION: only the declared list is ever brought (review finding 2, t6 / t8b)', () => {
+describe('LATE COMPANION: only the declared list is ever brought', () => {
   it('a device admitted to the old set after the declaration is not in the list: the plan still moves exactly the declared devices, and the late device is told it was left behind by name', () => {
     const Y = makeSet(3, 'Y'); // J = Y1, declared = Y.log ; then Y2 admits a late device
     const late = generateIdentity();
@@ -345,7 +345,7 @@ describe('LATE COMPANION: only the declared list is ever brought (review finding
   });
 });
 
-describe('NO SECRET BEFORE A YES (review finding 4, t8a)', () => {
+describe('NO SECRET BEFORE A YES', () => {
   it('the moved entry carries no secret at all; the welcome is a different entry, sealed to the companion alone, built only after its accept entry', () => {
     const w = join(); const C = w.Y.ids[2];
     const body = w.moved.body as { [k: string]: unknown };
@@ -366,7 +366,7 @@ describe('NO SECRET BEFORE A YES (review finding 4, t8a)', () => {
   });
 });
 
-describe('JOINER REMOVED LATER: the absorbed set ids stay good (review finding 3, t3)', () => {
+describe('JOINER REMOVED LATER: the absorbed set ids stay good', () => {
   it('a merge entry stays effective when its signer is removed afterwards, and a merge a member makes up changes no id anybody could claim', () => {
     const X = makeSet(3, 'X'); const J = X.ids[2]; const real = [Buffer.alloc(32, 5)];
     const e = makeMergeEntry(J, real, seenForNextEntry(X.log, J.deviceId), 50);
@@ -376,7 +376,7 @@ describe('JOINER REMOVED LATER: the absorbed set ids stay good (review finding 3
   });
 });
 
-describe('what a companion removed in the old set can and cannot do (finding 7, t2/t11)', () => {
+describe('what a companion removed in the old set can and cannot do', () => {
   it('a removal a device signed in its old set is repeated in the new set by that device', () => {
     const w = join(); const C = w.Y.ids[2]; const D = w.Y.ids[0];
     const rm = makeRemoveEntry(D, C.deviceId, seenForNextEntry(w.Y.log, D.deviceId), 75);
@@ -386,7 +386,7 @@ describe('what a companion removed in the old set can and cannot do (finding 7, 
   });
 });
 
-describe('the prompt shows only what this device itself knows (re-review F2/F3)', () => {
+describe('the prompt shows only what this device itself knows', () => {
   it('a destination made only of devices this device already knows is refused (F2: "all known" would show nothing to read)', () => {
     const Y = makeSet(3, 'Y'); const J = Y.ids[1];
     const hostOwn = generateIdentity();
