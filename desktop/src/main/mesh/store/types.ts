@@ -60,6 +60,8 @@ export interface Head {
   conversationHash: string;
   /** Lines whose bodies were evicted (chain values are always kept). */
   evictedLines: number;
+  /** Bytes of line bodies this version holds on disk right now plus the evicted ones' (the whole body size). The storage policy refuses to let go a chat it could not fetch back in bounded memory. */
+  bodyBytes: number;
   /**
    * Which classifier (and reply-end option) produced the conversation chain and reply ends (M5). Two heads
    * are comparable on `conversationHash` only when their stamps are equal.

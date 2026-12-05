@@ -47,7 +47,7 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
   const logs: string[] = [];
 
   /** Start (or restart, same folders) one device's service. */
-  async function boot(n: string): Promise<SDev> {
+  async function boot(n: string, extra: Partial<ConstructorParameters<typeof MeshService>[0]> = {}): Promise<SDev> {
     const dir = dirs[n];
     const claudeDir = path.join(dir, 'home', '.claude', 'projects');
     const nativeDir = path.join(dir, 'home', '.youcoded', 'sessions');
@@ -60,6 +60,7 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
       ...(o.files ? { files: { env: { YOUCODED_MESH_FILES: '1' } } } : {}),
       ...(o.direct ? { direct: { env: { YOUCODED_MESH_DIRECT: '1' }, allowLoopback: true, bindHosts: ['127.0.0.1'] } } : {}),
       ...(o.sweepEveryMs !== undefined ? { storageSweepEveryMs: o.sweepEveryMs } : {}),
+      ...extra,
       genTakeoverMs: 150, headsEveryMs: o.headsEveryMs ?? 5_000, removeWaitMs: 200,
     });
     await svc.start();

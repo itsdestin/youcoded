@@ -20,7 +20,7 @@ import { FrameReject, FrameWait } from '../link';
 import { ackBodyOf, ackMessage, headMessage, KIND_ACK, KIND_NAK, KIND_WANT, nakBodyOf, wantBodyOf, type LinesBody, type NakWhy } from './wire';
 import { UNKNOWN_SPAN } from './signed-heads';
 import { repairFrom, vouchLines, type PeerInfo, type RepCtx, noteFailure } from './ctx';
-import { checkRepair, retireAndRecopy, scrubAll } from './repair';
+import { checkRepair, onCorruptRead, retireAndRecopy, scrubAll } from './repair';
 import { DISK_FULL_BACKOFF_MS, REASSEMBLY_IDLE_MS } from './budget';
 
 const REASSEMBLY_STALE_MS = 60_000;
@@ -36,6 +36,20 @@ export async function sendAck(ctx: RepCtx, peer: PeerInfo, wire: Buffer, local: 
   if (!desc) return;
   const h = await ctx.store.head(local);
   const v = await vouchLines(ctx, wire, local, desc, h);
+  // WHY a solicit (round > 0) re-reads this copy's BYTES first (storage review F1): an ack says "I hold these lines" and another device may let go its own good copy on that word. The chain values alone do not prove the
+  // bytes are readable: a silently rotted byte keeps its chain value. A copy that fails the check answers 0 lines (said by name in the counters), and goes through the normal damage path (scrub, refill from a peer).
+  if (round > 0 && v.lines > 0) {
+    const vr = await ctx.store.verify(local);
+    if (!vr.ok) {
+      ctx.bump('solicit-answered-damaged');
+      await onCorruptRead(ctx, wire, local);
+      const seed = await ctx.store.hashAt(local, 0, 0);
+      if (seed === null) return;
+      const raw0 = unhex(seed);
+      ctx.sendLive(KIND_ACK, ackBodyOf({ version: wire, lines: 0, hash: raw0, round, sig: ctx.crypto.sign(ackMessage(ctx.crypto.self, wire, 0, raw0, round)) }), peer.id);
+      return;
+    }
+  }
   const hash = v.lines === h.lines ? h.hash : await ctx.store.hashAt(local, 0, v.lines);
   if (hash === null) return;
   const raw = unhex(hash);

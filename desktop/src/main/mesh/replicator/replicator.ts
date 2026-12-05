@@ -1264,11 +1264,13 @@ export class Replicator {
     return out;
   }
   /** Ask every peer to confirm what it holds of `wire` (each answers with a signed ack of its head when it is level with me). Answers arrive through the normal ack path. */
-  async solicitAcks(wire: Buffer): Promise<void> {
+  async solicitAcks(wire: Buffer): Promise<number> {
     // one round for all peers: the same number goes to each, and an answer is credited only when it names it
     // a random 48-bit round per solicit: it needs no persistence, so a round can never repeat across a restart or a folder rollback (review 3, finding 9)
     const round = randomBytes(6).readUIntBE(0, 6) + 1;
     for (const p of this.#ctx.peers.values()) await this.want(wire, p, { solicit: true, round });
+    // WHY the round is returned (storage review F2): a caller that decides something irreversible accepts only an answer that names EXACTLY this round, never one that merely arrived in time
+    return round;
   }
   /** Seam S9 (design): are the bodies of this version readable here? (Bringing them back is `fetchBodies`.) */
   async ensureBody(wire: Buffer): Promise<'present' | 'evicted'> {
@@ -1291,10 +1293,12 @@ export class Replicator {
   }
   /** STORAGE POLICY seam 3: bring back the bodies this device let go of. Asks the devices that last said they hold the chat, one after another (the writer first), each for up to `perPeerMs`; resolves
    *  'restored' once the store holds every line again, 'present' when nothing was let go, 'unreachable' when no device that holds it answered (the caller names who holds it). Nothing else ever asks for let-go lines. */
-  async fetchBodies(wire: Buffer, o: { perPeerMs?: number } = {}): Promise<'present' | 'restored' | 'unreachable'> {
+  async fetchBodies(wire: Buffer, o: { perPeerMs?: number; maxBytes?: number } = {}): Promise<'present' | 'restored' | 'unreachable' | 'too-big'> {
     const v = await this.localOf(wire); if (!v) throw new Error('unknown version');
     const head = await this.#o.store.head(v.local);
     if (head.evictedLines === 0) return 'present';
+    // WHY a cap (storage review): the let-go part is held in memory until the store takes it in one call; above the cap this refuses by name instead of risking the main process
+    if (o.maxBytes !== undefined && head.bodyBytes > o.maxBytes) return 'too-big';
     const ctx = this.#ctx; const run = ctx.runOf(wire);
     const r = run.restore ?? (run.restore = { lines: [], done: false });
     const perPeer = o.perPeerMs ?? 20_000; const wk = wire.toString('hex'); const tried = new Set<string>();
