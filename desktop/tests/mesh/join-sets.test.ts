@@ -195,12 +195,15 @@ describe('cancelling and refusing', () => {
 
 // ---------------------------------------------------------------- a kill at every durable step: merged or not merged, never half
 describe('a kill at every durable step', () => {
-  const consistent = async (n: string): Promise<'x' | 'y'> => {
-    // WHY a wait, not one look: a companion that is told to move after its restart swaps its key file first and reloads its in-memory roster a moment later (restartLive); a single read in
-    // between sees keys of the new set and a roster of the old one. That window is not a half state: a kill inside it is finished at the next start. What must hold is that the two
-    // AGREE once the switch has run, so this waits for agreement and fails (with both ids) only if they never do.
+  // The two files that say which set a device is in (the key file on disk, the roster in memory) must always be of ONE set.
+  // WHY two ways to look: after a kill at or after "keys-committed", the restart FINISHES the switch inside start() (join-flow recoverFiles, before the roster is read), so the very first look after start() must
+  // already agree: no waiting, or a window where the keys are the new set's and the roster the old one's would pass unnoticed. A kill BEFORE the commit leaves a prepared switch that start() finishes in the
+  // background (resumePrepared, then restartLive swaps the key file first and reloads the roster a moment later); that short window is not a half state, so there the test waits (up to 15 s) for the two to agree
+  // and fails, with both ids, only if they never do.
+  const consistent = async (n: string, how: 'at-once' | 'wait'): Promise<'x' | 'y'> => {
     const look = async (): Promise<{ keys?: string; roster?: string }> => ({ keys: (await W.get(n).keys.load())?.setId?.toString('hex'), roster: W.get(n).roster.verified?.setId.toString('hex') });
-    await vi.waitFor(async () => { const l = await look(); expect(l.keys).toBe(l.roster); }, { timeout: 15_000, interval: 25 }); // the keys and the roster are of ONE set
+    if (how === 'at-once') { const l = await look(); expect(l.keys, 'the key file and the roster are of ONE set on the first look after the restart').toBe(l.roster); }
+    else await vi.waitFor(async () => { const l = await look(); expect(l.keys).toBe(l.roster); }, { timeout: 15_000, interval: 25 });
     const rosterSet = (await look()).roster;
     return rosterSet === (await W.setIdOf('A')) ? 'x' : 'y';
   };
@@ -222,7 +225,8 @@ describe('a kill at every durable step', () => {
         await W.stop(victim); // the process is gone; its files stay as the kill left them
         dead = false;
         await W.boot(victim, { joinCrash: undefined });
-        await until(async () => (await consistent(victim)) !== undefined, 'consistent after restart', 20_000);
+        const finishedAtStart = SWITCH_STEPS.indexOf(step) >= SWITCH_STEPS.indexOf('keys-committed');
+        await consistent(victim, finishedAtStart ? 'at-once' : 'wait');
         // after every kill the device is in ONE set, and the sets' other members agree: it either completes the merge by itself, or (a kill before the merge was decided) merges when told again
         const preparedBefore = SWITCH_STEPS.indexOf(step) >= SWITCH_STEPS.indexOf('next-keys-written');
         if (preparedBefore || who === 'companion') {
@@ -232,7 +236,7 @@ describe('a kill at every durable step', () => {
           await W.note(victim, 'after the kill'); await W.allHeard(['A', 'B', 'C'], { [victim]: 'after the kill' }, 60_000);
           void other;
         } else {
-          expect(await consistent(victim)).toBe('y'); // not merged: still in its own set, whole
+          expect(await consistent(victim, 'wait')).toBe('y'); // not merged: still in its own set, whole
           expect(fs.existsSync(path.join(W.devs.get(victim)!.dir, 'mesh', 'next'))).toBe(false);
           await W.pair('A', 'B'); // the join can simply be done again
           await W.settle(['A', 'B', 'C'], 60_000);
