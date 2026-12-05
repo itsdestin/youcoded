@@ -42,10 +42,10 @@ const TAKEOVER_REASONS = ['chip', 'host-offline', 'host-removed', 'no-connection
 type TakeoverReason = (typeof TAKEOVER_REASONS)[number];
 /** Which of the two tails one device can owe for one takeover (design 5.4 rule 10c). */
 type ReleaseRole = 'self' | 'parent';
-/** The copy's conversation chain (user/assistant lines only) at the moment of the claim: `lines` = how many conversation lines, `hash` = the chain value after them. */
-export interface ConvHead { lines: number; hash: string }
-/** WHY `conv` is optional: claims written before combining existed, and claims of a copy whose conversation chain was not trustworthy (stale), carry none; they are compared by the raw chain as before. */
-export interface ClaimBody { kind: 'claim'; host: string; ranHere: string | null; head: Head; conv?: ConvHead }
+/** The copy's COMBINE chain at the moment of the claim (combine-chain.ts): `rule` = which counting rule made it, `lines` = how many lines counted, `hash` = the chain value after them. */
+export interface CombineHead { rule: number; lines: number; hash: string }
+/** WHY `combine` is optional: claims written before combining existed, and claims of a copy that could not be read in full, carry none; they are compared by the raw chain as before. decide ignores a `combine` whose `rule` is not the current one. */
+export interface ClaimBody { kind: 'claim'; host: string; ranHere: string | null; head: Head; combine?: CombineHead }
 export interface SummaryBody { kind: 'summary'; title: string | null; projectId: string | null; projectName: string | null; lastLineAt: number; lines: number; replyEndLines: number; model: string | null }
 export interface RenamedBody { kind: 'renamed'; title: string }
 export interface FlagBody { kind: 'flag'; name: string; on: boolean }
@@ -55,8 +55,8 @@ export interface TakeoverBody { kind: 'takeover'; parent: string[]; to: string; 
 /** The old host (or whoever speaks for it) says how long its tail beyond a takeover's point is (rule 10). `owner` is whose lines these are; `onBehalfOf` is kept only as the design's name for owner != author. */
 export interface ReleasedBody { kind: 'released'; takeover: string; role: ReleaseRole; owner: string; segment: number; tailLines: number; tailHash: string; lastReplyEndInTail: number | null }
 /** "a and b are host entries neither of which names the other as parent: is one a prefix of the other?" (rule 5). */
-/** WHY `basis`: absent = the two heads' RAW chains were compared (the original rule). 'conversation' = their `conv` heads were compared, so extra bookkeeping lines on either side never count as a difference (design 5.4 rule 5, 5.1 combining). Only two claims that both carry `conv` can be related this way. */
-export interface RelationBody { kind: 'relation'; a: string; b: string; prefix: boolean; basis?: 'conversation' }
+/** WHY `basis`: absent = the two heads' RAW chains were compared (the original rule). 'combine' = their `combine` heads were compared (design 5.4 rule 5, 5.1 combining), so invisible bookkeeping lines never count as a difference. Only two claims that both carry a current `combine` can be related this way, and only the host of the longer one may write it (decide.ts). */
+export interface RelationBody { kind: 'relation'; a: string; b: string; prefix: boolean; basis?: 'combine' }
 /** Never written by any rule (design 6.2 note); read strictly so a later build can give it a role. decide ignores it. */
 interface VersionBody { kind: 'version'; from: string; atLines: number; deliberate: boolean; splitBy: string[] }
 export interface BoundBody { kind: 'bound'; runtimeSessionId: string }
@@ -87,7 +87,7 @@ const readHead = (v: unknown, what: string): Head => {
   onlyKeys(m, ['segment', 'lines', 'hash'], what);
   return { segment: asUint(m.segment, 'segment', 1 << 20), lines: asUint(m.lines, 'lines'), hash: hex(asBytes(m.hash, 'hash', 32)) };
 };
-const readConv = (v: unknown): ConvHead => { const m = asMap(v, 'conv'); onlyKeys(m, ['lines', 'hash'], 'conv'); return { lines: asUint(m.lines, 'lines'), hash: hex(asBytes(m.hash, 'hash', 32)) }; };
+const readCombine = (v: unknown): CombineHead => { const m = asMap(v, 'combine'); onlyKeys(m, ['rule', 'lines', 'hash'], 'combine'); return { rule: asUint(m.rule, 'rule', 1 << 20), lines: asUint(m.lines, 'lines'), hash: hex(asBytes(m.hash, 'hash', 32)) }; };
 const headValue = (h: Head): CborValue => ({ segment: h.segment, lines: h.lines, hash: Buffer.from(h.hash, 'hex') });
 const id32 = (v: unknown, what: string): string => hex(asBytes(v, what, 32));
 const idList = (v: unknown, what: string, max: number): string[] => asArray(v, what, max).map((x) => id32(x, what));
@@ -98,9 +98,9 @@ const MAX_RUNTIME_ID = 128;
 /** Strict readers, one per kind. A reader returns the cleaned body or throws MeshCryptoError('malformed'). */
 const KIND_READERS: Record<string, (body: unknown) => ParsedBody> = {
   [KIND_CLAIM]: (b) => {
-    const m = asMap(b, 'claim'); onlyKeys(m, ['host', 'ranHere', 'head', 'conv'], 'claim');
+    const m = asMap(b, 'claim'); onlyKeys(m, ['host', 'ranHere', 'head', 'combine'], 'claim');
     const out: ClaimBody = { kind: 'claim', host: hex(asBytes(m.host, 'host', 16)), ranHere: m.ranHere === null ? null : hex(asBytes(m.ranHere, 'ranHere', 16)), head: readHead(m.head, 'head') };
-    if (m.conv !== undefined) out.conv = readConv(m.conv);
+    if (m.combine !== undefined) out.combine = readCombine(m.combine);
     return out;
   },
   [KIND_SUMMARY]: (b) => {
@@ -146,8 +146,8 @@ const KIND_READERS: Record<string, (body: unknown) => ParsedBody> = {
     if (a === bb) throw new MeshCryptoError('malformed', 'relation: a == b');
     if (typeof m.prefix !== 'boolean') throw new MeshCryptoError('malformed', 'relation prefix');
     if (m.basis === undefined) return { kind: 'relation', a, b: bb, prefix: m.prefix };
-    if (m.basis !== 'conversation') throw new MeshCryptoError('malformed', 'relation basis');
-    return { kind: 'relation', a, b: bb, prefix: m.prefix, basis: 'conversation' };
+    if (m.basis !== 'combine') throw new MeshCryptoError('malformed', 'relation basis');
+    return { kind: 'relation', a, b: bb, prefix: m.prefix, basis: 'combine' };
   },
   [KIND_VERSION]: (b) => {
     const m = asMap(b, 'version'); onlyKeys(m, ['from', 'atLines', 'deliberate', 'splitBy'], 'version');
@@ -169,14 +169,14 @@ function readBody(kind: string, body: unknown): ParsedBody | null {
 
 // ---- building bodies (the shapes the readers above accept) ----
 export type NewEntry =
-  | { kind: 'claim'; host: Buffer; ranHere?: Buffer | null; head: Head; conv?: ConvHead }
+  | { kind: 'claim'; host: Buffer; ranHere?: Buffer | null; head: Head; combine?: CombineHead }
   | { kind: 'summary'; title?: string | null; projectId?: string | null; projectName?: string | null; lastLineAt: number; lines: number; replyEndLines?: number; model?: string | null }
   | { kind: 'renamed'; title: string }
   | { kind: 'flag'; name: string; on: boolean }
   | { kind: 'segment'; segment: number; previousHead?: Head | null }
   | { kind: 'takeover'; parent: string[]; to: Buffer; segment: number; atLines: number; atHash: string; knowing?: boolean; reason: TakeoverReason }
   | { kind: 'released'; takeover: string; role: ReleaseRole; owner: Buffer; segment?: number; tailLines: number; tailHash: string; lastReplyEndInTail: number | null }
-  | { kind: 'relation'; a: string; b: string; prefix: boolean; basis?: 'conversation' }
+  | { kind: 'relation'; a: string; b: string; prefix: boolean; basis?: 'combine' }
   | { kind: 'version'; from: string; atLines: number; deliberate: boolean; splitBy?: string[] }
   | { kind: 'bound'; runtimeSessionId: string }
   | { kind: 'talk-only'; on: boolean; version?: string | null }
@@ -187,8 +187,8 @@ const bytes32 = (h: string): Buffer => Buffer.from(h, 'hex');
 
 function bodyValue(n: NewEntry): CborValue {
   switch (n.kind) {
-    // WHY `conv` and `basis` are added only when present: every entry written without them keeps the exact bytes (and id) it always had
-    case 'claim': return { host: n.host, ranHere: n.ranHere ?? null, head: headValue(n.head), ...(n.conv ? { conv: { lines: n.conv.lines, hash: Buffer.from(n.conv.hash, 'hex') } } : {}) };
+    // WHY `combine` and `basis` are added only when present: every entry written without them keeps the exact bytes (and id) it always had
+    case 'claim': return { host: n.host, ranHere: n.ranHere ?? null, head: headValue(n.head), ...(n.combine ? { combine: { rule: n.combine.rule, lines: n.combine.lines, hash: Buffer.from(n.combine.hash, 'hex') } } : {}) };
     case 'summary': return { title: n.title ? cleanText(n.title, MAX_TITLE) || null : null, projectId: n.projectId ?? null, projectName: n.projectName ? cleanText(n.projectName, MAX_NAME) || null : null, lastLineAt: n.lastLineAt, lines: n.lines, replyEndLines: n.replyEndLines ?? 0, model: n.model ? cleanText(n.model, MAX_MODEL) || null : null };
     case 'renamed': return { title: cleanText(n.title, MAX_TITLE) };
     case 'flag': return { name: n.name, on: n.on };

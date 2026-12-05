@@ -6,7 +6,8 @@ import { identityFromSecrets, type DeviceIdentity } from '../crypto/identity';
 import { RosterVerifier, makeAddEntry, makeGenesisEntry, encodeEntry, seenForNextEntry, type SignedEntry } from '../crypto/roster';
 import { makeEntry, readStored, type NewEntry } from './entries';
 import { decide, type Decision, type DecisionTools } from './decide';
-import { planRelation, relatedPairs, convHeadOf } from './combine';
+import { planRelation, relatedPairs } from './combine';
+import { COMBINE_RULE } from './combine-chain';
 import { rosterView } from './roster-view';
 import type { ParsedEntry } from './fold';
 
@@ -45,7 +46,7 @@ class Log {
 
 const claimOf = (c: Copy, o: { ran?: boolean; withConv?: boolean } = {}): NewEntry => ({
   kind: 'claim', host: c.dev.deviceId, ranHere: o.ran ? c.dev.deviceId : null, head: rawHead(c),
-  ...(o.withConv === false ? {} : { conv: convHeadOf({ conversationLines: c.conv.length, conversationHash: convAt(c, c.conv.length) as string, conversationChainStale: false }) }),
+  ...(o.withConv === false ? {} : { combine: { rule: COMBINE_RULE, lines: c.conv.length, hash: convAt(c, c.conv.length) as string } }),
 });
 
 /** Every device runs the relation duty until nothing more is written (what HostChange.relations does in the service). Returns how many relations were written. */
@@ -62,7 +63,7 @@ async function settle(l: Log, copies: Copy[], r: ReturnType<typeof roster>): Pro
       const cands = [...mv.candidates].sort();
       for (let i = 0; i < cands.length; i++) for (let j = i + 1; j < cands.length; j++) {
         if (have.has([cands[i], cands[j]].join('|'))) continue;
-        const plan = await planRelation(byId.get(cands[i]) as ParsedEntry, byId.get(cands[j]) as ParsedEntry, hexId(c.dev), async (n) => convAt(c, n));
+        const plan = await planRelation(byId.get(cands[i]) as ParsedEntry, byId.get(cands[j]) as ParsedEntry, hexId(c.dev), async (ns) => ns.map((n) => convAt(c, n)));
         if (plan.kind !== 'write') continue;
         l.mk(c.dev, { kind: 'relation', ...plan.relation }); wrote = true; written++;
         have.add([cands[i], cands[j]].join('|'));
@@ -125,28 +126,27 @@ describe('combining copies of one chat that two devices both hold', () => {
     const l = new Log(); const a: Copy = { dev: A, conv: lines(5), noise: 0 }; const b: Copy = { dev: B, conv: lines(2), noise: 0 };
     const ca = l.mk(A, claimOf(a), []); const cb = l.mk(B, claimOf(b), []);
     expect(decide(CHAT, l.all, r).versions[CHAT].pending).toBe(true);
-    expect((await planRelation(ca, cb, hexId(B), async (n) => convAt(b, n))).kind).toBe('not-mine');   // the shorter copy's device does not speak
-    expect((await planRelation(ca, cb, hexId(A), async (n) => convAt(a, n))).kind).toBe('write');
+    expect((await planRelation(ca, cb, hexId(B), async (ns) => ns.map((n) => convAt(b, n)))).kind).toBe('not-mine');   // the shorter copy's device does not speak
+    expect((await planRelation(ca, cb, hexId(A), async (ns) => ns.map((n) => convAt(a, n)))).kind).toBe('write');
   });
   it('a device only signs what it verified: its own copy rolled back, stale or missing means it writes nothing', async () => {
     const a: Copy = { dev: A, conv: lines(5), noise: 0 }; const b: Copy = { dev: B, conv: lines(2), noise: 0 };
     const l = new Log(); const ca = l.mk(A, claimOf(a), []); const cb = l.mk(B, claimOf(b), []);
     expect(await planRelation(ca, cb, hexId(A), async () => null)).toEqual({ kind: 'cannot-verify', why: 'no-own-copy' });
     const rolled: Copy = { dev: A, conv: ['zzz', ...lines(4)], noise: 0 };   // this device's copy no longer matches what its claim said
-    expect(await planRelation(ca, cb, hexId(A), async (n) => convAt(rolled, n))).toEqual({ kind: 'cannot-verify', why: 'own-copy-differs' });
-    expect(convHeadOf({ conversationLines: 3, conversationHash: 'x', conversationChainStale: true })).toBeUndefined();   // a stale chain puts no `conv` on a claim
+    expect(await planRelation(ca, cb, hexId(A), async (ns) => ns.map((n) => convAt(rolled, n)))).toEqual({ kind: 'cannot-verify', why: 'own-copy-differs' });
   });
   it('claims without a conversation head (older or stale) are left to the raw-chain rule, and a conversation relation naming them is ignored', async () => {
     const a: Copy = { dev: A, conv: lines(3), noise: 0 }; const b: Copy = { dev: B, conv: lines(3), noise: 0 };
     const l = new Log(); const ca = l.mk(A, claimOf(a, { withConv: false }), []); const cb = l.mk(B, claimOf(b), []);
-    expect((await planRelation(ca, cb, hexId(A), async (n) => convAt(a, n))).kind).toBe('raw');
-    l.mk(B, { kind: 'relation', a: ca.idHex, b: cb.idHex, prefix: true, basis: 'conversation' });   // hostile: cannot order a copy that has no conversation head
+    expect((await planRelation(ca, cb, hexId(A), async (ns) => ns.map((n) => convAt(a, n)))).kind).toBe('raw');
+    l.mk(B, { kind: 'relation', a: ca.idHex, b: cb.idHex, prefix: true, basis: 'combine' });   // hostile: cannot order a copy that has no conversation head
     expect(decide(CHAT, l.all, r).versions[CHAT].pending).toBe(true);
   });
   it('a lying relation cannot make the chat appear settled in a way other devices disagree on: two relations for one pair, the lower id wins on every device', async () => {
     const a: Copy = { dev: A, conv: lines(3), noise: 0 }; const b: Copy = { dev: B, conv: lines(3), noise: 1 };
     const l = new Log(); const ca = l.mk(A, claimOf(a), []); const cb = l.mk(B, claimOf(b), []);
-    l.mk(A, { kind: 'relation', a: ca.idHex, b: cb.idHex, prefix: true, basis: 'conversation' }, [ca, cb]); l.mk(B, { kind: 'relation', a: ca.idHex, b: cb.idHex, prefix: false, basis: 'conversation' }, [ca, cb]);
+    l.mk(A, { kind: 'relation', a: ca.idHex, b: cb.idHex, prefix: true, basis: 'combine' }, [ca, cb]); l.mk(B, { kind: 'relation', a: ca.idHex, b: cb.idHex, prefix: false, basis: 'combine' }, [ca, cb]);
     const ref = summary(decide(CHAT, l.all, r));
     for (let s = 0; s < 20; s++) expect(summary(decide(CHAT, shuffled([...l.all, ...l.all], s), r))).toBe(ref);
   });
@@ -209,11 +209,10 @@ describe('fuzz: 2-5 devices hold random prefixes and divergences of the same cha
       }
     }
   }, 600_000);
-  it('the harness can fail: with the raw rule alone (no conversation relations) identical-but-noisy copies are wrongly two versions', async () => {
+  it('the harness can fail: a RAW relation for two claims that both carry a combine head is ignored (the chat stays `checking`, never absorbed)', async () => {
     const a: Copy = { dev: DEVS[0], conv: lines(4), noise: 0 }; const b: Copy = { dev: DEVS[1], conv: lines(4), noise: 3 };
     const r = roster(DEVS); const l = new Log(); const ca = l.mk(a.dev, claimOf(a), []); const cb = l.mk(b.dev, claimOf(b), []);
-    // the OLD duty: compare raw heads (they differ because of the bookkeeping lines)
-    l.mk(b.dev, { kind: 'relation', a: ca.idHex, b: cb.idHex, prefix: false });
-    expect(shown(decide(CHAT, l.all, r))).toHaveLength(2);
+    l.mk(b.dev, { kind: 'relation', a: ca.idHex, b: cb.idHex, prefix: true });
+    expect(decide(CHAT, l.all, r).versions[CHAT].pending).toBe(true);
   });
 });
