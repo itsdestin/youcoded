@@ -163,6 +163,8 @@ describe('what Phase 3 to 5 added still creates and opens nothing unless asked (
       expect(closed.s.directPort()).toBeNull();
       await expect(closed.s.registerProject({ id: 'project:p', kind: 'project', root: tmp('w-') }, 'p')).rejects.toThrow('project files are not running');
       expect(listFiles(closed.d).filter((f) => /(^|\/)(feed|direct|files|project)/.test(f))).toEqual([]);
+      // the settings and state files of the later phases exist only once the feature they belong to was used (a storage mode chosen, a fallback switched, a chat let go)
+      expect(listFiles(closed.d).filter((f) => /(^|\/)(mesh-settings|relay-fallback|storage-state)\.json$/.test(f))).toEqual([]);
       // the same service with the variables set: the listener exists (so the check above can fail)
       const open = await mk({ direct: { env: { YOUCODED_MESH_DIRECT: '1' }, allowLoopback: true, bindHosts: ['127.0.0.1'] }, files: { env: { YOUCODED_MESH_FILES: '1' } } });
       expect(typeof open.s.directPort()).toBe('number');
