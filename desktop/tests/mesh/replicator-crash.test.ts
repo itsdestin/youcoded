@@ -12,6 +12,7 @@ import { FaultFs } from '../../src/main/mesh/store/fault-fs';
 import { deriveForkId } from '../../src/main/mesh/store';
 import { incarnationId } from '../../src/main/mesh/replicator/idmap';
 import { randomBytes } from 'node:crypto';
+import { tmp } from './helpers';
 import { OwnRecords } from '../../src/main/mesh/replicator/own-record';
 import { realFs } from '../../src/main/mesh/store/fsio';
 
@@ -282,7 +283,8 @@ describe('a kill at any file operation', () => {
   // WHY (review 9, finding 1): the signed-head fix (the writer's own record follows lines refilled from its peers) must leave no kill point, and no full disk, after which the writer cannot write again once its peers are back.
   const REFILL = (name: string): Scenario => { const sc: Scenario = { name, names: ['A', 'B'], owner: 'A', versions: [V], run: async (world, mark, ffs) => {
     await world.create('A', V);
-    const sA = nodePath.join(world.dirs.A, '..', `${name}-sA`); fs.rmSync(sA, { recursive: true, force: true }); fs.mkdirSync(sA, { recursive: true }); fs.cpSync(nodePath.join(world.dirs.A, 'store'), nodePath.join(sA, 'store'), { recursive: true });
+    // WHY a made-up unique folder (tmp) and not a fixed `<name>-sA` beside the device folders: the fixed name was never removed and two runs at once shared it
+    const sA = tmp(`${name}-sA-`); fs.cpSync(nodePath.join(world.dirs.A, 'store'), nodePath.join(sA, 'store'), { recursive: true });
     await world.append('A', V, lineSet(11, 'x')); await world.settle();
     await world.devs.A.rep.idle(); world.devs.A.rep.stop(); world.devs.A.link.stop(); await world.devs.A.store.close();
     await new OwnRecords(realFs, nodePath.join(world.dirs.A, 'replicator', 'own'), nodePath.join(world.dirs.A, 'witness')).save(V, { lines: 7, hash: randomBytes(32).toString('hex') });   // an older history, signed before a restore

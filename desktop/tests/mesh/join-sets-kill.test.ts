@@ -22,16 +22,26 @@ async function scenario(role: Role, killAt: number | null): Promise<{ ops: numbe
   let armed = false; let ended = false; let ops = 0; let dead = false; let killed = false;
   let victimDir = '';
   const under = (p: unknown): boolean => typeof p === 'string' && victimDir !== '' && p.startsWith(victimDir);
-  const tick = (what: string, p: unknown): void => {
+  // WHY these writes are not counted (found by logging every durable write and every call into Link.persist during the window): `Link.persist` saves `link-state.bin` and then the frame counter into `keys.bin`
+  // (temp file, then rename). It is called when a batch of frames arrives from the relay (link.ts syncOnce) and by a REAL one-second timer after live frames (scheduleLiveSave), so how many times it runs inside the
+  // window depends on background traffic and on how slowly the machine runs: 3 times in a quiet run (37 writes), 5 in a calibration that took longer (41). They are not steps of the switch. Counting them made
+  // the crash points move between runs. Every other write is the switch's own and is counted, so the same crash points are hit every run. Writes after the kill still fail (checked before this).
+  const isLinkPersist = (what: string, p: unknown, from: unknown): boolean => {
+    const f = path.relative(victimDir, String(p)); const src = typeof from === 'string' ? path.relative(victimDir, from) : '';
+    if (what === 'open') return /^(link-state|keys)\.bin\.tmp\.\d+\.\d+$/.test(f);
+    if (what === 'rename') return (f === 'link-state.bin' || f === 'keys.bin') && /^(link-state|keys)\.bin\.tmp\.\d+\.\d+$/.test(src);
+    return false;
+  };
+  const tick = (what: string, p: unknown, from?: unknown): void => {
     if (!under(p)) return;
     if (dead) throw new InjectedCrash(ops, `after-crash:${what}`);
-    if (!armed || ended) return;
+    if (!armed || ended || isLinkPersist(what, p, from)) return;
     ops++;
     if (killAt !== null && ops === killAt) { dead = true; killed = true; throw new InjectedCrash(ops, what); }
   };
   const real = { open: fs.promises.open.bind(fs.promises), rename: fs.promises.rename.bind(fs.promises), rm: fs.promises.rm.bind(fs.promises) };
   vi.spyOn(fs.promises, 'open').mockImplementation(((p: never, flags: never, mode: never) => { if (WRITE_FLAGS(flags)) tick('open', p); return real.open(p, flags, mode); }) as never);
-  vi.spyOn(fs.promises, 'rename').mockImplementation(((a: never, b: never) => { tick('rename', b); return real.rename(a, b); }) as never);
+  vi.spyOn(fs.promises, 'rename').mockImplementation(((a: never, b: never) => { tick('rename', b, a); return real.rename(a, b); }) as never);
   vi.spyOn(fs.promises, 'rm').mockImplementation(((p: never, o: never) => { tick('rm', p); return real.rm(p, o); }) as never);
   // the switch window: from its first step to the last one
   const hook = (s: SwitchStep): void => { if (s === 'feed-base') armed = true; if (s === 'roster-in-place') setImmediate(() => { ended = true; }); };
@@ -73,9 +83,6 @@ async function scenario(role: Role, killAt: number | null): Promise<{ ops: numbe
   return { ops, killed: true };
 }
 
-// How many durable writes a run may have fewer than the calibration run (background writes inside the window vary). Seen in a full run: a 41-operation calibration, then a later run that stopped at 37 or fewer.
-const MAX_BACKGROUND_WRITE_SPREAD = 8;
-
 describe('a kill at every file operation of a join', () => {
   for (const role of ['joiner', 'companion'] as const) {
     it(`${role}: every operation of the switch (calibrated, then each one killed in turn) ends in one set and converges`, async () => {
@@ -85,9 +92,8 @@ describe('a kill at every file operation of a join', () => {
       vi.restoreAllMocks();
       for (let k = 1; k <= total; k++) {
         const r = await scenario(role, k);
-        // WHY a small allowance: the window counts every durable write under the victim's folder, background ones included (the relay queue, the feed, status files), and how many of those land
-        // inside the window differs from run to run by a handful. A run that simply had fewer operations than the calibration (ops < k) is not a missed kill; one that falls far short still fails.
-        if (!r.killed) { expect(r.ops, `operation ${k} of ${total} was not reached and the run had only ${r.ops}`).toBeGreaterThanOrEqual(total - MAX_BACKGROUND_WRITE_SPREAD); await W.close(); vi.restoreAllMocks(); continue; }
+        // every calibrated operation is reached on every run: the count above is the switch's own writes only, which do not depend on background traffic
+        expect(r.killed, `operation ${k} of ${total} was not reached (the run made ${r.ops})`).toBe(true);
         await W.close();
         vi.restoreAllMocks();
       }

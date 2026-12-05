@@ -121,6 +121,24 @@ describe('F5: removing or losing the only holder', () => {
   });
 });
 
+describe('a slow anchor', () => {
+  it('an anchor whose answers leave after the first wait (alive, only slow) is still counted: the let-go is decided on its word, not refused for six hours', async () => {
+    R = await setup(['A', 'B'], ['B']); await R.age(31);
+    const held: Array<{ g: string; to: string; f: Buffer }> = []; let capture = false;
+    const A = R.W.devs.A; const bHex = hexOf('B');
+    A.carrier.passFilter = (g, to, f) => { if (capture && (to === bHex || to === 'all')) { held.push({ g, to, f }); return 'drop'; } return 'deliver'; };
+    const p = R.W.devs.B.svc.storageSweep();
+    // WHY these times: the sweep's first wait (the "are you an anchor" answers) lasts 2 s of the world's clock and A's mode answer must get through it; from 1.9 s on, everything A sends is kept back, so the
+    // ack to the solicit (sent at 2 s) misses the 2 s window that follows; it is let through at 4.4 s, 0.4 s after that window closed. The old fixed wait refused here ("no-anchor-holds-every-line").
+    await R.W.elapse(1_900, 100); capture = true;
+    await R.W.elapse(2_500, 100);
+    capture = false; A.carrier.passFilter = null; for (const h of held) A.carrier.pass(h.g, h.to, h.f);
+    const sw = await R.drive(p);
+    expect(held.length, 'the filter really held back A\'s answers').toBeGreaterThan(0);
+    expect(sw.letGo, `the sweep kept: ${JSON.stringify(sw.kept)} refused: ${sw.refused ?? 'no'}`).toEqual([CHAT]);
+  });
+});
+
 describe('the clock guard', () => {
   for (const [name, days] of [['+60 days', 60], ['+10 years', 3650], ['-400 days', -400]] as const) {
     it(`${name}: the sweep refuses by name straight after the jump; once the clock has run normally for an hour nothing is lost`, async () => {

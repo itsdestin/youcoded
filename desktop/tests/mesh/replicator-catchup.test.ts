@@ -44,8 +44,9 @@ async function run(K: number, hostile: number, junk = false): Promise<{ dPaced: 
   return out;
 }
 
-// Measured 125 to 160 over 17 quiet runs (see the test below).
-const HOSTILE_CATCHUP_MAX_VIRTUAL_S = 220;
+// Measured 120 to 160 virtual seconds over about 60 runs (17 alone, 30 five at a time, a dozen more while looking for the cause): 125 x10, 130 x2, 135 x10, 140 x8 in the five-at-a-time batch, 160 the highest ever seen.
+// 175 is that worst case plus three of the test's own 5-second steps. A real slowdown (hostile asks starving the honest device) is a multiple of this, not a few seconds.
+const HOSTILE_CATCHUP_MAX_VIRTUAL_S = 175;
 
 describe('a device that lost everything catches up on many tiny chats, inside the relay\'s real limits', () => {
   // WHY these bounds (review 8): the world models the relay's per-connection rules (a connection that sends more than 300 messages in 10 s is CLOSED, a hold past 100 in 10 s is refused) and every device plans
@@ -55,9 +56,10 @@ describe('a device that lost everything catches up on many tiny chats, inside th
     expect(Object.values(r.closes).reduce((a, b) => a + b, 0), 'connections closed by the relay').toBe(0); expect(Object.values(r.over).reduce((a, b) => a + b, 0), 'holds refused').toBe(0);
   }, 1_800_000);
   it('the same with two hostile roster devices asking for lines every few seconds and never acknowledging', async () => {
-    // WHY 220 and not 150: the time it takes is not one number. Alone on a quiet machine, 17 runs took 125 to 160 virtual seconds (median 140; 2 of 17 above 150), because every run makes new random device
-    // identities and the fair-serving order follows them. 150 failed a full verify at 155 and passed alone. 220 is the bound the test had before it was tightened from a single measurement: a real slowdown
-    // (hostile asks starving the honest one) is a multiple of this, not a few seconds.
+    // WHY the spread is real and is not the machine's load or the keys: virtual time is NOT the same for the same inputs. Tried, each measured over 3 to 4 runs: fixed device keys (spread stayed 120-160); fixed keys plus every store/replicator
+    // file call finished one at a time in the order asked (still 120-135); fixed random numbers too (still 125-155). Tracing every frame of two identical runs, they part ways at the first real-time race: a frame, a file call
+    // and a one-millisecond relay delivery all finish on the operating system's schedule, and each result is acted on in whatever order they land inside one virtual step (the replicator then arms its next timer a different
+    // distance from the step's edge). A world made fully repeatable would need an in-memory disk and virtual deliveries (a rewrite of the world); the bound is the measured worst case instead.
     const r = await run(100, 2); expect(r.all, 'every chat complete').toBe(true); expect(r.virtualSeconds).toBeLessThanOrEqual(HOSTILE_CATCHUP_MAX_VIRTUAL_S);
     expect(Object.values(r.closes).reduce((a, b) => a + b, 0), 'connections closed by the relay').toBe(0); expect(Object.values(r.over).reduce((a, b) => a + b, 0), 'holds refused').toBe(0);
   }, 1_800_000);
