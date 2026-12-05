@@ -8,6 +8,7 @@
 // these pieces (the top, the past chats and the search filter); everything else is here.
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, CloseButton, SectionLabel, TextInput } from '../ui';
+import { CARD_LEVEL_1 } from '../ui/cardLevels';
 import { formatRelativeTime } from '../../utils/format-time';
 
 // ── The search box's text ──────────────────────────────────────────────────
@@ -31,7 +32,9 @@ export function matchesScreenQuery(name: string, q: string): boolean {
 // fade in for selected page"). Tapping a place: its name fades in as the menu's title, the place
 // opens UNDER the menu, and the menu fades away over it (220ms) — so the title changes first and
 // the page appears through the fading menu instead of the menu blinking shut.
-let title = 'Chats';
+// D-2 round 5 (Destin: replace "Chats" with "Youcoded"): the menu is the app's home, so it is named for it.
+const HOME_TITLE = 'YouCoded';
+let title = HOME_TITLE;
 const titleListeners = new Set<() => void>();
 function setTitle(t: string) { title = t; titleListeners.forEach((l) => l()); }
 function subscribeTitle(l: () => void) { titleListeners.add(l); return () => { titleListeners.delete(l); }; }
@@ -51,33 +54,42 @@ function leaveMenuTo(label: string, open: () => void) {
   });
 }
 
-/** The menu's head, laid out like the phone Settings page's (title at left, close at right — the
- *  Title heading level), then search and the big New session button (where the Claude and
- *  ChatGPT apps put theirs). D-2: "the header styling … need to be fixed to look like other
- *  screens". `order` keeps it first in the panel. */
+/** Height of the floating search + New session block (a 24px fade + two 40px controls + a 6px gap). The
+ *  list ends in a spacer of this height (ScreenMenuPrevious) so its last row can scroll clear. */
+const ACTIONS_H = 110;
+
+/** The menu's head is the shared popup header itself (Dialog.tsx's `dialog-header` classes at phone
+ *  size, so Dialog.css draws the same tapered line under it): the Title heading at left, the ✕ at
+ *  right. D-2 round 5 (Destin: "is this header styling/font/etc consistent with other menus?").
+ *  Search and New session no longer sit under it: they float over the foot of the list (below). */
 export function ScreenMenuTop({ onClose, onNew }: { onClose: () => void; onNew?: () => void }) {
   const q = useScreenMenuQuery();
-  const t = useSyncExternalStore(subscribeTitle, () => title, () => 'Chats');
+  const t = useSyncExternalStore(subscribeTitle, () => title, () => HOME_TITLE);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     closeMenu = onClose;
     menuBox = ref.current?.closest('.session-menu') as HTMLElement | null;
     // A fresh search and title each time the menu opens.
-    return () => { setQuery(''); setTitle('Chats'); closeMenu = null; menuBox = null; };
+    return () => { setQuery(''); setTitle(HOME_TITLE); closeMenu = null; menuBox = null; };
   }, [onClose]);
   return (
-    <div ref={ref} className="shrink-0 px-4 pt-3 pb-2 flex flex-col gap-3" style={{ order: -2 }}>
-      <div className="flex items-center justify-between gap-2 min-h-9">
+    <>
+      <div ref={ref} className="dialog-header flex items-center justify-between gap-2 shrink-0 min-h-12 px-3 py-2" style={{ order: -2 }}>
         {/* key: a new title remounts and fades in (row-fade-in, globals.css) instead of snapping. */}
         <h2 key={t} className="text-base font-semibold text-fg truncate" style={{ animation: 'row-fade-in 180ms var(--ease-out) both' }}>{t}</h2>
         <CloseButton onClick={onClose} label="Close menu" />
       </div>
-      {/* The popup header's tapered line under the title (guide "Popups and side panels"; Destin,
-          D-2: "use the right ones for youcoded menus with tapered edges"). */}
-      <div className="tapered-rule -mx-4" />
-      <TextInput type="search" value={q} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats" aria-label="Search chats" />
-      <Button variant="primary" size="md" className="w-full" onClick={onNew}>+ New session</Button>
-    </div>
+      {/* D-2 round 5 (Destin: "pinning the new session button and search bar at the bottom floating
+          above the chat list (chats scroll under button) … height/width of the search bar to match
+          the new session button … reduce the spacing/gap between the two"). Pulled up over the list's
+          foot by its own height; order 1 puts it after the list and before the tiles (also order 1,
+          later in the page). Its backing fades from clear to the menu's own surface over the top 24px,
+          so rows dim as they pass under instead of showing through the gap between the two. */}
+      <div className="relative z-10 shrink-0 px-4 pt-6 flex flex-col gap-1.5" style={{ order: 1, marginTop: -ACTIONS_H, height: ACTIONS_H, background: 'linear-gradient(to bottom, transparent, var(--panel) 24px)' }}>
+        <TextInput type="search" value={q} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats" aria-label="Search chats" className="w-full h-10" />
+        <Button variant="primary" size="md" className="w-full h-10" onClick={onNew}>+ New session</Button>
+      </div>
+    </>
   );
 }
 
@@ -96,14 +108,21 @@ export function ScreenMenuPlaces({ tiles }: { tiles: PlaceTile[] }) {
   const lastDot = !!tiles[tiles.length - 1]?.dot;
   useEffect(() => { if (lastDot && row.current) row.current.scrollLeft = row.current.scrollWidth; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
-    <div className="shrink-0 pt-2 pb-3" style={{ order: 1 }}>
+    // D-2 round 5: the tapered line now sits here, above the tiles (the list's own line moved below
+    // the floating buttons with them), and the space around it is tighter ("gap seems just slightly
+    // too big"): 8px either side, the guide's small step.
+    <div className="shrink-0 pt-2 pb-3 flex flex-col gap-2" style={{ order: 1 }}>
+      <div className="tapered-rule" />
       <div ref={row} role="group" aria-label="Places" className="scroll-mask-x scroll-mask--chips flex gap-2 overflow-x-auto px-4 scrollbar-none">
         {tiles.map((t) => (
           <button
             key={t.key}
             type="button"
             onClick={() => leaveMenuTo(t.label, t.onOpen)}
-            className="coarse-roomy relative shrink-0 w-[4.5rem] flex flex-col items-center gap-1 px-1 py-2.5 rounded-lg bg-inset text-fg-2 hover:text-fg hover:bg-well transition-colors"
+            // CARD_LEVEL_1: the app's first-level card (glass fill + the shared card outline) — D-2
+            // round 5 (Destin: "match our usual card styling … they're missing an outline?").
+            // justify-start: the icon keeps its place whether the name takes one line or two.
+            className={`${CARD_LEVEL_1} coarse-roomy relative shrink-0 w-[4.5rem] flex flex-col items-center justify-start gap-1 px-1 py-2.5 text-fg-2 hover:text-fg hover:bg-inset transition-colors`}
           >
             {/* The warning dot sits on the icon itself, like the wide header's gear (Destin, D-2:
                 "the red status dot should be on the gear icon itself, not the outer container"). */}
@@ -111,7 +130,9 @@ export function ScreenMenuPlaces({ tiles }: { tiles: PlaceTile[] }) {
               {t.icon}
               {t.dot && <span className={`absolute -top-0.5 -right-1 w-2 h-2 rounded-full ${t.dot}`} />}
             </span>
-            <span className="max-w-full truncate text-2xs">{t.label}</span>
+            {/* D-2 round 5 ("shrinking text and wrapping to two lines when name is too long. cant move
+                icon"): a name longer than fits one line drops a size and wraps to two. */}
+            <span className={`max-w-full text-center break-words ${t.label.length > 9 ? 'text-3xs leading-tight line-clamp-2' : 'text-2xs truncate'}`}>{t.label}</span>
           </button>
         ))}
       </div>
@@ -162,7 +183,10 @@ export function ScreenMenuPrevious({ openIds, onOpen }: { openIds: ReadonlySet<s
     }
     return out;
   }, [rows, q, shown]);
-  if (!rows) return null;
+  // The list's last ACTIONS_H px sit under the floating search + New session; this spacer lets the
+  // last row scroll clear of them.
+  const spacer = <div aria-hidden style={{ height: ACTIONS_H }} />;
+  if (!rows) return spacer;
   const total = rows.filter((x) => matchesScreenQuery(x.name, q)).length;
   return (
     <div className="pt-1">
@@ -182,6 +206,7 @@ export function ScreenMenuPrevious({ openIds, onOpen }: { openIds: ReadonlySet<s
       {total > shown && (
         <button type="button" onClick={() => setShown((n) => n + PAGE)} className="w-full px-3 py-2 text-xs text-fg-muted hover:text-fg text-left">Show more</button>
       )}
+      {spacer}
     </div>
   );
 }

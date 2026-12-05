@@ -683,7 +683,10 @@ export default React.memo(function HeaderBar({
           *slightly* further rightward", and the space above the name should match the space below
           the lights): -ml-5 pulls the name 8px closer again, -mt-1.5 lifts the pair 3px to centre it
           in the bar, pl-4 moves the lights 2px right. */}
-      <div className="flex flex-col items-start justify-center min-w-0 gap-px -ml-5 -mt-1.5">
+      {/* Round 5 (Destin: "scaling down the text/dots a bit? then very very very slightly increasing
+          the gap"): zoom 0.9 shrinks name and lights together and, because it also scales the -ml-5
+          pull, opens the gap after the ☰ by 2px. zoom (not transform) so the layout shrinks too. */}
+      <div className="flex flex-col items-start justify-center min-w-0 gap-px -ml-5 -mt-1.5" style={{ zoom: 0.9 }}>
       {sessionStrip}
       <span className="pl-4 -mt-1.5 h-2 flex items-center"><SessionLights ids={sessions.map((s) => s.id)} activeId={activeSessionId} statuses={sessionStatuses} ringActive /></span>
       </div>

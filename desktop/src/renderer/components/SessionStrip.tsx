@@ -2788,7 +2788,7 @@ export default function SessionStrip({
             );
           })()}
 
-          <div className={menuShape === 'screen' ? 'tapered-rule' /* phone menu alt (D-2: "lines … with tapered edges") */ : 'border-t border-edge'} />
+          {menuShape !== 'screen' /* phone menu alt: its tapered line is drawn above the tiles */ && <div className="border-t border-edge" />}
 
           {showNewForm ? (
             <div
