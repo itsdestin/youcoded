@@ -39,6 +39,11 @@ export function holdingsText(h: MeshHoldings | null): string {
   return `${chats}, ${h.projects === 1 ? '1 project' : `${h.projects} projects`}`;
 }
 
+/** "Phone, Laptop and Tablet" (no "this device"). */
+function joinNames(names: string[]): string {
+  return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
+}
+
 /** "Desktop, Laptop and this device". */
 function listNames(names: string[], last = 'this device'): string {
   const all = [...names, last];
@@ -126,7 +131,8 @@ export const W = {
   removeOne: (name: string) => `Remove ${name}`,
   removeMany: (n: number) => `Remove ${n} devices`,
   removing: 'Removing',
-  removePending: 'The removal is saved here, but the relay has not confirmed it yet. It keeps trying.',
+  removePending: 'The removal is saved here and will reach your other devices when this device is back online.',
+  partialRemoved: (removed: string[], notRemoved: string[]) => `${joinNames(removed)} ${removed.length === 1 ? 'was' : 'were'} removed.${notRemoved.length ? ` ${joinNames(notRemoved)} ${notRemoved.length === 1 ? 'was' : 'were'} not removed.` : ''}`,
 
   // C-9
   staleTitle: (name: string, days: number) => `${name} has not been on for ${days} days`,
@@ -148,7 +154,7 @@ export function failureWords(f: MeshFailure): { message: string } | { general: t
   switch (f.reason) {
     case 'off': return { message: 'Devices is not switched on.' };
     case 'not-in-set': return { message: 'This device is not part of a set of devices yet.' };
-    case 'relay-not-ready': return { message: 'This device is not connected to the relay right now, so it cannot make a code.' };
+    case 'relay-not-ready': return { message: 'This device is offline right now, so it cannot make a code.' };
     case 'joining-another': return { message: 'This device is joining another set, so it cannot add a device at the same time.' };
     case 'hosting-invite': return { message: 'This device is showing a code. Close it before joining another device.' };
     case 'removed-device': return { message: 'This device was removed from its devices, so it cannot join another set.' };
@@ -159,7 +165,7 @@ export function failureWords(f: MeshFailure): { message: string } | { general: t
     case 'declined': return { message: 'The other device did not add this device.' };
     case 'declined-here': return { message: 'You cancelled. Nothing was added.' };
     case 'meeting-ended': return { message: 'The other device ended the pairing before it finished.' };
-    case 'cannot-reach': return { message: 'The relay could not be reached.' };
+    case 'cannot-reach': return { message: 'This device could not connect to start pairing.' };
     case 'too-many-devices': return { message: 'Together these would be more devices than one set can hold. Remove some first.' };
     case 'device-known': return { message: 'One of those devices is already in your set.' };
     case 'same-set': return { message: 'These devices are already together.' };
@@ -168,6 +174,9 @@ export function failureWords(f: MeshFailure): { message: string } | { general: t
     case 'refused-other': return { message: 'The other device could not combine these two sets.' };
     case 'needs-unlock': return { message: 'Confirm it is you first.' };
     case 'not-an-active-device': return { message: 'That device is no longer in your list.' };
+    case 'not-in-preview': return { message: 'Those devices are not the ones that were shown. Nothing was removed. Open Remove again.' };
+    case 'device-is-on': return { message: 'That device is on now, so it was not removed.' };
+    case 'not-stale-now': return { message: 'That device is no longer past 30 days, so nothing was removed.' };
     case 'removal-pending': return { message: W.removePending };
     default: return { general: true };
   }

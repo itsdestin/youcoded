@@ -53,6 +53,9 @@ export interface MeshFailure {
     | 'device-known' | 'same-set' | 'set-receiving' | 'set-leaving' | 'refused-other'
     | 'needs-unlock'      // adding or removing needs this device's unlock first
     | 'not-an-active-device'
+    | 'not-in-preview'    // the devices to remove are not the ones the preview listed for that device
+    | 'device-is-on'      // the 30-day offer's device is connected now, so nothing was removed
+    | 'not-stale-now'     // the 30-day offer no longer holds when checked again
     | 'removal-pending'   // the removal is recorded here but the relay has not confirmed it yet
     | 'error';            // anything else: the engine reported it (never a guessed cause)
   detail?: string | number;
@@ -111,7 +114,8 @@ export interface MeshRemovePreview {
   added: MeshDeviceRow[];
 }
 
-export type MeshRemoveResult = { ok: true; removed: string[]; pending: string[] } | { ok: false; failure: MeshFailure; removed: string[] };
+/** `removed` = gone and confirmed here; `pending` = recorded here, not yet confirmed to the others; `notRemoved` = asked for and NOT removed (on a failure). */
+export type MeshRemoveResult = { ok: true; removed: string[]; pending: string[] } | { ok: false; failure: MeshFailure; removed: string[]; pending: string[]; notRemoved: string[] };
 
 export interface MeshChannelTypes {
   'mesh:state': { request: void; response: MeshState };

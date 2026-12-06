@@ -51,7 +51,10 @@ export function failureFromJoin(failed: string, refusal?: { have: number; joinin
   return { reason: 'error' };
 }
 
-export interface MeshDevicesUiOptions { now?: () => number }
+/** The 30-day offer is judged only after this device has been getting "who is on" answers for this long without a break (review F3); longer when this device itself was off or its clock moved (F4b). */
+const OFFER_GRACE_MS = 10 * 60_000;
+const OFFER_LONG_GRACE_MS = 24 * 3600_000;
+export interface MeshDevicesUiOptions { now?: () => number; graceMs?: number; longGraceMs?: number }
 
 export class MeshDevicesUi {
   readonly #svc: MeshService;
@@ -60,9 +63,13 @@ export class MeshDevicesUi {
   /** The invitation this device is showing (its code), and the new device's identity once one typed it. */
   #hosting: { code: string; expiresAtMs: number; decided: 'yes' | 'no' | null; who?: { name: string; platform: string }; number?: string; combine?: MeshHosting['combine'] } | null = null;
   #joinStarted = false;
+  /** For each device a preview was made for: the devices it added, which are the only others a removal may name (review F5). */
+  readonly #previews = new Map<string, Set<string>>();
+  readonly #grace: { ms: number; longMs: number };
   constructor(svc: MeshService, o: MeshDevicesUiOptions = {}) {
     this.#svc = svc;
     this.#now = o.now ?? Date.now;
+    this.#grace = { ms: o.graceMs ?? OFFER_GRACE_MS, longMs: o.longGraceMs ?? OFFER_LONG_GRACE_MS };
   }
 
   // ---------------------------------------------------------------- reading
@@ -94,6 +101,7 @@ export class MeshDevicesUi {
       const adder = lineage.get(id)?.by ?? null;
       byId.set(id, adder);
       const isThis = id === self;
+      if (!isThis) this.#svc.seen.firstSeen(id); // when THIS device first saw it listed (review F6)
       return { id, name: d.name, platform: d.platform, isThis, online: !isThis && online.has(id), lastSeenMs: isThis ? null : this.#svc.seen.get(id), addedBy: adder ? (nameOf.get(adder) ?? null) : null, pending: !isThis && !confirmed.has(id), alwaysOn: keepers.has(id) };
     });
     // This device first, then the others in the order they joined.
@@ -138,7 +146,9 @@ export class MeshDevicesUi {
     else if (last === 'offer-sent') stage = 'waiting-agree';
     else if (this.#now() >= h.expiresAtMs) stage = 'closed';
     else stage = 'waiting';
-    return { stage, code: h.code, expiresAtMs: h.expiresAtMs, ...(h.who ? { who: h.who } : {}), ...(h.number ? { number: h.number } : {}), ...(h.combine ? { combine: h.combine } : {}) };
+    // WHY the code is dropped once it has been used, declined or has run out (review F12): there is no reason to keep sending it
+    const live = stage === 'waiting' || stage === 'asking';
+    return { stage, code: live ? h.code : '', expiresAtMs: h.expiresAtMs, ...(h.who ? { who: h.who } : {}), ...(h.number ? { number: h.number } : {}), ...(h.combine ? { combine: h.combine } : {}) };
   }
 
   private joiningView(): MeshJoining | null {
@@ -153,13 +163,20 @@ export class MeshDevicesUi {
     return { stage: 'connecting' };
   }
 
-  /** The one-time 30-day offer: a device not heard for 30 days (counted from when it was added if never heard), not on now, and not offered before. */
+  /** Is it fair to judge "not seen for 30 days" now? Only when this device is connected, the relay has answered "who is on" without a break for a while, and (after this device itself was off or its clock moved) a longer while (review F3, F4b). */
+  private offerGateOpen(): boolean {
+    const since = this.#svc.presenceOkSince();
+    if (since === null || this.#svc.status().relay !== 'ready') return false;
+    return this.#now() - since >= (this.#svc.downtimeSuspect() ? this.#grace.longMs : this.#grace.ms);
+  }
+  /** The one-time 30-day offer: a device not heard from for 30 days, not on now, and not offered before. Counted from the LATER of its last sighting, the date its "add" entry carries (another device wrote that) and when this device first saw it listed (review F6). */
   private staleOffer(rows: MeshDeviceRow[]): MeshStaleOffer | null {
+    if (!this.offerGateOpen()) return null;
     const lineage = this.lineage();
     const now = this.#now();
     for (const r of rows) {
       if (r.isThis || r.online || this.#svc.seen.wasOffered(r.id)) continue;
-      const baseline = Math.max(r.lastSeenMs ?? 0, lineage.get(r.id)?.at ?? 0);
+      const baseline = Math.max(r.lastSeenMs ?? 0, lineage.get(r.id)?.at ?? 0, this.#svc.seen.firstSeen(r.id));
       if (baseline > 0 && now - baseline >= STALE_AFTER_DAYS * DAY_MS) return { id: r.id, name: r.name, platform: r.platform, days: Math.floor((now - baseline) / DAY_MS) };
     }
     return null;
@@ -225,25 +242,43 @@ export class MeshDevicesUi {
     const { rows, byId } = this.rows(new Set());
     const target = rows.find((r) => r.id === device);
     if (!target || target.isThis) return fail('not-an-active-device');
-    return { ok: true, preview: { device: target, added: rows.filter((r) => byId.get(r.id) === device) } };
+    const added = rows.filter((r) => byId.get(r.id) === device);
+    this.#previews.set(device, new Set(added.map((r) => r.id)));
+    return { ok: true, preview: { device: target, added } };
   }
+  /** `devices[0]` is the device the person pressed Remove on; the rest are the boxes they ticked. Both must be what removePreview showed for that device (review F5). */
   async remove(devices: string[]): Promise<MeshRemoveResult> {
     const svc = this.#svc;
-    if (!svc.inSet()) return { ...fail('not-in-set'), removed: [] };
+    const none = { removed: [] as string[], pending: [] as string[], notRemoved: devices };
+    if (!svc.inSet()) return { ...fail('not-in-set'), ...none };
     const self = svc.status().deviceId;
     const active = new Set(svc.roster.activeDevices().map((d) => toHex(d.deviceId)));
-    if (devices.length === 0 || devices.some((d) => d === self || !active.has(d))) return { ...fail('not-an-active-device'), removed: [] };
-    if (!this.takeUnlock()) return { ...fail('needs-unlock'), removed: [] };
+    if (devices.length === 0 || devices.some((d) => d === self || !active.has(d))) return { ...fail('not-an-active-device'), ...none };
+    const allowed = this.#previews.get(devices[0]);
+    this.#previews.delete(devices[0]); // one preview, one removal attempt
+    if (!allowed || new Set(devices).size !== devices.length || devices.slice(1).some((d) => !allowed.has(d))) return { ...fail('not-in-preview'), ...none };
+    if (!this.takeUnlock()) return { ...fail('needs-unlock'), ...none };
     const removed: string[] = [];
     const pending: string[] = [];
     for (const d of devices) {
-      try { ((await svc.removeDevice(d)) === 'done' ? removed : pending).push(d); } catch { return { ...fail('error'), removed: [...removed, ...pending] }; }
+      try { ((await svc.removeDevice(d)) === 'done' ? removed : pending).push(d); } catch {
+        // WHY the answer names all three groups (review F10): the person must be told which devices ARE gone, which are saved but unconfirmed, and which were not removed.
+        return { ...fail('error'), removed, pending, notRemoved: devices.filter((x) => !removed.includes(x) && !pending.includes(x)) };
+      }
     }
     return { ok: true, removed, pending };
   }
   async staleAnswer(device: string, remove: boolean): Promise<MeshAck | MeshRemoveResult> {
-    // WHY marked first: "one-time" means asking again after a No would be nagging; a removal that then fails is still reachable from the list.
+    if (!this.#svc.isMember(device)) return fail('not-an-active-device');
+    if (!remove) { await this.#svc.seen.markOffered(device); return { ok: true }; }
+    // WHY looked at again right here (review F3): a popup can be minutes old. A device that is on now, or that no longer qualifies, is never removed from a stale popup.
+    const online = await this.#svc.devicesOnline();
+    if (online.includes(device)) return fail('device-is-on');
+    const { rows } = this.rows(new Set(online));
+    if (this.staleOffer(rows)?.id !== device) return fail('not-stale-now');
     await this.#svc.seen.markOffered(device);
-    return remove ? this.remove([device]) : { ok: true };
+    const pv = await this.removePreview(device);
+    if (!pv.ok) return pv;
+    return this.remove([device]);
   }
 }

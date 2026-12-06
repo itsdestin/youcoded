@@ -25,6 +25,6 @@ export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_JOIN_CANCEL, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.joinCancel(), OFF) }),
   defineChannel({ name: IPC.MESH_UNLOCK, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.unlock(), OFF) }),
   defineChannel({ name: IPC.MESH_REMOVE_PREVIEW, kind: 'handle', remoteAllowed: false, handler: ({ device }) => live((ui) => ui.removePreview(String(device ?? '')), OFF) }),
-  defineChannel({ name: IPC.MESH_REMOVE, kind: 'handle', remoteAllowed: false, handler: ({ devices }) => live((ui) => ui.remove(Array.isArray(devices) ? devices.map(String) : []), { ...OFF, removed: [] }) }),
+  defineChannel({ name: IPC.MESH_REMOVE, kind: 'handle', remoteAllowed: false, handler: ({ devices }) => live((ui) => ui.remove(Array.isArray(devices) ? devices.map(String) : []), { ...OFF, removed: [], pending: [], notRemoved: [] }) }),
   defineChannel({ name: IPC.MESH_STALE_ANSWER, kind: 'handle', remoteAllowed: false, handler: ({ device, remove }) => live((ui) => ui.staleAnswer(String(device ?? ''), remove === true), OFF) }),
 ];

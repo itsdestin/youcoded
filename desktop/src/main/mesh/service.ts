@@ -155,6 +155,8 @@ export interface MeshServiceOptions {
   onRosterChange?: () => void;
   /** TEST SEAM: called before each durable step of a set switch; a test throws to play a kill between two steps. Never set by the app. */
   joinCrash?: (step: SwitchStep) => void;
+  /** How often this device looks at who is on (ms). Default five minutes; tests shorten it. */
+  presenceEveryMs?: number;
   /** The same-wifi direct path (mesh/direct). Passed ONLY by boot-hook.ts in test mode; the fence inside startDirect() still needs `env.YOUCODED_MESH_DIRECT === '1'`, so nothing opens a socket otherwise. */
   direct?: { env: NodeJS.ProcessEnv; /** TESTS ONLY: allow 127.x */ allowLoopback?: boolean; port?: number; discovery?: Discovery | null; bindHosts?: string[] };
 }
@@ -246,6 +248,10 @@ export class MeshService {
   readonly roster: RosterStore;
   /** When each other device was last heard, and which 30-day offers were made (the Devices screen reads it; device-seen.ts). */
   readonly seen: DeviceSeen;
+  /** Since when the relay has answered "who is on" without a break (null = it has not, or stopped). The 30-day offer is only judged after this has held for a while (review F3). */
+  #presenceOkSince: number | null = null;
+  #downtimeSuspect = false;
+  #presenceTimer: ReturnType<typeof setInterval> | null = null;
   #k!: MeshKeys;
   #relay: RelayClient | null = null;
   #link: Link | null = null;
@@ -384,6 +390,10 @@ export class MeshService {
     if (found === 'finished') { this.keys.forget(); this.#k = await this.keys.loadOrCreate(); }
     await this.roster.load();
     await this.seen.load();
+    // WHY here (review F4b): was this device itself off for a day or more, or did its clock go back? Then it cannot know how long the OTHER devices have been away, and the 30-day offer waits longer.
+    const up = this.seen.ownUp;
+    this.#downtimeSuspect = up !== null && (this.now() - up >= 24 * 3600_000 || this.now() < up - 3600_000);
+    this.seen.prune(new Set(this.roster.activeDevices().map((d) => toHex(d.deviceId))));
     await this.#sync.load();
     // the owner's relay-fallback switch (absent file: not switched off); a damaged file is reported and treated as "not switched off"
     const fb = await readFileIfExists(path.join(this.dir, 'relay-fallback.json'));
@@ -408,6 +418,8 @@ export class MeshService {
   }
   /** Everything stop() does after setting the flag; also the first half of a set switch (restartLive). */
   private async shutdownLive(): Promise<void> {
+    if (this.#presenceTimer) { clearInterval(this.#presenceTimer); this.#presenceTimer = null; }
+    this.#presenceOkSince = null;
     if (this.#retryTimer) clearTimeout(this.#retryTimer);
     this.#planTimer?.cancel();
     this.#headsTimer?.cancel();
@@ -482,6 +494,8 @@ export class MeshService {
   // ---------------------------------------------------------------- going live
   private async activate(): Promise<void> {
     if (this.#link || this.#stopped) return;
+    // WHY a regular look at who is on (review F3): "last heard" must keep up while connected, not only on someone connecting or the screen opening. Every five minutes, and it does nothing while the relay is not ready.
+    if (!this.#presenceTimer) { this.#presenceTimer = setInterval(() => { if (!this.#halted) this.bg('look at who is on (it is done again in five minutes)', this.devicesOnline()); }, this.o.presenceEveryMs ?? 300_000); this.#presenceTimer.unref?.(); }
     const setId = this.#k.setId as Buffer;
     if (this.o.relayUrl) {
       const isGenesis = this.roster.entries[0] && this.roster.entries[0].device.equals(this.id.deviceId);
@@ -505,8 +519,8 @@ export class MeshService {
       // The relay is reachable (again): the queue of roster changes it still owes is worked off, and devices seen online confirm pairings.
       // WHY `presence()` and not the `devices` list in the sign-in answer: that list is the whole roster, online or not, so it proves nothing about a
       // pairing; the presence answer is who is connected right now.
-      this.#relay.on('ready', () => { this.#rep?.hello(); this.announceControl(); this.#retryAttempt = 0; this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
-      this.#relay.on('presence-change', (p: { device: string; state: string }) => { this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard */ if (p.state === 'on') { this.confirmJoin(p.device); this.announceControl(); } });
+      this.#relay.on('ready', () => { this.#rep?.hello(); this.announceControl(); this.#retryAttempt = 0; this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.bg('look at who is on (it is done again in five minutes)', this.devicesOnline()); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
+      this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (this.isMember(p.device)) this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard; WHY members only: the relay's word alone must not grow the map (review F8) */ if (p.state === 'on') { this.confirmJoin(p.device); this.announceControl(); } });
     }
     // The device-layer decisions (parked entries, which secret is current, who makes the next one) live in DeviceCore; see device-core.ts.
     this.#core = new DeviceCore({ identity: this.id, setId, roster: this.roster, book: this.#book, takeoverMs: this.o.genTakeoverMs ?? 15_000 });
@@ -1375,14 +1389,32 @@ export class MeshService {
     await client.connect();
     return { code: newTypedCode(inv.code, meetingPart).display, meeting: id };
   }
-  /** Devices (hex ids) that are connected right now, over the relay or the same-wifi path. Each is noted as just heard. WHY here: the Devices screen and the 30-day offer both need "who is on", and a device that has been connected for weeks has no recent 'on' event of its own. Empty (never throws) when the relay cannot be asked. */
+  /** Is this a device of the set now (not removed)? */
+  isMember(devHex: string): boolean { return this.roster.activeDevices().some((d) => toHex(d.deviceId) === devHex); }
+  /** Devices (hex ids) that are connected right now, over the relay or the same-wifi path. Each member is noted as just heard. WHY here: the Devices screen and the 30-day offer both need "who is on", and a device that has been connected for weeks has no recent 'on' event of its own. Never throws; a relay that cannot answer within 4 seconds is treated as not answering (and the offer then waits: presenceOkSince). */
   async devicesOnline(): Promise<string[]> {
     const on = new Set<string>(this.#direct?.peerIds() ?? []);
-    try { if (this.#relay && this.#relay.state === 'ready') for (const d of await this.#relay.presence()) on.add(d); } catch { /* benign: the relay did not answer; the screen then shows what the same-wifi path knows and "last on" for the rest */ }
+    let ok = false;
+    try {
+      if (this.#relay && this.#relay.state === 'ready') {
+        const r = this.#relay.presence();
+        r.catch(() => undefined /* benign: a late failure after the timeout below is already handled as "not answering" */);
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const list = await Promise.race([r, new Promise<never>((_, rej) => { timer = setTimeout(() => rej(new Error('presence timeout')), 4000); timer.unref?.(); })]).finally(() => clearTimeout(timer));
+        for (const d of list) on.add(d);
+        ok = true;
+      }
+    } catch { /* benign: the relay did not answer in time; the screen shows what the same-wifi path knows and "last on" for the rest, and the 30-day offer waits (presenceOkSince is cleared below) */ }
+    this.#presenceOkSince = ok ? (this.#presenceOkSince ?? this.now()) : null;
     on.delete(toHex(this.id.deviceId));
-    for (const d of on) this.seen.note(d);
-    return [...on];
+    for (const d of on) if (this.isMember(d)) this.seen.note(d);
+    if (ok) this.seen.setOwnUp();
+    return [...on].filter((d) => this.isMember(d));
   }
+  /** Since when the relay has been answering "who is on" (ms), or null. */
+  presenceOkSince(): number | null { return this.#presenceOkSince; }
+  /** True when this device was off for a day or more, or its clock went back, since it last ran. */
+  downtimeSuspect(): boolean { return this.#downtimeSuspect; }
   /** What this device held when pairing last counted it (null = not counted yet). */
   holdingCounts(): HoldingCounts | null { return this.#holdings; }
   /** Close this device's open invitation (the person changed their mind; also what frees a device to join another set instead). */
@@ -1476,8 +1508,9 @@ export class MeshService {
     }
     return { out, stage: jn.j.stage, sas: jn.j.sas, done: false, failed: res && !res.ok ? res.why : undefined, offer: jn.j.offer, refusal: jn.j.refusal };
   }
-  /** Joiner: the person gave up before it finished (the Devices screen's Cancel). Closes the meeting; no yes was ever sent, so nothing was added anywhere. Safe when nothing is joining. */
+  /** Joiner: the person gave up before it finished (the Devices screen's Cancel). Only meaningful BEFORE this person's yes was sent (the screen hides Cancel from then on); once the merge is under way (stage 'merging') it does nothing, because the other device may complete it. Safe when nothing is joining. */
   cancelJoin(): void {
+    if (this.#joinState.stage === 'merging') return;
     if (!this.#joiner && !this.#joinMeeting) return;
     this.#joinMeeting?.close();
     this.#joiner = null; this.#merging = false;

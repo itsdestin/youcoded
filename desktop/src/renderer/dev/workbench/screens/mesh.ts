@@ -48,6 +48,6 @@ export const MESH: readonly ScreenEntry[] = [
   ...dlg('join-closed', params('join-closed')),
   ...dlg('join-error', params('join-error')),
   // C-9: not on for 30 days (a popup of its own, shown by the app, not from Settings)
-  { name: 'mesh/stale-offer', tags: ['mesh', 'dialog'], ...params('stale') },
-  { name: 'mesh/stale-offer#phone', tags: ['mesh', 'dialog'], ...params('stale'), viewport: PHONE, mark: 'mesh/stale-offer' },
+  { name: 'settings/devices-stale', tags: ['settings', 'dialog', 'mesh'], ...params('stale') },
+  { name: 'settings/devices-stale#phone', tags: ['settings', 'dialog', 'mesh'], ...params('stale'), viewport: PHONE, mark: 'settings/devices-stale' },
 ];

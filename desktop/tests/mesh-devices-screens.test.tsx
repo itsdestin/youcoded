@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { MeshDevicesRow, MeshStaleOffer } from '../src/renderer/components/mesh/DevicesFlow';
+import { MeshRowGate, MeshStaleGate, forgetMeshAnswer } from '../src/renderer/components/mesh/mesh-gate';
 import { agoText, failureWords, holdingsText, kindLabel } from '../src/renderer/components/mesh/mesh-words';
 import type { MeshAck, MeshBridge, MeshDeviceRow, MeshFailure, MeshState } from '../src/shared/mesh-devices-types';
 
@@ -41,7 +42,7 @@ const bridge: MeshBridge = {
   remove: async (ds) => { calls.push(['remove', ds]); return (answers.remove as never) ?? { ok: true, removed: ds, pending: [] }; },
   staleAnswer: async (d, r) => { calls.push(['staleAnswer', d, r]); return ok; },
 };
-beforeEach(() => { calls.length = 0; answers = {}; (window as unknown as { claude: unknown }).claude = { mesh: bridge }; });
+beforeEach(() => { forgetMeshAnswer(); calls.length = 0; answers = {}; (window as unknown as { claude: unknown }).claude = { mesh: bridge }; });
 afterEach(() => { cleanup(); delete (window as unknown as { claude?: unknown }).claude; });
 
 /** Show the row and open the popup. */
@@ -136,7 +137,7 @@ describe('Add a device (code and QR together)', () => {
     current = state([DESKTOP]);
     await openDevices();
     fireEvent.click(screen.getByRole('button', { name: 'Add a device' }));
-    expect(await screen.findByText(/not connected to the relay/)).toBeInTheDocument();
+    expect(await screen.findByText(/offline right now/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 });
@@ -334,10 +335,10 @@ describe('removing a device', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Remove Laptop' }));
     await screen.findByText('Remove Laptop?');
     fireEvent.click(screen.getByRole('button', { name: 'Remove Laptop' }));
-    expect(await screen.findByText(/relay has not confirmed it yet/)).toBeInTheDocument();
+    expect(await screen.findByText(/will reach your other devices/)).toBeInTheDocument();
   });
   it('a refused removal stays on the popup with the reason', async () => {
-    answers.remove = { ok: false, failure: { reason: 'not-an-active-device' }, removed: [] };
+    answers.remove = { ok: false, failure: { reason: 'not-an-active-device' }, removed: [], pending: [], notRemoved: ['laptop'] };
     current = state([DESKTOP, LAPTOP], { unlock: { method: 'in-app', fresh: true } });
     await openDevices();
     fireEvent.click(screen.getByRole('button', { name: 'Remove Laptop' }));
@@ -352,18 +353,18 @@ describe('the 30-day popup', () => {
   const stale = { id: 'tablet', name: 'Tablet', platform: 'android', days: 34 };
   it('draws nothing while the Mesh is off or no device qualifies', async () => {
     current = { on: false };
-    render(<MeshStaleOffer />);
+    render(<MeshStaleOffer active />);
     await new Promise((r) => setTimeout(r, 30));
     expect(screen.queryByText(/has not been on/)).toBeNull();
     cleanup();
     current = state([DESKTOP]);
-    render(<MeshStaleOffer />);
+    render(<MeshStaleOffer active />);
     await new Promise((r) => setTimeout(r, 30));
     expect(screen.queryByText(/has not been on/)).toBeNull();
   });
   it('names the device and the days; Keep it answers "keep" and closes; nothing is removed', async () => {
     current = state([DESKTOP, dev('tablet', 'Tablet', 'android')], { stale });
-    render(<MeshStaleOffer />);
+    render(<MeshStaleOffer active />);
     expect(await screen.findByText('Tablet has not been on for 34 days')).toBeInTheDocument();
     expect(screen.getByText('Nothing is removed unless you say yes.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Keep it' }));
@@ -373,13 +374,138 @@ describe('the 30-day popup', () => {
   });
   it('Remove goes through the unlock, then removes', async () => {
     current = state([DESKTOP, dev('tablet', 'Tablet', 'android')], { stale });
-    render(<MeshStaleOffer />);
+    render(<MeshStaleOffer active />);
     fireEvent.click(await screen.findByRole('button', { name: 'Remove Tablet' }));
     expect(await screen.findByText('Confirm it is you to remove Tablet.')).toBeInTheDocument();
     expect(calls).not.toContainEqual(['staleAnswer', 'tablet', true]);
     fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(calls).toContainEqual(['staleAnswer', 'tablet', true]));
   });
+});
+
+describe('a removal that stops half way', () => {
+  it('goes back to the list and says which devices were removed and which were not, with the failure above', async () => {
+    answers.remove = { ok: false, failure: { reason: 'error' }, removed: ['phone'], pending: [], notRemoved: ['laptop'] };
+    current = state([DESKTOP, PHONE, LAPTOP, dev('tablet', 'Tablet', 'android', { addedBy: 'Phone' })], { unlock: { method: 'in-app', fresh: true } });
+    await openDevices();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Phone' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Also remove Laptop' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Remove 2 devices' }));
+    expect(await screen.findByText('Phone was removed. Laptop was not removed.')).toBeInTheDocument();
+    expect(screen.getByText('Something went wrong')).toBeInTheDocument();
+    expect(screen.queryByText('Remove Phone?')).toBeNull(); // no popup still listing a device that is gone
+  });
+  it('a refusal with nothing removed stays on the popup', async () => {
+    answers.remove = { ok: false, failure: { reason: 'not-in-preview' }, removed: [], pending: [], notRemoved: ['laptop'] };
+    current = state([DESKTOP, LAPTOP], { unlock: { method: 'in-app', fresh: true } });
+    await openDevices();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Laptop' }));
+    await screen.findByText('Remove Laptop?');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Laptop' }));
+    expect(await screen.findByText(/Those devices are not the ones that were shown/)).toBeInTheDocument();
+    expect(screen.getByText('Remove Laptop?')).toBeInTheDocument();
+  });
+});
+
+describe('Cancel is only offered while it is true', () => {
+  it('is gone from the joining device once its yes has been sent (Finishing), and from the host once it has said yes (waiting for the other)', async () => {
+    current = state([DESKTOP], { joining: { stage: 'adding', number: '47 29' } });
+    await openDevices();
+    expect(screen.getByText('Finishing')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+    cleanup();
+    current = state([DESKTOP, PHONE], { hosting: { stage: 'waiting-agree', code: '', expiresAtMs: NOW + 1e5, who: { name: 'Tablet', platform: 'android' } } });
+    await openDevices();
+    expect(screen.getByText('Waiting for Tablet to agree.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+  });
+});
+
+describe('an invitation left open by a reload', () => {
+  it('is closed when the Devices popup opens on its list', async () => {
+    current = state([DESKTOP, PHONE], { hosting: { stage: 'waiting', code: CODE, expiresAtMs: NOW + 1e5 } });
+    await openDevices();
+    await waitFor(() => expect(names()).toContain('addClose'));
+  });
+});
+
+describe('the 30-day popup asks again later, never decides by itself', () => {
+  const stale = { id: 'tablet', name: 'Tablet', platform: 'android', days: 34 };
+  it('Escape means ask me later: nothing is answered, and it shows again the next time Settings opens', async () => {
+    current = state([DESKTOP, dev('tablet', 'Tablet', 'android')], { stale });
+    const { rerender } = render(<MeshStaleOffer active />);
+    await screen.findByText('Tablet has not been on for 34 days');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    fireEvent.click(screen.getByRole('button', { name: /close/i }));
+    await waitFor(() => expect(screen.queryByText(/has not been on/)).toBeNull());
+    expect(names()).not.toContain('staleAnswer');
+    rerender(<MeshStaleOffer active={false} />);
+    rerender(<MeshStaleOffer active />);
+    expect(await screen.findByText('Tablet has not been on for 34 days')).toBeInTheDocument();
+  });
+  it('is never drawn while Settings is not open', async () => {
+    current = state([DESKTOP, dev('tablet', 'Tablet', 'android')], { stale });
+    render(<MeshStaleOffer active={false} />);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(screen.queryByText(/has not been on/)).toBeNull();
+  });
+  it('a refusal from the engine at the last moment is shown in words', async () => {
+    current = state([DESKTOP, dev('tablet', 'Tablet', 'android')], { stale, unlock: { method: 'in-app', fresh: true } });
+    bridge.staleAnswer = async (d, r) => { calls.push(['staleAnswer', d, r]); return { ok: false, failure: { reason: 'device-is-on' } }; };
+    render(<MeshStaleOffer active />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Tablet' }));
+    expect(await screen.findByText('That device is on now, so it was not removed.')).toBeInTheDocument();
+    bridge.staleAnswer = async (d, r) => { calls.push(['staleAnswer', d, r]); return ok; };
+  });
+});
+
+describe('with the Mesh off, the always-loaded gates ask once and load nothing', () => {
+  it('one state call for the whole session however many gates mount; no row, no popup', async () => {
+    current = { on: false };
+    const spy = vi.spyOn(bridge, 'state');
+    render(<><MeshRowGate /><MeshStaleGate active /><MeshRowGate /></>);
+    await vi.waitFor(() => expect(spy).toHaveBeenCalled());
+    // settle: a second call, if one were going to be made, would have been by now
+    await new Promise((r) => setTimeout(r, 50));
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Devices')).toBeNull();
+    spy.mockRestore();
+  });
+  it('the popup gate asks nothing while Settings is closed', async () => {
+    current = { on: false };
+    const spy = vi.spyOn(bridge, 'state');
+    render(<MeshStaleGate active={false} />);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(spy).not.toHaveBeenCalled();
+    spy.mockRestore();
+  });
+  it('when the Mesh is on the gate shows the row (loaded on demand)', async () => {
+    current = state([DESKTOP]);
+    render(<MeshRowGate />);
+    expect(await screen.findByText('This device only')).toBeInTheDocument();
+  });
+  it('App and Settings import only the gate, never the screens', async () => {
+    const fs = await import('node:fs');
+    const path = await import('node:path');
+    const app = fs.readFileSync(path.join(__dirname, '../src/renderer/App.tsx'), 'utf8');
+    const settings = fs.readFileSync(path.join(__dirname, '../src/renderer/components/SettingsPanel.tsx'), 'utf8');
+    for (const src of [app, settings]) { expect(src).not.toMatch(/mesh\/DevicesFlow|mesh\/DevicesViews|mesh\/CameraScan/); expect(src).toMatch(/mesh\/mesh-gate/); }
+  });
+});
+
+describe('polling', () => {
+  it('never has two state requests open at once, even when an answer is slow', async () => {
+    current = state([DESKTOP, PHONE]);
+    let open = 0; let most = 0; let total = 0;
+    const real = bridge.state;
+    bridge.state = async () => { open++; total++; most = Math.max(most, open); await new Promise((r) => setTimeout(r, 2200)); open--; return current; };
+    try {
+      render(<MeshDevicesRow />);
+      fireEvent.click(await screen.findByText('Devices', {}, { timeout: 4000 }));
+      await vi.waitFor(() => expect(total).toBeGreaterThan(1), { timeout: 9000 });
+      expect(most).toBe(1);
+    } finally { bridge.state = real; }
+  }, 20000);
 });
 
 describe('words', () => {

@@ -4,7 +4,8 @@
 // the engine's pairing is a conversation that moves on its own, so this polls one snapshot and draws whatever stage it reports, instead
 // of keeping a second copy of the stages. With the Mesh switch off the first answer is `{ on: false }` and the row never appears.
 // Only things that are the PERSON's place in a screen (which screen they opened, what they typed, which boxes they ticked) live here.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useRef, useState } from 'react';
+import { memoWhileClosed } from '../memo-while-closed';
 import { Dialog, SettingRow } from '../ui';
 import { BugReportPopup } from '../development/BugReportPopup';
 import { useScreenOpen } from '../../shoot-mode';
@@ -17,23 +18,39 @@ import { OneJobCard, OneJobText, Button, Callout } from '../ui';
 const POLL_MS = 1500;
 const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
 
-/** One snapshot of the engine's state, refreshed while `active`. `null` = not asked yet. */
+/** One snapshot of the engine's state, refreshed while `active`. `null` = not asked yet.
+ *  WHY one request at a time and newest answer wins (review F11): "who is on" can take a moment; a slow answer must neither pile up polls nor overwrite a newer one. */
 function useMeshState(active: boolean): { state: MeshState | null; refresh: () => Promise<MeshState | null> } {
   const [state, setState] = useState<MeshState | null>(null);
   const alive = useRef(true);
+  const started = useRef(0);
+  const shown = useRef(0);
+  const open = useRef<Promise<MeshState | null> | null>(null);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(() => {
+    // A call made while another is open gets that one's answer, plus one more afterwards so a change made just now is not missed.
     const b = bridge();
-    if (!b) return null;
-    // WHY a failed read is "off": a host that cannot answer has nothing to show, and inventing a state would be worse than hiding the row.
-    const s = await b.state().catch(() => ({ on: false }) as MeshState);
-    if (alive.current) setState(s);
-    return s;
+    if (!b) return Promise.resolve(null);
+    const go = (): Promise<MeshState | null> => {
+      const mine = ++started.current;
+      // WHY a failed read is "off": a host that cannot answer has nothing to show, and inventing a state would be worse than hiding the row.
+      const p = b.state().catch(() => ({ on: false }) as MeshState).then((s) => {
+        if (alive.current && mine > shown.current) { shown.current = mine; setState(s); }
+        return s;
+      });
+      return p;
+    };
+    const prior = open.current;
+    const p: Promise<MeshState | null> = prior ? prior.then(go, go) : go();
+    open.current = p;
+    void p.finally(() => { if (open.current === p) open.current = null; });
+    return p;
   }, []);
+  const ticking = useRef(false);
   useEffect(() => {
     if (!active) return;
     void refresh();
-    const t = setInterval(() => void refresh(), POLL_MS);
+    const t = setInterval(() => { if (ticking.current) return; ticking.current = true; void refresh().finally(() => { ticking.current = false; }); }, POLL_MS);
     return () => clearInterval(t);
   }, [active, refresh]);
   return { state, refresh };
@@ -51,13 +68,15 @@ export function MeshDevicesRow() {
   const { state, refresh } = useMeshState(false);
   useEffect(() => { void refresh(); }, [refresh]);
   useScreenOpen('settings/devices', () => setOpen(true)); // photo-only build: `shoot` opens it by name
+  // WHY a stable callback + memoWhileClosed on the dialog (performance rule 2): a closed Devices popup does no work when Settings redraws.
+  const closeDevices = useCallback(() => { setOpen(false); void refresh(); }, [refresh]);
   if (!state?.on) return null;
   const others = (state.devices?.length ?? 1) - 1;
   const description = !state.inSet ? W.rowNone : others <= 0 ? W.rowOnly : W.rowSome(others);
   return (
     <>
       <SettingRow icon={icon} title={W.rowTitle} description={description} onClick={() => setOpen(true)} />
-      <DevicesDialog open={open} onClose={() => { setOpen(false); void refresh(); }} />
+      <DevicesDialogMemo open={open} onClose={closeDevices} />
     </>
   );
 }
@@ -65,6 +84,7 @@ export function MeshDevicesRow() {
 type View = 'list' | 'add' | 'join-scan' | 'join-type' | 'remove' | 'unlock';
 type Pending = { kind: 'add' } | { kind: 'remove' };
 
+const DevicesDialogMemo = memoWhileClosed(DevicesDialog);
 function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { state: s, refresh } = useMeshState(open);
   const [view, setView] = useState<View>('list');
@@ -79,6 +99,15 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
   const [note, setNote] = useState<string | null>(null);
   const [report, setReport] = useState(false);
   const b = bridge();
+
+  // WHY (review F15): an invitation still open in the engine when this popup opens at its list (a page reload lost the Add screen) is closed, so no code is left showing with no sign of it.
+  const handledOpen = useRef(false);
+  useEffect(() => {
+    if (!open) { handledOpen.current = false; return; }
+    if (!s || handledOpen.current) return;
+    handledOpen.current = true;
+    if (view === 'list' && s.hosting && (s.hosting.stage === 'waiting' || s.hosting.stage === 'closed')) void b?.addClose();
+  }, [open, s, view, b]);
 
   // Closing the popup also closes anything open on the engine's side (a code that is showing, a join in progress).
   const close = () => {
@@ -110,9 +139,19 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
   const doAdd = async () => { const r = await run(() => b!.addDecide(true)); if (r?.ok) { setPending(null); setView('list'); } };
   const doRemove = async () => {
     if (!preview) return;
+    const named = new Map([preview.device, ...preview.added].map((d) => [d.id, d.name]));
+    const names = (ids: string[]) => ids.map((i) => named.get(i) ?? 'A device');
     const r = await run(() => b!.remove([preview.device.id, ...ticked]));
     if (r?.ok) {
       setNote((r as { pending: string[] }).pending.length ? W.removePending : null);
+      setPending(null); setPreview(null); setTicked(new Set()); setView('list');
+      return;
+    }
+    const f = r as { removed?: string[]; pending?: string[]; notRemoved?: string[] } | null;
+    const gone = [...(f?.removed ?? []), ...(f?.pending ?? [])];
+    if (gone.length) {
+      // WHY back to the list with a plain sentence (review F10): some devices ARE gone, so the popup (which still lists them) would be wrong; the failure stays shown above the list.
+      setNote(`${W.partialRemoved(names(gone), names(f?.notRemoved ?? []))}${f?.pending?.length ? ` ${W.removePending}` : ''}`);
       setPending(null); setPreview(null); setTicked(new Set()); setView('list');
     } else { setPending(null); setView('remove'); }
   };
@@ -161,7 +200,7 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
       body = <CountsBody mine={joining.combine.mine} theirs={joining.combine.theirs} together={together(joining.combine)} busy={busy}
         onYes={() => void run(() => Promise.resolve(b!.joinDecide(true)))} onCancel={() => void run(() => Promise.resolve(b!.joinDecide(false)))} />;
     } else {
-      body = <NumberWaitBody number={joining.number ?? null} onCancel={() => void toList()} waiting={joining.stage === 'connecting' ? W.connecting : joining.stage === 'adding' ? W.finishing : W.waitUnder} />;
+      body = <NumberWaitBody number={joining.number ?? null} onCancel={joining.stage === 'adding' ? undefined : () => void toList()} waiting={joining.stage === 'connecting' ? W.connecting : joining.stage === 'adding' ? W.finishing : W.waitUnder} />;
     }
   } else if (hosting && (hosting.stage === 'asking' || hosting.stage === 'waiting-agree' || hosting.stage === 'added' || hosting.stage === 'declined')) {
     // A device typed this device's code.
@@ -178,7 +217,7 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
         onAdd={() => (hosting.combine ? setHostStep('counts') : void withUnlock({ kind: 'add' }))} onCancel={() => void run(() => b!.addDecide(false))} />;
     } else if (hosting.stage === 'waiting-agree') {
       title = W.waitTitle; size = 'prompt';
-      body = <NumberWaitBody number={null} waiting={W.waitAgree(nameOfWho)} onCancel={() => void toList()} />;
+      body = <NumberWaitBody number={null} waiting={W.waitAgree(nameOfWho)} />;
     } else if (hosting.stage === 'added') {
       title = W.addTitle; size = 'prompt';
       body = <OneJobCard actions={<Button onClick={() => void toList()}>{W.done}</Button>}><OneJobText><p>{W.addedNote(nameOfWho)}</p></OneJobText></OneJobCard>;
@@ -233,31 +272,33 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
   );
 }
 
-/** The one-time "not on for 30 days" popup. Mounted once for the whole app; draws nothing unless the Mesh is on and a device qualifies. */
-export function MeshStaleOffer() {
+/** The one-time "not on for 30 days" popup. Shown only while Settings is open (`active`), never over whatever the person is doing (review F13).
+ *  Escape, ✕ or clicking away mean "ask me later" (it shows again next time Settings opens); only the Keep it button is final. */
+export const MeshStaleOffer = memo(function MeshStaleOffer({ active }: { active: boolean }) {
   const { state: s, refresh } = useMeshState(false);
-  useScreenOpen('mesh/stale-offer', () => undefined); // photo-only build: the popup opens by itself from the state, so the opener has nothing to do
-  const [gone, setGone] = useState(false);
+  useScreenOpen('settings/devices-stale', () => undefined); // photo-only build: the popup opens by itself from the state, so the opener has nothing to do
+  const [later, setLater] = useState(false);
   const [unlocking, setUnlocking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<MeshFailure | null>(null);
   const [report, setReport] = useState(false);
-  useEffect(() => { void refresh(); }, [refresh]);
-  const offer = s?.on ? s.stale : null;
+  // Each time Settings opens the offer is asked about afresh (the state is read again, so a device that came back on is not offered).
+  useEffect(() => { if (active) { setLater(false); setUnlocking(false); setFailure(null); void refresh(); } }, [active, refresh]);
+  const offer = active && s?.on ? s.stale : null;
   const b = bridge();
-  if (!offer || gone || !b) return null;
-  const keep = () => { void b.staleAnswer(offer.id, false); setGone(true); };
+  if (!offer || later || !b) return null;
+  const keep = () => { void b.staleAnswer(offer.id, false); setLater(true); };
   const remove = async () => {
     setBusy(true); setFailure(null);
     try {
       const r = await b.staleAnswer(offer.id, true);
-      if (r.ok) setGone(true); else setFailure((r as { failure?: MeshFailure }).failure ?? { reason: 'error' });
+      if (r.ok) setLater(true); else setFailure((r as { failure?: MeshFailure }).failure ?? { reason: 'error' });
     } catch { setFailure({ reason: 'error' }); } finally { setBusy(false); setUnlocking(false); }
   };
   const confirm = async () => { setBusy(true); const r = await b.unlock(); setBusy(false); if (r.ok) await remove(); };
   return (
     <>
-      <Dialog screen="mesh/stale-offer" open onClose={keep} title={unlocking ? W.unlockTitle : W.staleTitle(offer.name, offer.days)} size="panel" destructive={!unlocking}>
+      <Dialog screen="settings/devices-stale" open onClose={() => setLater(true)} title={unlocking ? W.unlockTitle : W.staleTitle(offer.name, offer.days)} size="panel" destructive={!unlocking}>
         {unlocking
           ? <UnlockBody line={W.unlockRemove(offer.name)} busy={busy} onConfirm={() => void confirm()} onCancel={() => setUnlocking(false)} />
           : <div className="space-y-3">
@@ -268,4 +309,4 @@ export function MeshStaleOffer() {
       <BugReportPopup open={report} onClose={() => setReport(false)} context={{ surface: 'Devices' }} />
     </>
   );
-}
+});

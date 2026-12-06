@@ -57,11 +57,11 @@ export function AddDeviceBody({ hosting, now, onNewCode }: { hosting: Pick<MeshH
       <OneJobText><p>{W.addHow}</p></OneJobText>
       {/* WHY dimmed once expired: the picture stays so the screen does not jump, but it no longer looks usable. */}
       <div className={expired ? 'opacity-30' : ''} aria-hidden={expired}>
-        <div className="flex justify-center bg-white rounded-lg p-3 w-fit mx-auto"><QRCodeSVG value={`youcoded-pair:${hosting.code}`} size={150} /></div>
+        <div className="flex justify-center bg-white rounded-lg p-3 w-fit mx-auto"><QRCodeSVG value={expired ? 'expired' : `youcoded-pair:${hosting.code}`} size={150} /></div>
       </div>
       <div className="space-y-1.5">
         <p className="text-xs text-fg-2">{W.addTypeLabel}</p>
-        <div className={`bg-inset border border-edge-dim rounded-lg px-3 py-2 text-center font-mono text-sm tracking-wider text-fg select-all ${expired ? 'opacity-40' : ''}`}>{hosting.code}</div>
+        <div className={`bg-inset border border-edge-dim rounded-lg px-3 py-2 text-center font-mono text-sm tracking-wider text-fg select-all ${expired ? 'opacity-40' : ''}`}>{expired ? '----' : hosting.code}</div>
       </div>
       {expired
         ? <><p className="text-3xs text-fg-muted text-center">{W.addExpired}</p><Button className="w-full" onClick={onNewCode}>{W.addNewCode}</Button></>
@@ -110,9 +110,10 @@ export function NumberAskBody({ name, number, onAdd, onCancel, busy }: { name: s
 }
 
 /** On the joining device: the same number, and waiting. */
-export function NumberWaitBody({ number, onCancel, waiting }: { number: string | null; onCancel: () => void; waiting: string }) {
+/** `onCancel` is absent once this person's yes has been sent: from then on the other device can finish the join, so Cancel would not be true (review F10). */
+export function NumberWaitBody({ number, onCancel, waiting }: { number: string | null; onCancel?: () => void; waiting: string }) {
   return (
-    <OneJobCard actions={<Button variant="secondary" onClick={onCancel}>{W.cancel}</Button>}>
+    <OneJobCard actions={onCancel ? <Button variant="secondary" onClick={onCancel}>{W.cancel}</Button> : null}>
       {number ? <><OneJobText><p>{W.waitBody}</p></OneJobText><BigNumber n={number} /><OneJobText under><p>{waiting}</p></OneJobText></> : <OneJobText><p>{waiting}</p></OneJobText>}
     </OneJobCard>
   );

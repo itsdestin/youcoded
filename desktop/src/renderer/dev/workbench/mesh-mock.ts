@@ -47,14 +47,19 @@ function meshVariant(v: string | null): MeshState {
 
 const ok: MeshAck = { ok: true };
 
+/** Who added whom, by device id (the engine reads it from the signed roster by id, so two devices with one name still behave). */
+const ADDER: Record<string, string> = { phone: 'desktop', home: 'desktop', laptop: 'phone', tablet: 'phone' };
+
+/** `?mesh=flow` plays the engine's side for the saved click paths; `flow-partial` fails the second removal; `flow-pending` answers "saved, not yet confirmed"; `flow-locked` refuses an add or removal until the unlock was pressed (as the engine does, and it needs pressing again after each one). */
 export function createMeshMock(variant: string | null): MeshBridge {
-  // WHY `flow` is the one state that CHANGES: the saved click paths (tests/journeys/mesh-*.json) walk add-a-device and remove-a-device end to end, so the mock plays the
-  // engine's side: a code appears, a device "types" it a moment later, a yes adds it, a removal drops the row. Every other state is a still.
-  const flow = variant === 'flow';
+  const flow = !!variant && variant.startsWith('flow');
   let s = meshVariant(flow ? 'list' : variant);
   if (flow) s = { ...s, devices: [DESKTOP, PHONE, LAPTOP, HOME] };
-  const set = (m: Partial<MeshState>): void => { s = { ...s, ...m }; };
+  let unlocked = false;
+  const set = (m: Partial<MeshState>): void => { s = { ...s, ...m, unlock: { method: 'in-app', fresh: unlocked } }; };
   const all = (): MeshDeviceRow[] => s.devices ?? [];
+  const previews = new Map<string, Set<string>>();
+  const needUnlock = (): boolean => { const ok = unlocked; unlocked = false; set({}); return ok; };
   return {
     state: async () => s,
     addOpen: async () => {
@@ -66,20 +71,34 @@ export function createMeshMock(variant: string | null): MeshBridge {
     },
     addClose: async () => { if (flow) set({ hosting: null }); return ok; },
     addDecide: async (approve) => {
-      if (flow) set(approve ? { hosting: hosting('added', { who: { name: 'Tablet', platform: 'android' } }), devices: [...all(), dev('tablet', 'Tablet', 'android', { online: true, addedBy: 'Desktop' })] } : { hosting: hosting('declined') });
+      if (!flow) return ok;
+      if (approve && !needUnlock()) return { ok: false, failure: { reason: 'needs-unlock' } };
+      set(approve ? { hosting: { ...hosting('added', { who: { name: 'Tablet', platform: 'android' } }), code: '' }, devices: [...all(), dev('tablet', 'Tablet', 'android', { online: true, addedBy: 'Desktop' })] } : { hosting: { ...hosting('declined'), code: '' } });
       return ok;
     },
     join: async () => ok, joinDecide: async () => ok, joinCancel: async () => ok,
-    unlock: async () => { if (flow) set({ unlock: { method: 'in-app', fresh: true } }); return ok; },
+    unlock: async () => { unlocked = true; if (flow) set({}); return ok; },
     removePreview: async (device) => {
       const d = all().find((x) => x.id === device);
-      if (!d) return { ok: false, failure: { reason: 'not-an-active-device' } };
-      const preview: MeshRemovePreview = { device: d, added: all().filter((x) => x.addedBy === d.name) };
+      if (!d || d.isThis) return { ok: false, failure: { reason: 'not-an-active-device' } };
+      const added = all().filter((x) => ADDER[x.id] === d.id);
+      previews.set(d.id, new Set(added.map((x) => x.id)));
+      const preview: MeshRemovePreview = { device: d, added };
       return { ok: true, preview };
     },
     remove: async (devices) => {
-      if (flow) set({ devices: all().filter((x) => !devices.includes(x.id)), unlock: { method: 'in-app', fresh: false } });
-      return { ok: true, removed: devices, pending: [] };
+      const none = { removed: [] as string[], pending: [] as string[], notRemoved: devices };
+      if (!flow) return { ok: true, removed: devices, pending: [] };
+      const allowed = previews.get(devices[0]);
+      previews.delete(devices[0]);
+      if (!allowed || new Set(devices).size !== devices.length || devices.slice(1).some((d) => !allowed.has(d))) return { ok: false, failure: { reason: 'not-in-preview' }, ...none };
+      if (!needUnlock()) return { ok: false, failure: { reason: 'needs-unlock' }, ...none };
+      if (variant === 'flow-partial' && devices.length > 1) {
+        set({ devices: all().filter((x) => x.id !== devices[0]) });
+        return { ok: false, failure: { reason: 'error' }, removed: [devices[0]], pending: [], notRemoved: devices.slice(1) };
+      }
+      set({ devices: all().filter((x) => !devices.includes(x.id)) });
+      return variant === 'flow-pending' ? { ok: true, removed: [], pending: devices } : { ok: true, removed: devices, pending: [] };
     },
     staleAnswer: async () => ok,
   };
