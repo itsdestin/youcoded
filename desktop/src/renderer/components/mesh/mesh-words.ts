@@ -135,8 +135,9 @@ export const W = {
   partialRemoved: (removed: string[], notRemoved: string[]) => `${joinNames(removed)} ${removed.length === 1 ? 'was' : 'were'} removed.${notRemoved.length ? ` ${joinNames(notRemoved)} ${notRemoved.length === 1 ? 'was' : 'were'} not removed.` : ''}`,
 
   // C-9
-  staleTitle: (name: string, days: number) => `${name} has not been on for ${days} days`,
-  staleBody: (name: string) => `Remove ${name} from your devices?`,
+  // WHY the name moved into the sentence under the title: the longer title was cut off at phone width ("Tablet has not been on for 34 da…").
+  staleTitle: (_name: string, days: number) => `Not on for ${days} days`,
+  staleBody: (name: string, days: number) => `${name} has not been on for ${days} days. Remove it from your devices?`,
   staleUnder: 'Nothing is removed unless you say yes.',
   staleRemove: (name: string) => `Remove ${name}`,
   staleKeep: 'Keep it',

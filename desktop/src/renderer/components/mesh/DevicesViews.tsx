@@ -180,7 +180,7 @@ export function RemoveBody({ preview, ticked, onTick, onRemove, onCancel, busy, 
 export function StaleBody({ offer, onRemove, onKeep, busy }: { offer: MeshStaleOffer; onRemove: () => void; onKeep: () => void; busy: boolean }) {
   return (
     <OneJobCard actions={<><Button variant="danger" onClick={onRemove} disabled={busy}>{W.staleRemove(offer.name)}</Button><Button variant="secondary" onClick={onKeep} disabled={busy}>{W.staleKeep}</Button></>}>
-      <OneJobText><p>{W.staleBody(offer.name)}</p></OneJobText>
+      <OneJobText><p>{W.staleBody(offer.name, offer.days)}</p></OneJobText>
       <OneJobText under><p>{W.staleUnder}</p></OneJobText>
     </OneJobCard>
   );

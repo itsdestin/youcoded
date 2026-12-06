@@ -355,21 +355,21 @@ describe('the 30-day popup', () => {
     current = { on: false };
     render(<MeshStaleOffer active />);
     await new Promise((r) => setTimeout(r, 30));
-    expect(screen.queryByText(/has not been on/)).toBeNull();
+    expect(screen.queryByText(/Not on for/)).toBeNull();
     cleanup();
     current = state([DESKTOP]);
     render(<MeshStaleOffer active />);
     await new Promise((r) => setTimeout(r, 30));
-    expect(screen.queryByText(/has not been on/)).toBeNull();
+    expect(screen.queryByText(/Not on for/)).toBeNull();
   });
   it('names the device and the days; Keep it answers "keep" and closes; nothing is removed', async () => {
     current = state([DESKTOP, dev('tablet', 'Tablet', 'android')], { stale });
     render(<MeshStaleOffer active />);
-    expect(await screen.findByText('Tablet has not been on for 34 days')).toBeInTheDocument();
+    expect(await screen.findByText('Not on for 34 days')).toBeInTheDocument();
     expect(screen.getByText('Nothing is removed unless you say yes.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Keep it' }));
     await waitFor(() => expect(calls).toContainEqual(['staleAnswer', 'tablet', false]));
-    expect(screen.queryByText(/has not been on/)).toBeNull();
+    expect(screen.queryByText(/Not on for/)).toBeNull();
     expect(names()).not.toContain('remove');
   });
   it('Remove goes through the unlock, then removes', async () => {
@@ -434,20 +434,20 @@ describe('the 30-day popup asks again later, never decides by itself', () => {
   it('Escape means ask me later: nothing is answered, and it shows again the next time Settings opens', async () => {
     current = state([DESKTOP, dev('tablet', 'Tablet', 'android')], { stale });
     const { rerender } = render(<MeshStaleOffer active />);
-    await screen.findByText('Tablet has not been on for 34 days');
+    await screen.findByText('Not on for 34 days');
     fireEvent.keyDown(document, { key: 'Escape' });
     fireEvent.click(screen.getByRole('button', { name: /close/i }));
-    await waitFor(() => expect(screen.queryByText(/has not been on/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/Not on for/)).toBeNull());
     expect(names()).not.toContain('staleAnswer');
     rerender(<MeshStaleOffer active={false} />);
     rerender(<MeshStaleOffer active />);
-    expect(await screen.findByText('Tablet has not been on for 34 days')).toBeInTheDocument();
+    expect(await screen.findByText('Not on for 34 days')).toBeInTheDocument();
   });
   it('is never drawn while Settings is not open', async () => {
     current = state([DESKTOP, dev('tablet', 'Tablet', 'android')], { stale });
     render(<MeshStaleOffer active={false} />);
     await new Promise((r) => setTimeout(r, 40));
-    expect(screen.queryByText(/has not been on/)).toBeNull();
+    expect(screen.queryByText(/Not on for/)).toBeNull();
   });
   it('a refusal from the engine at the last moment is shown in words', async () => {
     current = state([DESKTOP, dev('tablet', 'Tablet', 'android')], { stale, unlock: { method: 'in-app', fresh: true } });
