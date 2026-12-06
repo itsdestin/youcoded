@@ -79,7 +79,13 @@ export function createMeshMock(variant: string | null): MeshBridge {
       return ok;
     },
     join: async () => ok, joinDecide: async () => ok, joinCancel: async () => ok,
-    unlock: async (intent) => { slip = keyOf(intent); if (flow) set({}); return ok; },
+    // WHY the first ask answers "confirm in the app": the workbench plays a computer with no device lock of its own (the engine's `confirm-in-app` answer), so the app's own Confirm screen shows
+    // and its button is what opens the one action.
+    unlock: async (intent, inApp) => {
+      if (!flow) return ok;
+      if (!inApp) return { ok: false, failure: { reason: 'confirm-in-app' } };
+      slip = keyOf(intent); set({}); return ok;
+    },
     removePreview: async (device) => {
       const d = all().find((x) => x.id === device);
       if (!d || d.isThis) return { ok: false, failure: { reason: 'not-an-active-device' } };
