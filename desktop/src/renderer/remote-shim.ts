@@ -3582,7 +3582,7 @@ export function installShim(): void {
       join: (code: string) => invoke('mesh:join', { code }),
       joinDecide: (approve: boolean) => invoke('mesh:join-decide', { approve }),
       joinCancel: () => invoke('mesh:join-cancel'),
-      unlock: () => invoke('mesh:unlock'),
+      unlock: (intent: unknown, inApp?: boolean) => invoke('mesh:unlock', { intent, inApp }),
       removePreview: (device: string) => invoke('mesh:remove-preview', { device }),
       remove: (devices: string[]) => invoke('mesh:remove', { devices }),
       staleAnswer: (device: string, remove: boolean) => invoke('mesh:stale-answer', { device, remove }),

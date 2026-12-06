@@ -2287,7 +2287,7 @@ contextBridge.exposeInMainWorld('claude', {
     join: (code: string) => ipcRenderer.invoke(IPC.MESH_JOIN, { code }),
     joinDecide: (approve: boolean) => ipcRenderer.invoke(IPC.MESH_JOIN_DECIDE, { approve }),
     joinCancel: () => ipcRenderer.invoke(IPC.MESH_JOIN_CANCEL),
-    unlock: () => ipcRenderer.invoke(IPC.MESH_UNLOCK),
+    unlock: (intent: unknown, inApp?: boolean) => ipcRenderer.invoke(IPC.MESH_UNLOCK, { intent, inApp }),
     removePreview: (device: string) => ipcRenderer.invoke(IPC.MESH_REMOVE_PREVIEW, { device }),
     remove: (devices: string[]) => ipcRenderer.invoke(IPC.MESH_REMOVE, { devices }),
     staleAnswer: (device: string, remove: boolean) => ipcRenderer.invoke(IPC.MESH_STALE_ANSWER, { device, remove }),

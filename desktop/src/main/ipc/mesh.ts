@@ -23,7 +23,15 @@ export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_JOIN, kind: 'handle', remoteAllowed: false, handler: ({ code }) => live((ui) => ui.join(String(code ?? '')), OFF) }),
   defineChannel({ name: IPC.MESH_JOIN_DECIDE, kind: 'handle', remoteAllowed: false, handler: ({ approve }) => live((ui) => ui.joinDecide(approve === true), OFF) }),
   defineChannel({ name: IPC.MESH_JOIN_CANCEL, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.joinCancel(), OFF) }),
-  defineChannel({ name: IPC.MESH_UNLOCK, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.unlock(), OFF) }),
+  defineChannel({ name: IPC.MESH_UNLOCK, kind: 'handle', remoteAllowed: false, handler: (payload) => {
+    const { intent, inApp } = (payload ?? {}) as { intent?: unknown; inApp?: unknown };
+    // WHY the intent is checked here and nothing else is read from the screen: the screen can only say WHAT it wants confirmed. It cannot say "confirmed".
+    const i = intent as { kind?: unknown; devices?: unknown; number?: unknown; code?: unknown } | undefined;
+    if ((i?.kind === 'add' || i?.kind === 'combine') && typeof i.number === 'string') return live((ui) => ui.unlock({ kind: i.kind as 'add' | 'combine', number: i.number as string }, inApp === true), OFF);
+    if (i?.kind === 'join' && typeof i.code === 'string') return live((ui) => ui.unlock({ kind: 'join', code: i.code as string }, inApp === true), OFF);
+    if (i?.kind === 'remove' && Array.isArray(i.devices)) return live((ui) => ui.unlock({ kind: 'remove', devices: (i.devices as unknown[]).map(String) }, inApp === true), OFF);
+    return OFF;
+  } }),
   defineChannel({ name: IPC.MESH_REMOVE_PREVIEW, kind: 'handle', remoteAllowed: false, handler: ({ device }) => live((ui) => ui.removePreview(String(device ?? '')), OFF) }),
   defineChannel({ name: IPC.MESH_REMOVE, kind: 'handle', remoteAllowed: false, handler: ({ devices }) => live((ui) => ui.remove(Array.isArray(devices) ? devices.map(String) : []), { ...OFF, removed: [] }) }),
   defineChannel({ name: IPC.MESH_STALE_ANSWER, kind: 'handle', remoteAllowed: false, handler: ({ device, remove }) => live((ui) => ui.staleAnswer(String(device ?? ''), remove === true), OFF) }),
