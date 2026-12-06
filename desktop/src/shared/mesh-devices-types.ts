@@ -51,7 +51,12 @@ export interface MeshFailure {
     | 'cannot-reach'      // the relay could not be reached to start
     | 'too-many-devices'  // the sets together would exceed the most one set can hold
     | 'device-known' | 'same-set' | 'set-receiving' | 'set-leaving' | 'refused-other'
-    | 'needs-unlock'      // adding or removing needs this device's unlock first
+    | 'needs-unlock'      // adding, removing or combining needs this device's unlock first
+    | 'unlock-refused'    // the system's own prompt was cancelled or failed: nothing happened
+    | 'unlock-unavailable' // this device may have a lock but the app could not ask it: nothing happened
+    | 'unlock-busy'       // a system prompt is already open
+    | 'question-changed' // the question on the screen is no longer the engine's current one
+    | 'confirm-in-app'    // not an error: the system says this device has no lock, so the app's own "Confirm it is you" screen comes next
     | 'not-an-active-device'
     | 'not-in-preview'    // the devices to remove are not the ones the preview listed for that device
     | 'device-is-on'      // the 30-day offer's device is connected now, so nothing was removed
@@ -106,6 +111,13 @@ export interface MeshState {
   stale?: MeshStaleOffer | null;
 }
 
+/** What an unlock is being asked for. The screen names what it was shown (the number, the devices, the code); the app checks it against the engine's own current question. */
+export type MeshUnlockIntent =
+  | { kind: 'add'; number: string }      // the matching number the person SAW; refused if the engine's question has since changed
+  | { kind: 'remove'; devices: string[] }
+  | { kind: 'combine'; number: string }  // as above, on the joining device
+  | { kind: 'join'; code: string };      // joining another set with this code
+
 export type MeshAck = { ok: true } | { ok: false; failure: MeshFailure };
 
 export interface MeshRemovePreview {
@@ -125,7 +137,7 @@ export interface MeshChannelTypes {
   'mesh:join': { request: { code: string }; response: MeshAck };
   'mesh:join-decide': { request: { approve: boolean }; response: MeshAck };
   'mesh:join-cancel': { request: void; response: MeshAck };
-  'mesh:unlock': { request: void; response: MeshAck };
+  'mesh:unlock': { request: { intent: MeshUnlockIntent; inApp?: boolean }; response: MeshAck };
   'mesh:remove-preview': { request: { device: string }; response: { ok: true; preview: MeshRemovePreview } | { ok: false; failure: MeshFailure } };
   'mesh:remove': { request: { devices: string[] }; response: MeshRemoveResult };
   'mesh:stale-answer': { request: { device: string; remove: boolean }; response: MeshAck | MeshRemoveResult };
@@ -140,7 +152,8 @@ export interface MeshBridge {
   join(code: string): Promise<MeshAck>;
   joinDecide(approve: boolean): Promise<MeshAck>;
   joinCancel(): Promise<MeshAck>;
-  unlock(): Promise<MeshAck>;
+  /** Ask this device to prove the person is here (the system's own prompt, run by the app, not by the screen). `inApp` = the app's own Confirm was pressed; it only counts on a device with no lock. */
+  unlock(intent: MeshUnlockIntent, inApp?: boolean): Promise<MeshAck>;
   removePreview(device: string): Promise<MeshChannelTypes['mesh:remove-preview']['response']>;
   remove(devices: string[]): Promise<MeshRemoveResult>;
   staleAnswer(device: string, remove: boolean): Promise<MeshAck | MeshRemoveResult>;

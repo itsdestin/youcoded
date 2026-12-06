@@ -3,23 +3,29 @@
 // WHY a layer between the screens and MeshService: the service speaks in bytes, hex ids and engine words; a screen needs rows, one
 // snapshot to redraw from and NAMED failures. Nothing here decides anything about the engine: every verb calls the engine's own
 // method (openPairingViaRelay, hostPairingDecide, joinWithCode, joinDecide, removeDevice) and reports what came back.
-// WHY the unlock lives here: adding or removing a device must pass the device's own unlock (design 2.4). No system lock prompt exists in
-// this build yet, so the only unlock is YouCoded's own confirm screen (design B-6, "a device with no lock of its own"); the screen
-// calls `unlock()` when the person presses Confirm and the next add or remove within a minute consumes it. It is a gate for people, not
-// for programs (design 8: software running as the user can use the keys anyway).
+// WHY the unlock lives here: adding, removing or combining devices must pass the device's own unlock (design 2.4). The decision is made in
+// unlock-gate.ts from presence.ts (the operating system's own prompt); the screen's `unlock()` only ASKS for it and never carries a yes. The app's
+// own confirm screen (design B-6) counts only on a device the system says has no lock. It is a gate for people, not for programs (design 8).
 import { toHex } from './crypto/bytes';
 import { deviceIdFor } from './crypto/identity';
 import { INVITE_LIFETIME_MS, type DeviceSummary } from './crypto/pairing';
 import { MeshCryptoError } from './crypto/errors';
 import { JoinRefused } from './join-sets';
 import type { MeshService } from './service';
-import type { MeshAck, MeshDeviceRow, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState } from '../../shared/mesh-devices-types';
+import { noLockPresence, type Presence } from './presence';
+import { UnlockGate, type UnlockOutcome } from './unlock-gate';
+import type { MeshUnlockIntent, MeshAck, MeshDeviceRow, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState } from '../../shared/mesh-devices-types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A device not heard for this long gets the one-time offer (design 2.4). */
 export const STALE_AFTER_DAYS = 30;
-/** How long a confirmed unlock stays good for the one add or remove it was given for. */
-const UNLOCK_MS = 60_000;
+/** The words the operating system's prompt shows (draft wording; the system adds its own frame). */
+const PROMPT_REASON: Record<MeshUnlockIntent['kind'], string> = {
+  add: 'Confirm it is you to add a device to YouCoded.',
+  remove: 'Confirm it is you to remove a device from YouCoded.',
+  combine: 'Confirm it is you to combine your devices in YouCoded.',
+  join: 'Confirm it is you to join this device to another set of devices in YouCoded.',
+};
 
 export const OFF_STATE: MeshState = { on: false };
 const fail = (reason: MeshFailure['reason'], detail?: string | number): { ok: false; failure: MeshFailure } => ({ ok: false, failure: detail === undefined ? { reason } : { reason, detail } });
@@ -54,12 +60,19 @@ export function failureFromJoin(failed: string, refusal?: { have: number; joinin
 /** The 30-day offer is judged only after this device has been getting "who is on" answers for this long without a break (review F3); longer when this device itself was off or its clock moved (F4b). */
 const OFFER_GRACE_MS = 10 * 60_000;
 const OFFER_LONG_GRACE_MS = 24 * 3600_000;
-export interface MeshDevicesUiOptions { now?: () => number; graceMs?: number; longGraceMs?: number }
+export interface MeshDevicesUiOptions {
+  now?: () => number; graceMs?: number; longGraceMs?: number;
+  /** Proves the person is at this device. The boot hook passes the real system one; the default says "no lock", so nothing here ever opens a system prompt by accident (tests). */
+  presence?: Presence;
+}
+
+/** A typed or scanned code with spacing and case removed, so the slip and the join compare the same thing. */
+const normalCode = (c: string): string => c.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
 
 export class MeshDevicesUi {
   readonly #svc: MeshService;
   readonly #now: () => number;
-  #unlockedAt = 0;
+  readonly #gate: UnlockGate;
   /** The invitation this device is showing (its code), and the new device's identity once one typed it. */
   #hosting: { code: string; expiresAtMs: number; decided: 'yes' | 'no' | null; who?: { name: string; platform: string }; number?: string; combine?: MeshHosting['combine'] } | null = null;
   #joinStarted = false;
@@ -70,6 +83,7 @@ export class MeshDevicesUi {
     this.#svc = svc;
     this.#now = o.now ?? Date.now;
     this.#grace = { ms: o.graceMs ?? OFFER_GRACE_MS, longMs: o.longGraceMs ?? OFFER_LONG_GRACE_MS };
+    this.#gate = new UnlockGate(o.presence ?? noLockPresence, this.#now);
   }
 
   // ---------------------------------------------------------------- reading
@@ -120,7 +134,7 @@ export class MeshDevicesUi {
       devices: inSet ? rows : [],
       hosting: this.hostingView(),
       joining: this.joiningView(),
-      unlock: { method: 'in-app', fresh: this.#now() - this.#unlockedAt < UNLOCK_MS },
+      unlock: { method: 'in-app', fresh: this.#gate.fresh() },
       stale: inSet ? this.staleOffer(rows) : null,
     };
   }
@@ -182,12 +196,34 @@ export class MeshDevicesUi {
     return null;
   }
 
+  /** True for a device that is not in a set or is the only one in it (no combine question can follow its join). The screens read the same thing from the snapshot's device list. */
+  private isAlone(): boolean { return !this.#svc.inSet() || this.#svc.roster.activeDevices().length <= 1; }
+
   // ---------------------------------------------------------------- unlock
-  unlock(): MeshAck { this.#unlockedAt = this.#now(); return { ok: true }; }
-  private takeUnlock(): boolean {
-    const fresh = this.#now() - this.#unlockedAt < UNLOCK_MS;
-    this.#unlockedAt = 0; // one unlock, one action
-    return fresh;
+  // WHY the target is worked out HERE from what the engine says is happening (the asking device's prompt, the joining set's offer) and not taken from the
+  // caller: a screen cannot name a different target than the one on the engine's own screen. Only a removal's list comes from the screen, and the removal
+  // itself recomputes the same key from its own list.
+  private unlockKey(i: MeshUnlockIntent): string | null {
+    // WHY the number the person SAW is checked against the engine's current question (F14): a newer pairing that appeared while they were reading
+    // must not take the yes meant for the first one. A mismatch gives no key, so nothing is confirmed.
+    if (i.kind === 'add') { const p = this.#svc.pairingPrompt(); return p && p.sas === i.number ? `add:${p.conn}:${p.sas}` : null; }
+    if (i.kind === 'combine') { const p = this.#svc.joinPrompt(); return p && (p.sas ?? '') === i.number ? `combine:${p.sas ?? ''}` : null; }
+    // WHY joining is gated too (F1): entering a set is about to trust it, even for a lone device with nothing to lose; the slip is tied to the code typed.
+    if (i.kind === 'join') { const c = normalCode(i.code); return c ? `join:${c}` : null; }
+    return `remove:${[...new Set(i.devices)].sort().join(',')}`;
+  }
+  /** Ask the operating system to prove the person is here, for ONE action. `inApp` = they pressed the app's own Confirm (counts only where there is no lock). */
+  async unlock(intent: MeshUnlockIntent, inApp = false): Promise<MeshAck> {
+    const key = this.unlockKey(intent);
+    if (key === null && (intent.kind === 'add' ? this.#svc.pairingPrompt() : intent.kind === 'combine' ? this.#svc.joinPrompt() : null)) return fail('question-changed');
+    if (key === null || (intent.kind === 'remove' && intent.devices.length === 0)) return fail('error');
+    const r: UnlockOutcome = await this.#gate.request(key, PROMPT_REASON[intent.kind], inApp);
+    return r.ok ? { ok: true } : fail(r.reason);
+  }
+  private takeUnlock(i: MeshUnlockIntent): boolean {
+    const key = this.unlockKey(i);
+    if (key === null) { this.#gate.burn(); return false; } // no key (the question changed or is gone): any slip still held is thrown away too
+    return this.#gate.take(key); // one unlock, one action, one target
   }
 
   // ---------------------------------------------------------------- adding a device (this device shows the code)
@@ -207,8 +243,10 @@ export class MeshDevicesUi {
   addClose(): MeshAck { this.#svc.closeInvite(); this.#hosting = null; return { ok: true }; }
   async addDecide(approve: boolean): Promise<MeshAck> {
     const prompt = this.#svc.pairingPrompt();
+    // WHY the slip is spent BEFORE the other checks (F2): a refused or failed attempt must not leave a usable confirmation behind. The slip is tied to the question's own number.
+    const confirmed = approve && !!prompt && this.takeUnlock({ kind: 'add', number: prompt.sas });
     if (!prompt || !this.#hosting) return fail('error');
-    if (approve && !this.takeUnlock()) return fail('needs-unlock');
+    if (approve && !confirmed) return fail('needs-unlock');
     this.#hosting.decided = approve ? 'yes' : 'no';
     try { await this.#svc.hostPairingDecide(prompt.conn, approve); return { ok: true }; } catch (e) {
       if (e instanceof JoinRefused) return fail(refusalReason(e.why));
@@ -218,6 +256,10 @@ export class MeshDevicesUi {
 
   // ---------------------------------------------------------------- joining (this device types or scans the code)
   async join(code: string): Promise<MeshAck> {
+    // WHY ONE confirmation for a whole join: a device that is alone has no combine question to answer later, so the person confirms here, tied to the typed code (F1, F2). A device that already has
+    // companions is asked "combine your devices?" after the other side agrees, and that question is where the person confirms (joinDecide, tied to its number): asking here as well would make it two.
+    // WHY that is never zero: the engine does not enter or combine until joinDecide(true) is called, and joinDecide refuses without the confirmation tied to the question.
+    if (this.isAlone() && !this.takeUnlock({ kind: 'join', code })) return fail('needs-unlock');
     try {
       this.#joinStarted = true;
       await this.#svc.joinWithCode(code);
@@ -230,7 +272,12 @@ export class MeshDevicesUi {
     }
   }
   joinDecide(approve: boolean): MeshAck {
-    // WHY the unlock is NOT asked for here: the person at this device is the one who typed the code; the ASK is on the device already in the set (design 2.4).
+    // WHY no unlock for a plain join: the person at this device is the one who typed the code; the ASK is on the device already in the set (design 2.4).
+    // WHY an unlock for combining two sets (threat model P-7): one side's tap must never merge two sets, so BOTH sides need the unlock. Saying no never needs one.
+    const q = this.#svc.joinPrompt();
+    if (approve && q && !this.takeUnlock({ kind: 'combine', number: q.sas ?? '' })) return fail('needs-unlock');
+    // WHY a yes with no question pending is refused (F1): there is nothing for it to answer, and the engine must not be told yes out of turn.
+    if (approve && !q) return fail('error');
     this.#svc.joinDecide(approve);
     return { ok: true };
   }
@@ -253,11 +300,13 @@ export class MeshDevicesUi {
     if (!svc.inSet()) return { ...fail('not-in-set'), ...none };
     const self = svc.status().deviceId;
     const active = new Set(svc.roster.activeDevices().map((d) => toHex(d.deviceId)));
+    // WHY the slip is spent BEFORE the list is checked (unlock F2): a removal refused for a bad list must not leave the confirmation fresh for the next action. The slip is bound to exactly this list.
+    const confirmed = this.takeUnlock({ kind: 'remove', devices });
     if (devices.length === 0 || devices.some((d) => d === self || !active.has(d))) return { ...fail('not-an-active-device'), ...none };
     const allowed = this.#previews.get(devices[0]);
     this.#previews.delete(devices[0]); // one preview, one removal attempt
     if (!allowed || new Set(devices).size !== devices.length || devices.slice(1).some((d) => !allowed.has(d))) return { ...fail('not-in-preview'), ...none };
-    if (!this.takeUnlock()) return { ...fail('needs-unlock'), ...none };
+    if (!confirmed) return { ...fail('needs-unlock'), ...none };
     const removed: string[] = [];
     const pending: string[] = [];
     for (const d of devices) {

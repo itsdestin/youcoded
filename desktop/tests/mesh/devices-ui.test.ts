@@ -14,6 +14,8 @@ import { newTypedCode } from '../../src/main/mesh/pair-flow';
 import { FakeRelay } from './fake-relay';
 import { tmp } from './helpers';
 
+/** The person typing a code and pressing Join, through the confirmation the app now requires first (these tests use the no-lock default, so the app's own Confirm counts). */
+const joinOk = async (ui: MeshDevicesUi, code: string) => { await ui.unlock({ kind: 'join', code }, true); return ui.join(code); };
 const live: Array<{ stop(): Promise<void> }> = [];
 let relay: FakeRelay;
 afterEach(async () => { while (live.length) await live.pop()!.stop(); await relay?.close(); setActiveMeshUi(null); });
@@ -39,9 +41,9 @@ const first = async () => {
 async function pair(host: Awaited<ReturnType<typeof mk>>, joiner: Awaited<ReturnType<typeof mk>>): Promise<void> {
   expect((await host.ui.addOpen()).ok).toBe(true);
   const code = (await host.ui.state()).hosting!.code;
-  expect((await joiner.ui.join(code)).ok).toBe(true);
+  expect((await joinOk(joiner.ui, code)).ok).toBe(true);
   await until(async () => (await host.ui.state()).hosting?.stage === 'asking', 'the question on the host');
-  host.ui.unlock();
+  expect((await host.ui.unlock({ kind: 'add', number: (await host.ui.state()).hosting!.number! }, true)).ok).toBe(true);
   expect((await host.ui.addDecide(true)).ok).toBe(true);
   await until(async () => (await joiner.ui.state()).joining?.stage === 'done', 'the joiner done');
   joiner.ui.joinCancel();
@@ -86,7 +88,7 @@ describe('adding a device', () => {
     const A = await first();
     const B = await mk('Bravo');
     await A.ui.addOpen();
-    await B.ui.join((await A.ui.state()).hosting!.code);
+    await joinOk(B.ui, (await A.ui.state()).hosting!.code);
     await until(async () => (await A.ui.state()).hosting?.stage === 'asking', 'asking');
     const h = (await A.ui.state()).hosting!;
     await until(async () => !!(await B.ui.state()).joining?.number, 'number on the joiner');
@@ -103,14 +105,14 @@ describe('adding a device', () => {
     const B = await mk('Bravo');
     await pair(A, B);
     expect((await A.ui.state()).unlock!.fresh).toBe(false);
-    A.ui.unlock();
+    await A.ui.unlock({ kind: 'remove', devices: ['x'] }, true);
     expect((await A.ui.state()).unlock!.fresh).toBe(true);
   });
   it('No on the host: the new device is told it was not added, and nothing joins', async () => {
     const A = await first();
     const B = await mk('Bravo');
     await A.ui.addOpen();
-    await B.ui.join((await A.ui.state()).hosting!.code);
+    await joinOk(B.ui, (await A.ui.state()).hosting!.code);
     await until(async () => (await A.ui.state()).hosting?.stage === 'asking', 'asking');
     expect((await A.ui.addDecide(false)).ok).toBe(true);
     expect((await A.ui.state()).hosting!.stage).toBe('declined');
@@ -140,9 +142,9 @@ describe('joining', () => {
   it('a short or look-alike code is "bad-code" and starts nothing; a code for a meeting nobody opened is a plain error', async () => {
     relay = await new FakeRelay().ready();
     const B = await mk('Bravo');
-    expect(await B.ui.join('K7QD4M')).toEqual({ ok: false, failure: { reason: 'bad-code' } });
+    expect(await joinOk(B.ui, 'K7QD4M')).toEqual({ ok: false, failure: { reason: 'bad-code' } });
     expect((await B.ui.state()).joining).toBeNull();
-    expect(await B.ui.join(newTypedCode('K7QD4M').display)).toEqual({ ok: false, failure: { reason: 'error' } });
+    expect(await joinOk(B.ui, newTypedCode('K7QD4M').display)).toEqual({ ok: false, failure: { reason: 'error' } });
     expect((await B.ui.state()).joining).toBeNull();
   });
   it('a wrong secret ends as a named failure on the joining device and joins nothing', async () => {
@@ -150,7 +152,7 @@ describe('joining', () => {
     const B = await mk('Bravo');
     await A.ui.addOpen();
     const code = (await A.ui.state()).hosting!.code.replace(/-/g, '');
-    await B.ui.join(code.slice(0, 13) + (code.endsWith('A') ? 'BBBBBB' : 'AAAAAA'));
+    await joinOk(B.ui, code.slice(0, 13) + (code.endsWith('A') ? 'BBBBBB' : 'AAAAAA'));
     await until(async () => (await B.ui.state()).joining?.stage === 'failed', 'a failure');
     expect(['wrong-code', 'code-closed']).toContain((await B.ui.state()).joining!.failure!.reason);
     expect((await B.ui.state()).inSet).toBe(false);
@@ -159,7 +161,7 @@ describe('joining', () => {
     const A = await first();
     const B = await mk('Bravo');
     await A.ui.addOpen();
-    await B.ui.join((await A.ui.state()).hosting!.code);
+    await joinOk(B.ui, (await A.ui.state()).hosting!.code);
     await until(async () => !!(await B.ui.state()).joining?.number, 'number');
     expect(B.ui.joinCancel()).toEqual({ ok: true });
     expect((await B.ui.state()).joining).toBeNull();
@@ -173,11 +175,11 @@ describe('joining', () => {
     await pair(B, C); // Bravo's set is two devices, so a real person is asked (a set of one is not asked)
     await until(async () => (await B.ui.state()).devices!.length === 2, 'Bravo has two devices');
     await A.ui.addOpen();
-    await B.ui.join((await A.ui.state()).hosting!.code);
+    await joinOk(B.ui, (await A.ui.state()).hosting!.code);
     await until(async () => (await A.ui.state()).hosting?.stage === 'asking', 'asking');
     const h = (await A.ui.state()).hosting!;
     expect(h.combine!.together.map((d) => d.name).sort()).toEqual(['Bravo', 'Charlie']);
-    A.ui.unlock();
+    await A.ui.unlock({ kind: 'add', number: (await A.ui.state()).hosting!.number! }, true);
     await A.ui.addDecide(true);
     await until(async () => (await B.ui.state()).joining?.stage === 'combine', 'the joiner is asked');
     const j = (await B.ui.state()).joining!;
@@ -194,7 +196,7 @@ type H = Awaited<ReturnType<typeof mk>>;
 /** What the screen does: preview the device, then unlock, then remove it with the ticked ones. */
 async function rm(h: H, ids: string[]) {
   await h.ui.removePreview(ids[0]);
-  h.ui.unlock();
+  await h.ui.unlock({ kind: 'remove', devices: ids }, true); // the app's own confirm: counts on a device with no lock (the test default)
   return h.ui.remove(ids);
 }
 const DAY = 24 * 3600_000;
@@ -231,7 +233,7 @@ describe('removing', () => {
     const pv = await A.ui.removePreview(b.id);
     expect(pv.ok && pv.preview.added.map((d) => d.name)).toEqual(['Charlie']);
     expect(await A.ui.removePreview(A.svc.status().deviceId)).toMatchObject({ ok: false });
-    A.ui.unlock();
+    await A.ui.unlock({ kind: 'remove', devices: [b.id] }, true);
     await A.ui.remove([b.id]); // Charlie NOT ticked
     const left = (await A.ui.state()).devices!.map((d) => d.name).sort();
     expect(left).toContain('Alpha');
@@ -262,12 +264,12 @@ describe('removing', () => {
     const rows = (await A.ui.state()).devices!;
     const b = rows.find((d) => d.name === 'Bravo')!.id;
     const c = rows.find((d) => d.name === 'Charlie')!.id;
-    A.ui.unlock();
+    await A.ui.unlock({ kind: 'remove', devices: [b] }, true);
     expect(await A.ui.remove([b])).toMatchObject({ ok: false, failure: { reason: 'not-in-preview' }, removed: [] }); // no preview was made
     expect(await rm(A, [b, b])).toMatchObject({ ok: false, failure: { reason: 'not-in-preview' } }); // duplicate
     expect(await rm(A, [b, c])).toMatchObject({ ok: false, failure: { reason: 'not-in-preview' } }); // Charlie was not added by Bravo
     await A.ui.removePreview(b);
-    A.ui.unlock();
+    await A.ui.unlock({ kind: 'remove', devices: [c] }, true);
     expect(await A.ui.remove([c])).toMatchObject({ ok: false, failure: { reason: 'not-in-preview' } }); // the preview was for Bravo
     expect((await A.ui.state()).devices).toHaveLength(3); // nothing was removed by any of that
   });
@@ -296,7 +298,9 @@ describe('the invitation code', () => {
     const A = await first();
     const B = await mk('Bravo');
     await A.ui.addOpen();
-    await B.ui.join((await A.ui.state()).hosting!.code);
+    const code = (await A.ui.state()).hosting!.code;
+    await B.ui.unlock({ kind: 'join', code }, true); // joining needs the person's confirmation (the app's own, on a device with no lock)
+    await B.ui.join(code);
     await until(async () => (await A.ui.state()).hosting?.stage === 'asking', 'asking');
     expect((await A.ui.state()).hosting!.code).not.toBe('');
     await A.ui.addDecide(false);
@@ -425,7 +429,7 @@ describe('the 30-day offer', () => {
     // Bravo comes back on before the person answers
     const B2 = await mk('Bravo', undefined, {}, B.dir);
     await until(async () => (await A.svc.devicesOnline()).includes(s.id), 'Bravo back on');
-    A.ui.unlock();
+    await A.ui.unlock({ kind: 'remove', devices: [s.id] }, true);
     expect(await A.ui.staleAnswer(s.id, true)).toEqual({ ok: false, failure: { reason: 'device-is-on' } });
     expect(A.svc.isMember(s.id)).toBe(true);
     void B2;

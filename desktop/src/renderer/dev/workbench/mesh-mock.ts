@@ -3,7 +3,7 @@
 // WHY here and not in product code: the real answers come from the Mesh engine (main/mesh/devices-ui.ts) and exist only when the Mesh
 // switch is on. The workbench has no engine, so it hands the screens the same `MeshState` shape with invented names and numbers, which
 // is what lets every screen be photographed and tested in every state. Nothing here is ever loaded by the real app.
-import type { MeshAck, MeshBridge, MeshDeviceRow, MeshHosting, MeshJoining, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
+import type { MeshAck, MeshBridge, MeshDeviceRow, MeshHosting, MeshJoining, MeshRemovePreview, MeshState, MeshUnlockIntent } from '../../../shared/mesh-devices-types';
 
 const NOW = Date.now();
 const H = 3_600_000;
@@ -55,11 +55,13 @@ export function createMeshMock(variant: string | null): MeshBridge {
   const flow = !!variant && variant.startsWith('flow');
   let s = meshVariant(flow ? 'list' : variant);
   if (flow) s = { ...s, devices: [DESKTOP, PHONE, LAPTOP, HOME] };
-  let unlocked = false;
-  const set = (m: Partial<MeshState>): void => { s = { ...s, ...m, unlock: { method: 'in-app', fresh: unlocked } }; };
+  // WHY a key, not a flag: the real engine's confirmation is per action and tied to what the person was shown (the question's number, the exact list), spent by the one action it was for.
+  let slip: string | null = null;
+  const set = (m: Partial<MeshState>): void => { s = { ...s, ...m, unlock: { method: 'in-app', fresh: slip !== null } }; };
+  const keyOf = (i: MeshUnlockIntent): string => (i.kind === 'remove' ? `remove:${[...new Set(i.devices)].sort().join(',')}` : i.kind === 'join' ? `join:${i.code.replace(/[^A-Za-z0-9]/g, '').toUpperCase()}` : `${i.kind}:${i.number}`);
   const all = (): MeshDeviceRow[] => s.devices ?? [];
   const previews = new Map<string, Set<string>>();
-  const needUnlock = (): boolean => { const ok = unlocked; unlocked = false; set({}); return ok; };
+  const needUnlock = (key: string): boolean => { const ok = slip === key; slip = null; set({}); return ok; };
   return {
     state: async () => s,
     addOpen: async () => {
@@ -72,12 +74,12 @@ export function createMeshMock(variant: string | null): MeshBridge {
     addClose: async () => { if (flow) set({ hosting: null }); return ok; },
     addDecide: async (approve) => {
       if (!flow) return ok;
-      if (approve && !needUnlock()) return { ok: false, failure: { reason: 'needs-unlock' } };
+      if (approve && !needUnlock('add:47 29')) return { ok: false, failure: { reason: 'needs-unlock' } };
       set(approve ? { hosting: { ...hosting('added', { who: { name: 'Tablet', platform: 'android' } }), code: '' }, devices: [...all(), dev('tablet', 'Tablet', 'android', { online: true, addedBy: 'Desktop' })] } : { hosting: { ...hosting('declined'), code: '' } });
       return ok;
     },
     join: async () => ok, joinDecide: async () => ok, joinCancel: async () => ok,
-    unlock: async () => { unlocked = true; if (flow) set({}); return ok; },
+    unlock: async (intent) => { slip = keyOf(intent); if (flow) set({}); return ok; },
     removePreview: async (device) => {
       const d = all().find((x) => x.id === device);
       if (!d || d.isThis) return { ok: false, failure: { reason: 'not-an-active-device' } };
@@ -92,7 +94,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
       const allowed = previews.get(devices[0]);
       previews.delete(devices[0]);
       if (!allowed || new Set(devices).size !== devices.length || devices.slice(1).some((d) => !allowed.has(d))) return { ok: false, failure: { reason: 'not-in-preview' }, ...none };
-      if (!needUnlock()) return { ok: false, failure: { reason: 'needs-unlock' }, ...none };
+      if (!needUnlock(keyOf({ kind: 'remove', devices }))) return { ok: false, failure: { reason: 'needs-unlock' }, ...none };
       if (variant === 'flow-partial' && devices.length > 1) {
         set({ devices: all().filter((x) => x.id !== devices[0]) });
         return { ok: false, failure: { reason: 'error' }, removed: [devices[0]], pending: [], notRemoved: devices.slice(1) };
