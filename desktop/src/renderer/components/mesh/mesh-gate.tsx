@@ -6,11 +6,11 @@
 import { lazy, memo, Suspense, useEffect, useState } from 'react';
 
 let asked: Promise<boolean> | null = null;
-/** Is the Mesh on? One call per session; any failure, refusal or missing bridge is "off". */
+/** Is the Mesh on? One call per session; any failure, refusal, missing bridge or empty answer is "off" (an answer with nothing in it must not throw: `s?.on`). */
 function meshIsOn(): Promise<boolean> {
   if (!asked) {
     const mesh = typeof window === 'undefined' ? undefined : window.claude?.mesh;
-    asked = mesh ? mesh.state().then((s) => s.on === true, () => false) : Promise.resolve(false);
+    asked = mesh ? mesh.state().then((s) => s?.on === true, () => false) : Promise.resolve(false);
   }
   return asked;
 }

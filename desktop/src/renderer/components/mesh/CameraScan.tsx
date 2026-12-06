@@ -42,9 +42,10 @@ export function CameraScan({ onCode, onUnavailable }: { onCode: (raw: string) =>
     }, () => { if (!stopped) cb.current.onUnavailable(); /* no camera, or the person said no: typing screen */ });
     return () => { stopped = true; if (timer) clearInterval(timer); stream?.getTracks().forEach((t) => t.stop()); };
   }, []);
-  if (standIn()) return <div className="aspect-4/3 rounded-lg bg-black/80 flex items-center justify-center border border-edge-dim"><div className="w-28 h-28 rounded-lg border-2 border-white/70" /></div>;
+  // WHY solid black, not bg-black/80: the repo's scrim rule forbids a hand-rolled see-through black, and this is a camera frame (the video letterboxes in black anyway), not a scrim over content.
+  if (standIn()) return <div className="aspect-4/3 rounded-lg bg-black flex items-center justify-center border border-edge-dim"><div className="w-28 h-28 rounded-lg border-2 border-white/70" /></div>;
   return (
-    <div className="aspect-4/3 rounded-lg bg-black/80 flex items-center justify-center border border-edge-dim overflow-hidden">
+    <div className="aspect-4/3 rounded-lg bg-black flex items-center justify-center border border-edge-dim overflow-hidden">
       <video ref={video} className="w-full h-full object-cover" muted playsInline aria-label="Camera" />
     </div>
   );
