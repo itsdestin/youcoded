@@ -3572,6 +3572,21 @@ export function installShim(): void {
     network: {
       check: () => invoke('network:check'),
     },
+    // The Mesh's Devices screens. Refused to a visiting browser (main/ipc/mesh.ts says why): `state` then reads as "off" so the row never shows;
+    // the Android app's own screen, the backend's owner, gets the real answers.
+    mesh: {
+      state: () => invoke('mesh:state').then((r: any) => (r && typeof r === 'object' && typeof r.on === 'boolean' ? r : { on: false }), () => ({ on: false })),
+      addOpen: () => invoke('mesh:add-open'),
+      addClose: () => invoke('mesh:add-close'),
+      addDecide: (approve: boolean) => invoke('mesh:add-decide', { approve }),
+      join: (code: string) => invoke('mesh:join', { code }),
+      joinDecide: (approve: boolean) => invoke('mesh:join-decide', { approve }),
+      joinCancel: () => invoke('mesh:join-cancel'),
+      unlock: () => invoke('mesh:unlock'),
+      removePreview: (device: string) => invoke('mesh:remove-preview', { device }),
+      remove: (devices: string[]) => invoke('mesh:remove', { devices }),
+      staleAnswer: (device: string, remove: boolean) => invoke('mesh:stale-answer', { device, remove }),
+    },
     // WebSearch providers (Phase 2 Plan B) — WS transport. Object payloads match
     // remote-server's WS case reads (payload.backend / payload.key).
     search: {

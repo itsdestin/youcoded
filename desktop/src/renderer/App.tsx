@@ -1,6 +1,7 @@
 // Registers window.__terminalRegistry so main-process executeJavaScript
 // can call getScreenText for the attention classifier's ~1s buffer reads.
 // Must run before any TerminalView mounts (which call registerTerminal).
+import { MeshStaleOffer } from './components/mesh/DevicesFlow';
 import { withoutSession, pendingModelAfterClose } from './state/closed-session-state';
 import { useModelModes } from './hooks/useModelModes';
 import { guardDirtyEditor } from './components/artifact-views/dirty-editor-guard';
@@ -4203,6 +4204,8 @@ function AppInner() {
         onCreated={(info) => { if (pageCreate?.closeSettingsOnCreate) setSettingsOpen(false); setPageCreate(null); adoptCreatedSession(info); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); }}
         onManageProjects={() => { setPageCreate(null); dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' }); }}
       />
+      {/* Mesh: the one-time "not on for 30 days" offer. Draws nothing unless the Mesh switch is on and a device qualifies. */}
+      <MeshStaleOffer />
       {/* The game panel now renders inside the active session's framed-shell
           right slot (passed as ChatView's gamePane prop above), so it shares the
           artifact drawer's framed chrome instead of being a separate slide-out. */}

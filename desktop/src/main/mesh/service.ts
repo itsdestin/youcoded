@@ -75,6 +75,7 @@ import { generateCode } from './crypto/pairing';
 import { adoptPairing, MEETING_PART_LENGTH, newTypedCode, PairingHost, PairingJoiner, parseTypedCode } from './pair-flow';
 import { RelayClient } from './relay-client';
 import { RosterStore } from './roster-store';
+import { DeviceSeen } from './device-seen';
 import { ensureDir, readFileIfExists, writeFileDurable } from './fs-durable';
 import { generateIdentity, signWith, verifySig } from './crypto/identity';
 import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_NOTE, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from './wire';
@@ -243,6 +244,8 @@ export class MeshService {
   readonly dir: string;
   readonly keys: MeshKeyStore;
   readonly roster: RosterStore;
+  /** When each other device was last heard, and which 30-day offers were made (the Devices screen reads it; device-seen.ts). */
+  readonly seen: DeviceSeen;
   #k!: MeshKeys;
   #relay: RelayClient | null = null;
   #link: Link | null = null;
@@ -347,6 +350,7 @@ export class MeshService {
     this.dir = path.join(o.userData, 'mesh');
     this.keys = new MeshKeyStore(this.dir, o.sealer);
     this.roster = new RosterStore(this.dir, o.now);
+    this.seen = new DeviceSeen(this.dir, () => this.now());
     this.#sync = new RelaySyncState(this.dir);
     this.#join = new JoinFlow({
       dir: this.dir, sealer: o.sealer, keys: this.keys, roster: this.roster,
@@ -379,6 +383,7 @@ export class MeshService {
     const found = await this.#join.recoverFiles(this.#k.setId);
     if (found === 'finished') { this.keys.forget(); this.#k = await this.keys.loadOrCreate(); }
     await this.roster.load();
+    await this.seen.load();
     await this.#sync.load();
     // the owner's relay-fallback switch (absent file: not switched off); a damaged file is reported and treated as "not switched off"
     const fb = await readFileIfExists(path.join(this.dir, 'relay-fallback.json'));
@@ -420,6 +425,7 @@ export class MeshService {
     // WHY wait: a save already in flight must finish before stop() returns, so nothing writes into this folder after the caller moves on (a restart on the same folder, or a test removing it).
     await this.#afterChain;
     await this.#sync.idle();
+    await this.seen.flush().catch((cause) => reportFailure({ what: 'save when each device was last seen when the mesh stops', cause, where: 'mesh.devices' }));
   }
   /** WHY: a background step that fails (a full disk during a save) is reported, never left as an unhandled rejection, which Node can treat as a crash. Nothing is lost: each such step runs again by itself. */
   private bg(what: string, p: Promise<unknown>): void {
@@ -500,7 +506,7 @@ export class MeshService {
       // WHY `presence()` and not the `devices` list in the sign-in answer: that list is the whole roster, online or not, so it proves nothing about a
       // pairing; the presence answer is who is connected right now.
       this.#relay.on('ready', () => { this.#rep?.hello(); this.announceControl(); this.#retryAttempt = 0; this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
-      this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (p.state === 'on') { this.confirmJoin(p.device); this.announceControl(); } });
+      this.#relay.on('presence-change', (p: { device: string; state: string }) => { this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard */ if (p.state === 'on') { this.confirmJoin(p.device); this.announceControl(); } });
     }
     // The device-layer decisions (parked entries, which secret is current, who makes the next one) live in DeviceCore; see device-core.ts.
     this.#core = new DeviceCore({ identity: this.id, setId, roster: this.roster, book: this.#book, takeoverMs: this.o.genTakeoverMs ?? 15_000 });
@@ -1369,6 +1375,16 @@ export class MeshService {
     await client.connect();
     return { code: newTypedCode(inv.code, meetingPart).display, meeting: id };
   }
+  /** Devices (hex ids) that are connected right now, over the relay or the same-wifi path. Each is noted as just heard. WHY here: the Devices screen and the 30-day offer both need "who is on", and a device that has been connected for weeks has no recent 'on' event of its own. Empty (never throws) when the relay cannot be asked. */
+  async devicesOnline(): Promise<string[]> {
+    const on = new Set<string>(this.#direct?.peerIds() ?? []);
+    try { if (this.#relay && this.#relay.state === 'ready') for (const d of await this.#relay.presence()) on.add(d); } catch { /* benign: the relay did not answer; the screen then shows what the same-wifi path knows and "last on" for the rest */ }
+    on.delete(toHex(this.id.deviceId));
+    for (const d of on) this.seen.note(d);
+    return [...on];
+  }
+  /** What this device held when pairing last counted it (null = not counted yet). */
+  holdingCounts(): HoldingCounts | null { return this.#holdings; }
   /** Close this device's open invitation (the person changed their mind; also what frees a device to join another set instead). */
   closeInvite(): void { this.closeHostMeeting(); }
   private closeHostMeeting(): void {
@@ -1459,6 +1475,13 @@ export class MeshService {
       return { out, stage: 'done', sas: res.sas, done: true };
     }
     return { out, stage: jn.j.stage, sas: jn.j.sas, done: false, failed: res && !res.ok ? res.why : undefined, offer: jn.j.offer, refusal: jn.j.refusal };
+  }
+  /** Joiner: the person gave up before it finished (the Devices screen's Cancel). Closes the meeting; no yes was ever sent, so nothing was added anywhere. Safe when nothing is joining. */
+  cancelJoin(): void {
+    if (!this.#joiner && !this.#joinMeeting) return;
+    this.#joinMeeting?.close();
+    this.#joiner = null; this.#merging = false;
+    if (!this.#joinState.done) this.#joinState = { stage: 'failed', done: false, failed: 'declined-here' };
   }
   /** Joiner, two sets joining: the screen's content once the host's person said yes: both device lists and what each side holds. Null before that (and for an ordinary pairing). */
   joinPrompt(): { mine: { devices: ReturnType<typeof summarize>; counts: HoldingCounts | null }; host: MergeOffer; sas?: string } | null {

@@ -1,3 +1,4 @@
+import { createMeshMock } from './mesh-mock';
 import type { NativePermissionMode } from '../../../shared/permission-types';
 import { nativeStartupBlocked, type NativeStartupState } from '../../../shared/native-startup';
 import type { SessionLive } from '../../../shared/session-live-types';
@@ -252,6 +253,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   // workbench has files to list and versions to show without the add-on or a disk.
   'office.status', 'office.create', 'office.pick', 'office.open', 'office.invoke', 'office.close',
   'office.versions', 'office.restore', 'office.saveCopy',
+  'mesh.state', 'mesh.addOpen', 'mesh.addClose', 'mesh.addDecide', 'mesh.join', 'mesh.joinDecide', 'mesh.joinCancel', 'mesh.unlock', 'mesh.removePreview', 'mesh.remove', 'mesh.staleAnswer',
   // Home's row actions (card #143) — real channels (office:rename / duplicate / forget-recent); faked here for the workbench.
   'office.rename', 'office.duplicate', 'office.forgetRecent',
   'appearance.set', 'appearance.broadcast', 'appearance.onSync',
@@ -4250,6 +4252,8 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     update, integrations, dev: devMock, voiceVocabulary, ...(remote ? { remote } : {}),
     pages: createPagesMock(activeScenario),
     office: createOfficeMock(activeScenario === 'empty'),
+    // The Mesh's Devices screens: off unless the workbench is asked for a state (`?mesh=list`), as a real user with the switch off.
+    mesh: createMeshMock(typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('mesh')),
     docComments: createDocCommentsMock(activeScenario === 'empty'),
     browser: createBrowserMock(() => store.getState().sessions.map((x: any) => x.id)),
   } as unknown as Record<string, Record<string, unknown>>;

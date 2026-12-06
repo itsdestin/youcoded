@@ -49,6 +49,7 @@ import type { FilesChannelTypes } from './files-channel-types';
 import type { AppChannelTypes } from './app-channel-types';
 import type { BrowserBridge, BrowserChannelTypes } from './browser-types';
 import type { OfficeChannelTypes } from './office-channel-types';
+import type { MeshBridge, MeshChannelTypes } from './mesh-devices-types';
 export type { MarketplaceThumbs } from './marketplace-channel-types';
 import type {
   NativeSendResult, SessionContext, SessionContextText,
@@ -589,6 +590,18 @@ export const IPC = {
   CLAUDE_CODE_CANCEL_SIGN_IN: 'claude-code:cancel-sign-in',
   // The app's own "is this computer online?" check (card #236) -> { online }.
   NETWORK_CHECK: 'network:check',
+  // The Mesh's Devices screens (main/ipc/mesh.ts; only answer anything when the Mesh switch is on).
+  MESH_STATE: 'mesh:state',
+  MESH_ADD_OPEN: 'mesh:add-open',
+  MESH_ADD_CLOSE: 'mesh:add-close',
+  MESH_ADD_DECIDE: 'mesh:add-decide',
+  MESH_JOIN: 'mesh:join',
+  MESH_JOIN_DECIDE: 'mesh:join-decide',
+  MESH_JOIN_CANCEL: 'mesh:join-cancel',
+  MESH_UNLOCK: 'mesh:unlock',
+  MESH_REMOVE_PREVIEW: 'mesh:remove-preview',
+  MESH_REMOVE: 'mesh:remove',
+  MESH_STALE_ANSWER: 'mesh:stale-answer',
   // ---- WebSearch providers (Phase 2 Plan B): keyed Tavily/Exa upgrades ----
   // list = the fixed upgradeable-backend rows (hasKey flags); set/remove-key
   // manage the encrypted key; test = never-throws connectivity check.
@@ -978,7 +991,7 @@ export interface ChannelDef<Ctx = ChannelCtx, Payload = any, Result = any> {
  *  so a handler, the desktop bridge and the phone shim cannot disagree about a channel's shape.
  *  `request` is the ONE object the caller sends (void = no payload). A family adds its rows here
  *  when it moves into the table. */
-export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes {
+export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes, MeshChannelTypes {
   'tags:list': { request: void; response: TagListResult };
   'tags:create': { request: { label: string; color: string }; response: TagMutationResult };
   'tags:update': { request: { id: string; patch: TagPatch }; response: TagMutationResult };
@@ -1586,6 +1599,8 @@ interface ClaudeApi {
   // usual buttons. The remote client and the phone carry it, but their hosts refuse every call (desktop only).
   // Shape: shared/office-types.ts.
   office?: OfficeBridge;
+  /** The Mesh's Devices screens (design 2.4). Absent on a host with no Mesh channels; every call answers "off" while the Mesh switch is off. */
+  mesh?: MeshBridge;
   // Model manager (Plan C) — curated catalog, HF search, downloads, endpoint
   // detectors, engine backend switch. Task 9's Local Models panel consumes
   // these. onDownloadProgress returns an unsubscribe.

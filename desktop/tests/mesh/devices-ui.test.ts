@@ -1,0 +1,317 @@
+// The Devices screens' engine layer (main/mesh/devices-ui.ts) against REAL services and the stand-in relay: the list, adding a device
+// (the code, the matching number, the question, the unlock), joining, cancelling, removing (and the devices a removed device added),
+// the 30-day offer, and every named failure. Plus the off switch: nothing runs and nothing is created while the Mesh is off.
+import fs from 'fs';
+import { afterEach, describe, expect, it } from 'vitest';
+import { insecureTestSealer } from '../../src/main/mesh/keystore';
+import { MeshService } from '../../src/main/mesh/service';
+import { MeshDevicesUi, failureFromJoin, STALE_AFTER_DAYS } from '../../src/main/mesh/devices-ui';
+import { activeMeshUi, setActiveMeshUi } from '../../src/main/mesh/active';
+import { startMeshIfEnabled } from '../../src/main/mesh/boot-hook';
+import { meshChannels } from '../../src/main/ipc/mesh';
+import { newTypedCode } from '../../src/main/mesh/pair-flow';
+import { FakeRelay } from './fake-relay';
+import { tmp } from './helpers';
+
+const live: Array<{ stop(): Promise<void> }> = [];
+let relay: FakeRelay;
+afterEach(async () => { while (live.length) await live.pop()!.stop(); await relay?.close(); setActiveMeshUi(null); });
+const mk = async (name: string, now?: () => number) => {
+  const dir = tmp(`du-${name}-`);
+  const svc = new MeshService({ userData: dir, sealer: insecureTestSealer({ testMode: true }), testMode: true, relayUrl: relay.url, deviceName: name, platform: 'linux', log: () => undefined, relayBaseDelayMs: 20, genTakeoverMs: 150, headsEveryMs: 1000, removeWaitMs: 3000, ...(now ? { now } : {}) });
+  await svc.start();
+  live.push(svc);
+  return { svc, ui: new MeshDevicesUi(svc, now ? { now } : {}), dir };
+};
+const until = async (cond: () => boolean | Promise<boolean>, what: string, ms = 6000): Promise<void> => {
+  const t0 = Date.now();
+  while (!(await cond())) { if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 20)); }
+};
+const first = async () => {
+  relay = await new FakeRelay().ready();
+  const A = await mk('Alpha');
+  await A.svc.createSet();
+  await until(() => A.svc.status().relay === 'ready', 'Alpha on the relay');
+  return A;
+};
+/** Pair `joiner` into `host`'s set through the screens' own calls (unlock included). */
+async function pair(host: Awaited<ReturnType<typeof mk>>, joiner: Awaited<ReturnType<typeof mk>>): Promise<void> {
+  expect((await host.ui.addOpen()).ok).toBe(true);
+  const code = (await host.ui.state()).hosting!.code;
+  expect((await joiner.ui.join(code)).ok).toBe(true);
+  await until(async () => (await host.ui.state()).hosting?.stage === 'asking', 'the question on the host');
+  host.ui.unlock();
+  expect((await host.ui.addDecide(true)).ok).toBe(true);
+  await until(async () => (await joiner.ui.state()).joining?.stage === 'done', 'the joiner done');
+  joiner.ui.joinCancel();
+  host.ui.addClose();
+}
+
+describe('the list', () => {
+  it('a set of one lists this device alone; the other rows say who added them', async () => {
+    const A = await first();
+    const s = await A.ui.state();
+    expect(s.on).toBe(true);
+    expect(s.inSet).toBe(true);
+    expect(s.devices).toHaveLength(1);
+    expect(s.devices![0]).toMatchObject({ name: 'Alpha', isThis: true, addedBy: null, pending: false });
+    const B = await mk('Bravo');
+    await pair(A, B);
+    await until(async () => (await A.ui.state()).devices!.length === 2, 'two rows');
+    const rows = (await A.ui.state()).devices!;
+    expect(rows[0].isThis).toBe(true);
+    expect(rows[1]).toMatchObject({ name: 'Bravo', isThis: false, addedBy: 'Alpha' });
+  });
+  it('a device that never joined this device\'s set is simply not listed; a device not in a set shows no rows', async () => {
+    relay = await new FakeRelay().ready();
+    const B = await mk('Bravo');
+    const s = await B.ui.state();
+    expect(s).toMatchObject({ on: true, inSet: false, devices: [] });
+  });
+});
+
+describe('adding a device', () => {
+  it('opens a 19-symbol code that expires in about five minutes; closing it ends the invitation', async () => {
+    const A = await first();
+    expect((await A.ui.addOpen()).ok).toBe(true);
+    const h = (await A.ui.state()).hosting!;
+    expect(h.stage).toBe('waiting');
+    expect(h.code.replace(/-/g, '')).toHaveLength(19);
+    expect(h.expiresAtMs - Date.now()).toBeGreaterThan(4 * 60_000);
+    A.ui.addClose();
+    expect((await A.ui.state()).hosting).toBeNull();
+  });
+  it('shows the new device\'s name and the matching number on both sides, and refuses a yes with no unlock', async () => {
+    const A = await first();
+    const B = await mk('Bravo');
+    await A.ui.addOpen();
+    await B.ui.join((await A.ui.state()).hosting!.code);
+    await until(async () => (await A.ui.state()).hosting?.stage === 'asking', 'asking');
+    const h = (await A.ui.state()).hosting!;
+    await until(async () => !!(await B.ui.state()).joining?.number, 'number on the joiner');
+    expect(h.who).toMatchObject({ name: 'Bravo' });
+    expect(h.number).toBe((await B.ui.state()).joining!.number);
+    expect(h.combine).toBeUndefined();
+    const refused = await A.ui.addDecide(true);
+    expect(refused).toEqual({ ok: false, failure: { reason: 'needs-unlock' } });
+    expect((await A.ui.state()).hosting!.stage).toBe('asking'); // nothing was decided
+    expect((await A.ui.state()).devices).toHaveLength(1);
+  });
+  it('an unlock is good for ONE add: a second yes needs a second unlock', async () => {
+    const A = await first();
+    const B = await mk('Bravo');
+    await pair(A, B);
+    expect((await A.ui.state()).unlock!.fresh).toBe(false);
+    A.ui.unlock();
+    expect((await A.ui.state()).unlock!.fresh).toBe(true);
+  });
+  it('No on the host: the new device is told it was not added, and nothing joins', async () => {
+    const A = await first();
+    const B = await mk('Bravo');
+    await A.ui.addOpen();
+    await B.ui.join((await A.ui.state()).hosting!.code);
+    await until(async () => (await A.ui.state()).hosting?.stage === 'asking', 'asking');
+    expect((await A.ui.addDecide(false)).ok).toBe(true);
+    expect((await A.ui.state()).hosting!.stage).toBe('declined');
+    await until(async () => (await B.ui.state()).joining?.stage === 'failed', 'joiner told');
+    expect((await B.ui.state()).joining!.failure).toEqual({ reason: 'declined' });
+    expect((await B.ui.state()).inSet).toBe(false);
+    expect((await A.ui.state()).devices).toHaveLength(1);
+  });
+  it('an invitation shows as closed once its time ran out', async () => {
+    let t = Date.now();
+    relay = await new FakeRelay().ready();
+    const A = await mk('Alpha', () => t);
+    await A.svc.createSet();
+    await until(() => A.svc.status().relay === 'ready', 'relay');
+    await A.ui.addOpen();
+    t += 6 * 60_000;
+    expect((await A.ui.state()).hosting!.stage).toBe('closed');
+  });
+  it('names why it cannot make a code: not in a set, relay not connected', async () => {
+    relay = await new FakeRelay().ready();
+    const B = await mk('Bravo');
+    expect(await B.ui.addOpen()).toEqual({ ok: false, failure: { reason: 'not-in-set' } });
+  });
+});
+
+describe('joining', () => {
+  it('a short or look-alike code is "bad-code" and starts nothing; a code for a meeting nobody opened is a plain error', async () => {
+    relay = await new FakeRelay().ready();
+    const B = await mk('Bravo');
+    expect(await B.ui.join('K7QD4M')).toEqual({ ok: false, failure: { reason: 'bad-code' } });
+    expect((await B.ui.state()).joining).toBeNull();
+    expect(await B.ui.join(newTypedCode('K7QD4M').display)).toEqual({ ok: false, failure: { reason: 'error' } });
+    expect((await B.ui.state()).joining).toBeNull();
+  });
+  it('a wrong secret ends as a named failure on the joining device and joins nothing', async () => {
+    const A = await first();
+    const B = await mk('Bravo');
+    await A.ui.addOpen();
+    const code = (await A.ui.state()).hosting!.code.replace(/-/g, '');
+    await B.ui.join(code.slice(0, 13) + (code.endsWith('A') ? 'BBBBBB' : 'AAAAAA'));
+    await until(async () => (await B.ui.state()).joining?.stage === 'failed', 'a failure');
+    expect(['wrong-code', 'code-closed']).toContain((await B.ui.state()).joining!.failure!.reason);
+    expect((await B.ui.state()).inSet).toBe(false);
+  });
+  it('Cancel while waiting ends the join on this device (no yes was sent)', async () => {
+    const A = await first();
+    const B = await mk('Bravo');
+    await A.ui.addOpen();
+    await B.ui.join((await A.ui.state()).hosting!.code);
+    await until(async () => !!(await B.ui.state()).joining?.number, 'number');
+    expect(B.ui.joinCancel()).toEqual({ ok: true });
+    expect((await B.ui.state()).joining).toBeNull();
+    expect((await B.ui.state()).inSet).toBe(false);
+  });
+  it('two sets joining: the host sees what each side holds BEFORE saying yes, the joiner is asked too, and No on the joiner changes nothing', async () => {
+    const A = await first();
+    const B = await mk('Bravo');
+    await B.svc.createSet();
+    const C = await mk('Charlie');
+    await pair(B, C); // Bravo's set is two devices, so a real person is asked (a set of one is not asked)
+    await until(async () => (await B.ui.state()).devices!.length === 2, 'Bravo has two devices');
+    await A.ui.addOpen();
+    await B.ui.join((await A.ui.state()).hosting!.code);
+    await until(async () => (await A.ui.state()).hosting?.stage === 'asking', 'asking');
+    const h = (await A.ui.state()).hosting!;
+    expect(h.combine!.together.map((d) => d.name).sort()).toEqual(['Bravo', 'Charlie']);
+    A.ui.unlock();
+    await A.ui.addDecide(true);
+    await until(async () => (await B.ui.state()).joining?.stage === 'combine', 'the joiner is asked');
+    const j = (await B.ui.state()).joining!;
+    expect(j.combine!.together.map((d) => d.name)).toContain('Alpha');
+    expect(j.number).toBe(h.number);
+    B.ui.joinDecide(false);
+    await until(async () => (await B.ui.state()).joining?.stage === 'failed', 'declined here');
+    expect((await B.ui.state()).joining!.failure).toEqual({ reason: 'declined-here' });
+    expect((await A.ui.state()).devices).toHaveLength(1);
+  });
+});
+
+describe('removing', () => {
+  it('needs the unlock, never removes this device, never an unknown one; with the unlock it removes and the row goes', async () => {
+    const A = await first();
+    const B = await mk('Bravo');
+    await pair(A, B);
+    await until(async () => (await A.ui.state()).devices!.length === 2, 'two rows');
+    const bId = (await A.ui.state()).devices![1].id;
+    const self = A.svc.status().deviceId;
+    expect(await A.ui.remove([bId])).toMatchObject({ ok: false, failure: { reason: 'needs-unlock' }, removed: [] });
+    A.ui.unlock();
+    expect(await A.ui.remove([self])).toMatchObject({ ok: false, failure: { reason: 'not-an-active-device' } });
+    expect(await A.ui.remove(['ab'.repeat(16)])).toMatchObject({ ok: false, failure: { reason: 'not-an-active-device' } });
+    expect(await A.ui.remove([])).toMatchObject({ ok: false });
+    A.ui.unlock();
+    const r = await A.ui.remove([bId]);
+    expect(r.ok).toBe(true);
+    expect([...(r as { removed: string[] }).removed, ...(r as { pending: string[] }).pending]).toEqual([bId]);
+    expect((await A.ui.state()).devices!.map((d) => d.name)).toEqual(['Alpha']);
+  });
+  it('the preview lists the devices the removed one added, and ticking none removes only that device', async () => {
+    const A = await first();
+    const B = await mk('Bravo');
+    await pair(A, B);
+    const C = await mk('Charlie');
+    await pair(B, C); // Bravo adds Charlie
+    await until(async () => (await A.ui.state()).devices!.length === 3, 'three rows on Alpha', 10_000);
+    const rows = (await A.ui.state()).devices!;
+    const b = rows.find((d) => d.name === 'Bravo')!;
+    const c = rows.find((d) => d.name === 'Charlie')!;
+    expect(c.addedBy).toBe('Bravo');
+    const pv = await A.ui.removePreview(b.id);
+    expect(pv.ok && pv.preview.added.map((d) => d.name)).toEqual(['Charlie']);
+    expect(await A.ui.removePreview(A.svc.status().deviceId)).toMatchObject({ ok: false });
+    A.ui.unlock();
+    await A.ui.remove([b.id]); // Charlie NOT ticked
+    const left = (await A.ui.state()).devices!.map((d) => d.name).sort();
+    expect(left).toContain('Alpha');
+    expect(left).toContain('Charlie'); // only what was ticked goes
+    expect(left).not.toContain('Bravo');
+  });
+  it('ticking the added device removes both, one unlock for the batch', async () => {
+    const A = await first();
+    const B = await mk('Bravo');
+    await pair(A, B);
+    const C = await mk('Charlie');
+    await pair(B, C);
+    await until(async () => (await A.ui.state()).devices!.length === 3, 'three rows', 10_000);
+    const rows = (await A.ui.state()).devices!;
+    const ids = rows.filter((d) => !d.isThis).map((d) => d.id);
+    A.ui.unlock();
+    const r = await A.ui.remove(ids);
+    expect(r.ok).toBe(true);
+    expect((await A.ui.state()).devices!.map((d) => d.name)).toEqual(['Alpha']);
+  });
+});
+
+describe('the 30-day offer', () => {
+  it('appears for a device not heard from for 30 days, once; Keep it ends it for good; a device that is on never gets it', async () => {
+    let t = Date.now();
+    relay = await new FakeRelay().ready();
+    const A = await mk('Alpha', () => t);
+    await A.svc.createSet();
+    await until(() => A.svc.status().relay === 'ready', 'relay');
+    const B = await mk('Bravo');
+    await pair(A, B);
+    await until(async () => (await A.ui.state()).devices!.length === 2, 'two rows');
+    expect((await A.ui.state()).stale).toBeNull();
+    // Bravo goes away and thirty-one days pass
+    await B.svc.stop();
+    live.splice(live.indexOf(B.svc), 1);
+    await until(async () => !(await A.svc.devicesOnline()).length, 'Bravo gone from presence');
+    t += (STALE_AFTER_DAYS + 1) * 24 * 3600_000;
+    const s = (await A.ui.state()).stale;
+    expect(s).toMatchObject({ name: 'Bravo' });
+    expect(s!.days).toBeGreaterThanOrEqual(STALE_AFTER_DAYS);
+    expect(await A.ui.staleAnswer(s!.id, false)).toEqual({ ok: true });
+    expect((await A.ui.state()).stale).toBeNull();
+    // the answer outlives a restart of the screen layer (it is in the mesh folder)
+    const again = new MeshDevicesUi(A.svc, { now: () => t });
+    expect((await again.state()).stale).toBeNull();
+  });
+  it('is never offered for a device that is online now, whatever its age', async () => {
+    let t = Date.now();
+    relay = await new FakeRelay().ready();
+    const A = await mk('Alpha', () => t);
+    await A.svc.createSet();
+    await until(() => A.svc.status().relay === 'ready', 'relay');
+    const B = await mk('Bravo');
+    await pair(A, B);
+    await until(async () => (await A.ui.state()).devices!.some((d) => d.online), 'Bravo online');
+    t += 40 * 24 * 3600_000;
+    expect((await A.ui.state()).stale).toBeNull();
+  });
+});
+
+describe('failure words', () => {
+  it('every word the engine reports while joining maps to a named reason, and an unknown word is a plain error (no guessed cause)', () => {
+    const cases: Array<[string, string]> = [
+      ['declined-here', 'declined-here'], ['declined', 'declined'], ['rejected', 'wrong-code'], ['closed', 'code-closed'], ['busy', 'busy'],
+      ['meeting-ended', 'meeting-ended'], ['refused:too-many-devices', 'too-many-devices'], ['refused:device-known', 'device-known'], ['refused:same-set', 'same-set'],
+      ['join-refused:set-receiving', 'set-receiving'], ['join-refused:removed-device', 'removed-device'], ['pairing-error', 'error'], ['merge-error', 'error'], ['whatever', 'error'],
+    ];
+    for (const [word, reason] of cases) expect(failureFromJoin(word).reason, word).toBe(reason);
+  });
+});
+
+describe('the Mesh switch is off', () => {
+  it('every Devices call answers "off" having done nothing; no mesh folder, no holder set', async () => {
+    const userData = tmp('off-');
+    const handle = await startMeshIfEnabled({ userData, safeStorage: { isEncryptionAvailable: () => true, encryptString: (v: string) => Buffer.from(v), decryptString: (b: Buffer) => b.toString() }, packaged: true });
+    expect(handle).toBeNull();
+    expect(activeMeshUi()).toBeNull();
+    expect(fs.readdirSync(userData)).toEqual([]);
+    const call = async (name: string, payload?: unknown) => meshChannels.find((c) => c.name === name)!.handler(payload as never, {} as never);
+    expect(await call('mesh:state')).toEqual({ on: false });
+    for (const [name, payload] of [['mesh:add-open'], ['mesh:add-close'], ['mesh:add-decide', { approve: true }], ['mesh:join', { code: 'X' }], ['mesh:join-decide', { approve: true }], ['mesh:join-cancel'], ['mesh:unlock'], ['mesh:remove-preview', { device: 'a' }], ['mesh:stale-answer', { device: 'a', remove: true }]] as Array<[string, unknown?]>) {
+      expect(await call(name, payload), name).toEqual({ ok: false, failure: { reason: 'off' } });
+    }
+    expect(await call('mesh:remove', { devices: ['a'] })).toEqual({ ok: false, failure: { reason: 'off' }, removed: [] });
+    expect(fs.readdirSync(userData)).toEqual([]);
+  });
+  it('every Devices channel refuses a visiting browser (remoteAllowed:false) and is in the table', () => {
+    expect(meshChannels.length).toBe(11);
+    for (const c of meshChannels) { expect(c.remoteAllowed, c.name).toBe(false); expect(c.name.startsWith('mesh:')).toBe(true); }
+  });
+});

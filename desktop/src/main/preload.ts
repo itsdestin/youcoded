@@ -360,6 +360,17 @@ const IPC = {
   CLAUDE_CODE_SIGN_IN: 'claude-code:sign-in',
   CLAUDE_CODE_CANCEL_SIGN_IN: 'claude-code:cancel-sign-in',
   NETWORK_CHECK: 'network:check',
+  MESH_STATE: 'mesh:state',
+  MESH_ADD_OPEN: 'mesh:add-open',
+  MESH_ADD_CLOSE: 'mesh:add-close',
+  MESH_ADD_DECIDE: 'mesh:add-decide',
+  MESH_JOIN: 'mesh:join',
+  MESH_JOIN_DECIDE: 'mesh:join-decide',
+  MESH_JOIN_CANCEL: 'mesh:join-cancel',
+  MESH_UNLOCK: 'mesh:unlock',
+  MESH_REMOVE_PREVIEW: 'mesh:remove-preview',
+  MESH_REMOVE: 'mesh:remove',
+  MESH_STALE_ANSWER: 'mesh:stale-answer',
   SEARCH_LIST: 'search:list',
   SEARCH_SET_KEY: 'search:set-key',
   SEARCH_REMOVE_KEY: 'search:remove-key',
@@ -2266,6 +2277,20 @@ contextBridge.exposeInMainWorld('claude', {
   // Card #236: the app's own connection check (never rejects; offline = both probes failed).
   network: {
     check: (): Promise<{ online: boolean }> => ipcRenderer.invoke(IPC.NETWORK_CHECK),
+  },
+  // The Mesh's Devices screens (main/ipc/mesh.ts). Every call answers "off" while the Mesh switch is off.
+  mesh: {
+    state: () => ipcRenderer.invoke(IPC.MESH_STATE),
+    addOpen: () => ipcRenderer.invoke(IPC.MESH_ADD_OPEN),
+    addClose: () => ipcRenderer.invoke(IPC.MESH_ADD_CLOSE),
+    addDecide: (approve: boolean) => ipcRenderer.invoke(IPC.MESH_ADD_DECIDE, { approve }),
+    join: (code: string) => ipcRenderer.invoke(IPC.MESH_JOIN, { code }),
+    joinDecide: (approve: boolean) => ipcRenderer.invoke(IPC.MESH_JOIN_DECIDE, { approve }),
+    joinCancel: () => ipcRenderer.invoke(IPC.MESH_JOIN_CANCEL),
+    unlock: () => ipcRenderer.invoke(IPC.MESH_UNLOCK),
+    removePreview: (device: string) => ipcRenderer.invoke(IPC.MESH_REMOVE_PREVIEW, { device }),
+    remove: (devices: string[]) => ipcRenderer.invoke(IPC.MESH_REMOVE, { devices }),
+    staleAnswer: (device: string, remove: boolean) => ipcRenderer.invoke(IPC.MESH_STALE_ANSWER, { device, remove }),
   },
   // WebSearch providers (Phase 2 Plan B): keyed Tavily/Exa upgrades. list = the
   // fixed backend rows (hasKey flags); set/remove-key manage the encrypted key;

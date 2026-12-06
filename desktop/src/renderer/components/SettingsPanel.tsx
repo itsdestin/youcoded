@@ -37,6 +37,7 @@ import { formatVersionLine } from '../../shared/version-line';
 // The Linux/KDE buddy helper's three-state answer. Typed centrally so the popup
 // and the launch path in App.tsx cannot drift apart on what `needed` means.
 import type { BuddyHelperStatus, BuddyStyle } from '../../shared/types';
+import { MeshDevicesRow } from './mesh/DevicesFlow';
 import { BuddyStyleRow, readBuddyStyle, saveBuddyStyle, trayPlaceName } from './BuddyStyleRow';
 import { Button, CARD_LEVEL_1, CloseButton, Slider, TextInput, InputGroup, LoadingState, RadioGroup, SegmentedTabs, Dialog, SettingRow, RowStatus, Callout, StatusStrip, ErrorState, FieldError, SectionLabel, FieldRow } from './ui';
 import { plainMessage, isUnsupportedHere } from '../utils/ipc-error';
@@ -2735,6 +2736,9 @@ function AndroidSettings({ open, onSendInput, onRunCommand, onOpenThemeMarketpla
 
         <SyncSection autoOpen={syncAutoOpen} onAutoOpenHandled={onSyncAutoOpenHandled} />
 
+        {/* Mesh Devices: renders nothing unless the Mesh switch is on (components/mesh/DevicesFlow.tsx). */}
+        <MeshDevicesRow />
+
         {/* Tier & directories are local-only — hide when connected to remote desktop */}
         {!remoteConnected && (
           <>
@@ -3113,6 +3117,9 @@ function DesktopSettings({ open, onSendInput, onRunCommand, hasActiveSession, ac
         <PerformanceButton />
 
         <SyncSection autoOpen={syncAutoOpen} onAutoOpenHandled={onSyncAutoOpenHandled} />
+
+        {/* Mesh Devices: renders nothing unless the Mesh switch is on (components/mesh/DevicesFlow.tsx). */}
+        <MeshDevicesRow />
 
         <RemoteButton
           config={config}

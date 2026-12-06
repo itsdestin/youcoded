@@ -1,0 +1,249 @@
+// What the Devices screens read and do, as plain data over the Mesh service (the `mesh:*` channels, ipc/mesh.ts, are thin calls to this).
+//
+// WHY a layer between the screens and MeshService: the service speaks in bytes, hex ids and engine words; a screen needs rows, one
+// snapshot to redraw from and NAMED failures. Nothing here decides anything about the engine: every verb calls the engine's own
+// method (openPairingViaRelay, hostPairingDecide, joinWithCode, joinDecide, removeDevice) and reports what came back.
+// WHY the unlock lives here: adding or removing a device must pass the device's own unlock (design 2.4). No system lock prompt exists in
+// this build yet, so the only unlock is YouCoded's own confirm screen (design B-6, "a device with no lock of its own"); the screen
+// calls `unlock()` when the person presses Confirm and the next add or remove within a minute consumes it. It is a gate for people, not
+// for programs (design 8: software running as the user can use the keys anyway).
+import { toHex } from './crypto/bytes';
+import { deviceIdFor } from './crypto/identity';
+import { INVITE_LIFETIME_MS, type DeviceSummary } from './crypto/pairing';
+import { MeshCryptoError } from './crypto/errors';
+import { JoinRefused } from './join-sets';
+import type { MeshService } from './service';
+import type { MeshAck, MeshDeviceRow, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState } from '../../shared/mesh-devices-types';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** A device not heard for this long gets the one-time offer (design 2.4). */
+export const STALE_AFTER_DAYS = 30;
+/** How long a confirmed unlock stays good for the one add or remove it was given for. */
+const UNLOCK_MS = 60_000;
+
+export const OFF_STATE: MeshState = { on: false };
+const fail = (reason: MeshFailure['reason'], detail?: string | number): { ok: false; failure: MeshFailure } => ({ ok: false, failure: detail === undefined ? { reason } : { reason, detail } });
+
+/** The engine's refusal words for two sets that cannot join, as the screen's named reasons. */
+function refusalReason(why: string): MeshFailure['reason'] {
+  switch (why) {
+    case 'too-many-devices': case 'too-many-companions': case 'too-many-keys': case 'too-big': return 'too-many-devices';
+    case 'device-known': return 'device-known';
+    case 'same-set': return 'same-set';
+    case 'removed-device': return 'removed-device';
+    case 'set-receiving': return 'set-receiving';
+    case 'set-leaving': return 'set-leaving';
+    case 'joining-another': return 'joining-another';
+    case 'hosting-invite': return 'hosting-invite';
+    default: return 'refused-other';
+  }
+}
+/** What the joining engine reports in `failed` (crypto words, `refused:<why>`, `join-refused:<why>`, or the service's own), as a named reason. Nothing is guessed: an unknown word is plain 'error'. */
+export function failureFromJoin(failed: string, refusal?: { have: number; joining: number }): MeshFailure {
+  if (failed === 'declined-here') return { reason: 'declined-here' };
+  if (failed === 'declined') return { reason: 'declined' };
+  if (failed === 'rejected') return { reason: 'wrong-code' };
+  if (failed === 'closed') return { reason: 'code-closed' };
+  if (failed === 'busy') return { reason: 'busy' };
+  if (failed === 'meeting-ended') return { reason: 'meeting-ended' };
+  if (failed.startsWith('refused:')) { const reason = refusalReason(failed.slice(8)); return reason === 'too-many-devices' && refusal ? { reason, detail: refusal.have + refusal.joining } : { reason }; }
+  if (failed.startsWith('join-refused:')) return { reason: refusalReason(failed.slice(13)) };
+  return { reason: 'error' };
+}
+
+export interface MeshDevicesUiOptions { now?: () => number }
+
+export class MeshDevicesUi {
+  readonly #svc: MeshService;
+  readonly #now: () => number;
+  #unlockedAt = 0;
+  /** The invitation this device is showing (its code), and the new device's identity once one typed it. */
+  #hosting: { code: string; expiresAtMs: number; decided: 'yes' | 'no' | null; who?: { name: string; platform: string }; number?: string; combine?: MeshHosting['combine'] } | null = null;
+  #joinStarted = false;
+  constructor(svc: MeshService, o: MeshDevicesUiOptions = {}) {
+    this.#svc = svc;
+    this.#now = o.now ?? Date.now;
+  }
+
+  // ---------------------------------------------------------------- reading
+  /** Who added whom, from the signed roster (same reading as MeshService.newDeviceNotices). */
+  private lineage(): Map<string, { by: string; at: number }> {
+    const out = new Map<string, { by: string; at: number }>();
+    const v = this.#svc.roster.verified;
+    if (!v) return out;
+    for (const e of this.#svc.roster.entries) {
+      if (e.kind !== 'add' || v.facts.get(toHex(e.id))?.void) continue;
+      const key = (e.body as { signKey?: Uint8Array }).signKey;
+      if (!key) continue;
+      const dev = toHex(deviceIdFor(key));
+      if (dev === toHex(e.device)) continue; // the first device added itself
+      if (!out.has(dev)) out.set(dev, { by: toHex(e.device), at: e.at });
+    }
+    return out;
+  }
+  private rows(online: Set<string>): { rows: MeshDeviceRow[]; byId: Map<string, string | null> } {
+    const self = this.#svc.status().deviceId;
+    const lineage = this.lineage();
+    const confirmed = this.#svc.roster.confirmedIds();
+    const keepers = new Set(this.#svc.keepers());
+    const active = this.#svc.roster.activeDevices();
+    const nameOf = new Map(active.map((d) => [toHex(d.deviceId), d.name]));
+    const byId = new Map<string, string | null>();
+    const rows = active.map((d): MeshDeviceRow => {
+      const id = toHex(d.deviceId);
+      const adder = lineage.get(id)?.by ?? null;
+      byId.set(id, adder);
+      const isThis = id === self;
+      return { id, name: d.name, platform: d.platform, isThis, online: !isThis && online.has(id), lastSeenMs: isThis ? null : this.#svc.seen.get(id), addedBy: adder ? (nameOf.get(adder) ?? null) : null, pending: !isThis && !confirmed.has(id), alwaysOn: keepers.has(id) };
+    });
+    // This device first, then the others in the order they joined.
+    rows.sort((a, b) => Number(b.isThis) - Number(a.isThis));
+    return { rows, byId };
+  }
+
+  async state(): Promise<MeshState> {
+    const svc = this.#svc;
+    const st = svc.status();
+    const inSet = svc.inSet();
+    const online = new Set(inSet ? await svc.devicesOnline() : []);
+    const { rows } = this.rows(online);
+    return {
+      on: true, inSet, relay: st.relay,
+      devices: inSet ? rows : [],
+      hosting: this.hostingView(),
+      joining: this.joiningView(),
+      unlock: { method: 'in-app', fresh: this.#now() - this.#unlockedAt < UNLOCK_MS },
+      stale: inSet ? this.staleOffer(rows) : null,
+    };
+  }
+
+  private combineView(them: { devices: Array<Pick<DeviceSummary, 'name'>>; counts: MeshHoldings | null }, mine: MeshHoldings | null): NonNullable<MeshHosting['combine']> {
+    return { together: them.devices.map((d) => ({ name: d.name })), theirs: them.counts, mine };
+  }
+
+  private hostingView(): MeshHosting | null {
+    const h = this.#hosting;
+    if (!h) return null;
+    const prompt = this.#svc.pairingPrompt();
+    if (prompt) {
+      h.who = { name: prompt.name, platform: prompt.platform };
+      h.number = prompt.sas;
+      h.combine = prompt.joining ? this.combineView(prompt.joining, this.#svc.holdingCounts()) : undefined;
+    }
+    const last = this.#svc.pairingState().events.at(-1);
+    let stage: MeshHosting['stage'];
+    if (prompt) stage = 'asking';
+    else if (h.decided === 'no' || last === 'joiner-declined') stage = 'declined';
+    else if (last === 'welcome-sent') stage = 'added';
+    else if (last === 'offer-sent') stage = 'waiting-agree';
+    else if (this.#now() >= h.expiresAtMs) stage = 'closed';
+    else stage = 'waiting';
+    return { stage, code: h.code, expiresAtMs: h.expiresAtMs, ...(h.who ? { who: h.who } : {}), ...(h.number ? { number: h.number } : {}), ...(h.combine ? { combine: h.combine } : {}) };
+  }
+
+  private joiningView(): MeshJoining | null {
+    if (!this.#joinStarted) return null;
+    const j = this.#svc.joinStatus();
+    if (j.failed) return { stage: 'failed', failure: failureFromJoin(j.failed, j.refusal) };
+    if (j.done) return { stage: 'done' };
+    if (j.stage === 'merging') return { stage: 'adding', ...(j.sas ? { number: j.sas } : {}) };
+    const p = this.#svc.joinPrompt();
+    if (p) return { stage: 'combine', ...(p.sas ? { number: p.sas } : {}), combine: this.combineView(p.host, p.mine.counts) };
+    if (j.sas) return { stage: 'number', number: j.sas };
+    return { stage: 'connecting' };
+  }
+
+  /** The one-time 30-day offer: a device not heard for 30 days (counted from when it was added if never heard), not on now, and not offered before. */
+  private staleOffer(rows: MeshDeviceRow[]): MeshStaleOffer | null {
+    const lineage = this.lineage();
+    const now = this.#now();
+    for (const r of rows) {
+      if (r.isThis || r.online || this.#svc.seen.wasOffered(r.id)) continue;
+      const baseline = Math.max(r.lastSeenMs ?? 0, lineage.get(r.id)?.at ?? 0);
+      if (baseline > 0 && now - baseline >= STALE_AFTER_DAYS * DAY_MS) return { id: r.id, name: r.name, platform: r.platform, days: Math.floor((now - baseline) / DAY_MS) };
+    }
+    return null;
+  }
+
+  // ---------------------------------------------------------------- unlock
+  unlock(): MeshAck { this.#unlockedAt = this.#now(); return { ok: true }; }
+  private takeUnlock(): boolean {
+    const fresh = this.#now() - this.#unlockedAt < UNLOCK_MS;
+    this.#unlockedAt = 0; // one unlock, one action
+    return fresh;
+  }
+
+  // ---------------------------------------------------------------- adding a device (this device shows the code)
+  async addOpen(): Promise<MeshAck> {
+    const svc = this.#svc;
+    if (!svc.inSet()) return fail('not-in-set');
+    if (svc.status().relay !== 'ready') return fail('relay-not-ready');
+    try {
+      const { code } = await svc.openPairingViaRelay();
+      this.#hosting = { code, expiresAtMs: this.#now() + INVITE_LIFETIME_MS, decided: null };
+      return { ok: true };
+    } catch (e) {
+      if (e instanceof JoinRefused) return fail(refusalReason(e.why));
+      return fail('error');
+    }
+  }
+  addClose(): MeshAck { this.#svc.closeInvite(); this.#hosting = null; return { ok: true }; }
+  async addDecide(approve: boolean): Promise<MeshAck> {
+    const prompt = this.#svc.pairingPrompt();
+    if (!prompt || !this.#hosting) return fail('error');
+    if (approve && !this.takeUnlock()) return fail('needs-unlock');
+    this.#hosting.decided = approve ? 'yes' : 'no';
+    try { await this.#svc.hostPairingDecide(prompt.conn, approve); return { ok: true }; } catch (e) {
+      if (e instanceof JoinRefused) return fail(refusalReason(e.why));
+      return fail('error');
+    }
+  }
+
+  // ---------------------------------------------------------------- joining (this device types or scans the code)
+  async join(code: string): Promise<MeshAck> {
+    try {
+      this.#joinStarted = true;
+      await this.#svc.joinWithCode(code);
+      return { ok: true };
+    } catch (e) {
+      this.#joinStarted = false;
+      if (e instanceof MeshCryptoError && e.code === 'invalid-code') return fail('bad-code');
+      if (e instanceof JoinRefused) return fail(refusalReason(e.why));
+      return fail('error');
+    }
+  }
+  joinDecide(approve: boolean): MeshAck {
+    // WHY the unlock is NOT asked for here: the person at this device is the one who typed the code; the ASK is on the device already in the set (design 2.4).
+    this.#svc.joinDecide(approve);
+    return { ok: true };
+  }
+  joinCancel(): MeshAck { this.#svc.cancelJoin(); this.#joinStarted = false; return { ok: true }; }
+
+  // ---------------------------------------------------------------- removing
+  async removePreview(device: string): Promise<{ ok: true; preview: MeshRemovePreview } | { ok: false; failure: MeshFailure }> {
+    if (!this.#svc.inSet()) return fail('not-in-set');
+    const { rows, byId } = this.rows(new Set());
+    const target = rows.find((r) => r.id === device);
+    if (!target || target.isThis) return fail('not-an-active-device');
+    return { ok: true, preview: { device: target, added: rows.filter((r) => byId.get(r.id) === device) } };
+  }
+  async remove(devices: string[]): Promise<MeshRemoveResult> {
+    const svc = this.#svc;
+    if (!svc.inSet()) return { ...fail('not-in-set'), removed: [] };
+    const self = svc.status().deviceId;
+    const active = new Set(svc.roster.activeDevices().map((d) => toHex(d.deviceId)));
+    if (devices.length === 0 || devices.some((d) => d === self || !active.has(d))) return { ...fail('not-an-active-device'), removed: [] };
+    if (!this.takeUnlock()) return { ...fail('needs-unlock'), removed: [] };
+    const removed: string[] = [];
+    const pending: string[] = [];
+    for (const d of devices) {
+      try { ((await svc.removeDevice(d)) === 'done' ? removed : pending).push(d); } catch { return { ...fail('error'), removed: [...removed, ...pending] }; }
+    }
+    return { ok: true, removed, pending };
+  }
+  async staleAnswer(device: string, remove: boolean): Promise<MeshAck | MeshRemoveResult> {
+    // WHY marked first: "one-time" means asking again after a No would be nagging; a removal that then fails is still reachable from the list.
+    await this.#svc.seen.markOffered(device);
+    return remove ? this.remove([device]) : { ok: true };
+  }
+}

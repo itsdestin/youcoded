@@ -1,0 +1,402 @@
+// @vitest-environment jsdom
+// The Devices screens (components/mesh/): every state against a scripted stand-in for window.claude.mesh. What is proved: each screen
+// shows what the engine says, each button calls the engine's own method with the right arguments, "devices it added" start UNTICKED,
+// a yes with no unlock is not sent, and every named failure is shown in words (never a guessed cause, never "[object Object]").
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
+import { MeshDevicesRow, MeshStaleOffer } from '../src/renderer/components/mesh/DevicesFlow';
+import { agoText, failureWords, holdingsText, kindLabel } from '../src/renderer/components/mesh/mesh-words';
+import type { MeshAck, MeshBridge, MeshDeviceRow, MeshFailure, MeshState } from '../src/shared/mesh-devices-types';
+
+const NOW = Date.now();
+const D = 86_400_000;
+const dev = (id: string, name: string, platform: string, o: Partial<MeshDeviceRow> = {}): MeshDeviceRow => ({ id, name, platform, isThis: false, online: false, lastSeenMs: null, addedBy: null, pending: false, alwaysOn: false, ...o });
+const DESKTOP = dev('desktop', 'Desktop', 'win32', { isThis: true });
+const PHONE = dev('phone', 'Phone', 'android', { online: true, addedBy: 'Desktop' });
+const LAPTOP = dev('laptop', 'Laptop', 'darwin', { lastSeenMs: NOW - 2 * D, addedBy: 'Phone' });
+const HOME = dev('home', 'Home server', 'linux', { online: true, alwaysOn: true, addedBy: 'Desktop' });
+const state = (devices: MeshDeviceRow[], more: Partial<MeshState> = {}): MeshState => ({ on: true, inSet: true, relay: 'ready', devices, hosting: null, joining: null, unlock: { method: 'in-app', fresh: false }, stale: null, ...more });
+const CODE = 'K7M2-X9QD-4TPA-W6RB-3HN';
+
+let current: MeshState;
+const calls: Array<[string, ...unknown[]]> = [];
+let answers: Partial<Record<string, unknown>> = {};
+const ok: MeshAck = { ok: true };
+const bridge: MeshBridge = {
+  state: async () => current,
+  addOpen: async () => { calls.push(['addOpen']); return (answers.addOpen as MeshAck) ?? ok; },
+  addClose: async () => { calls.push(['addClose']); return ok; },
+  addDecide: async (a) => { calls.push(['addDecide', a]); return (answers.addDecide as MeshAck) ?? ok; },
+  join: async (c) => { calls.push(['join', c]); return (answers.join as MeshAck) ?? ok; },
+  joinDecide: async (a) => { calls.push(['joinDecide', a]); return ok; },
+  joinCancel: async () => { calls.push(['joinCancel']); return ok; },
+  unlock: async () => { calls.push(['unlock']); return ok; },
+  removePreview: async (d) => {
+    calls.push(['removePreview', d]);
+    const all = current.devices ?? [];
+    const device = all.find((x) => x.id === d)!;
+    return { ok: true, preview: { device, added: all.filter((x) => x.addedBy === device.name) } };
+  },
+  remove: async (ds) => { calls.push(['remove', ds]); return (answers.remove as never) ?? { ok: true, removed: ds, pending: [] }; },
+  staleAnswer: async (d, r) => { calls.push(['staleAnswer', d, r]); return ok; },
+};
+beforeEach(() => { calls.length = 0; answers = {}; (window as unknown as { claude: unknown }).claude = { mesh: bridge }; });
+afterEach(() => { cleanup(); delete (window as unknown as { claude?: unknown }).claude; });
+
+/** Show the row and open the popup. */
+async function openDevices(): Promise<void> {
+  render(<MeshDevicesRow />);
+  fireEvent.click(await screen.findByText('Devices'));
+  await waitFor(() => expect(screen.queryByText(/Loading devices/)).toBeNull());
+}
+const names = (): string[] => calls.map((c) => c[0]);
+
+describe('the Settings row', () => {
+  it('is not there at all while the Mesh switch is off', async () => {
+    current = { on: false };
+    render(<MeshDevicesRow />);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByText('Devices')).toBeNull();
+  });
+  it('is not there when the host has no Mesh bridge (an old phone shim)', async () => {
+    delete (window as unknown as { claude: { mesh?: unknown } }).claude.mesh;
+    render(<MeshDevicesRow />);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByText('Devices')).toBeNull();
+  });
+  it('says how many other devices there are', async () => {
+    current = state([DESKTOP, PHONE, LAPTOP, HOME]);
+    render(<MeshDevicesRow />);
+    expect(await screen.findByText('This device and 3 others')).toBeInTheDocument();
+  });
+  it('says "This device only" for a set of one and "Not paired" for a device in no set', async () => {
+    current = state([DESKTOP]);
+    const { unmount } = render(<MeshDevicesRow />);
+    expect(await screen.findByText('This device only')).toBeInTheDocument();
+    unmount();
+    current = state([], { inSet: false });
+    render(<MeshDevicesRow />);
+    expect(await screen.findByText('Not paired with other devices yet')).toBeInTheDocument();
+  });
+});
+
+describe('the list (plain rows)', () => {
+  it('shows this device first, then the others: online, last on, always on, kind; Remove only on the others', async () => {
+    current = state([DESKTOP, PHONE, LAPTOP, HOME]);
+    await openDevices();
+    expect(screen.getByText('This device · Windows computer')).toBeInTheDocument();
+    expect(screen.getByText('Online · Android device')).toBeInTheDocument();
+    expect(screen.getByText('Last on 2 days ago · Mac computer')).toBeInTheDocument();
+    expect(screen.getByText('Online · Always on · Linux computer')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Remove Desktop' })).toBeNull();
+    expect(screen.getAllByRole('button', { name: /^Remove / })).toHaveLength(3);
+    expect(screen.getByRole('button', { name: 'Add a device' })).toBeInTheDocument();
+  });
+  it('an offline device never heard says Offline; one that never finished joining says so', async () => {
+    current = state([DESKTOP, dev('x', 'Slate', 'android'), dev('y', 'Pad', 'android', { pending: true })]);
+    await openDevices();
+    expect(screen.getByText('Offline · Android device')).toBeInTheDocument();
+    expect(screen.getByText('Not finished joining · Android device')).toBeInTheDocument();
+  });
+  it('one device: only "This device" and the Add button; no other-devices heading', async () => {
+    current = state([DESKTOP]);
+    await openDevices();
+    expect(screen.queryByText('Your other devices')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Add a device' })).toBeInTheDocument();
+  });
+  it('a device in no set can only join', async () => {
+    current = state([], { inSet: false });
+    await openDevices();
+    expect(screen.queryByRole('button', { name: 'Add a device' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Join your devices' })).toBeInTheDocument();
+  });
+});
+
+describe('Add a device (code and QR together)', () => {
+  it('opens a code, shows it with its QR and when it stops working', async () => {
+    current = state([DESKTOP, PHONE], { hosting: { stage: 'waiting', code: CODE, expiresAtMs: NOW + 4 * 60_000 } });
+    await openDevices();
+    fireEvent.click(screen.getByRole('button', { name: 'Add a device' }));
+    expect(await screen.findByText(CODE)).toBeInTheDocument();
+    expect(names()).toContain('addOpen');
+    expect(screen.getByText(/stops working in \d+ minutes?\./)).toBeInTheDocument();
+    expect(document.querySelector('svg[viewBox]')).not.toBeNull(); // the QR
+  });
+  it('an expired code says so and offers a new one (which closes the old and opens another)', async () => {
+    current = state([DESKTOP, PHONE], { hosting: { stage: 'closed', code: CODE, expiresAtMs: NOW - 1000 } });
+    await openDevices();
+    fireEvent.click(screen.getByRole('button', { name: 'Add a device' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Get a new code' }));
+    await waitFor(() => expect(names().filter((n) => n === 'addOpen')).toHaveLength(2));
+    expect(names()).toContain('addClose');
+  });
+  it('a failure to make a code is named and offers Try again', async () => {
+    answers.addOpen = { ok: false, failure: { reason: 'relay-not-ready' } };
+    current = state([DESKTOP]);
+    await openDevices();
+    fireEvent.click(screen.getByRole('button', { name: 'Add a device' }));
+    expect(await screen.findByText(/not connected to the relay/)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+  });
+});
+
+describe('Join your devices', () => {
+  it('a computer with no camera opens on the typing screen; the code is sent as typed; the back arrow returns to the list', async () => {
+    current = state([], { inSet: false });
+    await openDevices();
+    fireEvent.click(screen.getByRole('button', { name: 'Join your devices' }));
+    const box = await screen.findByLabelText('Code');
+    fireEvent.change(box, { target: { value: 'K7M2-X9QD-4TPA-W6RB-3HN' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Join' }));
+    await waitFor(() => expect(calls).toContainEqual(['join', 'K7M2-X9QD-4TPA-W6RB-3HN']));
+    fireEvent.click(screen.getByRole('button', { name: /back/i }));
+    expect(await screen.findByRole('button', { name: 'Join your devices' })).toBeInTheDocument();
+  });
+  it('a wrong code is named under the box and the box keeps what was typed', async () => {
+    answers.join = { ok: false, failure: { reason: 'bad-code' } };
+    current = state([], { inSet: false });
+    await openDevices();
+    fireEvent.click(screen.getByRole('button', { name: 'Join your devices' }));
+    const box = await screen.findByLabelText('Code');
+    fireEvent.change(box, { target: { value: 'K7QD4M' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Join' }));
+    expect(await screen.findByText(/19 letters and digits/)).toBeInTheDocument();
+    expect(screen.getByLabelText('Code')).toHaveValue('K7QD4M');
+  });
+  it('a pasted QR string loses its prefix', async () => {
+    current = state([], { inSet: false });
+    await openDevices();
+    fireEvent.click(screen.getByRole('button', { name: 'Join your devices' }));
+    fireEvent.change(await screen.findByLabelText('Code'), { target: { value: `youcoded-pair:${CODE}` } });
+    fireEvent.click(screen.getByRole('button', { name: 'Join' }));
+    await waitFor(() => expect(calls).toContainEqual(['join', CODE]));
+  });
+  it('the joining device shows the number and waits; Cancel gives up', async () => {
+    current = state([], { inSet: false, joining: { stage: 'number', number: '47 29' } });
+    await openDevices();
+    expect(screen.getByText('47 29')).toBeInTheDocument();
+    expect(screen.getByText(/Waiting for the other device to say yes/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(names()).toContain('joinCancel'));
+  });
+  it('shows connecting before a number exists', async () => {
+    current = state([], { inSet: false, joining: { stage: 'connecting' } });
+    await openDevices();
+    expect(screen.getByText('Connecting to the other device')).toBeInTheDocument();
+  });
+  it('a failed join names what the engine said and offers Try again, which clears it', async () => {
+    current = state([], { inSet: false, joining: { stage: 'failed', failure: { reason: 'wrong-code' } } });
+    await openDevices();
+    expect(screen.getByText(/did not accept that code/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(names()).toContain('joinCancel'));
+  });
+  it('an unknown failure is general with Report bug, claiming no cause', async () => {
+    current = state([], { inSet: false, joining: { stage: 'failed', failure: { reason: 'error' } } });
+    await openDevices();
+    expect(screen.getByText('Something went wrong')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Report bug' })).toBeInTheDocument();
+  });
+  it('two sets joining: the joiner sees both counts and what happens; Combine says yes, Cancel says no', async () => {
+    const combine = { together: [{ name: 'Desktop' }, { name: 'Laptop' }], theirs: { chats: 630, projects: 9 }, mine: { chats: 212, projects: 4 } };
+    current = state([DESKTOP], { joining: { stage: 'combine', number: '47 29', combine } });
+    await openDevices();
+    expect(screen.getByText('212 chats, 4 projects')).toBeInTheDocument();
+    expect(screen.getByText('630 chats, 9 projects')).toBeInTheDocument();
+    expect(screen.getByText(/Nothing is deleted/)).toBeInTheDocument();
+    expect(screen.getByText(/shows once/)).toBeInTheDocument();
+    expect(screen.getByText(/keeps both versions/)).toBeInTheDocument();
+    expect(screen.getByText(/keeps both copies/)).toBeInTheDocument();
+    expect(screen.getByText('Together: Desktop, Laptop and this device.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Combine everything' }));
+    await waitFor(() => expect(calls).toContainEqual(['joinDecide', true]));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(calls).toContainEqual(['joinDecide', false]));
+  });
+});
+
+describe('the device that is asked "Add this device?"', () => {
+  const asking = (more = {}, fresh = false) => state([DESKTOP, PHONE], { unlock: { method: 'in-app', fresh }, hosting: { stage: 'asking', code: CODE, expiresAtMs: NOW + 1e5, who: { name: 'Tablet', platform: 'android' }, number: '47 29', ...more } });
+  it('shows the new device\'s name and the number; Cancel (numbers do not match) says no and adds nothing', async () => {
+    current = asking();
+    await openDevices();
+    expect(screen.getByText('Tablet')).toBeInTheDocument();
+    expect(screen.getByText('47 29')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(calls).toContainEqual(['addDecide', false]));
+    expect(calls).not.toContainEqual(['addDecide', true]);
+  });
+  it('Add this device goes to the unlock screen first and sends no yes until Confirm', async () => {
+    current = asking();
+    await openDevices();
+    fireEvent.click(screen.getByRole('button', { name: 'Add this device' }));
+    expect(await screen.findByText('Confirm it is you to add Tablet.')).toBeInTheDocument();
+    expect(screen.getByText(/no fingerprint, PIN or password lock/)).toBeInTheDocument();
+    expect(calls).not.toContainEqual(['addDecide', true]);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(calls).toContainEqual(['addDecide', true]));
+    expect(names().indexOf('unlock')).toBeLessThan(names().indexOf('addDecide'));
+  });
+  it('Cancel on the unlock screen goes back to the question and sends nothing', async () => {
+    current = asking();
+    await openDevices();
+    fireEvent.click(screen.getByRole('button', { name: 'Add this device' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByText('47 29')).toBeInTheDocument();
+    expect(names()).not.toContain('unlock');
+    expect(names()).not.toContain('addDecide');
+  });
+  it('an unlock still fresh is not asked for again', async () => {
+    current = asking({}, true);
+    await openDevices();
+    fireEvent.click(screen.getByRole('button', { name: 'Add this device' }));
+    await waitFor(() => expect(calls).toContainEqual(['addDecide', true]));
+    expect(names()).not.toContain('unlock');
+  });
+  it('two sets joining: the counts screen comes before the unlock, and Combine asks for the unlock', async () => {
+    const combine = { together: [{ name: 'Tablet' }, { name: 'Slate' }], theirs: { chats: 212, projects: 4 }, mine: { chats: 630, projects: 9 } };
+    current = asking({ combine });
+    await openDevices();
+    fireEvent.click(screen.getByRole('button', { name: 'Add this device' }));
+    expect(await screen.findByText('630 chats, 9 projects')).toBeInTheDocument();
+    expect(screen.getByText('Together: Tablet, Slate and this device.')).toBeInTheDocument();
+    expect(calls).not.toContainEqual(['addDecide', true]);
+    fireEvent.click(screen.getByRole('button', { name: 'Combine everything' }));
+    expect(await screen.findByText('Confirm it is you to add Tablet.')).toBeInTheDocument();
+  });
+  it('refused by the engine (needs unlock) is said in words on the screen', async () => {
+    answers.addDecide = { ok: false, failure: { reason: 'needs-unlock' } };
+    current = asking({}, true);
+    await openDevices();
+    fireEvent.click(screen.getByRole('button', { name: 'Add this device' }));
+    expect(await screen.findByText('Confirm it is you first.')).toBeInTheDocument();
+  });
+  it('after the other person agrees, says the device was added; Done closes the invitation', async () => {
+    current = state([DESKTOP, PHONE], { hosting: { stage: 'added', code: CODE, expiresAtMs: NOW + 1e5, who: { name: 'Tablet', platform: 'android' } } });
+    await openDevices();
+    expect(screen.getByText('Tablet was added.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    await waitFor(() => expect(names()).toContain('addClose'));
+  });
+});
+
+describe('removing a device', () => {
+  it('Remove opens a popup naming what happens; Cancel goes back; the unlock comes before the removal', async () => {
+    current = state([DESKTOP, PHONE, LAPTOP]);
+    await openDevices();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Laptop' }));
+    expect(await screen.findByText('Remove Laptop?')).toBeInTheDocument();
+    expect(screen.getByText(/will stop getting new chats and changes/)).toBeInTheDocument();
+    expect(screen.getByText(/keeps what it has and can be added again/)).toBeInTheDocument();
+    expect(screen.queryByText(/also added these devices/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(await screen.findByRole('button', { name: 'Remove Laptop' })).toBeInTheDocument();
+    expect(names()).not.toContain('remove');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Laptop' }));
+    await screen.findByText('Remove Laptop?');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Laptop' }));
+    expect(await screen.findByText('Confirm it is you to remove Laptop.')).toBeInTheDocument();
+    expect(names()).not.toContain('remove');
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(calls).toContainEqual(['remove', ['laptop']]));
+    expect(names().indexOf('unlock')).toBeLessThan(names().indexOf('remove'));
+  });
+  it('the devices it added are listed UNTICKED with the reason; removing with none ticked removes only that device', async () => {
+    current = state([DESKTOP, PHONE, LAPTOP, dev('tablet', 'Tablet', 'android', { lastSeenMs: NOW - 9 * D, addedBy: 'Phone' })]);
+    await openDevices();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Phone' }));
+    expect(await screen.findByText('Phone also added these devices')).toBeInTheDocument();
+    expect(screen.getByText(/lost or stolen, check these are yours/)).toBeInTheDocument();
+    const boxes = screen.getAllByRole('checkbox');
+    expect(boxes).toHaveLength(2);
+    for (const b of boxes) expect(b).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Remove Phone' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Phone' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(calls).toContainEqual(['remove', ['phone']]));
+  });
+  it('ticking one adds it to the same removal and to the button\'s count', async () => {
+    current = state([DESKTOP, PHONE, LAPTOP, dev('tablet', 'Tablet', 'android', { addedBy: 'Phone' })]);
+    await openDevices();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Phone' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Also remove Laptop' }));
+    expect(screen.getByRole('button', { name: 'Remove 2 devices' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove 2 devices' }));
+    expect(await screen.findByText('Confirm it is you to remove 2 devices.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(calls).toContainEqual(['remove', ['phone', 'laptop']]));
+  });
+  it('a removal the relay has not confirmed says so on the list', async () => {
+    answers.remove = { ok: true, removed: [], pending: ['laptop'] };
+    current = state([DESKTOP, LAPTOP], { unlock: { method: 'in-app', fresh: true } });
+    await openDevices();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Laptop' }));
+    await screen.findByText('Remove Laptop?');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Laptop' }));
+    expect(await screen.findByText(/relay has not confirmed it yet/)).toBeInTheDocument();
+  });
+  it('a refused removal stays on the popup with the reason', async () => {
+    answers.remove = { ok: false, failure: { reason: 'not-an-active-device' }, removed: [] };
+    current = state([DESKTOP, LAPTOP], { unlock: { method: 'in-app', fresh: true } });
+    await openDevices();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Laptop' }));
+    await screen.findByText('Remove Laptop?');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Laptop' }));
+    expect(await screen.findByText(/no longer in your list/)).toBeInTheDocument();
+    expect(screen.getByText('Remove Laptop?')).toBeInTheDocument();
+  });
+});
+
+describe('the 30-day popup', () => {
+  const stale = { id: 'tablet', name: 'Tablet', platform: 'android', days: 34 };
+  it('draws nothing while the Mesh is off or no device qualifies', async () => {
+    current = { on: false };
+    render(<MeshStaleOffer />);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByText(/has not been on/)).toBeNull();
+    cleanup();
+    current = state([DESKTOP]);
+    render(<MeshStaleOffer />);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(screen.queryByText(/has not been on/)).toBeNull();
+  });
+  it('names the device and the days; Keep it answers "keep" and closes; nothing is removed', async () => {
+    current = state([DESKTOP, dev('tablet', 'Tablet', 'android')], { stale });
+    render(<MeshStaleOffer />);
+    expect(await screen.findByText('Tablet has not been on for 34 days')).toBeInTheDocument();
+    expect(screen.getByText('Nothing is removed unless you say yes.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it' }));
+    await waitFor(() => expect(calls).toContainEqual(['staleAnswer', 'tablet', false]));
+    expect(screen.queryByText(/has not been on/)).toBeNull();
+    expect(names()).not.toContain('remove');
+  });
+  it('Remove goes through the unlock, then removes', async () => {
+    current = state([DESKTOP, dev('tablet', 'Tablet', 'android')], { stale });
+    render(<MeshStaleOffer />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Tablet' }));
+    expect(await screen.findByText('Confirm it is you to remove Tablet.')).toBeInTheDocument();
+    expect(calls).not.toContainEqual(['staleAnswer', 'tablet', true]);
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(calls).toContainEqual(['staleAnswer', 'tablet', true]));
+  });
+});
+
+describe('words', () => {
+  it('turns times, counts and kinds into plain words', () => {
+    expect(agoText(NOW - 30_000, NOW)).toBe('just now');
+    expect(agoText(NOW - 2 * 3600_000, NOW)).toBe('2 hours ago');
+    expect(agoText(NOW - 3 * D, NOW)).toBe('3 days ago');
+    expect(agoText(NOW - 21 * D, NOW)).toBe('3 weeks ago');
+    expect(holdingsText({ chats: 1, projects: 1 })).toBe('1 chat, 1 project');
+    expect(holdingsText({ chats: 5, projects: null })).toBe('5 chats');
+    expect(holdingsText(null)).toBe('not counted yet');
+    expect(kindLabel('darwin')).toBe('Mac computer');
+    expect(kindLabel('freebsd')).toBe('freebsd');
+  });
+  it('every named failure has words that name a cause only the engine reported; only "error" is general', () => {
+    const reasons: MeshFailure['reason'][] = ['off', 'not-in-set', 'relay-not-ready', 'joining-another', 'hosting-invite', 'removed-device', 'bad-code', 'wrong-code', 'code-closed', 'busy', 'declined', 'declined-here', 'meeting-ended', 'cannot-reach', 'too-many-devices', 'device-known', 'same-set', 'set-receiving', 'set-leaving', 'refused-other', 'needs-unlock', 'not-an-active-device', 'removal-pending'];
+    for (const reason of reasons) { const w = failureWords({ reason }); expect('message' in w && w.message.length > 5, reason).toBe(true); }
+    expect(failureWords({ reason: 'error' })).toEqual({ general: true });
+  });
+});

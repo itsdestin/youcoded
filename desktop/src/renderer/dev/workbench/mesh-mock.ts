@@ -1,0 +1,66 @@
+// window.claude.mesh for the workbench: the Devices screens against made-up devices, one state per `?mesh=<variant>` switch.
+//
+// WHY here and not in product code: the real answers come from the Mesh engine (main/mesh/devices-ui.ts) and exist only when the Mesh
+// switch is on. The workbench has no engine, so it hands the screens the same `MeshState` shape with invented names and numbers, which
+// is what lets every screen be photographed and tested in every state. Nothing here is ever loaded by the real app.
+import type { MeshAck, MeshBridge, MeshDeviceRow, MeshHosting, MeshJoining, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
+
+const NOW = Date.now();
+const H = 3_600_000;
+const D = 24 * H;
+const dev = (id: string, name: string, platform: string, o: Partial<MeshDeviceRow> = {}): MeshDeviceRow => ({ id, name, platform, isThis: false, online: false, lastSeenMs: null, addedBy: null, pending: false, alwaysOn: false, ...o });
+const DESKTOP = dev('desktop', 'Desktop', 'win32', { isThis: true });
+const PHONE = dev('phone', 'Phone', 'android', { online: true, addedBy: 'Desktop' });
+const LAPTOP = dev('laptop', 'Laptop', 'darwin', { lastSeenMs: NOW - 2 * D, addedBy: 'Phone' });
+const HOME = dev('home', 'Home server', 'linux', { online: true, alwaysOn: true, addedBy: 'Desktop' });
+const TABLET = dev('tablet', 'Tablet', 'android', { lastSeenMs: NOW - 34 * D, addedBy: 'Phone' });
+
+const CODE = 'K7M2-X9QD-4TPA-W6RB-3HN'; // 19 letters and digits in groups of four, as the engine shows it
+const base = (devices: MeshDeviceRow[], more: Partial<MeshState> = {}): MeshState => ({ on: true, inSet: true, relay: 'ready', devices, hosting: null, joining: null, unlock: { method: 'in-app', fresh: false }, stale: null, ...more });
+const hosting = (stage: MeshHosting['stage'], more: Partial<MeshHosting> = {}): MeshHosting => ({ stage, code: CODE, expiresAtMs: NOW + 4 * 60_000, ...more });
+const combine = { together: [{ name: 'Desktop' }, { name: 'Laptop' }, { name: 'Home server' }], theirs: { chats: 630, projects: 9 }, mine: { chats: 212, projects: 4 } };
+const joining = (j: MeshJoining): Partial<MeshState> => ({ joining: j, inSet: true });
+
+/** The state each `?mesh=` value shows. Unknown or missing = the Mesh is off (what a real user sees). */
+function meshVariant(v: string | null): MeshState {
+  switch (v) {
+    case 'list': return base([DESKTOP, PHONE, LAPTOP, HOME]);
+    case 'several': return base([DESKTOP, PHONE, LAPTOP, HOME, TABLET]);
+    case 'one': return base([DESKTOP]);
+    case 'unpaired': return base([], { inSet: false });
+    case 'add-waiting': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('waiting') });
+    case 'add-expired': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('closed', { expiresAtMs: NOW - 60_000 }) });
+    case 'asking': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('asking', { who: { name: 'Phone', platform: 'android' }, number: '47 29' }) });
+    case 'asking-combine': return base([DESKTOP, LAPTOP, HOME], { hosting: hosting('asking', { who: { name: 'Phone', platform: 'android' }, number: '47 29', combine: { ...combine, together: [{ name: 'Phone' }, { name: 'Laptop' }, { name: 'Home server' }] } }) });
+    case 'asking-fresh': return base([DESKTOP, PHONE, LAPTOP, HOME], { unlock: { method: 'in-app', fresh: true }, hosting: hosting('asking', { who: { name: 'Phone', platform: 'android' }, number: '47 29' }) });
+    case 'host-added': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('added', { who: { name: 'Phone', platform: 'android' } }) });
+    case 'join-connecting': return base([], { inSet: false, ...joining({ stage: 'connecting' }) });
+    case 'join-number': return base([], { inSet: false, ...joining({ stage: 'number', number: '47 29' }) });
+    case 'join-combine': return base([DESKTOP], joining({ stage: 'combine', number: '47 29', combine: { together: [{ name: 'Desktop' }, { name: 'Laptop' }, { name: 'Home server' }], theirs: { chats: 630, projects: 9 }, mine: { chats: 212, projects: 4 } } }));
+    case 'join-wrong': return base([], { inSet: false, ...joining({ stage: 'failed', failure: { reason: 'wrong-code' } }) });
+    case 'join-closed': return base([], { inSet: false, ...joining({ stage: 'failed', failure: { reason: 'code-closed' } }) });
+    case 'join-error': return base([], { inSet: false, ...joining({ stage: 'failed', failure: { reason: 'error' } }) });
+    case 'stale': return base([DESKTOP, PHONE, HOME, TABLET], { stale: { id: 'tablet', name: 'Tablet', platform: 'android', days: 34 } });
+    default: return { on: false };
+  }
+}
+
+const ok: MeshAck = { ok: true };
+
+export function createMeshMock(variant: string | null): MeshBridge {
+  const s = meshVariant(variant);
+  const all = s.devices ?? [];
+  return {
+    state: async () => s,
+    addOpen: async () => ok, addClose: async () => ok, addDecide: async () => ok,
+    join: async () => ok, joinDecide: async () => ok, joinCancel: async () => ok, unlock: async () => ok,
+    removePreview: async (device) => {
+      const d = all.find((x) => x.id === device);
+      if (!d) return { ok: false, failure: { reason: 'not-an-active-device' } };
+      const preview: MeshRemovePreview = { device: d, added: all.filter((x) => x.addedBy === d.name) };
+      return { ok: true, preview };
+    },
+    remove: async (devices) => ({ ok: true, removed: devices, pending: [] }),
+    staleAnswer: async () => ok,
+  };
+}

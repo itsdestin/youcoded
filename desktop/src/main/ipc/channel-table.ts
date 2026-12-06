@@ -71,6 +71,7 @@ import { voiceChannels } from './voice';
 import { socialChannels } from './social';
 import { officeChannels } from './office';
 import { networkChannels } from './network';
+import { meshChannels } from './mesh';
 
 export type { MainChannelCtx, MainChannelDef } from './channel-def';
 
@@ -128,6 +129,7 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...socialChannels,
   ...officeChannels,
   ...networkChannels,
+  ...meshChannels,
 ];
 
 let indexed: { size: number; byName: Map<string, MainChannelDef> } | null = null;

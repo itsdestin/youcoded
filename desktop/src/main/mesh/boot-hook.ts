@@ -75,6 +75,10 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
       feedScanMs: sw.testMode && process.env.YOUCODED_MESH_FEED_SCAN_MS ? Number(process.env.YOUCODED_MESH_FEED_SCAN_MS) : undefined,
     });
     await svc.start();
+    // WHY here: the Devices screens (ipc/mesh.ts) reach the running service through this holder; with the switch off this line is never reached, so every call there answers "off".
+    const { MeshDevicesUi } = await import('./devices-ui');
+    const { setActiveMeshUi } = await import('./active');
+    setActiveMeshUi(new MeshDevicesUi(svc));
     let control: { close(): Promise<void> } | null = null;
     const token = process.env.YOUCODED_MESH_TEST_TOKEN;
     // WHY removed from the environment once read (review 15): every terminal the backend starts inherits its environment, so the
@@ -85,7 +89,7 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
     const sockPath = process.env[SUPERHOST_SOCKET_ENV];
     let superControl: { close(): Promise<void> } | null = null;
     if (sockPath && process.env[KEEPER_ENV] === '1') superControl = await (await import('../headless/superhost-control')).startControlSocket(svc, sockPath);
-    return { stop: async () => { await control?.close(); await superControl?.close(); await svc.stop(); } };
+    return { stop: async () => { (await import('./active')).setActiveMeshUi(null); await control?.close(); await superControl?.close(); await svc.stop(); } };
   } catch {
     // A failing mesh must never take the app down with it; nothing from the error is logged (it could echo bytes).
     event('start-failed');
