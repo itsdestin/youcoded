@@ -20,6 +20,7 @@ export function ContextMenu({
   onClose,
   screen,
   anchor,
+  closeIfAnchorGone = false,
 }: {
   x: number;
   y: number;
@@ -27,6 +28,11 @@ export function ContextMenu({
   onClose: () => void;
   /** What was right-clicked. Only a scroll that moves it closes the menu. */
   anchor?: Node;
+  /** Once `anchor` has left the page, close on ANY scroll. Opt-in: the
+   *  selection menu's anchor can be redrawn away under it (ReadingHighlights);
+   *  the right-click menu keeps its own behaviour (a streaming reply may
+   *  redraw what was right-clicked, and the chat's scroll must not close it). */
+  closeIfAnchorGone?: boolean;
   /** Set when `shoot` opened this menu (photo-only build): names its mark. */
   screen?: string;
 }) {
@@ -53,12 +59,19 @@ export function ContextMenu({
     setPos({ left, top });
   }, [x, y, entries]);
 
-  // Focus the menu CONTAINER (not the first item) so keydown reaches us for
-  // arrow-key nav, but nothing looks pre-selected on open — the first item only
-  // highlights once the user hovers or arrows onto it.
+  // A menu over a text box leaves the box focused. WHY: several boxes treat
+  // losing focus as "done editing" — the project and file rename boxes close,
+  // note and settings boxes save — so a menu that took focus closed the box
+  // before its Paste could run (review of #728). The cost: arrow keys move the
+  // caret instead of the highlight here; mouse and Escape work as before.
+  const fieldOwnsFocus = anchor instanceof Element && !!anchor.closest('input, textarea, [contenteditable="true"]');
+
+  // Elsewhere, focus the menu CONTAINER (not the first item) so keydown reaches
+  // us for arrow-key nav, but nothing looks pre-selected on open — the first
+  // item only highlights once the user hovers or arrows onto it.
   useEffect(() => {
-    menuElRef.current?.focus();
-  }, []);
+    if (!fieldOwnsFocus) menuElRef.current?.focus();
+  }, [fieldOwnsFocus]);
 
   useEscClose(true, onClose);
 
@@ -74,20 +87,29 @@ export function ContextMenu({
     // menu opened on a spreadsheet beside it (the comment-popup-reading
     // journey failed this way under load). A page scroll (target = document)
     // still contains everything and still closes it.
+    // closeIfAnchorGone: an anchor that has left the page (redrawn while the
+    // menu was open) can no longer say which scrolls move it, so any scroll
+    // closes the menu — never a menu left behind by its words.
     const onScroll = (e: Event) => {
-      if (!anchor || !(e.target instanceof Node) || e.target.contains(anchor)) onClose();
+      if (!anchor || (closeIfAnchorGone && !anchor.isConnected) || !(e.target instanceof Node) || e.target.contains(anchor)) onClose();
     };
+    // Over a text box the box keeps the keyboard, so typing (or Enter sending
+    // the message) means the person moved on: close rather than leave a menu
+    // whose Paste would act on a stale selection or a box that has since closed.
+    const onKey = () => { if (fieldOwnsFocus) onClose(); };
     window.addEventListener('mousedown', onDown, true);
     window.addEventListener('scroll', onScroll, true);
     window.addEventListener('resize', onClose);
     window.addEventListener('blur', onClose);
+    window.addEventListener('keydown', onKey);
     return () => {
+      window.removeEventListener('keydown', onKey);
       window.removeEventListener('mousedown', onDown, true);
       window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('resize', onClose);
       window.removeEventListener('blur', onClose);
     };
-  }, [onClose, anchor]);
+  }, [onClose, anchor, fieldOwnsFocus, closeIfAnchorGone]);
 
   const run = (entry: MenuEntry) => {
     if (entry.type !== 'item' || entry.disabled) return;
@@ -139,7 +161,9 @@ export function ContextMenu({
       {/* Keyboard handling lives on this inner div — OverlayPanel's typed props
           don't include onKeyDown, and the menu shouldn't scroll (no overflow on
           the surface). */}
-      <div ref={menuElRef} role="menu" tabIndex={-1} className="p-1 outline-none" onKeyDown={onKeyDown}>
+      {/* onMouseDown preventDefault (text-box menus only): pressing an item would otherwise move focus to the
+          button and blur the box before the click runs — the same early "done editing" as above. */}
+      <div ref={menuElRef} role="menu" tabIndex={-1} className="p-1 outline-none" onKeyDown={onKeyDown} onMouseDown={fieldOwnsFocus ? (e) => e.preventDefault() : undefined}>
       {entries.map((entry, i) => {
         if (entry.type === 'sep') {
           return <div key={`sep-${i}`} className="h-px my-1 mx-1.5" style={{ background: 'var(--edge-dim)' }} role="separator" />;

@@ -9,23 +9,26 @@
 // DOM provider is linkedom (NOT domino/jsdom) — Task 1 verified readability
 // 0.6.0 breaks on domino's non-iterable NodeLists.
 import { z } from 'zod';
-import { Readability } from '@mozilla/readability';
-import { parseHTML } from 'linkedom';
-// turndown ships no bundled types and @types/turndown isn't a dependency in this
-// repo — suppress the implicit-any import here rather than add a shared
-// devDependency or a new .d.ts file (plan: type accommodations stay in MY files
-// only). linkedom and @mozilla/readability both ship their own types.
-// Tried @ts-expect-error (the self-cleaning choice) first, but under THIS repo's
-// tsconfig tsc does NOT error on the turndown import — turndown resolves to a .js
-// with no adjacent .d.ts and skipLibCheck is on — so @ts-expect-error itself trips
-// TS2578 "unused directive" and breaks the build. Reverted to @ts-ignore per that
-// empirical outcome; it stays a defensive suppressor if the resolution ever changes.
-// @ts-ignore -- no type declarations for 'turndown'
-import TurndownService from 'turndown';
+// WHY (launch speed, 2026-12-01): linkedom, Readability and turndown (~60 ms of load, 170 modules)
+// are only needed when a page is actually fetched, so they load on the first WebFetch instead of
+// at every app start. The three helpers below load each once and keep it. They are plain
+// require() because the callers (parseHTML / htmlToMarkdown) are synchronous. turndown ships no
+// type declarations, so its type is declared by hand.
+type TurndownCtor = new (opts: { headingStyle: 'atx'; codeBlockStyle: 'fenced' }) => { turndown(html: string): string };
+let linkedomLib: typeof import('linkedom') | undefined;
+let readabilityLib: typeof import('@mozilla/readability') | undefined;
+let turndownLib: TurndownCtor | undefined;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- deferred load, see WHY above
+const parseHTML: typeof import('linkedom').parseHTML = (html, ...rest) => (linkedomLib ??= require('linkedom') as typeof import('linkedom')).parseHTML(html, ...rest);
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- deferred load, see WHY above
+const loadReadability = () => (readabilityLib ??= require('@mozilla/readability') as typeof import('@mozilla/readability')).Readability;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- deferred load, see WHY above
+const loadTurndown = (): TurndownCtor => (turndownLib ??= require('turndown') as TurndownCtor);
 import { defineTool } from './registry';
 import { guardedFetch, readBodyCapped, NetGuardError, type GuardedFetchOpts, type HostDecision } from './net-guard';
 import type { ToolResultPayload } from './types';
 import { siteKeyFor } from '../../../shared/site-key';
+import { formatBytes } from '../../../shared/format-bytes';
 
 const MAX_BODY_BYTES = 5 * 1024 * 1024;
 
@@ -736,8 +739,8 @@ function htmlToMarkdown(document: Document, rawHtml: string): { title: string | 
   // linkedom's parsed document satisfies Readability's DOM contract at runtime,
   // but its typings don't match @mozilla/readability's `Document` param — cast
   // narrowly here rather than pull in a jsdom-shaped global Document type.
-  const article = new Readability(document as unknown as Document).parse();
-  const turndown = new TurndownService({ headingStyle: 'atx', codeBlockStyle: 'fenced' });
+  const article = new (loadReadability())(document as unknown as Document).parse();
+  const turndown = new (loadTurndown())({ headingStyle: 'atx', codeBlockStyle: 'fenced' });
   if (article?.content) return { title: article.title ?? null, markdown: turndown.turndown(article.content) };
   // Readability found no article (a dashboard, an index page…) — fall back to the
   // whole body so the model still gets SOMETHING structured, never a silent empty.
@@ -936,7 +939,7 @@ export const WebFetchTool = defineTool<z.infer<typeof inputSchema>>({
     // Claim 9 — every other tool in this harness names a concrete alternative
     // when it truncates; this is WebFetch's equivalent for a total miss).
     const jsNote = jsRendered
-      ? `\n\n[This page is a JavaScript-rendered app${extractedIsThin ? ', and extraction found no readable content at all' : ''}. The server sent ${(strippedRaw.length / 1024).toFixed(1)} KB of text; content that loads in a browser is not included. ${
+      ? `\n\n[This page is a JavaScript-rendered app${extractedIsThin ? ', and extraction found no readable content at all' : ''}. The server sent ${formatBytes(strippedRaw.length)} of text; content that loads in a browser is not included. ${
           extractedIsThin
             ? 'This tool cannot run that JavaScript, so there is nothing more to extract from this URL — try WebSearch for this topic, or look for an API endpoint or a server-rendered mirror of the page.'
             : 'If a section you expected is absent, it is likely rendered client-side.'
@@ -954,7 +957,7 @@ export const WebFetchTool = defineTool<z.infer<typeof inputSchema>>({
         // The raw page measurably carried real text (title, nav, whatever) that
         // never made it into the extraction, and the JS-render heuristic didn't
         // fire — so the honest answer is "unclear", never a guessed cause.
-        ? `\n\n[Extraction returned almost no content (${trimmedMarkdown.length} characters), even though the page's raw HTML carried about ${Math.round(strippedRaw.length / 1024)} KB of text overall. It isn't clear why — this page doesn't show the signs of client-rendered content this tool checks for, so don't assume that's the cause. Try WebSearch for this topic, or refetch with a specific #section if the page has one.]`
+        ? `\n\n[Extraction returned almost no content (${trimmedMarkdown.length} characters), even though the page's raw HTML carried about ${formatBytes(strippedRaw.length, { kbDecimals: 0 })} of text overall. It isn't clear why — this page doesn't show the signs of client-rendered content this tool checks for, so don't assume that's the cause. Try WebSearch for this topic, or refetch with a specific #section if the page has one.]`
         // Both the extraction AND the raw page itself are small — genuinely
         // little was ever there to find.
         : `\n\n[This page's extracted content is short (${trimmedMarkdown.length} characters), and the page's raw HTML did not contain much more text either (${strippedRaw.length} characters total) — this looks like a genuinely short or mostly-empty page, not a fetch problem.]`;

@@ -756,6 +756,13 @@ export interface SessionContextSkill {
   label: string;
   /** The one-liner the model itself is given. */
   description?: string;
+  /** Where the skill is installed: 'project' = this project's own `.claude/skills`
+   *  folder, 'global' = installed for every project.
+   *  WHY (Destin, 2026-11-12, work item #251): the panel sorts what the assistant
+   *  was given into Global and Project tabs. Both scanners always knew this and
+   *  dropped it on the way out. Absent on a record written before this field
+   *  existed; the panel files those under Global, where every skill used to be. */
+  scope?: 'global' | 'project';
 }
 
 export interface SessionContext {
@@ -900,6 +907,9 @@ export interface SpecialistInjectedMeta {
   status: 'completed' | 'failed';
   steps?: number;
   parentToolCallId?: string;
+  /** Which run of this helper the report is for (1 = the original hire, +1 per resume). Bookkeeping only:
+   *  lets the host tell run 2's report from run 1's when matching durable receipts. */
+  runNumber?: number;
 }
 
 /** Companion to `injected: 'shell-complete'` (G-1): the background commands
@@ -1033,6 +1043,11 @@ export interface SkillEntry {
   // has not installed.
   skillDir?: string;
 
+  /** True when this skill is installed but its instructions file (SKILL.md) can't be read. The list marks it and a
+   *  YouCoded-runtime chat can't start it. WHY here (waiting-notice T5): the scanner already holds the path, so it
+   *  is the one place that can say so before anyone tries to run it. */
+  unreadable?: boolean;
+
   // Plugin off-switch: on an installed plugin the server listed as unsafe (already turned off).
   // WHY an object: room for a plain-words reason; the UI shows one fixed sentence today.
   blocked?: { reason?: string };
@@ -1057,6 +1072,11 @@ export type CommandEntry = {
   clickable: boolean;
   disabledReason?: string;        // populated when clickable=false
   aliases?: string[];             // e.g. /clear → ['/reset', '/new']
+  /** Which kind of chat this command works in. 'claude-code': only a Claude Code chat (a YouCoded-runtime chat has no
+   *  terminal to run it in). 'both': also works in a YouCoded-runtime chat. Absent = unknown until it is run (a command
+   *  found on disk), so it is still offered everywhere. WHY (waiting-notice T5): the drawer used to offer commands that
+   *  could only answer "isn't available in YouCoded-runtime sessions yet". */
+  runsIn?: 'claude-code' | 'both';
 };
 
 export interface SkillFilters {

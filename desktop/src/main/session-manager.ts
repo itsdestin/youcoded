@@ -11,6 +11,8 @@ import { SessionInfo, SessionProvider } from '../shared/types';
 import type { ModelBinding } from '../shared/provider-types';
 import { EventEmitter } from 'events';
 import { log } from './logger';
+import { SessionCleanup, type CleanupFn } from './session-cleanup';
+import { NEW_SESSION } from '../shared/session-title';
 import { claudeStartMode, userDefaultMode, projectDefaultMode, refreshUserDefaultMode, refreshProjectDefaultMode } from './claude-start-mode';
 import { deployClaudeCodeLinkMcp } from './claude-code-mcp';
 import { deployClaudeCodeDocCommentsMcp } from './claude-code-doc-comments-mcp';
@@ -188,6 +190,9 @@ interface ManagedSession {
 
 export type HandoffStopResult = { status: 'stopped' } | { status: 'unknown' };
 
+/** How long after a worker's process exits we wait for its channel to close before calling the exit unexpected. */
+const EXIT_SETTLE_MS = 500;
+
 export class SessionManager extends EventEmitter {
   private sessions = new Map<string, ManagedSession>();
   private handoffStops = new Map<string, { worker: ChildProcess; promise: Promise<HandoffStopResult>; finish: (result: HandoffStopResult) => void }>();
@@ -197,6 +202,12 @@ export class SessionManager extends EventEmitter {
   private readonly controlOptions: SessionManagerOptions;
   private controlSupport?: Promise<boolean>;
   private queueWorkerCalls = 0;
+  // WHY (R-4): one list of per-chat tidy-ups, run when the chat ends on ANY exit path below
+  // (destroy, worker crash, spawn failure, channel closed). Owners sign up with onSessionClose().
+  readonly cleanup = new SessionCleanup();
+
+  /** Run `fn` when chat `id` ends. Returns an un-register function. */
+  onSessionClose(id: string, fn: CleanupFn): () => void { return this.cleanup.register(id, fn); }
 
   constructor(options: SessionManagerOptions = {}) {
     super();
@@ -225,6 +236,17 @@ export class SessionManager extends EventEmitter {
     this.pipeName = name;
   }
 
+  /** WHY (launch speed, 2026-12-01): the phone's backend opens its door before its start-up chores (hook scripts,
+   *  settings, MCP servers) finish, so the app can list chats ~0.25 s sooner. A terminal must still never start before
+   *  those chores are done: Claude Code reads the settings and hook scripts when it starts, and the hook socket name
+   *  (setPipeName) is only final once the relay is up. Sessions created meanwhile exist at once but start their
+   *  program when this settles; input waits on ptyReady as it already does while controls are prepared. */
+  private launchGate: Promise<unknown> | null = null;
+  setLaunchGate(gate: Promise<unknown>): void {
+    this.launchGate = gate;
+    void gate.catch(() => {}).finally(() => { if (this.launchGate === gate) this.launchGate = null; }); // benign: the gate's owner logs its own failures; this only forgets the gate
+  }
+
   /**
    * One place that numbers every terminal chunk in the session's record, and answers where it sits (epoch and offset). Set by the core
    * (ipc-handlers) so the stream is kept WHETHER OR NOT the phone server is running; it used to be noted only by RemoteServer, so with remote
@@ -242,6 +264,13 @@ export class SessionManager extends EventEmitter {
   async primeStartMode(cwd: string | undefined): Promise<void> { await refreshProjectDefaultMode(cwd); }
 
   createSession(opts: CreateSessionOpts): SessionInfo {
+    // WHY: every session on every door is minted here (desktop windows, the
+    // remote/phone server, the Android backend, dev tools, Run in terminal), and
+    // a `session.create` call with no name made a session whose `name` was
+    // undefined — the header crashed the whole window on it. A missing or blank
+    // name gets the same default the New session button sends; a real name is
+    // kept exactly as given.
+    if (typeof opts.name !== 'string' || opts.name.trim() === '') opts = { ...opts, name: NEW_SESSION };
     const provider: SessionProvider = opts.provider || 'claude';
     // Resolve CWD: fall back to home directory if empty or nonexistent.
     const cwdExists = !!opts.cwd && fs.existsSync(opts.cwd);
@@ -473,7 +502,8 @@ export class SessionManager extends EventEmitter {
     };
 
     const preparingControls = !isShell && !!this.controlOptions.claudeControls;
-    const session: ManagedSession = { info, worker, ...(preparingControls ? { ptyReady: false, controlPreparing: true } : {}), ...(opts.resumeSessionId ? { resumedConversation: opts.resumeSessionId } : {}) };
+    const gate = this.launchGate; // see setLaunchGate
+    const session: ManagedSession = { info, worker, ...(preparingControls ? { ptyReady: false, controlPreparing: true } : gate ? { ptyReady: false } : {}), ...(opts.resumeSessionId ? { resumedConversation: opts.resumeSessionId } : {}) };
     this.sessions.set(id, session);
     // WHY: session-created observers immediately construct the host's screen
     // reader. Publish the same geometry we send to the worker BEFORE that event;
@@ -494,6 +524,8 @@ export class SessionManager extends EventEmitter {
         this.sessions.get(id)!.info.status = 'destroyed';
         this.sessions.delete(id); this.ptySizes.delete(id); this.inputBlocked.delete(id);
         this.emit('session-exit', id, 1);
+        // WHY (R-4): the registry runs right after the exit event on every exit path
+        this.cleanup.closeSession(id);
       }
     });
 
@@ -540,9 +572,12 @@ export class SessionManager extends EventEmitter {
     // it the command would never be typed and the terminal would sit blank
     // forever with no hint of what the user was meant to run. Waiting is still
     // the rule; this only decides how long "waiting" lasts.
-    const commandFallbackTimer = pendingCommand === null
-      ? undefined
-      : setTimeout(flushCommand, SessionManager.COMMAND_FALLBACK_MS);
+    // WHY started at launch, not here (review 2026-12-01): the phone's launch gate can hold the spawn back; a clock
+    // started at creation could run out first and type the command into a worker with no terminal yet, losing it.
+    let commandFallbackTimer: ReturnType<typeof setTimeout> | undefined;
+    const startCommandFallback = () => {
+      if (pendingCommand !== null && commandFallbackTimer === undefined) commandFallbackTimer = setTimeout(flushCommand, SessionManager.COMMAND_FALLBACK_MS);
+    };
 
     worker.on('message', (msg: any) => {
       switch (msg.type) {
@@ -569,7 +604,8 @@ export class SessionManager extends EventEmitter {
           flushCommand();
           break;
         case 'exit':
-          if (workerGone) return; // no proof from a frame after worker death
+          // A frame read while `settling` was sent BEFORE the worker died (frames are ordered); only one after a closed channel is refused.
+          if (workerGone && !settling) return; // no proof from a frame after worker death
           clearTimeout(commandFallbackTimer);
           // WHY: only this message is emitted by the worker's PTY onExit callback.
           // A dead/disconnected worker alone cannot certify a final transcript.
@@ -591,27 +627,60 @@ export class SessionManager extends EventEmitter {
           if (!this.sessions.has(id)) return;
           const exitingSession = this.sessions.get(id)!;
           exitingSession.info.status = 'destroyed';
-          this.emit('session-exit', id, deliberate ? 0 : msg.exitCode);
+          // WHY `stoppedAtExit`: if the process 'exit' event came first, the handoff entry is already gone, but a signal code from the
+          // deliberately stopped PTY (e.g. 143) must still read as a clean stop, not as a crash.
+          this.emit('session-exit', id, deliberate || stoppedAtExit ? 0 : msg.exitCode);
+          // WHY (R-4): the registry runs right after the exit event on every exit path
+          this.cleanup.closeSession(id);
           this.sessions.delete(id); this.ptySizes.delete(id); this.inputBlocked.delete(id);
           break;
       }
     });
 
+    // Set while the worker's process has exited but its message channel may still hold unread frames (see 'exit' below).
+    let settling = false;
+    // Whether a handoff stop was in progress when the process 'exit' event arrived (the handoff entry is cleared at that moment).
+    let stoppedAtExit = false;
+    let channelClosed: (() => void) | null = null;
     worker.on('disconnect', () => {
       workerGone = true;
       this.handoffStops.get(id)?.finish({ status: 'unknown' });
+      // Frames are delivered before 'disconnect', so by now any real exit message has been read.
+      channelClosed?.();
     });
 
     worker.on('exit', () => {
       workerGone = true;
+      // WHY (card #134, error inventory Backend row 4): reaching here with the session still listed means the worker died
+      // WITHOUT first sending its own exit message (native crash, out-of-memory kill). That used to be reported as exit
+      // code 0 = "finished normally", so an idle session's tab silently vanished. Only a handoff stop is a deliberate
+      // end; anything else is reported as an unexpected exit so the chat says "Session ended unexpectedly".
+      // WHY WAIT FOR THE CHANNEL (review of 9dbd8b927): on a NORMAL exit the worker sends {type:'exit'} and then quits, and
+      // Node can deliver the process 'exit' event BEFORE this side has read that message (~2% of runs). Deciding at once
+      // would show "ended unexpectedly" after a clean /exit. So the decision waits until the channel has closed (every
+      // frame delivered before 'disconnect') or a short settle passes, and a real exit message that arrives meanwhile wins.
+      const deliberateStop = this.handoffStops.has(id) || this.handoffStopping.has(id);
+      stoppedAtExit = deliberateStop;
       this.handoffStops.get(id)?.finish({ status: 'unknown' });
       this.handoffStopping.delete(id);
       clearTimeout(commandFallbackTimer);
       if (!this.sessions.has(id)) return;
-      const exitingSession = this.sessions.get(id)!;
-      exitingSession.info.status = 'destroyed';
-      this.emit('session-exit', id, 0);
-      this.sessions.delete(id); this.ptySizes.delete(id); this.inputBlocked.delete(id);
+      settling = true;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const decide = () => {
+        clearTimeout(timer); channelClosed = null; settling = false;
+        if (!this.sessions.has(id)) return; // the real exit message arrived and was handled
+        const exitingSession = this.sessions.get(id)!;
+        exitingSession.info.status = 'destroyed';
+        this.emit('session-exit', id, deliberateStop ? 0 : 1);
+        // WHY (R-4): the registry runs right after the exit event on every exit path
+        this.cleanup.closeSession(id);
+        this.sessions.delete(id); this.ptySizes.delete(id); this.inputBlocked.delete(id);
+      };
+      channelClosed = decide;
+      timer = setTimeout(decide, EXIT_SETTLE_MS);
+      (timer as { unref?: () => void }).unref?.(); // never keep the app alive for this (some environments' timers have no unref)
+      if (!worker.connected) decide(); // channel already closed: nothing more can arrive
     });
 
     // Tell the worker to spawn the CLI, passing our session ID
@@ -632,25 +701,30 @@ export class SessionManager extends EventEmitter {
           sessionId: isShell ? '' : id, pipeName: isShell ? '' : this.pipeName,
           ...(attachment ? { controlEnv: attachment.env } : {}),
         });
+        startCommandFallback();
       } catch {
         // The existing error callback handles failed workers; never report an input receipt meanwhile.
         if (preparingControls) this.destroySession(id);
       }
     };
-    if (preparingControls) {
-      // WHY asynchronous: staging and version discovery must not block every window;
-      // createSession still claims ownership synchronously, while input is gated until spawned.
-      this.controlSupport ??= (this.controlOptions.detectClaudeMods ?? detectClaudeMods)().catch(() => false);
-      void this.controlSupport.then(async (supported) => {
-        if (!this.sessions.has(id) || workerGone || this.handoffStopping.has(id)) return;
-        const attachment = supported ? await this.controlOptions.claudeControls!.prepare(id) : null;
-        launch(attachment);
-      }).catch((error) => {
-        log('WARN', 'SessionManager', 'Direct Claude controls unavailable; retaining terminal controls', { error: String(error) });
-        this.controlOptions.claudeControls?.closeSession(id);
-        launch(null);
-      });
-    } else launch();
+    const start = () => {
+      if (preparingControls) {
+        // WHY asynchronous: staging and version discovery must not block every window;
+        // createSession still claims ownership synchronously, while input is gated until spawned.
+        this.controlSupport ??= (this.controlOptions.detectClaudeMods ?? detectClaudeMods)().catch(() => false); // benign: unknown support means the terminal-controls path, as before
+        void this.controlSupport.then(async (supported) => {
+          if (!this.sessions.has(id) || workerGone || this.handoffStopping.has(id)) return;
+          const attachment = supported ? await this.controlOptions.claudeControls!.prepare(id) : null;
+          launch(attachment);
+        }).catch((error) => {
+          log('WARN', 'SessionManager', 'Direct Claude controls unavailable; retaining terminal controls', { error: String(error) });
+          this.controlOptions.claudeControls?.closeSession(id);
+          launch(null);
+        });
+      } else launch();
+    };
+    // A gate's failure is logged by whoever set it; the program starts either way, as it did when the chores were awaited.
+    if (gate) void gate.catch(() => {}).then(start); else start(); // benign: failure is logged by the gate's owner; start runs either way
 
     return info;
   }
@@ -700,6 +774,8 @@ export class SessionManager extends EventEmitter {
     // Uniform teardown: native sessions (no worker) still emit session-exit so
     // downstream cleanup (window release, remote broadcast) runs identically.
     this.emit('session-exit', id, 0);
+    // WHY (R-4): the registry runs right after the exit event on every exit path
+    this.cleanup.closeSession(id);
     if (session.worker) {
       try {
         session.worker.send({ type: 'kill' });

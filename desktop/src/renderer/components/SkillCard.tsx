@@ -2,6 +2,7 @@ import React, { useRef } from 'react';
 import type { SkillEntry } from '../../shared/types';
 import FavoriteStar from './marketplace/FavoriteStar';
 import { CARD_LEVEL_1 } from './ui';
+import { Tooltip } from './ui';
 
 interface FavoriteProps {
   filled: boolean;
@@ -23,6 +24,9 @@ interface Props {
    *  Clicking routes the user to that plugin's detail page. Skills with
    *  no matching marketplace plugin fall back to the source tag. */
   pluginBadge?: PluginBadgeProps;
+  /** One plain line saying why this skill can't be started in this chat. Greys the card (the same look an unavailable
+   *  command card has), shows the line under the description, and the card no longer does anything when pressed. */
+  unavailable?: string;
 }
 
 // Change 23: every badge this card renders is an IDENTITY badge — "YC",
@@ -45,19 +49,20 @@ const typeLabels: Record<string, string> = {
 // pill. Same stopPropagation reasoning as PluginBadge.
 function MarketplaceIconButton({ onClick }: { onClick: () => void }) {
   return (
-    <button
-      type="button"
-      onClick={(e) => { e.stopPropagation(); onClick(); }}
-      title="Show marketplace detail page"
-      // WHY hover:bg-edge, no resting fill (GM-1): the card under it is now the
-      // first-level card and is already `inset` while hovered, so the icon's own
-      // hover steps one rung further (the panel → inset → edge ladder).
-      className="p-1 rounded-md text-fg-dim hover:text-fg hover:bg-edge transition-colors"
-    >
-      <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-        <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 21v-7.5a.75.75 0 0 1 .75-.75h3a.75.75 0 0 1 .75.75V21m-4.5 0H2.36m11.14 0H18m0 0h3.64m-1.39 0V9.349M3.75 21V9.349m0 0a3.001 3.001 0 0 0 3.75-.615A2.993 2.993 0 0 0 9.75 9.75c.896 0 1.7-.393 2.25-1.016a2.993 2.993 0 0 0 2.25 1.016c.896 0 1.7-.393 2.25-1.016a3.001 3.001 0 0 0 3.75.614m-16.5 0a3.004 3.004 0 0 1-.621-4.72l1.189-1.19A1.5 1.5 0 0 1 5.378 3h13.243a1.5 1.5 0 0 1 1.06.44l1.19 1.189a3 3 0 0 1-.621 4.72M6.75 18h3.75a.75.75 0 0 0 .75-.75V13.5a.75.75 0 0 0-.75-.75H6.75a.75.75 0 0 0-.75.75v3.75c0 .414.336.75.75.75Z" />
-      </svg>
-    </button>
+    <Tooltip text="Show marketplace detail page">
+      <button
+        type="button"
+        onClick={(e) => { e.stopPropagation(); onClick(); }}
+        // WHY hover:bg-edge, no resting fill (GM-1): the card under it is now the
+        // first-level card and is already `inset` while hovered, so the icon's own
+        // hover steps one rung further (the panel → inset → edge ladder).
+        className="p-1 rounded-md text-fg-dim hover:text-fg hover:bg-edge transition-colors"
+      >
+        <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 21v-7.5a.75.75 0 0 1 .75-.75h3a.75.75 0 0 1 .75.75V21m-4.5 0H2.36m11.14 0H18m0 0h3.64m-1.39 0V9.349M3.75 21V9.349m0 0a3.001 3.001 0 0 0 3.75-.615A2.993 2.993 0 0 0 9.75 9.75c.896 0 1.7-.393 2.25-1.016a2.993 2.993 0 0 0 2.25 1.016c.896 0 1.7-.393 2.25-1.016a3.001 3.001 0 0 0 3.75.614m-16.5 0a3.004 3.004 0 0 1-.621-4.72l1.189-1.19A1.5 1.5 0 0 1 5.378 3h13.243a1.5 1.5 0 0 1 1.06.44l1.19 1.189a3 3 0 0 1-.621 4.72M6.75 18h3.75a.75.75 0 0 0 .75-.75V13.5a.75.75 0 0 0-.75-.75H6.75a.75.75 0 0 0-.75.75v3.75c0 .414.336.75.75.75Z" />
+        </svg>
+      </button>
+    </Tooltip>
   );
 }
 
@@ -66,14 +71,15 @@ function MarketplaceIconButton({ onClick }: { onClick: () => void }) {
 // propagation so the card's own onClick doesn't also fire.
 function PluginBadge({ name, onClick }: PluginBadgeProps) {
   return (
-    <button
-      type="button"
-      onClick={(e) => { e.stopPropagation(); onClick(); }}
-      title={`Open ${name}`}
-      className={`text-4xs font-medium px-1 py-0.5 rounded-sm shrink-0 ${IDENTITY_BADGE} hover:bg-accent/25 transition-colors truncate max-w-[120px]`}
-    >
-      {name}
-    </button>
+    <Tooltip text={`Open ${name}`}>
+      <button
+        type="button"
+        onClick={(e) => { e.stopPropagation(); onClick(); }}
+        className={`text-4xs font-medium px-1 py-0.5 rounded-sm shrink-0 ${IDENTITY_BADGE} hover:bg-accent/25 transition-colors truncate max-w-[120px]`}
+      >
+        {name}
+      </button>
+    </Tooltip>
   );
 }
 
@@ -123,15 +129,18 @@ type Handlers = {
 // refreshed by the OUTER SkillCard below on every one of ITS renders, and the
 // outer component is never memoized, so it runs on every CommandDrawer
 // render even when this inner one is skipped.
-function SkillCardImpl({ skill, handlersRef, hasFavorite, favoriteFilled, hasPluginBadge, pluginName }: {
+function SkillCardImpl({ skill, handlersRef, hasFavorite, favoriteFilled, hasPluginBadge, pluginName, unavailable }: {
   skill: SkillEntry;
   handlersRef: React.RefObject<Handlers>;
   hasFavorite: boolean;
   favoriteFilled: boolean;
   hasPluginBadge: boolean;
   pluginName?: string;
+  unavailable?: string;
 }) {
-  const onCardClick = () => handlersRef.current.onClick(skill);
+  // WHY nothing happens on press (waiting-notice T5): the card stays visible and greyed with its reason, like a command
+  // card that can't run here, instead of offering a start that can only come back as a notice.
+  const onCardClick = () => { if (!unavailable) handlersRef.current.onClick(skill); };
   const onPluginClick = () => handlersRef.current.onPluginClick?.();
   const onFavoriteToggle = () => handlersRef.current.onToggle?.();
   const badge = hasPluginBadge && pluginName
@@ -142,6 +151,7 @@ function SkillCardImpl({ skill, handlersRef, hasFavorite, favoriteFilled, hasPlu
     <div
       role="button"
       tabIndex={0}
+      aria-disabled={unavailable ? true : undefined}
       onClick={onCardClick}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onCardClick(); } }}
       // WHY CARD_LEVEL_1, not the raised panel card (final-review#GM-1, Destin: "the cards
@@ -150,7 +160,7 @@ function SkillCardImpl({ skill, handlersRef, hasFavorite, favoriteFilled, hasPlu
       // itself `bg-panel`, so a panel-coloured card was only an outline. The first-level
       // card is the one Settings uses on its panel, and the guide's Card levels rule
       // covers cards inside popups and side panes. Hover/press stay `card-interactive`.
-      className={`relative ${CARD_LEVEL_1} card-interactive p-3 text-left flex flex-col cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent`}
+      className={`relative ${CARD_LEVEL_1} p-3 text-left flex flex-col focus:outline-none focus-visible:ring-2 focus-visible:ring-accent ${unavailable ? 'opacity-50 cursor-not-allowed' : 'card-interactive cursor-pointer'}`}
     >
       {(hasFavorite || hasPluginBadge) && (
         // Each icon carries its OWN hover square — two distinct bare icons, not one
@@ -171,6 +181,7 @@ function SkillCardImpl({ skill, handlersRef, hasFavorite, favoriteFilled, hasPlu
       {/* WHY the badge takes the spare height (mt-auto), not the description: a description stretched by flex-1 showed
           a cut third line under its two-line limit whenever a neighbouring tile's longer name made the row taller. */}
       <span className="text-2xs text-fg-muted mt-1 leading-snug line-clamp-2">{skill.description}</span>
+      {unavailable && <span className="text-2xs text-fg mt-1 leading-snug">{unavailable}</span>}
       <div className="mt-auto pt-2 self-start">{badge}</div>
     </div>
   );
@@ -186,7 +197,7 @@ const SkillCardMemo = React.memo(SkillCardImpl);
 // (like ResumeBrowser itself, which owns rowActions.current). Its only job is
 // keeping handlersRef current so SkillCardMemo can skip re-rendering on data
 // alone without ever risking a stale click handler.
-function SkillCard({ skill, onClick, favorite, pluginBadge }: Props) {
+function SkillCard({ skill, onClick, favorite, pluginBadge, unavailable }: Props) {
   const handlersRef = useRef<Handlers>({ onClick, onToggle: favorite?.onToggle, onPluginClick: pluginBadge?.onClick });
   handlersRef.current = { onClick, onToggle: favorite?.onToggle, onPluginClick: pluginBadge?.onClick };
   return (
@@ -197,6 +208,7 @@ function SkillCard({ skill, onClick, favorite, pluginBadge }: Props) {
       favoriteFilled={favorite?.filled ?? false}
       hasPluginBadge={pluginBadge != null}
       pluginName={pluginBadge?.name}
+      unavailable={unavailable}
     />
   );
 }

@@ -52,6 +52,39 @@ describe('queue worker transaction calls', () => {
   });
 });
 
+describe('launch gate (phone backend opens its door before its start-up chores finish)', () => {
+  beforeEach(() => { vi.clearAllMocks(); mockWorker.on = vi.fn(captureOn); });
+
+  it('holds the program and its input until the chores settle, then starts it with the pipe name the chores chose', async () => {
+    const manager = new SessionManager();
+    try {
+      let finish!: () => void;
+      manager.setPipeName('pipe-before-relay');
+      manager.setLaunchGate(new Promise<void>((r) => { finish = r; }));
+      const info = manager.createSession({ cwd: tmpDir, name: 'early', skipPermissions: false });
+      await Promise.resolve();
+      expect(mockWorker.send.mock.calls.some(([m]) => m.type === 'spawn')).toBe(false);
+      expect(manager.sendInput(info.id, 'not yet')).toBe(false);
+      manager.setPipeName('pipe-after-relay');
+      finish();
+      await vi.waitFor(() => expect(mockWorker.send.mock.calls.some(([m]) => m.type === 'spawn')).toBe(true));
+      expect(mockWorker.send.mock.calls.find(([m]) => m.type === 'spawn')![0].pipeName).toBe('pipe-after-relay');
+    } finally { manager.destroyAll(); }
+  });
+
+  it('still starts the program when the chores fail, and later sessions start at once', async () => {
+    const manager = new SessionManager();
+    try {
+      const failed = Promise.reject(new Error('chore failed'));
+      manager.setLaunchGate(failed);
+      manager.createSession({ cwd: tmpDir, name: 'after failure', skipPermissions: false });
+      await vi.waitFor(() => expect(mockWorker.send.mock.calls.filter(([m]) => m.type === 'spawn')).toHaveLength(1));
+      manager.createSession({ cwd: tmpDir, name: 'later', skipPermissions: false });
+      expect(mockWorker.send.mock.calls.filter(([m]) => m.type === 'spawn')).toHaveLength(2);
+    } finally { manager.destroyAll(); }
+  });
+});
+
 describe('Claude mod version floor', () => {
   it.each(['2.1.299 (Claude Code)', '2.0.999', '3.0.0', '2.2.0', 'not installed'])('keeps unknown/old family %s on the legacy path', (version) => {
     expect(sessionManagerModule.supportsClaudeControlVersion?.(version)).toBe(false);
@@ -621,6 +654,56 @@ describe('SessionManager', () => {
     expect(manager.listSessions()).toHaveLength(0);
   });
 
+  // Review of the unexpected-exit fix: Node can deliver the process 'exit' event BEFORE the parent has read the worker's
+  // {type:'exit'} message (~2% of clean exits). The decision must wait for the channel, and the real message must win.
+  describe('a worker process exit', () => {
+    const lastHandler = (ev: string) => mockWorker.on.mock.calls.slice().reverse().find((c: any) => c[0] === ev)?.[1];
+    beforeEach(() => { vi.useFakeTimers(); (mockWorker as any).connected = true; });
+    afterEach(() => { vi.useRealTimers(); delete (mockWorker as any).connected; });
+
+    it('reports a clean exit as code 0 when the process exit event arrives BEFORE the exit message', () => {
+      manager.createSession({ name: 'test', cwd: tmpDir, skipPermissions: false });
+      const codes: number[] = [];
+      manager.on('session-exit', (_id: string, code: number) => codes.push(code));
+      lastHandler('exit')();                                   // process 'exit' first ...
+      expect(codes).toEqual([]);                               // ... nothing decided yet
+      lastHandler('message')({ type: 'exit', exitCode: 0 });   // ... the real message then arrives
+      lastHandler('disconnect')();
+      vi.advanceTimersByTime(1000);
+      expect(codes).toEqual([0]);                              // exactly one answer, and it is the clean one
+    });
+
+    it('keeps a deliberate handoff stop clean (0) when the exit event comes first and the frame carries a signal code', () => {
+      const info = manager.createSession({ name: 'handoff', cwd: tmpDir, skipPermissions: false });
+      const codes: number[] = [];
+      manager.on('session-exit', (_id: string, code: number) => codes.push(code));
+      void manager.stopSessionForHandoff(info.id);
+      lastHandler('exit')();                                       // process exit event first (handoff entry cleared here)
+      lastHandler('message')({ type: 'exit', exitCode: 143 });     // then the frame, carrying SIGTERM's code
+      lastHandler('disconnect')();
+      vi.advanceTimersByTime(1000);
+      expect(codes).toEqual([0]);
+    });
+
+    it('reports a worker that died without any exit message as an unexpected exit (1), once the channel has closed', () => {
+      manager.createSession({ name: 'test', cwd: tmpDir, skipPermissions: false });
+      const codes: number[] = [];
+      manager.on('session-exit', (_id: string, code: number) => codes.push(code));
+      lastHandler('exit')();
+      lastHandler('disconnect')();
+      expect(codes).toEqual([1]);
+    });
+
+    it('also decides after the settle time when the channel never reports closing', () => {
+      manager.createSession({ name: 'test', cwd: tmpDir, skipPermissions: false });
+      const codes: number[] = [];
+      manager.on('session-exit', (_id: string, code: number) => codes.push(code));
+      lastHandler('exit')();
+      vi.advanceTimersByTime(1000);
+      expect(codes).toEqual([1]);
+    });
+  });
+
   it('does not emit session-exit after explicit destroy', () => {
     manager.createSession({ name: 'test', cwd: tmpDir, skipPermissions: false });
 
@@ -849,6 +932,7 @@ describe('shell sessions', () => {
 
   describe('the command is typed, not run', () => {
     const COMMAND = 'sudo pacman -S rocm-hip-runtime';
+    const COMMAND_FALLBACK_MS = 3000; // SessionManager's private backstop for a shell that never prints
 
     it('writes NOTHING before the PTY has produced output', () => {
       // The rule this pins: a command written at spawn time can be swallowed by
@@ -882,6 +966,22 @@ describe('shell sessions', () => {
       handlers.message({ type: 'data', data: '$ ' });
       handlers.message({ type: 'data', data: 'more' });
       expect(inputMessages()).toHaveLength(1);
+    });
+
+    it('starts its backstop clock when the terminal launches, so a held launch cannot lose the command', async () => {
+      vi.useFakeTimers();
+      try {
+        let open!: () => void;
+        manager.setLaunchGate(new Promise<void>((r) => { open = r; }));
+        manager.createSession({
+          name: 'fish', cwd: tmpDir, skipPermissions: false, provider: 'shell', ...shellGate(), initialCommand: COMMAND,
+        });
+        await vi.advanceTimersByTimeAsync(COMMAND_FALLBACK_MS + 1000);
+        expect(inputMessages()).toEqual([]);
+        open();
+        await vi.advanceTimersByTimeAsync(COMMAND_FALLBACK_MS + 1);
+        expect(inputMessages().map((m: any) => m.data)).toEqual([COMMAND]);
+      } finally { vi.useRealTimers(); }
     });
 
     it('writes nothing when no command was given', () => {
@@ -1094,5 +1194,26 @@ describe('shell sessions', () => {
       // one anyway (it is path.win32.basename that knows about backslashes).
       expect(shellDisplayName('powershell.exe')).toBe('powershell');
     });
+  });
+});
+
+// A session created through session.create without a name used to carry
+// `name: undefined` to every screen, where the header's hint crashed the whole
+// window. The New session button always sends "New Session"; every other door
+// (API callers, remote clients, the Android backend) now gets the same default.
+describe('a session created without a name', () => {
+  it('gets the normal default name, on both the terminal and the native branch', () => {
+    const manager = new SessionManager();
+    const pty = manager.createSession({ cwd: tmpDir, skipPermissions: false } as any);
+    expect(pty.name).toBe('New Session');
+    const native = manager.createSession({ cwd: tmpDir, skipPermissions: false,
+      provider: 'native', binding: { providerId: 'openrouter', modelId: 'test' } } as any);
+    expect(native.name).toBe('New Session');
+    expect(manager.createSession({ name: '  ', cwd: tmpDir, skipPermissions: false } as any).name).toBe('New Session');
+  });
+
+  it('keeps a name it was given exactly as it was', () => {
+    const manager = new SessionManager();
+    expect(manager.createSession({ name: ' My chat ', cwd: tmpDir, skipPermissions: false }).name).toBe(' My chat ');
   });
 });

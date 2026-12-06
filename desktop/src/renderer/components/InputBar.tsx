@@ -1,7 +1,10 @@
 import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, useImperativeHandle, forwardRef, useContext } from 'react';
+import { announceFailed } from '../utils/announce';
 import { NARROW_VIEWPORT_QUERY } from '../hooks/use-narrow-viewport';
 import { useChatDispatch } from '../state/chat-context';
 import QuickChips, { QuickChip } from './QuickChips';
+import { useToastClearance } from '../hooks/useToastClearance';
+import { useChipChoice } from './ChipChoiceStrip';
 import { createQueueDraft } from '../state/queue-draft';
 import { readQueueTransferDraft, saveQueueTransferDraft, updateQueueTransferDraft } from '../state/queue-transfer-storage';
 import { pendingQueueSend } from '../state/pending-queue-send';
@@ -19,6 +22,8 @@ import { AttachIcon, CompassIcon } from './Icons';
 import { VoiceButton, VoiceListeningStrip, VoiceMeter, VoiceStyleContext } from './VoiceButton';
 import { LocalModelDownloadStrip } from './LocalModelDownloadStrip';
 import { NativeStartupNotice } from './NativeStartupNotice';
+import { ChatNoticeStrip } from './ChatNoticeStrip';
+import { chatNoticeUserActed, clearChatNotice } from '../state/chat-notice-store';
 import { ConnectionStrip, type ConnectionStripProps } from './ConnectionStrip';
 import { useRemeasureOnFontOrWidth } from '../hooks/use-remeasure-on-font-or-width';
 import { useNativeStartup } from '../hooks/use-native-startup';
@@ -42,11 +47,13 @@ import { sendClaudeCommand } from '../state/claude-control';
 import { clearRecoveryDraft } from '../state/draft-recovery';
 import { readComposerDraft, writeComposerDraft, tokenizeComposeRefs } from './composer-draft-recovery';
 import { optimisticScreen, connected } from '../state/pending-action';
-import { sendFailureCopy } from '../state/native-send-copy';
+import { reportSendFailure } from '../state/native-send-copy';
+import { raiseCommandNotHere } from '../state/raise-notice';
 import type { ClaudeAlias } from '../../shared/model-ids';
 import { takeCaretAtStart } from './pages/page-prompt-caret';
 import { useStreamingGate, useTurnIsWorking } from '../hooks/useStreamingGate';
 import { isAndroid } from '../platform';
+import { isImageOnlyClipboard } from './composer-clipboard';
 
 // WHY: the composer auto-focus listener must leave controls and composite widgets
 // with their own keyboard behavior focused so they can handle Enter and arrows.
@@ -72,8 +79,8 @@ export interface InputBarHandle {
   readDraftPayload: (sessionId?: string) => { text: string; attachments: string[] };
   /** Carry text and attachments to an admitted session without submitting either. */
   transferDraft: (fromId: string, toId: string) => void;
-  /** Replace and focus; caller must check hasDraft() first. */
-  fillDraft: (text: string) => void;
+  /** Replace and focus; caller must check hasDraft() first. `files` (sent-form text then) come back as chips. */
+  fillDraft: (text: string, files?: string[]) => void;
 }
 
 interface Props {
@@ -94,7 +101,7 @@ interface Props {
   getUsageSnapshot?: (sessionId: string) => UsageSnapshot | null;
   // /config (chat view) — App opens the PreferencesPopup
   onOpenPreferences?: () => void;
-  // Toast channel for dispatcher warnings ("Attachments ignored with /clear", etc.)
+  // Toast channel for dispatcher warnings ("Attachments were left out of /clear.", etc.)
   onToast?: (message: string) => void;
   // Pending-prompt send was refused. App surfaces a "Send anyway" affordance
   // wired to `retry`, which presses ESC (to neutralize any genuinely-live Ink
@@ -294,6 +301,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // textarea's scrollTop (overflow:hidden + transform is more reliable across
   // browsers than setting scrollTop on a hidden-overflow element).
   const mirrorContentRef = useRef<HTMLDivElement>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+  useToastClearance(barRef, !compact); // notices sit above the chips and the box, not over them
   const dispatch = useChatDispatch();
   // WHY: a primitive cached selector keeps streaming tokens from redrawing the
   // controlled textarea. An in-flight turn keeps Stop reachable even when stalled.
@@ -456,8 +465,13 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // Mirrors the initialInput prefill effect above (setText + focus + caret
     // at the end) so an edited queued message gets the same "ready to review/
     // send" placement.
-    fillDraft: (draftText: string) => {
+    fillDraft: (sentText: string, paths?: string[]) => {
+      // WHY (card #62 fault c): a native queued message with files comes back as words + chips; its words are in sent form, so reference markers
+      // become chips again as in the Claude Code edit (fillQueuedDraftIfCurrent). Files already in the box are kept, the restored ones added after.
+      const draftText = paths?.length ? tokenizeComposeRefs(sentText) : sentText;
       setText(draftText);
+      if (paths?.length) setAttachments((cur) => [...cur, ...paths.filter((p) => !cur.some((a) => a.path === p))
+        .map((path) => ({ path, name: fileNameFromPath(path), isImage: isImagePath(path) }))]);
       requestAnimationFrame(() => {
         if (inputRef.current) {
           inputRef.current.focus();
@@ -628,7 +642,9 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // component keeps ownership of both clipboard serialization and attachments.
       void window.claude.dialog.saveClipboardImage().then((saved) => {
         if (saved) addFiles([saved]);
-      });
+        // WHY silent on null/undefined: the menu fires this whenever the clipboard has no words, not knowing a picture is there,
+        // so null is usually "nothing to paste"; undefined = a phone cannot paste a picture. Only a call that breaks is announced.
+      }, (err) => announceFailed('attach the pasted image', err));
     };
     window.addEventListener('youcoded:composer-paste-image', listener);
     return () => window.removeEventListener('youcoded:composer-paste-image', listener);
@@ -835,7 +851,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       const route = routeSlashResult(provider, dispatchResult);
       if (route.via === 'native') {
         const compactionOperationId = getSessionState?.(sessionId)?.compactionPending?.id; // WHY: capture before awaiting IPC.
-        void runNativeSlashAction(route.action, { sessionId, dispatch, onToast, compactionOperationId });
+        void runNativeSlashAction(route.action, { sessionId, dispatch, getSession: getSessionState, compactionOperationId });
         return true;
       }
       if (route.via === 'pty') {
@@ -846,7 +862,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       if (route.via === 'none-native-no-pty') {
         // Native sessions have no PTY to forward to, and this command has no
         // harness equivalent yet. Tell the user rather than silently dropping.
-        onToast?.(`${route.command} isn't available in YouCoded-runtime sessions yet.`);
+        // WHY the strip (waiting-notice T2): it is about THIS chat, so it shows in this chat's own strip, not as a floating toast.
+        raiseCommandNotHere(sessionId, route.command);
         return true;
       }
       if (route.via === 'none') return true;
@@ -896,7 +913,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
           const instant = optimisticScreen() && connected() && canDrawSendNow(getSessionState?.(sessionId));
           const out = await sendToNative({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map((f) => f.path), dispatch, instant });
           if (out.status !== 'failed') return; // sent / queued / unsure: the bubble (or the host's queue strip) says it, and an unsure one says so on itself
-          onToast?.(sendFailureCopy(out.result));
+          reportSendFailure(sessionId, out.result, (message) => onToast?.(message)); // not-sent / can't-tell go to this chat's strip; held-back keeps its toast
           if (activeSessionRef.current !== sessionId || (inputRef.current?.value ?? textRef.current).trim() || attachmentsRef.current.length) {
             retainFailedOutgoing({ sessionId, provider, ptyText: outgoing.ptyText, content: outgoing.content, paths: files.map(file => file.path), dispatch }, out);
             return;
@@ -959,6 +976,10 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // Read directly from the DOM element to avoid stale-closure races
     // where paste + immediate Enter outrun React's render cycle
     const currentText = inputRef.current?.value ?? text;
+    // WHY here and not in handleSubmit: Enter, global keys, the comments path and "Send anyway"
+    // all call send() directly, so only this spot sees every send (independent review A1).
+    // A send puts this chat's strip notice away; a refused send raises a fresh one.
+    if (sessionId) clearChatNotice(sessionId);
     // A refused send (pending prompt gate, disabled session) keeps the draft
     // in the input bar so the user's text isn't lost. `force` is the "Send
     // anyway" override, which re-enters here past the gate (see sendMessage).
@@ -988,9 +1009,16 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // (which can't depend on send without thrashing the listener) stays current
   useEffect(() => { sendRef.current = send; }, [send]);
 
+  // Leaving a chat counts as your next action there: its "can't do that now" notice is gone when you
+  // come back (Destin, K-3: "auto-dismiss ... on next command"). Held-back notices stay (independent review A2).
+  useEffect(() => () => { if (sessionId) chatNoticeUserActed(sessionId); }, [sessionId]);
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (sendBlocked) return;
+    // A send puts this chat's strip notice away (Destin, K-1: "leaves once the question is answered or you send").
+    // The terminal-touch branch below never reaches send(), so it clears here too.
+    if (sessionId) clearChatNotice(sessionId);
     if (minimal && sessionId) {
       const val = inputRef.current?.value ?? text;
       // pty-worker auto-splits text+\r with a 600ms gap so Enter isn't
@@ -1012,19 +1040,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     }
   };
 
-  const handleChip = useCallback(
-    (chip: QuickChip) => {
-      // All chips fill the input bar for the user to review/edit/send — never auto-send.
-      setText(chip.prompt);
-      requestAnimationFrame(() => {
-        if (inputRef.current) {
-          inputRef.current.focus();
-          inputRef.current.setSelectionRange(chip.prompt.length, chip.prompt.length);
-        }
-      });
-    },
-    [],
-  );
+  const chipChoice = useChipChoice(textRef, setText, inputRef, sessionId, text);
 
   const handleAttachClick = useCallback(async () => {
     try {
@@ -1033,26 +1049,24 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         addFiles(paths);
       }
     } catch (err) {
-      console.error('Failed to open file dialog:', err);
+      // Card #134 round 4: the console line was the only trace; the person pressed Attach and nothing opened.
+      announceFailed('open the file picker', err);
     }
   }, [addFiles]);
 
   const handlePaste = useCallback(async (e: React.ClipboardEvent) => {
-    const items = e.clipboardData?.items;
-    if (!items) return;
-    // Only treat as image paste if there's no text content — copying from
-    // web pages often includes both text/plain and image/png items, and
-    // we don't want to block the text paste in that case.
-    const hasText = Array.from(items).some((item) => item.type.startsWith('text/'));
-    if (hasText) return;
-    for (const item of Array.from(items)) {
-      if (item.type.startsWith('image/')) {
-        e.preventDefault();
-        const saved = await window.claude.dialog.saveClipboardImage();
-        if (saved) addFiles([saved]);
-        return;
-      }
-    }
+    if (!e.clipboardData || !isImageOnlyClipboard(e.clipboardData)) return;
+    e.preventDefault();
+    // WHY (card #134): a phone cannot reach the desktop's clipboard, so take the picture out of the paste itself.
+    // Must happen before the first await: the browser empties clipboardData once the event ends. Desktop ignores it.
+    const pastedFile = Array.from(e.clipboardData.items ?? []).find((i) => i.kind === 'file' && i.type.startsWith('image/'))?.getAsFile?.() ?? undefined;
+    // Card #134 round 4: the clipboard said it held an image, so "nothing came back" or a rejection is a real failure to
+    // attach it (it used to vanish with no word). A successful save attaches it exactly as before.
+    try {
+      const saved = await window.claude.dialog.saveClipboardImage(pastedFile);
+      if (saved) addFiles([saved]); else if (saved !== undefined) announceFailed('attach the pasted image');
+      // undefined = nothing to attach (phone without a readable picture, or an upload that already announced its refusal): silent.
+    } catch (err) { announceFailed('attach the pasted image', err); }
   }, [addFiles]);
 
   // WHY (decisions "Applied from earlier rules"): a file dragged in gets the session-tab drop
@@ -1076,7 +1090,13 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     e.preventDefault();
     fileDragDepth.current = 0;
     setFileDragOver(false);
-    const paths = Array.from(e.dataTransfer.files).map((f) => (f as any).path as string).filter(Boolean);
+    // WHY: Electron removed File.path, so on desktop a dropped file's path comes from the preload's
+    // webUtils bridge (dialog.pathForFile). Remote/Android have no such bridge and fall back to the
+    // old File.path read, which behaves exactly as before there.
+    const pathForFile = window.claude?.dialog?.pathForFile;
+    const paths = Array.from(e.dataTransfer.files)
+      .map((f) => (pathForFile ? pathForFile(f) : (f as any).path) as string)
+      .filter(Boolean);
     if (paths.length > 0) addFiles(paths);
   }, [addFiles]);
 
@@ -1093,6 +1113,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       // 2026-09-10). The textarea itself stays selectable: globals.css
       // re-enables text fields.
       // `relative` holds the file-drag highlight below (nothing else positions against it).
+      ref={barRef}
       className="input-bar-container relative shrink-0 select-none"
       onDrop={handleDrop}
       onDragOver={handleDragOver}
@@ -1108,7 +1129,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
           the same slot QuickChips occupies in chat view, so both modes share
           the same "pill row above input bar" visual inside one container. */}
       {minimal && <TerminalToolbar sessionId={sessionId} />}
-      {!minimal && !compact && <QuickChips onChipTap={handleChip} />}
+      {chipChoice.strip}
+      {!minimal && !compact && <QuickChips onChipTap={chipChoice.onChip} />}
 
       {attachments.length > 0 && (
         <div className="scroll-mask-x flex gap-2 px-3 py-2 overflow-x-auto">
@@ -1134,6 +1156,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       {/* A model chosen at setup that is still downloading (first-run local
           models, Q-4/Q-7): the same thin band, above the box. */}
       <NativeStartupNotice sessionId={sessionId} enabled={provider === 'native'} />
+      {/* This chat's own notice (held-back send, can't do that here, a command that failed): chat-notice-store.ts. */}
+      <ChatNoticeStrip sessionId={sessionId} chatVisible={view !== 'terminal'} />
       {!minimal && <LocalModelDownloadStrip sessionId={sessionId} />}
       {/* Feedback B: the app's thin status band, above the box, while listening. */}
       {voiceListening && voiceStyle.feedback === 'strip' && (
@@ -1228,6 +1252,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
             }}
             onChange={(e) => {
               const val = e.target.value;
+              // Typing is "your next action" (Destin, K-3): a can't-do-that notice leaves; a held-back one stays.
+              if (sessionId) chatNoticeUserActed(sessionId);
               if (minimal && sessionId && consumeCtrlLetter(sessionId, text, val)) return;   // a held Ctrl: sent as Ctrl+letter
               // Typing while the mic is open ends dictation, and EVERYTHING in the
               // box stays — including the grey, still-being-reconsidered words.

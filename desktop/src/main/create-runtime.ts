@@ -8,11 +8,11 @@
 // (main/platform.ts), and the profile folder / app version arrive as plain values.
 // tests/create-runtime.test.ts proves nothing reachable from this file imports Electron.
 import type { ToolServices } from './harness/tools/types';
+import { createNamingIdentity } from './naming-identity';
 import { returnToApp } from './headless/host-bridge';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { generateText } from 'ai';
 import { hasRealTitle } from '../shared/session-title';
 import type { SessionProvider } from '../shared/types';
 import { isLocalEndpoint, type ModelBinding } from '../shared/provider-types';
@@ -36,6 +36,7 @@ import { sessionDiscovery } from './session-discovery';
 import { startAdminPassword } from './harness/admin-password-startup';
 import { AcceptedHistoryStore } from './harness/accepted-history-store';
 import { ImagePreparer } from './harness/image-prepare';
+import { IMAGE_CACHE_DIR_NAME } from './harness/image-support';
 import { createResizeService } from './image-resize-service';
 import { SpecialistCatalog } from './harness/specialists/catalog';
 import type { ProfileProviderType } from './harness/capability-profile';
@@ -217,7 +218,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     onBrowserDone: returnToApp,
     acceptKey: async (key) => {
       const check = await providerRegistry.testConnection('openrouter', key);
-      if (check.verdict !== 'rejected') await providerRegistry.setKey('openrouter', key);
+      if (check.verdict !== 'rejected') await providerRegistry.setKey('openrouter', key, 'browser');
       return check;
     },
   });
@@ -289,7 +290,9 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // Shrunk copies of pictures too big for a model (image-prepare.ts). Profile-
   // private like the continuation store: userData, never NativeHome.
   // (Resize workers are per-job; nothing to stop at quit.)
-  const imagePreparer = new ImagePreparer(path.join(userDataDir, 'image-cache'), createResizeService().resize);
+  const imagePreparer = new ImagePreparer(path.join(userDataDir, IMAGE_CACHE_DIR_NAME), createResizeService().resize);
+  // WHY a startup sweep (card #66 f): copies were never deleted, up to 10 MB per provider switch.
+  void imagePreparer.sweepStale().catch(() => { /* best-effort cleanup */ });
   const nativeHost = new NativeSessionHost(
     new SessionStore(nativeHome),
     // Pass the per-turn opts (e.g. serialToolCalls for small local models) straight through.
@@ -525,12 +528,10 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // Store identity for a live session, or null when it is not knowable yet.
   // Native ids are identity-mapped into sessionIdMap; a CC session only
   // becomes identifiable once a hook event has told us its Claude id.
-  const namingIdentity = (sessionId: string): { provider: string; storeId: string } | null => {
-    const resolved = sessionState.sessionIdMap.get(sessionId) || sessionId;
-    if (nativeHost.isNativeSessionId(resolved)) return { provider: 'native', storeId: resolved };
-    if (sessionState.sessionIdMap.has(sessionId)) return { provider: 'claude', storeId: resolved };
-    return null;
-  };
+  // WHY isNative (live, in memory) and not isNativeSessionId (hitch audit 2026-11-29): the namer asks this on every
+  // streamed event, and isNativeSessionId walks the whole native sessions folder for every Claude Code id
+  // (naming-identity.ts has the measurement).
+  const namingIdentity = createNamingIdentity({ sessionIdMap: sessionState.sessionIdMap, isLiveNative: (id) => nativeHost.isNative(id) });
 
   // Serialize local title projections with manual renames. This is NOT the
   // cross-process sidecar lock: no filesystem lock is held across store awaits.
@@ -616,6 +617,8 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     // path, which is why nothing is caught here.
     generate: async (binding: ModelBinding, prompt: string) => {
       const model = await providerRegistry.languageModel(binding);
+      // WHY (launch speed, 2026-12-01): `ai` loads here on the first naming call, not at app start.
+      const { generateText } = await import('ai');
       const { text } = await generateText({ model, prompt, abortSignal: AbortSignal.timeout(15_000) });
       return text;
     },
@@ -661,7 +664,13 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // that owns them (never copied); every other fact is folded from the events publish carries.
   const records = new SessionRecords();
   const fills = new AudienceFills();
-  records.setLiveSource((sessionId) => (nativeHost.isNativeSessionId(sessionId)
+  // WHY isNative, not isNativeSessionId (hitch audit 2026-11-27): this source is read on EVERY event of EVERY
+  // session (note → summaryKeyOf) and for every session on each summary tick. isNativeSessionId falls back to a
+  // synchronous scan of the whole native sessions folder for any id that is not live — i.e. every Claude Code
+  // session — which was the app's biggest main-thread stall (lstat/readdir in the saved stall profiles). The
+  // queue and mode this returns exist only for a LIVE native session (queuedMessageIds is [] otherwise), so the
+  // in-memory live check is the exact question. "Was this id ever native" stays on click paths only.
+  records.setLiveSource((sessionId) => (nativeHost.isNative(sessionId)
     ? { queued: nativeHost.queuedMessageIds(sessionId), permissionMode: nativeHost.getPermissionMode(sessionId) }
     : null));
   // Card #207: an outside Word/Excel request in a chat Claude Code runs without asking (auto, skip permissions) has no card

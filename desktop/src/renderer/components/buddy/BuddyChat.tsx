@@ -11,10 +11,9 @@ import { useChromeMeasurements } from '../../hooks/useChromeMeasurements';
 import { buildSessionCreateArgs } from '../../../shared/session-create-args';
 import { BuddyWelcome } from './BuddyWelcome';
 import { useBuddyFeed } from './useBuddyFeed';
+import { useStaleSends } from '../../hooks/useStaleSends';
 import { CompactSurfaceContext, type CompactSurface } from '../../state/compact-surface-context';
-import { Toast } from '../ui';
 import { useBlockedSend } from '../../hooks/useBlockedSend';
-import type { BlockedSendToast } from '../../utils/blocked-send-toast';
 import { useChatStore } from '../../state/chat-context';
 import type { SessionChatState } from '../../state/chat-types';
 
@@ -49,6 +48,8 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
   const [artifactStore] = useState(() => createArtifactStore());
 
   useBuddyFeed(viewedSession);
+  // A message sent from the buddy is drawn in THIS window's own chat store, so it needs its own give-up clock (stale-sends.ts).
+  useStaleSends();
 
   const select = useCallback((sid: string | null) => {
     setViewedSession(sid);
@@ -138,10 +139,9 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
     chatStateRef.current = chatStore.getState();
     return chatStore.subscribeAll(() => { chatStateRef.current = chatStore.getState(); });
   }, [chatStore]);
-  const [toast, setToast] = useState<BlockedSendToast | null>(null);
+  // The buddy shows one chat, so held back goes to its strip (no floating notice: Destin, wording pass).
   const { showBlockedSend } = useBlockedSend({
     chatState: chatStateRef,
-    showToast: setToast,
     openTerminal: () => { void window.claude.buddy?.openMain?.(); },
   });
   const onSendBlocked = useCallback((retry: () => void, block: Parameters<typeof showBlockedSend>[1]) => {
@@ -195,7 +195,6 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
         <div ref={bottomRef} className="chrome-wrapper chrome-wrapper--bottom bottom-float buddy-chat-bottom">
           <InputBar sessionId={viewedSession} compact onSendBlocked={onSendBlocked} getSessionState={getSessionState} />
         </div>
-        {toast && <Toast message={toast.message} durationMs={toast.durationMs} actions={toast.actions} onDismiss={() => setToast(null)} />}
       </div>
       </CompactSurfaceContext.Provider>
     </ArtifactProvider>
