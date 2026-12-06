@@ -48,19 +48,39 @@ function meshVariant(v: string | null): MeshState {
 const ok: MeshAck = { ok: true };
 
 export function createMeshMock(variant: string | null): MeshBridge {
-  const s = meshVariant(variant);
-  const all = s.devices ?? [];
+  // WHY `flow` is the one state that CHANGES: the saved click paths (tests/journeys/mesh-*.json) walk add-a-device and remove-a-device end to end, so the mock plays the
+  // engine's side: a code appears, a device "types" it a moment later, a yes adds it, a removal drops the row. Every other state is a still.
+  const flow = variant === 'flow';
+  let s = meshVariant(flow ? 'list' : variant);
+  if (flow) s = { ...s, devices: [DESKTOP, PHONE, LAPTOP, HOME] };
+  const set = (m: Partial<MeshState>): void => { s = { ...s, ...m }; };
+  const all = (): MeshDeviceRow[] => s.devices ?? [];
   return {
     state: async () => s,
-    addOpen: async () => ok, addClose: async () => ok, addDecide: async () => ok,
-    join: async () => ok, joinDecide: async () => ok, joinCancel: async () => ok, unlock: async () => ok,
+    addOpen: async () => {
+      if (flow) {
+        set({ hosting: hosting('waiting') });
+        setTimeout(() => { if (s.hosting?.stage === 'waiting') set({ hosting: hosting('asking', { who: { name: 'Tablet', platform: 'android' }, number: '47 29' }) }); }, 600);
+      }
+      return ok;
+    },
+    addClose: async () => { if (flow) set({ hosting: null }); return ok; },
+    addDecide: async (approve) => {
+      if (flow) set(approve ? { hosting: hosting('added', { who: { name: 'Tablet', platform: 'android' } }), devices: [...all(), dev('tablet', 'Tablet', 'android', { online: true, addedBy: 'Desktop' })] } : { hosting: hosting('declined') });
+      return ok;
+    },
+    join: async () => ok, joinDecide: async () => ok, joinCancel: async () => ok,
+    unlock: async () => { if (flow) set({ unlock: { method: 'in-app', fresh: true } }); return ok; },
     removePreview: async (device) => {
-      const d = all.find((x) => x.id === device);
+      const d = all().find((x) => x.id === device);
       if (!d) return { ok: false, failure: { reason: 'not-an-active-device' } };
-      const preview: MeshRemovePreview = { device: d, added: all.filter((x) => x.addedBy === d.name) };
+      const preview: MeshRemovePreview = { device: d, added: all().filter((x) => x.addedBy === d.name) };
       return { ok: true, preview };
     },
-    remove: async (devices) => ({ ok: true, removed: devices, pending: [] }),
+    remove: async (devices) => {
+      if (flow) set({ devices: all().filter((x) => !devices.includes(x.id)), unlock: { method: 'in-app', fresh: false } });
+      return { ok: true, removed: devices, pending: [] };
+    },
     staleAnswer: async () => ok,
   };
 }

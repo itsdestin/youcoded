@@ -14,7 +14,7 @@ const row = (n: string) => `Remove ${n}`;
 const params = (mesh: string, more: Record<string, string> = {}) => ({ params: { mesh, ...more } });
 
 export const MESH: readonly ScreenEntry[] = [
-  { name: 'settings/devices', tags: ['settings', 'dialog', 'mesh'], ...params('list') },
+  { name: 'settings/devices', tags: ['settings', 'dialog', 'mesh'], ...params('list'), sameAs: { name: 'settings/devices#list', why: 'the plain name is the list; #list is the same screen kept beside the other states' } },
   { name: 'settings#devices-row', tags: ['settings', 'drawer', 'mesh'], ...params('list') },
   { name: 'settings#devices-row-phone', tags: ['settings', 'drawer', 'mesh'], ...params('list'), viewport: PHONE, mark: 'settings' },
   // C-1: the list
@@ -25,11 +25,9 @@ export const MESH: readonly ScreenEntry[] = [
   // C-2: Add a device (stacked), and the code that ran out
   ...dlg('add', { ...params('add-waiting'), open: [ADD] }),
   ...dlg('add-expired', { ...params('add-expired'), open: [ADD] }),
-  // C-3: Join (scan with a link to type), and a computer with no camera
+  // C-3: Join (scan with a link to type). A computer with no camera opens the typing screen directly: it looks the same as #join-type (the back arrow then returns to the list), so it has no picture of its own (tests/mesh-devices-screens.test.tsx covers it).
   ...dlg('join-scan', { ...params('list', { camera: 'fake' }), open: [JOIN] }),
   ...dlg('join-type', { ...params('list', { camera: 'fake' }), open: [JOIN, 'Type a code instead'] }),
-  ...dlg('join-type-nocamera', { ...params('list'), open: [JOIN] }),
-  ...dlg('join-unpaired', params('unpaired')),
   // B-4: the matching number, both sides
   ...dlg('ask', params('asking')),
   ...dlg('join-number', params('join-number')),

@@ -1,0 +1,85 @@
+{
+  "start": {
+    "scenario": "default",
+    "screen": null,
+    "width": 1440,
+    "height": 900,
+    "theme": "meadow-mist",
+    "latency": 0,
+    "params": "mesh=flow"
+  },
+  "steps": [
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Settings",
+        "nth": 1
+      }
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Devices This device and 3 others",
+        "nth": 1
+      }
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Add a device",
+        "nth": 1
+      }
+    },
+    {
+      "do": "expect",
+      "text": "K7M2-X9QD-4TPA-W6RB-3HN"
+    },
+    {
+      "do": "expect",
+      "text": "Check that it shows this number."
+    },
+    {
+      "do": "expect",
+      "text": "47 29"
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Add this device",
+        "nth": 1
+      }
+    },
+    {
+      "do": "expect",
+      "text": "Confirm it is you to add Tablet."
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Confirm",
+        "nth": 1
+      }
+    },
+    {
+      "do": "expect",
+      "text": "Tablet was added."
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Done",
+        "nth": 1
+      }
+    },
+    {
+      "do": "expect",
+      "text": "Online \u00b7 Android device"
+    }
+  ]
+}

@@ -195,7 +195,7 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
       onTick={(id, on) => setTicked((t) => { const n = new Set(t); if (on) n.add(id); else n.delete(id); return n; })}
       onRemove={() => void withUnlock({ kind: 'remove' })} onCancel={() => { setPreview(null); setTicked(new Set()); setFailure(null); setView('list'); }} />;
   } else if (view === 'add') {
-    title = W.addTitle; onBack = () => void toList();
+    title = W.addTitle; // WHY no back arrow: the chosen Add-a-device drawing has none; the ✕ closes the popup and the open code with it
     body = hosting
       ? <AddDeviceBody hosting={hosting} now={now} onNewCode={() => void run(async () => { await b!.addClose(); return b!.addOpen(); })} />
       : failure ? <FailureNotice failure={failure} onReport={() => setReport(true)} onRetry={() => void openAdd()} /> : <OneJobText><p>{W.addOpening}…</p></OneJobText>;

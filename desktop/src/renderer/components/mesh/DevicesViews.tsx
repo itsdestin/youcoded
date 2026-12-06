@@ -86,7 +86,7 @@ export function JoinTypeBody({ value, onChange, onJoin, busy, failure, onReport 
   return (
     <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
       <OneJobText><p>{W.joinTypeHow}</p></OneJobText>
-      <TextInput aria-label={W.joinCodeLabel} placeholder={W.joinCodePlaceholder} value={value} onChange={(e) => onChange(e.target.value)} className="font-mono" autoCapitalize="characters" autoCorrect="off" spellCheck={false}
+      <TextInput aria-label={W.joinCodeLabel} placeholder={W.joinCodePlaceholder} value={value} onChange={(e) => onChange(e.target.value)} className="font-mono w-full" autoCapitalize="characters" autoCorrect="off" spellCheck={false}
         onKeyDown={(e) => { if (e.key === 'Enter' && value.trim() && !busy) onJoin(); }} />
       {failure && <FailureNotice failure={failure} onReport={onReport} />}
       <Button className="w-full" onClick={onJoin} disabled={busy || !value.trim()}>{W.joinButton}</Button>
@@ -155,7 +155,7 @@ export function RemoveBody({ preview, ticked, onTick, onRemove, onCancel, busy, 
   const n = 1 + ticked.size;
   return (
     <OneJobCard actions={<><Button variant="danger" onClick={onRemove} disabled={busy}>{n === 1 ? W.removeOne(name) : W.removeMany(n)}</Button><Button variant="secondary" onClick={onCancel} disabled={busy}>{W.cancel}</Button></>}>
-      <OneJobText><p>{W.removeBody(name)}</p><p>{W.removeKeeps(name)}</p></OneJobText>
+      <OneJobText><p>{W.removeBody(name)}</p><p>{W.removeKeeps()}</p></OneJobText>
       {preview.added.length > 0 && (
         <div className="space-y-2">
           <p className="text-xs font-medium text-fg">{W.addedTitle(name)}</p>

@@ -1,0 +1,66 @@
+{
+  "start": {
+    "scenario": "default",
+    "screen": null,
+    "width": 1440,
+    "height": 900,
+    "theme": "meadow-mist",
+    "latency": 0,
+    "params": "mesh=flow"
+  },
+  "steps": [
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Settings",
+        "nth": 1
+      }
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Devices This device and 3 others",
+        "nth": 1
+      }
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Remove Laptop",
+        "nth": 1
+      }
+    },
+    {
+      "do": "expect",
+      "text": "Remove Laptop?"
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Remove Laptop",
+        "nth": 1
+      }
+    },
+    {
+      "do": "expect",
+      "text": "Confirm it is you to remove Laptop."
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Confirm",
+        "nth": 1
+      }
+    },
+    {
+      "do": "expect",
+      "text": "Laptop",
+      "not": true
+    }
+  ]
+}

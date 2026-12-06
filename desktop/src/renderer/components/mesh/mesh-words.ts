@@ -118,8 +118,8 @@ export const W = {
 
   // C-7, owner note: tighter
   removeTitle: (name: string) => `Remove ${name}?`,
-  removeBody: (name: string) => `${name} will stop getting new chats and changes. Chats it hosts move to your other devices.`,
-  removeKeeps: (name: string) => `${name} keeps what it has and can be added again. Anything it had not sent is lost unless you add it again.`,
+  removeBody: (name: string) => `${name} stops getting new chats. Chats it hosts move to your other devices.`,
+  removeKeeps: () => 'It keeps what it has and can be added again. Anything it had not sent is lost unless you add it again.',
   // C-8, owner notes: nothing ticked; one line of reason
   addedTitle: (name: string) => `${name} also added these devices`,
   addedReason: (name: string) => `If ${name} was lost or stolen, check these are yours. Tick any to remove them too.`,
