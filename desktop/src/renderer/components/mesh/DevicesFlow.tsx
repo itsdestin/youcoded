@@ -67,6 +67,8 @@ export function MeshDevicesRow() {
   const [open, setOpen] = useState(false);
   const { state, refresh } = useMeshState(false);
   useEffect(() => { void refresh(); }, [refresh]);
+  // WHY: another device added or removed one while the app was open: the row's count follows at once, with no reload (the open popup already re-reads every 1.5 s).
+  useEffect(() => bridge()?.onNoticesChanged?.(() => { void refresh(); }), [refresh]);
   useScreenOpen('settings/devices', () => setOpen(true)); // photo-only build: `shoot` opens it by name
   // WHY a stable callback + memoWhileClosed on the dialog (performance rule 2): a closed Devices popup does no work when Settings redraws.
   const closeDevices = useCallback(() => { setOpen(false); void refresh(); }, [refresh]);

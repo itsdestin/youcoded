@@ -106,6 +106,9 @@ export interface MeshState {
   stale?: MeshStaleOffer | null;
 }
 
+/** Something that happened to the person's devices that this device did not do: "{names} was added/removed by {by}". Devices that came in together from one device (joining two sets) are ONE notice. `keys` is what acknowledging names once it has been shown. */
+export interface MeshNotice { keys: string[]; kind: 'added' | 'removed'; names: string[]; by: string }
+
 export type MeshAck = { ok: true } | { ok: false; failure: MeshFailure };
 
 export interface MeshRemovePreview {
@@ -128,6 +131,8 @@ export interface MeshChannelTypes {
   'mesh:remove-preview': { request: { device: string }; response: { ok: true; preview: MeshRemovePreview } | { ok: false; failure: MeshFailure } };
   'mesh:remove': { request: { devices: string[] }; response: MeshRemoveResult };
   'mesh:stale-answer': { request: { device: string; remove: boolean }; response: MeshAck | MeshRemoveResult };
+  'mesh:notices': { request: void; response: MeshNotice[] };
+  'mesh:notices-ack': { request: { keys: string[] }; response: MeshAck };
 }
 
 /** window.claude.mesh. Optional on Window['claude']: a host with no Mesh channels (an old phone shim) simply has none and the Devices row never shows. */
@@ -144,4 +149,10 @@ export interface MeshBridge {
   removePreview(device: string): Promise<MeshChannelTypes['mesh:remove-preview']['response']>;
   remove(devices: string[]): Promise<MeshRemoveResult>;
   staleAnswer(device: string, remove: boolean): Promise<MeshAck | MeshRemoveResult>;
+  /** What happened to the devices that this device did not do itself, not yet shown. */
+  notices(): Promise<MeshNotice[]>;
+  /** These have been shown to the person (their `keys`): they are not listed again. */
+  ackNotices(keys: string[]): Promise<MeshAck>;
+  /** Called when there may be something new to show (a change arrived while the app was open). Returns its unsubscribe. A host that cannot push gives a do-nothing one. */
+  onNoticesChanged(cb: () => void): () => void;
 }

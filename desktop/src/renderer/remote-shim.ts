@@ -3585,6 +3585,9 @@ export function installShim(): void {
       removePreview: (device: string) => invoke('mesh:remove-preview', { device }),
       remove: (devices: string[]) => invoke('mesh:remove', { devices }),
       staleAnswer: (device: string, remove: boolean) => invoke('mesh:stale-answer', { device, remove }),
+      notices: () => invoke('mesh:notices').then((r: any) => (Array.isArray(r) ? r : []), () => []), // refused to a visiting browser: no notices
+      ackNotices: (keys: string[]) => invoke('mesh:notices-ack', { keys }),
+      onNoticesChanged: () => () => { /* no-op unsubscribe: a phone has no push; its page asks at start */ },
     },
     // WebSearch providers (Phase 2 Plan B) — WS transport. Object payloads match
     // remote-server's WS case reads (payload.backend / payload.key).

@@ -7,7 +7,7 @@ import { insecureTestSealer } from '../../src/main/mesh/keystore';
 import { MeshService } from '../../src/main/mesh/service';
 import { DeviceSeen } from '../../src/main/mesh/device-seen';
 import { MeshDevicesUi, failureFromJoin, STALE_AFTER_DAYS } from '../../src/main/mesh/devices-ui';
-import { activeMeshUi, setActiveMeshUi } from '../../src/main/mesh/active';
+import { activeMeshUi, pushToWindows, setActiveMeshUi, setMeshPushSink } from '../../src/main/mesh/active';
 import { startMeshIfEnabled } from '../../src/main/mesh/boot-hook';
 import { meshChannels } from '../../src/main/ipc/mesh';
 import { newTypedCode } from '../../src/main/mesh/pair-flow';
@@ -562,6 +562,23 @@ describe('one tap each: no device unlock anywhere', () => {
   });
 });
 
+describe('the notice channels', () => {
+  it('the first Devices call from a window teaches main where to push, and the push carries no payload; a phone call (no windows) teaches nothing', async () => {
+    const A = await first();
+    setActiveMeshUi(A.ui);
+    const sent: Array<[string, unknown]> = [];
+    const state = meshChannels.find((c) => c.name === 'mesh:state')!;
+    await state.handler(undefined as never, {} as never);
+    pushToWindows('mesh:notices-changed');
+    expect(sent).toEqual([]);
+    await state.handler(undefined as never, { desktop: { sendToWindows: (c: string, p: unknown) => { sent.push([c, p]); } } } as never);
+    pushToWindows('mesh:notices-changed');
+    expect(sent).toEqual([['mesh:notices-changed', null]]);
+    setMeshPushSink(undefined);
+    expect(await meshChannels.find((c) => c.name === 'mesh:notices')!.handler(undefined as never, {} as never)).toEqual([]);
+  });
+});
+
 describe('the Mesh switch is off', () => {
   it('every Devices call answers "off" having done nothing; no mesh folder, no holder set', async () => {
     const userData = tmp('off-');
@@ -575,10 +592,13 @@ describe('the Mesh switch is off', () => {
       expect(await call(name, payload), name).toEqual({ ok: false, failure: { reason: 'off' } });
     }
     expect(await call('mesh:remove', { devices: ['a'] })).toEqual({ ok: false, failure: { reason: 'off' }, removed: [], pending: [], notRemoved: [] });
+    expect(await call('mesh:notices')).toEqual([]);
+    expect(await call('mesh:notices-ack', { keys: ['a'] })).toEqual({ ok: false, failure: { reason: 'off' } });
+    expect(() => pushToWindows('mesh:notices-changed')).not.toThrow(); // no window has asked: nothing to push to, nothing happens
     expect(fs.readdirSync(userData)).toEqual([]);
   });
   it('every Devices channel refuses a visiting browser (remoteAllowed:false) and is in the table', () => {
-    expect(meshChannels.length).toBe(10);
+    expect(meshChannels.length).toBe(12);
     for (const c of meshChannels) { expect(c.remoteAllowed, c.name).toBe(false); expect(c.name.startsWith('mesh:')).toBe(true); }
   });
 });

@@ -309,11 +309,15 @@ describe('a companion is asked first (the product behaviour): what it is shown, 
     await W.get('C').decideMove(true);
     await until(async () => (await W.setIdOf('C')) === aSet, 'C welcomed and moved', 60_000);
     await W.settle(['A', 'B', 'C']);
-    // every device shows "X was added by Y" for each device new to it
-    const notices = await W.get('C').newDeviceNotices();
-    expect(notices.map((n) => `${n.name}<-${n.addedBy}`)).toEqual(['B<-A']);
-    await W.get('C').ackDeviceNotices(notices.map((n) => n.device));
-    expect(await W.get('C').newDeviceNotices()).toEqual([]);
+    // The device that moved is not told about devices that were already in the set it chose to join (it joined into that history);
+    // the other devices are told about it, naming the device that signed its admission.
+    expect(await W.get('C').deviceNotices()).toEqual([]);
+    // B signed C's admission, so A is told "C was added by B" and B (which did it) is not.
+    const atA = await W.get('A').deviceNotices();
+    expect(atA.map((n) => `${n.kind}:${n.name}<-${n.byName}`)).toEqual(['added:C<-B']);
+    expect(await W.get('B').deviceNotices()).toEqual([]);
+    await W.get('A').ackDeviceNotices(atA.map((n) => n.key));
+    expect(await W.get('A').deviceNotices()).toEqual([]);
   }, 120_000);
   it('says no: stays in its old set whole, is not listed in the host set, and holds no working copy of that set\'s secret', async () => {
     W = await new JoinWorld().init();

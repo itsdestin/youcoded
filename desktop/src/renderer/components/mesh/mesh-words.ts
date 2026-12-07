@@ -132,6 +132,10 @@ export const W = {
   staleRemove: (name: string) => `Remove ${name}`,
   staleKeep: 'Keep it',
 
+  // "Laptop was added by Phone." / "Laptop and Tablet were removed by Phone." The floating notice that tells a person about a change they did not make on this device (draft wording; the owner edits it).
+  noticeAdded: (names: string[], by: string) => `${joinNames(names)} ${names.length === 1 ? 'was' : 'were'} added by ${by}.`,
+  noticeRemoved: (names: string[], by: string) => `${joinNames(names)} ${names.length === 1 ? 'was' : 'were'} removed by ${by}.`,
+
   loading: 'devices',
   tryAgain: 'Try again',
   back: 'Back',

@@ -3,7 +3,7 @@
 // WHY here and not in product code: the real answers come from the Mesh engine (main/mesh/devices-ui.ts) and exist only when the Mesh
 // switch is on. The workbench has no engine, so it hands the screens the same `MeshState` shape with invented names and numbers, which
 // is what lets every screen be photographed and tested in every state. Nothing here is ever loaded by the real app.
-import type { MeshAck, MeshBridge, MeshDeviceRow, MeshHosting, MeshJoining, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
+import type { MeshAck, MeshBridge, MeshDeviceRow, MeshHosting, MeshJoining, MeshNotice, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
 
 const NOW = Date.now();
 const H = 3_600_000;
@@ -40,7 +40,19 @@ function meshVariant(v: string | null): MeshState {
     case 'join-closed': return base([], { inSet: false, ...joining({ stage: 'failed', failure: { reason: 'code-closed' } }) });
     case 'join-error': return base([], { inSet: false, ...joining({ stage: 'failed', failure: { reason: 'error' } }) });
     case 'stale': return base([DESKTOP, PHONE, HOME, TABLET], { stale: { id: 'tablet', name: 'Tablet', platform: 'android', days: 34 } });
+    // the notice variants show the plain list; their notices come from `noticesFor`
+    case 'notice-added': case 'notice-removed': case 'notice-together': return base([DESKTOP, PHONE, LAPTOP, HOME]);
     default: return { on: false };
+  }
+}
+
+/** What the engine would say is new, for the `?mesh=notice-*` variants (the app shows each in its floating notice, then acknowledges it). */
+function noticesFor(v: string | null): MeshNotice[] {
+  switch (v) {
+    case 'notice-added': return [{ keys: ['laptop'], kind: 'added', names: ['Laptop'], by: 'Phone' }];
+    case 'notice-removed': return [{ keys: ['removed:tablet'], kind: 'removed', names: ['Tablet'], by: 'Phone' }];
+    case 'notice-together': return [{ keys: ['laptop', 'home'], kind: 'added', names: ['Laptop', 'Home server'], by: 'Phone' }];
+    default: return [];
   }
 }
 
@@ -57,6 +69,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
   const set = (m: Partial<MeshState>): void => { s = { ...s, ...m }; };
   const all = (): MeshDeviceRow[] => s.devices ?? [];
   const previews = new Map<string, Set<string>>();
+  let pending = noticesFor(variant);
   return {
     state: async () => s,
     addOpen: async () => {
@@ -95,5 +108,8 @@ export function createMeshMock(variant: string | null): MeshBridge {
       return variant === 'flow-pending' ? { ok: true, removed: [], pending: devices } : { ok: true, removed: devices, pending: [] };
     },
     staleAnswer: async () => ok,
+    notices: async () => pending,
+    ackNotices: async (keys) => { pending = pending.filter((n) => !n.keys.every((k) => keys.includes(k))); return ok; },
+    onNoticesChanged: () => () => {},
   };
 }

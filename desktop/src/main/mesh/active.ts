@@ -7,3 +7,10 @@ import type { MeshDevicesUi } from './devices-ui';
 let current: MeshDevicesUi | null = null;
 export const setActiveMeshUi = (ui: MeshDevicesUi | null): void => { current = ui; };
 export const activeMeshUi = (): MeshDevicesUi | null => current;
+
+// WHY the push sink is learned from the first Devices call and not handed in at boot: the holder of "tell every window of this computer" is the channel table's
+// desktop door (ipc/mesh.ts reads it from its call), and main.ts / headless-boot.ts are at their line budgets. Until a window has asked once there is nothing to push to,
+// and a window that opens later asks for the notices itself, so nothing is lost. A phone's backend never gets one (it has no windows): its page asks at start.
+let sink: ((channel: string, payload: unknown) => void) | null = null;
+export const setMeshPushSink = (fn: ((channel: string, payload: unknown) => void) | undefined): void => { if (fn) sink = fn; };
+export const pushToWindows = (channel: string): void => { sink?.(channel, null); };

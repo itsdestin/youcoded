@@ -12,7 +12,7 @@ import { INVITE_LIFETIME_MS, type DeviceSummary } from './crypto/pairing';
 import { MeshCryptoError } from './crypto/errors';
 import { JoinRefused } from './join-sets';
 import type { MeshService } from './service';
-import type { MeshAck, MeshDeviceRow, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState } from '../../shared/mesh-devices-types';
+import type { MeshAck, MeshDeviceRow, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState } from '../../shared/mesh-devices-types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A device not heard for this long gets the one-time offer (design 2.4). */
@@ -70,7 +70,7 @@ export class MeshDevicesUi {
   }
 
   // ---------------------------------------------------------------- reading
-  /** Who added whom, from the signed roster (same reading as MeshService.newDeviceNotices). */
+  /** Who added whom, from the signed roster (same reading as MeshService.deviceNotices). */
   private lineage(): Map<string, { by: string; at: number }> {
     const out = new Map<string, { by: string; at: number }>();
     const v = this.#svc.roster.verified;
@@ -176,6 +176,37 @@ export class MeshDevicesUi {
       if (baseline > 0 && now - baseline >= STALE_AFTER_DAYS * DAY_MS) return { id: r.id, name: r.name, platform: r.platform, days: Math.floor((now - baseline) / DAY_MS) };
     }
     return null;
+  }
+
+  // ---------------------------------------------------------------- "added by" / "removed by" notices
+  /**
+   * What happened to the person's devices that this device did not do, ready to show. Several devices that came in from ONE device (what joining two
+   * sets does: the admitting device signs them all) are one notice; anything else is one notice per device.
+   * WHY here and not in the screen: the screen shows words and acknowledges; what counts as news is the engine's (MeshService.deviceNotices).
+   */
+  async notices(): Promise<MeshNotice[]> {
+    const groups = new Map<string, MeshNotice>();
+    for (const n of await this.#svc.deviceNotices()) {
+      const g = groups.get(`${n.kind}|${n.by}`);
+      if (g) { g.keys.push(n.key); g.names.push(n.name); } else groups.set(`${n.kind}|${n.by}`, { keys: [n.key], kind: n.kind, names: [n.name], by: n.byName });
+    }
+    return [...groups.values()];
+  }
+  /** The screen showed these. Only keys that are pending right now are written, so a screen cannot grow the file with arbitrary words. */
+  async ackNotices(keys: unknown): Promise<MeshAck> {
+    if (!Array.isArray(keys)) return fail('error');
+    const pending = new Set((await this.#svc.deviceNotices()).map((n) => n.key));
+    const mine = [...new Set(keys.filter((k): k is string => typeof k === 'string' && pending.has(k)))];
+    if (mine.length) await this.#svc.ackDeviceNotices(mine);
+    return { ok: true };
+  }
+  #lastTold = '';
+  /** True when the list of things to show is non-empty and is not the one this last said "yes" to: the caller then pokes the open windows once, not at every device-list change. */
+  async noticesChanged(): Promise<boolean> {
+    const key = (await this.#svc.deviceNotices()).map((n) => n.key).sort().join(',');
+    if (key === this.#lastTold) return false;
+    this.#lastTold = key;
+    return key !== '';
   }
 
   // ---------------------------------------------------------------- adding a device (this device shows the code)
