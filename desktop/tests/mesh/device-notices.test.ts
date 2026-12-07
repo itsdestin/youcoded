@@ -26,8 +26,9 @@ const mk = async (name: string, reuseDir?: string) => {
 };
 type D = Awaited<ReturnType<typeof mk>>;
 const until = async (cond: () => boolean | Promise<boolean>, what: string, ms = 8000): Promise<void> => {
-  const t0 = Date.now();
-  while (!(await cond())) { if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 20)); }
+  // WHY the monotonic clock: a laptop that sleeps mid-run makes Date.now() leap, and a hang guard on it fires at once (tests/setup-fake-suspend.ts)
+  const t0 = performance.now();
+  while (!(await cond())) { if (performance.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 20)); }
 };
 const idOf = (d: D): string => d.svc.status().deviceId;
 const first = async (name = 'Alpha'): Promise<D> => {
@@ -96,7 +97,9 @@ describe('who is told about a removed device', () => {
     await pair(A, C);
     await A.svc.removeDevice(idOf(C));
     const B2 = await mk('Bravo', B.dir);
-    await until(async () => (await summary(B2)).length > 0, 'Bravo learns on coming back');
+    // WHY wait for the removal itself, not for "any notice": the device list arrives from the relay entry by entry, so for a moment Bravo may know only the addition of Charlie and be told "added".
+    // What is promised is where it ends: once the removal has arrived, the addition is not told at all, only the removal.
+    await until(async () => (await summary(B2)).some((n) => n.startsWith('removed:')), 'Bravo learns of the removal on coming back');
     expect(await summary(B2)).toEqual(['removed:Charlie<-Alpha']);
   }, 60_000);
 });

@@ -1803,6 +1803,8 @@ export class MeshService {
     await fs.promises.rm(path.join(this.dir, 'removal.json'), { force: true });
     this.o.log('removal-withdrawn');
     await this.restartLive(); // the link was stopped when the removal was believed
+    // WHY a second line: the first comes before the link is rebuilt; this one says the device is whole again (a caller or a test that wants to use the link waits for it)
+    this.o.log('removal-healed');
   }
   /**
    * A device whose person Joins while it KNOWS it was removed (a checked statement, a removal in its own log), or while the relay turns it away as a non-member (removed with nothing to check, never listed, or a

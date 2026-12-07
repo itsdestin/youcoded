@@ -2,7 +2,7 @@
 // already holds and can be paired again."). Real services over the stand-in relay, which behaves as the real relay does (tests/mesh/fake-relay.ts, worker test mesh-removal-notice).
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JoinWorld, until, sleep } from './join-world';
 import { randomBytes } from 'node:crypto';
 import { signRosterStatement } from '../../src/main/mesh/crypto/relay-auth';
@@ -94,9 +94,11 @@ describe('a removed device learns it was removed (checked, never taken on the re
     await W.get('A').removeDevice(W.deviceId('B')); // the relay will show this BEFORE B's removal of C
     await W.boot('C');
     await until(() => W.get('C').status().relayRefusesListedDevice, 'C is refused', 30_000);
+    // WHY the positive signal first: the device saying why it does not believe the removal is the event; only after it is the "nothing more happened" look worth taking
+    await vi.waitFor(() => expect(W.get('C').status().removalNotBelieved).toBe('does-not-check-out'));
+    // settle: it must still not have learned of a removal after having refused to believe it
     await sleep(1500);
     expect(learned('C')).toBe(false);
-    expect(W.get('C').status().removalNotBelieved).toBe('does-not-check-out');
   }, 120_000);
 
   it('a chain longer than any real history is refused by name, not silently', async () => {
@@ -332,7 +334,9 @@ describe('a believed removal never destroys anything and heals when the relay ac
     expect(fs.existsSync(path.join(dir, 'sets'))).toBe(false);
     // the relay is honest again and accepts the device: the mark, the note on disk and the notice go; it carries on as a member
     W.relay.forcedChains.clear();
-    await until(() => !learned('C') && W.get('C').status().relay === 'ready', 'C is a member again', 30_000);
+    // WHY the device's own "healed" line: healing clears the mark in memory, removes the note file and only then rebuilds the link (an await each). "Not removed and connected" is true before the link is
+    // rebuilt, so a look or a note sent right then hit a link being replaced ("stopped"). The device is whole again when it says so.
+    await until(() => W.logs.some((l) => l.startsWith('C removal-healed')) && !learned('C') && W.get('C').status().relay === 'ready', 'C is a member again', 30_000);
     expect(fs.existsSync(path.join(dir, 'removal.json'))).toBe(false);
     expect((await W.get('C').deviceNotices()).filter((n) => n.kind === 'removed-here')).toEqual([]); // (it may still be told that B was removed: that is true)
     expect(W.get('C').status().relayRefusesListedDevice).toBe(false);
