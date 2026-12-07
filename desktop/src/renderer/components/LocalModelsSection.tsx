@@ -31,6 +31,7 @@ import { BugReportPopup } from './development/BugReportPopup';
 import type { ReportContext } from './development/ReportDesign';
 import { Tooltip } from './ui';
 import { formatGb, formatGbNumber } from '../../shared/format-bytes';
+import { quantOptionKey } from '../../shared/model-manager-types';
 
 // quants() decorates every option with a GPU-aware fit label.
 type QuantWithFit = QuantOption & { fit: FitEstimate };
@@ -241,9 +242,13 @@ export function LocalModelBrowser() {
 // ── Shared download helpers ──────────────────────────────────────────────────
 
 // The active (in-flight) download for a repo+quant, if any.
-function activeDownload(downloads: Record<string, DownloadProgress>, repo: string, quant: string): DownloadProgress | undefined {
+// WHY by quantOptionKey, not the quant name: two options can share a quant
+// name (QuantOption.variant), and matching by name alone drew one download's
+// progress on both rows.
+function activeDownload(downloads: Record<string, DownloadProgress>, repo: string, option: { quant: string; variant?: string }): DownloadProgress | undefined {
+  const want = quantOptionKey(option);
   return Object.values(downloads).find(
-    (d) => d.repo === repo && d.quant === quant && (d.state === 'downloading' || d.state === 'verifying'),
+    (d) => d.repo === repo && quantOptionKey(d) === want && (d.state === 'downloading' || d.state === 'verifying'),
   );
 }
 
@@ -487,7 +492,7 @@ export function RepoCard({
     try {
       const opts = await window.claude.models.quants(repo) as QuantWithFit[];
       // Stash every option so download()/resume()/part1Id can resolve later.
-      for (const o of opts) quantOptsByKeyRef.current[key(repo, o.quant)] = o;
+      for (const o of opts) quantOptsByKeyRef.current[key(repo, quantOptionKey(o))] = o;
       setQuants(opts);
       setLoadState('idle');
     } catch {
@@ -508,7 +513,7 @@ export function RepoCard({
         || quants.find((o) => isRecommendedQuant(o.quant))
         || quants[0])
     : undefined;
-  const dl = chosen ? activeDownload(downloads, repo, chosen.quant) : undefined;
+  const dl = chosen ? activeDownload(downloads, repo, chosen) : undefined;
 
   // Card #45: a Gemma model asks first (Cancel / Download); everything else starts at once.
   const gemmaGate = useGemmaTermsGate(repo, true);
@@ -607,7 +612,7 @@ export function RepoCard({
           {quants !== null && loadState !== 'loading' && (
             <div className="space-y-1.5">
               {visible.map((qq) => (
-                <QuantDownloadRow key={qq.quant} repo={repo} q={qq} downloads={downloads} />
+                <QuantDownloadRow key={quantOptionKey(qq)} repo={repo} q={qq} downloads={downloads} />
               ))}
               {/* WHY outlined (guide: secondary actions are outlined, never
                   bare text — "Show more" is named explicitly): was a
@@ -1336,7 +1341,7 @@ function ModalityMark({ vision }: { vision: 'ready' | 'available' | 'none' }) {
 }
 
 function QuantDownloadRow({ repo, q, downloads }: { repo: string; q: QuantWithFit; downloads: Record<string, DownloadProgress> }) {
-  const dl = activeDownload(downloads, repo, q.quant);
+  const dl = activeDownload(downloads, repo, q);
   // WHY: same as the repo card — the disk-guard / already-downloading throws
   // must reach the user instead of vanishing into an unhandledrejection.
   const [dlError, setDlError] = useState<string | null>(null);
@@ -1361,7 +1366,8 @@ function QuantDownloadRow({ repo, q, downloads }: { repo: string; q: QuantWithFi
     <div className={`${CARD_LEVEL_2} px-2 py-1.5`}>
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <p className="text-2xs text-fg font-medium">{q.quant}</p>
+          {/* The variant ('noMTP', 'AD') is what tells this row from another with the same quant name. */}
+          <p className="text-2xs text-fg font-medium">{q.quant}{q.variant && <span className="text-fg-muted font-normal"> · {q.variant}</span>}</p>
           <p className="text-3xs text-fg-muted">{q.description}</p>
           <SizeAndFit q={q} />
         </div>
