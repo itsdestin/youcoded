@@ -8,6 +8,8 @@ import type { MeshHostApp } from './mesh/watch/app-bridge';
 import { findChannel, serveRemoteChannel } from './ipc/channel-table';
 import { storeUpload, uploadDir } from './upload-store';
 import { isPhoneDeniedFile } from './phone-read-deny';
+import { isSensitivePath } from './artifacts/read-binary-access';
+import { canonicalize } from '../shared/artifacts/canonicalize';
 
 export interface MeshHostAppDeps {
   /** Is this app session alive (not destroyed)? */
@@ -53,7 +55,9 @@ export function makeMeshHostApp(d: MeshHostAppDeps): MeshHostApp {
     },
     // Destin, watching deck W-13, 2026-12-07: full parity. A message from another device may name files only in the upload folder or this chat's own project (symlinks resolved by the host port).
     attachmentRoots: (sessionId) => [uploadDir(), ...(d.cwdOf?.(sessionId) ? [d.cwdOf(sessionId) as string] : [])],
-    attachmentDenied: (resolved) => isPhoneDeniedFile(resolved, resolved),
+    projectDir: (sessionId) => d.cwdOf?.(sessionId),
+    // ONE combined never-hand-over check: the phone gate's list (.ssh, credentials, keys) AND the read-binary gate's (.env, .env.*, .envrc ...)
+    attachmentDenied: async (resolved) => (await isPhoneDeniedFile(resolved, resolved)) || isSensitivePath(canonicalize(resolved, null)),
     // the same function a phone's file:upload ends in: one cap, one folder, one file mode
     async saveUpload(name, bytes) {
       const out = await storeUpload(name, bytes);

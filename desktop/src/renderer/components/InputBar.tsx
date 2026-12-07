@@ -673,8 +673,16 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   useEffect(() => {
     const listener = (e: Event) => {
       const d = (e as CustomEvent<{ sessionId?: string; text?: string }>).detail;
-      if (!d?.text || d.sessionId !== sessionId) return;
-      if (tokenizeComposeRefs(d.text) !== (inputRef.current?.value ?? textRef.current)) return;
+      if (!d?.text || !d.sessionId) return;
+      const words = tokenizeComposeRefs(d.text);
+      if (d.sessionId !== sessionId) {
+        // the chat is not on screen: its SAVED draft (kept while it is away, and on disk) must not keep words that were delivered, or they could be sent again by accident. Only if it still holds exactly those words.
+        const kept = draftsRef.current.get(d.sessionId);
+        if (kept && kept.text === words) { draftsRef.current.delete(d.sessionId); }
+        if (readComposerDraft(`composer:${d.sessionId}`)?.text === words) { writeComposerDraft(`composer:${d.sessionId}`, { text: '', attachments: [] }); clearRecoveryDraft(`composer:${d.sessionId}`); }
+        return;
+      }
+      if (words !== (inputRef.current?.value ?? textRef.current)) return;
       setText(''); setAttachments([]);
     };
     window.addEventListener(LATE_DELIVERED_EVENT, listener);

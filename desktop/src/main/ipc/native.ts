@@ -23,6 +23,7 @@ import { IPC } from '../../shared/backend-contract';
 import { findProjectInstructionsPath, locateContextFile, readWholeContextFile } from '../claude-code-context';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
 import { noteModelUsed } from '../conversations/service';
+import { createHash } from 'crypto';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 import { remoteChats } from '../mesh-remote-chats';
 import { noteMilestone } from '../analytics-service';
@@ -113,6 +114,10 @@ function watchedOr(sessionId: unknown, what: Parameters<NonNullable<ReturnType<t
   return watching.nativeControl(sessionId, what, payload).then((r) => (r.ok ? (r.result ?? true) : (what === 'kill-shell' ? { ok: false as const, reason: r.reason ?? 'not-reachable' } : false)));
 }
 
+/** Sends another device made, by chat + send id, with a digest of the words and files: a repeat of the same send is recognised, the same id with other words is refused. In memory, bounded (the host's record is in memory too). */
+const peerSends = new Map<string, string>();
+const sendDigest = (text: unknown, files: string[]): string => createHash('sha256').update(String(text ?? '')).update('\0').update(JSON.stringify(files)).digest('hex');
+
 export const nativeChannels: MainChannelDef[] = [
   // ── Sending and queueing ────────────────────────────────────────────────────
   // M1: answers {status:'sent'|'queued'|'failed'} so the screen can draw truthful bubbles; send() never throws.
@@ -132,15 +137,22 @@ export const nativeChannels: MainChannelDef[] = [
       if (!admission) return { status: 'failed' as const, reason: runtime.nativeHost.startupStateFor(sessionId) ? 'initializing' as const : 'not-live' as const };
       const previous = sendChains.get(sessionId) ?? Promise.resolve();
       const turn = previous.then(async () => {
-        // A repeat of a message another device already sent (it asked again after a slow answer): the record says this id was received, so it is NOT delivered twice. `queued` draws nothing on the sender; the host's own transcript shows the message once.
-        if (ctx.peer && typeof sendId === 'string' && ctx.runtime?.records.sendOutcomes(sessionId, [sendId], ctx.runtime.records.epochOf(sessionId) ?? undefined).outcomes[sendId] === 'received') return { status: 'queued' as const, queueId: sendId };
+        // A repeat of a message another device already sent (it asked again after a slow answer): the same id AND the same words is NOT delivered twice; `queued` draws nothing on the sender, the host's own transcript shows it once.
+        // The same id with DIFFERENT words is refused loudly (never answered "queued", which would swallow the new words).
+        if (ctx.peer && typeof sendId === 'string') {
+          const seen = peerSends.get(`${sessionId}\0${sendId}`);
+          if (seen !== undefined) return seen === sendDigest(text, files) ? { status: 'queued' as const, queueId: sendId } : { status: 'failed' as const, reason: 'send-id-reused' as const };
+        }
         // Pictures are prepared (shrunk to a cached copy when over the model's limits) BEFORE the synchronous send.
         const modelFiles = await modelPathsFor(runtime, sessionId, files);
         if (!runtime.nativeHost.inputAdmissionCurrent(sessionId, admission)) return { status: 'failed' as const, reason: 'changed' as const };
         const result = runtime.nativeHost.send(sessionId, text, files, modelFiles);
         // The host took it (sent now, or queued behind the running turn): note the id so a phone that lost the answer can learn so (R5-4b).
         // A 'failed' answer is NOT noted: the host did not accept it, which is exactly what "not received" means.
-        if (sendId !== undefined && result && result.status !== 'failed') runtime.records.noteSend(sessionId, sendId);
+        if (sendId !== undefined && result && result.status !== 'failed') {
+          runtime.records.noteSend(sessionId, sendId);
+          if (ctx.peer) { peerSends.set(`${sessionId}\0${sendId}`, sendDigest(text, files)); if (peerSends.size > 500) peerSends.delete(peerSends.keys().next().value as string); }
+        }
         // The setup staircase's last step (deck U-2); an in-memory check after the first send.
         if (result && result.status !== 'failed') noteMilestone('first_message');
         return result;

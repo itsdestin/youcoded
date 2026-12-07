@@ -19,6 +19,8 @@ export interface MeshHostApp {
   open(sessionId: string, peer: PeerContext): Promise<unknown>;
   /** Folders a message's attachment may sit in for this session: the upload folder and the chat's project (Destin, watching deck W-13, 2026-12-07: full parity). Absent = no attachment is ever allowed. */
   attachmentRoots?(sessionId: string): string[];
+  /** The project folder of this session, which an @-mention in a message is resolved against. */
+  projectDir?(sessionId: string): string | undefined;
   /** True for a file that must never be handed to another device whatever folder it is in (the app's sensitive-file list). */
   attachmentDenied?(resolvedPath: string): Promise<boolean>;
   /** Write an uploaded attachment into the upload folder with the SAME code, cap and folder limits as a phone's `file:upload`, and answer the path on this device. Throws `{ refusal }` when it cannot. */

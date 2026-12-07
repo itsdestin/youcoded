@@ -144,7 +144,9 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
 
 /** The rules for an attachment a watching device uploads to the running device (watch-put). They live here, next to the call list, so the closed list stays in one file.
  *  25 MB is the same cap as a phone's `file:upload` (main/upload-store.ts MAX_UPLOAD_BYTES; a test pins that they match). One piece is 192 KiB. */
-export const PUT_LIMITS = { maxBytes: 25 * 1024 * 1024, chunkBytes: 192 * 1024, maxPerPeer: 2, idleMs: 60_000 } as const;
+export const PUT_LIMITS = { maxBytes: 25 * 1024 * 1024, chunkBytes: 192 * 1024, maxPerPeer: 2, idleMs: 60_000,
+  /** Most bytes held for uploads in progress across ALL paired devices at once; past it a new upload is refused as "busy" (a few full-size files, not unbounded memory). */
+  maxHeldBytes: 75 * 1024 * 1024 } as const;
 
 /** The channels a peer may CALL (the keys of the list above), and the one a host answers when a watcher opens a chat. The channel table marks exactly these `peerAllowed` (tests/mesh/peer-channels-parity.test.ts). */
 export const PEER_CALL_CHANNELS: readonly string[] = Object.keys(PEER_CHANNELS);

@@ -1,0 +1,18 @@
+// upload-name.ts — a file name that every end of an upload accepts (Destin, watching deck W-13, 2026-12-07: full parity).
+// WHY by BYTES: a file system refuses a name over 255 BYTES, and a Japanese or Chinese name is 3 bytes a letter, so "200 characters" could still be refused (the upload hung or failed). The sender, the receiving router
+// and the upload folder all shorten with this one function, keeping the extension, so the same name comes out everywhere.
+/** At most this many bytes: leaves room for the timestamp prefix the upload folder adds, well inside 255. */
+const UPLOAD_NAME_MAX_BYTES = 150;
+const utf8 = (s: string): number => Buffer.byteLength(s, 'utf8');
+// eslint-disable-next-line no-control-regex
+const UNSAFE = /[/\\:*?"<>|\u0000-\u001f]/g;
+export function clampUploadName(raw: unknown, maxBytes = UPLOAD_NAME_MAX_BYTES): string {
+  const cleaned = String(raw || 'upload').replace(UNSAFE, '_');
+  if (utf8(cleaned) <= maxBytes && cleaned.length <= 200) return cleaned || 'upload';
+  const dot = cleaned.lastIndexOf('.');
+  const ext = dot > 0 && utf8(cleaned.slice(dot)) <= 16 ? cleaned.slice(dot) : '';
+  const stem = ext ? cleaned.slice(0, dot) : cleaned;
+  let out = ''; let bytes = 0;
+  for (const ch of stem) { const b = utf8(ch); if (bytes + b > maxBytes - utf8(ext) || out.length >= 190) break; out += ch; bytes += b; }
+  return (out + ext) || 'upload';
+}

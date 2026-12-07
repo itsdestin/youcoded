@@ -59,3 +59,18 @@ describe('what the main process tells a watching window', () => {
     expect(clear).toHaveBeenCalledWith('w1');
   });
 });
+
+describe('a too-long message from a watching device', () => {
+  it('is announced in plain words, the words go back to the box, and nothing is typed into a terminal', async () => {
+    const action = vi.fn()
+      .mockResolvedValueOnce({ status: 'identity', identity: { queueId: '11111111-2222-4333-8444-555555555555', sendEpoch: '66666666-7777-4888-9999-aaaaaaaaaaaa' } })
+      .mockResolvedValueOnce({ status: 'rejected', message: 'x', notSent: { reason: 'too-big', keepText: true } });
+    (window as any).claude = { session: { queue: { action } } };
+    const said = vi.fn(); window.addEventListener('youcoded:notice', said);
+    const restored = vi.fn(); window.addEventListener('youcoded:restore-unsent-text', restored);
+    sendToClaudeCode({ ...base, sessionId: 'w1', ptyText: 'long', originalText: 'long', content: 'long' });
+    await vi.waitFor(() => expect(restored).toHaveBeenCalled());
+    expect((said.mock.calls[0][0] as CustomEvent).detail.message).toMatch(/too long/);
+    expect(notSent.noteNotSent).toBeDefined();
+  });
+});

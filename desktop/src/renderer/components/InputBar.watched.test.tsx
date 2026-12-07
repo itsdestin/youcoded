@@ -99,4 +99,20 @@ describe('InputBar on a chat another device runs', () => {
     act(() => { window.dispatchEvent(new CustomEvent(LATE_DELIVERED_EVENT, { detail: { sessionId: 'sess-w', text: 'the words', paths: [] } })); });
     await waitFor(() => expect(box.value).toBe(''));
   });
+
+  it('a send confirmed late while that chat is NOT on screen is removed from its saved draft (only if it holds exactly those words)', async () => {
+    const tree = (id: string) => <ChatProvider><SkillProvider><InputBar sessionId={id} provider="native" /></SkillProvider></ChatProvider>;
+    const { rerender } = render(tree('sess-w'));
+    const box = () => screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(box(), { target: { value: 'delivered words' } });
+    rerender(tree('sess-other'));                      // the chat goes off screen with its draft saved
+    act(() => { window.dispatchEvent(new CustomEvent(LATE_DELIVERED_EVENT, { detail: { sessionId: 'sess-w', text: 'something else', paths: [] } })); });
+    rerender(tree('sess-w'));
+    expect(box().value).toBe('delivered words');       // different words: left alone
+    fireEvent.change(box(), { target: { value: 'delivered words' } });
+    rerender(tree('sess-other'));
+    act(() => { window.dispatchEvent(new CustomEvent(LATE_DELIVERED_EVENT, { detail: { sessionId: 'sess-w', text: 'delivered words', paths: [] } })); });
+    rerender(tree('sess-w'));
+    expect(box().value).toBe('');                      // the same words: gone, so they cannot be sent again by accident
+  });
 });
