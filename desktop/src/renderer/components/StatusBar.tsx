@@ -20,6 +20,7 @@ import { isAndroid } from '../platform';
 import { SessionTagsChip } from './tags/SessionTagsChip';
 import SpecialistsChip from './SpecialistsChip';
 import BackgroundCommandsChip from './BackgroundCommandsChip';
+import { MeshDeviceChipGate } from './mesh/mesh-gate';
 import { CARD_LEVEL_1, CARD_LEVEL_2, CheckboxMark, Dialog, FoldRow, RowStatus, SectionLabel, SettingRow, Toggle, Tooltip } from './ui';
 import { resolveModelBrand, type ProviderIconKey } from './provider-brand';
 import { ProviderIcon } from './ProviderIcon';
@@ -1065,6 +1066,9 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
           );
         })()
       ))}
+
+      {/* Mesh device chip: DIRECTLY right of the model chip (Destin, watching deck W-1/W-2), phone and computer. Draws nothing unless the Mesh is on and this device is paired. */}
+      <MeshDeviceChipGate sessionId={sessionId ?? null} />
 
       {/* Fast mode is a Claude Code toggle read from the app-wide model-modes
           file — nothing in a native session honours it, so rendering it there

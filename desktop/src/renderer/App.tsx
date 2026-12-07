@@ -45,6 +45,7 @@ import { buildSessionCreateArgs } from '../shared/session-create-args';
 import BrowserPanel from './components/browser/BrowserPanel';
 import { useBrowserRightPane } from './hooks/use-browser-right-pane';
 import TerminalRightSlot from './components/TerminalRightSlot';
+import { getWatchState, useWatchState } from './state/watch-state';
 import { ChatProvider, useChatDispatch, useChatStore, useSessionIsThinking } from './state/chat-context';
 import { installTranscriptBatcher, flushTranscriptActions, routeTranscriptShrink } from './state/transcript-batch';
 import { attachTranscriptFeed, attachSessionLiveFeed } from './state/screen-feed';
@@ -1413,6 +1414,8 @@ function AppInner() {
         // note would name the wrong device — but ignoring the resolution left live buttons
         // whenever a phone's answer broadcast was lost. Clear the card quietly instead.
         if (a.type === 'PERMISSION_RESOLVED_ELSEWHERE' && !isRemoteMode()) a.silent = true;
+        // Destin, watching deck W-12: the "Allowed from Phone" line is for the device that RUNS the chat; a window that only watches it never shows it.
+        if (a.type === 'PERMISSION_RESOLVED_ELSEWHERE' && getWatchState(a.sessionId)) delete a.answeredFrom;
       });
       // First hook event for a session = Claude is initialized
       if (event.sessionId) {
@@ -3473,7 +3476,9 @@ function AppInner() {
   const slashCallbacks = useMemo<DispatcherCallbacks>(() => ({
     onResumeCommand: () => setResumeRequested(true), getUsageSnapshot, onOpenPreferences: () => setPreferencesOpen(true), onToast: (msg: string) => setToast(msg), getSessionState: (sid: string) => chatStateMapRef.current.get(sid), onOpenModelPicker: () => setModelPickerOpen(true), onModelSwitchCommand: handleModelSwitchCommand,
   }), [getUsageSnapshot, handleModelSwitchCommand]);
-  const statusBarData = useStatusBarData(statusData, sessionId, onChatGptPlan);
+  // Destin, mesh parity audit row 24: a chat another device runs shows none of this device's numbers (see useStatusBarData).
+  const watchedHere = useWatchState(sessionId) !== undefined;
+  const statusBarData = useStatusBarData(statusData, sessionId, onChatGptPlan, watchedHere);
   const handleStatusDispatch = useStatusBarDispatch({ sessionId, view: currentViewMode, provider: currentSession?.provider, dispatch, chatStateMapRef, runSlashResult, callbacks: slashCallbacks });
   // Open settings panel with sync popup auto-opened
   const handleOpenSync = useCallback(() => { setSyncAutoOpen(true); setSettingsOpen(true); }, []);

@@ -669,6 +669,9 @@ export interface ToolCallState {
    *  The card returns to 'running' (never 'failed', never a claim about a
    *  socket) and ToolCard shows a neutral note until the result lands. */
   answeredElsewhere?: boolean;
+  /** Destin, watching deck W-12: which of the person's OTHER devices answered this card's request, and whether it allowed it. Set only on the device that runs the chat;
+   *  ToolCard says "Allowed from Phone" / "Denied from Phone" as one line inside the OPENED card, never as a separate notice. */
+  answeredFrom?: { device: string; allowed: boolean };
   /** The request id the host said was resolved elsewhere, kept after `requestId` is
    *  cleared, so an expiry or this device's own answer that arrives AFTER the
    *  resolution still finds the card (T2 review: the broker emits Resolved, then

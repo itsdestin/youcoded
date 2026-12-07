@@ -57,6 +57,11 @@ export interface MeshFailure {
     | 'device-is-on'      // the 30-day offer's device is connected now, so nothing was removed
     | 'not-stale-now'     // the 30-day offer no longer holds when checked again
     | 'removal-pending'   // the removal is recorded here but the relay has not confirmed it yet
+    | 'chat-checking'     // the chat cannot settle yet (the devices are still comparing their copies)
+    | 'chat-unreachable'  // the chat's contents are only on devices that are off right now
+    | 'chat-too-big'      // the chat is too big to fetch back to this device
+    | 'chat-not-found'    // no such chat in this device's list (it was deleted, or never arrived)
+    | 'already-here'      // this device already runs the chat
     | 'error';            // anything else: the engine reported it (never a guessed cause)
   detail?: string | number;
 }
@@ -133,6 +138,7 @@ export interface MeshChannelTypes {
   'mesh:stale-answer': { request: { device: string; remove: boolean }; response: MeshAck | MeshRemoveResult };
   'mesh:notices': { request: void; response: MeshNotice[] };
   'mesh:notices-ack': { request: { keys: string[] }; response: MeshAck };
+  'mesh:continue-here': { request: { version: string }; response: MeshAck };
 }
 
 /** window.claude.mesh. Optional on Window['claude']: a host with no Mesh channels (an old phone shim) simply has none and the Devices row never shows. */
@@ -153,6 +159,8 @@ export interface MeshBridge {
   notices(): Promise<MeshNotice[]>;
   /** These have been shown to the person (their `keys`): they are not listed again. */
   ackNotices(keys: string[]): Promise<MeshAck>;
+  /** "Continue here": make this device run the chat whose version (hex) it is watching. Answers once the chat is placed here, or by a named reason. */
+  continueHere(version: string): Promise<MeshAck>;
   /** Called when there may be something new to show (a change arrived while the app was open). Returns its unsubscribe. A host that cannot push gives a do-nothing one. */
   onNoticesChanged(cb: () => void): () => void;
 }
