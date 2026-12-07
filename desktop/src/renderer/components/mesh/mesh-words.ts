@@ -154,7 +154,7 @@ export function failureWords(f: MeshFailure): { message: string } | { general: t
     case 'relay-not-ready': return { message: 'This device is offline right now, so it cannot make a code.' };
     case 'joining-another': return { message: 'This device is joining another set, so it cannot add a device at the same time.' };
     case 'hosting-invite': return { message: 'This device is showing a code. Close it before joining another device.' };
-    case 'removed-device': return { message: 'This device was removed from its devices, so it cannot join another set.' };
+    case 'removed-device': return { message: 'This device cannot tell yet whether it was removed from your other devices. Try again when it is online.' };
     case 'bad-code': return { message: 'That is not a full code. It is 19 letters and digits.' };
     case 'wrong-code': return { message: 'The other device did not accept that code. Check it and try again.' };
     case 'code-closed': return { message: 'The other device closed that code. Make a new one there.' };

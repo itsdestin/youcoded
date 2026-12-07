@@ -178,8 +178,9 @@ describe('cancelling and refusing', () => {
     expect(W.get('B').joinPrompt()).toBeNull();
   }, 60_000);
 
-  it('a device its own set removed cannot start a join (it could look like a member of a set it is no longer in)', async () => {
+  it('a device that cannot confirm its own removal (the relay withholds the statement) cannot start a join, by name (it could look like a member of a set it is no longer in)', async () => {
     W = await new JoinWorld().init();
+    W.relay.removalMode = 'withhold';
     await W.boot('A'); await W.boot('B'); await W.boot('C');
     await W.makeSet('A'); await W.makeSet('B', 'C');
     await W.get('C').removeDevice(W.deviceId('B'));

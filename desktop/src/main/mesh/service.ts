@@ -32,14 +32,14 @@
 // ROSTER CHANGES AT THE RELAY are signed statements (putAtRelay), not plain add/remove messages.
 import path from 'path';
 import { toHex, utf8 } from './crypto/bytes';
-import { meetingIdFor, signRosterStatement } from './crypto/relay-auth';
+import { meetingIdFor, rosterStatementMessage, signRosterStatement } from './crypto/relay-auth';
 import { newSetSecret } from './crypto/keys';
 import { encodeStatement, signStatement } from './crypto/generation';
 import { DeviceCore, GenBook, type Out } from './device-core';
 import { deviceIdFor, setIdFor, type DeviceIdentity } from './crypto/identity';
 import { deriveRootId } from './replicator/directory';
 import { makeAddEntry, makeGenesisEntry, makeKeeperEntry, makeRemoveEntry, makeRenameEntry, parseEntry, encodeEntry, seenForNextEntry, signEntry, type RosterDevice, type SignedEntry } from './crypto/roster';
-import type { CborValue } from './crypto/cbor';
+import { asMap, type CborValue } from './crypto/cbor';
 import { MeshCryptoError } from './crypto/errors';
 import { JoinFlow } from './join-flow';
 import { JoinRefused, legacySetIds, readFeedBase, writeFeedBase, type SwitchStep } from './join-sets';
@@ -76,7 +76,8 @@ import { adoptPairing, MEETING_PART_LENGTH, newTypedCode, PairingHost, PairingJo
 import { RelayClient } from './relay-client';
 import { RosterStore } from './roster-store';
 import { DeviceSeen } from './device-seen';
-import { ensureDir, readFileIfExists, writeFileDurable } from './fs-durable';
+import fs from 'fs';
+import { ensureDir, readFileIfExists, syncDir, writeFileDurable } from './fs-durable';
 import { generateIdentity, signWith, verifySig } from './crypto/identity';
 import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_NOTE, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from './wire';
 import { reportFailure } from '../report-failure';
@@ -315,6 +316,8 @@ export class MeshService {
   #stopped = false;
   /** A set switch is committing: nothing may write the old set's secrets into the key file any more. */
   #switching = false;
+  /** Who removed this device (hex device id), once it holds a checked statement of its removal (from the relay's refusal); null when unknown. */
+  #removedBy: string | null = null;
   /** stop() was called: nothing scheduled earlier may run any more. */
   #halted = false;
   /** The replicator and its store: both are created only by `startReplicator`, only in test mode with its own flag. */
@@ -390,7 +393,12 @@ export class MeshService {
     // keys can never be read from two different sets.
     const found = await this.#join.recoverFiles(this.#k.setId);
     if (found === 'finished') { this.keys.forget(); this.#k = await this.keys.loadOrCreate(); }
+    // WHY: a device that left a set it was removed from (forgetRemovedSet) and was killed after its key file changed finishes putting the old device list away, so a new set can never be written after it
+    if (!this.#k.setId) await this.finishForget(null);
     await this.roster.load();
+    // a removal this device had already checked is remembered across restarts (the relay may be unreachable)
+    const rmRaw = this.#k.setId ? await readFileIfExists(path.join(this.dir, 'removal.json')) : undefined;
+    if (rmRaw) { try { const j = JSON.parse(rmRaw.toString('utf8')) as { by?: unknown }; this.#removed = true; this.#removedBy = typeof j.by === 'string' ? j.by : null; } catch (cause) { reportFailure({ what: 'read the note that this device was removed (it asks the relay again)', cause, where: 'mesh.service' }); } }
     await this.seen.load();
     // WHY here (review F4b): was this device itself off for a day or more, or did its clock go back? Then it cannot know how long the OTHER devices have been away, and the 30-day offer waits longer.
     const up = this.seen.ownUp;
@@ -456,7 +464,7 @@ export class MeshService {
     this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
     this.#watching = null; this.#unsubPublish = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#confirmed = null; this.#hostChange = null; this.#files = null;
     this.#hostMeeting = null; this.#joinMeeting = null;
-    this.#book = new GenBook(); this.#removed = false; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear();
+    this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear();
     this.#settled.clear(); this.#waiters.clear(); this.#queueingEntry = 0; this.#draining = false; this.#drainAgain = false; this.#retryAttempt = 0; this.#rosterGaps = 0;
     this.roster.flagged.clear();
     this.keys.forget();
@@ -466,6 +474,8 @@ export class MeshService {
     await this.#sync.load();
     this.#switching = false;
     this.#stopped = false;
+    // (a device that left a set it was removed from is in no set now: nothing to start)
+    if (!this.inSet()) return;
     await this.activate();
     this.o.log('switched-set', { setId: toHex(this.#k.setId as Buffer).slice(0, 8) });
     this.bg('repeat device removals in the new device set', this.#join.reissueRemovals());
@@ -506,11 +516,13 @@ export class MeshService {
         baseDelayMs: this.o.relayBaseDelayMs,
         // WHY: the relay closing the door on a device this roster still lists is NOT proof of removal (the relay's own list may be wrong); the client then reports
         // 'refused-while-listed' and retries instead of going quiet for good. Only this device's own VERIFIED roster counts (listed and not removed).
-        rosterListsMe: () => this.roster.activeDevices().some((d) => d.deviceId.equals(this.id.deviceId)) && !this.roster.isRemoved(this.id.deviceId),
+        rosterListsMe: () => this.roster.activeDevices().some((d) => d.deviceId.equals(this.id.deviceId)) && !this.roster.isRemoved(this.id.deviceId) && !this.#removed,
       });
       // Loud and named in status(); cleared when the relay lets this device in again. NEVER sets #removed: only a removal in the roster does.
       this.#relay.on('refused-while-listed', () => { this.#relayRefusesMe = true; this.o.log('relay-refuses-listed-device'); });
       this.#relay.on('ready', () => { this.#relayRefusesMe = false; });
+      // The relay refused this device as removed and handed it the statement that removed it: believed only if a member this device already trusts signed it.
+      this.#relay.on('removal-statement', (st: unknown) => { this.bg('note that this device was removed (checked against the keys it already trusts)', this.takeRemovalStatement(st)); });
       // A removed device learns it here: nothing more is sent, and the screen (later) says so.
       // WHY the link is stopped too: its queued frames would otherwise wait forever for a connection that will never return.
       this.#relay.on('removed', () => { this.#removed = true; this.#link?.stop(); this.o.log('removed-from-set'); });
@@ -1555,6 +1567,10 @@ export class MeshService {
     // WHY (crossing joins): a device that holds an open invitation for another device does not also join one (see openPairingViaRelay); the person closes one of the two
     if (this.inSet() && this.#hostMeeting) throw new JoinRefused('hosting-invite');
     const { meetingPart, secret } = parseTypedCode(typed);
+    // WHY (a removed device can be paired again, design 2.4): one that is refused by the relay while its own list still shows it first finds out, at once, whether it was removed; once it KNOWS, it is in no set
+    // for pairing and joins the ordinary way with a new identity (forgetRemovedSet). One that cannot confirm it is refused by name.
+    if (this.inSet() && !this.removedHere() && this.#relayRefusesMe) await this.learnRemoval(5000);
+    if (this.inSet() && this.removedHere()) await this.forgetRemovedSet();
     // a device already in a set joins the host's set (two sets joining) and keeps its identity: that identity IS its membership of its own set
     if (!this.inSet()) await this.freshIdentityForRetry();
     await this.refreshHoldings();
@@ -1683,6 +1699,12 @@ export class MeshService {
     if (!v) return [];
     // WHY the removed device gets ONE notice of its own and nothing else: it is told who removed it, once, from the signed removal (never from the relay's say-so, which names nobody).
     // Until it holds that removal entry it cannot name anyone, so it says nothing rather than guess; a device that removed ITSELF knows and says nothing.
+    // a removal this device holds only as a CHECKED STATEMENT from the relay's refusal (it never received the entry itself): the signer is named from the statement, exactly as from an entry
+    if (this.#removedBy && !this.roster.isRemoved(this.id.deviceId)) {
+      const key = `removed:${self}`;
+      if (this.#removedBy === self || (await this.readShownNotices()).includes(key)) return [];
+      return [{ key, kind: 'removed-here', device: self, name: v.devices.get(self)?.name ?? self.slice(0, 8), by: this.#removedBy, byName: v.devices.get(this.#removedBy)?.name ?? this.#removedBy.slice(0, 8) }];
+    }
     if (this.roster.isRemoved(this.id.deviceId)) {
       const entry = this.roster.entries.find((e) => this.roster.removalIdsOf(self).includes(toHex(e.id)));
       const signer = entry ? v.facts.get(toHex(entry.id))?.signer : undefined;
@@ -1717,6 +1739,67 @@ export class MeshService {
       out.push({ key, kind: e.kind === 'add' ? 'added' : 'removed', device, name: v.devices.get(device)?.name ?? device.slice(0, 8), by: f.signer, byName: v.devices.get(f.signer)?.name ?? f.signer.slice(0, 8) });
     }
     return out;
+  }
+  /**
+   * A removed device is handed, by the relay's refusal, the statement that removed it. It is NEVER taken on the relay's word: the statement must be a removal of THIS device, for this set, signed by
+   * a device this device's own roster still lists as a member (the key it already trusts), and the signature must verify over exactly those fields. A forged or cut-down statement fails the check
+   * and changes nothing (the relay's refusal then stays what it was: a named "refused while listed"). Nothing newer than the removal is in it, so this learns nothing else.
+   */
+  private async takeRemovalStatement(st: unknown): Promise<void> {
+    if (this.#removed || !this.#k.setId) return;
+    try {
+      const m = st as { entry?: unknown; signer?: unknown; seen?: unknown; at?: unknown; sig?: unknown };
+      const hex = (x: unknown, n: number): x is string => typeof x === 'string' && new RegExp(`^[0-9a-f]{${n}}$`).test(x);
+      if (!hex(m.entry, 64) || !hex(m.signer, 32) || !hex(m.sig, 128) || !Array.isArray(m.seen) || m.seen.length < 1 || m.seen.length > 64 || !m.seen.every((x) => hex(x, 64)) || !Number.isSafeInteger(m.at)) return;
+      const signKey = this.roster.signKeyFor(Buffer.from(m.signer, 'hex'));
+      if (!signKey || m.signer === toHex(this.id.deviceId)) return; // a signer this device does not trust, or itself (it would already know)
+      const msg = rosterStatementMessage({ kind: 'remove', room: this.#k.setId, signer: Buffer.from(m.signer, 'hex'), target: this.id.deviceId, targetKey: null, entry: Buffer.from(m.entry, 'hex'), seen: (m.seen as string[]).map((x) => Buffer.from(x, 'hex')), at: m.at as number });
+      if (!verifySig(signKey, msg, Buffer.from(m.sig, 'hex'))) { this.o.log('removal-statement-not-believed'); return; }
+      this.#removedBy = m.signer;
+      this.#removed = true;
+      this.#relayRefusesMe = false; // it is known now, not a refusal it keeps retrying
+      this.#link?.stop();
+      await writeFileDurable(path.join(this.dir, 'removal.json'), Buffer.from(JSON.stringify({ by: m.signer, entry: m.entry })), 0o600);
+      this.o.log('removed-statement-verified');
+    } catch (cause) { reportFailure({ what: 'check the statement that this device was removed (it is not believed)', cause, where: 'mesh.service' }); }
+  }
+  /** The device was refused by the relay while its own list shows it: connect again at once and wait a moment for the statement of its removal (used when a person tries to join another set). */
+  private async learnRemoval(ms: number): Promise<void> {
+    this.#relay?.retryNow();
+    const t0 = Date.now();
+    while (!this.#removed && Date.now() - t0 < ms) await new Promise((r) => setTimeout(r, 50));
+  }
+  /**
+   * A device that KNOWS it was removed (a checked statement, a removal in its own log, or the relay no longer listing it) is "not in any set" for pairing: its old keys are dropped, it gets a NEW identity (the old
+   * key stays removed for ever and can never come back), the old device list is put away, and it joins the ordinary way, as a new member that a device of the set confirms. What it holds stays: the chat
+   * store, the copy of each chat and the chat files are not touched. ONE commit point: the key file (new identity, no set); everything after it is cleanup that runs again after a kill (start()).
+   */
+  async forgetRemovedSet(): Promise<void> {
+    if (!this.removedHere() || !this.#k.setId) throw new Error('this device was not removed');
+    this.#switching = true; this.#stopped = true;
+    await this.shutdownLive();
+    const old = toHex(this.#k.setId);
+    this.#k = await this.keys.update((k) => { k.identity = generateIdentity(); k.setId = null; k.secrets = new Map(); k.stmts = new Map(); });
+    await this.finishForget(old);
+    this.#removedBy = null;
+    await this.restartLive();
+    this.o.log('left-removed-set', { was: old.slice(0, 8) });
+  }
+  /** After the commit of forgetRemovedSet (and at start): put the old device list away, drop what only meant something in the old set. Safe to run again. */
+  private async finishForget(oldHex: string | null): Promise<void> {
+    const live = path.join(this.dir, 'roster.log');
+    if (await readFileIfExists(live)) {
+      const r = new RosterStore(this.dir, this.o.now);
+      await r.load();
+      const id = oldHex ?? (r.size > 0 ? toHex(setIdFor(asMap(r.entries[0].body, 'add').signKey as Buffer)) : 'unknown');
+      const arch = path.join(this.dir, 'sets', id);
+      await ensureDir(arch);
+      await fs.promises.rename(live, path.join(arch, 'roster.log'));
+      await syncDir(this.dir);
+    }
+    for (const f of ['link-state.bin', 'relay-sync.json', 'removal.json', 'reissue-removals.json', 'moves.json']) await fs.promises.rm(path.join(this.dir, f), { force: true });
+    // WHY the version-id base is forgotten: chats copied from now on take their ids from the set this device joins next, which can be another set
+    await fs.promises.rm(path.join(this.dir, 'feed', 'base-set-id'), { force: true });
   }
   /** True when this device has been removed from its set: the signed roster says so, or the relay no longer lists it. The Devices screen then shows the not-paired view. */
   removedHere(): boolean { return this.#removed || this.roster.isRemoved(this.id.deviceId); }

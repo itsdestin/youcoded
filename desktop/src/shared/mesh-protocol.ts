@@ -184,6 +184,8 @@ export function isCount(v: unknown, max = Number.MAX_SAFE_INTEGER): v is number 
 // ---- Fill state (T7: "Relay full" wording is the app's; the relay only reports the state) ----
 export type MeshFill = "ok" | "nearly-full" | "full";
 // `holding` is the per-set relay on/off switch: false means the relay refuses NEW holds for this set (see relay-room.ts `holding`).
+/** The signed statement that removed a device (kind "remove" of auth.ts rosterStatementMessage), as its signer put it. Hex strings. */
+export interface MeshRemovalStatement { entry: string; signer: string; seen: string[]; at: number; sig: string }
 export interface MeshUsage { bytes: number; cap: number; fill: MeshFill; paired: boolean; holding: boolean }
 
 // ---- Messages. Client to relay (every one is a binary message: header JSON + optional payload). ----
@@ -216,7 +218,7 @@ export type MeshClientMessage =
 // Relay to client.
 export type MeshServerMessage =
   | { op: "challenge"; aud: string; nonce: string; v: number; min: number }
-  | { op: "auth-result"; r: "ok" | "not-on-roster" | "bad-signature" | "stale-challenge" | "bad-request" | "removed" | "rate-limited"; created?: boolean; usage?: MeshUsage; devices?: string[]; id?: string }
+  | { op: "auth-result"; r: "ok" | "not-on-roster" | "bad-signature" | "stale-challenge" | "bad-request" | "removed" | "rate-limited"; created?: boolean; usage?: MeshUsage; devices?: string[]; id?: string; /** Only with r "removed", only to the removed device: the signed statement that removed it (the signer's own signature, checkable with keys the device already holds). */ removal?: MeshRemovalStatement }
   | { op: "version-refused"; min: number; max: number }
   | { op: "stored"; id?: string; g: string; seq: number; fill: MeshFill }
   | { op: "duplicate"; id?: string; g: string; n: number }

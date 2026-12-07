@@ -34,6 +34,10 @@ export class FakeRelay {
   connects = 0;
   /** Meeting points opened by a member (id -> sockets). */
   readonly meetings = new Map<string, { ticket: string; host: WebSocket | null; guest: WebSocket | null; gens: number }>();
+  /** The signed statement of each removal, by room and device (what the real relay keeps in `rremovals`). */
+  readonly removals = new Map<string, { entry: string; signer: string; seen: string[]; at: number; sig: string }>();
+  /** Test knob: what a refused removed device is told: the true statement, nothing, a forged signature, or a truncated ancestry. */
+  removalMode: 'honest' | 'withhold' | 'forge' | 'truncate' = 'honest';
   /** Test knob: refuse the next N authentications with close 4002 (a device the relay has not been told about yet). */
   failAuth = 0;
   /** Test knob: the host name the relay claims in its challenge (to prove the client refuses a mismatch). */
@@ -137,7 +141,17 @@ export class FakeRelay {
         if (setIdFor(key).toString('hex') === c.room && deviceIdFor(key).toString('hex') === h.dev) room.roster.set(h.dev, { signKey: key, removed: false });
       }
       const row = room.roster.get(h.dev);
-      if (row?.removed) { this.send(c, { op: 'auth-result', r: 'removed' }); return c.ws.close(CLOSE_DEVICE_REMOVED, 'removed'); }
+      if (row?.removed) {
+        // as the real relay: only a device that proves its key learns anything, and then only the signed statement of its removal (never anything newer)
+        const proof = c.verifier.verify({ room: Buffer.from(c.room, 'hex'), nonce: Buffer.from(c.nonceHex, 'hex'), dev: Buffer.from(h.dev, 'hex'), sig: Buffer.from(h.sig, 'hex') });
+        if (!proof.ok) return c.ws.close(CLOSE_AUTH_FAILED, 'refused');
+        const st = this.removals.get(`${c.room}:${h.dev}`);
+        let removal: Record<string, unknown> | undefined = st && this.removalMode !== 'withhold' ? { ...st } : undefined;
+        if (removal && this.removalMode === 'forge') removal = { ...removal, sig: (removal.sig as string).replace(/^./, (x) => (x === '0' ? '1' : '0')) };
+        if (removal && this.removalMode === 'truncate') removal = { ...removal, seen: (removal.seen as string[]).slice(0, -1).length ? (removal.seen as string[]).slice(0, -1) : ['00'.repeat(32)] };
+        this.send(c, { op: 'auth-result', r: 'removed', ...(removal ? { removal } : {}) });
+        return c.ws.close(CLOSE_DEVICE_REMOVED, 'removed');
+      }
       const v = c.verifier.verify({ room: Buffer.from(c.room, 'hex'), nonce: Buffer.from(c.nonceHex, 'hex'), dev: Buffer.from(h.dev, 'hex'), sig: Buffer.from(h.sig, 'hex') });
       if (!v.ok) return c.ws.close(CLOSE_AUTH_FAILED, 'refused');
       c.dev = h.dev;
@@ -227,6 +241,7 @@ export class FakeRelay {
         const t = room.roster.get(h.target);
         if (!t || t.removed) return this.send(c, { op: 'refused', ...id, reason: 'not-found' });
         t.removed = true;
+        this.removals.set(`${c.room}:${h.target}`, { entry: h.entry, signer: h.signer, seen: h.seen, at: h.at, sig: h.sig });
         accept();
         for (const o of this.conns) if (o.dev === h.target) o.ws.close(CLOSE_DEVICE_REMOVED, 'device removed');
         return this.send(c, { op: 'ok', ...id });

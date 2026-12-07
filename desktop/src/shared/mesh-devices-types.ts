@@ -40,7 +40,7 @@ export interface MeshFailure {
     | 'relay-not-ready'   // the relay is not connected right now
     | 'joining-another'   // this device is joining another set and cannot also take a join in
     | 'hosting-invite'    // this device has an open invitation and cannot also join
-    | 'removed-device'    // this device was removed from its own set
+    | 'removed-device'    // this device may have been removed from its own set and cannot confirm it (a device that knows it was removed simply joins as a new member)
     | 'bad-code'          // the typed code is not 19 letters and digits
     | 'wrong-code'        // the other device did not accept the code ('rejected')
     | 'code-closed'       // the other device closed it ('closed': used up, timed out or too many wrong tries)

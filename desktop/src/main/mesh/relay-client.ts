@@ -92,6 +92,12 @@ export class RelayClient extends EventEmitter {
   readonly #room: string;
   readonly #host: string;
   readonly #o: RelayClientOptions;
+  /** Connect again right now instead of waiting out the back-off (a device that wants to find out at once whether it was removed). */
+  retryNow(): void {
+    if (this.#state !== 'backoff') return;
+    if (this.#timer) { clearTimeout(this.#timer); this.#timer = null; }
+    this.connect();
+  }
   /** Result of the most recent sign-in, for diagnostics ("not-on-roster" while a pairing finishes, and so on). */
   lastAuthResult = '';
   /** The relay's per-set holding switch as last told (sign-in answer, a `holding-changed` push, our own change or a refused hold). null until the relay has said. */
@@ -223,7 +229,11 @@ export class RelayClient extends EventEmitter {
         this.#stable = setTimeout(() => { this.#attempt = 0; }, this.#o.stableReadyMs ?? STABLE_READY_MS);
         this.#stable.unref?.();
         this.setState('ready'); this.log('ready'); this.emit('ready', { created: h.created === true, devices: h.devices ?? [] }); }
-      else this.log('auth-refused', { result: h.r });
+      else {
+        this.log('auth-refused', { result: h.r });
+        // WHY only handed on, never acted on here: a removed device is sent the signed statement that removed it, and it is the SERVICE that checks the signer's signature against keys it already trusts
+        if (h.r === 'removed' && h.removal) this.emit('removal-statement', h.removal);
+      }
       return;
     }
     if (h.id && this.#pending.has(h.id)) {
