@@ -29,7 +29,6 @@ function meshVariant(v: string | null): MeshState {
     case 'one': return base([DESKTOP]);
     case 'unpaired': return base([], { inSet: false });
     case 'add-waiting': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('waiting') });
-    case 'add-expired': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('closed', { expiresAtMs: NOW - 60_000 }) });
     case 'asking': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('asking', { who: { name: 'Phone', platform: 'android' }, number: '47 29' }) });
     case 'asking-combine': return base([DESKTOP, LAPTOP, HOME], { hosting: hosting('asking', { who: { name: 'Phone', platform: 'android' }, number: '47 29', combine: { ...combine, together: [{ name: 'Phone' }, { name: 'Laptop' }, { name: 'Home server' }] } }) });
     case 'host-added': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('added', { who: { name: 'Phone', platform: 'android' } }) });

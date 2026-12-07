@@ -131,6 +131,29 @@ describe('adding a device', () => {
     t += 6 * 60_000;
     expect((await A.ui.state()).hosting!.stage).toBe('closed');
   });
+  it('a code that ran out is replaced by opening again: the new code works, the old one is dead', async () => {
+    // Destin, devices built-screens deck, R-3, 2026-12-07: the screen renews an expired code by calling addOpen again.
+    let t = Date.now();
+    relay = await new FakeRelay().ready();
+    const A = await mk('Alpha', () => t);
+    await A.svc.createSet();
+    await until(() => A.svc.status().relay === 'ready', 'relay');
+    await A.ui.addOpen();
+    const oldCode = (await A.ui.state()).hosting!.code;
+    t += 6 * 60_000;
+    expect((await A.ui.state()).hosting!.stage).toBe('closed');
+    expect((await A.ui.addOpen()).ok).toBe(true);
+    const h = (await A.ui.state()).hosting!;
+    expect(h.stage).toBe('waiting');
+    expect(h.code).not.toBe(oldCode);
+    expect(h.expiresAtMs - t).toBeGreaterThan(4 * 60_000);
+    // the old code reaches no one: a device typing it is refused, and the new code still waits
+    const B = await mk('Bravo');
+    // the relay no longer knows the old meeting, so the joiner is refused at once (a named failure, never a half-open pairing)
+    expect(await B.ui.join(oldCode)).toEqual({ ok: false, failure: { reason: 'error' } });
+    expect((await B.ui.state()).joining).toBeNull();
+    expect((await A.ui.state()).hosting!.stage).toBe('waiting');
+  });
   it('names why it cannot make a code: not in a set, relay not connected', async () => {
     relay = await new FakeRelay().ready();
     const B = await mk('Bravo');

@@ -109,7 +109,7 @@ describe('the list (plain rows)', () => {
   it('one device: only "This device" and the Add button; no other-devices heading', async () => {
     current = state([DESKTOP]);
     await openDevices();
-    expect(screen.queryByText('Your other devices')).toBeNull();
+    expect(screen.queryByText('Paired devices')).toBeNull();
     expect(screen.getByRole('button', { name: 'Add a device' })).toBeInTheDocument();
   });
   it('a device in no set can only join', async () => {
@@ -127,16 +127,39 @@ describe('Add a device (code and QR together)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add a device' }));
     expect(await screen.findByText(CODE)).toBeInTheDocument();
     expect(names()).toContain('addOpen');
-    expect(screen.getByText(/stops working in \d+ minutes?\./)).toBeInTheDocument();
+    expect(screen.getByText(/A new code appears in \d+ minutes?\./)).toBeInTheDocument();
     expect(document.querySelector('svg[viewBox]')).not.toBeNull(); // the QR
   });
-  it('an expired code says so and offers a new one (which closes the old and opens another)', async () => {
-    current = state([DESKTOP, PHONE], { hosting: { stage: 'closed', code: CODE, expiresAtMs: NOW - 1000 } });
+  it('a code that ran out is replaced on its own: no "stopped working", no button, the old one closed and a new one opened', async () => {
+    // Destin, devices built-screens deck, R-3, 2026-12-07
+    current = state([DESKTOP, PHONE], { hosting: { stage: 'waiting', code: CODE, expiresAtMs: NOW + 4 * 60_000 } });
     await openDevices();
     fireEvent.click(screen.getByRole('button', { name: 'Add a device' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Get a new code' }));
-    await waitFor(() => expect(names().filter((n) => n === 'addOpen')).toHaveLength(2));
-    expect(names()).toContain('addClose');
+    expect(await screen.findByText(CODE)).toBeInTheDocument();
+    const NEW = 'ABCD-EFGH-JKLM-NPQR-STU';
+    // the engine's clock reaches the end: it reports 'closed'; the next addOpen yields a fresh code
+    answers.addOpen = ok;
+    const before = names().filter((n) => n === 'addOpen').length;
+    const open = bridge.addOpen;
+    bridge.addOpen = async () => { current = state([DESKTOP, PHONE], { hosting: { stage: 'waiting', code: NEW, expiresAtMs: NOW + 9 * 60_000 } }); return open(); };
+    current = state([DESKTOP, PHONE], { hosting: { stage: 'closed', code: '', expiresAtMs: NOW - 1000 } });
+    expect(await screen.findByText(NEW)).toBeInTheDocument();
+    bridge.addOpen = open;
+    expect(names().filter((n) => n === 'addOpen')).toHaveLength(before + 1);
+    expect(screen.queryByText(/stopped working/)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Get a new code' })).toBeNull();
+    expect(document.querySelector('svg[viewBox]')).not.toBeNull();
+  });
+  it('a failure while making the next code is shown with Try again, and nothing retries by itself', async () => {
+    current = state([DESKTOP, PHONE], { hosting: { stage: 'closed', code: '', expiresAtMs: NOW - 1000 } });
+    await openDevices();
+    answers.addOpen = { ok: false, failure: { reason: 'relay-not-ready' } };
+    fireEvent.click(screen.getByRole('button', { name: 'Add a device' }));
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    const n = names().filter((x) => x === 'addOpen').length;
+    // settle: one full 1.5 s poll passes and nothing more must have happened (a negative check)
+    await new Promise((r) => setTimeout(r, 1700));
+    expect(names().filter((x) => x === 'addOpen')).toHaveLength(n);
   });
   it('a failure to make a code is named and offers Try again', async () => {
     answers.addOpen = { ok: false, failure: { reason: 'relay-not-ready' } };
@@ -163,6 +186,7 @@ describe('Join your devices', () => {
   it('a device that already has companions types the code and joins; its one confirmation is the combine question', async () => {
     current = state([DESKTOP, PHONE]);
     await openDevices();
+    expect(screen.getByText('Paired devices')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Join another set of devices' }));
     fireEvent.change(await screen.findByLabelText('Code'), { target: { value: CODE } });
     fireEvent.click(screen.getByRole('button', { name: 'Join' }));
@@ -220,10 +244,7 @@ describe('Join your devices', () => {
     expect(screen.getByText('212 chats, 4 projects')).toBeInTheDocument();
     expect(screen.getByText('630 chats, 9 projects')).toBeInTheDocument();
     expect(screen.getByText(/Nothing is deleted/)).toBeInTheDocument();
-    expect(screen.getByText(/shows once/)).toBeInTheDocument();
-    expect(screen.getByText(/keeps both versions/)).toBeInTheDocument();
-    expect(screen.getByText(/keeps both copies/)).toBeInTheDocument();
-    expect(screen.getByText('Together: Desktop, Laptop and this device.')).toBeInTheDocument();
+    expect(screen.queryByText(/Together:|shows once|keeps both/)).toBeNull(); // Destin, devices built-screens deck, R-6, 2026-12-07
     fireEvent.click(screen.getByRole('button', { name: 'Combine everything' }));
     await waitFor(() => expect(calls).toContainEqual(['joinDecide', true, '47 29'])); // ONE tap, naming the number shown
     expect(screen.queryByText(/Confirm it is you/)).toBeNull();
@@ -257,7 +278,6 @@ describe('the device that is asked "Add this device?"', () => {
     await openDevices();
     fireEvent.click(screen.getByRole('button', { name: 'Add this device' }));
     expect(await screen.findByText('630 chats, 9 projects')).toBeInTheDocument();
-    expect(screen.getByText('Together: Tablet, Slate and this device.')).toBeInTheDocument();
     expect(calls).not.toContainEqual(['addDecide', true, { id: 'q1', number: '47 29' }]);
     fireEvent.click(screen.getByRole('button', { name: 'Combine everything' }));
     await waitFor(() => expect(calls).toContainEqual(['addDecide', true, { id: 'q1', number: '47 29' }]));

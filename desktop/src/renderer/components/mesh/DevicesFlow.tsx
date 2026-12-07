@@ -166,10 +166,30 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
 
   const hosting = s?.hosting ?? null;
   const joining = s?.joining ?? null;
+  // Destin, devices built-screens deck, R-3, 2026-12-07: when the shown code's time runs out the engine reports stage 'closed'; this makes the next code at once.
+  // WHY the engine's addOpen is enough: it shuts the old meeting before opening the new one (service.openPairingViaRelay), so only one code is ever valid.
+  // WHY only while the Add screen is showing: the effect below needs `open`, view 'add' and a visible window; no background loop exists. A failure stops it (no retry loop): the person presses Try again.
+  const renewing = useRef(false);
+  const stillOnAdd = useRef(false);
+  stillOnAdd.current = open && view === 'add';
+  const renewCode = async () => {
+    if (renewing.current) return;
+    renewing.current = true;
+    try {
+      const r = await run(() => b!.addOpen());
+      // The person left the Add screen while the new code was being made: close it again so no code stays open with nothing showing it.
+      if (r && r.ok && !stillOnAdd.current) void b?.addClose();
+    } finally { renewing.current = false; }
+  };
+  const expiredHere = open && view === 'add' && hosting?.stage === 'closed' && !failure && !busy;
+  useEffect(() => {
+    if (!expiredHere || (typeof document !== 'undefined' && document.hidden)) return;
+    void renewCode();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- renewCode is rebuilt each render; the guard is `renewing`, the trigger is the stage turning 'closed'
+  }, [expiredHere, s]);
   const now = Date.now();
   const reportBox = <BugReportPopup open={report} onClose={() => setReport(false)} context={{ surface: 'Devices' }} />;
   const nameOfWho = hosting?.who?.name ?? 'The new device';
-  const together = (c: { together: Array<{ name: string }> } | undefined) => (c?.together ?? []).map((d) => d.name);
 
   // ---- which screen: what the engine says is happening wins over the person's place in the list
   let title: string = W.listTitle;
@@ -190,7 +210,7 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
     } else if (joining.stage === 'done') {
       body = <OneJobCard actions={<Button onClick={() => { void b?.joinCancel().then(() => { setNote(W.joinedNote); setView('list'); return refresh(); }); }}>{W.done}</Button>}><OneJobText><p>{W.joinedNote}</p></OneJobText></OneJobCard>;
     } else if (joining.stage === 'combine' && joining.combine) {
-      body = <CountsBody mine={joining.combine.mine} theirs={joining.combine.theirs} together={together(joining.combine)} busy={busy}
+      body = <CountsBody mine={joining.combine.mine} theirs={joining.combine.theirs} busy={busy}
         onYes={() => void doCombine()} onCancel={() => void run(() => Promise.resolve(b!.joinDecide(false)))} />;
     } else {
       body = <NumberWaitBody number={joining.number ?? null} onCancel={joining.stage === 'adding' ? undefined : () => void toList()} waiting={joining.stage === 'connecting' ? W.connecting : joining.stage === 'adding' ? W.finishing : W.waitUnder} />;
@@ -199,7 +219,7 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
     // A device typed this device's code.
     if (hosting.stage === 'asking' && hostStep === 'counts' && hosting.combine) {
       title = W.combineTitle;
-      body = <CountsBody mine={hosting.combine.mine} theirs={hosting.combine.theirs} together={together(hosting.combine)} busy={busy}
+      body = <CountsBody mine={hosting.combine.mine} theirs={hosting.combine.theirs} busy={busy}
         onYes={() => void doAdd()} onCancel={() => void run(() => b!.addDecide(false))} />;
     } else if (hosting.stage === 'asking') {
       title = W.askTitle; size = 'prompt';
@@ -223,7 +243,9 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
   } else if (view === 'add') {
     title = W.addTitle; // WHY no back arrow: the chosen Add-a-device drawing has none; the ✕ closes the popup and the open code with it
     body = hosting
-      ? <AddDeviceBody hosting={hosting} now={now} onNewCode={() => void run(async () => { await b!.addClose(); return b!.addOpen(); })} />
+      ? (hosting.stage === 'closed' && failure
+        ? <FailureNotice failure={failure} onReport={() => setReport(true)} onRetry={() => void renewCode()} />
+        : <AddDeviceBody hosting={hosting} now={now} />)
       : failure ? <FailureNotice failure={failure} onReport={() => setReport(true)} onRetry={() => void openAdd()} /> : <OneJobText><p>{W.addOpening}…</p></OneJobText>;
   } else if (view === 'join-scan') {
     title = W.joinTitle; onBack = () => setView('list');
@@ -234,7 +256,7 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
   } else {
     // the list
     footer = s.inSet
-      ? <div className="space-y-2"><Button className="w-full" onClick={() => void openAdd()}>{W.addDevice}</Button><Button variant="ghost" className="w-full" onClick={openJoin}>{W.joinOther}</Button></div>
+      ? <div className="space-y-2">{/* Destin, devices built-screens deck, R-2, 2026-12-07: Join is a real outlined button under the filled Add (the same pair Backup & sync uses), not a link-looking ghost. */}<Button className="w-full" onClick={() => void openAdd()}>{W.addDevice}</Button><Button variant="secondary" className="w-full" onClick={openJoin}>{W.joinOther}</Button></div>
       : <Button className="w-full" onClick={openJoin}>{W.listJoin}</Button>;
     body = (
       <div className="space-y-3">

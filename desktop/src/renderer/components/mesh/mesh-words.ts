@@ -44,12 +44,6 @@ function joinNames(names: string[]): string {
   return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
 
-/** "Desktop, Laptop and this device". */
-function listNames(names: string[], last = 'this device'): string {
-  const all = [...names, last];
-  return all.length === 1 ? all[0] : `${all.slice(0, -1).join(', ')} and ${all[all.length - 1]}`;
-}
-
 export const W = {
   rowTitle: 'Devices',
   rowNone: 'Not paired with other devices yet',
@@ -58,7 +52,8 @@ export const W = {
 
   listTitle: 'Devices',
   thisDevice: 'This device',
-  otherDevices: 'Your other devices',
+  // Destin, devices built-screens deck, R-2, 2026-12-07: the group is called "Paired devices".
+  otherDevices: 'Paired devices',
   online: 'Online',
   offline: 'Offline',
   lastOn: (ago: string) => `Last on ${ago}`,
@@ -74,9 +69,9 @@ export const W = {
   addTitle: 'Add a device',
   addHow: 'On the new device, open YouCoded, go to Settings, then Devices, then Join. Scan this code.',
   addTypeLabel: 'Or type this code on the new device',
-  addExpires: (minutes: number) => (minutes <= 1 ? 'This code stops working in under a minute.' : `This code stops working in ${minutes} minutes.`),
-  addExpired: 'This code stopped working.',
-  addNewCode: 'Get a new code',
+  // Destin, devices built-screens deck, R-3, 2026-12-07: a code that runs out is replaced on its own, so the one quiet line says when the code changes (no "stopped working" state).
+  addExpires: (minutes: number) => (minutes <= 1 ? 'A new code appears in under a minute.' : `A new code appears in ${minutes} minutes.`),
+  addRenewing: 'a new code',
   addOpening: 'Making a code',
 
   joinTitle: 'Join your devices',
@@ -105,10 +100,7 @@ export const W = {
   combineIntro: 'Both sides already hold chats and projects. Combining puts them together. Nothing is deleted.',
   combineThis: 'This device',
   combineOthers: 'Other devices',
-  combineSame: 'A chat on both shows once.',
-  combineDiffer: 'A chat that differs keeps both versions.',
-  combineProjects: 'Projects with the same name combine. A file that differs keeps both copies.',
-  combineTogether: (names: string[]) => `Together: ${listNames(names)}.`,
+  // Destin, devices built-screens deck, R-6, 2026-12-07: the lines under the two groups ("A chat on both shows once...", "Together: ...") are gone.
   combineYes: 'Combine everything',
 
   // C-7, owner note: tighter

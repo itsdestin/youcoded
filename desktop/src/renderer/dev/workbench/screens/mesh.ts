@@ -22,9 +22,8 @@ export const MESH: readonly ScreenEntry[] = [
   ...dlg('list-several', params('several')),
   ...dlg('list-one', params('one')),
   ...dlg('list-unpaired', params('unpaired')),
-  // C-2: Add a device (stacked), and the code that ran out
+  // C-2: Add a device (stacked). Destin, devices built-screens deck, R-3, 2026-12-07: a code that runs out is replaced on its own, so there is no picture of an expired one.
   ...dlg('add', { ...params('add-waiting'), open: [ADD] }),
-  ...dlg('add-expired', { ...params('add-expired'), open: [ADD] }),
   // C-3: Join (scan with a link to type). A computer with no camera opens the typing screen directly: it looks the same as #join-type (the back arrow then returns to the list), so it has no picture of its own (tests/mesh-devices-screens.test.tsx covers it).
   ...dlg('join-scan', { ...params('list', { camera: 'fake' }), open: [JOIN] }),
   ...dlg('join-type', { ...params('list', { camera: 'fake' }), open: [JOIN, 'Type a code instead'] }),

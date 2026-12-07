@@ -8,7 +8,7 @@
 // Reference surfaces: Remote access's paired-phones list (the rows), Backup & sync's Remove backup popup (the remove popup), and the
 // one-job popup card (OneJobCard) every small popup in the app uses.
 import { QRCodeSVG } from 'qrcode.react';
-import { Button, Checkbox, ErrorState, OneJobCard, OneJobText, SectionLabel, SettingRow, TextInput } from '../ui';
+import { Button, Checkbox, ErrorState, LoadingState, OneJobCard, OneJobText, SectionLabel, SettingRow, TextInput } from '../ui';
 import { CARD_LEVEL_1 } from '../ui';
 import type { MeshDeviceRow, MeshFailure, MeshHoldings, MeshHosting, MeshRemovePreview, MeshStaleOffer } from '../../../shared/mesh-devices-types';
 import { agoText, failureWords, holdingsText, kindLabel, W } from './mesh-words';
@@ -49,23 +49,23 @@ export function DeviceListBody({ devices, now, onRemove, inSet }: { devices: Mes
 
 // ── C-2: Add a device, code and QR together ───────────────────────────────────────
 
-export function AddDeviceBody({ hosting, now, onNewCode }: { hosting: Pick<MeshHosting, 'code' | 'expiresAtMs' | 'stage'>; now: number; onNewCode: () => void }) {
-  const expired = hosting.stage === 'closed';
+// Destin, devices built-screens deck, R-3, 2026-12-07: no "This code stopped working" state and no Get-a-new-code button. DevicesFlow makes the next code on its
+// own when the engine says the time ran out (stage 'closed'); until it arrives this draws the SAME card with a spinner where the QR and code go, so nothing jumps.
+export function AddDeviceBody({ hosting, now }: { hosting: Pick<MeshHosting, 'code' | 'expiresAtMs' | 'stage'>; now: number }) {
+  const renewing = hosting.stage === 'closed';
   const minutes = Math.max(1, Math.ceil((hosting.expiresAtMs - now) / 60_000));
   return (
     <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
       <OneJobText><p>{W.addHow}</p></OneJobText>
-      {/* WHY dimmed once expired: the picture stays so the screen does not jump, but it no longer looks usable. */}
-      <div className={expired ? 'opacity-30' : ''} aria-hidden={expired}>
-        <div className="flex justify-center bg-white rounded-lg p-3 w-fit mx-auto"><QRCodeSVG value={expired ? 'expired' : `youcoded-pair:${hosting.code}`} size={150} /></div>
-      </div>
+      {/* WHY fixed heights while renewing: the QR picture is 150px plus its 12px padding each side, and the code box is one line; the spinner fills the same space. */}
+      {renewing
+        ? <div className="flex items-center justify-center" style={{ height: 174 }}><LoadingState variant="inline" verb="Making" what={W.addRenewing} /></div>
+        : <div className="flex justify-center bg-white rounded-lg p-3 w-fit mx-auto"><QRCodeSVG value={`youcoded-pair:${hosting.code}`} size={150} /></div>}
       <div className="space-y-1.5">
         <p className="text-xs text-fg-2">{W.addTypeLabel}</p>
-        <div className={`bg-inset border border-edge-dim rounded-lg px-3 py-2 text-center font-mono text-sm tracking-wider text-fg select-all ${expired ? 'opacity-40' : ''}`}>{expired ? '----' : hosting.code}</div>
+        <div className="bg-inset border border-edge-dim rounded-lg px-3 py-2 text-center font-mono text-sm tracking-wider text-fg select-all">{renewing ? '\u00a0' : hosting.code}</div>
       </div>
-      {expired
-        ? <><p className="text-3xs text-fg-muted text-center">{W.addExpired}</p><Button className="w-full" onClick={onNewCode}>{W.addNewCode}</Button></>
-        : <p className="text-3xs text-fg-muted text-center">{W.addExpires(minutes)}</p>}
+      <p className="text-3xs text-fg-muted text-center">{renewing ? '\u00a0' : W.addExpires(minutes)}</p>
     </div>
   );
 }
@@ -120,7 +120,7 @@ export function NumberWaitBody({ number, onCancel, waiting }: { number: string |
 
 // ── B-5: what each side holds ─────────────────────────────────────────────────────
 
-export function CountsBody({ mine, theirs, together, onYes, onCancel, busy }: { mine: MeshHoldings | null; theirs: NonNullable<MeshHosting['combine']>['theirs']; together: string[]; onYes: () => void; onCancel: () => void; busy: boolean }) {
+export function CountsBody({ mine, theirs, onYes, onCancel, busy }: { mine: MeshHoldings | null; theirs: NonNullable<MeshHosting['combine']>['theirs']; onYes: () => void; onCancel: () => void; busy: boolean }) {
   return (
     <OneJobCard actions={<><Button onClick={onYes} disabled={busy}>{W.combineYes}</Button><Button variant="secondary" onClick={onCancel} disabled={busy}>{W.cancel}</Button></>}>
       <OneJobText><p>{W.combineIntro}</p></OneJobText>
@@ -128,12 +128,7 @@ export function CountsBody({ mine, theirs, together, onYes, onCancel, busy }: { 
         <SettingRow variant="item" title={W.combineThis} value={holdingsText(mine)} />
         <SettingRow variant="item" title={W.combineOthers} value={holdingsText(theirs)} />
       </div>
-      <OneJobText>
-        <p>{W.combineSame}</p>
-        <p>{W.combineDiffer}</p>
-        <p>{W.combineProjects}</p>
-      </OneJobText>
-      <OneJobText under><p>{W.combineTogether(together)}</p></OneJobText>
+      {/* WHY nothing below the groups (Destin, devices built-screens deck, R-6, 2026-12-07): the how-it-merges lines and "Together: ..." are removed; behaviour is unchanged. */}
     </OneJobCard>
   );
 }
