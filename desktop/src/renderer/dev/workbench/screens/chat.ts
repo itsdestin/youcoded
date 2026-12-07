@@ -78,9 +78,12 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/sessions#cards-a', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', phoneCards: 'a' }, newIn: 'after' as const, sameAs: { name: 'chat/sessions#menu-tiles', why: 'option a is the default look, shown as its own deck option' } },
   { ...chat('chat/sessions#cards-b', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', phoneCards: 'b' }, newIn: 'after' as const },
   { ...chat('chat/sessions#cards-c', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', phoneCards: 'c' }, newIn: 'after' as const },
-  { ...chat('chat/sessions#places-a', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', phonePlaces: 'a' }, newIn: 'after' as const, sameAs: { name: 'chat/sessions#menu-tiles', why: 'option a is the default look, shown as its own deck option' } },
-  { ...chat('chat/sessions#places-b', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', phonePlaces: 'b' }, newIn: 'after' as const },
-  { ...chat('chat/sessions#places-c', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', phonePlaces: 'c' }, newIn: 'after' as const },
+  // N-3 round 2 (Destin: "this is also a bad review surface because it only shows \"active\" sessions and no resumable
+  // sessions. i also dont know what's behind the 3-dot menu"): each look scrolled down to Previous sessions (behind ⋯ is the chat/tags popup).
+  ...(['a', 'b', 'c'] as const).map((l) => ({ ...chat(`chat/sessions#cards-${l}-previous`, 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', phoneCards: l }, open: [{ do: 'scroll', dir: 'down', times: 5 }], newIn: 'after' as const })),
+  // The phone bar's ☰ against the chat's name: the two alignments on the deck (phone-menu-options.ts PHONE_BAR).
+  { ...chat('chat#phone-bar-top', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android', phoneBar: 'top' }, newIn: 'after' as const, sameAs: { name: 'chat#phone', why: 'top is the default alignment, shown as its own deck option' } },
+  { ...chat('chat#phone-bar-center', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android', phoneBar: 'center' }, newIn: 'after' as const },
   // The phone menu with New session pressed: the form alone, no search or New session button over it.
   { ...chat('chat/sessions#menu-new', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, open: ['+ New session'], newIn: 'after' as const, escapeStepsBack: 'Back on the form returns to the session list (Destin, 2026-12-07: back gestures should step back)' },
   // A past chat opened from the phone menu to read; sending continues it (components/PastChatReader.tsx).

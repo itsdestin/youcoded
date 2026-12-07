@@ -17,7 +17,9 @@
 import { useSyncExternalStore } from 'react';
 import type { PastSession } from '../../shared/types';
 
-export type PastChat = Pick<PastSession, 'sessionId' | 'name' | 'projectSlug' | 'projectPath' | 'provider'>;
+// lastUsedModel: the status bar shows it before the chat is continued (Destin, 2026-12-07: "model unknown" should
+// "be pre-filled with hte known last model").
+export type PastChat = Pick<PastSession, 'sessionId' | 'name' | 'projectSlug' | 'projectPath' | 'provider' | 'lastUsedModel'>;
 
 const PAST_PREFIX = 'past:';
 /** The renderer-only tab a past chat is read in. */

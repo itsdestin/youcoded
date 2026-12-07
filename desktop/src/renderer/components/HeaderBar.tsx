@@ -21,14 +21,19 @@ import { Tooltip } from './ui';
 import { ON_INSET_CONTROL, HEADER_ICON_BUTTON } from './header/control-states';
 import { FOCUS_RING } from './ui/Button';
 import { PagesButton, PinnedPageButtons } from './pages/PagesButton';
+import { PHONE_BAR } from './header/phone-menu-options';
 
 // Phone bar, the ☰ + name button (Destin, 2026-12-07). Measured at 390px (ui-probe): the Session
 // files / terminal buttons' outer boxes start 6px down the bar. PHONE_MENU_LIFT raises the whole
 // button 4px; PHONE_GLYPH_LIFT raises the ☰ a further 8px, so its top bar is at 6px, level with
 // those boxes; PHONE_TITLE_DROP brings the name's letters down level with that bar.
+// 2026-12-07, second pass (Destin: "this doesnt look aligned at alll"): measured again in the pictures, the
+// name's letter tops sat 1.3px below the ☰'s top bar, so 'top' raises the name by 1. 'center' (the other deck
+// option, phone-menu-options.ts) drops the ☰ 3px and raises the name 3px, so the ☰'s middle bar lines up with
+// the middle of the name's small letters.
 const PHONE_MENU_LIFT = -4;
-const PHONE_GLYPH_LIFT = -8;
-const PHONE_TITLE_DROP = 1;
+const PHONE_GLYPH_LIFT = PHONE_BAR === 'center' ? -5 : -8;
+const PHONE_TITLE_DROP = PHONE_BAR === 'center' ? -2 : 0;
 const PHONE_TITLE_GAP = 0;
 import { ProjectsIcon } from './screen-icons';
 

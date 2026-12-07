@@ -9,10 +9,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, CloseButton, SectionLabel, TextInput, Toggle } from '../ui';
 import type { TagRecord } from '../../../shared/tags';
+import type { PortableModelRef } from '../../../shared/types';
 import { useTagRegistry } from '../../hooks/useTagRegistry';
 import { resolveModelBrand } from '../provider-brand';
 import { PhoneSessionCard, PhoneCardGroup, type PhoneCardActions, type PhoneCardModel } from './phone-session-card';
-import { PHONE_CARDS, PHONE_PLACES } from './phone-menu-options';
+import { PHONE_CARDS } from './phone-menu-options';
 import { CARD_LEVEL_1 } from '../ui/cardLevels';
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
 import { useBackReturn } from '../../hooks/use-esc-close';
@@ -36,59 +37,45 @@ export function matchesScreenQuery(name: string, q: string): boolean {
 }
 
 // ── Leaving the menu for a place ───────────────────────────────────────────
-// D-2 (Destin: "a premium/polished scrolling effect where text/title of menu and the correct page
-// fade in for selected page"). Tapping a place: its name fades in as the menu's title, the place
-// opens UNDER the menu, and the menu fades away over it (220ms) — so the title changes first and
-// the page appears through the fading menu instead of the menu blinking shut.
 // D-2 round 5 (Destin: replace "Chats" with "Youcoded"): the menu is the app's home, so it is named for it.
-const HOME_TITLE = 'YouCoded';
-let title = HOME_TITLE;
-const titleListeners = new Set<() => void>();
-function setTitle(t: string) { title = t; titleListeners.forEach((l) => l()); }
-function subscribeTitle(l: () => void) { titleListeners.add(l); return () => { titleListeners.delete(l); }; }
+// It is never retitled (see leaveMenuTo).
 let closeMenu: (() => void) | null = null;
 let menuBox: HTMLElement | null = null;
-/** Called by a place's tile: retitle, open the place beneath, fade the menu out, then close it. */
 // WHY kept after the menu unmounts: Back from a place reopens the menu (useBackReturn), and by then
 // the menu, and its close function above, are gone.
 let reopenMenu: (() => void) | null = null;
 /** Back from a past chat's tab returns to the menu it was opened from (App). */
 export function reopenPhoneMenu(): void { reopenMenu?.(); }
 let forgetReturn: (() => void) | null = null;
-// WHY three ways to leave (Destin, 2026-12-07: "the settings/pages/etc buttons and fade between pages is very
-// odd"): retitling the menu to "Settings" while the chat list was still on screen named the wrong screen,
-// and the slow fade showed both at once. None of the options retitles. PHONE_PLACES (phone-menu-options.ts):
-//  a — the menu slides away to the left as the place opens under it, and slides back in on Back, the way
-//      an Android app moves forward and back;
-//  b — the place simply replaces the menu, no motion;
-//  c — a short cross-fade, no retitle.
-const SLIDE_MS = 200;
+// WHY a full slide, no fade, no retitle (Destin, 2026-12-07: "the settings/pages/etc buttons and fade between
+// pages is very odd", then on the deck: "i wanted them to stay as i designed them already. the problem is the
+// animation/experience after clicking each of them"). Retitling the menu to "Settings" while the chat list was
+// still on screen named the wrong screen, and the fade showed both screens at once. Now the place opens under
+// the menu and the menu slides all the way off to the left, like the side menu of the phone chat apps; Back
+// slides it in again from the left over the place.
+const SLIDE_MS = 220;
+const SLIDE_EASE = 'cubic-bezier(0.2, 0, 0, 1)';
 let returning = false;
-function leaveMenuTo(label: string, open: () => void, backReturn: (reopen: () => void) => () => void) {
-  void label;
+function leaveMenuTo(open: () => void, backReturn: (reopen: () => void) => () => void) {
   // A tap during the motion must not open a second place.
   if (menuBox) menuBox.style.pointerEvents = 'none';
   forgetReturn = backReturn(() => { returning = true; reopenMenu?.(); });
   open();
-  if (PHONE_PLACES === 'b' || !menuBox) { closeMenu?.(); return; }
-  const ms = PHONE_PLACES === 'a' ? SLIDE_MS : 160;
-  menuBox.style.transition = `opacity ${ms}ms var(--ease-out), transform ${ms}ms var(--ease-out)`;
-  menuBox.style.opacity = '0';
-  if (PHONE_PLACES === 'a') menuBox.style.transform = 'translateX(-24%)';
-  window.setTimeout(() => closeMenu?.(), ms);
+  if (!menuBox) { closeMenu?.(); return; }
+  menuBox.style.transition = `transform ${SLIDE_MS}ms ${SLIDE_EASE}`;
+  menuBox.style.transform = 'translateX(-100%)';
+  window.setTimeout(() => closeMenu?.(), SLIDE_MS);
 }
-/** Look a, coming back: the menu slides in from the left, where it left to. */
+/** Coming back from a place: the menu slides in from the left, where it left to. */
 function slideBackIn(box: HTMLElement | null) {
   if (!returning) return;
   returning = false;
-  if (!box || PHONE_PLACES !== 'a') return;
+  if (!box) return;
   box.style.transition = 'none';
-  box.style.transform = 'translateX(-24%)';
-  box.style.opacity = '0';
+  box.style.transform = 'translateX(-100%)';
   requestAnimationFrame(() => requestAnimationFrame(() => {
-    box.style.transition = `opacity ${SLIDE_MS}ms var(--ease-out), transform ${SLIDE_MS}ms var(--ease-out)`;
+    box.style.transition = `transform ${SLIDE_MS}ms ${SLIDE_EASE}`;
     box.style.transform = '';
-    box.style.opacity = '';
   }));
 }
 
@@ -102,7 +89,6 @@ const ACTIONS_H = 74;
  *  Search and New session no longer sit under it: they float over the foot of the list (below). */
 export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { onClose: () => void; onReopen: () => void; onNew?: () => void; formOpen?: boolean }) {
   const q = useScreenMenuQuery();
-  const t = useSyncExternalStore(subscribeTitle, () => title, () => HOME_TITLE);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     closeMenu = onClose;
@@ -111,16 +97,18 @@ export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { 
     forgetReturn?.(); forgetReturn = null;
     menuBox = ref.current?.closest('.session-menu') as HTMLElement | null;
     slideBackIn(menuBox);
-    // A fresh search and title each time the menu opens.
-    return () => { setQuery(''); setTitle(HOME_TITLE); closeMenu = null; menuBox = null; };
+    // A fresh search each time the menu opens.
+    return () => { setQuery(''); closeMenu = null; menuBox = null; };
   }, [onClose, onReopen]);
   return (
     <>
       <div ref={ref} className="dialog-header flex items-center justify-between gap-2 shrink-0 min-h-12 px-3 py-2" style={{ order: -2 }}>
-        {/* key: a new title remounts and fades in (row-fade-in, globals.css) instead of snapping. */}
         {/* WHY the logo, not a heading (Destin, 2026-12-07: "\"youcoded\" at the top should be in brand
             styling … theme-derived gradient, kinda like the different color variants on our site"). */}
-        <h2 key={t} className="text-base font-semibold text-fg truncate" style={{ animation: 'row-fade-in 180ms var(--ease-out) both' }}>{t === HOME_TITLE ? <ThemeWordmark className="text-xl" /> : t}</h2>
+        {/* text-2xl (Destin on the deck, 2026-12-07: "youcoded in the top looks disproportionately smalle compared to
+            other menus"): at 20px the lowercase word stood shorter than the capitalised titles of the app's other
+            menus; at 24px its small letters match their capitals. */}
+        <h2 className="text-base font-semibold text-fg truncate"><ThemeWordmark className="text-2xl" /></h2>
         <CloseButton onClick={onClose} label="Close menu" />
       </div>
       {/* D-2 round 5 (Destin: "pinning the new session button and search bar at the bottom floating
@@ -137,7 +125,7 @@ export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { 
           the new session menu is open, the button and search should not be visible"): they act on the
           list, which the form has replaced, and they floated over the form's own fields. */}
       {!formOpen && <div className="relative z-10 shrink-0 px-4 pt-2 flex flex-col gap-1.5" style={{ order: 1, marginTop: -ACTIONS_H, height: ACTIONS_H }}>
-        <TextInput type="search" value={q} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats" aria-label="Search chats" className="w-full h-7.5 py-0" />
+        <TextInput type="search" value={q} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats" aria-label="Search chats" className="phone-menu-frost w-full h-7.5 py-0" />
         <Button variant="primary" size="md" className="w-full h-7.5" onClick={onNew}>+ New session</Button>
       </div>}
     </>
@@ -153,58 +141,37 @@ export interface PlaceTile { key: string; label: string; icon: React.ReactNode; 
  *  line above it is drawn by the session list (SessionStrip), as popups draw theirs. */
 export function ScreenMenuPlaces({ tiles }: { tiles: PlaceTile[] }) {
   const backReturn = useBackReturn();
-  // WHY Settings stands apart at the right in looks a and c (Destin, 2026-12-07: the tiles are "very odd"):
-  // with Settings last in one scrolling row, a warning on it opened the row scrolled to its end, so
-  // Projects, Pages and Games started cut off at the left edge. Fixed at the right, Settings and its dot
-  // are always in view (D-2: "setting should be at the righthand side") and the row starts at Projects.
-  const settings = tiles[tiles.length - 1]?.key === 'settings' && PHONE_PLACES !== 'b' ? tiles[tiles.length - 1] : null;
-  const rest = settings ? tiles.slice(0, -1) : tiles;
-  const go = (t: PlaceTile) => leaveMenuTo(t.label, t.onOpen, backReturn);
-  const icon = (t: PlaceTile) => (
-    // The warning dot sits on the icon itself (D-2: "the red status dot should be on the gear icon itself").
-    <span className="relative shrink-0 [&_svg]:w-5 [&_svg]:h-5">
-      {t.icon}
-      {t.dot && <span className={`absolute -top-0.5 -right-1 w-2 h-2 rounded-full ${t.dot}`} />}
-    </span>
-  );
-  // One line for every name: two-line names made the tiles uneven heights.
-  const label = (t: PlaceTile) => <span className="max-w-full truncate text-2xs">{t.label}</span>;
-
-  if (PHONE_PLACES === 'b') {
-    // b — every place in a grid that wraps: nothing scrolls sideways or starts hidden.
-    return (
-      <div className="shrink-0 pt-2 pb-3 flex flex-col gap-2" style={{ order: 1 }}>
-        <div className="tapered-rule" />
-        <div role="group" aria-label="Places" className="grid grid-cols-4 gap-2 px-4">
-          {tiles.map((t) => (
-            <button key={t.key} type="button" onClick={() => go(t)}
-              className={`${CARD_LEVEL_1} coarse-roomy flex flex-col items-center gap-1 px-1 py-2 text-fg-2 hover:text-fg hover:bg-inset transition-colors min-w-0`}>
-              {icon(t)}{label(t)}
-            </button>
-          ))}
-        </div>
-      </div>
-    );
-  }
-
-  // a — one card holding plain icon buttons (a dock), like the app's other tool rows; c — today's
-  // boxed tiles. Both scroll sideways under the edge fade, with Settings fixed at the right.
-  const dock = PHONE_PLACES === 'a';
-  // WHY shared width in a (outside UX tester U1, 2026-12-07: the fifth place was cut off behind Settings with
-  // nothing to say the row scrolls): the buttons split the row, 56px at the least, so five places and Settings
-  // fit a 390px phone; only more pinned pages than that scroll.
-  const btn = dock
-    ? 'coarse-roomy relative flex-1 basis-0 min-w-14 flex flex-col items-center gap-1 px-1 py-2 rounded-md text-fg-2 hover:text-fg hover:bg-inset transition-colors'
-    : `${CARD_LEVEL_1} coarse-roomy relative shrink-0 w-[4.5rem] flex flex-col items-center gap-1 px-1 py-2.5 text-fg-2 hover:text-fg hover:bg-inset transition-colors`;
-  const button = (t: PlaceTile) => <button key={t.key} type="button" onClick={() => go(t)} className={btn}>{icon(t)}{label(t)}</button>;
+  const row = useRef<HTMLDivElement>(null);
+  // Settings is the LAST tile (Destin: "setting should be at the righthand side"); with several
+  // pinned pages it starts off-screen, so when it carries a warning the row opens scrolled to
+  // its end and the dot is in view. Once per opening: it never moves under the reader's thumb.
+  // WHY exactly the round-6 tiles again (Destin, 2026-12-07: "i didnt ask you to change these buttons"):
+  // the shared-width dock and the Settings box that the deck options tried are gone.
+  const lastDot = !!tiles[tiles.length - 1]?.dot;
+  useEffect(() => { if (lastDot && row.current) row.current.scrollLeft = row.current.scrollWidth; }, []); // eslint-disable-line react-hooks/exhaustive-deps
   return (
+    // D-2 round 5: the tapered line sits here, above the tiles, 8px either side.
     <div className="shrink-0 pt-2 pb-3 flex flex-col gap-2" style={{ order: 1 }}>
-      {!dock && <div className="tapered-rule" />}
-      <div role="group" aria-label="Places" className={dock ? `${CARD_LEVEL_1} mx-4 p-1 flex items-center` : 'flex items-center gap-2 px-4'}>
-        <div className={`scroll-mask-x scroll-mask--chips flex-1 min-w-0 flex overflow-x-auto scrollbar-none ${dock ? '' : 'gap-2'}`}>
-          {rest.map(button)}
-        </div>
-        {settings && (dock ? <div className="flex-none w-14 flex">{button(settings)}</div> : button(settings))}
+      <div className="tapered-rule" />
+      <div ref={row} role="group" aria-label="Places" className="scroll-mask-x scroll-mask--chips flex gap-2 overflow-x-auto px-4 scrollbar-none">
+        {tiles.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            onClick={() => leaveMenuTo(t.onOpen, backReturn)}
+            // CARD_LEVEL_1: the app's first-level card (D-2 round 5: "match our usual card styling").
+            // justify-start: the icon keeps its place whether the name takes one line or two.
+            className={`${CARD_LEVEL_1} coarse-roomy relative shrink-0 w-[4.5rem] flex flex-col items-center justify-start gap-1 px-1 py-2.5 text-fg-2 hover:text-fg hover:bg-inset transition-colors`}
+          >
+            {/* The warning dot sits on the icon itself (D-2: "the red status dot should be on the gear icon itself"). */}
+            <span className="relative shrink-0 [&_svg]:w-5 [&_svg]:h-5">
+              {t.icon}
+              {t.dot && <span className={`absolute -top-0.5 -right-1 w-2 h-2 rounded-full ${t.dot}`} />}
+            </span>
+            {/* D-2 round 5 ("shrinking text and wrapping to two lines when name is too long. cant move icon"). */}
+            <span className={`max-w-full text-center break-words ${t.label.length > 9 ? 'text-3xs leading-tight line-clamp-2' : 'text-2xs truncate'}`}>{t.label}</span>
+          </button>
+        ))}
       </div>
     </div>
   );
@@ -215,7 +182,7 @@ export function ScreenMenuPlaces({ tiles }: { tiles: PlaceTile[] }) {
 interface PastRow {
   sessionId: string; name: string; projectSlug: string; projectPath: string; lastModified: number; provider?: string;
   flags?: { complete?: boolean; priority?: boolean }; tags?: string[]; note?: string;
-  lastUsedModel?: { modelId: string; providerType?: string };
+  lastUsedModel?: PortableModelRef;
 }
 
 // Day headings, like the phone apps: Today, Yesterday, then the date.

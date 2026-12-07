@@ -3,7 +3,8 @@ import { createPortal } from 'react-dom';
 import { markPointerSwitch } from '../hooks/use-focus-composer-after-switch';
 import { noteSwitchIntent, type SwitchCause } from '../state/switch-marks';
 import { SessionStatusColor, STATUS_LABEL } from './StatusDot';
-import { Button, SectionLabel, Toggle, Tooltip } from './ui';
+import { Button, CloseButton, SectionLabel, Toggle, Tooltip } from './ui';
+import { CARD_LEVEL_1 } from './ui/cardLevels';
 import { ScreenMenuPrevious, ScreenMenuTop, useScreenMenuQuery, matchesScreenQuery } from './header/phone-screen-menu';
 import { phoneMenuStyle } from './header/phone-session-menu';
 import { usePhoneLayout } from '../hooks/use-phone-layout';
@@ -2870,10 +2871,21 @@ export default function SessionStrip({
           {showNewForm ? (
             // WHY not flex-1 on the phone: sharing the height with the list left the form floating
             // mid-screen over an empty gap. Its own height puts it where New session was, above the tiles.
+            // WHY a card of its own on the phone (Destin on the deck, 2026-12-07, N-1: "i think this whole new
+            // session menu needs to be on its own card or something so it reads as a single menu"): the fields
+            // sat loose on the menu between the chat list and the places, so where the form began and ended was
+            // unclear. The app's first-level card holds it, under a "New session" heading with a ✕ that goes
+            // back to the list (as Back does).
             <div
-              className={`scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none p-3 ${phone ? 'flex-none' : 'flex-1'} flex flex-col gap-2 rounded-b-lg`}
+              className={`scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none p-3 ${phone ? `flex-none ${CARD_LEVEL_1} mx-3 mb-2` : 'flex-1 rounded-b-lg'} flex flex-col gap-2`}
               style={{ maxHeight: 'var(--session-menu-available-height)' }}
             >
+              {phone && (
+                <div className="flex items-center justify-between gap-2 -mt-1 -mr-1">
+                  <h3 className="text-sm font-semibold text-fg">New session</h3>
+                  <CloseButton onClick={() => setShowNewForm(false)} label="Back to chats" />
+                </div>
+              )}
               {/* WHY: The creation form is another long list inside the capped
                   dropdown, so this container must shrink and scroll before its
                   Model, permissions, and Create controls reach the bottom edge. */}

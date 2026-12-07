@@ -968,6 +968,15 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
     .layer-scrim[data-blur-background="true"] {
       backdrop-filter: blur(${scrimBlur}px);
       -webkit-backdrop-filter: blur(${scrimBlur}px);
+    }
+    /* WHY (Destin, 2026-12-07, N-4: the phone menu's search box should have "the glassmorphism effect we use
+       everywhere else"): the cards scrolling behind it are frosted, not readable through it. The popups'
+       blur, at least 12px so a solid theme (panels blur 0) still frosts; phone-density.css keeps it opaque
+       under Reduced effects. Literal px: Chromium does not repaint a blur written through a variable. */
+    .session-menu .phone-menu-frost.phone-menu-frost {
+      background-color: color-mix(in srgb, var(--panel) 72%, transparent) !important;
+      backdrop-filter: blur(${Math.max(12, panelsBlur)}px) saturate(1.2);
+      -webkit-backdrop-filter: blur(${Math.max(12, panelsBlur)}px) saturate(1.2);
     }`;
 
   // 8. Theme font — inject Google Font <link> and set --font-sans/--font-mono

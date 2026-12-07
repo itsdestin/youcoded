@@ -793,7 +793,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         const outgoing = buildOutgoingMessage(expandDraftTokens(message), files.map((f) => f.path));
         if (!outgoing) return true;
         const sendId = newSendId();
-        dispatch({ type: 'USER_PROMPT', sessionId, content: outgoing.content, timestamp: Date.now(), attachments: files.map((f) => f.path), sendId });
+        // noTurn: no thinking dots until the restarted chat really sends it (Destin, 2026-12-07).
+        dispatch({ type: 'USER_PROMPT', sessionId, content: outgoing.content, timestamp: Date.now(), attachments: files.map((f) => f.path), sendId, noTurn: true });
         onSendInstead({ words: expandDraftTokens(message), paths: files.map((f) => f.path), sendId });
         return true;
       }

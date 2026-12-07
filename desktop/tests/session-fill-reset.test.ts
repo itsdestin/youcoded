@@ -58,4 +58,16 @@ describe('a past chat taken over by its restarted session', () => {
     applyOpenReply(deps, SID, reply({ events: [ev('user-message', { text: 'fresh' }, { uuid: 'f1', sessionId: SID, timestamp: 2 })], cursor: null, hasMore: false }), { acceptPage: true });
     expect(screenOf(st)!.timeline).toEqual(['user: fresh']);
   });
+
+  // Destin, 2026-12-07: "the thinkign spinner definitely doesn't make sense to show if the session isnt active".
+  it('draws the first message without the thinking dots, and starts them when the restarted chat sends it', () => {
+    let st = chatReducer(new Map(), { type: 'SESSION_INIT', sessionId: 'past:c1' });
+    st = chatReducer(st, { type: 'USER_PROMPT', sessionId: 'past:c1', content: 'go on', timestamp: 1, sendId: 's1', noTurn: true });
+    expect(st.get('past:c1')!.isThinking).toBe(false);
+    expect(st.get('past:c1')!.timeline.filter((e) => e.kind === 'user')).toHaveLength(1);
+    st = chatReducer(st, { type: 'SESSION_STATE_MOVE', from: 'past:c1', to: SID });
+    st = chatReducer(st, { type: 'USER_PROMPT', sessionId: SID, content: 'go on', timestamp: 2, sendId: 's1' });
+    expect(st.get(SID)!.isThinking).toBe(true);
+    expect(st.get(SID)!.timeline.filter((e) => e.kind === 'user')).toHaveLength(1);
+  });
 });

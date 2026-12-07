@@ -2629,6 +2629,14 @@ function AppInner() {
     if (!t?.resuming || (info?.resumeSessionId ?? info?.id) !== t.chat.sessionId) return;
     pastTabRef.current = null;
     dispatch({ type: 'SESSION_STATE_MOVE', from: t.tabId, to: info.id });
+    // The restarted chat keeps the model the past tab showed until Claude Code reports its own, so the chip never
+    // flashes a red "Model unknown" in between (Destin, 2026-12-07).
+    const carried = matchModelAlias(t.chat.lastUsedModel?.modelId);
+    setSessionModels((m) => {
+      const n = new Map(m); n.delete(t.tabId);
+      if (carried !== 'unknown' && (n.get(info.id) ?? 'unknown') === 'unknown') n.set(info.id, carried);
+      return n;
+    });
     holdHistoryUntilPage(info.id);
     setQuietStarts((prev) => new Set(prev).add(info.id));
     setPastTab(null);
@@ -2654,6 +2662,10 @@ function AppInner() {
     if (prev && prev.tabId !== tabId) dispatch({ type: 'SESSION_REMOVE', sessionId: prev.tabId });
     if (prev?.tabId === tabId) { setSessionId(tabId); return; }
     dispatch({ type: 'SESSION_INIT', sessionId: tabId });
+    // WHY (Destin, 2026-12-07: "\"model unknown\" should probably never show, and should be pre-filled with hte known
+    // last model"): the status bar names the model the chat last ran on, from the same record Resume pre-fills from.
+    const pastAlias = matchModelAlias(chat.lastUsedModel?.modelId);
+    if (pastAlias !== 'unknown') setSessionModels((m) => new Map(m).set(tabId, pastAlias));
     const next = { tabId, chat, returnTo: prev ? prev.returnTo : sessionId, resuming: false, filling: true };
     pastTabRef.current = next;
     setPastTab(next);
@@ -3197,7 +3209,7 @@ function AppInner() {
 
   // A past chat's tab stands in as the current chat for the screen around it (its folder, provider, name).
   const currentSession: any = sessions.find((s) => s.id === sessionId)
-    ?? (pastTab && sessionId === pastTab.tabId ? { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider } : undefined);
+    ?? (pastTab && sessionId === pastTab.tabId ? { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider, model: pastTab.chat.lastUsedModel?.modelId } : undefined);
   // The header names the past tab like any chat (its lists leave it out: SessionStrip, HeaderBar lights).
   const headerSessions = useMemo(() => (pastTab ? [...stripSessions, { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider }] : stripSessions), [stripSessions, pastTab]);
   const canBypass = currentSession?.skipPermissions ?? false;
@@ -3993,7 +4005,10 @@ function AppInner() {
                   onRunSync={handleRunSync}
                   // WHY: a pending handoff tab has no session yet; its model and
                   // permission chips would read as red "Unknown" errors.
-                  model={isPendingTab || isPastTabId(sessionId) ? undefined : modelChip}
+                  // A past chat shows its last model (Destin, 2026-12-07), but never the red "unknown" chip: with no
+                  // record of one, nothing is shown until the chat is continued. Tapping it does nothing there: the
+                  // picker acts on a running chat, and this one is not running yet.
+                  model={isPendingTab || (isPastTabId(sessionId) && modelChip?.kind === 'unknown') ? undefined : modelChip}
                   modelProviderType={activeProviderType}
                   usagePlan={onChatGptPlan ? 'chatgpt' : 'claude'}
                   provider={isNativeSession ? 'native' : 'claude'}
@@ -4003,7 +4018,7 @@ function AppInner() {
                   fast={fastMode}
                   effort={effortLevel}
                   modesUnread={!modesRead}
-                  onOpenModelPicker={openModelPicker}
+                  onOpenModelPicker={isPastTabId(sessionId) ? undefined : openModelPicker}
                   sessionId={sessionId}
                   sessionName={currentSession?.name}
                   onDispatch={handleStatusDispatch}

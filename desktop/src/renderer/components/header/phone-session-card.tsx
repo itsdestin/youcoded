@@ -18,8 +18,7 @@ import React from 'react';
 import type { TagRecord } from '../../../shared/tags';
 import type { SessionStatusColor } from '../StatusDot';
 import { SESSION_CARD_SURFACE, CompleteToggle } from '../SessionCardDetails';
-import { TagChip, TagStack } from '../tags/TagChip';
-import { TagGlyph, NotePageGlyph } from '../tags/glyphs';
+import { TagGlyph } from '../tags/glyphs';
 import { PinIcon } from '../tags/PinIcon';
 import { ProviderIcon } from '../ProviderIcon';
 import type { ProviderIconKey } from '../provider-brand';
@@ -60,8 +59,6 @@ export interface PhoneCardActions {
   close?: (id: string) => void;
 }
 
-// A name past this many letters drops a size and may wrap to two lines; the icons beside it stay put.
-const LONG_NAME = 30;
 
 const ICON_BTN = 'coarse-hit shrink-0 flex items-center justify-center w-7 h-7 rounded-sm text-fg-muted hover:text-fg hover:bg-inset focus:outline-none focus-visible:ring-2 focus-visible:ring-accent';
 
@@ -94,23 +91,11 @@ function FolderIcon() {
   );
 }
 
+// WHY two lines at most, and no tags line (Destin on the deck, 2026-12-07, N-3: "i want to explore limiting each row
+// to no more than two lines (hide tag chips line)"): every card is the name, then where and on what it runs. A long
+// name ends in "…" on its one line; tags and the note stay one tap away, in Session details.
 function Name({ name }: { name: string }) {
-  const long = name.length > LONG_NAME;
-  return (
-    <span className={`min-w-0 text-fg font-medium break-words ${long ? 'text-sm-tight leading-snug line-clamp-2' : 'text-sm leading-snug truncate'}`}>
-      {name}
-    </span>
-  );
-}
-
-function Tags({ m }: { m: PhoneCardModel }) {
-  if (m.tags.length === 0 && !m.note) return null;
-  return (
-    <span className="flex items-center gap-1 min-w-0 flex-wrap">
-      {m.tags.length >= 3 ? <TagStack tags={m.tags} /> : m.tags.map((t) => <TagChip key={t.id} tag={t} />)}
-      {m.note && <NotePageGlyph className="w-3 h-3 text-fg-faint" />}
-    </span>
-  );
+  return <span className="min-w-0 text-fg font-medium text-sm leading-snug truncate">{name}</span>;
 }
 
 function Meta({ m, withTime = true }: { m: PhoneCardModel; withTime?: boolean }) {
@@ -161,7 +146,6 @@ function CardA({ m, a }: { m: PhoneCardModel; a: PhoneCardActions }) {
           {m.pinned && <PinIcon className="w-3 h-3 mt-1 shrink-0 text-fg-2" />}
           <Name name={m.name} />
         </span>
-        <Tags m={m} />
         <span className="flex items-center gap-2 min-w-0">
           <span className="flex-1 min-w-0"><Meta m={m} /></span>
           {m.status?.pill}
@@ -182,7 +166,6 @@ function CardB({ m, a }: { m: PhoneCardModel; a: PhoneCardActions }) {
     <div className={`${SESSION_CARD_SURFACE} relative ${m.current ? '!border-accent/60' : ''}`}>
       <button type="button" onClick={() => a.open(m.id)} className="coarse-roomy w-full text-left px-3 py-2.5 flex flex-col gap-1">
         <span className={`flex min-w-0 ${a.close ? 'mr-28' : 'mr-21'}`}><Name name={m.name} /></span>
-        <Tags m={m} />
         <span className="flex items-center gap-2 min-w-0">
           <span className="flex-1 min-w-0"><Meta m={m} /></span>
           {m.status?.pill}
@@ -223,7 +206,6 @@ function RowC({ m, a }: { m: PhoneCardModel; a: PhoneCardActions }) {
           <span className="flex-1 min-w-0"><Meta m={m} /></span>
           {m.status?.pill}
         </span>
-        <Tags m={m} />
       </button>
       <span className="absolute top-1 right-1 flex items-center">
         <DetailsButton m={m} a={a} />

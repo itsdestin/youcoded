@@ -600,6 +600,10 @@ export type ChatAction =
       sendId?: string;
       /** Direct/uncertain sends must never receive the terminal's automatic Enter retry. */
       sendTransport?: 'direct' | 'pty' | 'queue';
+      /** The bubble only, no turn: a past chat's first message, drawn before the chat is running (Destin,
+       *  2026-12-07: "the thinkign spinner definitely doesn't make sense to show if the session isnt active").
+       *  The restarted chat's real send of the same sendId starts the turn. */
+      noTurn?: boolean;
     }
   | { type: 'SEND_TRANSPORT'; sessionId: string; sendId: string; transport: 'direct' | 'pty' }
   | {
