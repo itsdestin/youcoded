@@ -47,6 +47,9 @@ export interface FolderScan {
   connected: boolean;
   models: ExternalModel[];
   truncated: boolean;
+  /** A read or stat failed part-way through (a drive pulled or flaky mid-scan). What was found is NOT the
+   *  whole truth, so it must never shrink the remembered list or the settings file (code review F2). */
+  unreliable?: boolean;
   /** Models found but not servable because a path character would corrupt the preset file. */
   skippedUnservable: number;
 }
@@ -95,13 +98,23 @@ function setKeyOf(name: string): string {
  *  Two quants of one model therefore BOTH get the projector (both load with vision).
  *  A projector joins a model's delete list ONLY when that model is its sole user: deleting one quant must
  *  never take away the vision file its sibling still needs (review 1, finding 1). */
+/** "mmproj-F16.gguf", "mmproj-model-f16.gguf": a projector whose name says nothing about which model it is for. */
+function isGenericProjectorName(name: string): boolean {
+  const rest = name.toLowerCase().replace(/\.gguf$/, '').replace(/mmproj|projector|model|bf16|fp16|fp32|f16|f32|q8_0|q4_k_m|q4_0/g, '').replace(/[-_. ]+/g, '');
+  return rest === '';
+}
+
 function pairProjectors(models: ExternalModel[], projectors: ExternalFile[]): void {
   if (projectors.length === 0 || models.length === 0) return;
   const sorted = [...projectors].sort((a, b) => a.name.localeCompare(b.name));
   const users = new Map<ExternalFile, ExternalModel[]>();
   for (const p of sorted) {
     let matched: ExternalModel[] = [];
-    if (models.length === 1) matched = [models[0]];
+    // WHY (code review F6): a projector that names a model ("Qwen3.5-2B-mmproj-F16") belongs ONLY to a model
+    // that name fits - even when it is the only model here, a projector left over from a model that is gone
+    // must not be wired into (and deleted with) a stranger. A bare "mmproj-F16.gguf" carries no model name, so
+    // the lone model beside it (the app's own <id>/ layout) is the only thing it can belong to.
+    if (models.length === 1 && isGenericProjectorName(p.name)) matched = [models[0]];
     else {
       const pn = p.name.toLowerCase();
       let bestLen = 0;
@@ -118,11 +131,11 @@ function pairProjectors(models: ExternalModel[], projectors: ExternalFile[]): vo
   for (const [p, list] of users) if (list.length === 1) list[0].files.push(p);
 }
 
-async function scanDirectory(dirAbs: string, folderPath: string, entries: fs.Dirent[]): Promise<ExternalModel[]> {
+async function scanDirectory(dirAbs: string, folderPath: string, entries: fs.Dirent[], onFail: () => void): Promise<ExternalModel[]> {
   const candidates = entries.filter((e) => e.isFile() && isCacheFile(e.name));
   const sized = (await Promise.all(candidates.map(async (e) => {
     try { return { name: e.name, sizeBytes: (await fs.promises.stat(path.join(dirAbs, e.name))).size }; }
-    catch { return null; } // raced delete / unplugged mid-scan
+    catch { onFail(); return null; } // raced delete / unplugged mid-scan: the look is incomplete, say so (F2)
   }))).filter((f): f is SizedFile => f !== null);
   const projectors: ExternalFile[] = [];
   const modelFiles: SizedFile[] = [];
@@ -171,7 +184,8 @@ export async function scanModelFolder(root: string, limits = SCAN_LIMITS, mountC
     if (rs.dev === ps.dev) throw new Error('empty mount point');
   }
   const models: ExternalModel[] = [];
-  let truncated = false; let dirs = 0; let entriesSeen = 0;
+  let truncated = false; let unreliable = false; let dirs = 0; let entriesSeen = 0;
+  const onFail = () => { unreliable = true; };
   let level: { dir: string; entries: fs.Dirent[] | null }[] = [{ dir: root, entries: rootEntries }];
   for (let depth = 0; level.length > 0; depth++) {
     const next: { dir: string; entries: fs.Dirent[] | null }[] = [];
@@ -179,10 +193,10 @@ export async function scanModelFolder(root: string, limits = SCAN_LIMITS, mountC
       const batch = level.slice(i, i + limits.dirsInFlight);
       const results = await Promise.all(batch.map(async (item) => {
         let entries = item.entries;
-        if (!entries) { try { entries = await fs.promises.readdir(item.dir, { withFileTypes: true }); } catch { return { found: [] as ExternalModel[], subs: [] as string[] }; } }
+        if (!entries) { try { entries = await fs.promises.readdir(item.dir, { withFileTypes: true }); } catch { onFail(); return { found: [] as ExternalModel[], subs: [] as string[] }; } }
         entriesSeen += entries.length;
         const subs = entries.filter((e) => e.isDirectory() && !SKIP_DIR.test(e.name)).map((e) => path.join(item.dir, e.name));
-        return { found: await scanDirectory(item.dir, root, entries), subs };
+        return { found: await scanDirectory(item.dir, root, entries, onFail), subs };
       }));
       for (const r of results) {
         models.push(...r.found);
@@ -200,7 +214,7 @@ export async function scanModelFolder(root: string, limits = SCAN_LIMITS, mountC
     if (m.complete && !isServablePath(m.firstPath)) { skippedUnservable += 1; return false; }
     return true;
   });
-  return { connected: true, models: kept, truncated, skippedUnservable };
+  return { connected: true, models: kept, truncated, unreliable, skippedUnservable };
 }
 
 /** Is `p` a directory right now? false for missing, a file, or an unreachable drive. */
@@ -221,55 +235,109 @@ export class ModelFolderIndex {
   private running: Promise<void> | null = null;
   private again = false;
   private wanted: string[] = [];
+  /** When the last full pass finished (ms since epoch) - lets a plain reader skip a pass that just ran. */
+  private lastDone = Number.NEGATIVE_INFINITY;
+  /** Folders whose scan timed out and has NOT finished yet. A new scan is never started for one of these:
+   *  each stuck scan holds one of libuv's few worker threads (shared with all other async fs in the app), so
+   *  stacking another per send or per open would starve the app (code review F1). */
+  private stuck = new Set<string>();
   private readonly timeoutMs: number;
 
-  constructor(opts: { scan?: (root: string) => Promise<FolderScan>; isDir?: (p: string) => Promise<boolean>; timeoutMs?: number } = {}) {
+  constructor(opts: { scan?: (root: string) => Promise<FolderScan>; isDir?: (p: string) => Promise<boolean>; timeoutMs?: number; now?: () => number } = {}) {
     this.scan = opts.scan ?? scanModelFolder;
     this.isDir = opts.isDir ?? isDirectory;
     this.timeoutMs = opts.timeoutMs ?? 3000;
+    this.now = opts.now ?? Date.now;
   }
   private readonly scan: (root: string) => Promise<FolderScan>;
   private readonly isDir: (p: string) => Promise<boolean>;
+  private readonly now: () => number;
 
   /** The last scan of one folder, or undefined when it has never been scanned. */
   get(folderPath: string): FolderScan | undefined { return this.state.get(folderPath); }
 
   /** Forget a folder (removed from the list). */
-  drop(folderPath: string): void { this.state.delete(folderPath); this.wanted = this.wanted.filter((p) => p !== folderPath); }
+  drop(folderPath: string): void { this.state.delete(folderPath); this.stuck.delete(folderPath); this.wanted = this.wanted.filter((p) => p !== folderPath); }
 
   private away(p: string): void {
     const prev = this.state.get(p);
     this.state.set(p, { connected: false, models: prev?.models ?? [], truncated: prev?.truncated ?? false, skippedUnservable: prev?.skippedUnservable ?? 0 });
   }
 
+  /** Take a finished scan. A scan that failed part-way (`unreliable`) keeps what was known before - the
+   *  models, so the list, the settings file and the remembered rows never shrink from a half look (F2). */
+  private take(p: string, got: FolderScan): void {
+    const prev = this.state.get(p);
+    if (got.unreliable && prev?.connected) { this.state.set(p, { ...prev, unreliable: true }); return; }
+    this.state.set(p, got);
+  }
+
   private async one(p: string): Promise<void> {
+    if (this.stuck.has(p)) { this.away(p); return; }   // still waiting on the last look: do not stack another
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timedOut = new Promise<'timeout'>((r) => { timer = setTimeout(() => r('timeout'), this.timeoutMs); });
     try {
       const work = (async () => (await this.isDir(p)) ? await this.scan(p) : null)();
-      work.catch(() => {}); // a late failure after the timeout must not become an unhandled rejection // benign: a late failure after the timeout must not become an unhandled rejection
       const got = await Promise.race([work, timedOut]);
+      if (got === 'timeout') {
+        this.stuck.add(p);
+        // When the drive finally answers, use it if the folder is still wanted: it is a fresh look.
+        work.then((late) => { this.stuck.delete(p); if (late && this.wanted.includes(p)) this.take(p, late); }, () => { this.stuck.delete(p); }); // benign: a late failure after the timeout is already shown as not connected
+        if (this.wanted.includes(p)) this.away(p);
+        return;
+      }
       if (!this.wanted.includes(p)) return;   // removed while we waited
-      if (got === 'timeout' || got === null) this.away(p); else this.state.set(p, got);
+      if (got === null) this.away(p); else this.take(p, got);
     } catch { if (this.wanted.includes(p)) this.away(p); }
     finally { if (timer) clearTimeout(timer); }
   }
 
-  /** Re-scan these folders. A call during a scan joins it and the scan runs once more afterwards, so a
-   *  caller always gets a result at least as new as its own request. */
-  refresh(folderPaths: readonly string[]): Promise<void> {
+  /** Re-scan these folders. By default a call during a scan joins it and the scan runs once more afterwards,
+   *  so the caller gets a result at least as new as its own request (a download or delete just finished).
+   *  `maxAgeMs` marks a plain READER (Settings opening, a send): it takes a pass finished that recently, or
+   *  joins one in flight, and never queues another - so opening Settings is one scan, not one per widget. */
+  refresh(folderPaths: readonly string[], opts: { maxAgeMs?: number } = {}): Promise<void> {
     this.wanted = [...folderPaths];
-    if (this.running) { this.again = true; return this.running; }
+    const reader = opts.maxAgeMs !== undefined;
+    if (reader && !this.running && this.now() - this.lastDone < opts.maxAgeMs!) return Promise.resolve();
+    if (this.running) { if (!reader) this.again = true; return this.running; }
     this.running = (async () => {
       try {
         do {
           this.again = false;
           for (const p of [...this.wanted]) await this.one(p);
         } while (this.again);
+        this.lastDone = this.now();
       } finally { this.running = null; }
     })();
     return this.running;
   }
+
+  /** Cheap check, for a screen that is open: does any folder's root answer differently than the last scan
+   *  said? Only stats the roots (each time-boxed), never walks anything. true = something changed - the
+   *  caller then does a real refresh. A folder that was never scanned counts as unchanged. */
+  async rootsChanged(folderPaths: readonly string[]): Promise<boolean> {
+    // One check at a time, and none on a folder whose last scan is still hanging: a stat on a hung mount
+    // holds a worker thread, and a screen polling every few seconds must not stack them.
+    if (this.probing) return false;
+    this.probing = true;
+    try {
+      const answers = await Promise.all(folderPaths.map(async (p) => {
+        const prev = this.state.get(p);
+        if (!prev || this.stuck.has(p) || this.probeHung.has(p)) return false;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          const asking = this.isDir(p);
+          asking.then(() => this.probeHung.delete(p), () => this.probeHung.delete(p)); // benign: isDir never rejects; this only clears the hung mark
+          const here = await Promise.race([asking, new Promise<boolean>((r) => { timer = setTimeout(() => { this.probeHung.add(p); r(prev.connected); }, 1500); })]);
+          return here !== prev.connected;
+        } finally { if (timer) clearTimeout(timer); }
+      }));
+      return answers.some(Boolean);
+    } finally { this.probing = false; }
+  }
+  private probing = false;
+  private probeHung = new Set<string>();
 }
 
 /** One added folder as the list sees it: live from a scan, or remembered while unplugged. */

@@ -676,9 +676,6 @@
     "kick": 1,
     "run": 1
   },
-  "main/models/model-downloader.ts": {
-    "downloadFile": 1
-  },
   "main/models/model-manager.ts": {
     "cacheTypes": 1,
     "bytesOnDiskFor": 1,

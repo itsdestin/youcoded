@@ -796,13 +796,17 @@ export function LocalModelRow({
           setTimeout(() => { off(); resolve(); }, 5000);
         });
       }
-      await window.claude.models.delete(model.id);
+      // A model in an added folder sends the names the popup SHOWED; main refuses if the fresh list differs,
+      // so nothing is removed that the user was not shown (code review F8).
+      await window.claude.models.delete(model.id, model.folder && model.files ? model.files.map((f) => f.name) : undefined);
       setConfirming(false);
       setPopupOpen(false);
       await onRefresh();
     } catch (e) {
       setActionError(plainMessage(e, 'Could not delete the model.'));
       setFailedAction('delete');
+      // The list may have changed under the popup: re-read it, so the popup shows what a retry would remove.
+      if (model.folder) void onRefresh();
     } finally {
       setBusy(false);
     }

@@ -1803,9 +1803,9 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       if (m) setTimeout(() => { m.vision = 'ready'; }, 800);
       return { downloadId: 'wb-vision-1' };
     },
-    delete: async () => true,
+    delete: async (_id?: string, _shownFiles?: string[]) => true,
     // Card #333: model folders. Held in memory so the workbench can add, remove and choose the download one.
-    folders: async () => workbenchFolders.map((f) => ({ ...f })),
+    folders: async (_probe?: boolean) => workbenchFolders.map((f) => ({ ...f })),
     addFolder: async (path: string) => {
       if (!workbenchFolders.some((f) => f.path === path)) {
         workbenchFolders.push({ path, name: path.split('/').filter(Boolean).pop() ?? path, builtIn: false, connected: true, modelCount: 0, isDownloadTarget: false });

@@ -1593,7 +1593,8 @@ interface ClaudeApi {
     quants: (repo: string) => Promise<any[]>;
     download: (repo: string, quant: any) => Promise<{ downloadId: string }>;
     downloadCancel: (downloadId: string) => Promise<boolean>;
-    delete: (id: string) => Promise<boolean>;
+    /** `shownFiles`: the file names a confirmation listed (a model in an added folder) - the delete refuses if the fresh list differs. */
+    delete: (id: string, shownFiles?: string[]) => Promise<boolean>;
     installed: () => Promise<import('./model-manager-types').InstalledLocalModel[]>;
     // Resume an interrupted download (2026-08-26). Main reads the manifest
     // written beside the .partial — no Hugging Face round trip.
@@ -1621,7 +1622,8 @@ interface ClaudeApi {
     /** Fetch the vision projector for a model already on disk and move both into a folder (S-3). */
     addVision: (modelId: string) => Promise<{ downloadId: string }>;
     /** Card #333: the folders models are read from, own folder first. */
-    folders: () => Promise<import('./model-manager-types').ModelFolderInfo[]>;
+    /** `probe`: the open screen's cheap re-check (stats the folder roots; scans only if one changed). */
+    folders: (probe?: boolean) => Promise<import('./model-manager-types').ModelFolderInfo[]>;
     /** Computer only: list an extra folder (nothing is copied or moved). */
     addFolder: (path: string) => Promise<import('./model-manager-types').ModelFolderInfo[]>;
     /** Computer only: stop listing a folder (no file is touched). */

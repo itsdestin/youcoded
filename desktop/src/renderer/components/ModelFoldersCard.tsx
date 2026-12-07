@@ -27,19 +27,52 @@ function canEditModelFolders(): boolean {
   return !isAndroid() && !isRemoteMode() && getPlatform() !== 'browser';
 }
 
+// ONE shared fetch of the folder list for everything on the screen (code review F4). The card and the
+// download notice used to each ask main for the list - and every ask scanned the drives. Now there is one
+// request in flight at a time, and the answer goes to everyone who is mounted. The list is forgotten when the
+// last one unmounts, so reopening Settings always asks again.
+let sharedFolders: ModelFolderInfo[] | null = null;
+let folderRequest: Promise<void> | null = null;
+const folderSubscribers = new Set<(f: ModelFolderInfo[]) => void>();
+const folderSignature = (f: ModelFolderInfo[] | null) => (f ?? []).map((x) => `${x.path}|${x.connected}`).join('\n');
+
+function publishFolders(next: ModelFolderInfo[]): void {
+  const changed = sharedFolders !== null && folderSignature(sharedFolders) !== folderSignature(next);
+  sharedFolders = next;
+  for (const sub of [...folderSubscribers]) sub(next);
+  // A drive plugged in or pulled changes what is installed too: tell the Installed list (it then re-reads).
+  if (changed) notifyModelFoldersChanged();
+}
+/** Ask main for the list. `probe` is the cheap re-check (main only stats the roots and scans if one changed). */
+function requestFolders(probe: boolean): Promise<void> {
+  if (!folderRequest) {
+    folderRequest = window.claude.models.folders(probe).then(publishFolders).finally(() => { folderRequest = null; });
+  }
+  return folderRequest;
+}
+
 function useModelFolders() {
-  const [folders, setFolders] = useState<ModelFolderInfo[] | null>(null);
+  const [folders, setFolders] = useState<ModelFolderInfo[] | null>(sharedFolders);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {
-    try { setFolders(await window.claude.models.folders()); setError(null); }
+    try { await requestFolders(false); setError(null); }
     catch (e) { setError(plainMessage(e, 'The folder list did not come back.')); }
   }, []);
   useEffect(() => {
-    void load();
-    return onModelFoldersChanged(() => { void load(); });
+    folderSubscribers.add(setFolders);
+    // A sibling already holds the list (or is fetching it): share it instead of asking again.
+    if (sharedFolders) setFolders(sharedFolders); else void load();
+    return () => {
+      folderSubscribers.delete(setFolders);
+      if (folderSubscribers.size === 0) sharedFolders = null;
+    };
   }, [load]);
-  return { folders, error, reload: load, setFolders };
+  // Callers that already hold a fresh answer (an add/remove returns the new list) publish it for everyone.
+  const publish = useCallback((next: ModelFolderInfo[]) => publishFolders(next), []);
+  return { folders, error, reload: load, setFolders: publish };
 }
+
+const FOLDER_PROBE_MS = 4000;
 
 const countWords = (n: number) => `${n} ${n === 1 ? 'model' : 'models'}`;
 
@@ -53,6 +86,8 @@ function FolderRow({ f, canEdit, busy, onRemove }: { f: ModelFolderInfo; canEdit
           {!f.connected && <Pill tone="warning" dot>Not connected</Pill>}
         </p>
         <p className="text-3xs text-fg-muted truncate">{f.path} · {countWords(f.modelCount)}</p>
+        {/* One plain line when the last look at this folder was cut short or skipped models (never silent). */}
+        {f.note && <p className="text-3xs text-fg-muted" data-testid="model-folder-note">{f.note}</p>}
       </div>
       {/* Remove stops LISTING the folder - no file is touched, so no confirmation (approved). Never on
           the app's own folder. */}
@@ -70,6 +105,17 @@ export function ModelFoldersCard() {
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [retry, setRetry] = useState<(() => void) | null>(null);
+
+  // While this screen is on, a drive plugged in or pulled shows up within a few seconds: every 4 s ask main
+  // for the cheap re-check (it only stats each folder's root, and scans only if one changed). Stops when the
+  // card unmounts (the screen closed) and pauses while the window is hidden - hidden means idle.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.hidden) return;
+      requestFolders(true).catch(() => {}); // benign: a failed check just means the list stays as it was until the next one
+    }, FOLDER_PROBE_MS);
+    return () => clearInterval(timer);
+  }, []);
 
   const run = useCallback(async (fn: () => Promise<ModelFolderInfo[] | null>, fallback: string) => {
     setBusy(true);

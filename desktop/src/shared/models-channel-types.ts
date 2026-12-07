@@ -69,14 +69,14 @@ export interface ModelsChannelTypes {
   'models:quants': { request: { repo: string }; response: Answer<'modelManager', 'quants'> };
   'models:download': { request: { repo: string; quant: Parameters<Rt['modelManager']['download']>[1] }; response: { downloadId: string } | null };
   'models:download-cancel': { request: { downloadId: string }; response: true };
-  'models:delete': { request: { id: string }; response: true };
+  'models:delete': { request: { id: string; shownFiles?: string[] }; response: true };
   'models:installed': { request: void; response: Answer<'engineManager', 'installedModels'> };
   'models:resume': { request: { modelId: string }; response: { downloadId: string } };
   'models:settings': { request: { modelId: string }; response: StoredModelSettings | null };
   'models:set-settings': { request: { modelId: string; patch?: ModelSettingsWrite }; response: StoredModelSettings | null };
   'models:add-vision': { request: { modelId: string }; response: { downloadId: string } | null };
   // Card #333. The read answers a phone too; the three writes are refused on a phone (ipc/models.ts).
-  'models:folders': { request: void; response: ModelFolderInfo[] };
+  'models:folders': { request: { probe?: boolean } | void; response: ModelFolderInfo[] };
   'models:add-folder': { request: { path: string }; response: ModelFolderInfo[] };
   'models:remove-folder': { request: { path: string }; response: ModelFolderInfo[] };
   'models:set-download-folder': { request: { path: string | null }; response: ModelFolderInfo[] };

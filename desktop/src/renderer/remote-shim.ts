@@ -3663,7 +3663,7 @@ export function installShim(): void {
       quants: (repo: string) => invoke('models:quants', { repo }),
       download: (repo: string, quant: unknown) => invoke('models:download', { repo, quant }),
       downloadCancel: (downloadId: string) => invoke('models:download-cancel', { downloadId }),
-      delete: (id: string) => invoke('models:delete', { id }),
+      delete: (id: string, shownFiles?: string[]) => invoke('models:delete', { id, shownFiles }),
       installed: () => invoke('models:installed'),
       resume: (modelId: string) => invoke('models:resume', { modelId }),
       // Per-model settings + vision (2026-09-05). Object payloads, matching how
@@ -3674,7 +3674,7 @@ export function installShim(): void {
       settings: (modelId: string) => invoke('models:settings', { modelId }),
       setSettings: (modelId: string, patch: unknown) => invoke('models:set-settings', { modelId, patch }),
       addVision: (modelId: string) => invoke('models:add-vision', { modelId }) as Promise<{ downloadId: string }>,
-      folders: () => invoke('models:folders'),
+      folders: (probe?: boolean) => invoke('models:folders', { probe }),
       addFolder: (path: string) => invoke('models:add-folder', { path }),
       removeFolder: (path: string) => invoke('models:remove-folder', { path }),
       setDownloadFolder: (path: string | null) => invoke('models:set-download-folder', { path }),

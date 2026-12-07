@@ -24,7 +24,7 @@ export const modelsChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MODELS_QUANTS, kind: 'handle', handler: ({ repo }, ctx) => ctx.runtime ? ctx.runtime.modelManager.quants(repo) : [] }),
   defineChannel({ name: IPC.MODELS_DOWNLOAD, kind: 'handle', handler: ({ repo, quant }, ctx) => ctx.runtime ? ctx.runtime.modelManager.download(repo, quant) : null }),
   defineChannel({ name: IPC.MODELS_DOWNLOAD_CANCEL, kind: 'handle', handler: ({ downloadId }, ctx) => { ctx.runtime?.modelManager.cancel(downloadId); return true as const; } }),
-  defineChannel({ name: IPC.MODELS_DELETE, kind: 'handle', handler: async ({ id }, ctx) => { await ctx.runtime?.engineManager.deleteModel(id); return true as const; } }),
+  defineChannel({ name: IPC.MODELS_DELETE, kind: 'handle', handler: async ({ id, shownFiles }, ctx) => { await ctx.runtime?.engineManager.deleteModel(id, Array.isArray(shownFiles) ? shownFiles.filter((n): n is string => typeof n === 'string') : undefined); return true as const; } }),
   defineChannel({ name: IPC.MODELS_INSTALLED, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.engineManager.installedModels() : [] }),
   // Resume an interrupted download from the manifest beside its .partial: no Hugging Face round trip.
   defineChannel({ name: IPC.MODELS_RESUME, kind: 'handle', handler: ({ modelId }, ctx) => ctx.runtime ? ctx.runtime.modelManager.resume(modelId) : { downloadId: '' } }),
@@ -34,7 +34,7 @@ export const modelsChannels: MainChannelDef[] = [
   // dialog shows. The value saves at once and the engine is left alone until the current reply ends.
   defineChannel({ name: IPC.MODELS_SET_SETTINGS, kind: 'handle', handler: ({ modelId, patch }, ctx) => ctx.runtime ? ctx.runtime.engineManager.setModelSettings(modelId, patch ?? {}) : null }),
   // Returns the download id straight away; the bytes report on the ordinary models:download-progress stream.
-  defineChannel({ name: IPC.MODELS_FOLDERS, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.modelManager.modelFolders() : [] }),
+  defineChannel({ name: IPC.MODELS_FOLDERS, kind: 'handle', handler: (p, ctx) => ctx.runtime ? ctx.runtime.modelManager.modelFolders({ probe: !!(p && (p as { probe?: boolean }).probe) }) : [] }),
   defineChannel({ name: IPC.MODELS_ADD_FOLDER, kind: 'handle', remoteAllowed: false, refusal: foldersRefusal, handler: ({ path }, ctx) => ctx.runtime ? ctx.runtime.modelManager.addFolder(path) : [] }),
   defineChannel({ name: IPC.MODELS_REMOVE_FOLDER, kind: 'handle', remoteAllowed: false, refusal: foldersRefusal, handler: ({ path }, ctx) => ctx.runtime ? ctx.runtime.modelManager.removeFolder(path) : [] }),
   defineChannel({ name: IPC.MODELS_SET_DOWNLOAD_FOLDER, kind: 'handle', remoteAllowed: false, refusal: foldersRefusal, handler: ({ path }, ctx) => ctx.runtime ? ctx.runtime.modelManager.setDownloadFolder(path ?? null) : [] }),

@@ -17,6 +17,7 @@ import { ENGINE_VERSION } from '../src/main/engine/engine-pin';
 import { updateEngineConfig, readEngineConfig, updateModelSettings } from '../src/main/engine/engine-config';
 import { presetFilePath } from '../src/main/engine/model-presets';
 import { T, buildGguf } from './helpers/gguf-fixture';
+import { ModelFolderIndex } from '../src/main/engine/model-folders';
 
 // The ROCm prerequisite reading decides whether a faster-engine row is 'ready'
 // or 'needs-prereqs', and the real one asks THIS machine — so whether the
@@ -1482,11 +1483,14 @@ describe('EngineManager — on a temp home', () => {
       await vi.waitFor(() => expect(readEngineConfig(home).modelFolders[0].seen).toHaveLength(1));
       const gone = `${drive}.unplugged`;
       fs.renameSync(drive, gone);
+      // The open screen's cheap check notices the root changed and re-reads the drive (no waiting for a reopen).
+      await mgr.modelFolders({ probe: true });
       const away = await mgr.installedModels();
       expect(away).toHaveLength(1);
       expect(away[0]).toMatchObject({ id: 'M-Q4_K_M', sizeBytes: 7, folder: { name: 'SanDisk', connected: false } });
       expect((await mgr.modelFolders())[1]).toMatchObject({ connected: false, modelCount: 1 });
       fs.renameSync(gone, drive);
+      await mgr.modelFolders({ probe: true });          // plugged back in: the same cheap check brings it back
       expect((await mgr.installedModels())[0].folder!.connected).toBe(true);
     });
 
@@ -1534,6 +1538,7 @@ describe('EngineManager — on a temp home', () => {
       await mgr.addModelFolder(drive); await mgr.installedModels();
       await vi.waitFor(() => expect(readEngineConfig(home).modelFolders[0].seen).toHaveLength(1));   // remembered
       fs.renameSync(drive, `${drive}.unplugged`);
+      await mgr.modelFolders({ probe: true });
       await mgr.installedModels();
       await expect(mgr.deleteModel('M-Q4_K_M')).rejects.toThrow(/SanDisk isn't connected/);
       expect(fs.existsSync(path.join(`${drive}.unplugged`, 'M-Q4_K_M.gguf'))).toBe(true);
@@ -1595,9 +1600,98 @@ describe('EngineManager — on a temp home', () => {
       put('M-Q4_K_M.gguf');
       await mgr.addModelFolder(drive);
       fs.renameSync(drive, `${drive}.unplugged`);
+      await mgr.modelFolders({ probe: true });
       await mgr.installedModels();
       (mgr as any).writeModelPresets();
       expect(fs.readFileSync(presetFilePath(home.root), 'utf8')).not.toContain('M-Q4_K_M');
+    });
+
+    it('a send to the app\'s own model never scans the drives; a send to an id nobody knows does, once (F1)', async () => {
+      plantInstall();
+      own = path.join(root, 'own'); fs.mkdirSync(own, { recursive: true });
+      drive = path.join(root, 'SanDisk'); fs.mkdirSync(drive, { recursive: true });
+      await updateEngineConfig(home, { cacheDir: own });
+      fs.writeFileSync(path.join(own, 'Home-Q4_K_M.gguf'), Buffer.alloc(2));
+      put('Away-Q8_0.gguf');
+      const idx = new ModelFolderIndex();
+      const refresh = vi.spyOn(idx, 'refresh');
+      const mgr = new EngineManager(home, userData, 9999, { folderIndex: idx });
+      await mgr.addModelFolder(drive);
+      (mgr as any).supervisor = { ensureServable: async () => true };
+      refresh.mockClear();
+      await mgr.ensureServable('Home-Q4_K_M');             // the app's own model
+      await mgr.ensureServable('Away-Q8_0');                // a model already known on the drive
+      expect(refresh).not.toHaveBeenCalled();
+      await mgr.ensureServable('Nobody-Q4_K_M');            // unknown: a drive plugged in later could hold it
+      await mgr.ensureServable('Nobody-Q4_K_M');
+      expect(refresh).toHaveBeenCalledTimes(2);             // asked twice, but as a plain reader (the index answers once)
+      expect(refresh.mock.calls.every((c) => (c[1] as any)?.maxAgeMs > 0)).toBe(true);
+    });
+
+    it('opening Settings asks the drives once however many parts of the screen ask (F4)', async () => {
+      const idx = new ModelFolderIndex();
+      const scanSpy = vi.spyOn(idx as any, 'scan');
+      plantInstall();
+      own = path.join(root, 'own'); fs.mkdirSync(own, { recursive: true });
+      drive = path.join(root, 'SanDisk'); fs.mkdirSync(drive, { recursive: true });
+      put('M-Q4_K_M.gguf');
+      await updateEngineConfig(home, { cacheDir: own });
+      const mgr = new EngineManager(home, userData, 9999, { folderIndex: idx });
+      await mgr.addModelFolder(drive);
+      scanSpy.mockClear();
+      await Promise.all([mgr.modelFolders(), mgr.modelFolders(), mgr.installedModels()]);
+      expect(scanSpy).not.toHaveBeenCalled();               // the scan addModelFolder just did is fresh enough
+    });
+
+    it('the first send after an engine start does not rewrite the settings file (F7)', async () => {
+      const mgr = await mk();
+      put('M-Q4_K_M.gguf');
+      await mgr.addModelFolder(drive);
+      (mgr as any).spawnConfig();                            // what the supervisor reads when it writes the file on spawn
+      const writes = vi.spyOn(mgr as any, 'writeModelPresets');
+      (mgr as any).supervisor = { ensureServable: async () => true };
+      await mgr.ensureServable('M-Q4_K_M');
+      expect(writes).not.toHaveBeenCalled();
+    });
+
+    it('deleting refuses when the files changed since the popup listed them, and removes nothing (F8)', async () => {
+      const mgr = await mk();
+      put('m/Eye-Q4_K_M.gguf', 10);
+      await mgr.addModelFolder(drive);
+      await mgr.installedModels();
+      put('m/Eye-Q4_K_M.gguf.download.json', 1);              // a manifest appears after the popup was drawn
+      await expect(mgr.deleteModel('Eye-Q4_K_M', ['Eye-Q4_K_M.gguf'])).rejects.toThrow(/changed since the list was shown/);
+      expect(fs.existsSync(path.join(drive, 'm', 'Eye-Q4_K_M.gguf'))).toBe(true);
+      await mgr.deleteModel('Eye-Q4_K_M', ['Eye-Q4_K_M.gguf', 'Eye-Q4_K_M.gguf.download.json']);   // the list the user now sees
+      expect(fs.existsSync(path.join(drive, 'm', 'Eye-Q4_K_M.gguf'))).toBe(false);
+    });
+
+    it('a folder whose look was cut short or skipped models carries one plain note; a clean one carries none (W-3)', async () => {
+      const mgr = await mk();
+      put('ok/Fine-Q4_K_M.gguf'); put('bad#dir/Hash-Q4_K_M.gguf');
+      await mgr.addModelFolder(drive);
+      expect((await mgr.modelFolders())[1].note).toBe("Some models here couldn't be listed.");
+      fs.rmSync(path.join(drive, 'bad#dir'), { recursive: true });
+      await (mgr as any).refreshFolders(2500);
+      expect((await mgr.modelFolders())[1].note).toBeUndefined();
+    });
+
+    it('a half-failed scan never shrinks the remembered rows or the settings file (F2)', async () => {
+      const mgr = await mk();
+      put('a/One-Q4_K_M.gguf'); put('b/Two-Q4_K_M.gguf');
+      await mgr.addModelFolder(drive);
+      await mgr.installedModels();
+      await vi.waitFor(() => expect(readEngineConfig(home).modelFolders[0].seen).toHaveLength(2));
+      fs.chmodSync(path.join(drive, 'b'), 0o000);
+      try {
+        await (mgr as any).refreshFolders(2500);
+        const rows = await mgr.installedModels();
+        expect(rows.map((r) => r.id).sort()).toEqual(['One-Q4_K_M', 'Two-Q4_K_M']);
+        (mgr as any).writeModelPresets();
+        expect(fs.readFileSync(presetFilePath(home.root), 'utf8')).toContain('[Two-Q4_K_M]');
+        await new Promise((r) => setTimeout(r, 50));
+        expect(readEngineConfig(home).modelFolders[0].seen).toHaveLength(2);
+      } finally { fs.chmodSync(path.join(drive, 'b'), 0o755); }
     });
 
     it('a hand-edited folder path that is not a folder shows as not connected and stops nothing', async () => {

@@ -613,4 +613,19 @@ describe('ModelManager — downloading into an added folder', () => {
     await expect(mm.removeFolder(drive)).rejects.toThrow(/download is writing into that folder/);
     mm.cancel(downloadId); release();
   });
+
+  it('resume continues in the sub-folder the half-finished file is IN, not the folder root (F5)', async () => {
+    const { mm } = mkManager();
+    const sub = path.join(drive, 'organised', 'qwen');
+    fs.mkdirSync(sub, { recursive: true });
+    fs.writeFileSync(path.join(sub, 'Deep-Q4_K_M.gguf.partial'), Buffer.alloc(10));
+    fs.writeFileSync(path.join(sub, 'Deep-Q4_K_M.gguf.download.json'), JSON.stringify({ v: 1, repo: 'o/Deep-GGUF', quant: 'Q4_K_M', files: ['Deep-Q4_K_M.gguf'], totalSizeBytes: 100, sha256ByFile: {}, startedAt: 1 }));
+    await mm.addFolder(drive);
+    const failed = new Promise<void>((r) => mm.on('download-progress', (p: DownloadProgress) => { if (p.state === 'error') r(); }));
+    await mm.resume('Deep-Q4_K_M');
+    await failed;
+    expect(fs.existsSync(path.join(sub, 'Deep-Q4_K_M.gguf.download.json'))).toBe(true);
+    expect(fs.existsSync(path.join(drive, 'Deep-Q4_K_M.gguf.download.json'))).toBe(false);   // nothing stranded in the root
+    expect(fs.existsSync(path.join(drive, 'Deep-Q4_K_M.gguf.partial'))).toBe(false);
+  });
 });

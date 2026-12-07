@@ -93,6 +93,22 @@ describe('scanning an added folder', () => {
   });
 });
 
+describe('a scan that cannot read part of a folder says so (F2)', () => {
+  it('an unreadable sub-folder marks the scan unreliable instead of quietly shrinking', async () => {
+    put('ok/Fine-Q4_K_M.gguf'); put('locked/Hidden-Q4_K_M.gguf');
+    fs.chmodSync(path.join(root, 'locked'), 0o000);
+    try {
+      const s = await scanModelFolder(root);
+      expect(ids(s)).toEqual(['Fine-Q4_K_M']);
+      expect(s.unreliable).toBe(true);
+    } finally { fs.chmodSync(path.join(root, 'locked'), 0o755); }
+  });
+  it('a clean scan is not unreliable', async () => {
+    put('Fine-Q4_K_M.gguf');
+    expect((await scanModelFolder(root)).unreliable).toBe(false);
+  });
+});
+
 describe('vision files beside models', () => {
   it('one model in the folder gets the folder\'s vision file, and the file goes with it on delete', async () => {
     put('v/Solo-Q4_K_M.gguf', 10); put('v/mmproj-F16.gguf', 7);
@@ -106,6 +122,13 @@ describe('vision files beside models', () => {
     const s = await scanModelFolder(root);
     expect(s.models.find((m) => m.id === 'Qwen3.5-2B-Q8_0')!.projectorPath).toMatch(/Qwen3\.5-2B-mmproj-F16\.gguf$/);
     expect(s.models.find((m) => m.id === 'Qwen3.5-9B-Q8_0')!.projectorPath).toBeNull();
+  });
+
+  it('a vision file that names ANOTHER model is not paired with the only model here, nor deleted with it (F6)', async () => {
+    put('Solo-Q4_K_M.gguf', 10); put('Gone-Model-9B-mmproj-F16.gguf', 7);
+    const [m] = (await scanModelFolder(root)).models;
+    expect(m.projectorPath).toBeNull();
+    expect(m.files.map((f) => f.name)).toEqual(['Solo-Q4_K_M.gguf']);
   });
 
   it('a vision file two quants of one model share is NOT in either one\'s delete list', async () => {
@@ -140,14 +163,66 @@ describe('the in-memory index', () => {
     expect(g.models.map((m) => m.id)).toEqual(['A']);
   });
 
-  it('a drive that never answers is treated as away after its time limit, and a late answer changes nothing', async () => {
+  it('a drive that never answers is treated as away after its time limit, and no second scan is stacked on it', async () => {
     let release: (s: FolderScan) => void = () => {};
-    const idx = new ModelFolderIndex({ scan: () => new Promise<FolderScan>((r) => { release = r; }), isDir: async () => true, timeoutMs: 10 });
+    const scan = vi.fn(() => new Promise<FolderScan>((r) => { release = r; }));
+    const idx = new ModelFolderIndex({ scan, isDir: async () => true, timeoutMs: 10 });
     await idx.refresh(['/x']);
     expect(idx.get('/x')!.connected).toBe(false);
-    release(found('Late'));
-    await new Promise((r) => setTimeout(r, 5)); // settle
-    expect(idx.get('/x')!.models).toEqual([]);
+    await idx.refresh(['/x']); await idx.refresh(['/x']);     // sends / opens while it still hangs
+    expect(scan).toHaveBeenCalledTimes(1);                       // F1: one stuck scan, never a pile of them
+    release(found('Late'));                                     // the drive finally answers
+    await vi.waitFor(() => expect(idx.get('/x')!.connected).toBe(true));
+    expect(idx.get('/x')!.models.map((m) => m.id)).toEqual(['Late']);   // a fresh look is used, not thrown away
+    await idx.refresh(['/x']);
+    expect(scan).toHaveBeenCalledTimes(2);                       // and scanning works again afterwards
+  });
+
+  it('a scan that failed part-way keeps what was known, instead of shrinking the list (F2)', async () => {
+    let n = 0;
+    const idx = new ModelFolderIndex({ scan: async () => (n++ === 0 ? found('A') : { ...found('X'), models: [], unreliable: true }), isDir: async () => true });
+    await idx.refresh(['/x']);
+    await idx.refresh(['/x']);
+    const g = idx.get('/x')!;
+    expect(g.models.map((m) => m.id)).toEqual(['A']);
+    expect(g.unreliable).toBe(true);
+  });
+
+  it('a plain reader takes a recent scan or joins the one running - opening Settings is one scan (F4)', async () => {
+    let t = 1000;
+    const scan = vi.fn(async () => { await new Promise((r) => setTimeout(r, 5)); return found('A'); });
+    const idx = new ModelFolderIndex({ scan, isDir: async () => true, now: () => t });
+    await Promise.all([idx.refresh(['/x'], { maxAgeMs: 3000 }), idx.refresh(['/x'], { maxAgeMs: 3000 }), idx.refresh(['/x'], { maxAgeMs: 3000 })]);
+    expect(scan).toHaveBeenCalledTimes(1);
+    t += 1000; await idx.refresh(['/x'], { maxAgeMs: 3000 });
+    expect(scan).toHaveBeenCalledTimes(1);                        // still fresh
+    t += 5000; await idx.refresh(['/x'], { maxAgeMs: 3000 });
+    expect(scan).toHaveBeenCalledTimes(2);                        // stale: asks again
+    await idx.refresh(['/x']);                                    // a forced refresh (a download finished) always scans
+    expect(scan).toHaveBeenCalledTimes(3);
+  });
+
+  it('the cheap root check sees a drive come and go without scanning, and never stacks on a hung one (W-1)', async () => {
+    let here = true;
+    const scan = vi.fn(async () => found('A'));
+    const idx = new ModelFolderIndex({ scan, isDir: async () => here });
+    expect(await idx.rootsChanged(['/x'])).toBe(false);          // never scanned: nothing to compare
+    await idx.refresh(['/x']);
+    expect(await idx.rootsChanged(['/x'])).toBe(false);
+    here = false;
+    expect(await idx.rootsChanged(['/x'])).toBe(true);
+    expect(scan).toHaveBeenCalledTimes(1);                        // only stat'ed the root
+    await idx.refresh(['/x']);                                    // away now
+    here = true;
+    expect(await idx.rootsChanged(['/x'])).toBe(true);            // plugged back in
+    let calls = 0;
+    const hung = new ModelFolderIndex({ scan: async () => found('B'), isDir: () => { calls++; return calls > 1 ? new Promise<boolean>(() => {}) : Promise.resolve(true); } });
+    await hung.refresh(['/y']);
+    vi.useFakeTimers();
+    const p = hung.rootsChanged(['/y']); await vi.advanceTimersByTimeAsync(2000); await p;
+    const p2 = hung.rootsChanged(['/y']); await vi.advanceTimersByTimeAsync(2000); await p2;
+    vi.useRealTimers();
+    expect(calls).toBe(2);                                        // the second poll did not stat the hung mount again
   });
 
   it('a folder removed while it is being scanned does not come back', async () => {

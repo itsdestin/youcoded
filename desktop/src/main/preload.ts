@@ -2362,7 +2362,7 @@ contextBridge.exposeInMainWorld('claude', {
     quants: (repo: string) => ipcRenderer.invoke(IPC.MODELS_QUANTS, { repo }),
     download: (repo: string, quant: unknown) => ipcRenderer.invoke(IPC.MODELS_DOWNLOAD, { repo, quant }),
     downloadCancel: (downloadId: string) => ipcRenderer.invoke(IPC.MODELS_DOWNLOAD_CANCEL, { downloadId }),
-    delete: (id: string) => ipcRenderer.invoke(IPC.MODELS_DELETE, { id }),
+    delete: (id: string, shownFiles?: string[]) => ipcRenderer.invoke(IPC.MODELS_DELETE, { id, shownFiles }),
     installed: () => ipcRenderer.invoke(IPC.MODELS_INSTALLED),
     // Resume an interrupted download from the manifest beside its .partial
     // (2026-08-26) — no Hugging Face round trip, so it works when the network
@@ -2382,7 +2382,7 @@ contextBridge.exposeInMainWorld('claude', {
     // into a folder of its own. Progress rides the ordinary download stream.
     addVision: (modelId: string) => ipcRenderer.invoke(IPC.MODELS_ADD_VISION, { modelId }),
     // Card #333: model folders outside the app's own.
-    folders: () => ipcRenderer.invoke(IPC.MODELS_FOLDERS),
+    folders: (probe?: boolean) => ipcRenderer.invoke(IPC.MODELS_FOLDERS, { probe }),
     addFolder: (path: string) => ipcRenderer.invoke(IPC.MODELS_ADD_FOLDER, { path }),
     removeFolder: (path: string) => ipcRenderer.invoke(IPC.MODELS_REMOVE_FOLDER, { path }),
     setDownloadFolder: (path: string | null) => ipcRenderer.invoke(IPC.MODELS_SET_DOWNLOAD_FOLDER, { path }),

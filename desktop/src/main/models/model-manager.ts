@@ -438,7 +438,9 @@ export class ModelManager extends EventEmitter {
     // The same model must not be installed twice under one name: only the first folder's copy would ever
     // be listed or deletable, and the second would sit on the drive unseen.
     const holder = this.engine.externalHolderOf(firstId);
-    if (holder && holder.path !== target) {
+    // `target` may be a sub-folder of the holder (a resumed download writes where its partial is).
+    const inHolder = holder && (target === holder.path || target.startsWith(holder.path + path.sep));
+    if (holder && !inHolder) {
       throw new Error(`${firstId} is already installed in ${holder.name}. Delete it there first, or download to that folder.`);
     }
     if (target !== own && await fs.promises.stat(path.join(own, `${firstId}.gguf`)).then(() => true, () => false)) {
@@ -460,8 +462,10 @@ export class ModelManager extends EventEmitter {
       if (refusal) throw new Error(refusal);
     }
     const dl = this.getDownloader(target);
-    const downloadId = dl.start(repo, quant, (p: DownloadProgress) => {
-      this.inflight.set(downloadId, { total: p.totalBytes, received: p.receivedBytes, dir: target });
+    // `start` is async now (its file steps no longer block the main thread); progress events carry their own
+    // id, so the callback never depends on the id the promise has not returned yet.
+    const downloadId = await dl.start(repo, quant, (p: DownloadProgress) => {
+      this.inflight.set(p.downloadId, { total: p.totalBytes, received: p.receivedBytes, dir: target });
       this.emit('download-progress', p);
     });
     this.downloadDirs.set(downloadId, target);
@@ -476,7 +480,7 @@ export class ModelManager extends EventEmitter {
 
   // ---- model folders (card #333) - thin: the rules live in EngineManager / model-folders.ts -------
 
-  modelFolders(): Promise<ModelFolderInfo[]> { return this.engine.modelFolders(); }
+  modelFolders(opts: { probe?: boolean } = {}): Promise<ModelFolderInfo[]> { return this.engine.modelFolders(opts); }
   addFolder(folderPath: string): Promise<ModelFolderInfo[]> { return this.engine.addModelFolder(folderPath); }
   setDownloadFolder(folderPath: string | null): Promise<ModelFolderInfo[]> { return this.engine.setDownloadFolder(folderPath); }
   /** Refused while a download is writing into the folder: its half-finished file would be stranded where
@@ -554,6 +558,12 @@ export class ModelManager extends EventEmitter {
       ...(manifest.visionFile
         ? { visionFile: manifest.visionFile, visionBytes: manifest.visionFile.size }
         : {}),
-    }, ext ? ext.folderPath : this.cacheDir());
+    // WHY the partial's OWN directory (code review F5): the scan goes 5 levels deep, so the half-finished file
+    // may sit in a sub-folder; writing into the added folder's root would strand it and leave the same id in two
+    // directories. A vision model's partial lives in <id>/ and the download makes that folder itself, so its
+    // PARENT is the target.
+    }, ext
+      ? (manifest.visionFile && path.basename(ext.dir) === modelId ? path.dirname(ext.dir) : ext.dir)
+      : this.cacheDir());
   }
 }

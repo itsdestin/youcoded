@@ -258,6 +258,9 @@ const LOAD_PROBE_TIMEOUT_MS = 10 * 60_000;
 // deleteModel: how long to wait for the engine to release a model (its process
 // exited in ~150 ms when measured), and how hard a remove retries a busy file.
 const RELEASE_WAIT_MS = 10_000;
+/** How old a scan of the added folders may be before a plain reader (Settings opening, a send) asks for a new
+ *  one. Long enough that one open of Settings is one scan; short enough that the next open is current. */
+const FOLDER_READ_MAX_AGE_MS = 3_000;
 const DELETE_RETRIES = 8;
 const DELETE_RETRY_MS = 250;
 
@@ -448,16 +451,18 @@ export class EngineManager extends EventEmitter {
   private readonly folderIndex: ModelFolderIndex;
   /** The external sections the preset file on disk was last written with - ensureServable rewrites it only
    *  when this differs from what the index says now (a send must not rewrite the file every time). */
-  private writtenExternalSig = '';
+  private writtenExternalSig = '[]';
 
   /** Re-scan the added folders, waiting at most `capMs`; after that the caller carries on with what the
    *  index last knew (a slow or hung drive must never hold up Settings, an engine start or a send). */
-  private async refreshFolders(capMs: number): Promise<void> {
+  private async refreshFolders(capMs: number, maxAgeMs?: number): Promise<void> {
     const paths = readEngineConfig(this.home).modelFolders.map((f) => f.path);
     if (paths.length === 0) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      await Promise.race([this.folderIndex.refresh(paths), new Promise<void>((r) => { timer = setTimeout(r, capMs); })]);
+      // `maxAgeMs` = a plain reader (Settings opening, a send): take a recent scan or join the one running.
+      // Without it the caller wants a scan at least as new as its own request (a download or delete finished).
+      await Promise.race([this.folderIndex.refresh(paths, maxAgeMs === undefined ? {} : { maxAgeMs }), new Promise<void>((r) => { timer = setTimeout(r, capMs); })]);
     } finally { if (timer) clearTimeout(timer); }
   }
 
@@ -526,21 +531,42 @@ export class EngineManager extends EventEmitter {
     return { dir: f.path, name: f.name, builtIn: false, connected: this.folderIndex.get(f.path)?.connected === true };
   }
 
-  /** The "Model folders" card's list: the app's own folder first, then the added ones in the order added. */
-  async modelFolders(): Promise<ModelFolderInfo[]> {
+  /** The "Model folders" card's list: the app's own folder first, then the added ones in the order added.
+   *  `probe` is the open screen's cheap re-check (every few seconds): it only stats the folder roots and does a
+   *  real scan ONLY when one of them answers differently than the last scan said (a drive plugged in or
+   *  pulled), so the list is current while Settings sits open without ever walking a drive on a timer. */
+  async modelFolders(opts: { probe?: boolean } = {}): Promise<ModelFolderInfo[]> {
     const cfg = readEngineConfig(this.home);
-    await this.refreshFolders(2500);
-    const own = (await scanLocalDownloadsAsync(cfg.cacheDir)).filter(isComplete).length;
-    const resolved = this.resolvedFolders((await scanLocalDownloadsAsync(cfg.cacheDir)).map((d) => d.modelId));
+    if (opts.probe) {
+      if (await this.folderIndex.rootsChanged(cfg.modelFolders.map((f) => f.path))) await this.refreshFolders(2500);
+    } else {
+      // A reader: opening Settings is ONE scan however many widgets ask (code review F4).
+      await this.refreshFolders(2500, FOLDER_READ_MAX_AGE_MS);
+    }
+    // The app's own folder is scanned once and used for both the count and the clash rule.
+    const ownScan = await scanLocalDownloadsAsync(cfg.cacheDir);
+    const own = ownScan.filter(isComplete).length;
+    const resolved = this.resolvedFolders(ownScan.map((d) => d.modelId));
     const dl = cfg.downloadFolder;
     return [
       { path: cfg.cacheDir, name: 'This computer', builtIn: true, connected: true, modelCount: own, isDownloadTarget: dl === null },
       ...resolved.map((f) => ({
         path: f.path, name: f.name, builtIn: false, connected: f.connected,
         modelCount: f.connected ? f.models.filter((m) => m.complete).length : f.away.filter((r) => r.status === 'complete').length,
+        // Said when a look was cut short or skipped models, so the screen can tell the user (never silently).
+        ...(f.connected && this.folderNote(f.path) ? { note: this.folderNote(f.path)! } : {}),
         isDownloadTarget: dl === f.path,
       })),
     ];
+  }
+
+  /** One short plain line when the last look at a folder did not see everything: a limit was hit, a read
+   *  failed part-way, or models were skipped because their path cannot be served. null = nothing to say. */
+  private folderNote(folderPath: string): string | null {
+    const scan = this.folderIndex.get(folderPath);
+    if (!scan?.connected) return null;
+    if (scan.truncated || scan.unreliable || scan.skippedUnservable > 0) return "Some models here couldn't be listed.";
+    return null;
   }
 
   /** Add a folder to the list. Lists, copies and moves nothing; the models in it simply start appearing. */
@@ -863,7 +889,7 @@ export class EngineManager extends EventEmitter {
       settings: cfg.models,
       preserve: held.size > 0 ? held : undefined,
       mtpModelIds: this.mtpModelIds,
-      speculative: this.spawnConfig().speed?.speculative !== false,
+      speculative: this.spawnConfig(false).speed?.speculative !== false,
       externalModels: this.externalPresetModels(),
     });
     writePresetFile(filePath, contents);
@@ -1404,11 +1430,16 @@ export class EngineManager extends EventEmitter {
    *
    *  Both speed switches default ON — that is what shipped before they were
    *  switchable, so a config file that predates them behaves exactly as before. */
-  private spawnConfig(): EngineSpawnConfig {
+  private spawnConfig(forSpawn = true): EngineSpawnConfig {
     const cfg = readEngineConfig(this.home);
     const engine = (this.home.readJson('config.json') as { engine?: Record<string, any> } | null)?.engine;
     const speed = engine?.speed;
     const models = engine?.models;
+    // WHY the signature is recorded here (code review F7): the supervisor writes models.ini from THIS config
+    // when it spawns, and that write never passed through writeModelPresets - so the first send after every
+    // engine start thought the file was out of date and rewrote it (and made the router reload) for nothing.
+    const externalModels = this.externalPresetModels();
+    if (forSpawn) this.writtenExternalSig = JSON.stringify(externalModels);
     return {
       cacheDir: cfg.cacheDir,
       contextSize: cfg.contextSize,
@@ -1418,7 +1449,7 @@ export class EngineManager extends EventEmitter {
       },
       models: models && typeof models === 'object' ? models : null,
       mtpModelIds: [...this.mtpModelIds],
-      externalModels: this.externalPresetModels(),
+      externalModels,
     };
   }
 
@@ -1626,7 +1657,13 @@ export class EngineManager extends EventEmitter {
     // re-scan alone can never find it. Learn what is on the drives (capped), and if the sections the file
     // was written with are out of date, rewrite it - then the supervisor's re-scan below picks it up.
     if (readEngineConfig(this.home).modelFolders.length > 0) {
-      if (!this.externalPresetModels().some((m) => m.id === modelId)) await this.refreshFolders(3000).catch(() => {}); // benign: a slow or missing drive only means the list is not refreshed; the saved list is used
+      // WHY only for an id nobody knows (code review F1): every local send passes through here, and a send to
+      // the app's own model must not walk the drives. An unknown id is the one case a plugged-in-later drive
+      // could answer. The reader age keeps repeated sends from re-scanning, and the index never stacks a scan
+      // on a drive that is still hanging.
+      if (!this.externalPresetModels().some((m) => m.id === modelId) && !(await this.ownFolderHolds(readEngineConfig(this.home).cacheDir, modelId))) {
+        await this.refreshFolders(3000, FOLDER_READ_MAX_AGE_MS).catch(() => {}); // benign: a slow or missing drive only means the list is not refreshed; the saved list is used
+      }
       if (JSON.stringify(this.externalPresetModels()) !== this.writtenExternalSig) {
         try { this.writeModelPresets(); } catch { /* keep the file the engine already read */ } // benign: the settings file the engine already read stays
       }
@@ -2248,7 +2285,7 @@ export class EngineManager extends EventEmitter {
    *  scan - after that the last known state is shown and the next open is current. */
   private async externalInstalledRows(ownIds: string[]): Promise<InstalledLocalModel[]> {
     if (readEngineConfig(this.home).modelFolders.length === 0) return [];
-    await this.refreshFolders(2500).catch(() => {}); // benign: a slow or missing drive only means the list is not refreshed; the saved list is used
+    await this.refreshFolders(2500, FOLDER_READ_MAX_AGE_MS).catch(() => {}); // benign: a slow or missing drive only means the list is not refreshed; the saved list is used
     const resolved = this.resolvedFolders(ownIds);
     const out: InstalledLocalModel[] = [];
     for (const f of resolved) {
@@ -2269,7 +2306,8 @@ export class EngineManager extends EventEmitter {
     const cfg = readEngineConfig(this.home);
     const updates = new Map<string, InstalledLocalModel[]>();
     for (const f of resolved) {
-      if (!f.connected || this.folderIndex.get(f.path)?.truncated) continue;
+      const look = this.folderIndex.get(f.path);
+      if (!f.connected || look?.truncated || look?.unreliable) continue;   // a partial look never shrinks the memory (F2)
       const rows = f.models.filter((m) => m.complete).map((m) => toInstalledRow(m, f))
         .filter((r): r is InstalledLocalModel => r !== null).map(({ folder: _f, ...rest }) => rest as InstalledLocalModel);
       const had = cfg.modelFolders.find((x) => x.path === f.path)?.seen;
@@ -2293,13 +2331,13 @@ export class EngineManager extends EventEmitter {
    *  call returns before the model's process has exited — so deleting a loaded
    *  model on Windows failed. The removes are async and retry on those errors
    *  (Node's own rm retry), which also covers antivirus briefly holding a file. */
-  async deleteModel(id: string): Promise<void> {
+  async deleteModel(id: string, shownFiles?: readonly string[]): Promise<void> {
     const cfg = readEngineConfig(this.home);
     // A model that lives in a folder the user ADDED has its own, much narrower delete (below). The app's
     // own folder wins an id clash (the same rule the list uses), so check it first and leave that path as it was.
     if (cfg.modelFolders.length > 0 && !(await this.ownFolderHolds(cfg.cacheDir, id))) {
       const ext = this.findExternal(id);
-      if (ext) { await this.deleteExternalModel(ext.model, ext.folder, cfg.cacheDir); return; }
+      if (ext) { await this.deleteExternalModel(ext.model, ext.folder, cfg.cacheDir, shownFiles); return; }
       // A remembered model on a drive that is not plugged in: nothing can be removed, and saying so beats
       // answering "done" for a delete that did nothing.
       const away = this.externalHolderOf(id);
@@ -2360,7 +2398,7 @@ export class EngineManager extends EventEmitter {
    *  user saw in the confirmation - re-checked just before: each must still be a regular file (never a
    *  link) inside the folder. Never recursive; the model's own directory goes only if it is now empty and
    *  is not the folder itself. Anything else on the drive is not ours to touch. */
-  private async deleteExternalModel(model: ExternalModel, folder: ResolvedFolder, cacheDir: string): Promise<void> {
+  private async deleteExternalModel(model: ExternalModel, folder: ResolvedFolder, cacheDir: string, shownFiles?: readonly string[]): Promise<void> {
     if (this.supervisor?.status() === 'running') {
       try {
         await (this.supervisor?.authedFetch ?? this.opts.fetchImpl ?? fetch)(`http://127.0.0.1:${this.port}/models/unload`, {
@@ -2374,6 +2412,16 @@ export class EngineManager extends EventEmitter {
     const now = this.findExternal(model.id);
     if (!now || now.folder.path !== folder.path) {
       throw new Error(`${model.id} can't be found in ${folder.name} any more. Check that the drive is connected, then try again.`);
+    }
+    // WHY (code review F8): the popup showed the user a list of files; the delete works from a fresh look.
+    // If those differ (a manifest appeared, a file was added) more or less than shown would go, so refuse and
+    // let the screen show the new list. The same set of NAMES, in any order, is the only thing that proceeds.
+    if (shownFiles) {
+      const fresh = now.model.files.map((f) => path.basename(f.path)).sort();
+      const shown = [...shownFiles].sort();
+      if (fresh.length !== shown.length || fresh.some((n, i) => n !== shown[i])) {
+        throw new Error("This model's files changed since the list was shown. Nothing was deleted - check the new list and try again.");
+      }
     }
     const root = path.resolve(folder.path);
     for (const f of now.model.files) {

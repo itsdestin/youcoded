@@ -174,7 +174,9 @@ export interface ModelFolderInfo {
   builtIn: boolean;           // true = the app's own folder: never removable
   connected: boolean;         // false = unplugged: its models stay listed, dimmed
   modelCount: number;         // models listed from it (the remembered count while unplugged)
-  isDownloadTarget: boolean;  // where "Download" puts new models
+  isDownloadTarget: boolean;
+  /** One short plain line when the last look at this folder did not see everything (a limit hit, a read failed, models skipped). */
+  note?: string;  // where "Download" puts new models
 }
 
 /** Per-model engine settings (deck Q-2, pick a) — written to the router's preset file

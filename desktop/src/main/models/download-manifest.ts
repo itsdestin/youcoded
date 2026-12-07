@@ -57,13 +57,23 @@ export function installedDirFor(cacheDir: string, modelId: string): string {
 
 export function writeManifest(dir: string, repo: string, quant: QuantOption, startedAt: number): void {
   const firstFileBasename = path.basename(quant.files[0]);
+  writeAtomic(manifestPathFor(dir, firstFileBasename), buildManifest(repo, quant, startedAt, readManifest(dir, firstFileBasename)));
+}
+
+/** writeManifest without blocking the main thread (code review F3): a download into an external drive writes
+ *  its record there, and a sync write to a stalled drive freezes every window. Same content (buildManifest). */
+export async function writeManifestAsync(dir: string, repo: string, quant: QuantOption, startedAt: number): Promise<void> {
+  const firstFileBasename = path.basename(quant.files[0]);
+  await writeAtomicAsync(manifestPathFor(dir, firstFileBasename), buildManifest(repo, quant, startedAt, await readManifestAsync(dir, firstFileBasename)));
+}
+
+function buildManifest(repo: string, quant: QuantOption, startedAt: number, prior: DownloadManifest | null): DownloadManifest {
   // WHY the prior manifest is read first: a manifest now survives completion, so
   // starting the SAME model again (a re-download, or fetching a part that was
   // deleted) would otherwise throw away the vision projector this repo was
   // already known to ship. Carry that one fact forward; everything else is
   // re-stated by the caller, and the fresh write deliberately drops
   // `completedAt` because this download is in flight again.
-  const prior = readManifest(dir, firstFileBasename);
   const manifest: DownloadManifest = {
     v: 1,
     repo,
@@ -87,7 +97,7 @@ export function writeManifest(dir: string, repo: string, quant: QuantOption, sta
       ? { visionFile: quant.visionFile }
       : prior?.visionFile && prior.repo === repo ? { visionFile: prior.visionFile } : {}),
   };
-  writeAtomic(manifestPathFor(dir, firstFileBasename), manifest);
+  return manifest;
 }
 
 /** §E3's backfill writer: the record for a download that finished LONG AGO,
@@ -145,6 +155,13 @@ export function markManifestComplete(
   writeAtomic(manifestPathFor(cacheDir, firstFileBasename), { ...manifest, completedAt });
 }
 
+/** markManifestComplete without blocking the main thread (code review F3). Same rules. */
+export async function markManifestCompleteAsync(dir: string, firstFileBasename: string, completedAt: number): Promise<void> {
+  const manifest = await readManifestAsync(dir, firstFileBasename);
+  if (!manifest || manifest.completedAt != null) return;
+  await writeAtomicAsync(manifestPathFor(dir, firstFileBasename), { ...manifest, completedAt });
+}
+
 /** The question every caller used to answer with "does the file exist?".
  *  A manifest with no `completedAt` is an unfinished download — resumable, and
  *  shown as interrupted in Local Models. A stamped one is only a record. */
@@ -162,6 +179,13 @@ function writeAtomic(target: string, manifest: DownloadManifest): void {
   const tmp = `${target}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(manifest, null, 2));
   fs.renameSync(tmp, target);
+}
+
+async function writeAtomicAsync(target: string, manifest: DownloadManifest): Promise<void> {
+  // Same write-then-rename and per-process temp name as writeAtomic, off the main thread.
+  const tmp = `${target}.${process.pid}.tmp`;
+  await fs.promises.writeFile(tmp, JSON.stringify(manifest, null, 2));
+  await fs.promises.rename(tmp, target);
 }
 
 /** The manifest for a download, or null. Absent, unreadable, malformed, and

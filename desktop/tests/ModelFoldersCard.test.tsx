@@ -2,8 +2,8 @@
 // Model folders card and the away / delete-from-drive rows (card #333).
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
-import { ModelFoldersCard } from '../src/renderer/components/ModelFoldersCard';
+import { render, cleanup, fireEvent, screen, waitFor, act } from '@testing-library/react';
+import { ModelFoldersCard, DownloadFolderNotice } from '../src/renderer/components/ModelFoldersCard';
 import { LocalModelRow } from '../src/renderer/components/LocalModelsSection';
 import type { InstalledLocalModel, ModelFolderInfo } from '../src/shared/model-manager-types';
 
@@ -82,12 +82,23 @@ describe('a model row from an added folder', () => {
     expect(api.models.delete).not.toHaveBeenCalled();
   });
 
-  it('the red button deletes by model id', async () => {
+  it('the red button deletes by model id and sends the file names the popup showed', async () => {
     const api = mock([own, drive]);
     render(<LocalModelRow model={model} onRefresh={async () => {}} />);
     fireEvent.click(screen.getByText('Delete'));
     fireEvent.click(screen.getByText(/^Delete 2(\.0)? GB$/));
-    await waitFor(() => expect(api.models.delete).toHaveBeenCalledWith('Eye-Q8_0'));
+    await waitFor(() => expect(api.models.delete).toHaveBeenCalledWith('Eye-Q8_0', ['Eye-Q8_0.gguf', 'mmproj-F16.gguf']));
+  });
+
+  it('when main refuses because the files changed, the popup stays open and the list is re-read', async () => {
+    const onRefresh = vi.fn().mockResolvedValue(undefined);
+    mock([own, drive], { delete: vi.fn().mockRejectedValue(new Error("This model's files changed since the list was shown. Nothing was deleted - check the new list and try again.")) });
+    render(<LocalModelRow model={model} onRefresh={onRefresh} />);
+    fireEvent.click(screen.getByText('Delete'));
+    fireEvent.click(screen.getByText(/^Delete 2(\.0)? GB$/));
+    await screen.findByText(/changed since the list was shown/);
+    expect(onRefresh).toHaveBeenCalled();
+    expect(screen.getByText('Delete this model from SanDisk SSD?')).toBeTruthy();
   });
 
   it('a model of the app\'s own folder still asks in the row, with no popup', () => {
@@ -104,5 +115,43 @@ describe('a model row from an added folder', () => {
     expect(container.querySelector('[data-away="true"]')!.className).toContain('opacity-60');
     expect(screen.queryByText('Delete')).toBeNull();
     expect(screen.queryByText('Settings')).toBeNull();
+  });
+});
+
+describe('the folder list is fetched once and kept current while the screen is open', () => {
+  beforeEach(() => { (window as any).__PLATFORM__ = 'electron'; });
+
+  it('the card and the download notice share ONE request (F4)', async () => {
+    const api = mock([own, { ...drive, connected: false }]);
+    render(<><ModelFoldersCard /><DownloadFolderNotice /></>);
+    await screen.findAllByTestId('model-folder-row');
+    await screen.findByText("SanDisk SSD isn't connected");
+    expect(api.models.folders).toHaveBeenCalledTimes(1);
+  });
+
+  it('a folder that was not fully listed carries one plain line under its row (W-3)', async () => {
+    mock([own, { ...drive, note: "Some models here couldn't be listed." }]);
+    render(<ModelFoldersCard />);
+    const notes = await screen.findAllByTestId('model-folder-note');
+    expect(notes).toHaveLength(1);
+    expect(notes[0].textContent).toBe("Some models here couldn't be listed.");
+  });
+
+  it('while open it re-checks every few seconds, shows a plugged-in drive without a reopen, and stops when closed (W-1)', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      const api = mock([own, { ...drive, connected: false }]);
+      const { unmount } = render(<ModelFoldersCard />);
+      await screen.findAllByTestId('model-folder-row');
+      expect(screen.getByText('Not connected')).toBeTruthy();
+      api.models.folders.mockResolvedValue([own, { ...drive, connected: true }]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(4100); });
+      expect(api.models.folders).toHaveBeenLastCalledWith(true);      // the cheap probe, not a full read
+      await waitFor(() => expect(screen.queryByText('Not connected')).toBeNull());
+      const calls = api.models.folders.mock.calls.length;
+      unmount();
+      await act(async () => { await vi.advanceTimersByTimeAsync(20000); });
+      expect(api.models.folders.mock.calls.length).toBe(calls);        // hidden means idle
+    } finally { vi.useRealTimers(); }
   });
 });
