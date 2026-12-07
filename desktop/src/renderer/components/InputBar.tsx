@@ -407,19 +407,26 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   // Code pop-up still open, say), the words stay in the box, as for any refused send.
   const firstPending = useFirstMessagePending(sessionId);
   const autoSendRef = useRef<string | null>(null);
+  // A tick, not `text`, triggers the submit: words equal to what the box already holds change no state,
+  // and the submit would never fire (code review F4, 2026-12-07).
+  const [autoSendTick, setAutoSendTick] = useState(0);
   useEffect(() => {
     if (!firstPending || disabled || sendBlocked) return;
     const words = takeFirstMessage(sessionId);
     if (!words) return;
+    // A draft already in the box is never overwritten or sent without the person (code review F4): the
+    // reader's words go under it and wait for them to press Send.
+    if (!draftAuthority.current.snapshot().empty) { setText((t) => `${t}\n\n${words}`); return; }
     autoSendRef.current = words;
     setText(words);
+    setAutoSendTick((n) => n + 1);
   }, [firstPending, disabled, sendBlocked, sessionId, setText]);
   useEffect(() => {
-    // Submit on the render that shows the words, so the submit reads them from state.
-    if (autoSendRef.current === null || text !== autoSendRef.current) return;
+    // Runs on the render that shows the words, so the submit reads them from state.
+    if (autoSendRef.current === null) return;
     autoSendRef.current = null;
     formRef.current?.requestSubmit();
-  }, [text]);
+  }, [autoSendTick]);
 
   // Ref to always-current send function so the global keydown handler
   // (which only depends on [disabled]) can call it without stale closures

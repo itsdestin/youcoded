@@ -15,7 +15,7 @@ import SessionPreviewPane from './SessionPreviewPane';
 import { Button, Tooltip } from './ui';
 import { FOCUS_RING } from './ui/Button';
 import { BackIcon } from './Icons';
-import { closePastChat, openPastChat, usePastChatReading, type PastChat } from '../state/past-chat-reader';
+import { closePastChat, openPastChat, pastChatDraft, usePastChatReading, type PastChat } from '../state/past-chat-reader';
 import { usePhoneLayout } from '../hooks/use-phone-layout';
 import { useEscClose } from '../hooks/use-esc-close';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
@@ -43,7 +43,8 @@ export default function PastChatReader({ onBack, onContinue }: {
 }
 
 function Reader({ chat, onBack, onContinue }: { chat: PastChat; onBack: () => void; onContinue: (chat: PastChat, text: string) => void }) {
-  const [text, setText] = useState('');
+  // Starts with any words whose continue did not happen, so nothing typed is lost (code review F2).
+  const [text, setText] = useState(pastChatDraft);
   const box = useRef<HTMLTextAreaElement>(null);
   const send = (e?: React.FormEvent) => {
     e?.preventDefault();

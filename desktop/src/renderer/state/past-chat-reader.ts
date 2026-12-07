@@ -18,6 +18,8 @@ import type { PastSession } from '../../shared/types';
 export type PastChat = Pick<PastSession, 'sessionId' | 'name' | 'projectSlug' | 'projectPath' | 'provider'>;
 
 let reading: PastChat | null = null;
+// Words to put back in the reader's box when a continue did not happen (code review F2, 2026-12-07).
+let draft = '';
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
@@ -26,7 +28,9 @@ const subscribe = (l: () => void) => { listeners.add(l); return () => { listener
 // it was, scroll position and search included. Continuing closes both; `continued` counts those so the
 // session list (which owns the menu) can close it.
 let continued = 0;
-export function openPastChat(chat: PastChat): void { reading = chat; emit(); }
+export function openPastChat(chat: PastChat, words = ''): void { reading = chat; draft = words; emit(); }
+/** The words the reader opens with: empty, or a message whose continue did not happen. */
+export function pastChatDraft(): string { return draft; }
 export function closePastChat(): void { if (reading) { reading = null; emit(); } }
 /** Close the reader because its chat is being continued: the menu under it closes too. */
 export function continuePastChat(): void { reading = null; continued += 1; emit(); }
@@ -46,6 +50,15 @@ const tabListeners = new Set<() => void>();
 
 /** The reader's Send: hold the words for the chat about to be restarted. */
 export function holdFirstMessage(conversationId: string, text: string): void { byConversation.set(conversationId, text); }
+
+/** The continue did not happen (declined takeover, failed restart, cancelled model picker): give the words
+ *  back, so the caller can reopen the reader with them, and nothing stale is sent by a LATER restart of the
+ *  same chat (code review F2). */
+export function releaseFirstMessage(conversationId: string): string | undefined {
+  const text = byConversation.get(conversationId);
+  byConversation.delete(conversationId);
+  return text;
+}
 
 /** The restart named its tab (App.handleResumeSession). Moves any held words onto that tab. */
 export function claimFirstMessage(conversationId: string, tabId: string): void {

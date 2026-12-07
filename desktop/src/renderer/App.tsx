@@ -7,7 +7,7 @@ import { guardDirtyEditor } from './components/artifact-views/dirty-editor-guard
 import './bootstrap/terminal-bridge';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { applyCloseChoices } from './state/close-prompt-writes';
-import { claimFirstMessage, holdFirstMessage, closePastChat, continuePastChat } from './state/past-chat-reader';
+import { claimFirstMessage, holdFirstMessage, releaseFirstMessage, closePastChat, continuePastChat, openPastChat } from './state/past-chat-reader';
 import PastChatReader from './components/PastChatReader';
 import { announceSwitch, announceNoSession, noteSwitchIntent } from './state/switch-marks';
 import { getUnseenFailureIds, markChatClosed, markChatsOpen, markFailureSeen, noticeViewerFor, setNoticeViewer, subscribeUnseenFailures } from './state/chat-notice-store';
@@ -2785,8 +2785,11 @@ function AppInner() {
         }, projectSlug, savedName, launchInNewWindow);
         const tab = attempt.active as PendingTab | null;
         if (tab) {
-          claimFirstMessage(claudeSessionId, tab.tabId); // the reader's message waits for this tab (past-chat-reader.ts)
-          setSessions((prev) => [...prev, { id: tab.tabId, name: tab.name, cwd: tab.cwd, provider: tab.provider }]);
+          // WHY the reader's words go into the box here, unsent (code review F1, 2026-12-07): this tab is a
+          // placeholder that gets a new id once the other device lets go, and only its draft moves across, so
+          // a held auto-send would be lost. Taking a chat over is a deliberate step; the person sends it then.
+          const readerWords = releaseFirstMessage(claudeSessionId);
+          setSessions((prev) => [...prev, { id: tab.tabId, name: tab.name, cwd: tab.cwd, provider: tab.provider, ...(readerWords ? { initialInput: readerWords } : {}) }]);
           setSessionId(tab.tabId);
           placeDecidedRef.current = true;
           setViewModes((prev) => new Map(prev).set(tab.tabId, 'chat'));
@@ -4320,10 +4323,15 @@ function AppInner() {
           built-in chat still asks for its model first, as Resume does. */}
       <PastChatReader
         onBack={closePastChat}
-        onContinue={(c, text) => {
+        onContinue={async (c, text) => {
           holdFirstMessage(c.sessionId, text);
           continuePastChat();
-          void handleResumeSession(c.sessionId, c.projectSlug, c.projectPath, undefined, undefined, undefined, c.provider, undefined, c.name);
+          const ok = await handleResumeSession(c.sessionId, c.projectSlug, c.projectPath, undefined, undefined, undefined, c.provider, undefined, c.name);
+          // WHY (code review F2): a built-in chat answers false because its model picker opened (the words
+          // wait for that pick, or come back when it is cancelled, below). Any other false is a declined
+          // takeover or a failed restart: the reader reopens with the words, and none are left to be sent
+          // by some later restart of this chat.
+          if (!ok && c.provider !== 'native') { const words = releaseFirstMessage(c.sessionId); if (words) openPastChat(c, words); }
         }}
       />
       <CloseSessionPrompt
@@ -4554,7 +4562,7 @@ function AppInner() {
           <Dialog
             screen="chat/resume/pick-model" open
             // Dismissal stays suppressed while the resume is in flight.
-            onClose={() => { if (pendingNativeResuming) return; setPendingNativeResume(null); setPendingNativeBinding(null); }}
+            onClose={() => { if (pendingNativeResuming) return; giveBackReaderWords(pendingNativeResume); setPendingNativeResume(null); setPendingNativeBinding(null); }}
             // WHY no card: the dropdown and buttons sit bare (popup-cards-2#A-4, Destin: "fine as bare dropdown w buttons").
             size="panel" title="Choose a model to resume with" busy={pendingNativeResuming}
           >
@@ -4569,7 +4577,7 @@ function AppInner() {
                 variant="secondary"
                 size="lg"
                 disabled={pendingNativeResuming}
-                onClick={() => { setPendingNativeResume(null); setPendingNativeBinding(null); }}
+                onClick={() => { giveBackReaderWords(pendingNativeResume); setPendingNativeResume(null); setPendingNativeBinding(null); }}
               >
                 Cancel
               </Button>
@@ -4616,6 +4624,14 @@ function AppInner() {
 // getUsageSnapshot lets /cost and /usage snapshot live stats from App state.
 import type { UsageSnapshot } from './state/chat-types';
 import type { SessionChatState } from './state/chat-types';
+/** A built-in chat's model picker was cancelled: words typed in the phone's past-chat reader for it go back
+ *  into the reader instead of waiting for a restart that is not coming (code review F2). */
+function giveBackReaderWords(p: { claudeSessionId: string; projectSlug: string; projectPath: string; savedName?: string } | null): void {
+  if (!p) return;
+  const words = releaseFirstMessage(p.claudeSessionId);
+  if (words) openPastChat({ sessionId: p.claudeSessionId, name: p.savedName ?? '', projectSlug: p.projectSlug, projectPath: p.projectPath, provider: 'native' }, words);
+}
+
 const ChatInputBar = React.forwardRef<InputBarHandle, { sessionId: string; view?: ViewMode; onOpenDrawer: (searchMode: boolean) => void; onCloseDrawer?: () => void; onDrawerSearch?: (query: string) => void; disabled?: boolean; sendBlocked?: boolean; minimal?: boolean; onResumeCommand?: () => void; getUsageSnapshot?: (sessionId: string) => UsageSnapshot | null; onOpenPreferences?: () => void; onToast?: (msg: string) => void; onSendBlocked?: React.ComponentProps<typeof InputBar>['onSendBlocked']; getSessionState?: (sessionId: string) => SessionChatState | undefined; onOpenModelPicker?: () => void; onModelSwitchCommand?: (alias: ModelAlias) => 'sent' | 'blocked' | 'ineligible'; initialInput?: string; initialAttachments?: string[]; provider?: 'claude' | 'native'; connection?: React.ComponentProps<typeof InputBar>['connection'] }>(
   function ChatInputBar({ sessionId, view, onOpenDrawer, onCloseDrawer, onDrawerSearch, disabled, sendBlocked, minimal, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, provider, connection }, ref) {
     return <InputBar ref={ref} sessionId={sessionId} view={view} onOpenDrawer={onOpenDrawer} onCloseDrawer={onCloseDrawer} onDrawerSearch={onDrawerSearch} disabled={disabled} sendBlocked={sendBlocked} minimal={minimal} onResumeCommand={onResumeCommand} getUsageSnapshot={getUsageSnapshot} onOpenPreferences={onOpenPreferences} onToast={onToast} onSendBlocked={onSendBlocked} getSessionState={getSessionState} onOpenModelPicker={onOpenModelPicker} onModelSwitchCommand={onModelSwitchCommand} initialInput={initialInput} initialAttachments={initialAttachments} provider={provider} connection={connection} />;

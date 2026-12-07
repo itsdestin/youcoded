@@ -9,6 +9,7 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, CloseButton, SectionLabel, TextInput } from '../ui';
 import { CARD_LEVEL_1 } from '../ui/cardLevels';
+import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
 import { formatRelativeTime } from '../../utils/format-time';
 
 // ── The search box's text ──────────────────────────────────────────────────
@@ -156,62 +157,65 @@ function dayLabel(ms: number, now: number): string {
   return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: new Date(ms).getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric' });
 }
 
-// WHY a cap with "Show more" (renderer-lists rule): someone with 1,600 past chats must not
-// get 1,600 rows built when the menu opens. A real build reuses useChunkedReveal.
-const PAGE = 40;
-
 /** Every past chat not open now, newest first, grouped by day, filtered by the search box.
  *  Drawn INSIDE the session list's scroller so open and past chats scroll as one list.
- *  Fetched once per opening from the list the Resume page reads (session.browse). */
+ *  Fetched once per opening from the list the Resume page reads (session.browse, which already leaves
+ *  out open chats).
+ *  WHY useChunkedReveal (code review F6, 2026-12-07; renderer-lists rule): someone with 1,600 past chats
+ *  must not get 1,600 rows built when the menu opens. 50 are drawn, more as the list nears its end. */
 export function ScreenMenuPrevious({ openIds, onOpen }: { openIds: ReadonlySet<string>; onOpen: (row: PastRow) => void }) {
   const [rows, setRows] = useState<PastRow[] | null>(null);
-  const [shown, setShown] = useState(PAGE);
   const q = useScreenMenuQuery();
   useEffect(() => {
     let live = true;
     void (window as any).claude.session.browse().then((all: PastRow[]) => {
       if (!live) return;
-      // Open sessions' ids AND names: the workbench's practice list includes open ones.
-      setRows(all.filter((r) => !openIds.has(r.sessionId) && !openIds.has(r.name)).sort((a, b) => b.lastModified - a.lastModified));
+      setRows(all.filter((r) => !openIds.has(r.sessionId)).sort((a, b) => b.lastModified - a.lastModified));
     }).catch(() => { if (live) setRows([]); });
     return () => { live = false; };
-    // Once per opening (see PhoneRecent).
+    // Once per opening: the menu remounts this on every open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  const matching = useMemo(() => (rows ?? []).filter((x) => matchesScreenQuery(x.name, q)), [rows, q]);
+  // Root null = the viewport: the observer still sees the session list's own scroller clip the sentinel.
+  const root = useRef<HTMLElement | null>(null);
+  const { visible, hasMore, sentinelRef } = useChunkedReveal(matching, { resetKey: q, rootRef: root });
   const groups = useMemo(() => {
     const now = Date.now();
     const out: { label: string; rows: PastRow[] }[] = [];
-    for (const r of (rows ?? []).filter((x) => matchesScreenQuery(x.name, q)).slice(0, shown)) {
+    for (const r of visible) {
       const label = dayLabel(r.lastModified, now);
       if (out.length === 0 || out[out.length - 1].label !== label) out.push({ label, rows: [] });
       out[out.length - 1].rows.push(r);
     }
     return out;
-  }, [rows, q, shown]);
+  }, [visible]);
   // The list's last ACTIONS_H px sit under the floating search + New session; this spacer lets the
   // last row scroll clear of them.
   const spacer = <div aria-hidden style={{ height: ACTIONS_H }} />;
   if (!rows) return spacer;
-  const total = rows.filter((x) => matchesScreenQuery(x.name, q)).length;
   return (
     <div className="pt-1">
       <SectionLabel className="mx-3 mt-2">Previous sessions</SectionLabel>
-      {total === 0 && <p className="mx-3 my-2 text-xs text-fg-muted">{q ? 'No past chats match.' : 'No past chats yet.'}</p>}
+      {matching.length === 0 && <p className="mx-3 my-2 text-xs text-fg-muted">{q ? 'No past chats match.' : 'No past chats yet.'}</p>}
       {groups.map((g) => (
         <div key={g.label}>
           <div className="mx-3 mt-2 mb-0.5 text-3xs text-fg-muted">{g.label}</div>
-          {g.rows.map((r) => (
-            <button key={r.sessionId} type="button" onClick={() => onOpen(r)} className="coarse-roomy w-full flex flex-col items-start px-3 py-1.5 text-left hover:bg-inset transition-colors">
-              <span className="w-full truncate text-sm text-fg-2">{r.name}</span>
-              <span className="w-full truncate text-3xs text-fg-muted">{r.projectPath.replace(/\\/g, '/').split('/').pop()} · {formatRelativeTime(r.lastModified)}</span>
-            </button>
-          ))}
+          {g.rows.map((r) => <PastChatRow key={r.sessionId} row={r} onOpen={onOpen} />)}
         </div>
       ))}
-      {total > shown && (
-        <button type="button" onClick={() => setShown((n) => n + PAGE)} className="w-full px-3 py-2 text-xs text-fg-muted hover:text-fg text-left">Show more</button>
-      )}
+      {hasMore && <div ref={sentinelRef} data-past-chats-sentinel className="h-px" aria-hidden />}
       {spacer}
     </div>
   );
 }
+
+/** One past chat. Memoised with stable props (renderer-lists rule): a chunk arriving redraws only new rows. */
+const PastChatRow = React.memo(function PastChatRow({ row: r, onOpen }: { row: PastRow; onOpen: (row: PastRow) => void }) {
+  return (
+    <button type="button" onClick={() => onOpen(r)} className="coarse-roomy w-full flex flex-col items-start px-3 py-1.5 text-left hover:bg-inset transition-colors">
+      <span className="w-full truncate text-sm text-fg-2">{r.name}</span>
+      <span className="w-full truncate text-3xs text-fg-muted">{r.projectPath.replace(/\\/g, '/').split('/').pop()} · {formatRelativeTime(r.lastModified)}</span>
+    </button>
+  );
+});

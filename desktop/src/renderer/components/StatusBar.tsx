@@ -750,8 +750,7 @@ function PencilIcon() {
 }
 
 // Icons for the phone status row (narrow-screens round, 2026-11-05). WHY local and
-// tiny: they stand in for words only in the practice-only compact row; if Destin
-// adopts it they move to Icons.tsx with the rest.
+// tiny: they stand in for words only in the phone layout's compact row (built 2026-12-06).
 function ShieldIcon() {
   return (
     <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
