@@ -1,0 +1,97 @@
+// What the Resume list is told about each chat (main/mesh/chat-facts.ts and browse-rows.ts): which device runs it, whether that device is on, and whether
+// the chat can be read on this device. Pure data over the engine's chat rows; every case here is a row of the owner's decks "Chats" (chats, chats-2, chats-3).
+import { describe, expect, it } from 'vitest';
+import { chatFacts } from '../../src/main/mesh/chat-facts';
+import { mergeMeshRows } from '../../src/main/mesh/browse-rows';
+import type { ChatRow } from '../../src/main/mesh/chat-read';
+import type { PastSession } from '../../src/shared/types';
+
+const SELF = 'aa'.repeat(16); const PHONE = 'bb'.repeat(16); const HOME = 'cc'.repeat(16);
+const names = new Map([[SELF, 'Laptop'], [PHONE, 'Phone'], [HOME, 'Home server']]);
+const on = (...d: string[]) => ({ self: SELF, online: new Set(d), names });
+type V = Partial<ChatRow['versions'][number]>;
+const version = (o: V = {}): ChatRow['versions'][number] => ({ version: 'v1', writer: PHONE, writerName: 'Phone', mine: false, lines: 100, conversationLines: 90, replyEnds: 10, state: 'in-sync', behindBy: 0, waiting: 0, stored: 'here', bytes: 30_100_000, heldBy: [PHONE], ...o });
+const chat = (id: string, host: string, v: V | null = {}, o: Partial<ChatRow> = {}): ChatRow => ({
+  chatId: `claude-code:${id}`, runtime: 'claude-code', title: 'A title', project: '/home/x/proj', model: 'claude-sonnet-4-6', lastUsedMs: 5, hostDevice: host, hostDeviceName: names.get(host) ?? null,
+  behindBy: 0, waiting: 0, versions: v === null ? [] : [version(v)], state: 'ok', lines: 100, deleted: false, logicalVersions: [], notices: [], ...o,
+});
+
+describe('which device runs a chat and whether it is on', () => {
+  it('a chat on another device that is on reads that device, online, with its contents here', () => {
+    const [f] = chatFacts([chat('c1', PHONE)], on(PHONE));
+    expect(f).toMatchObject({ sessionId: 'c1', deviceName: 'Phone', isThisDevice: false, deviceOnline: true, contents: 'here' });
+  });
+  it('the same chat with that device off says offline and is still here when its lines are on this device', () => {
+    const [f] = chatFacts([chat('c1', PHONE)], on());
+    expect(f).toMatchObject({ deviceOnline: false, contents: 'here' });
+  });
+  it("this device's own chat is always here and reads as this device", () => {
+    const [f] = chatFacts([chat('c1', SELF, { writer: SELF, mine: true, heldBy: [] })], on());
+    expect(f).toMatchObject({ isThisDevice: true, deviceOnline: true, contents: 'here', deviceName: 'Laptop' });
+  });
+  it('a deleted chat is not listed', () => {
+    expect(chatFacts([chat('c1', PHONE, {}, { deleted: true })], on(PHONE))).toEqual([]);
+  });
+  it('a host the roster no longer lists reads "Another device", never an id', () => {
+    const [f] = chatFacts([chat('c1', 'dd'.repeat(16), {}, { hostDeviceName: null })], on());
+    expect(f.deviceName).toBe('Another device');
+  });
+});
+
+describe('a chat that is not on this device yet', () => {
+  it('is arriving while a device that has it is on, with the bytes held and an estimate of the whole', () => {
+    // 40 of 100 lines here, 60 to come: the held bytes scaled by the lines still to come
+    const [f] = chatFacts([chat('c1', HOME, { lines: 40, behindBy: 60, bytes: 12_400_000, state: 'pulling', heldBy: [HOME] })], on(HOME));
+    expect(f).toMatchObject({ contents: 'arriving', bytesHere: 12_400_000, bytesTotal: 31_000_000 });
+  });
+  it('is arriving with nothing here yet when its device is on (no total can be told)', () => {
+    const [f] = chatFacts([chat('c1', HOME, { lines: 0, state: 'not-copied-yet', bytes: 0, heldBy: [HOME] })], on(HOME));
+    expect(f).toMatchObject({ contents: 'arriving', bytesHere: 0, bytesTotal: null });
+  });
+  it('is away when nothing is here and every device that has it is off; the device is named', () => {
+    const [f] = chatFacts([chat('c1', PHONE, { lines: 0, state: 'not-copied-yet', bytes: 0, heldBy: [PHONE] })], on(HOME));
+    expect(f).toMatchObject({ contents: 'away', deviceOnline: false, heldOn: 'Phone' });
+  });
+  it('is away when this device let the bodies go and only an off device holds them', () => {
+    const [f] = chatFacts([chat('c1', PHONE, { stored: 'evicted', heldBy: [PHONE] })], on());
+    expect(f.contents).toBe('away');
+  });
+  it('is arriving, not away, when the host is off but ANOTHER device that holds it is on', () => {
+    const [f] = chatFacts([chat('c1', PHONE, { stored: 'evicted', heldBy: [PHONE, HOME] })], on(HOME));
+    expect(f).toMatchObject({ contents: 'arriving', deviceOnline: false });
+  });
+  it('a chat a few lines behind (someone is typing into it) is NOT arriving: no bar flickers on a live chat', () => {
+    const [f] = chatFacts([chat('c1', PHONE, { behindBy: 3, state: 'in-sync' })], on(PHONE));
+    expect(f.contents).toBe('here');
+  });
+});
+
+describe('the Resume list merge', () => {
+  const past = (id: string, over: Partial<PastSession> = {}): PastSession => ({ sessionId: id, name: id, projectSlug: 'p', projectPath: '/home/x/p', lastModified: 1, size: 10, provider: 'claude', ...over });
+  it('with no facts the list is the very same array (Mesh off, or no second device)', () => {
+    const rows = [past('a')];
+    expect(mergeMeshRows(rows, null)).toBe(rows);
+  });
+  it("a chat with a transcript here keeps its row and gains the facts; one with none gets 'this device'", () => {
+    const facts = chatFacts([chat('a', PHONE)], on());
+    const out = mergeMeshRows([past('a'), past('plain')], facts);
+    expect(out.find((r) => r.sessionId === 'a')!.mesh).toMatchObject({ deviceName: 'Phone', deviceOnline: false, transcriptHere: true });
+    expect(out.find((r) => r.sessionId === 'plain')!.mesh).toMatchObject({ isThisDevice: true, contents: 'here' });
+  });
+  it('a chat only another device has gets a row of its own built from what the mesh knows', () => {
+    const facts = chatFacts([chat('far', PHONE, { stored: 'evicted' })], on());
+    const out = mergeMeshRows([past('a')], facts);
+    const row = out.find((r) => r.sessionId === 'far')!;
+    expect(row).toMatchObject({ name: 'A title', projectPath: '/home/x/proj', projectSlug: '-home-x-proj', lastModified: 5, provider: 'claude' });
+    expect(row.mesh).toMatchObject({ contents: 'away', transcriptHere: false });
+  });
+  it('a chat this device runs that has no row (it is open right now) is not added back', () => {
+    const facts = chatFacts([chat('open', SELF, { writer: SELF, mine: true })], on());
+    expect(mergeMeshRows([], facts)).toEqual([]);
+  });
+  it('the list it was given is never changed (it may be a shared in-flight answer)', () => {
+    const rows = [past('a')];
+    mergeMeshRows(rows, chatFacts([chat('a', PHONE)], on()));
+    expect(rows[0].mesh).toBeUndefined();
+  });
+});

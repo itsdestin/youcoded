@@ -37,6 +37,10 @@ interface ChatVersionRow {
   waiting: number;
   /** 'here' = the lines can be read now; 'evicted' = the bodies are not on this device. */
   stored: 'here' | 'evicted';
+  /** Bytes of line bodies this device holds of this copy (0 when not copied yet). WHY (Resume list, owner deck chats-3 D-1): the "12.4 / 30.1 MB" a chat shows while it is still arriving. */
+  bytes: number;
+  /** Other devices (hex) that last said they hold lines of this copy. WHY: the Resume list tells "arriving" (a holder is on) from "only on a device that is off" (chats-3 D-2). A claim only; never proof. */
+  heldBy: string[];
 }
 export interface ChatRow {
   chatId: string;
@@ -80,14 +84,14 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
     let row: ChatVersionRow; let meta = { title: null as string | null, cwd: null as string | null, model: null as string | null, lastMs: null as number | null };
     let local: Buffer | null = null; let held: { local: Buffer; hash: string; evicted: boolean } | null = null;
     try { local = await d.rep.localId(wire); } catch { local = null; /* benign: a version announced but not set up here yet (a takeover child waiting for its parent) is shown as "not copied yet" */ }
-    if (!local) row = { ...base, lines: 0, conversationLines: 0, replyEnds: 0, state: 'not-copied-yet', behindBy: 0, waiting: 0, stored: 'here' };
+    if (!local) row = { ...base, lines: 0, conversationLines: 0, replyEnds: 0, state: 'not-copied-yet', behindBy: 0, waiting: 0, stored: 'here', bytes: 0, heldBy: d.rep.peerView(wire).filter((p) => p.lines > 0).map((p) => p.peer) };
     else {
       const [sum, head, st] = await Promise.all([d.store.summary(local), d.store.head(local), d.rep.status(wire)]);
       const peers = d.rep.peerView(wire);
       const best = peers.reduce((m, p) => Math.max(m, p.lines), 0);
       const acked = d.rep.peerAcks(wire).reduce((m, a) => Math.max(m, a.lines), 0);
       const evicted = head.evictedLines > 0;
-      row = { ...base, lines: sum.lines, conversationLines: sum.conversationLines, replyEnds: sum.replyEnds, state: st.state, behindBy: Math.max(0, best - sum.lines), waiting: base.mine ? Math.max(0, sum.lines - acked) : 0, stored: evicted ? 'evicted' : 'here' };
+      row = { ...base, lines: sum.lines, conversationLines: sum.conversationLines, replyEnds: sum.replyEnds, state: st.state, behindBy: Math.max(0, best - sum.lines), waiting: base.mine ? Math.max(0, sum.lines - acked) : 0, stored: evicted ? 'evicted' : 'here', bytes: head.bodyBytes, heldBy: peers.filter((p) => p.lines > 0).map((p) => p.peer) };
       held = { local, hash: head.hash, evicted };
       meta = { title: sum.title, cwd: sum.cwd, model: sum.model, lastMs: sum.lastAppendMs };
     }

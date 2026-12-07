@@ -26,7 +26,7 @@ import os from 'os';
 import path from 'path';
 import { IPC } from '../../shared/backend-contract';
 import { tagFlagKey } from '../../shared/tags';
-import { SESSION_FLAG_NAMES, type SessionFlagName, type SessionInfo, type SessionProvider, type TranscriptPageRequest, type TranscriptPageResult } from '../../shared/types';
+import { SESSION_FLAG_NAMES, type PastSession, type SessionFlagName, type SessionInfo, type SessionProvider, type TranscriptPageRequest, type TranscriptPageResult } from '../../shared/types';
 import { listPastSessions, loadHistory, SAFE_ID_RE } from '../session-browser';
 import { readTranscriptMeta } from '../transcript-utils';
 import type { Publish } from '../publish';
@@ -48,6 +48,8 @@ import type { WelcomeBackStore } from '../welcome-back-store';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { noteMilestone } from '../analytics-service';
 import { remoteChats } from '../mesh-remote-chats';
+import { activeMeshUi } from '../mesh/active';
+import { reportFailure } from '../report-failure';
 
 /** What registerIpcHandlers hands over: the shared maps and objects, and the few bodies that lean on
  *  its private state. A phone and the computer's windows reach the same ones. */
@@ -130,6 +132,26 @@ function ops(): SessionOps {
 // One scan answers every browse made while it runs with the same live sessions excluded
 // (share-in-flight.ts has the why: two full scans per first open).
 const browseOnce = shareInFlight<Awaited<ReturnType<typeof listPastSessions>>>();
+
+/**
+ * The Resume list with the chats of every paired device in it (Mesh, owner decks "Chats"). WHY it returns the very same promise when the Mesh is off: with the switch off the list
+ * is byte for byte today's and nothing of the Mesh is loaded. With it on, the merge module is loaded on first use; a failure there is reported and the plain list still shows
+ * (a person never loses their own chats because another device's could not be read).
+ */
+function withMeshChats(rows: Promise<PastSession[]>): Promise<PastSession[]> {
+  const ui = activeMeshUi();
+  if (!ui) return rows;
+  return rows.then(async (list) => {
+    try {
+      const facts = await ui.chatFacts();
+      if (!facts) return list;
+      return (await import('../mesh/browse-rows')).mergeMeshRows(list, facts);
+    } catch (cause) {
+      reportFailure({ what: 'add the chats of the other devices to the Resume list (it shows this device\'s own)', cause, where: 'mesh.resume-list' });
+      return list;
+    }
+  });
+}
 
 /** Provider bucket to READ a resolved session's meta from. 'native' when the host recognizes the id
  *  (live now, or a persisted ~/.youcoded/sessions file); otherwise probe the store's native bucket — a
@@ -366,18 +388,18 @@ const sessionEntries: MainChannelDef[] = [
       // knows which transcript belongs to which open tab, so the mapping cannot be done by the page. New row
       // objects, never a change to the shared in-flight answer another caller may be holding.
       if (payload?.includeOpen === true) {
-        return browseOnce(`all:${[...activeIds].sort().join(',')}`, async () => {
+        return withMeshChats(browseOnce(`all:${[...activeIds].sort().join(',')}`, async () => {
           const nativeEntries = await nativeHost.listAsync();
           const rows = await listPastSessions(undefined, nativeEntries);
           return rows.map((r) => (activeIds.has(r.sessionId) ? { ...r, open: true } : r));
-        });
+        }));
       }
-      return browseOnce([...activeIds].sort().join(','), async () => {
+      return withMeshChats(browseOnce([...activeIds].sort().join(','), async () => {
         perfMark('bg:browse:native-list:start');
         const nativeEntries = await nativeHost.listAsync();
         perfMark('bg:browse:native-list:done', { native: nativeEntries.length });
         return listPastSessions(activeIds, nativeEntries);
-      });
+      }));
     },
   }),
   defineChannel({

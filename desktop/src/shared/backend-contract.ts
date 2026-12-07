@@ -603,6 +603,10 @@ export const IPC = {
   MESH_STALE_ANSWER: 'mesh:stale-answer',
   MESH_NOTICES: 'mesh:notices',
   MESH_NOTICES_ACK: 'mesh:notices-ack',
+  // The Resume list's chats from every paired device: where each runs, open one, "Continue here".
+  MESH_CHATS: 'mesh:chats',
+  MESH_OPEN_CHAT: 'mesh:open-chat',
+  MESH_CONTINUE_HERE: 'mesh:continue-here',
   /** main -> window: there may be a new "added by" / "removed by" notice to ask for. No payload. */
   MESH_NOTICES_CHANGED: 'mesh:notices-changed',
   // ---- WebSearch providers (Phase 2 Plan B): keyed Tavily/Exa upgrades ----

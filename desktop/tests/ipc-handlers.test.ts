@@ -35,6 +35,7 @@ vi.mock('electron', () => {
 });
 
 import { registerIpcHandlers } from '../src/main/ipc-handlers';
+import { setActiveMeshUi } from '../src/main/mesh/active';
 import { registerWithRuntime } from './helpers/register-ipc';
 import { findChannel } from '../src/main/ipc/channel-table';
 
@@ -1386,6 +1387,37 @@ describe('native session meta through the real store', () => {
       const nativeRec = JSON.parse(fs.readFileSync(path.join(tmpConvRoot, 'native', `${STORE_ONLY_ID}.json`), 'utf8'));
       expect(nativeRec.note).toBe('peer-synced note');
       expect(fs.existsSync(path.join(tmpConvRoot, 'claude', `${STORE_ONLY_ID}.json`))).toBe(false);
+    });
+  });
+
+  // Mesh (owner decks "Chats"): the Resume list gains the chats of every paired device only when the Mesh runs; with it off the list is today's, untouched.
+  describe('the Resume list with the Mesh', () => {
+    const fact = (id: string, over: Record<string, unknown> = {}) => ({ chatId: `claude-code:${id}`, sessionId: id, title: 'Far away', cwd: '/home/x/p', lastUsedMs: 5, model: null, runtime: 'claude-code', device: 'bb', deviceName: 'Phone', isThisDevice: false, deviceOnline: false, contents: 'away', bytesHere: 0, bytesTotal: null, heldOn: 'Phone', ...over });
+    const withMesh = (chatFacts: () => Promise<unknown>) => setActiveMeshUi({ chatFacts } as never);
+    afterEach(() => setActiveMeshUi(null));
+    it('with the Mesh off no row carries a device', async () => {
+      const rows = await setup().handler('session:browse')();
+      expect(rows.length).toBeGreaterThan(0);
+      expect(rows.every((r: any) => r.mesh === undefined)).toBe(true);
+    });
+    it('with no second device the list is the plain one', async () => {
+      withMesh(async () => null);
+      const rows = await setup().handler('session:browse')();
+      expect(rows.every((r: any) => r.mesh === undefined)).toBe(true);
+    });
+    it('with a second device every row says where it runs and the other device\'s chats are listed', async () => {
+      withMesh(async () => [fact('far-away-chat'), fact(NATIVE_ID, { runtime: 'native', deviceName: 'Home server', deviceOnline: true, contents: 'here', heldOn: null })]);
+      const rows = await setup().handler('session:browse')();
+      const own = rows.find((r: any) => r.sessionId === NATIVE_ID);
+      expect(own.mesh).toMatchObject({ deviceName: 'Home server', transcriptHere: true });
+      const far = rows.find((r: any) => r.sessionId === 'far-away-chat');
+      expect(far).toMatchObject({ name: 'Far away', projectPath: '/home/x/p', mesh: { contents: 'away', transcriptHere: false } });
+    });
+    it('a failure reading the other devices\' chats leaves the plain list (a person never loses their own chats)', async () => {
+      withMesh(async () => { throw new Error('the mesh is busy'); });
+      const rows = await setup().handler('session:browse')();
+      expect(rows.some((r: any) => r.sessionId === NATIVE_ID)).toBe(true);
+      expect(rows.every((r: any) => r.mesh === undefined)).toBe(true);
     });
   });
 

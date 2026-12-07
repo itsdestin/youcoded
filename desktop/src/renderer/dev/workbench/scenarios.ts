@@ -3,6 +3,7 @@ import type { TagRecord } from '../../../shared/tags';
 import type { StoredProject } from '../../../shared/permission-types';
 import type { FlagName } from '../../components/resume-browser-filters';
 import { FIXTURE_BASE } from './fixtures/clock';
+import { meshChatsPast, meshChatsVariant } from './mesh-chats';
 import { sessions, siteSessions, studentSessions } from './fixtures/sessions';
 import { permissions as seedPermissions, stressPermissions } from './fixtures/permissions';
 import { providers as seedProviders, catalog as seedCatalog, type ProviderRow, type CatalogRow } from './fixtures/providers';
@@ -258,7 +259,8 @@ function siteParam(name: 'title' | 'model' | 'student'): string | null {
 export function seed(scenario: ScenarioId): MockState {
   const base: MockState = {
     sessions: sessions(),
-    past: defaultPast(),
+    // WHY: the Mesh Resume list's practice chats (mesh-chats.ts) on `?mesh=chats...`; the plain list otherwise.
+    past: (() => { const v = meshChatsVariant(); const m = v ? meshChatsPast(v) : []; return m.length ? m : defaultPast(); })(),
     // The live CC session starts with a tag and Priority set, so the StatusBar
     // chip and the close prompt both have something to render without the
     // reviewer having to click first.

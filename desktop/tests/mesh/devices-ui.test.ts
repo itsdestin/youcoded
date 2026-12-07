@@ -621,7 +621,7 @@ describe('the Mesh switch is off', () => {
     expect(fs.readdirSync(userData)).toEqual([]);
   });
   it('every Devices channel refuses a visiting browser (remoteAllowed:false) and is in the table', () => {
-    expect(meshChannels.length).toBe(12);
+    expect(meshChannels.length).toBe(15);
     for (const c of meshChannels) { expect(c.remoteAllowed, c.name).toBe(false); expect(c.name.startsWith('mesh:')).toBe(true); }
   });
 });

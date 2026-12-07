@@ -1,0 +1,61 @@
+{
+  "start": {
+    "scenario": "default",
+    "screen": null,
+    "width": 1440,
+    "height": 900,
+    "theme": "meadow-mist",
+    "latency": 0,
+    "params": "mesh=chats-flow"
+  },
+  "steps": [
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "All sessions",
+        "nth": 1
+      }
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Resume",
+        "nth": 1
+      }
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "ask-about-this reference UX",
+        "nth": 1
+      }
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Resume session",
+        "nth": 1
+      }
+    },
+    {
+      "do": "expect",
+      "text": "Phone is offline"
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Cancel",
+        "nth": 1
+      }
+    },
+    {
+      "do": "expect",
+      "text": "ask-about-this reference UX"
+    }
+  ]
+}

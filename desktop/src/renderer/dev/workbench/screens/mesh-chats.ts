@@ -1,0 +1,44 @@
+// The Mesh Resume list ("Chats on every device"), every state, computer and phone, for `shoot` and the saved click paths. The states are the practice chats of
+// `?mesh=chats` (dev/workbench/mesh-chats.ts); the opened ones click through the real list like a person would. Each is an answered step of the owner's decks
+// (docs/active/design/2026-11-07-mesh-sync/mesh-sync.design-chats*.json): the device chip (chats C-1/C-4), the plain opened card, the one popup for a device that is
+// off (chats-3 O-1), the line a chat shows while it arrives (chats-3 D-1 a), and the chat only an off device holds (chats-3 D-2, awaiting his confirmation).
+import type { ScreenEntry } from './types';
+
+const PHONE = { width: 390, height: 844 } as const;
+const PHONE_LIST = { width: 390, height: 1150 } as const;   // tall enough for every row in one picture
+const DESK = { width: 1440, height: 900 } as const;
+const ON = 'theme contrast pass…';                // a chat on a device that is on
+const OFF = 'ask-about-this reference UX…';       // a chat on a device that is off
+const AWAY = 'weekly budget review…';             // a chat only a device that is off holds
+const DOWN = 'sync health primary system…';       // a chat still arriving
+const OWN = 'fix chat scroll stick…';             // a chat on this device
+const RESUME = { do: 'click', target: { role: 'button', label: 'Resume session' } } as const;   // (the list's own title carries the same words)
+const params = (mesh = 'chats') => ({ mesh });
+
+const T = (name: string, extra: Partial<ScreenEntry>): ScreenEntry => ({ name, tags: ['chat', 'mesh', 'dialog'], params: params(), ...extra });
+/** Computer (the card under the preview) and phone (the card opened in the list) of one state. */
+const both = (name: string, steps: ScreenEntry['open'], preview = true): ScreenEntry[] => [
+  T(`${preview ? 'chat/resume/preview' : 'chat/resume'}#${name}`, { viewport: DESK, ...(steps ? { open: steps } : {}) }),
+  T(`chat/resume#${name}-phone`, { viewport: steps ? PHONE : PHONE_LIST, ...(steps ? { open: steps } : {}) }),
+];
+
+export const MESH_CHATS: readonly ScreenEntry[] = [
+  // the list: a chat here, one on a device that is on, one arriving, one on a device that is off, one only an off device holds, and one with long names
+  T('chat/resume#mesh-list', { viewport: DESK }),
+  T('chat/resume#mesh-list-phone', { viewport: PHONE_LIST }),
+  // with no second device the rows are exactly today's (no chip, the model back)
+  T('chat/resume#mesh-solo', { viewport: DESK, params: params('chats-solo') }),
+  T('chat/resume#mesh-solo-phone', { viewport: PHONE_LIST, params: params('chats-solo') }),
+  // opened cards: the normal card for a chat here, on a device that is on, and on a device that is off
+  ...both('mesh-open-own', [OWN]),
+  ...both('mesh-open-on', [ON]),
+  ...both('mesh-open-off', [OFF]),
+  // the popup after Resume session, for a device that is off, and for a chat only an off device holds (opened by the practice build; tests/mesh-chats-resume.test.tsx and the journey click it for real)
+  T('chat/resume/mesh-offline', { viewport: DESK }),
+  T('chat/resume/mesh-offline#phone', { viewport: PHONE, mark: 'chat/resume/mesh-offline' }),
+  T('chat/resume/mesh-away', { viewport: DESK }),
+  T('chat/resume/mesh-away#phone', { viewport: PHONE, mark: 'chat/resume/mesh-away' }),
+  // a chat only an off device holds: the middle says it is not here yet; a chat arriving: the line with the bar and the real numbers
+  ...both('mesh-open-away', [AWAY]),
+  ...both('mesh-open-arriving', [DOWN]),
+];

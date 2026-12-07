@@ -1,0 +1,93 @@
+// The Resume list's three calls on the Devices layer (main/mesh/devices-ui.ts): the chats' facts, opening a chat on a device that is on, and "Continue here".
+// A stand-in service answers only what these calls ask; the engine's own takeover and placement are tested where they live (host-change-service, become-host).
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
+import { bindMeshWatcher } from '../../src/main/mesh/watch/app-bridge';
+import { meshChannels } from '../../src/main/ipc/mesh';
+import { setActiveMeshUi } from '../../src/main/mesh/active';
+import type { ChatRow } from '../../src/main/mesh/chat-read';
+
+const SELF = 'aa'.repeat(16); const PHONE = 'bb'.repeat(16);
+const id = (hex: string) => Buffer.from(hex, 'hex');
+const row = (over: Partial<ChatRow> = {}): ChatRow => ({
+  chatId: 'claude-code:c1', runtime: 'claude-code', title: 'Plan', project: '/home/x/p', model: null, lastUsedMs: 1, hostDevice: PHONE, hostDeviceName: 'Phone', behindBy: 0, waiting: 0,
+  versions: [{ version: 'v-phone', writer: PHONE, writerName: 'Phone', mine: false, lines: 10, conversationLines: 10, replyEnds: 1, state: 'in-sync', behindBy: 0, waiting: 0, stored: 'here', bytes: 100, heldBy: [PHONE] }],
+  state: 'ok', lines: 10, deleted: false, logicalVersions: [], notices: [], ...over,
+});
+function fake(o: { devices?: string[]; online?: string[]; chats?: ChatRow[]; takeOver?: () => Promise<string>; hostStatus?: unknown; inSet?: boolean; removed?: boolean } = {}) {
+  const devices = o.devices ?? [SELF, PHONE];
+  const watchChat = vi.fn(() => ({ proxy: true }));
+  const svc = {
+    inSet: () => o.inSet ?? true, removedHere: () => o.removed ?? false,
+    roster: { activeDevices: () => devices.map((d) => ({ deviceId: id(d), name: d === SELF ? 'Laptop' : 'Phone' })) },
+    devicesOnline: async () => o.online ?? [PHONE], status: () => ({ deviceId: SELF }),
+    chats: async () => o.chats ?? [row()], watchChat,
+    takeOver: o.takeOver ?? (async () => 'entry'), hostStatus: () => o.hostStatus ?? { outcome: 'placed' },
+  };
+  return { ui: new MeshDevicesUi(svc as never), watchChat };
+}
+afterEach(() => { bindMeshWatcher(null); setActiveMeshUi(null); });
+
+describe('chat facts', () => {
+  it('are null (the list stays exactly as it is) with no second device, when removed, or outside a set', async () => {
+    expect(await fake({ devices: [SELF] }).ui.chatFacts()).toBeNull();
+    expect(await fake({ removed: true }).ui.chatFacts()).toBeNull();
+    expect(await fake({ inSet: false }).ui.chatFacts()).toBeNull();
+  });
+  it('say which device runs each chat and whether it is on', async () => {
+    expect(await fake().ui.chatFacts()).toMatchObject([{ chatId: 'claude-code:c1', deviceName: 'Phone', deviceOnline: true }]);
+    expect(await fake({ online: [] }).ui.chatFacts()).toMatchObject([{ deviceOnline: false }]);
+  });
+});
+
+describe('opening a chat that runs on a device that is on', () => {
+  it('shows the host’s own copy in the asking window', async () => {
+    const show = vi.fn(async () => ({ ok: true as const, sessionId: 'host-session' }));
+    bindMeshWatcher({ show, close: () => undefined });
+    const { ui, watchChat } = fake();
+    expect(await ui.openChat('claude-code:c1', 7)).toEqual({ ok: true, sessionId: 'host-session' });
+    expect(watchChat).toHaveBeenCalledWith(PHONE, 'v-phone');
+    expect(show).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ windowId: 7, name: 'Plan' }));
+  });
+  it('is refused by name when the device is off, when the chat runs here, or when it is unknown', async () => {
+    bindMeshWatcher({ show: async () => ({ ok: true, sessionId: 'x' }), close: () => undefined });
+    expect(await fake({ online: [] }).ui.openChat('claude-code:c1')).toEqual({ ok: false, reason: 'device-offline' });
+    expect(await fake({ chats: [row({ hostDevice: SELF })] }).ui.openChat('claude-code:c1')).toEqual({ ok: false, reason: 'runs-here' });
+    expect(await fake().ui.openChat('claude-code:nope')).toEqual({ ok: false, reason: 'no-such-chat' });
+  });
+  it('says so when the window layer is not there', async () => {
+    expect(await fake().ui.openChat('claude-code:c1')).toEqual({ ok: false, reason: 'not-available' });
+  });
+});
+
+describe('Continue here', () => {
+  it('takes the chat over and answers the id to resume it under', async () => {
+    expect(await fake().ui.continueHere('claude-code:c1')).toEqual({ ok: true, sessionId: 'c1' });
+  });
+  it('answers the fresh id when the transcript was placed beside an older file', async () => {
+    const r = await fake({ hostStatus: { outcome: 'placed', beside: { sessionId: 'fresh-id' } } }).ui.continueHere('claude-code:c1');
+    expect(r).toEqual({ ok: true, sessionId: 'fresh-id' });
+  });
+  it('a second press on a chat already this device’s still answers ok', async () => {
+    expect(await fake({ takeOver: async () => { throw new Error('already-host'); } }).ui.continueHere('claude-code:c1')).toMatchObject({ ok: true });
+  });
+  it.each([
+    ['no-such-chat', 'no-such-chat'], ['checking', 'checking'], ['chat-body-on-no-device-that-is-on: Phone', 'away'],
+    ['chat-too-big-to-fetch-back (limit 1 bytes)', 'too-big'], ['something else', 'error'],
+  ])('names the engine’s refusal "%s" as %s', async (message, reason) => {
+    expect(await fake({ takeOver: async () => { throw new Error(message); } }).ui.continueHere('claude-code:c1')).toEqual({ ok: false, reason });
+  });
+  it('says "waiting" while the chat is still being put in place', async () => {
+    expect(await fake({ hostStatus: { outcome: 'waiting', why: 'lines still arriving' } }).ui.continueHere('claude-code:c1')).toEqual({ ok: false, reason: 'waiting' });
+  });
+});
+
+describe('the channels', () => {
+  const ch = (name: string) => meshChannels.find((c) => c.name === name)!;
+  it('answer "off" with nothing running and are closed to a visiting browser', async () => {
+    for (const n of ['mesh:chats', 'mesh:open-chat', 'mesh:continue-here']) expect(ch(n).remoteAllowed).toBe(false);
+    expect(await (ch('mesh:chats').handler as never as (p: unknown, c: unknown) => Promise<unknown>)({}, {})).toEqual([]);
+    expect(await (ch('mesh:open-chat').handler as never as (p: unknown, c: unknown) => Promise<unknown>)({ chatId: 'x' }, {})).toEqual({ ok: false, reason: 'off' });
+    expect(await (ch('mesh:continue-here').handler as never as (p: unknown, c: unknown) => Promise<unknown>)({ chatId: 'x' }, {})).toEqual({ ok: false, reason: 'off' });
+  });
+});

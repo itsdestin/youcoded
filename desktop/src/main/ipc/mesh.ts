@@ -29,4 +29,8 @@ export const meshChannels: MainChannelDef[] = [
   // "Laptop was added by Phone" / "removed by": ask what is new, and say what was shown. The push that tells a window to ask (IPC.MESH_NOTICES_CHANGED) has no entry here, like every main -> window event.
   defineChannel({ name: IPC.MESH_NOTICES, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.notices(), []) }),
   defineChannel({ name: IPC.MESH_NOTICES_ACK, kind: 'handle', remoteAllowed: false, handler: ({ keys }) => live((ui) => ui.ackNotices(keys), OFF) }),
+  // The Resume list's chats from every paired device (owner decks "Chats"). `remoteAllowed:false` like the rest: a visiting browser is refused, and the Android app's own page is the backend's owner.
+  defineChannel({ name: IPC.MESH_CHATS, kind: 'handle', remoteAllowed: false, handler: async () => (await live((ui) => ui.chatFacts(), null)) ?? [] }),
+  defineChannel({ name: IPC.MESH_OPEN_CHAT, kind: 'handle', remoteAllowed: false, handler: ({ chatId }, ctx) => live((ui) => ui.openChat(String(chatId ?? ''), ctx.sender?.id), { ok: false as const, reason: 'off' }) }),
+  defineChannel({ name: IPC.MESH_CONTINUE_HERE, kind: 'handle', remoteAllowed: false, handler: ({ chatId }) => live((ui) => ui.continueHere(String(chatId ?? '')), { ok: false as const, reason: 'off' as const }) }),
 ];

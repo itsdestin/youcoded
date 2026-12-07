@@ -3,6 +3,7 @@
 // WHY here and not in product code: the real answers come from the Mesh engine (main/mesh/devices-ui.ts) and exist only when the Mesh
 // switch is on. The workbench has no engine, so it hands the screens the same `MeshState` shape with invented names and numbers, which
 // is what lets every screen be photographed and tested in every state. Nothing here is ever loaded by the real app.
+import { meshChatsContinue, meshChatsFacts, meshChatsVariant } from './mesh-chats';
 import type { MeshAck, MeshBridge, MeshDeviceRow, MeshHosting, MeshJoining, MeshNotice, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
 
 const NOW = Date.now();
@@ -24,7 +25,8 @@ const joining = (j: MeshJoining): Partial<MeshState> => ({ joining: j, inSet: tr
 /** The state each `?mesh=` value shows. Unknown or missing = the Mesh is off (what a real user sees). */
 function meshVariant(v: string | null): MeshState {
   switch (v) {
-    case 'list': return base([DESKTOP, PHONE, LAPTOP, HOME]);
+    case 'list': case 'chats': case 'chats-flow': return base([DESKTOP, PHONE, LAPTOP, HOME]);
+    case 'chats-solo': return base([DESKTOP]);
     case 'several': return base([DESKTOP, PHONE, LAPTOP, HOME, TABLET]);
     case 'one': return base([DESKTOP]);
     case 'unpaired': return base([], { inSet: false });
@@ -111,5 +113,9 @@ export function createMeshMock(variant: string | null): MeshBridge {
     notices: async () => pending,
     ackNotices: async (keys) => { pending = pending.filter((n) => !n.keys.every((k) => keys.includes(k))); return ok; },
     onNoticesChanged: () => () => {},
+    // The Resume list's chats (mesh-chats.ts): the practice facts; opening a chat that is on shows nothing more here (the browser just closes); Continue here answers the chat's own id.
+    chats: async () => { const v = meshChatsVariant(); return v ? meshChatsFacts(v) : []; },
+    openChat: async () => ({ ok: true, sessionId: 'wb-watched' }),
+    continueHere: async (chatId) => meshChatsContinue(meshChatsVariant() ?? '', chatId),
   };
 }

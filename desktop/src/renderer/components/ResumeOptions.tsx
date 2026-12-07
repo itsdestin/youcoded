@@ -8,6 +8,7 @@
 // block is how surfaces drift ("this should look like it does in our other
 // existing new/resume surfaces", 2026-09-11), so both now render this one.
 import { useState } from 'react';
+import type React from 'react';
 import { Button, Toggle } from './ui';
 import ModelPicker, { type ModelChoice } from './model/ModelPicker';
 import { SkipPermissionsInfoTooltip } from './SkipPermissionsInfoTooltip';
@@ -104,7 +105,9 @@ export function useResumeOptions(defaultModel?: string, defaultSkipPermissions?:
 
 export type ResumeOptionsApi = ReturnType<typeof useResumeOptions>;
 
-export function ResumeOptionsForm({ session: s, options, onResume, flush, allowNewWindow = true }: {
+export function ResumeOptionsForm({ session: s, options, onResume, flush, allowNewWindow = true, instead }: {
+  /** Mesh only: takes the Resume button's place (the download line of a chat still arriving; owner deck chats-3 D-1). Absent = today's button. */
+  instead?: React.ReactNode;
   session: PastSession;
   options: ResumeOptionsApi;
   onResume: () => void;
@@ -173,6 +176,7 @@ export function ResumeOptionsForm({ session: s, options, onResume, flush, allowN
 
         {/* Filled danger for skip-permissions — same call as SessionStrip's
             Create button (spec §11, change 62). */}
+        {instead ?? (
         <Button
           variant={dangerous ? 'danger' : 'primary'}
           size="lg"
@@ -182,6 +186,7 @@ export function ResumeOptionsForm({ session: s, options, onResume, flush, allowN
         >
           {busy ? 'Resuming…' : dangerous ? 'Resume (dangerous)' : 'Resume session'}
         </Button>
+        )}
       </div>
     </div>
   );

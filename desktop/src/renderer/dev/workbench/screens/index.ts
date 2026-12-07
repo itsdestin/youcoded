@@ -25,6 +25,7 @@ import { PAGES } from './pages';
 import { APP } from './app';
 import { TOUR } from './tour';
 import { MESH } from './mesh';
+import { MESH_CHATS } from './mesh-chats';
 
 export type { ScreenEntry } from './types';
 
@@ -37,4 +38,5 @@ export const SCREENS: readonly ScreenEntry[] = [
   ...APP,
   ...TOUR,
   ...MESH,
+  ...MESH_CHATS,
 ];

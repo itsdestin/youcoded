@@ -14,6 +14,8 @@ export type ProgressBarProps = {
   color?: string;
   /** Right-aligned percent readout. */
   showLabel?: boolean;
+  /** A thin outline round the empty part, so "how far to complete" can be read where the track's own fill matches its surface (a card's panel in a dark theme). Opt-in: every other bar is unchanged. */
+  outlined?: boolean;
   'aria-label'?: string;
   className?: string;
 };
@@ -22,6 +24,7 @@ export function ProgressBar({
   percent,
   color,
   showLabel = false,
+  outlined = false,
   className = '',
   'aria-label': ariaLabel,
 }: ProgressBarProps) {
@@ -30,7 +33,8 @@ export function ProgressBar({
   return (
     <div className={`flex items-center gap-2 ${className}`.trim()}>
       <div
-        className="flex-1 h-1.5 rounded-full bg-inset overflow-hidden"
+        // WHY the outline is opt-in (Mesh Resume list, owner deck chats-3 D-1: "i hate that there is no obvious 100% bar ... it's loading against a bar background with no indication of where complete is"): only the download line asks for it; the other bars keep their look.
+        className={`flex-1 ${outlined ? 'h-2 border border-edge' : 'h-1.5'} rounded-full bg-inset overflow-hidden`}
         role="progressbar"
         aria-valuenow={Math.round(pct)}
         aria-valuemin={0}

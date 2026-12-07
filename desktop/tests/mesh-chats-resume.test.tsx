@@ -1,0 +1,193 @@
+// @vitest-environment jsdom
+// The Resume list with chats from every paired device, mounted for real with window.claude mocked (owner decks "Chats", rounds one to three, in
+// docs/active/design/2026-11-07-mesh-sync/). Every case is an answered step: the device chip in the model's place, nothing on the row for versions, the model only
+// in the opened card, Resume for a chat on a device that is on, the one popup for a device that is off, the arriving line with real numbers, and rows exactly
+// as today when this device has no second device.
+import { describe, it, expect, vi, beforeEach, beforeAll, afterAll, afterEach } from 'vitest';
+import { render, screen, fireEvent, cleanup, waitFor, within, act } from '@testing-library/react';
+import '@testing-library/jest-dom/vitest';
+import ResumeBrowser from '../src/renderer/components/ResumeBrowser';
+import { DESKTOP_WINDOW_CAPABILITIES } from '../src/shared/capabilities';
+import type { MeshChatFact } from '../src/shared/mesh-devices-types';
+
+beforeAll(() => {
+  if (typeof window.ResizeObserver === 'undefined') window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
+  // the single-column browser (a phone, a narrow window): clicking a card opens its resume controls inside it
+  (window as any).matchMedia = (q: string) => ({ matches: q === '(max-width: 639.98px)', media: q, addEventListener: () => {}, removeEventListener: () => {} });
+});
+afterAll(() => { delete (window as any).matchMedia; });
+afterEach(cleanup);
+
+const fact = (id: string, o: Partial<MeshChatFact> = {}): MeshChatFact => ({
+  chatId: `claude-code:${id}`, sessionId: id, title: id, cwd: '/home/x/p', lastUsedMs: 1, model: null, runtime: 'claude-code', device: 'bb', deviceName: 'Phone',
+  isThisDevice: false, deviceOnline: true, contents: 'here', bytesHere: 0, bytesTotal: null, heldOn: null, transcriptHere: true, ...o,
+});
+const row = (id: string, name: string, f?: Partial<MeshChatFact>, extra: Record<string, unknown> = {}) => ({
+  sessionId: id, name, projectSlug: 'proj', projectPath: `/home/x/${name.split(' ')[0]}`, lastModified: Date.now(), size: 200, provider: 'claude',
+  lastUsedModel: { modelId: 'claude-opus-5', providerType: 'claude-code', providerLabel: 'Claude Code' }, ...(f ? { mesh: fact(id, { title: name, ...f }) } : {}), ...extra,
+});
+
+function mount(rows: any[], mesh: Record<string, any> = {}) {
+  const onResume = vi.fn().mockResolvedValue(true); const onClose = vi.fn();
+  (window as any).claude = {
+    capabilities: DESKTOP_WINDOW_CAPABILITIES,
+    session: { browse: vi.fn().mockResolvedValue(rows), setFlag: vi.fn().mockResolvedValue({ ok: true }), setTag: vi.fn(), setNote: vi.fn() },
+    tags: { list: vi.fn().mockResolvedValue([]) },
+    providers: { catalog: vi.fn().mockResolvedValue([]), list: vi.fn().mockResolvedValue([]) },
+    mesh: { chats: vi.fn().mockResolvedValue([]), openChat: vi.fn().mockResolvedValue({ ok: true, sessionId: 'watched' }), continueHere: vi.fn().mockResolvedValue({ ok: true, sessionId: 'moved' }), ...mesh },
+    on: {},
+  };
+  render(<ResumeBrowser open onClose={onClose} onResume={onResume} defaultModel="sonnet" />);
+  return { onResume, onClose, mesh: (window as any).claude.mesh };
+}
+const open = async (name: string) => fireEvent.click((await screen.findAllByText(name))[0]);
+const resumeButton = () => screen.findByRole('button', { name: 'Resume session' });
+
+describe('the list', () => {
+  it('a chat on another device shows a monitor and the device name where the model was; the model is not on the row', async () => {
+    mount([row('a', 'on a phone', { deviceName: 'Phone' })]);
+    const r = (await screen.findByText('on a phone')).closest('[data-session-id], div')!.parentElement!;
+    expect(await screen.findByText('Phone')).toBeInTheDocument();
+    expect(screen.queryByText(/Opus/)).toBeNull();
+    expect(r).toBeTruthy();
+  });
+  it('a device that is off reads "Phone (offline)"; this device reads "This computer"', async () => {
+    mount([row('a', 'off one', { deviceOnline: false }), row('b', 'own one', { isThisDevice: true, deviceName: 'Laptop' })]);
+    expect(await screen.findByText('Phone (offline)')).toBeInTheDocument();
+    expect(screen.getByText('This computer')).toBeInTheDocument();
+  });
+  it('with no second device a row is exactly today’s: its model, no device chip', async () => {
+    mount([row('a', 'plain one')]);
+    await screen.findByText('plain one');
+    expect(screen.getByText(/opus/i)).toBeInTheDocument();
+    expect(screen.queryByText(/This computer|offline/)).toBeNull();
+  });
+  it('shows nothing on a row for versions, arriving or "two versions"', async () => {
+    mount([row('a', 'first chat', {}), row('b', 'second chat', { contents: 'arriving', bytesHere: 12_400_000, bytesTotal: 30_100_000 })]);
+    await screen.findByText('first chat');
+    expect(screen.queryByText(/version|arriving|MB/i)).toBeNull();
+  });
+  it('the opened card keeps the Model box, as today', async () => {
+    mount([row('a', 'on a phone', {})]);
+    await open('on a phone');
+    expect(await screen.findByRole('button', { name: 'Model' })).toHaveTextContent(/Opus/);
+  });
+  it('search, the project filter and Show complete reach other devices’ chats like any chat', async () => {
+    mount([
+      row('a', 'alpha plan', { deviceOnline: false }),
+      row('b', 'beta report', { device: 'cc', deviceName: 'Home server' }, { projectPath: '/home/x/reports' }),
+      row('c', 'done chat', {}, { flags: { complete: true } }),
+    ]);
+    await screen.findByText('alpha plan');
+    expect(screen.queryByText('done chat')).toBeNull();                       // complete: hidden until Show complete
+    fireEvent.change(screen.getByPlaceholderText(/search/i), { target: { value: 'beta' } });
+    await waitFor(() => expect(screen.queryByText('alpha plan')).toBeNull());
+    expect(screen.getByText('beta report')).toBeInTheDocument();
+    expect(screen.getByText('Home server')).toBeInTheDocument();
+  });
+});
+
+describe('Resume for a chat whose device is on', () => {
+  it('opens it here to watch and type, and closes the list; nothing is resumed locally', async () => {
+    const { onResume, onClose, mesh } = mount([row('a', 'live one', {})]);
+    await open('live one');
+    fireEvent.click(await resumeButton());
+    await waitFor(() => expect(mesh.openChat).toHaveBeenCalledWith('claude-code:a'));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(onResume).not.toHaveBeenCalled();
+  });
+  it('a device that went off after the list was drawn gets the offline popup, not an error', async () => {
+    mount([row('a', 'live one', {})], { openChat: vi.fn().mockResolvedValue({ ok: false, reason: 'device-offline' }) });
+    await open('live one');
+    fireEvent.click(await resumeButton());
+    expect(await screen.findByRole('dialog', { name: 'Phone is offline' })).toBeInTheDocument();
+  });
+  it('a chat this device runs resumes the ordinary way', async () => {
+    const { onResume, mesh } = mount([row('a', 'mine', { isThisDevice: true, deviceName: 'Laptop' })]);
+    await open('mine');
+    fireEvent.click(await resumeButton());
+    await waitFor(() => expect(onResume).toHaveBeenCalled());
+    expect(mesh.openChat).not.toHaveBeenCalled();
+  });
+});
+
+describe('Resume for a chat whose device is off', () => {
+  it('shows the normal card with the normal button, then one popup: two sentences, Continue here on top, Cancel under', async () => {
+    mount([row('a', 'off one', { deviceOnline: false })]);
+    await open('off one');
+    fireEvent.click(await resumeButton());
+    const dlg = await screen.findByRole('dialog', { name: 'Phone is offline' });
+    expect(within(dlg).getByText(/This chat runs on Phone\. Continuing here moves it to this device, and anything Phone has not sent yet shows up as a second version\./)).toBeInTheDocument();
+    const buttons = within(dlg).getAllByRole('button').map((b) => b.textContent);
+    expect(buttons.slice(-2)).toEqual(['Continue here', 'Cancel']);
+  });
+  it('Cancel closes the popup and does nothing else', async () => {
+    const { onResume, mesh } = mount([row('a', 'off one', { deviceOnline: false })]);
+    await open('off one');
+    fireEvent.click(await resumeButton());
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Phone is offline' })).toBeNull());
+    expect(mesh.continueHere).not.toHaveBeenCalled();
+    expect(onResume).not.toHaveBeenCalled();
+  });
+  it('Continue here takes the chat over, then resumes it here under the id the engine answers', async () => {
+    const { onResume, onClose, mesh } = mount([row('a', 'off one', { deviceOnline: false })]);
+    await open('off one');
+    fireEvent.click(await resumeButton());
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
+    await waitFor(() => expect(mesh.continueHere).toHaveBeenCalledWith('claude-code:a'));
+    await waitFor(() => expect(onResume).toHaveBeenCalled());
+    expect(onResume.mock.calls[0][0]).toBe('moved');
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+  });
+  it('a refusal stays in the popup, says only what is known, and resumes nothing', async () => {
+    const { onResume } = mount([row('a', 'off one', { deviceOnline: false })], { continueHere: vi.fn().mockResolvedValue({ ok: false, reason: 'waiting' }) });
+    await open('off one');
+    fireEvent.click(await resumeButton());
+    fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
+    expect(await screen.findByText('The chat is still arriving here. Try again in a moment.')).toBeInTheDocument();
+    expect(onResume).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Continue here' })).toBeEnabled();
+  });
+});
+
+describe('a chat only on a device that is off', () => {
+  // awaiting the owner's confirmation (chats-3 D-2): the same pattern as an offline device, one button
+  it('opens a popup with one button, OK, and never offers Continue here', async () => {
+    const { mesh } = mount([row('a', 'far one', { deviceOnline: false, contents: 'away', heldOn: 'Phone', transcriptHere: false })]);
+    await open('far one');
+    fireEvent.click(await resumeButton());
+    const dlg = await screen.findByRole('dialog', { name: 'Phone is offline' });
+    expect(within(dlg).getByText('This chat is still on Phone. Turn Phone on to open it here.')).toBeInTheDocument();
+    expect(within(dlg).queryByRole('button', { name: 'Continue here' })).toBeNull();
+    fireEvent.click(within(dlg).getByRole('button', { name: 'OK' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Phone is offline' })).toBeNull());
+    expect(mesh.continueHere).not.toHaveBeenCalled();
+  });
+});
+
+describe('a chat still arriving', () => {
+  beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }); });
+  afterEach(() => { vi.useRealTimers(); });
+  it('shows the spinner, the bar and "12.4 / 30.1 MB" on one line where Resume is; when it has arrived the normal Resume button returns', async () => {
+    const arriving = fact('a', { title: 'big one', contents: 'arriving', bytesHere: 12_400_000, bytesTotal: 30_100_000 });
+    const done = { ...arriving, contents: 'here' as const, bytesHere: 30_100_000 };
+    const chats = vi.fn().mockResolvedValueOnce([{ ...arriving, bytesHere: 20_000_000 }]).mockResolvedValue([done]);
+    mount([row('a', 'big one', { contents: 'arriving', bytesHere: 12_400_000, bytesTotal: 30_100_000 })], { chats });
+    await open('big one');
+    expect(await screen.findByText('12.4 / 30.1 MB')).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'Copying this chat to this device' })).toHaveClass('border');   // the outlined track
+    expect(screen.queryByRole('button', { name: 'Resume session' })).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+    expect(await screen.findByText('20.0 / 30.1 MB')).toBeInTheDocument();
+    await act(async () => { await vi.advanceTimersByTimeAsync(2100); });
+    expect(await resumeButton()).toBeInTheDocument();
+    expect(screen.queryByRole('progressbar', { name: 'Copying this chat to this device' })).toBeNull();
+  });
+  it('asks nothing while no chat is arriving (and never with the Mesh off: no row has facts)', async () => {
+    const { mesh } = mount([row('a', 'plain one')]);
+    await screen.findByText('plain one');
+    await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
+    expect(mesh.chats).not.toHaveBeenCalled();
+  });
+});

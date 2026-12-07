@@ -372,6 +372,9 @@ const IPC = {
   MESH_STALE_ANSWER: 'mesh:stale-answer',
   MESH_NOTICES: 'mesh:notices',
   MESH_NOTICES_ACK: 'mesh:notices-ack',
+  MESH_CHATS: 'mesh:chats',
+  MESH_OPEN_CHAT: 'mesh:open-chat',
+  MESH_CONTINUE_HERE: 'mesh:continue-here',
   MESH_NOTICES_CHANGED: 'mesh:notices-changed',
   SEARCH_LIST: 'search:list',
   SEARCH_SET_KEY: 'search:set-key',
@@ -2294,6 +2297,10 @@ contextBridge.exposeInMainWorld('claude', {
     staleAnswer: (device: string, remove: boolean) => ipcRenderer.invoke(IPC.MESH_STALE_ANSWER, { device, remove }),
     notices: () => ipcRenderer.invoke(IPC.MESH_NOTICES),
     ackNotices: (keys: string[]) => ipcRenderer.invoke(IPC.MESH_NOTICES_ACK, { keys }),
+    // The Resume list's chats from every paired device (see MeshChatFact). A window the Mesh is off for gets [] / a named "off".
+    chats: () => ipcRenderer.invoke(IPC.MESH_CHATS),
+    openChat: (chatId: string) => ipcRenderer.invoke(IPC.MESH_OPEN_CHAT, { chatId }),
+    continueHere: (chatId: string) => ipcRenderer.invoke(IPC.MESH_CONTINUE_HERE, { chatId }),
     // WHY a push that only says "ask": the notice itself is read with notices() (and acknowledged only once shown), so a push that arrives with no window listening loses nothing.
     onNoticesChanged: (cb: () => void) => {
       const listener = () => cb();

@@ -1,0 +1,53 @@
+// Practice chats for the Mesh Resume list ("Chats on every device"), for the workbench and `shoot`. The real list is built by main (main/mesh/chat-facts.ts and
+// browse-rows.ts); this hands the SAME shape to the same screens, with made-up devices and sizes, one state per `?mesh=chats...` switch:
+//   chats        the list: a chat on this computer, on a device that is on, still arriving, on a device that is off, only on a device that is off, and a long-named one
+//   chats-flow   the same, with the engine's side played for the saved click paths (the arriving chat finishes after a few asks; Continue here makes a chat this device's)
+//   chats-solo   no second device: rows exactly as today (no facts at all)
+// Nothing here is loaded by the real app.
+import type { PastSession } from '../../../shared/types';
+import type { MeshChatFact } from '../../../shared/mesh-devices-types';
+import { FIXTURE_BASE } from './fixtures/clock';
+
+export const meshChatsVariant = (): string | null => {
+  if (typeof location === 'undefined') return null;
+  const v = new URLSearchParams(location.search).get('mesh');
+  return v && v.startsWith('chats') ? v : null;
+};
+
+const H = 3_600_000;
+const MBS = 1_000_000;
+const claude = (modelId: string) => ({ modelId, providerType: 'claude-code', providerLabel: 'Claude Code' });
+const fact = (id: string, o: Partial<MeshChatFact>): MeshChatFact => ({
+  chatId: `claude-code:${id}`, sessionId: id, title: null, cwd: null, lastUsedMs: null, model: null, runtime: 'claude-code',
+  device: 'desktop', deviceName: 'Desktop', isThisDevice: false, deviceOnline: true, contents: 'here', bytesHere: 0, bytesTotal: null, heldOn: null, ...o,
+});
+const row = (id: string, name: string, project: string, agoMs: number, f: Partial<MeshChatFact>, extra: Partial<PastSession> = {}): PastSession => ({
+  sessionId: id, name, projectSlug: project, projectPath: `/home/destin/${project}`, lastModified: FIXTURE_BASE - agoMs, size: 4300, provider: 'claude',
+  lastUsedModel: claude('claude-sonnet-4-6'), ...extra,
+  mesh: fact(id, { title: name, cwd: `/home/destin/${project}`, lastUsedMs: FIXTURE_BASE - agoMs, transcriptHere: true, ...f }),
+});
+
+/** The facts of the practice chats, as `mesh.chats()` answers them. `asks` counts how many times the arriving chat has been asked about (the flow variant moves it on). */
+let asks = 0;
+export function meshChatsPast(variant: string): PastSession[] {
+  if (variant === 'chats-solo') return [];
+  const left = variant === 'chats-flow' ? Math.min(30_100_000, 12_400_000 + asks * 6_000_000) : 12_400_000;
+  return [
+    row('wb-mc-0', 'fix chat scroll stick', 'youcoded', 20 * 60_000, { isThisDevice: true, deviceName: 'Laptop', device: 'self' }, { tags: ['tag_bug'], lastUsedModel: claude('claude-opus-5') }),
+    row('wb-mc-1', 'theme contrast pass', 'wecoded-themes', 1 * H, {}),
+    row('wb-mc-2', 'sync health primary system', 'notes', 2 * H, { contents: left >= 30_100_000 ? 'here' : 'arriving', bytesHere: left, bytesTotal: 30_100_000 }, { size: 30_100_000 }),
+    row('wb-mc-3', 'ask-about-this reference UX', 'themes', 4 * H, { device: 'phone', deviceName: 'Phone', deviceOnline: false }, { tags: ['tag_idea', 'tag_work'] }),
+    row('wb-mc-4', 'weekly budget review', 'finances', 6 * H, { device: 'phone', deviceName: 'Phone', deviceOnline: false, contents: 'away', heldOn: 'Phone', transcriptHere: false }, { size: 9 * MBS }),
+    row('wb-mc-5', 'ship the quarterly report', 'quarterly-planning-and-reporting-archive', 8 * H, { device: 'mini', deviceName: 'Living room Mac mini', deviceOnline: false }),
+  ];
+}
+/** Rows with the practice facts, as the engine would answer `mesh.chats()` after `asks` asks. */
+export function meshChatsFacts(variant: string): MeshChatFact[] {
+  asks += 1;
+  return meshChatsPast(variant).map((r) => r.mesh as MeshChatFact);
+}
+/** "Continue here" in the workbench: the chat becomes this device's. */
+export function meshChatsContinue(variant: string, chatId: string): { ok: true; sessionId: string } {
+  void variant;
+  return { ok: true, sessionId: chatId.slice(chatId.indexOf(':') + 1) };
+}

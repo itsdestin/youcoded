@@ -1,0 +1,114 @@
+// The pieces of the Resume list that belong to the Mesh ("Chats on every device"): the device chip on a row, the line a chat shows while it is still arriving, and the
+// one popup for a chat whose device is off. Each is the app's own shared part; the only new drawing is the monitor glyph, which is the one Remote access already uses,
+// at the project chip's size and weight so the two chips read as a pair.
+//
+// Every decision here is an answered deck step (owner decks chats / chats-2 / chats-3, in docs/active/design/2026-11-07-mesh-sync/):
+//   - the model leaves the row; a monitor and the device name take its place (chats C-1, C-4 "same monitor icon + device name, with (offline) next to it");
+//   - nothing on the row for versions, arriving or "two versions" (chats C-1, chats-3 V-1 "need to come back to versions/forking": see MESH-VERSIONS-SEAM in ResumeBrowser);
+//   - a chat still arriving: spinner, bar and "12.4 / 30.1 MB" on ONE line in the opened card, where Resume normally is (chats-3 D-1 a);
+//   - a chat whose device is off: the normal Resume button, then ONE popup with Continue here / Cancel (chats-3 O-1: "this should just be a normal resume session button, then offer a popup");
+//   - a chat only on a device that is off: the same pattern, one button OK (chats-3 D-2, awaiting the owner's confirmation).
+import { Button, Dialog, FieldError, OneJobCard, OneJobText, ProgressBar } from './ui';
+import BrailleSpinner from './BrailleSpinner';
+import { deviceNoun } from '../platform';
+import { useEscClose } from '../hooks/use-esc-close';
+import { MB } from '../../shared/format-bytes';
+import type { MeshChatFact } from '../../shared/mesh-devices-types';
+
+/** Same size and weight as the project chip's folder glyph (SessionCardDetails), so the two chips read as a pair. */
+function MonitorIcon({ className = 'w-3 h-3 shrink-0' }: { className?: string }) {
+  return (
+    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <rect x="2" y="3" width="20" height="14" rx="2" />
+      <line x1="8" y1="21" x2="16" y2="21" />
+      <line x1="12" y1="17" x2="12" y2="21" />
+    </svg>
+  );
+}
+
+/** What the chip says: this device's own chats read "This computer" / "This phone" (chats-3 mockup); another device reads its name, "(offline)" beside it when it is off (chats C-4). */
+function deviceLabel(f: MeshChatFact): string {
+  if (f.isThisDevice) return `This ${deviceNoun()}`;
+  return f.deviceOnline ? f.deviceName : `${f.deviceName} (offline)`;
+}
+
+export function DeviceChip({ fact }: { fact: MeshChatFact }) {
+  return (
+    <span className="flex items-center gap-1 min-w-0 shrink-0 max-w-full">
+      <MonitorIcon />
+      <span className="truncate">{deviceLabel(fact)}</span>
+    </span>
+  );
+}
+
+const mb = (n: number) => (n / MB).toFixed(1);
+
+/** "12.4 / 30.1 MB"; just the held part when the total cannot be told yet. */
+const downloadNumbers = (f: MeshChatFact): string =>
+  f.bytesTotal !== null ? `${mb(f.bytesHere)} / ${mb(f.bytesTotal)} MB` : `${mb(f.bytesHere)} MB`;
+
+/** A chat still arriving (chats-3 D-1 a, his literal ask: "a standard youcoded loading bar with our spinner and the mb/mb in line with the bar"): the shared spinner, the shared bar (outlined so the empty part shows where "complete" is) and the numbers, on one line. */
+export function DownloadLine({ fact }: { fact: MeshChatFact }) {
+  const pct = fact.bytesTotal ? (fact.bytesHere / fact.bytesTotal) * 100 : 0;
+  return (
+    <div className="flex items-center gap-2 py-1.5" onClick={(e) => e.stopPropagation()}>
+      <BrailleSpinner size="sm" />
+      <ProgressBar percent={pct} outlined aria-label="Copying this chat to this device" className="flex-1 min-w-0" />
+      <span className="text-xs text-fg-muted tabular-nums shrink-0" data-mesh-download-numbers>{downloadNumbers(fact)}</span>
+    </div>
+  );
+}
+
+/** Which way Resume goes for a row. `normal` = today's path (no Mesh facts, or the chat runs here). */
+export type MeshResumeRoute = 'normal' | 'watch' | 'offline' | 'away';
+export function resumeRoute(f: MeshChatFact | undefined): MeshResumeRoute {
+  if (!f || f.isThisDevice) return 'normal';
+  if (f.contents === 'away') return 'away';
+  return f.deviceOnline ? 'watch' : 'offline';
+}
+
+/** What went wrong with "Continue here", in words that say only what is known (docs/error-message-standards.md). */
+function continueFailure(reason: string, name: string): string {
+  switch (reason) {
+    case 'away': return `This chat is still on ${name}. Turn ${name} on to open it here.`;
+    case 'waiting': return 'The chat is still arriving here. Try again in a moment.';
+    case 'checking': return 'This chat cannot be moved yet. Try again in a moment.';
+    case 'too-big': return 'This chat is too big to bring here.';
+    default: return 'Could not continue this chat here. Try again.';
+  }
+}
+
+export type MeshPrompt = { kind: 'offline' | 'away'; fact: MeshChatFact; busy?: boolean; failure?: string };
+
+/**
+ * The popup for a chat whose device is off. The shared one-job card, the same shape as Switch model and "Remove backup?": the words, buttons stacked full width, the main one on top.
+ * WHY two short sentences each: the owner asked for what is different from resuming here, kept short (chats-3 O-1; design 2.7 says what is true: an unfinished reply is dropped and the other device may hold lines this one lacks, shown as a second version).
+ * `away` is awaiting the owner's confirmation (chats-3 D-2: he rejected both drawn options and gave no note; this is the same pattern as `offline`, the simplest consistent thing).
+ */
+export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: MeshPrompt | null; onContinue: () => void; onClose: () => void }) {
+  // Esc closes only this question, not the Resume list under it (the app's Esc stack: the newest layer first).
+  useEscClose(!!prompt, onClose);
+  if (!prompt) return null;
+  const { fact, busy, failure } = prompt;
+  const away = prompt.kind === 'away';
+  const name = away ? (fact.heldOn ?? fact.deviceName) : fact.deviceName;
+  return (
+    <Dialog open onClose={onClose} layer={3} size="panel" title={`${name} is offline`} screen={away ? 'chat/resume/mesh-away' : 'chat/resume/mesh-offline'}>
+      <OneJobCard actions={away ? (
+        <Button variant="primary" onClick={onClose}>OK</Button>
+      ) : (<>
+        <Button variant="primary" onClick={onContinue} disabled={busy}>{busy ? 'Continuing…' : 'Continue here'}</Button>
+        <Button variant="secondary" onClick={onClose}>Cancel</Button>
+      </>)}>
+        <OneJobText>
+          {away
+            ? <p>This chat is still on {name}. Turn {name} on to open it here.</p>
+            : <p>This chat runs on {name}. Continuing here moves it to this device, and anything {name} has not sent yet shows up as a second version.</p>}
+        </OneJobText>
+        {failure && <FieldError as="p" size="2xs">{failure}</FieldError>}
+      </OneJobCard>
+    </Dialog>
+  );
+}
+
+export { continueFailure };

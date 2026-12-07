@@ -36,6 +36,8 @@ import { resolveNativeBinding } from '../state/welcome-back';
 import { ScreenMark, useScreenOpen } from '../shoot-mode';
 import { prefersTouchInput } from '../utils/touch-input';
 import { Tooltip } from './ui';
+import { DeviceChip, DownloadLine, MeshPromptDialog, continueFailure, resumeRoute, type MeshPrompt } from './MeshChatBits';
+import { reportFailure } from '../utils/report-failure';
 
 // ── The conversation preview panel (2026-09-10) ─────────────────────────────
 // Every decision below is an answered review-deck step, not a default. Five
@@ -255,7 +257,13 @@ interface PastSession {
   // on its first turn has nothing else. Do NOT "fix" the blank by falling back
   // to the app default: that would print a guess as history.
   lastUsedModel?: import('../../shared/types').PortableModelRef;
+  // Mesh only: which device runs this chat and whether it is here. Absent unless this device is paired with another (then every row carries it).
+  mesh?: import('../../shared/mesh-devices-types').MeshChatFact;
 }
+
+/** A chat with nothing to read in the list's preview: its contents are not here yet, or only the mesh holds it (no transcript file on this device). */
+const meshNoPreview = (s: { mesh?: { contents: string; transcriptHere?: boolean } } | null | undefined): boolean =>
+  !!s?.mesh && (s.mesh.contents !== 'here' || s.mesh.transcriptHere === false);
 
 interface Props {
   open: boolean;
@@ -1180,6 +1188,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       setPreviewSheetOpen(false);
       setCloneOrganizeId(null);
       setOrganizeId(null);
+      // WHY (Mesh): a chat with nothing on this device to read has no layer to build or wait for; its card shows at once and the middle says why (chats-3 D-1/D-2, the app's own empty state).
+      if (meshNoPreview(s)) { reveal(s.sessionId); return; }
       warmPane(s.sessionId);
       // Already built — warmed by a resting pointer, or previewed recently:
       // there is nothing to wait for, so it arrives on this click. Otherwise
@@ -1214,12 +1224,12 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     // click that follows finds it ready. Touch has no hover — a finger warms on
     // press instead (warmNow), which still starts the read before the click.
     warmSoon: (s, e) => {
-      if (!previewOn || s.notSyncedYet || e.pointerType === 'touch') return;
+      if (!previewOn || s.notSyncedYet || meshNoPreview(s) || e.pointerType === 'touch') return;
       clearWarmTimer();
       warmTimer.current = window.setTimeout(() => { warmTimer.current = null; warmPane(s.sessionId); }, WARM_AFTER_MS);
     },
     warmNow: (s) => {
-      if (!previewOn || s.notSyncedYet) return;
+      if (!previewOn || s.notSyncedYet || meshNoPreview(s)) return;
       clearWarmTimer();
       warmPane(s.sessionId);
     },
@@ -1235,7 +1245,59 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     return [s, showPath, previewOn, previewOn && previewId === s.sessionId, registry.byId, !!namingApi(), opened ? renderStamp : null, ticked.has(s.sessionId), needsModel.has(s.sessionId)];
   };
 
+  // ── Mesh: Resume for a chat that runs on another device (owner decks chats / chats-3) ──
+  // WHY the same button for every case: a chat whose device is on opens here to watch and type; a chat whose device is off, or that only an off device holds, shows ONE popup first (chats-3 O-1, D-2).
+  // MESH-VERSIONS-SEAM: a chat with several versions shows nothing extra on its row or card yet (owner, chats-3 V-1: "need to come back to versions/forking, this is not yet final"); Resume opens the version the engine calls main. The Version box goes here when he decides it.
+  const [meshPrompt, setMeshPrompt] = useState<MeshPrompt | null>(null);
+  const handleMeshResume = async (s: PastSession): Promise<boolean> => {
+    const f = s.mesh;
+    const route = resumeRoute(f);
+    if (!f || route === 'normal') return false;
+    if (route === 'offline' || route === 'away') { setMeshPrompt({ kind: route, fact: f }); return true; }
+    const r = await (window as any).claude.mesh?.openChat(f.chatId);
+    if (r?.ok) { onClose(); return true; }
+    // the device went off after the list was drawn: say so with the same popup rather than a failure
+    if (r?.reason === 'device-offline') { setMeshPrompt({ kind: 'offline', fact: { ...f, deviceOnline: false } }); return true; }
+    reportFailure({ what: 'open this chat', cause: r?.reason, where: 'ResumeBrowser.meshOpen', show: 'toast' });
+    return true;
+  };
+  const handleMeshContinue = async () => {
+    const p = meshPrompt; const s = p ? sessions.find((r) => r.sessionId === p.fact.sessionId) : null;
+    if (!p || !s) return;
+    setMeshPrompt({ ...p, busy: true, failure: undefined });
+    const r = await (window as any).claude.mesh?.continueHere(p.fact.chatId);
+    if (!r?.ok) { setMeshPrompt({ ...p, busy: false, failure: continueFailure(r?.reason ?? 'error', p.fact.deviceName) }); return; }
+    // the chat is this device's now: resume it like any chat here (under the id the engine says; a fresh one when its file was placed beside an older one)
+    setMeshPrompt(null);
+    if (await resumeOptions.resume({ ...s, sessionId: r.sessionId, mesh: undefined }, onResume)) {
+      if (wb) setLaunched((prev) => new Set(prev).add(s.sessionId)); else onClose();
+    }
+  };
+
+  // A chat still arriving: ask again every couple of seconds so the numbers move and the Resume button comes back by itself. WHY only while one is arriving: with the Mesh off no row has facts, so nothing is ever asked.
+  const arrivingCount = sessions.filter((r) => r.mesh?.contents === 'arriving').length;
+  useEffect(() => {
+    if (!open || arrivingCount === 0) return;
+    const t = setInterval(() => {
+      void (window as any).claude.mesh?.chats().then((facts: Array<import('../../shared/mesh-devices-types').MeshChatFact>) => {
+        const byId = new Map(facts.map((f) => [f.sessionId, f]));
+        setSessions((prev) => prev.map((r) => {
+          const f = r.mesh ? byId.get(r.mesh.sessionId) : undefined;
+          if (!r.mesh || !f) return r;
+          // a row built from the mesh alone has no file, so its size is the chat's (the same number the bar uses)
+          return { ...r, mesh: { ...f, transcriptHere: r.mesh.transcriptHere }, ...(r.mesh.transcriptHere === false ? { size: f.bytesTotal ?? f.bytesHere } : {}) };
+        }));
+      }, () => undefined /* benign: the next tick asks again */);
+    }, 2000);
+    return () => clearInterval(t);
+  }, [open, arrivingCount > 0]);
+
+  // Photo-only build: the two Mesh popups, opened on the practice chats (a chat whose device is off; one only an off device holds). Not in the real app.
+  useScreenOpen('chat/resume/mesh-offline', () => { const f = sessions.find((r) => r.mesh && !r.mesh.deviceOnline && r.mesh.contents === 'here')?.mesh; if (f) setMeshPrompt({ kind: 'offline', fact: f }); });
+  useScreenOpen('chat/resume/mesh-away', () => { const f = sessions.find((r) => r.mesh?.contents === 'away')?.mesh; if (f) setMeshPrompt({ kind: 'away', fact: f }); });
+
   const handleConfirmResume = async (s: PastSession) => {
+    if (s.mesh && await handleMeshResume(s)) return;
     // Close ONLY when it actually launched. A create that never acked returns
     // false — keep the browser open (App has toasted the honest reason) so the
     // user can retry or pick another row (Task 6 review ack-gap).
@@ -1263,7 +1325,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // too, which is what made an open card a seven-field form with its primary
   // action at the bottom.
   const renderExpandedOptions = (s: PastSession, opts?: { flush?: boolean }) => (
-    <ResumeOptionsForm session={s} options={resumeOptions} onResume={() => handleConfirmResume(s)} flush={opts?.flush} />
+    // Mesh (chats-3 D-1 a): a chat still arriving shows the copy line where Resume is; the Resume button comes back when it has arrived.
+    <ResumeOptionsForm session={s} options={resumeOptions} onResume={() => handleConfirmResume(s)} flush={opts?.flush}
+      instead={s.mesh && !s.mesh.isThisDevice && s.mesh.contents === 'arriving' ? <DownloadLine fact={s.mesh} /> : undefined} />
   );
 
   // `clone`: the preview's header is this same card drawn a
@@ -1456,7 +1520,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               The timestamp lives here rather than on the title line: the two
               icon buttons own the card's top-right corner, and a third item
               crowding in beside them read as part of that control cluster. */}
-          <SessionCardMeta session={s} showProject={!!showPath} />
+          <SessionCardMeta session={s} showProject={!!showPath} device={s.mesh ? <DeviceChip fact={s.mesh} /> : undefined} />
           {/* Welcome back: said before Resume is pressed, not after. */}
           {wb && !clone && needsModel.has(s.sessionId) && (
             <p className="text-2xs text-fg-muted mt-1">Its last model isn't set up here — Resume will ask you to pick one.</p>
@@ -2004,6 +2068,13 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
               }`}>
                 {s && (
                   <>
+                    {/* Mesh (chats-3 D-1/D-2): nothing to read on this device yet, said with the app's own empty state, no loose text. The sentences for "arriving" and "not here" are the ones in the drawings he answered; the third (the chat is held by the mesh with no transcript file here) is awaiting his confirmation. */}
+                    {meshNoPreview(s) && s.mesh && (
+                      <div className="absolute inset-0 flex items-center justify-center px-8">
+                        <ScreenMark name="chat/resume/preview" />
+                        <EmptyState message={s.mesh.contents === 'arriving' ? 'You can read this chat once it arrives.' : s.mesh.contents === 'away' ? "This chat isn't on this device yet." : 'Resume this chat to read it.'} />
+                      </div>
+                    )}
                     {/* The header IS the list's card, drawn again — Destin, round
                         four: "a clone of the card on the lefthand side ... floats at
                         the top of the window inside the container". Floating, not
@@ -2061,7 +2132,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         </div>
         </OverlayPanel>
       </div>
-
+      {/* Mesh: the one popup for a chat whose device is off (chats-3 O-1 / D-2). Drawn only when asked, so with the Mesh off nothing of it exists. */}
+      <MeshPromptDialog prompt={meshPrompt} onContinue={handleMeshContinue} onClose={() => setMeshPrompt(null)} />
     </>
   );
 }

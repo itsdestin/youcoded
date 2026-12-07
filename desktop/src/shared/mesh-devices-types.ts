@@ -111,6 +111,42 @@ export interface MeshNotice { keys: string[]; kind: 'added' | 'removed' | 'remov
 
 export type MeshAck = { ok: true } | { ok: false; failure: MeshFailure };
 
+/**
+ * One chat as the Resume list needs it (owner decks chats / chats-2 / chats-3): which device runs it, whether that device is on, and whether the chat's
+ * contents are readable on THIS device. Plain facts; the list owns every word.
+ * `contents`: `here` = readable on this device; `arriving` = still being copied here from a device that is on; `away` = not here and no device that has it is on.
+ * `bytesTotal` is null when it cannot be told yet; otherwise it is the held bytes scaled by the lines the other device says it has (the other device
+ * reports lines, never bytes, so this one number is an estimate: the bar itself is exact by lines).
+ */
+export interface MeshChatFact {
+  /** `claude-code:<id>` or `native:<id>`. */
+  chatId: string;
+  /** The id the app lists the chat under (the part after the colon). */
+  sessionId: string;
+  title: string | null;
+  cwd: string | null;
+  lastUsedMs: number | null;
+  model: string | null;
+  runtime: 'claude-code' | 'native';
+  /** The device the chat runs on (hex id) and its name. */
+  device: string;
+  deviceName: string;
+  isThisDevice: boolean;
+  deviceOnline: boolean;
+  contents: 'here' | 'arriving' | 'away';
+  bytesHere: number;
+  bytesTotal: number | null;
+  /** `away` only: the name of a device that has the chat (it is off). */
+  heldOn: string | null;
+  /** Set by the Resume list's merge: false when this device has no transcript file for the chat, so there is nothing to read in the list's preview. Absent in the raw facts. */
+  transcriptHere?: boolean;
+}
+
+/** Opening a chat that runs on another device that is on: the chat is shown in this window (the app then selects it). */
+export type MeshOpenChatResult = { ok: true; sessionId: string } | { ok: false; reason: string };
+/** "Continue here": this device took the chat over; `sessionId` is the id to resume it under on this device. */
+export type MeshContinueResult = { ok: true; sessionId: string } | { ok: false; reason: 'off' | 'no-such-chat' | 'checking' | 'away' | 'too-big' | 'waiting' | 'error' };
+
 export interface MeshRemovePreview {
   device: MeshDeviceRow;
   /** Active devices this one added (the "devices it added" list), oldest first. */
@@ -133,6 +169,9 @@ export interface MeshChannelTypes {
   'mesh:stale-answer': { request: { device: string; remove: boolean }; response: MeshAck | MeshRemoveResult };
   'mesh:notices': { request: void; response: MeshNotice[] };
   'mesh:notices-ack': { request: { keys: string[] }; response: MeshAck };
+  'mesh:chats': { request: void; response: MeshChatFact[] };
+  'mesh:open-chat': { request: { chatId: string }; response: MeshOpenChatResult };
+  'mesh:continue-here': { request: { chatId: string }; response: MeshContinueResult };
 }
 
 /** window.claude.mesh. Optional on Window['claude']: a host with no Mesh channels (an old phone shim) simply has none and the Devices row never shows. */
@@ -153,6 +192,12 @@ export interface MeshBridge {
   notices(): Promise<MeshNotice[]>;
   /** These have been shown to the person (their `keys`): they are not listed again. */
   ackNotices(keys: string[]): Promise<MeshAck>;
+  /** Where each chat runs and whether it is here (the Resume list). Empty while the Mesh is off or this device has no second device. */
+  chats(): Promise<MeshChatFact[]>;
+  /** Show a chat that runs on another device that is on, in this window. */
+  openChat(chatId: string): Promise<MeshOpenChatResult>;
+  /** "Continue here": make this device the chat's device (it was off), and say which id to resume it under. */
+  continueHere(chatId: string): Promise<MeshContinueResult>;
   /** Called when there may be something new to show (a change arrived while the app was open). Returns its unsubscribe. A host that cannot push gives a do-nothing one. */
   onNoticesChanged(cb: () => void): () => void;
 }

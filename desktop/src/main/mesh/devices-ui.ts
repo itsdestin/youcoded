@@ -12,7 +12,9 @@ import { INVITE_LIFETIME_MS, type DeviceSummary } from './crypto/pairing';
 import { MeshCryptoError } from './crypto/errors';
 import { JoinRefused } from './join-sets';
 import type { MeshService } from './service';
-import type { MeshAck, MeshDeviceRow, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState } from '../../shared/mesh-devices-types';
+import { chatFacts } from './chat-facts';
+import { meshWatcher } from './watch/app-bridge';
+import type { MeshChatFact, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRow, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState } from '../../shared/mesh-devices-types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A device not heard for this long gets the one-time offer (design 2.4). */
@@ -208,6 +210,60 @@ export class MeshDevicesUi {
     if (key === this.#lastTold) return false;
     this.#lastTold = key;
     return key !== '';
+  }
+
+  // ---------------------------------------------------------------- chats of every paired device, for the Resume list (owner decks "Chats")
+  /** Where each chat runs and whether it is here. Empty (so the list is exactly today's) when this device is not in a set, was removed, or has no second device. Never throws. */
+  async chatFacts(): Promise<MeshChatFact[] | null> {
+    const svc = this.#svc;
+    if (!svc.inSet() || svc.removedHere() || svc.roster.activeDevices().length < 2) return null;
+    const online = new Set(await svc.devicesOnline());
+    const names = new Map(svc.roster.activeDevices().map((d) => [toHex(d.deviceId), d.name]));
+    return chatFacts(await svc.chats(), { self: svc.status().deviceId, online, names });
+  }
+  /**
+   * Show a chat that runs on another device that is ON, in the window that asked (the app then selects it, like any chat it is told about). Named failure otherwise.
+   * WHY it asks the facts again: the list may be minutes old; a chat whose device went off meanwhile must not be watched (the person is shown the offline popup instead, `device-offline`).
+   */
+  async openChat(chatId: string, windowId?: number): Promise<MeshOpenChatResult> {
+    const svc = this.#svc;
+    const f = (await this.chatFacts())?.find((c) => c.chatId === chatId);
+    if (!f) return { ok: false, reason: 'no-such-chat' };
+    if (f.isThisDevice) return { ok: false, reason: 'runs-here' };
+    if (!f.deviceOnline) return { ok: false, reason: 'device-offline' };
+    const row = (await svc.chats()).find((r) => r.chatId === chatId);
+    // WHY the host's own copy: the host serves the live chat from the copy it writes; the most-lines copy is only a stand-in when no copy names the host as its writer. MESH-VERSIONS-SEAM: which version to open is not final (owner, chats-3 V-1: "need to come back to versions/forking"); today it is the host's.
+    const version = (row?.versions.find((v) => v.writer === f.device) ?? row?.versions[0])?.version;
+    const app = meshWatcher();
+    if (!version || !app) return { ok: false, reason: 'not-available' };
+    // WHY `cwd` and `provider` ride along: the window's list names the chat's folder and runtime (RemoteChats.show accepts both; the seam's narrower type predates them).
+    const o = { windowId, name: f.title ?? 'Chat on another device', cwd: f.cwd ?? undefined, provider: f.runtime === 'native' ? 'native' as const : 'claude' as const };
+    const r = await app.show(svc.watchChat(f.device, version), o);
+    return r.ok ? { ok: true, sessionId: r.sessionId } : { ok: false, reason: r.reason };
+  }
+  /**
+   * "Continue here" (the popup's main button, chats-3 O-1): make this device the chat's device and answer the id to resume it under. Safe to repeat: a chat that is already this device's answers ok.
+   * The engine's named refusals become the few reasons the screen can say.
+   */
+  async continueHere(chatId: string): Promise<MeshContinueResult> {
+    const svc = this.#svc;
+    if (!svc.inSet()) return { ok: false, reason: 'off' };
+    const idPart = chatId.slice(chatId.indexOf(':') + 1);
+    try { await svc.takeOver(chatId, { reason: 'host-offline', knowing: true }); } catch (e) {
+      const m = e instanceof Error ? e.message : '';
+      // already ours (a second press, or the first finished after the popup was shown): carry on to the id below
+      if (!m.startsWith('already-host')) {
+        if (m.startsWith('no-such-chat')) return { ok: false, reason: 'no-such-chat' };
+        if (m.startsWith('checking')) return { ok: false, reason: 'checking' };
+        if (m.startsWith('chat-body-on-no-device-that-is-on')) return { ok: false, reason: 'away' };
+        if (m.startsWith('chat-too-big')) return { ok: false, reason: 'too-big' };
+        return { ok: false, reason: 'error' };
+      }
+    }
+    const st = svc.hostStatus(chatId);
+    if (st?.outcome === 'waiting') return { ok: false, reason: 'waiting' };
+    // WHY the fresh id when the chat was placed BESIDE an older file: the app resumes THAT file (become-host.ts `beside`).
+    return { ok: true, sessionId: st && 'beside' in st && st.beside ? st.beside.sessionId : idPart };
   }
 
   // ---------------------------------------------------------------- adding a device (this device shows the code)

@@ -5,6 +5,7 @@
 // WHY one file (2026-09-16): Destin asked for the Projects page's conversation
 // cards to look like the Resume browser's. Copying these lines would give two
 // cards that agree today and drift the first time one is touched.
+import type React from 'react';
 import type { PastSession } from '../../shared/types';
 import type { TagRecord } from '../../shared/tags';
 import { TagChip, TagStack } from './tags/TagChip';
@@ -90,7 +91,7 @@ export function SessionCardTags({ session: s, tagsById, className = '' }: {
  * the project, and a conversation with no recorded model drops that — and a
  * literal separator would leave stray dots on either.
  */
-export function SessionCardMeta({ session: s, showProject }: { session: PastSession; showProject: boolean }) {
+export function SessionCardMeta({ session: s, showProject, device }: { session: PastSession; showProject: boolean; /** Mesh only: the device chip. When given it takes the model's place on the row (owner deck chats C-1: the model shows only in the opened card). */ device?: React.ReactNode }) {
   return (
     <div className="flex items-center gap-1.5 text-3xs text-fg-muted">
       {s.missingProject || s.notSyncedYet ? (
@@ -116,7 +117,9 @@ export function SessionCardMeta({ session: s, showProject }: { session: PastSess
             // Last model this conversation actually RAN on. Rendered only when
             // the record has one — showing the app default here would be a
             // guess dressed as history (see PastSession.lastUsedModel).
-            s.lastUsedModel ? (
+            // WHY (Mesh, owner deck chats C-1, answered: "hide the model from the main row and instead show the device name next to a monitor icon styled kinda like the folder. model would just show in the expanded view"): with a device chip the model leaves the row; the chip pairs with the project chip.
+            device ? <span key="device" className="flex items-center shrink-0 max-w-[60%]">{device}</span> : null,
+            s.lastUsedModel && !device ? (
               <Tooltip key="model" text={`Last used ${s.lastUsedModel.modelId} (${s.lastUsedModel.providerLabel})`}>
                 <span
                   className="flex items-center gap-1 min-w-0"

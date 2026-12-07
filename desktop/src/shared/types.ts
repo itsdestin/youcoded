@@ -1553,6 +1553,8 @@ export interface PastSession {
   created?: number;
   /** Set only by `session:browse` with `includeOpen`: this conversation is open right now (a page's chat list). */
   open?: boolean;
+  /** Mesh only (set by `session:browse` when this device is paired with another): which device runs the chat and whether it is here. Absent otherwise, so the row is exactly today's. */
+  mesh?: import('./mesh-devices-types').MeshChatFact;
 }
 
 export interface HistoryMessage {
