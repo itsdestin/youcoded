@@ -120,7 +120,8 @@ git line. `github-client.ts` no longer tries to run `gh` where no program can ru
   computer: `fs` is wrapped so relative paths use the shell's folder (a thread cannot change its working folder) and only
   Documents/temp are reachable, never a credential file (friction, not a sandbox); piped input is handed over as data, not as
   the thread's input stream (unread input keeps such a thread alive for ever); memory ceiling 512 MB; built-in modules only.
-- Absent: Python, `npm`/`pip`, `sudo`, compilers, installers, `sqlite3` (needs WebAssembly), zip/unzip, output that
+- `zip` / `unzip` (`zip-commands.ts`): JSZip, the app's own copy (aliased in `build-backend.mjs`), through the shell's file layer; an archive is held in memory, so 512 MB is the ceiling.
+- Absent: Python, `npm`/`pip`, `sudo`, compilers, installers, `sqlite3` (needs WebAssembly), output that
   streams while running. Stubs are NOT registered, so `which`/`command -v`/`type` say "absent"; when a command ends with
   "command not found" for one of the known names, that line is replaced by a sentence saying what to use instead.
 - Not yet: the git panel, sync, plugins that need to start a program.

@@ -286,5 +286,31 @@
  {
   "cmd": "node -e 'console.log(require(\"zlib\").gunzipSync(require(\"zlib\").gzipSync(\"zip ok\")).toString(), require(\"crypto\").createHash(\"sha256\").update(\"a\").digest(\"hex\").slice(0,8))'",
   "out": "zip ok ca978112\n"
+ },
+ {
+  "cmd": "mkdir -p z/in/sub && echo h\u00e9llo > z/in/a.txt && echo two > z/in/sub/b.txt && cd z && zip -rq pack.zip in && unzip -l pack.zip | tail -1",
+  "out": "2 files\n"
+ },
+ {
+  "cmd": "cd z && unzip -q pack.zip -d out && cat out/in/a.txt out/in/sub/b.txt",
+  "out": "h\u00e9llo\ntwo\n"
+ },
+ {
+  "cmd": "cd z && unzip pack.zip -d out; echo rc=$?",
+  "outRe": "kept the existing in/a.txt[\\s\\S]*rc=1"
+ },
+ {
+  "cmd": "cd z && echo new > in/a.txt && zip -q pack.zip in/a.txt && unzip -oq pack.zip -d out && cat out/in/a.txt",
+  "out": "new\n"
+ },
+ {
+  "cmd": "echo notzip > bad.zip; unzip bad.zip; echo rc=$?",
+  "out": "rc=9\n",
+  "errRe": "not a zip file"
+ },
+ {
+  "cmd": "cd z && zip -q s.zip ../.netrc; echo rc=$?",
+  "out": "rc=1\n",
+  "errRe": "no such file"
  }
 ]

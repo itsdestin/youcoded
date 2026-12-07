@@ -471,7 +471,7 @@ function bashDescription(): string {
  *  ios/runtime/shell/conformance.json, which the simulator job runs inside the real app. */
 export const IPHONE_SHELL_PARAGRAPH =
   'THIS SHELL IS BUILT INTO THE APP, not a computer\'s: it runs inside YouCoded on an iPhone. It has about 80 common ' +
-  'commands (ls, cat, grep, sed, awk, jq, find, sort, tar, diff, curl and more) with GNU-style flags, and a built-in ' +
+  'commands (ls, cat, grep, sed, awk, jq, find, sort, tar, zip, unzip, diff, curl and more) with GNU-style flags, and a built-in ' +
   '`git` (clone, commit, diff, log, branch, merge, push). `curl` and `git` can reach the internet. ' +
   // WHY spelled out (2026-12-07, Destin's first week on a real iPhone): asked to "check on my network" the model
   // tried `ip neigh` and `arp -a`, found nothing and gave up. The commands exist now; it has to know the one to use.

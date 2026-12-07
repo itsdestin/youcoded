@@ -163,6 +163,8 @@ async function bundle(target, unicodeTables = {}) {
       // just-bash's ES-module build imports `undici` by name, which the line above would break; its CommonJS build is one
       // self-contained file, so the shell uses that.
       'just-bash': path.join(HERE, 'node_modules/just-bash/dist/bundle/index.cjs'),
+      // The shell's zip/unzip use the app's own copy (desktop already depends on it); nothing is installed twice.
+      jszip: path.join(SRC, '../node_modules/jszip/lib/index.js'),
     },
     external: [...EXTERNAL, ...(target.external ?? [])],
     plugins: [virtualPaths],

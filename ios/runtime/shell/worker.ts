@@ -18,6 +18,7 @@ import { gitIndexProblem } from './git-guard';
 import { explainMissingCommands } from './stubs';
 import { networkCommands, type AskApp } from './net-commands';
 import { nodeCommand } from './node-command';
+import { zipCommands } from './zip-commands';
 
 const job = workerData as ShellJob;
 
@@ -104,7 +105,7 @@ const bash = new Bash({
   // sqlite3 needs WebAssembly, which does not exist on the phone: leave it out, so it is honestly "not found".
   commands: getCommandNames().filter((n) => n !== 'sqlite3') as CommandName[],
   fetch: curlFetch,
-  customCommands: [guardedGit, ...networkCommands(askApp), nodeCommand({ runnerPath: __ycPath('dist/ios-shell/node-runner.js'), roots: mounted, homes, env: SHELL_ENV })],
+  customCommands: [guardedGit, ...networkCommands(askApp), ...zipCommands, nodeCommand({ runnerPath: __ycPath('dist/ios-shell/node-runner.js'), roots: mounted, homes, env: SHELL_ENV })],
 });
 
 // A command cut short by one of the shell's own limits already ends with exit 126 and a line naming the limit, but that
