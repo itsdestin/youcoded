@@ -320,6 +320,18 @@ describe('useBackReturn', () => {
     expect(reopen).not.toHaveBeenCalled();
   });
 
+  // Outside UX tester U5: closing a chat from the phone menu used to leave you on the chat.
+  it('with always, reopens the menu however the popup closes', async () => {
+    const api: { back?: (r: () => void, o?: { always?: boolean }) => () => void; dismiss?: () => void } = {};
+    const reopen = vi.fn();
+    const { rerender } = render(<EscCloseProvider><Harness api={api as any} /></EscCloseProvider>);
+    act(() => { api.back!(reopen, { always: true }); });
+    rerender(<EscCloseProvider><Harness api={api as any} /><Place onClose={() => {}} /></EscCloseProvider>);
+    await frames();
+    rerender(<EscCloseProvider><Harness api={api as any} /></EscCloseProvider>);
+    expect(reopen).toHaveBeenCalledTimes(1);
+  });
+
   it('gives Back somewhere to go when the place is not a popup (a page)', async () => {
     const api: { back?: (r: () => void) => () => void; dismiss?: () => void } = {};
     const reopen = vi.fn();

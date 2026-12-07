@@ -253,11 +253,19 @@ export function PhoneSessionDetails({ id, name, onClose }: { id: string; name: s
   const meta = useSessionMeta(id);
   const registry = useTagRegistry();
   const [renaming, setRenaming] = React.useState(false);
+  // WHY its own copy of the name (outside UX tester U3, 2026-12-07: after Save the heading "still showed the old
+  // name"): the name was read once when this opened. The rename popup announces each save on the window.
+  const [shownName, setShownName] = React.useState(name);
+  React.useEffect(() => {
+    const on = (e: Event) => { const d = (e as CustomEvent<{ id: string; title: string }>).detail; if (d?.id === id && d.title) setShownName(d.title); };
+    window.addEventListener('youcoded:session-renamed', on);
+    return () => window.removeEventListener('youcoded:session-renamed', on);
+  }, [id]);
   return (
     <>
       <Dialog noScreen="phone menu design option; the same popup as chat/tags" open onClose={onClose} title="Session details" size="panel">
         <SessionDetails
-          name={name}
+          name={shownName}
           onRename={() => setRenaming(true)}
           appliedIds={meta.tags}
           onToggleTag={meta.setTag}
@@ -268,7 +276,7 @@ export function PhoneSessionDetails({ id, name, onClose }: { id: string; name: s
           complete={{ done: !!meta.flags.complete, onComplete: (next) => meta.setFlag('complete', next) }}
         />
       </Dialog>
-      {renaming && <SessionRenameDialog id={id} name={name} onClose={() => setRenaming(false)} />}
+      {renaming && <SessionRenameDialog id={id} name={shownName} onClose={() => setRenaming(false)} />}
     </>
   );
 }

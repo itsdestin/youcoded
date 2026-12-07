@@ -21,7 +21,7 @@ import { pillSurfaceClass } from './header/control-states';
 import { ProviderIcon } from './ProviderIcon';
 import { nextSlotId, clampFloatLeft, layoutRects, reorderIndices, neighbourOffsets, mapToSettled, DRAG_TUNE, type PillRect } from './header/drag-order';
 import { useOneShotWindow } from '../hooks/use-one-shot-window';
-import { useEscClose } from '../hooks/use-esc-close';
+import { useEscClose, useBackReturn } from '../hooks/use-esc-close';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { useArtifactDispatch } from '../state/ArtifactContext';
 import { useTheme } from '../state/theme-context';
@@ -902,14 +902,20 @@ export default function SessionStrip({
   const cardLatest = useRef({ sessions, onSelectSession, onCloseSession });
   cardLatest.current = { sessions, onSelectSession, onCloseSession };
   const nameOf = (id: string) => cardLatest.current.sessions.find((x) => x.id === id)?.name ?? 'Untitled session';
+  const backReturn = useBackReturn();
+  const backReturnRef = useRef(backReturn);
+  backReturnRef.current = backReturn;
   const activeCardActions = useMemo<PhoneCardActions>(() => ({
     open: (id) => { (cardLatest.current.onSelectSession as (id: string, src?: string) => void)(id, 'menu'); setMenuOpen(false); },
     // Session details is a popup, drawn under this full-screen menu, so the menu steps aside and comes
     // back when the popup closes — the way Back from any place returns to the menu.
     details: (id) => { setMenuOpen(false); setPhoneDetails({ id, name: nameOf(id) }); },
-    rename: (id) => { setMenuOpen(false); setRenameId(id); },
+    // WHY the menu comes back afterwards (outside UX tester U5, 2026-12-07: closing a chat "dropped me into
+    // the chat, so closing several chats means reopening the menu each time"): these popups sit under the
+    // full-screen menu, which steps aside for them and returns when they close, however they close.
+    rename: (id) => { setMenuOpen(false); backReturnRef.current(() => setMenuOpen(true), { always: true }); setRenameId(id); },
     complete: (id, next) => { void (window as any).claude?.session?.setFlag?.(id, 'complete', next); },
-    close: (id) => { setMenuOpen(false); cardLatest.current.onCloseSession(id, nameOf(id)); },
+    close: (id) => { setMenuOpen(false); backReturnRef.current(() => setMenuOpen(true), { always: true }); cardLatest.current.onCloseSession(id, nameOf(id)); },
   }), []); // eslint-disable-line react-hooks/exhaustive-deps
   const pastCardDetails = useCallback((id: string, name: string) => { setMenuOpen(false); setPhoneDetails({ id, name }); }, []);
   const pastCardRename = useCallback((id: string, name: string) => { setMenuOpen(false); setPhoneDetails({ id, name, rename: true }); }, []);

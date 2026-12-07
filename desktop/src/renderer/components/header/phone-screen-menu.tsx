@@ -190,8 +190,11 @@ export function ScreenMenuPlaces({ tiles }: { tiles: PlaceTile[] }) {
   // a — one card holding plain icon buttons (a dock), like the app's other tool rows; c — today's
   // boxed tiles. Both scroll sideways under the edge fade, with Settings fixed at the right.
   const dock = PHONE_PLACES === 'a';
+  // WHY shared width in a (outside UX tester U1, 2026-12-07: the fifth place was cut off behind Settings with
+  // nothing to say the row scrolls): the buttons split the row, 56px at the least, so five places and Settings
+  // fit a 390px phone; only more pinned pages than that scroll.
   const btn = dock
-    ? 'coarse-roomy relative shrink-0 w-16 flex flex-col items-center gap-1 px-1 py-2 rounded-md text-fg-2 hover:text-fg hover:bg-inset transition-colors'
+    ? 'coarse-roomy relative flex-1 basis-0 min-w-14 flex flex-col items-center gap-1 px-1 py-2 rounded-md text-fg-2 hover:text-fg hover:bg-inset transition-colors'
     : `${CARD_LEVEL_1} coarse-roomy relative shrink-0 w-[4.5rem] flex flex-col items-center gap-1 px-1 py-2.5 text-fg-2 hover:text-fg hover:bg-inset transition-colors`;
   const button = (t: PlaceTile) => <button key={t.key} type="button" onClick={() => go(t)} className={btn}>{icon(t)}{label(t)}</button>;
   return (
@@ -201,7 +204,7 @@ export function ScreenMenuPlaces({ tiles }: { tiles: PlaceTile[] }) {
         <div className={`scroll-mask-x scroll-mask--chips flex-1 min-w-0 flex overflow-x-auto scrollbar-none ${dock ? '' : 'gap-2'}`}>
           {rest.map(button)}
         </div>
-        {settings && button(settings)}
+        {settings && (dock ? <div className="flex-none w-14 flex">{button(settings)}</div> : button(settings))}
       </div>
     </div>
   );

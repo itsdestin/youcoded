@@ -271,9 +271,9 @@ export function useDismissTop(): () => void {
  * nothing (a page is a view, not a popup), it adds its own entry, so Back still has somewhere to go.
  * A place that closes any other way (the user tapped into a chat from it) forgets the way back.
  */
-export function useBackReturn(): (reopen: () => void) => () => void {
+export function useBackReturn(): (reopen: () => void, opts?: { always?: boolean }) => () => void {
   const store = useContext(EscStoreContext);
-  return useCallback((reopen: () => void) => {
+  return useCallback((reopen: () => void, opts?: { always?: boolean }) => {
     if (!store) return () => {};
     const before = new Set(store.ids());
     let added: number[] | null = null;
@@ -285,12 +285,16 @@ export function useBackReturn(): (reopen: () => void) => () => void {
       if (added.some((id) => now.has(id))) return;
       const byBack = performance.now() - store.lastDismissAt < 600;
       done();
-      if (byBack) reopen();
+      // `always`: a popup the menu stepped aside for (the close question, rename) brings it back however it
+      // closes — Save, Cancel or Back (outside UX tester U5, 2026-12-07).
+      if (byBack || opts?.always) reopen();
     });
     // Two frames: the place mounts and registers in the frame after it is opened.
     requestAnimationFrame(() => requestAnimationFrame(() => {
       added = store.ids().filter((id) => !before.has(id));
       if (added.length) return;
+      // Nothing opened (a close that needed no question): straight back.
+      if (opts?.always) { done(); reopen(); return; }
       ownId = nextId++;
       const ref = { current: () => { done(); reopen(); } };
       added = [ownId];
