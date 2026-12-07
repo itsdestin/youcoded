@@ -52,7 +52,7 @@ describe('relay refuses a device the roster lists', () => {
     await until(() => B.joinStatus().done && B.status().relay === 'ready', 'B in');
     await until(() => A.status().rosterCount >= 2 && B.status().rosterCount >= 2, 'both know both');
     await A.removeDevice(B.status().deviceId);
-    await until(() => B.status().relayRefusesListedDevice || B.status().relay === 'removed', 'B learns it is out, loudly');
+    await until(() => B.status().relayRefusesListedDevice || B.status().relay === 'removed' || B.removedHere(), 'B learns it is out, loudly');
     // the relay's close cannot carry the removal entry, so B's roster still lists B: that is the named refusal and B keeps trying; a roster that DID show the removal would say 'removed'
     if (B.status().rosterIds.length && !B.status().removedDevices.includes(B.status().deviceId.slice(0, 8))) expect(B.status().relay).not.toBe('ready');
   });

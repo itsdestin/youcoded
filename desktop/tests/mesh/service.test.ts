@@ -91,7 +91,8 @@ describe('device layer, end to end in one process', () => {
     // remove B: B is closed, learns it, and cannot send; C and A move to generation 2 and keep talking
     const bId = B.status().deviceId;
     await A.removeDevice(bId);
-    await until(() => B.status().relay === 'removed' || B.status().relayRefusesListedDevice, 'B closed (told "removed" if its roster already shows it, else the named refusal: the relay\'s close cannot carry the removal entry)');
+    // WHY removedHere() too: the refusal is a passing state; B then asks for the statement of its removal, checks it and settles as removed (its relay client stops trying and reads 'backoff')
+    await until(() => B.status().relay === 'removed' || B.status().relayRefusesListedDevice || B.removedHere(), 'B closed (told "removed" if its roster already shows it, else the named refusal: the relay\'s close cannot carry the removal entry)');
     await until(() => C.status().removedDevices.includes(bId), 'C knows of the removal');
     await until(() => (C.status().currentGeneration ?? 1) !== 1, 'C holds the new generation');
     // B's roster may not show its own removal (the relay's close cannot carry it), so the send is not refused up front: it waits, unsent, and nobody ever receives it

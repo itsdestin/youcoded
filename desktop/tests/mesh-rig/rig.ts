@@ -30,8 +30,15 @@ function assertWorkerIsCurrent(): void {
   if (!process.env.MESH_RIG_WORKER) return;
   const ref = process.env.MESH_RIG_WORKER_REFERENCE ? path.resolve(process.env.MESH_RIG_WORKER_REFERENCE) : path.resolve(DESKTOP, '..', '..', 'wecoded-marketplace', 'worker');
   if (!fs.existsSync(path.join(ref, 'src'))) { console.warn(`MESH_RIG_WORKER is set but there is no worker checkout at ${ref} to compare it with (set MESH_RIG_WORKER_REFERENCE): the copy is NOT checked`); return; }
-  const d = spawnSync('diff', ['-rq', path.join(ref, 'src'), path.join(WORKER, 'src')], { encoding: 'utf8' });
-  if (d.status !== 0) throw new Error(`the rig's worker copy (${WORKER}) differs from the worker checkout (${ref}):\n${(d.stdout || d.stderr).trim()}\nRefresh the copy's src/ from the checkout and run again.`);
+  const files = (root: string): Map<string, string> => {
+    const out = new Map<string, string>();
+    const walk = (d: string): void => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else out.set(path.relative(root, f), fs.readFileSync(f).toString('base64')); } };
+    walk(root);
+    return out;
+  };
+  const a = files(path.join(ref, 'src')); const b = files(path.join(WORKER, 'src'));
+  const differs = [...new Set([...a.keys(), ...b.keys()])].filter((k) => a.get(k) !== b.get(k)).sort();
+  if (differs.length) throw new Error(`the rig's worker copy (${WORKER}) differs from the worker checkout (${ref}) in: ${differs.join(', ')}\nRefresh the copy's src/ from the checkout and run again.`);
 }
 export const rigAvailable = (): { ok: boolean; why: string } => {
   assertWorkerIsCurrent();
