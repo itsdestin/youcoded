@@ -41,7 +41,10 @@ export class ModelDownloader {
   /** Kick off a download; progress arrives via onProgress; await wait(id) for
    *  the outcome. Throws synchronously if this repo+quant is already running. */
   start(repo: string, quant: QuantOption, onProgress: (p: DownloadProgress) => void): string {
-    const key = `${repo}::${quant.quant}`;
+    // WHY the first file and not the quant name: two options of one repo can
+    // share a quant name (QuantOption.variant), and keying by it refused the
+    // second download as "already downloading".
+    const key = `${repo}::${quant.files[0]}`;
     for (const d of this.active.values()) {
       if (d.key === key) throw new Error('That model is already downloading.');
     }
@@ -136,7 +139,7 @@ export class ModelDownloader {
     // "part 2 of 2" line have to cover the bytes actually being fetched.
     const parts = quant.files.length + (vision ? 1 : 0);
     const base: Omit<DownloadProgress, 'state' | 'receivedBytes' | 'currentPart'> = {
-      downloadId, repo, quant: quant.quant, parts,
+      downloadId, repo, quant: quant.quant, ...(quant.variant ? { variant: quant.variant } : {}), parts,
       totalBytes: quant.totalSizeBytes + (vision?.size ?? 0),
     };
     let doneBytes = 0; // completed parts

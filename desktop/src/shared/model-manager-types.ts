@@ -23,6 +23,10 @@ export interface CuratedModel {
 /** One downloadable quant variant of an HF repo, after filename parsing. */
 export interface QuantOption {
   quant: string;              // 'Q4_K_M', 'UD-Q4_K_XL', 'F16', …
+  /** What tells this option apart from another in the same repo with the SAME
+   *  quant name ('noMTP', 'AD', a folder). Absent on an ordinary repo. Shown
+   *  beside the quant, and part of the option's identity (quantOptionKey). */
+  variant?: string;
   description: string;        // plain language: 'Recommended balance of quality and size'
   files: string[];            // repo-relative paths, multi-part sets in order
   totalSizeBytes: number;
@@ -108,6 +112,8 @@ export interface DownloadProgress {
   downloadId: string;
   repo: string;
   quant: string;
+  /** The option's `variant`, so a progress row finds ITS option when two share a quant. */
+  variant?: string;
   state: DownloadState;
   receivedBytes: number;      // across ALL parts
   totalBytes: number;
@@ -266,4 +272,11 @@ export interface DetectedEndpoint {
   baseUrl: string;            // the /v1 URL to store on the provider entry
   modelCount: number | null;
   alreadyAdded: boolean;      // an enabled openai-compatible provider with this baseUrl exists
+}
+
+/** One quant option's identity within a repo. WHY not the quant alone: two
+ *  options can share a quant name (see QuantOption.variant), and matching by
+ *  quant made both rows show one download's progress. */
+export function quantOptionKey(o: { quant: string; variant?: string }): string {
+  return o.variant ? `${o.quant}@${o.variant}` : o.quant;
 }

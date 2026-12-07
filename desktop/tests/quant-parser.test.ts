@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { parseGgufName, groupQuantOptions, quantDescription, findVisionFile } from '../src/main/models/quant-parser';
+import { quantOptionKey } from '../src/shared/model-manager-types';
 
 describe('parseGgufName', () => {
   it('parses standard quants', () => {
@@ -335,5 +336,35 @@ describe('drafter helper files are never offered as a version of the model', () 
       { path: 'mmproj-F16.gguf', size: 1e9, sha256: null },
     ]);
     expect(opts.map((o) => o.quant)).toEqual(['UD-Q4_K_XL']);
+  });
+});
+
+// One repo can hold two different files at the same quant name. Real shapes
+// from Hugging Face repos.
+describe('two files at one quant name are two options, told apart by a variant', () => {
+  const f = (path: string, size = 1) => ({ path, size, sha256: null });
+  it('a normal and a noMTP build both stay, the plain one unlabelled', () => {
+    const opts = groupQuantOptions([
+      f('Qwen3.8-27B-Uncensored-Q4_K_M.gguf', 16), f('Qwen3.8-27B-Uncensored-noMTP-Q4_K_M.gguf', 15),
+    ]);
+    expect(opts.map((o) => [o.quant, o.variant ?? null])).toEqual([['Q4_K_M', 'noMTP'], ['Q4_K_M', null]]);
+  });
+  it('a re-tune beside the plain model is named by the extra word', () => {
+    const opts = groupQuantOptions([f('Inkling-2-Mini-AD-Q6_K.gguf'), f('Inkling-2-Mini-Q6_K.gguf')]);
+    expect(opts.map((o) => o.variant ?? null).sort()).toEqual(['AD', null]);
+  });
+  it('the same name in two folders is named by the folder', () => {
+    const opts = groupQuantOptions([f('M-AD-IQ3_S.gguf'), f('research/2026-11-26/M-AD-IQ3_S.gguf')]);
+    expect(opts.map((o) => o.variant ?? null).sort()).toEqual(['research/2026-11-26', null].sort());
+  });
+  it('an ordinary repo gets no variants, and split sets still gather into one option', () => {
+    const opts = groupQuantOptions([
+      f('M-Q4_K_M.gguf'), f('Q8_0/M-Q8_0-00001-of-00002.gguf'), f('Q8_0/M-Q8_0-00002-of-00002.gguf'),
+    ]);
+    expect(opts.map((o) => [o.quant, o.files.length, o.variant ?? null])).toEqual([['Q4_K_M', 1, null], ['Q8_0', 2, null]]);
+  });
+  it('each option has its own key, so progress and rows never mix them up', () => {
+    const opts = groupQuantOptions([f('M-Q4_K_M.gguf'), f('M-noMTP-Q4_K_M.gguf')]);
+    expect(new Set(opts.map(quantOptionKey)).size).toBe(2);
   });
 });
