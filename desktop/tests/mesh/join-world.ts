@@ -11,8 +11,8 @@ import { tmp } from './helpers';
 
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 export async function until(cond: () => boolean | Promise<boolean>, what: string, ms = 20_000): Promise<void> {
-  const t0 = Date.now();
-  while (!(await cond())) { if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await sleep(20); }
+  const t0 = performance.now();
+  while (!(await cond())) { if (performance.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await sleep(20); }
 }
 
 export interface JDev { name: string; dir: string; claudeDir: string; svc: MeshService }

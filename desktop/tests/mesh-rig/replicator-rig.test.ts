@@ -17,8 +17,8 @@ if (!enabled) console.warn('SKIPPED replicator rig test: set MESH_RIG=1 to run i
 else if (!avail.ok) console.warn(`SKIPPED replicator rig test: ${avail.why}`);
 
 const until = async (cond: () => Promise<boolean> | boolean, what: string, ms = 30_000): Promise<void> => {
-  const t0 = Date.now();
-  for (;;) { if (await cond()) return; if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await sleep(40); }
+  const t0 = performance.now();
+  for (;;) { if (await cond()) return; if (performance.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await sleep(40); }
 };
 const status = (d: Device) => d.control!.post<any>('/status');
 const heads = async (d: Device): Promise<Array<{ version: string; lines: number; hash: string; conversationHash: string; state: string; status: string }>> => (await d.control!.post<any>('/rep/heads')).heads;
@@ -58,7 +58,7 @@ describe.skipIf(!enabled || !avail.ok)('replicator rig: two jailed backends and 
     V = (await devs.A.control!.post<{ version: string }>('/rep/create', { nonce: V, chat: 'rig:chat-1' })).version;
     await until(async () => !!(await headOf(devs.B, V)), 'B learns the version', 30_000);
     const sentAt: number[] = []; const seenAt: number[] = [];
-    const watcher = (async () => { for (;;) { const h = await headOf(devs.B, V); const n = h?.lines ?? 0; const t = Date.now(); while (seenAt.length < n) seenAt.push(t); if (n >= 50) return; await sleep(15); } })();
+    const watcher = (async () => { for (;;) { const h = await headOf(devs.B, V); const n = h?.lines ?? 0; const t = performance.now(); while (seenAt.length < n) seenAt.push(t); if (n >= 50) return; await sleep(15); } })();
     for (let b = 0; b < 10; b++) {
       const batch = Array.from({ length: 5 }, (_, i) => line(b * 5 + i));
       const t = Date.now();

@@ -30,7 +30,9 @@ describe('F1: an anchor vouches for readable BYTES, not just chain values', () =
     expect(sw.letGo, 'B let go although the only anchor holds damaged bytes').toEqual([]);
     // WHY either name: the anchor A damaged its own copy a moment ago. If A's "I am repairing" announcement had already reached B, B refuses for that reason; if not yet, for the anchor's missing bytes.
     // Both keep B's good copy, which is the rule; which one is named depends only on whether the announcement has arrived.
-    expect(['no-anchor-holds-every-line', 'not-in-sync (peer-repairing)']).toContain(sw.kept[CHAT]);
+    // WHY a third name (a full verify run on a laptop that went to sleep mid-run named it): A's repair is a request to B, so B's OWN copy of the chat can be mid-way through sending A the repair when the sweep looks, and its state is then
+    // `serving`; the rule refuses a let-go whose own copy is busy, with that state in the name. It too keeps B's good copy. The names differ only in which message got to B first; what must hold, and still does, is below.
+    expect(['no-anchor-holds-every-line', 'not-in-sync (peer-repairing)', 'not-in-sync (serving)']).toContain(sw.kept[CHAT]);
     expect(await R.stored('B')).toBe('here'); expect(await R.bytes('B')).toEqual(R.file);
   });
   it('the byte-range proof: an anchor whose chain values are right but whose bytes differ in the asked range does not pass (the hash mixes in the nonce)', () => {

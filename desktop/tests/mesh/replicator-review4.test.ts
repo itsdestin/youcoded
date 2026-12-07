@@ -96,13 +96,20 @@ describe('F2: a long move keeps the chat\'s queue and refuses appends by name', 
     world.devs.B.carrier.setOnline(false); await dev.rep.start(); await world.elapse(8_000, 1_000, true);
     await world.append('A', V, lineSet(5, 'xx'));
     const store = world.devs.A.store; const realRead = store.read.bind(store);
-    store.read = (async (...a: Parameters<typeof realRead>) => { await new Promise((r) => setTimeout(r, 400)); return realRead(...a); }) as typeof realRead;
+    // WHY a latch instead of a fixed 400 ms per read (a full verify run failed `writer-self-fork` 2 instead of 1 on a loaded machine that was going to sleep): with a timed read the move could finish before the test had sent the second
+    // conflicting batch, which then (correctly) started a second move. Now the move cannot finish until the test has sent that batch and the batch has reached A, however long the machine takes; any real delay only holds it longer.
+    let release!: () => void; const gate = new Promise<void>((r) => { release = r; });
+    store.read = (async (...a: Parameters<typeof realRead>) => { await gate; return realRead(...a); }) as typeof realRead;
     world.devs.B.carrier.setOnline(true);
     let refused = 0; let saved = 0; const told: string[] = [];
     await vi.waitFor(async () => { const s = await st(world, 'A', V); if (!/self-fork-in-progress/.test(s)) throw new Error(`not moving yet: ${s}`); }, { timeout: 60_000, interval: 25 });
     for (let i = 0; i < 4; i++) { try { const ls = lineSet(1, `LATE${i}`, 5 + i); await world.append('A', V, ls); saved++; told.push(ls[0].toString()); } catch (e) { if (/self-fork-in-progress/.test(String(e))) refused++; else if (!/recopy-not-confirmed|refilling|waiting-for-peers/.test(String(e))) throw e; /* (after the move the chat refills from the peers; also a loud refusal) */ } }
     // a second conflicting batch arrives WHILE the move runs (B's history, signed by A again): it waits behind the move and finds nothing to move afterwards
     await world.devs.B.link.sendDurable({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, line: true, to: world.ids.A.deviceId, body: linesBody({ version: V, from: 0, lines: y, head: { lines: 5, hash: ch, sig: signWith(world.ids.A, headMessage(V, 5, ch)) } }) }); void world.devs.A.link.sync(chatGroup(world.setId, CHAT)); // (not awaited: reading it waits behind the move)
+    // the step ceiling (100 ms of real time) has fired on the held move, and the second batch has had time to arrive and queue behind it (the latch holds the move meanwhile, so waiting longer than needed is harmless)
+    await vi.waitFor(() => expect(world.devs.A.rep.counters()['store-call-blocked'] ?? 0).toBeGreaterThanOrEqual(1), { timeout: 60_000, interval: 25 });
+    await vi.waitFor(() => expect(world.hub.inflight).toBe(0), { timeout: 60_000, interval: 5 }); await new Promise((r) => setTimeout(r, 200));
+    release();
     await world.elapse(200_000, 10_000, true); store.read = realRead; // (reads stay slow while the second batch waits behind the move)
     expect(refused).toBeGreaterThanOrEqual(1);
     expect(world.devs.A.rep.counters()['writer-self-fork']).toBe(1); // one move, not several overlapping ones (the second conflicting batch waited behind the first)

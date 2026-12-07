@@ -14,7 +14,7 @@ import type { SyncSpace } from '../../../src/main/sync-spaces/types';
 import { tmp } from '../helpers';
 
 const secret = newSetSecret();
-const until = async (f: () => boolean, ms = 60_000): Promise<void> => { const t0 = Date.now(); while (!f()) { if (Date.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 100)); } };
+const until = async (f: () => boolean, ms = 60_000): Promise<void> => { const t0 = performance.now(); while (!f()) { if (performance.now() - t0 > ms) throw new Error('timed out'); await new Promise((r) => setTimeout(r, 100)); } };
 
 async function twoDevices() {
   const hub = new MemoryHub();

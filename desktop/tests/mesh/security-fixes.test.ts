@@ -163,8 +163,8 @@ describe('S4: a relay "removed" close on a device its own roster still lists is 
   });
 });
 async function vi_waitReady(c: RelayClient): Promise<void> {
-  const until = Date.now() + 4000;
-  while (c.state !== 'ready' && Date.now() < until) await sleep(10);
+  const until = performance.now() + 4000;
+  while (c.state !== 'ready' && performance.now() < until) await sleep(10);
   expect(c.state).toBe('ready');
 }
 

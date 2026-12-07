@@ -55,6 +55,6 @@ export async function world(names: string[], o: { hub?: MemoryHub; limits?: Part
 }
 export const send = (d: Dev, text: string): Promise<{ counter: number }> => d.link.sendDurable({ group: 'g', kind: 'note', body: noteBody(text) });
 export const waitUntil = async (cond: () => boolean, ms = 10_000): Promise<void> => {
-  const end = Date.now() + ms;
-  while (!cond()) { if (Date.now() > end) throw new Error('waitUntil timed out'); await new Promise((r) => setTimeout(r, 5)); }
+  const end = performance.now() + ms;
+  while (!cond()) { if (performance.now() > end) throw new Error('waitUntil timed out'); await new Promise((r) => setTimeout(r, 5)); }
 };

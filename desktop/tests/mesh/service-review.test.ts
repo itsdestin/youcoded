@@ -35,8 +35,8 @@ const mk = async (name: string, extra: Partial<MeshServiceOptions> = {}, dir = t
   return s;
 };
 const until = async (cond: () => boolean | Promise<boolean>, what: string, ms = 8000): Promise<void> => {
-  const t0 = Date.now();
-  while (!(await cond())) { if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 15)); }
+  const t0 = performance.now();
+  while (!(await cond())) { if (performance.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 15)); }
 };
 /** Pair through the direct carrier (the same host and joiner code the relay path runs). */
 async function pair(host: MeshService, joiner: MeshService, approve = true): Promise<void> {
@@ -296,10 +296,10 @@ describe('a flooding member only ever costs itself', () => {
     const { A, B } = await trio();
     await B.stressAppend(80);
     const ours = B.roster.entries.slice(-80);
-    const t0 = Date.now();
+    const t0 = performance.now();
     for (let i = 0; i < ours.length; i += 10) await attackerFrame(A, B, GROUP_ROSTER, KIND_ROSTER, rosterBody(ours.slice(i, i + 10)));
     await until(() => A.roster.countOf(idOf(B)) >= 80, 'A took B\'s entries', 15_000);
-    expect(Date.now() - t0).toBeLessThan(15_000);
+    expect(performance.now() - t0).toBeLessThan(15_000);
     expect(A.status().flaggedDevices).toEqual([]);
     expect(await A.removeDevice(idOf(B))).toBe('done');
   });

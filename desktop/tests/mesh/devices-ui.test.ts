@@ -25,8 +25,8 @@ const mk = async (name: string, now?: () => number, uiOpts: { graceMs?: number; 
   return { svc, ui: new MeshDevicesUi(svc, { ...(now ? { now } : {}), ...uiOpts }), dir };
 };
 const until = async (cond: () => boolean | Promise<boolean>, what: string, ms = 6000): Promise<void> => {
-  const t0 = Date.now();
-  while (!(await cond())) { if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 20)); }
+  const t0 = performance.now();
+  while (!(await cond())) { if (performance.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 20)); }
 };
 const first = async () => {
   relay = await new FakeRelay().ready();

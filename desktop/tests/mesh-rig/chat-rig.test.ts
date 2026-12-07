@@ -18,8 +18,8 @@ if (!enabled) console.warn('SKIPPED chat rig test: set MESH_RIG=1 to run it (com
 else if (!avail.ok) console.warn(`SKIPPED chat rig test: ${avail.why}`);
 
 const until = async (cond: () => Promise<boolean> | boolean, what: string, ms = 30_000): Promise<number> => {
-  const t0 = Date.now();
-  for (;;) { if (await cond()) return Date.now() - t0; if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await sleep(25); }
+  const t0 = performance.now();
+  for (;;) { if (await cond()) return performance.now() - t0; if (performance.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await sleep(25); }
 };
 const status = (d: Device) => d.control!.post<any>('/status');
 const SESSION = '5d2b7a10-3c4e-4f6a-8b19-0e7c2d9a4f55';
@@ -67,11 +67,11 @@ describe.skipIf(!enabled || !avail.ok)('chat rig: a chat written on A is readabl
   }, 60_000);
 
   it('a Claude Code chat file written under A shows on B with title and host, byte for byte, within 2 seconds', async () => {
-    const t0 = Date.now();
+    const t0 = performance.now();
     fs.writeFileSync(file, Buffer.concat([...exchange(1), ...exchange(2)]));
     const ms = await until(async () => { const r = await rowOn(devs.B); return !!r && r.title !== null && r.hostDeviceName === 'rig-A' && r.versions[0].lines === 10; }, 'B lists the chat with title and host', 30_000);
     const bytes = await bytesOn(devs.B);
-    const total = Date.now() - t0;
+    const total = performance.now() - t0;
     report(`chat first appears on B with title+host: ${ms} ms after the write; bytes read back: ${total} ms`);
     expect(bytes.equals(fs.readFileSync(file))).toBe(true);
     const row = await rowOn(devs.B);
@@ -79,21 +79,21 @@ describe.skipIf(!enabled || !avail.ok)('chat rig: a chat written on A is readabl
     expect(row.hostDevice).toBe((await status(devs.A)).deviceId);
     expect(total, `took ${total} ms`).toBeLessThan(2000);
     // a growing chat keeps up, too
-    const t1 = Date.now(); fs.appendFileSync(file, Buffer.concat(exchange(3)));
+    const t1 = performance.now(); fs.appendFileSync(file, Buffer.concat(exchange(3)));
     await until(async () => (await rowOn(devs.B))?.versions[0].lines === 15, 'B holds the new exchange', 30_000);
     expect((await bytesOn(devs.B)).equals(fs.readFileSync(file))).toBe(true);
-    report(`a new exchange (5 lines) reaches B: ${Date.now() - t1} ms`);
-    expect(Date.now() - t1).toBeLessThan(2000);
+    report(`a new exchange (5 lines) reaches B: ${performance.now() - t1} ms`);
+    expect(performance.now() - t1).toBeLessThan(2000);
   }, 120_000);
 
   it('B stopped while A\'s chat grows, then started again: B catches up to the same bytes', async () => {
     await stopDevice(devs.B);
     for (let n = 4; n <= 8; n++) { fs.appendFileSync(file, Buffer.concat(exchange(n))); await sleep(150); }
     await until(async () => (await rowOn(devs.A))?.versions[0].lines === 40, 'A copied its own file into its store', 30_000);
-    const t0 = Date.now();
+    const t0 = performance.now();
     await startDevice(devs.B, opts.B);
     await until(async () => (await rowOn(devs.B))?.versions[0].lines === 40, 'B caught up', 90_000);
-    const ms = Date.now() - t0;
+    const ms = performance.now() - t0;
     report(`B restarted and caught up 25 missed lines: ${ms} ms after start`);
     expect((await bytesOn(devs.B)).equals(fs.readFileSync(file))).toBe(true);
     expect((await rowOn(devs.B)).title).toContain('rig question 1'); // title and host survived the restart

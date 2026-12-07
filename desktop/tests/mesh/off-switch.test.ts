@@ -117,7 +117,7 @@ describe('the chat store and the replicator create their folders only on request
         const d = tmp('profile-');
         const s = new MeshService({ userData: d, sealer: insecureTestSealer({ testMode: true }), testMode: true, relayUrl: relay.url, deviceName: 'X', platform: 'linux', log: () => {}, relayBaseDelayMs: 20, ...extra });
         await s.start(); made.push(s); await s.createSet();
-        const t0 = Date.now(); while (s.status().relay !== 'ready') { if (Date.now() - t0 > 8000) throw new Error('relay not ready'); await new Promise((r) => setTimeout(r, 15)); }
+        const t0 = performance.now(); while (s.status().relay !== 'ready') { if (performance.now() - t0 > 8000) throw new Error('relay not ready'); await new Promise((r) => setTimeout(r, 15)); }
         return { s, d };
       };
       const plain = await mk({});
@@ -175,7 +175,7 @@ describe('what Phase 3 to 5 added still creates and opens nothing unless asked (
         const d = tmp('profile-');
         const s = new MeshService({ userData: d, sealer: insecureTestSealer({ testMode: true }), testMode: true, relayUrl: relay.url, deviceName: 'X', platform: 'linux', log: () => {}, relayBaseDelayMs: 20, replicator: true, ...extra });
         await s.start(); made.push(s); await s.createSet();
-        const t0 = Date.now(); while (s.status().relay !== 'ready') { if (Date.now() - t0 > 8000) throw new Error('relay not ready'); await new Promise((r) => setTimeout(r, 15)); }
+        const t0 = performance.now(); while (s.status().relay !== 'ready') { if (performance.now() - t0 > 8000) throw new Error('relay not ready'); await new Promise((r) => setTimeout(r, 15)); }
         return { s, d };
       };
       // options handed over by the boot hook but the explicit variables absent: still nothing

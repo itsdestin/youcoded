@@ -112,7 +112,7 @@ describe('pairing a box with no screen', () => {
     const s = new MeshService({ userData: tmp(`sh-${name}-`), sealer: insecureTestSealer({ testMode: true }), testMode: true, relayUrl: relay.url, deviceName: name, platform: 'linux', log: () => undefined, relayBaseDelayMs: 20, genTakeoverMs: 150, headsEveryMs: 1000, ...(keeper ? { keeper: true, replicator: true } : {}) });
     await s.start(); live.push(s); return s;
   };
-  const until = async (cond: () => boolean, what: string, ms = 8000): Promise<void> => { const t0 = Date.now(); while (!cond()) { if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 15)); } };
+  const until = async (cond: () => boolean, what: string, ms = 8000): Promise<void> => { const t0 = performance.now(); while (!cond()) { if (performance.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 15)); } };
   /** A person at a terminal: types the given lines; sleeping is real but short. */
   const typist = (lines: string[], out: string[]): PairIo => ({ readLine: async () => lines.shift() ?? null, print: (l) => out.push(l), sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))) });
 

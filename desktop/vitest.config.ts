@@ -99,7 +99,7 @@ const SHARED_TEST = {
   // setup-waitfor.ts supplies the vi.waitFor/waitUntil default timeout that
   // vitest has no config option for (its own default is 1s, which the 30s
   // testTimeout below does NOT cover). See that file for the failure it fixes.
-  setupFiles: ['tests/setup-dom.ts', 'tests/setup-waitfor.ts', 'tests/setup-mesh-temp-cleanup.ts'],
+  setupFiles: ['tests/setup-dom.ts', 'tests/setup-waitfor.ts', 'tests/setup-mesh-temp-cleanup.ts', 'tests/setup-fake-suspend.ts'],
   // Node is the default; a test that needs DOM APIs opts in PER FILE with a
   // `// @vitest-environment jsdom` docblock on line 1.
   //

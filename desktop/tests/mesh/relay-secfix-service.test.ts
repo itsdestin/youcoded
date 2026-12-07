@@ -16,8 +16,8 @@ const mk = async (name: string): Promise<MeshService> => {
   await s.start(); live.push(s); return s;
 };
 const until = async (cond: () => boolean, what: string, ms = 8000): Promise<void> => {
-  const t0 = Date.now();
-  while (!cond()) { if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 15)); }
+  const t0 = performance.now();
+  while (!cond()) { if (performance.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 15)); }
 };
 
 describe('relay refuses a device the roster lists', () => {

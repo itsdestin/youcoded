@@ -174,9 +174,9 @@ describe('chat feed: the folder watcher, in real time', () => {
     await A.svc.createSet();
     await new Promise((r) => setTimeout(r, 300));
     const f = file(A.claudeDir);
-    const t0 = Date.now();
+    const t0 = performance.now();
     write(f, turnLines(1));
-    const until = async (n: number): Promise<number> => { for (;;) { const r = await rows(A.svc); if (r[0]?.versions[0].lines === n) return Date.now() - t0; if (Date.now() - t0 > 6000) throw new Error(`not at ${n} lines after 6 s`); await new Promise((x) => setTimeout(x, 20)); } };
+    const until = async (n: number): Promise<number> => { for (;;) { const r = await rows(A.svc); if (r[0]?.versions[0].lines === n) return performance.now() - t0; if (performance.now() - t0 > 6000) throw new Error(`not at ${n} lines after 6 s`); await new Promise((x) => setTimeout(x, 20)); } };
     const first = await until(3);
     expect(first).toBeLessThan(2000);
     append(f, turnLines(2));

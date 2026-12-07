@@ -75,9 +75,9 @@ describe('carrier git calls start no program', () => {
     // `hash-object --stdin` waits for input that never comes (stdin is left open by a caller that never ends it: simulated by a long input stream is not possible, so ask for a huge cat-file wait)
     const r = await g.run(['cat-file', '--batch'], { ok: true, input: '', timeoutMs: 5000 });
     expect(r.code).toBe(0); // returns at once with empty input: the limit is exercised below
-    const t0 = Date.now();
+    const t0 = performance.now();
     const slow = await new CarrierGit({ gitDir: path.join(dir, '.git'), cwd: dir }).run(['-c', 'alias.s=!sleep 5', 's'], { ok: true, timeoutMs: 300 });
-    expect(Date.now() - t0).toBeLessThan(3000); expect(slow.code).not.toBe(0);
+    expect(performance.now() - t0).toBeLessThan(3000); expect(slow.code).not.toBe(0);
   });
 });
 

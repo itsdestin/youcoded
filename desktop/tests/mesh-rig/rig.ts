@@ -73,14 +73,14 @@ export async function startRelay(root: string): Promise<Relay> {
   const child = spawn(path.join(WORKER, 'node_modules/.bin/wrangler'), ['dev', '--local', '--env', 'test', '--ip', '127.0.0.1', '--port', String(port), '--persist-to', stateDir], { cwd: WORKER, env, stdio: ['ignore', out, out], detached: true });
   let exited = false;
   child.on('exit', () => { exited = true; });
-  const t0 = Date.now();
+  const t0 = performance.now();
   for (;;) {
     if (exited) throw new Error(`relay exited early; see ${log}`);
     if (fs.readFileSync(log, 'utf8').includes(`Ready on http://127.0.0.1:${port}`)) break;
-    if (Date.now() - t0 > 90_000) { stopGroup(child); throw new Error(`relay not ready in 90 s; see ${log}`); }
+    if (performance.now() - t0 > 90_000) { stopGroup(child); throw new Error(`relay not ready in 90 s; see ${log}`); }
     await sleep(200);
   }
-  return { url: `ws://127.0.0.1:${port}`, port, log, stateDir, stop: async () => { stopGroup(child); const t = Date.now(); while (!exited && Date.now() - t < 8000) await sleep(100); } };
+  return { url: `ws://127.0.0.1:${port}`, port, log, stateDir, stop: async () => { stopGroup(child); const t = performance.now(); while (!exited && performance.now() - t < 8000) await sleep(100); } };
 }
 function stopGroup(child: ChildProcess): void {
   if (!child.pid) return;
@@ -205,7 +205,7 @@ export async function startDevice(d: Device, o: DeviceOptions): Promise<Device> 
   child.stdin?.end(JSON.stringify({ token: d.token, key: d.key, ...(o.keystore === 'os' ? { keyStore: 'android_keystore' } : {}) }) + '\n');
   child.on('exit', (code, sig) => { d.exited = { code, sig }; });
   Object.assign(d, { pid: child.pid, port, child, control: undefined });
-  const t0 = Date.now();
+  const t0 = performance.now();
   let controlPort: number | undefined;
   for (;;) {
     if (d.exited) throw new Error(`device ${d.name} exited early (${JSON.stringify(d.exited)}); see ${d.log}`);
@@ -214,7 +214,7 @@ export async function startDevice(d: Device, o: DeviceOptions): Promise<Device> 
     const m = /YOUCODED_MESH_TEST_CONTROL (\d+)/.exec(text);
     if (m) controlPort = Number(m[1]);
     if (ready && (!o.mesh || controlPort)) break;
-    if (Date.now() - t0 > 60_000) throw new Error(`device ${d.name} not ready in 60 s; see ${d.log}`);
+    if (performance.now() - t0 > 60_000) throw new Error(`device ${d.name} not ready in 60 s; see ${d.log}`);
     await sleep(120);
   }
   if (controlPort) d.control = new Control(controlPort, d.meshToken);
@@ -227,18 +227,18 @@ export async function stopDevice(d: Device): Promise<void> {
   const all = [d.pid as number, ...descendants(d.pid as number)];
   const node = backendPid(d);
   try { process.kill(node ?? (d.pid as number), 'SIGTERM'); } catch { /* gone */ }
-  const t0 = Date.now();
-  while (Date.now() - t0 < 8000 && !d.exited) await sleep(100);
+  const t0 = performance.now();
+  while (performance.now() - t0 < 8000 && !d.exited) await sleep(100);
   for (const p of all) if (alive(p) && p !== process.pid) { try { process.kill(p, 'SIGKILL'); } catch { /* gone */ } }
-  const t1 = Date.now();
-  while (!d.exited && Date.now() - t1 < 3000) await sleep(50);
+  const t1 = performance.now();
+  while (!d.exited && performance.now() - t1 < 3000) await sleep(50);
 }
 /** SIGKILL the backend with no warning (a power cut, as far as the process can tell). */
 export async function killDevice(d: Device): Promise<void> {
   const all = [d.pid as number, ...descendants(d.pid as number)];
   for (const p of all.reverse()) { try { process.kill(p, 'SIGKILL'); } catch { /* gone */ } }
-  const t0 = Date.now();
-  while (!d.exited && Date.now() - t0 < 5000) await sleep(50);
+  const t0 = performance.now();
+  while (!d.exited && performance.now() - t0 < 5000) await sleep(50);
 }
 export function pidsOf(d: Device): number[] {
   return d.pid ? [d.pid, ...descendants(d.pid)].filter(alive) : [];

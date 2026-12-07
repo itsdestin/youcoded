@@ -29,10 +29,10 @@ if (!enabled) console.warn('SKIPPED mesh rig test: set MESH_RIG=1 to run it (com
 else if (!avail.ok) console.warn(`SKIPPED mesh rig test: ${avail.why}`);
 
 const until = async (cond: () => Promise<boolean> | boolean, what: string, ms = 20_000): Promise<void> => {
-  const t0 = Date.now();
+  const t0 = performance.now();
   for (;;) {
     if (await cond()) return;
-    if (Date.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
+    if (performance.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`);
     await sleep(100);
   }
 };

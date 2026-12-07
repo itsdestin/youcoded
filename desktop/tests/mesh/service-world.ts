@@ -76,8 +76,8 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
   const pending = (): number => process.getActiveResourcesInfo().filter((k) => !/Wrap$/.test(k) && k !== 'CloseReq' && k !== 'Timeout').length + hub.inflight;
   /** Wait (real time) until no file-system request or live frame is in flight on two looks, so a virtual step is never taken over work that has not run. */
   async function quiet(maxMs = 60_000): Promise<void> {
-    const t0 = Date.now(); let calm = 0;
-    while (Date.now() - t0 < maxMs) {
+    const t0 = performance.now(); let calm = 0;
+    while (performance.now() - t0 < maxMs) {
       await turn(); await turn();
       if (pending() > 0) { calm = 0; await new Promise((r) => setTimeout(r, 2)); continue; }
       if (++calm >= 3) return;
