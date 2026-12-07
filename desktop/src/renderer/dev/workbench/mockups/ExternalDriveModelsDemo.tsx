@@ -255,15 +255,17 @@ function FoldersCard2({ how }: { how: 'radio' | 'select' }) {
         <div className="space-y-1.5">
           <Row f={HOME} on />
           <Row f={DRIVE} on={false} />
-          {how === 'select' && (
-            <div className="flex items-center justify-between gap-3 px-1 pt-1">
-              <span className="text-xs text-fg-2">New downloads go to</span>
-              <Select size="sm" className="w-44" value="home" onChange={() => {}} aria-label="Where new downloads go"
-                options={[{ value: 'home', label: 'This computer' }, { value: 'drive', label: 'SanDisk SSD' }]} />
-            </div>
-          )}
         </div>
-        <Button variant="secondary" size="sm" className="mt-2.5 w-full">Add folder</Button>
+        {/* Destin's marks on the drop-down drawing: Add model folder under the folder list, then a
+            "Default download location" heading with a full-width drop-down of the folders. */}
+        <Button variant="secondary" size="sm" className="mt-2.5 w-full">Add model folder</Button>
+        {how === 'select' && (
+          <div className="mt-3 space-y-1.5">
+            <SectionLabel>Default download location</SectionLabel>
+            <Select size="sm" className="w-full" value="home" onChange={() => {}} aria-label="Default download location"
+              options={[{ value: 'home', label: 'This computer' }, { value: 'drive', label: 'SanDisk SSD' }]} />
+          </div>
+        )}
       </div>
       <div className={`${CARD_LEVEL_1} px-3 py-2.5`}>
         <ModelsCardHead />
