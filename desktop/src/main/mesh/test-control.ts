@@ -22,7 +22,8 @@ type Json = Record<string, unknown>;
 
 async function route(svc: MeshService, path: string, q: Json): Promise<Json> {
   switch (path) {
-    case '/status': return { ...svc.status() };
+    // removedHere: the device knows (from its own roster or a checked statement) that it was removed. The relay state alone cannot say: after a checked removal the relay client stops trying and reads 'backoff'.
+    case '/status': return { ...svc.status(), removedHere: svc.removedHere() };
     case '/create-set': await svc.createSet(); return { ok: true };
     case '/pair/open': return { ...svc.openPairing() };
     // Through the relay's meeting point (the product path); the direct routes below stay as the hostile-pipe test carrier.

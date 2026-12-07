@@ -22,7 +22,19 @@ export const WORKER = process.env.MESH_RIG_WORKER ? path.resolve(process.env.MES
 export const REAL_HOME = os.userInfo().homedir; // asked of the OS on purpose: NOT process.env.HOME (which tests redirect)
 const UID = process.getuid?.() ?? 1000;
 export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+/**
+ * WHY a copy of the worker must match its checkout, loudly: the rig runs the REAL relay code, so a stale copy (made before the relay changed) hides exactly the app/relay format mismatch the rig exists to find.
+ * The reference is the worker checkout the workspace holds (MESH_RIG_WORKER_REFERENCE, else the one beside this repo); with no reference to compare against the check is skipped and says so.
+ */
+function assertWorkerIsCurrent(): void {
+  if (!process.env.MESH_RIG_WORKER) return;
+  const ref = process.env.MESH_RIG_WORKER_REFERENCE ? path.resolve(process.env.MESH_RIG_WORKER_REFERENCE) : path.resolve(DESKTOP, '..', '..', 'wecoded-marketplace', 'worker');
+  if (!fs.existsSync(path.join(ref, 'src'))) { console.warn(`MESH_RIG_WORKER is set but there is no worker checkout at ${ref} to compare it with (set MESH_RIG_WORKER_REFERENCE): the copy is NOT checked`); return; }
+  const d = spawnSync('diff', ['-rq', path.join(ref, 'src'), path.join(WORKER, 'src')], { encoding: 'utf8' });
+  if (d.status !== 0) throw new Error(`the rig's worker copy (${WORKER}) differs from the worker checkout (${ref}):\n${(d.stdout || d.stderr).trim()}\nRefresh the copy's src/ from the checkout and run again.`);
+}
 export const rigAvailable = (): { ok: boolean; why: string } => {
+  assertWorkerIsCurrent();
   if (process.platform !== 'linux') return { ok: false, why: 'the rig needs Linux (bubblewrap)' };
   if (spawnSync('bwrap', ['--version']).status !== 0) return { ok: false, why: 'bubblewrap (bwrap) not found' };
   if (!fs.existsSync(path.join(WORKER, 'package.json'))) return { ok: false, why: 'wecoded-marketplace worker is not checked out beside youcoded' };
