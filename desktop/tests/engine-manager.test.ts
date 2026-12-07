@@ -1647,11 +1647,54 @@ describe('EngineManager — on a temp home', () => {
       const mgr = await mk();
       put('M-Q4_K_M.gguf');
       await mgr.addModelFolder(drive);
-      (mgr as any).spawnConfig();                            // what the supervisor reads when it writes the file on spawn
+      (mgr as any).writeModelPresets();                      // the file as the spawn left it (a poll's read no longer counts as a write)
       const writes = vi.spyOn(mgr as any, 'writeModelPresets');
       (mgr as any).supervisor = { ensureServable: async () => true };
       await mgr.ensureServable('M-Q4_K_M');
       expect(writes).not.toHaveBeenCalled();
+    });
+
+    it('one supervisor poll reads config.json no more often than before folders existed: twice (final review)', async () => {
+      // Every model poll (10 s, 400 ms while loading) runs on the main thread; each read parses the whole file, which
+      // carries up to 500 remembered rows per folder. The poll's own folder listing reuses the read it just made.
+      const mgr = await mk();
+      put('Old-Q4_K_M.gguf');
+      await mgr.addModelFolder(drive);
+      const reads = vi.spyOn(home, 'readJson');
+      (mgr as any).spawnConfig(false);                       // what the supervisor's cacheDir() does at the top of a poll
+      (mgr as any).externalEngineModels();                   // and the listing it then asks for
+      expect(reads.mock.calls.filter(([n]) => n === 'config.json')).toHaveLength(2);
+    });
+
+    it('the folder card count for This computer follows a delete or a finished download while Settings stays open (final review)', async () => {
+      const mgr = await mk();
+      put('Old-Q4_K_M.gguf');
+      await mgr.addModelFolder(drive);
+      fs.writeFileSync(path.join(own, 'Home-Q4_K_M.gguf'), Buffer.alloc(8));
+      const count = async () => (await mgr.modelFolders({ probe: true })).find((f) => f.builtIn)!.modelCount;
+      expect(await mgr.modelFolders()).toBeTruthy();
+      expect(await count()).toBe(1);
+      fs.rmSync(path.join(own, 'Home-Q4_K_M.gguf'));          // deleted in the app's own folder
+      await mgr.refreshModels();                               // every delete and finished download calls this
+      expect(await count()).toBe(0);
+    });
+
+    it('a poll between the folder refresh and the send does not make the settings file look current (final review)', async () => {
+      // A drive plugged in while the engine runs: the 4 s check lists its model, then the supervisor's model poll reads
+      // config (every 10 s), then the user sends. The poll used to note "models.ini is current" without writing it, so the
+      // send skipped the rewrite and the router answered "model not found".
+      const mgr = await mk();
+      put('Old-Q4_K_M.gguf');
+      await mgr.addModelFolder(drive);
+      (mgr as any).writeModelPresets();
+      put('New-Q4_K_M.gguf');
+      await (mgr as any).refreshFolders(2500);               // the index now knows New-Q4_K_M
+      (mgr as any).spawnConfig(false); (mgr as any).spawnConfig(false);   // two polls land before the send
+      const writes = vi.spyOn(mgr as any, 'writeModelPresets');
+      (mgr as any).supervisor = { ensureServable: async () => true };
+      await mgr.ensureServable('New-Q4_K_M');
+      expect(writes).toHaveBeenCalledTimes(1);
+      expect(fs.readFileSync(presetFilePath(home.root), 'utf8')).toContain('[New-Q4_K_M]');
     });
 
     it('deleting refuses when the files changed since the popup listed them, and removes nothing (F8)', async () => {
@@ -1781,6 +1824,7 @@ describe('EngineManager — on a temp home', () => {
         expect(rows.map((r) => r.id).sort()).toEqual(['One-Q4_K_M', 'Two-Q4_K_M']);
         (mgr as any).writeModelPresets();
         expect(fs.readFileSync(presetFilePath(home.root), 'utf8')).toContain('[Two-Q4_K_M]');
+        // settle: the assertion is that NOTHING changed - a partial look must not shrink the remembered list.
         await new Promise((r) => setTimeout(r, 50));
         expect(readEngineConfig(home).modelFolders[0].seen).toHaveLength(2);
       } finally { fs.chmodSync(path.join(drive, 'b'), 0o755); }

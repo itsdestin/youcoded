@@ -23,7 +23,7 @@ import {
 } from './gguf-header';
 import { detectGpu } from './gpu-detector';
 import { scanLocalDownloads } from '../engine/cache-scan';
-import { isDirectory } from '../engine/model-folders';
+import { isDirectory, isLeftoverMountPoint } from '../engine/model-folders';
 import type { EngineModel } from '../../shared/engine-types';
 import type {
   CuratedModel, DownloadProgress, FitEstimate, HFSearchHit, QuantOption, ModelFolderInfo,
@@ -64,6 +64,7 @@ export class ModelManager extends EventEmitter {
     // totalVramBytes lets tests pin GPU-aware fit; undefined = detect at runtime,
     // null = force RAM-only (Amendment 2026-07-14 F).
     private opts: {
+      /** Where mount points live (a test points it at its temp folder); default = model-folders' MOUNT_CONTAINER. */ mountContainer?: RegExp;
       fetchImpl?: typeof fetch; totalMemBytes?: number; totalVramBytes?: number | null;
       /** Test seam: the injected totalVramBytes is shared system memory. */
       vramIsShared?: boolean;
@@ -428,7 +429,9 @@ export class ModelManager extends EventEmitter {
     if (target !== own) {
       // The drive may be unplugged. Said plainly, naming it - nothing is invented about why.
       const name = target === chosen.dir ? chosen.name : path.basename(target);
-      if (!(await isDirectory(target))) {
+      // WHY also the leftover-mount-point test: an unmounted /mnt/usb is still a directory, and the download would
+      // land on the computer's own disk. The scan already reads that same folder as "not connected".
+      if (!(await isDirectory(target)) || await isLeftoverMountPoint(target, undefined, this.opts.mountContainer).catch(() => false)) { // benign: an unreadable folder is judged by isDirectory alone
         throw new Error(`The folder "${name}" isn't connected. Plug it in, or choose another download folder.`);
       }
       // A vision model gets a folder of its own beside its projector; made here, asynchronously, so the

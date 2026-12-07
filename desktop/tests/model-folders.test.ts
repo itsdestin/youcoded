@@ -111,11 +111,12 @@ describe('an unchanged folder is not read again (round 2, a/b)', () => {
     put('a/One-Q4_K_M.gguf');
     const cache = new Map();
     await scanModelFolder(root, SCAN_LIMITS, undefined, cache);
-    await new Promise((r) => setTimeout(r, 15));
-    put('a/Three-Q4_K_M.gguf');
+    // WHY an explicit folder time, not a sleep: the folder's time must differ from the one the first scan cached.
+    // A fixed wait guessed how long that takes (and a busy machine outran it); setting the time says it outright.
+    const moveFolderTime = (secondsAhead: number) => { const t = new Date(Date.now() + secondsAhead * 1000); fs.utimesSync(path.join(root, 'a'), t, t); };
+    put('a/Three-Q4_K_M.gguf'); moveFolderTime(10);
     expect(ids(await scanModelFolder(root, SCAN_LIMITS, undefined, cache))).toEqual(['One-Q4_K_M', 'Three-Q4_K_M']);
-    await new Promise((r) => setTimeout(r, 15));
-    fs.rmSync(path.join(root, 'a', 'One-Q4_K_M.gguf'));
+    fs.rmSync(path.join(root, 'a', 'One-Q4_K_M.gguf')); moveFolderTime(20);
     expect(ids(await scanModelFolder(root, SCAN_LIMITS, undefined, cache))).toEqual(['Three-Q4_K_M']);
   });
 

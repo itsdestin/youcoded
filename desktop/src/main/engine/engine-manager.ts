@@ -499,8 +499,12 @@ export class EngineManager extends EventEmitter {
       .map((m) => ({ id: m.id, path: m.firstPath, mmproj: m.projectorPath })));
   }
 
+  /** The folder list the last poll already read from config.json (see spawnConfig) - good for a moment, so one poll
+   *  costs the same two config reads it did before folders existed. */
+  private pollFolders: { at: number; folders: ReturnType<typeof readEngineConfig>['modelFolders'] } | null = null;
   private externalEngineModels(): EngineModel[] {
-    return this.resolvedFolders().flatMap((f) => f.models.filter((m) => m.complete)
+    const fresh = this.pollFolders && Date.now() - this.pollFolders.at < 1500 ? this.pollFolders.folders : null;
+    return (fresh ? resolveFolders([], fresh, this.folderIndex) : this.resolvedFolders()).flatMap((f) => f.models.filter((m) => m.complete)
       .map((m) => ({ id: m.id, sizeBytes: m.bytesPublished, loaded: false, state: 'unloaded' as const })));
   }
 
@@ -1504,16 +1508,18 @@ export class EngineManager extends EventEmitter {
    *
    *  Both speed switches default ON — that is what shipped before they were
    *  switchable, so a config file that predates them behaves exactly as before. */
-  private spawnConfig(forSpawn = true): EngineSpawnConfig {
+  private spawnConfig(forSpawn = false): EngineSpawnConfig {
     const cfg = readEngineConfig(this.home);
     const engine = (this.home.readJson('config.json') as { engine?: Record<string, any> } | null)?.engine;
     const speed = engine?.speed;
     const models = engine?.models;
-    // WHY the signature is recorded here (code review F7): the supervisor writes models.ini from THIS config
-    // when it spawns, and that write never passed through writeModelPresets - so the first send after every
-    // engine start thought the file was out of date and rewrote it (and made the router reload) for nothing.
-    const externalModels = this.externalPresetModels();
-    if (forSpawn) this.writtenExternalSig = JSON.stringify(externalModels);
+    // WHY nothing is stamped here any more (final review): this runs on every supervisor poll, and noting "models.ini
+    // is current" without writing it hid a drive plugged in while the engine ran - the send then skipped the rewrite
+    // and failed "model not found". The signature is set only where the file is written (writeModelPresets, and the
+    // supervisor's onPresetWritten at a spawn). A poll also needs no external sections, so it skips them: fewer reads.
+    const externalModels = forSpawn ? this.externalPresetModels() : [];
+    // The folder list read just now is reused by the poll's own listing (externalEngineModels) instead of a 3rd read.
+    this.pollFolders = { at: Date.now(), folders: cfg.modelFolders };
     return {
       cacheDir: cfg.cacheDir,
       contextSize: cfg.contextSize,
@@ -1592,7 +1598,9 @@ export class EngineManager extends EventEmitter {
       // spawn, so changing a speed switch or the context length and restarting
       // now actually restarts with the new setting. Passing cfg.* here is what
       // used to freeze the old values into the object for its whole life.
-      readConfig: () => this.spawnConfig(),
+      // true only for a real spawn (it needs the external sections); a poll's read is the light one.
+      readConfig: (forSpawn?: boolean) => this.spawnConfig(forSpawn === true),
+      onPresetWritten: (ext) => { this.writtenExternalSig = JSON.stringify(ext); },
       // WHY the folder refresh comes first and is capped: the first spawn's preset file has to know the
       // drive's models, but a slow drive must not hold the engine start (it falls back to what was known).
       beforeSpawn: async () => { await this.refreshFolders(5000).catch(() => {}); await this.refreshMtpModels(); }, // benign: a slow or missing drive only means the list is not refreshed; the saved list is used
@@ -1712,6 +1720,10 @@ export class EngineManager extends EventEmitter {
    *  and after a delete, so the router's model set matches the disk. No-op when
    *  the engine is stopped — its next boot scans the dir anyway. */
   async refreshModels(): Promise<void> {
+    // WHY (final review): called after every download and delete. The folder card's cheap 4 s check hands back its last
+    // list while no drive changed, and that list holds "This computer - N models"; without this it stayed stale
+    // until Settings was reopened. Forget it so the next check rebuilds the count.
+    this.lastFolderList = null;
     if (!this.supervisor) return;
     // Added folders first: the preset file written below must know what is on the drives NOW (a download
     // just finished into one, a model was deleted from one). Capped - a slow drive never blocks this.

@@ -184,6 +184,17 @@ async function scanDirectory(dirAbs: string, folderPath: string, entries: fs.Dir
   return out;
 }
 
+/** Is `root` a leftover mount point - empty, where mount points live, and on the same device as its parent (so
+ *  nothing is mounted there right now)? The scan reads that as "not connected", and a DOWNLOAD must too: a leftover
+ *  /mnt/usb is a plain folder, so writing into it would put the model on the computer's own disk while every screen
+ *  still calls the drive unplugged (final review). `entries` = the root's listing when the caller already has it. */
+export async function isLeftoverMountPoint(root: string, entries?: readonly unknown[], mountContainer: RegExp = MOUNT_CONTAINER): Promise<boolean> {
+  const listing = entries ?? await fs.promises.readdir(root);
+  if (listing.length !== 0 || !mountContainer.test(path.dirname(root).replace(/\\/g, '/'))) return false;
+  const [rs, ps] = await Promise.all([fs.promises.stat(root), fs.promises.stat(path.dirname(root))]);
+  return rs.dev === ps.dev;
+}
+
 /** Walk an added folder. Async, bounded (SCAN_LIMITS), never follows a link (`Dirent.isFile()` and
  *  `isDirectory()` are both false for one - the same rule cache-scan relies on), skips hidden and
  *  recycle-bin folders. Throws only if the ROOT cannot be read (the caller reads that as "not connected"). */
@@ -194,10 +205,7 @@ export async function scanModelFolder(root: string, limits = SCAN_LIMITS, mountC
   // has its own device. Reading it as "connected, zero models" would wipe the remembered rows (review 1, #2).
   // Only where mount points actually live (/mnt, /media, /run/media/<user>, /Volumes): an empty folder the
   // user made anywhere else is a plain "0 models" (approved), not an unplugged drive.
-  if (rootEntries.length === 0 && mountContainer.test(path.dirname(root).replace(/\\/g, '/'))) {
-    const [rs, ps] = await Promise.all([fs.promises.stat(root), fs.promises.stat(path.dirname(root))]);
-    if (rs.dev === ps.dev) throw new Error('empty mount point');
-  }
+  if (await isLeftoverMountPoint(root, rootEntries, mountContainer)) throw new Error('empty mount point');
   const models: ExternalModel[] = [];
   let truncated = false; let unreliable = false; let dirs = 0; let entriesSeen = 0;
   const onFail = () => { unreliable = true; };

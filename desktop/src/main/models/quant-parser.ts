@@ -84,7 +84,9 @@ const NAME_RE = /^(.+?)[-.](UD-)?((?:(?:BF16|F16|F32)-)?(?:(?:I?Q\d+_[A-Z0-9_]+)
 // split set" (unsloth/Inkling-2-Mini Q8_0). Swept over 480 popular GGUF repos:
 // every name these tokens match is a helper file, none is a model. Same
 // whole-token rule as `mtp`, so `smtp`, `drafty` or `eaglet` stay models.
-const AUX_BASENAME_RE = /(^|[-_.])(mmproj|(?:mtp|draft|drafter|dspark\d*|dflash\d*|eagle\d*)(?=[-_.]|$))/i;
+// WHY `eagle` needs its version digits (final review): the helper files are `eagle3`; a bare `Eagle` is also the
+// name of a real chat-model family (RWKV Eagle-7B), which the looser token hid from the repo browser and the scan.
+const AUX_BASENAME_RE = /(^|[-_.])(mmproj|(?:mtp|draft|drafter|dspark\d*|dflash\d*|eagle\d+)(?=[-_.]|$))/i;
 
 /** Is this file a helper (projector, MTP/draft/drafter/dspark/dflash/eagle) rather than a chat model?
  *  WHY exported (card 333): the external-folder scan must never list a helper as a model, and

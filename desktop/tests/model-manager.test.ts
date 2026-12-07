@@ -567,7 +567,7 @@ describe('ModelManager.addVision — the projector arrives on the ordinary downl
 describe('ModelManager — downloading into an added folder', () => {
   let drive: string;
   const quant = (file: string, size = 100) => ({ quant: 'Q4_K_M', description: '', files: [file], totalSizeBytes: size, sha256ByFile: {} }) as any;
-  const mkManager = (opts: { freeDiskBytes?: number } = {}) => {
+  const mkManager = (opts: { freeDiskBytes?: number; mountContainer?: RegExp } = {}) => {
     const userData = path.join(root, 'userData');
     const engine = new EngineManager(home, userData, 9999);
     return { engine, mm: new ModelManager(home, engine, userData, { fetchImpl: recordingFetch, totalVramBytes: null, ...opts }) };
@@ -587,6 +587,17 @@ describe('ModelManager — downloading into an added folder', () => {
     await settled(b.downloadId);
     expect(fs.existsSync(path.join(drive, 'B-Q4_K_M.gguf.download.json'))).toBe(true);
     expect(fs.existsSync(path.join(cacheDir, 'B-Q4_K_M.gguf.download.json'))).toBe(false);
+  });
+
+  it('an empty leftover mount point (unmounted /mnt/usb) is "not connected" for a download too - nothing lands on the computer (final review)', async () => {
+    // An unmounted fstab-style mount point is still a directory, so isDirectory alone let the download write into it,
+    // on the computer's own disk. The folder scan already calls that same folder not connected.
+    const escaped = root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const { mm } = mkManager({ mountContainer: new RegExp(`^${escaped}$`) });
+    await mm.addFolder(drive); await mm.setDownloadFolder(drive);       // `drive` is an empty folder on the same device as its parent
+    await expect(mm.download('o/A-GGUF', quant('A-Q4_K_M.gguf'))).rejects.toThrow(/"SanDisk" isn't connected/);
+    expect(fs.readdirSync(drive)).toEqual([]);                           // nothing was written into the leftover folder
+    expect(urls).toEqual([]);
   });
 
   it('refuses plainly, naming the drive, when the chosen download folder is not connected - and writes nothing', async () => {

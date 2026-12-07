@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseGgufName, groupQuantOptions, quantDescription, findVisionFile } from '../src/main/models/quant-parser';
+import { parseGgufName, groupQuantOptions, quantDescription, findVisionFile, isHelperGgufFile } from '../src/main/models/quant-parser';
 import { quantOptionKey } from '../src/shared/model-manager-types';
 
 describe('parseGgufName', () => {
@@ -319,6 +319,10 @@ describe('drafter helper files are never offered as a version of the model', () 
   it('a name that merely contains those letters is still a model', () => {
     expect(parseGgufName('drafty-7b-Q4_K_M.gguf')?.quant).toBe('Q4_K_M');
     expect(parseGgufName('eaglet-3b-Q8_0.gguf')?.quant).toBe('Q8_0');
+    // A real chat model family called Eagle (RWKV) must stay listed - only the versioned eagle3 helper is a drafter.
+    expect(parseGgufName('RWKV-Eagle-7B-v5-Q8_0.gguf')?.quant).toBe('Q8_0');
+    expect(parseGgufName('Eagle-7B-Q4_K_M.gguf')?.quant).toBe('Q4_K_M');
+    expect(isHelperGgufFile('Eagle-7B-Q4_K_M.gguf')).toBe(false);
   });
   it('a drafter sharing the real model\'s quant name no longer hides the real one', () => {
     const opts = groupQuantOptions([

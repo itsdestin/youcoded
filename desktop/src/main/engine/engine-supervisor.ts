@@ -59,7 +59,11 @@ export interface EngineSupervisorOpts {
   binaryPath: string;
   port: number;
   /** Read fresh at every spawn — see the header. */
-  readConfig: () => EngineSpawnConfig;
+  readConfig: (forSpawn?: boolean) => EngineSpawnConfig;
+  /** Told right after models.ini was REALLY written for a spawn, with the external sections it carries. WHY (final
+   *  review): the owner used to note "the file is current" while merely reading config for a poll, so a drive
+   *  plugged in later was never written into the file and its model failed to load. Only a write may say so. */
+  onPresetWritten?: (externalModels: readonly ExternalPresetModel[]) => void;
   /** Absolute path of the per-model settings file (`~/.youcoded/engine/models.ini`). */
   presetPath: string;
   /** Awaited before each spawn reads its config — lets the owner refresh what
@@ -521,7 +525,7 @@ export class EngineSupervisor extends EventEmitter {
   /** Config as it is on disk RIGHT NOW. Never cached: the whole point of
    *  readConfig is that a settings change is picked up without rebuilding this
    *  object (design §B). */
-  private config(): EngineSpawnConfig { return this.opts.readConfig(); }
+  private config(forSpawn = false): EngineSpawnConfig { return this.opts.readConfig(forSpawn); }
 
   private cacheDir(): string { return this.config().cacheDir; }
 
@@ -656,7 +660,7 @@ export class EngineSupervisor extends EventEmitter {
     // WHY before config(): the preset written below needs to know which models
     // can use MTP, and that is read from each model file's header (async).
     try { await this.opts.beforeSpawn?.(); } catch { /* spawn with what is known */ }
-    const cfg = this.config();
+    const cfg = this.config(true);   // the one read that needs the external sections: it writes models.ini below
     const fetchImpl = this.authedFetch;
     const readyDeadlineMs = this.opts.readyDeadlineMs ?? 30_000;
     const readyPollMs = this.opts.readyPollMs ?? 250;
@@ -871,6 +875,7 @@ export class EngineSupervisor extends EventEmitter {
         externalModels: (cfg.externalModels ?? []).filter((m) => m.id !== omitModelId),
       });
       write(filePath, contents);
+      this.opts.onPresetWritten?.((cfg.externalModels ?? []).filter((m) => m.id !== omitModelId));
       // Read back before betting the engine's startup on it. Deliberately NOT a
       // byte-for-byte comparison: the other instance sharing ~/.youcoded may
       // have rewritten the file between our rename and this read, and its copy
