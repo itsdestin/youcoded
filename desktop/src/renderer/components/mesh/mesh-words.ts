@@ -146,7 +146,7 @@ export const watchWords = {
   notSent: (name: string) => `Not sent. ${name} went offline.`,
   notConfirmed: (name: string) => `${name} did not confirm it got your message.`,
   stillConnecting: (name: string) => `Not sent. Still connecting to ${name}.`,
-  updateNeeded: 'Update YouCoded on this device to keep using this chat.',
+  updateNeeded: 'Update YouCoded to keep using this chat.',
   closed: (name: string) => `${name} no longer has this chat open.`,
   connecting: (name: string) => `Connecting to ${name}…`,
   continueHere: 'Continue here',

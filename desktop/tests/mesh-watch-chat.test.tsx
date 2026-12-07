@@ -153,7 +153,7 @@ describe('the strip above the message box', () => {
   it('the other states are one short plain line each', async () => {
     watch('update-needed');
     const a = strip();
-    expect(await screen.findByText('Update YouCoded on this device to keep using this chat.')).toBeInTheDocument();
+    expect(await screen.findByText('Update YouCoded to keep using this chat.')).toBeInTheDocument();
     expect(screen.queryByRole('button')).toBeNull();
     a.unmount();
     watch('not-hosted');
