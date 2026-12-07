@@ -44,7 +44,7 @@ async function world(opts: { reply?: (channel: string, payload: any) => unknown 
     sessionIdForChat: () => HOST_SESSION, chatIdForSession: () => 'claude-code:c',
     open: async () => ({ ok: true }),
     call: async (peer, channel, payload) => { appCalls.push({ channel, payload, peer }); return opts.reply ? opts.reply(channel, payload) : { status: 'done' }; },
-    attachmentRoots: real.attachmentRoots, attachmentDenied: real.attachmentDenied, saveUpload: real.saveUpload,
+    attachmentRoots: real.attachmentRoots, projectDir: real.projectDir, attachmentDenied: real.attachmentDenied, saveUpload: real.saveUpload,
   };
   const port = makeHostPort({ app: () => app, chatOfVersion: () => 'claude-code:c', hostEntryOfChat: () => host.chat.hosted.get(V) ?? null });
   host.chat.call = (peer, version, channel, payload) => port.call(peer, version, channel, payload);
@@ -377,5 +377,131 @@ describe('the host\'s own handlers', () => {
     expect(await up({ sessionId: HOST_SESSION, localPath: path.join(tmpRoot, 'missing') }, {})).toMatchObject({ ok: false, reason: 'unreadable' });
     expect(await up({ sessionId: HOST_SESSION, localPath: 'relative.png' }, {})).toMatchObject({ ok: false, reason: 'bad-request' });
     void x;
+  });
+});
+
+describe('review fixes: @-mentions, the deny list, resolved paths', () => {
+  const nativeText = (x: World, text: string) => x.rc.nativeSend(HOST_SESSION, text, [], `n-${Math.random().toString(36).slice(2, 8)}`);
+  it('an @-mention of a file outside the upload folder and the project is refused by name for BOTH chat kinds; nothing reaches the host', async () => {
+    const x = await world({ reply: () => ({ status: 'sent' }) });
+    const outside = path.join(tmpRoot, 'secret.txt'); fs.writeFileSync(outside, 'x');
+    for (const text of [`read @${outside} please`, `@"${outside}"`, `look (@../secret.txt)`]) {
+      const q = await x.rc.queueAction(HOST_SESSION, enqueue(`s-${text.length}`, text) as any);
+      expect(q, text).toMatchObject({ status: 'rejected', notSent: { reason: 'mention-refused', keepText: true } });
+    }
+    expect(await nativeText(x, `read @${outside}`)).toEqual({ status: 'failed', reason: 'not-allowed' });
+    expect(x.appCalls).toEqual([]);
+  });
+  it('an @-mention inside the project, a mention of nothing that exists, and an e-mail address go through unchanged', async () => {
+    const x = await world({ reply: () => ({ status: 'done' }) });
+    fs.writeFileSync(path.join(project, 'notes.md'), 'x');
+    for (const text of ['see @notes.md', 'see @nothing-here.md', 'mail me at a@b.com']) expect((await x.rc.queueAction(HOST_SESSION, enqueue(`s-${text.length}`, text) as any)).status, text).toBe('done');
+    expect(x.appCalls).toHaveLength(3);
+  });
+  it('credential and dotenv files are refused as attachments AND as mentions, even inside the project', async () => {
+    const x = await world();
+    for (const f of ['.env', '.env.local', '.envrc']) {
+      const p = path.join(project, f); fs.writeFileSync(p, 'SECRET=1');
+      expect(await x.rc.queueAction(HOST_SESSION, enqueue(`a-${f}`, 'x', [p]) as any), `attach ${f}`).toMatchObject({ status: 'rejected', notSent: { reason: 'attachment-refused' } });
+      expect(await x.rc.queueAction(HOST_SESSION, enqueue(`m-${f}`, `see @${p}`) as any), `mention ${f}`).toMatchObject({ status: 'rejected', notSent: { reason: 'mention-refused' } });
+    }
+    expect(x.appCalls).toEqual([]);
+  });
+  it('the host is given the RESOLVED path, not the peer\'s string; a directory is refused', async () => {
+    const x = await world();
+    const real = path.join(project, 'real.md'); fs.writeFileSync(real, 'x');
+    fs.mkdirSync(uploadDir(), { recursive: true });
+    const link = path.join(uploadDir(), 'via-link.md'); fs.symlinkSync(real, link);
+    expect(await x.rc.queueAction(HOST_SESSION, enqueue('s-res', 'x', [link]) as any)).toMatchObject({ status: 'done' });
+    expect(x.appCalls[0].payload.action.payload.attachments).toEqual([fs.realpathSync(real)]);
+    expect(await x.rc.queueAction(HOST_SESSION, enqueue('s-dir', 'x', [project]) as any)).toMatchObject({ status: 'rejected', notSent: { reason: 'attachment-refused' } });
+  });
+  it('a file whose name merely starts with two dots is allowed (it is not a walk out)', async () => {
+    const f = path.join(project, '..notes.txt'); fs.writeFileSync(f, 'x');
+    expect(await attachmentAllowed(f, [project])).toBe(true);
+  });
+});
+
+describe('review fixes: uploads', () => {
+  const bytesOf = (n: number): Buffer => Buffer.from(Array.from({ length: n }, (_, i) => (i * 13 + 5) & 255));
+  it('a duplicated piece is answered "repeat" and the honest upload carries on to completion', async () => {
+    const x = await world();
+    const data = bytesOf(PUT_LIMITS.chunkBytes + 50);
+    const sha = createHash('sha256').update(data).digest('hex');
+    const mk = (index: number, d: Buffer, over: object = {}) => ({ uploadId: 'u-dup', version: V, hostEntry: 'claim-1', bootId: x.host.watching.router.bootId, afterBeat: 0, name: 'd.bin', index, of: 2, total: data.length, sha256: sha, data: d.toString('base64'), ...over });
+    const results: Array<{ callId: string; ok: boolean; refusal?: string }> = [];
+    const orig = x.watcher.watching.client.onFrame.bind(x.watcher.watching.client);
+    x.watcher.watching.client.onFrame = (f) => { if (f.header.kind === K.result) results.push(parseBody(K.result, f.body) as never); return orig(f); };
+    x.raw(K.put, mk(0, data.subarray(0, PUT_LIMITS.chunkBytes))); await settle();
+    x.raw(K.put, mk(0, data.subarray(0, PUT_LIMITS.chunkBytes), { name: 'again.bin' })); await settle();   // the same piece id a second time
+    expect(results.filter((r) => r.callId === 'u-dup:0').map((r) => r.refusal ?? 'ok')).toEqual(['ok', 'repeat']);
+    x.raw(K.put, mk(1, data.subarray(PUT_LIMITS.chunkBytes))); await settle(); await settle();
+    expect(results.find((r) => r.callId === 'u-dup:1')).toMatchObject({ ok: true });
+    expect(fs.readdirSync(uploadDir())).toHaveLength(1);
+  });
+  it('an overlong or Japanese file name uploads under a shortened name (by bytes) instead of failing', async () => {
+    const x = await world();
+    const cjk = '資料'.repeat(100) + '.pdf';
+    const r = await x.rc.upload(HOST_SESSION, cjk, Buffer.from('pdf'));
+    expect(r.ok).toBe(true);
+    const base = path.basename((r as { path: string }).path);
+    expect(Buffer.byteLength(base)).toBeLessThanOrEqual(255);
+    expect(base.endsWith('.pdf')).toBe(true);
+    const long = await x.rc.upload(HOST_SESSION, 'a'.repeat(400) + '.png', Buffer.from('x'));
+    expect(long.ok).toBe(true);
+  });
+  it('past the overall cap on bytes held for uploads in progress, a new upload is refused as busy', async () => {
+    const x = await world();
+    const saved = PUT_LIMITS.maxHeldBytes;
+    (PUT_LIMITS as { maxHeldBytes: number }).maxHeldBytes = PUT_LIMITS.chunkBytes * 3;
+    try {
+      const results: Array<{ callId: string; ok: boolean; refusal?: string }> = [];
+      const orig = x.watcher.watching.client.onFrame.bind(x.watcher.watching.client);
+      x.watcher.watching.client.onFrame = (f) => { if (f.header.kind === K.result) results.push(parseBody(K.result, f.body) as never); return orig(f); };
+      const big = bytesOf(PUT_LIMITS.chunkBytes * 2 + 1);
+      const first = (id: string) => ({ uploadId: id, version: V, hostEntry: 'claim-1', bootId: x.host.watching.router.bootId, afterBeat: 0, name: 'b.bin', index: 0, of: 3, total: big.length, sha256: createHash('sha256').update(big).digest('hex'), data: big.subarray(0, PUT_LIMITS.chunkBytes).toString('base64') });
+      x.raw(K.put, first('ua')); await settle(); x.raw(K.put, first('ub')); await settle();
+      expect(results.find((r) => r.callId === 'ua:0')).toMatchObject({ ok: true });
+      expect(results.find((r) => r.callId === 'ub:0')).toMatchObject({ ok: false, refusal: 'busy' });
+    } finally { (PUT_LIMITS as { maxHeldBytes: number }).maxHeldBytes = saved; }
+  });
+});
+
+describe('review fixes: late answers, repeats, long text', () => {
+  it('a LATE answer that is a refusal does not say "delivered"; a late "queued" does', async () => {
+    let answer: unknown = { status: 'rejected', message: 'no' };
+    let hold: (() => void) | null = null;
+    const x = await world({ reply: async (_c, p) => { if (p.action.kind !== 'enqueue') return { status: 'done' }; await new Promise<void>((r) => { hold = r; }); return answer; } });
+    const a = x.rc.queueAction(HOST_SESSION, enqueue('s-late-no') as any);
+    await advance(x, 8100); await a;
+    (hold as unknown as () => void)(); await settle();
+    expect(x.states().some((s) => s.lateDelivered)).toBe(false);
+    answer = { status: 'queued', itemId: 'i', sendId: 's-late-yes', identity: {} };
+    const b = x.rc.queueAction(HOST_SESSION, enqueue('s-late-yes') as any);
+    await advance(x, 8100); await b;
+    (hold as unknown as () => void)(); await settle();
+    expect(x.states().some((s) => s.lateDelivered?.[0] === 's-late-yes')).toBe(true);
+  });
+  it('a native send id reused for DIFFERENT words is refused loudly, never answered "queued"', async () => {
+    const { nativeChannels } = await import('../../src/main/ipc/native');
+    const { SessionRecords } = await import('../../src/main/session-record');
+    const records = new SessionRecords(); records.open('ns9');
+    const delivered: string[] = [];
+    const runtime = { records, nativeHost: { inputAdmission: () => ({ n: 1 }), inputAdmissionCurrent: () => true, startupStateFor: () => null, send: (_s: string, text: string) => { delivered.push(text); return { status: 'sent' }; } } } as never;
+    const send = (nativeChannels.find((d) => d.name === IPC.NATIVE_SEND)!.handler) as (p: unknown, c: unknown) => Promise<any>;
+    const ctx = { door: 'remote', peer: true, runtime };
+    await send({ sessionId: 'ns9', text: 'first words', attachments: [], sendId: 'same-id' }, ctx);
+    expect(await send({ sessionId: 'ns9', text: 'other words', attachments: [], sendId: 'same-id' }, ctx)).toEqual({ status: 'failed', reason: 'send-id-reused' });
+    expect(await send({ sessionId: 'ns9', text: 'first words', attachments: [], sendId: 'same-id' }, ctx)).toMatchObject({ status: 'queued' });
+    expect(delivered).toEqual(['first words']);
+  });
+  it('a message between ~145K and 262K characters is a plain "too long" refusal with the text kept (queue and native)', async () => {
+    const x = await world();
+    const long = 'x'.repeat(200_000);
+    const r = await x.rc.queueAction(HOST_SESSION, enqueue('s-long', long) as any);
+    expect(r).toMatchObject({ status: 'rejected', notSent: { reason: 'too-big', keepText: true } });
+    expect((r as { message: string }).message).toMatch(/too long/);
+    expect(x.appCalls).toEqual([]);
+    expect(await x.rc.nativeSend(HOST_SESSION, 'y'.repeat(262_000), ['/a'.repeat(1000)], 'n-long')).toMatchObject({ status: 'failed' });
   });
 });

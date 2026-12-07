@@ -9,6 +9,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { ensurePrivateTempDir } from './private-temp-dir';
+import { clampUploadName } from '../shared/upload-name';
 
 /** The temp folder a phone's uploads are written to (and the one folder, outside every project, a phone may preview). */
 const UPLOAD_DIR_NAME = 'claude-desktop-uploads';
@@ -47,9 +48,8 @@ const UPLOAD_MAX_AGE_MS = 3600_000;
 
 /** A file name that is safe to use inside the upload folder: no separators, no control characters, bounded. */
 function sanitizeUploadName(raw: unknown): string {
-  // eslint-disable-next-line no-control-regex
-  const cleaned = String(raw || 'upload').replace(/[/\\:*?"<>|\u0000-\u001f]/g, '_').slice(0, 200);
-  return cleaned || 'upload';
+  // WHY the shared clamp (watching deck W-13): by bytes, so a long CJK name cannot exceed the file system's 255-byte limit
+  return clampUploadName(raw);
 }
 
 /**

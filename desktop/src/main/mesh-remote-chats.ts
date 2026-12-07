@@ -66,7 +66,7 @@ interface Entry {
   /** Permission asks still waiting, so an answer typed in a window finds its chat (the answer names only the request). */
   asks: Set<string>;
   /** Sends whose answer never came, by the call id: a late confirmation names the send it belongs to. Bounded. */
-  unconfirmed: Map<string, string>;
+  unconfirmed: Map<string, { sendId: string; kind: 'queue' | 'native' | 'control' }>;
   off: () => void;
 }
 
@@ -80,6 +80,10 @@ function notSentMessage(reason: string): string {
   switch (reason) {
     case 'host-offline': case 'connecting': return 'The device running this chat is not reachable right now.';
     case 'no-answer': return 'The device running this chat did not confirm it got your message.';
+    case 'too-big': return 'That message is too long to send to the other device. Shorten it, or send it in parts. Your words are still in the box.';
+    case 'attachment-refused': return 'A file in your message is not one the other device can take (it must be a file you sent to it or one in that chat\'s project). Your message was not sent.';
+    case 'mention-refused': return 'An @file in your message points outside that chat\'s project, or at a private file. Your message was not sent.';
+    case 'busy': return 'The other device is busy receiving files. Try again in a moment.';
     case 'update-needed': return 'This app is older than the device running this chat. Update it to type here.';
     default: return `Your message was not sent (${reason}).`;
   }
@@ -138,7 +142,7 @@ export class RemoteChats {
       onOpen: (reply) => { if (reply.ok) this.onRefill(e, reply); },
       onPush: (push) => this.onPush(e, push),
       onState: () => this.sendState(e),
-      onLateConfirm: (callId) => this.onLate(e, callId),
+      onLateConfirm: (callId, result) => this.onLate(e, callId, result),
     });
     this.#by.set(sessionId, e);
     this.#d.toWindow(windowId, IPC.SESSION_CREATED, [info]);
@@ -167,7 +171,7 @@ export class RemoteChats {
       const host = r.result as { status?: unknown } | null;
       return host && typeof host === 'object' && typeof host.status === 'string' ? (host as ClaudeControlResult) : { status: 'unknown', message: 'The device running this chat answered in a way this app did not understand.' };
     }
-    if (request.kind === 'send-text') this.trackUnconfirmed(e, r, request.sendId);
+    if (request.kind === 'send-text') this.trackUnconfirmed(e, r, request.sendId, 'control');
     return { status: r.reason === 'no-answer' ? 'unknown' : 'rejected', message: notSentMessage(r.reason), notSent: { reason: r.reason, keepText: true } };
   }
 
@@ -188,16 +192,20 @@ export class RemoteChats {
   // ---------------------------------------------------------------- Destin, watching deck W-13, 2026-12-07: full parity
   // Every message kind and control of a chat the host runs goes to it as a named call. NEVER to the terminal-input fallback, and never to a local session (there is none).
   /** The send id a timed-out call carried, so that a LATE confirmation can say which message it was (the text put back in the box for it is then already delivered). */
-  private trackUnconfirmed(e: Entry, r: { state: string; reason?: string; callId?: string }, sendId: string | undefined): void {
+  private trackUnconfirmed(e: Entry, r: { state: string; reason?: string; callId?: string }, sendId: string | undefined, kind: 'queue' | 'native' | 'control'): void {
     if (r.state !== 'not-sent' || r.reason !== 'no-answer' || !r.callId || !sendId) return;
-    e.unconfirmed.set(r.callId, sendId);
+    e.unconfirmed.set(r.callId, { sendId, kind });
     if (e.unconfirmed.size > 50) e.unconfirmed.delete(e.unconfirmed.keys().next().value as string);
   }
-  private onLate(e: Entry, callId: string): void {
-    const sendId = e.unconfirmed.get(callId);
-    if (!sendId) return;
+  private onLate(e: Entry, callId: string, result: unknown): void {
+    const u = e.unconfirmed.get(callId);
+    if (!u) return;
     e.unconfirmed.delete(callId);
-    const ev: WatchStateEvent = { ...this.event(e), lateDelivered: [sendId] };
+    // WHY the answer is read: the host answering LATE is not the same as the host TAKING the message. Only an answer that is a delivery counts; a late refusal leaves the words in the box.
+    const st = (result as { status?: unknown } | null)?.status;
+    const delivered = u.kind === 'queue' ? st === 'queued' : u.kind === 'native' ? st === 'sent' || st === 'queued' : st === 'accepted';
+    if (!delivered) return;
+    const ev: WatchStateEvent = { ...this.event(e), lateDelivered: [u.sendId] };
     for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_WATCH_STATE, [ev]);
   }
 
@@ -215,7 +223,7 @@ export class RemoteChats {
       }
       return { status: 'unknown', message: 'The device running this chat answered in a way this app did not understand.' };
     }
-    if (action.kind === 'enqueue') this.trackUnconfirmed(e, r, action.payload.sendId);
+    if (action.kind === 'enqueue') this.trackUnconfirmed(e, r, action.payload.sendId, 'queue');
     const notSent = { reason: r.reason, keepText: true as const };
     if (r.reason === 'no-answer') return { status: 'unknown', message: notSentMessage(r.reason), notSent };
     return { status: 'rejected', message: notSentMessage(r.reason), notSent, ...(['connecting', 'stale', 'host-restarted'].includes(r.reason) ? { retryable: true } : {}) };
@@ -231,8 +239,8 @@ export class RemoteChats {
       if (host && typeof host === 'object' && (host.status === 'sent' || host.status === 'queued' || host.status === 'failed')) return host as NativeSendResult;
       throw new Error('The device running this chat answered in a way this app did not understand.');
     }
-    if (r.reason === 'no-answer') { this.trackUnconfirmed(e, r, sendId); throw new Error(notSentMessage(r.reason)); }
-    return { status: 'failed', reason: 'not-reachable' };
+    if (r.reason === 'no-answer') { this.trackUnconfirmed(e, r, sendId, 'native'); throw new Error(notSentMessage(r.reason)); }
+    return { status: 'failed', reason: r.reason === 'too-big' ? 'too-big' : r.reason === 'attachment-refused' || r.reason === 'mention-refused' ? 'not-allowed' : 'not-reachable' };
   }
 
   /** Fire-and-forget controls of a native chat (stop, retry, continue) and the Bash card's end button. A refusal reaches the window as data (`refused`), so the screen can say so instead of doing nothing. */

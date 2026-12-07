@@ -23,6 +23,7 @@ import type { LinkFrame } from '../link';
 import { realClock, type Timer, type WatchClock } from './clock';
 import { createHash } from 'crypto';
 import { PUT_LIMITS } from './policy';
+import { clampUploadName } from '../../../shared/upload-name';
 import { enc, GROUP_WATCH, K, parseBody, WATCH_PROTO, type LiveBody, type NoBody, type OkBody, type ResultBody, type SnapBody } from './wire';
 
 export type ProxyState = 'connecting' | 'live' | 'host-offline' | 'update-needed' | 'not-hosted' | 'gone' | 'closed';
@@ -52,7 +53,7 @@ export interface ProxyListener {
   onOpen?(reply: OpenReply): void;
   onPush?(push: Push): void;
   onState?(state: ProxyState): void;
-  onLateConfirm?(callId: string): void;
+  onLateConfirm?(callId: string, result?: unknown): void;
 }
 
 let callSeq = 0;
@@ -249,6 +250,8 @@ export class SessionProxy {
     if (bytes.length < 1) return { state: 'not-sent', reason: 'empty' };
     if (bytes.length > PUT_LIMITS.maxBytes) return { state: 'not-sent', reason: 'too-big' };
     const uploadId = `u${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    // the name is shortened HERE to what the host accepts (bytes, not letters), so a long or CJK name uploads under a shorter one instead of being refused as malformed
+    name = clampUploadName(name);
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     const of = Math.ceil(bytes.length / PUT_LIMITS.chunkBytes);
     let last: SendResult | null = null;
@@ -284,6 +287,8 @@ export class SessionProxy {
       const timer = this.#c.clock.setTimeout(() => {
         this.#calls.delete(callId);
         this.#timedOut.add(callId);
+        // bounded: only the newest answers can still matter, so the oldest are let go
+        if (this.#timedOut.size > 200) this.#timedOut.delete(this.#timedOut.values().next().value as string);
         // no answer: the box keeps the text. The host may still have taken it; a late result clears the box (onLateConfirm).
         resolve({ state: 'not-sent', reason: 'no-answer', keepText: true, callId });
       }, this.#o.callTimeoutMs ?? 8000);
@@ -298,6 +303,7 @@ export class SessionProxy {
       else c.resolve({ state: 'not-sent', reason: r.refusal ?? 'refused', keepText: true, callId: r.callId });
       return;
     }
-    if (this.#timedOut.delete(r.callId) && r.ok) for (const l of [...this.#listeners]) l.onLateConfirm?.(r.callId);
+    // the late answer's own content rides along: a late "rejected" is NOT a delivery, and the listener decides from it
+    if (this.#timedOut.delete(r.callId) && r.ok) { let result: unknown = null; try { result = r.json === undefined ? null : JSON.parse(r.json); } catch { result = null; } for (const l of [...this.#listeners]) l.onLateConfirm?.(r.callId, result); }
   }
 }

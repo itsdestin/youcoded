@@ -20,6 +20,7 @@ import { randomBytes } from 'crypto';
 import type { LinkFrame } from '../link';
 import { realClock, type Timer, type WatchClock } from './clock';
 import { createHash } from 'crypto';
+import { clampUploadName } from '../../../shared/upload-name';
 import { checkPeerCall, PeerRegistry, PUT_LIMITS, type PeerContext } from './policy';
 import { enc, GROUP_WATCH, K, MAX_EVENT_JSON, MAX_SNAP_CHUNKS, MIN_WATCHER_PROTO, parseBody, SNAP_CHUNK_CHARS, WATCH_PROTO, type AskBody, type CallBody, type NoBody, type PutBody, type StopBody } from './wire';
 
@@ -217,7 +218,8 @@ export class SessionRouter {
     if (b.bootId !== this.bootId) return fail('host-restarted');
     if (b.afterBeat > this.#beat || this.#beat - b.afterBeat > MAX_BEAT_LAG) return fail('stale');
     const seenKey = `put:${key}:${b.index}`;
-    if (this.#seen.has(seenKey)) return fail('repeat');
+    // WHY answered, not failed: a duplicated piece (the link delivering twice) must not destroy an honest upload that is part-way; it is told 'repeat' and the upload carries on
+    if (this.#seen.has(seenKey)) return answer('repeat');
     this.#seen.set(seenKey, this.#beat);
     if (!this.#o.port.saveUpload) return fail('not-for-peers');
     let u = this.#uploads.get(key);
@@ -227,6 +229,9 @@ export class SessionRouter {
       if (mine >= PUT_LIMITS.maxPerPeer) return fail('too-many-uploads');
       const chunks = Math.ceil(b.total / PUT_LIMITS.chunkBytes);
       if (b.total < 1 || b.total > PUT_LIMITS.maxBytes || b.of !== chunks) return fail('too-big');
+      // an overall ceiling on what uploads in progress may hold (each is reserved at its declared size)
+      let held = 0; for (const x of this.#uploads.values()) held += x.total;
+      if (held + b.total > PUT_LIMITS.maxHeldBytes) return fail('busy');
       u = { from, version: b.version, name: b.name, of: b.of, total: b.total, sha256: b.sha256, next: 0, bytes: 0, parts: [], timer: null };
       this.#uploads.set(key, u);
     }
@@ -244,13 +249,9 @@ export class SessionRouter {
     const bytes = Buffer.concat(u.parts);
     if (bytes.length !== u.total || createHash('sha256').update(bytes).digest('hex') !== u.sha256) return answer('checksum');
     try {
-      const saved = await this.#o.port.saveUpload(this.#peers.context(from), b.version, sanitizeName(u.name), bytes);
+      const saved = await this.#o.port.saveUpload(this.#peers.context(from), b.version, clampUploadName(u.name), bytes);
       this.#o.port.note?.(this.#peers.context(from), b.version, 'attachment');
       answer(undefined, { path: saved.path });
     } catch (e) { this.log('upload-failed'); answer(refusalOf(e) ?? 'host-error'); }
   }
 }
-
-/** A file name that is only a name: no folders, no control characters, bounded (the host's own upload code cleans it again). */
-// eslint-disable-next-line no-control-regex
-const sanitizeName = (n: string): string => (n.replace(/[/\\\u0000-\u001f]/g, '_').slice(0, 200) || 'upload');

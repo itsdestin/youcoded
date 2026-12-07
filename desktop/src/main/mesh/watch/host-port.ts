@@ -4,7 +4,7 @@
 import type { HostSessionPort } from './router';
 import type { MeshHostApp } from './app-bridge';
 import type { PeerContext } from './policy';
-import { requireAttachmentsAllowed } from './attachment-paths';
+import { requireAttachmentsAllowed, requireMentionsAllowed } from './attachment-paths';
 
 export interface HostPortDeps {
   app: () => MeshHostApp | null;
@@ -56,13 +56,19 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
       const build: Record<string, () => Promise<unknown> | unknown> = {
         'session:queue-action': async () => {
           const action = p.action as Record<string, any>;
-          if (action.kind === 'enqueue') await requireAttachmentsAllowed(action.payload.attachments, roots(), s.app.attachmentDenied);
+          let out = action;
+          if (action.kind === 'enqueue') {
+            const pay = action.payload;
+            // the words' @-mentions and the attachments follow ONE rule; the RESOLVED attachment paths are what go on, not the peer's strings
+            await requireMentionsAllowed([pay.originalText, pay.displayContent], s.app.projectDir?.(id), roots(), s.app.attachmentDenied);
+            out = { ...action, payload: { ...pay, attachments: await requireAttachmentsAllowed(pay.attachments, roots(), s.app.attachmentDenied) } };
+          }
           // a checkout token names the chat: the host's id, never the peer's
-          return { sessionId: id, action: action.token ? { ...action, token: { ...action.token, sessionId: id } } : action };
+          return { sessionId: id, action: out.token ? { ...out, token: { ...out.token, sessionId: id } } : out };
         },
         'native:send': async () => {
-          await requireAttachmentsAllowed(p.attachments, roots(), s.app.attachmentDenied);
-          return { sessionId: id, text: p.text, attachments: p.attachments, sendId: p.sendId };
+          await requireMentionsAllowed([p.text], s.app.projectDir?.(id), roots(), s.app.attachmentDenied);
+          return { sessionId: id, text: p.text, attachments: await requireAttachmentsAllowed(p.attachments, roots(), s.app.attachmentDenied), sendId: p.sendId };
         },
         'native:interrupt': () => ({ sessionId: id }),
         'native:retry': () => ({ sessionId: id }),
