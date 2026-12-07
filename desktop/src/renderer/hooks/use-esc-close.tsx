@@ -47,6 +47,10 @@ type StoreListener = () => void;
 class EscStore {
   private stack: Closer[] = [];
   private listeners = new Set<StoreListener>();
+  /** When Back or Escape last closed something — so a closing can be told apart from navigating away. */
+  lastDismissAt = 0;
+  noteDismiss() { this.lastDismissAt = performance.now(); }
+  ids(): number[] { return this.stack.map((c) => c.id); }
 
   push(closer: Closer) {
     this.stack.push(closer);
@@ -135,6 +139,7 @@ export function EscCloseProvider({ children }: { children: React.ReactNode }): R
       if (!top) return;
       e.preventDefault();
       e.stopPropagation();
+      store.noteDismiss();
       store.handled(top);
       try {
         top.ref.current();
@@ -246,11 +251,52 @@ export function useDismissTop(): () => void {
     // or not (re-review C2); the spent rule is for Escape only.
     const top = store.top();
     if (!top) return;
+    store.noteDismiss();
     try {
       top.ref.current();
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('[useDismissTop] onClose threw:', err);
     }
+  }, [store]);
+}
+
+/**
+ * Back from a place opened out of a menu comes back to that menu (Destin, 2026-12-07: "back gestures
+ * dont go back properly, all return to chat"). The phone menu closes as it opens a place (Settings,
+ * Projects, Games, a page), so Back used to close the place and land on the chat.
+ *
+ * Call the returned function right before opening the place. It watches what the place adds to the
+ * stack: when those entries all leave because of Back or Escape, `reopen` runs. When the place adds
+ * nothing (a page is a view, not a popup), it adds its own entry, so Back still has somewhere to go.
+ * A place that closes any other way (the user tapped into a chat from it) forgets the way back.
+ */
+export function useBackReturn(): (reopen: () => void) => () => void {
+  const store = useContext(EscStoreContext);
+  return useCallback((reopen: () => void) => {
+    if (!store) return () => {};
+    const before = new Set(store.ids());
+    let added: number[] | null = null;
+    let ownId: number | null = null;
+    const done = () => { unsub(); if (ownId !== null) store.remove(ownId); };
+    const unsub = store.subscribe(() => {
+      if (!added) return;
+      const now = new Set(store.ids());
+      if (added.some((id) => now.has(id))) return;
+      const byBack = performance.now() - store.lastDismissAt < 600;
+      done();
+      if (byBack) reopen();
+    });
+    // Two frames: the place mounts and registers in the frame after it is opened.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      added = store.ids().filter((id) => !before.has(id));
+      if (added.length) return;
+      ownId = nextId++;
+      const ref = { current: () => { done(); reopen(); } };
+      added = [ownId];
+      store.push({ id: ownId, ref });
+    }));
+    // The caller forgets the way back (the menu reopened some other way).
+    return done;
   }, [store]);
 }

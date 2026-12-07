@@ -10,6 +10,7 @@ import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } fro
 import { Button, CloseButton, SectionLabel, TextInput } from '../ui';
 import { CARD_LEVEL_1 } from '../ui/cardLevels';
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
+import { useBackReturn } from '../../hooks/use-esc-close';
 import { formatRelativeTime } from '../../utils/format-time';
 
 // ── The search box's text ──────────────────────────────────────────────────
@@ -43,12 +44,17 @@ let closeMenu: (() => void) | null = null;
 let menuBox: HTMLElement | null = null;
 const LEAVE_MS = 220;
 /** Called by a place's tile: retitle, open the place beneath, fade the menu out, then close it. */
-function leaveMenuTo(label: string, open: () => void) {
+// WHY kept after the menu unmounts: Back from a place reopens the menu (useBackReturn), and by then
+// the menu, and its close function above, are gone.
+let reopenMenu: (() => void) | null = null;
+let forgetReturn: (() => void) | null = null;
+function leaveMenuTo(label: string, open: () => void, backReturn: (reopen: () => void) => () => void) {
   setTitle(label);
   // A tap during the fade must not open a second place.
   if (menuBox) menuBox.style.pointerEvents = 'none';
   // One frame for the new title to start fading in before the place's screen mounts beneath.
   requestAnimationFrame(() => {
+    forgetReturn = backReturn(() => reopenMenu?.());
     open();
     if (menuBox) { menuBox.style.transition = `opacity ${LEAVE_MS}ms var(--ease-out)`; menuBox.style.opacity = '0'; }
     window.setTimeout(() => closeMenu?.(), LEAVE_MS);
@@ -63,16 +69,19 @@ const ACTIONS_H = 74;
  *  size, so Dialog.css draws the same tapered line under it): the Title heading at left, the ✕ at
  *  right. D-2 round 5 (Destin: "is this header styling/font/etc consistent with other menus?").
  *  Search and New session no longer sit under it: they float over the foot of the list (below). */
-export function ScreenMenuTop({ onClose, onNew, formOpen = false }: { onClose: () => void; onNew?: () => void; formOpen?: boolean }) {
+export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { onClose: () => void; onReopen: () => void; onNew?: () => void; formOpen?: boolean }) {
   const q = useScreenMenuQuery();
   const t = useSyncExternalStore(subscribeTitle, () => title, () => HOME_TITLE);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     closeMenu = onClose;
+    reopenMenu = onReopen;
+    // The menu is open again (by Back or the ☰): the way back from the last place is spent.
+    forgetReturn?.(); forgetReturn = null;
     menuBox = ref.current?.closest('.session-menu') as HTMLElement | null;
     // A fresh search and title each time the menu opens.
     return () => { setQuery(''); setTitle(HOME_TITLE); closeMenu = null; menuBox = null; };
-  }, [onClose]);
+  }, [onClose, onReopen]);
   return (
     <>
       <div ref={ref} className="dialog-header flex items-center justify-between gap-2 shrink-0 min-h-12 px-3 py-2" style={{ order: -2 }}>
@@ -110,6 +119,7 @@ export interface PlaceTile { key: string; label: string; icon: React.ReactNode; 
  *  line above it is drawn by the session list (SessionStrip), as popups draw theirs. */
 export function ScreenMenuPlaces({ tiles }: { tiles: PlaceTile[] }) {
   const row = useRef<HTMLDivElement>(null);
+  const backReturn = useBackReturn();
   // Settings is the LAST tile (Destin: "setting should be at the righthand side"); with several
   // pinned pages it starts off-screen, so when it carries a warning the row opens scrolled to
   // its end and the dot is in view. Once per opening: it never moves under the reader's thumb.
@@ -126,7 +136,7 @@ export function ScreenMenuPlaces({ tiles }: { tiles: PlaceTile[] }) {
           <button
             key={t.key}
             type="button"
-            onClick={() => leaveMenuTo(t.label, t.onOpen)}
+            onClick={() => leaveMenuTo(t.label, t.onOpen, backReturn)}
             // CARD_LEVEL_1: the app's first-level card (glass fill + the shared card outline) — D-2
             // round 5 (Destin: "match our usual card styling … they're missing an outline?").
             // justify-start: the icon keeps its place whether the name takes one line or two.

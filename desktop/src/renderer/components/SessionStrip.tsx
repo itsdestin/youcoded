@@ -859,7 +859,20 @@ export default function SessionStrip({
     setShowNewForm(false);
   }, []);
   // WHY: Escape left the All Sessions menu open — only the arrow closed it (UX tester, 2026-09-26).
-  useEscClose(menuOpen, useCallback(() => { setMenuOpen(false); setShowNewForm(false); }, []));
+  // WHY the phone peels the form first (Destin, 2026-12-07: "back gestures dont go back properly"):
+  // on the full-screen menu the form is a step inside it, so Back returns to the list. The desktop
+  // dropdown keeps one Escape closing everything, as before.
+  const showNewFormRef = useRef(showNewForm);
+  showNewFormRef.current = showNewForm;
+  const phoneRef = useRef(phone);
+  phoneRef.current = phone;
+  useEscClose(menuOpen, useCallback(() => {
+    if (phoneRef.current && showNewFormRef.current) { setShowNewForm(false); return; }
+    setMenuOpen(false); setShowNewForm(false);
+  }, []));
+  // Stable, so the phone menu's head does not re-run its open/close effect on every render.
+  const closeMenuList = useCallback(() => setMenuOpen(false), []);
+  const reopenMenuList = useCallback(() => setMenuOpen(true), []);
 
   const handleCreate = useCallback(() => {
     // Native runtime carries a provider/model binding; a missing binding is
@@ -2349,7 +2362,7 @@ export default function SessionStrip({
         >
           <ScreenMark name="chat/sessions" />
           {shiftNavActive.current && <ScreenMark name="chat/switcher" />}
-          {phone && <ScreenMenuTop onClose={() => setMenuOpen(false)} onNew={openNewForm} formOpen={showNewForm} />}
+          {phone && <ScreenMenuTop onClose={closeMenuList} onReopen={reopenMenuList} onNew={openNewForm} formOpen={showNewForm} />}
           {/* Android only ever has one window, so the "in this window" scoping label is meaningless there */}
           {sessions.length > 0 && (!isAndroid() || phone) && (
             <>
