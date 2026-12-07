@@ -68,7 +68,10 @@ function Reader({ chat, onBack, onContinue }: { chat: PastChat; onBack: () => vo
       style={{ bottom: 'var(--kb-offset, 0px)' }}
     >
       <ScreenMark name="chat/past-chat" />
-      <div className="header-bar flex items-center gap-1 h-10 px-2 shrink-0 select-none">
+      {/* WHY its own solid bar, not the live `header-bar` class (first photograph, 2026-12-06): themes float and
+          tint that class, and with nothing behind it to blur the past messages read through the name. Same height
+          and type; the tapered line under it is the guide's one allowed divider. */}
+      <div className="relative z-10 flex items-center gap-1 h-10 px-2 shrink-0 select-none bg-canvas">
         <Tooltip text="Back to the menu" placement="bottom">
           <button
             type="button"
@@ -84,6 +87,7 @@ function Reader({ chat, onBack, onContinue }: { chat: PastChat; onBack: () => vo
           <span className="truncate text-3xs text-fg-muted">Past chat{folder ? ` · ${folder}` : ''}</span>
         </div>
       </div>
+      <div className="tapered-rule" />
       <div className="flex-1 min-h-0">
         <SessionPreviewPane
           provider={chat.provider === 'native' ? 'native' : 'claude'}
@@ -101,7 +105,7 @@ function Reader({ chat, onBack, onContinue }: { chat: PastChat; onBack: () => vo
             onChange={(e) => setText(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }}
             rows={1}
-            placeholder="Send a message to continue this chat"
+            placeholder="Send a message to continue"
             aria-label="Send a message to continue this chat"
             className="flex-1 min-w-0 resize-none bg-transparent outline-none text-sm text-fg leading-snug placeholder:text-fg-muted break-words"
             style={{ fontFamily: 'inherit' }}
