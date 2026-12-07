@@ -1042,6 +1042,10 @@ describe('models:* + engine:set-* channel parity (Plan C)', () => {
     ['models:settings', 'MODELS_SETTINGS'],
     ['models:set-settings', 'MODELS_SET_SETTINGS'],
     ['models:add-vision', 'MODELS_ADD_VISION'],
+    ['models:folders', 'MODELS_FOLDERS'],
+    ['models:add-folder', 'MODELS_ADD_FOLDER'],
+    ['models:remove-folder', 'MODELS_REMOVE_FOLDER'],
+    ['models:set-download-folder', 'MODELS_SET_DOWNLOAD_FOLDER'],
     ['endpoints:detect', 'ENDPOINTS_DETECT'],
   ];
   const pushChannels = ['models:download-progress'];
@@ -1106,9 +1110,12 @@ describe('models:* + engine:set-* channel parity (Plan C)', () => {
   // table entry (never refused: no desktopOnly, no remoteAllowed:false) unless it is listed here on purpose.
   it('a phone is served every request-response channel by the table', async () => {
     const { findChannel } = await import('../src/main/ipc/channel-table');
+    // Card #333: choosing a folder needs the computer's own chooser, so a phone is refused on purpose (it still
+    // reads the list through models:folders). Listed here so a NEW refusal has to be decided, not slip in.
+    const refusedOnPurpose = new Set(['models:add-folder', 'models:remove-folder', 'models:set-download-folder']);
     const notServed = channels.map(([ch]) => ch).filter((ch) => {
       const def = findChannel(ch);
-      return !def || def.desktopOnly || def.remoteAllowed === false;
+      return !def || def.desktopOnly || (def.remoteAllowed === false && !refusedOnPurpose.has(ch));
     });
     expect(notServed).toEqual([]);
     // WHY 120 s: the first import of the whole channel table is slow on a loaded machine (timed out at 30 s under load).

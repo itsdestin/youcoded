@@ -86,6 +86,14 @@ const NAME_RE = /^(.+?)[-.](UD-)?((?:(?:BF16|F16|F32)-)?(?:(?:I?Q\d+_[A-Z0-9_]+)
 // whole-token rule as `mtp`, so `smtp`, `drafty` or `eaglet` stay models.
 const AUX_BASENAME_RE = /(^|[-_.])(mmproj|(?:mtp|draft|drafter|dspark\d*|dflash\d*|eagle\d*)(?=[-_.]|$))/i;
 
+/** Is this file a helper (projector, MTP/draft/drafter/dspark/dflash/eagle) rather than a chat model?
+ *  WHY exported (card 333): the external-folder scan must never list a helper as a model, and
+ *  reuses THIS check instead of a second copy that could drift from the repo browser's. */
+export function isHelperGgufFile(fileNameOrPath: string): boolean {
+  const base = fileNameOrPath.split('/').pop() ?? fileNameOrPath;
+  return AUX_BASENAME_RE.test(base);
+}
+
 export function parseGgufName(fileName: string): ParsedGgufName | null {
   const base = fileName.split('/').pop() ?? fileName; // callers may pass repo-relative paths
   if (AUX_BASENAME_RE.test(base)) return null;        // projector / draft model — skip

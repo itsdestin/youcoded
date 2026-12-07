@@ -1,0 +1,164 @@
+// Settings → Local models → "Model folders" (card #333). The folders the app reads models from: its own
+// ("This computer") and any the user added, such as an external drive. One row per folder, then Add model
+// folder, then where new downloads go. The card only SHOWS and CHANGES THE LIST; it never copies or moves
+// a model, and Remove stops listing a folder without touching one file (the rules live in main:
+// engine/model-folders.ts and EngineManager).
+//
+// A phone (the Android app, or a browser reaching the computer) sees the rows but not the buttons: picking
+// a folder needs the computer's own chooser, and the host refuses those writes anyway (ipc/models.ts).
+import React, { useCallback, useEffect, useState } from 'react';
+import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Callout, ErrorState, Pill, SectionLabel, Select } from './ui';
+import type { ModelFolderInfo } from '../../shared/model-manager-types';
+import { plainMessage } from '../utils/ipc-error';
+import { getPlatform, isAndroid, isRemoteMode } from '../platform';
+
+// Several parts of the Local models screen read the folder list (this card, the Models card's notice, the
+// Installed list). A change made in one tells the others, so none shows a stale list.
+const listeners = new Set<() => void>();
+export function onModelFoldersChanged(cb: () => void): () => void {
+  listeners.add(cb);
+  return () => { listeners.delete(cb); };
+}
+function notifyModelFoldersChanged(): void { for (const l of [...listeners]) l(); }
+
+/** Can this screen change the folder list? Only the computer's own window can: a phone or a browser
+ *  cannot open the computer's folder chooser or reach a drive plugged into it. */
+export function canEditModelFolders(): boolean {
+  return !isAndroid() && !isRemoteMode() && getPlatform() !== 'browser';
+}
+
+export function useModelFolders() {
+  const [folders, setFolders] = useState<ModelFolderInfo[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const load = useCallback(async () => {
+    try { setFolders(await window.claude.models.folders()); setError(null); }
+    catch (e) { setError(plainMessage(e, 'The folder list did not come back.')); }
+  }, []);
+  useEffect(() => {
+    void load();
+    return onModelFoldersChanged(() => { void load(); });
+  }, [load]);
+  return { folders, error, reload: load, setFolders };
+}
+
+const countWords = (n: number) => `${n} ${n === 1 ? 'model' : 'models'}`;
+
+function FolderRow({ f, canEdit, busy, onRemove }: { f: ModelFolderInfo; canEdit: boolean; busy: boolean; onRemove: () => void }) {
+  return (
+    <div className={`${CARD_LEVEL_2} px-3 py-2 flex items-center gap-3`} data-testid="model-folder-row">
+      <div className="min-w-0 flex-1">
+        <p className="text-xs text-fg font-medium flex items-center gap-1.5">
+          <span className="truncate">{f.name}</span>
+          {f.isDownloadTarget && <Pill tone="info">Downloads go here</Pill>}
+          {!f.connected && <Pill tone="warning" dot>Not connected</Pill>}
+        </p>
+        <p className="text-3xs text-fg-muted truncate">{f.path} · {countWords(f.modelCount)}</p>
+      </div>
+      {/* Remove stops LISTING the folder - no file is touched, so no confirmation (approved). Never on
+          the app's own folder. */}
+      {canEdit && !f.builtIn && (
+        <Button variant="secondary" size="sm" className="shrink-0" onClick={onRemove} disabled={busy}
+          aria-label={`Remove ${f.name} from the list`}>Remove</Button>
+      )}
+    </div>
+  );
+}
+
+export function ModelFoldersCard() {
+  const { folders, error: loadError, reload, setFolders } = useModelFolders();
+  const canEdit = canEditModelFolders();
+  const [busy, setBusy] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [retry, setRetry] = useState<(() => void) | null>(null);
+
+  const run = useCallback(async (fn: () => Promise<ModelFolderInfo[] | null>, fallback: string) => {
+    setBusy(true);
+    setActionError(null);
+    try {
+      const next = await fn();
+      if (next) setFolders(next);
+      setRetry(null);
+      notifyModelFoldersChanged();
+    } catch (e) {
+      // The words come from main (it names the folder and the reason); never a guessed cause.
+      setActionError(plainMessage(e, fallback));
+      setRetry(() => () => { void run(fn, fallback); });
+    } finally { setBusy(false); }
+  }, [setFolders]);
+
+  const add = () => run(async () => {
+    const dir = await window.claude.dialog.openFolder();
+    return dir ? window.claude.models.addFolder(dir) : null;   // cancelled = nothing happens
+  }, 'The folder could not be added.');
+
+  if (!folders && !loadError) return null;
+  const list = folders ?? [];
+  const target = list.find((f) => f.isDownloadTarget);
+
+  return (
+    <div className={`${CARD_LEVEL_1} px-3 py-2.5`} data-testid="model-folders-card">
+      <p className="text-xs text-fg font-medium mb-2.5">Model folders</p>
+      {loadError && !folders && (
+        <ErrorState mode="recoverable" variant="inline" message={loadError} onRetry={() => void reload()} />
+      )}
+      <div className="space-y-1.5">
+        {list.map((f) => (
+          <FolderRow key={f.path} f={f} canEdit={canEdit} busy={busy}
+            onRemove={() => void run(() => window.claude.models.removeFolder(f.path), 'The folder could not be removed.')} />
+        ))}
+      </div>
+      {canEdit && (
+        <>
+          <Button variant="secondary" size="sm" className="mt-2.5 w-full" onClick={() => void add()} disabled={busy}>
+            Add model folder
+          </Button>
+          <div className="mt-3 space-y-1.5">
+            <SectionLabel>Default download location</SectionLabel>
+            <Select size="sm" className="w-full" aria-label="Default download location" disabled={busy}
+              value={target?.path ?? list[0]?.path ?? ''}
+              options={list.map((f) => ({ value: f.path, label: f.connected ? f.name : `${f.name} (not connected)` }))}
+              onChange={(path) => {
+                const chosen = list.find((f) => f.path === path);
+                void run(() => window.claude.models.setDownloadFolder(chosen && !chosen.builtIn ? chosen.path : null), 'The download location could not be changed.');
+              }} />
+          </div>
+        </>
+      )}
+      {actionError && (
+        <ErrorState mode="recoverable" variant="inline" className="mt-2" message={actionError} onRetry={retry ?? (() => void reload())} />
+      )}
+    </div>
+  );
+}
+
+/** Above the Models card: when the folder downloads go to is a drive that is not plugged in, say so BY
+ *  NAME and offer another folder (approved: "Download shows a notice naming the drive, with a way to choose
+ *  another folder"). Nothing is shown while the target is connected. A phone sees the notice, not the choice. */
+export function DownloadFolderNotice() {
+  const { folders, setFolders } = useModelFolders();
+  const [error, setError] = useState<string | null>(null);
+  const target = folders?.find((f) => f.isDownloadTarget);
+  if (!folders || !target || target.connected) return null;
+  const canEdit = canEditModelFolders();
+  const others = folders.filter((f) => f.connected);
+  return (
+    <Callout tone="warning" title={`${target.name} isn't connected`} className="mb-2">
+      Downloads can&rsquo;t go there until it is plugged in.
+      {canEdit && others.length > 0 && (
+        <div className="mt-2 space-y-1.5">
+          <SectionLabel>Download to</SectionLabel>
+          <Select size="sm" className="w-full" aria-label="Choose another download folder" value="" placeholder="Choose another folder"
+            options={others.map((f) => ({ value: f.path, label: f.name }))}
+            onChange={(path) => {
+              const chosen = others.find((f) => f.path === path);
+              setError(null);
+              window.claude.models.setDownloadFolder(chosen && !chosen.builtIn ? chosen.path : null)
+                .then((next) => { setFolders(next); notifyModelFoldersChanged(); })
+                .catch((e: unknown) => setError(plainMessage(e, 'The download location could not be changed.')));
+            }} />
+        </div>
+      )}
+      {error && <div className="mt-1.5">{error}</div>}
+    </Callout>
+  );
+}

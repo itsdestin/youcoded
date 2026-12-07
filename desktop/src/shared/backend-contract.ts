@@ -695,6 +695,12 @@ export const IPC = {
   // folder of its own — invoke(modelId) -> { downloadId }. Progress arrives on
   // the ordinary models:download-progress stream.
   MODELS_ADD_VISION: 'models:add-vision',
+  // Model folders outside the app's own (card #333). `models:folders` is a read (a phone sees it);
+  // the three writes are the computer's alone - a phone cannot reach a drive plugged into it.
+  MODELS_FOLDERS: 'models:folders',
+  MODELS_ADD_FOLDER: 'models:add-folder',
+  MODELS_REMOVE_FOLDER: 'models:remove-folder',
+  MODELS_SET_DOWNLOAD_FOLDER: 'models:set-download-folder',
   ENDPOINTS_DETECT: 'endpoints:detect',
   // ---- Model memory lifecycle (2026-07-14): per-model residency + guards ----
   ENGINE_MODELS: 'engine:models',                 // invoke → EngineModel[] with live state
@@ -1614,6 +1620,14 @@ interface ClaudeApi {
     ) => Promise<import('./model-manager-types').StoredModelSettings>;
     /** Fetch the vision projector for a model already on disk and move both into a folder (S-3). */
     addVision: (modelId: string) => Promise<{ downloadId: string }>;
+    /** Card #333: the folders models are read from, own folder first. */
+    folders: () => Promise<import('./model-manager-types').ModelFolderInfo[]>;
+    /** Computer only: list an extra folder (nothing is copied or moved). */
+    addFolder: (path: string) => Promise<import('./model-manager-types').ModelFolderInfo[]>;
+    /** Computer only: stop listing a folder (no file is touched). */
+    removeFolder: (path: string) => Promise<import('./model-manager-types').ModelFolderInfo[]>;
+    /** Computer only: where new downloads go; null = the app's own folder. */
+    setDownloadFolder: (path: string | null) => Promise<import('./model-manager-types').ModelFolderInfo[]>;
   };
   // Platform integration for hardware back button (Android). On desktop,
   // both methods are no-op stubs (preload.ts). On Android, notifyStackState

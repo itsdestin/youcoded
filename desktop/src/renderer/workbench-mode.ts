@@ -202,12 +202,3 @@ export function workbenchNetworkOffline(): boolean {
   if (!isWorkbenchMode()) return false;
   return new URLSearchParams(location.search).get('network') === 'offline';
 }
-
-
-/** Card #333 design stage: which drawn layout of the external-drive screens to show in place on
- *  Settings → Local models (`?edm=card`, …). `null` outside the workbench and the photo-only build,
- *  so the shipped screen never changes. Remove once a design is picked and built. */
-export function workbenchExternalDriveDesign(): string | null {
-  if (!isWorkbenchMode()) return null;
-  return new URLSearchParams(location.search).get('edm');
-}

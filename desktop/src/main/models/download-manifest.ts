@@ -175,6 +175,23 @@ export function readManifest(cacheDir: string, firstFileBasename: string): Downl
   } catch {
     return null;
   }
+  return validateManifest(raw);
+}
+
+/** readManifest without blocking the main thread. WHY (card #333): the external-folder scan reads the
+ *  manifests of models on a possibly slow drive, and a sync read there would stall every window. Same
+ *  validation, one function (validateManifest), so the two can never disagree. */
+export async function readManifestAsync(dir: string, firstFileBasename: string): Promise<DownloadManifest | null> {
+  let raw: any;
+  try {
+    raw = JSON.parse(await fs.promises.readFile(manifestPathFor(dir, firstFileBasename), 'utf8'));
+  } catch {
+    return null;
+  }
+  return validateManifest(raw);
+}
+
+function validateManifest(raw: any): DownloadManifest | null {
   if (raw?.v !== 1) return null;
   // null is a REAL, wanted value: §E3's backfill records "I looked this model's
   // repo up on Hugging Face and found nothing" as `repo: null`, so the lookup

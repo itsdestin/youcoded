@@ -8,7 +8,7 @@ import * as path from 'path';
 import { NativeHome } from '../native-home';
 import { EngineManager } from '../engine/engine-manager';
 import { readEngineConfig, modelSettingsFor } from '../engine/engine-config';
-import { readManifest, isManifestComplete, downloadDirFor, installedDirFor } from './download-manifest';
+import { readManifest, readManifestAsync, isManifestComplete, downloadDirFor, installedDirFor } from './download-manifest';
 import { CuratedCatalog } from './curated-catalog';
 import { HfClient, hfResolveUrl } from './hf-client';
 import { ModelDownloader } from './model-downloader';
@@ -23,9 +23,10 @@ import {
 } from './gguf-header';
 import { detectGpu } from './gpu-detector';
 import { scanLocalDownloads } from '../engine/cache-scan';
+import { isDirectory } from '../engine/model-folders';
 import type { EngineModel } from '../../shared/engine-types';
 import type {
-  CuratedModel, DownloadProgress, FitEstimate, HFSearchHit, QuantOption,
+  CuratedModel, DownloadProgress, FitEstimate, HFSearchHit, QuantOption, ModelFolderInfo,
 } from '../../shared/model-manager-types';
 
 /** The memory warning this model's user already dismissed, if any (§D4). Read
@@ -48,7 +49,11 @@ function dismissedWarning(modelsSection: unknown, modelId: string): { contextLen
 export class ModelManager extends EventEmitter {
   private curated: CuratedCatalog;
   private hf: HfClient;
-  private downloader: ModelDownloader | null = null; // rebuilt if cacheDir changes
+  // One downloader per destination folder (card #333: a download can target an added folder). Each keeps its
+  // own list of running downloads, so cancel() asks all of them (ids are unique across them).
+  private downloaders = new Map<string, ModelDownloader>();
+  /** Where each running download is writing - what keeps a folder from being removed under it. */
+  private downloadDirs = new Map<string, string>();
 
   private headers: GgufHeaderCache;
 
@@ -86,13 +91,10 @@ export class ModelManager extends EventEmitter {
 
   private cacheDir(): string { return readEngineConfig(this.home).cacheDir; }
 
-  private getDownloader(): ModelDownloader {
-    // cacheDir can change (Plan C panel shows it; later phases may make it
-    // editable) — cheap to rebuild per call chain when it does.
-    if (!this.downloader || (this.downloader as any).cacheDir !== this.cacheDir()) {
-      this.downloader = new ModelDownloader(this.cacheDir(), this.opts.fetchImpl);
-    }
-    return this.downloader;
+  private getDownloader(dir: string): ModelDownloader {
+    let dl = this.downloaders.get(dir);
+    if (!dl) { dl = new ModelDownloader(dir, this.opts.fetchImpl); this.downloaders.set(dir, dl); }
+    return dl;
   }
 
   // Detected VRAM, cached once (undefined = not yet probed). Injected value in
@@ -154,6 +156,8 @@ export class ModelManager extends EventEmitter {
     for (const d of scanLocalDownloads(this.cacheDir())) {
       if (d.visionBytes > 0) out.set(d.modelId, d.visionBytes);
     }
+    // Models in added folders: their paired projector weighs in too (from the in-memory index).
+    for (const [id, bytes] of this.engine.externalVisionBytes()) out.set(id, bytes);
     return out;
   }
 
@@ -192,9 +196,11 @@ export class ModelManager extends EventEmitter {
     // flat path is not where the file is. Reading the wrong path is silent —
     // the catch below turns it into "header unknown" and every such model's
     // context memory would quietly become an upper-bound guess.
-    const filePath = path.join(installedDirFor(this.cacheDir(), modelId), `${modelId}.gguf`);
+    // A model in an added folder: the index knows where it is (async stat below - the drive may be slow).
+    const filePath = this.engine.modelFileInfo(modelId)?.path
+      ?? path.join(installedDirFor(this.cacheDir(), modelId), `${modelId}.gguf`);
     try {
-      const stamp = localHeaderStamp(fs.statSync(filePath).mtimeMs);
+      const stamp = localHeaderStamp((await fs.promises.stat(filePath)).mtimeMs);
       const cached = this.headers.get(`local:${filePath}`, stamp);
       if (cached) return cached;
       const header = await readLocalGgufHeader(filePath);
@@ -352,11 +358,12 @@ export class ModelManager extends EventEmitter {
    *  ancestor when the cache dir doesn't exist yet (Amendment 2026-07-14 J — the
    *  old code skipped the guard entirely on a fresh cache dir). null = couldn't
    *  determine (guard skipped). */
-  private freeBytesNear(dir: string): number | null {
+  private async freeBytesNear(dir: string): Promise<number | null> {
     if (this.opts.freeDiskBytes !== undefined) return this.opts.freeDiskBytes;
     let d = dir;
     for (let i = 0; i < 40; i++) {
-      try { const s = fs.statfsSync(d); return s.bavail * s.bsize; } catch { /* try parent */ }
+      // Async (card #333): the folder may be on a slow external drive, and this is a click path.
+      try { const s = await fs.promises.statfs(d); return s.bavail * s.bsize; } catch { /* try parent */ }
       const parent = path.dirname(d);
       if (parent === d) break;
       d = parent;
@@ -367,26 +374,43 @@ export class ModelManager extends EventEmitter {
   // Remaining bytes of in-flight downloads (K5): the disk guard reserves them so
   // two large downloads can't each pass against the same free space and then
   // collectively overflow the disk.
-  private inflight = new Map<string, { total: number; received: number }>();
-  private reservedBytes(): number {
+  private inflight = new Map<string, { total: number; received: number; dir: string }>();
+  /** The storage device holding `dir` (nearest existing ancestor). */
+  private async deviceOf(dir: string): Promise<number | null> {
+    let d = dir;
+    for (let i = 0; i < 40; i++) {
+      try { return (await fs.promises.stat(d)).dev; } catch { /* try parent */ }
+      const parent = path.dirname(d);
+      if (parent === d) break;
+      d = parent;
+    }
+    return null;
+  }
+  /** Bytes still to arrive from downloads writing to the SAME device as `dir`. WHY per device (card #333):
+   *  a 60 GB download to an external drive must not make the computer's own disk look full, nor the reverse. */
+  private async reservedBytes(dir: string): Promise<number> {
+    const mine = await this.deviceOf(dir);
     let sum = 0;
-    for (const d of this.inflight.values()) sum += Math.max(0, d.total - d.received);
+    for (const d of this.inflight.values()) {
+      if (mine !== null && (await this.deviceOf(d.dir)) !== mine) continue;
+      sum += Math.max(0, d.total - d.received);
+    }
     return sum;
   }
 
   /** Bytes of THIS download's file set already on disk — published parts plus
    *  the .partial. Feeds the disk guard so a resume is judged on what is left. */
-  private bytesOnDiskFor(quant: QuantOption): number {
+  private async bytesOnDiskFor(quant: QuantOption, targetDir: string): Promise<number> {
     // The download's OWN directory — a vision model's is its folder, and
     // charging a resume the full size because we looked in the wrong place is
     // the 2026-08-26 "delete the partial to make room" trap all over again.
-    const dir = downloadDirFor(this.cacheDir(), quant);
+    const dir = downloadDirFor(targetDir, quant);
     let sum = 0;
     const paths = quant.visionFile ? [...quant.files, quant.visionFile.path] : quant.files;
     for (const filePath of paths) {
       const base = path.basename(filePath);
       for (const candidate of [base, `${base}.partial`]) {
-        try { sum += fs.statSync(path.join(dir, candidate)).size; } catch { /* absent */ }
+        try { sum += (await fs.promises.stat(path.join(dir, candidate))).size; } catch { /* absent */ }
       }
     }
     return sum;
@@ -394,8 +418,33 @@ export class ModelManager extends EventEmitter {
 
   /** Disk guard (reserving in-flight downloads and crediting bytes already
    *  fetched), then start; progress fans out on 'download-progress'. */
-  async download(repo: string, quant: QuantOption): Promise<{ downloadId: string }> {
-    const free = this.freeBytesNear(this.cacheDir());
+  async download(repo: string, quant: QuantOption, targetDir?: string): Promise<{ downloadId: string }> {
+    // `targetDir` undefined = the folder the user chose for downloads (This computer until changed). Resume
+    // and Add vision pass the folder the model is ALREADY in, so a half-finished file is never abandoned.
+    const chosen = this.engine.downloadTarget();
+    const target = targetDir ?? chosen.dir;
+    const own = this.cacheDir();
+    const firstId = path.basename(quant.files[0]).replace(/\.gguf$/i, '');
+    if (target !== own) {
+      // The drive may be unplugged. Said plainly, naming it - nothing is invented about why.
+      const name = target === chosen.dir ? chosen.name : path.basename(target);
+      if (!(await isDirectory(target))) {
+        throw new Error(`The folder "${name}" isn't connected. Plug it in, or choose another download folder.`);
+      }
+      // A vision model gets a folder of its own beside its projector; made here, asynchronously, so the
+      // downloader's own synchronous steps find the drive awake and the folder there.
+      if (quant.visionFile) await fs.promises.mkdir(path.join(target, firstId)).catch((e: any) => { if (e?.code !== 'EEXIST') throw e; });
+    }
+    // The same model must not be installed twice under one name: only the first folder's copy would ever
+    // be listed or deletable, and the second would sit on the drive unseen.
+    const holder = this.engine.externalHolderOf(firstId);
+    if (holder && holder.path !== target) {
+      throw new Error(`${firstId} is already installed in ${holder.name}. Delete it there first, or download to that folder.`);
+    }
+    if (target !== own && await fs.promises.stat(path.join(own, `${firstId}.gguf`)).then(() => true, () => false)) {
+      throw new Error(`${firstId} is already installed on This computer. Delete it there first, or download to that folder.`);
+    }
+    const free = await this.freeBytesNear(target);
     if (free != null) {
       const refusal = checkDiskSpace(
         // The projector is fetched by the SAME job, so the guard has to reserve
@@ -405,24 +454,39 @@ export class ModelManager extends EventEmitter {
         // Qwen2.5-Omni. A user with just enough space passed the check and then
         // ran out mid-download (design §E2, T15 handoff 2).
         quant.totalSizeBytes + (quant.visionFile?.size ?? 0),
-        Math.max(0, free - this.reservedBytes()),
-        this.bytesOnDiskFor(quant),
+        Math.max(0, free - await this.reservedBytes(target)),
+        await this.bytesOnDiskFor(quant, target),
       );
       if (refusal) throw new Error(refusal);
     }
-    const dl = this.getDownloader();
+    const dl = this.getDownloader(target);
     const downloadId = dl.start(repo, quant, (p: DownloadProgress) => {
-      this.inflight.set(downloadId, { total: p.totalBytes, received: p.receivedBytes });
+      this.inflight.set(downloadId, { total: p.totalBytes, received: p.receivedBytes, dir: target });
       this.emit('download-progress', p);
     });
+    this.downloadDirs.set(downloadId, target);
     // Outcome is delivered via progress events; swallow the rejection here so an
     // error can't become an unhandled rejection in main (the UI reads the
     // 'error' progress event). Clear the reservation once the download settles.
-    void dl.wait(downloadId).catch(() => {}).finally(() => this.inflight.delete(downloadId));
+    void dl.wait(downloadId).catch(() => {}).finally(() => { this.inflight.delete(downloadId); this.downloadDirs.delete(downloadId); });
     return { downloadId };
   }
 
-  cancel(downloadId: string): void { this.getDownloader().cancel(downloadId); }
+  cancel(downloadId: string): void { for (const dl of this.downloaders.values()) dl.cancel(downloadId); }
+
+  // ---- model folders (card #333) - thin: the rules live in EngineManager / model-folders.ts -------
+
+  modelFolders(): Promise<ModelFolderInfo[]> { return this.engine.modelFolders(); }
+  addFolder(folderPath: string): Promise<ModelFolderInfo[]> { return this.engine.addModelFolder(folderPath); }
+  setDownloadFolder(folderPath: string | null): Promise<ModelFolderInfo[]> { return this.engine.setDownloadFolder(folderPath); }
+  /** Refused while a download is writing into the folder: its half-finished file would be stranded where
+   *  no scan looks. */
+  async removeFolder(folderPath: string): Promise<ModelFolderInfo[]> {
+    if ([...this.downloadDirs.values()].some((d) => d === folderPath || d.startsWith(folderPath + path.sep))) {
+      throw new Error('A download is writing into that folder. Cancel it or wait for it to finish, then remove the folder.');
+    }
+    return this.engine.removeModelFolder(folderPath);
+  }
 
   /** `models:add-vision` (design §E4): fetch the vision projector for a model
    *  that is already installed without one. When the model is still flat it is
@@ -444,7 +508,8 @@ export class ModelManager extends EventEmitter {
         modelState: (id) => this.engine.routerModelState(id),
         refreshModels: () => this.engine.refreshModels(),
       },
-      (repo, quant) => this.download(repo, quant),
+      // The app's own folder, always: "Add vision" is the move-into-a-folder repair, which only exists there.
+      (repo, quant) => this.download(repo, quant, this.cacheDir()),
       this.opts.addVisionTiming ?? {},
     );
   }
@@ -454,7 +519,11 @@ export class ModelManager extends EventEmitter {
    *  network itself. The downloader skips published parts and Range-continues
    *  the .partial, so this is the original download(repo, quant) call replayed. */
   async resume(modelId: string): Promise<{ downloadId: string }> {
-    const manifest = readManifest(installedDirFor(this.cacheDir(), modelId), `${modelId}.gguf`);
+    // The folder the half-finished file is IN, which is not necessarily the download folder now chosen.
+    const ext = this.engine.modelDirOf(modelId);
+    const manifest = ext
+      ? await readManifestAsync(ext.dir, `${modelId}.gguf`)
+      : readManifest(installedDirFor(this.cacheDir(), modelId), `${modelId}.gguf`);
     // A null repo is the same situation as no manifest at all: the record
     // exists, but it says "we never found out where this came from".
     if (!manifest || manifest.repo === null) {
@@ -485,6 +554,6 @@ export class ModelManager extends EventEmitter {
       ...(manifest.visionFile
         ? { visionFile: manifest.visionFile, visionBytes: manifest.visionFile.size }
         : {}),
-    });
+    }, ext ? ext.folderPath : this.cacheDir());
   }
 }

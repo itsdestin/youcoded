@@ -31,7 +31,7 @@ import type { EngineModel, EngineModelState, EngineRunState } from '../../shared
 import type { ModelSettings } from '../../shared/model-manager-types';
 import { scanGgufCache, scanGgufCacheAsync } from './cache-scan';
 import { isFollowerPart } from '../../shared/gguf-split';
-import { renderPresetFile, writePresetFile } from './model-presets';
+import { renderPresetFile, writePresetFile, type ExternalPresetModel } from './model-presets';
 import { openEngineLog, type EngineLog } from './engine-log';
 import { slotField } from './slot-pins';
 
@@ -50,6 +50,9 @@ export interface EngineSpawnConfig {
   /** `engine.models` — the per-model sections of the preset file. Keyed by model
    *  id, which is a FILENAME, so it is only ever read with an own-property check. */
   models?: Readonly<Record<string, Partial<ModelSettings>>> | null;
+  /** Models in folders the user added (card #333) - connected ones only, deduped, read from the owner's
+   *  in-memory index so this never touches a drive. Each becomes a preset section with its absolute path. */
+  externalModels?: readonly ExternalPresetModel[];
 }
 
 export interface EngineSupervisorOpts {
@@ -93,6 +96,9 @@ export interface EngineSupervisorOpts {
    *  scanGgufCacheAsync. WHY: that scan is real async I/O now, which fake-timer
    *  cadence tests cannot step through deterministically. */
   scanCacheImpl?: (cacheDir: string) => Promise<EngineModel[]>;
+  /** Complete models in folders the user added (card #333), from the owner's in-memory index - NEVER a
+   *  drive read, because listModels runs on the 10 s model poll. Unioned in beside the cache scan. */
+  externalModels?: () => readonly EngineModel[];
 }
 
 /** The two async reads the loading progress bar needs from /proc. */
@@ -851,6 +857,9 @@ export class EngineSupervisor extends EventEmitter {
         settings: cfg.models ?? null,
         mtpModelIds: new Set(cfg.mtpModelIds ?? []),
         speculative: cfg.speed?.speculative !== false,
+        // WHY filtered by omitModelId too: the retry-without-the-bad-section path drops ONE id, and an
+        // external model's section can be the one the engine refused.
+        externalModels: (cfg.externalModels ?? []).filter((m) => m.id !== omitModelId),
       });
       write(filePath, contents);
       // Read back before betting the engine's startup on it. Deliberately NOT a
@@ -1139,7 +1148,14 @@ export class EngineSupervisor extends EventEmitter {
     // WHY the async scan: this runs on the model poll (every 10 s, every 400 ms
     // while a model loads); the sync scan stat'ed the cache folder on the main
     // thread each time. Same scan, same result — see scanLocalDownloadsAsync.
-    const scan = this.opts.scanCacheImpl ?? scanGgufCacheAsync;
+    const scanOwn = this.opts.scanCacheImpl ?? scanGgufCacheAsync;
+    // WHY merged here: an added folder's models are not in the app's cache dir, so the plain scan never
+    // finds them. The index is in memory, so this adds no I/O to the poll. The app's own ids win a clash.
+    const scan = async (dir: string): Promise<EngineModel[]> => {
+      const own = await scanOwn(dir);
+      const ownIds = new Set(own.map((m) => m.id));
+      return [...own, ...(this.opts.externalModels?.() ?? []).filter((m) => !ownIds.has(m.id))];
+    };
     if (this.state !== 'running') return await scan(this.cacheDir());
     try {
       const res = await this.authedFetch(`${this.rootUrl()}/models`, { method: 'GET' });

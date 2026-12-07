@@ -17,7 +17,7 @@ import { ENGINE_VERSION, pickAsset, defaultBackend } from './engine-pin';
 import type { EngineAsset } from './engine-pin';
 import {
   readEngineConfig, updateEngineConfig, updateEngineSpeed, removeModelSettings,
-  updateModelSettings, modelSettingsFor,
+  updateModelSettings, modelSettingsFor, updateModelFolders,
 } from './engine-config';
 import type { ModelSettingsPatch } from './engine-config';
 import {
@@ -31,9 +31,14 @@ import { contextLengthFor } from '../models/fit-estimator';
 import { readManifest, removeManifest, markManifestComplete, isManifestComplete, installedDirFor } from '../models/download-manifest';
 import { GgufHeaderCache, readLocalGgufHeader, localHeaderStamp } from '../models/gguf-header';
 import { MtpFallback } from './mtp-fallback';
+import {
+  ModelFolderIndex, resolveFolders, toInstalledRow, driveNameFor, folderRefusal,
+  type ExternalModel, type ResolvedFolder,
+} from './model-folders';
+import * as os from 'os';
 import { ManifestBackfill, defaultBackfillLookups, isStaleBackfillMiss } from '../models/manifest-backfill';
 import type { BackfillCandidate, BackfillLookups } from '../models/manifest-backfill';
-import { scanGgufCache, scanLocalDownloads, isComplete, visionModelIdsOnDisk } from './cache-scan';
+import { scanGgufCache, scanLocalDownloads, scanLocalDownloadsAsync, isComplete, visionModelIdsOnDisk } from './cache-scan';
 import { parseGgufName, quantDescription } from '../models/quant-parser';
 import { stripSplitSuffix } from '../../shared/gguf-split';
 import { detectGpu, backendOptions, gpuDeviceName } from '../models/gpu-detector';
@@ -46,7 +51,7 @@ import type {
 } from '../../shared/engine-types';
 import type { CatalogModel } from '../../shared/provider-types';
 import type {
-  InstalledLocalModel, ModelSettingsWrite, StoredModelSettings,
+  InstalledLocalModel, ModelSettingsWrite, StoredModelSettings, ModelFolderInfo,
 } from '../../shared/model-manager-types';
 
 /** What ProviderRegistry's local-engine branch consumes (replaces Plan A's
@@ -417,9 +422,12 @@ export class EngineManager extends EventEmitter {
        *  Face answers. The default reaches the real network, which is why every
        *  suite that plants a complete model on disk has to replace it. */
       backfillLookups?: BackfillLookups;
+      /** Test seam (card #333): the added-folders index, so a suite can plant folders without a real drive. */
+      folderIndex?: ModelFolderIndex;
     } = {}
   ) {
     super();
+    this.folderIndex = opts.folderIndex ?? new ModelFolderIndex();
     this.loadTimes = new LoadTimes(path.join(path.dirname(presetFilePath(home.root)), 'load-times.json'));
     // The third argument matters: acquisition fills in the device list of an
     // engine installed before that list existed, in the background, because
@@ -430,6 +438,151 @@ export class EngineManager extends EventEmitter {
     this.acquisition = new EngineAcquisition(
       path.join(userDataDir, 'engine'), opts.fetchImpl, () => this.emit('status-changed'),
     );
+  }
+
+  // ---- model folders outside the app's own (card #333) ---------------------------------------------
+  //
+  // The index is IN MEMORY. Everything on a hot path (the preset writer, the supervisor's 10 s model poll,
+  // spawnConfig) reads it synchronously and never touches a drive; only refreshFolders() does, and it is
+  // single-flight, per-folder time-boxed (model-folders.ts) and capped here for whoever waits on it.
+  private readonly folderIndex: ModelFolderIndex;
+  /** The external sections the preset file on disk was last written with - ensureServable rewrites it only
+   *  when this differs from what the index says now (a send must not rewrite the file every time). */
+  private writtenExternalSig = '';
+
+  /** Re-scan the added folders, waiting at most `capMs`; after that the caller carries on with what the
+   *  index last knew (a slow or hung drive must never hold up Settings, an engine start or a send). */
+  private async refreshFolders(capMs: number): Promise<void> {
+    const paths = readEngineConfig(this.home).modelFolders.map((f) => f.path);
+    if (paths.length === 0) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([this.folderIndex.refresh(paths), new Promise<void>((r) => { timer = setTimeout(r, capMs); })]);
+    } finally { if (timer) clearTimeout(timer); }
+  }
+
+  /** The added folders as resolved from the index, deduped ("first folder wins"). `ownIds` is whatever the
+   *  caller already knows of the app's own models; the preset writer skips a clash itself, so [] is fine there. */
+  private resolvedFolders(ownIds: Iterable<string> = []): ResolvedFolder[] {
+    return resolveFolders(ownIds, readEngineConfig(this.home).modelFolders, this.folderIndex);
+  }
+
+  /** Complete, servable models in connected added folders: what gets a preset section. Incomplete sets never
+   *  do (a section for a half-downloaded file is a ghost row that cannot load). */
+  private externalPresetModels(): { id: string; path: string; mmproj: string | null }[] {
+    return this.resolvedFolders().flatMap((f) => f.models.filter((m) => m.complete)
+      .map((m) => ({ id: m.id, path: m.firstPath, mmproj: m.projectorPath })));
+  }
+
+  private externalEngineModels(): EngineModel[] {
+    return this.resolvedFolders().flatMap((f) => f.models.filter((m) => m.complete)
+      .map((m) => ({ id: m.id, sizeBytes: m.bytesPublished, loaded: false, state: 'unloaded' as const })));
+  }
+
+  /** A model in an added folder, by id (connected folders only). */
+  private findExternal(id: string): { model: ExternalModel; folder: ResolvedFolder } | null {
+    for (const folder of this.resolvedFolders()) {
+      const model = folder.models.find((m) => m.id === id);
+      if (model) return { model, folder };
+    }
+    return null;
+  }
+
+  /** Where an installed model's weights live and what its vision file weighs: the app's own folder's answer
+   *  is the caller's; this answers for a model in an added folder, or null. Async-free on purpose (memory). */
+  modelFileInfo(id: string): { path: string; visionBytes: number } | null {
+    const hit = this.findExternal(id);
+    return hit ? { path: hit.model.firstPath, visionBytes: hit.model.visionBytes } : null;
+  }
+
+  /** Where a model in an added folder lives: its own directory (where its manifest is) and the added folder
+   *  it belongs to (where a resumed download must write). null = not in an added folder. */
+  modelDirOf(id: string): { dir: string; folderPath: string } | null {
+    const hit = this.findExternal(id);
+    return hit ? { dir: hit.model.dir, folderPath: hit.folder.path } : null;
+  }
+
+  /** Vision-file bytes per model id, for models in added folders (memory-check input). */
+  externalVisionBytes(): Map<string, number> {
+    const out = new Map<string, number>();
+    for (const f of this.resolvedFolders()) for (const m of f.models) if (m.visionBytes > 0) out.set(m.id, m.visionBytes);
+    return out;
+  }
+
+  /** The folder that holds `id` in ANY added folder, connected or not - for "already installed elsewhere". */
+  externalHolderOf(id: string): { name: string; path: string } | null {
+    for (const f of this.resolvedFolders()) {
+      if (f.models.some((m) => m.id === id) || f.away.some((r) => r.id === id)) return { name: f.name, path: f.path };
+    }
+    return null;
+  }
+
+  /** Where "Download" puts a new model right now. `dir` is the app's own folder unless the user chose an
+   *  added one; `connected` is the INDEX's last answer (the caller checks the disk itself before writing). */
+  downloadTarget(): { dir: string; name: string; builtIn: boolean; connected: boolean } {
+    const cfg = readEngineConfig(this.home);
+    const f = cfg.downloadFolder ? cfg.modelFolders.find((x) => x.path === cfg.downloadFolder) : undefined;
+    if (!f) return { dir: cfg.cacheDir, name: 'This computer', builtIn: true, connected: true };
+    return { dir: f.path, name: f.name, builtIn: false, connected: this.folderIndex.get(f.path)?.connected === true };
+  }
+
+  /** The "Model folders" card's list: the app's own folder first, then the added ones in the order added. */
+  async modelFolders(): Promise<ModelFolderInfo[]> {
+    const cfg = readEngineConfig(this.home);
+    await this.refreshFolders(2500);
+    const own = (await scanLocalDownloadsAsync(cfg.cacheDir)).filter(isComplete).length;
+    const resolved = this.resolvedFolders((await scanLocalDownloadsAsync(cfg.cacheDir)).map((d) => d.modelId));
+    const dl = cfg.downloadFolder;
+    return [
+      { path: cfg.cacheDir, name: 'This computer', builtIn: true, connected: true, modelCount: own, isDownloadTarget: dl === null },
+      ...resolved.map((f) => ({
+        path: f.path, name: f.name, builtIn: false, connected: f.connected,
+        modelCount: f.connected ? f.models.filter((m) => m.complete).length : f.away.filter((r) => r.status === 'complete').length,
+        isDownloadTarget: dl === f.path,
+      })),
+    ];
+  }
+
+  /** Add a folder to the list. Lists, copies and moves nothing; the models in it simply start appearing. */
+  async addModelFolder(requested: string): Promise<ModelFolderInfo[]> {
+    const cfg = readEngineConfig(this.home);
+    const refusal = await folderRefusal(requested, cfg.cacheDir, cfg.modelFolders.map((f) => f.path), os.homedir());
+    if (refusal) throw new Error(refusal);
+    const real = await fs.promises.realpath(requested);
+    await updateModelFolders(this.home, (cur) => ({
+      folders: cur.folders.some((f) => f.path === real) ? cur.folders : [...cur.folders, { path: real, name: driveNameFor(real), seen: [] }],
+      downloadFolder: cur.downloadFolder,
+    }));
+    await this.refreshFolders(5000);
+    await this.refreshModels();
+    return this.modelFolders();
+  }
+
+  /** Take a folder off the list. Touches no file. Refused while one of its models is answering a message
+   *  (the reload that follows would cut the reply); the caller (ModelManager) checks downloads first. */
+  async removeModelFolder(folderPath: string): Promise<ModelFolderInfo[]> {
+    const hit = this.resolvedFolders().find((f) => f.path === folderPath);
+    const busy = hit?.models.find((m) => this.inFlightFor(m.id) > 0);
+    if (busy) throw new Error(`${busy.id} is answering a message right now. Remove the folder when it has finished.`);
+    await updateModelFolders(this.home, (cur) => ({
+      folders: cur.folders.filter((f) => f.path !== folderPath),
+      // WHY: a download folder that no longer exists in the list would otherwise be silently read back as
+      // "This computer" - the same result, but stated here so it is not a surprise.
+      downloadFolder: cur.downloadFolder === folderPath ? null : cur.downloadFolder,
+    }));
+    this.folderIndex.drop(folderPath);
+    await this.refreshModels();
+    return this.modelFolders();
+  }
+
+  /** Choose where new downloads go: null = This computer, else the path of an added folder. */
+  async setDownloadFolder(folderPath: string | null): Promise<ModelFolderInfo[]> {
+    const cfg = readEngineConfig(this.home);
+    if (folderPath !== null && !cfg.modelFolders.some((f) => f.path === folderPath)) {
+      throw new Error('That folder is not in the list. Add it first.');
+    }
+    await updateModelFolders(this.home, (cur) => ({ folders: cur.folders, downloadFolder: folderPath }));
+    return this.modelFolders();
   }
 
   /** §E3's backfill, built the first time a model on disk is found to have no
@@ -711,8 +864,10 @@ export class EngineManager extends EventEmitter {
       preserve: held.size > 0 ? held : undefined,
       mtpModelIds: this.mtpModelIds,
       speculative: this.spawnConfig().speed?.speculative !== false,
+      externalModels: this.externalPresetModels(),
     });
     writePresetFile(filePath, contents);
+    this.writtenExternalSig = JSON.stringify(this.externalPresetModels());
   }
 
   /** Ask the running router to re-read its preset file. No restart — the
@@ -1263,6 +1418,7 @@ export class EngineManager extends EventEmitter {
       },
       models: models && typeof models === 'object' ? models : null,
       mtpModelIds: [...this.mtpModelIds],
+      externalModels: this.externalPresetModels(),
     };
   }
 
@@ -1287,16 +1443,15 @@ export class EngineManager extends EventEmitter {
   });
   private async refreshMtpModels(): Promise<void> {
     const { cacheDir, models } = readEngineConfig(this.home);
-    this.mtpHeaderCache ??= new GgufHeaderCache(this.userDataDir);
+    const headerCache = (this.mtpHeaderCache ??= new GgufHeaderCache(this.userDataDir));
     const next = new Set<string>();
-    for (const { id } of scanGgufCache(cacheDir)) {
-      if (models[id]?.noMtp || this.mtpFallback.excluded(id)) continue;   // MTP stopped it loading here
-      const filePath = path.join(installedDirFor(cacheDir, id), `${id}.gguf`);
+    const consider = async (id: string, filePath: string) => {
+      if (models[id]?.noMtp || this.mtpFallback.excluded(id)) return;   // MTP stopped it loading here
       try {
         const stamp = localHeaderStamp((await fs.promises.stat(filePath)).mtimeMs);
         const key = `local:${filePath}`;
-        let header = this.mtpHeaderCache.get(key, stamp);
-        if (!header) { header = await readLocalGgufHeader(filePath); this.mtpHeaderCache.set(key, stamp, header); }
+        let header = headerCache.get(key, stamp);
+        if (!header) { header = await readLocalGgufHeader(filePath); headerCache.set(key, stamp, header); }
         // Dense only. WHY: measured 2026-11-08 on Strix Halo — Qwen3.8-27B (dense)
         // wrote replies 6.5 → 11-12 t/s with MTP; Qwen3.6-35B-A3B (mixture of
         // experts, ~3B used per token) only 47 → 50-52 t/s while its reading got
@@ -1304,6 +1459,20 @@ export class EngineManager extends EventEmitter {
         // little to save.
         if ((header.nextnPredictLayers ?? 0) > 0 && !(header.expertCount ?? 0)) next.add(id);
       } catch { /* unreadable or split-named file: no MTP for it */ }
+    };
+    for (const { id } of scanGgufCache(cacheDir)) await consider(id, path.join(installedDirFor(cacheDir, id), `${id}.gguf`));
+    // Models in added folders: headers are cached by modification time, so only the FIRST look at a file
+    // reads the drive; the whole external part is capped so a slow drive cannot hold up a spawn or reload.
+    // (A cap that fires keeps what was learned so far; the rest is learned on the next refresh.)
+    const ext = this.externalPresetModels();
+    if (ext.length > 0) {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          (async () => { for (const m of ext) await consider(m.id, m.path); })(),
+          new Promise<void>((r) => { timer = setTimeout(r, 5000); }),
+        ]);
+      } finally { if (timer) clearTimeout(timer); }
     }
     this.mtpModelIds = next;
   }
@@ -1319,7 +1488,10 @@ export class EngineManager extends EventEmitter {
       // now actually restarts with the new setting. Passing cfg.* here is what
       // used to freeze the old values into the object for its whole life.
       readConfig: () => this.spawnConfig(),
-      beforeSpawn: () => this.refreshMtpModels(),
+      // WHY the folder refresh comes first and is capped: the first spawn's preset file has to know the
+      // drive's models, but a slow drive must not hold the engine start (it falls back to what was known).
+      beforeSpawn: async () => { await this.refreshFolders(5000).catch(() => {}); await this.refreshMtpModels(); },
+      externalModels: () => this.externalEngineModels(),
       presetPath: presetFilePath(this.home.root),
       // Beside models.ini: per machine, never synced (engine-log.ts).
       logPath: path.join(path.dirname(presetFilePath(this.home.root)), 'engine.log'),
@@ -1427,6 +1599,9 @@ export class EngineManager extends EventEmitter {
    *  the engine is stopped — its next boot scans the dir anyway. */
   async refreshModels(): Promise<void> {
     if (!this.supervisor) return;
+    // Added folders first: the preset file written below must know what is on the drives NOW (a download
+    // just finished into one, a model was deleted from one). Capped - a slow drive never blocks this.
+    await this.refreshFolders(4000).catch(() => {});
     // A pending settings change for a model that is IDLE right now rides along:
     // this call makes the router re-read its preset file anyway, so a change
     // that can land for free should. A model that is BUSY keeps its old section
@@ -1447,6 +1622,15 @@ export class EngineManager extends EventEmitter {
    *  listed its models and yours was not among them", safe to act on. */
   async ensureServable(modelId: string): Promise<boolean> {
     if (!this.supervisor) return true;
+    // A model on a drive plugged in AFTER the engine started has no preset section yet, so the router's
+    // re-scan alone can never find it. Learn what is on the drives (capped), and if the sections the file
+    // was written with are out of date, rewrite it - then the supervisor's re-scan below picks it up.
+    if (readEngineConfig(this.home).modelFolders.length > 0) {
+      if (!this.externalPresetModels().some((m) => m.id === modelId)) await this.refreshFolders(3000).catch(() => {});
+      if (JSON.stringify(this.externalPresetModels()) !== this.writtenExternalSig) {
+        try { this.writeModelPresets(); } catch { /* keep the file the engine already read */ }
+      }
+    }
     return this.supervisor.ensureServable(modelId);
   }
 
@@ -1502,6 +1686,8 @@ export class EngineManager extends EventEmitter {
     const models = await this.supervisor!.listModels();
     // WHY the files too: the router may not have re-scanned yet — see visionModelIdsOnDisk.
     const onDiskVision = visionModelIdsOnDisk(cfg.cacheDir);
+    // Models in added folders: a paired projector on disk is the same sound "yes" (index = memory).
+    for (const f of this.resolvedFolders()) for (const m of f.models) if (m.complete && m.projectorPath) onDiskVision.add(m.id);
     return models.map((m) => {
       const row: CatalogModel = {
         id: m.id,
@@ -2051,7 +2237,50 @@ export class EngineManager extends EventEmitter {
     // defers everything to a later tick and returns, so this list is never held
     // up by Hugging Face. The answers appear the next time the screen opens.
     if (backfillable.length > 0) this.manifestBackfill().kick(backfillable);
+    // Models in folders the user added, after the app's own. Built by toInstalledRow, which only READS:
+    // none of the repair, backfill, sweep or stamping above ever touches a folder the app does not own.
+    rows.push(...await this.externalInstalledRows(rows.map((r) => r.id)));
     return rows;
+  }
+
+  /** The Installed rows of the added folders: live ones from the index, and an unplugged drive's from what
+   *  the app remembered, marked `connected: false` (the list dims them). Waits at most 2.5 s for a fresh
+   *  scan - after that the last known state is shown and the next open is current. */
+  private async externalInstalledRows(ownIds: string[]): Promise<InstalledLocalModel[]> {
+    if (readEngineConfig(this.home).modelFolders.length === 0) return [];
+    await this.refreshFolders(2500).catch(() => {});
+    const resolved = this.resolvedFolders(ownIds);
+    const out: InstalledLocalModel[] = [];
+    for (const f of resolved) {
+      if (f.connected) {
+        for (const m of f.models) { const r = toInstalledRow(m, f); if (r) out.push(r); }
+      } else {
+        for (const r of f.away) out.push({ ...r, folder: { path: f.path, name: f.name, connected: false } });
+      }
+    }
+    void this.rememberFolders(resolved).catch(() => {});
+    return out;
+  }
+
+  /** Keep each connected folder's last good list in config.json (`seen`) so it survives an unplugging.
+   *  Only COMPLETE rows, only when the list changed, never from a scan that hit its limits (a partial
+   *  look must not shrink the memory), and a folder removed meanwhile is left alone. */
+  private async rememberFolders(resolved: ResolvedFolder[]): Promise<void> {
+    const cfg = readEngineConfig(this.home);
+    const updates = new Map<string, InstalledLocalModel[]>();
+    for (const f of resolved) {
+      if (!f.connected || this.folderIndex.get(f.path)?.truncated) continue;
+      const rows = f.models.filter((m) => m.complete).map((m) => toInstalledRow(m, f))
+        .filter((r): r is InstalledLocalModel => r !== null).map(({ folder: _f, ...rest }) => rest as InstalledLocalModel);
+      const had = cfg.modelFolders.find((x) => x.path === f.path)?.seen;
+      if (had && JSON.stringify(had) !== JSON.stringify(rows)) updates.set(f.path, rows);
+      else if (!had) updates.set(f.path, rows);
+    }
+    if (updates.size === 0) return;
+    await updateModelFolders(this.home, (cur) => ({
+      folders: cur.folders.map((x) => (updates.has(x.path) ? { ...x, seen: updates.get(x.path)! } : x)),
+      downloadFolder: cur.downloadFolder,
+    }));
   }
 
   // noteModelUsed / setDefaultForTier were CUT from v1 (Amendment 2026-07-14 G).
@@ -2066,6 +2295,12 @@ export class EngineManager extends EventEmitter {
    *  (Node's own rm retry), which also covers antivirus briefly holding a file. */
   async deleteModel(id: string): Promise<void> {
     const cfg = readEngineConfig(this.home);
+    // A model that lives in a folder the user ADDED has its own, much narrower delete (below). The app's
+    // own folder wins an id clash (the same rule the list uses), so check it first and leave that path as it was.
+    if (cfg.modelFolders.length > 0 && !(await this.ownFolderHolds(cfg.cacheDir, id))) {
+      const ext = this.findExternal(id);
+      if (ext) { await this.deleteExternalModel(ext.model, ext.folder, cfg.cacheDir); return; }
+    }
     if (this.supervisor?.status() === 'running') {
       try {
         await (this.supervisor?.authedFetch ?? this.opts.fetchImpl ?? fetch)(`http://127.0.0.1:${this.port}/models/unload`, {
@@ -2107,6 +2342,52 @@ export class EngineManager extends EventEmitter {
     try { await removeModelSettings(this.home, id); } catch { /* best-effort — the files are already gone */ }
     // Tell the router the file is gone, or it keeps advertising a model that
     // 400s on use — the delete-side twin of the post-download refresh.
+    await this.refreshModels();
+    this.emit('status-changed');
+  }
+
+  /** Is `id` one of the app's OWN folder's models? (flat file, or a vision model's folder) */
+  private async ownFolderHolds(cacheDir: string, id: string): Promise<boolean> {
+    const exists = (p: string) => fs.promises.stat(p).then(() => true, () => false);
+    return (await exists(path.join(cacheDir, `${id}.gguf`))) || (await exists(path.join(cacheDir, id)));
+  }
+
+  /** Delete a model from an added folder. Removes EXACTLY the files the scan listed for it - the list the
+   *  user saw in the confirmation - re-checked just before: each must still be a regular file (never a
+   *  link) inside the folder. Never recursive; the model's own directory goes only if it is now empty and
+   *  is not the folder itself. Anything else on the drive is not ours to touch. */
+  private async deleteExternalModel(model: ExternalModel, folder: ResolvedFolder, cacheDir: string): Promise<void> {
+    if (this.supervisor?.status() === 'running') {
+      try {
+        await (this.supervisor?.authedFetch ?? this.opts.fetchImpl ?? fetch)(`http://127.0.0.1:${this.port}/models/unload`, {
+          method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: model.id }),
+        });
+      } catch { /* best-effort */ }
+      await this.waitUntilReleased(model.id);
+    }
+    // The list may be minutes old: look at the drive again, for this model, before removing anything.
+    await this.refreshFolders(5000).catch(() => {});
+    const now = this.findExternal(model.id);
+    if (!now || now.folder.path !== folder.path) {
+      throw new Error(`${model.id} can't be found in ${folder.name} any more. Check that the drive is connected, then try again.`);
+    }
+    const root = path.resolve(folder.path);
+    for (const f of now.model.files) {
+      const abs = path.resolve(f.path);
+      const rel = path.relative(root, abs);
+      if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) continue;   // outside the folder: never ours
+      let st: fs.Stats;
+      try { st = await fs.promises.lstat(abs); } catch { continue; }              // already gone
+      if (!st.isFile()) continue;                                                  // a link or folder: leave it
+      await fs.promises.rm(abs, { force: true, maxRetries: DELETE_RETRIES, retryDelay: DELETE_RETRY_MS });
+    }
+    if (path.resolve(now.model.dir) !== root) await fs.promises.rmdir(now.model.dir).catch(() => {}); // only if empty
+    this.pendingModelApplies.delete(model.id);
+    await this.refreshFolders(5000).catch(() => {});
+    // The settings go with the model - unless another folder still holds a copy under the same id.
+    if (!this.findExternal(model.id) && !(await this.ownFolderHolds(cacheDir, model.id))) {
+      try { await removeModelSettings(this.home, model.id); } catch { /* best-effort */ }
+    }
     await this.refreshModels();
     this.emit('status-changed');
   }

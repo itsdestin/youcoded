@@ -14,6 +14,10 @@
 import { IPC } from '../../shared/backend-contract';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
+// WHY a refusal of our own (card #333): picking a folder needs the computer's own chooser, and a phone cannot
+// reach a drive plugged into the computer; the phone's door answers this at once instead of running the write.
+const foldersRefusal = { kind: 'reply' as const, payload: { ok: false, error: 'Model folders are changed on the computer. This screen only shows them.' } };
+
 export const modelsChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MODELS_CURATED, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.modelManager.curatedList() : [] }),
   defineChannel({ name: IPC.MODELS_SEARCH, kind: 'handle', handler: ({ query }, ctx) => ctx.runtime ? ctx.runtime.modelManager.search(query) : [] }),
@@ -30,6 +34,10 @@ export const modelsChannels: MainChannelDef[] = [
   // dialog shows. The value saves at once and the engine is left alone until the current reply ends.
   defineChannel({ name: IPC.MODELS_SET_SETTINGS, kind: 'handle', handler: ({ modelId, patch }, ctx) => ctx.runtime ? ctx.runtime.engineManager.setModelSettings(modelId, patch ?? {}) : null }),
   // Returns the download id straight away; the bytes report on the ordinary models:download-progress stream.
+  defineChannel({ name: IPC.MODELS_FOLDERS, kind: 'handle', handler: (_p, ctx) => ctx.runtime ? ctx.runtime.modelManager.modelFolders() : [] }),
+  defineChannel({ name: IPC.MODELS_ADD_FOLDER, kind: 'handle', remoteAllowed: false, refusal: foldersRefusal, handler: ({ path }, ctx) => ctx.runtime ? ctx.runtime.modelManager.addFolder(path) : [] }),
+  defineChannel({ name: IPC.MODELS_REMOVE_FOLDER, kind: 'handle', remoteAllowed: false, refusal: foldersRefusal, handler: ({ path }, ctx) => ctx.runtime ? ctx.runtime.modelManager.removeFolder(path) : [] }),
+  defineChannel({ name: IPC.MODELS_SET_DOWNLOAD_FOLDER, kind: 'handle', remoteAllowed: false, refusal: foldersRefusal, handler: ({ path }, ctx) => ctx.runtime ? ctx.runtime.modelManager.setDownloadFolder(path ?? null) : [] }),
   defineChannel({ name: IPC.MODELS_ADD_VISION, kind: 'handle', handler: ({ modelId }, ctx) => ctx.runtime ? ctx.runtime.modelManager.addVision(modelId) : null }),
   // The create-time / swap-time memory guard, and [Reload Model].
   defineChannel({

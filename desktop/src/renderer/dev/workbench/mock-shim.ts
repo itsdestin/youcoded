@@ -12,7 +12,7 @@ import { classifyPushError, TIMEOUT_SENTINEL } from '../../../main/sync-error-cl
 import { YOUCODED_COMMANDS, expandWithAliases } from '../../../main/youcoded-commands';
 import { CC_BUILTIN_COMMANDS } from '../../../main/cc-builtin-commands';
 import type {
-  InstalledLocalModel, DownloadProgress, ModelSettingsWrite, StoredModelSettings,
+  InstalledLocalModel, ModelFolderInfo, DownloadProgress, ModelSettingsWrite, StoredModelSettings,
 } from '../../../shared/model-manager-types';
 import type { DelegatedModelsView } from '../../../shared/types';
 import { RUNS } from './specialist-runs';
@@ -1647,6 +1647,10 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       lastLoadError: "error: option '--tempp' not recognized in preset 'Qwen3.5-9B-Q8_0'",
     },
   };
+  // Card #333: the folders the fake machine reads models from (the app's own, then any added).
+  const workbenchFolders: ModelFolderInfo[] = [
+    { path: '~/.youcoded/models', name: 'This computer', builtIn: true, connected: true, modelCount: 2, isDownloadTarget: true },
+  ];
   const LOCAL_MODELS: InstalledLocalModel[] = [
     {
       id: 'Qwen3.5-9B-Q8_0',
@@ -1800,6 +1804,23 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       return { downloadId: 'wb-vision-1' };
     },
     delete: async () => true,
+    // Card #333: model folders. Held in memory so the workbench can add, remove and choose the download one.
+    folders: async () => workbenchFolders.map((f) => ({ ...f })),
+    addFolder: async (path: string) => {
+      if (!workbenchFolders.some((f) => f.path === path)) {
+        workbenchFolders.push({ path, name: path.split('/').filter(Boolean).pop() ?? path, builtIn: false, connected: true, modelCount: 0, isDownloadTarget: false });
+      }
+      return workbenchFolders.map((f) => ({ ...f }));
+    },
+    removeFolder: async (path: string) => {
+      const i = workbenchFolders.findIndex((f) => f.path === path && !f.builtIn);
+      if (i >= 0) { const [gone] = workbenchFolders.splice(i, 1); if (gone.isDownloadTarget) workbenchFolders[0].isDownloadTarget = true; }
+      return workbenchFolders.map((f) => ({ ...f }));
+    },
+    setDownloadFolder: async (path: string | null) => {
+      for (const f of workbenchFolders) f.isDownloadTarget = path === null ? f.builtIn : f.path === path;
+      return workbenchFolders.map((f) => ({ ...f }));
+    },
     onDownloadProgress: (cb: (p: DownloadProgress) => void) => {
       progressListeners.add(cb);
       return () => { progressListeners.delete(cb); };

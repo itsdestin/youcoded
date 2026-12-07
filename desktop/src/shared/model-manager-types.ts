@@ -157,6 +157,24 @@ export interface InstalledLocalModel {
    *  an older main → treated as 'none'. */
   vision?: 'ready' | 'available' | 'none';
   visionBytes?: number | null;
+  /** Card #333. Present only for a model in a folder the user ADDED (an external drive); absent = the
+   *  app's own folder, exactly as before (an older main never sends it). `connected: false` = the
+   *  drive is not plugged in: the row is a remembered one, dimmed, with no actions. */
+  folder?: { path: string; name: string; connected: boolean };
+  /** Card #333. For an added-folder model: every file a delete removes, with sizes - what the
+   *  delete popup lists. Computed by the same scan that found the model, so list and delete agree. */
+  files?: { name: string; sizeBytes: number }[];
+}
+
+/** One model folder as the "Model folders" card draws it (card #333). The app's own folder comes
+ *  first (`builtIn`), then the added ones in the order they were added. */
+export interface ModelFolderInfo {
+  path: string;
+  name: string;               // drive/volume label, or the folder's own name; "This computer" for the app's own
+  builtIn: boolean;           // true = the app's own folder: never removable
+  connected: boolean;         // false = unplugged: its models stay listed, dimmed
+  modelCount: number;         // models listed from it (the remembered count while unplugged)
+  isDownloadTarget: boolean;  // where "Download" puts new models
 }
 
 /** Per-model engine settings (deck Q-2, pick a) — written to the router's preset file

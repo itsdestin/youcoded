@@ -13,6 +13,7 @@
 // SAME `bg-inset/50` as their own parent card, a box wearing its box's look.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import EngineCard from './EngineCard';
+import { ModelFoldersCard, DownloadFolderNotice, onModelFoldersChanged } from './ModelFoldersCard';
 import { Button, CARD_LEVEL_1, CARD_LEVEL_2, FieldError, InputGroup, ProgressBar, Callout, ErrorState, AnchorTip, Toggle, TextInput, Select, SettingRow, Dialog, SectionLabel, FoldRow, Pill } from './ui';
 import type { PillTone } from './ui/Pill';
 import type {
@@ -25,7 +26,6 @@ import { matchesQuery } from '../../shared/text-match';
 import { resolveModelBrand } from './provider-brand';
 import { ProviderIcon } from './ProviderIcon';
 import { useScreenOpen } from '../shoot-mode';
-import { workbenchExternalDriveDesign } from '../workbench-mode';
 import { useGemmaTermsGate } from './GemmaTermsConfirm';
 import { BugReportPopup } from './development/BugReportPopup';
 import type { ReportContext } from './development/ReportDesign';
@@ -126,14 +126,10 @@ const isRecommendedQuant = (quant: string) => RECOMMENDED_QUANTS.has(quant.toUpp
 
 const key = (repo: string, quant: string) => `${repo}::${quant}`;
 
-// Card #333 design stage only: the drawn layouts, loaded on demand inside the workbench (never in the app).
-const ExternalDriveDesign = React.lazy(() => import('../dev/workbench/mockups/ExternalDriveModelsDemo').then((m) => ({ default: m.ExternalDriveDesign })));
-
 export default function LocalModelsSection({ embedded = false }: { embedded?: boolean } = {}) {
   // Gate the ENTIRE section on native support (same pattern as ProvidersSection).
   const supported = window.claude?.native?.supported === true;
   if (!supported) return null;
-  const edm = workbenchExternalDriveDesign();
 
   return (
     <section>
@@ -143,19 +139,17 @@ export default function LocalModelsSection({ embedded = false }: { embedded?: bo
       )}
 
       <div className="space-y-4">
-        {edm ? (
-          <React.Suspense fallback={null}>
-            <ExternalDriveDesign which={edm} engine={<EngineCard showDetails />} browser={<LocalModelBrowser />} />
-          </React.Suspense>
-        ) : (<>
         {/* Engine controls (install / backend / context length). */}
         <EngineCard showDetails />
+
+        {/* Card #333: the folders models are read from (the app's own, plus any the user added - an
+            external drive). Above the Models card, which lists what is in them. */}
+        <ModelFoldersCard />
 
         {/* One search-driven browser: installed + recommended by default, then
             filters those AND searches Hugging Face as the user types. Replaces
             the old separate Recommended / Installed / Add-from-HF sections. */}
         <LocalModelBrowser />
-        </>)}
 
         {/* Other local apps (Ollama / LM Studio). */}
         <OtherLocalApps />
@@ -219,7 +213,9 @@ export function LocalModelBrowser() {
         void refreshInstalled();
       }
     });
-    return off;
+    // Adding or removing a model folder changes what is installed (card #333).
+    const offFolders = onModelFoldersChanged(() => { void refreshInstalled(); });
+    return () => { off(); offFolders(); };
   }, [supported, refreshInstalled, loadCurated]);
 
   if (!supported) return null;
@@ -362,6 +358,9 @@ function ModelBrowser({
     // Card-levels sweep (2026-09-27): this is the LEVEL-1 card.
     <div className={`${CARD_LEVEL_1} px-3 py-2.5`}>
       <p className="text-xs text-fg font-medium mb-2.5">Models</p>
+
+      {/* Card #333: when downloads are set to go to a drive that is unplugged, say so here, by name. */}
+      <DownloadFolderNotice />
 
       {/* Search — filters recommended/installed locally, searches Hugging Face. */}
       {/* Change 77: the clear-X was already an inside-the-field action, faked with
@@ -698,6 +697,12 @@ export function LocalModelRow({
   onRefresh: () => Promise<void>;
 }) {
   const [confirming, setConfirming] = useState(false);
+  // Card #333: a model in a folder the user ADDED asks in a popup that names the drive and lists the files
+  // (approved). The app's own folder keeps the in-row ask.
+  const [popupOpen, setPopupOpen] = useState(false);
+  const inAddedFolder = !!model.folder;
+  const away = !!model.folder && !model.folder.connected;
+  const askDelete = () => (inAddedFolder ? setPopupOpen(true) : setConfirming(true));
   const [busy, setBusy] = useState(false);
   // Failures of the buttons on this row (resume refused, delete failed).
   const [actionError, setActionError] = useState<string | null>(null);
@@ -793,6 +798,7 @@ export function LocalModelRow({
       }
       await window.claude.models.delete(model.id);
       setConfirming(false);
+      setPopupOpen(false);
       await onRefresh();
     } catch (e) {
       setActionError(plainMessage(e, 'Could not delete the model.'));
@@ -835,7 +841,9 @@ export function LocalModelRow({
     // No coloured border or strip any more (fix batch 2): every row is the same
     // plain card; a problem shows as the notice box inside it, below.
     // Card-levels sweep: nested inside the "Models" level-1 card, so LEVEL-2.
-    <div className={CARD_LEVEL_2}>
+    // A model on a drive that is not plugged in stays in its place, dimmed, saying so, with no buttons
+    // (approved); it returns to normal by itself when the drive is back.
+    <div className={`${CARD_LEVEL_2}${away ? ' opacity-60' : ''}`} data-away={away ? 'true' : undefined}>
       <div className="px-3 pt-2 pb-2">
         <div className="flex items-center justify-between gap-3">
           <LocalBrandMark id={model.id} />
@@ -850,6 +858,7 @@ export function LocalModelRow({
                 {/* S-3 / round-2 P-6: an eye for a model that sees images, a page for
                     text-only; the words live in the hover bubble. */}
                 {model.status === 'complete' && <ModalityMark vision={model.vision ?? 'none'} />}
+                {away && <Pill tone="warning" dot>{model.folder!.name} not connected</Pill>}
               </p>
             </Tooltip>
             {subtitle && <p className="text-3xs text-fg-muted">{subtitle}</p>}
@@ -873,7 +882,7 @@ export function LocalModelRow({
           </div>
           {/* The row's own buttons at the right. A stopped download has none
               here: its Resume/Delete moved INTO its notice box below. */}
-          {!confirming && !problem && (
+          {!confirming && !problem && !away && (
             <div className="flex items-center gap-1.5 shrink-0">
               {/* Outlined, not bare text (fix batch 2 — decisions.md "Secondary
                   buttons", final#F-2: never bare text beside another button). */}
@@ -898,7 +907,7 @@ export function LocalModelRow({
                   Pause
                 </Button>
               ) : (
-                <Button variant="danger-outline" size="sm" onClick={() => setConfirming(true)} disabled={busy} className="shrink-0">
+                <Button variant="danger-outline" size="sm" onClick={askDelete} disabled={busy} className="shrink-0">
                   Delete
                 </Button>
               )}
@@ -932,7 +941,7 @@ export function LocalModelRow({
             title={problem === 'damaged' ? 'Damaged download' : 'Download interrupted'}
             actions={(
               <>
-                <Button variant="danger-outline" size="sm" onClick={() => setConfirming(true)} disabled={busy}>
+                <Button variant="danger-outline" size="sm" onClick={askDelete} disabled={busy}>
                   Delete
                 </Button>
                 {problem === 'interrupted' && (
@@ -980,7 +989,7 @@ export function LocalModelRow({
             install is the same shape). A download that failed later, with no button to repeat
             it, offers Report bug. A stopped download's error is shown inside its own notice box
             above instead (fix batch 2), not twice. */}
-        {error && !(problem && !confirming) && (() => {
+        {error && !popupOpen && !(problem && !confirming) && (() => {
           const retry = actionError && failedAction === 'vision' ? () => void addVision()
             : actionError && failedAction === 'delete' ? () => void remove()
             : actionError && failedAction === 'resume' ? () => void resume()
@@ -995,6 +1004,10 @@ export function LocalModelRow({
             : <ErrorState mode="recoverable" variant="inline" className="mt-1.5" message={error}
                 onReportBug={() => setReportContext({ surface: 'Local models' })} />;
         })()}
+        {popupOpen && model.folder && (
+          <DeleteFromFolderDialog model={model} busy={busy} error={failedAction === 'delete' ? actionError : null}
+            onKeep={() => { setPopupOpen(false); setActionError(null); setFailedAction(null); }} onDelete={() => void remove()} />
+        )}
         <BugReportPopup open={!!reportContext} onClose={() => setReportContext(null)} context={reportContext ?? undefined} />
 
         {/* Round 2 P-14 (Destin): the settings open in a small dialog on its own layer,
@@ -1004,6 +1017,33 @@ export function LocalModelRow({
         )}
       </div>
     </div>
+  );
+}
+
+/** The delete ask for a model in a folder the user added (card #333, popup chosen in the design deck): names
+ *  the drive, the folder, and EVERY file that will be removed with its size, then Keep or a red button that
+ *  carries the total. The list is the one main computed with the model and removes exactly - nothing else on
+ *  the drive is touched. */
+function DeleteFromFolderDialog({ model, busy, error, onKeep, onDelete }: {
+  model: InstalledLocalModel; busy: boolean; error: string | null; onKeep: () => void; onDelete: () => void;
+}) {
+  const files = model.files ?? [];
+  const total = files.length > 0 ? files.reduce((n, f) => n + f.sizeBytes, 0) : model.sizeBytes;
+  return (
+    <Dialog open onClose={onKeep} title={`Delete this model from ${model.folder!.name}?`} destructive
+      noScreen="opens over the Local models list from a model's Delete in an added folder"
+      footer={(
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" size="md" onClick={onKeep} disabled={busy}>Keep</Button>
+          <Button variant="danger" size="md" onClick={onDelete} disabled={busy}>{busy ? 'Removing…' : `Delete ${gb(total)}`}</Button>
+        </div>
+      )}>
+      <p className="text-xs text-fg-2">These files will be removed from the drive, in {model.folder!.path}:</p>
+      <ul className="mt-2 text-xs text-fg-2 list-disc pl-4">
+        {files.map((f) => <li key={f.name}>{f.name} · {gb(f.sizeBytes)}</li>)}
+      </ul>
+      {error && <ErrorState mode="recoverable" variant="inline" className="mt-2" message={error} onRetry={onDelete} />}
+    </Dialog>
   );
 }
 
