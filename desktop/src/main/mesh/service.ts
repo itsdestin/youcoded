@@ -32,7 +32,8 @@
 // ROSTER CHANGES AT THE RELAY are signed statements (putAtRelay), not plain add/remove messages.
 import path from 'path';
 import { toHex, utf8 } from './crypto/bytes';
-import { meetingIdFor, rosterStatementMessage, signRosterStatement } from './crypto/relay-auth';
+import { meetingIdFor, signRosterStatement } from './crypto/relay-auth';
+import { checkRemovalChain } from './removal-chain';
 import { newSetSecret } from './crypto/keys';
 import { encodeStatement, signStatement } from './crypto/generation';
 import { DeviceCore, GenBook, type Out } from './device-core';
@@ -213,6 +214,8 @@ export interface MeshStatus {
   ignoredMoves: number;
   /** Joining two sets: old sets whose gateway stopped before every companion answered, with why ('removed-from-old-set' | 'expired'). */
   gatewayEnded: string[];
+  /** A removal statement the relay handed this device was refused: 'too-long' (more statements than any real history has) or 'does-not-check-out' (forged, cut down, reordered, or from a device not trusted at that point). Null when none. */
+  removalNotBelieved: 'too-long' | 'does-not-check-out' | null;
   /** How many doorbells the relay has rung on this device (each makes the link fetch). The rig asserts catch-up is bell-driven. */
   doorbells: number;
   /** This device runs as a super-host (the `keeper` option). */
@@ -318,6 +321,8 @@ export class MeshService {
   #switching = false;
   /** Who removed this device (hex device id), once it holds a checked statement of its removal (from the relay's refusal); null when unknown. */
   #removedBy: string | null = null;
+  /** Why a removal statement from the relay was not believed (named, for the screen): 'too-long' or 'does-not-check-out'; null when none was refused. */
+  #removalRefused: 'too-long' | 'does-not-check-out' | null = null;
   /** stop() was called: nothing scheduled earlier may run any more. */
   #halted = false;
   /** The replicator and its store: both are created only by `startReplicator`, only in test mode with its own flag. */
@@ -1673,7 +1678,7 @@ export class MeshService {
     });
     await gw.start();
     if (!gw.inSet()) { await gw.stop(); return null; }
-    return { roster: gw.roster, signAndPublish: (k, b) => gw.signAndPublish(k, b), refused: () => gw.status().relayRefusesListedDevice || gw.roster.removedIds().has(gw.status().deviceId), stop: () => gw.stop() };
+    return { roster: gw.roster, signAndPublish: (k, b) => gw.signAndPublish(k, b), refused: () => gw.removedHere() || gw.status().relayRefusesListedDevice || gw.roster.removedIds().has(gw.status().deviceId), stop: () => gw.stop() };
   }
   /** Which notices this device has already shown, as keys: a bare device id = "added" (the file's original meaning, so an older file still reads right), `removed:<id>` = "removed". */
   private async readShownNotices(): Promise<string[]> {
@@ -1703,14 +1708,14 @@ export class MeshService {
     if (this.#removedBy && !this.roster.isRemoved(this.id.deviceId)) {
       const key = `removed:${self}`;
       if (this.#removedBy === self || (await this.readShownNotices()).includes(key)) return [];
-      return [{ key, kind: 'removed-here', device: self, name: v.devices.get(self)?.name ?? self.slice(0, 8), by: this.#removedBy, byName: v.devices.get(this.#removedBy)?.name ?? this.#removedBy.slice(0, 8) }];
+      return [{ key, kind: 'removed-here', device: self, name: v.devices.get(self)?.name ?? self.slice(0, 8), by: this.#removedBy, byName: v.devices.get(this.#removedBy)?.name ?? '' }];
     }
     if (this.roster.isRemoved(this.id.deviceId)) {
       const entry = this.roster.entries.find((e) => this.roster.removalIdsOf(self).includes(toHex(e.id)));
       const signer = entry ? v.facts.get(toHex(entry.id))?.signer : undefined;
       const key = `removed:${self}`;
       if (!entry || !signer || signer === self || (await this.readShownNotices()).includes(key)) return [];
-      return [{ key, kind: 'removed-here', device: self, name: v.devices.get(self)?.name ?? self.slice(0, 8), by: signer, byName: v.devices.get(signer)?.name ?? signer.slice(0, 8) }];
+      return [{ key, kind: 'removed-here', device: self, name: v.devices.get(self)?.name ?? self.slice(0, 8), by: signer, byName: v.devices.get(signer)?.name ?? '' }];
     }
     if (this.#removed) return [];
     const mine = this.roster.entries.find((e) => e.kind === 'add' && !v.facts.get(toHex(e.id))?.void && toHex(deviceIdFor((e.body as { signKey?: Uint8Array }).signKey ?? new Uint8Array(32))) === self);
@@ -1741,25 +1746,23 @@ export class MeshService {
     return out;
   }
   /**
-   * A removed device is handed, by the relay's refusal, the statement that removed it. It is NEVER taken on the relay's word: the statement must be a removal of THIS device, for this set, signed by
-   * a device this device's own roster still lists as a member (the key it already trusts), and the signature must verify over exactly those fields. A forged or cut-down statement fails the check
-   * and changes nothing (the relay's refusal then stays what it was: a named "refused while listed"). Nothing newer than the removal is in it, so this learns nothing else.
+   * A removed device is handed, by the relay's refusal, the signed add and remove statements up to its own removal (removal-chain.ts). It is NEVER taken on the relay's word: the chain must check out with
+   * signatures alone against the keys this device's own roster already trusts. A forged, cut-down, reordered or over-long chain fails and changes nothing (the relay's refusal then stays what it was: a named
+   * "refused while listed"). Nothing newer than the removal is read, so this learns nothing else.
    */
   private async takeRemovalStatement(st: unknown): Promise<void> {
     if (this.#removed || !this.#k.setId) return;
     try {
-      const m = st as { entry?: unknown; signer?: unknown; seen?: unknown; at?: unknown; sig?: unknown };
-      const hex = (x: unknown, n: number): x is string => typeof x === 'string' && new RegExp(`^[0-9a-f]{${n}}$`).test(x);
-      if (!hex(m.entry, 64) || !hex(m.signer, 32) || !hex(m.sig, 128) || !Array.isArray(m.seen) || m.seen.length < 1 || m.seen.length > 64 || !m.seen.every((x) => hex(x, 64)) || !Number.isSafeInteger(m.at)) return;
-      const signKey = this.roster.signKeyFor(Buffer.from(m.signer, 'hex'));
-      if (!signKey || m.signer === toHex(this.id.deviceId)) return; // a signer this device does not trust, or itself (it would already know)
-      const msg = rosterStatementMessage({ kind: 'remove', room: this.#k.setId, signer: Buffer.from(m.signer, 'hex'), target: this.id.deviceId, targetKey: null, entry: Buffer.from(m.entry, 'hex'), seen: (m.seen as string[]).map((x) => Buffer.from(x, 'hex')), at: m.at as number });
-      if (!verifySig(signKey, msg, Buffer.from(m.sig, 'hex'))) { this.o.log('removal-statement-not-believed'); return; }
-      this.#removedBy = m.signer;
+      const trusted = new Map<string, Buffer>();
+      for (const d of this.roster.activeDevices()) trusted.set(toHex(d.deviceId), d.signKey);
+      const verdict = checkRemovalChain({ room: this.#k.setId, self: this.id.deviceId, trusted, chain: (st as { chain?: unknown } | null)?.chain });
+      if (!verdict.ok) { this.#removalRefused = verdict.why; this.o.log('removal-statement-not-believed', { why: verdict.why }); return; }
+      this.#removalRefused = null;
+      this.#removedBy = verdict.by;
       this.#removed = true;
       this.#relayRefusesMe = false; // it is known now, not a refusal it keeps retrying
       this.#link?.stop();
-      await writeFileDurable(path.join(this.dir, 'removal.json'), Buffer.from(JSON.stringify({ by: m.signer, entry: m.entry })), 0o600);
+      await writeFileDurable(path.join(this.dir, 'removal.json'), Buffer.from(JSON.stringify({ by: verdict.by })), 0o600);
       this.o.log('removed-statement-verified');
     } catch (cause) { reportFailure({ what: 'check the statement that this device was removed (it is not believed)', cause, where: 'mesh.service' }); }
   }
@@ -1943,6 +1946,7 @@ export class MeshService {
       leftInOldSet: this.#join.leftBehind(),
       ignoredMoves: this.#join.ignoredMoves(),
       gatewayEnded: this.#join.gatewayEnded(),
+      removalNotBelieved: this.#removalRefused,
     };
   }
 }

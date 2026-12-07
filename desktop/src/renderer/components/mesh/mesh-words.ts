@@ -136,7 +136,8 @@ export const W = {
   noticeAdded: (names: string[], by: string) => `${joinNames(names)} ${names.length === 1 ? 'was' : 'were'} added by ${by}.`,
   noticeRemoved: (names: string[], by: string) => `${joinNames(names)} ${names.length === 1 ? 'was' : 'were'} removed by ${by}.`,
 
-  noticeRemovedHere: (by: string) => `This device was removed from your devices by ${by}.`,
+  // (when the device that removed it is not one this device knows, there is no name to give and the sentence stops at "devices")
+  noticeRemovedHere: (by: string) => (by ? `This device was removed from your devices by ${by}.` : 'This device was removed from your devices.'),
 
   loading: 'devices',
   tryAgain: 'Try again',

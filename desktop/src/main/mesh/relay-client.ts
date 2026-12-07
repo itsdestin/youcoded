@@ -231,8 +231,12 @@ export class RelayClient extends EventEmitter {
         this.setState('ready'); this.log('ready'); this.emit('ready', { created: h.created === true, devices: h.devices ?? [] }); }
       else {
         this.log('auth-refused', { result: h.r });
-        // WHY only handed on, never acted on here: a removed device is sent the signed statement that removed it, and it is the SERVICE that checks the signer's signature against keys it already trusts
-        if (h.r === 'removed' && h.removal) this.emit('removal-statement', h.removal);
+        // WHY only handed on, never acted on here: a removed device is sent the signed statements up to its removal (in the payload), and it is the SERVICE that checks them against keys it already trusts
+        if (h.r === 'removed' && h.removal === true) {
+          let chain: unknown = null;
+          try { chain = JSON.parse(Buffer.from(m.payload).toString('utf8')); } catch (cause) { this.log('removal-statement-unreadable', { reason: cause instanceof Error ? cause.name : 'error' }); }
+          if (chain) this.emit('removal-statement', chain);
+        }
       }
       return;
     }

@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { JoinWorld, until, sleep } from './join-world';
+import { W as WORDS } from '../../src/renderer/components/mesh/mesh-words';
+import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 
 let W: JoinWorld;
 afterEach(async () => { await W?.close(); });
@@ -42,19 +44,70 @@ describe('a removed device learns it was removed (checked, never taken on the re
     expect(learned('C')).toBe(true);
   }, 90_000);
 
-  for (const mode of ['forge', 'truncate'] as const) {
-    it(`a relay that ${mode === 'forge' ? 'forges' : 'cuts down'} the statement is not believed: the device stays a loud "refused while listed", not removed`, async () => {
+  const lies: Array<[string, 'forge' | 'forge-add' | 'missing-link' | 'removed-signer', string]> = [
+    ['forges the removal itself', 'forge', 'does-not-check-out'],
+    ['forges an add in the chain', 'forge-add', 'does-not-check-out'],
+    ['leaves out the link that introduced the remover', 'missing-link', 'does-not-check-out'],
+  ];
+  for (const [what, mode, why] of lies) {
+    it(`a relay that ${what} is not believed: the device stays a loud "refused while listed", not removed, and says why`, async () => {
       W = await new JoinWorld().init();
-      for (const n of ['A', 'B', 'C']) await W.boot(n);
+      for (const n of ['A', 'B', 'C', 'D']) await W.boot(n);
       await W.makeSet('A', 'B', 'C');
-      W.relay.removalMode = mode;
-      await W.get('A').removeDevice(W.deviceId('C'));
+      if (mode === 'missing-link') { await W.stop('C'); await W.pair('A', 'D'); await until(() => W.get('A').status().activeDevices.length === 4, 'D is in', 30_000); await W.get('D').removeDevice(W.deviceId('C')); W.relay.removalMode = mode; await W.boot('C'); }
+      else { W.relay.removalMode = mode; await W.get('A').removeDevice(W.deviceId('C')); }
       await until(() => W.get('C').status().relayRefusesListedDevice, 'C is refused and says so', 30_000);
-      await sleep(1500); // settle: it must not come to believe it
+      await until(() => W.get('C').status().removalNotBelieved === why, 'C names why it did not believe it', 30_000);
+      await sleep(1000); // settle: it must not come to believe it
       expect(learned('C')).toBe(false);
       expect(W.logs.some((l) => l.startsWith('C removal-statement-not-believed'))).toBe(true);
-    }, 90_000);
+    }, 120_000);
   }
+
+  it('statements AFTER its own removal (a relay that appends newer ones, real or bogus) are never applied: the genuine remover is believed and C learns nothing else', async () => {
+    W = await new JoinWorld().init();
+    for (const n of ['A', 'B', 'C']) await W.boot(n);
+    await W.makeSet('A', 'B', 'C');
+    W.relay.removalMode = 'append-newer';
+    await W.stop('C');
+    await W.get('A').removeDevice(W.deviceId('C'));
+    await W.get('A').removeDevice(W.deviceId('B')); // newer than C's removal, and served after it by this lying relay
+    const before = W.get('C').roster.size;
+    await W.boot('C');
+    await until(() => learned('C'), 'C finds out', 30_000);
+    expect(W.get('C').status().removalNotBelieved).toBeNull();
+    expect((await W.get('C').deviceNotices())[0]).toMatchObject({ by: W.deviceId('A'), byName: 'A' });
+    expect(W.get('C').roster.removedIds().size).toBe(0); // the later removal of B was not applied to anything
+    expect(W.get('C').roster.size).toBe(before);
+    expect(W.get('C').status().activeDevices).toContain(W.deviceId('B'));
+  }, 90_000);
+
+  it('a removal signed by a device that the chain shows was already removed at that point is not believed', async () => {
+    W = await new JoinWorld().init();
+    for (const n of ['A', 'B', 'C']) await W.boot(n);
+    await W.makeSet('A', 'B', 'C');
+    W.relay.removalMode = 'removed-signer';
+    await W.stop('C'); // away, so it hears nothing but the relay's refusal
+    await W.get('B').removeDevice(W.deviceId('C'));
+    await W.get('A').removeDevice(W.deviceId('B')); // the relay will show this BEFORE B's removal of C
+    await W.boot('C');
+    await until(() => W.get('C').status().relayRefusesListedDevice, 'C is refused', 30_000);
+    await sleep(1500);
+    expect(learned('C')).toBe(false);
+    expect(W.get('C').status().removalNotBelieved).toBe('does-not-check-out');
+  }, 120_000);
+
+  it('a chain longer than any real history is refused by name, not silently', async () => {
+    W = await new JoinWorld().init();
+    for (const n of ['A', 'B', 'C']) await W.boot(n);
+    await W.makeSet('A', 'B', 'C');
+    W.relay.removalMode = 'too-long';
+    await W.stop('C');
+    await W.get('A').removeDevice(W.deviceId('C'));
+    await W.boot('C');
+    await until(() => W.get('C').status().removalNotBelieved === 'too-long', 'C names it', 30_000);
+    expect(learned('C')).toBe(false);
+  }, 90_000);
 
   it('a relay that withholds the statement leaves the device refused while listed (named, retrying), not removed: the relay\'s bare say-so is never final', async () => {
     W = await new JoinWorld().init();
@@ -68,19 +121,39 @@ describe('a removed device learns it was removed (checked, never taken on the re
     expect(await W.get('C').deviceNotices()).toEqual([]);
   }, 90_000);
 
-  it('a removal signed by a device this one has never heard of cannot be checked: nothing is believed (it keeps asking)', async () => {
+  it('the drawer case: the remover joined AFTER this device was last on, a rename happened in between: it is believed through the chain, the notice has no name to give, and it can be paired again', async () => {
     W = await new JoinWorld().init();
     for (const n of ['A', 'B', 'C', 'D']) await W.boot(n);
     await W.makeSet('A', 'B', 'C');
     await W.stop('C');
-    await W.pair('A', 'D'); // D joins while C is away
+    await W.get('B').renameSelf('Bee'); // a rename in between does not break the chain
+    await W.pair('A', 'D'); // D joins while C is in the drawer
     await until(() => W.get('A').status().activeDevices.length === 4 && W.get('D').status().activeDevices.length === 4, 'D is in the set', 30_000);
     await W.get('D').removeDevice(W.deviceId('C'));
     await W.boot('C');
-    await until(() => W.get('C').status().relayRefusesListedDevice, 'C is refused', 30_000);
-    await sleep(1000);
-    expect(learned('C')).toBe(false);
-  }, 120_000);
+    await until(() => learned('C'), 'C finds out through the chain', 30_000);
+    const ui = new MeshDevicesUi(W.get('C'));
+    const notes = await ui.notices();
+    expect(notes).toHaveLength(1);
+    expect(notes[0]).toMatchObject({ kind: 'removed-here', by: '' }); // D is not a device C knows: no name, never a raw id
+    expect(WORDS.noticeRemovedHere(notes[0].by)).toBe('This device was removed from your devices.');
+    // and it can be paired again, as a new member
+    const oldId = W.deviceId('C');
+    await W.pair('A', 'C');
+    await W.settle(['A', 'B', 'C', 'D']);
+    expect(W.deviceId('C')).not.toBe(oldId);
+    expect(W.get('A').status().removedDevices).toContain(oldId);
+  }, 240_000);
+
+  it('the two sentences: a remover this device knows is named, one it does not know is not', async () => {
+    W = await new JoinWorld().init();
+    for (const n of ['A', 'B', 'C']) await W.boot(n);
+    await W.makeSet('A', 'B', 'C');
+    await W.get('A').removeDevice(W.deviceId('C'));
+    await until(() => learned('C'), 'C knows', 30_000);
+    const notes = await new MeshDevicesUi(W.get('C')).notices();
+    expect(WORDS.noticeRemovedHere(notes[0].by)).toBe('This device was removed from your devices by A.');
+  }, 90_000);
 });
 
 // ---------------------------------------------------------------- paired again
