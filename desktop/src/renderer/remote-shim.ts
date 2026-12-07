@@ -3235,8 +3235,6 @@ export function installShim(): void {
     // the socket, and they work the same whether the socket points at the phone's backend or a paired computer.
     // A plain browser tab has no app: it keeps the answers it always had.
     android: {
-      getTier: () => hasAndroidHost() ? invokeAndroidHost('android:get-tier') : Promise.resolve('CORE'),
-      setTier: (tier: string) => hasAndroidHost() ? invokeAndroidHost('android:set-tier', { tier }) : Promise.resolve(),
       getAbout: () => hasAndroidHost() ? invokeAndroidHost('android:get-about') : Promise.resolve({ version: '', build: '' }),
       getPairedDevices: () => hasAndroidHost() ? invokeAndroidHost('android:get-paired-devices') : Promise.resolve([]),
       savePairedDevice: (device: { name: string; host: string; port: number; password: string }) =>

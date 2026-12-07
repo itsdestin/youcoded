@@ -199,7 +199,6 @@ export const SETTINGS: readonly ScreenEntry[] = [
   { ...settings('settings/about#stats-open', 'dialog', 'fold'), open: ['Anonymous usage stats'] },
   { ...settings('settings/about#licenses-open', 'dialog', 'fold'), open: [{ do: 'scroll', dir: 'down', times: 8 }, 'Open-source libraries'] },
   // Android-only rows (isAndroid() gates AndroidSettings vs. DesktopSettings).
-  { ...settings('settings/android/tier', 'dialog'), params: { platform: 'android' } },
   { ...settings('settings/android/connect-desktop', 'dialog'), params: { platform: 'android' } },
   // WHY page-level marks: remote clients used to have no ChatGPT card at all,
   // so before/after captures must prove the whole Cloud providers page is open.

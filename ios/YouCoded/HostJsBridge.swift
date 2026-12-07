@@ -25,7 +25,7 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
     }
 
     static let types: [String] = [
-        "android:get-tier", "android:set-tier", "android:get-about", "android:get-paired-devices",
+        "android:get-about", "android:get-paired-devices",
         "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files",
         "android:tailscale-status", "android:open-tailscale",
         "android:take-pending-session", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel",
@@ -55,11 +55,6 @@ final class HostJsBridge: NSObject, WKScriptMessageHandler {
 
     private func handle(id: String, type: String, payload p: [String: Any]) {
         switch type {
-        // The old Android app had install "tiers"; the page still asks. One answer, as on Android.
-        case "android:get-tier":
-            reply(id, ["tier": "CORE"])
-        case "android:set-tier":
-            reply(id, ["restartRequired": false])
         case "android:get-about":
             reply(id, ["version": AppPaths.appVersion, "build": AppPaths.buildNumber])
 

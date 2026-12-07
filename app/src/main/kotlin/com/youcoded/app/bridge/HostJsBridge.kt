@@ -67,8 +67,6 @@ class HostJsBridge(
 
     private fun handle(id: String, type: String, p: JSONObject) {
         when (type) {
-            "android:get-tier" -> reply(id, JSONObject().put("tier", "CORE"))
-            "android:set-tier" -> reply(id, JSONObject().put("restartRequired", false))
             "android:get-about" -> {
                 val info = context.packageManager.getPackageInfo(context.packageName, 0)
                 reply(id, JSONObject().put("version", info.versionName ?: "unknown").put("build", info.longVersionCode.toString()))
@@ -240,7 +238,7 @@ class HostJsBridge(
         private const val DEVICES = "paired_devices"
         /** Every type [invoke] answers. Pinned against the shim by desktop/tests/android-host-channels.test.ts. */
         val TYPES = listOf(
-            "android:get-tier", "android:set-tier", "android:get-about", "android:get-paired-devices",
+            "android:get-about", "android:get-paired-devices",
             "android:save-paired-device", "android:remove-paired-device", "android:scan-qr", "android:pick-files",
             "android:tailscale-status", "android:open-tailscale",
             "android:take-pending-session", "system:notify-stack-state", "voice:status", "voice:download", "voice:start", "voice:stop", "voice:cancel",

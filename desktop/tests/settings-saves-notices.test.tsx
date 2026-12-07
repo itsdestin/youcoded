@@ -35,7 +35,7 @@ function claude(over: Record<string, any> = {}) {
     social: { onPresenceEvent: () => () => {} },
     account: { signedIn: async () => false, user: async () => null },
     defaults: { get: vi.fn().mockResolvedValue({ skipPermissions: true, model: 'sonnet', projectFolder: '' }), set: vi.fn().mockResolvedValue({ skipPermissions: false, model: 'sonnet', projectFolder: '' }) },
-    android: { getTier: vi.fn().mockResolvedValue({ tier: 'CORE' }), getAbout: vi.fn().mockResolvedValue({ version: '1', build: '1' }), setTier: vi.fn().mockResolvedValue({ ok: true }) },
+    android: { getAbout: vi.fn().mockResolvedValue({ version: '1', build: '1' }), setTier: vi.fn().mockResolvedValue({ ok: true }) },
     remote: {
       getConfig: vi.fn().mockResolvedValue({ enabled: true, port: 9900, hasPassword: false, weakPassword: false, clientCount: 0, keepAwakeHours: 0 }),
       devices: { list: vi.fn().mockResolvedValue([]) }, getStatus: vi.fn().mockResolvedValue(null), detectTailscale: vi.fn().mockResolvedValue({ installed: false }),
@@ -120,48 +120,9 @@ describe.each([['desktop', false], ['Android', true]])('new-session defaults on 
   });
 });
 
-// ── Android plan tier ────────────────────────────────────────────────────────
-describe('Android plan tier', () => {
-  beforeEach(() => { platform.android = true; });
-  async function pickDeveloper() {
-    await click(await screen.findByText('Package tier'));
-    await click(await screen.findByText('Developer essentials'));
-  }
-  it('a rejected change says "Couldn\'t change the plan tier." and keeps the old tier shown', async () => {
-    const setTier = vi.fn().mockRejectedValue(new Error('bridge down'));
-    claude({ android: { getTier: vi.fn().mockResolvedValue({ tier: 'CORE' }), getAbout: vi.fn().mockResolvedValue({ version: '1', build: '1' }), setTier } });
-    await mount();
-    await pickDeveloper();
-    await vi.waitFor(() => expect(t.got).toEqual(["Couldn't change the plan tier."]));
-    expect(setTier).toHaveBeenCalledWith('DEVELOPER');
-    expect(screen.getByText('Core')).toBeInTheDocument();
-  });
-  it('an { ok:false } answer says the same', async () => {
-    claude({ android: { getTier: vi.fn().mockResolvedValue({ tier: 'CORE' }), getAbout: vi.fn().mockResolvedValue({ version: '1', build: '1' }), setTier: vi.fn().mockResolvedValue({ ok: false }) } });
-    await mount();
-    await pickDeveloper();
-    await vi.waitFor(() => expect(t.got).toEqual(["Couldn't change the plan tier."]));
-  });
-  it('a change that works shows the new tier and says nothing', async () => {
-    const setTier = vi.fn().mockResolvedValue({ ok: true });
-    claude({ android: { getTier: vi.fn().mockResolvedValue({ tier: 'CORE' }), getAbout: vi.fn().mockResolvedValue({ version: '1', build: '1' }), setTier } });
-    await mount();
-    await pickDeveloper();
-    await vi.waitFor(() => expect(screen.getByText('Developer essentials')).toBeInTheDocument());
-    await vi.waitFor(() => expect(setTier).toHaveBeenCalledWith('DEVELOPER'));
-    await settle();
-    expect(t.got).toEqual([]);
-  });
-  it('an "unsupported here" rejection says nothing', async () => {
-    const setTier = vi.fn().mockRejectedValue(unsupported);
-    claude({ android: { getTier: vi.fn().mockResolvedValue({ tier: 'CORE' }), getAbout: vi.fn().mockResolvedValue({ version: '1', build: '1' }), setTier } });
-    await mount();
-    await pickDeveloper();
-    await vi.waitFor(() => expect(setTier).toHaveBeenCalled());
-    await settle();
-    expect(t.got).toEqual([]);
-  });
-});
+// The Android "Package tier" row was removed on 2026-12-07 (neither phone could act on the choice), and its
+// save-failure tests with it.
+
 
 // ── Remote access password ──────────────────────────────────────────────────
 describe('Remote access password (desktop)', () => {

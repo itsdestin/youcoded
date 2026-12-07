@@ -8,12 +8,12 @@ import { useAndroidSettingsData } from '../src/renderer/components/android-setti
 const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); await Promise.resolve(); });
 
 describe('Android settings readings', () => {
-  let getTier: ReturnType<typeof vi.fn>;
+  let getAbout: ReturnType<typeof vi.fn>;
   beforeEach(() => {
     vi.useFakeTimers();
-    getTier = vi.fn().mockResolvedValue({ tier: 'CORE' });
+    getAbout = vi.fn().mockResolvedValue({ version: '1.3.0', build: '21' });
     (window as any).claude = {
-      android: { getTier, getAbout: vi.fn().mockResolvedValue({ version: '1.3.0', build: '21' }) },
+      android: { getAbout },
       defaults: { get: vi.fn().mockResolvedValue({ skipPermissions: false, model: 'sonnet', projectFolder: '' }) },
     };
   });
@@ -26,7 +26,7 @@ describe('Android settings readings', () => {
     expect(result.current.aboutInfo).toEqual({ version: '1.3.0', build: '21' });
     rerender({ open: true });
     expect(result.current.loading).toBe(false);
-    expect(getTier).toHaveBeenCalledTimes(1);
+    expect(getAbout).toHaveBeenCalledTimes(1);
   });
 
   it('refreshes on a later open without going back to loading', async () => {
@@ -36,12 +36,12 @@ describe('Android settings readings', () => {
     expect(result.current.loading).toBe(false);
     await act(async () => { vi.advanceTimersByTime(400); });
     await flush();
-    expect(getTier).toHaveBeenCalledTimes(2);
+    expect(getAbout).toHaveBeenCalledTimes(2);
     expect(result.current.loading).toBe(false);
   });
 
   it('stops loading even when a reading fails', async () => {
-    getTier.mockRejectedValue(new Error('no answer'));
+    getAbout.mockRejectedValue(new Error('no answer'));
     const { result } = renderHook(() => useAndroidSettingsData(false));
     await flush();
     expect(result.current.loading).toBe(false);

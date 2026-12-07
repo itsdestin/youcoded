@@ -2205,74 +2205,9 @@ export function RemoteAccessMockPanel({ view, onAction }: { view: RemoteAccessVi
   return <RemoteButton mockView={view} mockAction={onAction} config={null} tailscale={null} clients={[]} loading={false} hasActiveSession={false} newPassword="" passwordStatus="idle" copied={false} showSetupQR={false} showAddDevice={false} onSetNewPassword={noop} onSetPassword={noop} onToggleEnabled={noop} enableError="" onSetKeepAwake={noop} onRunSetup={noop} onConfirmSetup={noop} onCancelSetup={noop} setupStatus="idle" setupError="" setupCheck={null} onUnpairDevice={noop} status={null} onCopyLink={noop} onSetShowSetupQR={noop} onSetShowAddDevice={noop} onReportIssue={noop} />;
 }
 
-// Mirrors PackageTier.kt — descriptions list the actual packages each tier
-// installs, matching the native first-run TierPickerScreen labels.
-const TIER_OPTIONS = [
-  { id: 'CORE', name: 'Core', desc: 'Everything needed for basic Claude Code functionality' },
-  { id: 'DEVELOPER', name: 'Developer essentials', desc: 'fd, fzf, jq, bat, tmux, nano, micro' },
-  { id: 'FULL_DEV', name: 'Full dev environment', desc: 'neovim, vim, make, cmake, sqlite' },
-];
-
-function TierSelector({ tier, onSetTier }: { tier: string; onSetTier: (t: string) => void }) {
-  const [open, setOpen] = useState(false);
-  const popupRef = useRef<HTMLDivElement>(null);
-  // photo-only build: only mounted inside AndroidSettings (`?platform=android`).
-  useScreenOpen('settings/android/tier', () => setOpen(true));
-
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (popupRef.current && !popupRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [open]);
-
-  const currentTier = TIER_OPTIONS.find(t => t.id === tier) || TIER_OPTIONS[0];
-
-  return (
-    <>
-      {/* Current tier row — title is the static "Package tier" label, subtitle
-          is the current tier's name (was reversed: the tier name used to be
-          the title with no static label, the one anti-pattern this component
-          shared with pre-redesign Appearance/Remote access/Buddy floater). */}
-      <SettingRow
-        icon={<span className="text-sm leading-none text-fg-dim">⬡</span>}
-        title="Package tier"
-        description={currentTier.name}
-        onClick={() => setOpen(true)}
-      />
-
-      {/* Popup overlay — portaled to document.body so position:fixed centers
-          against the viewport, not the SettingsPanel drawer. The drawer (and
-          its glass ancestors) establishes a containing block for fixed children
-          via transform/backdrop-filter, which is why an inline-rendered popup
-          ends up centered inside the panel instead of the viewport. ThemeButton
-          above uses the same portal pattern for the same reason. */}
-      <Dialog
-        open={open}
-        onClose={() => setOpen(false)}
-        title="Package tier"
-        size="prompt"
-        panelRef={popupRef}
-        screen="settings/android/tier"
-      >
-              {/* WHY the shared radio rows (2026-09-28): the hand-drawn ● / ○ boxes, the
-                  accent-tinted selected box and the 9px "Active" tag were a one-off look;
-                  this is the same choice list Sound uses, and the filled radio already
-                  says which one is active. */}
-              <RadioGroup options={TIER_OPTIONS.map(t => t.id)} value={tier} onChange={(id) => { onSetTier(id); setOpen(false); }} aria-label="Package tier" className="space-y-2">
-                {TIER_OPTIONS.map(t => (
-                  <SettingRow key={t.id} variant="item" title={t.name} description={t.desc} selected={tier === t.id}
-                    onSelect={() => { onSetTier(t.id); setOpen(false); }} radioTabIndex={tier === t.id ? 0 : -1} />
-                ))}
-              </RadioGroup>
-      </Dialog>
-    </>
-  );
-}
+// WHY there is no "Package tier" row any more (Destin, 2026-12-07): the old Android app installed extra programs per
+// tier; since the 2026-10-14 rebuild neither phone could act on the choice (both answered "Core" and installed
+// nothing), so the row let people pick something that silently did nothing. Removed on both phones.
 
 // ─── Android Settings ───────────────────────────────────────────────────────
 
@@ -2669,7 +2604,7 @@ export function ConnectToDesktopButton() {
 
 function AndroidSettings({ open, onSendInput, onRunCommand, onOpenThemeMarketplace, onPublishTheme, syncAutoOpen, onSyncAutoOpenHandled }: { open: boolean; onClose: () => void; onSendInput: (text: string) => void; onRunCommand?: (command: string) => void; onOpenThemeMarketplace?: () => void; onPublishTheme?: (slug: string) => void; syncAutoOpen?: boolean; onSyncAutoOpenHandled?: () => void }) {
   // Read at startup and refreshed quietly on each open, so opening never flashes "Loading..." (android-settings-data.ts).
-  const { loading, tier, setTier, aboutInfo, defaults, setDefaults } = useAndroidSettingsData(open);
+  const { loading, aboutInfo, defaults, setDefaults } = useAndroidSettingsData(open);
   const [remoteConnected, setRemoteConnected] = useState(false);
   const [showAbout, setShowAbout] = useState(false);
   const [showDonateConfirm, setShowDonateConfirm] = useState(false);
@@ -2690,18 +2625,6 @@ function AndroidSettings({ open, onSendInput, onRunCommand, onOpenThemeMarketpla
       });
       return unsub;
     });
-  }, []);
-
-  const handleSetTier = useCallback(async (newTier: string) => {
-    // Card #134 r4: a real failure (rejected, false or { ok:false }) now says so in a toast; the old tier stays shown.
-    try {
-      const result = await claude.android?.setTier?.(newTier);
-      if (result === false || (result && typeof result === 'object' && result.ok === false)) { announceFailed('change the plan tier', result?.error); return; }
-      setTier(newTier);
-      if (result?.restartRequired) {
-        // The bridge handles restart prompt natively
-      }
-    } catch (e) { announceFailed('change the plan tier', e); }
   }, []);
 
   // Card #134 r4: see useDefaultsSaver.
@@ -2734,13 +2657,6 @@ function AndroidSettings({ open, onSendInput, onRunCommand, onOpenThemeMarketpla
         <PerformanceButton />
 
         <SyncSection autoOpen={syncAutoOpen} onAutoOpenHandled={onSyncAutoOpenHandled} />
-
-        {/* Tier & directories are local-only — hide when connected to remote desktop */}
-        {!remoteConnected && (
-          <>
-            <TierSelector tier={tier} onSetTier={handleSetTier} />
-          </>
-        )}
 
         <ConnectToDesktopButton />
 
