@@ -74,6 +74,9 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
   const SETTLE_MS = 60_000;
   // WHY an event ring (coordinator, after seeds 4013007 and 4012873): a failure must explain itself. The last 200 things the world saw, each with the virtual AND the real time, are kept and printed with a failing seed.
   const events: Array<{ v: number; r: number; e: string }> = [];
+  // WHY a monotonic clock for every hang guard below (a full verify run failed this test with "no progress for 300000 ms" after only 50 s of test time: the laptop went to sleep at that moment, `Date.now()` jumped over the sleep,
+  // and the guard read it as five minutes of silence; the journal shows the suspend in the same second the test failed. `performance.now()` is the monotonic clock, which does not advance while the machine sleeps.)
+  const mono = (): number => performance.now();
   const log = (e: string): void => { events.push({ v: clock.now(), r: Date.now(), e }); if (events.length > 200) events.shift(); };
   { const adv = clock.advance.bind(clock); clock.advance = async (ms: number): Promise<void> => { log(`clock.advance ${ms}`); await adv(ms); log('clock.advance done'); }; }
   const jitterInflight = { n: 0 };
@@ -152,8 +155,8 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
   clock.drain = async (): Promise<void> => {
     const turn = (): Promise<void> => new Promise((r) => setImmediate(r));
     await turn(); await turn();
-    let waited = Date.now();
-    while (livePending().length > 0) { await new Promise((r) => setTimeout(r, 1)); await turn(); if (Date.now() - waited > 120_000) break; /* a hang guard only: whatever is still outstanding is the caller's `settle` to name */ }
+    let waited = mono();
+    while (livePending().length > 0) { await new Promise((r) => setTimeout(r, 1)); await turn(); if (mono() - waited > 120_000) break; /* a hang guard only: whatever is still outstanding is the caller's `settle` to name */ }
   };
   const snapshot = async (): Promise<string> => {
     const parts: string[] = [String(hub.stored.length)];
@@ -181,29 +184,29 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
       // live frame in flight or jittered relay call, on two looks one turn of the event loop apart, with every replicator's queue empty and the state unchanged between the looks. Work that
       // only waits for the virtual clock (a retry timer) is not pending work: it is dormant until the clock moves, which is the point.
       if (process.env.MESH_WORLD_OLD_SETTLE) {                                  // (the previous rule, kept only to reproduce and show the failure it caused: quiet after `rounds` looks of unchanged state 15 real ms apart)
-        const t1 = Date.now(); let l2 = ''; let sm = 0;
-        while (Date.now() - t1 < maxMs) { for (const n of names) await devs[n].rep.idle(); await new Promise((r) => setTimeout(r, _pollMs)); const nw = await snapshot(); sm = nw === l2 ? sm + 1 : 0; l2 = nw; if (sm >= rounds) { const pend = process.getActiveResourcesInfo().filter((k) => !/Wrap$/.test(k) && k !== 'CloseReq'); log(`OLD-RULE called the world quiet; outstanding work at that moment: ${JSON.stringify(pend)}`); return; } }
+        const t1 = mono(); let l2 = ''; let sm = 0;
+        while (mono() - t1 < maxMs) { for (const n of names) await devs[n].rep.idle(); await new Promise((r) => setTimeout(r, _pollMs)); const nw = await snapshot(); sm = nw === l2 ? sm + 1 : 0; l2 = nw; if (sm >= rounds) { const pend = process.getActiveResourcesInfo().filter((k) => !/Wrap$/.test(k) && k !== 'CloseReq'); log(`OLD-RULE called the world quiet; outstanding work at that moment: ${JSON.stringify(pend)}`); return; } }
         throw new Error(`world did not settle in ${maxMs} ms: ${l2}`);
       }
-      const t0 = Date.now(); let last = ''; let same = 0; const need = Math.max(2, Math.min(rounds, 3));
+      const t0 = mono(); let last = ''; let same = 0; const need = Math.max(2, Math.min(rounds, 3));
       const pending = (): number => livePending().length;
       const turn = (): Promise<void> => new Promise((r) => setImmediate(r));
       // WHY the limit is a guard against a hang, not the thing that decides the result (sixteen-device reconnect test, failed once in a full verify run at a load of about 10 with "did not settle in 300000 ms"): a real-time limit on
       // the WHOLE wait made a slow but progressing world fail by the clock on the wall. The limit now applies to a world that makes NO progress (neither the state nor the set of outstanding work changes) for `maxMs`, and an
       // absolute ceiling of ten times that stops a world that changes for ever; either way the error says what work was outstanding and what the state was.
-      let progressAt = Date.now(); let lastPend = -1; const hardEnd = t0 + 10 * maxMs;
-      while (Date.now() < hardEnd && Date.now() - progressAt < maxMs) {
+      let progressAt = mono(); let lastPend = -1; const hardEnd = t0 + 10 * maxMs;
+      while (mono() < hardEnd && mono() - progressAt < maxMs) {
         for (const n of names) await devs[n].rep.idle();
         await turn(); await turn();
-        { const pn = pending(); if (pn !== lastPend) { lastPend = pn; progressAt = Date.now(); } }
-        if (pending() > 0) { same = 0; if (process.env.MESH_WORLD_SETTLE_DEBUG && Date.now() - t0 > 5_000) fs.appendFileSync(process.env.MESH_WORLD_SETTLE_DEBUG, `${Date.now() - t0} ms waiting; outstanding ${JSON.stringify(livePending())}\n`); await new Promise((r) => setTimeout(r, 2)); continue; }
+        { const pn = pending(); if (pn !== lastPend) { lastPend = pn; progressAt = mono(); } }
+        if (pending() > 0) { same = 0; if (process.env.MESH_WORLD_SETTLE_DEBUG && mono() - t0 > 5_000) fs.appendFileSync(process.env.MESH_WORLD_SETTLE_DEBUG, `${mono() - t0} ms waiting; outstanding ${JSON.stringify(livePending())}\n`); await new Promise((r) => setTimeout(r, 2)); continue; }
         const now = await snapshot();
-        if (now !== last) progressAt = Date.now();
+        if (now !== last) progressAt = mono();
         if (pending() > 0) { same = 0; continue; }
         same = now === last ? same + 1 : 0; last = now;
-        if (same >= need - 1) { if (process.env.MESH_WORLD_SETTLE_TRACE) fs.appendFileSync(`${process.env.MESH_WORLD_SETTLE_TRACE}.${process.pid}`, `v${clock.now()} r${Date.now() % 1_000_000} quiet after ${Date.now() - t0} ms; A ${JSON.stringify(devs[names[0]].rep.counters())}\n`); return; }
+        if (same >= need - 1) { if (process.env.MESH_WORLD_SETTLE_TRACE) fs.appendFileSync(`${process.env.MESH_WORLD_SETTLE_TRACE}.${process.pid}`, `v${clock.now()} r${mono() % 1_000_000} quiet after ${mono() - t0} ms; A ${JSON.stringify(devs[names[0]].rep.counters())}\n`); return; }
       }
-      throw new Error(`world did not settle (${Date.now() - progressAt < maxMs ? 'ceiling of ' + 10 * maxMs : 'no progress for ' + maxMs} ms): ${last} outstanding work ${JSON.stringify(livePending())} (in flight ${hub.inflight}, jittered ${jitterInflight.n})`);
+      throw new Error(`world did not settle (${mono() - progressAt >= maxMs ? 'no progress for ' + maxMs : 'ceiling of ' + 10 * maxMs} ms): ${last} outstanding work ${JSON.stringify(livePending())} (in flight ${hub.inflight}, jittered ${jitterInflight.n})`);
     },
     /** Advance the virtual clock in steps, settling in between (so timers and frames interleave the way they would). */
     async elapse(ms: number, step = 5_000, fast = false): Promise<void> {
