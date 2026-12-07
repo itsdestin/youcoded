@@ -603,6 +603,7 @@ export const IPC = {
   MESH_STALE_ANSWER: 'mesh:stale-answer',
   MESH_NOTICES: 'mesh:notices',
   MESH_NOTICES_ACK: 'mesh:notices-ack',
+  MESH_UPLOAD_ATTACHMENT: 'mesh:upload-attachment',
   /** main -> window: there may be a new "added by" / "removed by" notice to ask for. No payload. */
   MESH_NOTICES_CHANGED: 'mesh:notices-changed',
   // ---- WebSearch providers (Phase 2 Plan B): keyed Tavily/Exa upgrades ----

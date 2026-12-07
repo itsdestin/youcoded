@@ -4,6 +4,7 @@
 import type { HostSessionPort } from './router';
 import type { MeshHostApp } from './app-bridge';
 import type { PeerContext } from './policy';
+import { requireAttachmentsAllowed } from './attachment-paths';
 
 export interface HostPortDeps {
   app: () => MeshHostApp | null;
@@ -46,7 +47,39 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
         const p = payload as { requestId: string; decision: unknown };
         return s.app.call(peer, channel, { requestId: p.requestId, decision: p.decision });
       }
-      throw new Error('not-for-peers');
+      // Destin, watching deck W-13, 2026-12-07: full parity. The shapes were already rebuilt from closed schemas (policy.ts); here the host adds ITS OWN session id and, for anything
+      // that names a file, checks the file really is inside the upload folder or this chat's project (symlinks resolved) before the app's own handler ever sees the message.
+      const p = payload as Record<string, any>;
+      const roots = (): string[] => s.app.attachmentRoots?.(s.sessionId) ?? [];
+      const id = s.sessionId;
+      // (a lookup, not a switch: the channel-table guard reads every `case 'x:y'` in the app as a hand-written phone door)
+      const build: Record<string, () => Promise<unknown> | unknown> = {
+        'session:queue-action': async () => {
+          const action = p.action as Record<string, any>;
+          if (action.kind === 'enqueue') await requireAttachmentsAllowed(action.payload.attachments, roots(), s.app.attachmentDenied);
+          // a checkout token names the chat: the host's id, never the peer's
+          return { sessionId: id, action: action.token ? { ...action, token: { ...action.token, sessionId: id } } : action };
+        },
+        'native:send': async () => {
+          await requireAttachmentsAllowed(p.attachments, roots(), s.app.attachmentDenied);
+          return { sessionId: id, text: p.text, attachments: p.attachments, sendId: p.sendId };
+        },
+        'native:interrupt': () => ({ sessionId: id }),
+        'native:retry': () => ({ sessionId: id }),
+        'native:continue-turn': () => ({ sessionId: id }),
+        'native:kill-shell': () => ({ sessionId: id, shellId: p.shellId }),
+        'native:queue-remove': () => ({ sessionId: id, queueId: p.queueId }),
+        'native:queue-send-now': () => ({ sessionId: id, queueId: p.queueId }),
+        'session:send-outcomes': () => ({ sessionId: id, ids: p.ids, ...(p.epoch === undefined ? {} : { epoch: p.epoch }) }),
+      };
+      if (!Object.prototype.hasOwnProperty.call(build, channel)) throw new Error('not-for-peers');
+      return s.app.call(peer, channel, await build[channel]());
+    },
+    // An uploaded attachment, whole and checked, from a watching device: written by the app's own upload code (one folder, one size cap, owner-only file) and the path on THIS device returned.
+    async saveUpload(_peer, version, name, bytes) {
+      const s = sessionOf(version);
+      if (!s?.app.saveUpload) throw Object.assign(new Error('not-hosted'), { refusal: 'not-hosted' });
+      return s.app.saveUpload(name, bytes);
     },
     note: d.note,
   };

@@ -512,10 +512,13 @@ const sessionEntries: MainChannelDef[] = [
   // "Did the computer get my message?" (one-core R5-4b). A screen that lost its connection mid-send asks what the record noted for the ids it has
   // no echo for. Read-only; any screen may ask about any session it can see (an id says nothing about the message's text).
   defineChannel({
-    name: IPC.SESSION_SEND_OUTCOMES, kind: 'handle',
+    name: IPC.SESSION_SEND_OUTCOMES, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: (req, ctx) => {
       const sessionId = typeof req?.sessionId === 'string' ? req.sessionId : '';
       const ids = (Array.isArray(req?.ids) ? req.ids : []).slice(0, SEND_OUTCOMES_MAX_IDS);
+      // Destin, watching deck W-13, 2026-12-07: full parity. For a chat this window only watches, the device running it holds the record of what it received: ask it (a peer asking is served from the host's own record, below).
+      const watching = remoteChats();
+      if (sessionId && watching?.owns(sessionId)) return watching.sendOutcomes(sessionId, ids.filter(isSendId), typeof req?.epoch === 'string' ? req.epoch : undefined);
       if (!ctx.runtime || !sessionId) return { epoch: null, outcomes: Object.fromEntries(ids.filter(isSendId).map((i) => [i, 'unknown' as const])) };
       return ctx.runtime.records.sendOutcomes(sessionId, ids, req?.epoch);
     },

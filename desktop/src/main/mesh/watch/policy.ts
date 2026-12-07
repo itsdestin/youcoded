@@ -43,6 +43,59 @@ function permissionAnswer(v: unknown): Record<string, unknown> | null {
   return out;
 }
 
+// ---------------------------------------------------------------- Destin, watching deck W-13, 2026-12-07: full parity
+// Everything a person can do in a chat on the device that runs it, they can do the same way from another paired device. Each ability below is a NAMED call with a CLOSED
+// schema (the payload is rebuilt, so an extra field never reaches the host), keyed by the chat's own ids; the host puts in its OWN session id (host-port.ts), never one a peer wrote.
+// Raw terminal typing (`session:input`) stays never-for-peers: messages that start with "/" or hold "@" or attachments go through these calls instead.
+const SEND_ID = /^[A-Za-z0-9._:-]{1,80}$/;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// eslint-disable-next-line no-control-regex
+const HAS_CONTROL = /[\u0000-\u001f\u007f]/;
+const MAX_TEXT = 262144;
+const ITEM_ID = /^[^\u0000-\u001f\u007f]{1,256}$/;
+type Obj = Record<string, unknown>;
+const plain = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
+const onlyKeys = (o: Obj, allowed: readonly string[]): boolean => Object.keys(o).every((k) => allowed.includes(k));
+const text = (v: unknown): v is string => typeof v === 'string' && v.length <= MAX_TEXT && !BAD_CONTROL.test(v);
+/** At most 32 absolute-looking paths; WHERE they point is checked on the host after symlinks are resolved (attachment-paths.ts), because only the host's disk can say. */
+function paths(v: unknown): string[] | null {
+  if (!Array.isArray(v) || v.length > 32) return null;
+  for (const a of v) if (typeof a !== 'string' || a.length < 1 || a.length > 4096 || HAS_CONTROL.test(a)) return null;
+  return [...(v as string[])];
+}
+
+/** The queue's actions a peer may ask for: the message path (identity, enqueue, lookup), stop, and the waiting-message items (remove, send-now, edit = checkout/ack/cancel, dismiss).
+ *  `clear` (the /clear command) is not here: it changes the chat's history, and the owner has not decided it for peers. */
+function queueAction(a: unknown): Obj | null {
+  if (!plain(a)) return null;
+  switch (a.kind) {
+    case 'identity': case 'stop': return onlyKeys(a, ['kind']) ? { kind: a.kind } : null;
+    case 'enqueue': {
+      if (!onlyKeys(a, ['kind', 'queueId', 'payload']) || typeof a.queueId !== 'string' || !UUID.test(a.queueId) || !plain(a.payload)) return null;
+      const p = a.payload;
+      if (!onlyKeys(p, ['sendEpoch', 'sendId', 'originalText', 'displayContent', 'attachments'])) return null;
+      const att = paths(p.attachments);
+      if (typeof p.sendEpoch !== 'string' || !UUID.test(p.sendEpoch) || typeof p.sendId !== 'string' || !SEND_ID.test(p.sendId) || !text(p.originalText) || !text(p.displayContent) || !att) return null;
+      return { kind: 'enqueue', queueId: a.queueId, payload: { sendEpoch: p.sendEpoch, sendId: p.sendId, originalText: p.originalText, displayContent: p.displayContent, attachments: att } };
+    }
+    case 'lookup': return onlyKeys(a, ['kind', 'queueId', 'sendId']) && typeof a.queueId === 'string' && UUID.test(a.queueId) && typeof a.sendId === 'string' && SEND_ID.test(a.sendId) ? { kind: 'lookup', queueId: a.queueId, sendId: a.sendId } : null;
+    case 'remove': case 'send-now': case 'dismiss': return onlyKeys(a, ['kind', 'itemId']) && typeof a.itemId === 'string' && ITEM_ID.test(a.itemId) ? { kind: a.kind, itemId: a.itemId } : null;
+    case 'checkout': case 'ack': case 'cancel': {
+      // the token names the chat; the host puts its own id in (host-port.ts), so only the checkout id and revision are taken from the peer
+      const t = a.token;
+      if (!plain(t) || !onlyKeys(t, ['checkoutId', 'sessionId', 'draftRevision', 'sendEpoch']) || typeof t.checkoutId !== 'string' || !ITEM_ID.test(t.checkoutId)
+        || typeof t.draftRevision !== 'number' || !Number.isSafeInteger(t.draftRevision) || t.draftRevision < 0 || (t.sendEpoch !== undefined && (typeof t.sendEpoch !== 'string' || !UUID.test(t.sendEpoch)))) return null;
+      const token = { checkoutId: t.checkoutId, draftRevision: t.draftRevision, ...(t.sendEpoch === undefined ? {} : { sendEpoch: t.sendEpoch }) };
+      if (a.kind === 'checkout') return onlyKeys(a, ['kind', 'itemId', 'token']) && typeof a.itemId === 'string' && ITEM_ID.test(a.itemId) ? { kind: 'checkout', itemId: a.itemId, token } : null;
+      return onlyKeys(a, ['kind', 'token']) ? { kind: a.kind, token } : null;
+    }
+    default: return null;
+  }
+}
+const verdictOf = (v: unknown): PeerVerdict => (v ? { ok: true, payload: v } : { ok: false, refusal: 'bad-request' });
+const emptyCall = (p: unknown): PeerVerdict => (plain(p) && Object.keys(p).length === 0 ? { ok: true, payload: {} } : { ok: false, refusal: 'bad-request' });
+const idCall = (key: string) => (p: unknown): PeerVerdict => (plain(p) && onlyKeys(p, [key]) && typeof p[key] === 'string' && ITEM_ID.test(p[key] as string) ? { ok: true, payload: { [key]: p[key] } } : { ok: false, refusal: 'bad-request' });
+
 /** One entry per channel a peer may call. The check REBUILDS the payload from a closed schema, so an extra field a modified watcher adds never
  *  reaches the host's own handler (S-3 spirit). Adding a channel to the app's table never makes it peer-callable; only a line here does. */
 const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>> = {
@@ -56,6 +109,26 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
     }
     return { ok: false, refusal: 'not-for-peers' };
   },
+  // ---- Destin, watching deck W-13, 2026-12-07: full parity (see the block above)
+  'session:queue-action': (p) => (plain(p) && onlyKeys(p, ['action']) ? verdictOf((() => { const a = queueAction(p.action); return a ? { action: a } : null; })()) : { ok: false, refusal: 'bad-request' }),
+  'native:send': (p) => {
+    // a native chat's message; the sendId is REQUIRED from a peer so a repeat of the same message is recognised and delivered once (the host checks its record)
+    if (!plain(p) || !onlyKeys(p, ['text', 'attachments', 'sendId']) || !text(p.text) || typeof p.sendId !== 'string' || !SEND_ID.test(p.sendId)) return { ok: false, refusal: 'bad-request' };
+    const att = paths(p.attachments ?? []);
+    return att ? { ok: true, payload: { text: p.text, attachments: att, sendId: p.sendId } } : { ok: false, refusal: 'bad-request' };
+  },
+  // Stop for a native chat (Claude Code chats stop through the queue's `stop`), retry / continue on an ended step, end a background command, and the native queue's own remove / send-now
+  'native:interrupt': emptyCall,
+  'native:retry': emptyCall,
+  'native:continue-turn': emptyCall,
+  'native:kill-shell': idCall('shellId'),
+  'native:queue-remove': idCall('queueId'),
+  'native:queue-send-now': idCall('queueId'),
+  // "did the host get my message?" for a send whose answer was lost: read-only, ids only
+  'session:send-outcomes': (p) => {
+    if (!plain(p) || !onlyKeys(p, ['ids', 'epoch']) || !Array.isArray(p.ids) || p.ids.length > 50 || !p.ids.every((i) => typeof i === 'string' && SEND_ID.test(i)) || (p.epoch !== undefined && (typeof p.epoch !== 'string' || p.epoch.length > 128))) return { ok: false, refusal: 'bad-request' };
+    return { ok: true, payload: { ids: p.ids, ...(p.epoch === undefined ? {} : { epoch: p.epoch }) } };
+  },
   'permission:respond': (p) => {
     // the app's OWN permission answer shapes only (what ToolCard sends), including "Always allow" (owner decision, design 2.1: permission requests can be approved from any device, no extra tap).
     // Anything that is not one of those shapes is refused; the host's own handler still re-derives any rule from the selector, never from text a peer wrote.
@@ -68,6 +141,10 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
     return answer ? { ok: true, payload: { requestId, decision: answer } } : { ok: false, refusal: 'bad-request' };
   },
 };
+
+/** The rules for an attachment a watching device uploads to the running device (watch-put). They live here, next to the call list, so the closed list stays in one file.
+ *  25 MB is the same cap as a phone's `file:upload` (main/upload-store.ts MAX_UPLOAD_BYTES; a test pins that they match). One piece is 192 KiB. */
+export const PUT_LIMITS = { maxBytes: 25 * 1024 * 1024, chunkBytes: 192 * 1024, maxPerPeer: 2, idleMs: 60_000 } as const;
 
 /** The channels a peer may CALL (the keys of the list above), and the one a host answers when a watcher opens a chat. The channel table marks exactly these `peerAllowed` (tests/mesh/peer-channels-parity.test.ts). */
 export const PEER_CALL_CHANNELS: readonly string[] = Object.keys(PEER_CHANNELS);

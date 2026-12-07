@@ -8,6 +8,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { ensurePrivateTempDir } from './private-temp-dir';
 
 /** The temp folder a phone's uploads are written to (and the one folder, outside every project, a phone may preview). */
 const UPLOAD_DIR_NAME = 'claude-desktop-uploads';
@@ -68,4 +69,36 @@ export async function sweepOldUploads(dir = uploadDir(), maxAgeMs = UPLOAD_MAX_A
     } catch { /* already gone, or not ours to remove */ }
   }
   return removed;
+}
+
+/**
+ * Write one attachment into the upload folder: the ONE place both a phone's `file:upload` and a watching device's upload (mesh watch-put) end up, so the size cap, the owner-only folder, the
+ * folder ceiling (with its sweep) and the 0600 mode can never differ between them (Destin, watching deck W-13, 2026-12-07: full parity). Answers the path, or a sentence to show; writes nothing on a refusal.
+ */
+export async function storeUpload(name: unknown, buffer: Buffer): Promise<{ path: string } | { error: string }> {
+  if (buffer.length > MAX_UPLOAD_BYTES) return { error: UPLOAD_TOO_LARGE_SENTENCE };
+  const dir = uploadDir();
+  try {
+    // Owner-only folder; refused (upload fails, nothing written) if someone else owns it.
+    await ensurePrivateTempDir(dir);
+    // WHY (2026-10-01 one-core R3-SEC review): a ceiling on the whole folder, after an inline sweep of old files.
+    if ((await uploadFolderBytes(dir)) + buffer.length > MAX_UPLOAD_FOLDER_BYTES) {
+      await sweepOldUploads(dir);
+      if ((await uploadFolderBytes(dir)) + buffer.length > MAX_UPLOAD_FOLDER_BYTES) return { error: UPLOAD_FOLDER_FULL_SENTENCE };
+    }
+    const base = `${Date.now()}-${sanitizeUploadName(name)}`;
+    // WHY 'wx' and a counter: two uploads with one name in the same millisecond (two devices at once) must never overwrite each other; the second gets its own file.
+    for (let n = 0; n < 50; n++) {
+      const filePath = path.join(dir, n === 0 ? base : `${n}-${base}`);
+      try {
+        // 0600: the attachment is for this user and the assistant only.
+        await fs.promises.writeFile(filePath, buffer, { mode: 0o600, flag: 'wx' });
+        return { path: filePath };
+      } catch (e) { if ((e as { code?: string }).code !== 'EEXIST') throw e; }
+    }
+    return { error: 'Upload failed' };
+  } catch {
+    // (the folder or disk refused: the person is told "Upload failed", nothing was written)
+    return { error: 'Upload failed' };
+  }
 }
