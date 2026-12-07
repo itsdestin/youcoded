@@ -1265,8 +1265,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     const p = meshPrompt; const s = p ? sessions.find((r) => r.sessionId === p.fact.sessionId) : null;
     if (!p || !s) return;
     setMeshPrompt({ ...p, busy: true, failure: undefined });
-    const r = await (window as any).claude.mesh?.continueHere(p.fact.chatId);
-    if (!r?.ok) { setMeshPrompt({ ...p, busy: false, failure: continueFailure(r?.reason ?? 'error', p.fact.deviceName) }); return; }
+    const r = await (window as any).claude.mesh?.continueHere({ chatId: p.fact.chatId });
+    if (!r?.ok) { setMeshPrompt({ ...p, busy: false, failure: continueFailure(r?.failure ?? { reason: 'error' }, p.fact.deviceName) }); return; }
     // the chat is this device's now: resume it like any chat here (under the id the engine says; a fresh one when its file was placed beside an older one)
     setMeshPrompt(null);
     if (await resumeOptions.resume({ ...s, sessionId: r.sessionId, mesh: undefined }, onResume)) {
@@ -1279,6 +1279,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   useEffect(() => {
     if (!open || arrivingCount === 0) return;
     const t = setInterval(() => {
+      // WHY skip while hidden: nobody is looking at the numbers, so asking again would only wake the engine for nothing (tests/visible-intervals.test.ts).
+      if (document.hidden) return;
       void (window as any).claude.mesh?.chats().then((facts: Array<import('../../shared/mesh-devices-types').MeshChatFact>) => {
         const byId = new Map(facts.map((f) => [f.sessionId, f]));
         setSessions((prev) => prev.map((r) => {

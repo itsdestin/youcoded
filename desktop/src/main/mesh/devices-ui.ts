@@ -13,8 +13,9 @@ import { MeshCryptoError } from './crypto/errors';
 import { JoinRefused } from './join-sets';
 import type { MeshService } from './service';
 import { chatFacts } from './chat-facts';
+import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
 import { meshWatcher } from './watch/app-bridge';
-import type { MeshChatFact, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRow, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState } from '../../shared/mesh-devices-types';
+import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRow, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState } from '../../shared/mesh-devices-types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A device not heard for this long gets the one-time offer (design 2.4). */
@@ -242,28 +243,42 @@ export class MeshDevicesUi {
     return r.ok ? { ok: true, sessionId: r.sessionId } : { ok: false, reason: r.reason };
   }
   /**
-   * "Continue here" (the popup's main button, chats-3 O-1): make this device the chat's device and answer the id to resume it under. Safe to repeat: a chat that is already this device's answers ok.
-   * The engine's named refusals become the few reasons the screen can say.
+   * "Continue here" (the Resume popup's main button, chats-3 O-1; the chat view's strip, watching deck W-6..W-9): make this device the chat's device and answer
+   * the id to resume it under. ONE method for both callers: the list names the chat, the strip names the version it is watching.
+   * Safe to repeat: a chat that is already this device's answers ok. The engine's named refusals become named reasons (never a guessed cause, error-message-standards).
+   * WHY `knowing: true`: the person pressed the button on a screen that said the other device is off, so the engine does not ask again.
    */
-  async continueHere(chatId: string): Promise<MeshContinueResult> {
+  async continueHere(req: MeshContinueRequest): Promise<MeshContinueResult> {
     const svc = this.#svc;
-    if (!svc.inSet()) return { ok: false, reason: 'off' };
+    if (!svc.inSet()) return fail('off');
+    let chatId = req.chatId;
+    if (chatId === undefined) {
+      const version = req.version ?? '';
+      if (!/^[0-9a-f]{2,128}$/.test(version)) return fail('chat-not-found');
+      chatId = svc.chatOfVersion(version) ?? undefined;
+    }
+    if (!chatId) return fail('chat-not-found');
     const idPart = chatId.slice(chatId.indexOf(':') + 1);
     try { await svc.takeOver(chatId, { reason: 'host-offline', knowing: true }); } catch (e) {
       const m = e instanceof Error ? e.message : '';
-      // already ours (a second press, or the first finished after the popup was shown): carry on to the id below
+      // already ours (a second press, or the first finished after the screen was drawn): carry on to the id below
       if (!m.startsWith('already-host')) {
-        if (m.startsWith('no-such-chat')) return { ok: false, reason: 'no-such-chat' };
-        if (m.startsWith('checking')) return { ok: false, reason: 'checking' };
-        if (m.startsWith('chat-body-on-no-device-that-is-on')) return { ok: false, reason: 'away' };
-        if (m.startsWith('chat-too-big')) return { ok: false, reason: 'too-big' };
-        return { ok: false, reason: 'error' };
+        if (m.startsWith('no-such-chat')) return fail('chat-not-found');
+        if (m.startsWith('checking')) return fail('chat-checking');
+        if (m.startsWith('chat-body-on-no-device-that-is-on')) return fail('chat-unreachable');
+        if (m.startsWith('chat-too-big')) return fail('chat-too-big');
+        return fail('error');
       }
     }
     const st = svc.hostStatus(chatId);
-    if (st?.outcome === 'waiting') return { ok: false, reason: 'waiting' };
+    if (st?.outcome === 'waiting') return fail('chat-arriving');
     // WHY the fresh id when the chat was placed BESIDE an older file: the app resumes THAT file (become-host.ts `beside`).
-    return { ok: true, sessionId: st && 'beside' in st && st.beside ? st.beside.sessionId : idPart };
+    const sessionId = st && 'beside' in st && st.beside ? st.beside.sessionId : idPart;
+    // WHY the target rides along: the chat view's strip knows only a version, yet the window must resume the chat here (same call the Resume list makes), so the engine says the folder, runtime and last model from the chat's own facts.
+    const f = (await this.chatFacts())?.find((c) => c.chatId === chatId);
+    const native = f?.runtime === 'native';
+    const resume = f?.cwd ? { projectSlug: native ? nativeStoreSlug(f.cwd) : ccProjectSlug(f.cwd), projectPath: f.cwd, provider: native ? 'native' as const : 'claude' as const, model: f.model } : undefined;
+    return { ok: true, sessionId, ...(resume ? { resume } : {}) };
   }
 
   // ---------------------------------------------------------------- adding a device (this device shows the code)
@@ -355,6 +370,8 @@ export class MeshDevicesUi {
     }
     return { ok: true, removed, pending };
   }
+  /** The name of one of this person's devices (hex id), or null when it is not one. Used to say which device answered a permission request. */
+  deviceName(hex: string): string | null { return this.#svc.roster.activeDevices().find((d) => toHex(d.deviceId) === hex)?.name ?? null; }
   async staleAnswer(device: string, remove: boolean): Promise<MeshAck | MeshRemoveResult> {
     if (!this.#svc.isMember(device)) return fail('not-an-active-device');
     if (!remove) { await this.#svc.seen.markOffered(device); return { ok: true }; }

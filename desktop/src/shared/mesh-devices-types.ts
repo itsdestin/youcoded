@@ -11,6 +11,7 @@
 // devices that moves on its own (a number appears, a question arrives); polling one snapshot keeps every screen honest about
 // what the engine says NOW, with no second copy of the pairing stages in the screens.
 
+import type { MeshUploadRequest, MeshUploadResult } from './mesh-watch-types';
 /** One device of this person's set, as a row shows it. */
 export interface MeshDeviceRow {
   /** The device id (hex), what the verbs below take. */
@@ -57,6 +58,12 @@ export interface MeshFailure {
     | 'device-is-on'      // the 30-day offer's device is connected now, so nothing was removed
     | 'not-stale-now'     // the 30-day offer no longer holds when checked again
     | 'removal-pending'   // the removal is recorded here but the relay has not confirmed it yet
+    | 'chat-checking'     // the chat cannot settle yet (the devices are still comparing their copies)
+    | 'chat-unreachable'  // the chat's contents are only on devices that are off right now
+    | 'chat-too-big'      // the chat is too big to fetch back to this device
+    | 'chat-not-found'    // no such chat in this device's list (it was deleted, or never arrived)
+    | 'already-here'      // this device already runs the chat
+    | 'chat-arriving'     // the chat's lines are still arriving on this device, so it cannot be taken over yet
     | 'error';            // anything else: the engine reported it (never a guessed cause)
   detail?: string | number;
 }
@@ -144,8 +151,15 @@ export interface MeshChatFact {
 
 /** Opening a chat that runs on another device that is on: the chat is shown in this window (the app then selects it). */
 export type MeshOpenChatResult = { ok: true; sessionId: string } | { ok: false; reason: string };
-/** "Continue here": this device took the chat over; `sessionId` is the id to resume it under on this device. */
-export type MeshContinueResult = { ok: true; sessionId: string } | { ok: false; reason: 'off' | 'no-such-chat' | 'checking' | 'away' | 'too-big' | 'waiting' | 'error' };
+/**
+ * "Continue here": make this device run a chat another device runs. ONE request for both callers: the Resume list names the chat (`chatId`), the chat view's strip
+ * names the version it is watching (`version`, hex). `sessionId` on success is the id to resume the chat under on this device (a fresh one when its file was
+ * placed beside an older one). A failure is always a NAMED reason (MeshFailure).
+ */
+export type MeshContinueRequest = { chatId?: string; version?: string };
+/** Where and how the app resumes a chat that is this device's now: the same four things the Resume list's own rows carry. Absent when the chat names no project folder. */
+export interface MeshResumeTarget { projectSlug: string; projectPath: string; provider: 'claude' | 'native'; model: string | null }
+export type MeshContinueResult = { ok: true; sessionId: string; resume?: MeshResumeTarget } | { ok: false; failure: MeshFailure };
 
 export interface MeshRemovePreview {
   device: MeshDeviceRow;
@@ -171,7 +185,8 @@ export interface MeshChannelTypes {
   'mesh:notices-ack': { request: { keys: string[] }; response: MeshAck };
   'mesh:chats': { request: void; response: MeshChatFact[] };
   'mesh:open-chat': { request: { chatId: string }; response: MeshOpenChatResult };
-  'mesh:continue-here': { request: { chatId: string }; response: MeshContinueResult };
+  'mesh:continue-here': { request: MeshContinueRequest; response: MeshContinueResult };
+  'mesh:upload-attachment': { request: MeshUploadRequest; response: MeshUploadResult };
 }
 
 /** window.claude.mesh. Optional on Window['claude']: a host with no Mesh channels (an old phone shim) simply has none and the Devices row never shows. */
@@ -196,8 +211,10 @@ export interface MeshBridge {
   chats(): Promise<MeshChatFact[]>;
   /** Show a chat that runs on another device that is on, in this window. */
   openChat(chatId: string): Promise<MeshOpenChatResult>;
-  /** "Continue here": make this device the chat's device (it was off), and say which id to resume it under. */
-  continueHere(chatId: string): Promise<MeshContinueResult>;
+  /** "Continue here": make this device the chat's device and say which id to resume it under. The caller names the chat by `chatId` (the Resume list) or by the `version` it is watching (the chat view's strip). */
+  continueHere(req: MeshContinueRequest): Promise<MeshContinueResult>;
+  /** Put a file or picture into a chat another device runs; answers the path on that device (Destin, watching deck W-13, 2026-12-07: full parity). Optional: a host without the Mesh has none. */
+  uploadAttachment?(request: MeshUploadRequest): Promise<MeshUploadResult>;
   /** Called when there may be something new to show (a change arrived while the app was open). Returns its unsubscribe. A host that cannot push gives a do-nothing one. */
   onNoticesChanged(cb: () => void): () => void;
 }

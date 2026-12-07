@@ -9,7 +9,12 @@
 import { IPC } from '../../shared/backend-contract';
 import { activeMeshUi, setMeshPushSink } from '../mesh/active';
 import { OFF_STATE, type MeshDevicesUi } from '../mesh/devices-ui';
+import fs from 'fs';
+import path from 'path';
 import { defineChannel, type MainChannelDef } from './channel-def';
+import { remoteChats } from '../mesh-remote-chats';
+import { MAX_UPLOAD_BYTES } from '../upload-store';
+import type { MeshUploadResult } from '../../shared/mesh-watch-types';
 
 const OFF: { ok: false; failure: { reason: 'off' } } = { ok: false, failure: { reason: 'off' } };
 /** Run `fn` on the service's screen layer, or answer `off` when the Mesh is not running. */
@@ -28,9 +33,38 @@ export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_STALE_ANSWER, kind: 'handle', remoteAllowed: false, handler: ({ device, remove }) => live((ui) => ui.staleAnswer(String(device ?? ''), remove === true), OFF) }),
   // "Laptop was added by Phone" / "removed by": ask what is new, and say what was shown. The push that tells a window to ask (IPC.MESH_NOTICES_CHANGED) has no entry here, like every main -> window event.
   defineChannel({ name: IPC.MESH_NOTICES, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.notices(), []) }),
+  defineChannel({ name: IPC.MESH_CONTINUE_HERE, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.continueHere({ chatId: typeof req?.chatId === 'string' ? req.chatId : undefined, version: typeof req?.version === 'string' ? req.version : undefined }), OFF) }),
   defineChannel({ name: IPC.MESH_NOTICES_ACK, kind: 'handle', remoteAllowed: false, handler: ({ keys }) => live((ui) => ui.ackNotices(keys), OFF) }),
   // The Resume list's chats from every paired device (owner decks "Chats"). `remoteAllowed:false` like the rest: a visiting browser is refused, and the Android app's own page is the backend's owner.
   defineChannel({ name: IPC.MESH_CHATS, kind: 'handle', remoteAllowed: false, handler: async () => (await live((ui) => ui.chatFacts(), null)) ?? [] }),
   defineChannel({ name: IPC.MESH_OPEN_CHAT, kind: 'handle', remoteAllowed: false, handler: ({ chatId }, ctx) => live((ui) => ui.openChat(String(chatId ?? ''), ctx.sender?.id), { ok: false as const, reason: 'off' }) }),
-  defineChannel({ name: IPC.MESH_CONTINUE_HERE, kind: 'handle', remoteAllowed: false, handler: ({ chatId }) => live((ui) => ui.continueHere(String(chatId ?? '')), { ok: false as const, reason: 'off' as const }) }),
+  // Destin, watching deck W-13, 2026-12-07: full parity. A file, picture or drop for a chat another device RUNS is uploaded to that device first (chunked, checked, capped at the phone's 25 MB), and the path ON THAT DEVICE comes back for the message to name.
+  // remoteAllowed:false like the rest: it reads a file of THIS computer by path, so only this computer's own windows may ask.
+  defineChannel({ name: IPC.MESH_UPLOAD_ATTACHMENT, kind: 'handle', remoteAllowed: false, handler: async (req): Promise<MeshUploadResult> => uploadForWatchedChat(req) }),
 ];
+
+const TOO_BIG: MeshUploadResult = { ok: false, reason: 'too-big', message: 'That file is over 25 MB, the most that can be sent to the other device. Attach a smaller one.' };
+async function uploadForWatchedChat(req: { sessionId?: unknown; name?: unknown; localPath?: unknown; data?: unknown } | undefined): Promise<MeshUploadResult> {
+  const watching = remoteChats();
+  const sessionId = typeof req?.sessionId === 'string' ? req.sessionId : '';
+  if (!sessionId || !watching?.owns(sessionId)) return { ok: false, reason: 'not-watching', message: 'This chat is not open from another device.' };
+  let bytes: Buffer;
+  let name = typeof req?.name === 'string' && req.name ? req.name : '';
+  if (typeof req?.data === 'string') {
+    // WHY the check on the text first: base64 is 4 characters per 3 bytes, so an oversized paste is refused before it is decoded into memory
+    if (Math.floor((req.data.length * 3) / 4) > MAX_UPLOAD_BYTES) return TOO_BIG;
+    bytes = Buffer.from(req.data, 'base64');
+  } else if (typeof req?.localPath === 'string' && path.isAbsolute(req.localPath)) {
+    try {
+      const st = await fs.promises.stat(req.localPath);
+      if (!st.isFile()) return { ok: false, reason: 'unreadable', message: 'That is not a file that can be sent.' };
+      if (st.size > MAX_UPLOAD_BYTES) return TOO_BIG;
+      bytes = await fs.promises.readFile(req.localPath);
+    } catch {
+      // (the file moved or cannot be opened: said as it is; the file itself is never named in a log)
+      return { ok: false, reason: 'unreadable', message: 'That file could not be read. Check it is still there and try again.' };
+    }
+    name = name || path.basename(req.localPath);
+  } else return { ok: false, reason: 'bad-request', message: 'Nothing to send.' };
+  return watching.upload(sessionId, name || 'upload', bytes);
+}

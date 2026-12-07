@@ -19,8 +19,9 @@
 import { randomBytes } from 'crypto';
 import type { LinkFrame } from '../link';
 import { realClock, type Timer, type WatchClock } from './clock';
-import { checkPeerCall, PeerRegistry, type PeerContext } from './policy';
-import { enc, GROUP_WATCH, K, MAX_EVENT_JSON, MAX_SNAP_CHUNKS, MIN_WATCHER_PROTO, parseBody, SNAP_CHUNK_CHARS, WATCH_PROTO, type AskBody, type CallBody, type NoBody, type StopBody } from './wire';
+import { createHash } from 'crypto';
+import { checkPeerCall, PeerRegistry, PUT_LIMITS, type PeerContext } from './policy';
+import { enc, GROUP_WATCH, K, MAX_EVENT_JSON, MAX_SNAP_CHUNKS, MIN_WATCHER_PROTO, parseBody, SNAP_CHUNK_CHARS, WATCH_PROTO, type AskBody, type CallBody, type NoBody, type PutBody, type StopBody } from './wire';
 
 interface WatchLinkOut {
   sendLive(a: { group: string; kind: string; body: ReturnType<typeof enc>; to?: Buffer }): boolean;
@@ -36,6 +37,8 @@ export interface HostSessionPort {
   call(peer: PeerContext, version: string, channel: string, payload: unknown): Promise<unknown>;
   /** A local note naming the device, for the host's own window (S-13). */
   note?(peer: PeerContext, version: string, what: string): void;
+  /** Write a finished, checked upload on this device; answer its path. Absent = uploads are refused. Throws an error with `refusal` to name why. */
+  saveUpload?(peer: PeerContext, version: string, name: string, bytes: Buffer): Promise<{ path: string }>;
 }
 
 export interface RouterOptions {
@@ -55,6 +58,14 @@ const MAX_BEAT_LAG = 3;
 /** Most permission ids kept as settled; the oldest are let go (a settled request stays settled long after anyone could answer it). */
 const SETTLED_MAX = 2000;
 
+/** The named reason a host-side check attached to its error, when it did (letters, digits and dashes only: it travels to the watcher). */
+function refusalOf(e: unknown): string | null {
+  const r = (e as { refusal?: unknown } | null)?.refusal;
+  return typeof r === 'string' && /^[a-z0-9-]{1,40}$/.test(r) ? r : null;
+}
+
+interface Upload { from: string; version: string; name: string; of: number; total: number; sha256: string; next: number; bytes: number; parts: Buffer[]; timer: Timer | null }
+
 export class SessionRouter {
   readonly #o: RouterOptions;
   readonly #clock: WatchClock;
@@ -68,6 +79,8 @@ export class SessionRouter {
   /** call id -> the beat it arrived on (kept only for the beat window). */
   readonly #seen = new Map<string, number>();
   readonly #settled = new Set<string>();
+  /** Uploads being received, by `<device>/<uploadId>`. Each is held in memory only: nothing touches the disk until the whole file has arrived and matched its checksum. */
+  readonly #uploads = new Map<string, Upload>();
   #snap = 0;
   constructor(o: RouterOptions) {
     this.#o = o;
@@ -83,7 +96,7 @@ export class SessionRouter {
     if (this.#timer) return;
     this.#timer = this.#clock.setInterval(() => this.tick(), this.beatMs);
   }
-  stop(): void { this.#timer?.cancel(); this.#timer = null; }
+  stop(): void { this.#timer?.cancel(); this.#timer = null; for (const k of [...this.#uploads.keys()]) this.dropUpload(k); }
 
   /** One beat to every device watching anything. Public so a test drives time by hand. */
   tick(): void {
@@ -97,12 +110,14 @@ export class SessionRouter {
 
   watchersOf(version: string): string[] { return [...(this.#watchers.get(version) ?? [])]; }
   /** The host stopped hosting this chat, or a device was removed: those watchers are dropped (and told, when the chat moved). */
-  dropDevice(deviceHex: string): void { for (const set of this.#watchers.values()) set.delete(deviceHex); }
+  dropDevice(deviceHex: string): void { for (const set of this.#watchers.values()) set.delete(deviceHex); for (const [k, u] of this.#uploads) if (u.from === deviceHex) this.dropUpload(k); }
+  private dropUpload(key: string): void { this.#uploads.get(key)?.timer?.cancel(); this.#uploads.delete(key); }
   chatMoved(version: string): void {
     const set = this.#watchers.get(version);
     if (!set) return;
     for (const d of set) this.send(d, K.no, { version, reason: 'not-hosted' } satisfies NoBody);
     this.#watchers.delete(version);
+    for (const [k, u] of this.#uploads) if (u.version === version) this.dropUpload(k);
   }
 
   private send(deviceHex: string, kind: string, body: Parameters<typeof enc>[0]): boolean {
@@ -123,13 +138,14 @@ export class SessionRouter {
   /** Link frames of the watching kinds come here (the service calls this from its onFrame for group "live"). Returns false for a kind that is not ours. */
   async onFrame(f: LinkFrame): Promise<boolean> {
     const kind = f.header.kind;
-    if (kind !== K.ask && kind !== K.stop && kind !== K.call) return false;
+    if (kind !== K.ask && kind !== K.stop && kind !== K.call && kind !== K.put) return false;
     const from = f.header.from.toString('hex');
     // a verified signature is not membership: a removed device's old key still verifies until the roster says otherwise
     if (!this.#o.isMember(from)) { this.log('refused-non-member', { kind }); return true; }
     const body = parseBody(kind, f.body);
     if (kind === K.ask) await this.onAsk(from, body as AskBody);
     else if (kind === K.stop) this.#watchers.get((body as StopBody).version)?.delete(from);
+    else if (kind === K.put) await this.onPut(from, body as PutBody);
     else await this.onCall(from, body as CallBody);
     return true;
   }
@@ -181,10 +197,60 @@ export class SessionRouter {
     try {
       const result = await this.#o.port.call(peer, c.version, c.channel, verdict.payload);
       this.send(from, K.result, { callId: c.callId, ok: true, json: JSON.stringify(result ?? null) });
-    } catch {
+    } catch (e) {
       // the host's own handler failed: say that it did, never what is inside (no invented cause)
       this.log('call-failed', { channel: c.channel });
-      refuse('host-error');
+      // a host check that has its own name (an attachment outside the allowed folders) is passed on by that name; anything else stays the general word
+      refuse(refusalOf(e) ?? 'host-error');
     }
   }
+
+  /** One piece of an upload (Destin, watching deck W-13, 2026-12-07: full parity). Every piece is checked like a call (member, watching THIS chat, current host entry and process, recent beat, a piece id
+   *  never seen twice); pieces must arrive in order; the file is assembled in memory with its size and checksum checked, and only then does the app write it. A partial or failed upload writes nothing. */
+  private async onPut(from: string, b: PutBody): Promise<void> {
+    const id = `${b.uploadId}:${b.index}`;
+    const key = `${from}/${b.uploadId}`;
+    const answer = (refusal?: string, json?: unknown): void => { this.send(from, K.result, refusal ? { callId: id, ok: false, refusal } : { callId: id, ok: true, ...(json === undefined ? {} : { json: JSON.stringify(json) }) }); };
+    const fail = (refusal: string): void => { this.dropUpload(key); answer(refusal); };
+    if (!this.#watchers.get(b.version)?.has(from)) return fail('not-watching');
+    if (this.#o.port.hostEntryOf(b.version) !== b.hostEntry) return fail('host-changed');
+    if (b.bootId !== this.bootId) return fail('host-restarted');
+    if (b.afterBeat > this.#beat || this.#beat - b.afterBeat > MAX_BEAT_LAG) return fail('stale');
+    const seenKey = `put:${key}:${b.index}`;
+    if (this.#seen.has(seenKey)) return fail('repeat');
+    this.#seen.set(seenKey, this.#beat);
+    if (!this.#o.port.saveUpload) return fail('not-for-peers');
+    let u = this.#uploads.get(key);
+    if (!u) {
+      if (b.index !== 0) return fail('out-of-order');
+      const mine = [...this.#uploads.values()].filter((x) => x.from === from).length;
+      if (mine >= PUT_LIMITS.maxPerPeer) return fail('too-many-uploads');
+      const chunks = Math.ceil(b.total / PUT_LIMITS.chunkBytes);
+      if (b.total < 1 || b.total > PUT_LIMITS.maxBytes || b.of !== chunks) return fail('too-big');
+      u = { from, version: b.version, name: b.name, of: b.of, total: b.total, sha256: b.sha256, next: 0, bytes: 0, parts: [], timer: null };
+      this.#uploads.set(key, u);
+    }
+    // every piece must describe the same file as the first, and be the next one in order
+    if (b.index !== u.next || b.of !== u.of || b.total !== u.total || b.sha256 !== u.sha256 || b.version !== u.version) return fail('out-of-order');
+    const buf = Buffer.from(b.data, 'base64');
+    u.bytes += buf.length;
+    if (buf.length > PUT_LIMITS.chunkBytes || u.bytes > u.total) return fail('too-big');
+    u.parts.push(buf); u.next++;
+    // WHY an idle timer renewed by each piece: a watcher that goes away mid-upload must not leave up to 25 MB held for ever
+    u.timer?.cancel();
+    u.timer = this.#clock.setTimeout(() => { this.log('upload-idle'); this.dropUpload(key); }, PUT_LIMITS.idleMs);
+    if (u.next < u.of) return answer();
+    this.dropUpload(key);
+    const bytes = Buffer.concat(u.parts);
+    if (bytes.length !== u.total || createHash('sha256').update(bytes).digest('hex') !== u.sha256) return answer('checksum');
+    try {
+      const saved = await this.#o.port.saveUpload(this.#peers.context(from), b.version, sanitizeName(u.name), bytes);
+      this.#o.port.note?.(this.#peers.context(from), b.version, 'attachment');
+      answer(undefined, { path: saved.path });
+    } catch (e) { this.log('upload-failed'); answer(refusalOf(e) ?? 'host-error'); }
+  }
 }
+
+/** A file name that is only a name: no folders, no control characters, bounded (the host's own upload code cleans it again). */
+// eslint-disable-next-line no-control-regex
+const sanitizeName = (n: string): string => (n.replace(/[/\\\u0000-\u001f]/g, '_').slice(0, 200) || 'upload');

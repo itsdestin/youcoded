@@ -19,7 +19,16 @@ export interface WatchState {
   version: string;
   /** 'connecting' | 'live' | 'host-offline' | 'update-needed' | 'not-hosted' | 'gone' | 'closed' (mesh/watch/proxy.ts ProxyState) */
   state: string;
+  /** Destin, watching deck W-13, 2026-12-07: full parity. ONE-OFF, never stored: send ids the host confirmed AFTER this device gave up waiting (read with `onLateDelivered`). */
+  lateDelivered?: string[];
+  /** ONE-OFF, never stored: a stop / retry / continue / end-command the host did not take (read with `onWatchRefused`). `reason` is the host's or the link's own word. */
+  refused?: { what: string; reason: string };
 }
+
+type LateListener = (sessionId: string, sendIds: string[]) => void;
+type RefusedListener = (sessionId: string, refused: { what: string; reason: string }) => void;
+const lateSubs = new Set<LateListener>();
+const refusedSubs = new Set<RefusedListener>();
 
 const by = new Map<string, WatchState>();
 const subs = new Set<() => void>();
@@ -27,7 +36,11 @@ let attached = false;
 const emit = (): void => { for (const cb of [...subs]) cb(); };
 
 /** Apply one pushed state (exported so a test can drive it without a bridge). A closed chat is forgotten. */
-export function applyWatchState(e: WatchState): void {
+export function applyWatchState(incoming: WatchState): void {
+  // the one-off fields are told to their listeners and never stored: a stored copy would be told again on every later state change
+  const { lateDelivered, refused, ...e } = incoming;
+  if (lateDelivered?.length) for (const cb of [...lateSubs]) cb(e.sessionId, lateDelivered);
+  if (refused) for (const cb of [...refusedSubs]) cb(e.sessionId, refused);
   const had = by.get(e.sessionId);
   if (e.state === 'closed') { if (by.delete(e.sessionId)) emit(); return; }
   if (had && had.state === e.state && had.hostDevice === e.hostDevice && had.version === e.version) return;
@@ -42,12 +55,17 @@ function attach(): void {
   (window as { claude?: { session?: { onWatchState?: (cb: (e: WatchState) => void) => unknown } } }).claude?.session?.onWatchState?.(applyWatchState);
 }
 
+/** Told when the host confirmed a send this device had stopped waiting for (so text put back in the box for it is already delivered). Returns its unsubscribe. */
+export function onLateDelivered(cb: LateListener): () => void { attach(); lateSubs.add(cb); return () => { lateSubs.delete(cb); }; }
+/** Told when a stop / retry / continue / end-command did not reach the host. Returns its unsubscribe. */
+export function onWatchRefused(cb: RefusedListener): () => void { attach(); refusedSubs.add(cb); return () => { refusedSubs.delete(cb); }; }
+
 export function getWatchState(sessionId: string): WatchState | undefined { return by.get(sessionId); }
 const subscribe = (cb: () => void): (() => void) => { attach(); subs.add(cb); return () => { subs.delete(cb); }; };
 
 /** The watching state of one chat, or undefined for a chat this device runs itself. */
-// WHY not exported yet: no screen reads it until the watching UI is built (the owner approves that on a deck); the ratchet counts an unused export, so the screen's change exports it.
-function useWatchState(sessionId: string | null | undefined): WatchState | undefined {
+// WHY exported now: the watching screens (chip, strip, status numbers; watching deck W-1..W-9) read it.
+export function useWatchState(sessionId: string | null | undefined): WatchState | undefined {
   return useSyncExternalStore(subscribe, () => (sessionId ? by.get(sessionId) : undefined));
 }
 

@@ -1,0 +1,34 @@
+{
+  "start": {
+    "scenario": "default",
+    "screen": null,
+    "width": 1440,
+    "height": 900,
+    "theme": "meadow-mist",
+    "latency": 0,
+    "params": "mesh=watch&watch=offline"
+  },
+  "steps": [
+    {
+      "do": "expect",
+      "text": "Laptop (offline)"
+    },
+    {
+      "do": "click",
+      "target": {
+        "role": "button",
+        "label": "Continue here",
+        "nth": 1
+      }
+    },
+    {
+      "do": "expect",
+      "text": "This computer"
+    },
+    {
+      "do": "expect",
+      "text": "Laptop (offline)",
+      "not": true
+    }
+  ]
+}

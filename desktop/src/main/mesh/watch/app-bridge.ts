@@ -17,6 +17,12 @@ export interface MeshHostApp {
   chatIdForSession(sessionId: string): string | null;
   /** The snapshot a watcher is filled from (the session:open answer), served for a peer. */
   open(sessionId: string, peer: PeerContext): Promise<unknown>;
+  /** Folders a message's attachment may sit in for this session: the upload folder and the chat's project (Destin, watching deck W-13, 2026-12-07: full parity). Absent = no attachment is ever allowed. */
+  attachmentRoots?(sessionId: string): string[];
+  /** True for a file that must never be handed to another device whatever folder it is in (the app's sensitive-file list). */
+  attachmentDenied?(resolvedPath: string): Promise<boolean>;
+  /** Write an uploaded attachment into the upload folder with the SAME code, cap and folder limits as a phone's `file:upload`, and answer the path on this device. Throws `{ refusal }` when it cannot. */
+  saveUpload?(name: string, bytes: Buffer): Promise<{ path: string }>;
   /** Run a table channel for a peer (only `peerAllowed` entries run; see channel-table.ts). */
   call(peer: PeerContext, channel: string, payload: unknown): Promise<unknown>;
 }
@@ -27,7 +33,7 @@ export function meshHost(): MeshHostApp | null { return hostApp; }
 
 /** The WATCHING side of the same seam: what the app does with a proxy (shows the chat in a window). Bound by the app; the mesh test-control route asks for it. No screen reaches it yet. */
 export interface MeshWatcherApp {
-  show(proxy: SessionProxy, o: { windowId?: number; name?: string }): Promise<{ ok: true; sessionId: string } | { ok: false; reason: string }>;
+  show(proxy: SessionProxy, o: { windowId?: number; name?: string; cwd?: string; provider?: 'claude' | 'native' }): Promise<{ ok: true; sessionId: string } | { ok: false; reason: string }>;
   close(sessionId: string): void;
 }
 let watcherApp: MeshWatcherApp | null = null;

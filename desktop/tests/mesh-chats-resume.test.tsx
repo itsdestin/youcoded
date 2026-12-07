@@ -135,13 +135,13 @@ describe('Resume for a chat whose device is off', () => {
     await open('off one');
     fireEvent.click(await resumeButton());
     fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
-    await waitFor(() => expect(mesh.continueHere).toHaveBeenCalledWith('claude-code:a'));
+    await waitFor(() => expect(mesh.continueHere).toHaveBeenCalledWith({ chatId: 'claude-code:a' }));
     await waitFor(() => expect(onResume).toHaveBeenCalled());
     expect(onResume.mock.calls[0][0]).toBe('moved');
     await waitFor(() => expect(onClose).toHaveBeenCalled());
   });
   it('a refusal stays in the popup, says only what is known, and resumes nothing', async () => {
-    const { onResume } = mount([row('a', 'off one', { deviceOnline: false })], { continueHere: vi.fn().mockResolvedValue({ ok: false, reason: 'waiting' }) });
+    const { onResume } = mount([row('a', 'off one', { deviceOnline: false })], { continueHere: vi.fn().mockResolvedValue({ ok: false, failure: { reason: 'chat-arriving' } }) });
     await open('off one');
     fireEvent.click(await resumeButton());
     fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));

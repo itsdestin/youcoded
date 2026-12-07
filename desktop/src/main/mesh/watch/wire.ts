@@ -25,9 +25,10 @@ export const K = {
   beat: 'watch-beat',     // host -> watcher: the host is alive (numbered)
   call: 'watch-call',     // watcher -> host: a typed message / permission answer
   result: 'watch-result', // host -> watcher: what the host did with the call
+  put: 'watch-put',       // watcher -> host: one piece of an attachment being uploaded (Destin, watching deck W-13, 2026-12-07: full parity); each is answered with a watch-result
 } as const;
 // WHY plain names for the switch below: tests/channel-table-complete.test.ts reads every `case K.x:` as a possible phone channel; these are mesh frame kinds, not channels.
-const { ask: K_ask, stop: K_stop, ok: K_ok, no: K_no, snap: K_snap, live: K_live, beat: K_beat, call: K_call, result: K_result } = K;
+const { ask: K_ask, stop: K_stop, ok: K_ok, no: K_no, snap: K_snap, live: K_live, beat: K_beat, call: K_call, result: K_result, put: K_put } = K;
 const WATCH_KINDS: ReadonlySet<string> = new Set(Object.values(K));
 export const isWatchKind = (kind: string): boolean => WATCH_KINDS.has(kind);
 
@@ -56,7 +57,10 @@ interface BeatBody { n: number; bootId: string }
 export interface CallBody { callId: string; version: string; hostEntry: string; bootId: string; afterBeat: number; channel: string; json: string }
 export interface ResultBody { callId: string; ok: boolean; refusal?: string; json?: string }
 
-export type Body = AskBody | StopBody | OkBody | NoBody | SnapBody | LiveBody | BeatBody | CallBody | ResultBody;
+/** One piece of an upload. `callId` of its answer is `<uploadId>:<index>`. `sha256` and `total` (bytes) describe the WHOLE file and must be the same in every piece. `data` is base64. */
+export interface PutBody { uploadId: string; version: string; hostEntry: string; bootId: string; afterBeat: number; name: string; index: number; of: number; total: number; sha256: string; data: string }
+
+export type Body = AskBody | StopBody | OkBody | NoBody | SnapBody | LiveBody | BeatBody | CallBody | ResultBody | PutBody;
 /** Encoders return CborValue (no undefined keys are written: the canonical encoder skips them, but we omit them anyway). */
 export const enc = (b: Body): CborValue => {
   const o: Record<string, CborValue> = {};
@@ -88,6 +92,13 @@ export function parseBody(kind: string, body: unknown): Body {
       case K_result: onlyKeys(m, ['callId', 'ok', 'refusal', 'json'], kind);
         if (typeof m.ok !== 'boolean') throw new MeshCryptoError('malformed', 'ok');
         return { callId: idText(m.callId, 'callId'), ok: m.ok, ...(m.refusal === undefined ? {} : { refusal: asText(m.refusal, 'refusal', 128) }), ...(m.json === undefined ? {} : { json: jsonText(m.json, 'json', 300_000) }) };
+      case K_put: onlyKeys(m, ['uploadId', 'version', 'hostEntry', 'bootId', 'afterBeat', 'name', 'index', 'of', 'total', 'sha256', 'data'], kind);
+        {
+          const sha256 = asText(m.sha256, 'sha256', 64);
+          if (!/^[0-9a-f]{64}$/.test(sha256)) throw new MeshCryptoError('malformed', 'sha256');
+          // WHY 262144: one piece is at most 192 KiB of file, which is exactly 262144 base64 characters, well inside a live frame (1 MiB)
+          return { uploadId: idText(m.uploadId, 'uploadId'), version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), bootId: idText(m.bootId, 'bootId'), afterBeat: asUint(m.afterBeat, 'afterBeat'), name: asText(m.name, 'name', 200), index: asUint(m.index, 'index', 1000), of: asUint(m.of, 'of', 1000), total: asUint(m.total, 'total', 100_000_000), sha256, data: asText(m.data, 'data', 262_144) };
+        }
       default: throw new MeshCryptoError('malformed', 'unknown watch kind');
     }
   }) as Body;

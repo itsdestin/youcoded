@@ -5,6 +5,7 @@
 // screen invents a sentence about a failure's cause: `failureWords` turns each NAMED reason the engine reports into exactly what
 // is known (docs/error-message-standards.md: never invent an error cause).
 import type { MeshFailure, MeshHoldings } from '../../../shared/mesh-devices-types';
+import { deviceNoun } from '../../platform';
 
 /** "Windows computer", "Mac computer"... from the roster's platform word. Unknown words are shown as they are (never guessed). */
 export function kindLabel(platform: string): string {
@@ -139,6 +140,31 @@ export const W = {
   addedNote: (name: string) => `${name} was added.`,
 } as const;
 
+/**
+ * How a device is named on any chat surface (the status-bar chip and the Resume rows; approved mockups chats-2 L-1, watching-2 T-2): this device reads "This computer" /
+ * "This phone"; another device reads its name, with "(offline)" beside it when it is off.
+ */
+export function deviceLabel(d: { name: string; isThis: boolean; offline: boolean }): string {
+  if (d.isThis) return `This ${deviceNoun()}`;
+  return d.offline ? watchWords.chipOffline(d.name) : d.name;
+}
+
+/** What a chat that runs on another device says in the band above the message box and in the status bar (Destin, watching deck W-1..W-9). Draft wording: one short everyday line each. */
+export const watchWords = {
+  chipOffline: (name: string) => `${name} (offline)`,
+  offline: (name: string) => `${name} is offline.`,
+  notSent: (name: string) => `Not sent. ${name} went offline.`,
+  notConfirmed: (name: string) => `${name} did not confirm it got your message.`,
+  stillConnecting: (name: string) => `Not sent. Still connecting to ${name}.`,
+  updateNeeded: 'Update YouCoded to keep using this chat.',
+  closed: (name: string) => `${name} no longer has this chat open.`,
+  connecting: (name: string) => `Connecting to ${name}…`,
+  continueHere: 'Continue here',
+  continuing: 'Continuing here…',
+  continued: 'Now continuing on this device.',
+  otherDevice: 'Another device',
+} as const;
+
 /** A named reason as words. `message` for a specific, accurate sentence; `general` for the reasons that name no cause the engine knows. */
 export function failureWords(f: MeshFailure): { message: string } | { general: true } {
   switch (f.reason) {
@@ -167,6 +193,12 @@ export function failureWords(f: MeshFailure): { message: string } | { general: t
     case 'not-in-preview': return { message: 'Those devices are not the ones that were shown. Nothing was removed. Open Remove again.' };
     case 'device-is-on': return { message: 'That device is on now, so it was not removed.' };
     case 'not-stale-now': return { message: 'That device is no longer past 30 days, so nothing was removed.' };
+    case 'chat-checking': return { message: 'Your devices are still comparing their copies of this chat. Try again in a moment.' };
+    case 'chat-unreachable': return { message: 'This chat is only on devices that are off right now.' };
+    case 'chat-too-big': return { message: 'This chat is too big to bring to this device.' };
+    case 'chat-not-found': return { message: 'This device has no copy of this chat to continue.' };
+    case 'chat-arriving': return { message: 'The chat is still arriving here. Try again in a moment.' };
+    case 'already-here': return { message: 'This device already runs this chat.' };
     case 'removal-pending': return { message: W.removePending };
     default: return { general: true };
   }

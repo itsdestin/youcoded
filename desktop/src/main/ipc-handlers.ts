@@ -2507,6 +2507,7 @@ export function registerIpcHandlers(
     providerOf: (id) => sessionManager.getSession(id)?.provider,
     claudeIdOf: (id) => sessionIdMap.get(id),
     claudePairs: () => sessionIdMap.entries(),
+    cwdOf: (id) => sessionManager.getSession(id)?.cwd,
     runtime: () => runtime,
     broadcast: (channel, payload) => { remoteServer?.broadcast({ type: channel, payload }); broadcastToAllWindows(channel, payload); },
   }));

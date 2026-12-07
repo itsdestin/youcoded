@@ -10,33 +10,20 @@
 //   - a chat only on a device that is off: the same pattern, one button OK (chats-3 D-2, awaiting the owner's confirmation).
 import { Button, Dialog, FieldError, OneJobCard, OneJobText, ProgressBar } from './ui';
 import BrailleSpinner from './BrailleSpinner';
-import { deviceNoun } from '../platform';
+import { MonitorIcon } from './mesh/MonitorIcon';
+import { deviceLabel, failureWords } from './mesh/mesh-words';
 import { useEscClose } from '../hooks/use-esc-close';
 import { MB } from '../../shared/format-bytes';
-import type { MeshChatFact } from '../../shared/mesh-devices-types';
+import type { MeshChatFact, MeshFailure } from '../../shared/mesh-devices-types';
 
-/** Same size and weight as the project chip's folder glyph (SessionCardDetails), so the two chips read as a pair. */
-function MonitorIcon({ className = 'w-3 h-3 shrink-0' }: { className?: string }) {
-  return (
-    <svg className={className} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <rect x="2" y="3" width="20" height="14" rx="2" />
-      <line x1="8" y1="21" x2="16" y2="21" />
-      <line x1="12" y1="17" x2="12" y2="21" />
-    </svg>
-  );
-}
-
-/** What the chip says: this device's own chats read "This computer" / "This phone" (chats-3 mockup); another device reads its name, "(offline)" beside it when it is off (chats C-4). */
-function deviceLabel(f: MeshChatFact): string {
-  if (f.isThisDevice) return `This ${deviceNoun()}`;
-  return f.deviceOnline ? f.deviceName : `${f.deviceName} (offline)`;
-}
+/** What the chip says. WHY one shared rule (mesh-words `deviceLabel`): the status-bar chip and this row must name this device and the others the same way. */
+const rowLabel = (f: MeshChatFact): string => deviceLabel({ name: f.deviceName, isThis: f.isThisDevice, offline: !f.deviceOnline });
 
 export function DeviceChip({ fact }: { fact: MeshChatFact }) {
   return (
     <span className="flex items-center gap-1 min-w-0 shrink-0 max-w-full">
       <MonitorIcon />
-      <span className="truncate">{deviceLabel(fact)}</span>
+      <span className="truncate">{rowLabel(fact)}</span>
     </span>
   );
 }
@@ -67,15 +54,14 @@ export function resumeRoute(f: MeshChatFact | undefined): MeshResumeRoute {
   return f.deviceOnline ? 'watch' : 'offline';
 }
 
-/** What went wrong with "Continue here", in words that say only what is known (docs/error-message-standards.md). */
-function continueFailure(reason: string, name: string): string {
-  switch (reason) {
-    case 'away': return `This chat is still on ${name}. Turn ${name} on to open it here.`;
-    case 'waiting': return 'The chat is still arriving here. Try again in a moment.';
-    case 'checking': return 'This chat cannot be moved yet. Try again in a moment.';
-    case 'too-big': return 'This chat is too big to bring here.';
-    default: return 'Could not continue this chat here. Try again.';
-  }
+/**
+ * What went wrong with "Continue here", in words that say only what is known (docs/error-message-standards.md). `away` keeps the device's name from the popup;
+ * every other named reason uses the Mesh's own sentence (failureWords), so the strip and this popup never say two things for the same refusal.
+ */
+function continueFailure(failure: MeshFailure, name: string): string {
+  if (failure.reason === 'chat-unreachable') return `This chat is still on ${name}. Turn ${name} on to open it here.`;
+  const w = failureWords(failure);
+  return 'message' in w ? w.message : 'Could not continue this chat here. Try again.';
 }
 
 export type MeshPrompt = { kind: 'offline' | 'away'; fact: MeshChatFact; busy?: boolean; failure?: string };

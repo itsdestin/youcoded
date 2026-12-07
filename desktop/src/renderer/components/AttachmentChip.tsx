@@ -26,6 +26,7 @@ import { MarkdownHeadPreview, MonoHeadPreview } from './HeadPreview';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import { Tooltip } from './ui';
 import { attachmentPreviewFor } from '../utils/remote-attachment-previews';
+import BrailleSpinner from './BrailleSpinner';
 
 // ── Head cache ───────────────────────────────────────────────────────────────
 // Keyed by path; holds the in-flight promise so two chips for the same file
@@ -138,9 +139,13 @@ interface Props {
   /** Override for the image source (tests, and the mock-up page in a browser
    *  tab where file:// can't load). Shipping callers leave it unset. */
   imageSrc?: string;
+  /** Destin, watching deck W-13, 2026-12-07: full parity. A file going to the device that runs a chat this window only watches: `uploading` (spinner over the card) or `failed` (the reason and a way to try again). Absent = an ordinary attachment. */
+  upload?: { state: 'uploading' } | { state: 'failed'; message: string; onRetry: () => void };
+  /** Where to read the preview from when the attachment's own path is on ANOTHER device (the file's copy on this one). */
+  previewPath?: string;
 }
 
-export function AttachmentChip({ path, name, onRemove, imageSrc }: Props) {
+export function AttachmentChip({ path, name, onRemove, imageSrc, upload, previewPath }: Props) {
   const label = name ?? fileNameOf(path);
   const kind = fileKind(path);
   return (
@@ -150,8 +155,21 @@ export function AttachmentChip({ path, name, onRemove, imageSrc }: Props) {
         className="relative shrink-0 w-32 h-24 rounded-md border border-edge bg-panel overflow-hidden flex flex-col"
       >
         <div className="flex-1 min-h-0 bg-inset overflow-hidden">
-          <Preview path={path} imageSrc={imageSrc} />
+          <Preview path={previewPath ?? path} imageSrc={imageSrc} />
         </div>
+        {upload?.state === 'uploading' && (
+          // the card is dimmed and a braille spinner (the app's own "working" mark) sits over it; Send waits for it (InputBar)
+          <div className="absolute inset-0 bottom-5 flex items-center justify-center gap-1.5 bg-panel/70 text-2xs text-fg-muted" role="status" data-testid="chip-uploading">
+            <BrailleSpinner size="xs" /><span>Sending…</span>
+          </div>
+        )}
+        {upload?.state === 'failed' && (
+          // the app's red-tinted notice look (Callout danger surface), with the reason and a retry; Send stays blocked until it is retried or removed
+          <div className="absolute inset-0 bottom-5 flex flex-col items-center justify-center gap-1 p-1 border-b bg-destructive/10 border-destructive/50 text-2xs text-fg-2 text-center" role="alert" data-testid="chip-upload-failed">
+            <span className="line-clamp-3">{upload.message}</span>
+            <Button variant="secondary" size="sm" onClick={upload.onRetry}>Try again</Button>
+          </div>
+        )}
         <div className="flex items-center gap-1 px-1.5 h-5 border-t border-edge bg-panel text-fg text-xs shrink-0">
           <span className="text-fg-dim shrink-0"><FileKindIcon kind={kind} size={12} /></span>
           <span className="truncate min-w-0">{label}</span>

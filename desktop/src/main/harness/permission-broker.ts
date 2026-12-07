@@ -15,6 +15,7 @@ import { isAdminApprovalScope, type AdminApprovalScope } from '../../shared/admi
 import { adminCommandVerdict } from './tools/admin-command';
 import { bareDocCommentsToolName } from '../../shared/doc-comments-mcp';
 import type { HookEvent, FloorStop } from '../../shared/types';
+import { takeAnswerNote } from '../permission-answer-note';
 
 export interface AskRequest {
   sessionId: string;
@@ -520,7 +521,8 @@ export class PermissionBroker extends EventEmitter {
       // OWN purge logic on by requestId prefix/shape assumptions that a
       // password ask does not share (no tool_input, no decision).
       type: entry.kind === 'password' ? 'PasswordResolved' : 'PermissionResolved',
-      payload: { _requestId: id },
+      // WHY: names the paired device that answered, when one did (Destin, watching deck W-12). Empty for a local answer.
+      payload: { _requestId: id, ...takeAnswerNote(id) },
       timestamp: Date.now(),
     });
   }

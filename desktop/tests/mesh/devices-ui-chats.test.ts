@@ -62,23 +62,23 @@ describe('opening a chat that runs on a device that is on', () => {
 
 describe('Continue here', () => {
   it('takes the chat over and answers the id to resume it under', async () => {
-    expect(await fake().ui.continueHere('claude-code:c1')).toEqual({ ok: true, sessionId: 'c1' });
+    expect(await fake().ui.continueHere({ chatId: 'claude-code:c1' })).toEqual({ ok: true, sessionId: 'c1', resume: { projectSlug: '-home-x-p', projectPath: '/home/x/p', provider: 'claude', model: null } });
   });
   it('answers the fresh id when the transcript was placed beside an older file', async () => {
-    const r = await fake({ hostStatus: { outcome: 'placed', beside: { sessionId: 'fresh-id' } } }).ui.continueHere('claude-code:c1');
-    expect(r).toEqual({ ok: true, sessionId: 'fresh-id' });
+    const r = await fake({ hostStatus: { outcome: 'placed', beside: { sessionId: 'fresh-id' } } }).ui.continueHere({ chatId: 'claude-code:c1' });
+    expect(r).toMatchObject({ ok: true, sessionId: 'fresh-id' });
   });
   it('a second press on a chat already this device’s still answers ok', async () => {
-    expect(await fake({ takeOver: async () => { throw new Error('already-host'); } }).ui.continueHere('claude-code:c1')).toMatchObject({ ok: true });
+    expect(await fake({ takeOver: async () => { throw new Error('already-host'); } }).ui.continueHere({ chatId: 'claude-code:c1' })).toMatchObject({ ok: true });
   });
   it.each([
-    ['no-such-chat', 'no-such-chat'], ['checking', 'checking'], ['chat-body-on-no-device-that-is-on: Phone', 'away'],
-    ['chat-too-big-to-fetch-back (limit 1 bytes)', 'too-big'], ['something else', 'error'],
+    ['no-such-chat', 'chat-not-found'], ['checking', 'chat-checking'], ['chat-body-on-no-device-that-is-on: Phone', 'chat-unreachable'],
+    ['chat-too-big-to-fetch-back (limit 1 bytes)', 'chat-too-big'], ['something else', 'error'],
   ])('names the engine’s refusal "%s" as %s', async (message, reason) => {
-    expect(await fake({ takeOver: async () => { throw new Error(message); } }).ui.continueHere('claude-code:c1')).toEqual({ ok: false, reason });
+    expect(await fake({ takeOver: async () => { throw new Error(message); } }).ui.continueHere({ chatId: 'claude-code:c1' })).toEqual({ ok: false, failure: { reason } });
   });
-  it('says "waiting" while the chat is still being put in place', async () => {
-    expect(await fake({ hostStatus: { outcome: 'waiting', why: 'lines still arriving' } }).ui.continueHere('claude-code:c1')).toEqual({ ok: false, reason: 'waiting' });
+  it('says "chat-arriving" while the chat is still being put in place', async () => {
+    expect(await fake({ hostStatus: { outcome: 'waiting', why: 'lines still arriving' } }).ui.continueHere({ chatId: 'claude-code:c1' })).toEqual({ ok: false, failure: { reason: 'chat-arriving' } });
   });
 });
 
@@ -88,6 +88,6 @@ describe('the channels', () => {
     for (const n of ['mesh:chats', 'mesh:open-chat', 'mesh:continue-here']) expect(ch(n).remoteAllowed).toBe(false);
     expect(await (ch('mesh:chats').handler as never as (p: unknown, c: unknown) => Promise<unknown>)({}, {})).toEqual([]);
     expect(await (ch('mesh:open-chat').handler as never as (p: unknown, c: unknown) => Promise<unknown>)({ chatId: 'x' }, {})).toEqual({ ok: false, reason: 'off' });
-    expect(await (ch('mesh:continue-here').handler as never as (p: unknown, c: unknown) => Promise<unknown>)({ chatId: 'x' }, {})).toEqual({ ok: false, reason: 'off' });
+    expect(await (ch('mesh:continue-here').handler as never as (p: unknown, c: unknown) => Promise<unknown>)({ chatId: 'x' }, {})).toEqual({ ok: false, failure: { reason: 'off' } });
   });
 });

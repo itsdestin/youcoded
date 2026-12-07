@@ -3593,7 +3593,8 @@ export function installShim(): void {
       ackNotices: (keys: string[]) => invoke('mesh:notices-ack', { keys }),
       chats: () => invoke('mesh:chats').then((r: any) => (Array.isArray(r) ? r : []), () => []), // refused to a visiting browser: no chats from other devices
       openChat: (chatId: string) => invoke('mesh:open-chat', { chatId }),
-      continueHere: (chatId: string) => invoke('mesh:continue-here', { chatId }),
+      continueHere: (req: { chatId?: string; version?: string }) => invoke('mesh:continue-here', req),
+      uploadAttachment: (request: unknown) => invoke('mesh:upload-attachment', request),
       onNoticesChanged: (cb: () => void) => { const handler = () => cb(); addListener('mesh:notices-changed', handler); return () => removeListener('mesh:notices-changed', handler); },
     },
     // WebSearch providers (Phase 2 Plan B) — WS transport. Object payloads match

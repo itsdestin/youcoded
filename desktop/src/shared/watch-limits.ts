@@ -7,8 +7,8 @@ import type { Capabilities } from './capabilities';
 export const WATCHER_LIMITS = [
   { key: 'assistantBrowser', label: 'The assistant browser' },
   { key: 'office', label: 'Office documents' },
-  { key: 'imagePaste', label: 'Pasting images' },
-  { key: 'fileDrop', label: 'Dragging files in' },
+  // Destin, watching deck W-13, 2026-12-07: full parity. 'Pasting images' and 'Dragging files in' are NOT limits any more: a watching device uploads the picture or file to the device running the chat
+  // first, so "Image paste is not supported from a remote client" is never shown. (The two capability flags below still exist, as the window's own, for every chat.)
 ] as const;
 export type LimitKey = (typeof WATCHER_LIMITS)[number]['key'];
 
@@ -20,6 +20,6 @@ export const limitSentence = (key: LimitKey): string => `${WATCHER_LIMITS.find((
 export type ChatCapabilities = Capabilities & { office: boolean; imagePaste: boolean; fileDrop: boolean; typeHere: boolean };
 export function capabilitiesForChat(windowCaps: Capabilities, own: { office: boolean; imagePaste: boolean; fileDrop: boolean }, state: { hostedHere: boolean; typeHere?: boolean }): ChatCapabilities {
   if (state.hostedHere) return { ...windowCaps, ...own, typeHere: true };
-  return { ...windowCaps, assistantBrowser: false, office: false, imagePaste: false, fileDrop: false, typeHere: state.typeHere ?? true };
+  return { ...windowCaps, assistantBrowser: false, office: false, imagePaste: own.imagePaste, fileDrop: own.fileDrop, typeHere: state.typeHere ?? true };
 }
 

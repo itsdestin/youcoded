@@ -16,6 +16,9 @@ import { IPC } from '../shared/backend-contract';
 import type { SessionInfo } from '../shared/types';
 import type { OpenReply, Push } from '../shared/session-open-types';
 import type { ClaudeControlRequest, ClaudeControlResult } from '../shared/claude-control-types';
+import type { ConversationQueueAction, ConversationQueueReply } from '../shared/conversation-queue-channel-types';
+import type { NativeSendResult } from '../shared/types';
+import type { SendOutcomesReply } from '../shared/send-outcome-types';
 import type { AudienceFills } from './audience-fill';
 import type { ProxyState, SessionProxy } from './mesh/watch/proxy';
 
@@ -26,6 +29,10 @@ export interface WatchStateEvent {
   hostDevice: string;
   version: string;
   state: ProxyState;
+  /** Destin, watching deck W-13, 2026-12-07: full parity. Send ids the host confirmed AFTER this device had given up waiting (a slow answer): the text that was put back in the box for them is already delivered. Absent on every ordinary state change. */
+  lateDelivered?: string[];
+  /** A fire-and-forget control (stop, retry, continue, end a command, remove / send-now a waiting message) the host did not take, with the host's or the link's own word. One-off: it is not part of the state. */
+  refused?: { what: string; reason: string };
 }
 
 export interface RemoteChatsDeps {
@@ -58,6 +65,8 @@ interface Entry {
   filled: boolean;
   /** Permission asks still waiting, so an answer typed in a window finds its chat (the answer names only the request). */
   asks: Set<string>;
+  /** Sends whose answer never came, by the call id: a late confirmation names the send it belongs to. Bounded. */
+  unconfirmed: Map<string, string>;
   off: () => void;
 }
 
@@ -73,6 +82,18 @@ function notSentMessage(reason: string): string {
     case 'no-answer': return 'The device running this chat did not confirm it got your message.';
     case 'update-needed': return 'This app is older than the device running this chat. Update it to type here.';
     default: return `Your message was not sent (${reason}).`;
+  }
+}
+
+/** What a chip says when an upload to the other device did not finish (the reason itself travels too). */
+function uploadMessage(reason: string): string {
+  switch (reason) {
+    case 'too-big': return 'That file is over 25 MB, the most that can be sent to the other device. Attach a smaller one.';
+    case 'upload-refused': return 'The other device has no room for attachments right now. Try again in a little while.';
+    case 'too-many-uploads': return 'Two files are already being sent. Try again when one finishes.';
+    case 'empty': return 'That file is empty.';
+    case 'checksum': return 'The file did not arrive intact. Try again.';
+    default: return notSentMessage(reason).replace('Your message was not sent', 'Your file was not sent');
   }
 }
 
@@ -110,13 +131,14 @@ export class RemoteChats {
       id: sessionId, name: o.name ?? 'Chat on another device', cwd: o.cwd ?? '', permissionMode: 'normal' as SessionInfo['permissionMode'], skipPermissions: false,
       status: 'active', createdAt: Date.now(), provider: o.provider ?? 'claude',
     };
-    const e: Entry = { proxy, sessionId, hostDevice: proxy.hostDevice, version: proxy.version, info, latest: filled.reply, since: [], windows: new Set([windowId]), filled: false, asks: new Set(), off: () => undefined };
+    const e: Entry = { proxy, sessionId, hostDevice: proxy.hostDevice, version: proxy.version, info, latest: filled.reply, since: [], windows: new Set([windowId]), filled: false, asks: new Set(), unconfirmed: new Map(), off: () => undefined };
     this.trackFill(e, filled.reply);
     // The listener that feeds the window from now on. Subscribed AFTER the first fill was captured above (the proxy hands out no push before its fill), in the same tick.
     e.off = proxy.subscribe({
       onOpen: (reply) => { if (reply.ok) this.onRefill(e, reply); },
       onPush: (push) => this.onPush(e, push),
       onState: () => this.sendState(e),
+      onLateConfirm: (callId) => this.onLate(e, callId),
     });
     this.#by.set(sessionId, e);
     this.#d.toWindow(windowId, IPC.SESSION_CREATED, [info]);
@@ -145,6 +167,7 @@ export class RemoteChats {
       const host = r.result as { status?: unknown } | null;
       return host && typeof host === 'object' && typeof host.status === 'string' ? (host as ClaudeControlResult) : { status: 'unknown', message: 'The device running this chat answered in a way this app did not understand.' };
     }
+    if (request.kind === 'send-text') this.trackUnconfirmed(e, r, request.sendId);
     return { status: r.reason === 'no-answer' ? 'unknown' : 'rejected', message: notSentMessage(r.reason), notSent: { reason: r.reason, keepText: true } };
   }
 
@@ -160,6 +183,87 @@ export class RemoteChats {
     const r = await e.proxy.answerPermission(requestId, decision as Record<string, unknown>);
     if (r.state === 'sent') e.asks.delete(requestId);
     return r.state === 'sent';
+  }
+
+  // ---------------------------------------------------------------- Destin, watching deck W-13, 2026-12-07: full parity
+  // Every message kind and control of a chat the host runs goes to it as a named call. NEVER to the terminal-input fallback, and never to a local session (there is none).
+  /** The send id a timed-out call carried, so that a LATE confirmation can say which message it was (the text put back in the box for it is then already delivered). */
+  private trackUnconfirmed(e: Entry, r: { state: string; reason?: string; callId?: string }, sendId: string | undefined): void {
+    if (r.state !== 'not-sent' || r.reason !== 'no-answer' || !r.callId || !sendId) return;
+    e.unconfirmed.set(r.callId, sendId);
+    if (e.unconfirmed.size > 50) e.unconfirmed.delete(e.unconfirmed.keys().next().value as string);
+  }
+  private onLate(e: Entry, callId: string): void {
+    const sendId = e.unconfirmed.get(callId);
+    if (!sendId) return;
+    e.unconfirmed.delete(callId);
+    const ev: WatchStateEvent = { ...this.event(e), lateDelivered: [sendId] };
+    for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_WATCH_STATE, [ev]);
+  }
+
+  /** A Claude Code chat's queue action (send, stop, remove, send-now, edit). The answer is always one the renderer can act on: NEVER `unavailable` (that word makes the renderer type into the terminal instead). */
+  async queueAction(sessionId: string, action: ConversationQueueAction): Promise<ConversationQueueReply> {
+    const e = this.#by.get(sessionId);
+    if (!e) return { status: 'rejected', message: 'That conversation is not open on this device.' };
+    const r = await e.proxy.queueAction(action);
+    if (r.state === 'sent') {
+      const host = r.result as { status?: unknown } | null;
+      if (host && typeof host === 'object' && typeof host.status === 'string') {
+        // WHY: "unavailable" from the host means its queue is not set up for this chat; the watcher must not answer that by typing raw keys, so it is a named refusal here
+        if (host.status === 'unavailable') return { status: 'rejected', message: 'The device running this chat cannot take messages right now.', notSent: { reason: 'host-unavailable', keepText: true } };
+        return host as ConversationQueueReply;
+      }
+      return { status: 'unknown', message: 'The device running this chat answered in a way this app did not understand.' };
+    }
+    if (action.kind === 'enqueue') this.trackUnconfirmed(e, r, action.payload.sendId);
+    const notSent = { reason: r.reason, keepText: true as const };
+    if (r.reason === 'no-answer') return { status: 'unknown', message: notSentMessage(r.reason), notSent };
+    return { status: 'rejected', message: notSentMessage(r.reason), notSent, ...(['connecting', 'stale', 'host-restarted'].includes(r.reason) ? { retryable: true } : {}) };
+  }
+
+  /** A native chat's message. A refusal is a `failed` answer (the text stays in the box); a call that got no answer THROWS, which the screen treats as "not sure": it asks the host's record (sendOutcomes) and never resends by itself. */
+  async nativeSend(sessionId: string, text: string, attachments: string[], sendId: string): Promise<NativeSendResult> {
+    const e = this.#by.get(sessionId);
+    if (!e) return { status: 'failed', reason: 'not-live' };
+    const r = await e.proxy.nativeSend(text, attachments, sendId);
+    if (r.state === 'sent') {
+      const host = r.result as { status?: unknown } | null;
+      if (host && typeof host === 'object' && (host.status === 'sent' || host.status === 'queued' || host.status === 'failed')) return host as NativeSendResult;
+      throw new Error('The device running this chat answered in a way this app did not understand.');
+    }
+    if (r.reason === 'no-answer') { this.trackUnconfirmed(e, r, sendId); throw new Error(notSentMessage(r.reason)); }
+    return { status: 'failed', reason: 'not-reachable' };
+  }
+
+  /** Fire-and-forget controls of a native chat (stop, retry, continue) and the Bash card's end button. A refusal reaches the window as data (`refused`), so the screen can say so instead of doing nothing. */
+  async nativeControl(sessionId: string, what: 'stop' | 'retry' | 'continue' | 'kill-shell' | 'queue-remove' | 'queue-send-now', payload: Record<string, unknown> = {}): Promise<{ ok: boolean; result?: unknown; reason?: string }> {
+    const e = this.#by.get(sessionId);
+    if (!e) return { ok: false, reason: 'not-open' };
+    const channel = { stop: 'native:interrupt', retry: 'native:retry', continue: 'native:continue-turn', 'kill-shell': 'native:kill-shell', 'queue-remove': 'native:queue-remove', 'queue-send-now': 'native:queue-send-now' }[what];
+    const r = await e.proxy.call(channel, payload);
+    if (r.state === 'sent') return { ok: true, result: r.result };
+    // WHY a pushed refusal: these calls have no answer the screen waits on (a stop is a button press), so a refusal or silence is told to every window showing the chat
+    for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_WATCH_STATE, [{ ...this.event(e), refused: { what, reason: r.reason } } satisfies WatchStateEvent]);
+    return { ok: false, reason: r.reason };
+  }
+
+  /** "Did the host get these sends?" for sends whose answer was lost: the host's own record answers. No answer = nothing is known ('unknown'), which the screen already treats as "keep the note". */
+  async sendOutcomes(sessionId: string, ids: string[], epoch?: string): Promise<SendOutcomesReply> {
+    const unknown = (): SendOutcomesReply => ({ epoch: null, outcomes: Object.fromEntries(ids.map((i) => [i, 'unknown' as const])) });
+    const e = this.#by.get(sessionId);
+    if (!e) return unknown();
+    const r = await e.proxy.call('session:send-outcomes', { ids, ...(epoch ? { epoch } : {}) });
+    const v = r.state === 'sent' ? (r.result as SendOutcomesReply | null) : null;
+    return v && typeof v === 'object' && v.outcomes && typeof v.outcomes === 'object' ? v : unknown();
+  }
+
+  /** Upload a file (or pasted picture) to the device running the chat; answers the path ON THAT DEVICE, which is what the message must name. A refusal is a sentence the chip can show; nothing is half-uploaded. */
+  async upload(sessionId: string, name: string, bytes: Buffer): Promise<{ ok: true; path: string } | { ok: false; reason: string; message: string }> {
+    const e = this.#by.get(sessionId);
+    if (!e) return { ok: false, reason: 'not-open', message: 'That conversation is not open on this device.' };
+    const r = await e.proxy.uploadFile(name, bytes);
+    if (r.state === 'sent') return { ok: true, path: r.path };
+    return { ok: false, reason: r.reason, message: uploadMessage(r.reason) };
   }
 
   /** Is a watched chat waiting on this permission request? */
