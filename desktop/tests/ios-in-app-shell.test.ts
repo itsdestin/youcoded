@@ -3,7 +3,7 @@
 // started program. WHY these run here: they need none of the shell's own packages (just-bash, just-git live only in
 // ios/runtime). The shell itself is judged against the built bundle by ios/runtime/shell/conformance-run.mjs and, inside the
 // real app, by the simulator job.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -86,10 +86,13 @@ describe('the fake program the adapter returns', () => {
   it('kill() with no process id ends it at once, once, as a signal', async () => {
     const child = spawner()('while true; do :; done', { cwd: dir });
     const { seen, closed } = collect(child);
-    await new Promise((r) => setTimeout(r, 150)); // let the worker start
-    expect(child.kill()).toBe(true);
+    // Not a wait for a result: only time for the worker to be running, so this is a Stop mid-command (the test
+    // below covers a Stop before it starts). Either way the kill must behave the same.
+    await new Promise((r) => setTimeout(r, 150));
+    const killed = child.kill();
     child.kill(); // a second kill changes nothing
     await closed;
+    expect(killed).toBe(true);
     expect(seen.events).toEqual(['exit', 'close']);
     expect(seen.codes).toEqual([[null, 'SIGTERM']]);
     expect(child.signalCode).toBe('SIGTERM');
@@ -101,8 +104,10 @@ describe('the fake program the adapter returns', () => {
     const { seen, closed } = collect(child);
     child.kill();
     await closed;
+    await vi.waitFor(() => expect(asked).toBe(1));
+    // settle: the token lookup has returned by now; nothing more may happen (no worker is started after a Stop).
     await new Promise((r) => setTimeout(r, 120));
-    expect(asked).toBe(1);
+    expect(seen.out).not.toContain('never');
     expect(seen.out).toBe('');
     expect(seen.codes).toEqual([[null, 'SIGTERM']]);
   });
