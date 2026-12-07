@@ -91,7 +91,9 @@ export class HostChange {
       atLines = ends.length ? Math.max(...ends) : 0;
       atHash = (await this.#d.store.hashAt(copy.local, 0, atLines)) ?? ZERO;
     }
-    const e = await this.#d.ctl.takeover(chat, { parent, segment: 0, atLines, atHash, reason: o.reason ?? (mv.host === null ? 'host-removed' : 'host-offline'), knowing: o.knowing === true });
+    // WHY 'host-removed' whenever no parent is left: a removal without a cut-off voids the removed host's own entries, so there may be no host entry to name. entries.ts refuses a
+    // parentless takeover that says anything else (a bare 'takeover: no parent'), and an empty parent can only honestly say the host was removed; so the tap works and says so.
+    const e = await this.#d.ctl.takeover(chat, { parent, segment: 0, atLines, atHash, reason: parent.length === 0 ? 'host-removed' : (o.reason ?? (mv.host === null ? 'host-removed' : 'host-offline')), knowing: o.knowing === true });
     return toHex(e.id);
   }
 

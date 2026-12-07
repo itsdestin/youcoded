@@ -207,12 +207,15 @@ function reconcile(w: any, d: any): void {
   for (const E of d.pool.values()) {
     if (E.kind !== 'takeover' || E.chat !== C || !v.isReady(E.id) || v.void.includes(E.id) || V.relVoid[E.id]) continue;
     if (!lineageOf(d, V).has(E.id)) continue;
-    if (d.id === E.body.to) continue;
     if (Object.values<any>(V.versions).some((x) => x.pending && x.candidates.includes(E.id))) continue;
     const n = E.body.atLines;
     if (d.chain.length > n && ph(d.chain, n) === E.body.atHash) {
       const nxt = d.chain[n];
       if (nxt.era === E.id || closure(d.pool, nxt.era).has(E.id)) continue;
+      // WHY the taker is included (it used to be skipped): a taker's chain can hold the OLD host's lines past its takeover point again (it set them aside, the takeover
+      // stopped standing and they were put back, then it stood again). In the real store those lines sit in the old host's own copy, never in the taker's, so the
+      // taker setting them aside again is what keeps its own copy only its own. Its own lines are never set aside.
+      if (d.id === E.body.to && eraDev(w, d, nxt.era) === d.id) continue;
       const Ps = E.body.parent.map((x: string) => d.pool.get(x)).filter(Boolean);
       if (!Ps.length || !Ps.some((P: any) => eraDev(w, d, nxt.era) === hostDev(P))) continue;
       const nw = d.chain.slice(n); const old = d.tails[E.id];
@@ -332,7 +335,7 @@ function orphan(w: any, d: any): void {
   claim(w, d, false); d.fenced = false;
 }
 /** The user re-pairs every device that ended up removed or unknown: a NEW device identity takes over its lines (the roster never re-adds a key). */
-function readdAll(w: any): number {
+export function readdAll(w: any): number {
   w.readded = true;
   const m0 = w.devs.find((d: any) => d.active && view(w, d).members[d.id] === 'member'); if (!m0) return 0; let n = 0;
   for (const t of [...w.devs]) {
@@ -381,6 +384,9 @@ function takeover(w: any, d: any, ev: any): void {
   const named = new Set<string>(); for (const e of d.pool.values()) if (e.kind === 'takeover') for (const p of e.body.parent) named.add(p);
   const own = [...d.pool.values()].filter((e: any) => (e.kind === 'claim' || e.kind === 'takeover') && e.chat === C && hostDev(e) === d.id && v2.isReady(e.id) && !v2.void.includes(e.id) && !named.has(e.id) && !parent.includes(e.id)).map((e: any) => e.id);
   if (own.length) parent = [...new Set([...parent, ...own])].sort();
+  // WHY: entries.ts refuses a takeover with no parent unless it says 'host-removed' (control.test.ts proves a hostile one is refused loudly). The real host-change.takeOver
+  // now says exactly this when no host entry is left to name (host-change-service.test.ts), so the simulated device does the same.
+  if (!parent.length) reason = 'host-removed';
   const e = emitCtl(w, d, { kind: 'takeover', parent, to: hexB(d.id), segment: 0, atLines: n, atHash: ph(d.chain, n), reason: reason as any });
   if (d.chain.length > n) { d.tails[e.id] = d.chain.slice(n); d.chain = d.chain.slice(0, n); }
   d.fenced = false; w.snaps[e.id] = d.chain.map((l: any) => l.id);
@@ -419,11 +425,20 @@ function relate(w: any, d: any): void {
     const key = [M[i].id, M[j].id].sort().join('|'); if (have.has(key)) continue;
     let a = M[i], b = M[j]; let ha = headOf(a), hb = headOf(b);
     if (hb.lines > ha.lines) { [a, b] = [b, a]; [ha, hb] = [hb, ha]; } // a = longer copy
-    if (d.chain.length < ha.lines) continue;
-    const mine = ph(d.chain, ha.lines);
-    if (mine !== ha.hash && !(ha.lines === hb.lines && mine === hb.hash)) continue; // holds neither copy at the longer length
-    // same length: identical iff the two stated hashes are equal; otherwise the shorter head must lie on my chain.
-    const prefix = ha.lines === hb.lines ? ha.hash === hb.hash : ph(d.chain, hb.lines) === hb.hash;
+    // WHY the author of the longer head may speak without holding that copy: the real host-change.relations lets the host of the LONGER entry write the relation and
+    // only compares ITS OWN copy with the shorter head (no copy at all reads as "not a prefix": two versions, nothing lost). Without this, a chat stayed `pending`
+    // for ever when the only device still holding the longer copy was removed, and the author of that longer head could not say so (P9, seed 121449).
+    const author = hostDev(a) === d.id;
+    let prefix: boolean;
+    if (author && !(d.chain.length >= ha.lines && ph(d.chain, ha.lines) === ha.hash)) {
+      prefix = ha.lines !== hb.lines && d.chain.length >= hb.lines && ph(d.chain, hb.lines) === hb.hash;
+    } else {
+      if (d.chain.length < ha.lines) continue;
+      const mine = ph(d.chain, ha.lines);
+      if (mine !== ha.hash && !(ha.lines === hb.lines && mine === hb.hash)) continue; // holds neither copy at the longer length
+      // same length: identical iff the two stated hashes are equal; otherwise the shorter head must lie on my chain.
+      prefix = ha.lines === hb.lines ? ha.hash === hb.hash : ph(d.chain, hb.lines) === hb.hash;
+    }
     emitCtl(w, d, { kind: 'relation', a: M[i].id, b: M[j].id, prefix });
   }
 }
@@ -445,7 +460,11 @@ function ownLines(w: any, d: any, E: any, h: { lines: number; hash: string }, ow
   let best: any[] | null = null;
   // The tail a takeover's PARENT author owes is the lines it wrote BEFORE that takeover, never lines it wrote after taking over again itself.
   const isNew = (c: any[]) => c.length > h.lines && (c[h.lines].era === E.id || closure(d.pool, c[h.lines].era).has(E.id));
-  if (oldEraOnly) { const keep = cands.filter((c) => !isNew(c)); if (keep.length) { cands.length = 0; cands.push(...keep); } }
+  // SIMPLIFICATION (listed in the report): the real owner's lines are ONE copy that holds the old tail and the later lines together (host-change-service.test.ts, 'retook the chat'), so a
+  // release made on its behalf there covers both. The simulator keeps eras apart (set-aside tails), so it must not let the later era stand in for the tail.
+  // WHY no fallback to the new-era lines when no old-era copy is held: a device that holds only the owner's LATER lines holds none of the tail it would be speaking for, so it
+  // says nothing (an empty tail), instead of calling the owner's retake lines "the tail of the takeover it retook" (a longer release wins, and it hid the real tail).
+  if (oldEraOnly) { const keep = cands.filter((c) => !isNew(c)); cands.length = 0; cands.push(...keep); }
   // The tail a losing host entry's OWN author owes is the lines written under that entry (era E or later), never its older set-aside lines.
   if (oldEraOnly === false) { const keep = cands.filter((c) => c.length > h.lines && isNew(c)); if (keep.length) { cands.length = 0; cands.push(...keep); } }
   const ownCount = (c: any[]) => ownRun(w, d, c.slice(h.lines), owner).length;
@@ -474,7 +493,8 @@ function onbehalf(w: any, d: any): void {
     if (!best) continue;
     const have = t.release ? d.pool.get(t.release).body.tailLines : -1;
     // a release this device already wrote for the same (takeover, owner, length) is never written twice, even when others see it void (rule 15)
-    const rk = E.id + '|' + t.owner + '|' + best.length; const rm = (d.relMemo ||= new Set());
+    // WHY the role is part of the key (as in the real host-change.releases key): a parent tail and a self tail of the same takeover and owner can have the same length, and the first one written must not stop the other being spoken for (P3, seed 2901430)
+    const rk = E.id + '|' + t.owner + '|' + (t.loser ? 'self' : 'parent') + '|' + best.length; const rm = (d.relMemo ||= new Set());
     if (best.length > have && !rm.has(rk)) { rm.add(rk); makeRelease(w, d, E.id, best, base, t.owner, t.loser ? 'self' : 'parent'); }
   }
 }
@@ -493,7 +513,7 @@ function attr(w: any, d: any, ev: any): void {
 
 // ---------------------------------------------------------------------------------------------------------------- quiescence
 const stateKey = (w: any): string => sha(w.devs.map((d: any) => [[...d.pool.keys()].sort().join(','), d.chain.map((l: any) => l.id).join(','), Object.entries<any>(d.tails).sort().map(([k, v]) => k + ':' + v.map((l: any) => l.id).join('/')).join(';'), Object.entries<any>(d.lost || {}).sort().map(([k, v]) => k + ':' + v.map((l: any) => l.id).join('/')).join(';')].join('|')).join('||'));
-function settle(w: any): number {
+export function settle(w: any): number {
   w.part = null;
   for (let round = 0; round < 40; round++) {
     const before = stateKey(w);
@@ -555,7 +575,11 @@ export function check(w: any): Fail[] {
     const nullDel = es.some((e) => e.body?.kind === 'deleted' && live(e) && (e.body as any).version === null);
     const dels = nullDel ? [] : es.filter((e) => e.body?.kind === 'deleted' && live(e) && ofMain(e));
     const delIds = new Set(dels.map((e) => e.idHex));
-    const rests = es.filter((e) => e.body?.kind === 'restored' && live(e) && delIds.has((e.body as any).deleted));
+    // WHY a restore naming a delete that is itself void still counts: rule 13 reads a restore by the delete it NAMES (any held entry, valid or not) and what it had seen.
+    // The restoring device saw every delete in its past as valid and meant the chat back; the author of the named delete being removed later does not change what
+    // it asked for (showing more is the safe direction). Only the restore itself has to be valid.
+    const namedDels = new Set(es.filter((e) => e.body?.kind === 'deleted' && ofMain(e)).map((e) => e.idHex));
+    const rests = es.filter((e) => e.body?.kind === 'restored' && live(e) && namedDels.has((e.body as any).deleted));
     const expected = dels.some((dd) => !rests.some((r) => closure(pool, r.idHex).has(dd.idHex)));
     if (!nullDel && V.versions[V.main].deleted !== expected) fails.push({ prop: 'P6-restore', detail: 'deleted=' + V.versions[V.main].deleted + ' but a restore had seen every delete (expected ' + expected + ')' });
   }
@@ -566,9 +590,15 @@ export function check(w: any): Fail[] {
     const rts: string[] = (w.seenRoots && w.seenRoots[id]) || [];
     const gone = rts.length > 0 && rts.every((r) => out.void.includes(r) || out.parked.includes(r) || V.unbacked.includes(r) || !pool.has(r));
     const anchorVoid = rts.some((r) => rootVersionId(C, r) === id && (out.void.includes(r) || out.parked.includes(r) || V.unbacked.includes(r) || !pool.has(r)));
-    const relVoided = rts.length === 1 && tailVersionId(C, rts[0]) === id && [...pool.values()].some((r) => r.kind === 'released' && r.body.takeover === rts[0] && out.void.includes(r.id));
-    const relGone = !!(w.seenRel && w.seenRel[id]) && (!pool.has(w.seenRel[id]) || out.void.includes(w.seenRel[id]));
-    const winnerGone = rts.length === 1 && tailVersionId(C, rts[0]) === id && (V.status[rts[0]] === 'host' || lineageOf({ pool }, V).has(rts[0]));
+    const relVoided = rts.length === 1 && tailVersionId(C, rts[0]) === id && [...pool.values()].some((r) => r.kind === 'released' && r.body.takeover === rts[0] && (out.void.includes(r.id) || out.parked.includes(r.id)));
+    // WHY parked counts like void (the same exemption P3 already makes for a parked host entry): a release that cites a device which was never effectively introduced
+    // (its introducer was removed before anyone else saw the add) is parked for ever, and the tail version it made goes with it; the design shows that as "checking" (round 15 C-13).
+    const relGone = !!(w.seenRel && w.seenRel[id]) && (!pool.has(w.seenRel[id]) || out.void.includes(w.seenRel[id]) || out.parked.includes(w.seenRel[id]));
+    // WHY the absorbed entries are walked too: a tail version "went back to the host" (design 5.3, version ids) also when a LATER takeover that names the tail's entry
+    // as a parent was cancelled by a removal and then stood again, and a winner's relation says its copy contains that takeover's copy. The tail's lines are then
+    // inside the winner (P3 still checks that), so its id means "the version it was merged into" -- the promise the design makes.
+    const mergedAnc = (() => { const seen = new Set<string>(); const st = [...Object.keys(V.relVoid || {})]; while (st.length) { const x = st.pop() as string; if (seen.has(x)) continue; seen.add(x); const e = pool.get(x); if (e) for (const q of parentsOf(e)) st.push(q); } return seen; })();
+    const winnerGone = rts.length === 1 && tailVersionId(C, rts[0]) === id && (V.status[rts[0]] === 'host' || lineageOf({ pool }, V).has(rts[0]) || mergedAnc.has(rts[0]));
     const tailGone = rts.length === 1 && V.tails.some((t: any) => t.entry === rts[0] && t.fate === 'removed-with-version' && tailVersionId(C, t.entry) === id);
     if (winnerGone) fails.push({ prop: 'P7w-tail-winner-later-void', detail: id.slice(0, 8) });
     else if ((relVoided || relGone) && !(anchorVoid || gone)) fails.push({ prop: 'P7v-id-void-by-removal', detail: id.slice(0, 8) });

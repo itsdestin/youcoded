@@ -206,6 +206,24 @@ describe('refusals are loud and by name', () => {
     expect(() => makeEntry(a.id, CHAT, { kind: 'claim', host: b.id.deviceId, head: HEAD }, [], 1)).toThrow(ControlRefused);
   });
 
+  it('a takeover that names no host entry and does not say the host was removed is refused by name, and the honest entries sent with it still count', async () => {
+    // WHY: a paired device that is not honest (or a build bug) can sign this shape. It must be a loud, named refusal at the door: never stored, so the fold of every
+    // other entry of the chat (and of every other chat) is untouched, and the good entries sent in the same frame are not lost (control-log onEntries).
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    const hostile = signEntry(a.id, { kind: 'takeover', chat: CHAT, at: 1, body: { parent: [], to: a.id.deviceId, segment: 0, atLines: 0, atHash: Buffer.alloc(32, 7), knowing: false, reason: 'chip' } });
+    await expect(b.log.accept(encodeEntry(hostile))).rejects.toMatchObject({ name: 'ControlRefused', why: 'bad-body' });
+    const honest = makeEntry(a.id, CHAT, { kind: 'renamed', title: 'still here' }, [], 2);
+    const frame = { group: (await headGroup(b)), header: { kind: 'ctl.entries', from: a.id.deviceId }, body: decode(encode({ entries: [encodeEntry(hostile), encodeEntry(honest)] })) };
+    await expect(b.log.onFrame(frame)).rejects.toMatchObject({ why: 'control-bad-body' });
+    expect(b.log.refused['bad-body']).toBe(1); // counted by the frame path only (the direct accept above throws without counting)
+    const row = await b.log.row(CHAT);
+    expect(row.title).toBe('still here');
+    expect(row.entryCount).toBe(1);
+    // and the same shape that honestly says the host was removed is taken
+    const removed = signEntry(a.id, { kind: 'takeover', chat: CHAT, at: 3, body: { parent: [], to: a.id.deviceId, segment: 0, atLines: 0, atHash: Buffer.alloc(32, 7), knowing: false, reason: 'host-removed' } });
+    expect(await b.log.accept(encodeEntry(removed))).not.toBe('duplicate');
+  });
+
   it('a body that does not read, an empty name, odd characters and unknown fields are refused or cleaned', async () => {
     const w = new World(); const a = await w.add('A'); const b = await w.add('B');
     for (const body of [{ title: '' }, { title: 5 }, { title: 'x', extra: 1 }, { title: '​‮  ' }] as CborValue[]) {
