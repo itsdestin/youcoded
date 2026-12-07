@@ -11,6 +11,7 @@ import { Button, CloseButton, SectionLabel, TextInput } from '../ui';
 import { CARD_LEVEL_1 } from '../ui/cardLevels';
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
 import { useBackReturn } from '../../hooks/use-esc-close';
+import { ThemeWordmark } from '../brand/theme-wordmark';
 import { formatRelativeTime } from '../../utils/format-time';
 
 // ── The search box's text ──────────────────────────────────────────────────
@@ -86,7 +87,9 @@ export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { 
     <>
       <div ref={ref} className="dialog-header flex items-center justify-between gap-2 shrink-0 min-h-12 px-3 py-2" style={{ order: -2 }}>
         {/* key: a new title remounts and fades in (row-fade-in, globals.css) instead of snapping. */}
-        <h2 key={t} className="text-base font-semibold text-fg truncate" style={{ animation: 'row-fade-in 180ms var(--ease-out) both' }}>{t}</h2>
+        {/* WHY the logo, not a heading (Destin, 2026-12-07: "\"youcoded\" at the top should be in brand
+            styling … theme-derived gradient, kinda like the different color variants on our site"). */}
+        <h2 key={t} className="text-base font-semibold text-fg truncate" style={{ animation: 'row-fade-in 180ms var(--ease-out) both' }}>{t === HOME_TITLE ? <ThemeWordmark className="text-xl" /> : t}</h2>
         <CloseButton onClick={onClose} label="Close menu" />
       </div>
       {/* D-2 round 5 (Destin: "pinning the new session button and search bar at the bottom floating
