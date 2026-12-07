@@ -766,6 +766,15 @@ function PaletteIcon() {
     </svg>
   );
 }
+// WHY: Destin asked for a megaphone in place of the announcement's ★ (2026-12-07) — it reads
+// as "news from YouCoded" where a star read as "favourite". Same line style as the icons here.
+function MegaphoneIcon() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="m3 11 18-5v12L3 14v-3z" /><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6" />
+    </svg>
+  );
+}
 function ComputerIcon() {
   return (
     <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -1683,7 +1692,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         </Tooltip>
       )}
 
-      {/* Platform announcement — ★ orange pill, truncates long copy.
+      {/* Platform announcement — orange megaphone pill, truncates long copy.
           Gate on isExpired so a stale cache entry (cleared remote but
           not yet re-fetched, or a date that rolled past midnight since
           last fetch) doesn't render. Defense-in-depth alongside the
@@ -1695,13 +1704,13 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         <button
           onClick={() => setAnnouncementOpen(true)}
           className="flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-panel border truncate max-w-[280px] cursor-pointer hover:bg-inset transition-colors"
-          // Orange outline (and ★) mark it; the words are the text colour (small-fixes-3#SF3-10).
+          // Orange outline (and megaphone) mark it; the words are the text colour (small-fixes-3#SF3-10).
           style={{
             borderColor: 'rgba(234,88,12,0.45)',
           }}
         >
-          <span aria-hidden style={{ color: '#EA580C' }}>★</span>
-          {/* Compact row: the star alone; tapping still opens the whole message. */}
+          <span aria-hidden className="flex shrink-0" style={{ color: '#EA580C' }}><MegaphoneIcon /></span>
+          {/* Compact row: the megaphone alone; tapping still opens the whole message. */}
           {!compact && <span className="truncate">{statusData.announcement.message}</span>}
         </button>
         </Tooltip>
