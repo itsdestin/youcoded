@@ -418,6 +418,10 @@ const IPC = {
   MODELS_SETTINGS: 'models:settings',
   MODELS_SET_SETTINGS: 'models:set-settings',
   MODELS_ADD_VISION: 'models:add-vision',
+  MODELS_FOLDERS: 'models:folders',
+  MODELS_ADD_FOLDER: 'models:add-folder',
+  MODELS_REMOVE_FOLDER: 'models:remove-folder',
+  MODELS_SET_DOWNLOAD_FOLDER: 'models:set-download-folder',
   ENDPOINTS_DETECT: 'endpoints:detect',
   ENGINE_MODELS: 'engine:models',
   ENGINE_MODELS_CHANGED: 'engine:models-changed',
@@ -2358,7 +2362,7 @@ contextBridge.exposeInMainWorld('claude', {
     quants: (repo: string) => ipcRenderer.invoke(IPC.MODELS_QUANTS, { repo }),
     download: (repo: string, quant: unknown) => ipcRenderer.invoke(IPC.MODELS_DOWNLOAD, { repo, quant }),
     downloadCancel: (downloadId: string) => ipcRenderer.invoke(IPC.MODELS_DOWNLOAD_CANCEL, { downloadId }),
-    delete: (id: string) => ipcRenderer.invoke(IPC.MODELS_DELETE, { id }),
+    delete: (id: string, shownFiles?: string[]) => ipcRenderer.invoke(IPC.MODELS_DELETE, { id, shownFiles }),
     installed: () => ipcRenderer.invoke(IPC.MODELS_INSTALLED),
     // Resume an interrupted download from the manifest beside its .partial
     // (2026-08-26) — no Hugging Face round trip, so it works when the network
@@ -2377,6 +2381,11 @@ contextBridge.exposeInMainWorld('claude', {
     // Give a downloaded model its eye: fetch the vision file and move the model
     // into a folder of its own. Progress rides the ordinary download stream.
     addVision: (modelId: string) => ipcRenderer.invoke(IPC.MODELS_ADD_VISION, { modelId }),
+    // Card #333: model folders outside the app's own.
+    folders: (probe?: boolean) => ipcRenderer.invoke(IPC.MODELS_FOLDERS, { probe }),
+    addFolder: (path: string) => ipcRenderer.invoke(IPC.MODELS_ADD_FOLDER, { path }),
+    removeFolder: (path: string) => ipcRenderer.invoke(IPC.MODELS_REMOVE_FOLDER, { path }),
+    setDownloadFolder: (path: string | null) => ipcRenderer.invoke(IPC.MODELS_SET_DOWNLOAD_FOLDER, { path }),
     detectEndpoints: () => ipcRenderer.invoke(IPC.ENDPOINTS_DETECT),
     setBackend: (backend: string) => ipcRenderer.invoke(IPC.ENGINE_SET_BACKEND, { backend }),
     // Create-time / swap memory guard + [Reload Model] (2026-07-14).

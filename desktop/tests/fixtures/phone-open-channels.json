@@ -104,6 +104,7 @@
   "models:delete",
   "models:download",
   "models:download-cancel",
+  "models:folders",
   "models:installed",
   "models:load",
   "models:memory-check",

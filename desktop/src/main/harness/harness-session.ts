@@ -586,7 +586,8 @@ export function describeProviderError(err: any): string {
   const errObj = parsedBody?.error ?? parsedBody;
   detail = errObj?.metadata?.raw ?? errObj?.message ?? parsedBody?.message;
   if (isUsableMessage(detail)) {
-    return status ? `${detail.trim()} (provider error ${status})` : detail.trim();
+    // The engine's own load-failure sentence is already complete: no status suffix (round 3).
+    return status && errObj?.type !== 'model_load_failed' ? `${detail.trim()} (provider error ${status})` : detail.trim();
   }
   // No structured detail (network error, etc.) — the SDK message beats nothing,
   // as long as it's not itself the poisoned '[object Object]' literal.
@@ -3569,7 +3570,9 @@ export class HarnessSession extends EventEmitter {
         this.emitEvent('user-interrupt', abandonedTurnUsage());
       } else {
         // classifyProviderError keeps its sign-in/key codes; classifyFailure adds the rest.
-        const sorted = logTurnFailure(this.opts.sessionId, failure); const errorCode = classifyProviderError(failure) ?? (sorted.code !== 'unknown' ? sorted.code : undefined);
+        const sorted = logTurnFailure(this.opts.sessionId, failure); // WHY model-load first (card #333 round 3): classifyProviderError named the router's bare 500 by its HTTP-level
+        // code, which hid the load classifier's own code (e.g. newer-engine) and so the card's specific line.
+        const errorCode = sorted.kind === 'model-load' ? sorted.code : (classifyProviderError(failure) ?? (sorted.code !== 'unknown' ? sorted.code : undefined));
         this.emitEvent('session-error', { text: describeProviderError(failure), ...(errorCode ? { errorCode } : {}), errorKind: sorted.kind, ...abandonedTurnUsage() });
       }
     } finally {
@@ -3664,6 +3667,11 @@ export class HarnessSession extends EventEmitter {
       // comment above explains why an uncapped request is its own hazard.
       maxOutputTokens: this.opts.harness.limits?.maxTokens === undefined && this.profile.outputCap === undefined ? undefined : requestPlan.replyCap,
       abortSignal: this.abort!.signal,
+      // WHY 0 for the local engine (card #333 round 3): the AI SDK retries a 5xx twice on its own, below this
+      // file's own ladder, and each request makes the router try to load the model again - a model the engine
+      // cannot read restarted the loading bar over and over. Retrying belongs in ONE place (withRetry, which
+      // knows the engine's verdict), so the SDK's copy is off for this provider only.
+      ...(this.profile.providerType === 'local-engine' ? { maxRetries: 0 } : {}),
       // Fix (2026-08-10 incident): streamText's DEFAULT onError is
       // `({ error }) => console.error(error)` — Node's console.error on a raw
       // Error/object prints its FULL shape (stack, statusCode, responseBody,
