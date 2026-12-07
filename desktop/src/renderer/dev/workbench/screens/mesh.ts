@@ -33,7 +33,11 @@ export const MESH: readonly ScreenEntry[] = [
   ...dlg('join-connecting', params('join-connecting')),
   // B-5: what each side holds, on both devices
   ...dlg('ask-counts', { ...params('asking-combine'), open: ['Add this device'] }),
-  ...dlg('join-counts', params('join-combine')),
+  // WHY: with the lines under the two groups gone (Destin, devices built-screens deck R-6), the joining
+  // side's phone Combine screen draws the same picture as the asking side's.
+  ...dlg('join-counts', params('join-combine')).map((e) => e.name.endsWith('-phone')
+    ? { ...e, sameAs: { name: 'settings/devices#ask-counts-phone', why: 'both sides of Combine show the same card on a phone' } }
+    : e),
   ...dlg('host-added', params('host-added')),
   // C-7 and C-8: remove, and the devices it added (unticked, then one ticked)
   ...dlg('remove', { ...params('list'), open: [row('Laptop')] }),

@@ -50,7 +50,9 @@ function useMeshState(active: boolean): { state: MeshState | null; refresh: () =
   useEffect(() => {
     if (!active) return;
     void refresh();
-    const t = setInterval(() => { if (ticking.current) return; ticking.current = true; void refresh().finally(() => { ticking.current = false; }); }, POLL_MS);
+    // WHY: skip the re-read while the window is hidden, so nothing ticks when nobody is looking
+    // (tests/visible-intervals.test.ts); the next visible tick catches up.
+    const t = setInterval(() => { if (document.hidden || ticking.current) return; ticking.current = true; void refresh().finally(() => { ticking.current = false; }); }, POLL_MS);
     return () => clearInterval(t);
   }, [active, refresh]);
   return { state, refresh };
