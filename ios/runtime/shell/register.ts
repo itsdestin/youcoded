@@ -5,6 +5,7 @@
 // command in the app's built-in shell (see setInAppSpawner in shell-registry.ts). Nothing else changes.
 import { setInAppSpawner } from '../../../desktop/src/main/harness/shell-registry';
 import { getGithubClient } from '../../../desktop/src/main/github-client';
+import { hasHost, hostCall } from '../../../desktop/src/main/headless/host-bridge';
 import { createInAppSpawner } from './adapter';
 
 // Set by the bundle's own banner (build-backend.mjs): where a file of the compiled tree lives on this phone.
@@ -17,6 +18,8 @@ setInAppSpawner(createInAppSpawner({
     const token = (await getGithubClient()?.getToken())?.token;
     return token ? { 'github.com': token } : {};
   },
+  // A real ping and the list of devices that announce themselves come from the phone itself (net-commands.ts).
+  askApp: hasHost() ? (method, params) => hostCall(method, params) : undefined,
   // The same sign-in also says who the person is. GitHub's own no-reply address form keeps their real email private.
   getIdentity: async () => {
     const login = (await getGithubClient()?.status())?.login;

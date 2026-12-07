@@ -237,7 +237,10 @@ describe('the Bash tool on an iPhone', () => {
     expect(d).not.toContain('pass `persistent_env: true`');
     expect(IPHONE_SHELL_PARAGRAPH).toMatch(/no Python, Node/);
     expect(IPHONE_SHELL_PARAGRAPH).toMatch(/Grep tool/);
-    expect(IPHONE_SHELL_PARAGRAPH.split(/\s+/).length).toBeLessThan(130);
+    // The network commands must be named, or the model looks for `arp`, finds a scan it did not expect, or gives up (2026-12-07).
+    expect(IPHONE_SHELL_PARAGRAPH).toMatch(/netscan/);
+    // Raised from 130 on 2026-12-07 for that one sentence. Every session on an iPhone pays for each word here.
+    expect(IPHONE_SHELL_PARAGRAPH.split(/\s+/).length).toBeLessThan(160);
   });
 
   it('on a computer the description is unchanged by all this', () => {

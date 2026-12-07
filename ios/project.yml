@@ -72,7 +72,46 @@ targets:
         NSCameraUsageDescription: YouCoded uses the camera to scan the pairing code shown on your computer, and when a page you open asks for it.
         NSMicrophoneUsageDescription: YouCoded uses the microphone when you tap the mic button to speak a message.
         NSSpeechRecognitionUsageDescription: YouCoded turns what you say into text for your message when you tap the mic button.
-        NSLocalNetworkUsageDescription: YouCoded connects to your own computer when you pair this iPhone with it.
+        NSLocalNetworkUsageDescription: YouCoded connects to your own computer when you pair this iPhone with it, and finds the devices on your network when you ask the assistant to.
+        # The kinds of device the assistant's `netscan` may hear announcing themselves. iOS reports nothing for a
+        # kind that is not listed here. Kept equal to KINDS in ios/runtime/shell/net-commands.ts by
+        # desktop/tests/ios-shell.test.ts.
+        NSBonjourServices:
+          - _airplay._tcp
+          - _raop._tcp
+          - _googlecast._tcp
+          - _hap._tcp
+          - _homekit._tcp
+          - _matter._tcp
+          - _matterc._udp
+          - _hue._tcp
+          - _spotify-connect._tcp
+          - _sonos._tcp
+          - _amzn-wplay._tcp
+          - _ipp._tcp
+          - _ipps._tcp
+          - _printer._tcp
+          - _pdl-datastream._tcp
+          - _scanner._tcp
+          - _uscan._tcp
+          - _smb._tcp
+          - _afpovertcp._tcp
+          - _ssh._tcp
+          - _sftp-ssh._tcp
+          - _rfb._tcp
+          - _http._tcp
+          - _https._tcp
+          - _home-assistant._tcp
+          - _companion-link._tcp
+          - _device-info._tcp
+          - _workstation._tcp
+          - _mqtt._tcp
+          - _esphomelib._tcp
+          - _androidtvremote2._tcp
+          - _roku-rcp._tcp
+          - _nvstream._tcp
+          - _daap._tcp
+          - _touch-able._tcp
         LSApplicationQueriesSchemes:
           - tailscale
         NSAppTransportSecurity:

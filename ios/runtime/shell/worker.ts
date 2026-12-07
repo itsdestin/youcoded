@@ -16,6 +16,7 @@ import type { ShellJob } from './adapter';
 import { denyCredentialFiles } from './deny-fs';
 import { gitIndexProblem } from './git-guard';
 import { explainMissingCommands } from './stubs';
+import { networkCommands, type AskApp } from './net-commands';
 
 const job = workerData as ShellJob;
 
@@ -69,6 +70,23 @@ const guardedGit = defineCommand('git', async (args, c) => {
   return git.execute(args, c);
 });
 
+// --- Asking the app. A few commands need the phone itself (a real ping, the devices that announce themselves). The
+// worker cannot reach the app, so it asks the thread that started it (adapter.ts), which passes the question on.
+let nextAsk = 1;
+const asked = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+parentPort!.on('message', (m: { appReply?: { id: number; result?: unknown; error?: string } }) => {
+  const r = m?.appReply; const waiting = r && asked.get(r.id);
+  if (!r || !waiting) return;
+  asked.delete(r.id);
+  if (r.error !== undefined) waiting.reject(new Error(r.error)); else waiting.resolve(r.result);
+});
+const askApp: AskApp = (method, params, timeoutMs) => new Promise((resolve, reject) => {
+  const id = nextAsk++;
+  const timer = setTimeout(() => { asked.delete(id); reject(new Error('the app did not answer')); }, timeoutMs);
+  asked.set(id, { resolve: (v) => { clearTimeout(timer); resolve(v as never); }, reject: (e) => { clearTimeout(timer); reject(e); } });
+  parentPort!.postMessage({ askApp: { id, method, params } });
+});
+
 const LIMIT = 1_000_000; // just-bash stops at 100,000 steps, which a real file-processing loop reaches
 const bash = new Bash({
   fs: shellFs,
@@ -81,7 +99,7 @@ const bash = new Bash({
   // sqlite3 needs WebAssembly, which does not exist on the phone: leave it out, so it is honestly "not found".
   commands: getCommandNames().filter((n) => n !== 'sqlite3') as CommandName[],
   fetch: curlFetch,
-  customCommands: [guardedGit],
+  customCommands: [guardedGit, ...networkCommands(askApp)],
 });
 
 // A command cut short by one of the shell's own limits already ends with exit 126 and a line naming the limit, but that

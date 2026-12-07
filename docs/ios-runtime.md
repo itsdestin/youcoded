@@ -107,6 +107,12 @@ git line. `github-client.ts` no longer tries to run `gh` where no program can ru
   (`github-client.ts`, the token the in-app Connect GitHub flow stores) is read WITHOUT starting a program and handed to the
   worker as `{ 'github.com': token }`; it answers git's own password question and never enters the environment, command text
   or output. No saved sign-in, no credentials.
+- Network commands (`net-commands.ts`, 2026-12-07): `nslookup`/`dig`/`host`, `ifconfig`/`ip addr`, `nc -z`, `ping`, and
+  `netscan` (also answers `arp -a` and `ip neigh`). Two things come from the phone itself, asked through the adapter's
+  `askApp` relay (three allowed calls only: `netPing`, `netSweep`, `netDiscover` → `NetworkTools.swift`): real ICMP ping, and
+  the devices that announce themselves over Bonjour. Each kind of device listened for must be in `NSBonjourServices`
+  (`ios/project.yml`; pinned equal by `ios-shell.test.ts`). With no app on the other end (the build machine) the commands
+  fall back to knocking on common ports and say so. Never available: hardware (MAC) addresses, the routing table.
 - git index guard: a repository whose index is not version 2, or is a split index, is refused (`git -C` included) — just-git
   misreads those and wrote a silent bad commit in testing.
 - Absent: Python, Node, `npm`/`pip`, `sudo`, compilers, installers, `sqlite3` (needs WebAssembly), zip/unzip, output that

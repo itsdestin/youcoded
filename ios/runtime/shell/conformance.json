@@ -184,5 +184,49 @@
  {
   "cmd": "i=0; while [ $i -lt 110000 ]; do i=$((i+1)); done; echo $i",
   "out": "110000\n"
+ },
+ {
+  "cmd": "ifconfig",
+  "outRe": "inet 127\\.0\\.0\\.1"
+ },
+ {
+  "cmd": "ip addr | grep -c inet",
+  "outRe": "^[1-9]"
+ },
+ {
+  "cmd": "ip route",
+  "code": 1,
+  "errRe": "routing table"
+ },
+ {
+  "cmd": "nc -z -w 1 127.0.0.1 1",
+  "code": 1,
+  "errRe": "port 1: (closed|no answer)"
+ },
+ {
+  "cmd": "nc 127.0.0.1 80",
+  "code": 2,
+  "errRe": "usage: nc -z"
+ },
+ {
+  "cmd": "ping -c 2 127.0.0.1",
+  "outRe": "2 packets transmitted, 2 received"
+ },
+ {
+  "cmd": "ping",
+  "code": 2,
+  "errRe": "usage: ping"
+ },
+ {
+  "cmd": "nslookup localhost",
+  "outRe": "localhost has (IPv6 )?address"
+ },
+ {
+  "cmd": "netscan | head -1",
+  "outRe": "^Devices on this Wi-Fi network"
+ },
+ {
+  "cmd": "which netscan arp ping nslookup dig host ifconfig ip nc | wc -l",
+  "outRe": "^\\s*9"
  }
 ]

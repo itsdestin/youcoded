@@ -194,6 +194,14 @@ final class RootViewController: UIViewController {
         case "notify":
             Notifier.shared.show(title: params["title"] as? String ?? "", body: params["body"] as? String ?? "")
             reply(.success(nil))
+        // The assistant's network commands (ios/runtime/shell/net-commands.ts → NetworkTools.swift).
+        case "netPing":
+            NetworkTools.ping(address: params["address"] as? String ?? "", count: params["count"] as? Int ?? 4,
+                              timeoutMs: params["timeoutMs"] as? Int ?? 1000) { result in reply(result.map { $0 as Any? }) }
+        case "netSweep":
+            NetworkTools.sweep(base: params["base"] as? String ?? "", timeoutMs: params["timeoutMs"] as? Int ?? 1500) { result in reply(result.map { $0 as Any? }) }
+        case "netDiscover":
+            NetworkTools.discover(types: params["types"] as? [String] ?? [], seconds: params["seconds"] as? Double ?? 4) { result in reply(result.map { $0 as Any? }) }
         default:
             reply(.failure(HostSocketServer.HostError(message: "The phone has no '\(method)'.")))
         }

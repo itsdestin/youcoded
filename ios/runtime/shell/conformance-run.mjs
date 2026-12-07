@@ -39,7 +39,8 @@ function run(script, cwd = work, tokens = {}) {
   return new Promise((resolve) => {
     const w = new Worker(path.join(built, 'dist/ios-shell/worker.js'), { workerData: { script, cwd, home, tmp, tokens } });
     const done = (r) => { void w.terminate(); resolve(r); };
-    w.once('message', done);
+    // A command may ask the app for something (net-commands.ts); there is no app here, so it is told so and falls back.
+    w.on('message', (m) => { if (m.askApp) w.postMessage({ appReply: { id: m.askApp.id, error: 'no app' } }); else done(m); });
     w.once('error', (e) => done({ stdout: '', stderr: String(e), exitCode: 99 }));
   });
 }

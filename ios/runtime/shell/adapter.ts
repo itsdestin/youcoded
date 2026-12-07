@@ -36,9 +36,16 @@ export interface InAppSpawnerConfig {
   getTokens?: () => Promise<Record<string, string>>;
   /** The signed-in person, for git's "who made this save" (see ShellJob.identity). */
   getIdentity?: () => Promise<{ name: string; email: string } | undefined>;
+  /** Passes a command's question on to the app (a real ping, device discovery: net-commands.ts). Absent: every
+   *  question is answered "no app", and the command falls back to what it can do alone. */
+  askApp?: (method: string, params: Record<string, unknown>) => Promise<unknown>;
 }
 
-type Reply = { stdout: string; stderr: string; exitCode: number };
+/** The only things a command may ask of the app. WHY a list: the worker runs text the assistant wrote, and the
+ *  line to the app can also open links and show notifications; a command must never reach those. */
+const ASKABLE = new Set(['netPing', 'netSweep', 'netDiscover']);
+
+type Reply = { stdout: string; stderr: string; exitCode: number; askApp?: { id: number; method: string; params: Record<string, unknown> } };
 
 export function createInAppSpawner(cfg: InAppSpawnerConfig): (command: string, opts: SpawnOptions) => ChildProcess {
   return (command, opts) => {
@@ -87,7 +94,14 @@ export function createInAppSpawner(cfg: InAppSpawnerConfig): (command: string, o
         finish(1, null, '', `the built-in shell could not start: ${(e as Error)?.message ?? e}\n`);
         return;
       }
-      worker.once('message', (m: Reply) => finish(m.exitCode, null, m.stdout, m.stderr));
+      const w = worker;
+      worker.on('message', (m: Reply) => {
+        const q = m.askApp;
+        if (!q) { finish(m.exitCode, null, m.stdout, m.stderr); return; }
+        const answer = (appReply: { id: number; result?: unknown; error?: string }) => { try { w.postMessage({ appReply }); } catch { /* benign: the command was stopped while the app was answering */ } };
+        if (!cfg.askApp || !ASKABLE.has(q.method)) { answer({ id: q.id, error: 'not available' }); return; }
+        cfg.askApp(q.method, q.params).then((result) => answer({ id: q.id, result }), (e) => answer({ id: q.id, error: String((e as Error)?.message ?? e) }));
+      });
       worker.once('error', (e) => finish(1, null, '', `the built-in shell failed: ${e?.message ?? e}\n`));
       // No reason is guessed here: the thread ended without answering, and that is all that is known.
       worker.once('exit', () => finish(1, null, '', 'the command stopped without finishing.\n'));

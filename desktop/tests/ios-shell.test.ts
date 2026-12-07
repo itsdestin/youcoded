@@ -84,6 +84,27 @@ describe('the backend\'s calls to the phone', () => {
   });
 });
 
+describe('the assistant\'s network commands', () => {
+  it('every kind of device netscan listens for is declared to iOS, which otherwise reports nothing for it', () => {
+    const source = read('ios/runtime/shell/net-commands.ts');
+    const kinds = source.slice(source.indexOf('const KINDS'), source.indexOf('export const DISCOVERY_TYPES'));
+    const asked = [...kinds.matchAll(/'(_[a-z0-9-]+\._(?:tcp|udp))':/g)].map((m) => m[1]).sort();
+    const project = read('ios/project.yml');
+    const list = project.slice(project.indexOf('NSBonjourServices:'));
+    const declared = [...list.matchAll(/^ +- (_[a-z0-9-]+\._(?:tcp|udp))$/gm)].map((m) => m[1]).sort();
+    expect(asked.length).toBeGreaterThan(20);
+    expect(declared).toEqual(asked);
+  });
+
+  it('a command can ask the app only for the three network calls, and the app answers each', () => {
+    const adapter = read('ios/runtime/shell/adapter.ts');
+    const askable = /const ASKABLE = new Set\(\[([^\]]+)\]\)/.exec(adapter)?.[1].match(/[A-Za-z]+/g) ?? [];
+    expect(askable.sort()).toEqual(['netDiscover', 'netPing', 'netSweep']);
+    const root = swift('RootViewController.swift');
+    for (const method of askable) expect(root).toContain(`case "${method}":`);
+  });
+});
+
 describe('the page\'s private address', () => {
   it('is the same in the page, the backend\'s origin check and the Swift shell', () => {
     const web = swift('AppWebView.swift');
