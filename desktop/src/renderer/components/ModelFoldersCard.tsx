@@ -23,11 +23,11 @@ function notifyModelFoldersChanged(): void { for (const l of [...listeners]) l()
 
 /** Can this screen change the folder list? Only the computer's own window can: a phone or a browser
  *  cannot open the computer's folder chooser or reach a drive plugged into it. */
-export function canEditModelFolders(): boolean {
+function canEditModelFolders(): boolean {
   return !isAndroid() && !isRemoteMode() && getPlatform() !== 'browser';
 }
 
-export function useModelFolders() {
+function useModelFolders() {
   const [folders, setFolders] = useState<ModelFolderInfo[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const load = useCallback(async () => {

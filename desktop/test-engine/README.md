@@ -221,3 +221,10 @@ Outputs land in `docs/active/investigations/conversation-triage-runs/<date>/`
 built for **skim-and-veto** review: every entry carries verbatim quotes with
 session basenames so claims can be checked against the source session — same
 falsifiability discipline as the review battery above.
+
+## External model folders (card 333)
+
+- `node probe-external-models.mjs --binary <path>` — not a bump gate, but re-run it on a bump. Needs a small `.gguf` in
+  `test-engine/cache/` (an `mmproj*.gguf` there adds the vision check). Proves a `model =` path with spaces and depth
+  is listed and loaded, and that a missing model or `mmproj` path does not stop the engine from starting.
+

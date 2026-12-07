@@ -2300,6 +2300,10 @@ export class EngineManager extends EventEmitter {
     if (cfg.modelFolders.length > 0 && !(await this.ownFolderHolds(cfg.cacheDir, id))) {
       const ext = this.findExternal(id);
       if (ext) { await this.deleteExternalModel(ext.model, ext.folder, cfg.cacheDir); return; }
+      // A remembered model on a drive that is not plugged in: nothing can be removed, and saying so beats
+      // answering "done" for a delete that did nothing.
+      const away = this.externalHolderOf(id);
+      if (away) throw new Error(`${away.name} isn't connected. Plug it in to delete ${id} from it.`);
     }
     if (this.supervisor?.status() === 'running') {
       try {

@@ -59,7 +59,9 @@ function runEngine(iniPath) {
   });
 }
 
-const sections = ['[*]', 'ctx-size = 2048', '', '[ext-deep]', `model = ${modelPath}`, '', '[ext-missing]', `model = ${missingPath}`, ''];
+const sections = ['[*]', 'ctx-size = 2048', '', '[ext-deep]', `model = ${modelPath}`, '', '[ext-missing]', `model = ${missingPath}`, '',
+  // A vision file that is not there (drive unplugged mid-way): must not stop the engine either.
+  '[ext-badproj]', `model = ${modelPath}`, `mmproj = ${path.join(tmp, 'Unplugged Drive', 'mmproj-gone.gguf')}`, ''];
 if (mmproj) sections.push('[ext-vision]', `model = ${modelPath}`, `mmproj = ${mmproj}`, '');
 const ini = path.join(tmp, 'models.ini');
 fs.writeFileSync(ini, sections.join('\n'));
@@ -76,6 +78,8 @@ if (!run.listening) {
   else pass('a `model =` path with spaces, three folders down, is listed and reaches the child as --model');
   if (!rows.find((r) => r.id === 'ext-missing')) fail('a model whose path is missing was not listed');
   else pass('a missing path (an unplugged drive) does not stop the engine from starting');
+  if (!rows.find((r) => r.id === 'ext-badproj')) fail('a model whose mmproj path is missing was not listed');
+  else pass('a missing `mmproj` path does not stop the engine from starting');
   if (mmproj) {
     const v = rows.find((r) => r.id === 'ext-vision');
     const vargs = v?.status?.args ?? [];

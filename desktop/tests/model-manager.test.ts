@@ -539,3 +539,78 @@ describe('ModelManager.addVision — the projector arrives on the ordinary downl
       .toEqual([['Eye-Q4_K_M', 'complete', 'ready']]);
   });
 });
+
+// Card #333: downloads into a folder the user added (an external drive).
+describe('ModelManager — downloading into an added folder', () => {
+  let drive: string;
+  const quant = (file: string, size = 100) => ({ quant: 'Q4_K_M', description: '', files: [file], totalSizeBytes: size, sha256ByFile: {} }) as any;
+  const mkManager = (opts: { freeDiskBytes?: number } = {}) => {
+    const userData = path.join(root, 'userData');
+    const engine = new EngineManager(home, userData, 9999);
+    return { engine, mm: new ModelManager(home, engine, userData, { fetchImpl: recordingFetch, totalVramBytes: null, ...opts }) };
+  };
+  beforeEach(() => { drive = path.join(root, 'SanDisk'); fs.mkdirSync(drive); });
+
+  it('goes to This computer until a folder is chosen, then writes into the chosen folder', async () => {
+    const { mm } = mkManager();
+    await mm.addFolder(drive);
+    const settled = (id: string) => new Promise<void>((r) => mm.on('download-progress', (p: DownloadProgress) => { if (p.downloadId === id && p.state === 'error') r(); }));
+    const a = await mm.download('o/A-GGUF', quant('A-Q4_K_M.gguf'));
+    await settled(a.downloadId);
+    expect(fs.existsSync(path.join(cacheDir, 'A-Q4_K_M.gguf.download.json'))).toBe(true);
+    expect(fs.existsSync(path.join(drive, 'A-Q4_K_M.gguf.download.json'))).toBe(false);
+    await mm.setDownloadFolder(drive);
+    const b = await mm.download('o/B-GGUF', quant('B-Q4_K_M.gguf'));
+    await settled(b.downloadId);
+    expect(fs.existsSync(path.join(drive, 'B-Q4_K_M.gguf.download.json'))).toBe(true);
+    expect(fs.existsSync(path.join(cacheDir, 'B-Q4_K_M.gguf.download.json'))).toBe(false);
+  });
+
+  it('refuses plainly, naming the drive, when the chosen download folder is not connected - and writes nothing', async () => {
+    const { mm } = mkManager();
+    await mm.addFolder(drive); await mm.setDownloadFolder(drive);
+    fs.renameSync(drive, `${drive}.unplugged`);
+    await expect(mm.download('o/A-GGUF', quant('A-Q4_K_M.gguf'))).rejects.toThrow(/"SanDisk" isn't connected/);
+    expect(fs.existsSync(drive)).toBe(false);          // the missing mount point was not re-created on the system disk
+    expect(urls).toEqual([]);
+  });
+
+  it('checks the free space of the DRIVE it will write to, not of the computer', async () => {
+    const { mm } = mkManager({ freeDiskBytes: 50 });
+    await mm.addFolder(drive); await mm.setDownloadFolder(drive);
+    await expect(mm.download('o/Big-GGUF', quant('Big-Q4_K_M.gguf', 10 * 1024 ** 3))).rejects.toThrow(/space|free/i);
+    expect(urls).toEqual([]);
+  });
+
+  it('refuses a model already installed in another folder, so no unseen second copy is made', async () => {
+    const { mm } = mkManager();
+    fs.writeFileSync(path.join(drive, 'Dup-Q4_K_M.gguf'), Buffer.alloc(4));
+    await mm.addFolder(drive);                          // the drive holds Dup; downloads still go to This computer
+    await expect(mm.download('o/Dup-GGUF', quant('Dup-Q4_K_M.gguf'))).rejects.toThrow(/already installed in SanDisk/);
+    expect(fs.existsSync(path.join(cacheDir, 'Dup-Q4_K_M.gguf.download.json'))).toBe(false);
+  });
+
+  it('resume continues in the folder the half-finished file is IN, not the folder chosen for new downloads', async () => {
+    const { mm } = mkManager();
+    fs.writeFileSync(path.join(drive, 'Half-Q4_K_M.gguf.partial'), Buffer.alloc(10));
+    fs.writeFileSync(path.join(drive, 'Half-Q4_K_M.gguf.download.json'), JSON.stringify({ v: 1, repo: 'o/Half-GGUF', quant: 'Q4_K_M', files: ['Half-Q4_K_M.gguf'], totalSizeBytes: 100, sha256ByFile: {}, startedAt: 1 }));
+    await mm.addFolder(drive);                          // downloads still point at This computer
+    // Listen BEFORE resuming: the failing fetch can finish before resume() returns.
+    const failed = new Promise<void>((r) => mm.on('download-progress', (p: DownloadProgress) => { if (p.state === 'error') r(); }));
+    await mm.resume('Half-Q4_K_M');
+    await failed;
+    expect(fs.existsSync(path.join(cacheDir, 'Half-Q4_K_M.gguf.download.json'))).toBe(false);
+    expect(fs.existsSync(path.join(drive, 'Half-Q4_K_M.gguf.download.json'))).toBe(true);
+  });
+
+  it('a folder cannot be removed while a download is writing into it', async () => {
+    const { mm } = mkManager();
+    await mm.addFolder(drive); await mm.setDownloadFolder(drive);
+    let release: () => void = () => {};
+    (mm as any).opts.fetchImpl = (() => new Promise<Response>((r) => { release = () => r(new Response(null, { status: 500 })); })) as typeof fetch;
+    (mm as any).downloaders.clear();
+    const { downloadId } = await mm.download('o/Slow-GGUF', quant('Slow-Q4_K_M.gguf'));
+    await expect(mm.removeFolder(drive)).rejects.toThrow(/download is writing into that folder/);
+    mm.cancel(downloadId); release();
+  });
+});

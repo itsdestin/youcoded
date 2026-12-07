@@ -1440,6 +1440,175 @@ describe('EngineManager — on a temp home', () => {
       expect(routerErrorText(503, '   ')).toBe('the engine answered HTTP 503 with no message');
     });
   });
+  // Card #333: models in folders the user ADDED (an external drive). Real temp folders stand in for the drive;
+  // "unplugging" is renaming the folder away.
+  describe('EngineManager — model folders outside the app\'s own', () => {
+    let drive: string;
+    let own: string;
+    const put = (rel: string, bytes = 4) => {
+      const p = path.join(drive, rel);
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, Buffer.alloc(bytes));
+      return p;
+    };
+    const mk = async () => {
+      plantInstall();
+      own = path.join(root, 'own'); fs.mkdirSync(own, { recursive: true });
+      drive = path.join(root, 'SanDisk'); fs.mkdirSync(drive, { recursive: true });
+      await updateEngineConfig(home, { cacheDir: own });
+      return new EngineManager(home, userData, 9999);
+    };
+
+    it('adding a folder lists its models after the app\'s own, and removing it stops listing them but touches no file', async () => {
+      const mgr = await mk();
+      fs.writeFileSync(path.join(own, 'Home-Q4_K_M.gguf'), Buffer.alloc(2));
+      put('deep/er/Away-Q8_0.gguf', 9);
+      const folders = await mgr.addModelFolder(drive);
+      expect(folders.map((f) => [f.name, f.builtIn, f.modelCount])).toEqual([['This computer', true, 1], ['SanDisk', false, 1]]);
+      const rows = await mgr.installedModels();
+      expect(rows.map((r) => r.id)).toEqual(['Home-Q4_K_M', 'Away-Q8_0']);
+      expect(rows[0].folder).toBeUndefined();                       // the app's own rows are exactly as before
+      expect(rows[1].folder).toEqual({ path: drive, name: 'SanDisk', connected: true });
+      await mgr.removeModelFolder(drive);
+      expect((await mgr.installedModels()).map((r) => r.id)).toEqual(['Home-Q4_K_M']);
+      expect(fs.existsSync(path.join(drive, 'deep/er/Away-Q8_0.gguf'))).toBe(true);   // Remove touched nothing
+    });
+
+    it('an unplugged drive\'s models stay listed, marked not connected, and come back when it returns', async () => {
+      const mgr = await mk();
+      put('M-Q4_K_M.gguf', 7);
+      await mgr.addModelFolder(drive);
+      await mgr.installedModels();                                   // remembers what is there
+      await vi.waitFor(() => expect(readEngineConfig(home).modelFolders[0].seen).toHaveLength(1));
+      const gone = `${drive}.unplugged`;
+      fs.renameSync(drive, gone);
+      const away = await mgr.installedModels();
+      expect(away).toHaveLength(1);
+      expect(away[0]).toMatchObject({ id: 'M-Q4_K_M', sizeBytes: 7, folder: { name: 'SanDisk', connected: false } });
+      expect((await mgr.modelFolders())[1]).toMatchObject({ connected: false, modelCount: 1 });
+      fs.renameSync(gone, drive);
+      expect((await mgr.installedModels())[0].folder!.connected).toBe(true);
+    });
+
+    it('a model id held by two folders is listed once, the first folder\'s, and the other copy is not deleted', async () => {
+      const mgr = await mk();
+      const second = path.join(root, 'Second'); fs.mkdirSync(second);
+      put('Same-Q4_K_M.gguf', 5); fs.writeFileSync(path.join(second, 'Same-Q4_K_M.gguf'), Buffer.alloc(6));
+      await mgr.addModelFolder(drive); await mgr.addModelFolder(second);
+      const rows = await mgr.installedModels();
+      expect(rows).toHaveLength(1);
+      expect(rows[0].folder!.path).toBe(drive);
+      await mgr.deleteModel('Same-Q4_K_M');
+      expect(fs.existsSync(path.join(second, 'Same-Q4_K_M.gguf'))).toBe(true);
+    });
+
+    it('delete removes exactly the model\'s own files: its parts, vision file and manifest - never a neighbour, a drafter, a link or a note', async () => {
+      const mgr = await mk();
+      put('m/Eye-Q4_K_M.gguf', 10); put('m/mmproj-Eye-F16.gguf', 3); put('m/Eye-Q4_K_M.gguf.download.json', 1);
+      put('m/mtp-Eye-Q4_K_M.gguf', 8);            // a drafter beside it: another job's file
+      put('m/notes.txt'); put('m/Other-Q8_0.gguf'); put('keep/Keep-Q4_K_M.gguf');
+      await mgr.addModelFolder(drive);
+      const before = (await mgr.installedModels()).find((r) => r.id === 'Eye-Q4_K_M')!;
+      expect(before.files!.map((f) => f.name).sort()).toEqual(['Eye-Q4_K_M.gguf', 'Eye-Q4_K_M.gguf.download.json', 'mmproj-Eye-F16.gguf']);
+      await mgr.deleteModel('Eye-Q4_K_M');
+      const left = fs.readdirSync(path.join(drive, 'm')).sort();
+      expect(left).toEqual(['Other-Q8_0.gguf', 'mtp-Eye-Q4_K_M.gguf', 'notes.txt']);
+      expect(fs.existsSync(path.join(drive, 'keep', 'Keep-Q4_K_M.gguf'))).toBe(true);
+    });
+
+    it('delete never follows a link out of the folder', async () => {
+      const mgr = await mk();
+      const outside = path.join(root, 'outside.gguf'); fs.writeFileSync(outside, 'precious');
+      put('Real-Q4_K_M.gguf');
+      await mgr.addModelFolder(drive);
+      await mgr.installedModels();
+      // Swap the listed file for a link to something outside the folder, after the list was made.
+      fs.rmSync(path.join(drive, 'Real-Q4_K_M.gguf')); fs.symlinkSync(outside, path.join(drive, 'Real-Q4_K_M.gguf'));
+      await mgr.deleteModel('Real-Q4_K_M').catch(() => {});
+      expect(fs.readFileSync(outside, 'utf8')).toBe('precious');
+    });
+
+    it('deleting from a drive that is not connected is refused with a plain message and removes nothing', async () => {
+      const mgr = await mk();
+      put('M-Q4_K_M.gguf');
+      await mgr.addModelFolder(drive); await mgr.installedModels();
+      await vi.waitFor(() => expect(readEngineConfig(home).modelFolders[0].seen).toHaveLength(1));   // remembered
+      fs.renameSync(drive, `${drive}.unplugged`);
+      await mgr.installedModels();
+      await expect(mgr.deleteModel('M-Q4_K_M')).rejects.toThrow(/SanDisk isn't connected/);
+      expect(fs.existsSync(path.join(`${drive}.unplugged`, 'M-Q4_K_M.gguf'))).toBe(true);
+    });
+
+    it('the app\'s own folder\'s delete is unchanged when folders have been added', async () => {
+      const mgr = await mk();
+      fs.writeFileSync(path.join(own, 'Home-Q4_K_M.gguf'), Buffer.alloc(2)); put('Other-Q4_K_M.gguf');
+      await mgr.addModelFolder(drive);
+      await mgr.deleteModel('Home-Q4_K_M');
+      expect(fs.existsSync(path.join(own, 'Home-Q4_K_M.gguf'))).toBe(false);
+      expect(fs.existsSync(path.join(drive, 'Other-Q4_K_M.gguf'))).toBe(true);
+    });
+
+    it('refuses a folder inside, or containing, the app\'s own, and one already listed', async () => {
+      const mgr = await mk();
+      fs.mkdirSync(path.join(own, 'sub'));
+      await expect(mgr.addModelFolder(path.join(own, 'sub'))).rejects.toThrow(/app's own model folder/);
+      await expect(mgr.addModelFolder(root)).rejects.toThrow(/contains the app's own/);
+      await mgr.addModelFolder(drive);
+      await expect(mgr.addModelFolder(drive)).rejects.toThrow(/already in the list/);
+    });
+
+    it('downloads go to This computer until a folder is chosen; removing the chosen folder puts them back', async () => {
+      const mgr = await mk();
+      await mgr.addModelFolder(drive);
+      expect(mgr.downloadTarget()).toMatchObject({ dir: own, builtIn: true });
+      await mgr.setDownloadFolder(drive);
+      expect(mgr.downloadTarget()).toMatchObject({ dir: drive, name: 'SanDisk', builtIn: false });
+      await expect(mgr.setDownloadFolder('/not/listed')).rejects.toThrow(/not in the list/);
+      await mgr.removeModelFolder(drive);
+      expect(mgr.downloadTarget()).toMatchObject({ dir: own, builtIn: true });
+    });
+
+    it('removing a folder is refused while one of its models is answering a message', async () => {
+      const mgr = await mk();
+      put('Busy-Q4_K_M.gguf');
+      await mgr.addModelFolder(drive);
+      vi.spyOn(mgr, 'inFlightFor').mockReturnValue(1);
+      await expect(mgr.removeModelFolder(drive)).rejects.toThrow(/answering a message/);
+      expect(readEngineConfig(home).modelFolders).toHaveLength(1);
+    });
+
+    it('the settings file names each complete model on the drive by its absolute path - and never a half-downloaded one or a drafter', async () => {
+      const mgr = await mk();
+      put('My Drive/Full-Q4_K_M.gguf'); put('My Drive/mtp-Full-Q4_K_M.gguf'); put('Half-Q8_0-00001-of-00003.gguf');
+      put('Eye-Q4_K_M.gguf'); put('mmproj-Eye-F16.gguf');
+      await mgr.addModelFolder(drive);
+      (mgr as any).writeModelPresets();
+      const ini = fs.readFileSync(presetFilePath(home.root), 'utf8');
+      expect(ini).toContain(`[Full-Q4_K_M]\nmodel = ${path.join(drive, 'My Drive', 'Full-Q4_K_M.gguf')}`);
+      expect(ini).toContain(`mmproj = ${path.join(drive, 'mmproj-Eye-F16.gguf')}`);
+      expect(ini).not.toContain('Half-Q8_0');
+      expect(ini).not.toMatch(/\[mtp-/);
+    });
+
+    it('an unplugged drive writes no section for its models (a missing file would only be a ghost row)', async () => {
+      const mgr = await mk();
+      put('M-Q4_K_M.gguf');
+      await mgr.addModelFolder(drive);
+      fs.renameSync(drive, `${drive}.unplugged`);
+      await mgr.installedModels();
+      (mgr as any).writeModelPresets();
+      expect(fs.readFileSync(presetFilePath(home.root), 'utf8')).not.toContain('M-Q4_K_M');
+    });
+
+    it('a hand-edited folder path that is not a folder shows as not connected and stops nothing', async () => {
+      const mgr = await mk();
+      await home.mutateJson('config.json', (c: any) => ({ ...c, engine: { ...c.engine, modelFolders: [{ path: path.join(root, 'never-existed'), name: 'Ghost' }] } }));
+      const rows = await mgr.installedModels();
+      expect(rows).toEqual([]);
+      expect((await mgr.modelFolders())[1]).toMatchObject({ name: 'Ghost', connected: false, modelCount: 0 });
+    });
+  });
+
 });
 
 // Launch auto-update of the local engine, and the two disk operations that make

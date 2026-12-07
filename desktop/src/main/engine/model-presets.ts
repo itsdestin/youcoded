@@ -373,7 +373,7 @@ export interface ExternalPresetModel {
  *  whole file then fails to parse and EVERY model is lost at the next spawn. A relative path would be
  *  resolved against the router's working directory, which is not a thing we control. */
 export function isWritablePresetPath(p: unknown): p is string {
-  return typeof p === 'string' && p.length > 0 && path.isAbsolute(p) && !/[#;\r\n]/.test(p);
+  return typeof p === 'string' && p.length > 0 && path.isAbsolute(p) && !/[#;\r\n\0]/.test(p) && p === p.trim();
 }
 
 export interface PresetFileInput {

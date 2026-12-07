@@ -14,13 +14,14 @@ import * as path from 'path';
 import type { DownloadManifest, InstalledLocalModel } from '../../shared/model-manager-types';
 import { MANIFEST_SUFFIX, readManifestAsync } from '../models/download-manifest';
 import { isHelperGgufFile, isVisionProjectorFile, parseGgufName, quantDescription } from '../models/quant-parser';
+import { isWritablePresetPath } from './model-presets';
 import { PART_RE, foldOneDir, ggufIdFromFileName, isCacheFile, type SizedFile } from './cache-scan';
 
 /** How far a scan goes. Generous for any real model folder, small enough that a drive root cannot hang us.
  *  Hitting a limit never loses or deletes anything - the scan just reports what it found so far. */
 export const SCAN_LIMITS = { maxDepth: 5, maxDirs: 4000, maxEntries: 20000, dirsInFlight: 2 } as const;
 
-export interface ExternalFile { path: string; name: string; sizeBytes: number }
+interface ExternalFile { path: string; name: string; sizeBytes: number }
 
 /** One model found in an added folder. */
 export interface ExternalModel {
@@ -54,7 +55,9 @@ export interface FolderScan {
  *  no error) and a line break would make the whole file unparsable, which is fatal for EVERY model at the
  *  next spawn (model-presets.ts header). So such a model is simply not served. */
 export function isServablePath(p: string): boolean {
-  return path.isAbsolute(p) && !/[#;\r\n\0]/.test(p) && p === p.trim();
+  // ONE rule, kept in model-presets.ts beside the file it protects (leading/trailing space is trimmed
+  // silently by the parser, NUL and line breaks break it, # and ; cut the value).
+  return isWritablePresetPath(p);
 }
 
 /** What the folder is called in the app: the drive's own label when the path says it (Linux/macOS mount
@@ -68,6 +71,9 @@ export function driveNameFor(folder: string): string {
   if (!base || /^[A-Za-z]:$/.test(base)) return /^[A-Za-z]:/.test(norm) ? `Drive ${norm.slice(0, 2).toUpperCase()}` : (norm || folder);
   return base;
 }
+
+/** Folders whose children are mount points. */
+const MOUNT_CONTAINER = /^\/(?:mnt|Volumes)$|^\/media(?:\/[^/]+)?$|^\/run\/media\/[^/]+$/;
 
 const SKIP_DIR = /^(\.|\$RECYCLE\.BIN$|System Volume Information$|lost\+found$)/i;
 
@@ -153,14 +159,16 @@ async function scanDirectory(dirAbs: string, folderPath: string, entries: fs.Dir
 /** Walk an added folder. Async, bounded (SCAN_LIMITS), never follows a link (`Dirent.isFile()` and
  *  `isDirectory()` are both false for one - the same rule cache-scan relies on), skips hidden and
  *  recycle-bin folders. Throws only if the ROOT cannot be read (the caller reads that as "not connected"). */
-export async function scanModelFolder(root: string, limits = SCAN_LIMITS): Promise<FolderScan> {
+export async function scanModelFolder(root: string, limits = SCAN_LIMITS, mountContainer: RegExp = MOUNT_CONTAINER): Promise<FolderScan> {
   const rootEntries = await fs.promises.readdir(root, { withFileTypes: true });
   // A folder with NOTHING in it that sits on the same device as its parent is a leftover mount point
   // (an fstab/manual mount that is not mounted right now), not a plugged-in empty drive - a mounted drive
   // has its own device. Reading it as "connected, zero models" would wipe the remembered rows (review 1, #2).
-  if (rootEntries.length === 0) {
+  // Only where mount points actually live (/mnt, /media, /run/media/<user>, /Volumes): an empty folder the
+  // user made anywhere else is a plain "0 models" (approved), not an unplugged drive.
+  if (rootEntries.length === 0 && mountContainer.test(path.dirname(root).replace(/\\/g, '/'))) {
     const [rs, ps] = await Promise.all([fs.promises.stat(root), fs.promises.stat(path.dirname(root))]);
-    if (rs.dev === ps.dev && path.dirname(root) !== root) throw new Error('empty mount point');
+    if (rs.dev === ps.dev) throw new Error('empty mount point');
   }
   const models: ExternalModel[] = [];
   let truncated = false; let dirs = 0; let entriesSeen = 0;
