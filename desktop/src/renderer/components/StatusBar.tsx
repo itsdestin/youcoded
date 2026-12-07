@@ -17,8 +17,7 @@ import UpdatePanel from './UpdatePanel';
 import ContextPopup from './ContextPopup';
 import OpenTasksChip from './OpenTasksChip';
 import { isAndroid, isRemoteMode } from '../platform';
-import { useNarrowViewport } from '../hooks/use-narrow-viewport';
-import { workbenchNarrowPills } from '../workbench-mode';
+import { usePhoneLayout } from '../hooks/use-phone-layout';
 import { SessionTagsChip } from './tags/SessionTagsChip';
 import SpecialistsChip from './SpecialistsChip';
 import BackgroundCommandsChip from './BackgroundCommandsChip';
@@ -776,7 +775,7 @@ function ComputerIcon() {
   );
 }
 
-/** The phone status row's scroller (practice-only `?narrowPills=compact`).
+/** The phone layout status row's scroller.
  *  WHY a component that is a bare fragment when off: today's bar must be the same
  *  DOM, so the extra wrapper exists only in the compact row. `scroll-mask-x` is the
  *  app's one sideways fade (styles/scroll-mask.css) — CSS-only, no listeners. */
@@ -944,10 +943,8 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
   const { activeTheme, cycleTheme, contextDisplay } = useTheme();
   const { visible, toggle } = useWidgetVisibility();
   // Phone status row (narrow-screens round, 2026-11-05; Destin picked "one row,
-  // swipe sideways" with short/icon pills). Practice-only for now: the switch is
-  // `today` everywhere but the workbench, so the app is unchanged until he signs off.
-  const narrow = useNarrowViewport();
-  const compact = narrow && workbenchNarrowPills() === 'compact';
+  // swipe sideways" with short/icon pills). Built 2026-12-06: always on in the phone layout.
+  const compact = usePhoneLayout();
   const [popupOpen, setPopupOpen] = useState(false);
   useScreenOpen('chat/status-bar', () => setPopupOpen(true)); // photo-only build: `shoot` opens it by name
   // Version pill now opens the in-app UpdatePanel (changelog + update action) instead of firing external URLs.

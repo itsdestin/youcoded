@@ -1939,18 +1939,6 @@ pre.yc-code code {
   }
 }
 
-/* Phone layout round (2026-11-05): the session list rising from the bottom
-   and sliding in from the left. Margin, not transform, for the same reason
-   as dropdown-in above: a fill-mode transform would break the glass blur. */
-@keyframes phone-sheet-in {
-  from { opacity: 0; margin-bottom: -24px; }
-  to { opacity: 1; margin-bottom: 0; }
-}
-@keyframes phone-drawer-in {
-  from { opacity: 0; margin-left: -32px; }
-  to { opacity: 1; margin-left: 0; }
-}
-
 /* Round 4 (Destin: "lights can probably fade away in expanded view"): the
    list itself shows every session's status while it is open. */
 .session-name-stack:has([data-menu-open]) .session-lights { opacity: 0; }
@@ -1966,8 +1954,8 @@ pre.yc-code code {
    appears to have a unique style/size/height/roundness"). Every chip in the
    compact row gets ONE shape: same height, corner, padding, text size. A chip
    keeps only its colour where the colour means something (model brand,
-   permission mode, a helper that needs you). Practice-only: the class is set
-   only under ?narrowPills=compact; a pick moves this onto the chips themselves. */
+   permission mode, a helper that needs you). The class is set on the phone
+   layout's pill row (StatusBar `compact`). */
 .status-row-uniform .border,
 .status-pencil-uniform {
   /* Round 4 (Destin: "the spacing is very weird … compared to the

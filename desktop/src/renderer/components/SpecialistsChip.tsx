@@ -26,7 +26,7 @@ import { liveReport } from '../state/native-run-facts';
  * stop / show in chat). Finished cards swap the progress strip for a report
  * preview. Grouped Needs you → Working → Finished.
  */
-// `compact` (narrow-screens round, 2026-11-05 — practice-only `?narrowPills=compact`):
+// `compact` (narrow-screens round, 2026-11-05 — the phone layout's pill row):
 // the phone status row shows the state icon and the count only ("2"), so the row
 // fits on one line. The tooltip/aria-label still says the whole thing.
 export default function SpecialistsChip({ sessionId, compact = false }: { sessionId: string | null | undefined; compact?: boolean }) {

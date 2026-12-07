@@ -23,30 +23,13 @@ export const CHAT: readonly ScreenEntry[] = [
   // before master the same state reads the old words and has no button.
   { ...chat('chat#phone-reconnecting', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote', platform: 'android', conversation: 'reconnecting' } },
   { ...chat('chat#phone-slow', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote', slow: '1' }, newIn: 'after' as const },
-  // Narrow-screens round (2026-11-05): the phone status row as one swipeable line of short pills,
-  // on a narrow computer window and on a phone browser (where the Remote chip leads the row).
-  { ...chat('chat#narrow-pills-compact', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { narrowPills: 'compact' }, newIn: 'after' as const },
-  { ...chat('chat#phone-pills-compact', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote', narrowPills: 'compact' }, newIn: 'after' as const },
-  // Branch review (2026-11-11): today's pill row on the same phone browser, so the compact row has a fair "before".
-  { ...chat('chat#phone-pills-today', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote' }, newIn: 'after' as const },
-  // Branch review (2026-11-11): the whole decided layout in a narrow COMPUTER window (width decides, so it gets it too),
-  // to see the lights bar beside the window's own buttons, which the phone pictures never had.
-  { ...chat('chat#window-today', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: {}, newIn: 'after' as const },
-  { ...chat('chat#window-decided', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { narrowTop: 'lights', narrowPills: 'compact' }, newIn: 'after' as const },
-  // Phone layout round (2026-11-05): the three proposed phone top bars, and the
-  // session list in each proposed shape (youcoded-dev docs/active/design/2026-11-04-narrow-screens/).
-  { ...chat('chat#top-today', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' }, newIn: 'after' as const, sameAs: { name: 'chat#phone', why: "today's phone top bar, kept under its own name beside the proposed bars" } },
-  { ...chat('chat#top-name', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { narrowTop: 'name' , platform: 'android' }, newIn: 'after' as const },
-  { ...chat('chat#top-drawer', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { narrowTop: 'drawer' , platform: 'android' }, newIn: 'after' as const },
-  { ...chat('chat#top-pair', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { narrowTop: 'pair' , platform: 'android' }, newIn: 'after' as const },
-  // Round 3 (Destin's notes on round 2): pair's buttons with a plain name button, with status lights, and the ☰ everything-panel.
-  { ...chat('chat#top-plain', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { narrowTop: 'plain', platform: 'android' }, newIn: 'after' as const },
-  { ...chat('chat#top-lights', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { narrowTop: 'lights', platform: 'android' }, newIn: 'after' as const },
-  { ...chat('chat#top-hub', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { narrowTop: 'hub', platform: 'android' }, newIn: 'after' as const, sameAs: { name: 'chat#top-plain', why: 'the two bars look the same; only what ☰ opens differs (chat/sessions#phone-hub)' } },
-  // Phone menu alternative (2026-11-28): the bar with ☰ and the name as one button, Browser and Session files at top right.
-  { ...chat('chat#top-menu', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { narrowTop: 'menu', narrowPills: 'compact', platform: 'android' }, newIn: 'after' as const },
-  // The approved bar, same practice state, for a side-by-side.
-  { ...chat('chat#top-decided', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { narrowTop: 'lights', narrowPills: 'compact', platform: 'android' }, newIn: 'after' as const },
+  // Phone layout (built 2026-12-06, youcoded-dev docs/active/design/2026-11-04-narrow-screens/): one picture per decided surface.
+  // A phone browser on remote access: the pill row with the computer icon first.
+  { ...chat('chat#phone-pills-compact', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote' }, newIn: 'after' as const },
+  // A narrow computer window gets the phone bar too, beside its own window buttons.
+  { ...chat('chat#window-decided', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: {}, newIn: 'after' as const },
+  // The phone app's bar: ☰ and the name as one button, Browser and Session files at top right.
+  { ...chat('chat#top-menu', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' }, newIn: 'after' as const },
   // Card #182 (deck C-6): the same phone after about 20 s of silence — says the computer may be asleep or off.
   { ...chat('chat#phone-unreachable', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote', slow: '1' }, waitMs: 16_000, newIn: 'after' as const },
   // The other connection bands (connection notices above the message box, 2026-10-22), and one on a computer-width browser.
@@ -89,17 +72,8 @@ export const CHAT: readonly ScreenEntry[] = [
   // Waiting-notice T2/T6: the session list with the red dot on a chat whose failure you have not seen (wb-2).
   { ...chat('chat/sessions#failure-dot', 'menu'), session: 'wb-1', params: { dot: '1' }, waitMs: 2_500, newIn: 'after' as const },
   chat('chat/sessions', 'menu'),
-  { ...chat('chat/sessions#phone-today', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, newIn: 'after' as const },
-  { ...chat('chat/sessions#phone-dropdown', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { narrowTop: 'name', narrowList: 'dropdown' , platform: 'android' }, newIn: 'after' as const },
-  { ...chat('chat/sessions#phone-sheet', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { narrowTop: 'name', narrowList: 'sheet' , platform: 'android' }, newIn: 'after' as const },
-  { ...chat('chat/sessions#phone-full', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { narrowTop: 'name', narrowList: 'full' , platform: 'android' }, newIn: 'after' as const },
-  { ...chat('chat/sessions#phone-drawer', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { narrowTop: 'drawer' , platform: 'android' }, newIn: 'after' as const },
-  { ...chat('chat/sessions#phone-plain', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { narrowTop: 'plain', platform: 'android' }, newIn: 'after' as const },
-  { ...chat('chat/sessions#phone-lights', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { narrowTop: 'lights', platform: 'android' }, newIn: 'after' as const },
-  { ...chat('chat/sessions#phone-hub', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { narrowTop: 'hub', platform: 'android' }, newIn: 'after' as const },
-  // Phone menu ALTERNATIVE (2026-11-28, youcoded-dev …/2026-11-04-narrow-screens/phone-menu.json): ☰ and the
-  // name as one button, the full-screen menu (Destin picked its tiles version on 2026-11-28).
-  { ...chat('chat/sessions#menu-tiles', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { narrowTop: 'menu', narrowPills: 'compact', platform: 'android' }, newIn: 'after' as const },
+  // The phone app's full-screen menu.
+  { ...chat('chat/sessions#menu-tiles', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, newIn: 'after' as const },
   chat('chat/switcher', 'menu'),
   chat('chat/rename-session', 'dialog'),
   chat('chat/close-session', 'dialog'),
@@ -124,10 +98,6 @@ export const CHAT: readonly ScreenEntry[] = [
   // Waiting-notice T5: two skills called Review; "/review" typed in a built-in chat asks which one instead of failing.
   { ...chat('chat#which-skill', 'view'), session: 'wb-2', params: { skillStates: '1' }, newIn: 'after' as const, 
     open: [{ do: 'type', target: { role: 'textbox', label: 'Message your assistant...' }, text: '/review' }, { do: 'key', key: 'Escape' }, { do: 'key', key: 'Enter' }] },
-  { ...chat('chat/overflow', 'menu', 'narrow'), viewport: { width: 390, height: 844 } },
-  // WHY: the decided narrow computer window folds Projects into this menu (round 6 M-1), and
-  // no picture of the opened menu existed — the overview deck (2026-11-14) needs one.
-  { ...chat('chat/overflow#window-decided', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { narrowTop: 'lights', narrowPills: 'compact' }, newIn: 'after' as const },
   chat('chat/model-picker', 'dialog'),
   // Custom providers (2026-10-20): a search that finds nothing offers "Check for new
   // models"; the first check finds Mercury 3, a failed one says which list it couldn't reach.

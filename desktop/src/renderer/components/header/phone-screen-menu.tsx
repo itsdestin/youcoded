@@ -2,9 +2,9 @@
 // phone-menu.json, 2026-11-28). Destin: "the session selection/creation menu becomes a
 // full-screen display ... work more like the traditional gpt/claude/gemini apps that just
 // show all prior sessions in a grouped 'Previous Sessions' section under the 'Active
-// Sessions'". Workbench-only (narrowTop=menu); the approved layout is untouched.
+// Sessions'". Built as THE phone layout on 2026-12-06 (hooks/use-phone-layout.ts).
 //
-// WHY its own file: SessionStrip.tsx is held to a line budget, so the strip only PLACES
+// WHY its own file: SessionStrip.tsx is already very long, so the strip only PLACES
 // these pieces (the top, the past chats and the search filter); everything else is here.
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, CloseButton, SectionLabel, TextInput } from '../ui';

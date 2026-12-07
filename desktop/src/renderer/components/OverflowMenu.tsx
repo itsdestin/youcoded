@@ -1,20 +1,13 @@
-// Narrow-viewport overflow menu ("|||").
+// The phone layout's places (built 2026-12-06, youcoded-dev docs/active/design/2026-11-04-narrow-screens/).
 //
-// Why this exists: below 640px the header can't fit the settings cog, the
-// projects button, and the gamepad alongside the session strip and the
-// artifact/view toggles. Previously the gamepad was simply `hidden sm:block`,
-// which made Connect 4 UNREACHABLE on a phone — TOGGLE_PANEL had exactly one
-// caller in the whole renderer, so an incoming challenge could never be
-// answered. Rather than hide things, the three collapse into one menu.
+// Why this exists: on a phone the header can't fit the settings cog, Projects, Pages, the gamepad and
+// pinned pages beside the chat's name. They used to collapse into a small ||| dropdown; in the phone
+// layout they are tiles at the foot of the full-screen menu instead (ScreenMenuFooter), and Session
+// files and Browser sit on the bar itself. Never hide one of these without another way in: Games was
+// once `hidden sm:block` with no other caller, so a challenge could not be answered on a phone
+// (narrow-viewport rule). OverflowMenu.test.tsx pins every place.
 //
-// Deliberately NOT collapsed in here: the artifact drawer button and the
-// chat/terminal toggle. Those are per-session view switches used constantly,
-// so they stay one tap away in the header (Destin's call).
-//
-// Presentation is an anchored dropdown portaled to <body> at z-[9000], the
-// same pattern (and the same load-bearing z-index) as SessionStrip's session
-// dropdown — the header has a backdrop-filter stacking context and
-// overflow-hidden ancestors, so an in-tree absolute dropdown gets clipped.
+// WHY the file keeps its old name: useOverflowRows is still the one list of places and their badges.
 
 import { browserSupported, toggleBrowserPane, useBrowserButton } from '../state/browser-store';
 import { guardDirtyEditor } from './artifact-views/dirty-editor-guard';
@@ -22,16 +15,11 @@ import { PageGlyph, PagesIcon } from './pages/page-icons';
 import { usePages } from './pages/use-pages';
 import { MAX_PINNED_PAGES } from '../../shared/pages-types';
 import { ScreenMenuPlaces, type PlaceTile } from './header/phone-screen-menu';
-import { createPortal } from 'react-dom';
 import { useArtifactSelector, useArtifactDispatch } from '../state/ArtifactContext';
 import { GamepadIcon, GlobeIcon } from './Icons';
-import { useAnchoredMenu } from '../hooks/useAnchoredMenu';
 import { useArtifactCount } from '../hooks/useArtifactCount';
-import { Button, Tooltip } from './ui';
+import { Tooltip } from './ui';
 import { FOCUS_RING } from './ui/Button';
-import { useScreenOpen, ScreenMark } from '../shoot-mode';
-
-const MENU_WIDTH = 208; // w-52
 
 interface Props {
   activeSessionId: string | null;
@@ -45,38 +33,7 @@ interface Props {
   challengePending?: boolean;
 }
 
-export default function OverflowMenu(props: Props) {
-  // Positioning + outside/Escape dismissal live in the shared hook, which the
-  // project-view hero menu also uses.
-  const { open, toggle, anchorRef, menuRef, pos, choose } = useAnchoredMenu<HTMLButtonElement>(MENU_WIDTH);
-  useScreenOpen('chat/overflow', () => { if (!open) toggle(); }); // photo-only build (a phone-width screen)
-  const { rows, badgeColor } = useOverflowRows(props, choose);
-  return (
-    <>
-      <MenuButton open={open} onClick={toggle} badgeColor={badgeColor} anchorRef={anchorRef} />
-
-      {open && pos && createPortal(
-        <div
-          ref={menuRef}
-          role="menu"
-          // overlay-no-drag: the header is WebkitAppRegion:drag, and a portaled
-          // child of <body> still inherits nothing — but the class is what the
-          // rest of the app's overlays use, so keep it consistent.
-          className="glass-overlay overlay-no-drag fixed w-52 bg-panel border border-edge rounded-lg shadow-lg z-[9000] overflow-hidden py-1"
-          style={{ top: pos.top, left: pos.left }}
-        >
-          <ScreenMark name="chat/overflow" />
-          <RowButtons rows={rows} />
-        </div>,
-        document.body,
-      )}
-    </>
-  );
-}
-
-/** The ☰ button itself. Shared with the phone side-drawer top bar
- *  (2026-11-05 round), whose ☰ opens the session drawer instead — so the badge
- *  rule (a collapsed control's badge moves with it) holds in both. */
+/** The ☰ button itself, drawn inside the phone bar's ☰ + name button (ScreenMenuButton). */
 function MenuButton({ open, onClick, badgeColor, anchorRef }: {
   open: boolean; onClick: () => void; badgeColor: string | null;
   anchorRef?: React.Ref<HTMLButtonElement>;
@@ -106,67 +63,7 @@ function MenuButton({ open, onClick, badgeColor, anchorRef }: {
   );
 }
 
-type Row = ReturnType<typeof useOverflowRows>['rows'][number];
-
-function RowButtons({ rows }: { rows: Row[] }) {
-  return (
-    <>
-      {rows.map(r => (
-        <button
-          key={r.key}
-          type="button"
-          role="menuitem"
-          onClick={r.onClick}
-          className={`coarse-roomy w-full flex items-center gap-3 px-3 py-2.5 text-sm text-left transition-colors ${
-            r.active ? 'text-accent' : 'text-fg-2 hover:text-fg'
-          } hover:bg-inset`}
-        >
-          <span className="shrink-0">{r.icon}</span>
-          <span className="flex-1 min-w-0 truncate">{r.label}</span>
-          {r.dot && <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${r.dot}`} />}
-        </button>
-      ))}
-    </>
-  );
-}
-
-/** The ☰ menu's rows drawn in place, for the phone side drawer (2026-11-05
- *  round): the same places, same badges, same actions, under the sessions.
- *  `reverse` puts Settings LAST, where the Claude and ChatGPT apps keep it. */
-export function OverflowRowList(props: Props & { reverse?: boolean; tiles?: boolean }) {
-  const { rows } = useOverflowRows(props, (fn) => fn);
-  const ordered = props.reverse ? [...rows].reverse() : rows;
-  return props.tiles ? <RowTiles rows={ordered} /> : <RowButtons rows={ordered} />;
-}
-
-/** Round 3 hub panel (Destin: "restyled … settings/other buttons"): the same
- *  places as square icon-over-word tiles in one strip, so they take one row of
- *  the panel instead of five and leave the room to the sessions. Same rows,
- *  same badges, same actions as the list form. */
-function RowTiles({ rows }: { rows: Row[] }) {
-  return (
-    <div className="flex px-1">
-      {rows.map(r => (
-        <button
-          key={r.key}
-          type="button"
-          role="menuitem"
-          onClick={r.onClick}
-          className={`relative flex-1 min-w-0 flex flex-col items-center gap-1 py-2 rounded-md text-3xs transition-colors ${
-            r.active ? 'text-accent' : 'text-fg-muted hover:text-fg'
-          } hover:bg-inset`}
-        >
-          <span className="shrink-0">{r.icon}</span>
-          {/* One word per tile; a count or "challenge!" stays on the dot. */}
-          <span className="max-w-full truncate px-0.5">{r.label.split(/ [(—]/)[0].replace('Session files', 'Files')}</span>
-          {r.dot && <span className={`absolute top-1.5 right-[calc(50%-14px)] w-1.5 h-1.5 rounded-full ${r.dot}`} />}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-/** The full-screen phone menu ALTERNATIVE (2026-11-28, header/phone-screen-menu.tsx): one row
+/** The full-screen phone menu (2026-11-28, built 2026-12-06; header/phone-screen-menu.tsx): one row
  *  of place tiles at the menu's foot. D-2, Destin picked tiles and asked for "settings [to]
  *  appear as a normal icon next to projects/pages/etc. and keep pinnable pages in the list as
  *  their own icons". Session files and Browser are NOT here: in this version they sit at top
@@ -196,16 +93,7 @@ export function ScreenMenuFooter(props: Props) {
   return <ScreenMenuPlaces tiles={tiles} />;
 }
 
-/** The phone side drawer's ☰ (2026-11-05 round): opens the session drawer, and
- *  carries the menu's badge (a collapsed control's badge moves with it). Its
- *  own component so the header subscribes to the badge's stores only while
- *  this top bar is the one shown. */
-export function DrawerMenuButton({ onOpen, ...props }: Props & { onOpen: () => void }) {
-  const { badgeColor } = useOverflowRows(props, (fn) => fn);
-  return <MenuButton open={false} onClick={onOpen} badgeColor={badgeColor} />;
-}
-
-/** The ☰ inside the phone menu alternative's name button (D-1, Destin: "remove the separate
+/** The ☰ inside the phone bar's name button (D-1, Destin: "remove the separate
  *  status dot from the 3-line menu, the backup/other error status dot should go on the specific
  *  settings … button"). No badge here: Settings' dot sits on its tile in the menu, the games
  *  challenge on the Games tile, the Browser's on its own top-right button. */

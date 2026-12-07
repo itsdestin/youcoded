@@ -1,6 +1,5 @@
 import { fingerSized } from '../device';
-import { useNarrowViewport } from '../hooks/use-narrow-viewport';
-import { workbenchNarrowPills } from '../workbench-mode';
+import { usePhoneLayout } from '../hooks/use-phone-layout';
 import React, { useState, useRef, useMemo, useCallback, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useSkills } from '../state/skill-context';
@@ -48,9 +47,9 @@ export default function QuickChips({ onChipTap }: Props) {
 
   // Round 6 (Destin, on the shortened pills: "could we possibly try shrinking quick chips in the same way
   // on mobile? and any shot we could make them just a smidge taller so everything is still touch
-  // friendly?"): with the compact pill row, chips and pills share one 24px height. Practice-only: the
-  // switch reads `today` outside the workbench, where chips stay finger-sized (h-8).
-  const compactRow = useNarrowViewport() && workbenchNarrowPills() === 'compact';
+  // friendly?"): with the compact pill row, chips and pills share one 24px height. Built 2026-12-06: the
+  // phone layout (usePhoneLayout) always uses the compact row; elsewhere chips stay as they were.
+  const compactRow = usePhoneLayout();
   const android = fingerSized() && !compactRow;
   const chipHeight = android ? 'h-8' : 'h-6';
   const lastDown = useRef<{ type: string; at: number; upAt?: number } | null>(null);

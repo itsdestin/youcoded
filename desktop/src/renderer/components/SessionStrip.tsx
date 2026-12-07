@@ -4,8 +4,9 @@ import { markPointerSwitch } from '../hooks/use-focus-composer-after-switch';
 import { noteSwitchIntent, type SwitchCause } from '../state/switch-marks';
 import { SessionStatusColor, STATUS_LABEL } from './StatusDot';
 import { Button, SectionLabel, Toggle, Tooltip } from './ui';
-import { ScreenMenuPrevious, useScreenMenuQuery, matchesScreenQuery } from './header/phone-screen-menu';
-import { phoneMenuStyle, usePhoneMenu, PhoneCount, PhoneMenuTop, PhoneMenuScrim, PhoneDrawerFooter, PhoneRecent } from './header/phone-session-menu';
+import { ScreenMenuPrevious, ScreenMenuTop, useScreenMenuQuery, matchesScreenQuery } from './header/phone-screen-menu';
+import { phoneMenuStyle } from './header/phone-session-menu';
+import { usePhoneLayout } from '../hooks/use-phone-layout';
 import { getCapabilities, isAndroid } from '../platform';
 import FolderSwitcher from './FolderSwitcher';
 import { SkipPermissionsInfoTooltip } from './SkipPermissionsInfoTooltip';
@@ -419,16 +420,14 @@ export default function SessionStrip({
   hoveredRef.current = hoveredId;
   const enterTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
-  // Phone layout round: workbench-only switches, `today` in the app (header/phone-session-menu.tsx).
-  const { narrowTop, menuShape: listShape, phoneRows, plainTitle } = usePhoneMenu();
-  // Round 3 `hub` bar: ☰ opens the list as the everything-panel, the name opens it as the plain list.
-  const [hubMode, setHubMode] = useState(false);
-  const menuShape = hubMode ? 'hub' : listShape;
+  // WHY (phone layout, built 2026-12-06): in the phone layout this list IS the full-screen menu that the
+  // ☰ + name button opens (header/phone-screen-menu.tsx); everywhere else it is today's dropdown.
+  const phone = usePhoneLayout();
   const screenQuery = useScreenMenuQuery(); // full-screen menu alternative: its search box filters open rows too
   const [shiftNavIdx, setShiftNavIdx] = useState<number>(-1);
   const shiftNavActive = useRef(false);
   // Photo-only build: `shoot` opens the list, or the Shift-hold switcher (the same list, Shift-navigation armed).
-  useScreenOpen('chat/sessions', () => { setHubMode(narrowTop === 'hub'); setMenuOpen(true); }); // hub bar: the picture is ☰'s panel
+  useScreenOpen('chat/sessions', () => setMenuOpen(true));
   useScreenOpen('chat/switcher', () => { shiftNavActive.current = true; const i = sessions.findIndex((s) => s.id === activeSessionId); setShiftNavIdx(i >= 0 ? i : 0); setMenuOpen(true); });
   useScreenOpen('chat/rename-session', () => setRenameId(activeSessionId));
   const [showNewForm, setShowNewForm] = useState(false);
@@ -492,7 +491,7 @@ export default function SessionStrip({
     // false→true edge — no manual touched reset needed here.
     setShowNewForm(true);
   }, [defaultProjectFolder, defaultSkipPermissions, defaultModel, defaultStartModel, applyModelChoice]);
-  if (menuApiRef) menuApiRef.current = { openList: () => { setHubMode(narrowTop === 'hub'); setMenuOpen(true); }, toggleList: () => handleMenuToggle(), openNewSession: () => { setHubMode(false); openNewForm(); setMenuOpen(true); } };
+  if (menuApiRef) menuApiRef.current = { openList: () => setMenuOpen(true), toggleList: () => handleMenuToggle(), openNewSession: () => { openNewForm(); setMenuOpen(true); } };
   // Launch the new session in its own peer window instead of this one.
   // Hidden on platforms without multi-window support (Android / remote-shim).
   const [launchInNewWindow, setLaunchInNewWindow] = useState(false);
@@ -854,7 +853,6 @@ export default function SessionStrip({
   const handleMenuToggle = useCallback(() => {
     setMenuOpen(prev => !prev);
     setShowNewForm(false);
-    setHubMode(false);
   }, []);
   // WHY: Escape left the All Sessions menu open — only the arrow closed it (UX tester, 2026-09-26).
   useEscClose(menuOpen, useCallback(() => { setMenuOpen(false); setShowNewForm(false); }, []));
@@ -1958,8 +1956,8 @@ export default function SessionStrip({
   }, [repack, hasPills]);
 
   // Android always forces single-session mode (no room for siblings on mobile chrome).
-  // Every proposed phone top bar shows ONLY the current session's name, as Android already does.
-  const forceSingle = isAndroid() || narrowTop !== 'today';
+  // The phone layout's bar shows ONLY the current session's name, as Android already does.
+  const forceSingle = isAndroid() || phone;
   const hiddenCount = sessions.length - (forceSingle ? Math.min(1, sessions.length) : 0);
   const visibleSessions = forceSingle
     ? sessions.filter(s => s.id === activeSessionId)
@@ -2076,7 +2074,7 @@ export default function SessionStrip({
         // window's; inert on every other model, where no browser drag exists.
         onDragOver={handleDragOver}
         onDrop={handleDrop}
-        className={`session-strip relative flex items-center gap-0.5 ${plainTitle ? (narrowTop === 'lights' ? 'cursor-pointer max-w-full' /* V-5: a long name is cut to the stack's width, never drawn over the buttons */ : 'hover:bg-inset cursor-pointer') : 'bg-inset'} rounded-full px-1.5 py-0.5 overflow-hidden min-w-0 shrink transition-shadow ${incomingDropActive ? 'ring-2 ring-accent/70' : ''}`}
+        className={`session-strip relative flex items-center gap-0.5 ${phone ? 'hover:bg-inset cursor-pointer' : 'bg-inset'} rounded-full px-1.5 py-0.5 overflow-hidden min-w-0 shrink transition-shadow ${incomingDropActive ? 'ring-2 ring-accent/70' : ''}`}
       >
         {/* ── Session pills ──────────────────────────────── */}
         {visibleSessions.map((s, idx) => {
@@ -2098,10 +2096,10 @@ export default function SessionStrip({
           const pillClass = `
                   relative flex items-center gap-1.5 rounded-full pl-1.5 pr-0 py-px
                   border select-none touch-none overflow-hidden
-                  ${plainTitle /* a plain title, one hover area with the arrow */ ? 'border-transparent' : pillSurfaceClass(showName && (isActive || !displayPack.expanded.has(s.id)), dragging)}`;
+                  ${phone /* a plain title, one hover area with ☰ */ ? 'border-transparent' : pillSurfaceClass(showName && (isActive || !displayPack.expanded.has(s.id)), dragging)}`;
           const pillBody = (
             <>
-                {narrowTop !== 'menu' /* phone menu alternative (D-1): this dot moves into the lights, ringed */ && <SessionDot color={color} isActive={isActive} />}
+                {!phone /* phone layout (D-1): this dot moves into the lights, ringed */ && <SessionDot color={color} isActive={isActive} />}
                 <span
                   className={`session-pill__label text-xs font-medium text-fg-2 ${isActive ? 'min-w-0' : ''}`}
                   style={pillLabelStyle({
@@ -2133,7 +2131,7 @@ export default function SessionStrip({
                 onPointerMove={handlePointerMove}
                 onPointerUp={handlePointerUp}
                 // A plain-title bar's name IS the list button (round 3); the arrow beside it does the same.
-                onClick={(e) => (narrowTop === 'lights' || narrowTop === 'menu' ? undefined /* the name stack owns the click */ : plainTitle ? handleMenuToggle() : handleClick(s.id, e))}
+                onClick={(e) => (phone ? undefined /* the ☰ + name button owns the click */ : handleClick(s.id, e))}
                 onContextMenu={(e) => handlePillContextMenu(e, s.id)}
                 // 'html-drag' only (Linux/Wayland): the browser starts a native
                 // drag from the press. Everywhere else the pointer path owns
@@ -2275,7 +2273,7 @@ export default function SessionStrip({
         {/* END of the per-pill map — everything below is the strip's tail. */}
         {/* Overflow count: sessions open in this window that the strip couldn't fit.
             Purely an indicator — clicking the trigger (or this badge) opens the full list. */}
-        {sessions.length - visibleSessions.length > 0 && narrowTop === 'today' && (
+        {sessions.length - visibleSessions.length > 0 && !phone && (
           <Tooltip text={`${sessions.length - visibleSessions.length} more session${sessions.length - visibleSessions.length === 1 ? '' : 's'}`}>
           <button
             onClick={handleMenuToggle}
@@ -2292,12 +2290,11 @@ export default function SessionStrip({
           <Tooltip text="All sessions">
           <button
             ref={triggerBtnRef}
-            onClick={narrowTop === 'lights' || narrowTop === 'menu' ? undefined : handleMenuToggle}
-            aria-label={narrowTop !== 'today' && hiddenCount > 0 ? `All sessions (${hiddenCount} more)` : undefined}
-            className={`flex items-center justify-center gap-0.5 h-5 ${plainTitle ? '-ml-1' : 'ml-1'} rounded-sm ${plainTitle ? '' : 'hover:bg-inset'} transition-colors text-fg-muted hover:text-fg-2 ${narrowTop !== 'today' && !plainTitle && hiddenCount > 0 ? 'px-1' : 'w-5'}`}
+            onClick={phone ? undefined : handleMenuToggle}
+            aria-label={phone && hiddenCount > 0 ? `All sessions (${hiddenCount} more)` : undefined}
+            className={`flex items-center justify-center gap-0.5 h-5 ${phone ? '-ml-1' : 'ml-1'} rounded-sm ${phone ? '' : 'hover:bg-inset'} transition-colors text-fg-muted hover:text-fg-2 w-5`}
           >
-            {narrowTop !== 'today' && !plainTitle && <PhoneCount n={hiddenCount} />}
-            <svg className={`w-3 h-3 shrink-0 transition-transform ${menuOpen ? 'rotate-180' : ''} ${narrowTop === 'menu' ? 'hidden' /* menu alternative: no dropdown, so no arrow */ : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+            <svg className={`w-3 h-3 shrink-0 transition-transform ${menuOpen ? 'rotate-180' : ''} ${phone ? 'hidden' /* phone layout: a full-screen menu, not a dropdown, so no arrow */ : ''}`} fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
             </svg>
           </button>
@@ -2308,14 +2305,13 @@ export default function SessionStrip({
       {/* ── Dropdown menu (portal — escapes overflow-hidden + backdrop-filter) ── */}
       {menuOpen && createPortal(
         <>
-        <PhoneMenuScrim shape={menuShape} onClose={() => setMenuOpen(false)} />
         <div
           ref={dropdownRef}
           // P-8 (2026-08-28): w-72 was too narrow for a name and its project side by
           // side; 24rem fits both, 88vw keeps it inside a phone. session-menu: class
           // hook only, for the 'float' chrome style's matching surface (float-chrome.css).
           className="session-menu glass-overlay overlay-no-drag fixed flex flex-col w-[min(24rem,88vw)] bg-panel border border-edge rounded-lg shadow-lg z-[9000] overflow-hidden"
-          style={menuShape !== 'today' ? phoneMenuStyle(menuShape, triggerBtnRef.current?.getBoundingClientRect()) : (() => {
+          style={phone ? phoneMenuStyle() : (() => {
             const triggerRect = triggerBtnRef.current?.getBoundingClientRect();
             const pillRect = pillBarRef.current?.getBoundingClientRect();
             const pillCenter = pillRect
@@ -2349,9 +2345,9 @@ export default function SessionStrip({
         >
           <ScreenMark name="chat/sessions" />
           {shiftNavActive.current && <ScreenMark name="chat/switcher" />}
-          <PhoneMenuTop shape={menuShape} onClose={() => setMenuOpen(false)} onNew={openNewForm} />
+          {phone && <ScreenMenuTop onClose={() => setMenuOpen(false)} onNew={openNewForm} />}
           {/* Android only ever has one window, so the "in this window" scoping label is meaningless there */}
-          {sessions.length > 0 && (!isAndroid() || phoneRows) && menuShape !== 'full' && (
+          {sessions.length > 0 && (!isAndroid() || phone) && (
             <>
               {/* WHY SectionLabel, not the old spaced-caps eyebrow (labels
                   batch, guide: no spaced capitals — decisions H-3/L-1…L-4).
@@ -2359,7 +2355,7 @@ export default function SessionStrip({
                   margin/layout (design lint no-restyle), and margin keeps
                   this a flat sibling of the list below (SessionStrip.test.tsx
                   finds it via `heading.nextElementSibling`). */}
-              <SectionLabel className="mx-3 mt-1.5">{viewer ? 'All sessions' : menuShape === 'screen' ? 'Active sessions' : menuShape === 'hub' ? 'Open now' : phoneRows ? 'Your sessions' : 'Sessions in this window'}</SectionLabel>
+              <SectionLabel className="mx-3 mt-1.5">{viewer ? 'All sessions' : phone ? 'Active sessions' : 'Sessions in this window'}</SectionLabel>
             </>
           )}
           {/* WHY: This is the menu's flexible middle. With the menu capped to
@@ -2387,7 +2383,7 @@ export default function SessionStrip({
                 // ~48px plus half of a seventh, so the cut-off row says "scroll for
                 // more". 55vh still wins on short windows.
                 // Phone shapes own their height, so the list fills the panel.
-                maxHeight: phoneRows && menuShape !== 'dropdown' ? undefined : 'min(316px, 55vh)',
+                maxHeight: phone ? undefined : 'min(316px, 55vh)',
                 background: peerDropActive ? 'color-mix(in srgb, var(--accent) 12%, transparent)' : undefined,
               }}
               onDragOver={(e) => {
@@ -2438,7 +2434,7 @@ export default function SessionStrip({
             >
               <div className="py-1">
               {sessions.map((s, idx) => {
-                if (menuShape === 'screen' && !matchesScreenQuery(s.name, screenQuery)) return null;
+                if (phone && !matchesScreenQuery(s.name, screenQuery)) return null;
                 const color = sessionStatuses?.get(s.id) || 'gray';
                 const isBeingDragged = dragId === s.id && dragActive;   // see dragActive
                 return (
@@ -2519,7 +2515,7 @@ export default function SessionStrip({
                       onDragEnd={endMenuDrag}
                       // Phone rows drop the grip too (round 6): it is a hover handle, and its width pushed the
                       // row's text off the heading's left edge.
-                      className={`shrink-0 flex items-center pl-1.5 transition-opacity ${isAndroid() || viewer || phoneRows ? 'hidden' : 'opacity-0 group-hover/row:opacity-100 cursor-grab active:cursor-grabbing'}`}
+                      className={`shrink-0 flex items-center pl-1.5 transition-opacity ${isAndroid() || viewer || phone ? 'hidden' : 'opacity-0 group-hover/row:opacity-100 cursor-grab active:cursor-grabbing'}`}
                     >
                       <DragGrip />
                     </span>
@@ -2545,7 +2541,7 @@ export default function SessionStrip({
                       // WHY px-3 on phone rows (round 6, Destin: "make the left/right margin on each session row
                       // a bit more consistent, and also make it better match the 'your sessions' line margin"): the
                       // heading is mx-3, so rows start and end 12px in, the same on both sides.
-                      className={`flex-1 text-left ${phoneRows ? 'px-3' : 'pl-1 pr-1.5'} py-1.5 flex items-center min-w-0 cursor-pointer`}
+                      className={`flex-1 text-left ${phone ? 'px-3' : 'pl-1 pr-1.5'} py-1.5 flex items-center min-w-0 cursor-pointer`}
                     >
                       {/* P-8 (2026-08-28): name and project start at the SAME left
                           edge, one under the other; what used to be a bare dot at
@@ -2592,7 +2588,7 @@ export default function SessionStrip({
                           <StatusPill color={color} isActive={s.id === activeSessionId} />
                         </span>
                         <span className="flex items-center gap-2 min-w-0">
-                          <span className={`flex-1 min-w-0 flex items-center gap-1 text-3xs text-fg-muted ${phoneRows ? 'min-w-[4.5rem]' : ''}`}>
+                          <span className={`flex-1 min-w-0 flex items-center gap-1 text-3xs text-fg-muted ${phone ? 'min-w-[4.5rem]' : ''}`}>
                             <FolderMark className="w-3 h-3 shrink-0 text-fg-faint" />
                             <span className="truncate">{s.cwd.replace(/\\/g, '/').split('/').pop()}</span>
                           </span>
@@ -2649,7 +2645,7 @@ export default function SessionStrip({
                 );
               })}
               </div>
-              {menuShape === 'screen' && <ScreenMenuPrevious openIds={new Set(sessions.flatMap((x) => [x.id, x.name]))} onOpen={() => { setMenuOpen(false); onOpenResumeBrowser(); }} />}
+              {phone && <ScreenMenuPrevious openIds={new Set(sessions.flatMap((x) => [x.id, x.name]))} onOpen={() => { setMenuOpen(false); onOpenResumeBrowser(); }} />}
             </div>
           )}
 
@@ -2683,7 +2679,7 @@ export default function SessionStrip({
             let remoteIdx = 0;
             return (
               <>
-                <div className={menuShape === 'screen' ? 'tapered-rule' /* phone menu alt: tapered, D-2 */ : 'border-t border-edge'} />
+                <div className={phone ? 'tapered-rule' /* phone menu: tapered, D-2 */ : 'border-t border-edge'} />
                 {/* Margin, not padding — see the sibling label above for why. */}
                 <SectionLabel className="mx-3 mt-1.5">Sessions in other windows</SectionLabel>
                 {/* WHY: Peer windows can hold an unbounded number of sessions.
@@ -2789,7 +2785,7 @@ export default function SessionStrip({
             );
           })()}
 
-          {menuShape !== 'screen' /* phone menu alt: its tapered line is drawn above the tiles */ && <div className="border-t border-edge" />}
+          {!phone /* phone menu: its tapered line is drawn above the tiles */ && <div className="border-t border-edge" />}
 
           {showNewForm ? (
             <div
@@ -2903,10 +2899,7 @@ export default function SessionStrip({
                 {dangerous && runtime !== 'native' ? 'Create (dangerous)' : 'Create session'}
               </Button>
             </div>
-          ) : menuShape === 'screen' ? null : menuShape === 'hub' ? (
-            /* The hub has New session on top and Earlier + See all for Resume. */
-            <PhoneRecent shape={menuShape} openIds={new Set(sessions.flatMap((x) => [x.id, x.name]))} onSeeAll={() => { setMenuOpen(false); onOpenResumeBrowser(); }} />
-          ) : (
+          ) : phone ? null : (
             <div className="flex rounded-b-lg overflow-hidden">
               <button
                 onClick={() => { setMenuOpen(false); onOpenResumeBrowser(); }}
@@ -2928,7 +2921,7 @@ export default function SessionStrip({
               </button>
             </div>
           )}
-          <PhoneDrawerFooter shape={menuShape} onClose={() => setMenuOpen(false)}>{drawerFooter}</PhoneDrawerFooter>
+          {phone && drawerFooter}
         </div>
         </>,
         document.getElementById('root')! // Portal to #root (not body) so

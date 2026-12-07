@@ -9,13 +9,12 @@ import { getCapabilities, isAndroid, isRemoteMode } from '../platform';
 import { fingerSized } from '../device';   // device.ts: touch screen or narrow window
 // Artifact drawer trigger — reads session artifact count for the badge.
 import { useArtifactSelector, useArtifactDispatch } from '../state/ArtifactContext';
-import OverflowMenu, { DrawerMenuButton, OverflowRowList, ScreenMenuButton, ScreenMenuFooter } from './OverflowMenu';
-import { workbenchNarrowTop, workbenchNarrowPills } from '../workbench-mode';
+import { ScreenMenuButton, ScreenMenuFooter } from './OverflowMenu';
+import { usePhoneLayout } from '../hooks/use-phone-layout';
 import { SessionLights } from './header/phone-session-menu';
 import NarrowViewToggle from './NarrowViewToggle';
 import WideViewToggle from './WideViewToggle';
 import { useArtifactCount } from '../hooks/useArtifactCount';
-import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { useWallpaperHeaderInk } from '../hooks/use-wallpaper-header-ink';
 import { Tooltip } from './ui';
 import { ON_INSET_CONTROL, HEADER_ICON_BUTTON } from './header/control-states';
@@ -399,36 +398,15 @@ export default React.memo(function HeaderBar({
   useWallpaperHeaderInk(headerRef);
   const [showToggleLabels, setShowToggleLabels] = useState(true);
 
-  // Below 640px the settings cog, projects button, and gamepad collapse into a
-  // single ||| menu (see OverflowMenu). Viewport-based, not header-width-based:
-  // these three are app-level destinations, so the decision should follow the
-  // device, not how much room the session strip happens to have left.
-  const narrow = useNarrowViewport();
-  // PHONE LAYOUT ROUND (2026-11-05, youcoded-dev docs/active/design/
-  // 2026-11-04-narrow-screens/): the three proposed phone top bars, switched in
-  // the workbench only (`today` everywhere else, so the app is unchanged).
-  //   name   — today's buttons; the strip shows the full name + a count
-  //   drawer — ☰ opens a side drawer holding sessions AND the menu's places
-  //   pair   — ☰ and Projects on the left, New session and the view switch
-  //            on the right, the name between them
-  // DECIDED (round 4): `lights` — pair's buttons, one plain name button with
-  // the status lights under it. Every other value is deleted at build time.
-  const narrowTop = narrow ? workbenchNarrowTop() : 'today';
-  // Round 3 (Destin's L-1 note): `plain`, `lights` and `hub` keep pair's two
-  // buttons each side; only the name button and what ☰ opens differ.
-  const twoEachSide = narrowTop === 'pair' || narrowTop === 'plain' || narrowTop === 'lights' || narrowTop === 'hub';
-  // Round 6 (Destin, on a narrow computer window: "projects should probably get folded into the 3-line
-  // menu and the session name become left-aligned"): a window with its own buttons (Minimize/Maximize/
-  // Close, or a Mac's three on the left) has no room for Projects, so it lives in ☰ there, and the name
-  // starts right after ☰ instead of centring. Phones keep Projects on the bar (round 5 N-1 yes).
-  const windowButtonsBar = narrowTop === 'lights' && getCapabilities().nativeWindows;
-  // Phone menu ALTERNATIVE (2026-11-28, youcoded-dev …/2026-11-04-narrow-screens/phone-menu.json):
-  // ☰ and the name are ONE button at the left that opens a full-screen menu; Browser and Session
-  // files (no number) sit at top right beside the terminal switch. Workbench-only, not chosen.
-  const menuBar = narrowTop === 'menu';
-  // Q-3: the REMOTE label moves into the pill row under the message box
-  // (StatusBar draws it there when the compact pills are on).
-  const remoteInPills = narrow && workbenchNarrowPills() === 'compact';
+  // WHY the phone layout rule, not the bare width (built 2026-12-06, youcoded-dev
+  // docs/active/design/2026-11-04-narrow-screens/): the phone app at any size and any screen under
+  // 640px get the phone bar — ☰ and the chat's name are ONE button at the left that opens the
+  // full-screen menu, and Browser and Session files (no number) sit at top right beside the terminal
+  // switch. A narrow computer window gets it too (Destin: "honestly maybe this should just use the
+  // phone/mobile design"); its own window buttons stay at the far right.
+  const narrow = usePhoneLayout();
+  // The REMOTE label lives in the pill row under the message box in the phone layout (StatusBar).
+  const remoteInPills = narrow;
   const stripApi = useRef<{ openList: () => void; toggleList: () => void; openNewSession: () => void } | null>(null);
   const overflowProps = {
     activeSessionId,
@@ -455,7 +433,7 @@ export default React.memo(function HeaderBar({
       windowDirectory={windowDirectory}
       myWindowId={myWindowId}
       menuApiRef={stripApi}
-      drawerFooter={menuBar ? <ScreenMenuFooter {...overflowProps} /> : narrowTop === 'drawer' ? <OverflowRowList {...overflowProps} reverse /> : narrowTop === 'hub' ? <OverflowRowList {...overflowProps} reverse tiles /> : undefined}
+      drawerFooter={narrow ? <ScreenMenuFooter {...overflowProps} /> : undefined}
     />
   );
 
@@ -556,16 +534,10 @@ export default React.memo(function HeaderBar({
   // (pre-measurement or not-yet-laid-out), we fall back to `flex-1` via
   // className. The width transition smooths the shift that happens when the
   // chat/terminal toggle's active label changes width (Chat=3rem, Term=4.5rem).
-  // WHY the lights bar skips the equal reservation (record deck R-4, 2026-11-14): in a narrow
-  // computer window the right side carries Minimize/Maximize/Close too, so matching widths gave
-  // both sides more than the header had and the terminal button landed on the window buttons.
-  // Each side now takes only its own width and the name fills what is left between them. The
-  // same holds on a Mac, where the traffic lights take the room on the LEFT instead.
-  // Round 8 (Destin on the phone bar: "doesn't quite feel well centered/visually balanced"): with + gone
-  // the phone has room again, so its name centres on the SCREEN (equal reservation, as today); only a
-  // window with its own buttons keeps per-side widths, its name already sitting left.
-  // The menu alternative's name starts at the left edge, so neither side reserves a matching width.
-  const ownWidths = windowButtonsBar || menuBar;
+  // WHY the phone bar skips the equal reservation: its name starts at the left edge (right after ☰)
+  // instead of centring, and in a narrow computer window the right side also carries the window's own
+  // buttons, so each side takes only its own width and the name fills what is left between them.
+  const ownWidths = narrow;
   const clusterStyle: React.CSSProperties | undefined = ownWidths ? undefined : reservedWidth != null
     ? { flex: '0 0 auto', width: `${reservedWidth}px`, transition: 'width 200ms ease' }
     : undefined;
@@ -604,26 +576,7 @@ export default React.memo(function HeaderBar({
         className={`header-controls-left ${clusterFlexClass}flex items-center gap-1 sm:gap-2`}
         style={clusterStyle}
       >
-        {menuBar ? null /* ☰ is part of the name button in the middle */ : narrowTop === 'drawer' || narrowTop === 'hub' ? (
-          /* Side-drawer top bar: ☰ opens the session drawer, which carries
-             the menu's places under the sessions — one panel, not two. */
-          <DrawerMenuButton {...overflowProps} onOpen={() => stripApi.current?.openList()} />
-        ) : narrow ? (
-          /* Narrow: cog + projects + gamepad all live behind the ||| menu.
-             Rendered as a single shrink-0 child so the cluster-width
-             measurement at :368 still reads an intrinsic width. */
-          <OverflowMenu
-            activeSessionId={activeSessionId}
-            projectRoot={sessions.find((s) => s.id === activeSessionId)?.cwd}
-            onToggleSettings={onToggleSettings}
-            settingsBadge={settingsBadge}
-            settingsDangerBadge={settingsDangerBadge}
-            onToggleGamePanel={onToggleGamePanel}
-            gamePanelOpen={gamePanelOpen}
-            gameConnected={gameConnected}
-            challengePending={challengePending}
-          />
-        ) : (
+        {narrow ? null /* phone layout: ☰ is part of the name button in the middle */ : (
           <SettingsGearButton
             settingsOpen={settingsOpen}
             onToggleSettings={onToggleSettings}
@@ -636,7 +589,7 @@ export default React.memo(function HeaderBar({
             Wide layouts only; narrow reaches Pages via ||| . */}
         {!narrow && <PagesButton />}
         {/* Projects button — wide layouts only; narrow reaches it via ||| . */}
-        {(!narrow || (twoEachSide && !windowButtonsBar)) && <ProjectsButton />}
+        {!narrow && <ProjectsButton />}
         {!narrow && <PinnedPageButtons />}
         {isRemoteMode() && !remoteInPills && (
           <Tooltip text="Connected to another computer">
@@ -658,13 +611,13 @@ export default React.memo(function HeaderBar({
       {/* Round 7 (Destin on round 6: "the alignment is all fucked up"): the whole name stack moves left,
           but the lights stay centred under the name (round 6 left them hanging past the dot), and the
           stack keeps a gap before the terminal switch instead of its arrow touching it. */}
-      <div className={`flex-1 min-w-0 flex ${windowButtonsBar || menuBar ? 'justify-start pr-2' : 'justify-center'}`}>
+      <div className={`flex-1 min-w-0 flex ${narrow ? 'justify-start pr-2' : 'justify-center'}`}>
       {/* Round 4 (Destin picked the lights bar: "prettier … clean up the dead space and improve
           alignment/centering"): the name, its arrow AND the lights are one stack with ONE hover
           background, so the lights read as part of the button. Only that bar gets the wrapper: the
           strip measures its PARENT's width to pack pills, and a `display: contents` wrapper has none
           (the desktop journeys found every pill but the active one gone). */}
-      {menuBar ? (
+      {narrow ? (
       // One button: ☰, then the name with the status lights under it, left-aligned with the name
       // (Destin on U-3: "they still stay under the name, to the right of the 3-line button. but they
       // align with the left side of name now"). The contains() check: the menu is a portal whose
@@ -693,28 +646,6 @@ export default React.memo(function HeaderBar({
       <span className="pl-4 -mt-1.5 h-2 flex items-center"><SessionLights ids={sessions.map((s) => s.id)} activeId={activeSessionId} statuses={sessionStatuses} ringActive /></span>
       </div>
       </div>
-      ) : narrowTop === 'lights' ? (
-      // Round 4 (Destin: "make the whole hoverable area of the current name dropdown button area
-      // clickable"): the stack takes the click itself, so its padding and the gaps between dot,
-      // name, arrow and lights all open the list. The name and arrow inside pass their clicks up
-      // (SessionStrip, narrowTop === 'lights'); the arrow stays the keyboard's way in.
-      // WHY the contains() check (overview deck L-1, 2026-11-14: "clicking resume leaves the 'your
-      // sessions' window up … new session button doesn't seem to work at all"): the list is drawn
-      // elsewhere on the page (a portal), but React still passes its clicks up to this stack. Every
-      // tap INSIDE the list therefore also toggled it: Resume closed the list and this reopened it;
-      // New session opened its form and this closed the list over it. Only taps on the stack count.
-      <div onClick={(e) => { if (e.currentTarget.contains(e.target as Node)) stripApi.current?.toggleList(); }} className={`session-name-stack group isolate relative cursor-pointer flex flex-col items-center justify-center min-w-0 max-w-full px-1 ${windowButtonsBar ? 'pt-1.5 pb-2.5' /* round 9, Destin: "just a smidge higher … a bit low of center" (2px up) */ : 'py-2'}`}>
-      {/* WHY a separate highlight layer (overview deck L-1: "the hover box … touches the top of the
-          window and the bottom of the header"): the stack is as tall as the bar so the whole area
-          is tappable, but the highlight is drawn 4px short of the top and bottom so it reads as a
-          button inside the bar, like the buttons beside it. */}
-      <span aria-hidden className="absolute inset-x-0 inset-y-1 -z-10 rounded-lg pointer-events-none transition-colors group-hover:bg-inset" />
-      {sessionStrip}
-      {/* Round 7: the name sits on the same line as the buttons beside it (equal padding above and
-          below), and the lights hang in the bottom padding, centred under it, instead of pushing the
-          name up by their own height. */}
-      {narrowTop === 'lights' && <span className={`absolute ${windowButtonsBar ? 'bottom-2' : 'bottom-1.5'} left-1/2 -translate-x-1/2`} /* round 8: "make status dots tighter below name"; round 9: rises with the name */><SessionLights ids={sessions.map((s) => s.id)} activeId={activeSessionId} statuses={sessionStatuses} /></span>}
-      </div>
       ) : sessionStrip}
       </div>
 
@@ -725,29 +656,10 @@ export default React.memo(function HeaderBar({
         className={`header-controls-right ${clusterFlexClass}flex items-center justify-end gap-1 sm:gap-2`}
         style={clusterStyle}
       >
-        {/* "Two buttons each side" top bar: New session joins the view
-            switch on the right; it opens the same form as the list's own
-            New session button. */}
-        {/* WHY not on the lights bar (record deck R-1, 2026-11-14): Destin, "i hate the + new
-            session". New session stays one tap into the list, as today. */}
-        {twoEachSide && narrowTop !== 'lights' && (
-          <Tooltip text="New session" placement="bottom">
-            <button
-              type="button"
-              onClick={() => stripApi.current?.openNewSession()}
-              aria-label="New session"
-              className={`coarse-hit relative p-2 rounded-sm hover:bg-inset hover:text-fg text-fg-muted transition-colors shrink-0 ${FOCUS_RING}`}
-            >
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeWidth={2} d="M12 5v14M5 12h14" />
-              </svg>
-            </button>
-          </Tooltip>
-        )}
-        {/* Menu alternative: Browser and Session files come back to the bar, beside the terminal switch
+        {/* Phone layout: Browser and Session files sit on the bar, beside the terminal switch
             (Destin on U-8: "browser can stay next to session files"). */}
-        {menuBar && <BrowserHeaderButton sessionId={activeSessionId} />}
-        {menuBar && <ArtifactDrawerButton activeSessionId={activeSessionId} projectRoot={sessions.find((s) => s.id === activeSessionId)?.cwd} hideCount />}
+        {narrow && <BrowserHeaderButton sessionId={activeSessionId} />}
+        {narrow && <ArtifactDrawerButton activeSessionId={activeSessionId} projectRoot={sessions.find((s) => s.id === activeSessionId)?.cwd} hideCount />}
         {(narrow || !toggleOnLeft) && showToggle && toggleElement}
         {/* Files-drawer trigger — always visible; only the count badge is
             conditional (the original hide-at-zero plan was dropped — see the
@@ -764,7 +676,8 @@ export default React.memo(function HeaderBar({
         {/* The Browser (2026-10-13): appears once this conversation has used the
             assistant's browser; the `|||` menu carries it on narrow screens. */}
         {!narrow && <BrowserHeaderButton sessionId={activeSessionId} />}
-        <div className="bg-inset rounded-md p-0.5 hidden sm:block">
+        {/* Not in the phone layout, where Games is a tile in the menu: a folding phone opened up is wider than 640px. */}
+        {!narrow && <div className="bg-inset rounded-md p-0.5 hidden sm:block">
           {/* §4.1: the pane holds four games now, so the button names the pane,
               not the game. "Games" also matches the accessibility rule that a
               control's name says where it goes. */}
@@ -793,7 +706,7 @@ export default React.memo(function HeaderBar({
           )}
           </button>
           </Tooltip>
-        </div>
+        </div>}
 
         {/* Custom caption buttons (Windows/Linux only) */}
         {showCaptionButtons() && <CaptionButtons />}
