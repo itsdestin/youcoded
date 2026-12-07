@@ -68,6 +68,15 @@ the same list (`HostJsBridge.types`), pinned against the page and against Androi
   `git` command is the built-in one). GitHub-based sync does not run; the Mesh is the phone's sync.
 - **App updates.** Only Apple updates an iPhone app; `getUpdateStatus()` never reports one there.
 
+## When iOS moves the app's data folder
+
+The app's files live under `/var/mobile/Containers/Data/Application/<ID>/`, and iOS may give that folder a new `<ID>` on an
+update or a restore (seen on a real phone, 2026-12-07: three add-ons then showed as bare "Plugin" cards because their saved
+install paths named the old `<ID>`). `ios/runtime/container-move.ts` is injected in front of the backend and runs first: it
+remembers the `<ID>` in `~/.youcoded/.container-id`, and when it has changed it rewrites the old `<ID>` in every small `.json`
+under `~/.claude` and `~/.youcoded` and renames the path-named conversation folders. Transcripts (`.jsonl`) and add-on code are
+left alone. Guard: `desktop/tests/ios-container-move.test.ts`. Prefer not saving an absolute path at all in new phone code.
+
 ## The built-in command line
 
 An iPhone app may not start any other program, but it may carry its own command interpreter (a-Shell is on the store).

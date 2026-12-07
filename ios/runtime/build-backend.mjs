@@ -50,6 +50,8 @@ const SHELL_WORKER = { file: path.join(SHELL_DIR, 'worker.ts'), out: 'ios-shell/
 /** The thread a `node` command's script runs on (shell/node-runner.ts). */
 const NODE_RUNNER = { file: path.join(SHELL_DIR, 'node-runner.ts'), out: 'ios-shell/node-runner.js' };
 const SHELL_REGISTER = path.join(SHELL_DIR, 'register.ts');
+/** Corrects saved paths after iOS moves the app's data folder; must run before the backend reads any (container-move.ts). */
+const CONTAINER_MOVE = path.join(HERE, 'container-move.ts');
 /** Test-only: with YOUCODED_IOS_SHELL_SELFTEST=1 the simulator build also carries a start-up self-test (shell/selftest.ts),
  *  so CI can run the conformance list inside the real app. Never set for a release build. */
 const SELFTEST = process.env.YOUCODED_IOS_SHELL_SELFTEST === '1' ? path.join(SHELL_DIR, 'selftest.ts') : null;
@@ -136,7 +138,7 @@ function targets() {
   return [
     // WHY the registration is injected here and not imported by ios-main.ts: that is desktop source, which must never
     // know about the iPhone-only shell (and its packages).
-    { file: path.join(SRC, MAIN_ENTRY), out: MAIN_ENTRY.replace(/\.ts$/, '.js'), inject: [SHELL_REGISTER, ...(SELFTEST ? [SELFTEST] : [])] },
+    { file: path.join(SRC, MAIN_ENTRY), out: MAIN_ENTRY.replace(/\.ts$/, '.js'), inject: [CONTAINER_MOVE, SHELL_REGISTER, ...(SELFTEST ? [SELFTEST] : [])] },
     ...WORKER_ENTRIES.map((entry) => ({ file: path.join(SRC, entry), out: entry.replace(/\.ts$/, '.js') })),
     { file: SHELL_WORKER.file, out: SHELL_WORKER.out, external: SHELL_EXTERNAL },
     { file: NODE_RUNNER.file, out: NODE_RUNNER.out },
