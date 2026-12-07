@@ -6,6 +6,7 @@
   "devDependencies": {
     "esbuild": "0.25.12",
     "just-bash": "3.6.1",
-    "just-git": "1.10.0"
+    "just-git": "1.10.0",
+    "pyodide": "314.0.8"
   }
 }

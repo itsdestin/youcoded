@@ -132,7 +132,9 @@ final class HostSocketServer {
             if let data, !data.isEmpty {
                 client.buffer.append(data)
                 // A line this long is not something the backend sends; stop reading rather than hold it.
-                if client.buffer.count > 4_000_000 { client.connection.cancel(); return }
+                // 64 MB: a Python job carries the working folder's files (python-command.ts caps them at 24 MB,
+                // which is 32 MB once written as text). Anything longer is not something the backend sends.
+                if client.buffer.count > 64_000_000 { client.connection.cancel(); return }
                 while let newline = client.buffer.firstIndex(of: 0x0A) {
                     let line = client.buffer[client.buffer.startIndex..<newline]
                     client.buffer.removeSubrange(client.buffer.startIndex...newline)

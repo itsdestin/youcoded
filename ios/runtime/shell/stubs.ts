@@ -7,10 +7,10 @@
 // missing and what to use instead.
 const NA = 'is not available on this iPhone';
 const TABLE: Array<[names: string, message: string]> = [
-  ['python python3 pip pip3', `${NA}: there is no Python here. Write the script in JavaScript and run it with \`node\`, or use jq, awk, sort and cut.`],
-  // `node` itself is a real command now (node-command.ts); what is still missing is everything that installs packages.
+  // `node` and `python` are real commands now (node-command.ts, python-command.ts); what is still missing is
+  // everything that installs packages for good.
   ['npm npx yarn pnpm deno bun js-exec', `${NA}: packages cannot be installed here. \`node\` runs JavaScript with Node's own built-in modules (fs, path, http, crypto, zlib and the rest).`],
-  ['sqlite3', `${NA}: there is no SQLite here. Use jq, awk or sort on a text or JSON file.`],
+  ['sqlite3', `${NA} as a command. Python has it built in: python -c "import sqlite3; ..." opens the same database files.`],
   ['sudo apt apt-get brew yum dnf pacman snap', 'cannot be used here: programs cannot be installed on this iPhone. Only the built-in commands exist (run `help`).'],
   ['make gcc cc clang cargo go ruby perl php java ffmpeg convert magick pandoc ssh scp rsync docker gh open vim nano vi less', `${NA}.`],
 ];

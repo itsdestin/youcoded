@@ -43,7 +43,7 @@ export interface InAppSpawnerConfig {
 
 /** The only things a command may ask of the app. WHY a list: the worker runs text the assistant wrote, and the
  *  line to the app can also open links and show notifications; a command must never reach those. */
-const ASKABLE = new Set(['netPing', 'netSweep', 'netDiscover']);
+const ASKABLE = new Set(['netPing', 'netSweep', 'netDiscover', 'pyRun']);
 
 type Reply = { stdout: string; stderr: string; exitCode: number; askApp?: { id: number; method: string; params: Record<string, unknown> } };
 
@@ -59,6 +59,9 @@ export function createInAppSpawner(cfg: InAppSpawnerConfig): (command: string, o
     child.signalCode = null;
     child.killed = false;
     let worker: Worker | null = null;
+    // Python programs this command has running in the app's page (python-command.ts). They do not run on the
+    // worker thread, so ending the thread does not end them: each is told to stop when the command ends early.
+    const pythonJobs = new Set<string>();
 
     // The first answer wins: a reply, a crash, or a Stop that arrives while the worker is still being set up.
     const finish = (code: number | null, signal: string | null, out = '', err = '') => {
@@ -72,6 +75,8 @@ export function createInAppSpawner(cfg: InAppSpawnerConfig): (command: string, o
       child.emit('exit', code, signal);
       setImmediate(() => child.emit('close', code, signal));
       void worker?.terminate();
+      for (const id of pythonJobs) void cfg.askApp?.('pyStop', { id }).catch(() => { /* benign: it had already finished */ });
+      pythonJobs.clear();
     };
     // Stop / time limit / KillShell. There are no signals here: the thread is simply ended.
     child.kill = (signal) => {
@@ -100,7 +105,11 @@ export function createInAppSpawner(cfg: InAppSpawnerConfig): (command: string, o
         if (!q) { finish(m.exitCode, null, m.stdout, m.stderr); return; }
         const answer = (appReply: { id: number; result?: unknown; error?: string }) => { try { w.postMessage({ appReply }); } catch { /* benign: the command was stopped while the app was answering */ } };
         if (!cfg.askApp || !ASKABLE.has(q.method)) { answer({ id: q.id, error: 'not available' }); return; }
-        cfg.askApp(q.method, q.params).then((result) => answer({ id: q.id, result }), (e) => answer({ id: q.id, error: String((e as Error)?.message ?? e) }));
+        const pyId = q.method === 'pyRun' && typeof q.params.id === 'string' ? q.params.id : null;
+        if (pyId) pythonJobs.add(pyId);
+        cfg.askApp(q.method, q.params)
+          .then((result) => answer({ id: q.id, result }), (e) => answer({ id: q.id, error: String((e as Error)?.message ?? e) }))
+          .finally(() => { if (pyId) pythonJobs.delete(pyId); });
       });
       worker.once('error', (e) => finish(1, null, '', `the built-in shell failed: ${e?.message ?? e}\n`));
       // No reason is guessed here: the thread ended without answering, and that is all that is known.

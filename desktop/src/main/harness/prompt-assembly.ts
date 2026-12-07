@@ -206,7 +206,7 @@ export function assembleSystemPromptParts(i: PromptInputs): PromptPart[] {
         // WHY said outright (2026-11-25, iPhone app): the model's habit is to reach for a shell or tell the person to run a
         // command. Updated 2026-11-26: the iPhone now has a built-in shell (the Bash tool), but it is not a computer's, and
         // nobody can install anything, so it still must not tell the person to run commands.
-        ...(canRunPrograms() ? [] : ['This device is an iPhone. The Bash tool is a built-in shell (about 80 commands plus git, node and network tools; no Python, installs or sudo), and the person using it cannot run commands themselves: do not ask them to. Searching a big folder is faster with the Grep tool.']),
+        ...(canRunPrograms() ? [] : ['This device is an iPhone. The Bash tool is a built-in shell (about 80 commands plus git, node, python and network tools; no installs or sudo), and the person using it cannot run commands themselves: do not ask them to. Searching a big folder is faster with the Grep tool.']),
         `Date: ${new Date().toDateString()}`,
         // WHY (iPhone): the git line comes from starting the real `git` program, which an iPhone cannot do, so it would always
         // say "not a repository" — wrong for a folder the built-in git can use. Say nothing rather than something false.

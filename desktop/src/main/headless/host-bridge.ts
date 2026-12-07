@@ -112,12 +112,14 @@ export function hasHost(): boolean {
 }
 
 /** Ask the host app to do something only it can. Rejects when the host refuses or is gone. */
-export async function hostCall<T = unknown>(method: string, params: Record<string, unknown> = {}): Promise<T> {
+/** `timeoutMs`: how long to wait for the answer. The default suits a quick request; a few are long by nature (the
+ *  iPhone's Python runs a whole program in the page before it answers). */
+export async function hostCall<T = unknown>(method: string, params: Record<string, unknown> = {}, timeoutMs = HOST_CALL_TIMEOUT_MS): Promise<T> {
   const s = await connect();
   if (!s) throw new Error(`No host app to handle ${method}.`);
   const id = nextId++;
   return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`The app did not answer ${method}.`)); }, HOST_CALL_TIMEOUT_MS);
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`The app did not answer ${method}.`)); }, timeoutMs);
     timer.unref?.();
     pending.set(id, {
       resolve: (v) => { clearTimeout(timer); resolve(v as T); },

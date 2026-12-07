@@ -42,11 +42,24 @@ if [ "$SKIP_WEB" = 0 ] || [ ! -f "$BUILD/Resources/web/index.html" ]; then
   cp -R "$DESKTOP/dist/renderer" "$BUILD/Resources/web"
 fi
 
+# Python for the assistant (ios/runtime/python/): Pyodide's own files and the two small scripts that run it, served
+# to the page from the same folder as the page itself. WHY copied here and not built into the page: only the iPhone
+# needs them (a computer and Android run the real python), and they are 13 MB.
+say "adding Python (Pyodide) to the page"
+PYODIDE="$HERE/runtime/node_modules/pyodide"
+[ -f "$PYODIDE/pyodide.asm.wasm" ] || (cd "$HERE/runtime" && npm ci --ignore-scripts --no-audit --no-fund)
+rm -rf "$BUILD/Resources/web/pyodide"
+mkdir -p "$BUILD/Resources/web/pyodide"
+for f in pyodide.mjs pyodide.asm.mjs pyodide.asm.wasm python_stdlib.zip pyodide-lock.json; do cp "$PYODIDE/$f" "$BUILD/Resources/web/pyodide/$f"; done
+cp "$HERE/runtime/python/python-worker.mjs" "$HERE/runtime/python/python-page.js" "$BUILD/Resources/web/pyodide/"
+# Its licence (MPL-2.0) travels with it.
+for f in "$PYODIDE"/LICENSE* "$PYODIDE"/licen[sc]e*; do [ -f "$f" ] && cp "$f" "$BUILD/Resources/web/pyodide/"; done 2>/dev/null || true
+
 say "bundling the backend"
 # WHY --ignore-scripts: just-bash lists two optional native compressors (one is LGPL-licensed) with install scripts. The
 # build never bundles them (build-backend.mjs leaves them out) and nothing here needs their scripts to run. `--omit=optional`
 # is NOT used: esbuild itself ships its compiler as an "optional" per-platform package, so omitting them breaks the build.
-for pkg in esbuild just-bash just-git; do
+for pkg in esbuild just-bash just-git pyodide; do
   [ -d "$HERE/runtime/node_modules/$pkg" ] || { (cd "$HERE/runtime" && npm ci --ignore-scripts --no-audit --no-fund); break; }
 done
 node "$HERE/runtime/build-backend.mjs" "$BUILD/Resources/backend"

@@ -34,6 +34,14 @@ installChipCopy();
 // An iPhone never sends the event the app's right-click menus wait for; a press-and-hold makes it (ios-long-press.ts).
 if (phoneOs() === 'ios') installLongPressMenus();
 
+// The iPhone's `python` runs in a worker of this page (ios/runtime/python/): load the small script that starts one.
+// It sits beside the page in the iPhone app only, so nothing is asked for anywhere else.
+if (phoneOs() === 'ios') {
+  const script = document.createElement('script');
+  script.src = 'pyodide/python-page.js';
+  document.head.appendChild(script);
+}
+
 // A live-candidate pane (?mode=workbench&child=1&view=live) is addressed purely by URL: the
 // review deck embeds it from another origin and so cannot reach this origin's localStorage to
 // set a theme. Seeding the stored value HERE — above the anti-FOUC read below, which IS the

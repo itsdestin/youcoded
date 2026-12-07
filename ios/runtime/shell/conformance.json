@@ -87,8 +87,9 @@
  },
  {
   "cmd": "python3 -c 'print(1)'; echo rc=$?",
-  "out": "rc=127\n",
-  "errRe": "python3 is not available on this iPhone"
+  "out": "rc=1\n",
+  "errRe": "the page could not be reached",
+  "noApp": true
  },
  {
   "cmd": "npm install; echo rc=$?",
@@ -101,7 +102,7 @@
   "errRe": "cannot be used here"
  },
  {
-  "cmd": "command -v python python3 npm npx pip sqlite3 sudo js-exec; echo rc=$?",
+  "cmd": "command -v npm npx sqlite3 sudo js-exec; echo rc=$?",
   "out": "rc=1\n"
  },
  {
@@ -109,7 +110,7 @@
   "out": "none\nnone\n"
  },
  {
-  "cmd": "type -t python3 || echo absent",
+  "cmd": "type -t ruby || echo absent",
   "out": "absent\n"
  },
  {
@@ -242,8 +243,8 @@
   "out": "from a file arg1\n"
  },
  {
-  "cmd": "mkdir -p d && cd d && node -e 'require(\"fs\").writeFileSync(\"rel.txt\",\"h\u00e9llo\"); console.log(process.cwd().endsWith(\"/d\"))' && cat rel.txt",
-  "out": "true\nh\u00e9llo"
+  "cmd": "mkdir -p d && cd d && node -e 'require(\"fs\").writeFileSync(\"rel.txt\",\"héllo\"); console.log(process.cwd().endsWith(\"/d\"))' && cat rel.txt",
+  "out": "true\nhéllo"
  },
  {
   "cmd": "printf 'a\\nb\\nc\\n' | node -e 'console.log(require(\"fs\").readFileSync(0,\"utf8\").trim().split(\"\\n\").length)'",
@@ -288,12 +289,12 @@
   "out": "zip ok ca978112\n"
  },
  {
-  "cmd": "mkdir -p z/in/sub && echo h\u00e9llo > z/in/a.txt && echo two > z/in/sub/b.txt && cd z && zip -rq pack.zip in && unzip -l pack.zip | tail -1",
+  "cmd": "mkdir -p z/in/sub && echo héllo > z/in/a.txt && echo two > z/in/sub/b.txt && cd z && zip -rq pack.zip in && unzip -l pack.zip | tail -1",
   "out": "2 files\n"
  },
  {
   "cmd": "cd z && unzip -q pack.zip -d out && cat out/in/a.txt out/in/sub/b.txt",
-  "out": "h\u00e9llo\ntwo\n"
+  "out": "héllo\ntwo\n"
  },
  {
   "cmd": "cd z && unzip pack.zip -d out; echo rc=$?",
@@ -312,5 +313,49 @@
   "cmd": "cd z && zip -q s.zip ../.netrc; echo rc=$?",
   "out": "rc=1\n",
   "errRe": "no such file"
+ },
+ {
+  "cmd": "which python python3 | wc -l",
+  "outRe": "^\\s*2"
+ },
+ {
+  "cmd": "python3 --version",
+  "outRe": "Pyodide"
+ },
+ {
+  "cmd": "pip install requests; echo rc=$?",
+  "out": "rc=1\n",
+  "errRe": "fetched by itself when a program imports it"
+ },
+ {
+  "cmd": "python3 -c 'print(6*7)'",
+  "out": "42\n",
+  "needsApp": true
+ },
+ {
+  "cmd": "mkdir -p py && cd py && echo héllo > in.txt && printf 'import sys\\nprint(open(\"in.txt\").read().strip().upper(), sys.argv[1])\\nopen(\"out.txt\",\"w\").write(\"made\")\\n' > s.py && python s.py arg && cat out.txt",
+  "out": "HÉLLO arg\nmade",
+  "needsApp": true
+ },
+ {
+  "cmd": "printf 'a b c\\n' | python3 -c 'import sys; print(len(sys.stdin.read().split()))'",
+  "out": "3\n",
+  "needsApp": true
+ },
+ {
+  "cmd": "python3 -c 'import sys; sys.exit(5)'; echo rc=$?",
+  "out": "rc=5\n",
+  "needsApp": true
+ },
+ {
+  "cmd": "python3 -c 'raise ValueError(\"boom\")'; echo rc=$?",
+  "out": "rc=1\n",
+  "errRe": "ValueError: boom",
+  "needsApp": true
+ },
+ {
+  "cmd": "mkdir -p pydb && cd pydb && python3 -c 'import sqlite3; c=sqlite3.connect(\"t.db\"); c.execute(\"create table t(x)\"); c.execute(\"insert into t values (41)\"); c.commit(); print(c.execute(\"select x+1 from t\").fetchone()[0])' && ls t.db",
+  "out": "42\nt.db\n",
+  "needsApp": true
  }
 ]

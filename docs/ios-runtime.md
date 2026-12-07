@@ -130,7 +130,15 @@ git line. `github-client.ts` no longer tries to run `gh` where no program can ru
   Documents/temp are reachable, never a credential file (friction, not a sandbox); piped input is handed over as data, not as
   the thread's input stream (unread input keeps such a thread alive for ever); memory ceiling 512 MB; built-in modules only.
 - `zip` / `unzip` (`zip-commands.ts`): JSZip, the app's own copy (aliased in `build-backend.mjs`), through the shell's file layer; an archive is held in memory, so 512 MB is the ceiling.
-- Absent: Python, `npm`/`pip`, `sudo`, compilers, installers, `sqlite3` (needs WebAssembly), output that
+- `python` / `python3` (`python-command.ts`, 2026-12-07): Pyodide (CPython as WebAssembly, MPL-2.0). The backend's Node has no
+  WebAssembly, so the program runs in a **worker of the page**: the command packs the working folder (24 MB / 3,000 files at
+  most, no `.git`/`node_modules`), asks the app (`pyRun` → `callAsyncJavaScript` → `window.__ycPython`, `ios/runtime/python/`),
+  and writes back the files the program changed or removed. Pyodide's files are copied beside the page by
+  `build-resources.sh` (13 MB, iPhone only); the page loads `pyodide/python-page.js` only when `phoneOs() === 'ios'`.
+  Packages are fetched on import (Pyodide's own from jsDelivr at the shipped version, plain-Python ones from PyPI); nothing
+  persists between runs, so `pip` only explains that. Stop ends it (`pyStop`). `sqlite3` is Python's module, not a command.
+  Proven only where there is an app: the `needsApp` cases of `conformance.json` run in the simulator self-test.
+- Absent: `npm`, `sudo`, compilers, installers, `sqlite3` (needs WebAssembly), output that
   streams while running. Stubs are NOT registered, so `which`/`command -v`/`type` say "absent"; when a command ends with
   "command not found" for one of the known names, that line is replaced by a sentence saying what to use instead.
 - Not yet: the git panel, sync, plugins that need to start a program.

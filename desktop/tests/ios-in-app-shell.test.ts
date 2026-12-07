@@ -240,13 +240,13 @@ describe('the Bash tool on an iPhone', () => {
     expect(d).not.toContain('`sudo` works');
     expect(d).not.toContain('use `sudo` instead');
     expect(d).not.toContain('pass `persistent_env: true`');
-    expect(IPHONE_SHELL_PARAGRAPH).toMatch(/no Python/);
+    expect(IPHONE_SHELL_PARAGRAPH).toMatch(/`python FILE`/);
     expect(IPHONE_SHELL_PARAGRAPH).toMatch(/`node FILE`/);
     expect(IPHONE_SHELL_PARAGRAPH).toMatch(/Grep tool/);
     // The network commands must be named, or the model looks for `arp`, finds a scan it did not expect, or gives up (2026-12-07).
     expect(IPHONE_SHELL_PARAGRAPH).toMatch(/netscan/);
-    // Raised from 130 on 2026-12-07 for that sentence and the one about `node`. Every session on an iPhone pays for each word here.
-    expect(IPHONE_SHELL_PARAGRAPH.split(/\s+/).length).toBeLessThan(175);
+    // Raised from 130 on 2026-12-07 for that sentence and the ones about `node` and `python`. Every session on an iPhone pays for each word here.
+    expect(IPHONE_SHELL_PARAGRAPH.split(/\s+/).length).toBeLessThan(200);
   });
 
   it('on a computer the description is unchanged by all this', () => {
@@ -283,14 +283,14 @@ describe('what the model is told about the device', () => {
 
 describe('the pieces of the shell that need no packages', () => {
   it('the missing-program sentences replace both of just-bash\'s wordings, and only for programs in the table', () => {
-    const e = explainMissingCommands("bash: python3: command not available in browser environments. Exclude 'python3' from your commands or use the Node.js bundle.\nbash: npm: command not found\nbash: nonesuch: command not found\n");
-    expect(e).toContain('python3 is not available on this iPhone');
+    const e = explainMissingCommands("bash: sqlite3: command not available in browser environments. Exclude 'sqlite3' from your commands or use the Node.js bundle.\nbash: npm: command not found\nbash: nonesuch: command not found\n");
+    expect(e).toContain('sqlite3 is not available on this iPhone');
     expect(e).not.toContain('Node.js bundle');
     expect(e).toContain('npm is not available on this iPhone');
     expect(e).toContain('bash: nonesuch: command not found');
-    for (const n of ['python', 'sqlite3', 'sudo', 'npm', 'pip', 'make']) expect(STUB_NAMES).toContain(n);
+    for (const n of ['sqlite3', 'sudo', 'npm', 'make']) expect(STUB_NAMES).toContain(n);
     // None of them may also be a real command (a stub is never registered, so `which` stays honest).
-    for (const n of ['ls', 'cat', 'grep', 'git', 'curl', 'tar', 'jq']) expect(STUB_NAMES).not.toContain(n);
+    for (const n of ['ls', 'cat', 'grep', 'git', 'curl', 'tar', 'jq', 'node', 'python', 'python3', 'pip', 'zip']) expect(STUB_NAMES).not.toContain(n);
   });
 
   describe('the git index guard', () => {

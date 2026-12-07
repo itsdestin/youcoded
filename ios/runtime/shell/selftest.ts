@@ -13,7 +13,7 @@ import { spawnDetached } from '../../../desktop/src/main/harness/shell-registry'
 import { judge, seedFixture } from './conformance-lib.mjs';
 import list from './conformance.json';
 
-interface Case { cmd: string; out?: string; outRe?: string; errRe?: string; errEmpty?: boolean; code?: number }
+interface Case { cmd: string; out?: string; outRe?: string; errRe?: string; errEmpty?: boolean; code?: number; needsApp?: boolean; noApp?: boolean }
 type Result = { stdout: string; stderr: string; exitCode: number };
 
 function runOne(cmd: string, cwd: string): Promise<Result> {
@@ -38,7 +38,9 @@ async function main(): Promise<void> {
   const work = path.join(parent, 'work');
   seedFixture(work);
   let passed = 0;
-  const cases = list as Case[];
+  // Here the app IS on the other end, so the cases that say what happens without one are left out (and the ones
+  // that need it, Python, are run for real: this is the only place they can be).
+  const cases = (list as Case[]).filter((c) => !c.noApp);
   for (const c of cases) {
     const r = await runOne(c.cmd, work);
     const why: string | null = judge(c, r);

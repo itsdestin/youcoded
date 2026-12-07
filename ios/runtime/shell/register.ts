@@ -18,8 +18,9 @@ setInAppSpawner(createInAppSpawner({
     const token = (await getGithubClient()?.getToken())?.token;
     return token ? { 'github.com': token } : {};
   },
-  // A real ping and the list of devices that announce themselves come from the phone itself (net-commands.ts).
-  askApp: hasHost() ? (method, params) => hostCall(method, params) : undefined,
+  // A real ping, the devices that announce themselves, and Python (which runs in the page) come from the app itself.
+  // A Python program may run for a long time before it answers; everything else is quick.
+  askApp: hasHost() ? (method, params) => hostCall(method, params, method === 'pyRun' ? 31 * 60_000 : undefined) : undefined,
   // The same sign-in also says who the person is. GitHub's own no-reply address form keeps their real email private.
   getIdentity: async () => {
     const login = (await getGithubClient()?.status())?.login;

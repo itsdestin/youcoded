@@ -57,10 +57,9 @@ describe.skipIf(!installed)('the built-in command line, as built', () => {
   }, 420_000);
 
   // `node` is the app's own command now (ios/runtime/shell/node-command.ts, 2026-12-07); just-bash's optional runtimes stay off.
-  it('just-bash\'s own optional JavaScript, Python and SQLite commands are never registered', async () => {
-    const r = await run('command -v js-exec python python3 sqlite3; echo n=$?\npython3 -c 1\nsqlite3 x.db .tables\njs-exec -c 1');
+  it('just-bash\'s own optional JavaScript and SQLite commands are never registered', async () => {
+    const r = await run('command -v js-exec sqlite3; echo n=$?\nsqlite3 x.db .tables\njs-exec -c 1');
     expect(r.stdout).toBe('n=1\n');
-    expect(r.stderr).toMatch(/python3 is not available on this iPhone/);
     expect(r.stderr).toMatch(/sqlite3 is not available on this iPhone/);
     expect(r.stderr).toMatch(/js-exec is not available on this iPhone/);
     // The compressors with native parts, SQLite's WebAssembly and the TypeScript compiler are left out of the bundle.

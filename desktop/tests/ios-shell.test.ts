@@ -96,12 +96,21 @@ describe('the assistant\'s network commands', () => {
     expect(declared).toEqual(asked);
   });
 
-  it('a command can ask the app only for the three network calls, and the app answers each', () => {
+  it('a command can ask the app only for the network calls and to run Python, and the app answers each', () => {
     const adapter = read('ios/runtime/shell/adapter.ts');
     const askable = /const ASKABLE = new Set\(\[([^\]]+)\]\)/.exec(adapter)?.[1].match(/[A-Za-z]+/g) ?? [];
-    expect(askable.sort()).toEqual(['netDiscover', 'netPing', 'netSweep']);
+    expect(askable.sort()).toEqual(['netDiscover', 'netPing', 'netSweep', 'pyRun']);
     const root = swift('RootViewController.swift');
-    for (const method of askable) expect(root).toContain(`case "${method}":`);
+    for (const method of [...askable, 'pyStop']) expect(root).toContain(`case "${method}":`);
+  });
+
+  it('Python: the version fetched for packages is the version shipped, and the build puts its files beside the page', () => {
+    const shipped = JSON.parse(read('ios/runtime/package.json')).devDependencies.pyodide;
+    expect(read('ios/runtime/shell/python-command.ts')).toContain(`PYODIDE_VERSION = '${shipped}'`);
+    const build = read('ios/build-resources.sh');
+    for (const f of ['pyodide.mjs', 'pyodide.asm.mjs', 'pyodide.asm.wasm', 'python_stdlib.zip', 'pyodide-lock.json', 'python-worker.mjs', 'python-page.js']) expect(build).toContain(f);
+    // The page loads the starter only on an iPhone, from the folder the build fills.
+    expect(read('desktop/src/renderer/index.tsx')).toContain("script.src = 'pyodide/python-page.js'");
   });
 });
 

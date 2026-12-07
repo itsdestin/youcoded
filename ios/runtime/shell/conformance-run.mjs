@@ -24,7 +24,9 @@ if (process.env.NODE18_BIN && !process.env.YC_CONF_CHILD) {
   process.exit(r.status ?? 1);
 }
 
-const list = JSON.parse(fs.readFileSync(path.join(HERE, 'conformance.json'), 'utf8'));
+// `needsApp` cases (Python, which runs in the app's page) can only be answered inside the app: the simulator's
+// self-test runs them (selftest.ts) and skips the `noApp` ones, which say what happens with no app.
+const list = JSON.parse(fs.readFileSync(path.join(HERE, 'conformance.json'), 'utf8')).filter((c) => !c.needsApp);
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-conf-'));
 fs.mkdirSync(path.join(root, 'private/var/mobile/Documents'), { recursive: true });
 fs.mkdirSync(path.join(root, 'private/var/mobile/tmp'), { recursive: true });

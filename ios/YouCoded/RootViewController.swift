@@ -202,6 +202,22 @@ final class RootViewController: UIViewController {
             NetworkTools.sweep(base: params["base"] as? String ?? "", timeoutMs: params["timeoutMs"] as? Int ?? 1500) { result in reply(result.map { $0 as Any? }) }
         case "netDiscover":
             NetworkTools.discover(types: params["types"] as? [String] ?? [], seconds: params["seconds"] as? Double ?? 4) { result in reply(result.map { $0 as Any? }) }
+        // The assistant's `python` (ios/runtime/shell/python-command.ts): the program runs in a worker of the page,
+        // the only part of the app with the engine Python needs (ios/runtime/python/python-worker.mjs).
+        case "pyRun":
+            guard pageShown, failedView == nil else { reply(.failure(HostSocketServer.HostError(message: "the page is not open"))); return }
+            webView.callAsyncJavaScript(
+                "if (!window.__ycPython) throw new Error('Python is not loaded in this page'); return await window.__ycPython(job);",
+                arguments: ["job": params], in: nil, in: .page
+            ) { result in
+                switch result {
+                case .success(let value): reply(.success(value))
+                case .failure(let error): reply(.failure(HostSocketServer.HostError(message: error.localizedDescription)))
+                }
+            }
+        case "pyStop":
+            let id = params["id"] as? String ?? ""
+            webView.callAsyncJavaScript("return window.__ycPythonStop ? window.__ycPythonStop(id) : false;", arguments: ["id": id], in: nil, in: .page) { _ in reply(.success(nil)) }
         default:
             reply(.failure(HostSocketServer.HostError(message: "The phone has no '\(method)'.")))
         }
