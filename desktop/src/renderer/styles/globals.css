@@ -527,6 +527,23 @@ html {
   }
 }
 
+/* iPhone app only: nothing is selectable except real content.
+   WHY (2026-12-07, Destin on a real iPhone: "i can cover the whole app window in blue highlight"): a computer
+   selects by dragging over words, so the app marks its chrome unselectable piece by piece (above) and leaves the
+   rest alone. An iPhone selects by press-and-hold, and a hold on anything not marked (a panel, a gap, the
+   background) selects the nearest block, which can be the whole window: one blue sheet over the app. There the
+   rule is turned round: nothing selects unless it is a message, an open file, code, or a text box. A button
+   inside a message stays unselectable by the rule above, and `select-none` areas keep their own setting.
+   Unlayered on purpose: it must hold whatever utility a container carries. */
+html[data-phone-os="ios"] body {
+  -webkit-user-select: none;
+  user-select: none;
+}
+html[data-phone-os="ios"] :is(.assistant-bubble, .user-bubble, [data-artifact-viewer], .yc-code-block, .cm-content, .select-text, input, textarea, [contenteditable]:not([contenteditable="false"])) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 /* Prevent iOS Safari auto-zoom on input focus (triggers at font-size < 16px) */
 @media screen and (max-width: 768px) {
   textarea, input[type="text"], input {

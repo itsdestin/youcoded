@@ -33,6 +33,8 @@ installChipCopy();
 
 // An iPhone never sends the event the app's right-click menus wait for; a press-and-hold makes it (ios-long-press.ts).
 if (phoneOs() === 'ios') installLongPressMenus();
+// The stylesheet's iPhone-only rules key on this (what may be selected by a press-and-hold: globals.css).
+if (phoneOs() === 'ios') document.documentElement.dataset.phoneOs = 'ios';
 
 // The iPhone's `python` runs in a worker of this page (ios/runtime/python/): load the small script that starts one.
 // It sits beside the page in the iPhone app only, so nothing is asked for anywhere else.

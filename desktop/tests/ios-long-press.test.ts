@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 // Press-and-hold opens the app's menus on an iPhone, which never sends `contextmenu` for a finger (ios-long-press.ts).
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { installLongPressMenus } from '../src/renderer/ios-long-press';
 
 function touch(type: string, target: Element, points: Array<{ x: number; y: number }>) {
@@ -94,5 +96,18 @@ describe('press-and-hold menus on an iPhone', () => {
     vi.advanceTimersByTime(500);
     button.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     expect(clicks).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('what a press-and-hold may select on an iPhone', () => {
+  const css = readFileSync(join(__dirname, '../src/renderer/styles/globals.css'), 'utf8');
+  const index = readFileSync(join(__dirname, '../src/renderer/index.tsx'), 'utf8');
+
+  it('nothing but real content: the whole window can no longer turn blue', () => {
+    expect(index).toContain("document.documentElement.dataset.phoneOs = 'ios'");
+    expect(css).toMatch(/html\[data-phone-os="ios"\] body \{\s*-webkit-user-select: none;/);
+    const optIn = /html\[data-phone-os="ios"\] :is\(([^{]+)\) \{\s*-webkit-user-select: text;/.exec(css)?.[1] ?? '';
+    // Messages, an open file, code and text boxes stay selectable: these are what people copy.
+    for (const content of ['.assistant-bubble', '.user-bubble', '[data-artifact-viewer]', '.yc-code-block', '.select-text', 'input', 'textarea']) expect(optIn).toContain(content);
   });
 });
