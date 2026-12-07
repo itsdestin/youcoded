@@ -455,6 +455,25 @@ export class EngineManager extends EventEmitter {
 
   /** Re-scan the added folders, waiting at most `capMs`; after that the caller carries on with what the
    *  index last knew (a slow or hung drive must never hold up Settings, an engine start or a send). */
+  /** Round 2 (c): draw from what the app already knows and refresh behind it, so nothing waits on a drive to
+   *  show. Only a folder that has NEVER been looked at forces a wait (there is nothing to draw yet - the
+   *  start-up warm-up below makes that rare). The refreshed answer reaches an open screen on its next check. */
+  private async refreshFoldersSoft(capMs: number, maxAgeMs: number): Promise<void> {
+    const paths = readEngineConfig(this.home).modelFolders.map((f) => f.path);
+    if (paths.length > 0 && paths.every((p) => this.folderIndex.get(p) !== undefined)) {
+      void this.refreshFolders(capMs, maxAgeMs).catch(() => {}); // benign: a slow or missing drive only means the list stays as it was
+      return;
+    }
+    await this.refreshFolders(capMs, maxAgeMs);
+  }
+
+  /** Look at the added folders once in the background at app start, so the first Settings open draws at once. */
+  warmFolders(): void { void this.refreshFolders(5000).catch(() => {}); } // benign: a slow or missing drive only means the first open waits for it
+
+  /** The folder list as last sent, and the index version it was built from (see modelFolders' cheap path). */
+  private lastFolderList: ModelFolderInfo[] | null = null;
+  private lastFolderVersion = -1;
+
   private async refreshFolders(capMs: number, maxAgeMs?: number): Promise<void> {
     const paths = readEngineConfig(this.home).modelFolders.map((f) => f.path);
     if (paths.length === 0) return;
@@ -538,17 +557,23 @@ export class EngineManager extends EventEmitter {
   async modelFolders(opts: { probe?: boolean } = {}): Promise<ModelFolderInfo[]> {
     const cfg = readEngineConfig(this.home);
     if (opts.probe) {
-      if (await this.folderIndex.rootsChanged(cfg.modelFolders.map((f) => f.path))) await this.refreshFolders(2500);
+      const changed = await this.folderIndex.rootsChanged(cfg.modelFolders.map((f) => f.path));
+      if (changed) await this.refreshFolders(2500);
+      // Round 2 (e): nothing changed since the list last went out -> send it again as it was. The 4-second
+      // check used to rebuild it every time, which walked the app's own models folder on every tick.
+      else if (this.lastFolderList && this.folderIndex.version === this.lastFolderVersion) return this.lastFolderList;
     } else {
-      // A reader: opening Settings is ONE scan however many widgets ask (code review F4).
-      await this.refreshFolders(2500, FOLDER_READ_MAX_AGE_MS);
+      // A reader: opening Settings is ONE scan however many widgets ask (code review F4), and it draws from
+      // what is known while the refresh runs behind it (round 2, c).
+      await this.refreshFoldersSoft(2500, FOLDER_READ_MAX_AGE_MS);
     }
+    const versionSeen = this.folderIndex.version;
     // The app's own folder is scanned once and used for both the count and the clash rule.
     const ownScan = await scanLocalDownloadsAsync(cfg.cacheDir);
     const own = ownScan.filter(isComplete).length;
     const resolved = this.resolvedFolders(ownScan.map((d) => d.modelId));
     const dl = cfg.downloadFolder;
-    return [
+    const list: ModelFolderInfo[] = [
       { path: cfg.cacheDir, name: 'This computer', builtIn: true, connected: true, modelCount: own, isDownloadTarget: dl === null },
       ...resolved.map((f) => ({
         path: f.path, name: f.name, builtIn: false, connected: f.connected,
@@ -558,6 +583,8 @@ export class EngineManager extends EventEmitter {
         isDownloadTarget: dl === f.path,
       })),
     ];
+    this.lastFolderList = list; this.lastFolderVersion = versionSeen;
+    return list;
   }
 
   /** One short plain line when the last look at a folder did not see everything: a limit was hit, a read
@@ -2285,7 +2312,7 @@ export class EngineManager extends EventEmitter {
    *  scan - after that the last known state is shown and the next open is current. */
   private async externalInstalledRows(ownIds: string[]): Promise<InstalledLocalModel[]> {
     if (readEngineConfig(this.home).modelFolders.length === 0) return [];
-    await this.refreshFolders(2500, FOLDER_READ_MAX_AGE_MS).catch(() => {}); // benign: a slow or missing drive only means the list is not refreshed; the saved list is used
+    await this.refreshFoldersSoft(2500, FOLDER_READ_MAX_AGE_MS).catch(() => {}); // benign: a slow or missing drive only means the list is not refreshed; the saved list is used
     const resolved = this.resolvedFolders(ownIds);
     const out: InstalledLocalModel[] = [];
     for (const f of resolved) {

@@ -93,6 +93,70 @@ describe('scanning an added folder', () => {
   });
 });
 
+describe('an unchanged folder is not read again (round 2, a/b)', () => {
+  const listings = () => vi.spyOn(fs.promises, 'readdir');
+
+  it('a rescan reuses folders that did not change and lists only the root again', async () => {
+    put('a/One-Q4_K_M.gguf'); put('b/Two-Q4_K_M.gguf');
+    const cache = new Map();
+    await scanModelFolder(root, SCAN_LIMITS, undefined, cache);
+    const spy = listings();
+    const again = await scanModelFolder(root, SCAN_LIMITS, undefined, cache);
+    expect(ids(again)).toEqual(['One-Q4_K_M', 'Two-Q4_K_M']);
+    expect(spy).toHaveBeenCalledTimes(1);             // just the root (the leftover-mount-point check needs it)
+    spy.mockRestore();
+  });
+
+  it('a file added or removed in a folder is seen at once (the folder time moved)', async () => {
+    put('a/One-Q4_K_M.gguf');
+    const cache = new Map();
+    await scanModelFolder(root, SCAN_LIMITS, undefined, cache);
+    await new Promise((r) => setTimeout(r, 15));
+    put('a/Three-Q4_K_M.gguf');
+    expect(ids(await scanModelFolder(root, SCAN_LIMITS, undefined, cache))).toEqual(['One-Q4_K_M', 'Three-Q4_K_M']);
+    await new Promise((r) => setTimeout(r, 15));
+    fs.rmSync(path.join(root, 'a', 'One-Q4_K_M.gguf'));
+    expect(ids(await scanModelFolder(root, SCAN_LIMITS, undefined, cache))).toEqual(['Three-Q4_K_M']);
+  });
+
+  it('a model file replaced IN PLACE (the folder time does not move) is still caught', async () => {
+    const f = put('a/One-Q4_K_M.gguf', 4);
+    const cache = new Map();
+    await scanModelFolder(root, SCAN_LIMITS, undefined, cache);
+    const dirTime = fs.statSync(path.dirname(f)).mtime;
+    fs.writeFileSync(f, Buffer.alloc(9));                           // bigger, same name
+    fs.utimesSync(path.dirname(f), dirTime, dirTime);               // and the folder looks untouched
+    const [m] = (await scanModelFolder(root, SCAN_LIMITS, undefined, cache)).models;
+    expect(m.bytesPublished).toBe(9);
+    // same size, newer file time
+    const old = fs.statSync(f).mtime;
+    fs.writeFileSync(f, Buffer.alloc(9)); fs.utimesSync(f, new Date(old.getTime() + 5000), new Date(old.getTime() + 5000));
+    fs.utimesSync(path.dirname(f), dirTime, dirTime);
+    const spy = listings();
+    await scanModelFolder(root, SCAN_LIMITS, undefined, cache);
+    expect(spy.mock.calls.length).toBeGreaterThan(1);               // it re-read the folder rather than trusting it
+    spy.mockRestore();
+  });
+
+  it('a folder where a file could not be looked at is not remembered as clean', async () => {
+    put('ok/Fine-Q4_K_M.gguf'); put('flaky/Hidden-Q4_K_M.gguf');
+    const cache = new Map();
+    const real = fs.promises.stat.bind(fs.promises);
+    const spy = vi.spyOn(fs.promises, 'stat').mockImplementation(((p: any, ...r: any[]) =>
+      String(p).endsWith('Hidden-Q4_K_M.gguf') ? Promise.reject(new Error('EIO')) : (real as any)(p, ...r)) as any);
+    try { await scanModelFolder(root, SCAN_LIMITS, undefined, cache); } finally { spy.mockRestore(); }
+    expect(cache.has(path.join(root, 'flaky'))).toBe(false);          // read again next time, not trusted
+    expect(cache.has(path.join(root, 'ok'))).toBe(true);
+    expect(ids(await scanModelFolder(root, SCAN_LIMITS, undefined, cache))).toEqual(['Fine-Q4_K_M', 'Hidden-Q4_K_M']);
+  });
+
+  it('folders that never hold models are not walked', async () => {
+    put('real/Fine-Q4_K_M.gguf'); put('node_modules/pkg/X-Q4_K_M.gguf'); put('.git/Y-Q4_K_M.gguf'); put('$RECYCLE.BIN/Z-Q4_K_M.gguf');
+    put('System Volume Information/W-Q4_K_M.gguf'); put('lost+found/V-Q4_K_M.gguf'); put('.Trashes/U-Q4_K_M.gguf'); put('.Spotlight-V100/T-Q4_K_M.gguf'); put('.fseventsd/S-Q4_K_M.gguf');
+    expect(ids(await scanModelFolder(root))).toEqual(['Fine-Q4_K_M']);
+  });
+});
+
 describe('a scan that cannot read part of a folder says so (F2)', () => {
   it('an unreadable sub-folder marks the scan unreliable instead of quietly shrinking', async () => {
     put('ok/Fine-Q4_K_M.gguf'); put('locked/Hidden-Q4_K_M.gguf');

@@ -34,7 +34,7 @@ function canEditModelFolders(): boolean {
 let sharedFolders: ModelFolderInfo[] | null = null;
 let folderRequest: Promise<void> | null = null;
 const folderSubscribers = new Set<(f: ModelFolderInfo[]) => void>();
-const folderSignature = (f: ModelFolderInfo[] | null) => (f ?? []).map((x) => `${x.path}|${x.connected}`).join('\n');
+const folderSignature = (f: ModelFolderInfo[] | null) => (f ?? []).map((x) => `${x.path}|${x.connected}|${x.modelCount}`).join('\n');
 
 function publishFolders(next: ModelFolderInfo[]): void {
   const changed = sharedFolders !== null && folderSignature(sharedFolders) !== folderSignature(next);
@@ -114,7 +114,10 @@ export function ModelFoldersCard() {
       if (document.hidden) return;
       requestFolders(true).catch(() => {}); // benign: a failed check just means the list stays as it was until the next one
     }, FOLDER_PROBE_MS);
-    return () => clearInterval(timer);
+    // The list is first drawn from what main already knew and refreshed behind it: one early check picks
+    // that refreshed answer up quickly instead of waiting a full interval (round 2, c).
+    const early = setTimeout(() => { if (!document.hidden) requestFolders(true).catch(() => {}); }, 1200); // benign: a failed check leaves the list as drawn
+    return () => { clearInterval(timer); clearTimeout(early); };
   }, []);
 
   const run = useCallback(async (fn: () => Promise<ModelFolderInfo[] | null>, fallback: string) => {

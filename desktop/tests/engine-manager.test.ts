@@ -1676,6 +1676,44 @@ describe('EngineManager — on a temp home', () => {
       expect((await mgr.modelFolders())[1].note).toBeUndefined();
     });
 
+    it('opening Settings draws from what is known and refreshes behind it; a folder never looked at is waited for (round 2, c)', async () => {
+      plantInstall();
+      own = path.join(root, 'own'); fs.mkdirSync(own, { recursive: true });
+      drive = path.join(root, 'SanDisk'); fs.mkdirSync(drive, { recursive: true });
+      put('M-Q4_K_M.gguf');
+      await updateEngineConfig(home, { cacheDir: own });
+      let slow = false; let release: () => void = () => {};
+      const idx = new ModelFolderIndex({ scan: async (r) => {
+        if (slow) await new Promise<void>((res) => { release = res; });
+        return (await import('../src/main/engine/model-folders')).scanModelFolder(r);
+      }, now: () => Date.now() + (slow ? 60_000 : 0) });
+      const mgr = new EngineManager(home, userData, 9999, { folderIndex: idx });
+      await mgr.addModelFolder(drive);                       // the folder is known now
+      slow = true;                                           // the drive turns slow, and the last look is old
+      const t = Date.now();
+      const list = await mgr.modelFolders();                 // must NOT wait for the slow scan
+      expect(Date.now() - t).toBeLessThan(1000);
+      expect(list[1].connected).toBe(true);
+      expect(list[1].modelCount).toBe(1);
+      release(); await new Promise((r) => setTimeout(r, 20));
+    });
+
+    it('the open screen\'s check sends the same list again when nothing changed, and a fresh one when something did (round 2, e)', async () => {
+      const mgr = await mk();
+      put('M-Q4_K_M.gguf');
+      await mgr.addModelFolder(drive);
+      await mgr.modelFolders();
+      await new Promise((r) => setTimeout(r, 30));           // the refresh behind the first answer lands
+      const a = await mgr.modelFolders({ probe: true });     // picks that refresh up
+      const b = await mgr.modelFolders({ probe: true });
+      expect(b).toBe(a);                                     // nothing changed: not rebuilt (own folder not walked again)
+      put('N-Q4_K_M.gguf');
+      await (mgr as any).refreshFolders(2500);
+      const c = await mgr.modelFolders({ probe: true });
+      expect(c).not.toBe(b);
+      expect(c[1].modelCount).toBe(2);
+    });
+
     it('a half-failed scan never shrinks the remembered rows or the settings file (F2)', async () => {
       const mgr = await mk();
       put('a/One-Q4_K_M.gguf'); put('b/Two-Q4_K_M.gguf');

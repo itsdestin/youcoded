@@ -116,6 +116,17 @@ describe('a model row from an added folder', () => {
     expect(screen.queryByText('Delete')).toBeNull();
     expect(screen.queryByText('Settings')).toBeNull();
   });
+
+  it('the "not connected" pill sits at the right of the row, beside where Settings/Delete go - never in the name line', () => {
+    mock([own, drive]);
+    const { container } = render(<LocalModelRow model={{ ...model, folder: { ...model.folder!, connected: false } }} onRefresh={async () => {}} />);
+    const pill = container.querySelector('[data-testid="away-pill"]')!;
+    expect(pill.textContent).toBe('SanDisk SSD not connected');
+    expect(pill.closest('p')).toBeNull();                                   // not inside the name line
+    expect(pill.parentElement!.className).toContain('items-center');         // same centred row as the buttons
+    expect(pill.className).toContain('shrink');                              // yields before it squeezes the name
+    expect(pill.className).toContain('max-w-');
+  });
 });
 
 describe('the folder list is fetched once and kept current while the screen is open', () => {

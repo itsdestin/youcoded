@@ -188,6 +188,9 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // keeps serving whatever version is on disk, so a model needing a newer llama.cpp
   // just looks like a broken app.
   void engineManager.autoUpdateOnLaunch();
+  // Round 2 (c): look at the added model folders once, in the background, so the first Settings open draws
+  // from memory instead of waiting on a drive.
+  engineManager.warmFolders();
   // Sign in with ChatGPT — the kill switch (§6). `chatgptForUi` is what the
   // registry, the catalog, the four handlers and the remote WS cases see: null
   // under YOUCODED_CHATGPT=0 so the plan's row and models vanish and every

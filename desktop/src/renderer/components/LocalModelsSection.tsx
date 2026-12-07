@@ -862,7 +862,6 @@ export function LocalModelRow({
                 {/* S-3 / round-2 P-6: an eye for a model that sees images, a page for
                     text-only; the words live in the hover bubble. */}
                 {model.status === 'complete' && <ModalityMark vision={model.vision ?? 'none'} />}
-                {away && <Pill tone="warning" dot>{model.folder!.name} not connected</Pill>}
               </p>
             </Tooltip>
             {subtitle && <p className="text-3xs text-fg-muted">{subtitle}</p>}
@@ -886,6 +885,14 @@ export function LocalModelRow({
           </div>
           {/* The row's own buttons at the right. A stopped download has none
               here: its Resume/Delete moved INTO its notice box below. */}
+          {/* WHY at the right (Destin, after-build walkthrough): the "<drive> not connected" pill sits where
+              Settings/Delete sit on a normal row, vertically centred like them, so the name line stays clean.
+              It may shrink (and truncate) before it squeezes the name on a narrow screen. */}
+          {away && (
+            <div className="flex items-center shrink min-w-0 max-w-[45%]" data-testid="away-pill">
+              <Pill tone="warning" dot className="min-w-0 !shrink"><span className="truncate">{model.folder!.name} not connected</span></Pill>
+            </div>
+          )}
           {!confirming && !problem && !away && (
             <div className="flex items-center gap-1.5 shrink-0">
               {/* Outlined, not bare text (fix batch 2 — decisions.md "Secondary
