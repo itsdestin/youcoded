@@ -1,3 +1,3 @@
 # Changing the line below and pushing it to session/89-iphone-app asks GitHub to build the iPhone app,
 # sign it and upload it to TestFlight (see .github/workflows/ios-testflight.yml). Nothing reads its value.
-request: 7 (2026-12-06, the app recovers by itself after a long pause)
+request: 8 (2026-12-06, the log also shows in the Files app)

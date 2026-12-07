@@ -157,6 +157,16 @@ final class BackendRunner {
             try? fm.moveItem(at: AppPaths.backendLog, to: old)
         }
         if !fm.fileExists(atPath: path) { fm.createFile(atPath: path, contents: nil) }
+        // WHY the log also appears in the Files app, under YouCoded › Logs (Destin, 2026-12-06): the log lives in
+        // a private folder nothing outside the app can read, so the only way to send it was the failure screen's
+        // Details, and a USB cable could not reach it either. This is a second NAME for the same file (a hard
+        // link), not a copy: it costs no space and is always current. Remade at each launch because a rotation
+        // above replaces the file. Best effort: without it the app works exactly as before.
+        let shown = AppPaths.home.appendingPathComponent("Logs", isDirectory: true)
+        try? fm.createDirectory(at: shown, withIntermediateDirectories: true)
+        let link = shown.appendingPathComponent("backend.log")
+        try? fm.removeItem(at: link)
+        try? fm.linkItem(at: AppPaths.backendLog, to: link)
         logHandle = try? FileHandle(forWritingTo: AppPaths.backendLog)
         _ = try? logHandle?.seekToEnd()
         let stamp = ISO8601DateFormatter().string(from: Date())
