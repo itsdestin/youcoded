@@ -477,7 +477,8 @@ export const IPHONE_SHELL_PARAGRAPH =
   // tried `ip neigh` and `arp -a`, found nothing and gave up. The commands exist now; it has to know the one to use.
   'Network: `netscan` lists the devices on the home Wi-Fi with names and kinds (`arp -a` and `ip neigh` run it too), ' +
   'plus `ping`, `nslookup`/`dig`, `ifconfig` and `nc -z HOST PORT`. It sees only the app\'s ' +
-  'Documents folder (your home) and a temp folder. There is no Python, Node, npm, pip, sudo, compiler or installer, ' +
+  'Documents folder (your home) and a temp folder. `node FILE` and `node -e CODE` run JavaScript (Node\'s built-in ' +
+  'modules only). There is no Python, npm, pip, sudo, compiler or installer, ' +
   'and nothing can be installed: do not ask the person to run commands for you. Output arrives all at once when the ' +
   'command finishes. Searching a big folder is faster with the Grep tool than with grep here.';
 

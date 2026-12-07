@@ -17,6 +17,7 @@ import { denyCredentialFiles } from './deny-fs';
 import { gitIndexProblem } from './git-guard';
 import { explainMissingCommands } from './stubs';
 import { networkCommands, type AskApp } from './net-commands';
+import { nodeCommand } from './node-command';
 
 const job = workerData as ShellJob;
 
@@ -87,19 +88,23 @@ const askApp: AskApp = (method, params, timeoutMs) => new Promise((resolve, reje
   parentPort!.postMessage({ askApp: { id, method, params } });
 });
 
+// Set by the bundle's own banner (build-backend.mjs): where a file of the compiled tree lives on this phone.
+declare const __ycPath: (rel: string) => string;
+const SHELL_ENV = { HOME: job.home, USER: 'mobile', SHELL: '/bin/bash', TMPDIR: job.tmp, PATH: '/usr/bin:/bin', NO_COLOR: '1', LANG: 'C.UTF-8' };
+
 const LIMIT = 1_000_000; // just-bash stops at 100,000 steps, which a real file-processing loop reaches
 const bash = new Bash({
   fs: shellFs,
   // A tracked working folder outside the two mounts (it can only be a stale one) falls back to HOME.
   cwd: mounted.some((m) => job.cwd === m || job.cwd.startsWith(m + '/')) ? job.cwd : job.home,
-  env: { HOME: job.home, USER: 'mobile', SHELL: '/bin/bash', TMPDIR: job.tmp, PATH: '/usr/bin:/bin', NO_COLOR: '1', LANG: 'C.UTF-8' },
+  env: SHELL_ENV,
   // Off: the checks it adds guard just-bash's optional JavaScript/Python runtimes (never turned on here) and crash on Node 18.
   defenseInDepth: false,
   executionLimits: { maxCommandCount: LIMIT, maxLoopIterations: LIMIT, maxAwkIterations: LIMIT, maxSedIterations: LIMIT, maxJqIterations: LIMIT, maxOutputSize: 16 * 1024 * 1024 },
   // sqlite3 needs WebAssembly, which does not exist on the phone: leave it out, so it is honestly "not found".
   commands: getCommandNames().filter((n) => n !== 'sqlite3') as CommandName[],
   fetch: curlFetch,
-  customCommands: [guardedGit, ...networkCommands(askApp)],
+  customCommands: [guardedGit, ...networkCommands(askApp), nodeCommand({ runnerPath: __ycPath('dist/ios-shell/node-runner.js'), roots: mounted, homes, env: SHELL_ENV })],
 });
 
 // A command cut short by one of the shell's own limits already ends with exit 126 and a line naming the limit, but that

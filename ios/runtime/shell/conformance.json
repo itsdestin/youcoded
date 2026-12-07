@@ -93,7 +93,7 @@
  {
   "cmd": "npm install; echo rc=$?",
   "out": "rc=127\n",
-  "errRe": "npm is not available on this iPhone"
+  "errRe": "npm is not available on this iPhone: packages cannot be installed"
  },
  {
   "cmd": "sudo ls; echo rc=$?",
@@ -101,11 +101,11 @@
   "errRe": "cannot be used here"
  },
  {
-  "cmd": "command -v python python3 node npm npx pip sqlite3 sudo js-exec; echo rc=$?",
+  "cmd": "command -v python python3 npm npx pip sqlite3 sudo js-exec; echo rc=$?",
   "out": "rc=1\n"
  },
  {
-  "cmd": "which node || echo none; which sqlite3 || echo none",
+  "cmd": "which npm || echo none; which sqlite3 || echo none",
   "out": "none\nnone\n"
  },
  {
@@ -228,5 +228,63 @@
  {
   "cmd": "which netscan arp ping nslookup dig host ifconfig ip nc | wc -l",
   "outRe": "^\\s*9"
+ },
+ {
+  "cmd": "which node",
+  "outRe": "node"
+ },
+ {
+  "cmd": "node -p '6*7'",
+  "out": "42\n"
+ },
+ {
+  "cmd": "echo 'console.log(\"from a file\", process.argv[2])' > t.js; node t.js arg1",
+  "out": "from a file arg1\n"
+ },
+ {
+  "cmd": "mkdir -p d && cd d && node -e 'require(\"fs\").writeFileSync(\"rel.txt\",\"h\u00e9llo\"); console.log(process.cwd().endsWith(\"/d\"))' && cat rel.txt",
+  "out": "true\nh\u00e9llo"
+ },
+ {
+  "cmd": "printf 'a\\nb\\nc\\n' | node -e 'console.log(require(\"fs\").readFileSync(0,\"utf8\").trim().split(\"\\n\").length)'",
+  "out": "3\n"
+ },
+ {
+  "cmd": "echo '{\"n\":2}' | node -e 'let s=\"\";process.stdin.on(\"data\",d=>s+=d).on(\"end\",()=>console.log(JSON.parse(s).n+1))'",
+  "out": "3\n"
+ },
+ {
+  "cmd": "echo 'import os from \"node:os\"; console.log(typeof os.cpus, typeof fetch)' > m.mjs; node m.mjs",
+  "out": "function function\n"
+ },
+ {
+  "cmd": "node -e 'process.exit(7)'; echo rc=$?",
+  "out": "rc=7\n"
+ },
+ {
+  "cmd": "node -e 'throw new Error(\"boom\")'; echo rc=$?",
+  "out": "rc=1\n",
+  "errRe": "Error: boom"
+ },
+ {
+  "cmd": "node -e 'try{require(\"fs\").readFileSync(\"/etc/hosts\")}catch(e){console.log(e.code)}'",
+  "out": "ENOENT\n"
+ },
+ {
+  "cmd": "node -e 'try{require(\"fs\").readFileSync(process.env.HOME+\"/work/.netrc\")}catch(e){console.log(e.code)}'",
+  "out": "ENOENT\n"
+ },
+ {
+  "cmd": "node -e 'console.log(Object.keys(process.env).sort().join(\",\"))'",
+  "out": "HOME,LANG,NO_COLOR,PATH,SHELL,TMPDIR,USER\n"
+ },
+ {
+  "cmd": "node nope.js; echo rc=$?",
+  "out": "rc=1\n",
+  "errRe": "cannot find the file nope.js"
+ },
+ {
+  "cmd": "node -e 'console.log(require(\"zlib\").gunzipSync(require(\"zlib\").gzipSync(\"zip ok\")).toString(), require(\"crypto\").createHash(\"sha256\").update(\"a\").digest(\"hex\").slice(0,8))'",
+  "out": "zip ok ca978112\n"
  }
 ]

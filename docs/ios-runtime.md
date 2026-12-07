@@ -115,7 +115,12 @@ git line. `github-client.ts` no longer tries to run `gh` where no program can ru
   fall back to knocking on common ports and say so. Never available: hardware (MAC) addresses, the routing table.
 - git index guard: a repository whose index is not version 2, or is a split index, is refused (`git -C` included) — just-git
   misreads those and wrote a silent bad commit in testing.
-- Absent: Python, Node, `npm`/`pip`, `sudo`, compilers, installers, `sqlite3` (needs WebAssembly), zip/unzip, output that
+- `node` (`node-command.ts` + `node-runner.ts`, 2026-12-07): `node FILE`, `-e`, `-p`, piped code. The script runs on its own
+  thread of the app's Node (built as `dist/ios-shell/node-runner.js`, with the phone's fills in front). Differences from a
+  computer: `fs` is wrapped so relative paths use the shell's folder (a thread cannot change its working folder) and only
+  Documents/temp are reachable, never a credential file (friction, not a sandbox); piped input is handed over as data, not as
+  the thread's input stream (unread input keeps such a thread alive for ever); memory ceiling 512 MB; built-in modules only.
+- Absent: Python, `npm`/`pip`, `sudo`, compilers, installers, `sqlite3` (needs WebAssembly), zip/unzip, output that
   streams while running. Stubs are NOT registered, so `which`/`command -v`/`type` say "absent"; when a command ends with
   "command not found" for one of the known names, that line is replaced by a sentence saying what to use instead.
 - Not yet: the git panel, sync, plugins that need to start a program.
