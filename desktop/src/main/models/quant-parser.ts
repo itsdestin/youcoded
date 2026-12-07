@@ -71,7 +71,20 @@ const NAME_RE = /^(.+?)[-.](UD-)?((?:(?:BF16|F16|F32)-)?(?:(?:I?Q\d+_[A-Z0-9_]+)
 // quant, `Model-mtp.Q8_0.gguf` and `Model.mtp.Q8_0.gguf` parsed as offerable
 // quants. `mtp` between any two separators (or at an end) is a draft model;
 // a name merely containing the letters (`…smtp…`) is not.
-const AUX_BASENAME_RE = /(^|[-_.])(mmproj|mtp(?=[-_.]|$))/i;
+//
+// WHY the other drafter names (2026-12-07, card 334): MTP is one family of
+// speculative-decode helper, and publishers now ship several more beside the
+// main weights — `dspark-` (DeepSeek, unsloth, openbmb, prism-ml), `dflash-` /
+// `DFlash2` (ggml-org's own Qwen and Nemotron repos), `eagle3-` (ggml-org's
+// gpt-oss repos) and plain `-draft-`. None loads as a chat model on its own.
+// Let through, they were offered as the repo's Q8_0/BF16 at a tenth of the real
+// size ("8.9 GB · Runs fast" beside a 501.7 GB model on unsloth/DeepSeek-V4.1-
+// Flash), and — because quants are keyed by their quant name alone — a drafter
+// sharing the real model's quant name made the REAL one vanish as a "broken
+// split set" (unsloth/Inkling-2-Mini Q8_0). Swept over 480 popular GGUF repos:
+// every name these tokens match is a helper file, none is a model. Same
+// whole-token rule as `mtp`, so `smtp`, `drafty` or `eaglet` stay models.
+const AUX_BASENAME_RE = /(^|[-_.])(mmproj|(?:mtp|draft|drafter|dspark\d*|dflash\d*|eagle\d*)(?=[-_.]|$))/i;
 
 export function parseGgufName(fileName: string): ParsedGgufName | null {
   const base = fileName.split('/').pop() ?? fileName; // callers may pass repo-relative paths

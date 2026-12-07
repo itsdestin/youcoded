@@ -300,3 +300,40 @@ describe('MTP drafts are rejected whatever the separator', () => {
     expect(parseGgufName('model-mtpx-Q4_K_M.gguf')?.quant).toBe('Q4_K_M');
   });
 });
+
+// Other speculative-decode helpers ship beside the main weights under their own
+// names. Real file names from Hugging Face repos.
+describe('drafter helper files are never offered as a version of the model', () => {
+  it.each([
+    'dspark-DeepSeek-V4.1-Flash-1017-Q8_0.gguf',
+    'dspark/dspark-DeepSeek-V4.1-Flash-1017-BF16.gguf',
+    'Bonsai-27B-dspark-Q4_1.gguf',
+    'dflash-Qwen3.8-27B-Q4_0.gguf',
+    'DFlash2/GLM-5.3-Flash-DFlash2-Q4_K_M.gguf',
+    'eagle3-gpt-oss-120b-Q8_0.gguf',
+    'Qwen3.8-27B-Uncensored-draft-Q4_0.gguf',
+  ])('%s', (name) => {
+    expect(parseGgufName(name)).toBeNull();
+  });
+  it('a name that merely contains those letters is still a model', () => {
+    expect(parseGgufName('drafty-7b-Q4_K_M.gguf')?.quant).toBe('Q4_K_M');
+    expect(parseGgufName('eaglet-3b-Q8_0.gguf')?.quant).toBe('Q8_0');
+  });
+  it('a drafter sharing the real model\'s quant name no longer hides the real one', () => {
+    const opts = groupQuantOptions([
+      { path: 'Inkling-2-Mini-Q8_0.gguf', size: 30e9, sha256: null },
+      { path: 'dspark-Inkling-2-Mini-Q8_0.gguf', size: 0.5e9, sha256: null },
+    ]);
+    expect(opts.map((o) => [o.quant, o.files])).toEqual([['Q8_0', ['Inkling-2-Mini-Q8_0.gguf']]]);
+  });
+  it('the DeepSeek repo lists only the real model\'s versions', () => {
+    const opts = groupQuantOptions([
+      { path: 'UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00001-of-00002.gguf', size: 250e9, sha256: null },
+      { path: 'UD-Q4_K_XL/DeepSeek-V4.1-Flash-1017-UD-Q4_K_XL-00002-of-00002.gguf', size: 250e9, sha256: null },
+      { path: 'dspark-DeepSeek-V4.1-Flash-1017-Q8_0.gguf', size: 8e9, sha256: null },
+      { path: 'dspark/dspark-DeepSeek-V4.1-Flash-1017-BF16.gguf', size: 8.5e9, sha256: null },
+      { path: 'mmproj-F16.gguf', size: 1e9, sha256: null },
+    ]);
+    expect(opts.map((o) => o.quant)).toEqual(['UD-Q4_K_XL']);
+  });
+});
