@@ -63,7 +63,7 @@ const ACTIONS_H = 74;
  *  size, so Dialog.css draws the same tapered line under it): the Title heading at left, the ✕ at
  *  right. D-2 round 5 (Destin: "is this header styling/font/etc consistent with other menus?").
  *  Search and New session no longer sit under it: they float over the foot of the list (below). */
-export function ScreenMenuTop({ onClose, onNew }: { onClose: () => void; onNew?: () => void }) {
+export function ScreenMenuTop({ onClose, onNew, formOpen = false }: { onClose: () => void; onNew?: () => void; formOpen?: boolean }) {
   const q = useScreenMenuQuery();
   const t = useSyncExternalStore(subscribeTitle, () => title, () => HOME_TITLE);
   const ref = useRef<HTMLDivElement>(null);
@@ -90,10 +90,13 @@ export function ScreenMenuTop({ onClose, onNew }: { onClose: () => void; onNew?:
           and fade only in the list's own edge fade, which ends at the line above the tiles. Both are
           New session's normal height (30px); the search box's text stays 16px on phones (globals.css:
           smaller makes iOS zoom the page on focus), so its padding gives way instead. */}
-      <div className="relative z-10 shrink-0 px-4 pt-2 flex flex-col gap-1.5" style={{ order: 1, marginTop: -ACTIONS_H, height: ACTIONS_H }}>
+      {/* WHY hidden while the form is open (Destin, 2026-12-07: "when i have pressed new session and
+          the new session menu is open, the button and search should not be visible"): they act on the
+          list, which the form has replaced, and they floated over the form's own fields. */}
+      {!formOpen && <div className="relative z-10 shrink-0 px-4 pt-2 flex flex-col gap-1.5" style={{ order: 1, marginTop: -ACTIONS_H, height: ACTIONS_H }}>
         <TextInput type="search" value={q} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats" aria-label="Search chats" className="w-full h-7.5 py-0" />
         <Button variant="primary" size="md" className="w-full h-7.5" onClick={onNew}>+ New session</Button>
-      </div>
+      </div>}
     </>
   );
 }

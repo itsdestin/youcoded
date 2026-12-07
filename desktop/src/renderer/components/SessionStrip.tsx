@@ -2349,7 +2349,7 @@ export default function SessionStrip({
         >
           <ScreenMark name="chat/sessions" />
           {shiftNavActive.current && <ScreenMark name="chat/switcher" />}
-          {phone && <ScreenMenuTop onClose={() => setMenuOpen(false)} onNew={openNewForm} />}
+          {phone && <ScreenMenuTop onClose={() => setMenuOpen(false)} onNew={openNewForm} formOpen={showNewForm} />}
           {/* Android only ever has one window, so the "in this window" scoping label is meaningless there */}
           {sessions.length > 0 && (!isAndroid() || phone) && (
             <>
@@ -2792,8 +2792,10 @@ export default function SessionStrip({
           {!phone /* phone menu: its tapered line is drawn above the tiles */ && <div className="border-t border-edge" />}
 
           {showNewForm ? (
+            // WHY not flex-1 on the phone: sharing the height with the list left the form floating
+            // mid-screen over an empty gap. Its own height puts it where New session was, above the tiles.
             <div
-              className="scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none p-3 flex-1 flex flex-col gap-2 rounded-b-lg"
+              className={`scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none p-3 ${phone ? 'flex-none' : 'flex-1'} flex flex-col gap-2 rounded-b-lg`}
               style={{ maxHeight: 'var(--session-menu-available-height)' }}
             >
               {/* WHY: The creation form is another long list inside the capped
