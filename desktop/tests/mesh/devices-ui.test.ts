@@ -491,7 +491,7 @@ describe('failure words', () => {
   });
 });
 
-describe('one tap each: no device unlock anywhere (owner decision 2026-12-06)', () => {
+describe('one tap each: no device unlock anywhere', () => {
   it('a lone device joins with nothing but the typed code and the matching number: no confirmation call exists, and the host\'s one yes finishes it', async () => {
     const A = await first();
     const B = await mk('Bravo');
