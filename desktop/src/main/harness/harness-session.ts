@@ -25,7 +25,14 @@ import { EventEmitter } from 'events';
 import { createHash, randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { streamText, tool, zodSchema, jsonSchema, type LanguageModel, type ModelMessage } from 'ai';
+import type { LanguageModel, ModelMessage } from 'ai';
+// WHY (launch speed, 2026-12-01): the `ai` package (~80 ms on a PC, more on the phone) used to load
+// at every app start through this file. It now loads the first time a chat turn needs it and is
+// kept. A plain require() (not import()) because the call sites below include synchronous ones.
+type AiSdk = typeof import('ai');
+let aiSdk: AiSdk | undefined;
+// eslint-disable-next-line @typescript-eslint/no-require-imports -- deferred load, see WHY above
+const ai = (): AiSdk => (aiSdk ??= require('ai') as AiSdk);
 import { openAIContinuationBinding, openAIContinuationMessages } from './openai-continuation';
 import {
   AcceptedHistoryCapture,
@@ -1705,7 +1712,7 @@ export class HarnessSession extends EventEmitter {
     const out: Record<string, any> = {};
     for (const t of this.toolByName.values()) {
       // MCP tools carry the server's own JSON Schema; everything else is zod.
-      const schema = t.rawInputSchema ? jsonSchema(t.rawInputSchema as any) : zodSchema(t.inputSchema);
+      const schema = t.rawInputSchema ? ai().jsonSchema(t.rawInputSchema as any) : ai().zodSchema(t.inputSchema);
       // descriptionFor lets a tool vary its wording by capability (Read + vision).
       // Simplified presentation still wins for small local models — shortDescription
       // stays the schema-size escape hatch.
@@ -1718,7 +1725,7 @@ export class HarnessSession extends EventEmitter {
       // at short-text length; only falls through to the static text/full when a
       // tool doesn't define one (or the model has no vision).
       const shortDesc = t.shortDescriptionFor?.({ supportsVision: this.profile.supportsVision }) ?? t.shortDescription ?? full;
-      out[t.name] = tool({ description: simplified ? shortDesc : full, inputSchema: schema });
+      out[t.name] = ai().tool({ description: simplified ? shortDesc : full, inputSchema: schema });
     }
     this.activeSizingTools = out;
     return out;
@@ -2209,7 +2216,7 @@ export class HarnessSession extends EventEmitter {
       const prefix = [...this.history];
       const tools = this.buildAiTools();
       const messages = adaptForWire(prefix, { nativeImageToolResults: this.profile.nativeImageToolResults, supportsVision: this.profile.supportsVision });
-      const result = streamText({ model, system: this.systemText, messages: encodeImagesForWire([...messages, { role: 'user', content: '.' }]),
+      const result = ai().streamText({ model, system: this.systemText, messages: encodeImagesForWire([...messages, { role: 'user', content: '.' }]),
         ...(Object.keys(tools).length > 0 ? { tools } : {}), maxOutputTokens: 1, abortSignal: signal, onError: () => { /* thrown below */ } });
       for await (const part of result.fullStream as AsyncIterable<any>) if (part.type === 'error') throw part.error;
       return { prefix, modelId: binding.modelId, promptTokens: messagesTokens(messages) + Math.ceil(this.systemText.length / APPROX_CHARS_PER_TOKEN) };
@@ -2495,7 +2502,7 @@ export class HarnessSession extends EventEmitter {
     // a tool call impossible (no retry ladder); Anthropic's SDK drops the tools
     // on 'none', so there this is simply the plain 1x request it always was —
     // and prompt-cache.ts gives a summary no cache marker for exactly that reason.
-    const streamArgs: Parameters<typeof streamText>[0] = {
+    const streamArgs: Parameters<AiSdk['streamText']>[0] = {
       model,
       system: this.systemText,
       messages: [...adaptForWire(bounded, { nativeImageToolResults: this.profile.nativeImageToolResults, supportsVision: this.profile.supportsVision }), { role: 'user', content: instruction } as ModelMessage],
@@ -2504,7 +2511,7 @@ export class HarnessSession extends EventEmitter {
       abortSignal: this.abort!.signal,
     };
     if (Object.keys(aiTools).length > 0) streamArgs.tools = aiTools;
-    const result = withChatGptRequest(this.opts.sessionId, 'summary', () => streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages as ModelMessage[]) }));  // WHY: same once-per-image base64 as the chat request
+    const result = withChatGptRequest(this.opts.sessionId, 'summary', () => ai().streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages as ModelMessage[]) }));  // WHY: same once-per-image base64 as the chat request
 
     // Read fullStream so reasoning counts as activity and the final output is
     // accepted only when the provider reports a normal stop. Race every read
@@ -3695,7 +3702,7 @@ export class HarnessSession extends EventEmitter {
       ? { history: [...this.history], revision: this.capture.revision,
           identity: this.requestSizingIdentity(), fixedCost: this.requestFixedCost() }
       : undefined;
-    const result = streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages) });  // WHY: base64 once per image, not per step in the SDK; streamArgs.messages stays Buffers for the anchor/token checks
+    const result = ai().streamText({ ...streamArgs, messages: encodeImagesForWire(streamArgs.messages) });  // WHY: base64 once per image, not per step in the SDK; streamArgs.messages stays Buffers for the anchor/token checks
 
     let assistantText = '';
     let outputChars = 0;

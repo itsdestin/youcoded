@@ -8,6 +8,9 @@ import './bootstrap/terminal-bridge';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { applyCloseChoices } from './state/close-prompt-writes';
 import { announceSwitch, announceNoSession, noteSwitchIntent } from './state/switch-marks';
+import { getUnseenFailureIds, markChatClosed, markChatsOpen, markFailureSeen, noticeViewerFor, setNoticeViewer, subscribeUnseenFailures } from './state/chat-notice-store';
+import { raiseNotice, raiseCommandNotHere, OPEN_MARKETPLACE_EVENT } from './state/raise-notice';
+import { HANDOFF_TAKEOVER_FAILED, LIVE_HANDOFF_UNAVAILABLE, SKILL_CANT_START_NATIVE } from './utils/notice-words';
 import { sendClaudeCommand, stopClaudeTurn } from './state/claude-control';
 import { createConversationQueueActions } from './state/conversation-queue-actions';
 import { SessionTerminal } from './components/SessionTerminal';
@@ -70,19 +73,19 @@ import { buildUsageSnapshot, pruneExpiredUsage, type SubscriptionUsage } from '.
 import { invalidateProviderTypeCache, resolveProviderType, useModelProviderType } from './hooks/use-provider-type';
 import { sendBlock, canPtySend } from './state/pty-input-gate';
 import { useBlockedSend } from './hooks/useBlockedSend';
-import type { ToastAction } from './components/ui/Toast';
 import { buildOutgoingMessage } from './components/outgoing-message';
 import type { SyncWarning } from '../main/sync-state';
 import { latestUnresolvedError, type SyncStatusData } from './components/sync-dot-state';
 import { usePromptDetector } from './hooks/usePromptDetector';
 import { markBootReady } from './boot-ready';
+import { decideFirstRun } from './state/first-run-launch';
 import { useVisualViewport } from './hooks/useVisualViewport';
 import { usePresence } from './hooks/usePresence';
 import { usePartyGame } from './hooks/usePartyGame';
 import { useChessGame } from './hooks/useChessGame';
 import { useRemoteAttentionSync } from './hooks/useRemoteAttentionSync';
 import { useSubmitConfirmation } from './hooks/useSubmitConfirmation';
-import { useSessionAttention, mergePeerSessionStatuses, mergeSummaryStatuses } from './hooks/useSessionAttention';
+import { useSessionAttention, mergePeerSessionStatuses, mergeSummaryStatuses, withFailureDots } from './hooks/useSessionAttention';
 import { useAttentionSummary } from './hooks/useAttentionSummary';
 import { useSessionSummaries } from './hooks/useSessionSummaries';
 import { useAttentionSound } from './hooks/useAttentionSound';
@@ -116,7 +119,7 @@ import { useSessionTasks } from './hooks/useSessionTasks';
 import { MarketplaceProvider } from './state/marketplace-context';
 import ThemeShareSheet from './components/ThemeShareSheet';
 import ShareSheet from './components/ShareSheet';
-import { PageCreateDialog, usePageCreate } from './components/pages/PageCreateDialog';
+import { PageCreateDialog, usePageCreate, THEME_NEW_CHAT } from './components/pages/PageCreateDialog';
 import { setGlobalShortcutsBlocked } from './utils/shortcut-gate';
 
 import type { SkillEntry, PermissionMode, AttentionState, CommandEntry, SessionProvider, PastSession } from '../shared/types';
@@ -130,7 +133,12 @@ import { getCapabilities, getPlatform, isRemoteMode, onConnectionModeChange } fr
 import { phoneTerminalLayout } from './device';
 import { deferredScreen } from './components/deferred-screen';
 import { markScreensReady, useScreensReady } from './state/screens-ready';
-import { APP_NOTICE_EVENT, type AppNoticeDetail } from './utils/announce';
+import { announce } from './utils/announce';
+import FloatingNotices from './components/FloatingNotices';
+import { showRoutineToast } from './state/floating-notices';
+import type { ScreenNoticeData } from './components/ScreenNotice';
+import { modelSwitchFailed, modelSwitchFailedAgain } from './utils/notice-words';
+import { BugReportPopup } from './components/development/BugReportPopup';
 import { reconcilePending, confirmPending } from './state/pending-action';
 import { usePhoneSessionActions } from './hooks/usePhoneSessionActions';
 import { useTakeoverPrompts } from './hooks/use-takeover-prompts';
@@ -572,6 +580,13 @@ function AppInner() {
     setActiveView('marketplace');
   }, []);
 
+  // A notice's "Browse skills" button (state/raise-notice.ts) has no prop path here, so it asks by event.
+  useEffect(() => {
+    const open = () => openMarketplace('skills');
+    window.addEventListener(OPEN_MARKETPLACE_EVENT, open);
+    return () => window.removeEventListener(OPEN_MARKETPLACE_EVENT, open);
+  }, [openMarketplace]);
+
   // Stable callback so MarketplaceScreen's useEffect doesn't re-fire every
   // render. Prior inline lambda recreated every parent render → the child's
   // effect saw a new dep identity → re-ran → caused a setState-during-render
@@ -643,33 +658,11 @@ function AppInner() {
   // Events from the in-flight turn (before the switch takes effect) use the
   // old model and would cause false "failed to switch" errors.
   const postSwitchTurnReady = useRef(false);
-  // A toast is either a plain message or a message with one action button
-  // (used by the pending-prompt "Send anyway" override). Keeping the string
-  // form means the ~8 plain setToast('…') call sites need no change.
-  //
-  // Change 44: `durationMs` moved ONTO the state because the dismiss timer now
-  // lives in the <Toast> primitive, and the call sites did not all agree — they
-  // ran 3s/4s/6s/8s depending on how much text there was to read. A single
-  // primitive default would have silently cut the 8s handoff-failure messages to
-  // 3s. Omit it for the common 3s case; the primitive supplies that default.
-  type ToastState =
-    | string
-    | { message: string; durationMs?: number; action?: ToastAction; actions?: ToastAction[] };
-  const [toast, setToast] = useState<ToastState | null>(null);
-  // Components with no prop path to this state (the file drawer's Download and
-  // Copy path, the too-big card) announce through a window event — see
-  // utils/announce.ts for why.
-  useEffect(() => {
-    const onNotice = (e: Event) => {
-      const d = (e as CustomEvent<AppNoticeDetail>).detail;
-      if (!d?.message) return;
-      // The action's own click also puts the toast away, like "Send anyway" does.
-      const action = d.action ? { label: d.action.label, onClick: () => { setToast(null); d.action!.onClick(); } } : undefined;
-      setToast(d.durationMs || action ? { message: d.message, durationMs: d.durationMs, action } : d.message);
-    };
-    window.addEventListener(APP_NOTICE_EVENT, onNotice);
-    return () => window.removeEventListener(APP_NOTICE_EVENT, onNotice);
-  }, []);
+  // WHY the toast state moved out of App (waiting-notice T3): there are now two floating slots (quick notices, and notices that stay
+  // until closed), kept in state/floating-notices.ts and drawn by <FloatingNotices>. `setToast` keeps its old name and shapes (a
+  // string, a { message, durationMs, action… } object, or null) so the ~15 call sites here are unchanged; null clears only the
+  // quick slot and never removes a notice that needs you. announce() events are routed by <FloatingNotices> itself.
+  const setToast = showRoutineToast;
   // Plugin off-switch: the toast's "Show" button asks for Your library.
   useEffect(() => {
     const open = () => setActiveView('library');
@@ -679,22 +672,14 @@ function AppInner() {
   // Zoom state + handlers extracted to useZoomControls (tranche 1).
   const { zoomPercent, zoomVisible, handleZoomIn, handleZoomOut, handleZoomReset } = useZoomControls();
 
-  // Check first-run state with a 3-second safety timeout — never hang the app
+  // Setup screen or app? WHY decideFirstRun (2026-11-25): the old 3-second guess opened a slow phone's app with no
+  // account — setup skipped, first message failed. It now waits longer, re-asks, and lets a late "setup needed" win.
   useEffect(() => {
-    let resolved = false;
-    const resolve = (value: boolean) => {
-      if (!resolved) { resolved = true; setIsFirstRun(value); markBootReady(); } // markBootReady: the Android app's loading screen gives way (boot-ready.ts)
-    };
-    const timeout = setTimeout(() => resolve(false), 3000);
-
-    (window as any).claude?.firstRun?.getState?.()
-      .then((state: any) => {
-        clearTimeout(timeout);
-        resolve(!!(state && state.currentStep !== 'COMPLETE'));
-      })
-      .catch(() => { clearTimeout(timeout); resolve(false); });
-
-    return () => clearTimeout(timeout);
+    const fr = (window as any).claude?.firstRun;
+    return decideFirstRun(fr?.getState ? () => fr.getState() : undefined, (needsSetup) => {
+      setIsFirstRun(needsSetup);
+      markBootReady(); // the Android app's loading screen gives way (boot-ready.ts); a second call is harmless
+    });
   }, []);
 
   // The saved new-session defaults. Re-read around Settings, after a remote reconnect, and
@@ -804,7 +789,8 @@ function AppInner() {
 
   // Refused sends and their toast (pending cards, then the live screen).
   const { showBlockedSend, notifyIfPtyBlocked } = useBlockedSend({ chatState: chatStateMapRef,
-    showToast: setToast, openTerminal: (sid) => setViewModes((prev) => new Map(prev).set(sid, 'terminal')) });
+    openTerminal: (sid) => setViewModes((prev) => new Map(prev).set(sid, 'terminal')) });
+    // WHY no floating notice for a chat not on screen (Destin, wording pass): held back waits in the strip of ITS chat.
 
   // Guarded PTY send for command-shaped writes triggered by UI actions
   // (command drawer, skill runs, /sync, /config, /model, Settings sends).
@@ -834,6 +820,12 @@ function AppInner() {
   // declaration order, and this helper is called from several places.
   // Returns true when the result was consumed here, so callers know whether to
   // fall through to their own send path.
+  // "/x isn't available here": the chat's strip for a built-in assistant chat; a plain terminal session has no message box (so no strip),
+  // so there it stays a floating notice — and says its own sentence, since the native-runtime one would be a lie there.
+  const commandNotHere = useCallback((sid: string, command: string) => {
+    if (sessionsRef.current.find((x) => x.id === sid)?.provider === 'shell') setToast(`${command} isn't available in a terminal session — it's a Claude Code command.`);
+    else raiseCommandNotHere(sid, command);
+  }, []);
   const runSlashResult = useCallback((sid: string, result: DispatcherResult): boolean => {
     const provider = sessionsRef.current.find((x) => x.id === sid)?.provider;
     const route = routeSlashResult(provider, result);
@@ -843,8 +835,7 @@ function AppInner() {
           sessionId: sid,
           dispatch,
           compactionOperationId: chatStateMapRef.current.get(sid)?.compactionPending?.id, // WHY: capture before awaiting IPC.
-          // Toast owns its own dismissal.
-          onToast: (msg: string) => setToast(msg),
+          getSession: (id: string) => chatStateMapRef.current.get(id),
         });
         return true;
       case 'pty':
@@ -854,19 +845,17 @@ function AppInner() {
         // Was a silent drop: guardedPtySend refuses for native sessions and its
         // own toast only fires for the pending-interaction case, so a native user
         // choosing this command got no feedback at all (handoff §2.3).
-        setToast(provider === 'shell'
-          // A shell session is a plain terminal — the command would have been
-          // typed into the user's shell, which is not what they asked for. Say
-          // that, rather than the native-runtime sentence, which would be a lie.
-          ? `${route.command} isn't available in a terminal session — it's a Claude Code command.`
-          : `${route.command} isn't available in YouCoded-runtime sessions yet.`);
+        // WHY raiseCommandNotHere: the words go to THIS chat's strip (a shell session has no message box, so there they float).
+        // A shell session is a plain terminal — the command would have been typed into the user's shell, which is not what
+        // they asked for, so it gets its own sentence rather than the native-runtime one, which would be a lie.
+        commandNotHere(sid, route.command);
         return true;
       case 'none':
         return true;
       case 'passthrough':
         return false;
     }
-  }, [guardedPtySend, dispatch]);
+  }, [guardedPtySend, dispatch, commandNotHere]);
 
   // Task 11 (cancel/edit queued messages), rewired for Task 12's docked strip
   // (was UserMessage's Cancel/Edit affordances — now QueuedMessagesStrip's):
@@ -983,6 +972,8 @@ function AppInner() {
   // re-renders only when a triple changes, not on every dispatch (see
   // useSessionAttention). sessionStatuses keeps its old shape for HeaderBar.
   const sessionAttention = useSessionAttention(sessions, viewedSessions, sessionId);
+  // ONE subscription for every chat's failure dot (waiting-notice T2): the set is replaced only when a failure is raised or seen.
+  const unseenFailureIds = useSyncExternalStore(subscribeUnseenFailures, getUnseenFailureIds, getUnseenFailureIds);
   const attentionSummary = useAttentionSummary();
   // WHY (one-core R5-3): a phone watches only the conversation on its screen and a few it looked at lately, so every other
   // conversation's dot (and the attention sound, which reads the dots) comes from the computer's per-session summary, not from events
@@ -1022,8 +1013,12 @@ function AppInner() {
       summaryPerSession: attentionSummary.perSession,
       attentionMap: statusData.attentionMap,
     });
-    return mergeSummaryStatuses({ base: merged, sessionIds: sessions.map((s: any) => s.id), summaries: sessionSummaries, viewedSessions, activeSessionId: sessionId });
-  }, [sessionAttention, attentionSummary, sessions, windowDirectory, statusData.attentionMap, sessionSummaries, viewedSessions, sessionId]);
+    const withSummaries = mergeSummaryStatuses({ base: merged, sessionIds: sessions.map((s: any) => s.id), summaries: sessionSummaries, viewedSessions, activeSessionId: sessionId });
+    // WHY its own step AFTER both merges (review 2, B1): mergeSummaryStatuses hands back its input untouched when `summaries`
+    // is null (always so on the computer's own window), so a dot added before it would be skipped there. A failure the person
+    // has not seen is red whatever the chat's own colour is.
+    return withFailureDots(withSummaries, unseenFailureIds);
+  }, [sessionAttention, attentionSummary, sessions, windowDirectory, statusData.attentionMap, sessionSummaries, viewedSessions, sessionId, unseenFailureIds]);
 
   // Play the 'attention' sound when any session transitions to red (awaiting approval). WHY once per burst on a phone: a reconnect
   // can report many already-waiting sessions at once; see useAttentionSound. The computer's windows are unchanged.
@@ -1146,6 +1141,7 @@ function AppInner() {
   // (Destin, 2026-10-30: "clicking into a session never clears blue status dots in the buddy").
   useEffect(() => {
     const off = window.claude?.buddy?.onSeenInBuddy?.((sid: string) => {
+      markFailureSeen(sid); // looking at it in the buddy clears its red dot too
       setViewedSessions((prev) => {
         if (prev.has(sid)) return prev;
         const next = new Set(prev);
@@ -1373,6 +1369,7 @@ function AppInner() {
       // WHY (R-4): a closed chat's "viewed" mark and a still-pending model switch used to outlive it.
       setViewedSessions((prev) => withoutSession(prev, id));
       setPendingModel((prev) => pendingModelAfterClose(prev, id, openSessionIdRef.current));
+      markChatClosed(id); // WHY: a reused id (resume) must not bring back an old strip notice (review C2), and a late failure for a closed chat is ignored (review F6)
       dispatch({ type: 'SESSION_REMOVE', sessionId: id });
       // WHY: free a closed session's file-pane entries. A resumed native chat reuses
       // its id, but its ChatView remounts and re-lists its files. (Not on ownership-
@@ -2119,6 +2116,7 @@ function AppInner() {
   // Mark session as viewed when the user switches to it
   useEffect(() => {
     if (sessionId) {
+      markFailureSeen(sessionId); // its red failure dot goes when you open the chat (same moment as its blue one)
       setViewedSessions((prev) => {
         if (prev.has(sessionId)) return prev;
         const next = new Set(prev);
@@ -2273,6 +2271,11 @@ function AppInner() {
     return 'sent';
   }, [guardedPtySend, sessions]);
 
+  // The "Try again" on a failed model switch reaches the latest switcher through this (the verify effect below must not re-subscribe for it).
+  const switchModelRef = useRef<typeof switchSessionModel | null>(null);
+  switchModelRef.current = switchSessionModel;
+  const [modelReportOpen, setModelReportOpen] = useState(false);
+
   // Shift+Space cycles model in chat view
   const cycleModelRef = useRef<(() => void) | null>(null);
   const cycleModel = useCallback(() => {
@@ -2356,10 +2359,15 @@ function AppInner() {
         const failures = consecutiveFailures.current + 1;
         consecutiveFailures.current = failures;
         setPendingModel(null);
+        // WHY announce + untilClosed (waiting-notice T2, owner's "needs you" rule): the next message quietly uses the old model, so
+        // this stays until closed, with a button that does the useful thing — Try again, or (a second time) Report bug instead of
+        // telling the person to type a diagnose command.
+        const wanted = pendingModel.charAt(0).toUpperCase() + pendingModel.slice(1);
+        const failedSid = sessionId;
         if (failures >= 2) {
-          setToast({ message: "Model switch failed again. Ask Claude to diagnose with /model, or report a bug.", durationMs: 4000 });
+          announce(modelSwitchFailedAgain(wanted), { action: { label: 'Report bug', onClick: () => setModelReportOpen(true) }, untilClosed: true });
         } else {
-          setToast({ message: "Couldn't switch to " + pendingModel.charAt(0).toUpperCase() + pendingModel.slice(1), durationMs: 4000 });
+          announce(modelSwitchFailed(wanted), { action: { label: 'Try again', onClick: () => { if (failedSid) switchModelRef.current?.(failedSid, pendingModel as ModelAlias); } }, untilClosed: true });
         }
       }
     });
@@ -2506,7 +2514,7 @@ function AppInner() {
         // Was a bare `return`: guardedPtySend refuses for native sessions and
         // toasts only for the pending-interaction case, so a native user clicking
         // a drawer command got nothing at all (handoff §2.3).
-        setToast(`${entry.name} isn't available in YouCoded-runtime sessions yet.`);
+        commandNotHere(sessionId, entry.name);
         return;
       }
       dispatch({
@@ -2569,7 +2577,7 @@ function AppInner() {
         // Native sessions have no PTY. A skill's natural-language prompt has no
         // harness path yet (that is the Skill tool's job, model-invoked), so say
         // so rather than dropping it silently (handoff §2.3).
-        setToast("That skill can't be started from here in a YouCoded-runtime session yet.");
+        raiseNotice(sessionId, 'warn', 'skill-cant-start-native', SKILL_CANT_START_NATIVE);
         return;
       }
       dispatch({
@@ -2704,6 +2712,7 @@ function AppInner() {
     setInitializedSessions((prev) => { if (!prev.has(id)) return prev; const n = new Set(prev); n.delete(id); return n; });
     setViewedSessions((prev) => withoutSession(prev, id)); // WHY (R-4): same two tidy-ups as the session:destroyed handler
     setPendingModel((prev) => pendingModelAfterClose(prev, id, openSessionIdRef.current));
+    markChatClosed(id); // WHY: a reused id (resume) must not bring back an old strip notice (review C2), and a late failure for a closed chat is ignored (review F6)
     dispatch({ type: 'SESSION_REMOVE', sessionId: id });
     // WHY: drop the gone session's file-pane entries too (they were never freed).
     dispatchArtifact({ type: 'SESSION_REMOVED', sessionId: id });
@@ -2724,6 +2733,18 @@ function AppInner() {
     if (pendingRef.current?.close(pendingTab.tabId)) removeSessionLocally(pendingTab.tabId);
   }, [conversationStatus, pendingTab, removeSessionLocally]);
 
+  // Notices raised by the resume list and the chat-moving screen (Destin, waiting-notice deck R-screen): they show ON that screen with
+  // its own buttons, never in whichever chat is open behind it. With neither screen up (a deep link or a card started the resume)
+  // there is no screen to show them on, so they float: a failure stays until closed, the rest time out as they always did.
+  const [resumeNotice, setResumeNotice] = useState<ScreenNoticeData | null>(null);
+  const [handoffNote, setHandoffNote] = useState<{ tabId: string; text: string } | null>(null);
+  const resumeScreenOpenRef = useRef(false);
+  const handleResumeRef = useRef<((...a: any[]) => Promise<boolean>) | null>(null);
+  const raiseResumeNotice = useCallback((text: string, o: { tone?: 'warn' | 'error'; retry?: () => void; stay?: boolean; durationMs?: number } = {}) => {
+    if (resumeScreenOpenRef.current) { setResumeNotice({ text, tone: o.tone, retry: o.retry }); return; }
+    if (o.stay) announce(text, { action: o.retry ? { label: 'Try again', onClick: o.retry } : undefined, untilClosed: true });
+    else showRoutineToast({ message: text, durationMs: o.durationMs });
+  }, []);
   // True only for an acknowledged launch; aborted/failed/stale/model-picker replies keep modal/row UI open.
   const handleResumeSession = useCallback(async (claudeSessionId: string, projectSlug: string, projectPath: string, resumeModel?: string, resumeDangerous?: boolean, launchInNewWindow?: boolean, provider?: string, nativeBinding?: ModelBinding, savedName?: string, recovering = false): Promise<boolean> => {
     const cwd = projectPath;
@@ -2745,7 +2766,7 @@ function AppInner() {
       onHandoff: async () => {
         if (epoch !== sessionEpochRef.current) return; // host changed while consent was pending
         if (!getCapabilities().liveHandoff) { // R4-1: capability (false only on the Android app's own runtime), was a two-flag guess
-          setToast('Live handoff is available from a computer or a remote connection to one.');
+          raiseResumeNotice(LIVE_HANDOFF_UNAVAILABLE, { tone: 'warn' });
           return;
         }
         // WHY: explicit consent opens a read/draft tab immediately; only the
@@ -2754,7 +2775,7 @@ function AppInner() {
         // WHY: only one transfer tab is supported; concurrent recovery must not
         // silently ignore consent or replace a transfer that may hold a draft.
         if (attempt.active) {
-          setToast({ message: 'Finish the current conversation transfer, then try reopening this one again.', durationMs: 8000 });
+          raiseResumeNotice('Finish the current conversation transfer, then try reopening this one again.', { tone: 'warn', durationMs: 8000 });
           return;
         }
         const started = attempt.begin(claudeSessionId, provider === 'native' ? 'native' : 'claude', {
@@ -2783,7 +2804,7 @@ function AppInner() {
         }
         void started;
       },
-      onWarn: (message) => setToast({ message, durationMs: 8000 }),
+      onWarn: (message) => raiseResumeNotice(message, { tone: 'warn', durationMs: 8000 }), // handoff-unconfirmed
       // WHY: creation and its claim are one backend operation, shared with remote.
       open: () => epoch === sessionEpochRef.current ? window.claude.session.create(args) : Promise.reject(new Error('Stale session request')),
     }).then((info) => {
@@ -2794,7 +2815,10 @@ function AppInner() {
       return info;
     }).catch(() => {
       if (epoch !== sessionEpochRef.current) return null;
-      setToast({ message: "Couldn't resume this conversation.", durationMs: 6000 });
+      // WHY stays + Try again (deck row resume-failed): a failed resume is something to act on, so it stays until closed, and
+      // Try again runs the very same resume again (same conversation, model, window and name).
+      raiseResumeNotice("Couldn't resume this conversation.", { tone: 'error', stay: true,
+        retry: () => { void handleResumeRef.current?.(claudeSessionId, projectSlug, projectPath, resumeModel, resumeDangerous, launchInNewWindow, provider, nativeBinding, savedName, recovering); } });
       return null;
     });
     if (provider === 'native') {
@@ -2851,7 +2875,8 @@ function AppInner() {
     // pass the locator the page handler can resolve the file from.
     void loadFirstPage(newSession.id, { claudeSessionId, projectSlug });
     return true;
-  }, [askTakeover, loadFirstPage, adoptCreatedSession]);
+  }, [askTakeover, loadFirstPage, adoptCreatedSession, raiseResumeNotice]);
+  handleResumeRef.current = handleResumeSession;
 
   // Cards deep in the chat tree ask for a resume by event — the same
   // deep-component→destination pattern as youcoded:open-library (~:397).
@@ -2899,6 +2924,14 @@ function AppInner() {
   useEffect(() => {
     document.documentElement.dataset.viewMode = currentViewMode;
   }, [currentViewMode]);
+  // Tells the notice store which chat's message area is on screen, so a red failure for any OTHER chat gets its dot in the list
+  // (in terminal view the strip is hidden, so no chat counts as seen).
+  // WHY the cover test (review, panel-covers-chat): a full-screen panel hides the strip, so the chat under it is not "seen".
+  const chatCovered = activeView === 'marketplace' || activeView === 'library' || settingsOpen
+    || artifactState.projectViewOpen || artifactState.pageViewOpen || artifactState.pagesViewOpen;
+  useEffect(() => { setNoticeViewer('main', noticeViewerFor({ viewMode: currentViewMode, sessionId, covered: chatCovered })); }, [currentViewMode, sessionId, chatCovered]);
+  // WHY (review F6): the list of open chats says which ids may show notices again after a close (a resumed chat reuses its id).
+  useEffect(() => { markChatsOpen(sessions.map((s) => s.id)); }, [sessions]);
 
   // SWITCH MARKS (2026-10-05): tell the hitch recorder every time the active session changes, so it can time the switch
   // (state/switch-marks.ts, docs/hitch-recorder.md). WHY a LAYOUT effect: it runs in the same commit that makes the new pane the
@@ -3308,6 +3341,9 @@ function AppInner() {
   const welcomeBackMode = useMemo(() => (welcomeBackIds && welcomeBackIds.length > 0
     ? { ids: welcomeBackIds, onResumeMany: welcomeBackResumeMany, onDone: welcomeBackDone }
     : undefined), [welcomeBackIds, welcomeBackResumeMany, welcomeBackDone]);
+  resumeScreenOpenRef.current = resumeRequested || !!welcomeBackMode;
+  // A notice belongs to the screen it was raised on: closing the list takes it away (the next open starts clean).
+  useEffect(() => { if (!resumeRequested && !welcomeBackMode) setResumeNotice(null); }, [resumeRequested, welcomeBackMode]);
 
   // The in-app quit warning (Welcome back S-dialog, design §4). Main asks
   // when a window that still owns sessions is closed; the answer says whether
@@ -3494,7 +3530,7 @@ function AppInner() {
   const toggleGamePanel = useCallback(() => gameDispatch({ type: 'TOGGLE_PANEL' }), [gameDispatch]);
   const toggleSettings = useCallback(() => setSettingsOpen(prev => !prev), []);
   // Photo-only build: `shoot` opens these screens by name (shoot-app-screens.ts).
-  useAppScreens({ sessionId, setSettingsOpen, setActiveView, setClosePromptFor, openDrawer: handleOpenDrawer, setModelPickerOpen, setPreferencesOpen, setResumeRequested, setOpenTasksPopupOpen, toggleView: handleToggleView, openSessionFiles: (id) => dispatchArtifact({ type: 'DRAWER_OPENED', sessionId: id }), selectSession: handleSelectSession, gamePanelOpen: gameState.panelOpen, toggleGamePanel, openProjects: () => dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' }), openPagesView: () => dispatchArtifact({ type: 'PAGE_VIEW_OPENED' }), openPagesLibrary: () => dispatchArtifact({ type: 'PAGES_VIEW_OPENED' }), createPage: () => setPageCreate({ title: 'Create a page', initialInput: '/page-builder ' }), showTakeover: (phase) => { void askTakeover('Devins laptop', phase); }, openWelcomeForm, showNativeResumeModel: () => { setPendingNativeBinding(null); setPendingNativeResume({ claudeSessionId: 'shoot-native-resume', projectSlug: 'youcoded', projectPath: '/home/destin/youcoded-dev/youcoded' }); }, setQuitPrompt, gateSkip, gateSmallModel, gateFullAuto, setPublishThemeSlug, setShareSkillId, setTourOpen });
+  useAppScreens({ sessionId, setSettingsOpen, setActiveView, setClosePromptFor, openDrawer: handleOpenDrawer, setModelPickerOpen, setPreferencesOpen, setResumeRequested, setOpenTasksPopupOpen, toggleView: handleToggleView, openSessionFiles: (id) => dispatchArtifact({ type: 'DRAWER_OPENED', sessionId: id }), selectSession: handleSelectSession, gamePanelOpen: gameState.panelOpen, toggleGamePanel, openProjects: () => dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' }), openPagesView: () => dispatchArtifact({ type: 'PAGE_VIEW_OPENED' }), openPagesLibrary: () => dispatchArtifact({ type: 'PAGES_VIEW_OPENED' }), createPage: () => setPageCreate({ title: 'Create a page', initialInput: '/page-builder ' }), themeNewChat: () => setPageCreate(THEME_NEW_CHAT), showTakeover: (phase) => { void askTakeover('Devins laptop', phase); }, openWelcomeForm, showNativeResumeModel: () => { setPendingNativeBinding(null); setPendingNativeResume({ claudeSessionId: 'shoot-native-resume', projectSlug: 'youcoded', projectPath: '/home/destin/youcoded-dev/youcoded' }); }, setQuitPrompt, gateSkip, gateSmallModel, gateFullAuto, setPublishThemeSlug, setShareSkillId, setTourOpen, setResumeNotice, setPendingTab, setHandoffNote });
   const openResumeBrowser = useCallback(() => setResumeRequested(true), []);
 
   // Still loading first-run check
@@ -3649,10 +3685,12 @@ function AppInner() {
                     <ErrorBoundary name="Chat"><PendingHandoffView tab={pendingTab} visible={s.id === sessionId}
                       drawerOpen={s.id === sessionId && activeDrawerOpen} expanded={artifactState.drawerExpanded}
                       gamePane={s.id === sessionId ? activeSidePane : null}
-                      onRetry={() => { void pendingRef.current?.retry(s.id); }}
+                      note={handoffNote && handoffNote.tabId === s.id ? handoffNote.text : null}
+                      onRetry={() => { setHandoffNote(null); void pendingRef.current?.retry(s.id); }}
                       onContinue={() => { void pendingRef.current?.continueWithSavedCopy(s.id,
                         (device) => askTakeover(device, 'force'),
-                        () => setToast({ message: "Couldn't take over from your other computer. Close the conversation there, then try again.", durationMs: 8000 })); }} /></ErrorBoundary>
+                        // WHY the screen's own sentence, no button (deck R-screen): this screen already has Try again and Continue.
+                        () => setHandoffNote({ tabId: s.id, text: HANDOFF_TAKEOVER_FAILED })); }} /></ErrorBoundary>
                   ) : <ErrorBoundary name="Chat">
                     <ChatView
                       sessionId={s.id}
@@ -3757,6 +3795,7 @@ function AppInner() {
                   filterStore={drawerFilterStore}
                   onSelect={handleSelectSkill}
                   onSelectCommand={handleSelectCommand}
+                  provider={currentSession?.provider}
                   onClose={handleCloseDrawer}
                   onOpenManager={() => openMarketplace('installed')}
                   onOpenMarketplace={() => openMarketplace()}
@@ -4161,7 +4200,7 @@ function AppInner() {
         // (list entry, view mode, focus) and leave pages so the chat shows.
         // PROJECT_VIEW_CLOSED too: comments' Ask Your Assistant opens this
         // from the Projects screen, and the new chat must be what shows next.
-        onCreated={(info) => { setPageCreate(null); adoptCreatedSession(info); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); }}
+        onCreated={(info) => { if (pageCreate?.closeSettingsOnCreate) setSettingsOpen(false); setPageCreate(null); adoptCreatedSession(info); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); }}
         onManageProjects={() => { setPageCreate(null); dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' }); }}
       />
       {/* The game panel now renders inside the active session's framed-shell
@@ -4182,7 +4221,12 @@ function AppInner() {
         // whose return value was discarded — so that button did NOTHING at all
         // (handoff §2.3). Per Q5 this runs in the CURRENT session.
         onRunCommand={(command) => {
-          if (!sessionId) { setToast('Open a conversation first, then try again.'); return; }
+          if (!sessionId) {
+            // WHY (waiting-notice T5, Destin's R-newchat answer): with no chat open, "Build new theme with Claude" opens the same new-chat
+            // window Pages uses (folder, model), the theme builder waiting in the box. Card #57 (the "Your Assistant" project) will become its default folder.
+            if (command.startsWith('/theme-builder')) { setPageCreate(THEME_NEW_CHAT); return; }
+            setToast('Open a conversation first, then try again.'); return;
+          }
           const result = dispatchSlashCommand({
             raw: command,
             sessionId,
@@ -4197,7 +4241,7 @@ function AppInner() {
           // Claude Code fallback: not a dispatcher command, so hand the raw text
           // to the PTY the way this button always did.
           if (!guardedPtySend(sessionId, `${command} \r`)) {
-            setToast(`${command} isn't available in YouCoded-runtime sessions yet.`);
+            commandNotHere(sessionId, command);
           }
         }}
         hasActiveSession={!!sessionId}
@@ -4252,6 +4296,8 @@ function AppInner() {
           defaultModel={sessionDefaults.model}
           defaultSkipPermissions={sessionDefaults.skipPermissions}
           welcomeBack={welcomeBackMode}
+          notice={resumeNotice}
+          onNoticeDismiss={() => setResumeNotice(null)}
         />
       )}
       <ResumeBrowser
@@ -4261,6 +4307,8 @@ function AppInner() {
         onResume={handleResumeSession}
         defaultModel={sessionDefaults.model}
         defaultSkipPermissions={sessionDefaults.skipPermissions}
+        notice={welcomeBackMode ? null : resumeNotice}
+        onNoticeDismiss={() => setResumeNotice(null)}
       />
       <CloseSessionPrompt
         open={closePromptFor !== null}
@@ -4415,17 +4463,9 @@ function AppInner() {
           calls came out of this file — every one of them was a chance to leak a
           timer past unmount. */}
       <StartupNotices />
-      {toast && (
-        <Toast
-          message={typeof toast === 'string' ? toast : toast.message}
-          durationMs={typeof toast === 'string' ? undefined : toast.durationMs}
-          onDismiss={() => setToast(null)}
-          action={typeof toast !== 'string' && toast.action ? (
-            <Button variant="secondary" size="sm" onClick={toast.action.onClick}>{toast.action.label}</Button>
-          ) : undefined}
-          actions={typeof toast === 'string' ? undefined : toast.actions}
-        />
-      )}
+      <FloatingNotices />
+      {/* "Report bug" on a model switch that failed twice (memoWhileClosed would be overkill: it renders nothing while closed). */}
+      {modelReportOpen && <BugReportPopup open onClose={() => setModelReportOpen(false)} context={{ surface: 'Model switch' }} />}
       {/* Plan 2b Task 9 — conversation-lease takeover dialog (3-state redesign,
           Destin sign-off 2026-07-23). L2 popup via the shared Scrim/OverlayPanel
           primitives (theme-driven scrim/blur/shadow; PITFALLS → Overlays). Plain

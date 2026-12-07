@@ -52,6 +52,39 @@ describe('queue worker transaction calls', () => {
   });
 });
 
+describe('launch gate (phone backend opens its door before its start-up chores finish)', () => {
+  beforeEach(() => { vi.clearAllMocks(); mockWorker.on = vi.fn(captureOn); });
+
+  it('holds the program and its input until the chores settle, then starts it with the pipe name the chores chose', async () => {
+    const manager = new SessionManager();
+    try {
+      let finish!: () => void;
+      manager.setPipeName('pipe-before-relay');
+      manager.setLaunchGate(new Promise<void>((r) => { finish = r; }));
+      const info = manager.createSession({ cwd: tmpDir, name: 'early', skipPermissions: false });
+      await Promise.resolve();
+      expect(mockWorker.send.mock.calls.some(([m]) => m.type === 'spawn')).toBe(false);
+      expect(manager.sendInput(info.id, 'not yet')).toBe(false);
+      manager.setPipeName('pipe-after-relay');
+      finish();
+      await vi.waitFor(() => expect(mockWorker.send.mock.calls.some(([m]) => m.type === 'spawn')).toBe(true));
+      expect(mockWorker.send.mock.calls.find(([m]) => m.type === 'spawn')![0].pipeName).toBe('pipe-after-relay');
+    } finally { manager.destroyAll(); }
+  });
+
+  it('still starts the program when the chores fail, and later sessions start at once', async () => {
+    const manager = new SessionManager();
+    try {
+      const failed = Promise.reject(new Error('chore failed'));
+      manager.setLaunchGate(failed);
+      manager.createSession({ cwd: tmpDir, name: 'after failure', skipPermissions: false });
+      await vi.waitFor(() => expect(mockWorker.send.mock.calls.filter(([m]) => m.type === 'spawn')).toHaveLength(1));
+      manager.createSession({ cwd: tmpDir, name: 'later', skipPermissions: false });
+      expect(mockWorker.send.mock.calls.filter(([m]) => m.type === 'spawn')).toHaveLength(2);
+    } finally { manager.destroyAll(); }
+  });
+});
+
 describe('Claude mod version floor', () => {
   it.each(['2.1.299 (Claude Code)', '2.0.999', '3.0.0', '2.2.0', 'not installed'])('keeps unknown/old family %s on the legacy path', (version) => {
     expect(sessionManagerModule.supportsClaudeControlVersion?.(version)).toBe(false);
@@ -899,6 +932,7 @@ describe('shell sessions', () => {
 
   describe('the command is typed, not run', () => {
     const COMMAND = 'sudo pacman -S rocm-hip-runtime';
+    const COMMAND_FALLBACK_MS = 3000; // SessionManager's private backstop for a shell that never prints
 
     it('writes NOTHING before the PTY has produced output', () => {
       // The rule this pins: a command written at spawn time can be swallowed by
@@ -932,6 +966,22 @@ describe('shell sessions', () => {
       handlers.message({ type: 'data', data: '$ ' });
       handlers.message({ type: 'data', data: 'more' });
       expect(inputMessages()).toHaveLength(1);
+    });
+
+    it('starts its backstop clock when the terminal launches, so a held launch cannot lose the command', async () => {
+      vi.useFakeTimers();
+      try {
+        let open!: () => void;
+        manager.setLaunchGate(new Promise<void>((r) => { open = r; }));
+        manager.createSession({
+          name: 'fish', cwd: tmpDir, skipPermissions: false, provider: 'shell', ...shellGate(), initialCommand: COMMAND,
+        });
+        await vi.advanceTimersByTimeAsync(COMMAND_FALLBACK_MS + 1000);
+        expect(inputMessages()).toEqual([]);
+        open();
+        await vi.advanceTimersByTimeAsync(COMMAND_FALLBACK_MS + 1);
+        expect(inputMessages().map((m: any) => m.data)).toEqual([COMMAND]);
+      } finally { vi.useRealTimers(); }
     });
 
     it('writes nothing when no command was given', () => {

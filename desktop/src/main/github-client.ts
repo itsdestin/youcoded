@@ -89,9 +89,12 @@ function authExpiredError(): Error {
 /** The subset of Electron's safeStorage this module uses. Injectable because
  *  unit tests run outside Electron. `null` forces the plaintext-file fallback. */
 export interface SafeStorageLike {
-  isEncryptionAvailable(): boolean;
-  encryptString(plainText: string): Buffer;
-  decryptString(encrypted: Buffer): string;
+  // WHY may return a promise (2026-11-28): the desktop passes getSecretStorage(), whose Linux wrapper lets a helper process make
+  // the first wallet call. Electron's own calls are synchronous and froze the whole app for 4-8 s (50 s measured on a cold wallet)
+  // when the token was first read at launch. A plain synchronous store (the phone's) still fits: awaiting a value is harmless.
+  isEncryptionAvailable(): boolean | Promise<boolean>;
+  encryptString(plainText: string): Buffer | Promise<Buffer>;
+  decryptString(encrypted: Buffer): string | Promise<string>;
 }
 
 export interface GithubClientOpts {
@@ -180,7 +183,7 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
     try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
   }
 
-  function storedToken(): string | null {
+  async function storedToken(): Promise<string | null> {
     const s = readStored();
     if (!s || typeof s.data !== 'string') return null;
     try {
@@ -188,8 +191,8 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
         // Ciphertext without a working safeStorage (keyring gone, or the file
         // was copied from another machine) is unreadable — treat as no token,
         // never throw: callers fall through to gh / "connect GitHub".
-        if (!opts.safeStorage?.isEncryptionAvailable()) return null;
-        return opts.safeStorage.decryptString(Buffer.from(s.data, 'base64'));
+        if (!opts.safeStorage || !(await opts.safeStorage.isEncryptionAvailable())) return null;
+        return await opts.safeStorage.decryptString(Buffer.from(s.data, 'base64'));
       }
       return Buffer.from(s.data, 'base64').toString('utf8');
     } catch {
@@ -212,7 +215,7 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
 
   async function getToken(): Promise<GithubTokenInfo | null> {
     if (cache && Date.now() - cache.at < TOKEN_CACHE_MS) return cache.value;
-    const app = storedToken();
+    const app = await storedToken();
     const value: GithubTokenInfo | null = app
       ? { token: app, source: 'app' }
       : await ghToken().then((t) => (t ? { token: t, source: 'gh' as const } : null));
@@ -221,9 +224,9 @@ export function createGithubClient(opts: GithubClientOpts): GithubClient {
   }
 
   async function setToken(token: string, login?: string): Promise<{ degraded: boolean }> {
-    const canEncrypt = !!opts.safeStorage?.isEncryptionAvailable();
+    const canEncrypt = !!opts.safeStorage && await opts.safeStorage.isEncryptionAvailable();
     const payload: StoredTokenFile = canEncrypt
-      ? { v: 1, encrypted: true, data: opts.safeStorage!.encryptString(token).toString('base64'), login }
+      ? { v: 1, encrypted: true, data: (await opts.safeStorage!.encryptString(token)).toString('base64'), login }
       : { v: 1, encrypted: false, data: Buffer.from(token, 'utf8').toString('base64'), login };
     fs.mkdirSync(path.dirname(file), { recursive: true });
     // Temp-file + rename (atomic) with 0600 from the first byte — the token
