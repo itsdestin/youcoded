@@ -3,6 +3,7 @@ import { announce } from '../utils/announce';
 import { screenInputBlock } from './pty-input-gate';
 import { raiseNotice } from './raise-notice';
 import { STOP_REFUSED, STOP_UNSURE, commandRefused, commandUnsure } from '../utils/notice-words';
+import { onWatchRefused } from './watch-state';
 
 /**
  * Says, in that chat's strip, how a control action ended when it did not finish cleanly. `raw` is the computer's own text: it goes
@@ -71,4 +72,15 @@ export function stopClaudeTurn(sessionId: string): void {
     return;
   }
   window.claude.session.sendInput(sessionId, '\x1b');
+}
+
+// ---------------------------------------------------------------- Destin, watching deck W-13, 2026-12-07: full parity
+// A stop / retry / continue / "end command" pressed on a chat another device runs has no answer the button waits for, so the main process tells the window when the host did NOT take it.
+// Never a quiet nothing: Stop uses the same two strip sentences as a local stop that was not confirmed; the others a plain "did not take that" (placeholder words until the watching notices deck settles them).
+const WATCH_CONTROL_NOT_TAKEN = 'The device running this chat did not take that. Try again.';
+if (typeof window !== 'undefined') {
+  onWatchRefused((sessionId, refused) => {
+    if (refused.what === 'stop') reportControlTrouble(sessionId, 'Stop', refused.reason === 'no-answer' ? 'unsure' : 'refused');
+    else raiseNotice(sessionId, 'warn', 'watch-control-refused', WATCH_CONTROL_NOT_TAKEN);
+  });
 }

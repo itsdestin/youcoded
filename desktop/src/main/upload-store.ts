@@ -33,7 +33,7 @@ export const MAX_UPLOAD_FOLDER_BYTES = 200 * 1024 * 1024;
 export const UPLOAD_FOLDER_FULL_SENTENCE = 'The computer’s space for attachments is full right now. Try again in a little while, or attach fewer files.';
 
 /** Total size of the regular files directly inside the upload folder. */
-export async function uploadFolderBytes(dir = uploadDir()): Promise<number> {
+async function uploadFolderBytes(dir = uploadDir()): Promise<number> {
   let total = 0;
   for (const name of await fs.promises.readdir(dir).catch(() => [] as string[])) {
     const st = await fs.promises.lstat(path.join(dir, name)).catch(() => null);
@@ -46,7 +46,7 @@ export async function uploadFolderBytes(dir = uploadDir()): Promise<number> {
 const UPLOAD_MAX_AGE_MS = 3600_000;
 
 /** A file name that is safe to use inside the upload folder: no separators, no control characters, bounded. */
-export function sanitizeUploadName(raw: unknown): string {
+function sanitizeUploadName(raw: unknown): string {
   // eslint-disable-next-line no-control-regex
   const cleaned = String(raw || 'upload').replace(/[/\\:*?"<>|\u0000-\u001f]/g, '_').slice(0, 200);
   return cleaned || 'upload';
