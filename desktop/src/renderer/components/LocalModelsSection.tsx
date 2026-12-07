@@ -25,6 +25,7 @@ import { matchesQuery } from '../../shared/text-match';
 import { resolveModelBrand } from './provider-brand';
 import { ProviderIcon } from './ProviderIcon';
 import { useScreenOpen } from '../shoot-mode';
+import { workbenchExternalDriveDesign } from '../workbench-mode';
 import { useGemmaTermsGate } from './GemmaTermsConfirm';
 import { BugReportPopup } from './development/BugReportPopup';
 import type { ReportContext } from './development/ReportDesign';
@@ -124,10 +125,14 @@ const isRecommendedQuant = (quant: string) => RECOMMENDED_QUANTS.has(quant.toUpp
 
 const key = (repo: string, quant: string) => `${repo}::${quant}`;
 
+// Card #333 design stage only: the drawn layouts, loaded on demand inside the workbench (never in the app).
+const ExternalDriveDesign = React.lazy(() => import('../dev/workbench/mockups/ExternalDriveModelsDemo').then((m) => ({ default: m.ExternalDriveDesign })));
+
 export default function LocalModelsSection({ embedded = false }: { embedded?: boolean } = {}) {
   // Gate the ENTIRE section on native support (same pattern as ProvidersSection).
   const supported = window.claude?.native?.supported === true;
   if (!supported) return null;
+  const edm = workbenchExternalDriveDesign();
 
   return (
     <section>
@@ -137,6 +142,11 @@ export default function LocalModelsSection({ embedded = false }: { embedded?: bo
       )}
 
       <div className="space-y-4">
+        {edm ? (
+          <React.Suspense fallback={null}>
+            <ExternalDriveDesign which={edm} engine={<EngineCard showDetails />} browser={<LocalModelBrowser />} />
+          </React.Suspense>
+        ) : (<>
         {/* Engine controls (install / backend / context length). */}
         <EngineCard showDetails />
 
@@ -144,6 +154,7 @@ export default function LocalModelsSection({ embedded = false }: { embedded?: bo
             filters those AND searches Hugging Face as the user types. Replaces
             the old separate Recommended / Installed / Add-from-HF sections. */}
         <LocalModelBrowser />
+        </>)}
 
         {/* Other local apps (Ollama / LM Studio). */}
         <OtherLocalApps />
