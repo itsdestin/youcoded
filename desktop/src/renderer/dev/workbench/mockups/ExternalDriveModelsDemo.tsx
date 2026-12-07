@@ -1,5 +1,5 @@
 import React from 'react';
-import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Callout, Dialog, FoldRow, Pill, SectionLabel, SettingRow } from '../../../components/ui';
+import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Callout, Dialog, FoldRow, Pill, Radio, SectionLabel, Select, SettingRow } from '../../../components/ui';
 import { LocalModelRow } from '../../../components/LocalModelsSection';
 import type { InstalledLocalModel } from '../../../../shared/model-manager-types';
 
@@ -225,9 +225,53 @@ function DeletePopupInPlace() {
  *  where the engine card and the Models card normally sit; null keeps the real one. */
 export function ExternalDriveDesign({ which, engine, browser }: { which: string; engine: React.ReactNode; browser: React.ReactNode }) {
   const models: Record<string, React.ReactNode> = {
-    card: <FoldersCard />, groups: <FoldersAsGroups />, 'per-row': <UnpluggedPerRow />, folded: <UnpluggedFolded />,
+    card: <FoldersCard />, 'card-radio': <FoldersCard2 how="radio" />, 'card-select': <FoldersCard2 how="select" />, groups: <FoldersAsGroups />, 'per-row': <UnpluggedPerRow />, folded: <UnpluggedFolded />,
     'folded-open': <UnpluggedFolded open />, 'in-row': <DeleteInRowInPlace />, popup: <DeletePopupInPlace />,
   };
   if (which === 'advanced') return <>{<FoldersInAdvanced />}{browser}</>;
   return <>{engine}{models[which] ?? browser}</>;
+}
+
+/** Revised card (Destin's marks on the first drawings: "full width" Add folder, "remove download here button").
+ *  Two ways to choose where downloads go without that button: a radio on each folder, or one choice at the foot. */
+function FoldersCard2({ how }: { how: 'radio' | 'select' }) {
+  const Row = ({ f, on }: { f: typeof HOME; on: boolean }) => (
+    <div className={`${CARD_LEVEL_2} px-3 py-2 flex items-center gap-3`}>
+      {how === 'radio' && <Radio checked={on} onChange={() => {}} aria-label={`Download new models to ${f.name}`} />}
+      <div className="min-w-0 flex-1">
+        <p className="text-xs text-fg font-medium flex items-center gap-1.5">
+          <span className="truncate">{f.name}</span>
+          {on && <Pill tone="info">Downloads go here</Pill>}
+        </p>
+        <p className="text-3xs text-fg-muted truncate">{f.path} · {f.count} {f.count === 1 ? 'model' : 'models'}</p>
+      </div>
+      {f !== HOME && <Button variant="secondary" size="sm" className="shrink-0">Remove</Button>}
+    </div>
+  );
+  return (
+    <div className="space-y-3">
+      <div className={`${CARD_LEVEL_1} px-3 py-2.5`}>
+        <p className="text-xs text-fg font-medium mb-2.5">Model folders</p>
+        <div className="space-y-1.5">
+          <Row f={HOME} on />
+          <Row f={DRIVE} on={false} />
+          {how === 'select' && (
+            <div className="flex items-center justify-between gap-3 px-1 pt-1">
+              <span className="text-xs text-fg-2">New downloads go to</span>
+              <Select size="sm" className="w-44" value="home" onChange={() => {}} aria-label="Where new downloads go"
+                options={[{ value: 'home', label: 'This computer' }, { value: 'drive', label: 'SanDisk SSD' }]} />
+            </div>
+          )}
+        </div>
+        <Button variant="secondary" size="sm" className="mt-2.5 w-full">Add folder</Button>
+      </div>
+      <div className={`${CARD_LEVEL_1} px-3 py-2.5`}>
+        <ModelsCardHead />
+        <div className="space-y-2">
+          <SectionLabel>Installed</SectionLabel>
+          {[...HOME_MODELS, ...DRIVE_MODELS].map((m) => <LocalModelRow key={m.id} model={m} onRefresh={noop} />)}
+        </div>
+      </div>
+    </div>
+  );
 }
