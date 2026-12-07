@@ -119,6 +119,8 @@ export class RosterStore {
       }
       this.repairedTailBytes = raw.length - good;
     }
+    // (an empty or absent log means no roster: a store loaded again after its file was put away holds nothing)
+    if (entries.length === 0) this.#v = null;
     if (entries.length > 0) {
       try {
         this.#v = verifyRosterLog(entries, this.#mutual, this.#adopted);

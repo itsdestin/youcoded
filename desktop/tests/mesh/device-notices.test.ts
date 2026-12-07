@@ -85,8 +85,8 @@ describe('who is told about a removed device', () => {
     await until(async () => (await summary(B)).length === 1, 'B hears of the removal');
     expect(await summary(B)).toEqual(['removed:Charlie<-Alpha']);
     expect(await summary(A)).toEqual([]);           // A did it
-    await until(() => C.svc.roster.isRemoved(Buffer.from(idOf(C), 'hex')) || C.svc.status().relayRefusesListedDevice, 'C learns it was removed', 15_000);
-    expect(await summary(C)).toEqual([]);           // the removed device has its own treatment, never this notice
+    await until(() => C.svc.removedHere() || C.svc.status().relayRefusesListedDevice, 'C learns it was removed', 15_000);
+    expect((await C.svc.deviceNotices()).filter((n) => n.kind !== 'removed-here')).toEqual([]);           // the removed device has its own treatment (the one removed-here notice, once it has checked its removal), never the others' notices
   }, 60_000);
 
   it('a device added and removed before another device heard of either is told only that it was removed', async () => {

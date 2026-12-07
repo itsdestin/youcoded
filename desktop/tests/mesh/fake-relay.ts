@@ -16,6 +16,7 @@ import {
   packMessage, unpackMessage,
 } from './relay-consts';
 
+interface Stmt { kind: 'add' | 'remove'; signer: string; target: string; targetKey?: string; entry: string; seen: string[]; at: number; sig: string }
 interface Conn { ws: WebSocket; dev: string | null; room: string; verifier: RelayAuthVerifier; nonceHex: string }
 
 export class FakeRelay {
@@ -34,6 +35,12 @@ export class FakeRelay {
   connects = 0;
   /** Meeting points opened by a member (id -> sockets). */
   readonly meetings = new Map<string, { ticket: string; host: WebSocket | null; guest: WebSocket | null; gens: number }>();
+  /** Every accepted add and remove statement per room, in the order accepted (what the real relay keeps in `rstmts`). */
+  readonly stmts = new Map<string, Stmt[]>();
+  /** Test knob: a hostile relay's made-up chain for a device (hex id): that device is refused as removed with exactly this chain, member or not. */
+  readonly forcedChains = new Map<string, Stmt[]>();
+  /** Test knob: what a refused removed device is told: the true statement, nothing, a forged signature, or a truncated ancestry. */
+  removalMode: 'honest' | 'withhold' | 'forge' | 'forge-add' | 'missing-link' | 'append-newer' | 'removed-signer' | 'too-long' = 'honest';
   /** Test knob: refuse the next N authentications with close 4002 (a device the relay has not been told about yet). */
   failAuth = 0;
   /** Test knob: the host name the relay claims in its challenge (to prove the client refuses a mismatch). */
@@ -51,6 +58,7 @@ export class FakeRelay {
     for (const c of this.conns) if (c.room === room) c.ws.close(4010, 'set erased');
     this.rooms.delete(room);
   }
+  private addStmt(room: string, st: Stmt): void { (this.stmts.get(room) ?? this.stmts.set(room, []).get(room)!).push(st); }
   constructor() {
     this.wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
     this.wss.on('connection', (ws, req) => this.onConnection(ws, req.url ?? '', req.headers.host ?? ''));
@@ -137,7 +145,31 @@ export class FakeRelay {
         if (setIdFor(key).toString('hex') === c.room && deviceIdFor(key).toString('hex') === h.dev) room.roster.set(h.dev, { signKey: key, removed: false });
       }
       const row = room.roster.get(h.dev);
-      if (row?.removed) { this.send(c, { op: 'auth-result', r: 'removed' }); return c.ws.close(CLOSE_DEVICE_REMOVED, 'removed'); }
+      const forced = this.forcedChains.get(h.dev);
+      if (forced) {
+        this.send(c, { op: 'auth-result', r: 'removed', removal: true }, Buffer.from(JSON.stringify({ chain: forced })));
+        return c.ws.close(CLOSE_DEVICE_REMOVED, 'removed');
+      }
+      if (row?.removed) {
+        // as the real relay: only a device that proves its key learns anything, and then only the signed statement of its removal (never anything newer)
+        const proof = c.verifier.verify({ room: Buffer.from(c.room, 'hex'), nonce: Buffer.from(c.nonceHex, 'hex'), dev: Buffer.from(h.dev, 'hex'), sig: Buffer.from(h.sig, 'hex') });
+        if (!proof.ok) return c.ws.close(CLOSE_AUTH_FAILED, 'refused');
+        const all = this.stmts.get(c.room) ?? [];
+        const idx = all.findIndex((x) => x.kind === 'remove' && x.target === h.dev);
+        let chain: Stmt[] = idx >= 0 ? all.slice(0, idx + 1).map((x) => ({ ...x })) : [];
+        const flip = (x: string): string => x.replace(/^./, (y) => (y === '0' ? '1' : '0'));
+        const own = chain.length - 1;
+        if (chain.length && this.removalMode === 'forge') chain[own] = { ...chain[own]!, sig: flip(chain[own]!.sig) };
+        if (chain.length && this.removalMode === 'forge-add') { const i = chain.findIndex((x) => x.kind === 'add'); if (i >= 0) chain[i] = { ...chain[i]!, sig: flip(chain[i]!.sig) }; }
+        if (chain.length && this.removalMode === 'missing-link') chain = chain.filter((x) => !(x.kind === 'add' && x.target === chain[own]!.signer));
+        if (chain.length && this.removalMode === 'append-newer') chain = [...chain, ...all.slice(idx + 1), { kind: 'add', signer: chain[own]!.signer, target: 'ab'.repeat(16), targetKey: 'cd'.repeat(32), entry: 'ef'.repeat(32), seen: ['01'.repeat(32)], at: 1, sig: '00'.repeat(64) }];
+        // a relay that moves the removal of its remover in front of the removal it is shown (the remover looks already removed)
+        if (chain.length && this.removalMode === 'removed-signer') { const later = all.slice(idx + 1).find((x) => x.kind === 'remove' && x.target === chain[own]!.signer); if (later) chain = [...chain.slice(0, own), later, chain[own]!]; }
+        if (chain.length && this.removalMode === 'too-long') chain = [...chain, ...Array.from({ length: 70 }, () => ({ ...chain[own]! }))];
+        const removal: { chain: Stmt[] } | undefined = chain.length && this.removalMode !== 'withhold' ? { chain } : undefined;
+        this.send(c, { op: 'auth-result', r: 'removed', ...(removal ? { removal: true } : {}) }, removal ? Buffer.from(JSON.stringify(removal)) : undefined);
+        return c.ws.close(CLOSE_DEVICE_REMOVED, 'removed');
+      }
       const v = c.verifier.verify({ room: Buffer.from(c.room, 'hex'), nonce: Buffer.from(c.nonceHex, 'hex'), dev: Buffer.from(h.dev, 'hex'), sig: Buffer.from(h.sig, 'hex') });
       if (!v.ok) return c.ws.close(CLOSE_AUTH_FAILED, 'refused');
       c.dev = h.dev;
@@ -221,12 +253,14 @@ export class FakeRelay {
           if (had) return this.send(c, { op: 'refused', ...id, reason: had.removed ? 'banned' : 'already-member' });
           room.roster.set(h.target, { signKey: key, removed: false });
           room.intro.set(h.target, h.entry);
+          this.addStmt(c.room, { kind: 'add', signer: h.signer, target: h.target, targetKey: h.targetKey, entry: h.entry, seen: h.seen, at: h.at, sig: h.sig });
           accept();
           return this.send(c, { op: 'ok', ...id, dev: h.target });
         }
         const t = room.roster.get(h.target);
         if (!t || t.removed) return this.send(c, { op: 'refused', ...id, reason: 'not-found' });
         t.removed = true;
+        this.addStmt(c.room, { kind: 'remove', signer: h.signer, target: h.target, entry: h.entry, seen: h.seen, at: h.at, sig: h.sig });
         accept();
         for (const o of this.conns) if (o.dev === h.target) o.ws.close(CLOSE_DEVICE_REMOVED, 'device removed');
         return this.send(c, { op: 'ok', ...id });

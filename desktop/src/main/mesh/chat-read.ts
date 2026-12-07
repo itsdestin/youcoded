@@ -120,6 +120,10 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
         if (hh && typeof hh.hash === 'string') (claimHeads.get(dev) ?? claimHeads.set(dev, []).get(dev)!).push({ lines: hh.lines, hash: hh.hash });
       }
       const absorbedWriters = new Set([...hostEntriesBy].filter(([, v]) => v.length > 0 && v.every(Boolean)).map(([k]) => k));
+      // WHY a REMOVED device's copy is checked like an absorbed one (a removed device that is paired again brings the same chat under its new identity): it is hidden only when this device's own lines prove
+      // another copy that stands holds every counted line of it (confirmedAbsorbed), so an identical copy is listed once and one with lines of its own stays listed as a second version
+      const writerRemoved = (w: string): boolean => typeof d.roster.isRemoved === 'function' && d.roster.isRemoved(Buffer.from(w, 'hex'));
+      for (const x of list) if (writerRemoved(x.v.writer)) absorbedWriters.add(x.v.writer);
       if (absorbedWriters.size > 0) {
         // the copies that stand (their device was not absorbed) are never hidden and are what an absorbed copy is checked against; the decision's host first
         const standing = list.filter((x) => !absorbedWriters.has(x.v.writer) && x.held).sort((a, b) => Number(b.v.writer === dec0.control.host) - Number(a.v.writer === dec0.control.host) || b.v.lines - a.v.lines);
@@ -127,7 +131,7 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
         for (const x of list) {
           if (!absorbedWriters.has(x.v.writer) || !x.held) continue;
           const h = x.held;
-          if (await confirmedAbsorbed(d.store, d.confirmed, chatId, { wire: x.v.version, local: h.local, hash: h.hash, lines: x.v.lines, evicted: h.evicted, claims: claimHeads.get(x.v.writer) ?? [] }, standing.map((w) => ({ wire: w.v.version, local: (w.held as { local: Buffer }).local, evicted: (w.held as { evicted: boolean }).evicted })))) hidden.add(x.v.version);
+          if (await confirmedAbsorbed(d.store, d.confirmed, chatId, { wire: x.v.version, local: h.local, hash: h.hash, lines: x.v.lines, evicted: h.evicted, claims: claimHeads.get(x.v.writer) ?? [], byContentOnly: writerRemoved(x.v.writer) && !(claimHeads.get(x.v.writer) ?? []).some((c) => c.lines === x.v.lines && c.hash === h.hash) }, standing.map((w) => ({ wire: w.v.version, local: (w.held as { local: Buffer }).local, evicted: (w.held as { evicted: boolean }).evicted })))) hidden.add(x.v.version);
         }
         if (hidden.size > 0) list = list.filter((x) => !hidden.has(x.v.version));
       }
@@ -185,9 +189,9 @@ const hexOf = (b: Uint8Array): string => Buffer.from(b).toString('hex');
  *  (b) that copy's combine chain value at x's counted length equals x's own, both computed here from the lines (so every counted line of x is in that copy, in order).
  * A comparison that succeeds is recorded. Anything that cannot be read in full here (evicted, with no standing record) or does not match: not confirmed, the copy is listed.
  */
-async function confirmedAbsorbed(store: ChatStore, confirmed: ConfirmedPairs | undefined, chatId: string, x: CheckKey & { wire: string; local: Buffer; evicted: boolean; claims: CheckKey[] }, winners: Array<{ wire: string; local: Buffer; evicted: boolean }>): Promise<boolean> {
+async function confirmedAbsorbed(store: ChatStore, confirmed: ConfirmedPairs | undefined, chatId: string, x: CheckKey & { wire: string; local: Buffer; evicted: boolean; claims: CheckKey[]; /** a removed device's copy: no verdict is about it, so only the content comparison (a) and (b) decides */ byContentOnly?: boolean }, winners: Array<{ wire: string; local: Buffer; evicted: boolean }>): Promise<boolean> {
   // (c) the claim was about THIS generation, at exactly its present length (the raw head hash already covers every line, so one comparison does both)
-  if (!x.claims.some((c) => c.lines === x.lines && c.hash === x.hash)) return false;
+  if (!x.byContentOnly && !x.claims.some((c) => c.lines === x.lines && c.hash === x.hash)) return false;
   // an earlier local comparison still stands: x's head is as recorded AND the winner still has the same chain value at the compared point (hashAt answers without bodies)
   for (const r of confirmed?.find(x.wire) ?? []) {
     if (r.xLines !== x.lines || r.xHash !== x.hash) continue;

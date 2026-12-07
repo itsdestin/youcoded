@@ -136,7 +136,8 @@ export const W = {
   noticeAdded: (names: string[], by: string) => `${joinNames(names)} ${names.length === 1 ? 'was' : 'were'} added by ${by}.`,
   noticeRemoved: (names: string[], by: string) => `${joinNames(names)} ${names.length === 1 ? 'was' : 'were'} removed by ${by}.`,
 
-  noticeRemovedHere: (by: string) => `This device was removed from your devices by ${by}.`,
+  // (when the device that removed it is not one this device knows, there is no name to give and the sentence stops at "devices")
+  noticeRemovedHere: (by: string) => (by ? `This device was removed from your devices by ${by}.` : 'This device was removed from your devices.'),
 
   loading: 'devices',
   tryAgain: 'Try again',
@@ -154,7 +155,7 @@ export function failureWords(f: MeshFailure): { message: string } | { general: t
     case 'relay-not-ready': return { message: 'This device is offline right now, so it cannot make a code.' };
     case 'joining-another': return { message: 'This device is joining another set, so it cannot add a device at the same time.' };
     case 'hosting-invite': return { message: 'This device is showing a code. Close it before joining another device.' };
-    case 'removed-device': return { message: 'This device was removed from its devices, so it cannot join another set.' };
+    case 'removed-device': return { message: 'The other devices removed this device earlier, so they cannot add it back this way.' };
     case 'bad-code': return { message: 'That is not a full code. It is 19 letters and digits.' };
     case 'wrong-code': return { message: 'The other device did not accept that code. Check it and try again.' };
     case 'code-closed': return { message: 'The other device closed that code. Make a new one there.' };
