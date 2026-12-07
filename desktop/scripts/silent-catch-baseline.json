@@ -348,11 +348,10 @@
     "notePresetInForce": 1,
     "installAndVerify": 1,
     "autoUpdateOnLaunch": 1,
-    "refreshMtpModels": 1,
     "refreshModels": 2,
     "undoSwitch": 1,
     "installedModels": 4,
-    "deleteModel": 2
+    "deleteModel": 1
   },
   "main/engine/engine-supervisor.ts": {
     "tryPid": 1,
@@ -682,7 +681,6 @@
   },
   "main/models/model-manager.ts": {
     "cacheTypes": 1,
-    "freeBytesNear": 1,
     "bytesOnDiskFor": 1,
     "download": 1
   },

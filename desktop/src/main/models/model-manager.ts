@@ -363,7 +363,7 @@ export class ModelManager extends EventEmitter {
     let d = dir;
     for (let i = 0; i < 40; i++) {
       // Async (card #333): the folder may be on a slow external drive, and this is a click path.
-      try { const s = await fs.promises.statfs(d); return s.bavail * s.bsize; } catch { /* try parent */ }
+      try { const s = await fs.promises.statfs(d); return s.bavail * s.bsize; } catch { /* try parent */ } // benign: falls back to the parent folder
       const parent = path.dirname(d);
       if (parent === d) break;
       d = parent;
@@ -379,7 +379,7 @@ export class ModelManager extends EventEmitter {
   private async deviceOf(dir: string): Promise<number | null> {
     let d = dir;
     for (let i = 0; i < 40; i++) {
-      try { return (await fs.promises.stat(d)).dev; } catch { /* try parent */ }
+      try { return (await fs.promises.stat(d)).dev; } catch { /* try parent */ } // benign: falls back to the parent folder
       const parent = path.dirname(d);
       if (parent === d) break;
       d = parent;

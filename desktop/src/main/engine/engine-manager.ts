@@ -1458,7 +1458,7 @@ export class EngineManager extends EventEmitter {
         // 5-15% slower. An MoE is already fast per token, so guessing ahead has
         // little to save.
         if ((header.nextnPredictLayers ?? 0) > 0 && !(header.expertCount ?? 0)) next.add(id);
-      } catch { /* unreadable or split-named file: no MTP for it */ }
+      } catch { /* unreadable or split-named file: no MTP for it */ } // benign: a slow or missing drive only means the list is not refreshed; the saved list is used
     };
     for (const { id } of scanGgufCache(cacheDir)) await consider(id, path.join(installedDirFor(cacheDir, id), `${id}.gguf`));
     // Models in added folders: headers are cached by modification time, so only the FIRST look at a file
@@ -1490,7 +1490,7 @@ export class EngineManager extends EventEmitter {
       readConfig: () => this.spawnConfig(),
       // WHY the folder refresh comes first and is capped: the first spawn's preset file has to know the
       // drive's models, but a slow drive must not hold the engine start (it falls back to what was known).
-      beforeSpawn: async () => { await this.refreshFolders(5000).catch(() => {}); await this.refreshMtpModels(); },
+      beforeSpawn: async () => { await this.refreshFolders(5000).catch(() => {}); await this.refreshMtpModels(); }, // benign: a slow or missing drive only means the list is not refreshed; the saved list is used
       externalModels: () => this.externalEngineModels(),
       presetPath: presetFilePath(this.home.root),
       // Beside models.ini: per machine, never synced (engine-log.ts).
@@ -1601,7 +1601,7 @@ export class EngineManager extends EventEmitter {
     if (!this.supervisor) return;
     // Added folders first: the preset file written below must know what is on the drives NOW (a download
     // just finished into one, a model was deleted from one). Capped - a slow drive never blocks this.
-    await this.refreshFolders(4000).catch(() => {});
+    await this.refreshFolders(4000).catch(() => {}); // benign: a slow or missing drive only means the list is not refreshed; the saved list is used
     // A pending settings change for a model that is IDLE right now rides along:
     // this call makes the router re-read its preset file anyway, so a change
     // that can land for free should. A model that is BUSY keeps its old section
@@ -1626,9 +1626,9 @@ export class EngineManager extends EventEmitter {
     // re-scan alone can never find it. Learn what is on the drives (capped), and if the sections the file
     // was written with are out of date, rewrite it - then the supervisor's re-scan below picks it up.
     if (readEngineConfig(this.home).modelFolders.length > 0) {
-      if (!this.externalPresetModels().some((m) => m.id === modelId)) await this.refreshFolders(3000).catch(() => {});
+      if (!this.externalPresetModels().some((m) => m.id === modelId)) await this.refreshFolders(3000).catch(() => {}); // benign: a slow or missing drive only means the list is not refreshed; the saved list is used
       if (JSON.stringify(this.externalPresetModels()) !== this.writtenExternalSig) {
-        try { this.writeModelPresets(); } catch { /* keep the file the engine already read */ }
+        try { this.writeModelPresets(); } catch { /* keep the file the engine already read */ } // benign: the settings file the engine already read stays
       }
     }
     return this.supervisor.ensureServable(modelId);
@@ -2248,7 +2248,7 @@ export class EngineManager extends EventEmitter {
    *  scan - after that the last known state is shown and the next open is current. */
   private async externalInstalledRows(ownIds: string[]): Promise<InstalledLocalModel[]> {
     if (readEngineConfig(this.home).modelFolders.length === 0) return [];
-    await this.refreshFolders(2500).catch(() => {});
+    await this.refreshFolders(2500).catch(() => {}); // benign: a slow or missing drive only means the list is not refreshed; the saved list is used
     const resolved = this.resolvedFolders(ownIds);
     const out: InstalledLocalModel[] = [];
     for (const f of resolved) {
@@ -2258,7 +2258,7 @@ export class EngineManager extends EventEmitter {
         for (const r of f.away) out.push({ ...r, folder: { path: f.path, name: f.name, connected: false } });
       }
     }
-    void this.rememberFolders(resolved).catch(() => {});
+    void this.rememberFolders(resolved).catch(() => {}); // benign: a slow or missing drive only means the list is not refreshed; the saved list is used
     return out;
   }
 
@@ -2311,7 +2311,7 @@ export class EngineManager extends EventEmitter {
           method: 'POST', headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ model: id }),
         });
-      } catch { /* best-effort */ }
+      } catch { /* best-effort */ } // benign: unload is best-effort; the delete retries while the file is still held
       await this.waitUntilReleased(id);
     }
     const rm = (p: string, recursive = false) =>
@@ -2366,11 +2366,11 @@ export class EngineManager extends EventEmitter {
         await (this.supervisor?.authedFetch ?? this.opts.fetchImpl ?? fetch)(`http://127.0.0.1:${this.port}/models/unload`, {
           method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ model: model.id }),
         });
-      } catch { /* best-effort */ }
+      } catch { /* best-effort */ } // benign: unload is best-effort; the delete retries while the file is still held
       await this.waitUntilReleased(model.id);
     }
     // The list may be minutes old: look at the drive again, for this model, before removing anything.
-    await this.refreshFolders(5000).catch(() => {});
+    await this.refreshFolders(5000).catch(() => {}); // benign: a slow or missing drive only means the list is not refreshed; the saved list is used
     const now = this.findExternal(model.id);
     if (!now || now.folder.path !== folder.path) {
       throw new Error(`${model.id} can't be found in ${folder.name} any more. Check that the drive is connected, then try again.`);
@@ -2381,16 +2381,16 @@ export class EngineManager extends EventEmitter {
       const rel = path.relative(root, abs);
       if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) continue;   // outside the folder: never ours
       let st: fs.Stats;
-      try { st = await fs.promises.lstat(abs); } catch { continue; }              // already gone
+      try { st = await fs.promises.lstat(abs); } catch { continue; }              // already gone // benign: already gone
       if (!st.isFile()) continue;                                                  // a link or folder: leave it
       await fs.promises.rm(abs, { force: true, maxRetries: DELETE_RETRIES, retryDelay: DELETE_RETRY_MS });
     }
-    if (path.resolve(now.model.dir) !== root) await fs.promises.rmdir(now.model.dir).catch(() => {}); // only if empty
+    if (path.resolve(now.model.dir) !== root) await fs.promises.rmdir(now.model.dir).catch(() => {}); // only if empty // benign: rmdir only succeeds on an empty folder; a non-empty one is left
     this.pendingModelApplies.delete(model.id);
-    await this.refreshFolders(5000).catch(() => {});
+    await this.refreshFolders(5000).catch(() => {}); // benign: a slow or missing drive only means the list is not refreshed; the saved list is used
     // The settings go with the model - unless another folder still holds a copy under the same id.
     if (!this.findExternal(model.id) && !(await this.ownFolderHolds(cacheDir, model.id))) {
-      try { await removeModelSettings(this.home, model.id); } catch { /* best-effort */ }
+      try { await removeModelSettings(this.home, model.id); } catch { /* best-effort */ } // benign: stale settings are harmless
     }
     await this.refreshModels();
     this.emit('status-changed');

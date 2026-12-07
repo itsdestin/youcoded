@@ -247,7 +247,7 @@ export class ModelFolderIndex {
     const timedOut = new Promise<'timeout'>((r) => { timer = setTimeout(() => r('timeout'), this.timeoutMs); });
     try {
       const work = (async () => (await this.isDir(p)) ? await this.scan(p) : null)();
-      work.catch(() => {}); // a late failure after the timeout must not become an unhandled rejection
+      work.catch(() => {}); // a late failure after the timeout must not become an unhandled rejection // benign: a late failure after the timeout must not become an unhandled rejection
       const got = await Promise.race([work, timedOut]);
       if (!this.wanted.includes(p)) return;   // removed while we waited
       if (got === 'timeout' || got === null) this.away(p); else this.state.set(p, got);
