@@ -6,8 +6,13 @@
 //
 // WHY its own file: SessionStrip.tsx is already very long, so the strip only PLACES
 // these pieces (the top, the past chats and the search filter); everything else is here.
-import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Button, CloseButton, SectionLabel, TextInput } from '../ui';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Button, CloseButton, SectionLabel, TextInput, Toggle } from '../ui';
+import type { TagRecord } from '../../../shared/tags';
+import { useTagRegistry } from '../../hooks/useTagRegistry';
+import { resolveModelBrand } from '../provider-brand';
+import { PhoneSessionCard, PhoneCardGroup, type PhoneCardActions, type PhoneCardModel } from './phone-session-card';
+import { PHONE_CARDS, PHONE_PLACES } from './phone-menu-options';
 import { CARD_LEVEL_1 } from '../ui/cardLevels';
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
 import { useBackReturn } from '../../hooks/use-esc-close';
@@ -43,23 +48,48 @@ function setTitle(t: string) { title = t; titleListeners.forEach((l) => l()); }
 function subscribeTitle(l: () => void) { titleListeners.add(l); return () => { titleListeners.delete(l); }; }
 let closeMenu: (() => void) | null = null;
 let menuBox: HTMLElement | null = null;
-const LEAVE_MS = 220;
 /** Called by a place's tile: retitle, open the place beneath, fade the menu out, then close it. */
 // WHY kept after the menu unmounts: Back from a place reopens the menu (useBackReturn), and by then
 // the menu, and its close function above, are gone.
 let reopenMenu: (() => void) | null = null;
+/** Back from a past chat's tab returns to the menu it was opened from (App). */
+export function reopenPhoneMenu(): void { reopenMenu?.(); }
 let forgetReturn: (() => void) | null = null;
+// WHY three ways to leave (Destin, 2026-12-07: "the settings/pages/etc buttons and fade between pages is very
+// odd"): retitling the menu to "Settings" while the chat list was still on screen named the wrong screen,
+// and the slow fade showed both at once. None of the options retitles. PHONE_PLACES (phone-menu-options.ts):
+//  a — the menu slides away to the left as the place opens under it, and slides back in on Back, the way
+//      an Android app moves forward and back;
+//  b — the place simply replaces the menu, no motion;
+//  c — a short cross-fade, no retitle.
+const SLIDE_MS = 200;
+let returning = false;
 function leaveMenuTo(label: string, open: () => void, backReturn: (reopen: () => void) => () => void) {
-  setTitle(label);
-  // A tap during the fade must not open a second place.
+  void label;
+  // A tap during the motion must not open a second place.
   if (menuBox) menuBox.style.pointerEvents = 'none';
-  // One frame for the new title to start fading in before the place's screen mounts beneath.
-  requestAnimationFrame(() => {
-    forgetReturn = backReturn(() => reopenMenu?.());
-    open();
-    if (menuBox) { menuBox.style.transition = `opacity ${LEAVE_MS}ms var(--ease-out)`; menuBox.style.opacity = '0'; }
-    window.setTimeout(() => closeMenu?.(), LEAVE_MS);
-  });
+  forgetReturn = backReturn(() => { returning = true; reopenMenu?.(); });
+  open();
+  if (PHONE_PLACES === 'b' || !menuBox) { closeMenu?.(); return; }
+  const ms = PHONE_PLACES === 'a' ? SLIDE_MS : 160;
+  menuBox.style.transition = `opacity ${ms}ms var(--ease-out), transform ${ms}ms var(--ease-out)`;
+  menuBox.style.opacity = '0';
+  if (PHONE_PLACES === 'a') menuBox.style.transform = 'translateX(-24%)';
+  window.setTimeout(() => closeMenu?.(), ms);
+}
+/** Look a, coming back: the menu slides in from the left, where it left to. */
+function slideBackIn(box: HTMLElement | null) {
+  if (!returning) return;
+  returning = false;
+  if (!box || PHONE_PLACES !== 'a') return;
+  box.style.transition = 'none';
+  box.style.transform = 'translateX(-24%)';
+  box.style.opacity = '0';
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    box.style.transition = `opacity ${SLIDE_MS}ms var(--ease-out), transform ${SLIDE_MS}ms var(--ease-out)`;
+    box.style.transform = '';
+    box.style.opacity = '';
+  }));
 }
 
 /** Height of the floating search + New session block (8px + two 30px controls + a 6px gap). The
@@ -80,6 +110,7 @@ export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { 
     // The menu is open again (by Back or the ☰): the way back from the last place is spent.
     forgetReturn?.(); forgetReturn = null;
     menuBox = ref.current?.closest('.session-menu') as HTMLElement | null;
+    slideBackIn(menuBox);
     // A fresh search and title each time the menu opens.
     return () => { setQuery(''); setTitle(HOME_TITLE); closeMenu = null; menuBox = null; };
   }, [onClose, onReopen]);
@@ -121,48 +152,68 @@ export interface PlaceTile { key: string; label: string; icon: React.ReactNode; 
  *  edge fade when it does not fit (design guide: a row never wraps at phone width). The tapered
  *  line above it is drawn by the session list (SessionStrip), as popups draw theirs. */
 export function ScreenMenuPlaces({ tiles }: { tiles: PlaceTile[] }) {
-  const row = useRef<HTMLDivElement>(null);
   const backReturn = useBackReturn();
-  // Settings is the LAST tile (Destin: "setting should be at the righthand side"); with several
-  // pinned pages it starts off-screen, so when it carries a warning the row opens scrolled to
-  // its end and the dot is in view. Once per opening: it never moves under the reader's thumb.
-  const lastDot = !!tiles[tiles.length - 1]?.dot;
-  useEffect(() => { if (lastDot && row.current) row.current.scrollLeft = row.current.scrollWidth; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // WHY Settings stands apart at the right in looks a and c (Destin, 2026-12-07: the tiles are "very odd"):
+  // with Settings last in one scrolling row, a warning on it opened the row scrolled to its end, so
+  // Projects, Pages and Games started cut off at the left edge. Fixed at the right, Settings and its dot
+  // are always in view (D-2: "setting should be at the righthand side") and the row starts at Projects.
+  const settings = tiles[tiles.length - 1]?.key === 'settings' && PHONE_PLACES !== 'b' ? tiles[tiles.length - 1] : null;
+  const rest = settings ? tiles.slice(0, -1) : tiles;
+  const go = (t: PlaceTile) => leaveMenuTo(t.label, t.onOpen, backReturn);
+  const icon = (t: PlaceTile) => (
+    // The warning dot sits on the icon itself (D-2: "the red status dot should be on the gear icon itself").
+    <span className="relative shrink-0 [&_svg]:w-5 [&_svg]:h-5">
+      {t.icon}
+      {t.dot && <span className={`absolute -top-0.5 -right-1 w-2 h-2 rounded-full ${t.dot}`} />}
+    </span>
+  );
+  // One line for every name: two-line names made the tiles uneven heights.
+  const label = (t: PlaceTile) => <span className="max-w-full truncate text-2xs">{t.label}</span>;
+
+  if (PHONE_PLACES === 'b') {
+    // b — every place in a grid that wraps: nothing scrolls sideways or starts hidden.
+    return (
+      <div className="shrink-0 pt-2 pb-3 flex flex-col gap-2" style={{ order: 1 }}>
+        <div className="tapered-rule" />
+        <div role="group" aria-label="Places" className="grid grid-cols-4 gap-2 px-4">
+          {tiles.map((t) => (
+            <button key={t.key} type="button" onClick={() => go(t)}
+              className={`${CARD_LEVEL_1} coarse-roomy flex flex-col items-center gap-1 px-1 py-2 text-fg-2 hover:text-fg hover:bg-inset transition-colors min-w-0`}>
+              {icon(t)}{label(t)}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
+
+  // a — one card holding plain icon buttons (a dock), like the app's other tool rows; c — today's
+  // boxed tiles. Both scroll sideways under the edge fade, with Settings fixed at the right.
+  const dock = PHONE_PLACES === 'a';
+  const btn = dock
+    ? 'coarse-roomy relative shrink-0 w-16 flex flex-col items-center gap-1 px-1 py-2 rounded-md text-fg-2 hover:text-fg hover:bg-inset transition-colors'
+    : `${CARD_LEVEL_1} coarse-roomy relative shrink-0 w-[4.5rem] flex flex-col items-center gap-1 px-1 py-2.5 text-fg-2 hover:text-fg hover:bg-inset transition-colors`;
+  const button = (t: PlaceTile) => <button key={t.key} type="button" onClick={() => go(t)} className={btn}>{icon(t)}{label(t)}</button>;
   return (
-    // D-2 round 5: the tapered line now sits here, above the tiles (the list's own line moved below
-    // the floating buttons with them), and the space around it is tighter ("gap seems just slightly
-    // too big"): 8px either side, the guide's small step.
     <div className="shrink-0 pt-2 pb-3 flex flex-col gap-2" style={{ order: 1 }}>
-      <div className="tapered-rule" />
-      <div ref={row} role="group" aria-label="Places" className="scroll-mask-x scroll-mask--chips flex gap-2 overflow-x-auto px-4 scrollbar-none">
-        {tiles.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            onClick={() => leaveMenuTo(t.label, t.onOpen, backReturn)}
-            // CARD_LEVEL_1: the app's first-level card (glass fill + the shared card outline) — D-2
-            // round 5 (Destin: "match our usual card styling … they're missing an outline?").
-            // justify-start: the icon keeps its place whether the name takes one line or two.
-            className={`${CARD_LEVEL_1} coarse-roomy relative shrink-0 w-[4.5rem] flex flex-col items-center justify-start gap-1 px-1 py-2.5 text-fg-2 hover:text-fg hover:bg-inset transition-colors`}
-          >
-            {/* The warning dot sits on the icon itself, like the wide header's gear (Destin, D-2:
-                "the red status dot should be on the gear icon itself, not the outer container"). */}
-            <span className="relative shrink-0 [&_svg]:w-5 [&_svg]:h-5">
-              {t.icon}
-              {t.dot && <span className={`absolute -top-0.5 -right-1 w-2 h-2 rounded-full ${t.dot}`} />}
-            </span>
-            {/* D-2 round 5 ("shrinking text and wrapping to two lines when name is too long. cant move
-                icon"): a name longer than fits one line drops a size and wraps to two. */}
-            <span className={`max-w-full text-center break-words ${t.label.length > 9 ? 'text-3xs leading-tight line-clamp-2' : 'text-2xs truncate'}`}>{t.label}</span>
-          </button>
-        ))}
+      {!dock && <div className="tapered-rule" />}
+      <div role="group" aria-label="Places" className={dock ? `${CARD_LEVEL_1} mx-4 p-1 flex items-center` : 'flex items-center gap-2 px-4'}>
+        <div className={`scroll-mask-x scroll-mask--chips flex-1 min-w-0 flex overflow-x-auto scrollbar-none ${dock ? '' : 'gap-2'}`}>
+          {rest.map(button)}
+        </div>
+        {settings && button(settings)}
       </div>
     </div>
   );
 }
 
 // projectSlug and provider: the reader and the restart need them (state/past-chat-reader.ts).
-interface PastRow { sessionId: string; name: string; projectSlug: string; projectPath: string; lastModified: number; provider?: string }
+// flags/tags/note/lastUsedModel: the card shows them (session.browse already sends them, as Resume's cards read).
+interface PastRow {
+  sessionId: string; name: string; projectSlug: string; projectPath: string; lastModified: number; provider?: string;
+  flags?: { complete?: boolean; priority?: boolean }; tags?: string[]; note?: string;
+  lastUsedModel?: { modelId: string; providerType?: string };
+}
 
 // Day headings, like the phone apps: Today, Yesterday, then the date.
 function dayLabel(ms: number, now: number): string {
@@ -179,9 +230,16 @@ function dayLabel(ms: number, now: number): string {
  *  out open chats).
  *  WHY useChunkedReveal (code review F6, 2026-12-07; renderer-lists rule): someone with 1,600 past chats
  *  must not get 1,600 rows built when the menu opens. 50 are drawn, more as the list nears its end. */
-export function ScreenMenuPrevious({ openIds, onOpen }: { openIds: ReadonlySet<string>; onOpen: (row: PastRow) => void }) {
+export function ScreenMenuPrevious({ openIds, onOpen, onDetails, onRename, onAllChats }: {
+  openIds: ReadonlySet<string>; onOpen: (row: PastRow) => void;
+  onDetails?: (id: string, name: string) => void; onRename?: (id: string, name: string) => void; onAllChats?: () => void;
+}) {
   const [rows, setRows] = useState<PastRow[] | null>(null);
+  // WHY hidden by default (walkthrough W-2, Destin: "what about the hidden complete session rows and the
+  // \"show complete\" options"): as in Resume, a chat marked complete leaves the list until Show complete is on.
+  const [showComplete, setShowComplete] = useState(false);
   const q = useScreenMenuQuery();
+  const registry = useTagRegistry();
   useEffect(() => {
     let live = true;
     void (window as any).claude.session.browse().then((all: PastRow[]) => {
@@ -192,10 +250,19 @@ export function ScreenMenuPrevious({ openIds, onOpen }: { openIds: ReadonlySet<s
     // Once per opening: the menu remounts this on every open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const matching = useMemo(() => (rows ?? []).filter((x) => matchesScreenQuery(x.name, q)), [rows, q]);
+  // Marking one complete here hides it at once (Resume keeps it in view until the list changes; on a phone
+  // the card's own button is the only feedback, so the card leaving is the answer).
+  const setComplete = useCallback((id: string, next: boolean) => {
+    void (window as any).claude?.session?.setFlag?.(id, 'complete', next);
+    setRows((rs) => rs && rs.map((r) => (r.sessionId === id ? { ...r, flags: { ...r.flags, complete: next } } : r)));
+  }, []);
+  const matching = useMemo(
+    () => (rows ?? []).filter((x) => (showComplete || !x.flags?.complete) && matchesScreenQuery(x.name, q)),
+    [rows, q, showComplete],
+  );
   // Root null = the viewport: the observer still sees the session list's own scroller clip the sentinel.
   const root = useRef<HTMLElement | null>(null);
-  const { visible, hasMore, sentinelRef } = useChunkedReveal(matching, { resetKey: q, rootRef: root });
+  const { visible, hasMore, sentinelRef } = useChunkedReveal(matching, { resetKey: `${q}|${showComplete}`, rootRef: root });
   const groups = useMemo(() => {
     const now = Date.now();
     const out: { label: string; rows: PastRow[] }[] = [];
@@ -206,18 +273,36 @@ export function ScreenMenuPrevious({ openIds, onOpen }: { openIds: ReadonlySet<s
     }
     return out;
   }, [visible]);
+  // One stable actions object for every memoised card; the handlers read the latest props through a ref.
+  const latest = useRef({ rows, onOpen, onDetails, onRename, setComplete });
+  latest.current = { rows, onOpen, onDetails, onRename, setComplete };
+  const actions = useMemo<PhoneCardActions>(() => ({
+    open: (id) => { const r = latest.current.rows?.find((x) => x.sessionId === id); if (r) latest.current.onOpen(r); },
+    details: (id) => { const r = latest.current.rows?.find((x) => x.sessionId === id); if (r) latest.current.onDetails?.(id, r.name); },
+    rename: (id) => { const r = latest.current.rows?.find((x) => x.sessionId === id); if (r) latest.current.onRename?.(id, r.name); },
+    complete: (id, next) => latest.current.setComplete(id, next),
+  }), []);
   // The list's last ACTIONS_H px sit under the floating search + New session; this spacer lets the
   // last row scroll clear of them.
   const spacer = <div aria-hidden style={{ height: ACTIONS_H }} />;
   if (!rows) return spacer;
   return (
     <div className="pt-1">
-      <SectionLabel className="mx-3 mt-2">Previous sessions</SectionLabel>
+      {/* Show complete and every other Resume filter (projects, tags, oldest first) are one tap away:
+          Show complete here, the rest on Resume itself, which already fits a phone (2026-11-01). */}
+      <div className="mx-3 mt-2 flex items-center gap-2">
+        <SectionLabel className="flex-1 min-w-0">Previous sessions</SectionLabel>
+        {/* The same words and switch as Resume's corner, so the two read as one control. */}
+        <label className="shrink-0 flex items-center gap-1.5 text-xs text-fg-muted">Show complete<Toggle checked={showComplete} onChange={setShowComplete} aria-label="Show complete" /></label>
+        {onAllChats && <Button variant="secondary" size="sm" onClick={onAllChats}>All filters</Button>}
+      </div>
       {matching.length === 0 && <p className="mx-3 my-2 text-xs text-fg-muted">{q ? 'No past chats match.' : 'No past chats yet.'}</p>}
       {groups.map((g) => (
         <div key={g.label}>
-          <div className="mx-3 mt-2 mb-0.5 text-3xs text-fg-muted">{g.label}</div>
-          {g.rows.map((r) => <PastChatRow key={r.sessionId} row={r} onOpen={onOpen} />)}
+          <div className="mx-3 mt-2 mb-0.5 text-xs text-fg-muted">{g.label}</div>
+          <PhoneCardGroup look={PHONE_CARDS}>
+            {g.rows.map((r) => <PastChatCard key={r.sessionId} row={r} tagsById={registry.byId} actions={actions} />)}
+          </PhoneCardGroup>
         </div>
       ))}
       {hasMore && <div ref={sentinelRef} data-past-chats-sentinel className="h-px" aria-hidden />}
@@ -226,12 +311,22 @@ export function ScreenMenuPrevious({ openIds, onOpen }: { openIds: ReadonlySet<s
   );
 }
 
-/** One past chat. Memoised with stable props (renderer-lists rule): a chunk arriving redraws only new rows. */
-const PastChatRow = React.memo(function PastChatRow({ row: r, onOpen }: { row: PastRow; onOpen: (row: PastRow) => void }) {
-  return (
-    <button type="button" onClick={() => onOpen(r)} className="coarse-roomy w-full flex flex-col items-start px-3 py-1.5 text-left hover:bg-inset transition-colors">
-      <span className="w-full truncate text-sm text-fg-2">{r.name}</span>
-      <span className="w-full truncate text-3xs text-fg-muted">{r.projectPath.replace(/\\/g, '/').split('/').pop()} · {formatRelativeTime(r.lastModified)}</span>
-    </button>
-  );
+/** One past chat, as the same card an open chat uses. Memoised with stable props (renderer-lists rule):
+ *  a chunk arriving redraws only new cards. */
+const PastChatCard = React.memo(function PastChatCard({ row: r, tagsById, actions }: { row: PastRow; tagsById: ReadonlyMap<string, TagRecord>; actions: PhoneCardActions }) {
+  const brand = r.lastUsedModel ? resolveModelBrand(r.lastUsedModel.modelId, r.lastUsedModel.providerType) : null;
+  const model: PhoneCardModel = {
+    id: r.sessionId,
+    name: r.name,
+    folder: r.projectPath.replace(/\\/g, '/').split('/').pop() ?? '',
+    model: r.lastUsedModel?.modelId.replace(/-\d{8}$/, ''),
+    modelIcon: brand?.icon,
+    modelColor: brand?.color,
+    lastModified: r.lastModified,
+    pinned: !!r.flags?.priority,
+    tags: (r.tags ?? []).map((id) => tagsById.get(id)).filter((t): t is TagRecord => !!t),
+    note: !!r.note,
+    complete: !!r.flags?.complete,
+  };
+  return <PhoneSessionCard model={model} look={PHONE_CARDS} actions={actions} />;
 });

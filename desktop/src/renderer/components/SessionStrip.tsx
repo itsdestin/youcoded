@@ -7,7 +7,7 @@ import { Button, SectionLabel, Toggle, Tooltip } from './ui';
 import { ScreenMenuPrevious, ScreenMenuTop, useScreenMenuQuery, matchesScreenQuery } from './header/phone-screen-menu';
 import { phoneMenuStyle } from './header/phone-session-menu';
 import { usePhoneLayout } from '../hooks/use-phone-layout';
-import { openPastChat, usePastChatContinued } from '../state/past-chat-reader';
+import { openPastChat, usePastChatContinued, isPastTabId } from '../state/past-chat-reader';
 import { getCapabilities, isAndroid } from '../platform';
 import FolderSwitcher from './FolderSwitcher';
 import { SkipPermissionsInfoTooltip } from './SkipPermissionsInfoTooltip';
@@ -45,6 +45,8 @@ import { SkipPermissionsCaption } from './SkipPermissionsCaption';
 import { useFirstTimeGate } from './FirstTimeWarning';
 import { isSmallModel } from './first-time-warnings';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
+import { PhoneSessionCard, PhoneCardGroup, PhoneSessionDetails, type PhoneCardActions } from './header/phone-session-card';
+import { PHONE_CARDS } from './header/phone-menu-options';
 
 // Stable empty map for the non-dragging render, so a new Map is not allocated
 // on every frame the strip re-renders.
@@ -336,6 +338,30 @@ function DragGrip() {
 // which made six of ten rows two or three lines tall (70px against 42px) and
 // left the menu's rows visibly uneven. The project folder now sits on its own
 // second line under the name, so the name gets the row's full width.
+/** An open chat as a phone-menu card (header/phone-session-card.tsx). Reads its pin, tags and note from the shared
+ *  display copy, as the desktop row's marks do, so a reopen draws them on its first frame. */
+const ActivePhoneCard = React.memo(function ActivePhoneCard({ s, color, current, tagsById, actions }: {
+  s: SessionEntry; color: SessionStatusColor; current: boolean; tagsById: Map<string, TagRecord>; actions: PhoneCardActions;
+}) {
+  const meta = useSessionMetaView(s.id);
+  const rt = sessionRuntimeLabel(s);
+  const model = {
+    id: s.id,
+    name: s.name,
+    folder: s.cwd.replace(/\\/g, '/').split('/').pop() ?? '',
+    model: rt.text.split(' · ').pop(),
+    modelIcon: rt.icon,
+    modelColor: rt.color,
+    status: { color, isActive: current, pill: <StatusPill color={color} isActive={current} /> },
+    pinned: !!meta.flags.priority,
+    tags: [...meta.tags].map((id) => tagsById.get(id)).filter((t): t is TagRecord => !!t),
+    note: !!meta.note,
+    complete: !!meta.flags.complete,
+    current,
+  };
+  return <PhoneSessionCard model={model} look={PHONE_CARDS} actions={actions} />;
+});
+
 function SessionName({ name }: { name: string }) {
   return (
     <Tooltip text={name}>
@@ -870,6 +896,23 @@ export default function SessionStrip({
     if (phoneRef.current && showNewFormRef.current) { setShowNewForm(false); return; }
     setMenuOpen(false); setShowNewForm(false);
   }, []));
+  // The phone cards' buttons (header/phone-session-card.tsx). One stable object whose handlers read the
+  // latest props through a ref, so the memoised cards never redraw for a new closure (renderer-lists).
+  const [phoneDetails, setPhoneDetails] = useState<{ id: string; name: string; rename?: boolean } | null>(null);
+  const cardLatest = useRef({ sessions, onSelectSession, onCloseSession });
+  cardLatest.current = { sessions, onSelectSession, onCloseSession };
+  const nameOf = (id: string) => cardLatest.current.sessions.find((x) => x.id === id)?.name ?? 'Untitled session';
+  const activeCardActions = useMemo<PhoneCardActions>(() => ({
+    open: (id) => { (cardLatest.current.onSelectSession as (id: string, src?: string) => void)(id, 'menu'); setMenuOpen(false); },
+    // Session details is a popup, drawn under this full-screen menu, so the menu steps aside and comes
+    // back when the popup closes — the way Back from any place returns to the menu.
+    details: (id) => { setMenuOpen(false); setPhoneDetails({ id, name: nameOf(id) }); },
+    rename: (id) => { setMenuOpen(false); setRenameId(id); },
+    complete: (id, next) => { void (window as any).claude?.session?.setFlag?.(id, 'complete', next); },
+    close: (id) => { setMenuOpen(false); cardLatest.current.onCloseSession(id, nameOf(id)); },
+  }), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const pastCardDetails = useCallback((id: string, name: string) => { setMenuOpen(false); setPhoneDetails({ id, name }); }, []);
+  const pastCardRename = useCallback((id: string, name: string) => { setMenuOpen(false); setPhoneDetails({ id, name, rename: true }); }, []);
   // Stable, so the phone menu's head does not re-run its open/close effect on every render.
   const closeMenuList = useCallback(() => setMenuOpen(false), []);
   const reopenMenuList = useCallback(() => setMenuOpen(true), []);
@@ -2288,6 +2331,9 @@ export default function SessionStrip({
             </React.Fragment>
           );
         })}
+        {phoneDetails && (phoneDetails.rename
+          ? <SessionRenameDialog id={phoneDetails.id} name={phoneDetails.name} onClose={() => { setPhoneDetails(null); setMenuOpen(true); }} />
+          : <PhoneSessionDetails id={phoneDetails.id} name={phoneDetails.name} onClose={() => { setPhoneDetails(null); setMenuOpen(true); }} />)}
         {renameId && <SessionRenameDialog id={renameId} name={sessions.find((s) => s.id === renameId)?.name ?? 'Untitled session'} onClose={() => setRenameId(null)} />}
         {skipPermissionsDialog}
         {smallModelDialog}
@@ -2457,10 +2503,14 @@ export default function SessionStrip({
                 if (to !== from) onReorderSessions(from, to);
               }}
             >
-              <div className="py-1">
-              {sessions.map((s, idx) => {
+              {/* Phone: the chats are cards (header/phone-session-card.tsx); the desktop keeps its rows. */}
+              {React.createElement((phone ? PhoneCardGroup : 'div') as any, phone ? { look: PHONE_CARDS } : { className: 'py-1' },
+              sessions.map((s, idx) => {
+                // A past chat's tab (App) is read, not open: it is not listed with the open sessions.
+                if (isPastTabId(s.id)) return null;
                 if (phone && !matchesScreenQuery(s.name, screenQuery)) return null;
                 const color = sessionStatuses?.get(s.id) || 'gray';
+                if (phone) return <ActivePhoneCard key={s.id} s={s} color={color} current={s.id === activeSessionId} tagsById={tagsById} actions={activeCardActions} />;
                 const isBeingDragged = dragId === s.id && dragActive;   // see dragActive
                 return (
                   <div
@@ -2668,9 +2718,8 @@ export default function SessionStrip({
                     </Tooltip>
                   </div>
                 );
-              })}
-              </div>
-              {phone && <ScreenMenuPrevious openIds={new Set(sessions.flatMap((x) => [x.id, x.name]))} onOpen={openPastChat /* read first; the menu stays open under it (past-chat-reader.ts) */} />}
+              }))}
+              {phone && <ScreenMenuPrevious openIds={new Set(sessions.flatMap((x) => [x.id, x.name]))} onDetails={pastCardDetails} onRename={pastCardRename} onAllChats={() => { setMenuOpen(false); onOpenResumeBrowser(); }} onOpen={openPastChat /* read first; the menu stays open under it (past-chat-reader.ts) */} />}
             </div>
           )}
 

@@ -28,7 +28,8 @@ export function useRemoteWatch(opts: {
   const [filling, setFilling] = useState<ReadonlySet<string>>(new Set());
 
   const watch = useCallback((sid: string): Promise<Outcome> => {
-    if (!enabled || !sid || sid.startsWith('pending-handoff:')) return Promise.resolve('ok');
+    // A past chat's tab (state/past-chat-reader.ts) is not a session the computer knows: nothing to watch.
+    if (!enabled || !sid || sid.startsWith('pending-handoff:') || sid.startsWith('past:')) return Promise.resolve('ok');
     const { added, evicted } = setRef.current.touch(sid);
     for (const old of evicted) {
       // An open for it may still be running: its answer is for a watch that is ending, so the next watch must start a new one.

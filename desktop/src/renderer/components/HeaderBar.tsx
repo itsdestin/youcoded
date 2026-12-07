@@ -12,6 +12,7 @@ import { useArtifactSelector, useArtifactDispatch } from '../state/ArtifactConte
 import { ScreenMenuButton, ScreenMenuFooter } from './OverflowMenu';
 import { usePhoneLayout } from '../hooks/use-phone-layout';
 import { SessionLights } from './header/phone-session-menu';
+import { isPastTabId } from '../state/past-chat-reader';
 import NarrowViewToggle from './NarrowViewToggle';
 import WideViewToggle from './WideViewToggle';
 import { useArtifactCount } from '../hooks/useArtifactCount';
@@ -643,7 +644,7 @@ export default React.memo(function HeaderBar({
       <div className="flex flex-col items-start min-w-0 gap-0.5" style={{ marginTop: PHONE_TITLE_DROP, marginLeft: PHONE_TITLE_GAP }}>
       {sessionStrip}
       {/* ml-px: the current chat's ring pulls 1px left (-mx-px); this puts its edge on the name's first letter. */}
-      <span className="h-2 ml-px flex items-center"><SessionLights ids={sessions.map((s) => s.id)} activeId={activeSessionId} statuses={sessionStatuses} ringActive /></span>
+      <span className="h-2 ml-px flex items-center"><SessionLights ids={sessions.filter((s) => !isPastTabId(s.id)).map((s) => s.id) /* a past chat's tab is not an open session */} activeId={activeSessionId} statuses={sessionStatuses} ringActive /></span>
       </div>
       </div>
       ) : sessionStrip}

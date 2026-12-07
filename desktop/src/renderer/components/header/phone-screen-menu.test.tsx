@@ -40,16 +40,16 @@ describe('Previous sessions in the phone menu', () => {
 
 describe('words typed in the past-chat reader', () => {
   it('reach the restarted chat once', () => {
-    holdFirstMessage('conv-a', 'hello');
+    holdFirstMessage('conv-a', { words: 'hello', paths: [], sendId: 's-a' });
     claimFirstMessage('conv-a', 'tab-a');
-    expect(takeFirstMessage('tab-a')).toBe('hello');
+    expect(takeFirstMessage('tab-a')?.words).toBe('hello');
     expect(takeFirstMessage('tab-a')).toBeUndefined();
   });
 
   // A declined or failed restart gives them back, so a LATER restart of that chat sends nothing stale.
   it('come back when the restart does not happen, and are not sent later', () => {
-    holdFirstMessage('conv-b', 'stale?');
-    expect(releaseFirstMessage('conv-b')).toBe('stale?');
+    holdFirstMessage('conv-b', { words: 'stale?', paths: [], sendId: 's-b' });
+    expect(releaseFirstMessage('conv-b')?.words).toBe('stale?');
     claimFirstMessage('conv-b', 'tab-b');
     expect(takeFirstMessage('tab-b')).toBeUndefined();
   });

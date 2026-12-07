@@ -1,82 +1,84 @@
-// Read a past chat first, continue it only by sending (phone layout, built 2026-12-06; youcoded-dev
+// A past chat opened on the phone, continued only by sending (phone layout; youcoded-dev
 // docs/active/design/2026-11-04-narrow-screens/phone-menu.json D-3, and Destin on U-6: "i wouldn't want a
-// session to actually count as 'resumed' until a user sends a new message in that chat, and i would
-// still expect users to manually hit the X on active sessions to 'end' them").
+// session to actually count as 'resumed' until a user sends a new message in that chat").
 //
-// Two small stores, outside React state so the session list (inside the memoised header) can open the
-// reader without a prop threaded through App → HeaderBar → SessionStrip:
-//   1. which past chat is open to read (PastChatReader draws it, App mounts it);
-//   2. the message typed in the reader, waiting for the restarted chat's own message box to send it.
+// WHY a tab on the real chat screen (Destin, 2026-12-07, replacing the separate reader page: "the resume
+// preview is bad and does not feel like a real chat. the transition from resumable to active should feel
+// pretty much seamless"): App opens the past chat as a tab of its own, `past:<conversation id>`, drawn by
+// the same ChatView, header, message box and status bar as any chat, but kept out of the session lists. The
+// first Send draws its bubble at once and restarts the chat behind it; the new session takes over that
+// tab's timeline in place (SESSION_STATE_MOVE), and the bubble's send id is reused by the real send, so the
+// bubble is never drawn twice.
 //
-// WHY the message box sends it, not this file: InputBar's submit already handles every case a send can
-// hit (a Claude Code pop-up still open, a built-in chat not ready, attachments, the queue, the sendId
-// that stops a double send). The words wait here until that box exists and is ready, then it submits
-// them exactly as if they had been typed there.
+// Two small stores, outside React state so the session list (inside the memoised header) can ask for a past
+// chat without a prop threaded through App → HeaderBar → SessionStrip:
+//   1. which past chat was asked for (App turns it into the tab);
+//   2. the first message, waiting for the restarted chat's own message box to send it.
 import { useSyncExternalStore } from 'react';
 import type { PastSession } from '../../shared/types';
 
 export type PastChat = Pick<PastSession, 'sessionId' | 'name' | 'projectSlug' | 'projectPath' | 'provider'>;
 
-let reading: PastChat | null = null;
-// Words to put back in the reader's box when a continue did not happen (code review F2, 2026-12-07).
-let draft = '';
+const PAST_PREFIX = 'past:';
+/** The renderer-only tab a past chat is read in. */
+export const pastTabId = (conversationId: string) => `${PAST_PREFIX}${conversationId}`;
+export const isPastTabId = (id: string | null | undefined): boolean => !!id && id.startsWith(PAST_PREFIX);
+
+let asked: PastChat | null = null;
 const listeners = new Set<() => void>();
 const emit = () => listeners.forEach((l) => l());
 const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l); }; };
 
-// WHY the menu stays open under the reader: Back is then just "close the reader" and the menu is where
-// it was, scroll position and search included. Continuing closes both; `continued` counts those so the
-// session list (which owns the menu) can close it.
-let continued = 0;
-export function openPastChat(chat: PastChat, words = ''): void { reading = chat; draft = words; emit(); }
-/** The words the reader opens with: empty, or a message whose continue did not happen. */
-export function pastChatDraft(): string { return draft; }
-export function closePastChat(): void { if (reading) { reading = null; emit(); } }
-/** Close the reader because its chat is being continued: the menu under it closes too. */
-export function continuePastChat(): void { reading = null; continued += 1; emit(); }
-export function usePastChatReading(): PastChat | null {
-  return useSyncExternalStore(subscribe, () => reading, () => null);
+// Counts openings, so the session list (which owns the phone menu) closes the menu: the tab opens under it.
+let opened = 0;
+/** The menu's "previous chats" row was tapped. */
+export function openPastChat(chat: PastChat): void { asked = chat; opened += 1; emit(); }
+/** App has opened (or dropped) the tab for the chat asked for. */
+export function clearPastChatRequest(): void { if (asked) { asked = null; emit(); } }
+export function usePastChatRequest(): PastChat | null {
+  return useSyncExternalStore(subscribe, () => asked, () => null);
 }
 export function usePastChatContinued(): number {
-  return useSyncExternalStore(subscribe, () => continued, () => 0);
+  return useSyncExternalStore(subscribe, () => opened, () => 0);
 }
 
-// Conversation id (Claude Code's / the built-in runtime's) → words, until the restart names its tab;
-// then tab id → words, until that tab's message box takes them. One entry each: a newer send for the
-// same conversation replaces an older one that never got out.
-const byConversation = new Map<string, string>();
-const byTab = new Map<string, string>();
+/** The first message: its words, attached files, and the id of the bubble already drawn for it. */
+export interface HeldMessage { words: string; paths: string[]; sendId: string }
+
+// Conversation id → message, until the restart names its tab; then tab id → message, until that tab's box
+// sends it. One entry each: a newer send for the same conversation replaces an older one that never got out.
+const byConversation = new Map<string, HeldMessage>();
+const byTab = new Map<string, HeldMessage>();
 const tabListeners = new Set<() => void>();
 
-/** The reader's Send: hold the words for the chat about to be restarted. */
-export function holdFirstMessage(conversationId: string, text: string): void { byConversation.set(conversationId, text); }
+/** The past tab's Send: hold the message for the chat about to be restarted. */
+export function holdFirstMessage(conversationId: string, message: HeldMessage): void { byConversation.set(conversationId, message); }
 
-/** The continue did not happen (declined takeover, failed restart, cancelled model picker): give the words
- *  back, so the caller can reopen the reader with them, and nothing stale is sent by a LATER restart of the
- *  same chat (code review F2). */
-export function releaseFirstMessage(conversationId: string): string | undefined {
-  const text = byConversation.get(conversationId);
+/** The continue did not happen (declined takeover, failed restart, cancelled model picker): give the message
+ *  back, so the caller can put it back in the box, and nothing stale is sent by a LATER restart (code review F2). */
+export function releaseFirstMessage(conversationId: string): HeldMessage | undefined {
+  const m = byConversation.get(conversationId);
   byConversation.delete(conversationId);
-  return text;
+  return m;
 }
 
-/** The restart named its tab (App.handleResumeSession). Moves any held words onto that tab. */
+/** The restart named its tab (App.handleResumeSession). Moves any held message onto that tab. */
 export function claimFirstMessage(conversationId: string, tabId: string): void {
-  const text = byConversation.get(conversationId);
-  if (text === undefined) return;
+  const m = byConversation.get(conversationId);
+  if (m === undefined) return;
   byConversation.delete(conversationId);
-  byTab.set(tabId, text);
+  byTab.set(tabId, m);
   tabListeners.forEach((l) => l());
 }
 
-/** The tab's message box, once ready: takes the words (once) to send them. */
-export function takeFirstMessage(tabId: string): string | undefined {
-  const text = byTab.get(tabId);
-  if (text !== undefined) byTab.delete(tabId);
-  return text;
+/** The tab's message box, once ready: takes the message (once) to send it. */
+export function takeFirstMessage(tabId: string): HeldMessage | undefined {
+  const m = byTab.get(tabId);
+  if (m !== undefined) byTab.delete(tabId);
+  return m;
 }
 
-/** Re-render a message box when words arrive for its tab after it mounted (the restart is async). */
+/** Re-render a message box when a message arrives for its tab after it mounted (the restart is async). */
 export function useFirstMessagePending(tabId: string): boolean {
   return useSyncExternalStore(
     (l) => { tabListeners.add(l); return () => { tabListeners.delete(l); }; },

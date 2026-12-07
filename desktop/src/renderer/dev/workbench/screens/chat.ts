@@ -74,6 +74,13 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/sessions', 'menu'),
   // The phone app's full-screen menu.
   { ...chat('chat/sessions#menu-tiles', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, newIn: 'after' as const },
+  // Design options for the phone menu's chat cards and places (deck pending, header/phone-menu-options.ts).
+  { ...chat('chat/sessions#cards-a', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', phoneCards: 'a' }, newIn: 'after' as const, sameAs: { name: 'chat/sessions#menu-tiles', why: 'option a is the default look, shown as its own deck option' } },
+  { ...chat('chat/sessions#cards-b', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', phoneCards: 'b' }, newIn: 'after' as const },
+  { ...chat('chat/sessions#cards-c', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', phoneCards: 'c' }, newIn: 'after' as const },
+  { ...chat('chat/sessions#places-a', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', phonePlaces: 'a' }, newIn: 'after' as const, sameAs: { name: 'chat/sessions#menu-tiles', why: 'option a is the default look, shown as its own deck option' } },
+  { ...chat('chat/sessions#places-b', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', phonePlaces: 'b' }, newIn: 'after' as const },
+  { ...chat('chat/sessions#places-c', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', phonePlaces: 'c' }, newIn: 'after' as const },
   // The phone menu with New session pressed: the form alone, no search or New session button over it.
   { ...chat('chat/sessions#menu-new', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, open: ['+ New session'], newIn: 'after' as const, escapeStepsBack: 'Back on the form returns to the session list (Destin, 2026-12-07: back gestures should step back)' },
   // A past chat opened from the phone menu to read; sending continues it (components/PastChatReader.tsx).

@@ -7,8 +7,9 @@ import { guardDirtyEditor } from './components/artifact-views/dirty-editor-guard
 import './bootstrap/terminal-bridge';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { applyCloseChoices } from './state/close-prompt-writes';
-import { claimFirstMessage, holdFirstMessage, releaseFirstMessage, closePastChat, continuePastChat, openPastChat } from './state/past-chat-reader';
-import PastChatReader from './components/PastChatReader';
+import { claimFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, type PastChat, type HeldMessage } from './state/past-chat-reader';
+import { holdHistoryUntilPage } from './state/session-fill';
+import { reopenPhoneMenu } from './components/header/phone-screen-menu';
 import { announceSwitch, announceNoSession, noteSwitchIntent } from './state/switch-marks';
 import { getUnseenFailureIds, markChatClosed, markChatsOpen, markFailureSeen, noticeViewerFor, setNoticeViewer, subscribeUnseenFailures } from './state/chat-notice-store';
 import { raiseNotice, raiseCommandNotHere, OPEN_MARKETPLACE_EVENT } from './state/raise-notice';
@@ -30,7 +31,7 @@ import { isPlaceholderModelId } from '../shared/model-ids';
 import { useChatViewHandlers } from './hooks/use-chatview-handlers';
 import { useOpenSessionFromHost } from './hooks/use-open-session-from-host';
 import { useAppScreens } from './shoot-app-screens';
-import { ScreenMark } from './shoot-mode';
+import { ScreenMark, useScreenOpen } from './shoot-mode';
 import { OPEN_LIBRARY_EVENT } from './utils/plugin-off-notice';
 import StartupNotices from './components/StartupNotices';
 import { DevWindowLabel } from './components/DevWindowLabel';
@@ -168,7 +169,7 @@ import { BuddyBarApp } from './components/buddy/BuddyBarApp';
 
 // ESC-passthrough: provider owns capture-phase ESC routing for overlays.
 // Mounted at app root so every overlay component is a descendant.
-import { EscCloseProvider, useEscStackEmpty, useDismissTop } from './hooks/use-esc-close';
+import { EscCloseProvider, useEscStackEmpty, useDismissTop, useEscClose } from './hooks/use-esc-close';
 // Pure guard for the chat-focused ESC -> PTY forwarding listener below.
 import { shouldForwardEscToPty } from './state/should-forward-esc-to-pty';
 import { NARROW_VIEWPORT_QUERY } from './hooks/use-narrow-viewport';
@@ -316,6 +317,15 @@ function AppInner() {
   // without re-subscribing on every change (e.g. the artifact tool-use handler
   // which needs to resolve cwd by sessionId).
   const sessionsRef = useRef<any[]>([]);
+  // A past chat opened on the phone (state/past-chat-reader.ts): a renderer-only tab drawn by the real chat
+  // screen, kept out of `sessions` (so out of the session lists, restore and every count). `resuming` from the
+  // first Send until the restarted session takes its timeline over (adoptPastTab).
+  const [pastTab, setPastTab] = useState<{ tabId: string; chat: PastChat; returnTo: string | null; resuming: boolean; filling: boolean } | null>(null);
+  const pastTabRef = useRef(pastTab);
+  pastTabRef.current = pastTab;
+  const adoptPastRef = useRef<(info: any) => void>(() => {});
+  // Sessions that took a past tab's timeline over: no "Initializing session..." cover over their history.
+  const [quietStarts, setQuietStarts] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => { sessionsRef.current = sessions; }, [sessions]);
   // The focused conversation, readable from mount-once effects (the
   // deliverable auto-open rule needs it without re-subscribing per switch).
@@ -1244,6 +1254,7 @@ function AppInner() {
 
   useEffect(() => {
     const createdHandler = window.claude.on.sessionCreated((info) => {
+      adoptPastRef.current(info);
       const waiting = pendingRef.current?.active;
       // Exact conversation match only: another conversation opened meanwhile must appear at once.
       if (waiting?.phase === 'waiting' && (info.resumeSessionId ?? info.id) === waiting.conversationId)
@@ -1814,7 +1825,7 @@ function AppInner() {
     // WHY only what is watched on a phone (one-core R5-3): refilling opens (watches) the conversation, and a phone must not start
     // receiving all of them again just because the connection came back. The rest keep their position and catch up when next opened.
     const watched = remoteWatch.watchedIds();
-    const ids = (watched ?? sessionsRef.current.map((x: any) => x.id)).filter((id: string) => !String(id).startsWith('pending-handoff:'));
+    const ids = (watched ?? sessionsRef.current.map((x: any) => x.id)).filter((id: string) => !String(id).startsWith('pending-handoff:') && !isPastTabId(id));
     // R6-2: changes whose answer was lost are settled against what the fills just put on the screen.
     refillRetry.cancel();
     void Promise.all(ids.map((id: string) => firstPages.refill(id, { fresh }))).then((outcomes) => {
@@ -2608,6 +2619,117 @@ function AppInner() {
     selectCreatedSession(info.id, recovering);
   }, [dispatch, selectCreatedSession]);
 
+  // WHY (Destin, 2026-12-07: "the transition from resumable to active should feel pretty much seamless"): the
+  // restarted session takes the past tab's timeline over as it stands — history and the bubble just sent —
+  // instead of opening empty and refilling. Its refill then waits for a page to replace it with in one render
+  // (holdHistoryUntilPage), and no "Initializing session..." cover goes over it. Called from the announcement
+  // and from the create reply (a reused writer sends no announcement); the first call wins.
+  adoptPastRef.current = (info: any) => {
+    const t = pastTabRef.current;
+    if (!t?.resuming || (info?.resumeSessionId ?? info?.id) !== t.chat.sessionId) return;
+    pastTabRef.current = null;
+    dispatch({ type: 'SESSION_STATE_MOVE', from: t.tabId, to: info.id });
+    holdHistoryUntilPage(info.id);
+    setQuietStarts((prev) => new Set(prev).add(info.id));
+    setPastTab(null);
+    setSessionId((id) => (id === t.tabId ? info.id : id));
+  };
+
+  // The menu asked for a past chat: open it as a tab, reading its newest page the way Resume's preview does.
+  const pastAsk = usePastChatRequest();
+  const readPastPage = useCallback(async (chat: PastChat, before?: number) => {
+    const res = await (window.claude as any).chatsearch.read({ provider: chat.provider, id: chat.sessionId, ...(before === undefined ? {} : { before }), ...(chat.projectSlug ? { projectSlug: chat.projectSlug } : {}) });
+    if (!res?.ok || !Array.isArray(res.events)) throw new Error(res?.error);
+    // WHY re-stamped: the reader stamps every event with the preview's own key (previewSessionKey), and a page
+    // replays each event into the session its event names, so unstamped they would land outside this tab.
+    const tabId = pastTabId(chat.sessionId);
+    return { ...res, events: res.events.map((e: any) => ({ ...e, sessionId: tabId })) } as { events: any[]; cursor: any; hasMore: boolean };
+  }, []);
+  useEffect(() => {
+    if (!pastAsk) return;
+    clearPastChatRequest();
+    const chat = pastAsk;
+    const tabId = pastTabId(chat.sessionId);
+    const prev = pastTabRef.current;
+    if (prev && prev.tabId !== tabId) dispatch({ type: 'SESSION_REMOVE', sessionId: prev.tabId });
+    if (prev?.tabId === tabId) { setSessionId(tabId); return; }
+    dispatch({ type: 'SESSION_INIT', sessionId: tabId });
+    const next = { tabId, chat, returnTo: prev ? prev.returnTo : sessionId, resuming: false, filling: true };
+    pastTabRef.current = next;
+    setPastTab(next);
+    setSessionId(tabId);
+    setViewModes((vm) => new Map(vm).set(tabId, 'chat'));
+    readPastPage(chat).then((page) => {
+      if (pastTabRef.current?.tabId !== tabId) return;
+      dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId: tabId, events: page.events, cursor: page.cursor, hasMore: page.hasMore });
+      setPastTab((t) => (t && t.tabId === tabId ? { ...t, filling: false } : t));
+    }).catch((e) => {
+      if (pastTabRef.current?.tabId !== tabId) return;
+      dropPastTabRef.current();
+      // The real reason when the read gave one; otherwise no invented cause (error-message-standards).
+      raiseResumeNotice(e instanceof Error && e.message ? `Couldn't open this conversation: ${e.message}` : "Couldn't open this conversation.", { tone: 'error', stay: true, retry: () => openPastChat(chat) });
+    });
+  }, [pastAsk]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Workbench screen chat/past-chat: the oldest previous chat, opened as a past tab.
+  useScreenOpen('chat/past-chat', () => {
+    void (window as any).claude.session.browse().then((rows: PastChat[]) => { const r = rows[rows.length - 1]; if (r) openPastChat(r); });
+  });
+  const pastOlderPage = useCallback((cursor: any) => {
+    const t = pastTabRef.current;
+    return t ? readPastPage(t.chat, cursor?.offset) : Promise.resolve(null);
+  }, [readPastPage]);
+
+  // Leave the past tab: it and its timeline go, and the chat that was showing before comes back.
+  const dropPastTabRef = useRef<() => void>(() => {});
+  dropPastTabRef.current = () => {
+    const t = pastTabRef.current;
+    if (!t) return;
+    pastTabRef.current = null;
+    setPastTab(null);
+    dispatch({ type: 'SESSION_REMOVE', sessionId: t.tabId });
+    setSessionId((id) => {
+      if (id !== t.tabId) return id;
+      const list = sessionsRef.current;
+      return t.returnTo && list.some((x) => x.id === t.returnTo) ? t.returnTo : (list[0]?.id ?? null);
+    });
+  };
+  // Showing any other chat (picked in the menu, a new one) leaves the past tab, unless it is being continued.
+  useEffect(() => {
+    const t = pastTabRef.current;
+    if (t && !t.resuming && sessionId !== t.tabId) dropPastTabRef.current();
+  }, [sessionId]);
+  // Back on a past chat returns to the menu it was opened from (Destin, 2026-12-07: back steps back).
+  useEscClose(!!pastTab && sessionId === pastTab.tabId && !pastTab.resuming, useCallback(() => { dropPastTabRef.current(); reopenPhoneMenu(); }, []));
+
+  // The past tab's first Send: its bubble is already up (InputBar); restart the chat behind it.
+  const sendFromPastTab = useCallback((m: HeldMessage) => {
+    const t = pastTabRef.current;
+    if (!t || t.resuming) return;
+    const c = t.chat;
+    holdFirstMessage(c.sessionId, m);
+    const next = { ...t, resuming: true };
+    pastTabRef.current = next;
+    setPastTab(next);
+    void handleResumeRef.current?.(c.sessionId, c.projectSlug, c.projectPath, undefined, undefined, undefined, c.provider, undefined, c.name).then((ok: unknown) => {
+      // WHY (code review F2): a built-in chat answers false because its model picker opened (the message waits for
+      // that pick, or comes back when it is cancelled). Any other false is a declined takeover or a failed restart.
+      if (!ok && c.provider !== 'native') giveBackPastMessageRef.current(c.sessionId);
+    });
+  }, []);
+  // The continue did not happen: the bubble comes down and the words go back in the box, on the same past tab.
+  const giveBackPastMessageRef = useRef<(conversationId: string) => void>(() => {});
+  giveBackPastMessageRef.current = (conversationId: string) => {
+    const m = releaseFirstMessage(conversationId);
+    const t = pastTabRef.current;
+    if (!t || t.chat.sessionId !== conversationId) return;
+    const back = { ...t, resuming: false };
+    pastTabRef.current = back;
+    setPastTab(back);
+    if (!m) return;
+    dispatch({ type: 'SEND_DISCARD', sessionId: t.tabId, sendId: m.sendId });
+    if (sessionId === t.tabId) inputBarRef.current?.fillDraft(m.words, m.paths);
+  };
+
   // WHY: a pending tab is renderer-only until the backend returns an admitted
   // session. Rebind once, preserving the unsent draft; an earlier created push
   // may already have listed the real session but cannot authorize this switch.
@@ -2788,7 +2910,9 @@ function AppInner() {
           // WHY the reader's words go into the box here, unsent (code review F1, 2026-12-07): this tab is a
           // placeholder that gets a new id once the other device lets go, and only its draft moves across, so
           // a held auto-send would be lost. Taking a chat over is a deliberate step; the person sends it then.
-          const readerWords = releaseFirstMessage(claudeSessionId);
+          const readerWords = releaseFirstMessage(claudeSessionId)?.words;
+          // The past tab this came from (if any) goes, bubble and all: its words wait in this tab's box instead.
+          if (pastTabRef.current?.chat.sessionId === claudeSessionId) dropPastTabRef.current();
           setSessions((prev) => [...prev, { id: tab.tabId, name: tab.name, cwd: tab.cwd, provider: tab.provider, ...(readerWords ? { initialInput: readerWords } : {}) }]);
           setSessionId(tab.tabId);
           placeDecidedRef.current = true;
@@ -2817,8 +2941,9 @@ function AppInner() {
       if (epoch !== sessionEpochRef.current) return null;
       // WHY adopt on both doors: late created pushes must dedup even after recovery ends;
       // reused writers emit no announcement. Only this operation's reply decides its selection.
+      if (info) adoptPastRef.current(info);
       if (info) adoptCreatedSession(info, recovering);
-      // A message sent from the phone's past-chat reader goes to this chat's box once it is ready (state/past-chat-reader.ts).
+      // A message sent from a past chat's tab on the phone goes out through this chat's box once it is ready (state/past-chat-reader.ts).
       if (info) claimFirstMessage(claudeSessionId, info.id);
       return info;
     }).catch(() => {
@@ -2923,7 +3048,8 @@ function AppInner() {
   // and the Ctrl+` shortcut unable to strand the user on an empty chat pane.
   const activeSessionProvider = sessionId ? sessions.find((s) => s.id === sessionId)?.provider : undefined;
   const isShellSession = activeSessionProvider === 'shell';
-  const currentViewMode = isShellSession ? 'terminal' : (sessionId ? (viewModes.get(sessionId) || 'chat') : 'chat');
+  // A past tab has no terminal until it is continued: always the chat.
+  const currentViewMode = isShellSession ? 'terminal' : isPastTabId(sessionId) ? 'chat' : (sessionId ? (viewModes.get(sessionId) || 'chat') : 'chat');
 
   // Mirror the active view mode onto <html data-view-mode="..."> so CSS can
   // react to it. Needed on Android to hide the wallpaper layer over the native
@@ -3069,7 +3195,11 @@ function AppInner() {
     return () => window.removeEventListener('keydown', handler, true);
   }, []);
 
-  const currentSession = sessions.find((s) => s.id === sessionId);
+  // A past chat's tab stands in as the current chat for the screen around it (its folder, provider, name).
+  const currentSession: any = sessions.find((s) => s.id === sessionId)
+    ?? (pastTab && sessionId === pastTab.tabId ? { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider } : undefined);
+  // The header names the past tab like any chat (its lists leave it out: SessionStrip, HeaderBar lights).
+  const headerSessions = useMemo(() => (pastTab ? [...stripSessions, { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider }] : stripSessions), [stripSessions, pastTab]);
   const canBypass = currentSession?.skipPermissions ?? false;
   // Native sessions: permission modes are a harness policy (Phase 2), not a
   // PTY shift+tab cycle — hide the badge + cycle affordance for them.
@@ -3245,7 +3375,8 @@ function AppInner() {
   // for any waiting prompt card; the first real hook event marks the start.
   const pendingPromptActive = usePendingPromptActive(sessionId);
 
-  const sessionInitialized = sessionId ? initializedSessions.has(sessionId) : true;
+  // A past tab has nothing to start until its first Send (state/past-chat-reader.ts), so its box is ready.
+  const sessionInitialized = sessionId ? (initializedSessions.has(sessionId) || isPastTabId(sessionId)) : true;
   // Plan 2b Moved Gate: when the active session was taken over by another device,
   // its info lives here and we render <MovedGate> over the content instead of the
   // (now-dead) chat/terminal view.
@@ -3618,7 +3749,7 @@ function AppInner() {
         // can't snap the width back while the user is dragging.
         style={{ ['--right-pane-width' as any]: gameState.panelOpen && !browserPaneOpen ? 'var(--game-pane-width, 420px)' : 'var(--drawer-width, 480px)' }}
       >
-        {sessions.length > 0 && sessionId && currentSession ? (
+        {(sessions.length > 0 || pastTab) && sessionId && currentSession ? (
           <>
             {/* On Linux/Wayland a session pill dragged over the chat area can
                 be dropped there — "open in a new window" for this window's
@@ -3642,7 +3773,7 @@ function AppInner() {
             <div aria-hidden className={`chrome-outline${(activeDrawerOpen || sidePaneOpen) ? ' chrome-outline--drawer-open' : ''}`} />
             <div ref={headerRef} className="chrome-wrapper bg-canvas">
               <HeaderBar
-                sessions={stripSessions}
+                sessions={headerSessions}
                 activeSessionId={sessionId}
                 onSelectSession={handleSelectSession}
                 onCreateSession={createSession}
@@ -3738,6 +3869,28 @@ function AppInner() {
                   </ErrorBoundary>}
                 </React.Fragment>
               ))}
+              {/* A past chat opened on the phone: the same ChatView as every chat (state/past-chat-reader.ts). */}
+              {pastTab && <ErrorBoundary name="Chat">
+                {pastTab.tabId === sessionId && !pastTab.filling && <ScreenMark name="chat/past-chat" />}
+                <ChatView
+                  key={pastTab.tabId}
+                  sessionId={pastTab.tabId}
+                  olderPage={pastOlderPage}
+                  visible={pastTab.tabId === sessionId}
+                  sessionActive={pastTab.tabId === sessionId}
+                  provider={pastTab.chat.provider as "claude" | "native" | undefined} cwd={pastTab.chat.projectPath}
+                  gamePane={pastTab.tabId === sessionId ? activeSidePane : null}
+                  onOpenProviderSettings={chatViewHandlers.openProviderSettings}
+                  onSwitchProviders={chatViewHandlers.switchProviders}
+                  onUpgradePlan={chatViewHandlers.upgradePlan}
+                  onManageUsage={chatViewHandlers.manageUsage}
+                  onAddCredit={chatViewHandlers.addCredit}
+                  onCancelQueued={handleCancelQueued}
+                  onEditQueued={handleEditQueued}
+                  onSendQueuedNow={handleSendQueuedNow}
+                  filling={pastTab.filling}
+                />
+              </ErrorBoundary>}
               {/* Terminal-view right-slot panel (Bug #2): the artifact drawer +
                  game pane live in ChatView's framed-shell, which is hidden in
                  terminal view — so opening one there expanded the frame but
@@ -3758,7 +3911,7 @@ function AppInner() {
               )}
               {/* Initializing cover — chat view only (terminal view stays usable during
                  init), and never over a waiting prompt card. */}
-              {!sessionInitialized && sessionId && currentViewMode !== 'terminal' && !movedGate && !pendingPromptActive && (
+              {!sessionInitialized && sessionId && !quietStarts.has(sessionId) && currentViewMode !== 'terminal' && !movedGate && !pendingPromptActive && (
                 <InitializingCover sessionId={sessionId} onOpenTerminal={() => { setBackToChatHint(true); handleToggleView('terminal'); }}>
                   {/* select-none: a status line, not content (ast-grep chrome-root-select-none-app). */}
                   <p className="text-sm text-fg-dim font-medium select-none">Initializing session...</p>
@@ -3833,18 +3986,18 @@ function AppInner() {
                   // choice (it presses Esc into Claude Code first — which on a
                   // live permission or plan menu DECLINES it).
                   if (sessionId) showBlockedSend(sessionId, block, retry);
-                }} getSessionState={(sid) => chatStateMapRef.current.get(sid)} onOpenModelPicker={() => setModelPickerOpen(true)} onModelSwitchCommand={handleModelSwitchCommand} connection={phoneConnection} initialInput={currentSession?.initialInput} initialAttachments={currentSession?.initialAttachments} provider={currentSession?.provider} />
+                }} getSessionState={(sid) => chatStateMapRef.current.get(sid)} onOpenModelPicker={() => setModelPickerOpen(true)} onModelSwitchCommand={handleModelSwitchCommand} connection={phoneConnection} initialInput={currentSession?.initialInput} initialAttachments={currentSession?.initialAttachments} provider={pastTab && sessionId === pastTab.tabId ? pastTab.chat.provider as 'claude' | 'native' | undefined : currentSession?.provider} onSendInstead={pastTab && sessionId === pastTab.tabId ? sendFromPastTab : undefined} />
                 <StatusBar
                   statusData={statusBarData}
                   onOpenSync={handleOpenSync}
                   onRunSync={handleRunSync}
                   // WHY: a pending handoff tab has no session yet; its model and
                   // permission chips would read as red "Unknown" errors.
-                  model={isPendingTab ? undefined : modelChip}
+                  model={isPendingTab || isPastTabId(sessionId) ? undefined : modelChip}
                   modelProviderType={activeProviderType}
                   usagePlan={onChatGptPlan ? 'chatgpt' : 'claude'}
                   provider={isNativeSession ? 'native' : 'claude'}
-                  permissionMode={isPendingTab ? undefined : isNativeSession ? currentNativeMode : currentPermissionMode}
+                  permissionMode={isPendingTab || isPastTabId(sessionId) ? undefined : isNativeSession ? currentNativeMode : currentPermissionMode}
                   onCyclePermission={isNativeSession ? cycleNativePermission : cyclePermission}
                   permissionPending={!!sessionId && modePending.has(`mode:${sessionId}`)}
                   fast={fastMode}
@@ -4318,22 +4471,6 @@ function AppInner() {
         notice={welcomeBackMode ? null : resumeNotice}
         onNoticeDismiss={() => setResumeNotice(null)}
       />
-      {/* Phone layout: a past chat opened from the menu to read; sending continues it (state/past-chat-reader.ts).
-          No model or permission options here: a plain restart lets main reopen the chat on its own model, and a
-          built-in chat still asks for its model first, as Resume does. */}
-      <PastChatReader
-        onBack={closePastChat}
-        onContinue={async (c, text) => {
-          holdFirstMessage(c.sessionId, text);
-          continuePastChat();
-          const ok = await handleResumeSession(c.sessionId, c.projectSlug, c.projectPath, undefined, undefined, undefined, c.provider, undefined, c.name);
-          // WHY (code review F2): a built-in chat answers false because its model picker opened (the words
-          // wait for that pick, or come back when it is cancelled, below). Any other false is a declined
-          // takeover or a failed restart: the reader reopens with the words, and none are left to be sent
-          // by some later restart of this chat.
-          if (!ok && c.provider !== 'native') { const words = releaseFirstMessage(c.sessionId); if (words) openPastChat(c, words); }
-        }}
-      />
       <CloseSessionPrompt
         open={closePromptFor !== null}
         sessionName={sessions.find((s) => s.id === closePromptFor)?.name ?? closePromptName /* WHY live first: the prompt renames now (close-session-1); a peer window's session keeps its captured name */}
@@ -4562,7 +4699,7 @@ function AppInner() {
           <Dialog
             screen="chat/resume/pick-model" open
             // Dismissal stays suppressed while the resume is in flight.
-            onClose={() => { if (pendingNativeResuming) return; giveBackReaderWords(pendingNativeResume); setPendingNativeResume(null); setPendingNativeBinding(null); }}
+            onClose={() => { if (pendingNativeResuming) return; if (pendingNativeResume) giveBackPastMessageRef.current(pendingNativeResume.claudeSessionId); setPendingNativeResume(null); setPendingNativeBinding(null); }}
             // WHY no card: the dropdown and buttons sit bare (popup-cards-2#A-4, Destin: "fine as bare dropdown w buttons").
             size="panel" title="Choose a model to resume with" busy={pendingNativeResuming}
           >
@@ -4577,7 +4714,7 @@ function AppInner() {
                 variant="secondary"
                 size="lg"
                 disabled={pendingNativeResuming}
-                onClick={() => { giveBackReaderWords(pendingNativeResume); setPendingNativeResume(null); setPendingNativeBinding(null); }}
+                onClick={() => { if (pendingNativeResume) giveBackPastMessageRef.current(pendingNativeResume.claudeSessionId); setPendingNativeResume(null); setPendingNativeBinding(null); }}
               >
                 Cancel
               </Button>
@@ -4624,17 +4761,9 @@ function AppInner() {
 // getUsageSnapshot lets /cost and /usage snapshot live stats from App state.
 import type { UsageSnapshot } from './state/chat-types';
 import type { SessionChatState } from './state/chat-types';
-/** A built-in chat's model picker was cancelled: words typed in the phone's past-chat reader for it go back
- *  into the reader instead of waiting for a restart that is not coming (code review F2). */
-function giveBackReaderWords(p: { claudeSessionId: string; projectSlug: string; projectPath: string; savedName?: string } | null): void {
-  if (!p) return;
-  const words = releaseFirstMessage(p.claudeSessionId);
-  if (words) openPastChat({ sessionId: p.claudeSessionId, name: p.savedName ?? '', projectSlug: p.projectSlug, projectPath: p.projectPath, provider: 'native' }, words);
-}
-
-const ChatInputBar = React.forwardRef<InputBarHandle, { sessionId: string; view?: ViewMode; onOpenDrawer: (searchMode: boolean) => void; onCloseDrawer?: () => void; onDrawerSearch?: (query: string) => void; disabled?: boolean; sendBlocked?: boolean; minimal?: boolean; onResumeCommand?: () => void; getUsageSnapshot?: (sessionId: string) => UsageSnapshot | null; onOpenPreferences?: () => void; onToast?: (msg: string) => void; onSendBlocked?: React.ComponentProps<typeof InputBar>['onSendBlocked']; getSessionState?: (sessionId: string) => SessionChatState | undefined; onOpenModelPicker?: () => void; onModelSwitchCommand?: (alias: ModelAlias) => 'sent' | 'blocked' | 'ineligible'; initialInput?: string; initialAttachments?: string[]; provider?: 'claude' | 'native'; connection?: React.ComponentProps<typeof InputBar>['connection'] }>(
-  function ChatInputBar({ sessionId, view, onOpenDrawer, onCloseDrawer, onDrawerSearch, disabled, sendBlocked, minimal, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, provider, connection }, ref) {
-    return <InputBar ref={ref} sessionId={sessionId} view={view} onOpenDrawer={onOpenDrawer} onCloseDrawer={onCloseDrawer} onDrawerSearch={onDrawerSearch} disabled={disabled} sendBlocked={sendBlocked} minimal={minimal} onResumeCommand={onResumeCommand} getUsageSnapshot={getUsageSnapshot} onOpenPreferences={onOpenPreferences} onToast={onToast} onSendBlocked={onSendBlocked} getSessionState={getSessionState} onOpenModelPicker={onOpenModelPicker} onModelSwitchCommand={onModelSwitchCommand} initialInput={initialInput} initialAttachments={initialAttachments} provider={provider} connection={connection} />;
+const ChatInputBar = React.forwardRef<InputBarHandle, { sessionId: string; view?: ViewMode; onOpenDrawer: (searchMode: boolean) => void; onCloseDrawer?: () => void; onDrawerSearch?: (query: string) => void; disabled?: boolean; sendBlocked?: boolean; minimal?: boolean; onResumeCommand?: () => void; getUsageSnapshot?: (sessionId: string) => UsageSnapshot | null; onOpenPreferences?: () => void; onToast?: (msg: string) => void; onSendBlocked?: React.ComponentProps<typeof InputBar>['onSendBlocked']; getSessionState?: (sessionId: string) => SessionChatState | undefined; onOpenModelPicker?: () => void; onModelSwitchCommand?: (alias: ModelAlias) => 'sent' | 'blocked' | 'ineligible'; initialInput?: string; initialAttachments?: string[]; provider?: 'claude' | 'native'; connection?: React.ComponentProps<typeof InputBar>['connection']; onSendInstead?: React.ComponentProps<typeof InputBar>['onSendInstead'] }>(
+  function ChatInputBar({ sessionId, view, onOpenDrawer, onCloseDrawer, onDrawerSearch, disabled, sendBlocked, minimal, onResumeCommand, getUsageSnapshot, onOpenPreferences, onToast, onSendBlocked, getSessionState, onOpenModelPicker, onModelSwitchCommand, initialInput, initialAttachments, provider, connection, onSendInstead }, ref) {
+    return <InputBar ref={ref} sessionId={sessionId} view={view} onOpenDrawer={onOpenDrawer} onCloseDrawer={onCloseDrawer} onDrawerSearch={onDrawerSearch} disabled={disabled} sendBlocked={sendBlocked} minimal={minimal} onResumeCommand={onResumeCommand} getUsageSnapshot={getUsageSnapshot} onOpenPreferences={onOpenPreferences} onToast={onToast} onSendBlocked={onSendBlocked} getSessionState={getSessionState} onOpenModelPicker={onOpenModelPicker} onModelSwitchCommand={onModelSwitchCommand} initialInput={initialInput} initialAttachments={initialAttachments} provider={provider} connection={connection} onSendInstead={onSendInstead} />;
   },
 );
 

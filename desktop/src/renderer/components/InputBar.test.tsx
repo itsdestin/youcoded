@@ -308,24 +308,49 @@ describe('InputBar native send — failure keeps the draft (reviewer Critical fi
     expect(onToast).toHaveBeenCalledWith('Conversation is compacting. Wait for it to finish, then send your message.');
   });
 
-  // A past chat read on the phone and continued by sending (state/past-chat-reader.ts): the words wait
-  // until the restarted chat's box is ready, then go out through the box's own send, exactly once.
-  it('sends words held from the past-chat reader once the restarted chat is ready', async () => {
+  // A past chat continued on the phone (state/past-chat-reader.ts): the first message waits until the restarted
+  // chat's box is ready, then goes out through the box's own send, exactly once, reusing the bubble's send id.
+  it('sends a message held from a past chat once the restarted chat is ready, under the bubble already drawn', async () => {
     (window as any).claude.native.send.mockResolvedValue({ status: 'sent' });
     const tree = (disabled: boolean) => <ChatProvider><SkillProvider><InputBar sessionId="reader-tab" provider="native" disabled={disabled} /></SkillProvider></ChatProvider>;
     const { rerender } = render(tree(true));
-    holdFirstMessage('conv-1', 'pick up where we left off');
+    holdFirstMessage('conv-1', { words: 'pick up where we left off', paths: [], sendId: 'send-held-1' });
     act(() => claimFirstMessage('conv-1', 'reader-tab'));
     // settle: still starting, so nothing goes out yet
     await act(async () => {});
     expect((window as any).claude.native.send).not.toHaveBeenCalled();
     rerender(tree(false));
     await waitFor(() => expect((window as any).claude.native.send).toHaveBeenCalledOnce());
-    expect(JSON.stringify((window as any).claude.native.send.mock.calls[0])).toContain('pick up where we left off');
+    const call = JSON.stringify((window as any).claude.native.send.mock.calls[0]);
+    expect(call).toContain('pick up where we left off');
+    expect(call).toContain('send-held-1');
     rerender(tree(false));
     // settle: taken once, so a later render sends nothing more
     await act(async () => {});
     expect((window as any).claude.native.send).toHaveBeenCalledOnce();
+  });
+
+  // Destin, 2026-12-07: "the transition from resumable to active should feel pretty much seamless". On a past
+  // chat's tab, Send draws the bubble at once and hands the message over; nothing is sent to a session.
+  it('on a past chat, Send draws the bubble and hands the message over instead of sending', async () => {
+    const onSendInstead = vi.fn();
+    let store!: ReturnType<typeof useChatStore>;
+    function CaptureStore() {
+      store = useChatStore();
+      React.useEffect(() => { store.dispatch({ type: 'SESSION_INIT', sessionId: 'past:conv-9' }); }, []);
+      return null;
+    }
+    render(<ChatProvider><CaptureStore /><SkillProvider><InputBar sessionId="past:conv-9" provider="claude" onSendInstead={onSendInstead} /></SkillProvider></ChatProvider>);
+    const input = screen.getByPlaceholderText('Message your assistant...') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: 'carry on' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
+    expect(onSendInstead).toHaveBeenCalledOnce();
+    const held = onSendInstead.mock.calls[0][0];
+    expect(held.words).toBe('carry on');
+    const timeline = store.getState().get('past:conv-9')!.timeline;
+    expect(timeline.some((e: any) => e.kind === 'user' && e.pending && e.sendId === held.sendId)).toBe(true);
+    expect((window as any).claude.session.sendInput).not.toHaveBeenCalled();
+    expect(input.value).toBe('');
   });
 
   it('keeps a refused earlier message and its files recoverable when a newer draft already exists', async () => {
