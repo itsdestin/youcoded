@@ -163,6 +163,8 @@ export interface MeshServiceOptions {
 export type RemovalOutcome = 'done' | 'pending';
 
 export interface InboxItem { from: string; counter: number; text: string }
+/** One thing that happened to the set that this device did not do itself (see MeshService.deviceNotices). `key` is what acknowledging names; `by` is the signer's device id. */
+export interface DeviceNotice { key: string; kind: 'added' | 'removed' | 'removed-here'; device: string; name: string; by: string; byName: string }
 export interface MeshStatus {
   deviceId: string;
   inSet: boolean;
@@ -1657,32 +1659,77 @@ export class MeshService {
     if (!gw.inSet()) { await gw.stop(); return null; }
     return { roster: gw.roster, signAndPublish: (k, b) => gw.signAndPublish(k, b), refused: () => gw.status().relayRefusesListedDevice || gw.roster.removedIds().has(gw.status().deviceId), stop: () => gw.stop() };
   }
-  /** Devices that are new to this one, as "X was added by Y" rows (data only, no wording): every device the roster lists as added by another device that this device has not yet been shown. */
-  async newDeviceNotices(): Promise<Array<{ device: string; name: string; addedBy: string }>> {
+  /** Which notices this device has already shown, as keys: a bare device id = "added" (the file's original meaning, so an older file still reads right), `removed:<id>` = "removed". */
+  private async readShownNotices(): Promise<string[]> {
     const file = path.join(this.dir, 'devices-shown.json');
-    let shown: string[] = [];
-    try { const raw = await readFileIfExists(file); if (raw) shown = (JSON.parse(raw.toString('utf8')) as unknown[]).filter((x): x is string => typeof x === 'string'); } catch (cause) { reportFailure({ what: 'read which devices this device has been told about (it lists them again)', cause, where: 'mesh.service' }); }
+    try { const raw = await readFileIfExists(file); if (raw) return (JSON.parse(raw.toString('utf8')) as unknown[]).filter((x): x is string => typeof x === 'string'); } catch (cause) { reportFailure({ what: 'read which devices this device has been told about (it lists them again)', cause, where: 'mesh.service' }); }
+    return [];
+  }
+  /**
+   * What happened to the set while this device was not the one doing it: "X was added by Y" and "X was removed by Y" (data only, no wording).
+   * WHY each rule:
+   *  - the adder/remover is the entry's SIGNER (the verifier's own fact), never a name carried inside the entry, so a paired device cannot make a notice
+   *    say another device did it;
+   *  - nothing the signer is THIS device (it did it and knows), and nothing about this device itself (a device added is told by the pairing screen; a
+   *    device that was removed is not told here at all, it has its own treatment);
+   *  - entries this device's own admission had already seen are history it joined into, not news (a new phone is not told about every device before it);
+   *  - a device added and removed before this one heard of either is told only as removed;
+   *  - void entries (a removal that lost a mutual removal, an add by a removed device) never happened and say nothing.
+   * A notice stays listed until ackDeviceNotices names its key, so one not shown before a restart is shown after it.
+   */
+  async deviceNotices(): Promise<DeviceNotice[]> {
     const v = this.roster.verified;
-    if (!v) return [];
     const self = toHex(this.id.deviceId);
-    const out: Array<{ device: string; name: string; addedBy: string }> = [];
+    if (!v) return [];
+    // WHY the removed device gets ONE notice of its own and nothing else: it is told who removed it, once, from the signed removal (never from the relay's say-so, which names nobody).
+    // Until it holds that removal entry it cannot name anyone, so it says nothing rather than guess; a device that removed ITSELF knows and says nothing.
+    if (this.roster.isRemoved(this.id.deviceId)) {
+      const entry = this.roster.entries.find((e) => this.roster.removalIdsOf(self).includes(toHex(e.id)));
+      const signer = entry ? v.facts.get(toHex(entry.id))?.signer : undefined;
+      const key = `removed:${self}`;
+      if (!entry || !signer || signer === self || (await this.readShownNotices()).includes(key)) return [];
+      return [{ key, kind: 'removed-here', device: self, name: v.devices.get(self)?.name ?? self.slice(0, 8), by: signer, byName: v.devices.get(signer)?.name ?? signer.slice(0, 8) }];
+    }
+    if (this.#removed) return [];
+    const mine = this.roster.entries.find((e) => e.kind === 'add' && !v.facts.get(toHex(e.id))?.void && toHex(deviceIdFor((e.body as { signKey?: Uint8Array }).signKey ?? new Uint8Array(32))) === self);
+    if (!mine) return [];
+    const shown = new Set(await this.readShownNotices());
+    const gone = this.roster.removedIds();
+    const out: DeviceNotice[] = [];
     for (const e of this.roster.entries) {
-      if (e.kind !== 'add' || v.facts.get(toHex(e.id))?.void) continue;
-      const key = (e.body as { signKey?: Uint8Array }).signKey;
-      if (!key) continue;
-      const dev = toHex(deviceIdFor(key));
-      if (dev === toHex(e.device) || dev === self || shown.includes(dev) || out.some((o) => o.device === dev)) continue;
-      out.push({ device: dev, name: v.devices.get(dev)?.name ?? dev.slice(0, 8), addedBy: v.devices.get(toHex(e.device))?.name ?? toHex(e.device).slice(0, 8) });
+      const f = v.facts.get(toHex(e.id));
+      if (!f || f.void || (e.kind !== 'add' && e.kind !== 'remove') || f.signer === self || v.happenedBefore(e.id, mine.id)) continue;
+      let device: string; let key: string;
+      if (e.kind === 'add') {
+        const signKey = (e.body as { signKey?: Uint8Array }).signKey;
+        if (!signKey) continue;
+        device = toHex(deviceIdFor(signKey));
+        if (device === f.signer || device === self || gone.has(device)) continue;
+        key = device;
+      } else {
+        const target = (e.body as { target?: Uint8Array }).target;
+        if (!target) continue;
+        device = toHex(Buffer.from(target));
+        if (device === self || device === f.signer) continue;
+        key = `removed:${device}`;
+      }
+      if (shown.has(key) || out.some((o) => o.key === key)) continue;
+      out.push({ key, kind: e.kind === 'add' ? 'added' : 'removed', device, name: v.devices.get(device)?.name ?? device.slice(0, 8), by: f.signer, byName: v.devices.get(f.signer)?.name ?? f.signer.slice(0, 8) });
     }
     return out;
   }
-  /** The device has shown these rows to its person: they are not listed again. */
-  async ackDeviceNotices(devices: string[]): Promise<void> {
-    const file = path.join(this.dir, 'devices-shown.json');
-    let shown: string[] = [];
-    try { const raw = await readFileIfExists(file); if (raw) shown = (JSON.parse(raw.toString('utf8')) as unknown[]).filter((x): x is string => typeof x === 'string'); } catch (cause) { reportFailure({ what: 'read which devices this device has been told about (it lists them again)', cause, where: 'mesh.service' }); }
-    await writeFileDurable(file, Buffer.from(JSON.stringify([...new Set([...shown, ...devices])])), 0o600);
+  /** True when this device has been removed from its set: the signed roster says so, or the relay no longer lists it. The Devices screen then shows the not-paired view. */
+  removedHere(): boolean { return this.#removed || this.roster.isRemoved(this.id.deviceId); }
+  /** The device has shown these notices to its person (keys from deviceNotices): they are not listed again. One at a time and written whole-file-atomically, so a kill leaves the old list or the new one. */
+  ackDeviceNotices(keys: string[]): Promise<void> {
+    const p = this.#ackChain.then(async () => {
+      const shown = await this.readShownNotices();
+      await writeFileDurable(path.join(this.dir, 'devices-shown.json'), Buffer.from(JSON.stringify([...new Set([...shown, ...keys])])), 0o600);
+    });
+    this.#ackChain = p.catch(() => undefined); /* benign: p itself is returned, so its caller gets the failure; this copy only keeps one failed write from blocking the next */
+    return p;
   }
+  #ackChain: Promise<void> = Promise.resolve();
 
   /** Run roster operations one at a time (two removals at once would race on the generation number and on the log heads). */
   private serial<T>(fn: () => Promise<T>): Promise<T> {

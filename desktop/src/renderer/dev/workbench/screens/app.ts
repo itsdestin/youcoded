@@ -66,5 +66,10 @@ export const APP: readonly ScreenEntry[] = [
     return { name: `dev/toast#n-${n.id}`, tags: ['dev', 'notice'], session: 'wb-1', params: { toast: `n:${n.id}` }, newIn: 'after' as const,
       ...(first ? { sameAs: { name: `dev/toast#n-${first.id}`, why: 'Merged notices: the same sentence is shared on purpose.' } } : {}) };
   }),
+  // Mesh: another of the person's devices added or removed a device; the app's floating notice says so (raised by the real path: the engine's answer, then the notice).
+  ...['added', 'removed', 'together', 'removed-here'].flatMap((w) => [
+    { name: `dev/toast#device-${w}`, tags: ['dev', 'notice', 'mesh'], session: 'wb-1', params: { toast: 'none', mesh: `notice-${w}` }, waitMs: 500, newIn: 'after' as const },
+    { name: `dev/toast#device-${w}-phone`, tags: ['dev', 'notice', 'narrow', 'mesh'], viewport: { width: 390, height: 844 }, session: 'wb-1', params: { toast: 'none', mesh: `notice-${w}` }, waitMs: 500, newIn: 'after' as const },
+  ]),
   { name: 'dev/toast#turned-off-phone', tags: ['dev', 'narrow'], viewport: { width: 390, height: 844 }, session: 'wb-1', params: { toast: 'turned-off' }, newIn: 'after' as const },
 ];

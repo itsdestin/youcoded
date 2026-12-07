@@ -18,6 +18,7 @@ function meshIsOn(): Promise<boolean> {
 export function forgetMeshAnswer(): void { asked = null; }
 
 const Row = lazy(() => import('./DevicesFlow').then((m) => ({ default: m.MeshDevicesRow })));
+const Notices = lazy(() => import('./DeviceNotices'));
 const Offer = lazy(() => import('./DevicesFlow').then((m) => ({ default: m.MeshStaleOffer })));
 
 function useOn(wanted: boolean): boolean {
@@ -42,3 +43,9 @@ export const MeshStaleGate = memo(function MeshStaleGate({ active }: { active: b
   const on = useOn(active);
   return on ? <Suspense fallback={null}><Offer active={active} /></Suspense> : null;
 });
+
+/** Tells the person of devices added or removed by another of their devices, in the app's usual floating notice. Draws nothing, and loads nothing, unless the Mesh is on. */
+export function MeshNoticeGate() {
+  const on = useOn(true);
+  return on ? <Suspense fallback={null}><Notices /></Suspense> : null;
+}

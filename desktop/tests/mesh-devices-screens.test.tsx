@@ -6,9 +6,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { MeshDevicesRow, MeshStaleOffer } from '../src/renderer/components/mesh/DevicesFlow';
-import { MeshRowGate, MeshStaleGate, forgetMeshAnswer } from '../src/renderer/components/mesh/mesh-gate';
+import { MeshNoticeGate, MeshRowGate, MeshStaleGate, forgetMeshAnswer } from '../src/renderer/components/mesh/mesh-gate';
+import FloatingNotices from '../src/renderer/components/FloatingNotices';
+import { getFloatingNotices, resetFloatingNotices } from '../src/renderer/state/floating-notices';
 import { agoText, failureWords, holdingsText, kindLabel } from '../src/renderer/components/mesh/mesh-words';
-import type { MeshAck, MeshBridge, MeshDeviceRow, MeshFailure, MeshState } from '../src/shared/mesh-devices-types';
+import type { MeshAck, MeshBridge, MeshDeviceRow, MeshFailure, MeshNotice, MeshState } from '../src/shared/mesh-devices-types';
 
 const NOW = Date.now();
 const D = 86_400_000;
@@ -24,6 +26,8 @@ let current: MeshState;
 const calls: Array<[string, ...unknown[]]> = [];
 let answers: Partial<Record<string, unknown>> = {};
 const ok: MeshAck = { ok: true };
+let noticesNow: MeshNotice[] = [];
+let pushNotice: (() => void) | null = null;
 const bridge: MeshBridge = {
   state: async () => current,
   addOpen: async () => { calls.push(['addOpen']); return (answers.addOpen as MeshAck) ?? ok; },
@@ -40,8 +44,11 @@ const bridge: MeshBridge = {
   },
   remove: async (ds) => { calls.push(['remove', ds]); return (answers.remove as never) ?? { ok: true, removed: ds, pending: [] }; },
   staleAnswer: async (d, r) => { calls.push(['staleAnswer', d, r]); return ok; },
+  notices: async () => noticesNow,
+  ackNotices: async (keys) => { calls.push(['ackNotices', keys]); noticesNow = noticesNow.filter((n) => !n.keys.every((k) => keys.includes(k))); return ok; },
+  onNoticesChanged: (cb) => { pushNotice = cb; return () => { pushNotice = null; }; },
 };
-beforeEach(() => { forgetMeshAnswer(); calls.length = 0; answers = {}; (window as unknown as { claude: unknown }).claude = { mesh: bridge }; });
+beforeEach(() => { forgetMeshAnswer(); noticesNow = []; pushNotice = null; resetFloatingNotices(); calls.length = 0; answers = {}; (window as unknown as { claude: unknown }).claude = { mesh: bridge }; });
 afterEach(() => { cleanup(); delete (window as unknown as { claude?: unknown }).claude; });
 
 /** Show the row and open the popup. */
@@ -508,5 +515,61 @@ describe('words', () => {
     const reasons: MeshFailure['reason'][] = ['off', 'not-in-set', 'relay-not-ready', 'joining-another', 'hosting-invite', 'removed-device', 'bad-code', 'wrong-code', 'code-closed', 'busy', 'declined', 'declined-here', 'meeting-ended', 'cannot-reach', 'too-many-devices', 'device-known', 'same-set', 'set-receiving', 'set-leaving', 'refused-other', 'question-changed', 'not-an-active-device', 'removal-pending'];
     for (const reason of reasons) { const w = failureWords({ reason }); expect('message' in w && w.message.length > 5, reason).toBe(true); }
     expect(failureWords({ reason: 'error' })).toEqual({ general: true });
+  });
+});
+
+describe('the "added by" / "removed by" notice', () => {
+  const shown = (): string[] => getFloatingNotices().needsYou.map((n) => n.message);
+  it('is the app\'s notice that stays until closed, says who did it, and is acknowledged only once shown', async () => {
+    current = state([DESKTOP, PHONE]);
+    noticesNow = [{ keys: ['laptop'], kind: 'added', names: ['Laptop'], by: 'Phone' }, { keys: ['removed:tablet'], kind: 'removed', names: ['Tablet', 'Home server'], by: 'Phone' }];
+    render(<><FloatingNotices /><MeshNoticeGate /></>);
+    await waitFor(() => expect(shown()).toEqual(['Laptop was added by Phone.', 'Tablet and Home server were removed by Phone.']));
+    expect(calls).toEqual([['ackNotices', ['laptop']], ['ackNotices', ['removed:tablet']]]);
+    expect(noticesNow).toEqual([]);
+  });
+  it('tells a removed device, once, in one sentence naming the device that removed it', async () => {
+    current = state([DESKTOP, PHONE]);
+    noticesNow = [{ keys: ['removed:desktop'], kind: 'removed-here', names: ['Desktop'], by: 'Phone' }];
+    render(<><FloatingNotices /><MeshNoticeGate /></>);
+    await waitFor(() => expect(shown()).toEqual(['This device was removed from your devices by Phone.']));
+    expect(calls).toEqual([['ackNotices', ['removed:desktop']]]);
+  });
+  it('asks again when told there may be something new, and shows each notice once', async () => {
+    current = state([DESKTOP, PHONE]);
+    render(<><FloatingNotices /><MeshNoticeGate /></>);
+    await waitFor(() => expect(pushNotice).not.toBeNull());
+    expect(shown()).toEqual([]);
+    noticesNow = [{ keys: ['laptop'], kind: 'added', names: ['Laptop'], by: 'Phone' }];
+    pushNotice!(); pushNotice!();
+    await waitFor(() => expect(shown()).toEqual(['Laptop was added by Phone.']));
+    await waitFor(() => expect(calls.filter((c) => c[0] === 'ackNotices')).toHaveLength(1));
+  });
+  it('draws nothing, asks for nothing and loads nothing while the Mesh is off', async () => {
+    current = { on: false };
+    noticesNow = [{ keys: ['laptop'], kind: 'added', names: ['Laptop'], by: 'Phone' }];
+    render(<><FloatingNotices /><MeshNoticeGate /></>);
+    await new Promise((r) => setTimeout(r, 30)); // settle: nothing is expected to happen
+    expect(shown()).toEqual([]);
+    expect(calls).toEqual([]);
+    expect(pushNotice).toBeNull();
+  });
+  it('a notice that could not be asked for is not lost: nothing is acknowledged', async () => {
+    current = state([DESKTOP, PHONE]);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const orig = bridge.notices;
+    bridge.notices = async () => { throw new Error('nope'); };
+    render(<><FloatingNotices /><MeshNoticeGate /></>);
+    await waitFor(() => expect(warn).toHaveBeenCalled());
+    expect(calls).toEqual([]);
+    bridge.notices = orig; warn.mockRestore();
+  });
+  it('the Settings row follows a change pushed while the app is open, with no reload', async () => {
+    current = state([DESKTOP, PHONE]);
+    render(<MeshDevicesRow />);
+    expect(await screen.findByText('This device and 1 other')).toBeInTheDocument();
+    current = state([DESKTOP, PHONE, LAPTOP]);
+    pushNotice!();
+    expect(await screen.findByText('This device and 2 others')).toBeInTheDocument();
   });
 });

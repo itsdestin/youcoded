@@ -7,7 +7,7 @@
 // (design 8: any device may add or remove; the confirm is the tap on THIS device's own screen). The Android app's own screen is the backend's owner, so it still gets the
 // real answers. A visiting browser's refused `mesh:state` is read by the shim as "off".
 import { IPC } from '../../shared/backend-contract';
-import { activeMeshUi } from '../mesh/active';
+import { activeMeshUi, setMeshPushSink } from '../mesh/active';
 import { OFF_STATE, type MeshDevicesUi } from '../mesh/devices-ui';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
@@ -16,7 +16,7 @@ const OFF: { ok: false; failure: { reason: 'off' } } = { ok: false, failure: { r
 const live = <T, O>(fn: (ui: MeshDevicesUi) => T | Promise<T>, off: O): T | O | Promise<T> => { const ui = activeMeshUi(); return ui ? fn(ui) : off; };
 
 export const meshChannels: MainChannelDef[] = [
-  defineChannel({ name: IPC.MESH_STATE, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.state(), OFF_STATE) }),
+  defineChannel({ name: IPC.MESH_STATE, kind: 'handle', remoteAllowed: false, handler: (_p, ctx) => { setMeshPushSink(ctx.desktop?.sendToWindows); return live((ui) => ui.state(), OFF_STATE); } }),
   defineChannel({ name: IPC.MESH_ADD_OPEN, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.addOpen(), OFF) }),
   defineChannel({ name: IPC.MESH_ADD_CLOSE, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.addClose(), OFF) }),
   defineChannel({ name: IPC.MESH_ADD_DECIDE, kind: 'handle', remoteAllowed: false, handler: ({ approve, id, number }) => live((ui) => ui.addDecide(approve === true, typeof id === 'string' && typeof number === 'string' ? { id, number } : undefined), OFF) }),
@@ -26,4 +26,7 @@ export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_REMOVE_PREVIEW, kind: 'handle', remoteAllowed: false, handler: ({ device }) => live((ui) => ui.removePreview(String(device ?? '')), OFF) }),
   defineChannel({ name: IPC.MESH_REMOVE, kind: 'handle', remoteAllowed: false, handler: ({ devices }) => live((ui) => ui.remove(Array.isArray(devices) ? devices.map(String) : []), { ...OFF, removed: [], pending: [], notRemoved: [] }) }),
   defineChannel({ name: IPC.MESH_STALE_ANSWER, kind: 'handle', remoteAllowed: false, handler: ({ device, remove }) => live((ui) => ui.staleAnswer(String(device ?? ''), remove === true), OFF) }),
+  // "Laptop was added by Phone" / "removed by": ask what is new, and say what was shown. The push that tells a window to ask (IPC.MESH_NOTICES_CHANGED) has no entry here, like every main -> window event.
+  defineChannel({ name: IPC.MESH_NOTICES, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.notices(), []) }),
+  defineChannel({ name: IPC.MESH_NOTICES_ACK, kind: 'handle', remoteAllowed: false, handler: ({ keys }) => live((ui) => ui.ackNotices(keys), OFF) }),
 ];

@@ -370,6 +370,9 @@ const IPC = {
   MESH_REMOVE_PREVIEW: 'mesh:remove-preview',
   MESH_REMOVE: 'mesh:remove',
   MESH_STALE_ANSWER: 'mesh:stale-answer',
+  MESH_NOTICES: 'mesh:notices',
+  MESH_NOTICES_ACK: 'mesh:notices-ack',
+  MESH_NOTICES_CHANGED: 'mesh:notices-changed',
   SEARCH_LIST: 'search:list',
   SEARCH_SET_KEY: 'search:set-key',
   SEARCH_REMOVE_KEY: 'search:remove-key',
@@ -2289,6 +2292,14 @@ contextBridge.exposeInMainWorld('claude', {
     removePreview: (device: string) => ipcRenderer.invoke(IPC.MESH_REMOVE_PREVIEW, { device }),
     remove: (devices: string[]) => ipcRenderer.invoke(IPC.MESH_REMOVE, { devices }),
     staleAnswer: (device: string, remove: boolean) => ipcRenderer.invoke(IPC.MESH_STALE_ANSWER, { device, remove }),
+    notices: () => ipcRenderer.invoke(IPC.MESH_NOTICES),
+    ackNotices: (keys: string[]) => ipcRenderer.invoke(IPC.MESH_NOTICES_ACK, { keys }),
+    // WHY a push that only says "ask": the notice itself is read with notices() (and acknowledged only once shown), so a push that arrives with no window listening loses nothing.
+    onNoticesChanged: (cb: () => void) => {
+      const listener = () => cb();
+      ipcRenderer.on(IPC.MESH_NOTICES_CHANGED, listener);
+      return () => ipcRenderer.removeListener(IPC.MESH_NOTICES_CHANGED, listener);
+    },
   },
   // WebSearch providers (Phase 2 Plan B): keyed Tavily/Exa upgrades. list = the
   // fixed backend rows (hasKey flags); set/remove-key manage the encrypted key;
