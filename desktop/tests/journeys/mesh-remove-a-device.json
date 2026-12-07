@@ -47,18 +47,6 @@
     },
     {
       "do": "expect",
-      "text": "Confirm it is you to remove Laptop."
-    },
-    {
-      "do": "click",
-      "target": {
-        "role": "button",
-        "label": "Confirm",
-        "nth": 1
-      }
-    },
-    {
-      "do": "expect",
       "text": "Laptop",
       "not": true
     }

@@ -3,7 +3,7 @@
 // WHY presentational: each screen's states (empty, offline device, expired code, wrong code, numbers that do not match...) are
 // tested and photographed by handing these the state; DevicesFlow.tsx is the only part that talks to window.claude.mesh.
 // Layouts are the ones Destin picked on the Devices design deck (2026-12-06): plain rows (C-1), code and QR stacked (C-2), scan with a
-// "type a code instead" button (C-3), the matching number (B-4), counts first (B-5), unlock (B-6), a remove popup (C-7) whose
+// "type a code instead" button (C-3), the matching number (B-4), counts first (B-5), a remove popup (C-7) whose
 // "devices it added" list starts unticked (C-8), and the 30-day popup (C-9).
 // Reference surfaces: Remote access's paired-phones list (the rows), Backup & sync's Remove backup popup (the remove popup), and the
 // one-job popup card (OneJobCard) every small popup in the app uses.
@@ -104,7 +104,6 @@ export function NumberAskBody({ name, number, onAdd, onCancel, busy }: { name: s
     <OneJobCard actions={<><Button onClick={onAdd} disabled={busy}>{W.askAdd}</Button><Button variant="secondary" onClick={onCancel} disabled={busy}>{W.cancel}</Button></>}>
       <OneJobText><p><span className="text-fg font-medium">{name}</span>{W.askAfterName}</p></OneJobText>
       <BigNumber n={number} />
-      <OneJobText under><p>{W.askAfter}</p></OneJobText>
     </OneJobCard>
   );
 }
@@ -135,16 +134,6 @@ export function CountsBody({ mine, theirs, together, onYes, onCancel, busy }: { 
         <p>{W.combineProjects}</p>
       </OneJobText>
       <OneJobText under><p>{W.combineTogether(together)}</p></OneJobText>
-    </OneJobCard>
-  );
-}
-
-// ── B-6: the unlock, for a device with no lock of its own ─────────────────────────
-
-export function UnlockBody({ line, onConfirm, onCancel, busy }: { line: string; onConfirm: () => void; onCancel: () => void; busy: boolean }) {
-  return (
-    <OneJobCard actions={<><Button onClick={onConfirm} disabled={busy}>{W.unlockConfirm}</Button><Button variant="secondary" onClick={onCancel} disabled={busy}>{W.cancel}</Button></>}>
-      <OneJobText><p>{line}</p><p>{W.unlockWhy}</p></OneJobText>
     </OneJobCard>
   );
 }

@@ -78,9 +78,7 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
     // WHY here: the Devices screens (ipc/mesh.ts) reach the running service through this holder; with the switch off this line is never reached, so every call there answers "off".
     const { MeshDevicesUi } = await import('./devices-ui');
     const { setActiveMeshUi } = await import('./active');
-    // WHY the real system presence only here: this line runs only with the Mesh switched on; everything else (tests) gets the "no lock" default and never opens a system prompt.
-    const { systemPresence } = await import('./presence');
-    setActiveMeshUi(new MeshDevicesUi(svc, { presence: systemPresence() }));
+    setActiveMeshUi(new MeshDevicesUi(svc));
     let control: { close(): Promise<void> } | null = null;
     const token = process.env.YOUCODED_MESH_TEST_TOKEN;
     // WHY removed from the environment once read (review 15): every terminal the backend starts inherits its environment, so the

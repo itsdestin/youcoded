@@ -35,14 +35,11 @@ export const MESH: readonly ScreenEntry[] = [
   // B-5: what each side holds, on both devices
   ...dlg('ask-counts', { ...params('asking-combine'), open: ['Add this device'] }),
   ...dlg('join-counts', params('join-combine')),
-  // B-6: the unlock
-  ...dlg('unlock-add', { ...params('asking'), open: ['Add this device'] }),
   ...dlg('host-added', params('host-added')),
   // C-7 and C-8: remove, and the devices it added (unticked, then one ticked)
   ...dlg('remove', { ...params('list'), open: [row('Laptop')] }),
   ...dlg('remove-added', { ...params('several'), open: [row('Phone')] }),
   ...dlg('remove-added-ticked', { ...params('several'), open: [row('Phone'), { do: 'click', target: { role: 'checkbox', label: 'Also remove Laptop' } }] }),
-  ...dlg('unlock-remove', { ...params('list'), open: [row('Laptop'), 'Remove Laptop'] }),
   // failures the engine names
   ...dlg('join-wrong', params('join-wrong')),
   ...dlg('join-closed', params('join-closed')),

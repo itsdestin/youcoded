@@ -9,7 +9,7 @@
 // into the store (chat-feed.ts), and exposes the read path (`chats()`, `chatLines()`; chat-read.ts). No screen uses it yet.
 // WHAT IS NOT HERE (later parts, listed so nobody assumes): switching the chat copying on outside test mode (it needs a relay address there first), who MAY add or
 // remove whom (today ANY member may remove ANY other, the first device included: a deliberate reading of "all devices are equal" that the
-// product owner still has to confirm; pinned by a test), real unlock prompts, and a durable outbox for frames (the roster needs none: see below).
+// product owner still has to confirm; pinned by a test), and a durable outbox for frames (the roster needs none: see below).
 //
 // CONVERGENCE (second-round review). The roster is a pure function of the set of signed entries a device holds (crypto/roster.ts) and the
 // shared secret follows it (crypto/generation.ts); every decision about entries and secrets lives in device-core.ts, which the convergence

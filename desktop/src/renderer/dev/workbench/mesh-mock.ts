@@ -3,7 +3,7 @@
 // WHY here and not in product code: the real answers come from the Mesh engine (main/mesh/devices-ui.ts) and exist only when the Mesh
 // switch is on. The workbench has no engine, so it hands the screens the same `MeshState` shape with invented names and numbers, which
 // is what lets every screen be photographed and tested in every state. Nothing here is ever loaded by the real app.
-import type { MeshAck, MeshBridge, MeshDeviceRow, MeshHosting, MeshJoining, MeshRemovePreview, MeshState, MeshUnlockIntent } from '../../../shared/mesh-devices-types';
+import type { MeshAck, MeshBridge, MeshDeviceRow, MeshHosting, MeshJoining, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
 
 const NOW = Date.now();
 const H = 3_600_000;
@@ -16,7 +16,7 @@ const HOME = dev('home', 'Home server', 'linux', { online: true, alwaysOn: true,
 const TABLET = dev('tablet', 'Tablet', 'android', { lastSeenMs: NOW - 34 * D, addedBy: 'Phone' });
 
 const CODE = 'K7M2-X9QD-4TPA-W6RB-3HN'; // 19 letters and digits in groups of four, as the engine shows it
-const base = (devices: MeshDeviceRow[], more: Partial<MeshState> = {}): MeshState => ({ on: true, inSet: true, relay: 'ready', devices, hosting: null, joining: null, unlock: { method: 'in-app', fresh: false }, stale: null, ...more });
+const base = (devices: MeshDeviceRow[], more: Partial<MeshState> = {}): MeshState => ({ on: true, inSet: true, relay: 'ready', devices, hosting: null, joining: null, stale: null, ...more });
 const hosting = (stage: MeshHosting['stage'], more: Partial<MeshHosting> = {}): MeshHosting => ({ stage, code: CODE, expiresAtMs: NOW + 4 * 60_000, ...more });
 const combine = { together: [{ name: 'Desktop' }, { name: 'Laptop' }, { name: 'Home server' }], theirs: { chats: 630, projects: 9 }, mine: { chats: 212, projects: 4 } };
 const joining = (j: MeshJoining): Partial<MeshState> => ({ joining: j, inSet: true });
@@ -32,7 +32,6 @@ function meshVariant(v: string | null): MeshState {
     case 'add-expired': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('closed', { expiresAtMs: NOW - 60_000 }) });
     case 'asking': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('asking', { who: { name: 'Phone', platform: 'android' }, number: '47 29' }) });
     case 'asking-combine': return base([DESKTOP, LAPTOP, HOME], { hosting: hosting('asking', { who: { name: 'Phone', platform: 'android' }, number: '47 29', combine: { ...combine, together: [{ name: 'Phone' }, { name: 'Laptop' }, { name: 'Home server' }] } }) });
-    case 'asking-fresh': return base([DESKTOP, PHONE, LAPTOP, HOME], { unlock: { method: 'in-app', fresh: true }, hosting: hosting('asking', { who: { name: 'Phone', platform: 'android' }, number: '47 29' }) });
     case 'host-added': return base([DESKTOP, PHONE, LAPTOP, HOME], { hosting: hosting('added', { who: { name: 'Phone', platform: 'android' } }) });
     case 'join-connecting': return base([], { inSet: false, ...joining({ stage: 'connecting' }) });
     case 'join-number': return base([], { inSet: false, ...joining({ stage: 'number', number: '47 29' }) });
@@ -50,41 +49,30 @@ const ok: MeshAck = { ok: true };
 /** Who added whom, by device id (the engine reads it from the signed roster by id, so two devices with one name still behave). */
 const ADDER: Record<string, string> = { phone: 'desktop', home: 'desktop', laptop: 'phone', tablet: 'phone' };
 
-/** `?mesh=flow` plays the engine's side for the saved click paths; `flow-partial` fails the second removal; `flow-pending` answers "saved, not yet confirmed"; `flow-locked` refuses an add or removal until the unlock was pressed (as the engine does, and it needs pressing again after each one). */
+/** `?mesh=flow` plays the engine's side for the saved click paths; `flow-partial` fails the second removal; `flow-pending` answers "saved, not yet confirmed"; a removal is accepted only for what its preview listed (as the engine does). */
 export function createMeshMock(variant: string | null): MeshBridge {
   const flow = !!variant && variant.startsWith('flow');
   let s = meshVariant(flow ? 'list' : variant);
   if (flow) s = { ...s, devices: [DESKTOP, PHONE, LAPTOP, HOME] };
-  // WHY a key, not a flag: the real engine's confirmation is per action and tied to what the person was shown (the question's number, the exact list), spent by the one action it was for.
-  let slip: string | null = null;
-  const set = (m: Partial<MeshState>): void => { s = { ...s, ...m, unlock: { method: 'in-app', fresh: slip !== null } }; };
-  const keyOf = (i: MeshUnlockIntent): string => (i.kind === 'remove' ? `remove:${[...new Set(i.devices)].sort().join(',')}` : i.kind === 'join' ? `join:${i.code.replace(/[^A-Za-z0-9]/g, '').toUpperCase()}` : `${i.kind}:${i.number}`);
+  const set = (m: Partial<MeshState>): void => { s = { ...s, ...m }; };
   const all = (): MeshDeviceRow[] => s.devices ?? [];
   const previews = new Map<string, Set<string>>();
-  const needUnlock = (key: string): boolean => { const ok = slip === key; slip = null; set({}); return ok; };
   return {
     state: async () => s,
     addOpen: async () => {
       if (flow) {
         set({ hosting: hosting('waiting') });
-        setTimeout(() => { if (s.hosting?.stage === 'waiting') set({ hosting: hosting('asking', { who: { name: 'Tablet', platform: 'android' }, number: '47 29' }) }); }, 600);
+        setTimeout(() => { if (s.hosting?.stage === 'waiting') set({ hosting: hosting('asking', { who: { name: 'Tablet', platform: 'android' }, number: '47 29', id: 'q1' }) }); }, 600);
       }
       return ok;
     },
     addClose: async () => { if (flow) set({ hosting: null }); return ok; },
     addDecide: async (approve) => {
       if (!flow) return ok;
-      if (approve && !needUnlock('add:47 29')) return { ok: false, failure: { reason: 'needs-unlock' } };
       set(approve ? { hosting: { ...hosting('added', { who: { name: 'Tablet', platform: 'android' } }), code: '' }, devices: [...all(), dev('tablet', 'Tablet', 'android', { online: true, addedBy: 'Desktop' })] } : { hosting: { ...hosting('declined'), code: '' } });
       return ok;
     },
     join: async () => ok, joinDecide: async () => ok, joinCancel: async () => ok,
-    // WHY the first ask answers "confirm in the app": the workbench plays a computer with no device lock of its own (the engine's `confirm-in-app` answer), so the app's own Confirm screen shows
-    // and its button is what opens the one action.
-    unlock: async (intent, inApp) => {
-      if (!inApp) return { ok: false, failure: { reason: 'confirm-in-app' } };
-      slip = keyOf(intent); set({}); return ok;
-    },
     removePreview: async (device) => {
       const d = all().find((x) => x.id === device);
       if (!d || d.isThis) return { ok: false, failure: { reason: 'not-an-active-device' } };
@@ -99,7 +87,6 @@ export function createMeshMock(variant: string | null): MeshBridge {
       const allowed = previews.get(devices[0]);
       previews.delete(devices[0]);
       if (!allowed || new Set(devices).size !== devices.length || devices.slice(1).some((d) => !allowed.has(d))) return { ok: false, failure: { reason: 'not-in-preview' }, ...none };
-      if (!needUnlock(keyOf({ kind: 'remove', devices }))) return { ok: false, failure: { reason: 'needs-unlock' }, ...none };
       if (variant === 'flow-partial' && devices.length > 1) {
         set({ devices: all().filter((x) => x.id !== devices[0]) });
         return { ok: false, failure: { reason: 'error' }, removed: [devices[0]], pending: [], notRemoved: devices.slice(1) };

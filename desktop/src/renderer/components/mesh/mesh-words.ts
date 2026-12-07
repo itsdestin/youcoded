@@ -93,7 +93,6 @@ export const W = {
   askAfterName: ' wants to join your devices. Check that it shows this number.',
   askAdd: 'Add this device',
   cancel: 'Cancel',
-  askAfter: 'You will be asked to confirm it is you next.',
   waitTitle: 'Join your devices',
   waitBody: 'Check that the other device shows this number.',
   waitUnder: 'Waiting for the other device to say yes.',
@@ -111,17 +110,6 @@ export const W = {
   combineProjects: 'Projects with the same name combine. A file that differs keeps both copies.',
   combineTogether: (names: string[]) => `Together: ${listNames(names)}.`,
   combineYes: 'Combine everything',
-
-  // B-6
-  unlockTitle: 'Confirm it is you',
-  unlockAdd: (name: string) => `Confirm it is you to add ${name}.`,
-  unlockAddGeneric: 'Confirm it is you to add this device.',
-  unlockRemove: (name: string) => `Confirm it is you to remove ${name}.`,
-  unlockRemoveMany: (n: number) => `Confirm it is you to remove ${n} devices.`,
-  unlockJoin: 'Confirm it is you to join your devices to another set.',
-  unlockCombine: 'Confirm it is you to combine your devices.',
-  unlockWhy: 'This device has no fingerprint, PIN or password lock, so YouCoded asks here.',
-  unlockConfirm: 'Confirm',
 
   // C-7, owner note: tighter
   removeTitle: (name: string) => `Remove ${name}?`,
@@ -175,12 +163,7 @@ export function failureWords(f: MeshFailure): { message: string } | { general: t
     case 'set-receiving': return { message: 'This set is busy adding a device. Try again in a moment.' };
     case 'set-leaving': return { message: 'Those devices are moving to another set. Try again later.' };
     case 'refused-other': return { message: 'The other device could not combine these two sets.' };
-    case 'needs-unlock': return { message: 'Confirm it is you first.' };
-    case 'unlock-refused': return { message: 'It was not confirmed, so nothing was changed.' };
-    case 'unlock-unavailable': return { message: 'YouCoded could not ask this device to confirm it is you, so nothing was changed.' };
-    case 'unlock-busy': return { message: 'This device is already asking you to confirm. Finish that first.' };
     case 'question-changed': return { message: 'The question changed while you were looking. Check the new one.' };
-    case 'confirm-in-app': return { message: 'Confirm it is you first.' };
     case 'not-an-active-device': return { message: 'That device is no longer in your list.' };
     case 'not-in-preview': return { message: 'Those devices are not the ones that were shown. Nothing was removed. Open Remove again.' };
     case 'device-is-on': return { message: 'That device is on now, so it was not removed.' };

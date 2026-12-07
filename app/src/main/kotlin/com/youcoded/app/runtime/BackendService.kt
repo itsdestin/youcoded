@@ -247,8 +247,6 @@ class BackendService : Service() {
         "keepAwake" -> { setKeepAwake(params.optBoolean("on")); null }
         // The backend's live summary ("2 working · 1 waiting for you"): update the always-on notification and show/clear "needs you" alerts.
         "status" -> { tellForeground(); statusNotifier.show(params); null }
-        // The Mesh asks "is the person at this phone?" before adding or removing a device (DevicePresence.kt). The answer is one of four plain words.
-        "presence" -> DevicePresence.confirm(applicationContext, params.optString("reason"))
         "notify" -> { Notifier.show(applicationContext, params.optString("title"), params.optString("body")); null }
         else -> throw IllegalArgumentException("The phone has no '$method'.")
     }

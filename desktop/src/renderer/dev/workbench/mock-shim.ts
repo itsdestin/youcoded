@@ -253,7 +253,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   // workbench has files to list and versions to show without the add-on or a disk.
   'office.status', 'office.create', 'office.pick', 'office.open', 'office.invoke', 'office.close',
   'office.versions', 'office.restore', 'office.saveCopy',
-  'mesh.state', 'mesh.addOpen', 'mesh.addClose', 'mesh.addDecide', 'mesh.join', 'mesh.joinDecide', 'mesh.joinCancel', 'mesh.unlock', 'mesh.removePreview', 'mesh.remove', 'mesh.staleAnswer',
+  'mesh.state', 'mesh.addOpen', 'mesh.addClose', 'mesh.addDecide', 'mesh.join', 'mesh.joinDecide', 'mesh.joinCancel', 'mesh.removePreview', 'mesh.remove', 'mesh.staleAnswer',
   // Home's row actions (card #143) — real channels (office:rename / duplicate / forget-recent); faked here for the workbench.
   'office.rename', 'office.duplicate', 'office.forgetRecent',
   'appearance.set', 'appearance.broadcast', 'appearance.onSync',

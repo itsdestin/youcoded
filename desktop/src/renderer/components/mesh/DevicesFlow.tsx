@@ -1,4 +1,4 @@
-// The Devices screens as the app shows them: the Settings row and the popup that walks the list, adding, joining, removing and the unlock.
+// The Devices screens as the app shows them: the Settings row and the popup that walks the list, adding, joining, removing and the 30-day offer.
 //
 // WHY this is the only file here that calls window.claude.mesh: every screen below is DevicesViews.tsx handed a snapshot (`MeshState`);
 // the engine's pairing is a conversation that moves on its own, so this polls one snapshot and draws whatever stage it reports, instead
@@ -9,9 +9,9 @@ import { memoWhileClosed } from '../memo-while-closed';
 import { Dialog, SettingRow } from '../ui';
 import { BugReportPopup } from '../development/BugReportPopup';
 import { useScreenOpen } from '../../shoot-mode';
-import type { MeshAck, MeshFailure, MeshRemovePreview, MeshState, MeshUnlockIntent } from '../../../shared/mesh-devices-types';
+import type { MeshAck, MeshFailure, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
 import { CameraScan, canScan, codeFromScan } from './CameraScan';
-import { AddDeviceBody, CountsBody, DeviceListBody, FailureNotice, JoinScanBody, JoinTypeBody, NumberAskBody, NumberWaitBody, RemoveBody, StaleBody, UnlockBody } from './DevicesViews';
+import { AddDeviceBody, CountsBody, DeviceListBody, FailureNotice, JoinScanBody, JoinTypeBody, NumberAskBody, NumberWaitBody, RemoveBody, StaleBody } from './DevicesViews';
 import { W } from './mesh-words';
 import { OneJobCard, OneJobText, Button, Callout } from '../ui';
 
@@ -81,15 +81,13 @@ export function MeshDevicesRow() {
   );
 }
 
-type View = 'list' | 'add' | 'join-scan' | 'join-type' | 'remove' | 'unlock';
-type Pending = { kind: 'add' } | { kind: 'remove' } | { kind: 'combine' } | { kind: 'join'; code: string };
+type View = 'list' | 'add' | 'join-scan' | 'join-type' | 'remove';
 
 const DevicesDialogMemo = memoWhileClosed(DevicesDialog);
 function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { state: s, refresh } = useMeshState(open);
   const [view, setView] = useState<View>('list');
   const [hostStep, setHostStep] = useState<'number' | 'counts'>('number');
-  const [pending, setPending] = useState<Pending | null>(null);
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<MeshFailure | null>(null);
@@ -113,13 +111,13 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
   const close = () => {
     if (s?.hosting) void b?.addClose();
     if (s?.joining) void b?.joinCancel();
-    setView('list'); setHostStep('number'); setPending(null); setFailure(null); setPreview(null); setTicked(new Set()); setTyped(''); setNote(null);
+    setView('list'); setHostStep('number'); setFailure(null); setPreview(null); setTicked(new Set()); setTyped(''); setNote(null);
     onClose();
   };
   const toList = async () => {
     if (s?.hosting) await b?.addClose();
     if (s?.joining) await b?.joinCancel();
-    setView('list'); setHostStep('number'); setPending(null); setFailure(null); setPreview(null); setTicked(new Set());
+    setView('list'); setHostStep('number'); setFailure(null); setPreview(null); setTicked(new Set());
     await refresh();
   };
   /** Run one engine call with the busy flag; a refusal becomes the shown failure. */
@@ -135,8 +133,9 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
   // ---- the person's actions
   const openAdd = async () => { setNote(null); setView('add'); await run(() => b!.addOpen()); };
   const openJoin = () => { setNote(null); setFailure(null); setCameraOk(canScan()); setView(canScan() ? 'join-scan' : 'join-type'); };
-  const doJoin = async (code: string) => { const r = await run(() => b!.join(code)); setView('join-type'); if (r?.ok) setPending(null); }; // WHY the typing screen either way: the engine's own joining state takes over the screen once it starts
-  const doAdd = async () => { const r = await run(() => b!.addDecide(true)); if (r?.ok) { setPending(null); setView('list'); } };
+  const join = async (code: string) => { const r = await run(() => b!.join(code)); if (r && !r.ok) setView('join-type'); };
+  // WHY the yes carries the pairing and the number the person SAW: main refuses a yes meant for a different or newer question (`question-changed`).
+  const doAdd = async () => { const r = await run(() => b!.addDecide(true, { id: hosting?.id ?? '', number: hosting?.number ?? '' })); if (r?.ok) setView('list'); };
   const doRemove = async () => {
     if (!preview) return;
     const named = new Map([preview.device, ...preview.added].map((d) => [d.id, d.name]));
@@ -144,7 +143,7 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
     const r = await run(() => b!.remove([preview.device.id, ...ticked]));
     if (r?.ok) {
       setNote((r as { pending: string[] }).pending.length ? W.removePending : null);
-      setPending(null); setPreview(null); setTicked(new Set()); setView('list');
+      setPreview(null); setTicked(new Set()); setView('list');
       return;
     }
     const f = r as { removed?: string[]; pending?: string[]; notRemoved?: string[] } | null;
@@ -152,30 +151,11 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
     if (gone.length) {
       // WHY back to the list with a plain sentence (review F10): some devices ARE gone, so the popup (which still lists them) would be wrong; the failure stays shown above the list.
       setNote(`${W.partialRemoved(names(gone), names(f?.notRemoved ?? []))}${f?.pending?.length ? ` ${W.removePending}` : ''}`);
-      setPending(null); setPreview(null); setTicked(new Set()); setView('list');
-    } else { setPending(null); setView('remove'); }
+      setPreview(null); setTicked(new Set()); setView('list');
+    } else { setView('remove'); }
   };
-  const doCombine = async () => { const r = await run(() => Promise.resolve(b!.joinDecide(true))); if (r?.ok) setPending(null); };
-  const doIt = (p: Pending) => (p.kind === 'add' ? doAdd() : p.kind === 'combine' ? doCombine() : p.kind === 'join' ? doJoin(p.code) : doRemove());
-  /** WHY the screen names only WHAT is to be confirmed: the app (main process) asks the device's own lock and decides; this screen never says "confirmed". */
-  // WHY the number and the code are sent: the app checks them against the engine's current question, so a yes is never spent on a question the person did not see.
-  const intentOf = (p: Pending): MeshUnlockIntent => p.kind === 'remove' ? { kind: 'remove', devices: [preview?.device.id ?? '', ...ticked] } : p.kind === 'join' ? { kind: 'join', code: p.code } : p.kind === 'add' ? { kind: 'add', number: hosting?.number ?? '' } : { kind: 'combine', number: joining?.number ?? '' };
-  // WHY the confirmation only when this device is alone: a device with companions is asked "combine?" once the other side agrees, and that is its one confirmation (mirrors MeshDevicesUi.join).
-  const join = (code: string) => ((s?.devices?.length ?? 0) <= 1 ? withUnlock({ kind: 'join', code }) : doJoin(code));
-  /** Ask the device's own unlock (the system's prompt, opened by the app). Only a device with NO lock gets the app's own "Confirm it is you" screen. */
-  const withUnlock = async (p: Pending) => {
-    // WHY no "already confirmed, skip" shortcut (a confirmation belongs to one action and is spent by it): every action starts by asking, so a click can never land on a spent or expired one.
-    const r = await run(() => b!.unlock(intentOf(p)));
-    if (r?.ok) return doIt(p);
-    if (r && !r.ok && r.failure.reason === 'confirm-in-app') { setFailure(null); setPending(p); setView('unlock'); }
-    else if (r && !r.ok && p.kind === 'join') setView('join-type'); // a refused join stays where the code was typed, with the reason showing
-  };
-  /** The app's own Confirm was pressed. The app only believes it on a device with no lock; with a lock it asks the lock instead. */
-  const confirmUnlock = async () => {
-    if (!pending) return;
-    const r = await run(() => b!.unlock(intentOf(pending), true));
-    if (r?.ok) await doIt(pending);
-  };
+  // WHY the number is sent: the yes is for the combine question the person saw; main refuses any other (`question-changed`).
+  const doCombine = async () => { await run(() => Promise.resolve(b!.joinDecide(true, joining?.number ?? ''))); };
   const startRemove = async (id: string) => {
     setNote(null);
     const r = await run(() => b!.removePreview(id));
@@ -207,28 +187,22 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
       body = <FailureNotice failure={joining.failure ?? { reason: 'error' }} onReport={() => setReport(true)} onRetry={() => { void b?.joinCancel().then(() => { setFailure(null); setView(canScan() && cameraOk ? 'join-scan' : 'join-type'); return refresh(); }); }} />;
     } else if (joining.stage === 'done') {
       body = <OneJobCard actions={<Button onClick={() => { void b?.joinCancel().then(() => { setNote(W.joinedNote); setView('list'); return refresh(); }); }}>{W.done}</Button>}><OneJobText><p>{W.joinedNote}</p></OneJobText></OneJobCard>;
-    } else if (joining.stage === 'combine' && view === 'unlock' && pending?.kind === 'combine') {
-      title = W.unlockTitle; size = 'prompt';
-      body = <UnlockBody line={W.unlockCombine} busy={busy} onConfirm={() => void confirmUnlock()} onCancel={() => { setPending(null); setView('list'); }} />;
     } else if (joining.stage === 'combine' && joining.combine) {
       body = <CountsBody mine={joining.combine.mine} theirs={joining.combine.theirs} together={together(joining.combine)} busy={busy}
-        onYes={() => void withUnlock({ kind: 'combine' })} onCancel={() => void run(() => Promise.resolve(b!.joinDecide(false)))} />;
+        onYes={() => void doCombine()} onCancel={() => void run(() => Promise.resolve(b!.joinDecide(false)))} />;
     } else {
       body = <NumberWaitBody number={joining.number ?? null} onCancel={joining.stage === 'adding' ? undefined : () => void toList()} waiting={joining.stage === 'connecting' ? W.connecting : joining.stage === 'adding' ? W.finishing : W.waitUnder} />;
     }
   } else if (hosting && (hosting.stage === 'asking' || hosting.stage === 'waiting-agree' || hosting.stage === 'added' || hosting.stage === 'declined')) {
     // A device typed this device's code.
-    if (hosting.stage === 'asking' && view === 'unlock' && pending?.kind === 'add') {
-      title = W.unlockTitle; size = 'prompt';
-      body = <UnlockBody line={W.unlockAdd(nameOfWho)} busy={busy} onConfirm={() => void confirmUnlock()} onCancel={() => { setPending(null); setView('add'); setHostStep('number'); }} />;
-    } else if (hosting.stage === 'asking' && hostStep === 'counts' && hosting.combine) {
+    if (hosting.stage === 'asking' && hostStep === 'counts' && hosting.combine) {
       title = W.combineTitle;
       body = <CountsBody mine={hosting.combine.mine} theirs={hosting.combine.theirs} together={together(hosting.combine)} busy={busy}
-        onYes={() => void withUnlock({ kind: 'add' })} onCancel={() => void run(() => b!.addDecide(false))} />;
+        onYes={() => void doAdd()} onCancel={() => void run(() => b!.addDecide(false))} />;
     } else if (hosting.stage === 'asking') {
       title = W.askTitle; size = 'prompt';
       body = <NumberAskBody name={nameOfWho} number={hosting.number ?? ''} busy={busy}
-        onAdd={() => (hosting.combine ? setHostStep('counts') : void withUnlock({ kind: 'add' }))} onCancel={() => void run(() => b!.addDecide(false))} />;
+        onAdd={() => (hosting.combine ? setHostStep('counts') : void doAdd())} onCancel={() => void run(() => b!.addDecide(false))} />;
     } else if (hosting.stage === 'waiting-agree') {
       title = W.waitTitle; size = 'prompt';
       body = <NumberWaitBody number={null} waiting={W.waitAgree(nameOfWho)} />;
@@ -239,17 +213,11 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
       title = W.addTitle; size = 'prompt';
       body = <FailureNotice failure={{ reason: 'declined-here' }} onReport={() => setReport(true)} onRetry={() => void toList()} />;
     }
-  } else if (view === 'unlock' && pending?.kind === 'join') {
-    title = W.unlockTitle; size = 'prompt';
-    body = <UnlockBody line={W.unlockJoin} busy={busy} onConfirm={() => void confirmUnlock()} onCancel={() => { setPending(null); setView('join-type'); }} />;
-  } else if (view === 'unlock' && pending?.kind === 'remove' && preview) {
-    title = W.unlockTitle; size = 'prompt';
-    body = <UnlockBody line={ticked.size ? W.unlockRemoveMany(1 + ticked.size) : W.unlockRemove(preview.device.name)} busy={busy} onConfirm={() => void confirmUnlock()} onCancel={() => { setPending(null); setView('remove'); }} />;
   } else if (view === 'remove' && preview) {
     title = W.removeTitle(preview.device.name); destructive = true;
     body = <RemoveBody preview={preview} ticked={ticked} busy={busy} failure={failure} onReport={() => setReport(true)}
       onTick={(id, on) => setTicked((t) => { const n = new Set(t); if (on) n.add(id); else n.delete(id); return n; })}
-      onRemove={() => void withUnlock({ kind: 'remove' })} onCancel={() => { setPreview(null); setTicked(new Set()); setFailure(null); setView('list'); }} />;
+      onRemove={() => void doRemove()} onCancel={() => { setPreview(null); setTicked(new Set()); setFailure(null); setView('list'); }} />;
   } else if (view === 'add') {
     title = W.addTitle; // WHY no back arrow: the chosen Add-a-device drawing has none; the ✕ closes the popup and the open code with it
     body = hosting
@@ -275,7 +243,7 @@ function DevicesDialog({ open, onClose }: { open: boolean; onClose: () => void }
     );
   }
 
-  // WHY a trailing notice for every engine-driven screen: a refused yes or no (no unlock, a device that left the list) must be SAID where the person pressed it;
+  // WHY a trailing notice for every engine-driven screen: a refused yes or no (a question that changed, a device that left the list) must be SAID where the person pressed it;
   // the list, typing and remove screens already draw their own copy of `failure`.
   const engineDriven = !!joining || (!!hosting && ['asking', 'waiting-agree', 'added', 'declined'].includes(hosting.stage));
   if (s && failure && engineDriven && joining?.stage !== 'failed') body = <div className="space-y-3">{body}<FailureNotice failure={failure} onReport={() => setReport(true)} /></div>;
@@ -295,12 +263,11 @@ export const MeshStaleOffer = memo(function MeshStaleOffer({ active }: { active:
   const { state: s, refresh } = useMeshState(false);
   useScreenOpen('settings/devices-stale', () => undefined); // photo-only build: the popup opens by itself from the state, so the opener has nothing to do
   const [later, setLater] = useState(false);
-  const [unlocking, setUnlocking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<MeshFailure | null>(null);
   const [report, setReport] = useState(false);
   // Each time Settings opens the offer is asked about afresh (the state is read again, so a device that came back on is not offered).
-  useEffect(() => { if (active) { setLater(false); setUnlocking(false); setFailure(null); void refresh(); } }, [active, refresh]);
+  useEffect(() => { if (active) { setLater(false); setFailure(null); void refresh(); } }, [active, refresh]);
   const offer = active && s?.on ? s.stale : null;
   const b = bridge();
   if (!offer || later || !b) return null;
@@ -310,27 +277,15 @@ export const MeshStaleOffer = memo(function MeshStaleOffer({ active }: { active:
     try {
       const r = await b.staleAnswer(offer.id, true);
       if (r.ok) setLater(true); else setFailure((r as { failure?: MeshFailure }).failure ?? { reason: 'error' });
-    } catch { setFailure({ reason: 'error' }); } finally { setBusy(false); setUnlocking(false); }
+    } catch { setFailure({ reason: 'error' }); } finally { setBusy(false); }
   };
-  // WHY the same two steps as the Devices popup: the app asks the device's own lock first; only a device with none gets the app's own Confirm screen.
-  const intent: MeshUnlockIntent = { kind: 'remove', devices: [offer.id] };
-  const ask = async (inApp: boolean) => {
-    setBusy(true); setFailure(null);
-    const r = await b.unlock(intent, inApp);
-    setBusy(false);
-    if (r.ok) return remove();
-    if (r.failure.reason === 'confirm-in-app') setUnlocking(true); else setFailure(r.failure);
-  };
-  const confirm = () => ask(true);
   return (
     <>
-      <Dialog screen="settings/devices-stale" open onClose={() => setLater(true)} title={unlocking ? W.unlockTitle : W.staleTitle(offer.name, offer.days)} size="panel" destructive={!unlocking}>
-        {unlocking
-          ? <div className="space-y-3"><UnlockBody line={W.unlockRemove(offer.name)} busy={busy} onConfirm={() => void confirm()} onCancel={() => setUnlocking(false)} />{failure && <FailureNotice failure={failure} onReport={() => setReport(true)} />}</div>
-          : <div className="space-y-3">
-            <StaleBody offer={offer} busy={busy} onKeep={keep} onRemove={() => void ask(false)} />
-            {failure && <FailureNotice failure={failure} onReport={() => setReport(true)} />}
-          </div>}
+      <Dialog screen="settings/devices-stale" open onClose={() => setLater(true)} title={W.staleTitle(offer.name, offer.days)} size="panel" destructive>
+        <div className="space-y-3">
+          <StaleBody offer={offer} busy={busy} onKeep={keep} onRemove={() => void remove()} />
+          {failure && <FailureNotice failure={failure} onReport={() => setReport(true)} />}
+        </div>
       </Dialog>
       <BugReportPopup open={report} onClose={() => setReport(false)} context={{ surface: 'Devices' }} />
     </>

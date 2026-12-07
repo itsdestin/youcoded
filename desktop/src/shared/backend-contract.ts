@@ -598,7 +598,6 @@ export const IPC = {
   MESH_JOIN: 'mesh:join',
   MESH_JOIN_DECIDE: 'mesh:join-decide',
   MESH_JOIN_CANCEL: 'mesh:join-cancel',
-  MESH_UNLOCK: 'mesh:unlock',
   MESH_REMOVE_PREVIEW: 'mesh:remove-preview',
   MESH_REMOVE: 'mesh:remove',
   MESH_STALE_ANSWER: 'mesh:stale-answer',

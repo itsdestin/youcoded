@@ -55,18 +55,6 @@
     },
     {
       "do": "expect",
-      "text": "Confirm it is you to add Tablet."
-    },
-    {
-      "do": "click",
-      "target": {
-        "role": "button",
-        "label": "Confirm",
-        "nth": 1
-      }
-    },
-    {
-      "do": "expect",
       "text": "Tablet was added."
     },
     {
