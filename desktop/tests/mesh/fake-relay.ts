@@ -37,6 +37,8 @@ export class FakeRelay {
   readonly meetings = new Map<string, { ticket: string; host: WebSocket | null; guest: WebSocket | null; gens: number }>();
   /** Every accepted add and remove statement per room, in the order accepted (what the real relay keeps in `rstmts`). */
   readonly stmts = new Map<string, Stmt[]>();
+  /** Test knob: a hostile relay's made-up chain for a device (hex id): that device is refused as removed with exactly this chain, member or not. */
+  readonly forcedChains = new Map<string, Stmt[]>();
   /** Test knob: what a refused removed device is told: the true statement, nothing, a forged signature, or a truncated ancestry. */
   removalMode: 'honest' | 'withhold' | 'forge' | 'forge-add' | 'missing-link' | 'append-newer' | 'removed-signer' | 'too-long' = 'honest';
   /** Test knob: refuse the next N authentications with close 4002 (a device the relay has not been told about yet). */
@@ -143,6 +145,11 @@ export class FakeRelay {
         if (setIdFor(key).toString('hex') === c.room && deviceIdFor(key).toString('hex') === h.dev) room.roster.set(h.dev, { signKey: key, removed: false });
       }
       const row = room.roster.get(h.dev);
+      const forced = this.forcedChains.get(h.dev);
+      if (forced) {
+        this.send(c, { op: 'auth-result', r: 'removed', removal: true }, Buffer.from(JSON.stringify({ chain: forced })));
+        return c.ws.close(CLOSE_DEVICE_REMOVED, 'removed');
+      }
       if (row?.removed) {
         // as the real relay: only a device that proves its key learns anything, and then only the signed statement of its removal (never anything newer)
         const proof = c.verifier.verify({ room: Buffer.from(c.room, 'hex'), nonce: Buffer.from(c.nonceHex, 'hex'), dev: Buffer.from(h.dev, 'hex'), sig: Buffer.from(h.sig, 'hex') });

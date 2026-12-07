@@ -55,4 +55,14 @@ describe('a removed device checks the relay\'s statements', () => {
     const b = generateIdentity();
     expect(check([st(A, 'add', b), st(A, 'remove', b), st(A, 'add', b), st(b, 'remove', self)])).toMatchObject({ ok: false });
   });
+
+  it('never throws: a negative time, null or non-object elements, huge or odd values all give a verdict with a reason', () => {
+    const rm = st(A, 'remove', self);
+    expect(check([{ ...rm, at: -5 }])).toEqual({ ok: false, why: 'does-not-check-out' });
+    expect(check([null])).toEqual({ ok: false, why: 'does-not-check-out' });
+    expect(check([1, 2])).toEqual({ ok: false, why: 'does-not-check-out' });
+    expect(check([{ ...rm, at: Number.MAX_SAFE_INTEGER }])).toMatchObject({ ok: false });
+    expect(check([{ ...rm, seen: ['zz'] }])).toMatchObject({ ok: false });
+    expect(check(undefined)).toMatchObject({ ok: false });
+  });
 });

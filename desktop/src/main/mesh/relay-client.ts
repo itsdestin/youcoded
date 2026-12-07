@@ -21,7 +21,7 @@ import WebSocket from 'ws';
 import { answerRelayChallenge } from './crypto/relay-auth';
 import type { DeviceIdentity } from './crypto/identity';
 import {
-  CLOSE_DEVICE_REMOVED, CLOSE_SET_ERASED, CLOSE_VERSION_REFUSED, FETCH_PAGE_BYTES, MAX_FRAME_BYTES, MAX_MESSAGE_BYTES, MESH_PROTOCOL_VERSION,
+  CLOSE_AUTH_FAILED, CLOSE_DEVICE_REMOVED, CLOSE_SET_ERASED, CLOSE_VERSION_REFUSED, FETCH_PAGE_BYTES, MAX_FRAME_BYTES, MAX_MESSAGE_BYTES, MESH_PROTOCOL_VERSION,
   packMessage, unpackMessage, type MeshServerMessage,
 } from '../../shared/mesh-protocol';
 
@@ -66,6 +66,10 @@ export interface RelayClientOptions {
    *  relay cannot check against the roster, so another member (or a hostile relay) could silence a listed device for good. With this given, a close 4003 for
    *  a listed device is a loud, named, retried refusal, never a final "removed". Omitted: the old behaviour (4003 is final). */
   rosterListsMe?: () => boolean;
+  /** True while this device holds a removal only as a CHECKED STATEMENT (never a removal in its own log): the relay might be lying or honest again later, so it keeps asking, slowly, instead of going quiet for good. */
+  keepTryingWhenRemoved?: () => boolean;
+  /** How long that slow wait is (default 5 minutes). */
+  removedRetryMs?: number;
   /** TEST SEAM: dial with another protocol version to prove the refusal path. */
   protocolVersion?: number;
 }
@@ -185,7 +189,12 @@ export class RelayClient extends EventEmitter {
     if (code === CLOSE_DEVICE_REMOVED) {
       let listed = false;
       try { listed = this.#o.rosterListsMe?.() === true; } catch { /* benign: if the roster cannot be read, treat the close as final as before */ }
-      if (!listed) { this.setState('removed'); this.emit('removed'); return; }
+      if (!listed) {
+        this.setState('removed'); this.emit('removed');
+        // a removal believed only from a checked statement is not final: ask again slowly, in case it was false or the relay is honest again (the service then drops the mark)
+        if (this.#o.keepTryingWhenRemoved?.() === true && this.#state !== 'stopped') this.scheduleReconnect(this.#o.removedRetryMs ?? 300_000);
+        return;
+      }
       // The relay refused this device although its own roster lists it: say so by name, keep trying with backoff (the relay's list may be corrected by a member).
       this.log('refused-while-listed');
       this.emit('refused-while-listed');
@@ -193,14 +202,16 @@ export class RelayClient extends EventEmitter {
       this.scheduleReconnect();
       return;
     }
+    // a plain refusal (the sign-in was turned down: not a member here, a room that was erased or retired): said by name, and tried again by the ordinary back-off, which is slow
+    if (code === CLOSE_AUTH_FAILED) { this.log('group-refuses'); this.emit('group-refuses'); }
     if (code === CLOSE_SET_ERASED) { this.setState('erased'); this.emit('erased'); return; }
     if (this.#state === 'stopped') return;
     this.scheduleReconnect();
   }
-  private scheduleReconnect(): void {
+  private scheduleReconnect(fixedMs?: number): void {
     const base = this.#o.baseDelayMs ?? 1000;
     const cap = Math.min(this.#o.maxDelayMs ?? 30_000, base * 2 ** Math.min(this.#attempt, 16));
-    const delay = Math.floor(cap * (0.5 + 0.5 * (this.#o.random ?? Math.random)()));
+    const delay = fixedMs ?? Math.floor(cap * (0.5 + 0.5 * (this.#o.random ?? Math.random)()));
     this.#attempt++;
     this.setState('backoff');
     this.emit('backoff', delay);

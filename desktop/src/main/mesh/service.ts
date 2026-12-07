@@ -153,6 +153,8 @@ export interface MeshServiceOptions {
   holdings?: () => Promise<HoldingCounts>;
   /** What a device of an abandoned set does when a companion of it joined another set: 'ask' (the default and the only product behaviour: it waits for pendingMove()/decideMove()) or 'auto' (it says yes by itself: TESTS ONLY). */
   moveConsent?: 'auto' | 'ask';
+  /** TEST SEAM: how long a device that holds a believed (checked-statement) removal waits between asks of the relay (default 5 minutes). */
+  removedRetryMs?: number;
   /** Called after every change to this device's roster has been worked through (the gateway's owner listens: join-flow.ts). */
   onRosterChange?: () => void;
   /** TEST SEAM: called before each durable step of a set switch; a test throws to play a kill between two steps. Never set by the app. */
@@ -198,6 +200,8 @@ export interface MeshStatus {
   holding: boolean | null;
   /** True while the relay refuses this device although its own device list still shows it as a member (it keeps retrying; nothing is treated as removal). */
   relayRefusesListedDevice: boolean;
+  /** The relay turned this device's sign-in down outright (a group that does not list it, or whose room was erased or retired); it keeps asking slowly. */
+  groupRefusesThisDevice: boolean;
   /** Devices connected over the same-wifi direct path right now (empty when that path is off). */
   directPeers: string[];
   relayRefusals: Record<string, number>;
@@ -321,6 +325,10 @@ export class MeshService {
   #switching = false;
   /** Who removed this device (hex device id), once it holds a checked statement of its removal (from the relay's refusal); null when unknown. */
   #removedBy: string | null = null;
+  /** True while the removal is held only as a CHECKED STATEMENT from a refusal (never a removal in the device's own log): it is self-healing, see healRemoval. */
+  #removedBelieved = false;
+  /** The relay turned this device's sign-in down outright (not a member of that group, or the group's room was erased or retired); cleared when it is accepted. */
+  #groupRefuses = false;
   /** Why a removal statement from the relay was not believed (named, for the screen): 'too-long' or 'does-not-check-out'; null when none was refused. */
   #removalRefused: 'too-long' | 'does-not-check-out' | null = null;
   /** stop() was called: nothing scheduled earlier may run any more. */
@@ -403,7 +411,7 @@ export class MeshService {
     await this.roster.load();
     // a removal this device had already checked is remembered across restarts (the relay may be unreachable)
     const rmRaw = this.#k.setId ? await readFileIfExists(path.join(this.dir, 'removal.json')) : undefined;
-    if (rmRaw) { try { const j = JSON.parse(rmRaw.toString('utf8')) as { by?: unknown }; this.#removed = true; this.#removedBy = typeof j.by === 'string' ? j.by : null; } catch (cause) { reportFailure({ what: 'read the note that this device was removed (it asks the relay again)', cause, where: 'mesh.service' }); } }
+    if (rmRaw) { try { const j = JSON.parse(rmRaw.toString('utf8')) as { by?: unknown }; this.#removed = true; this.#removedBelieved = true; this.#removedBy = typeof j.by === 'string' ? j.by : null; } catch (cause) { reportFailure({ what: 'read the note that this device was removed (it asks the relay again)', cause, where: 'mesh.service' }); } }
     await this.seen.load();
     // WHY here (review F4b): was this device itself off for a day or more, or did its clock go back? Then it cannot know how long the OTHER devices have been away, and the 30-day offer waits longer.
     const up = this.seen.ownUp;
@@ -522,10 +530,16 @@ export class MeshService {
         // WHY: the relay closing the door on a device this roster still lists is NOT proof of removal (the relay's own list may be wrong); the client then reports
         // 'refused-while-listed' and retries instead of going quiet for good. Only this device's own VERIFIED roster counts (listed and not removed).
         rosterListsMe: () => this.roster.activeDevices().some((d) => d.deviceId.equals(this.id.deviceId)) && !this.roster.isRemoved(this.id.deviceId) && !this.#removed,
+        keepTryingWhenRemoved: () => this.#removedBelieved && !this.roster.isRemoved(this.id.deviceId), removedRetryMs: this.o.removedRetryMs,
       });
       // Loud and named in status(); cleared when the relay lets this device in again. NEVER sets #removed: only a removal in the roster does.
       this.#relay.on('refused-while-listed', () => { this.#relayRefusesMe = true; this.o.log('relay-refuses-listed-device'); });
-      this.#relay.on('ready', () => { this.#relayRefusesMe = false; });
+      this.#relay.on('ready', () => {
+        this.#relayRefusesMe = false; this.#groupRefuses = false;
+        // the relay ACCEPTS this device again: a removal it only believed from a checked statement was false (or the relay is honest again): drop it and carry on as a member
+        if (this.#removedBelieved && !this.roster.isRemoved(this.id.deviceId)) this.bg('drop a removal that the relay no longer holds against this device', this.healRemoval());
+      });
+      this.#relay.on('group-refuses', () => { if (!this.#groupRefuses) this.o.log('group-refuses-this-device'); this.#groupRefuses = true; });
       // The relay refused this device as removed and handed it the statement that removed it: believed only if a member this device already trusts signed it.
       this.#relay.on('removal-statement', (st: unknown) => { this.bg('note that this device was removed (checked against the keys it already trusts)', this.takeRemovalStatement(st)); });
       // A removed device learns it here: nothing more is sent, and the screen (later) says so.
@@ -1105,7 +1119,9 @@ export class MeshService {
 
   // ---------------------------------------------------------------- the read path (no screen yet): what a chat list and a chat view will consume
   /** Chat-list rows (design 6.5) for every chat this device holds, from the store and the replicator. Read only. */
-  async chats(): Promise<ChatRow[]> { const hc = this.#hostChange; const ctl = this.#ctl; return listChats({ control: hc && ctl ? { decision: (c) => hc.decision(c), chats: () => ctl.chats(), entries: (c) => ctl.entries(c) } : undefined, rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId, confirmed: this.#confirmed ?? undefined }); }
+  /** True while the chat store and replicator run (a device that just left its set, or has none, has no store running: its chat list is empty here, never an error). */
+  chatsReady(): boolean { return !!this.#rep && !!this.#repStore; }
+  async chats(): Promise<ChatRow[]> { if (!this.chatsReady()) return []; const hc = this.#hostChange; const ctl = this.#ctl; return listChats({ control: hc && ctl ? { decision: (c) => hc.decision(c), chats: () => ctl.chats(), entries: (c) => ctl.entries(c) } : undefined, rep: this.rep, store: this.#repStore as import('./store').ChatStore, roster: this.roster, self: this.id.deviceId, confirmed: this.#confirmed ?? undefined }); }
   /** Lines [from, to) of one version (hex id) as raw bytes, each checked by the store. Throws 'evicted' or 'unknown version' by name. */
   async chatLines(versionHex: string, from: number, to: number): Promise<Buffer[]> {
     if (!/^[0-9a-f]{2,128}$/.test(versionHex)) throw new Error('bad version id');
@@ -1572,10 +1588,11 @@ export class MeshService {
     // WHY (crossing joins): a device that holds an open invitation for another device does not also join one (see openPairingViaRelay); the person closes one of the two
     if (this.inSet() && this.#hostMeeting) throw new JoinRefused('hosting-invite');
     const { meetingPart, secret } = parseTypedCode(typed);
-    // WHY (a removed device can be paired again, design 2.4): one that is refused by the relay while its own list still shows it first finds out, at once, whether it was removed; once it KNOWS, it is in no set
-    // for pairing and joins the ordinary way with a new identity (forgetRemovedSet). One that cannot confirm it is refused by name.
-    if (this.inSet() && !this.removedHere() && this.#relayRefusesMe) await this.learnRemoval(5000);
-    if (this.inSet() && this.removedHere()) await this.forgetRemovedSet();
+    // WHY (a removed device can be paired again, design 2.4): a device that KNOWS it was removed, or that the relay turns away as a non-member, is in no set for pairing and joins the ordinary way with a new
+    // identity (forgetRemovedSet). A device the relay refuses while its own list still shows it first asks again at once for the statement of its removal. A device that is connected and ACCEPTED is a member:
+    // it joins the two-sets way with its identity kept. The person typing a code from a device they trust is the consent; the group still has to confirm ("Add this device?" and the matching number).
+    if (this.inSet() && !this.removedHere() && this.#relayRefusesMe) await this.learnRemoval(2000);
+    if (this.inSet() && (this.removedHere() || this.#relayRefusesMe || this.#groupRefuses)) await this.forgetRemovedSet();
     // a device already in a set joins the host's set (two sets joining) and keeps its identity: that identity IS its membership of its own set
     if (!this.inSet()) await this.freshIdentityForRetry();
     await this.refreshHoldings();
@@ -1752,6 +1769,8 @@ export class MeshService {
    */
   private async takeRemovalStatement(st: unknown): Promise<void> {
     if (this.#removed || !this.#k.setId) return;
+    // WHY: a statement that arrives while the relay is ACCEPTING this device contradicts itself (it is a member there): it is not believed, and nothing is marked
+    if (this.#relay?.state === 'ready') { this.o.log('removal-statement-ignored-relay-accepts-this-device'); return; }
     try {
       const trusted = new Map<string, Buffer>();
       for (const d of this.roster.activeDevices()) trusted.set(toHex(d.deviceId), d.signKey);
@@ -1759,6 +1778,7 @@ export class MeshService {
       if (!verdict.ok) { this.#removalRefused = verdict.why; this.o.log('removal-statement-not-believed', { why: verdict.why }); return; }
       this.#removalRefused = null;
       this.#removedBy = verdict.by;
+      this.#removedBelieved = true;
       this.#removed = true;
       this.#relayRefusesMe = false; // it is known now, not a refusal it keeps retrying
       this.#link?.stop();
@@ -1773,18 +1793,35 @@ export class MeshService {
     while (!this.#removed && Date.now() - t0 < ms) await new Promise((r) => setTimeout(r, 50));
   }
   /**
-   * A device that KNOWS it was removed (a checked statement, a removal in its own log, or the relay no longer listing it) is "not in any set" for pairing: its old keys are dropped, it gets a NEW identity (the old
-   * key stays removed for ever and can never come back), the old device list is put away, and it joins the ordinary way, as a new member that a device of the set confirms. What it holds stays: the chat
-   * store, the copy of each chat and the chat files are not touched. ONE commit point: the key file (new identity, no set); everything after it is cleanup that runs again after a kill (start()).
+   * WHY a believed removal heals: the chain is checked with signatures, but a hostile relay can leave out a statement (a member removed while this device was away) and so present a removal that never happened. A
+   * believed removal therefore never destroys anything and never sticks: it shows the notice and marks the device removed, the relay is asked again slowly, and the moment it accepts this device as a member
+   * again the mark, the note on disk and the notice are dropped and the device carries on. Only the person's own Join leaves the set (forgetRemovedSet).
+   */
+  private async healRemoval(): Promise<void> {
+    if (!this.#removedBelieved) return;
+    this.#removed = false; this.#removedBy = null; this.#removedBelieved = false; this.#removalRefused = null;
+    await fs.promises.rm(path.join(this.dir, 'removal.json'), { force: true });
+    this.o.log('removal-withdrawn');
+    await this.restartLive(); // the link was stopped when the removal was believed
+  }
+  /**
+   * A device whose person Joins while it KNOWS it was removed (a checked statement, a removal in its own log), or while the relay turns it away as a non-member (removed with nothing to check, never listed, or a
+   * group erased or retired), is "not in any set" for pairing: its old keys are dropped, it gets a NEW identity (the old key stays removed for ever and can never come back), the old device list is put away,
+   * and it joins the ordinary way, as a new member that a device of the group confirms ("Add this device?" and the matching number). What it holds stays: the chat store, the copy of each chat and the chat
+   * files are not touched. WHY dropping the secret is safe even if the relay lied: a wrongly believed removal costs a re-pair, never data, and the old secret must not be reused. ONE commit point: the key file (new
+   * identity, no set); everything after it is cleanup that runs again after a kill (start()). Only the PUBLIC parts of the old identity and the old device list are kept (under sets/<old id>/).
    */
   async forgetRemovedSet(): Promise<void> {
-    if (!this.removedHere() || !this.#k.setId) throw new Error('this device was not removed');
+    if (!this.#k.setId || !(this.removedHere() || this.#relayRefusesMe || this.#groupRefuses)) throw new Error('this device was not removed or turned away');
     this.#switching = true; this.#stopped = true;
     await this.shutdownLive();
     const old = toHex(this.#k.setId);
+    const arch = path.join(this.dir, 'sets', old);
+    await ensureDir(arch);
+    await writeFileDurable(path.join(arch, 'old-identity.json'), Buffer.from(JSON.stringify({ deviceId: toHex(this.id.deviceId), signKey: toHex(this.id.signKey), agreeKey: toHex(this.id.agreeKey) })), 0o600);
     this.#k = await this.keys.update((k) => { k.identity = generateIdentity(); k.setId = null; k.secrets = new Map(); k.stmts = new Map(); });
     await this.finishForget(old);
-    this.#removedBy = null;
+    this.#removedBy = null; this.#removedBelieved = false; this.#groupRefuses = false;
     await this.restartLive();
     this.o.log('left-removed-set', { was: old.slice(0, 8) });
   }
@@ -1929,6 +1966,7 @@ export class MeshService {
       relayPending: this.#sync.pending.length,
       holding: this.#relay?.holding ?? null,
       relayRefusesListedDevice: this.#relayRefusesMe,
+      groupRefusesThisDevice: this.#groupRefuses,
       directPeers: this.#direct?.peerIds() ?? [],
       relayRefusals: Object.fromEntries(this.#refusals),
       flaggedDevices: [...this.roster.flagged],

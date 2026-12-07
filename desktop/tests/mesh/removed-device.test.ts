@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { JoinWorld, until, sleep } from './join-world';
+import { randomBytes } from 'node:crypto';
+import { signRosterStatement } from '../../src/main/mesh/crypto/relay-auth';
 import { W as WORDS } from '../../src/renderer/components/mesh/mesh-words';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 
@@ -237,19 +239,36 @@ describe('a removed device is paired again (more cases)', () => {
     expect(W.deviceId('C')).not.toBe(oldId);
   }, 240_000);
 
-  it('it was removed but cannot confirm it (the relay withholds the statement): trying to join is refused by name and changes nothing', async () => {
+  it('it was removed but cannot confirm it (the relay withholds the statement): the person\'s Join still works, as a fresh pairing with a new identity, and the group still has to confirm', async () => {
     W = await new JoinWorld().init();
     for (const n of ['A', 'B', 'C', 'Z']) await W.boot(n);
     await W.makeSet('A', 'B', 'C'); await W.get('Z').createSet(); await W.ready('Z');
     W.relay.removalMode = 'withhold';
-    await W.get('A').removeDevice(W.deviceId('C'));
+    const oldId = W.deviceId('C');
+    await W.get('A').removeDevice(oldId);
     await until(() => W.get('C').status().relayRefusesListedDevice, 'C is refused', 30_000);
-    const before = { id: W.deviceId('C'), set: await W.setIdOf('C') };
-    const { code } = await W.get('Z').openPairingViaRelay();
-    await expect(W.get('C').joinWithCode(code)).rejects.toMatchObject({ why: 'removed-device' });
-    expect(W.deviceId('C')).toBe(before.id); expect(await W.setIdOf('C')).toBe(before.set);
+    expect(await W.get('C').deviceNotices()).toEqual([]); // no verified chain: no removed notice
+    await W.pair('Z', 'C'); // the host's person still confirms
+    await W.settle(['Z', 'C']);
+    expect(W.deviceId('C')).not.toBe(oldId);
+    expect(W.get('C').status().relayRefusesListedDevice).toBe(false);
   }, 120_000);
 
+  it('the group was erased (or retired): the device is refused outright, says so by name, keeps asking, and its Join works', async () => {
+    W = await new JoinWorld().init();
+    for (const n of ['A', 'B', 'C', 'Z']) await W.boot(n);
+    await W.makeSet('A', 'B', 'C'); await W.get('Z').createSet(); await W.ready('Z');
+    const room = await W.setIdOf('C'); const oldId = W.deviceId('C');
+    await W.stop('C');
+    W.relay.idleErase(room); // the room is gone from the relay
+    await W.boot('C');
+    await until(() => W.get('C').status().groupRefusesThisDevice, 'C says the group refuses it', 30_000);
+    expect(learned('C')).toBe(false);
+    await W.pair('Z', 'C');
+    await W.settle(['Z', 'C']);
+    expect(W.deviceId('C')).not.toBe(oldId);
+    expect(W.get('C').status().groupRefusesThisDevice).toBe(false);
+  }, 120_000);
   it('a device that was NOT removed is not affected: a member of a set still joins another set the two-sets way (its companions come along)', async () => {
     W = await new JoinWorld().init();
     for (const n of ['A', 'B', 'Z']) await W.boot(n);
@@ -282,5 +301,74 @@ describe('what a removed device keeps and what it gives up when it leaves', () =
     expect(fs.readFileSync(file).equals(bytes)).toBe(true);
     expect(await W.get('C').chats().catch(() => [])).toBeDefined();
     void rowsBefore;
+  }, 120_000);
+});
+
+describe('a believed removal never destroys anything and heals when the relay accepts the device again (A8)', () => {
+  it('a stale device list + a hostile relay + the key of a member removed meanwhile: the removal is believed (notice, known-removed), nothing is dropped, and when an honest relay accepts the device again it carries on as a member with no residue', async () => {
+    W = await new JoinWorld().init();
+    for (const n of ['A', 'B', 'C']) await W.boot(n, { removedRetryMs: 300 });
+    await W.makeSet('A', 'B', 'C');
+    const bId = (await W.get('B').keys.load())!.identity;
+    const room = (await W.get('C').keys.load())!.setId as Buffer;
+    const cId = (await W.get('C').keys.load())!.identity;
+    await W.stop('C');
+    await W.get('A').removeDevice(W.deviceId('B')); // removed while C was away: C's list still shows B
+    // the removed B's key signs "remove C"; the hostile relay hands over just that and refuses C
+    const entry = randomBytes(32); const seen = [randomBytes(32)];
+    const { sig } = signRosterStatement(bId, { kind: 'remove', room, target: cId.deviceId, targetKey: null, entry, seen, at: 1 } as never);
+    const hx = (b: Uint8Array): string => Buffer.from(b).toString('hex');
+    W.relay.forcedChains.set(W.deviceId('C'), [{ kind: 'remove', signer: hx(bId.deviceId), target: hx(cId.deviceId), entry: hx(entry), seen: seen.map(hx), at: 1, sig: hx(sig) }]);
+    const dir = path.join(W.devs.get('C')!.dir, 'mesh');
+    const keysBefore = fs.readFileSync(path.join(dir, 'keys.bin')); const rosterBefore = fs.readFileSync(path.join(dir, 'roster.log'));
+    await W.boot('C', { removedRetryMs: 300 });
+    await until(() => learned('C'), 'C believes it (it cannot tell the chain is incomplete)', 30_000);
+    expect((await W.get('C').deviceNotices()).map((n) => n.kind)).toEqual(['removed-here']);
+    expect(fs.existsSync(path.join(dir, 'removal.json'))).toBe(true);
+    // believing it destroyed nothing: same identity, same keys file, same device list, nothing archived or dropped
+    expect(W.deviceId('C')).toBe(W.deviceId('C').length ? hx(cId.deviceId) : '');
+    expect(fs.readFileSync(path.join(dir, 'keys.bin')).equals(keysBefore)).toBe(true);
+    expect(fs.readFileSync(path.join(dir, 'roster.log')).equals(rosterBefore)).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'sets'))).toBe(false);
+    // the relay is honest again and accepts the device: the mark, the note on disk and the notice go; it carries on as a member
+    W.relay.forcedChains.clear();
+    await until(() => !learned('C') && W.get('C').status().relay === 'ready', 'C is a member again', 30_000);
+    expect(fs.existsSync(path.join(dir, 'removal.json'))).toBe(false);
+    expect((await W.get('C').deviceNotices()).filter((n) => n.kind === 'removed-here')).toEqual([]); // (it may still be told that B was removed: that is true)
+    expect(W.get('C').status().relayRefusesListedDevice).toBe(false);
+    expect(W.get('C').status().removalNotBelieved).toBeNull();
+    await W.note('C', 'still here'); await W.note('A', 'welcome back');
+    await W.allHeard(['A', 'C'], { C: 'still here', A: 'welcome back' });
+  }, 240_000);
+
+  it('only the person\'s Join leaves the set: the old identity and device list are then PUT AWAY as public parts only (no secret of the old set is kept)', async () => {
+    W = await new JoinWorld().init();
+    for (const n of ['A', 'B', 'C', 'Z']) await W.boot(n);
+    await W.makeSet('A', 'B', 'C'); await W.get('Z').createSet(); await W.ready('Z');
+    const idC = (await W.get('C').keys.load())!.identity; const secret = (await W.get('A').keys.load())!.secrets.get(1)!;
+    const oldId = W.deviceId('C'); const oldSet = await W.setIdOf('C');
+    await W.get('A').removeDevice(oldId);
+    await until(() => learned('C'), 'C knows', 30_000);
+    await W.pair('Z', 'C');
+    const arch = path.join(W.devs.get('C')!.dir, 'mesh', 'sets', oldSet);
+    expect(fs.existsSync(path.join(arch, 'roster.log'))).toBe(true);
+    const pub = JSON.parse(fs.readFileSync(path.join(arch, 'old-identity.json'), 'utf8')) as Record<string, string>;
+    expect(pub).toEqual({ deviceId: oldId, signKey: Buffer.from(idC.signKey).toString('hex'), agreeKey: Buffer.from(idC.agreeKey).toString('hex') });
+    const found: string[] = [];
+    const walk = (d: string): void => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const f = path.join(d, e.name); if (e.isDirectory()) walk(f); else { const b = fs.readFileSync(f); if (b.includes(secret) || b.includes(idC.signSeed) || b.includes(idC.agreeSecret)) found.push(f); } } };
+    walk(path.join(W.devs.get('C')!.dir, 'mesh', 'sets'));
+    expect(found).toEqual([]);
+  }, 240_000);
+
+  it('the chat list of a device that has just left its set, or has none, answers (empty, not ready) instead of throwing', async () => {
+    W = await new JoinWorld().init();
+    for (const n of ['A', 'B', 'C']) await W.boot(n);
+    await W.makeSet('A', 'B', 'C');
+    await W.get('A').removeDevice(W.deviceId('C'));
+    await until(() => learned('C'), 'C knows', 30_000);
+    expect(W.get('C').chatsReady()).toBe(true);
+    await W.get('C').forgetRemovedSet();
+    expect(W.get('C').chatsReady()).toBe(false);
+    await expect(W.get('C').chats()).resolves.toEqual([]);
   }, 120_000);
 });

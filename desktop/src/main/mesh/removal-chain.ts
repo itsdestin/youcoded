@@ -21,6 +21,10 @@ const isHex = (x: unknown, n: number): x is string => typeof x === 'string' && x
  * counts only if it was signed by a device that was trusted, and not yet removed, at that point.
  */
 export function checkRemovalChain(o: { room: Buffer; self: Buffer; trusted: ReadonlyMap<string, Buffer>; chain: unknown }): ChainVerdict {
+  // WHY a verdict for everything (never a throw): whatever the relay sends, the answer is yes with a name, or no with a reason that `removalNotBelieved` can show
+  try { return checkChain(o); } catch { return { ok: false, why: 'does-not-check-out' }; /* benign: anything that makes the check itself fail (a value that cannot be encoded, an element that is not an object) is a chain that does not check out */ }
+}
+function checkChain(o: { room: Buffer; self: Buffer; trusted: ReadonlyMap<string, Buffer>; chain: unknown }): ChainVerdict {
   const no = (why: 'too-long' | 'does-not-check-out'): ChainVerdict => ({ ok: false, why });
   if (!Array.isArray(o.chain) || o.chain.length === 0) return no('does-not-check-out');
   if (o.chain.length > MAX_CHAIN) return no('too-long');
@@ -28,8 +32,9 @@ export function checkRemovalChain(o: { room: Buffer; self: Buffer; trusted: Read
   const everRemoved = new Set<string>();
   const self = toHex(o.self);
   for (const raw of o.chain as unknown[]) {
+    if (typeof raw !== 'object' || raw === null) return no('does-not-check-out');
     const s = raw as { kind?: unknown; signer?: unknown; target?: unknown; targetKey?: unknown; entry?: unknown; seen?: unknown; at?: unknown; sig?: unknown };
-    if ((s.kind !== 'add' && s.kind !== 'remove') || !isHex(s.signer, 32) || !isHex(s.target, 32) || !isHex(s.entry, 64) || !isHex(s.sig, 128) || !Array.isArray(s.seen) || s.seen.length < 1 || s.seen.length > 64 || !s.seen.every((x) => isHex(x, 64)) || !Number.isSafeInteger(s.at)) return no('does-not-check-out');
+    if ((s.kind !== 'add' && s.kind !== 'remove') || !isHex(s.signer, 32) || !isHex(s.target, 32) || !isHex(s.entry, 64) || !isHex(s.sig, 128) || !Array.isArray(s.seen) || s.seen.length < 1 || s.seen.length > 64 || !s.seen.every((x) => isHex(x, 64)) || !Number.isSafeInteger(s.at) || (s.at as number) < 0) return no('does-not-check-out');
     if (s.kind === 'add' ? !isHex(s.targetKey, 64) : s.targetKey !== undefined) return no('does-not-check-out');
     const ownRemoval = s.kind === 'remove' && s.target === self;
     const key = trusted.get(s.signer);

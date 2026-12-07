@@ -178,15 +178,16 @@ describe('cancelling and refusing', () => {
     expect(W.get('B').joinPrompt()).toBeNull();
   }, 60_000);
 
-  it('a device that cannot confirm its own removal (the relay withholds the statement) cannot start a join, by name (it could look like a member of a set it is no longer in)', async () => {
+  it('a device the relay turns away with nothing to check can still join: the person\'s Join is a fresh pairing with a new identity (the host\'s person still confirms)', async () => {
     W = await new JoinWorld().init();
     W.relay.removalMode = 'withhold';
     await W.boot('A'); await W.boot('B'); await W.boot('C');
     await W.makeSet('A'); await W.makeSet('B', 'C');
     await W.get('C').removeDevice(W.deviceId('B'));
     await until(() => W.get('B').status().relayRefusesListedDevice || W.get('B').status().removedDevices.includes(W.deviceId('B')), 'B finds out (the relay turns it away)', 30_000);
-    const { code } = await W.get('A').openPairingViaRelay();
-    await expect(W.get('B').joinWithCode(code)).rejects.toBeInstanceOf(JoinRefused);
+    const idB = W.deviceId('B');
+    await W.pair('A', 'B');
+    expect(W.deviceId('B')).not.toBe(idB);
   }, 60_000);
 });
 
