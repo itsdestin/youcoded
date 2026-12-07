@@ -27,6 +27,7 @@ import ChatsearchShowCard from './ChatsearchShowCard';
 // string methods / React child rendering, or renders "[object Object]".
 // asString (from the PR #295 ToolCard fix) treats non-strings as absent.
 import { asString } from '../../utils/tool-input';
+import { WorkflowDesignBody } from './WorkflowDesigns';
 // G-1: the running-in-the-background strip and its Stop button.
 import { StatusStrip, Button, Tooltip } from '../ui';
 import SpecialistModelUnavailable, { parseSpecialistModelUnavailable } from '../SpecialistModelUnavailable';
@@ -1226,6 +1227,9 @@ function workflowResultText(raw: string): string {
  * and keeps the script one click away. Live per-step progress is a separate, designed surface.
  */
 function WorkflowView({ tool }: { tool: ToolCallState }) {
+  // Workbench only: the design candidates photographed for the deck (WorkflowDesigns.tsx). Null in the app.
+  const design = WorkflowDesignBody();
+  if (design) return design;
   const bg = tool.ccBackground;
   const script = asString(tool.input.script);
   const description = /description:\s*['"]([^'"]+)['"]/.exec(script)?.[1];

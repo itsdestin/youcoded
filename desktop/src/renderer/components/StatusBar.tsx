@@ -19,6 +19,7 @@ import OpenTasksChip from './OpenTasksChip';
 import { isAndroid } from '../platform';
 import { SessionTagsChip } from './tags/SessionTagsChip';
 import SpecialistsChip from './SpecialistsChip';
+import { WorkflowChipDesign, workflowChipDesign } from './tool-views/WorkflowDesigns';
 import BackgroundCommandsChip from './BackgroundCommandsChip';
 import { CARD_LEVEL_1, CARD_LEVEL_2, CheckboxMark, Dialog, FoldRow, RowStatus, SectionLabel, SettingRow, Toggle, Tooltip } from './ui';
 import { resolveModelBrand, type ProviderIconKey } from './provider-brand';
@@ -1126,7 +1127,9 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
       )}
 
       {/* Specialists (1c) — hidden when the conversation has no helpers. */}
-      <SpecialistsChip sessionId={sessionId} />
+      {/* Workbench only: the workflow status-bar candidates (WorkflowDesigns.tsx); the 'inside' design replaces this chip. */}
+      {workflowChipDesign() !== 'inside' && <SpecialistsChip sessionId={sessionId} />}
+      <WorkflowChipDesign />
 
       {/* Background commands and watchers (2026-10-22) — its own chip beside the helpers',
           hidden when the conversation never left anything running. */}

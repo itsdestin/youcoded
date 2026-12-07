@@ -1,5 +1,6 @@
 import type { ToolCallState } from '../../shared/types';
 import { asString } from '../utils/tool-input';
+import { workflowApproveDesign } from './tool-views/WorkflowDesigns';
 
 /**
  * Card wording for calls that MANAGE a helper or a background task rather than doing work
@@ -101,6 +102,8 @@ export function managementDisplay(
     case 'Workflow': {
       // The workflow's own name: `name`, or the `name:` in its script's meta block.
       const name = asString(input.name) || /name:\s*['"]([^'"]+)['"]/.exec(asString(input.script))?.[1] || '';
+      // Workbench design candidate only (WorkflowDesigns.tsx): while it waits for approval it has not started.
+      if (tool.status === 'awaiting-approval' && workflowApproveDesign()) return { label: 'Wants to run a workflow', detail: name ? `· ${name}` : '' };
       return { label: active ? 'Running a workflow' : 'Ran a workflow', detail: name ? `· ${name}` : '' };
     }
     default:

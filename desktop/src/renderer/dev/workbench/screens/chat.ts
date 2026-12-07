@@ -36,6 +36,13 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#held-message-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-held-message-cc' }, newIn: 'after' as const },
   { ...chat('chat#messages-workflow-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-messages-workflow-cc' } },
   { ...chat('chat#messages-workflow-cc-open', 'view'), session: 'wb-1', params: { seed: 'bubbles-messages-workflow-cc' }, open: ['Looked up your other sessions and messaged another session (+1 more)', 'Ran a workflow · release-checks'], newIn: 'after' as const },
+  // Design candidates for a running Claude Code workflow (2026-12-06, deck cc-workflows-messaging): its chat card,
+  // its place in the status bar, and its approval card. Workbench-only switches; see WorkflowDesigns.tsx.
+  ...['steps', 'compact', 'cards'].map((d) => ({ ...chat(`chat#wf-run-${d}`, 'view'), session: 'wb-1', params: { seed: 'bubbles-workflow-running-cc', wfDesign: d }, open: ['Running a sub-agent and running a workflow', 'Running a workflow · release-checks'], newIn: 'after' as const })),
+  ...['inside', 'own', 'none'].map((c) => ({ ...chat(`chat#wf-chip-${c}`, 'view'), session: 'wb-1', params: { seed: 'bubbles-workflow-running-cc', wfDesign: 'steps', wfChip: c }, newIn: 'after' as const })),
+  ...['inside', 'own'].map((c) => ({ ...chat(`chat/wf-chip-${c}`, 'dialog'), session: 'wb-1', params: { seed: 'bubbles-workflow-running-cc', wfDesign: 'steps', wfChip: c } , newIn: 'after' as const })),
+  { ...chat('chat#wf-approve-today', 'view'), session: 'wb-1', params: { seed: 'bubbles-workflow-approve-cc' } },
+  ...['full', 'short'].map((a) => ({ ...chat(`chat#wf-approve-${a}`, 'view'), session: 'wb-1', params: { seed: 'bubbles-workflow-approve-cc', wfApprove: a }, open: ['Wants to run a workflow · release-checks'], newIn: 'after' as const })),
   { ...chat('chat#trust-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-trust-cc', platform: 'android' } },
   { ...chat('chat#phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
   // The Browser's approval card on a phone (card #205): the card the computer publishes, drawn like every other approval card.
