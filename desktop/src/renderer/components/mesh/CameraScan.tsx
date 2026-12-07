@@ -6,6 +6,8 @@
 // detector this simply falls back to typing.
 import { useEffect, useRef } from 'react';
 import { isWorkbenchMode } from '../../workbench-mode';
+import { hasAndroidHost, invokeAndroidHost } from '../../android-local-bridge';
+import { W } from './mesh-words';
 
 type Detector = { detect(src: HTMLVideoElement): Promise<Array<{ rawValue: string }>> };
 type DetectorCtor = new (o: { formats: string[] }) => Detector;
@@ -15,6 +17,9 @@ type DetectorCtor = new (o: { formats: string[] }) => Detector;
 const standIn = (): boolean => isWorkbenchMode() && new URLSearchParams(location.search).get('camera') === 'fake';
 export function canScan(): boolean {
   if (standIn()) return true;
+  // WHY the phone is "can scan" without looking for BarcodeDetector or getUserMedia: on the phone the camera is read by the app's own native scanner
+  // (see CameraScan below), so the page's engine need not support either. Only the phone's own page has the host object; a browser never does.
+  if (hasAndroidHost()) return true;
   return typeof window !== 'undefined' && 'BarcodeDetector' in window && !!navigator.mediaDevices?.getUserMedia;
 }
 
@@ -24,6 +29,24 @@ export function CameraScan({ onCode, onUnavailable }: { onCode: (raw: string) =>
   cb.current = { onCode, onUnavailable };
   useEffect(() => {
     if (standIn()) return;
+    // WHY the phone's native scanner and not the page's own camera (2026-12-07): the phone's web view refuses camera access to a page (it has no
+    // permission handler), so getUserMedia would fail silently every time and "Join" would always fall to typing. The app already ships a CameraX +
+    // ML Kit scanner (QrScannerOverlay) that asks for the CAMERA permission itself; we ask it for a scan of kind 'mesh-device' (it then accepts only
+    // youcoded-pair: codes). The text that comes back is untrusted: the parent runs it through codeFromScan and the same join() as a typed code.
+    // No new web-view permission is granted, so nothing a browser or another frame loads gains camera access.
+    if (hasAndroidHost()) {
+      let gone = false;
+      invokeAndroidHost('android:scan-qr', { kind: 'mesh-device' }).then(
+        (r) => {
+          if (gone) return;
+          const url = typeof r?.url === 'string' ? r.url : '';
+          // null / empty = the person closed the scanner, or the camera was refused: land on the typing screen.
+          if (url) cb.current.onCode(url); else cb.current.onUnavailable();
+        },
+        () => { if (!gone) cb.current.onUnavailable(); /* the phone did not answer: type instead */ },
+      );
+      return () => { gone = true; };
+    }
     if (!canScan()) { cb.current.onUnavailable(); return; }
     let stream: MediaStream | null = null;
     let timer: ReturnType<typeof setInterval> | null = null;
@@ -44,6 +67,8 @@ export function CameraScan({ onCode, onUnavailable }: { onCode: (raw: string) =>
   }, []);
   // WHY solid black, not bg-black/80: the repo's scrim rule forbids a hand-rolled see-through black, and this is a camera frame (the video letterboxes in black anyway), not a scrim over content.
   if (standIn()) return <div className="aspect-4/3 rounded-lg bg-black flex items-center justify-center border border-edge-dim"><div className="w-28 h-28 rounded-lg border-2 border-white/70" /></div>;
+  // WHY a words-only frame on the phone: the native scanner covers the whole screen while it is open; this is only what sits underneath it.
+  if (hasAndroidHost()) return <div className="aspect-4/3 rounded-lg bg-black flex items-center justify-center border border-edge-dim text-sm text-fg-muted">{W.joinWaitingCamera}</div>;
   return (
     <div className="aspect-4/3 rounded-lg bg-black flex items-center justify-center border border-edge-dim overflow-hidden">
       <video ref={video} className="w-full h-full object-cover" muted playsInline aria-label="Camera" />

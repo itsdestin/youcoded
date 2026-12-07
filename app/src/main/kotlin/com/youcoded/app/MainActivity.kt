@@ -85,7 +85,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
     /** The page has drawn something real (see Page). Until then the brand loading screen covers it. */
     private val pageReady = mutableStateOf(false)
     private lateinit var host: HostJsBridge
-    private val showQr = mutableStateOf<((String?) -> Unit)?>(null)
+    private val showQr = mutableStateOf<Pair<com.youcoded.app.ui.QrScanKind, (String?) -> Unit>?>(null)
     private var pendingMic: ((Boolean?) -> Unit)? = null
     private var pendingFiles: ValueCallback<Array<Uri>>? = null
 
@@ -134,8 +134,9 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
                             is BackendService.State.Starting -> Page(null)
                             is BackendService.State.Failed -> Failed(s.message)
                         }
-                        showQr.value?.let { done ->
+                        showQr.value?.let { (kind, done) ->
                             QrScannerOverlay(
+                                kind = kind,
                                 onScanned = { url -> showQr.value = null; done(url) },
                                 onDismiss = { showQr.value = null; done(null) },
                             )
@@ -345,9 +346,9 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
 
     override fun evaluate(js: String) { webView?.evaluateJavascript(js, null) }
 
-    override fun scanQr(done: (String?) -> Unit) {
-        showQr.value?.invoke(null)
-        showQr.value = done
+    override fun scanQr(kind: String?, done: (String?) -> Unit) {
+        showQr.value?.second?.invoke(null)
+        showQr.value = com.youcoded.app.ui.QrScanKind.fromWire(kind) to done
     }
 
     override fun ensureMicPermission(done: (Boolean?) -> Unit) {
