@@ -528,6 +528,13 @@ describe('the "added by" / "removed by" notice', () => {
     expect(calls).toEqual([['ackNotices', ['laptop']], ['ackNotices', ['removed:tablet']]]);
     expect(noticesNow).toEqual([]);
   });
+  it('tells a removed device, once, in one sentence naming the device that removed it', async () => {
+    current = state([DESKTOP, PHONE]);
+    noticesNow = [{ keys: ['removed:desktop'], kind: 'removed-here', names: ['Desktop'], by: 'Phone' }];
+    render(<><FloatingNotices /><MeshNoticeGate /></>);
+    await waitFor(() => expect(shown()).toEqual(['This device was removed from your devices by Phone.']));
+    expect(calls).toEqual([['ackNotices', ['removed:desktop']]]);
+  });
   it('asks again when told there may be something new, and shows each notice once', async () => {
     current = state([DESKTOP, PHONE]);
     render(<><FloatingNotices /><MeshNoticeGate /></>);

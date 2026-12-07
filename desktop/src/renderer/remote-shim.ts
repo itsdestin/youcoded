@@ -1382,6 +1382,10 @@ function routePush(type: string, payload: any): void {
       // payload object verbatim; the renderer (Task 7) interprets it.
       dispatchEvent('social:presence-event', payload);
       break;
+    case 'mesh:notices-changed':
+      // A poke with no payload: the Mesh may have a notice for this device; the page then asks for it (mesh.notices(), refused to a visiting browser).
+      dispatchEvent('mesh:notices-changed', payload);
+      break;
     case 'first-run:state':
       // The phone's own backend runs setup (sign-in) for this device: its wizard's progress (firstRun.onStateChanged).
       dispatchEvent('first-run:state', payload);
@@ -3587,7 +3591,7 @@ export function installShim(): void {
       staleAnswer: (device: string, remove: boolean) => invoke('mesh:stale-answer', { device, remove }),
       notices: () => invoke('mesh:notices').then((r: any) => (Array.isArray(r) ? r : []), () => []), // refused to a visiting browser: no notices
       ackNotices: (keys: string[]) => invoke('mesh:notices-ack', { keys }),
-      onNoticesChanged: () => () => { /* no-op unsubscribe: a phone has no push; its page asks at start */ },
+      onNoticesChanged: (cb: () => void) => { const handler = () => cb(); addListener('mesh:notices-changed', handler); return () => removeListener('mesh:notices-changed', handler); },
     },
     // WebSearch providers (Phase 2 Plan B) — WS transport. Object payloads match
     // remote-server's WS case reads (payload.backend / payload.key).

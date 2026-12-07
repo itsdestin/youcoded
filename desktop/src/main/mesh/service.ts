@@ -164,7 +164,7 @@ export type RemovalOutcome = 'done' | 'pending';
 
 export interface InboxItem { from: string; counter: number; text: string }
 /** One thing that happened to the set that this device did not do itself (see MeshService.deviceNotices). `key` is what acknowledging names; `by` is the signer's device id. */
-export interface DeviceNotice { key: string; kind: 'added' | 'removed'; device: string; name: string; by: string; byName: string }
+export interface DeviceNotice { key: string; kind: 'added' | 'removed' | 'removed-here'; device: string; name: string; by: string; byName: string }
 export interface MeshStatus {
   deviceId: string;
   inSet: boolean;
@@ -1680,7 +1680,17 @@ export class MeshService {
   async deviceNotices(): Promise<DeviceNotice[]> {
     const v = this.roster.verified;
     const self = toHex(this.id.deviceId);
-    if (!v || this.#removed || this.roster.isRemoved(this.id.deviceId)) return [];
+    if (!v) return [];
+    // WHY the removed device gets ONE notice of its own and nothing else: it is told who removed it, once, from the signed removal (never from the relay's say-so, which names nobody).
+    // Until it holds that removal entry it cannot name anyone, so it says nothing rather than guess; a device that removed ITSELF knows and says nothing.
+    if (this.roster.isRemoved(this.id.deviceId)) {
+      const entry = this.roster.entries.find((e) => this.roster.removalIdsOf(self).includes(toHex(e.id)));
+      const signer = entry ? v.facts.get(toHex(entry.id))?.signer : undefined;
+      const key = `removed:${self}`;
+      if (!entry || !signer || signer === self || (await this.readShownNotices()).includes(key)) return [];
+      return [{ key, kind: 'removed-here', device: self, name: v.devices.get(self)?.name ?? self.slice(0, 8), by: signer, byName: v.devices.get(signer)?.name ?? signer.slice(0, 8) }];
+    }
+    if (this.#removed) return [];
     const mine = this.roster.entries.find((e) => e.kind === 'add' && !v.facts.get(toHex(e.id))?.void && toHex(deviceIdFor((e.body as { signKey?: Uint8Array }).signKey ?? new Uint8Array(32))) === self);
     if (!mine) return [];
     const shown = new Set(await this.readShownNotices());
@@ -1708,6 +1718,8 @@ export class MeshService {
     }
     return out;
   }
+  /** True when this device has been removed from its set: the signed roster says so, or the relay no longer lists it. The Devices screen then shows the not-paired view. */
+  removedHere(): boolean { return this.#removed || this.roster.isRemoved(this.id.deviceId); }
   /** The device has shown these notices to its person (keys from deviceNotices): they are not listed again. One at a time and written whole-file-atomically, so a kill leaves the old list or the new one. */
   ackDeviceNotices(keys: string[]): Promise<void> {
     const p = this.#ackChain.then(async () => {

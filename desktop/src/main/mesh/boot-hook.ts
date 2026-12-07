@@ -22,6 +22,8 @@ export interface MeshBootInput {
   /** The host's own statement of what holds the secrets key (headless only). When given it OVERRIDES the shim's backend answer: the mesh
    *  never trusts a hard-coded 'android_keystore' (review finding 10). */
   secretStoreBackend?: () => string;
+  /** Headless only: tell the phone app's page (no payload) that there may be a notice to ask for. The desktop reaches its windows through the channel table instead (active.ts). */
+  push?: () => void;
 }
 /** Methods are called on the original object (a plain spread would lose `this`). */
 const hostBound = (s: SafeStorageLike): SafeStorageLike => ({ isEncryptionAvailable: () => s.isEncryptionAvailable(), encryptString: (v) => s.encryptString(v), decryptString: (v) => s.decryptString(v) });
@@ -85,7 +87,7 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
     const ui = new MeshDevicesUi(svc);
     setActiveMeshUi(ui);
     const { pushToWindows } = await import('./active');
-    tell = () => { void ui.noticesChanged().then((yes) => { if (yes) pushToWindows(IPC.MESH_NOTICES_CHANGED); }).catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'check for devices added or removed by another of your devices (it is checked again at the next change)', cause, where: 'mesh.notices' }))); };
+    tell = () => { void ui.noticesChanged().then((yes) => { if (yes) { pushToWindows(IPC.MESH_NOTICES_CHANGED); i.push?.(); } }).catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'check for devices added or removed by another of your devices (it is checked again at the next change)', cause, where: 'mesh.notices' }))); };
     let control: { close(): Promise<void> } | null = null;
     const token = process.env.YOUCODED_MESH_TEST_TOKEN;
     // WHY removed from the environment once read (review 15): every terminal the backend starts inherits its environment, so the

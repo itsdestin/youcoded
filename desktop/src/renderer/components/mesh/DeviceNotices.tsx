@@ -27,7 +27,7 @@ export default function DeviceNotices() {
           const list: MeshNotice[] = await mesh.notices();
           for (const n of list) {
             if (!alive) return;
-            announce(n.kind === 'added' ? W.noticeAdded(n.names, n.by) : W.noticeRemoved(n.names, n.by), { untilClosed: true });
+            announce(n.kind === 'added' ? W.noticeAdded(n.names, n.by) : n.kind === 'removed-here' ? W.noticeRemovedHere(n.by) : W.noticeRemoved(n.names, n.by), { untilClosed: true });
             await mesh.ackNotices(n.keys);
           }
         } while (again && alive);

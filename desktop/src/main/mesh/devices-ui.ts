@@ -109,7 +109,8 @@ export class MeshDevicesUi {
   async state(): Promise<MeshState> {
     const svc = this.#svc;
     const st = svc.status();
-    const inSet = svc.inSet();
+    // WHY a removed device lands on the not-paired view: it is no longer one of the person's devices, and its list would otherwise show itself and the others as if nothing happened.
+    const inSet = svc.inSet() && !svc.removedHere();
     const online = new Set(inSet ? await svc.devicesOnline() : []);
     const { rows } = this.rows(online);
     return {

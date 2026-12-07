@@ -106,8 +106,8 @@ export interface MeshState {
   stale?: MeshStaleOffer | null;
 }
 
-/** Something that happened to the person's devices that this device did not do: "{names} was added/removed by {by}". Devices that came in together from one device (joining two sets) are ONE notice. `keys` is what acknowledging names once it has been shown. */
-export interface MeshNotice { keys: string[]; kind: 'added' | 'removed'; names: string[]; by: string }
+/** Something that happened to the person's devices that this device did not do (`removed-here` = THIS device was removed, by `by`): "{names} was added/removed by {by}". Devices that came in together from one device (joining two sets) are ONE notice. `keys` is what acknowledging names once it has been shown. */
+export interface MeshNotice { keys: string[]; kind: 'added' | 'removed' | 'removed-here'; names: string[]; by: string }
 
 export type MeshAck = { ok: true } | { ok: false; failure: MeshFailure };
 

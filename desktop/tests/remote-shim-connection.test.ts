@@ -400,6 +400,19 @@ describe('remote-shim — client:ready', () => {
       expect(readies[0].id).toBeUndefined();                    // no reply expected
     });
 
+    it('the Mesh notice poke from the phone backend reaches the page\'s listener, carries no payload, and stops after unsubscribe', async () => {
+      const p = shim.connect('pw', false);
+      const ws = FakeWebSocket.instances[0];
+      await authenticate(ws, p);
+      let pokes = 0;
+      const off = (window as any).claude.mesh.onNoticesChanged(() => { pokes++; });
+      ws.receive({ type: 'mesh:notices-changed', payload: null });
+      expect(pokes).toBe(1);
+      off();
+      ws.receive({ type: 'mesh:notices-changed', payload: null });
+      expect(pokes).toBe(1);
+    });
+
     it('a listener added while the socket is still authenticating sends one client:ready at auth:ok, reconnect:false', async () => {
       const p = shim.connect('pw', false);
       const ws = FakeWebSocket.instances[0];

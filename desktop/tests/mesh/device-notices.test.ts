@@ -8,7 +8,9 @@ import { MeshService } from '../../src/main/mesh/service';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { generateIdentity } from '../../src/main/mesh/crypto/identity';
 import { makeAddEntry, makeGenesisEntry, verifyRosterLog } from '../../src/main/mesh/crypto/roster';
+import { cc } from '../../src/main/mesh/store/fixtures';
 import { FakeRelay } from './fake-relay';
+import { serviceWorld } from './service-world';
 import { tmp } from './helpers';
 
 const live: Array<{ stop(): Promise<void> }> = [];
@@ -167,4 +169,62 @@ describe('what the screen layer hands over', () => {
     expect(await B.ui.noticesChanged()).toBe(true);
     expect(await B.ui.noticesChanged()).toBe(false);
   }, 60_000);
+});
+
+/** What a removed device learns: A's signed removal of it, handed to it the way the roster exchange would. */
+async function learnRemoval(removed: D, from: D): Promise<void> {
+  for (const e of from.svc.roster.entries) if (e.kind === 'remove') await removed.svc.roster.append(e);
+}
+
+describe('the removed device', () => {
+  it('is told ONCE, by the device that signed the removal, shows the not-paired view, and is not told again after Dismiss or a restart', async () => {
+    const A = await first(); const B = await mk('Bravo');
+    await pair(A, B);
+    await A.svc.removeDevice(idOf(B));
+    expect(await summary(B)).toEqual([]);                           // it has not learned of the removal yet, so it cannot name anyone and says nothing
+    await learnRemoval(B, A);
+    const n = await B.ui.notices();
+    expect(n).toEqual([{ keys: [`removed:${idOf(B)}`], kind: 'removed-here', names: ['Bravo'], by: 'Alpha' }]);
+    expect((await B.ui.state()).inSet).toBe(false);                 // the existing not-paired view, not a list missing its own row
+    expect((await B.ui.state()).devices).toEqual([]);
+    await B.handle.stop();
+    const B2 = await mk('Bravo', B.dir);
+    expect((await B2.ui.notices()).map((x) => x.kind)).toEqual(['removed-here']); // not acknowledged before the restart: shown once more
+    await B2.ui.ackNotices(n[0].keys);                              // Dismiss
+    expect(await B2.ui.notices()).toEqual([]);
+    await B2.handle.stop();
+    const B3 = await mk('Bravo', B.dir);
+    expect(await B3.ui.notices()).toEqual([]);                      // never again
+    expect((await B3.ui.state()).inSet).toBe(false);
+  }, 60_000);
+
+  it('a device that removed ITSELF is told nothing, and nobody is told it was removed by itself', async () => {
+    const A = await first(); const B = await mk('Bravo');
+    await pair(A, B);
+    await B.svc.removeDevice(idOf(B));
+    expect(await summary(B)).toEqual([]);
+    await learnRemoval(A, B);
+    expect(await summary(A)).toEqual([]);
+  }, 60_000);
+
+  it('still lists the chats it holds, locally, after it was removed (and the others keep theirs)', async () => {
+    const W = serviceWorld(['A', 'B']);
+    try {
+      const A = await W.boot('A'); const B = await W.boot('B');
+      await A.svc.createSet();
+      await W.pair('A', 'B');
+      await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
+      const id = '0b8f3e52-6c1e-4f0a-9d57-3a1c2e4b7f10';
+      const dir = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, `${id}.jsonl`), Buffer.concat([cc.user('question 1', { sessionId: id }), cc.block('m1b', 'end_turn', 'text', { sessionId: id }), cc.turnDuration()]));
+      await A.svc.chatFeedPoke();
+      await W.until(async () => (await B.svc.chats()).some((r) => r.chatId === `claude-code:${id}` && r.lines > 0), 'B holds the chat', 5_000);
+      const held = (await B.svc.chats()).find((r) => r.chatId === `claude-code:${id}`)!.lines;
+      await A.svc.removeDevice(B.svc.status().deviceId);
+      await learnRemoval({ svc: B.svc } as D, { svc: A.svc } as D);
+      expect(B.svc.removedHere()).toBe(true);
+      const after = (await B.svc.chats()).find((r) => r.chatId === `claude-code:${id}`);
+      expect(after?.lines).toBe(held);                              // what it holds is still listed here
+    } finally { await W.stopAll(); }
+  }, 120_000);
 });

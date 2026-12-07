@@ -136,6 +136,8 @@ export const W = {
   noticeAdded: (names: string[], by: string) => `${joinNames(names)} ${names.length === 1 ? 'was' : 'were'} added by ${by}.`,
   noticeRemoved: (names: string[], by: string) => `${joinNames(names)} ${names.length === 1 ? 'was' : 'were'} removed by ${by}.`,
 
+  noticeRemovedHere: (by: string) => `This device was removed from your devices by ${by}.`,
+
   loading: 'devices',
   tryAgain: 'Try again',
   back: 'Back',

@@ -41,7 +41,7 @@ function meshVariant(v: string | null): MeshState {
     case 'join-error': return base([], { inSet: false, ...joining({ stage: 'failed', failure: { reason: 'error' } }) });
     case 'stale': return base([DESKTOP, PHONE, HOME, TABLET], { stale: { id: 'tablet', name: 'Tablet', platform: 'android', days: 34 } });
     // the notice variants show the plain list; their notices come from `noticesFor`
-    case 'notice-added': case 'notice-removed': case 'notice-together': return base([DESKTOP, PHONE, LAPTOP, HOME]);
+    case 'notice-added': case 'notice-removed': case 'notice-together': case 'notice-removed-here': return base([DESKTOP, PHONE, LAPTOP, HOME]);
     default: return { on: false };
   }
 }
@@ -52,6 +52,7 @@ function noticesFor(v: string | null): MeshNotice[] {
     case 'notice-added': return [{ keys: ['laptop'], kind: 'added', names: ['Laptop'], by: 'Phone' }];
     case 'notice-removed': return [{ keys: ['removed:tablet'], kind: 'removed', names: ['Tablet'], by: 'Phone' }];
     case 'notice-together': return [{ keys: ['laptop', 'home'], kind: 'added', names: ['Laptop', 'Home server'], by: 'Phone' }];
+    case 'notice-removed-here': return [{ keys: ['removed:desktop'], kind: 'removed-here', names: ['Desktop'], by: 'Phone' }];
     default: return [];
   }
 }
