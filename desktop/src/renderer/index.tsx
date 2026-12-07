@@ -6,7 +6,8 @@ import './dev/workbench/clock-shim';
 // right value. See platform.ts (the startup block) for why.
 import './platform';
 import React from 'react';
-import { isAndroidAppPage } from './android-page';
+import { isAndroidAppPage, phoneOs } from './android-page';
+import { installLongPressMenus } from './ios-long-press';
 import { createRoot } from 'react-dom/client';
 import './styles/globals.css';
 import App from './App';
@@ -29,6 +30,9 @@ performance.mark('yc:modules-evaluated');
 // (chip-copy.ts). Once, at the document, so every window this file boots —
 // main, buddy, a torn-off chat, a phone — behaves the same.
 installChipCopy();
+
+// An iPhone never sends the event the app's right-click menus wait for; a press-and-hold makes it (ios-long-press.ts).
+if (phoneOs() === 'ios') installLongPressMenus();
 
 // A live-candidate pane (?mode=workbench&child=1&view=live) is addressed purely by URL: the
 // review deck embeds it from another origin and so cannot reach this origin's localStorage to
