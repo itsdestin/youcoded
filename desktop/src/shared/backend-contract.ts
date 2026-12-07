@@ -605,6 +605,7 @@ export const IPC = {
   MESH_NOTICES_ACK: 'mesh:notices-ack',
   /** "Continue here" on a chat another device runs (watching deck W-6..W-9, chats-3 O-2): make THIS device run it. */
   MESH_CONTINUE_HERE: 'mesh:continue-here',
+  MESH_UPLOAD_ATTACHMENT: 'mesh:upload-attachment',
   /** main -> window: there may be a new "added by" / "removed by" notice to ask for. No payload. */
   MESH_NOTICES_CHANGED: 'mesh:notices-changed',
   // ---- WebSearch providers (Phase 2 Plan B): keyed Tavily/Exa upgrades ----

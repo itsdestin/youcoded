@@ -6,6 +6,8 @@
 import type { RemoteNativeRuntime } from './create-runtime';
 import type { MeshHostApp } from './mesh/watch/app-bridge';
 import { findChannel, serveRemoteChannel } from './ipc/channel-table';
+import { storeUpload, uploadDir } from './upload-store';
+import { isPhoneDeniedFile } from './phone-read-deny';
 
 export interface MeshHostAppDeps {
   /** Is this app session alive (not destroyed)? */
@@ -16,6 +18,8 @@ export interface MeshHostAppDeps {
   claudeIdOf(sessionId: string): string | undefined;
   /** Every (app session id, Claude conversation id) pair. */
   claudePairs(): Iterable<[string, string]>;
+  /** The project folder a session runs in. */
+  cwdOf?(sessionId: string): string | undefined;
   runtime(): RemoteNativeRuntime | null;
   broadcast(channel: string, payload: unknown): void;
 }
@@ -46,6 +50,15 @@ export function makeMeshHostApp(d: MeshHostAppDeps): MeshHostApp {
       if (d.providerOf(sessionId) === 'native') return `native:${sessionId}`;
       const claude = d.claudeIdOf(sessionId);
       return claude ? `claude-code:${claude}` : null;
+    },
+    // Destin, watching deck W-13, 2026-12-07: full parity. A message from another device may name files only in the upload folder or this chat's own project (symlinks resolved by the host port).
+    attachmentRoots: (sessionId) => [uploadDir(), ...(d.cwdOf?.(sessionId) ? [d.cwdOf(sessionId) as string] : [])],
+    attachmentDenied: (resolved) => isPhoneDeniedFile(resolved, resolved),
+    // the same function a phone's file:upload ends in: one cap, one folder, one file mode
+    async saveUpload(name, bytes) {
+      const out = await storeUpload(name, bytes);
+      if ('error' in out) throw Object.assign(new Error(out.error), { refusal: out.error === 'Upload failed' ? 'host-error' : 'upload-refused' });
+      return out;
     },
     open: (sessionId, peer) => serve('session:open', { sessionId }, peer),
     call: (peer, channel, payload) => serve(channel, payload, peer),

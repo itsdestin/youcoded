@@ -87,6 +87,8 @@ export const SEND_HELD_BACK = {
   initializing: 'This conversation is not ready to send yet. Your message is still here.',
   starting: 'Starting up — the model is still loading, and ten messages are already waiting.',
   'not-live': 'This session is no longer running. Start or resume it to send messages.',
+  // Destin, watching deck W-13, 2026-12-07: full parity. The device running a chat this one only watches could not be reached: nothing was sent and the words stay. (Wording is a placeholder until the watching notices deck settles it.)
+  'not-reachable': 'The device running this chat is not reachable right now. Your message is still here.',
 } as const;
 /** Claude Code's queue is not ready yet (retryable): nothing was sent. */
 export const CHAT_NOT_ANSWERING = "Claude Code isn't answering in this chat yet. Your message wasn't sent.";

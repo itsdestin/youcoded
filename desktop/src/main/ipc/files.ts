@@ -10,13 +10,10 @@
 //     folder (never into a project) and answers where it landed. Phone only (`remoteOnly`): the computer's
 //     windows never had this channel and must not gain a write-to-disk one. Kept exactly as it was, including
 //     that a phone CAN do it today (see the R3-7 report).
-import fs from 'fs';
 import os from 'os';
-import path from 'path';
 import { IPC } from '../../shared/backend-contract';
 import { readFileHead } from '../fs-read-head';
-import { uploadDir, MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE, sanitizeUploadName, sweepOldUploads, uploadFolderBytes, MAX_UPLOAD_FOLDER_BYTES, UPLOAD_FOLDER_FULL_SENTENCE } from '../upload-store';
-import { ensurePrivateTempDir } from '../private-temp-dir';
+import { MAX_UPLOAD_BYTES, UPLOAD_TOO_LARGE_SENTENCE, storeUpload } from '../upload-store';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { refuseHeadOutsideKnownFolders } from './file-gates';
 
@@ -37,26 +34,8 @@ export const filesChannels: MainChannelDef[] = [
       // phone shows, not a generic failure.
       if (typeof payload?.data !== 'string') return { error: 'Upload failed' };
       if (Math.floor((payload.data.length * 3) / 4) > MAX_UPLOAD_BYTES) return { error: UPLOAD_TOO_LARGE_SENTENCE };
-      const dir = uploadDir();
-      try {
-        // Owner-only folder; refused (upload fails, nothing written) if someone else owns it.
-        await ensurePrivateTempDir(dir);
-        // WHY (2026-10-01 one-core R3-SEC review): a ceiling on the whole folder, after an inline sweep of old files.
-        const incoming = Math.floor((payload.data.length * 3) / 4);
-        if ((await uploadFolderBytes(dir)) + incoming > MAX_UPLOAD_FOLDER_BYTES) {
-          await sweepOldUploads(dir);
-          if ((await uploadFolderBytes(dir)) + incoming > MAX_UPLOAD_FOLDER_BYTES) return { error: UPLOAD_FOLDER_FULL_SENTENCE };
-        }
-        // Sanitize filename — strip path separators and control characters, limit length
-        const filePath = path.join(dir, `${Date.now()}-${sanitizeUploadName(payload.name)}`);
-        const buffer = Buffer.from(payload.data, 'base64');
-        if (buffer.length > MAX_UPLOAD_BYTES) return { error: UPLOAD_TOO_LARGE_SENTENCE };
-        // 0600: the attachment is for this user and the assistant only.
-        await fs.promises.writeFile(filePath, buffer, { mode: 0o600 });
-        return { path: filePath };
-      } catch {
-        return { error: 'Upload failed' };
-      }
+      // Destin, watching deck W-13, 2026-12-07: full parity. The write, the folder ceiling and the file mode are one shared function (upload-store.ts storeUpload), also used by a watching device's upload.
+      return storeUpload(payload.name, Buffer.from(payload.data, 'base64'));
     },
   }),
 ];

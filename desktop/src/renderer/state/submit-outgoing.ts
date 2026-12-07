@@ -21,6 +21,8 @@ import { reportSendFailure } from './native-send-copy';
 import { raiseNotice } from './raise-notice';
 import { CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX } from '../utils/notice-words';
 import { announce } from '../utils/announce';
+import { onLateDelivered } from './watch-state';
+import { noteNotSent, clearNotSent } from './watch-not-sent';
 
 /** The gap between attached-file paths sent to Claude Code: longer than Ink's 500 ms paste window, so each path is its own paste (verified on a 4-image send). */
 const FILE_GAP_MS = 600;
@@ -101,6 +103,8 @@ function readyQueueIdentity(sessionId: string): Promise<ConversationQueueReply> 
 // WHY: identical text is valid new intent while a previous send awaits its acknowledgement.
 // Only settled-unknown persisted requests are retry candidates; reload intentionally resets this set.
 const inFlightQueueSends = new Set<string>();
+/** Watching another device's chat: a reply that says the host did NOT take the message tells the strip above the box (watch-not-sent.ts); the words stay in the box. Ordinary replies carry no `notSent`. */
+const noteIfNotSent = (sessionId: string, r: unknown): void => { const n = (r as { notSent?: { reason?: unknown } } | null)?.notSent; if (n && typeof n.reason === 'string') noteNotSent(sessionId, n.reason); };
 async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> {
   let allowLegacyFallback=false; let activeSendId: string | undefined; let drawnSendId: string | undefined;
   // The instant bubble comes down whenever this send ends up NOT in the queue (refused, fallen back, unknown).
@@ -123,6 +127,7 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
       // WHY plain words, and the computer's own reason in the log: its reasons are written for diagnosis ("Stale send
       // epoch"), and one fixed sentence for every cause had made a stuck chat impossible to tell apart.
       console.warn('[queue] not ready:', identity);
+      noteIfNotSent(o.sessionId, identity);
       throw new QueueSendNotice('retryable' in identity && identity.retryable
         ? CHAT_NOT_ANSWERING
         : CHAT_COULDNT_TAKE_MESSAGE, false);
@@ -132,11 +137,12 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     }
     activeSendId=request.payload.sendId; inFlightQueueSends.add(activeSendId);
     const result = await window.claude.session.queue.action(o.sessionId,request);
-    if (result.status === 'queued') {clearPendingQueueSend(o.sessionId,request);void settleSavedQueueSends(o.sessionId);return;} // host strip/transcript only
+    if (result.status === 'queued') {clearNotSent(o.sessionId);clearPendingQueueSend(o.sessionId,request);void settleSavedQueueSends(o.sessionId);return;} // host strip/transcript only
     if (result.status === 'unavailable') throw new QueueSendNotice(MESSAGE_UNSURE, true);
     // WHY plain words (the computer's reason goes to the console and its log): a refusal never queued the message; any
     // other answer may have, so the person checks before sending again rather than risking a double.
     console.warn('[queue] send not accepted:', result);
+    noteIfNotSent(o.sessionId, result);
     throw result.status === 'rejected'
       ? new QueueSendNotice(CHAT_COULDNT_TAKE_MESSAGE, false)
       : new QueueSendNotice(MESSAGE_UNSURE, true);
@@ -173,6 +179,7 @@ function sendToClaudeLegacy(o: OutgoingSend, sendId: string): string {
         o.dispatch({ type: 'SEND_TRANSPORT', sessionId: o.sessionId, sendId, transport: 'pty' });
         window.claude.session.sendInput(o.sessionId, o.ptyText + '\r', undefined, sendId);
       } else if (result.status === 'unknown' || result.status === 'rejected') {
+        noteIfNotSent(o.sessionId, result);
         o.dispatch({ type: 'SEND_NOTE', sessionId: o.sessionId, sendId, note: result.status === 'unknown' ? 'unsure' : 'not-sent' });
       }
     });
@@ -223,7 +230,8 @@ export async function sendToNative(o: OutgoingSend): Promise<NativeOutcome> {
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(SEND_CHECK_EVENT));
     return { status: 'unsure', sendId };
   }
-  if (!result || result.status === 'failed') return { status: 'failed', result, sendId };
+  if (!result || result.status === 'failed') { if (result?.status === 'failed' && result.reason === 'not-reachable') noteNotSent(o.sessionId, 'host-offline'); else if (!result) noteNotSent(o.sessionId, 'no-answer'); return { status: 'failed', result, sendId }; }
+  clearNotSent(o.sessionId);
   // WHY before the replacement bubble: discarding it afterward would clear the new turn's spinner.
   replaceOld();
   // A 'sent' answer gets the optimistic bubble (nothing is streaming, so its position is already right); a 'queued' one draws nothing here: the
@@ -398,4 +406,24 @@ export function sendAgain(args: {
     args.dispatch({ type: 'SEND_DISCARD', sessionId: args.sessionId, sendId: args.sendId });
     sendToClaudeCode(base);
   }
+}
+
+// ---------------------------------------------------------------- Destin, watching deck W-13, 2026-12-07: full parity
+/** The host of a chat this window only watches confirmed a send AFTER this window had given up waiting and put the words back in the box: they are delivered. InputBar listens and empties the box if it still holds exactly those words. */
+export const LATE_DELIVERED_EVENT = 'youcoded:late-delivered-text';
+// WHY here: the saved send (same id) is what stops a second delivery; once the host's queue says it HAS the send, forget the saved copy and take the words back out of the box, so the person never sends the same message twice by hand.
+if (typeof window !== 'undefined') {
+  onLateDelivered((sessionId, sendIds) => {
+    clearNotSent(sessionId);
+    const mine = allPendingQueueSends().filter((p) => p.sessionId === sessionId && sendIds.includes(p.request.payload.sendId));
+    // a native send has no saved request: its note is settled by asking the host's record (the check the reconnect also runs)
+    window.dispatchEvent(new CustomEvent(SEND_CHECK_EVENT));
+    void settleSavedQueueSends(sessionId).then(() => {
+      for (const m of mine) {
+        // only a send the queue now confirms was forgotten by settle (clearPendingQueueSend); one it could not confirm stays saved and its words stay in the box
+        if (allPendingQueueSends().some((p) => p.sessionId === sessionId && p.request.payload.sendId === m.request.payload.sendId)) continue;
+        window.dispatchEvent(new CustomEvent(LATE_DELIVERED_EVENT, { detail: { sessionId, text: m.request.payload.originalText, paths: [...m.request.payload.attachments] } }));
+      }
+    });
+  });
 }

@@ -21,6 +21,8 @@
 import type { OpenReply, Push } from '../../../shared/session-open-types';
 import type { LinkFrame } from '../link';
 import { realClock, type Timer, type WatchClock } from './clock';
+import { createHash } from 'crypto';
+import { PUT_LIMITS } from './policy';
 import { enc, GROUP_WATCH, K, parseBody, WATCH_PROTO, type LiveBody, type NoBody, type OkBody, type ResultBody, type SnapBody } from './wire';
 
 export type ProxyState = 'connecting' | 'live' | 'host-offline' | 'update-needed' | 'not-hosted' | 'gone' | 'closed';
@@ -230,13 +232,54 @@ export class SessionProxy {
   answerPermission(requestId: string, decision: Record<string, unknown>): Promise<SendResult> {
     return this.#call('permission:respond', { requestId, decision });
   }
+  // ---- Destin, watching deck W-13, 2026-12-07: full parity. Every message kind and every control of a chat is one named call; the host's own policy (policy.ts) says which are allowed.
+  /** A Claude Code chat's queue action (identity, enqueue, lookup, stop, remove, send-now, edit): the same shapes a local window sends, answered by the host's own queue. */
+  queueAction(action: unknown): Promise<SendResult> { return this.#call('session:queue-action', { action }); }
+  /** A native chat's message. `sendId` makes a repeat recognised, so the same message is delivered once. */
+  nativeSend(text: string, attachments: string[], sendId: string): Promise<SendResult> { return this.#call('native:send', { text, attachments, sendId }); }
+  /** Any other named call the host allows (native stop / retry / continue / kill-shell / queue remove / send-now, send-outcomes). The host refuses a name it does not list. */
+  call(channel: string, payload: unknown): Promise<SendResult> { return this.#call(channel, payload); }
+
+  /**
+   * Upload a file to the host's upload folder, in pieces of at most 192 KiB, one at a time (each waits for the host's answer). Nothing is written on the host until every piece has arrived and the
+   * checksum matched; any refusal or silence stops the upload and the host drops what it held. The answer's `path` is the path ON THE HOST, which is what the message must name.
+   */
+  async uploadFile(name: string, bytes: Buffer): Promise<{ state: 'sent'; path: string } | { state: 'not-sent'; reason: string }> {
+    if (this.#state !== 'live' || this.#hostEntry === null || this.#bootId === null) return { state: 'not-sent', reason: this.#state === 'live' ? 'no-host' : this.#state };
+    if (bytes.length < 1) return { state: 'not-sent', reason: 'empty' };
+    if (bytes.length > PUT_LIMITS.maxBytes) return { state: 'not-sent', reason: 'too-big' };
+    const uploadId = `u${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const of = Math.ceil(bytes.length / PUT_LIMITS.chunkBytes);
+    let last: SendResult | null = null;
+    for (let index = 0; index < of; index++) {
+      // the host entry and process are read AGAIN for each piece: if the chat moved or the host restarted mid-upload the piece is refused, never applied to the new host
+      if (this.#state !== 'live' || this.#hostEntry === null || this.#bootId === null) return { state: 'not-sent', reason: this.#state === 'live' ? 'no-host' : this.#state };
+      const data = bytes.subarray(index * PUT_LIMITS.chunkBytes, (index + 1) * PUT_LIMITS.chunkBytes).toString('base64');
+      last = await this.#piece(`${uploadId}:${index}`, { uploadId, version: this.version, hostEntry: this.#hostEntry, bootId: this.#bootId, afterBeat: this.#lastBeat, name, index, of, total: bytes.length, sha256, data });
+      if (last.state !== 'sent') return { state: 'not-sent', reason: last.reason };
+    }
+    const path = (last?.result as { path?: unknown } | null)?.path;
+    return typeof path === 'string' && path ? { state: 'sent', path } : { state: 'not-sent', reason: 'host-error' };
+  }
+  #piece(callId: string, body: Parameters<typeof enc>[0]): Promise<SendResult> {
+    return new Promise<SendResult>((resolve) => {
+      if (!this.out(K.put, body)) { resolve({ state: 'not-sent', reason: 'host-offline', keepText: true, callId }); return; }
+      // not added to #timedOut: a late answer to one piece of an upload confirms nothing the person typed
+      const timer = this.#c.clock.setTimeout(() => { this.#calls.delete(callId); resolve({ state: 'not-sent', reason: 'no-answer', keepText: true, callId }); }, this.#o.callTimeoutMs ?? 8000);
+      this.#calls.set(callId, { resolve, timer });
+    });
+  }
   #call(channel: string, payload: unknown): Promise<SendResult> {
     if (this.#state !== 'live' || this.#hostEntry === null || this.#bootId === null) {
       return Promise.resolve({ state: 'not-sent', reason: this.#state === 'live' ? 'no-host' : this.#state, keepText: true });
     }
+    const json = JSON.stringify(payload);
+    // a call's JSON is capped on the wire (wire.ts); say so by name instead of sending something the host's link would reject as malformed
+    if (json.length > 290_000) return Promise.resolve({ state: 'not-sent', reason: 'too-big', keepText: true });
     const callId = newCallId();
     return new Promise<SendResult>((resolve) => {
-      const ok = this.out(K.call, { callId, version: this.version, hostEntry: this.#hostEntry as string, bootId: this.#bootId as string, afterBeat: this.#lastBeat, channel, json: JSON.stringify(payload) });
+      const ok = this.out(K.call, { callId, version: this.version, hostEntry: this.#hostEntry as string, bootId: this.#bootId as string, afterBeat: this.#lastBeat, channel, json });
       if (!ok) { resolve({ state: 'not-sent', reason: 'host-offline', keepText: true, callId }); return; }
       const timer = this.#c.clock.setTimeout(() => {
         this.#calls.delete(callId);

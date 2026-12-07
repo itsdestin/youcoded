@@ -11,6 +11,7 @@
 // devices that moves on its own (a number appears, a question arrives); polling one snapshot keeps every screen honest about
 // what the engine says NOW, with no second copy of the pairing stages in the screens.
 
+import type { MeshUploadRequest, MeshUploadResult } from './mesh-watch-types';
 /** One device of this person's set, as a row shows it. */
 export interface MeshDeviceRow {
   /** The device id (hex), what the verbs below take. */
@@ -139,6 +140,7 @@ export interface MeshChannelTypes {
   'mesh:notices': { request: void; response: MeshNotice[] };
   'mesh:notices-ack': { request: { keys: string[] }; response: MeshAck };
   'mesh:continue-here': { request: { version: string }; response: MeshAck };
+  'mesh:upload-attachment': { request: MeshUploadRequest; response: MeshUploadResult };
 }
 
 /** window.claude.mesh. Optional on Window['claude']: a host with no Mesh channels (an old phone shim) simply has none and the Devices row never shows. */
@@ -161,6 +163,8 @@ export interface MeshBridge {
   ackNotices(keys: string[]): Promise<MeshAck>;
   /** "Continue here": make this device run the chat whose version (hex) it is watching. Answers once the chat is placed here, or by a named reason. */
   continueHere(version: string): Promise<MeshAck>;
+  /** Put a file or picture into a chat another device runs; answers the path on that device (Destin, watching deck W-13, 2026-12-07: full parity). Optional: a host without the Mesh has none. */
+  uploadAttachment?(request: MeshUploadRequest): Promise<MeshUploadResult>;
   /** Called when there may be something new to show (a change arrived while the app was open). Returns its unsubscribe. A host that cannot push gives a do-nothing one. */
   onNoticesChanged(cb: () => void): () => void;
 }

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { IPC } from '../../shared/backend-contract';
 import { defineChannel } from './channel-def';
 import { sessionOpsWhenReady } from './session';
+import { remoteChats } from '../mesh-remote-chats';
 import type { ConversationQueueAction, ConversationQueueReply } from '../../shared/conversation-queue-channel-types';
 const id = z.string().min(1).max(256).refine(s => !/[\x00-\x1f]/.test(s));
 const token = z.object({ checkoutId: id, sessionId: id, draftRevision: z.number().int().nonnegative().safe(), sendEpoch: z.string().uuid().optional() }).strict();
@@ -12,9 +13,13 @@ const request = z.object({ sessionId: id, action: z.discriminatedUnion('kind', [
  z.object({ kind: z.enum(['ack','cancel']), token }).strict(), z.object({ kind: z.enum(['stop','clear']) }).strict(),
  z.object({ kind: z.literal('lookup'), queueId: z.string().uuid(), sendId: payload.shape.sendId }).strict(),
 ]) }).strict();
-export const queueChannels = [defineChannel({ name: IPC.SESSION_QUEUE_ACTION, kind: 'handle', handler: async (value,ctx): Promise<ConversationQueueReply> => {
+// Destin, watching deck W-13, 2026-12-07: full parity. peerAllowed: a paired device watching this chat may send, stop, remove / send-now and edit a waiting message here, as a closed call (mesh/watch/policy.ts) whose session id the host fills in.
+export const queueChannels = [defineChannel({ name: IPC.SESSION_QUEUE_ACTION, kind: 'handle', peerAllowed: true, scope: 'session', handler: async (value,ctx): Promise<ConversationQueueReply> => {
  const parsed = request.safeParse(value); if (!parsed.success) return { status: 'rejected', message: 'Invalid queue action.' };
- const { sessionId, action } = parsed.data; const ops = await sessionOpsWhenReady(ctx);
+ const { sessionId, action } = parsed.data;
+ // A chat this window only WATCHES: the whole action goes to the device running it, and its answer comes back as the queue's own answer. WHY here and before anything local: this device has no session of that id, so the local queue would answer "unavailable" and the screen would type the message into a terminal that does not exist.
+ const watching = remoteChats(); if (watching?.owns(sessionId)) return watching.queueAction(sessionId, action as ConversationQueueAction);
+ const ops = await sessionOpsWhenReady(ctx);
  if (ops.sessionManager.getSession(sessionId)?.provider === 'native') {
   // WHY delegate unchanged: the native host already owns its FIFO and interruption semantics.
   if (action.kind === 'remove' || action.kind === 'send-now') {

@@ -373,6 +373,7 @@ const IPC = {
   MESH_NOTICES: 'mesh:notices',
   MESH_NOTICES_ACK: 'mesh:notices-ack',
   MESH_CONTINUE_HERE: 'mesh:continue-here',
+  MESH_UPLOAD_ATTACHMENT: 'mesh:upload-attachment',
   MESH_NOTICES_CHANGED: 'mesh:notices-changed',
   SEARCH_LIST: 'search:list',
   SEARCH_SET_KEY: 'search:set-key',
@@ -2296,6 +2297,7 @@ contextBridge.exposeInMainWorld('claude', {
     notices: () => ipcRenderer.invoke(IPC.MESH_NOTICES),
     ackNotices: (keys: string[]) => ipcRenderer.invoke(IPC.MESH_NOTICES_ACK, { keys }),
     continueHere: (version: string) => ipcRenderer.invoke(IPC.MESH_CONTINUE_HERE, { version }),
+    uploadAttachment: (request: unknown) => ipcRenderer.invoke(IPC.MESH_UPLOAD_ATTACHMENT, request),
     // WHY a push that only says "ask": the notice itself is read with notices() (and acknowledged only once shown), so a push that arrives with no window listening loses nothing.
     onNoticesChanged: (cb: () => void) => {
       const listener = () => cb();

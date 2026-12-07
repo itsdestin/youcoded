@@ -13,8 +13,9 @@ describe('peer allow-list fails closed', () => {
 });
 
 describe('the watcher limits list', () => {
-  it('has the four limits of design 2.1 and one sentence for each', () => {
-    expect(WATCHER_LIMITS.map((l) => l.key)).toEqual(['assistantBrowser', 'office', 'imagePaste', 'fileDrop']);
+  it('has the two limits that remain and one sentence for each (picture paste and file drop are full parity now)', () => {
+    expect(WATCHER_LIMITS.map((l) => l.key)).toEqual(['assistantBrowser', 'office']);
+    expect(WATCHER_LIMITS.map((l) => limitSentence(l.key)).join(' ')).not.toMatch(/image|paste|drag/i);
     expect(limitSentence('office')).toBe('Office documents is not currently supported from a remote client.');
   });
   const own = { office: true, imagePaste: true, fileDrop: true };
@@ -32,7 +33,8 @@ describe('the watcher limits list', () => {
     expect(s.get('c1').imagePaste).toBe(true);
     s.set('c1', { hostedHere: false }); s.set('c1', { hostedHere: false });
     expect(n).toBe(1);
-    expect(s.get('c1').imagePaste).toBe(false);
+    expect(s.get('c1').imagePaste).toBe(true);   // watching a chat no longer takes the picture paste away
+    expect(s.get('c1').office).toBe(false);
     expect(s.get('c2').imagePaste).toBe(true);
     off(); s.set('c1', { hostedHere: true }); expect(n).toBe(1);
   });

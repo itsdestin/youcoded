@@ -8,6 +8,7 @@ import { useChipChoice } from './ChipChoiceStrip';
 import { createQueueDraft } from '../state/queue-draft';
 import { readQueueTransferDraft, saveQueueTransferDraft, updateQueueTransferDraft } from '../state/queue-transfer-storage';
 import { pendingQueueSend } from '../state/pending-queue-send';
+import { getWatchState } from '../state/watch-state';
 import TerminalToolbar, { consumeCtrlLetter } from './TerminalToolbar';
 import { Button } from './ui';
 import { AttachmentChip } from './AttachmentChip';
@@ -43,7 +44,7 @@ import { runNativeSlashAction, routeSlashResult } from '../state/native-slash-ac
 import type { UsageSnapshot } from '../state/chat-types';
 import { sendBlock, pendingInteractionRefusalCopy, waitForMessageBox } from '../state/pty-input-gate';
 import { buildOutgoingMessage } from './outgoing-message';
-import { sendToClaudeCode, sendToNative, retainFailedOutgoing, canDrawSendNow, RESTORE_UNSENT_EVENT } from '../state/submit-outgoing';
+import { sendToClaudeCode, sendToNative, retainFailedOutgoing, canDrawSendNow, RESTORE_UNSENT_EVENT, LATE_DELIVERED_EVENT } from '../state/submit-outgoing';
 import { sendClaudeCommand } from '../state/claude-control';
 import { clearRecoveryDraft } from '../state/draft-recovery';
 import { readComposerDraft, writeComposerDraft, tokenizeComposeRefs } from './composer-draft-recovery';
@@ -136,7 +137,13 @@ interface Attachment {
   path: string;
   name: string;
   isImage: boolean;
+  /** Destin, watching deck W-13, 2026-12-07: full parity. For a chat this window only watches, `path` is the path ON THE DEVICE RUNNING IT once the upload is done; until then (`upload` set) it is this device's own file, in `local`. */
+  local?: string;
+  upload?: { state: 'uploading' } | { state: 'failed'; message: string };
 }
+
+/** The paths a draft may keep: a chip still uploading (or failed) is NOT a path anyone can send, so it is never saved or carried to another window. */
+const settled = (list: readonly Attachment[]): string[] => list.filter((a) => !a.upload).map((a) => a.path);
 
 const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp'];
 
@@ -163,19 +170,19 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
   const textValue = useRef(text); const filesValue = useRef<Attachment[]>(attachments);
   const initialDraftAuthority = useRef(false);
   if (!initialDraftAuthority.current) {
-    draftAuthority.current.text(text); draftAuthority.current.files(attachments.map(a => a.path));
+    draftAuthority.current.text(text); draftAuthority.current.files(settled(attachments));
     initialDraftAuthority.current = true;
   }
   const draftStorageSession=useRef<string|null>(null);
   const setText = useCallback((update: React.SetStateAction<string>) => {
     const value = typeof update === 'function' ? update(textValue.current) : update;
-    if(draftStorageSession.current===draftAuthority.current.snapshot().sessionId)updateQueueTransferDraft(draftStorageSession.current,value,filesValue.current.map(a=>a.path));
+    if(draftStorageSession.current===draftAuthority.current.snapshot().sessionId)updateQueueTransferDraft(draftStorageSession.current,value,settled(filesValue.current));
     textValue.current = value; draftAuthority.current.text(value); setTextState(value);
   },[]);
   const setAttachments = useCallback((update: React.SetStateAction<Attachment[]>) => {
     const value = typeof update === 'function' ? update(filesValue.current) : update;
-    if(draftStorageSession.current===draftAuthority.current.snapshot().sessionId)updateQueueTransferDraft(draftStorageSession.current,textValue.current,value.map(a=>a.path));
-    filesValue.current = value; draftAuthority.current.files(value.map(a=>a.path)); setAttachmentsState(value);
+    if(draftStorageSession.current===draftAuthority.current.snapshot().sessionId)updateQueueTransferDraft(draftStorageSession.current,textValue.current,settled(value));
+    filesValue.current = value; draftAuthority.current.files(settled(value)); setAttachmentsState(value);
   },[]);
   const attachmentsRef = useRef(attachments); // Stable listeners read the current files.
   attachmentsRef.current = attachments;
@@ -336,7 +343,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       movedDraftFromRef.current = null;
     } else if (outgoingText || attachments.length > 0) {
       draftsRef.current.set(prev, { text: outgoingText, attachments });
-      writeComposerDraft(`composer:${prev}`, { text: outgoingText, attachments: attachments.map((a) => a.path) });
+      writeComposerDraft(`composer:${prev}`, { text: outgoingText, attachments: settled(attachments) });
     } else {
       draftsRef.current.delete(prev);
       clearRecoveryDraft(`composer:${prev}`);
@@ -359,7 +366,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
 
   useEffect(() => {
     if (skipDraftSaveRef.current) { skipDraftSaveRef.current = false; return; }
-    writeComposerDraft(`composer:${sessionId}`, { text, attachments: attachments.map((a) => a.path) });
+    writeComposerDraft(`composer:${sessionId}`, { text, attachments: settled(attachments) });
   }, [sessionId, text, attachments]);
 
   // Prefill support — used by dev:open-session-in (and any other caller that
@@ -447,7 +454,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       const draft = id === sessionId
         ? { text: inputRef.current?.value ?? text, attachments }
         : draftsRef.current.get(id);
-      return { text: draft?.text ?? '', attachments: draft?.attachments.map((a) => a.path) ?? [] };
+      return { text: draft?.text ?? '', attachments: settled(draft?.attachments ?? []) };
     },
     transferDraft: (fromId, toId) => {
       // WHY: draft storage is keyed to the visible tab, not the provider's
@@ -457,7 +464,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         : draftsRef.current.get(fromId);
       if (draft) {
         draftsRef.current.set(toId, draft);
-        writeComposerDraft(`composer:${toId}`, { text: draft.text, attachments: draft.attachments.map((a) => a.path) });
+        writeComposerDraft(`composer:${toId}`, { text: draft.text, attachments: settled(draft.attachments) });
       }
       clearRecoveryDraft(`composer:${fromId}`);
       movedDraftFromRef.current = fromId;
@@ -596,7 +603,32 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     };
   }, []);
 
+  // Destin, watching deck W-13, 2026-12-07: full parity. For a chat another device runs, a picked, dropped or pasted file goes to THAT device first and the message names the path it got there.
+  // Each chip shows "sending" then is a normal attachment; a failure stays on its chip with a retry; Send waits for every chip. Chips hold the session they were made for, so a late answer never lands in another chat.
+  const runUpload = useCallback(async (local: string, forSession: string) => {
+    let res: { ok: true; path: string } | { ok: false; message: string };
+    try {
+      const up = window.claude.mesh?.uploadAttachment;
+      res = up ? await up({ sessionId: forSession, localPath: local }) : { ok: false, message: 'This app cannot send files to the other device.' };
+    } catch { res = { ok: false, message: 'Your file was not sent. Try again.' }; } // (the answer never came: the chip says so and offers a retry)
+    const apply = (list: Attachment[]): Attachment[] => list.map((a) => (a.local !== local || !a.upload ? a : res.ok
+      ? { path: res.path, local, name: a.name, isImage: a.isImage }
+      : { ...a, upload: { state: 'failed' as const, message: res.message } }));
+    if (activeSessionRef.current === forSession) setAttachments(apply);
+    else { const d = draftsRef.current.get(forSession); if (d) d.attachments = apply(d.attachments); }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- reads refs only
+  const retryUpload = useCallback((local: string) => {
+    setAttachments((prev) => prev.map((a) => (a.local === local ? { ...a, upload: { state: 'uploading' as const } } : a)));
+    void runUpload(local, activeSessionRef.current);
+  }, [runUpload]);
   const addFiles = useCallback((paths: string[]) => {
+    if (getWatchState(sessionId)) {
+      const have = new Set(attachmentsRef.current.flatMap((a) => [a.path, a.local ?? '']));
+      const fresh = paths.filter((p) => !have.has(p));
+      setAttachments((prev) => [...prev, ...fresh.map((p) => ({ path: p, local: p, name: fileNameFromPath(p), isImage: isImagePath(p), upload: { state: 'uploading' as const } }))]);
+      for (const p of fresh) void runUpload(p, sessionId);
+      return;
+    }
     setAttachments((prev) => {
       const existing = new Set(prev.map((a) => a.path));
       const newOnes = paths
@@ -604,7 +636,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         .map((p) => ({ path: p, name: fileNameFromPath(p), isImage: isImagePath(p) }));
       return [...prev, ...newOnes];
     });
-  }, []);
+  }, [sessionId, runUpload]);
 
   // External attach-file entry point. Used by the buddy floater's
   // desktop-capture action — main writes the screenshot to a temp PNG and
@@ -636,6 +668,18 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     window.addEventListener(RESTORE_UNSENT_EVENT, listener);
     return () => window.removeEventListener(RESTORE_UNSENT_EVENT, listener);
   }, [sessionId]);
+
+  // The other device confirmed a message this window had put back in the box: it IS delivered, so the box is emptied, but only if it still holds exactly those words (never a newer draft).
+  useEffect(() => {
+    const listener = (e: Event) => {
+      const d = (e as CustomEvent<{ sessionId?: string; text?: string }>).detail;
+      if (!d?.text || d.sessionId !== sessionId) return;
+      if (tokenizeComposeRefs(d.text) !== (inputRef.current?.value ?? textRef.current)) return;
+      setText(''); setAttachments([]);
+    };
+    window.addEventListener(LATE_DELIVERED_EVENT, listener);
+    return () => window.removeEventListener(LATE_DELIVERED_EVENT, listener);
+  }, [sessionId]); // eslint-disable-line react-hooks/exhaustive-deps -- setters are stable
 
   useEffect(() => {
     const listener = () => {
@@ -986,7 +1030,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     // anyway" override, which re-enters here past the gate (see sendMessage).
     // WHY guard here, not only on the button: Enter, form submit, global keys,
     // and the pending-prompt retry all reach this path. No override grants freshness.
-    if (sendBlocked || !sendMessage(currentText, attachments, force)) return;
+    // a file still going to the other device (or failed) is not part of the message yet: Send waits until it is done or removed
+    if (sendBlocked || attachments.some((a) => a.upload) || !sendMessage(currentText, attachments, force)) return;
     // The message has gone, so the dictation behind it goes too. Without this,
     // sending mid-sentence sent the unsettled GREY words along with it AND left
     // them in the box, and the next thing the engine said re-typed the whole
@@ -1142,9 +1187,11 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
               same component so the two cannot drift. */}
           {attachments.map((att) => (
             <AttachmentChip
-              key={att.path}
+              key={att.local ?? att.path}
               path={att.path}
               name={att.name}
+              previewPath={att.local}
+              upload={att.upload ? (att.upload.state === 'failed' ? { state: 'failed', message: att.upload.message, onRetry: () => retryUpload(att.local as string) } : att.upload) : undefined}
               onRemove={() => removeAttachment(att.path)}
             />
           ))}
@@ -1479,7 +1526,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
             type="submit"
             size="icon"
             aria-label="Send message"
-            disabled={disabled || sendBlocked || (!minimal && !text.trim() && attachments.length === 0)}
+            disabled={disabled || sendBlocked || attachments.some((a) => a.upload) || (!minimal && !text.trim() && attachments.length === 0)}
             className="shrink-0 disabled:opacity-30"
           >
             <svg className="w-4 h-4 text-on-accent" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
