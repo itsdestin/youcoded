@@ -384,9 +384,8 @@ function takeover(w: any, d: any, ev: any): void {
   const named = new Set<string>(); for (const e of d.pool.values()) if (e.kind === 'takeover') for (const p of e.body.parent) named.add(p);
   const own = [...d.pool.values()].filter((e: any) => (e.kind === 'claim' || e.kind === 'takeover') && e.chat === C && hostDev(e) === d.id && v2.isReady(e.id) && !v2.void.includes(e.id) && !named.has(e.id) && !parent.includes(e.id)).map((e: any) => e.id);
   if (own.length) parent = [...new Set([...parent, ...own])].sort();
-  // WHY: entries.ts refuses a takeover with no parent unless it says 'host-removed' (a hostile build could sign one; control.test.ts proves it is refused loudly). A chip tap that
-  // races a removal can find no host entry left after the fence reply; the simulated device then says what is true (the host was removed) instead of throwing. (The real
-  // host-change.takeOver would fail that one tap by name, writing nothing; the sim cannot undo a fence, so it models the outcome that keeps the chat moving.)
+  // WHY: entries.ts refuses a takeover with no parent unless it says 'host-removed' (control.test.ts proves a hostile one is refused loudly). The real host-change.takeOver
+  // now says exactly this when no host entry is left to name (host-change-service.test.ts), so the simulated device does the same.
   if (!parent.length) reason = 'host-removed';
   const e = emitCtl(w, d, { kind: 'takeover', parent, to: hexB(d.id), segment: 0, atLines: n, atHash: ph(d.chain, n), reason: reason as any });
   if (d.chain.length > n) { d.tails[e.id] = d.chain.slice(n); d.chain = d.chain.slice(0, n); }
@@ -461,6 +460,8 @@ function ownLines(w: any, d: any, E: any, h: { lines: number; hash: string }, ow
   let best: any[] | null = null;
   // The tail a takeover's PARENT author owes is the lines it wrote BEFORE that takeover, never lines it wrote after taking over again itself.
   const isNew = (c: any[]) => c.length > h.lines && (c[h.lines].era === E.id || closure(d.pool, c[h.lines].era).has(E.id));
+  // SIMPLIFICATION (listed in the report): the real owner's lines are ONE copy that holds the old tail and the later lines together (host-change-service.test.ts, 'retook the chat'), so a
+  // release made on its behalf there covers both. The simulator keeps eras apart (set-aside tails), so it must not let the later era stand in for the tail.
   // WHY no fallback to the new-era lines when no old-era copy is held: a device that holds only the owner's LATER lines holds none of the tail it would be speaking for, so it
   // says nothing (an empty tail), instead of calling the owner's retake lines "the tail of the takeover it retook" (a longer release wins, and it hid the real tail).
   if (oldEraOnly) { const keep = cands.filter((c) => !isNew(c)); cands.length = 0; cands.push(...keep); }
@@ -492,7 +493,8 @@ function onbehalf(w: any, d: any): void {
     if (!best) continue;
     const have = t.release ? d.pool.get(t.release).body.tailLines : -1;
     // a release this device already wrote for the same (takeover, owner, length) is never written twice, even when others see it void (rule 15)
-    const rk = E.id + '|' + t.owner + '|' + best.length; const rm = (d.relMemo ||= new Set());
+    // WHY the role is part of the key (as in the real host-change.releases key): a parent tail and a self tail of the same takeover and owner can have the same length, and the first one written must not stop the other being spoken for (P3, seed 2901430)
+    const rk = E.id + '|' + t.owner + '|' + (t.loser ? 'self' : 'parent') + '|' + best.length; const rm = (d.relMemo ||= new Set());
     if (best.length > have && !rm.has(rk)) { rm.add(rk); makeRelease(w, d, E.id, best, base, t.owner, t.loser ? 'self' : 'parent'); }
   }
 }

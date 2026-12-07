@@ -1,4 +1,4 @@
-// Directed regressions from the full-size fuzz runs (17 failing seeds in 340,000 runs). Each history below is the SMALLEST step list that still failed, found by
+// Directed regressions from the full-size fuzz runs (17 failing seeds in 340,000 runs, and one more found by the next round of runs). Each history below is the SMALLEST step list that still failed, found by
 // shrinking the seed's list; each was a fault in the simulated devices or in the oracle's property (never in decide.ts: see the notes on the fixes in decide-sim.ts).
 // A history is replayed exactly as runFuzz would, so a red one here means the same thing as a red seed there.
 import { describe, expect, it } from 'vitest';
@@ -23,6 +23,9 @@ const HISTORIES: Array<{ name: string; readd: boolean; cfg: any; events: any[] }
   { name: "P6: a restore that names a delete which later turned void still undoes the other delete it had seen (seed 1003139)", readd: false,
     cfg: {"n":3,"skews":[0,86400000,2592000000],"copies":[null,"none","none"],"ranHere":[true,true,false]},
     events: [{"t":"mutual","d":1,"seed":846254,"target":2},{"t":"sync","d":1,"seed":509630,"a":0,"b":2,"frac":0.3,"lines":true},{"t":"mutual","d":2,"seed":401689,"target":0},{"t":"delete","d":0,"seed":341428},{"t":"delete","d":2,"seed":863358},{"t":"sync","d":1,"seed":276629,"a":2,"b":1,"frac":0.7,"lines":true},{"t":"sync","d":0,"seed":323726,"a":2,"b":0,"frac":1,"lines":true},{"t":"takeover","d":1,"seed":7896,"why":"chip"},{"t":"restore","d":1,"seed":974750},{"t":"sync","d":2,"seed":923334,"a":1,"b":0,"frac":1,"lines":false},{"t":"mutual","d":0,"seed":455905,"target":1}] },
+  { name: "P3-reply-lost: a self tail was never spoken for on behalf of a removed device because a parent tail of the same length had used the memo key (seed 2901430)", readd: true,
+    cfg: {"n":3,"skews":[0,86400000,2592000000],"copies":[null,"longer","same"],"ranHere":[true,true,false]},
+    events: [{"t":"write","d":2,"seed":416285,"k":2,"fin":false},{"t":"sync","d":0,"seed":650443,"a":0,"b":2,"frac":1,"lines":false},{"t":"mutual","d":0,"seed":322634,"target":2},{"t":"relate","d":2,"seed":399294},{"t":"takeover","d":2,"seed":883852,"why":"off"},{"t":"write","d":2,"seed":128380,"k":2,"fin":true}] },
 ];
 
 describe('minimised histories from the full-size fuzz runs', () => {
