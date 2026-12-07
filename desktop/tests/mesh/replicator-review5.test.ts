@@ -120,7 +120,8 @@ describe('a stale fault and a writer that is briefly behind', () => {
     world.devs.A.rep.stop(); const keep = await textOf(world, 'B', V); const mine = await world.readAll('B', V);
     const other = lineSet(5, 'FORK'); const ch = other.reduce((h, l) => chainStep(h, l), seed0());
     await world.devs.A.link.sendDurable({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, line: true, to: world.ids.B.deviceId, body: linesBody({ version: V, from: 0, lines: other, head: { lines: 5, hash: ch, sig: signWith(world.ids.A, headMessage(V, 5, ch)) } }) });
-    await new Promise((r) => setTimeout(r, 500));  // settle: real time only, so that anything that is going to arrive has arrived; what is checked next is what did NOT happen
+    // WHY the signal, not half a second of real time: the writer's other history must have reached B and faulted it BEFORE the scripted answers start, or the first ask can come before the fault and the script's "first answer is a gap" lands on the wrong ask. Under load half a second was not always enough.
+    await vi.waitFor(async () => expect((await world.devs.B.rep.status(V)).reason ?? '').toMatch(/writer-two-histories/));
     const chain6 = mine.reduce((h, l) => chainStep(h, l), seed0()); const bId = world.ids.B.deviceId; let asks = 0;
     const claim = (): boolean => world.devs.A.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to: bId, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: V, lines: 6, hash: chain6, conversationHash: Buffer.alloc(32), stamp: 0, state: 'ok' }] }) });
     world.devs.A.rep.onFrame = async (f) => {                       // A is scripted: its first answer says it is behind (`gap`), every later one is the signed head
