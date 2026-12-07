@@ -62,17 +62,28 @@ final class LaunchTests: XCTestCase {
         // A walk through setup as far as it goes without an account: the page answers taps, moves between its own
         // screens, and the keyboard comes up without covering what is being typed. Each step is photographed; a
         // step that cannot be found is reported but does not hide the photographs of the rest.
-        func tap(_ label: String, _ shot: String) {
-            let target = page.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", label)).firstMatch
+        // `leadsTo`: what the tap should bring on screen. WHY (2026-12-07): twice, on a busy test machine, the
+        // simulator delivered a tap the page never received, and the run failed at the NEXT step looking for a
+        // screen that had not opened. A tap that visibly did nothing is made once more; a real fault still fails,
+        // because the second tap does nothing either.
+        func find(_ label: String) -> XCUIElement {
+            page.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS[c] %@", label)).firstMatch
+        }
+        func tap(_ label: String, _ shot: String, leadsTo next: String? = nil) {
+            let target = find(label)
             if target.waitForExistence(timeout: 15) {
                 target.tap()
+                if let next, !find(next).waitForExistence(timeout: 6), target.exists {
+                    print("TAP RETRY: \"\(label)\" did not bring up \"\(next)\"; tapping once more")
+                    target.tap()
+                }
                 Thread.sleep(forTimeInterval: 1.5)
             } else {
                 XCTFail("could not find \"\(label)\" on the page")
             }
             snap(shot)
         }
-        tap("Pay as you go", "04-pay-as-you-go")
+        tap("Pay as you go", "04-pay-as-you-go", leadsTo: "Use an API key")
         tap("Use an API key", "05-api-key")
         let field = page.textFields.firstMatch.exists ? page.textFields.firstMatch : page.secureTextFields.firstMatch
         if field.waitForExistence(timeout: 10) {
