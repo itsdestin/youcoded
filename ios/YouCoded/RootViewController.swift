@@ -266,8 +266,10 @@ final class RootViewController: UIViewController {
         backgroundTask = .invalid
     }
 
-    private func tellForeground() {
-        hostSocket.emit(event: "foreground", params: ["on": UIApplication.shared.applicationState == .active])
+    /// `cannotReach`: this app knocked on the backend's door and nobody answered, so the backend should reopen it
+    /// without checking for itself (remote-server.ts reviveLocalListener `force`).
+    private func tellForeground(cannotReach: Bool = false) {
+        hostSocket.emit(event: "foreground", params: ["on": UIApplication.shared.applicationState == .active, "cannotReach": cannotReach])
     }
 
     // MARK: - App on screen / off screen
@@ -278,9 +280,12 @@ final class RootViewController: UIViewController {
         // iOS may have closed the app's own listening sockets while it was suspended (see HostSocketServer and the
         // backend's reviveLocalListener): reopen this side, tell the backend the app is visible (which makes it check
         // its side), and a few seconds later make sure the page can actually reach it.
-        hostSocket.reopenIfNeeded()
+        // Each step below leaves a line in the log (2026-12-04: the first "paused for too long" screen on a real
+        // iPhone came with a log that said nothing about this moment, so its cause could not be told).
+        BackendRunner.shared.note("app back on screen")
+        hostSocket.reopenIfNeeded { BackendRunner.shared.note("the app's own door: \($0)") }
         tellForeground()
-        checkBackendAnswers(attemptsLeft: 4)
+        checkBackendAnswers(attemptsLeft: 5)
         // A page whose connection iOS cut while the app slept reconnects itself; this only nudges it to look now.
         webView?.evaluateJavaScript("window.dispatchEvent(new Event('online'));document.dispatchEvent(new Event('visibilitychange'))", completionHandler: nil)
     }
@@ -291,13 +296,17 @@ final class RootViewController: UIViewController {
         guard case .ready(let port, _) = BackendRunner.shared.state, pageShown, failedView == nil else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
             guard let self, UIApplication.shared.applicationState == .active else { return }
-            Self.canConnect(port: port) { answered in
+            LoopbackProbe.canConnect(port: port) { answered in
                 DispatchQueue.main.async {
+                    BackendRunner.shared.note("knocked on the backend's door: \(answered ? "answered" : "no answer") (\(attemptsLeft) tries left)")
                     if answered {
                         // The page reconnects by itself; this only makes it look right away.
                         self.webView?.evaluateJavaScript("window.dispatchEvent(new Event('online'))", completionHandler: nil)
                     } else if attemptsLeft > 1 {
-                        self.tellForeground()
+                        // The backend also notices the pause by itself and reopens its door (pause-watch.ts); this
+                        // is the second way in, for when its own check found nothing wrong.
+                        self.hostSocket.reopenIfNeeded { BackendRunner.shared.note("the app's own door: \($0)") }
+                        self.tellForeground(cannotReach: true)
                         self.checkBackendAnswers(attemptsLeft: attemptsLeft - 1)
                     } else {
                         self.show(failure: "iOS paused YouCoded for too long and its assistant could not carry on. Close YouCoded and open it again; your conversations are saved.")
@@ -305,29 +314,6 @@ final class RootViewController: UIViewController {
                 }
             }
         }
-    }
-
-    private static func canConnect(port: Int, _ done: @escaping (Bool) -> Void) {
-        guard let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else { done(false); return }
-        let connection = NWConnection(host: .ipv4(.loopback), port: nwPort, using: .tcp)
-        let queue = DispatchQueue(label: "com.youcoded.backend-probe")
-        var finished = false
-        let finish: (Bool) -> Void = { ok in
-            guard !finished else { return }
-            finished = true
-            connection.cancel()
-            done(ok)
-        }
-        connection.stateUpdateHandler = { state in
-            switch state {
-            case .ready: finish(true)
-            case .failed, .cancelled: finish(false)
-            case .waiting: finish(false)
-            default: break
-            }
-        }
-        connection.start(queue: queue)
-        queue.asyncAfter(deadline: .now() + 2) { finish(false) }
     }
 
     @objc private func willResignActive() {

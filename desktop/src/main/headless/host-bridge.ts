@@ -127,6 +127,32 @@ export async function hostCall<T = unknown>(method: string, params: Record<strin
   });
 }
 
+/** Make sure the line to the app really carries messages, and replace it if it does not. Says what it found.
+ *  WHY (2026-12-04, iPhone, see pause-watch.ts): after iOS pauses the app, this socket can look open from here and
+ *  carry nothing, so the app's "back on screen" message never arrives. The test is to ask the app anything and see
+ *  whether ANY answer comes back (a refusal counts). Silence closes the socket, which reconnects through `fail`;
+ *  the app repeats "back on screen" to every new connection, so nothing is missed. */
+export async function refreshHostLine(timeoutMs = 3000): Promise<'no-app' | 'answering' | 'reconnecting'> {
+  if (!hasHost()) return 'no-app';
+  const s = socket;
+  if (!s) { void connect(); return 'reconnecting'; }
+  const id = nextId++;
+  const answered = await new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => { pending.delete(id); resolve(false); }, timeoutMs);
+    timer.unref?.();
+    pending.set(id, {
+      resolve: () => { clearTimeout(timer); resolve(true); },
+      // `fail` rejects with exactly this text when the socket died; any other rejection is the app answering.
+      reject: (e) => { clearTimeout(timer); resolve(e.message !== 'The app stopped answering.'); },
+    });
+    try { s.write(JSON.stringify({ id, method: 'ping', params: {} }) + '\n'); } catch { /* benign: no answer will come and the timer above settles it */ }
+  });
+  if (answered) return 'answering';
+  s.destroy();
+  if (socket === s) { socket = null; void connect(); }
+  return 'reconnecting';
+}
+
 /** Fire-and-forget form for calls whose answer nobody waits on (keep-awake, notifications). */
 export function hostNotify(method: string, params: Record<string, unknown> = {}): void {
   if (!hasHost()) return;

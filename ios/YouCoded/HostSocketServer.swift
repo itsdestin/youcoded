@@ -48,12 +48,25 @@ final class HostSocketServer {
 
     /// The app is back on screen. iOS can take a suspended app's listening socket away; the backend was told this
     /// port once, at launch, so the listener is reopened on the SAME port and the backend's next call finds it.
-    func reopenIfNeeded() {
+    /// `done` hears what was found, for the log.
+    ///
+    /// WHY it knocks on its own door instead of trusting `listenerDead` (2026-12-04, first overnight on a real
+    /// iPhone): the app ended on "paused for too long" and nothing shows that iOS ever told this listener it had
+    /// died. Whether it did is NOT known. A knock that goes unanswered is proof either way.
+    func reopenIfNeeded(_ done: @escaping (String) -> Void = { _ in }) {
         var dead = false
         queue.sync { dead = listenerDead }
-        guard dead, port != 0, let wanted = NWEndpoint.Port(rawValue: port) else { return }
-        listener?.cancel()
-        _ = listen(on: wanted)
+        guard port != 0, let wanted = NWEndpoint.Port(rawValue: port) else { done("never opened"); return }
+        let reopen: (String) -> Void = { [weak self] why in
+            guard let self else { return }
+            self.listener?.cancel()
+            let ok = self.listen(on: wanted) != nil
+            done("\(why); reopened: \(ok ? "yes" : "NO")")
+        }
+        if dead { reopen("iOS reported it closed"); return }
+        LoopbackProbe.canConnect(port: Int(port)) { answered in
+            DispatchQueue.main.async { answered ? done("answers") : reopen("did not answer") }
+        }
     }
 
     private func listen(on wanted: NWEndpoint.Port) -> UInt16? {
@@ -189,5 +202,31 @@ final class HostSocketServer {
         var difference: UInt8 = 0
         for index in 0..<x.count { difference |= x[index] ^ y[index] }
         return difference == 0
+    }
+}
+
+/// Knocks on a port of this phone and says whether anyone answered within two seconds.
+enum LoopbackProbe {
+    static func canConnect(port: Int, _ done: @escaping (Bool) -> Void) {
+        guard let nwPort = NWEndpoint.Port(rawValue: UInt16(port)) else { done(false); return }
+        let connection = NWConnection(host: .ipv4(.loopback), port: nwPort, using: .tcp)
+        let queue = DispatchQueue(label: "com.youcoded.loopback-probe")
+        var finished = false
+        let finish: (Bool) -> Void = { ok in
+            guard !finished else { return }
+            finished = true
+            connection.cancel()
+            done(ok)
+        }
+        connection.stateUpdateHandler = { state in
+            switch state {
+            case .ready: finish(true)
+            case .failed, .cancelled: finish(false)
+            case .waiting: finish(false)
+            default: break
+            }
+        }
+        connection.start(queue: queue)
+        queue.asyncAfter(deadline: .now() + 2) { finish(false) }
     }
 }

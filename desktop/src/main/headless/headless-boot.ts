@@ -55,7 +55,8 @@ import { initArcadeOps } from '../arcade-handlers';
 import { startDailyHeartbeat, setAndroidId } from '../analytics-service';
 import { safeStorage } from 'electron';
 import type { Platform } from '../platform';
-import { hasHost, hostNotify, hostOs, onHostEvent, returnToApp } from './host-bridge';
+import { hasHost, hostNotify, hostOs, onHostEvent, refreshHostLine, returnToApp } from './host-bridge';
+import { watchForPause } from './pause-watch';
 import { startBackgroundStatus } from '../background-status';
 import { reviveSignInListeners } from '../providers/loopback-listener';
 
@@ -238,15 +239,32 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
       watched: (id) => windowRegistry.getSocketWatchers(id).length > 0,
       send: (status) => hostNotify('status', status as unknown as Record<string, unknown>),
     });
+    const reopenFailed = (e: unknown) => log('ERROR', 'Headless', 'Could not reopen the local door', { error: String(e) });
     onHostEvent((event, params) => {
       if (event !== 'foreground') return;
-      const on = !!(params as { on?: boolean } | null)?.on;
+      const said = params as { on?: boolean; cannotReach?: boolean } | null;
+      const on = !!said?.on;
       bg.setForeground(on);
       // Back on screen: iOS may have taken the page's door away while the app was suspended (reviveLocalListener).
-      if (on) void remoteServer.reviveLocalListener().catch((e) => log('ERROR', 'Headless', 'Could not reopen the local door', { error: String(e) }));
+      // `cannotReach` is the app saying its own knock went unanswered: reopen without asking (see `force` there).
+      if (on) void remoteServer.reviveLocalListener({ force: said?.cannotReach === true, why: said?.cannotReach ? 'the app could not reach it' : 'the app is back on screen' }).catch(reopenFailed);
       // The same for a sign-in that is waiting on the browser (the person left the app to fetch a code).
       if (on) void reviveSignInListeners();
     });
+    // WHY the backend also notices a pause by itself, on the iPhone only (2026-12-04, see pause-watch.ts): the
+    // "back on screen" message above travels over a line iOS may have cut in the same pause. Android is never
+    // paused this way (a foreground service keeps it running), so it does not pay for the timer.
+    if (hostOs() === 'ios') {
+      watchForPause((pausedMs) => {
+        console.log(`[Headless] running again after a pause of about ${Math.round(pausedMs / 1000)} s; checking the app's line and the local door`);
+        void refreshHostLine().then((line) => console.log(`[Headless] the line to the app: ${line}`));
+        void remoteServer.reviveLocalListener({ why: 'a pause just ended' }).catch(reopenFailed);
+        void reviveSignInListeners();
+        // The page reconnects by itself within a few seconds of the door working. If none has, the door is the suspect.
+        const t = setTimeout(() => { void remoteServer.reviveLocalListener({ force: true, why: 'no page came back after the pause' }).catch(reopenFailed); }, 6_000);
+        t.unref?.();
+      });
+    }
   }
 
   // First run: the same two paths as main.ts — a fresh install runs the wizard; an existing one checks sign-in lazily.

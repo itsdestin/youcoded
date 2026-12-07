@@ -108,6 +108,14 @@ final class BackendRunner {
         }
     }
 
+    /// One line from the app itself into the backend's log, so the two sides of a moment read in order.
+    /// Written straight to the file, never printed: this process's console IS the pipe being copied into that
+    /// file (see handleConsoleLine).
+    func note(_ text: String) {
+        let stamp = ISO8601DateFormatter().string(from: Date())
+        try? logHandle?.write(contentsOf: Data("[app] \(stamp) \(text)\n".utf8))
+    }
+
     /// The last lines of the backend's log, for the failed screen's details.
     func logTail(maxBytes: Int = 4000) -> String {
         guard let data = try? Data(contentsOf: AppPaths.backendLog) else { return "" }

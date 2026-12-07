@@ -391,9 +391,22 @@ export class RemoteServer {
    * only honest test is to knock on our own door; if nobody answers, close what is left and listen again on the same
    * port (the page reconnects by itself). Android never needs this (a foreground service is not suspended).
    */
-  async reviveLocalListener(): Promise<boolean> {
+  async reviveLocalListener(opts: { force?: boolean; why?: string } = {}): Promise<boolean> {
     if (!this.local || !this.running) return false;
     const port = this.local.port;
+    // WHY `force` (2026-12-04, first overnight on a real iPhone): the app ended on its "paused for too long" screen
+    // although this check had (as far as the log shows) nothing to reopen. Knocking from INSIDE may be answered when
+    // the app's own knock from outside is not; that is not proven either way. So when the app says it cannot get in,
+    // or a pause ended and no page has come back, the door is reopened without asking. It is skipped while a page is
+    // connected: that page is proof the door works, and reopening would cut it off.
+    // "Connected" means heard from in the last 30 s: a page whose connection died in the pause can still be on the list.
+    const livePage = Array.from(this.clients).some((c) => Date.now() - (c.lastHeardAt ?? c.connectedAt) < 30_000);
+    if (opts.force && !livePage) {
+      console.log(`[RemoteServer] reopening the local door without checking it (${opts.why ?? 'asked to'})`);
+      this.stop();
+      await this.start();
+      return true;
+    }
     const answers = await new Promise<boolean>((resolve) => {
       const probe = net.connect({ host: '127.0.0.1', port });
       const done = (ok: boolean) => { probe.destroy(); resolve(ok); };
@@ -401,7 +414,8 @@ export class RemoteServer {
       probe.once('connect', () => done(true));
       probe.once('error', () => done(false));
     });
-    if (answers) return false;
+    // Said either way, so a phone's log shows that the check ran and what it found.
+    if (answers) { console.log(`[RemoteServer] the local door answers (${opts.why ?? 'checked'})`); return false; }
     console.log('[RemoteServer] the local door stopped answering (the app was suspended); reopening it');
     this.stop();
     await this.start();
@@ -462,6 +476,10 @@ export class RemoteServer {
     // Say which, and how old a built copy is, so a stale copy shows in the log instead of hiding.
     if (hasStaticBuild) {
       console.log(`[RemoteServer] phone page: built copy from ${fs.statSync(builtIndex).mtime.toISOString()} (${staticDir})`);
+    } else if (this.local && hostOs() === 'ios') {
+      // The iPhone app hands its page to the screen itself, from inside the app; this door only carries messages.
+      // (The line below read "live code from the dev server" in an iPhone's log, 2026-12-04, which was not true.)
+      console.log('[RemoteServer] phone page: served by the app itself, not by this door');
     } else {
       console.log(`[RemoteServer] phone page: live code from the dev server (${viteDevUrl})`);
     }
