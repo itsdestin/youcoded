@@ -27,8 +27,8 @@ const SITE_PAIRS: Record<string, [string, string]> = {
 const BRAND_PAIR: [string, string] = ['#9D5BD0', '#D25AA0'];
 
 /** 'site': the site's hand-picked pairs where they exist, the rule elsewhere; 'derived': the rule for every theme. */
-export type WordmarkRule = 'site' | 'derived';
-export const WORDMARK_RULE: WordmarkRule = 'site';
+type WordmarkRule = 'site' | 'derived';
+const WORDMARK_RULE: WordmarkRule = 'site';
 
 function hexToHsl(hex: string): [number, number, number] | null {
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
@@ -44,7 +44,7 @@ function hexToHsl(hex: string): [number, number, number] | null {
 }
 const hsl = (h: number, s: number, l: number) => `hsl(${Math.round(((h % 360) + 360) % 360)} ${Math.round(s * 100)}% ${Math.round(l * 100)}%)`;
 
-export function wordmarkPair(slug: string, accent: string, dark: boolean, rule: WordmarkRule = WORDMARK_RULE): [string, string] {
+function wordmarkPair(slug: string, accent: string, dark: boolean, rule: WordmarkRule = WORDMARK_RULE): [string, string] {
   if (rule === 'site' && SITE_PAIRS[slug]) return SITE_PAIRS[slug];
   const c = hexToHsl(accent);
   if (!c || c[1] < 0.18) return BRAND_PAIR;
