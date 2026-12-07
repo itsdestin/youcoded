@@ -33,7 +33,7 @@ class HostJsBridge(
         /** Run JavaScript in the page (replies and pushes). */
         fun evaluate(js: String)
         /** Show the QR scanner; call [done] with the scanned text, or null when dismissed. */
-        fun scanQr(done: (String?) -> Unit)
+        fun scanQr(kind: String?, done: (String?) -> Unit)
         /** Ask for the microphone if needed; call [done] with whether it may be used (null: nobody could ask). */
         fun ensureMicPermission(done: (Boolean?) -> Unit)
         /** Show the system file picker (several files, any type); call [done] with the chosen content URIs (empty: cancelled). */
@@ -101,7 +101,7 @@ class HostJsBridge(
                 val opened = listOfNotNull(app, store).any { intent -> runCatching { context.startActivity(intent) }.isSuccess }
                 reply(id, JSONObject().put("opened", opened))
             }
-            "android:scan-qr" -> main.post { ui.scanQr { url -> reply(id, JSONObject().put("url", url ?: JSONObject.NULL)) } }
+            "android:scan-qr" -> main.post { ui.scanQr(p.optString("kind").ifEmpty { null }) { url -> reply(id, JSONObject().put("url", url ?: JSONObject.NULL)) } }
             // WHY (2026-11-01 phone test): the paperclip asked the headless backend for a file dialog, which has no
             // screen and always answered "cancelled". The system picker lives here, so the phone's paperclip asks
             // the app; picked files are copied into a folder the backend can read and their paths returned.
