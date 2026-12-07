@@ -2091,10 +2091,17 @@ export default function SessionStrip({
         // window's; inert on every other model, where no browser drag exists.
         onDragOver={handleDragOver}
         onDrop={handleDrop}
-        className={`session-strip relative flex items-center gap-0.5 ${phone ? 'hover:bg-inset cursor-pointer' : 'bg-inset'} rounded-full px-1.5 py-0.5 overflow-hidden min-w-0 shrink transition-shadow ${incomingDropActive ? 'ring-2 ring-accent/70' : ''}`}
+        className={`session-strip relative flex items-center gap-0.5 ${phone ? 'cursor-pointer' : 'bg-inset'} rounded-full ${phone ? '' : 'px-1.5 py-0.5'} overflow-hidden min-w-0 shrink transition-shadow ${incomingDropActive ? 'ring-2 ring-accent/70' : ''}`}
       >
         {/* ── Session pills ──────────────────────────────── */}
-        {visibleSessions.map((s, idx) => {
+        {/* WHY plain text on the phone (Destin, 2026-12-07: "the session name in the top still slides
+            around"): the desktop pill animates its width and position as sessions switch and the row
+            repacks. The phone shows only the current name, so it is a still title that truncates. */}
+        {phone ? (
+          <span className="session-phone-title block min-w-0 truncate text-sm font-medium text-fg-2 select-none">
+            {sessions.find((x) => x.id === activeSessionId)?.name ?? ''}
+          </span>
+        ) : visibleSessions.map((s, idx) => {
           const color = sessionStatuses?.get(s.id) || 'gray';
           const isActive = s.id === activeSessionId;
           const isHovered = hoveredId === s.id;
@@ -2303,7 +2310,8 @@ export default function SessionStrip({
         )}
 
         {/* ── Dropdown trigger ───────────────────────────── */}
-        <div ref={menuRef}>
+        {/* The phone has no arrow (a full-screen menu, not a dropdown): no box, so the name ends where its text does. */}
+        <div ref={menuRef} className={phone ? 'hidden' : undefined}>
           <Tooltip text="All sessions">
           <button
             ref={triggerBtnRef}

@@ -75,7 +75,7 @@ export const CHAT: readonly ScreenEntry[] = [
   // The phone app's full-screen menu.
   { ...chat('chat/sessions#menu-tiles', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, newIn: 'after' as const },
   // The phone menu with New session pressed: the form alone, no search or New session button over it.
-  { ...chat('chat/sessions#menu-new', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, open: ['+ New session'], newIn: 'after' as const },
+  { ...chat('chat/sessions#menu-new', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, open: ['+ New session'], newIn: 'after' as const, escapeStepsBack: 'Back on the form returns to the session list (Destin, 2026-12-07: back gestures should step back)' },
   // A past chat opened from the phone menu to read; sending continues it (components/PastChatReader.tsx).
   { ...chat('chat/past-chat', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, newIn: 'after' as const },
   chat('chat/switcher', 'menu'),

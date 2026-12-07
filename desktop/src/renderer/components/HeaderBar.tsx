@@ -20,6 +20,15 @@ import { Tooltip } from './ui';
 import { ON_INSET_CONTROL, HEADER_ICON_BUTTON } from './header/control-states';
 import { FOCUS_RING } from './ui/Button';
 import { PagesButton, PinnedPageButtons } from './pages/PagesButton';
+
+// Phone bar, the ☰ + name button (Destin, 2026-12-07). Measured at 390px (ui-probe): the Session
+// files / terminal buttons' outer boxes start 6px down the bar. PHONE_MENU_LIFT raises the whole
+// button 4px; PHONE_GLYPH_LIFT raises the ☰ a further 8px, so its top bar is at 6px, level with
+// those boxes; PHONE_TITLE_DROP brings the name's letters down level with that bar.
+const PHONE_MENU_LIFT = -4;
+const PHONE_GLYPH_LIFT = -8;
+const PHONE_TITLE_DROP = 1;
+const PHONE_TITLE_GAP = 0;
 import { ProjectsIcon } from './screen-icons';
 
 const isMac = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac');
@@ -622,28 +631,19 @@ export default React.memo(function HeaderBar({
       // (Destin on U-3: "they still stay under the name, to the right of the 3-line button. but they
       // align with the left side of name now"). The contains() check: the menu is a portal whose
       // clicks still bubble here through React, so its close button would reopen it otherwise.
-      <div onClick={(e) => { if (e.currentTarget.contains(e.target as Node)) stripApi.current?.openList(); }} className="session-name-stack group isolate relative cursor-pointer flex items-center gap-0.5 min-w-0 max-w-full pr-1 py-2">
+      <div onClick={(e) => { if (e.currentTarget.contains(e.target as Node)) stripApi.current?.openList(); }} className="session-name-stack group isolate relative cursor-pointer flex items-start min-w-0 max-w-full pr-2 py-1" style={{ marginTop: PHONE_MENU_LIFT }}>
       <span aria-hidden className="absolute inset-x-0 inset-y-1 -z-10 rounded-lg pointer-events-none transition-colors group-hover:bg-inset" />
-      <ScreenMenuButton onOpen={() => stripApi.current?.openList()} />
-      {/* D-1 (Destin: "reduce space between text and status dots by a lotttt and better
-          center/balance the combined text/dots against the 3-line menu"): name and lights are one
-          block in normal flow, centred on the ☰ as a pair; the lights sit 1px under the name
-          (they used to hang in the bar's bottom padding, about 6px lower). pl-3 lines the first light
-          up with the name's first letter (the strip and its pill each pad the name by 6px).
-          Round 3 (Destin: "the space between the 3-line menu and the session name needs to be greatly
-          reduced so they appear more like a single unit/button"): -ml-3 pulls the name 12px into the
-          ☰'s own padding (both open the list, so no tap target is lost); the lights go 2px right and
-          2px up ("very very slightly to the right, and also move up a bit more"). */}
-      {/* Round 4 (Destin: "gap between 3-line menu and text is still much too big", "dots should move
-          *slightly* further rightward", and the space above the name should match the space below
-          the lights): -ml-5 pulls the name 8px closer again, -mt-1.5 lifts the pair 3px to centre it
-          in the bar, pl-4 moves the lights 2px right. */}
-      {/* Round 5 (Destin: "scaling down the text/dots a bit? then very very very slightly increasing
-          the gap"): zoom 0.9 shrinks name and lights together and, because it also scales the -ml-5
-          pull, opens the gap after the ☰ by 2px. zoom (not transform) so the layout shrinks too. */}
-      <div className="flex flex-col items-start justify-center min-w-0 gap-px -ml-5 -mt-1.5" style={{ zoom: 0.9 }}>
+      <span className="shrink-0" style={{ marginTop: PHONE_GLYPH_LIFT }}><ScreenMenuButton onOpen={() => stripApi.current?.openList()} /></span>
+      {/* WHY (Destin, 2026-12-07, replacing rounds 3-5's centring and zoom): "increasing font size for
+          session name, top aligning text directly with 3-line symbol, fully left-align status dots under
+          the text, and shift the 3-line menu up a bit so it top aligns with outer container of session
+          files and terminal buttons". The name is 14px (was 12px at zoom 0.9), the row aligns tops
+          (items-start), the name column drops to the ☰ glyph's top bar, and the lights start at the
+          name's first letter. Offsets: PHONE_TITLE_* below, measured in the phone pictures. */}
+      <div className="flex flex-col items-start min-w-0 gap-0.5" style={{ marginTop: PHONE_TITLE_DROP, marginLeft: PHONE_TITLE_GAP }}>
       {sessionStrip}
-      <span className="pl-4 -mt-1.5 h-2 flex items-center"><SessionLights ids={sessions.map((s) => s.id)} activeId={activeSessionId} statuses={sessionStatuses} ringActive /></span>
+      {/* ml-px: the current chat's ring pulls 1px left (-mx-px); this puts its edge on the name's first letter. */}
+      <span className="h-2 ml-px flex items-center"><SessionLights ids={sessions.map((s) => s.id)} activeId={activeSessionId} statuses={sessionStatuses} ringActive /></span>
       </div>
       </div>
       ) : sessionStrip}
