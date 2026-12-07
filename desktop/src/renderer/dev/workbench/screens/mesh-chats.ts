@@ -19,7 +19,8 @@ const T = (name: string, extra: Partial<ScreenEntry>): ScreenEntry => ({ name, t
 /** Computer (the card under the preview) and phone (the card opened in the list) of one state. */
 const both = (name: string, steps: ScreenEntry['open'], preview = true): ScreenEntry[] => [
   T(`${preview ? 'chat/resume/preview' : 'chat/resume'}#${name}`, { viewport: DESK, ...(steps ? { open: steps } : {}) }),
-  T(`chat/resume#${name}-phone`, { viewport: steps ? PHONE : PHONE_LIST, ...(steps ? { open: steps } : {}) }),
+  // WHY escapeStepsBack on an opened phone card: the browser's Escape peels one layer at a time (ResumeBrowser handleEscClose), and the opened card is the first layer, so the list stays open.
+  T(`chat/resume#${name}-phone`, { viewport: steps ? PHONE : PHONE_LIST, ...(steps ? { open: steps, escapeStepsBack: 'the first Escape closes the opened card and leaves the Resume list open' } : {}) }),
 ];
 
 export const MESH_CHATS: readonly ScreenEntry[] = [
