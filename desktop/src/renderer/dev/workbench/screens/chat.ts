@@ -29,7 +29,7 @@ export const CHAT: readonly ScreenEntry[] = [
   // A narrow computer window gets the phone bar too, beside its own window buttons.
   { ...chat('chat#window-decided', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: {}, newIn: 'after' as const },
   // The phone app's bar: ☰ and the name as one button, Browser and Session files at top right.
-  { ...chat('chat#top-menu', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' }, newIn: 'after' as const },
+  { ...chat('chat#top-menu', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' }, newIn: 'after' as const, sameAs: { name: 'chat#phone', why: 'since the build the phone bar IS the phone screen; kept under this name for the phone-menu decks' } },
   // Card #182 (deck C-6): the same phone after about 20 s of silence — says the computer may be asleep or off.
   { ...chat('chat#phone-unreachable', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote', slow: '1' }, waitMs: 16_000, newIn: 'after' as const },
   // The other connection bands (connection notices above the message box, 2026-10-22), and one on a computer-width browser.
