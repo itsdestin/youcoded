@@ -15,6 +15,7 @@ import { queueBrowserStorage } from '../../../tests/helpers/queue-browser-storag
 import { flushRecoveryDrafts, writeRecoveryDraft } from '../state/draft-recovery';
 import { getChatNotice, clearChatNotice } from '../state/chat-notice-store';
 import { MESSAGE_UNSURE } from '../utils/notice-words';
+import { holdFirstMessage, claimFirstMessage } from '../state/past-chat-reader';
 
 beforeEach(() => { flushRecoveryDrafts(); sessionStorage.clear(); });
 
@@ -305,6 +306,26 @@ describe('InputBar native send — failure keeps the draft (reviewer Critical fi
     fireEvent.click(screen.getByRole('button', { name: 'Send message' }));
     await waitFor(() => expect(textarea.value).toBe('keep this message'));
     expect(onToast).toHaveBeenCalledWith('Conversation is compacting. Wait for it to finish, then send your message.');
+  });
+
+  // A past chat read on the phone and continued by sending (state/past-chat-reader.ts): the words wait
+  // until the restarted chat's box is ready, then go out through the box's own send, exactly once.
+  it('sends words held from the past-chat reader once the restarted chat is ready', async () => {
+    (window as any).claude.native.send.mockResolvedValue({ status: 'sent' });
+    const tree = (disabled: boolean) => <ChatProvider><SkillProvider><InputBar sessionId="reader-tab" provider="native" disabled={disabled} /></SkillProvider></ChatProvider>;
+    const { rerender } = render(tree(true));
+    holdFirstMessage('conv-1', 'pick up where we left off');
+    act(() => claimFirstMessage('conv-1', 'reader-tab'));
+    // settle: still starting, so nothing goes out yet
+    await act(async () => {});
+    expect((window as any).claude.native.send).not.toHaveBeenCalled();
+    rerender(tree(false));
+    await waitFor(() => expect((window as any).claude.native.send).toHaveBeenCalledOnce());
+    expect(JSON.stringify((window as any).claude.native.send.mock.calls[0])).toContain('pick up where we left off');
+    rerender(tree(false));
+    // settle: taken once, so a later render sends nothing more
+    await act(async () => {});
+    expect((window as any).claude.native.send).toHaveBeenCalledOnce();
   });
 
   it('keeps a refused earlier message and its files recoverable when a newer draft already exists', async () => {

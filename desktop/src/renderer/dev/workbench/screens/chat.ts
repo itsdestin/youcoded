@@ -74,6 +74,8 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/sessions', 'menu'),
   // The phone app's full-screen menu.
   { ...chat('chat/sessions#menu-tiles', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, newIn: 'after' as const },
+  // A past chat opened from the phone menu to read; sending continues it (components/PastChatReader.tsx).
+  { ...chat('chat/past-chat', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, newIn: 'after' as const },
   chat('chat/switcher', 'menu'),
   chat('chat/rename-session', 'dialog'),
   chat('chat/close-session', 'dialog'),

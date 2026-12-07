@@ -144,7 +144,8 @@ export function ScreenMenuPlaces({ tiles }: { tiles: PlaceTile[] }) {
   );
 }
 
-interface PastRow { sessionId: string; name: string; projectPath: string; lastModified: number }
+// projectSlug and provider: the reader and the restart need them (state/past-chat-reader.ts).
+interface PastRow { sessionId: string; name: string; projectSlug: string; projectPath: string; lastModified: number; provider?: string }
 
 // Day headings, like the phone apps: Today, Yesterday, then the date.
 function dayLabel(ms: number, now: number): string {

@@ -7,6 +7,8 @@ import { guardDirtyEditor } from './components/artifact-views/dirty-editor-guard
 import './bootstrap/terminal-bridge';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { applyCloseChoices } from './state/close-prompt-writes';
+import { claimFirstMessage, holdFirstMessage, closePastChat, continuePastChat } from './state/past-chat-reader';
+import PastChatReader from './components/PastChatReader';
 import { announceSwitch, announceNoSession, noteSwitchIntent } from './state/switch-marks';
 import { getUnseenFailureIds, markChatClosed, markChatsOpen, markFailureSeen, noticeViewerFor, setNoticeViewer, subscribeUnseenFailures } from './state/chat-notice-store';
 import { raiseNotice, raiseCommandNotHere, OPEN_MARKETPLACE_EVENT } from './state/raise-notice';
@@ -2783,6 +2785,7 @@ function AppInner() {
         }, projectSlug, savedName, launchInNewWindow);
         const tab = attempt.active as PendingTab | null;
         if (tab) {
+          claimFirstMessage(claudeSessionId, tab.tabId); // the reader's message waits for this tab (past-chat-reader.ts)
           setSessions((prev) => [...prev, { id: tab.tabId, name: tab.name, cwd: tab.cwd, provider: tab.provider }]);
           setSessionId(tab.tabId);
           placeDecidedRef.current = true;
@@ -2812,6 +2815,8 @@ function AppInner() {
       // WHY adopt on both doors: late created pushes must dedup even after recovery ends;
       // reused writers emit no announcement. Only this operation's reply decides its selection.
       if (info) adoptCreatedSession(info, recovering);
+      // A message sent from the phone's past-chat reader goes to this chat's box once it is ready (state/past-chat-reader.ts).
+      if (info) claimFirstMessage(claudeSessionId, info.id);
       return info;
     }).catch(() => {
       if (epoch !== sessionEpochRef.current) return null;
@@ -4309,6 +4314,17 @@ function AppInner() {
         defaultSkipPermissions={sessionDefaults.skipPermissions}
         notice={welcomeBackMode ? null : resumeNotice}
         onNoticeDismiss={() => setResumeNotice(null)}
+      />
+      {/* Phone layout: a past chat opened from the menu to read; sending continues it (state/past-chat-reader.ts).
+          No model or permission options here: a plain restart lets main reopen the chat on its own model, and a
+          built-in chat still asks for its model first, as Resume does. */}
+      <PastChatReader
+        onBack={closePastChat}
+        onContinue={(c, text) => {
+          holdFirstMessage(c.sessionId, text);
+          continuePastChat();
+          void handleResumeSession(c.sessionId, c.projectSlug, c.projectPath, undefined, undefined, undefined, c.provider, undefined, c.name);
+        }}
       />
       <CloseSessionPrompt
         open={closePromptFor !== null}

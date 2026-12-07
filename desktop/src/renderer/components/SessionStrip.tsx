@@ -7,6 +7,7 @@ import { Button, SectionLabel, Toggle, Tooltip } from './ui';
 import { ScreenMenuPrevious, ScreenMenuTop, useScreenMenuQuery, matchesScreenQuery } from './header/phone-screen-menu';
 import { phoneMenuStyle } from './header/phone-session-menu';
 import { usePhoneLayout } from '../hooks/use-phone-layout';
+import { openPastChat, usePastChatContinued } from '../state/past-chat-reader';
 import { getCapabilities, isAndroid } from '../platform';
 import FolderSwitcher from './FolderSwitcher';
 import { SkipPermissionsInfoTooltip } from './SkipPermissionsInfoTooltip';
@@ -423,6 +424,9 @@ export default function SessionStrip({
   // WHY (phone layout, built 2026-12-06): in the phone layout this list IS the full-screen menu that the
   // ☰ + name button opens (header/phone-screen-menu.tsx); everywhere else it is today's dropdown.
   const phone = usePhoneLayout();
+  // A past chat continued from the reader closes the menu that was waiting under it.
+  const continuedCount = usePastChatContinued();
+  useEffect(() => { if (continuedCount) setMenuOpen(false); }, [continuedCount]);
   const screenQuery = useScreenMenuQuery(); // full-screen menu alternative: its search box filters open rows too
   const [shiftNavIdx, setShiftNavIdx] = useState<number>(-1);
   const shiftNavActive = useRef(false);
@@ -2645,7 +2649,7 @@ export default function SessionStrip({
                 );
               })}
               </div>
-              {phone && <ScreenMenuPrevious openIds={new Set(sessions.flatMap((x) => [x.id, x.name]))} onOpen={() => { setMenuOpen(false); onOpenResumeBrowser(); }} />}
+              {phone && <ScreenMenuPrevious openIds={new Set(sessions.flatMap((x) => [x.id, x.name]))} onOpen={openPastChat /* read first; the menu stays open under it (past-chat-reader.ts) */} />}
             </div>
           )}
 

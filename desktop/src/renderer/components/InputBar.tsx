@@ -54,6 +54,7 @@ import { takeCaretAtStart } from './pages/page-prompt-caret';
 import { useStreamingGate, useTurnIsWorking } from '../hooks/useStreamingGate';
 import { isAndroid } from '../platform';
 import { isImageOnlyClipboard } from './composer-clipboard';
+import { takeFirstMessage, useFirstMessagePending } from '../state/past-chat-reader';
 
 // WHY: the composer auto-focus listener must leave controls and composite widgets
 // with their own keyboard behavior focused so they can handle Enter and arrows.
@@ -288,6 +289,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
     };
   }, [releaseSpaceHold]);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   // The message box's scroll fade (2026-10-15, the one-fade pass; guide: "grows to three
   // lines, then scrolls under a fade") is CSS on the text's wrapper below, not on the textarea:
   // the text you see is the mirror layer behind a see-through textarea, so the fade must cover
@@ -397,6 +399,27 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       }
     });
   }, [sessionId, initialInput, initialAttachments]);
+
+  // A past chat read on the phone, then continued by sending (state/past-chat-reader.ts): the words
+  // typed in the reader wait until THIS chat's box exists and is ready (the restarted chat has started
+  // and nothing blocks a send), go into the box, and are submitted through the box's own submit, so a
+  // send from the reader goes through every check a typed one does. If a check refuses it (a Claude
+  // Code pop-up still open, say), the words stay in the box, as for any refused send.
+  const firstPending = useFirstMessagePending(sessionId);
+  const autoSendRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!firstPending || disabled || sendBlocked) return;
+    const words = takeFirstMessage(sessionId);
+    if (!words) return;
+    autoSendRef.current = words;
+    setText(words);
+  }, [firstPending, disabled, sendBlocked, sessionId, setText]);
+  useEffect(() => {
+    // Submit on the render that shows the words, so the submit reads them from state.
+    if (autoSendRef.current === null || text !== autoSendRef.current) return;
+    autoSendRef.current = null;
+    formRef.current?.requestSubmit();
+  }, [text]);
 
   // Ref to always-current send function so the global keydown handler
   // (which only depends on [disabled]) can call it without stale closures
@@ -1166,7 +1189,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         </div>
       )}
       <div className="px-2 sm:px-3 pb-1 sm:pb-1.5">
-        <form onSubmit={handleSubmit} className="flex items-center gap-1.5 sm:gap-2 bg-inset rounded-xl px-2 sm:px-3 py-2">
+        <form ref={formRef} onSubmit={handleSubmit} className="flex items-center gap-1.5 sm:gap-2 bg-inset rounded-xl px-2 sm:px-3 py-2">
           <BrailleBurst
             onTrigger={handleAttachClick}
             disabled={disabled}
