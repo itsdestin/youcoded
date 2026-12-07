@@ -38,7 +38,7 @@ const statusData = { usage: null, updateStatus: null, announcement: null, contex
 const watch = (state: string, hostDevice = 'phone') => act(() => { applyWatchState({ sessionId: SID, hostDevice, version: 'ab12', state }); });
 
 beforeEach(() => {
-  forgetMeshAnswer(); resetWatchStates(); resetNotSent(); asked.length = 0; resumeRequests.length = 0; resumeStarts = true; window.addEventListener('youcoded:resume-session', onResumeRequest);
+  forgetMeshAnswer(); resetWatchStates(); resetNotSent(); asked.length = 0; resumeRequests.length = 0; resumeStarts = true; window.addEventListener('youcoded:resume-here', onResumeRequest);
   mesh = on([DESKTOP, PHONE, LAPTOP]);
   continueHere = async (v) => { asked.push(v); return placed; };
   (window as any).localStorage = { _s: {} as Record<string, string>, getItem(k: string) { return this._s[k] ?? null; }, setItem(k: string, v: string) { this._s[k] = v; }, removeItem(k: string) { delete this._s[k]; } };
@@ -47,7 +47,7 @@ beforeEach(() => {
     mesh: { state: async () => mesh, continueHere: (r: { version?: string }) => continueHere(r.version ?? '') },
   };
 });
-afterEach(() => { window.removeEventListener('youcoded:resume-session', onResumeRequest); cleanup(); vi.useRealTimers(); });
+afterEach(() => { window.removeEventListener('youcoded:resume-here', onResumeRequest); cleanup(); vi.useRealTimers(); });
 
 describe('the device chip in the status bar', () => {
   const bar = () => render(<StatusBar statusData={statusData} provider="claude" sessionId={SID} model={{ kind: 'native', modelId: 'm1', label: 'Model One' } as never} />);

@@ -106,6 +106,7 @@ import { ProjectPopupTaperDemo } from '../mockups/ProjectPopupTaperDemo';
 import { MarketplaceFileTaperDemo, TagEditorTaperDemo } from '../mockups/CustomPopupTaperDemo';
 import { MarketplaceDetailHeaderDemo } from '../mockups/MarketplaceDetailHeaderDemo';
 import { ResumeShellDemo } from '../mockups/ResumeShellDemo';
+import { AttachmentChip } from '../../../components/AttachmentChip';
 // The REAL derivation the shipping card will use — a candidate that hardcoded
 // its options would be comparing wording against something that cannot happen.
 import { bashGrantOptions } from '../../../../shared/bash-grant-shapes';
@@ -4563,6 +4564,24 @@ function PresentRefTable() {
 }
 
 const ALL_SURFACES: CompareSurface[] = [
+  {
+    id: 'attachment-chip-upload',
+    label: 'Attachment chip — sending to another device',
+    question: 'Does the failed-upload notice (the shared red notice with Try again) fit inside the small chip?',
+    frame: 'canvas',
+    paneWidth: 420,
+    rounds: [
+      { n: 1, basis: 'The real AttachmentChip in its three states for a file going to a device that runs the chat.', candidates: [
+        { id: 'chips', label: 'Sending, failed, normal', note: 'Left to right: still sending, failed with the reason and Try again, an ordinary attachment.', render: () => (
+          <div className="flex gap-2 p-2">
+            <AttachmentChip path="/tmp/notes.md" name="notes.md" onRemove={() => undefined} upload={{ state: 'uploading' }} />
+            <AttachmentChip path="/tmp/photo.png" name="photo.png" onRemove={() => undefined} upload={{ state: 'failed', message: 'The other device could not be reached.', onRetry: () => undefined }} />
+            <AttachmentChip path="/tmp/plan.md" name="plan.md" onRemove={() => undefined} />
+          </div>
+        ) },
+      ] },
+    ],
+  },
   {
     id: 'resume-shell',
     label: 'Resume Session — popup header and list edge',

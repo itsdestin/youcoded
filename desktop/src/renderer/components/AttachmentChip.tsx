@@ -24,7 +24,7 @@ import { fileExtension, fileKind, previewKind } from '../../shared/artifacts/cat
 import { READ_HEAD_DEFAULT_BYTES, type ReadHeadResult } from '../../shared/read-head';
 import { MarkdownHeadPreview, MonoHeadPreview } from './HeadPreview';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
-import { Tooltip } from './ui';
+import { Tooltip, FieldError } from './ui';
 import { attachmentPreviewFor } from '../utils/remote-attachment-previews';
 import BrailleSpinner from './BrailleSpinner';
 
@@ -164,10 +164,12 @@ export function AttachmentChip({ path, name, onRemove, imageSrc, upload, preview
           </div>
         )}
         {upload?.state === 'failed' && (
-          // the app's red-tinted notice look (Callout danger surface), with the reason and a retry; Send stays blocked until it is retried or removed
-          <div className="absolute inset-0 bottom-5 flex flex-col items-center justify-center gap-1 p-1 border-b bg-destructive/10 border-destructive/50 text-2xs text-fg-2 text-center" role="alert" data-testid="chip-upload-failed">
-            <span className="line-clamp-3">{upload.message}</span>
-            <Button variant="secondary" size="sm" onClick={upload.onRetry}>Try again</Button>
+          // WHY the shared FieldError (the app's red-tinted notice box) on a plain panel fill: the chip draws no tint of its own, and the fill keeps the preview from showing through the notice. Send stays blocked until it is retried or removed
+          <div className="absolute inset-0 bottom-5 flex items-center justify-center p-0.5 bg-panel" data-testid="chip-upload-failed">
+            <FieldError as="div" className="w-full flex flex-col items-center gap-0.5 text-center !py-0.5">
+              <span className="line-clamp-2">{upload.message}</span>
+              <Button variant="secondary" size="sm" onClick={upload.onRetry}>Try again</Button>
+            </FieldError>
           </div>
         )}
         <div className="flex items-center gap-1 px-1.5 h-5 border-t border-edge bg-panel text-fg text-xs shrink-0">

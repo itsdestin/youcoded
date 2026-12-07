@@ -2897,8 +2897,6 @@ function AppInner() {
       const d = (e as CustomEvent).detail as {
         claudeSessionId?: string; projectSlug?: string; projectPath?: string; provider?: string;
         model?: string; dangerous?: boolean; binding?: ModelBinding;
-        // Mesh "Continue here" from a watched chat's strip: close this watched copy once the local chat is up, and tell the strip whether it came up.
-        replaceSessionId?: string; onResult?: (started: boolean) => void;
       };
       // The three fields SessionRefActions.requestResume always sends
       // (SessionDrawer's preview header sends the same shape). A detail
@@ -2909,14 +2907,29 @@ function AppInner() {
       // Resume popover (M-header). A search row's own Resume sends none of
       // them, and undefined here is what handleResumeSession already treated
       // as "use the session defaults" — so that path is unchanged.
-      void handleResumeSession(d.claudeSessionId, d.projectSlug, d.projectPath, d.model, d.dangerous, undefined, d.provider, d.binding).then((started) => {
-        // WHY destroy only after success: a resume that failed leaves the watched copy as the person's only view of the chat. session:destroy on a watched id just closes the watch (ipc/session.ts).
+      void handleResumeSession(d.claudeSessionId, d.projectSlug, d.projectPath, d.model, d.dangerous, undefined, d.provider, d.binding);
+    };
+    window.addEventListener('youcoded:resume-session', onResume);
+    return () => window.removeEventListener('youcoded:resume-session', onResume);
+  }, [handleResumeSession]);
+
+  // Mesh "Continue here" from a watched chat's strip (WatchChat.tsx). WHY its own event and not youcoded:resume-session: the strip must be told whether the local chat
+  // started, and must close the watched copy only after it did. A failed resume leaves the watched copy as the person's only view of the chat; session:destroy on a
+  // watched id just closes the watch (ipc/session.ts). The resume itself is the same handleResumeSession call the Resume list makes.
+  useEffect(() => {
+    const onResumeHere = (e: Event) => {
+      const d = (e as CustomEvent).detail as {
+        claudeSessionId?: string; projectSlug?: string; projectPath?: string; provider?: string; model?: string;
+        replaceSessionId?: string; onResult?: (started: boolean) => void;
+      };
+      if (!d?.claudeSessionId || !d.projectSlug || !d.projectPath) { d?.onResult?.(false); return; }
+      void handleResumeSession(d.claudeSessionId, d.projectSlug, d.projectPath, d.model, undefined, undefined, d.provider).then((started) => {
         if (started && d.replaceSessionId) void window.claude.session.destroy(d.replaceSessionId);
         d.onResult?.(started);
       }, () => d.onResult?.(false));
     };
-    window.addEventListener('youcoded:resume-session', onResume);
-    return () => window.removeEventListener('youcoded:resume-session', onResume);
+    window.addEventListener('youcoded:resume-here', onResumeHere);
+    return () => window.removeEventListener('youcoded:resume-here', onResumeHere);
   }, [handleResumeSession]);
 
   // A shell session has no chat side — no transcript, no model, nothing to show

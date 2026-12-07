@@ -75,7 +75,7 @@ function useDelayed(on: boolean, ms: number): boolean {
  */
 function resumeHere(claudeSessionId: string, t: MeshResumeTarget, replace: string): Promise<boolean> {
   return new Promise((resolve) => {
-    window.dispatchEvent(new CustomEvent('youcoded:resume-session', { detail: {
+    window.dispatchEvent(new CustomEvent('youcoded:resume-here', { detail: {
       claudeSessionId, projectSlug: t.projectSlug, projectPath: t.projectPath, provider: t.provider,
       model: t.provider === 'claude' && t.model ? (claudeAliasForModelId(t.model) ?? undefined) : undefined,
       replaceSessionId: replace, onResult: resolve,

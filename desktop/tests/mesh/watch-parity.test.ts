@@ -380,7 +380,7 @@ describe('the host\'s own handlers', () => {
   });
 });
 
-describe('review fixes: @-mentions, the deny list, resolved paths', () => {
+describe('a peer\'s @-mentions and attachments stay inside the allowed places', () => {
   const nativeText = (x: World, text: string) => x.rc.nativeSend(HOST_SESSION, text, [], `n-${Math.random().toString(36).slice(2, 8)}`);
   it('an @-mention of a file outside the upload folder and the project is refused by name for BOTH chat kinds; nothing reaches the host', async () => {
     const x = await world({ reply: () => ({ status: 'sent' }) });
@@ -422,7 +422,7 @@ describe('review fixes: @-mentions, the deny list, resolved paths', () => {
   });
 });
 
-describe('review fixes: uploads', () => {
+describe('uploads survive repeats and long names', () => {
   const bytesOf = (n: number): Buffer => Buffer.from(Array.from({ length: n }, (_, i) => (i * 13 + 5) & 255));
   it('a duplicated piece is answered "repeat" and the honest upload carries on to completion', async () => {
     const x = await world();
@@ -467,7 +467,7 @@ describe('review fixes: uploads', () => {
   });
 });
 
-describe('review fixes: late answers, repeats, long text', () => {
+describe('late answers, repeats and over-long text', () => {
   it('a LATE answer that is a refusal does not say "delivered"; a late "queued" does', async () => {
     let answer: unknown = { status: 'rejected', message: 'no' };
     let hold: (() => void) | null = null;
