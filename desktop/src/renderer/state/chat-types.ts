@@ -935,6 +935,8 @@ export type ChatAction =
       // A desktop window clears the card without the "answered elsewhere" note — the
       // note would name the wrong device there (T2 re-review, 4).
       silent?: boolean;
+      // Destin, watching deck W-12: the host names the paired device that answered (hook event payload `answeredFrom`).
+      answeredFrom?: { device: string; allowed: boolean };
     }
   | {
       // Remote access batch 2 (§7): the host finished replaying open asks on a

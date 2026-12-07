@@ -1048,6 +1048,8 @@ export class MeshService {
     if (!this.#watching) throw new Error('watching is not running (needs test mode, the replicator flag and a set)');
     return this.#watching.client.watch(hostDeviceHex, version);
   }
+  /** Which chat a stored version (hex) belongs to, or null when this device knows no such version. Needed by "Continue here": the window names the VERSION it is watching, the takeover names the CHAT. */
+  chatOfVersion(versionHex: string): string | null { return this.#rep?.describe(Buffer.from(versionHex, 'hex'))?.chatId ?? null; }
   /** Tell the other devices what this one holds of the control log (live, best effort; repeated on the heads timer). */
   private announceControl(): void { this.#policy?.tick(); if (this.#ctl) this.bg('tell the other devices which chats have control entries (repeated on the timer)', this.#ctl.announce()); }
 

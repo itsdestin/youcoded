@@ -19,6 +19,8 @@ export function forgetMeshAnswer(): void { asked = null; }
 
 const Row = lazy(() => import('./DevicesFlow').then((m) => ({ default: m.MeshDevicesRow })));
 const Notices = lazy(() => import('./DeviceNotices'));
+const Chip = lazy(() => import('./WatchChat').then((m) => ({ default: m.DeviceChip })));
+const Strip = lazy(() => import('./WatchChat').then((m) => ({ default: m.WatchStrip })));
 const Offer = lazy(() => import('./DevicesFlow').then((m) => ({ default: m.MeshStaleOffer })));
 
 function useOn(wanted: boolean): boolean {
@@ -48,4 +50,16 @@ export const MeshStaleGate = memo(function MeshStaleGate({ active }: { active: b
 export function MeshNoticeGate() {
   const on = useOn(true);
   return on ? <Suspense fallback={null}><Notices /></Suspense> : null;
+}
+
+/** The status bar's device chip place (Destin, watching deck W-1/W-2: right of the model chip). Draws nothing, and loads nothing, unless the Mesh is on. */
+export function MeshDeviceChipGate({ sessionId }: { sessionId: string | null }) {
+  const on = useOn(true);
+  return on ? <Suspense fallback={null}><Chip sessionId={sessionId} /></Suspense> : null;
+}
+
+/** The band above the message box for a chat another device runs (Destin, watching deck W-6..W-9). Draws nothing, and loads nothing, unless the Mesh is on. */
+export function MeshWatchStripGate({ sessionId }: { sessionId: string | null }) {
+  const on = useOn(true);
+  return on ? <Suspense fallback={null}><Strip sessionId={sessionId} /></Suspense> : null;
 }

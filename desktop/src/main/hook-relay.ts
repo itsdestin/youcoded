@@ -7,6 +7,7 @@ import { EventEmitter } from 'events';
 import { HookEvent } from '../shared/types';
 import { log } from './logger';
 import { relistenIfDeleted } from './socket-repair';
+import { takeAnswerNote } from './permission-answer-note';
 
 const DEFAULT_PIPE_NAME = process.platform === 'win32'
   ? '\\\\.\\pipe\\claude-desktop-hooks'
@@ -453,7 +454,8 @@ export class HookRelay extends EventEmitter {
       this.emit('hook-event', {
         sessionId,
         type: 'PermissionResolved',
-        payload: { _requestId: requestId },
+        // WHY: when another of the person's devices answered, the closing event also names it (Destin, watching deck W-12) so the card can say so when opened.
+        payload: { _requestId: requestId, ...takeAnswerNote(requestId) },
         timestamp: Date.now(),
       });
     });

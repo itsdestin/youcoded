@@ -299,6 +299,28 @@ export class MeshDevicesUi {
     }
     return { ok: true, removed, pending };
   }
+  /**
+   * "Continue here" (Destin, watching deck W-6..W-9 and chats-3 O-2): make THIS device run a chat another device runs. The window names the version it
+   * is watching; the engine's own takeOver does the work and answers after the chat is placed where the app can resume it.
+   * WHY every engine refusal is mapped to a NAMED reason and anything else is plain 'error': the strip must never invent a cause (error-message-standards).
+   */
+  /** The name of one of this person's devices (hex id), or null when it is not one. Used to say which device answered a permission request. */
+  deviceName(hex: string): string | null { return this.#svc.roster.activeDevices().find((d) => toHex(d.deviceId) === hex)?.name ?? null; }
+  async continueHere(version: string): Promise<MeshAck> {
+    if (!/^[0-9a-f]{2,128}$/.test(version)) return fail('chat-not-found');
+    const chat = this.#svc.chatOfVersion(version);
+    if (!chat) return fail('chat-not-found');
+    try { await this.#svc.takeOver(chat, { reason: 'host-offline' }); return { ok: true }; }
+    catch (cause) {
+      const m = cause instanceof Error ? cause.message : '';
+      if (m.startsWith('no-such-chat')) return fail('chat-not-found');
+      if (m.startsWith('checking')) return fail('chat-checking');
+      if (m.startsWith('already-host')) return fail('already-here');
+      if (m.startsWith('chat-body-on-no-device-that-is-on')) return fail('chat-unreachable');
+      if (m.startsWith('chat-too-big-to-fetch-back')) return fail('chat-too-big');
+      return fail('error');
+    }
+  }
   async staleAnswer(device: string, remove: boolean): Promise<MeshAck | MeshRemoveResult> {
     if (!this.#svc.isMember(device)) return fail('not-an-active-device');
     if (!remove) { await this.#svc.seen.markOffered(device); return { ok: true }; }

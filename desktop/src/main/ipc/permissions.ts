@@ -9,6 +9,8 @@ import type { HookRelay } from '../hook-relay';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { takeCommentAnswer } from '../cc-outside-comments';
 import { remoteChats } from '../mesh-remote-chats';
+import { activeMeshUi } from '../mesh/active';
+import { noteAnswerFromDevice } from '../permission-answer-note';
 
 let hookRelay: HookRelay | undefined;
 /** Called by registerIpcHandlers with the hook relay (the same object the phone door holds). It is the
@@ -24,6 +26,13 @@ export const permissionsChannels: MainChannelDef[] = [
       // An ask raised in a chat this window only watches goes back to the device running it (allow once / deny only: mesh-remote-chats.ts).
       const watching = remoteChats();
       if (watching?.hasAsk(requestId)) return watching.respond(requestId, decision).then((r) => r === true);
+      // Destin, watching deck W-12: when a paired device answered a request that runs HERE, remember its name so the card can say "Allowed from Phone" when opened.
+      // Only a call that came through the Mesh's peer door has `peer`; a phone or this computer's own window never leaves a note.
+      if (ctx.peer === true && ctx.deviceId) {
+        const device = activeMeshUi()?.deviceName(ctx.deviceId);
+        const behavior = (decision as { decision?: { behavior?: unknown } } | null)?.decision?.behavior;
+        if (device) noteAnswerFromDevice(requestId, { device, allowed: behavior === 'allow' });
+      }
       if (ctx.runtime?.nativeHost.respondPermission(requestId, decision as Record<string, unknown>)) return true;
       // Card #207: an outside-file comment answer may carry "Allow for this chat"; it is
       // recorded and stripped here, since Claude Code's hook answer has no such field.

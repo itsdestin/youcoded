@@ -3,6 +3,8 @@
 // WHY here and not in product code: the real answers come from the Mesh engine (main/mesh/devices-ui.ts) and exist only when the Mesh
 // switch is on. The workbench has no engine, so it hands the screens the same `MeshState` shape with invented names and numbers, which
 // is what lets every screen be photographed and tested in every state. Nothing here is ever loaded by the real app.
+import { applyWatchState } from '../../state/watch-state';
+import { noteNotSent } from '../../state/watch-not-sent';
 import type { MeshAck, MeshBridge, MeshDeviceRow, MeshHosting, MeshJoining, MeshNotice, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
 
 const NOW = Date.now();
@@ -14,6 +16,10 @@ const PHONE = dev('phone', 'Phone', 'android', { online: true, addedBy: 'Desktop
 const LAPTOP = dev('laptop', 'Laptop', 'darwin', { lastSeenMs: NOW - 2 * D, addedBy: 'Phone' });
 const HOME = dev('home', 'Home server', 'linux', { online: true, alwaysOn: true, addedBy: 'Desktop' });
 const TABLET = dev('tablet', 'Tablet', 'android', { lastSeenMs: NOW - 34 * D, addedBy: 'Phone' });
+
+// A chat that runs on another device (watching deck / chats-3 O-2): this device is the Desktop (`?mesh=watch`) or the Phone (`?mesh=watch-phone`); the chat's state comes from `?watch=`.
+const PHONE_HERE = dev('phone', 'Phone', 'android', { isThis: true });
+const DESKTOP_THERE = dev('desktop', 'Desktop', 'win32', { online: true, addedBy: 'Phone' });
 
 const CODE = 'K7M2-X9QD-4TPA-W6RB-3HN'; // 19 letters and digits in groups of four, as the engine shows it
 const base = (devices: MeshDeviceRow[], more: Partial<MeshState> = {}): MeshState => ({ on: true, inSet: true, relay: 'ready', devices, hosting: null, joining: null, stale: null, ...more });
@@ -41,6 +47,8 @@ function meshVariant(v: string | null): MeshState {
     case 'stale': return base([DESKTOP, PHONE, HOME, TABLET], { stale: { id: 'tablet', name: 'Tablet', platform: 'android', days: 34 } });
     // the notice variants show the plain list; their notices come from `noticesFor`
     case 'notice-added': case 'notice-removed': case 'notice-together': case 'notice-removed-here': return base([DESKTOP, PHONE, LAPTOP, HOME]);
+    case 'watch': return base([DESKTOP, PHONE, LAPTOP]);
+    case 'watch-phone': return base([PHONE_HERE, DESKTOP_THERE, LAPTOP]);
     default: return { on: false };
   }
 }
@@ -63,6 +71,8 @@ const ADDER: Record<string, string> = { phone: 'desktop', home: 'desktop', lapto
 
 /** `?mesh=flow` plays the engine's side for the saved click paths; `flow-partial` fails the second removal; `flow-pending` answers "saved, not yet confirmed"; a removal is accepted only for what its preview listed (as the engine does). */
 export function createMeshMock(variant: string | null): MeshBridge {
+  const watchParam = variant === 'watch' || variant === 'watch-phone' ? new URLSearchParams(location.search).get('watch') : null;
+  if (watchParam) seedWatch(variant === 'watch-phone', watchParam);
   const flow = !!variant && variant.startsWith('flow');
   let s = meshVariant(flow ? 'list' : variant);
   if (flow) s = { ...s, devices: [DESKTOP, PHONE, LAPTOP, HOME] };
@@ -108,8 +118,20 @@ export function createMeshMock(variant: string | null): MeshBridge {
       return variant === 'flow-pending' ? { ok: true, removed: [], pending: devices } : { ok: true, removed: devices, pending: [] };
     },
     staleAnswer: async () => ok,
+    // `?watch=busy` never answers (the standard busy strip stays up); `?watch=failed` answers with a named reason (the standard error box).
+    continueHere: async () => (watchParam === 'busy' ? new Promise<MeshAck>(() => undefined) : watchParam === 'failed' ? { ok: false, failure: { reason: 'chat-unreachable' } } : ok),
     notices: async () => pending,
     ackNotices: async (keys) => { pending = pending.filter((n) => !n.keys.every((k) => keys.includes(k))); return ok; },
     onNoticesChanged: () => () => {},
   };
+}
+
+/** The practice chat (`wb-1`) as a chat another device runs. `local` = a chat this device runs itself (the chip names this device, no strip). */
+function seedWatch(phoneHere: boolean, scene: string): void {
+  if (scene === 'local') return;
+  const there = phoneHere ? 'desktop' : 'phone';
+  const hostDevice = scene === 'offline' || scene === 'busy' || scene === 'failed' ? 'laptop' : there;
+  const state = scene === 'live' ? 'live' : scene === 'update' ? 'update-needed' : scene === 'closed' ? 'not-hosted' : scene === 'connecting' ? 'connecting' : 'host-offline';
+  applyWatchState({ sessionId: 'wb-1', hostDevice, version: 'aa', state });
+  if (scene === 'notsent') noteNotSent('wb-1', 'host-offline');
 }

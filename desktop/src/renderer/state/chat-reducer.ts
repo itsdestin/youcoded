@@ -3042,6 +3042,8 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
           requestId: undefined,
           answeredElsewhere: isBudgetGate || silent ? undefined : true,
           resolvedRequestId: isBudgetGate ? undefined : tool.requestId,
+          // Destin, watching deck W-12: kept on the card so its opened view can say which device answered.
+          ...(action.type === 'PERMISSION_RESOLVED_ELSEWHERE' && action.answeredFrom && !isBudgetGate ? { answeredFrom: action.answeredFrom } : {}),
         });
       }
       // Replay-complete covers nested specialist asks too (T2 review, 8): a nested ask

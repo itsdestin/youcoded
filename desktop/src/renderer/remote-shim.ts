@@ -3591,6 +3591,7 @@ export function installShim(): void {
       staleAnswer: (device: string, remove: boolean) => invoke('mesh:stale-answer', { device, remove }),
       notices: () => invoke('mesh:notices').then((r: any) => (Array.isArray(r) ? r : []), () => []), // refused to a visiting browser: no notices
       ackNotices: (keys: string[]) => invoke('mesh:notices-ack', { keys }),
+      continueHere: (version: string) => invoke('mesh:continue-here', { version }),
       onNoticesChanged: (cb: () => void) => { const handler = () => cb(); addListener('mesh:notices-changed', handler); return () => removeListener('mesh:notices-changed', handler); },
     },
     // WebSearch providers (Phase 2 Plan B) — WS transport. Object payloads match
