@@ -74,8 +74,10 @@ The app's files live under `/var/mobile/Containers/Data/Application/<ID>/`, and 
 update or a restore (seen on a real phone, 2026-12-07: three add-ons then showed as bare "Plugin" cards because their saved
 install paths named the old `<ID>`). `ios/runtime/container-move.ts` is injected in front of the backend and runs first: it
 remembers the `<ID>` in `~/.youcoded/.container-id`, and when it has changed it rewrites the old `<ID>` in every small `.json`
-under `~/.claude` and `~/.youcoded` and renames the path-named conversation folders. Transcripts (`.jsonl`) and add-on code are
-left alone. Guard: `desktop/tests/ios-container-move.test.ts`. Prefer not saving an absolute path at all in new phone code.
+under `~/.claude` and `~/.youcoded`, renames the path-named conversation folders, and corrects the `<ID>` inside every
+conversation file (`.jsonl`): its first line names the folder the conversation is reopened by, so a stale `<ID>` there meant
+"Couldn't resume this conversation" for every chat from before an update (build 13). Add-on code is left alone. The marker
+carries a version (`<ID> v2`) so a phone that ran an older repair runs the newer one once. Guard: `desktop/tests/ios-container-move.test.ts`. Prefer not saving an absolute path at all in new phone code.
 
 ## The built-in command line
 

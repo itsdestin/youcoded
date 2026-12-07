@@ -59,8 +59,10 @@ import { isImageOnlyClipboard } from './composer-clipboard';
 // with their own keyboard behavior focused so they can handle Enter and arrows.
 const isInteractiveTarget = (el: Element | null | undefined): boolean => {
   const target = el as HTMLElement | null;
+  // WHY `?.`: a key pressed with nothing focused can arrive with the window itself as its target, which has no
+  // closest(); that threw a page error on every such key (seen in the first-draw-jump-find click path, 2026-12-07).
   if (!target) return false;
-  return !!target.closest(
+  return !!target.closest?.(
     'button, a[href], input, textarea, select, summary, [role="application"], [role="button"], [role="link"], [role="menu"], [role="menuitem"], [role="listbox"], [role="option"], [role="checkbox"], [role="radio"], [role="switch"], [role="tab"]',
   );
 };

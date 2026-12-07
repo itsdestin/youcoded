@@ -46,16 +46,35 @@ describe('moveContainerPaths', () => {
     expect(read(`.youcoded/sessions/${slug(OLD)}/same.jsonl`)).toBe('from old');
   });
 
-  it('leaves transcripts and add-on code alone, and does nothing at all the second time', () => {
-    write('.youcoded/sessions/x/chat.jsonl', JSON.stringify({ text: at(OLD, 'Documents/file.txt') }));
+  it('leaves add-on code alone, and does nothing at all the second time', () => {
     write('.claude/plugins/marketplaces/youcoded/plugins/a/plugin.json', { note: at(OLD, 'x/') });
     write('.claude/settings.json', { dir: at(OLD, 'Documents/YouCoded') });
     expect(moveContainerPaths(home)?.files).toBe(1);
-    expect(read('.youcoded/sessions/x/chat.jsonl')).toContain(OLD);
     expect(read('.claude/plugins/marketplaces/youcoded/plugins/a/plugin.json')).toContain(OLD);
     write('.claude/later.json', { dir: at(OLD, 'Documents/YouCoded') });
     expect(moveContainerPaths(home)).toBeNull();
     expect(read('.claude/later.json')).toContain(OLD);
+  });
+
+  // 2026-12-07, build 13: every conversation from before the update said "Couldn't resume this conversation."
+  it('corrects the folder a conversation says it belongs to, so it can be reopened', () => {
+    const slug = (id: string) => `-var-mobile-Containers-Data-Application-${id}-Library-Application-Support-userdata-No-folder`;
+    const header = { v: 1, sessionId: 'chat', cwd: at(OLD, 'Library/Application Support/userdata/No folder') };
+    const step = { type: 'tool-use', data: { toolInput: { command: `cd "${at(OLD, 'Documents/quake-lab')}" && echo "café ☕"` } } };
+    write(`.youcoded/sessions/${slug(OLD)}/chat.jsonl`, JSON.stringify(header) + '\n' + JSON.stringify(step) + '\n');
+    moveContainerPaths(home);
+    const lines = read(`.youcoded/sessions/${slug(NEW)}/chat.jsonl`).split('\n');
+    expect(JSON.parse(lines[0]).cwd).toBe(at(NEW, 'Library/Application Support/userdata/No folder'));
+    // The assistant's earlier steps follow too, and nothing else in the file changes (accents, emoji).
+    expect(JSON.parse(lines[1]).data.toolInput.command).toBe(`cd "${at(NEW, 'Documents/quake-lab')}" && echo "café ☕"`);
+  });
+
+  it('runs once more on a phone that only ran the first version of this repair', () => {
+    write('.youcoded/.container-id', NEW + '\n');
+    write('.youcoded/sessions/x/chat.jsonl', JSON.stringify({ cwd: at(OLD, 'Documents') }) + '\n');
+    expect(moveContainerPaths(home)?.files).toBe(1);
+    expect(read('.youcoded/sessions/x/chat.jsonl')).not.toContain(OLD);
+    expect(moveContainerPaths(home)).toBeNull();
   });
 
   it('is not an iPhone: nothing happens', () => {
