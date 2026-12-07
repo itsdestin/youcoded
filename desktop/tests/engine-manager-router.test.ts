@@ -1203,9 +1203,10 @@ describe('per-model settings', () => {
 
       await mgr.loadModel('alpha');
       await vi.waitFor(() => {
-        // The engine's own sentence, exactly — never a paraphrase and never a
-        // guessed cause.
-        expect(storedFor('alpha')?.lastLoadError).toBe('failed to load model: unable to allocate buffer');
+        // The engine's own sentence, exactly and in full - never a paraphrase and never a guessed cause.
+        // Round 3 (card #333): a failure the engine's words identify now leads with one plain sentence that
+        // states only what those words establish; the words themselves follow, verbatim, in brackets.
+        expect(storedFor('alpha')?.lastLoadError).toBe("There isn't enough memory to load this model. (failed to load model: unable to allocate buffer)");
       });
       // Only the model that failed.
       expect(storedFor('beta')).toBeUndefined();

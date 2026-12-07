@@ -438,6 +438,9 @@ async function defaultExeForPid(pid: number): Promise<string | null> {
   }
 }
 
+/** How much engine output is kept for explaining a failed load. */
+const RECENT_OUTPUT_MAX = 64 * 1024;
+
 export class EngineSupervisor extends EventEmitter {
   /** WHY a password (2026-10-30 security audit F1): the engine listens on a fixed, well-known local port, and without a
    *  password any web page open in a browser, or any other program, could talk to the user's model (use their GPU, read what
@@ -767,8 +770,14 @@ export class EngineSupervisor extends EventEmitter {
     const MAX_OUTPUT_TAIL = 4000;
     let outputTail = '';
     this.engineLog?.begin(child.spawnargs ?? []);
+    this.recentOutput = '';
     const collect = (buf: Buffer) => {
-      outputTail = (outputTail + buf.toString('utf8')).slice(-MAX_OUTPUT_TAIL);
+      const text = buf.toString('utf8');
+      outputTail = (outputTail + text).slice(-MAX_OUTPUT_TAIL);
+      // WHY a longer, per-run tail (card #333 round 3): a model that fails to LOAD writes the reason into the
+      // engine's output a moment before the router answers 500 "failed to load" with no reason at all. Keeping
+      // the recent output lets the app quote the engine's own sentence instead of guessing.
+      this.recentOutput = (this.recentOutput + text).slice(-RECENT_OUTPUT_MAX);
       this.engineLog?.write(buf);
     };
     child.stdout?.on('data', collect);
@@ -1538,6 +1547,10 @@ export class EngineSupervisor extends EventEmitter {
     } catch { /* best-effort */ }
     this.nudgeModelPoll();
   }
+
+  /** The engine's recent output (bounded), for reading why a model failed to load - see load-failure.ts. */
+  loadFailureOutput(): string { return this.recentOutput; }
+  private recentOutput = '';
 
   /** Force a model resident (the [Reload Model] button AND eager load-on-open).
    *  Fires the warm-up completion WITHOUT awaiting it so the caller returns

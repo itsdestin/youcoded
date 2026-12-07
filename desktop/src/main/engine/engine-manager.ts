@@ -11,7 +11,7 @@ import * as fs from 'fs'; // Plan C: deleteModel needs fs.rmSync for model files
 import { NativeHome } from '../native-home';
 import { EngineAcquisition, InstalledEngine } from './engine-acquisition';
 import type { EngineDevice } from './engine-acquisition';
-import { EngineSupervisor, SLEEP_IDLE_SECONDS } from './engine-supervisor';
+import { EngineSupervisor, SLEEP_IDLE_SECONDS, requestModelId } from './engine-supervisor';
 import type { EngineSpawnConfig } from './engine-supervisor';
 import { ENGINE_VERSION, pickAsset, defaultBackend } from './engine-pin';
 import type { EngineAsset } from './engine-pin';
@@ -32,9 +32,10 @@ import { readManifest, removeManifest, markManifestComplete, isManifestComplete,
 import { GgufHeaderCache, readLocalGgufHeader, localHeaderStamp } from '../models/gguf-header';
 import { MtpFallback } from './mtp-fallback';
 import {
-  ModelFolderIndex, resolveFolders, toInstalledRow, driveNameFor, folderRefusal,
+  ModelFolderIndex, resolveFolders, toInstalledRow, driveNameFor, folderRefusal, isDirectory,
   type ExternalModel, type ResolvedFolder,
 } from './model-folders';
+import { classifyLoadFailure, engineLoadReason, isRouterLoadFailure, loadFailureText, type LoadFailure } from './load-failure';
 import * as os from 'os';
 import { ManifestBackfill, defaultBackfillLookups, isStaleBackfillMiss } from '../models/manifest-backfill';
 import type { BackfillCandidate, BackfillLookups } from '../models/manifest-backfill';
@@ -1301,6 +1302,52 @@ export class EngineManager extends EventEmitter {
     this.emit('status-changed');
   }
 
+  /** Models that were `loaded` the last time we looked, so the stored "failed to load" note is checked ONCE per
+   *  load rather than on every poll (it reads config). */
+  private loadedSeen = new Set<string>();
+  /** A model that loads fine has no "failed to load last time" any more (round 3): the note was only cleared by
+   *  the eager warm-up, so a model that failed, was fixed, then loaded on a SEND kept its red card forever. */
+  private clearLoadErrorsOfLoaded(models: readonly { id: string; state?: string }[]): void {
+    const now = new Set<string>();
+    for (const m of models) {
+      if (m.state !== 'loaded') continue;
+      now.add(m.id);
+      if (!this.loadedSeen.has(m.id)) void this.noteLoadError(m.id, null);
+    }
+    this.loadedSeen = now;
+  }
+
+  /** Why a model failed to load, decided in ONE place (load-failure.ts) from the router's answer and the engine's
+   *  own output. Returns null when the answer is not a load failure at all (some other server error).
+   *  Also records it as the model's `lastLoadError` - so every send that fails shows up in model settings too. */
+  async explainLoadFailure(modelId: string, status: number, body: string): Promise<LoadFailure | null> {
+    const routerMessage = routerErrorText(status, body);
+    if (!isRouterLoadFailure(routerMessage)) return null;
+    // The engine writes the reason a moment BEFORE the router answers, but the pipe can lag: look twice.
+    let reason = engineLoadReason(this.supervisor?.loadFailureOutput() ?? '', modelId);
+    if (!reason) {
+      await new Promise((r) => setTimeout(r, 250));
+      reason = engineLoadReason(this.supervisor?.loadFailureOutput() ?? '', modelId);
+    }
+    let failure = classifyLoadFailure({ status, routerMessage, engineReason: reason });
+    // A model on a drive that is not there is a fact we know, not something to infer from the engine's words.
+    const away = await this.driveAwayFor(modelId);
+    if (away) failure = { kind: 'permanent', code: 'drive-away', plain: `${away} isn't connected. Plug it in to load this model.`, engineWords: failure.engineWords };
+    void this.noteLoadError(modelId, loadFailureText(failure));
+    return failure;
+  }
+
+  /** The name of the added folder this model lives in, when that folder is not reachable right now. */
+  private async driveAwayFor(modelId: string): Promise<string | null> {
+    for (const f of this.resolvedFolders()) {
+      const known = f.connected ? f.models.some((m) => m.id === modelId) : f.away.some((r) => r.id === modelId);
+      if (!known) continue;
+      if (!f.connected) return f.name;
+      return (await isDirectory(f.path)) ? null : f.name;
+    }
+    return null;
+  }
+
   /** Record why a model last failed to load, in the engine's own words, or clear
    *  it when the same model loads. Both of `lastLoadError`'s sources land here
    *  (design §C2). Writes NOTHING when the answer has not changed — this runs on
@@ -1574,12 +1621,18 @@ export class EngineManager extends EventEmitter {
     });
     // The other source: a load that the router itself answered with an error.
     this.supervisor.on('model-load-result', (e: { modelId: string; ok: boolean; status: number | null; body: string }) => {
-      const message = e.ok ? null
-        : e.status === null
+      const report = () => {
+        if (e.ok || e.status === null) {
           // The request could not be made — say that, not a guess at why.
-          ? (e.body || 'the engine could not be reached')
-          : routerErrorText(e.status, e.body);
-      const report = () => { void this.noteLoadError(e.modelId, message); };
+          void this.noteLoadError(e.modelId, e.ok ? null : (e.body || 'the engine could not be reached'));
+          return;
+        }
+        // Round 3: the router only says "failed to load"; the engine's own sentence says why. Same explainer
+        // the chat's send path uses, so the chat card and model settings always agree.
+        void this.explainLoadFailure(e.modelId, e.status, e.body).then((f) => {
+          void this.noteLoadError(e.modelId, f ? loadFailureText(f) : routerErrorText(e.status!, e.body));
+        });
+      };
       if (this.mtpFallback.onLoadResult(e.modelId, e.ok, e.status !== null, report)) return;   // being retried without MTP
       report();
     });
@@ -1589,7 +1642,10 @@ export class EngineManager extends EventEmitter {
     });
     // Fan out per-model residency (load/sleep/unload) → the model-state
     // coordinator turns this into per-session banners (unloaded/loading UI).
-    this.supervisor.on('models-changed', (models) => this.emit('models-changed', models));
+    this.supervisor.on('models-changed', (models) => {
+      this.clearLoadErrorsOfLoaded(models);
+      this.emit('models-changed', models);
+    });
   }
 
   /** Best-effort per-model unload — used when the last session bound to a model
@@ -1732,9 +1788,22 @@ export class EngineManager extends EventEmitter {
       slotFor: (modelId, key, helper) => this.slotPins.slotFor(modelId, key, helper),
       // Bound lazily: the supervisor may not exist yet when the registry is
       // constructed; by the time the AI SDK fetches, ensureRunning built it.
-      fetchImpl: () => (input: any, init?: any) => {
+      fetchImpl: () => async (input: any, init?: any) => {
         if (!this.supervisor) return (this.opts.fetchImpl ?? fetch)(input, init);
-        return this.supervisor.trackedFetch(input, init);
+        const res = await this.supervisor.trackedFetch(input, init);
+        // Round 3: a failed LOAD answers a bare 500 "failed to load" with no reason, and every layer above used to
+        // retry that as a passing server error. Swap in the engine's own reason and its verdict (load-failure.ts)
+        // so the layers above can tell "try again" from "this can never work".
+        if (res.ok || res.status < 400) return res;
+        const modelId = requestModelId(init);
+        if (!modelId) return res;
+        let text = '';
+        try { text = await res.clone().text(); } catch { return res; } // benign: an unreadable error body is passed on untouched
+        const f = await this.explainLoadFailure(modelId, res.status, text);
+        if (!f) return res;
+        return new Response(JSON.stringify({
+          error: { code: res.status, message: f.engineWords || f.plain, type: 'model_load_failed', metadata: { loadFailure: { kind: f.kind, code: f.code, plain: f.plain, words: f.engineWords } } },
+        }), { status: res.status, headers: { 'Content-Type': 'application/json' } });
       },
     };
   }

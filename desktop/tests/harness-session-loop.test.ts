@@ -1191,6 +1191,38 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(JSON.stringify(session.acceptedHistory())).not.toContain('ABANDONED_ATTEMPT');
   });
 
+  // Card #333 round 3: the local engine's verdict on a failed LOAD decides whether the step is asked again.
+  const loadFailure = (kind: string, code: string) => Object.assign(new Error('load failed'), {
+    statusCode: 500,
+    responseBody: JSON.stringify({ error: { code: 500, message: "engine's words", type: 'model_load_failed', metadata: { loadFailure: { kind, code } } } }),
+  });
+
+  it('a model the engine can never load is asked ONCE: no retry, one clear error card', async () => {
+    const seen: any[] = [];
+    const session = new HarnessSession(makeOpts({ retryDelays: [1, 1, 1, 1, 1, 1] }), async () => scriptedModel([
+      stream({ type: 'error', error: loadFailure('permanent', 'newer-engine') }),
+      stream(...textChunks('t', 'SHOULD_NEVER_RUN'), finishChunk('stop')),
+    ], seen) as any);
+    const events = collect(session);
+    await session.send('go');
+    expect(seen).toHaveLength(1);
+    const err = events.find((e) => e.type === 'session-error')!;
+    expect(err.data.errorKind).toBe('model-load');
+    expect(err.data.errorCode).toBe('newer-engine');
+    expect(err.data.text).toBe("engine's words");
+    expect(events.some((e) => e.type === 'assistant-thinking' && looseData(e).stallWarning)).toBe(false);   // no "trying again" line
+  });
+
+  it('a passing engine condition is retried a bounded number of times (twice), then reported', async () => {
+    const seen: any[] = [];
+    const busy = () => stream({ type: 'error', error: loadFailure('temporary', 'engine-busy') });
+    const session = new HarnessSession(makeOpts({ retryDelays: [1, 1, 1, 1, 1, 1] }), async () => scriptedModel([busy(), busy(), busy(), busy(), busy()], seen) as any);
+    const events = collect(session);
+    await session.send('go');
+    expect(seen).toHaveLength(3);                     // the first ask plus two retries - not the whole ladder
+    expect(events.some((e) => e.type === 'session-error')).toBe(true);
+  });
+
   it('keeps the final failed attempt partial when the transient retry budget is exhausted', async () => {
     const failure = Object.assign(new Error('temporary'), { statusCode: 503 });
     const model = scriptedModel([

@@ -290,6 +290,29 @@ describe('a foldered model is found by the header reader and by the loaded-memor
     expect(headline).toContain('4.3 GB model + 1.1 GB vision file');
   });
 
+  it('a model in an ADDED folder (an external drive): exact context memory, projector counted once, draft head not a model (round 3)', async () => {
+    // Destin asked why a 27B model on the SanDisk warned. The numbers behind it must be this model's own:
+    // its header read from the DRIVE path (else every figure becomes an "up to" ceiling), the projector
+    // counted ONCE, and the speculative-decoding draft file beside it never counted as a second model.
+    const drive = path.join(root, 'SanDisk'); const sub = path.join(drive, 'qwen27');
+    fs.mkdirSync(sub, { recursive: true });
+    fs.writeFileSync(path.join(sub, 'Q27-UD-Q8_K_XL.gguf'), miniGguf());
+    fs.truncateSync(path.join(sub, 'Q27-UD-Q8_K_XL.gguf'), 4 * GB);          // real header, sparse size
+    fs.writeFileSync(path.join(sub, 'mmproj-F16.gguf'), ''); fs.truncateSync(path.join(sub, 'mmproj-F16.gguf'), GB);
+    fs.writeFileSync(path.join(sub, 'Q27-DFlash2-Q4_K_M.gguf'), ''); fs.truncateSync(path.join(sub, 'Q27-DFlash2-Q4_K_M.gguf'), 2 * GB);
+
+    const userData = path.join(root, 'userData');
+    plantEngine(userData);
+    const mm = new ModelManager(home, new EngineManager(home, userData, 9999), userData, {
+      fetchImpl: recordingFetch, totalVramBytes: null, totalMemBytes: 16 * GB, availableMemBytes: 4 * GB,
+    });
+    await mm.addFolder(drive);
+    const headline = (await mm.memoryCheck('Q27-UD-Q8_K_XL')).headline;
+    expect(headline).not.toContain('up to');                                  // the header was found on the drive
+    expect(headline).toContain('4.3 GB model + 1.1 GB vision file');         // 1.1 GB once - not 2.1 (counted twice) and not 3+ (draft)
+    expect(headline).toContain('with 0.0 GB already loaded');                 // the draft file is not a resident second model
+  });
+
   it("counts a RESIDENT model's projector in what is already loaded", async () => {
     // loadedBytes sums the models holding memory right now. `sizeBytes` is the
     // weights alone, so without the projector term a resident vision model is

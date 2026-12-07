@@ -1714,6 +1714,60 @@ describe('EngineManager — on a temp home', () => {
       expect(c[1].modelCount).toBe(2);
     });
 
+    // ---- Card #333 round 3: a model the engine cannot load -------------------------------------------------
+    const QWEN4_LOG = [
+      "[45273] 0.00.056.041 I srv    load_model: loading model '/x/Qwen4.gguf'",
+      "[45273] 0.00.406.873 E llama_model_load: error loading model: error loading model vocabulary: unknown pre-tokenizer type: 'qwen4'",
+      '[45273] 0.00.406.882 E llama_model_load_from_file_impl: failed to load model',
+      '[45273] 0.00.756.333 E srv  llama_server: exiting due to model loading error',
+      '2.29.886.834 I srv    operator(): instance name=Qwen4 exited with status 1',
+    ].join('\n');
+    const routerFails = (id: string) => new Response(JSON.stringify({ error: { code: 500, message: `model name=${id} failed to load`, type: 'server_error' } }), { status: 500 });
+    const sendFor = (mgr: any, id: string, log: string) => {
+      mgr.supervisor = { trackedFetch: async () => routerFails(id), loadFailureOutput: () => log };
+      return mgr.registryHook().fetchImpl()('http://x/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: id }) });
+    };
+
+    it('a send that fails to load answers with the engine\'s own reason and a verdict, and records it for model settings', async () => {
+      const mgr = await mk();
+      const res = await sendFor(mgr, 'Qwen4', QWEN4_LOG);
+      expect(res.status).toBe(500);
+      const err = (await res.json()).error;
+      expect(err.type).toBe('model_load_failed');
+      expect(err.message).toBe("error loading model vocabulary: unknown pre-tokenizer type: 'qwen4'");
+      expect(err.metadata.loadFailure).toMatchObject({ kind: 'permanent', code: 'newer-engine' });
+      await vi.waitFor(() => expect(mgr.modelSettings('Qwen4').lastLoadError).toMatch(/needs a newer version of the local engine.*qwen4/));
+    });
+
+    it('an error that is not a load failure passes through untouched', async () => {
+      const mgr = await mk();
+      (mgr as any).supervisor = { trackedFetch: async () => new Response('{"error":{"message":"the request exceeds the available context size"}}', { status: 400 }), loadFailureOutput: () => '' };
+      const res = await (mgr as any).registryHook().fetchImpl()('http://x', { method: 'POST', body: JSON.stringify({ model: 'Qwen4' }) });
+      expect((await res.json()).error.message).toMatch(/exceeds the available context/);
+    });
+
+    it('a model on a drive that is not connected says so by name, whatever the engine\'s words were', async () => {
+      const mgr = await mk();
+      put('Away-Q8_0.gguf');
+      await mgr.addModelFolder(drive);
+      await mgr.installedModels();
+      await vi.waitFor(() => expect(readEngineConfig(home).modelFolders[0].seen).toHaveLength(1));   // the remembered row is saved
+      fs.renameSync(drive, `${drive}.unplugged`);
+      await mgr.modelFolders({ probe: true });
+      const res = await sendFor(mgr, 'Away-Q8_0', QWEN4_LOG.replace(/Qwen4/g, 'Away-Q8_0'));
+      const err = (await res.json()).error;
+      expect(err.metadata.loadFailure).toMatchObject({ kind: 'permanent', code: 'drive-away' });
+      await vi.waitFor(() => expect(mgr.modelSettings('Away-Q8_0').lastLoadError).toMatch(/isn't connected/));
+    });
+
+    it('the failed-to-load note goes away once the model is loaded', async () => {
+      const mgr = await mk();
+      await sendFor(mgr, 'Qwen4', QWEN4_LOG);
+      await vi.waitFor(() => expect(mgr.modelSettings('Qwen4').lastLoadError).toBeTruthy());
+      (mgr as any).clearLoadErrorsOfLoaded([{ id: 'Qwen4', state: 'loaded' }]);
+      await vi.waitFor(() => expect(mgr.modelSettings('Qwen4').lastLoadError).toBeUndefined());
+    });
+
     it('a half-failed scan never shrinks the remembered rows or the settings file (F2)', async () => {
       const mgr = await mk();
       put('a/One-Q4_K_M.gguf'); put('b/Two-Q4_K_M.gguf');
