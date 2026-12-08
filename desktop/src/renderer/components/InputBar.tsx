@@ -8,7 +8,7 @@ import { useChipChoice } from './ChipChoiceStrip';
 import { createQueueDraft } from '../state/queue-draft';
 import { readQueueTransferDraft, saveQueueTransferDraft, updateQueueTransferDraft } from '../state/queue-transfer-storage';
 import { pendingQueueSend } from '../state/pending-queue-send';
-import { getWatchState } from '../state/watch-state';
+import { getWatchState, isWatchedChat, watchedNoticeText } from '../state/watch-state';
 import TerminalToolbar, { consumeCtrlLetter } from './TerminalToolbar';
 import { Button } from './ui';
 import { AttachmentChip } from './AttachmentChip';
@@ -1082,6 +1082,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
         onToast?.('Not connected — your message is still here. Send it again when you reconnect.');
         return;
       }
+      // A chat another device runs has no terminal here: the words stay in the box with a plain sentence instead of going to nothing.
+      if (isWatchedChat(sessionId)) { onToast?.(watchedNoticeText()); return; }
       window.claude.session.sendInput(sessionId, val + '\r');
       clearRecoveryDraft(`composer:${sessionId}`);
       setText('');
@@ -1428,6 +1430,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
                   // pty-worker auto-splits text+\r with a 600ms gap so Ink
                   // sees Enter as a distinct keystroke after paste commits.
                   const val = inputRef.current?.value ?? text;
+                  if (isWatchedChat(sessionId)) { onToast?.(watchedNoticeText()); return; }
                   window.claude.session.sendInput(sessionId, val + '\r');
                   clearRecoveryDraft(`composer:${sessionId}`);
                   setText('');

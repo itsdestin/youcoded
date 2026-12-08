@@ -16,6 +16,7 @@ import { clampDrawerWidth, applyDrawerWidthVar } from '../state/drawer-width';
 import { useEscClose } from '../hooks/use-esc-close';
 import { useProjectWatch } from '../hooks/useProjectWatch';
 import { useGitFileStatus } from '../hooks/useGitFileStatus';
+import { useWatchedNotice } from '../state/watch-state';
 import { useMissingArtifacts, refreshMissingArtifacts } from '../hooks/useMissingArtifacts';
 import { gitFooterState } from '../utils/git-footer';
 import { ActiveArtifactView, type ActiveArtifactHandle, type CommentsHeaderState } from './artifact-views/ActiveArtifactView';
@@ -162,7 +163,7 @@ function OpenElsewhereBtn({ office, onOpenExternal }: { office: ReturnType<typeo
 // subscription of its own; the one thing it does watch is ITS session's slice
 // of the artifact store (per-key selectors below), so another session's file
 // activity does not redraw it either.
-export const SessionDrawer = React.memo(function SessionDrawer({ sessionId, projectRoot, projectId, projectName, cwd }: Props) {
+const LocalSessionDrawer = React.memo(function LocalSessionDrawer({ sessionId, projectRoot, projectId, projectName, cwd }: Props) {
   // WHY one selector per value (perf, 2026-09-23): each reads only THIS
   // session's entry, so the drawer redraws when its own state moves and not
   // when another session writes a file. Defaults (`?? []`) stay outside the
@@ -1617,3 +1618,25 @@ function formatSize(content: string, sizeBytes?: number): string {
   return formatBytes(bytes); // 1000-based (card #143, Destin 2026-11-12)
 }
 
+
+/**
+ * The files panel (file viewer, session file list, git review, Office documents) for ONE chat.
+ * WHY a chat another device runs gets only a notice: every path, folder and id this panel reads belongs to that other device, so reading them here would find nothing or, worse, show a DIFFERENT
+ * file of this device that happens to have the same path. The panel stays where it was (its button still opens it); the real feature comes with reads served by the device running the chat.
+ */
+export const SessionDrawer = React.memo(function SessionDrawer(props: Props) {
+  const notice = useWatchedNotice(props.sessionId);
+  const dispatch = useArtifactDispatch();
+  const drawerOpen = useArtifactSelector((s) => s.drawerOpenBySession[props.sessionId] ?? false);
+  if (notice === null) return <LocalSessionDrawer {...props} />;
+  if (!drawerOpen) return null;
+  return (
+    <aside className="h-full flex flex-col" data-watched-drawer>
+      <div className="flex items-center justify-between min-h-14 px-4 py-3 shrink-0">
+        <span className="text-base font-semibold text-fg">Session files</span>
+        <CloseButton onClick={() => dispatch({ type: 'DRAWER_CLOSED', sessionId: props.sessionId })} label="Close drawer" />
+      </div>
+      <EmptyState message={notice} />
+    </aside>
+  );
+});

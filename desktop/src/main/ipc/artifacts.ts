@@ -42,6 +42,7 @@ import {
   searchArtifactContent, checkArtifactExistence, resolveArtifactPath, judgeRecordLocation, isKnownRoot,
 } from '../artifacts/read-service';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
+import { remoteChats } from '../mesh-remote-chats';
 import { refuseUnknownRoot, refuseUnknownProject, refuseUnlessRecorded } from './file-gates';
 
 // Root of ~/.claude — where the central index lives.
@@ -90,7 +91,8 @@ export const artifactsChannels: MainChannelDef[] = [
       if (typeof p?.sessionId !== 'string') return badRequest;
       return (await refuseUnknownRoot(p.projectRoot, ctx, { records: true })) ?? undefined;
     },
-    handler: ({ sessionId, projectRoot }, ctx) => listSessionFiles(sessionId, projectRoot, conversationIdFor(ctx, sessionId)),
+    // WHY an empty list for a chat another device runs (a second line behind the window's own check): its id and folder are that device's, so this device's sidecar must not be read for them.
+    handler: ({ sessionId, projectRoot }, ctx) => remoteChats()?.owns(sessionId) ? { ok: true, artifacts: [] } : listSessionFiles(sessionId, projectRoot, conversationIdFor(ctx, sessionId)),
   }),
 
   // LIST_PROJECT → TRACKED SIDECAR ARTIFACTS ONLY. No on-disk discovery is merged in — that is

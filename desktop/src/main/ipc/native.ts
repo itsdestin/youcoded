@@ -27,6 +27,7 @@ import { createHash } from 'crypto';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 import { remoteChats } from '../mesh-remote-chats';
 import { watchedCall, watchFailureText } from './watched';
+import { meshMoveHold } from './session';
 import { noteMilestone } from '../analytics-service';
 import { deliverableImageMediaType } from '../harness/image-support';
 import type { ModelAttachment } from '../harness/busy-message-boundary';
@@ -130,6 +131,8 @@ export const nativeChannels: MainChannelDef[] = [
       // Destin, watching deck W-13, 2026-12-07: full parity. A chat this window only WATCHES: the message (with its attachments, already uploaded to the device running it) goes there as a named call. Never to a local runtime, which has no such session.
       const watching = remoteChats();
       if (watching?.owns(sessionId)) return watching.nativeSend(sessionId, String(text ?? ''), files, typeof sendId === 'string' && sendId ? sendId : `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`);
+      // A chat being moved to another device takes no NEW message (mesh/move-chat.ts hold): the words stay in the box, and the sentence names the device. WHY before anything else local: it is the same hold Claude Code chats get, for every way a message arrives (a window, a phone, a paired device).
+      const moving = meshMoveHold(sessionId); if (moving) return { status: 'failed' as const, reason: 'moving' as const, to: moving };
       if (!ctx.runtime) return NOT_LIVE_SEND;
       const runtime = ctx.runtime;
       // WHY receipt-time admission: a draft received while blocked must not wait

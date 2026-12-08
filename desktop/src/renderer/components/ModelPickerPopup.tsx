@@ -283,6 +283,18 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   useEffect(() => {
     if (!open) return;
     setLoaded(false);
+    // A chat another device runs: Fast mode and effort are THAT device's settings, so the answer comes from it (models:available carries them), never this device's own file.
+    if (sessionId && getWatchState(sessionId)) {
+      let live = true;
+      void window.claude.mesh?.watchCall?.(sessionId, 'models:available').then((r) => {
+        if (!live) return;
+        const m = r.ok ? (r.result as { modes?: { fast?: boolean; effort?: string } } | null)?.modes : undefined;
+        latestFast.current = !!m?.fast; setFast(!!m?.fast);
+        if (m?.effort && (EFFORT_LEVELS as readonly string[]).includes(m.effort)) { latestEffort.current = m.effort as EffortLevel; setEffort(m.effort as EffortLevel); }
+        setLoaded(true);
+      }).catch(() => { if (live) setLoaded(true); });
+      return () => { live = false; };
+    }
     const api = (window.claude as any).modes;
     if (!api) {
       setLoaded(true);
@@ -392,12 +404,22 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
     setSwitchPrompt(null);
   };
 
+  /** Ask the device running a watched chat to change Fast mode or the effort level. The switch moves only once that device says it did it; a refusal says so and leaves the switch where it was. */
+  const setOnHost = async (setting: 'fast' | 'effort', value: string, onDone: () => void): Promise<void> => {
+    const r = await (window.claude.mesh?.watchCall?.(sessionId!, 'mode:set', { setting, value }) ?? Promise.resolve({ ok: false as const, reason: 'no-answer' })).catch(() => ({ ok: false as const, reason: 'no-answer' }));
+    const out = r.ok ? (r.result as { status?: string; message?: string } | null) : null;
+    if (out?.status === 'done') { onDone(); return; }
+    reportFailure({ what: setting === 'fast' ? 'change Fast mode on the other device' : 'change the effort level on the other device', cause: out?.message ?? (r.ok ? 'refused' : r.reason), where: 'ModelPickerPopup.setOnHost', show: 'toast' });
+  };
+
   const applyFast = (v: boolean) => {
     // Forward to Claude Code via PTY first, guarded (pending-prompt gate) —
     // a raw sendInput while CC shows an interactive prompt would answer the
     // live Ink menu instead of running /fast. Refusing BEFORE the optimistic
     // state writes keeps the toggle truthful when the command never reached
     // CC. Mirrors the guarded /model path in App.onSelectModel.
+    // A chat another device runs: that device types /fast itself (a closed `mode:set` call) and records it in ITS own settings; this device writes nothing of its own.
+    if (sessionId && getWatchState(sessionId)) { void setOnHost('fast', v ? 'on' : 'off', () => { latestFast.current = v; setFast(v); }); return; }
     if (sessionId && !sendPtyCommand(`/fast ${v ? 'on' : 'off'}\r`)) return;
     latestFast.current = v;
     setFast(v);
@@ -427,6 +449,7 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
   const updateEffort = (level: EffortLevel) => {
     // Guarded like applyFast above — don't let /effort answer a live Ink
     // prompt, and don't record a level CC never received.
+    if (sessionId && getWatchState(sessionId)) { void setOnHost('effort', level, () => { latestEffort.current = level; setEffort(level); }); return; }
     if (sessionId && !sendPtyCommand(`/effort ${level}\r`)) return;
     const before = effort;
     latestEffort.current = level;

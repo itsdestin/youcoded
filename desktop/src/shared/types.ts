@@ -108,7 +108,9 @@ export type NativeSendResult =
   | { status: 'queued'; queueId: string }
   // WHY distinct: initializing refuses admission and keeps the draft; not-live
   // means the conversation ended. Legacy 'starting' remains readable for older hosts.
-  | { status: 'failed'; reason: 'not-live' | 'queue-full' | 'starting' | 'initializing' | 'changed' | 'compacting' | 'not-reachable' | 'too-big' | 'not-allowed' | 'send-id-reused' };
+  | { status: 'failed'; reason: 'not-live' | 'queue-full' | 'starting' | 'initializing' | 'changed' | 'compacting' | 'not-reachable' | 'too-big' | 'not-allowed' | 'send-id-reused' }
+  // The chat is being moved to another device right now: nothing was sent and the words stay. `to` is that device's name when known ("Moving this chat to Desktop").
+  | { status: 'failed'; reason: 'moving'; to?: string };
 
 /** U11 — the model picker's native switch (`native:switch-model`). 'needs-summary'
  *  means nothing changed yet: the chat is too long for the chosen model and the

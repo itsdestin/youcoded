@@ -47,6 +47,7 @@ import { RemoteChats, bindRemoteChats } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
 import { activeMeshUi } from './mesh/active';
 import { makeMoveHost } from './mesh-move-host';
+import { claudeModels, nativeModels } from './host-models';
 import { bindMoveHost } from './mesh/move-bridge';
 import { bindSkillsDeps } from './ipc/skills';
 import { bindSyncSpacesDeps } from './ipc/sync-spaces';
@@ -2521,6 +2522,7 @@ export function registerIpcHandlers(
     ownerOf: (id) => windowRegistry?.getOwner(id) ?? null,
     createSession: (opts) => createSession(null, opts),
     claudeSignIn: async () => (await claudeAccount.status().catch(() => ({ state: 'unknown' as const }))).state,
+    modelsFor: (rt) => rt === 'native' ? nativeModels(runtime) : Promise.resolve(claudeModels()),
   }));
   // A window can show a chat another device runs (mesh-remote-chats.ts). Only functions: nothing happens until the mesh test-control route (or a later screen) opens one.
   if (runtime) {
@@ -2529,6 +2531,8 @@ export function registerIpcHandlers(
       isLocalSession: (id) => !!sessionManager.getSession(id), defaultWindowId: () => windowRegistry?.getLeaderId() ?? null,
       // Destin, watching deck W-13: full parity. After /clear the window moves to the chat's new conversation through the same service that opened it.
       watchChat: (host, version) => { const ui = activeMeshUi(); if (!ui) throw new Error('mesh-off'); return ui.watchChat(host, version); },
+      // A chat that moved to another device while this window watched it: show it again where it runs now (mesh-remote-chats.ts repoint).
+      reopen: async (version, windowId) => { const ui = activeMeshUi(); if (!ui) return { ok: false, reason: 'not-available' }; const r = await ui.reopenVersion(version, windowId); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
     });
     bindRemoteChats(remote);
     bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id) });

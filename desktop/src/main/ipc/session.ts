@@ -51,7 +51,6 @@ import { remoteChats } from '../mesh-remote-chats';
 import { watchedCall, watchFailureText } from './watched';
 import { meshHost } from '../mesh/watch/app-bridge';
 import { activeMeshUi } from '../mesh/active';
-import { meshHost } from '../mesh/watch/app-bridge';
 import { reportFailure } from '../report-failure';
 
 /** What registerIpcHandlers hands over: the shared maps and objects, and the few bodies that lean on
@@ -157,11 +156,11 @@ function withMeshChats(rows: Promise<PastSession[]>): Promise<PastSession[]> {
 }
 
 /**
- * Destin, watching deck W-13, 2026-12-07: full parity. When ANOTHER DEVICE renamed, flagged or tagged this device's chat (a peer call), the change is also written to the Mesh's control log, so every device's chat list
- * shows it (the Resume list reads a chat's title from there). A change made at this device's own screen is unchanged. Returns a failure to hand back (the store write is already done, so say so loudly), or null.
+ * Destin, watching deck W-13, 2026-12-07: full parity. When this device's chat is renamed, flagged or tagged, whether by ANOTHER DEVICE (a peer call) or at this device's own screen, the change is also written to the Mesh's
+ * control log, so every device's chat list shows it (the Resume list reads a chat's title from there). WHY both: a rename on the device a chat runs on must show on the others, not only one made from a watching device. A chat the
+ * Mesh does not know (mesh off, a past chat with no live session) is skipped. Returns a failure to hand back (the store write is already done, so say so loudly), or null.
  */
 async function mirrorToControlLog(ctx: { peer?: boolean }, sessionId: string, what: { rename: string } | { flag: string; on: boolean }): Promise<{ ok: false; error: string } | null> {
-  if (ctx.peer !== true) return null;
   const ui = activeMeshUi(); const chat = meshHost()?.chatIdForSession(sessionId);
   if (!ui || !chat) return null;
   try {
@@ -169,7 +168,7 @@ async function mirrorToControlLog(ctx: { peer?: boolean }, sessionId: string, wh
     return null;
   } catch (cause) {
     reportFailure({ what: 'tell the other devices about a change made from one of them', cause, where: 'mesh.chat-meta' });
-    return { ok: false, error: 'The change was saved on the device running this chat, but the other devices were not told. Try again.' };
+    return { ok: false, error: ctx.peer === true ? 'The change was saved on the device running this chat, but the other devices were not told. Try again.' : 'The change was saved here, but the other devices were not told. Try again.' };
   }
 }
 

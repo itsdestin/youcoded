@@ -135,6 +135,7 @@ const IPC = {
   PROMPT_MENU: 'prompt:menu',
   MODELS_AVAILABLE: 'models:available',
   MODE_CYCLE: 'mode:cycle',
+  MODE_SET: 'mode:set',
   SESSION_META_CHANGED: 'session:meta-changed',
   SESSION_SET_TAG: 'session:set-tag',
   SESSION_SET_NOTE: 'session:set-note',

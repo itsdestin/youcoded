@@ -35,6 +35,7 @@ import ChatEdgeFade from './ChatEdgeFade';
 import { useOneShotWindow } from '../hooks/use-one-shot-window';
 import { useSwitchFirstFrame } from '../hooks/use-switch-first-frame';
 import { useArtifactSelector, useArtifactDispatch } from '../state/ArtifactContext';
+import { isWatchedChat } from '../state/watch-state';
 import { SessionDrawer } from './SessionDrawer';
 import { useActiveProject } from '../hooks/useActiveProject';
 import { assistantName } from '../utils/assistant-name';
@@ -213,7 +214,8 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
   // cwd and filters by sessionId; the live tracker keeps it current afterward.
   // Not gated on drawerOpen — pills can be clicked without opening the drawer.
   useEffect(() => {
-    if (!cwd || !sessionId) return;
+    // WHY not for a chat another device runs: its folder and id are that device's, and this device's own sidecar must never be read (or written) for them.
+    if (!cwd || !sessionId || isWatchedChat(sessionId)) return;
     // Remember this session's cwd so the inline filepath pills (rendered deep in
     // markdown, without a cwd prop) can resolve a clicked path against the whole
     // project's artifacts.

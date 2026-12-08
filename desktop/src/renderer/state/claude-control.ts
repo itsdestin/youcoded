@@ -3,7 +3,7 @@ import { announce } from '../utils/announce';
 import { screenInputBlock } from './pty-input-gate';
 import { raiseNotice } from './raise-notice';
 import { STOP_REFUSED, STOP_UNSURE, commandRefused, commandUnsure } from '../utils/notice-words';
-import { onWatchRefused } from './watch-state';
+import { onWatchRefused, isWatchedChat } from './watch-state';
 
 /**
  * Says, in that chat's strip, how a control action ended when it did not finish cleanly. `raw` is the computer's own text: it goes
@@ -50,6 +50,19 @@ function routeControl(sessionId: string, request: ClaudeControlRequest, fallback
 
 /** The existing command callers opt in explicitly; raw terminal/menu bytes never call this helper. */
 export function sendClaudeCommand(sessionId: string, text: string, notice?: 'model-switch'): void {
+  // A chat another device runs: /fast and /effort go as the closed `mode:set` call (that device types the command itself). Any other raw text would reach no terminal here, so it is refused loudly, never sent into nothing.
+  if (isWatchedChat(sessionId)) {
+    const m = /^\/(fast|effort)[ \t]+(\S+)\r$/.exec(text);
+    const value = m ? (m[1] === 'fast' ? (/^(on|true|1)$/i.test(m[2]) ? 'on' : 'off') : m[2].toLowerCase()) : null;
+    if (m && value) {
+      void window.claude.mesh?.watchCall?.(sessionId, 'mode:set', { setting: m[1], value }).then((r) => {
+        const done = r.ok && (r.result as { status?: string } | null)?.status === 'done';
+        if (!done) raiseNotice(sessionId, 'warn', 'control-unconfirmed', commandRefused(`/${m[1]}` as never));
+      }).catch(() => raiseNotice(sessionId, 'warn', 'control-unconfirmed', commandUnsure(`/${m[1]}` as never)));
+      return;
+    }
+    if (!/^\/(model|clear|compact)(?:[ \t]+[^\r\n]*)?\r$/.test(text)) { raiseNotice(sessionId, 'warn', 'control-unconfirmed', commandRefused('/command' as never)); return; }
+  }
   const match = /^\/(model|clear|compact)(?:[ \t]+([^\r\n]*))?\r$/.exec(text);
   if (!match) { window.claude.session.sendInput(sessionId, text, notice); return; }
   if (match[1] === 'clear' && typeof window.claude.session.queue?.action === 'function') {

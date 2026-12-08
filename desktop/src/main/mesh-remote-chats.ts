@@ -51,6 +51,10 @@ export interface RemoteChatsDeps {
   watchChat?(hostDevice: string, version: string): SessionProxy;
   /** How long to wait for the new conversation's first fill (a test shortens it). */
   followFillMs?: number;
+  /** The chat this version belongs to has moved to another device: show it again, in that window, on the device that runs it now (a fresh watched chat). Absent = the window keeps its "no longer open there" strip. */
+  reopen?(version: string, windowId: number): Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** Test seam: how often and how long apart a re-point asks (the new device's claim may reach this device a moment after the old one stops). */
+  repointTries?: number; repointWaitMs?: number;
 }
 
 export type ShowResult =
@@ -77,6 +81,8 @@ interface Entry {
   unconfirmed: Map<string, { sendId: string; kind: 'queue' | 'native' | 'control' }>;
   /** Set while the window moves to the chat's NEW conversation after /clear (Destin, watching deck W-13): every call waits for it, so a message typed right after goes to the new chat. */
   following: Promise<void> | null;
+  /** A re-point to the chat's new device is in progress. */
+  repointing?: boolean;
   /** The newest numbers the host sent for this chat, or null before the first. */
   status: Record<string, unknown> | null;
   off: () => void;
@@ -153,7 +159,7 @@ export class RemoteChats {
     e.off = proxy.subscribe({
       onOpen: (reply) => { if (reply.ok) this.onRefill(e, reply); },
       onPush: (push) => this.onPush(e, push),
-      onState: () => this.sendState(e),
+      onState: (s) => { this.sendState(e); if (s === 'not-hosted') void this.repoint(e); },
       onLateConfirm: (callId, result) => this.onLate(e, callId, result),
       onStatus: (s) => this.onStatus(e, s),
     });
@@ -254,9 +260,30 @@ export class RemoteChats {
     const old = e.proxy; e.off(); old.close();
     e.proxy = next; e.version = next.version; e.latest = reply; e.since = []; e.filled = true;
     this.trackFill(e, reply);
-    e.off = next.subscribe({ onOpen: (r) => { if (r.ok) this.onRefill(e, r); }, onPush: (p) => this.onPush(e, p), onState: () => this.sendState(e), onLateConfirm: (id, res) => this.onLate(e, id, res), onStatus: (s) => this.onStatus(e, s) });
+    e.off = next.subscribe({ onOpen: (r) => { if (r.ok) this.onRefill(e, r); }, onPush: (p) => this.onPush(e, p), onState: (s) => { this.sendState(e); if (s === 'not-hosted') void this.repoint(e); }, onLateConfirm: (id, res) => this.onLate(e, id, res), onStatus: (s) => this.onStatus(e, s) });
     for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_REFILL, [e.sessionId]);
     this.sendState(e);
+  }
+
+  /**
+   * The device running a watched chat said "not mine any more" (the chat was moved). Show the chat again where it runs now, in the same window. WHY a fresh watched chat and not a swap inside this one:
+   * the new device's session has its own id, and every event names it. WHY the old one is closed only AFTER the new one opens: a window that cannot reach the new device keeps its "no longer open there" strip
+   * instead of losing the tab. WHY nothing of the old one carries over: its numbers (context, branch, usage) belong to the old device, and the new entry starts with none until the new device sends its own.
+   */
+  private async repoint(e: Entry): Promise<void> {
+    const reopen = this.#d.reopen; const w = [...e.windows][0];
+    if (!reopen || w === undefined || e.repointing) return;
+    e.repointing = true;
+    try {
+      for (let i = 0; i < (this.#d.repointTries ?? 6); i++) {
+        if (this.#by.get(e.sessionId) !== e) return;   // closed meanwhile
+        const r = await reopen(e.version, w);
+        if (r.ok) { this.close(e.sessionId); return; }
+        // these three cannot change by waiting: this device now runs it (its own flow handles that), nothing to show, or the mesh is off
+        if (r.reason === 'runs-here' || r.reason === 'no-such-chat' || r.reason === 'not-available') return;
+        await new Promise((res) => setTimeout(res, this.#d.repointWaitMs ?? 800));
+      }
+    } finally { e.repointing = false; }
   }
 
   /** A Claude Code chat's queue action (send, stop, remove, send-now, edit). The answer is always one the renderer can act on: NEVER `unavailable` (that word makes the renderer type into the terminal instead). */

@@ -106,10 +106,25 @@ describe('on the device running the chat, for a change another device made', () 
     expect(x.log).toEqual([['flag', 'claude-code:claude-1', 'complete', true], ['flag', 'claude-code:claude-1', 'tag:tag_work', true], ['rename', 'claude-code:claude-1', 'Taxes 2026']]);
     x.done();
   });
-  it('a change made at the host\'s OWN screen is exactly what it was (the control log is not written to)', async () => {
+  it('a change made at the host\'s OWN screen is written to the control log too, so the devices watching the chat show it', async () => {
     const x = await host();
-    expect(await x.h(IPC.SESSION_SET_FLAG)({ sessionId: 'desk-1', flag: 'complete', value: true }, { door: 'desktop', windowId: 1 })).toEqual({ ok: true });
+    const own = { door: 'desktop', windowId: 1 };
+    expect(await x.h(IPC.SESSION_SET_FLAG)({ sessionId: 'desk-1', flag: 'complete', value: true }, own)).toEqual({ ok: true });
+    expect(await x.h(IPC.SESSION_SET_TAG)({ sessionId: 'desk-1', tagId: 'tag_work', value: true }, own)).toEqual({ ok: true });
+    expect(await x.h(IPC.SESSION_NAMING_RENAME)({ sessionId: 'desk-1', title: 'Renamed here' }, own)).toEqual({ ok: true, name: 'Renamed here' });
+    expect(x.log).toEqual([['flag', 'claude-code:claude-1', 'complete', true], ['flag', 'claude-code:claude-1', 'tag:tag_work', true], ['rename', 'claude-code:claude-1', 'Renamed here']]);
+    x.done();
+  });
+  it('a past chat with no live session on this device writes nothing to the control log (it has no chat id to name)', async () => {
+    const x = await host();
+    expect(await x.h(IPC.SESSION_SET_FLAG)({ sessionId: 'old-claude-id', flag: 'complete', value: true }, { door: 'desktop', windowId: 1 })).toEqual({ ok: true });
     expect(x.log).toEqual([]);
+    x.done();
+  });
+  it('when the control log cannot be written for a change made at the host\'s own screen, the screen is told the other devices were not', async () => {
+    const x = await host();
+    setActiveMeshUi({ renameChat: async () => { throw new Error('the control log is not running'); }, flagChat: async () => { throw new Error('the control log is not running'); } } as never);
+    expect(await x.h(IPC.SESSION_SET_FLAG)({ sessionId: 'desk-1', flag: 'priority', value: true }, { door: 'desktop', windowId: 1 })).toMatchObject({ ok: false, error: expect.stringContaining('saved here') });
     x.done();
   });
   it('two devices renaming and tagging at once: every change is applied in the order it arrived, no tag is lost, and the last name is the one the log ends on', async () => {

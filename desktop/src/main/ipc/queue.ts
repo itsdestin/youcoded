@@ -20,7 +20,7 @@ export const queueChannels = [defineChannel({ name: IPC.SESSION_QUEUE_ACTION, ki
  // A chat this window only WATCHES: the whole action goes to the device running it, and its answer comes back as the queue's own answer. WHY here and before anything local: this device has no session of that id, so the local queue would answer "unavailable" and the screen would type the message into a terminal that does not exist.
  const watching = remoteChats(); if (watching?.owns(sessionId)) return watching.queueAction(sessionId, action as ConversationQueueAction);
  // A chat being moved to another device takes no NEW message (mesh/move-chat.ts hold); retryable, the text stays in the box.
- if (action.kind === 'enqueue') { const held = meshMoveHold(sessionId); if (held) return { status: 'rejected', message: `Moving this chat to ${held}. Try again in a moment.`, retryable: true }; }
+ if (action.kind === 'enqueue') { const held = meshMoveHold(sessionId); if (held) return { status: 'rejected', message: `Moving this chat to ${held}. Try again in a moment.`, retryable: true, heldFor: held }; }
  const ops = await sessionOpsWhenReady(ctx);
  if (ops.sessionManager.getSession(sessionId)?.provider === 'native') {
   // WHY delegate unchanged: the native host already owns its FIFO and interruption semantics.

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from './ui';
 import { BackIcon, ForwardIcon } from './Icons';
+import { useIsWatchedChat } from '../state/watch-state';
 
 interface TerminalToolbarProps {
   sessionId: string;
@@ -55,6 +56,8 @@ export function consumeCtrlLetter(sessionId: string, prev: string, next: string)
  */
 export default function TerminalToolbar({ sessionId }: TerminalToolbarProps) {
   const ctrl = useCtrlHeld(sessionId);
+  // A chat another device runs has no terminal here: the keys stay visible but are switched off, so none of them types into nothing.
+  const watched = useIsWatchedChat(sessionId);
   const send = useCallback((input: string) => {
     setCtrlHeld(sessionId, false);
     window.claude.session.sendInput(sessionId, input);
@@ -63,29 +66,30 @@ export default function TerminalToolbar({ sessionId }: TerminalToolbarProps) {
   return (
     <div className="scroll-mask scroll-mask--chips flex px-3 py-1 overflow-x-auto scrollbar-none">
       <div className="flex flex-1 items-center gap-1">
-        <Key label="Ctrl" pressed={ctrl} onClick={() => setCtrlHeld(sessionId, !ctrl)} />
-        <Key label="Esc" onClick={() => send('\x1b')} />
-        <Key label="Tab" onClick={() => send('\t')} />
+        <Key disabled={watched} label="Ctrl" pressed={ctrl} onClick={() => setCtrlHeld(sessionId, !ctrl)} />
+        <Key disabled={watched} label="Esc" onClick={() => send('\x1b')} />
+        <Key disabled={watched} label="Tab" onClick={() => send('\t')} />
         {/* Enter as its own key (second review F2): answering a menu in terminal view on a phone — above all a
             startup dialog the chat cannot show — needs Enter to confirm. */}
-        <Key label="Enter" onClick={() => send('\r')} />
+        <Key disabled={watched} label="Enter" onClick={() => send('\r')} />
         {/* Space kept as a seventh key (Destin, 2026-11-05, picked "keep Space as a seventh key"): it ticks a box in a
             tick-several menu, above all the startup question about which add-on servers to allow, which only terminal
             view shows. */}
-        <Key label="Space" onClick={() => send(' ')} />
-        <Key label="Left" icon={<BackIcon className="w-4 h-4" />} onClick={() => send('\x1b[D')} />
-        <Key label="Right" icon={<ForwardIcon className="w-4 h-4" />} onClick={() => send('\x1b[C')} />
+        <Key disabled={watched} label="Space" onClick={() => send(' ')} />
+        <Key disabled={watched} label="Left" icon={<BackIcon className="w-4 h-4" />} onClick={() => send('\x1b[D')} />
+        <Key disabled={watched} label="Right" icon={<ForwardIcon className="w-4 h-4" />} onClick={() => send('\x1b[C')} />
       </div>
     </div>
   );
 }
 
-function Key({ label, icon, pressed, onClick }: { label: string; icon?: React.ReactNode; pressed?: boolean; onClick: () => void }) {
+function Key({ label, icon, pressed, onClick, disabled }: { label: string; icon?: React.ReactNode; pressed?: boolean; onClick: () => void; disabled?: boolean }) {
   return (
     <Button
       variant={pressed ? 'primary' : 'raised'}
       size="sm"
       onClick={onClick}
+      disabled={disabled}
       aria-pressed={pressed}
       aria-label={icon ? label : undefined}
       // The quick chip's size and corner (QuickChips.tsx on a phone: h-8, text-2xs, rounded-md). flex-1:
@@ -109,6 +113,7 @@ function Key({ label, icon, pressed, onClick }: { label: string; icon?: React.Re
  * button inside that box, whatever put it there. Until it is measured it keeps the old 8px.
  */
 export function TerminalScrollButtons({ sessionId }: TerminalToolbarProps) {
+  const watched = useIsWatchedChat(sessionId);
   const send = useCallback((input: string) => {
     window.claude.session.sendInput(sessionId, input);
   }, [sessionId]);
@@ -126,10 +131,10 @@ export function TerminalScrollButtons({ sessionId }: TerminalToolbarProps) {
     >
       {/* Change 41 kept: a 40×40 target each — a primary touch control floating over the terminal. Two keys with a
           gap, never a line between them (Destin, 2026-11-05: "the line between the arrows is grodi"). */}
-      <Button variant="raised" size="icon" aria-label="Scroll up" onClick={() => send('\x1b[A')} className="w-10 h-10 text-fg-2 rounded-md">
+      <Button variant="raised" size="icon" disabled={watched} aria-label="Scroll up" onClick={() => send('\x1b[A')} className="w-10 h-10 text-fg-2 rounded-md">
         <ForwardIcon className="w-5 h-5 -rotate-90" />
       </Button>
-      <Button variant="raised" size="icon" aria-label="Scroll down" onClick={() => send('\x1b[B')} className="w-10 h-10 text-fg-2 rounded-md">
+      <Button variant="raised" size="icon" disabled={watched} aria-label="Scroll down" onClick={() => send('\x1b[B')} className="w-10 h-10 text-fg-2 rounded-md">
         <ForwardIcon className="w-5 h-5 rotate-90" />
       </Button>
     </div>

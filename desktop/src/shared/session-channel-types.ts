@@ -39,6 +39,7 @@ export interface SessionChannelTypes {
   'session:terminal-ack': { request: { sessionId: string; chars: number }; response: void };
   'session:terminal-repaint': { request: { sessionId: string }; response: void };
   'models:available': { request: { sessionId: string }; response: import('../main/ipc/peer-actions').HostModels };
+  'mode:set': { request: { sessionId: string; setting: 'fast' | 'effort'; value: string }; response: { status: 'done' } | { status: 'refused'; reason: string; message: string } };
   'mode:cycle': { request: { sessionId: string }; response: { status: 'done' } | { status: 'refused'; reason: string; message: string } };
   'prompt:menu': { request: { sessionId: string; requestId: string }; response: import('../renderer/parser/plan-menu-parser').PlanMenuRead };
   'prompt:answer': { request: { sessionId: string; request: PromptAnswerRequest }; response: PromptAnswerResult };

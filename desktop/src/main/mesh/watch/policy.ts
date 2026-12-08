@@ -188,6 +188,8 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
   'native:get-permission-mode': emptyCall,
   // one press of Claude Code's mode cycle (Shift+Tab), done by the running device the way its own screen does: never raw keys from the peer
   'mode:cycle': emptyCall,
+  // /fast and /effort of a Claude Code chat: a closed pair (which setting, one of its fixed values). The running device types the command itself, the way its own screen does.
+  'mode:set': (p) => (plain(p) && onlyKeys(p, ['setting', 'value']) && ((p.setting === 'fast' && (p.value === 'on' || p.value === 'off')) || (p.setting === 'effort' && typeof p.value === 'string' && ['low', 'medium', 'high', 'max', 'auto'].includes(p.value))) ? { ok: true, payload: { setting: p.setting, value: p.value } } : { ok: false, refusal: 'bad-request' }),
   'native:clear': emptyCall,
   'native:compact': (p) => (plain(p) && onlyKeys(p, ['focus']) && (p.focus === undefined || (text(p.focus) && p.focus.length <= 8192)) ? { ok: true, payload: p.focus === undefined ? {} : { focus: p.focus } } : { ok: false, refusal: 'bad-request' }),
   'native:invoke-skill': (p) => (plain(p) && onlyKeys(p, ['skill', 'args']) && shortText(p.skill, 128) && (p.args === undefined || (text(p.args) && p.args.length <= 8192)) ? { ok: true, payload: { skill: p.skill, ...(p.args === undefined ? {} : { args: p.args }) } } : { ok: false, refusal: 'bad-request' }),

@@ -20,7 +20,7 @@ export interface HandOverDeps {
   dir: string;
   app: () => MoveHostApp | null;
   /** Stop taking new messages for the chat / take them again. */
-  hold(chat: string): void;
+  hold(chat: string, to: string): void;
   release(chat: string): void;
   /** Show the chat, in that window, as a chat another device runs. True when it opened. */
   openWatch(chat: string, windowId: number | null): Promise<boolean>;
@@ -43,15 +43,15 @@ export class HandOver {
     try {
       await ensureDir(this.#d.dir);
       await writeFileDurable(file(this.#d, chat), Buffer.from(JSON.stringify({ v: 1, chat, to } satisfies Note)));
-      await this.finish(chat);
+      await this.finish(chat, to);
     } finally { this.#running.delete(chat); }
   }
 
   /** Steps 2 to 5 for one written note. */
-  private async finish(chat: string): Promise<void> {
+  private async finish(chat: string, to: string): Promise<void> {
     const app = this.#d.app();
     if (app?.hasSession(chat)) {
-      this.#d.hold(chat);
+      this.#d.hold(chat, to);
       const { windowId } = await app.endSession(chat);
       // WHY the hold is let go only once the session is gone: until then a message could still reach it
       this.#d.release(chat);
@@ -70,7 +70,7 @@ export class HandOver {
       const raw = await readFileIfExists(path.join(this.#d.dir, n));
       let note: Note | null = null;
       try { const j = JSON.parse(raw?.toString('utf8') ?? 'null') as Note | null; if (j && j.v === 1 && typeof j.chat === 'string') note = j; } catch { this.#d.log?.('handover-note-damaged'); /* benign: a damaged note is dropped below; the next control-log change names the move again */ }
-      if (note) { if (!this.#running.has(note.chat)) { this.#running.add(note.chat); try { await this.finish(note.chat); } finally { this.#running.delete(note.chat); } } }
+      if (note) { if (!this.#running.has(note.chat)) { this.#running.add(note.chat); try { await this.finish(note.chat, note.to); } finally { this.#running.delete(note.chat); } } }
       else await fs.promises.rm(path.join(this.#d.dir, n), { force: true });
     }
   }

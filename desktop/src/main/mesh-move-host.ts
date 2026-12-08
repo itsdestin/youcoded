@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { MoveHostApp } from './mesh/move-bridge';
 import { meshHost } from './mesh/watch/app-bridge';
-import { claudeAliasForModelId } from '../shared/model-ids';
+import { resolveChatModel, type HostModels } from './host-models';
+import type { ModelBinding } from '../shared/provider-types';
 
 export interface MoveHostDeps {
   /** The computer's own record of a session: is a turn in flight? */
@@ -14,7 +15,9 @@ export interface MoveHostDeps {
   /** The window that owns a session (null: none, a phone's, or unknown). */
   ownerOf(sessionId: string): number | null;
   /** The app's own session start with no window attached (what a phone's session:create runs): the session belongs to the primary window as a background tab, no focus taken. */
-  createSession(opts: { name: string; cwd: string; skipPermissions: boolean; provider: 'claude'; resumeSessionId: string; model?: string }): Promise<unknown>;
+  createSession(opts: { name: string; cwd: string; skipPermissions: boolean; provider: 'claude' | 'native'; resumeSessionId: string; model?: string; binding?: ModelBinding }): Promise<unknown>;
+  /** THIS device's own list of models for that kind of chat: the same function the watching model picker's `models:available` answers from (host-models.ts). */
+  modelsFor(runtime: string): Promise<HostModels>;
   /** The account's sign-in state ('signed-in' | 'signed-out' | 'not-installed' | 'unknown'). */
   claudeSignIn(): Promise<string>;
 }
@@ -33,20 +36,23 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
     },
     async canStart(a) {
       if (a.cwd) { try { if (!(await fs.promises.stat(a.cwd)).isDirectory()) return 'project-missing'; } catch { return 'project-missing'; /* benign: not there = missing */ } }
-      // WHY a chat of the assistant's own runtime is refused: its resume always asks the person for a model first (App.tsx "NEVER auto-launch a binding"), so it cannot start by itself.
-      if (a.runtime === 'native') return 'cannot-start';
-      // WHY the model is checked by name: a Claude chat needs a Claude model, which this device has when it is signed in; any other model name is not one this device can run for a Claude chat.
-      if (a.model && !claudeAliasForModelId(a.model)) return 'model-missing';
+      // WHY one model check for every kind of chat: the target's OWN list (host-models.ts) decides, so a move is refused `model-missing` exactly when the model picker of a watching device would not offer the chat's model.
+      // An assistant ("native") chat is started on its own last model when this device has it: the person asked for this by tapping Move and confirming, and the resume-time picker's rule
+      // ("never auto-launch a binding", App.tsx) exists so a chat never starts on a stale or absent model, which this exact-match check against the target's list also prevents.
+      if (!resolveChatModel(await d.modelsFor(a.runtime), a.runtime, a.model).ok) return 'model-missing';
+      if (a.runtime === 'native') return null; // the assistant's own providers carry their own sign-in; the Claude account state below does not apply to them
       const state = await d.claudeSignIn();
       if (state === 'signed-out' || state === 'not-installed') return 'signed-out';
       return null;
     },
     async startSession(a) {
       if (sessionOf(a.chat)) return true;
-      if (a.runtime === 'native' || !a.cwd) return false;
-      const alias = a.model ? claudeAliasForModelId(a.model) : null;
+      if (!a.cwd) return false;
+      const picked = resolveChatModel(await d.modelsFor(a.runtime), a.runtime, a.model);
+      if (!picked.ok) return false; // the device lost the model between the check and the start: the chat stays this device's and starts when someone opens it
+      const native = a.runtime === 'native';
       try {
-        await d.createSession({ name: path.basename(a.cwd), cwd: a.cwd, skipPermissions: false, provider: 'claude', resumeSessionId: a.sessionId, ...(alias ? { model: alias } : {}) });
+        await d.createSession({ name: path.basename(a.cwd), cwd: a.cwd, skipPermissions: false, provider: native ? 'native' : 'claude', resumeSessionId: a.sessionId, ...(picked.alias ? { model: picked.alias } : {}), ...(picked.binding ? { binding: picked.binding } : {}) });
       } catch { return false; /* benign: the caller logs that the chat did not start and leaves it this device's */ }
       return sessionOf(a.chat) !== null;
     },

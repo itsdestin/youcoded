@@ -4,6 +4,7 @@ import { getVisibleScreenText } from '../hooks/terminal-registry';
 import { type PromptButton } from '../../shared/ink-select-parser';
 import { keptCardButtons } from '../parser/kept-card-binding';
 import { useOnScreen } from '../state/on-screen-context';
+import { useIsWatchedChat } from '../state/watch-state';
 
 // --- Kept-card actions (a hook socket died, Claude Code's menu may be live) ---
 //
@@ -34,6 +35,8 @@ export function ExpiredApprovalActions({ sessionId, toolName, input, cwd, onDism
   onDismiss: () => void;
 }) {
   const onScreen = useOnScreen();
+  // A chat another device runs: its terminal menu is on THAT device, so this device reads none and types nothing; the card says where to answer and keeps Dismiss.
+  const watched = useIsWatchedChat(sessionId);
   const [buttons, setButtons] = useState<PromptButton[] | null>(null);
   const [clicked, setClicked] = useState(false);
   const [changed, setChanged] = useState(false);
@@ -44,7 +47,7 @@ export function ExpiredApprovalActions({ sessionId, toolName, input, cwd, onDism
   useEffect(() => {
     // WHY: kept cards remain mounted in hidden chats; reread immediately on return,
     // but do not poll terminal buffers for options nobody can see.
-    if (!sessionId || !onScreen) return;
+    if (!sessionId || !onScreen || watched) return;
     const read = () => {
       const screen = getVisibleScreenText(sessionId);
       setButtons(keptCardButtons(screen, toolName, inputRef.current, cwd));
@@ -52,11 +55,11 @@ export function ExpiredApprovalActions({ sessionId, toolName, input, cwd, onDism
     read();
     const poll = setInterval(read, REBIND_POLL_MS);
     return () => clearInterval(poll);
-  }, [sessionId, toolName, cwd, onScreen]);
+  }, [sessionId, toolName, cwd, onScreen, watched]);
   useEffect(() => () => { if (rearm.current) clearTimeout(rearm.current); }, []);
 
   const press = (b: PromptButton) => {
-    if (!sessionId || clicked) return;
+    if (!sessionId || clicked || watched) return;
     // Re-read NOW: the button came from a read up to REBIND_POLL_MS old.
     const fresh = keptCardButtons(getVisibleScreenText(sessionId), toolName, inputRef.current, cwd);
     const same = fresh?.find((f) => f.label === b.label && f.input === b.input);
@@ -73,8 +76,8 @@ export function ExpiredApprovalActions({ sessionId, toolName, input, cwd, onDism
   return (
     <div className="px-3 py-2 border-t border-edge bg-inset/30 space-y-2 text-xs text-fg-dim">
       <p className="leading-relaxed">
-        This card&apos;s buttons stopped working, but Claude may still be waiting in terminal view.
-        {buttons ? ' These options come straight from that menu:' : ' Answer it there, or dismiss this if you already did.'}
+        {watched ? 'This card\'s buttons stopped working. If Claude is still waiting, answer on the device running this chat, or dismiss this if you already did.' : 'This card\'s buttons stopped working, but Claude may still be waiting in terminal view.'}
+        {watched ? '' : buttons ? ' These options come straight from that menu:' : ' Answer it there, or dismiss this if you already did.'}
       </p>
       {buttons && (
         <div className="flex flex-wrap gap-2">

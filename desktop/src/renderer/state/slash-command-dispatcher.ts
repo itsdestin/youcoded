@@ -15,6 +15,7 @@
 // WHY: `CopyPickerOption` dropped from this import — the dispatcher routes
 // commands but never inspects picker options (CopyPicker.tsx and
 // extract-copy-blocks.ts still use the type). Found in the 2026-08-06 sweep.
+import { isWatchedChat } from './watch-state';
 import type { ChatAction, TimelineEntry, UsageSnapshot, SessionChatState } from './chat-types';
 import { buildCopyPayload } from '../utils/extract-copy-blocks';
 import { copyText } from '../components/context-menu/clipboard';
@@ -255,7 +256,8 @@ export function dispatchSlashCommand(input: DispatcherInput): DispatcherResult {
       }
 
       // Persist fast/effort local state (fire-and-forget) so chips update.
-      const modesApi = (window as any).claude?.modes;
+      // WHY nothing is saved here for a chat another device runs: Fast mode and effort are the settings of the device running it, which saves them itself when it takes the command (mode:set); this device's own file would then show a value the chat does not have.
+      const modesApi = input.sessionId && isWatchedChat(input.sessionId) ? undefined : (window as any).claude?.modes;
       if (cmd === '/fast' && modesApi) {
         // WHY the group (R-1 review 2026-11-18): the old /^on|true|1$/i read as "starts with on, contains true, or
         // ends with 1", so "/fast only" or "/fast version-1" turned Fast mode on. Only an exact on / true / 1 does.

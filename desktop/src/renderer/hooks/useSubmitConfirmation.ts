@@ -1,3 +1,4 @@
+import { isWatchedChat } from '../state/watch-state';
 import type { SessionProvider } from '../../shared/types';
 import { useCallback, useEffect, useRef } from 'react';
 import { useChatStore } from '../state/chat-context';
@@ -161,6 +162,8 @@ export function useSubmitConfirmation(args: UseSubmitConfirmationArgs) {
     // endsWith('\r')` skip; this lands in the passthrough `else` and reaches
     // ConPTY as a single byte. With nothing else queued ahead of it, it
     // arrives at Claude as a clean keystroke instead of paste content.
+    // A chat another device runs has no terminal here: a bare Enter would reach nothing, and the host confirms its own sends (the proxy's answer), so there is nothing to retry from this device.
+    if (isWatchedChat(info.sessionId)) { tracked.delete(messageId); return; }
     window.claude.session.sendInput(info.sessionId, '\r');
     info.retried = true;
     info.timer = setTimeout(() => attemptRetry(messageId), RETRY_DELAY_MS);

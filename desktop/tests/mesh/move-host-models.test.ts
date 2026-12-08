@@ -1,0 +1,78 @@
+// "Move to <device>" and the watching model picker answer from ONE list (main/host-models.ts): the device a chat would go to is asked what it has, and a move is refused `model-missing`
+// exactly when that list lacks the chat's model. A chat of the app's own assistant ("native") is movable: the target starts it on the chat's own last model when it has it.
+import { afterEach, describe, expect, it } from 'vitest';
+import os from 'node:os';
+import { claudeModels, nativeModels, noModels, resolveChatModel, type HostModels } from '../../src/main/host-models';
+import { makeMoveHost, type MoveHostDeps } from '../../src/main/mesh-move-host';
+import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';
+
+const NATIVE: HostModels = { ...noModels(), provider: 'native', native: [
+  { providerId: 'openrouter', modelId: 'gpt-x', label: 'GPT X' }, { providerId: 'local', modelId: 'llama3', label: 'Llama' },
+  { providerId: 'a', modelId: 'dup', label: 'Dup' }, { providerId: 'b', modelId: 'dup', label: 'Dup' },
+] };
+afterEach(() => bindMeshHost(null));
+
+function host(over: Partial<MoveHostDeps> = {}) {
+  const created: unknown[] = [];
+  const live = new Map<string, string>();
+  bindMeshHost({ sessionIdForChat: (c: string) => live.get(c) ?? null, chatIdForSession: () => null } as never);
+  const deps: MoveHostDeps = {
+    working: () => false, destroySession: async () => true, ownerOf: () => null,
+    createSession: async (o) => { created.push(o); live.set('native:c1', 's1'); live.set('claude-code:c2', 's2'); return null; },
+    claudeSignIn: async () => 'signed-in',
+    modelsFor: async (rt) => (rt === 'native' ? NATIVE : claudeModels()),
+    ...over,
+  };
+  return { app: makeMoveHost(deps), created };
+}
+
+describe('one model list for the picker and for a move', () => {
+  it('a Claude chat is movable exactly when its model is one the target offers', () => {
+    expect(resolveChatModel(claudeModels(), 'claude-code', 'claude-sonnet-4-5')).toMatchObject({ ok: true });
+    expect(resolveChatModel(claudeModels(), 'claude-code', 'gpt-x')).toEqual({ ok: false });
+    expect(resolveChatModel(noModels(), 'claude-code', 'claude-sonnet-4-5')).toEqual({ ok: false });   // a target with an empty list refuses
+    expect(resolveChatModel(claudeModels(), 'claude-code', null)).toEqual({ ok: true });                // a chat that never named a model starts on the target's default
+  });
+  it('an assistant chat needs its model to match exactly one model of the target; two providers with the same id would be a guess at who is billed', () => {
+    expect(resolveChatModel(NATIVE, 'native', 'gpt-x')).toEqual({ ok: true, binding: { providerId: 'openrouter', modelId: 'gpt-x' } });
+    expect(resolveChatModel(NATIVE, 'native', 'missing')).toEqual({ ok: false });
+    expect(resolveChatModel(NATIVE, 'native', 'dup')).toEqual({ ok: false });
+    expect(resolveChatModel(NATIVE, 'native', null)).toEqual({ ok: false });
+  });
+  it('the assistant list is built from the target\'s own providers and catalog, with each model labelled', async () => {
+    const out = await nativeModels({ providerRegistry: { list: async () => [{ id: 'local', label: 'This computer' }] }, modelCatalog: { get: async () => [{ id: 'llama3', providerId: 'local', label: 'Llama 3' }] } } as never, { providerId: 'local', modelId: 'llama3' });
+    expect(out).toMatchObject({ provider: 'native', providerLabels: { local: 'This computer' }, native: [{ providerId: 'local', modelId: 'llama3', label: 'Llama 3' }], binding: { providerId: 'local', modelId: 'llama3' } });
+  });
+});
+
+describe('the move target checks, then starts, a chat', () => {
+  it('a Claude chat on a model the target lacks is refused model-missing before anything starts', async () => {
+    const { app, created } = host();
+    expect(await app.canStart({ chat: 'claude-code:c2', cwd: os.tmpdir(), runtime: 'claude-code', model: 'gpt-x' })).toBe('model-missing');
+    expect(created).toEqual([]);
+  });
+  it('an assistant chat with a model the target has is movable (no longer refused cannot-start) and starts on THAT model with no question asked', async () => {
+    const { app, created } = host();
+    const facts = { chat: 'native:c1', cwd: os.tmpdir(), runtime: 'native', model: 'gpt-x' };
+    expect(await app.canStart(facts)).toBeNull();
+    expect(await app.startSession({ ...facts, sessionId: 'c1' })).toBe(true);
+    expect(created).toEqual([expect.objectContaining({ provider: 'native', resumeSessionId: 'c1', binding: { providerId: 'openrouter', modelId: 'gpt-x' }, skipPermissions: false })]);
+  });
+  it('an assistant chat whose model the target does not have is refused by name, and nothing starts', async () => {
+    const { app, created } = host();
+    expect(await app.canStart({ chat: 'native:c1', cwd: os.tmpdir(), runtime: 'native', model: 'not-here' })).toBe('model-missing');
+    expect(await app.startSession({ chat: 'native:c1', cwd: os.tmpdir(), runtime: 'native', model: 'not-here', sessionId: 'c1' })).toBe(false);
+    expect(created).toEqual([]);
+  });
+  it('an assistant chat does not need the Claude account to be signed in', async () => {
+    const { app } = host({ claudeSignIn: async () => 'signed-out' });
+    expect(await app.canStart({ chat: 'native:c1', cwd: os.tmpdir(), runtime: 'native', model: 'llama3' })).toBeNull();
+    expect(await app.canStart({ chat: 'claude-code:c2', cwd: os.tmpdir(), runtime: 'claude-code', model: 'claude-sonnet-4-5' })).toBe('signed-out');
+  });
+  it('a Claude chat starts as it always did (alias, no binding)', async () => {
+    const { app, created } = host();
+    await app.startSession({ chat: 'claude-code:c2', cwd: os.tmpdir(), runtime: 'claude-code', model: 'claude-sonnet-4-5', sessionId: 'c2' });
+    expect(created).toEqual([expect.objectContaining({ provider: 'claude', resumeSessionId: 'c2' })]);
+    expect((created[0] as { binding?: unknown }).binding).toBeUndefined();
+  });
+});

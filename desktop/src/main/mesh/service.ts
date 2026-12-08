@@ -1094,7 +1094,7 @@ export class MeshService {
     // WHY a note on disk and a start-up pass: a kill between learning of the move and ending the session must still end it (move-follow.ts)
     this.#handOver = new HandOver({
       dir: path.join(this.dir, 'handover'), app: () => moveHost(),
-      hold: (chat) => this.#mover?.holdSends(chat, 30_000), release: (chat) => this.#mover?.releaseHold(chat),
+      hold: (chat, to) => this.#mover?.holdSends(chat, 30_000, (this.roster.activeDevices().find((d) => toHex(d.deviceId) === to)?.name ?? undefined)), release: (chat) => this.#mover?.releaseHold(chat),
       initiated: (chat) => this.#initiated.has(chat), log: (e) => this.o.log(e, {}),
       // the window that showed the chat now watches it on its new device: the same open-to-watch path the menu uses
       openWatch: async (chat, windowId) => {

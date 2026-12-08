@@ -130,6 +130,7 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
         'native:set-permission-mode': () => ({ sessionId: id, mode: p.mode }),
         'native:get-permission-mode': () => ({ sessionId: id }),
         'mode:cycle': () => ({ sessionId: id }),
+        'mode:set': () => ({ sessionId: id, setting: p.setting, value: p.value }),
         'native:clear': () => ({ sessionId: id }),
         'native:compact': () => ({ sessionId: id, ...(p.focus === undefined ? {} : { focus: p.focus }) }),
         'native:invoke-skill': () => ({ sessionId: id, skill: p.skill, ...(p.args === undefined ? {} : { args: p.args }) }),

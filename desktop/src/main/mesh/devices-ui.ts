@@ -243,6 +243,11 @@ export class MeshDevicesUi {
     const r = await app.show(svc.watchChat(f.device, version), o);
     return r.ok ? { ok: true, sessionId: r.sessionId } : { ok: false, reason: r.reason };
   }
+  /** Show the chat a watched VERSION belongs to again, on the device that runs it now (a chat that moved while a window watched it). */
+  async reopenVersion(version: string, windowId: number): Promise<MeshOpenChatResult> {
+    const chat = this.#svc.chatOfVersion(version);
+    return chat ? this.openChat(chat, windowId) : { ok: false, reason: 'no-such-chat' };
+  }
   /**
    * "Continue here" (the Resume popup's main button, chats-3 O-1; the chat view's strip, watching deck W-6..W-9): make this device the chat's device and answer
    * the id to resume it under. ONE method for both callers: the list names the chat, the strip names the version it is watching.

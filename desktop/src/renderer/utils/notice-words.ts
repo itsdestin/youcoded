@@ -93,6 +93,8 @@ export const SEND_HELD_BACK = {
   'send-id-reused': 'That message could not be sent safely. Copy your words, then send them again.',
   'not-reachable': 'The device running this chat is not reachable right now. Your message is still here.',
 } as const;
+/** A message sent while the chat is being moved to another device: nothing was sent, the words stay. `to` = the device's name when known. WHY here: Claude Code chats and assistant chats say the same sentence. */
+export const movingSentence = (to?: string | null): string => `Moving this chat to ${to || 'another device'}. Your message is still here. Try again in a moment.`;
 /** Claude Code's queue is not ready yet (retryable): nothing was sent. */
 export const CHAT_NOT_ANSWERING = "Claude Code isn't answering in this chat yet. Your message wasn't sent.";
 /** The chat refused the message outright: nothing was sent. */

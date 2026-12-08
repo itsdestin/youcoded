@@ -9,7 +9,7 @@
 //   offline / update notices          state.state: 'host-offline' | 'update-needed' | 'not-hosted' | 'gone' | 'connecting'
 //   "this device cannot type here"    state.state !== 'live' (no host switch exists: any member watching a chat may type)  -> chatCapabilities(...).typeHere
 //   per-chat limits sentence          chatCapabilities(...) + WATCHER_LIMITS / limitSentence (shared/watch-limits.ts)
-import { useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { Capabilities } from '../../shared/capabilities';
 import { capabilitiesForChat, type ChatCapabilities } from '../../shared/watch-limits';
 
@@ -65,6 +65,15 @@ export function onLateDelivered(cb: LateListener): () => void { attach(); lateSu
 export function onWatchRefused(cb: RefusedListener): () => void { attach(); refusedSubs.add(cb); return () => { refusedSubs.delete(cb); }; }
 
 export function getWatchState(sessionId: string): WatchState | undefined { return by.get(sessionId); }
+/**
+ * Is this chat one that another device RUNS (this window only shows it)? THE one question every screen that reads this device's files, folders, git, terminal or browser asks before it does:
+ * for such a chat every path and id belongs to the other device, so a read here would at best find nothing and at worst show a DIFFERENT local file that happens to share the path.
+ */
+export function isWatchedChat(sessionId: string | null | undefined): boolean { return !!sessionId && by.has(sessionId); }
+/** The same question for a component: redraws when the chat becomes watched or stops being so. */
+export function useIsWatchedChat(sessionId: string | null | undefined): boolean {
+  return useSyncExternalStore(subscribe, () => isWatchedChat(sessionId));
+}
 const subscribe = (cb: () => void): (() => void) => { attach(); subs.add(cb); return () => { subs.delete(cb); }; };
 
 /** The watching state of one chat, or undefined for a chat this device runs itself. */
@@ -84,3 +93,24 @@ export function chatCapabilities(sessionId: string, windowCaps: Capabilities, ow
 
 /** For tests: forget everything. */
 export function resetWatchStates(): void { by.clear(); emit(); }
+
+/**
+ * The one line a screen shows in place of something that reads THIS device's files, git, terminal or browser, for a chat another device runs. `null` for a chat this device runs itself (draw the screen as always).
+ * WHY a sentence and not a feature: the owner's rule is "a loud, named 'not here yet' is fine, a quiet wrong answer is not" (design bar). The words are a draft until the watching notices deck settles them.
+ * The device is named when the Mesh can say which one it is; otherwise "another device".
+ */
+export function useWatchedNotice(sessionId: string | null | undefined): string | null {
+  const watched = useIsWatchedChat(sessionId);
+  const host = sessionId ? by.get(sessionId)?.hostDevice : undefined;
+  const [name, setName] = useState<string | null>(null);
+  useEffect(() => {
+    if (!watched || !host) { setName(null); return undefined; }
+    let live = true;
+    const mesh = (window as { claude?: { mesh?: { state?: () => Promise<{ devices?: Array<{ id: string; name: string }> } | null> } } }).claude?.mesh;
+    void mesh?.state?.().then((s) => { if (live) setName(s?.devices?.find((d) => d.id === host)?.name ?? null); }, () => { if (live) setName(null); });
+    return () => { live = false; };
+  }, [watched, host]);
+  return watched ? watchedNoticeText(name) : null;
+}
+/** The sentence itself (exported so a test and the non-React callers say the same words). */
+export const watchedNoticeText = (deviceName?: string | null): string => `This lives on ${deviceName || 'another device'}. Opening it from here is coming soon.`;
