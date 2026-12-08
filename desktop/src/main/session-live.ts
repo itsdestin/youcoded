@@ -22,6 +22,7 @@ import type { Publish } from './publish';
 import type { BrowserPrompt } from '../shared/browser-types';
 import type { SessionRecords } from './session-record';
 import { detectPermissionMode, detectAutoRefused } from '../shared/permission-mode-detect';
+import { nextPermissionMode } from '../shared/permission-mode-cycle';
 import type { PermissionMode } from '../shared/types';
 /** How much of the previous terminal piece is kept: the footer line (glyph + phrase + escapes) fits well inside it. */
 const OUTPUT_TAIL_CHARS = 200;
@@ -133,6 +134,22 @@ export class SessionLiveFacts {
     if (known === mode) return;
     this.deps.publish(sessionId, IPC.SESSION_PERMISSION_MODE, { sessionId, mode });
     try { this.deps.onModeRead?.(sessionId, mode); } catch { /* bookkeeping only */ }
+  }
+
+  /**
+   * A mode step (Shift+Tab) was typed into a Claude Code session on behalf of a WATCHING device: record the mode it lands on.
+   * WHY (Mesh test rig): Claude Code draws no footer for its plain mode, so stepping from auto to plain left this computer saying AUTO
+   * (nothing for noteOutput to read) while Claude Code and the watcher's chip said NORMAL. Every other mode draws a footer that noteOutput
+   * reads, so only a step INTO plain needs naming here; `canAuto`/`canBypass` are the same two facts the window's own cycle uses.
+   */
+  noteModeStepped(sessionId: string, opts: { canAuto: boolean; canBypass: boolean }): void {
+    if (!this.deps.isClaude(sessionId)) return;
+    const known = this.deps.records.facts(sessionId)?.permissionMode ?? this.deps.currentMode?.(sessionId) ?? 'unknown';
+    // A session already in auto proves auto is available, whatever model name this device holds for it.
+    const next = nextPermissionMode(known as PermissionMode | 'unknown', { ...opts, canAuto: opts.canAuto || known === 'auto' });
+    if (next !== 'normal' || known === 'normal') return;
+    this.deps.publish(sessionId, IPC.SESSION_PERMISSION_MODE, { sessionId, mode: next });
+    try { this.deps.onModeRead?.(sessionId, next); } catch { /* bookkeeping only */ }
   }
 
   /**

@@ -49,6 +49,7 @@ import { getWatchState, isWatchedChat, useWatchedNotice, useWatchState } from '.
 import { ChatProvider, useChatDispatch, useChatStore, useSessionIsThinking } from './state/chat-context';
 import { installTranscriptBatcher, flushTranscriptActions, routeTranscriptShrink } from './state/transcript-batch';
 import { attachTranscriptFeed, attachSessionLiveFeed } from './state/screen-feed';
+import { nextPermissionMode } from '../shared/permission-mode-cycle';
 import { useDropEndedSessionsOnReconnect, withAnnouncedName } from './state/session-list-sync';
 import {
   remotePlaceHost, remotePlaceStorages, readRemotePlace, writeRemotePlace, choosePlaceOnHydrate, chooseAfterDestroyed,
@@ -3225,17 +3226,8 @@ function AppInner() {
     const block = sendBlock(chatStateMapRef.current.get(sessionId), sessionId);
     if (block?.kind === 'screen') { showBlockedSend(sessionId, block); return; }
     const canAuto = currentModel === 'opus[1m]';
-    const cycle: PermissionMode[] = [
-      'normal',
-      'auto-accept',
-      'plan',
-      ...(canAuto ? ['auto' as PermissionMode] : []),
-      ...(canBypass ? ['bypass' as PermissionMode] : []),
-    ];
-    // currentPermissionMode may be 'unknown' — indexOf then legitimately returns
-    // -1, which wraps to index 0 below, so cycling from an unknown state starts fresh.
-    const idx = cycle.indexOf(currentPermissionMode as PermissionMode);
-    const next = cycle[(idx + 1) % cycle.length];
+    // WHY shared with the computer (permission-mode-cycle.ts): a step asked for from a watching device is named by the same rule there.
+    const next = nextPermissionMode(currentPermissionMode as PermissionMode | 'unknown', { canAuto, canBypass });
     const apply = () => {
       if (cycleClaudeNow(sessionId, currentPermissionMode, next)) return;
       setPermissionModes((prev) => new Map(prev).set(sessionId, next));
