@@ -96,6 +96,22 @@ function headingOf(rows: string[]): string {
   return text && !FOOTER.test(text) && text.length <= 100 ? text : '';
 }
 
+/**
+ * What is typed in Claude Code's message box right now ('' = nothing; null = the box cannot be read). Destin, watching deck W-13: full parity. A command another device asks this device to type
+ * (/fast, /effort, a mode step) must never be appended to a half-typed draft, so it checks this first. Claude Code's greyed hint in an empty box ("Try \"...\"") is not a draft.
+ */
+export function readBoxDraft(screen: string | null | undefined): string | null {
+  if (!screen) return null;
+  const rows = rowsOf(screen);
+  const bottom = (() => { for (let i = rows.length - 1; i >= 0; i--) if (isEdge(rows[i])) return i; return -1; })();
+  if (bottom < 0 || boxAt(rows) < 0) return null;
+  let top = -1;
+  for (let i = bottom - 1; i >= Math.max(0, bottom - 200); i--) if (isEdge(rows[i])) { top = i; break; }
+  if (top < 0) return null;
+  const body = rows.slice(top + 1, bottom).map((r, i) => (i === 0 ? r.replace(INPUT_ROW, '').trim() : r.trim())).join('\n').trim();
+  return /^Try "/.test(body) ? '' : body;
+}
+
 export function readInputFocus(screen: string | null | undefined): InputFocus {
   if (!screen) return { kind: 'unknown' };
   const rows = rowsOf(screen);

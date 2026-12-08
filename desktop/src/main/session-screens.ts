@@ -29,7 +29,7 @@ import type { SessionLiveFacts } from './session-live';
 import { screenTextOf, visibleScreenTextOf, type ScreenBuffer } from '../shared/terminal-screen-text';
 import { StuckTracker, STUCK_TICK_MS, STUCK_TAIL_ROWS } from '../shared/stuck-tracker';
 import { PromptCardReader } from '../shared/prompt-card-reader';
-import { readInputFocus, inputIsBlocked, type InputBlock } from '../shared/cc-input-focus';
+import { readBoxDraft, readInputFocus, inputIsBlocked, type InputBlock } from '../shared/cc-input-focus';
 
 /** Rows of history the headless copy keeps. The check reads 40 rows and the card reader the visible screen, so 60 is plenty (1,000 cost 4x the memory). */
 const SCREEN_SCROLLBACK_ROWS = 60;
@@ -175,6 +175,8 @@ export class SessionScreens {
       const timer = setTimeout(done, ms); set.add(done);
     });
   }
+  /** What is typed in the message box right now ('' = nothing, null = unreadable): a command typed for another device must not be appended to it (watching deck W-13). */
+  boxDraft(sessionId: string): string | null { const s = this.per.get(sessionId); return s ? readBoxDraft(this.readScreen(s)) : null; }
   /** Queue automation needs positive parsed ownership; a missing/unknown reading is NEVER safe. */
   queueInputSafe(sessionId: string): boolean { return this.queueInputBlock(sessionId) === null; }
 

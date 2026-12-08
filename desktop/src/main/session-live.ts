@@ -17,6 +17,7 @@
 // published through this class, so there is one writer of each.
 //
 // Electron-free and injected, like publish.ts: tests drive it with a record and a fake publish.
+import { randomBytes } from 'crypto';
 import type { Publish } from './publish';
 import type { BrowserPrompt } from '../shared/browser-types';
 import type { SessionRecords } from './session-record';
@@ -415,7 +416,8 @@ export class SessionLiveFacts {
   showPrompt(sessionId: string, card: { promptId: string; title: string; description?: string; buttons: PromptCardButton[]; defaultIndex?: number }): void {
     // One card per question: the same promptId, or another card with the same title, is already up.
     if (this.deps.records.hasPrompt(sessionId, card.promptId) || this.deps.records.openPrompts(sessionId).some((p) => p.title === card.title)) return;
-    this.live(sessionId, { kind: 'prompt-show', ...card });
+    // Destin, watching deck W-13: full parity. The id above is made from the options' words, so two different showings can share it; the instance token names THIS one, and an answer from another device must carry it.
+    this.live(sessionId, { kind: 'prompt-show', ...card, instance: randomBytes(12).toString('hex') });
   }
 
   /** The Browser's card for this conversation changed (main/ipc/browser.ts reports every Browser state push). Published only when the card

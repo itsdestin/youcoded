@@ -933,7 +933,7 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
       }
       // Pick this option in the live Ink menu (a digit, or verified navigation),
       // then mark the card answered — only once Claude Code took it (answerPrompt).
-      return answerPrompt(sessionId, button, () => dispatch({ type: 'COMPLETE_PROMPT', sessionId, promptId, selection: label }), { promptId });
+      return answerPrompt(sessionId, button, () => dispatch({ type: 'COMPLETE_PROMPT', sessionId, promptId, selection: label }), { promptId, instance: (getSessionForRows(sessionId)?.timeline.find((e: any) => e.kind === 'prompt' && e.prompt.promptId === promptId) as any)?.prompt?.instance });
     },
     [sessionId, dispatch],
   );

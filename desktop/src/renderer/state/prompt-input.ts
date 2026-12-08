@@ -93,7 +93,13 @@ export async function sendPromptInput(sessionId: string, button: PromptButton): 
       if (lock === 'held') Promise.resolve().then(() => session.menuLock(sessionId, LOCK_HOLDER, 'release')).catch(() => {});
     }
   }
+  // Destin, watching deck W-13: full parity. A numbered answer takes the same one-at-a-time lock as the verified ones, held a moment past the digit, so this window and a paired device answering at once cannot send two digits.
+  // (A bridge with no menu lock sends at once, as before it existed.)
+  const digitLock = session.menuLock ? await acquireMenuLock(session, sessionId) : 'unlocked';
+  if (digitLock === 'busy') return { ok: false, reason: 'busy', typed: false };
   session.sendInput(sessionId, button.input);
+  // benign: the lease frees the lock on the host by itself if this release is lost
+  if (digitLock === 'held') setTimeout(() => { Promise.resolve(session.menuLock?.(sessionId, LOCK_HOLDER, 'release')).catch(() => {}); }, 400);
   if (button.submitInput) {
     const submit = button.submitInput;
     setTimeout(() => session.sendInput(sessionId, submit), PROMPT_SUBMIT_DELAY_MS);
@@ -109,15 +115,16 @@ export async function sendPromptInput(sessionId: string, button: PromptButton): 
  * never received — so it completes only on success, and the result goes back
  * to the card, which shows why it did not.
  */
-export function answerPrompt(sessionId: string, button: PromptButton, complete: () => void, card?: { promptId: string }): Promise<PromptAnswerResult> | undefined {
+const session0 = (): { menuLock?: unknown } | undefined => (window as any).claude?.session;
+export function answerPrompt(sessionId: string, button: PromptButton, complete: () => void, card?: { promptId: string; instance?: string }): Promise<PromptAnswerResult> | undefined {
   // Destin, watching deck W-13: full parity. A chat another device runs has no terminal here: the pick goes to the running device, which does the typing against ITS card.
   if (card && getWatchState(sessionId)) {
-    return window.claude.session.promptAnswer(sessionId, { kind: 'card', promptId: card.promptId, label: button.label }).then((r): PromptAnswerResult => {
+    return window.claude.session.promptAnswer(sessionId, { kind: 'card', promptId: card.promptId, ...(card.instance ? { instance: card.instance } : {}), label: button.label }).then((r): PromptAnswerResult => {
       if (r.status === 'done') { complete(); return { ok: true }; }
       return { ok: false, reason: WATCH_REASON[r.reason] ?? 'unreachable', typed: false };
     }, (): PromptAnswerResult => ({ ok: false, reason: 'unreachable', typed: false }));
   }
-  if (button.pick) {
+  if (button.pick || (session0()?.menuLock)) {
     return sendPromptInput(sessionId, button).then((r) => { if (r.ok) complete(); return r; });
   }
   void sendPromptInput(sessionId, button);

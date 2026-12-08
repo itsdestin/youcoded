@@ -137,6 +137,8 @@ export class SessionRouter {
     if (!set) return;
     for (const d of set) this.send(d, K.no, { version, reason: 'not-hosted' } satisfies NoBody);
     this.#watchers.delete(version);
+    // Destin, watching deck W-13: full parity. The numbers sent for a chat belong to that chat's entry; once it moves or ends they are forgotten, so an old push can never be sent under a new entry.
+    this.#status.delete(version);
     for (const [k, u] of this.#uploads) if (u.version === version) this.dropUpload(k);
   }
 
@@ -164,7 +166,7 @@ export class SessionRouter {
     if (!this.#o.isMember(from)) { this.log('refused-non-member', { kind }); return true; }
     const body = parseBody(kind, f.body);
     if (kind === K.ask) await this.onAsk(from, body as AskBody);
-    else if (kind === K.stop) this.#watchers.get((body as StopBody).version)?.delete(from);
+    else if (kind === K.stop) { const set = this.#watchers.get((body as StopBody).version); set?.delete(from); if (set && set.size === 0) this.#status.delete((body as StopBody).version); }
     else if (kind === K.put) await this.onPut(from, body as PutBody);
     else await this.onCall(from, body as CallBody);
     return true;

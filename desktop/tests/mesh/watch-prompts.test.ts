@@ -37,39 +37,42 @@ function device(over: Partial<PromptAnswerDeps> = {}) {
   };
   return { a: new PromptAnswerer(deps), s, log };
 }
-const card = (promptId: string, buttons: any[]) => ({ promptId, title: 'Usage limit', buttons });
+const INST = 'a'.repeat(24);
+const card = (promptId: string, buttons: any[], instance = INST) => ({ promptId, instance, title: 'Usage limit', buttons });
+/** a device whose screen shows the card's options (a digit is only typed when the screen still shows the button) */
+function deviceWithOptions(over: Partial<PromptAnswerDeps> = {}) { const d = device(over); d.s.screen = '1. Wait\n2. Stop\n3. Same\n4. Other'; return d; }
 
 describe('answering a question card for another device', () => {
   it('types the digit of the button the card itself has, once', async () => {
-    const d = device(); d.s.prompts.set('p1', card('p1', [{ label: 'Wait', input: '1' }, { label: 'Stop', input: '2' }]));
-    expect(await d.a.answer('S', 'phone', { kind: 'card', promptId: 'p1', label: 'Stop' })).toEqual({ status: 'done' });
+    const d = deviceWithOptions(); d.s.prompts.set('p1', card('p1', [{ label: 'Wait', input: '1' }, { label: 'Stop', input: '2' }]));
+    expect(await d.a.answer('S', 'phone', { kind: 'card', instance: INST, promptId: 'p1', label: 'Stop' })).toEqual({ status: 'done' });
     expect(d.log.writes).toEqual(['2']);
   });
   it('a card that is gone, or already answered, is refused as already answered and nothing is typed', async () => {
-    const d = device();
-    expect(await d.a.answer('S', 'phone', { kind: 'card', promptId: 'gone', label: 'Wait' })).toMatchObject({ status: 'refused', reason: 'already-answered' });
+    const d = deviceWithOptions();
+    expect(await d.a.answer('S', 'phone', { kind: 'card', instance: INST, promptId: 'gone', label: 'Wait' })).toMatchObject({ status: 'refused', reason: 'already-answered' });
     d.s.prompts.set('p1', card('p1', [{ label: 'Wait', input: '1' }]));
-    expect(await d.a.answer('S', 'phone', { kind: 'card', promptId: 'p1', label: 'Wait' })).toEqual({ status: 'done' });
+    expect(await d.a.answer('S', 'phone', { kind: 'card', instance: INST, promptId: 'p1', label: 'Wait' })).toEqual({ status: 'done' });
     // the second device a moment later, while the card is still showing for it
-    expect(await d.a.answer('S', 'laptop', { kind: 'card', promptId: 'p1', label: 'Wait' })).toMatchObject({ status: 'refused', reason: 'already-answered' });
+    expect(await d.a.answer('S', 'laptop', { kind: 'card', instance: INST, promptId: 'p1', label: 'Wait' })).toMatchObject({ status: 'refused', reason: 'already-answered' });
     expect(d.log.writes).toEqual(['1']);
   });
   it('an old card id is never applied to a LATER card (a new card is a new id)', async () => {
-    const d = device(); d.s.prompts.set('p2', card('p2', [{ label: 'Wait', input: '1' }]));
-    expect(await d.a.answer('S', 'phone', { kind: 'card', promptId: 'p1', label: 'Wait' })).toMatchObject({ reason: 'already-answered' });
+    const d = deviceWithOptions(); d.s.prompts.set('p2', card('p2', [{ label: 'Wait', input: '1' }]));
+    expect(await d.a.answer('S', 'phone', { kind: 'card', instance: INST, promptId: 'p1', label: 'Wait' })).toMatchObject({ reason: 'already-answered' });
     expect(d.log.writes).toEqual([]);
   });
   it('a button the card does not have is refused (by its words), and an ambiguous word with no place is refused', async () => {
-    const d = device(); d.s.prompts.set('p1', card('p1', [{ label: 'Same', input: '1' }, { label: 'Same', input: '2' }]));
-    expect(await d.a.answer('S', 'phone', { kind: 'card', promptId: 'p1', label: 'Other' })).toMatchObject({ reason: 'bad-choice' });
-    expect(await d.a.answer('S', 'phone', { kind: 'card', promptId: 'p1', label: 'Same' })).toMatchObject({ reason: 'bad-choice' });
-    expect(await d.a.answer('S', 'phone', { kind: 'card', promptId: 'p1', index: 1, label: 'Same' })).toEqual({ status: 'done' });
+    const d = deviceWithOptions(); d.s.prompts.set('p1', card('p1', [{ label: 'Same', input: '1' }, { label: 'Same', input: '2' }]));
+    expect(await d.a.answer('S', 'phone', { kind: 'card', instance: INST, promptId: 'p1', label: 'Other' })).toMatchObject({ reason: 'bad-choice' });
+    expect(await d.a.answer('S', 'phone', { kind: 'card', instance: INST, promptId: 'p1', label: 'Same' })).toMatchObject({ reason: 'bad-choice' });
+    expect(await d.a.answer('S', 'phone', { kind: 'card', instance: INST, promptId: 'p1', index: 1, label: 'Same' })).toEqual({ status: 'done' });
     expect(d.log.writes).toEqual(['2']);
   });
   it('a refusal that typed nothing leaves the card answerable; a second try can still win', async () => {
-    const d = device(); d.s.prompts.set('p1', card('p1', [{ label: 'Wait', input: '1' }]));
-    expect(await d.a.answer('S', 'phone', { kind: 'card', promptId: 'p1', label: 'nope' })).toMatchObject({ reason: 'bad-choice' });
-    expect(await d.a.answer('S', 'phone', { kind: 'card', promptId: 'p1', label: 'Wait' })).toEqual({ status: 'done' });
+    const d = deviceWithOptions(); d.s.prompts.set('p1', card('p1', [{ label: 'Wait', input: '1' }]));
+    expect(await d.a.answer('S', 'phone', { kind: 'card', instance: INST, promptId: 'p1', label: 'nope' })).toMatchObject({ reason: 'bad-choice' });
+    expect(await d.a.answer('S', 'phone', { kind: 'card', instance: INST, promptId: 'p1', label: 'Wait' })).toEqual({ status: 'done' });
   });
   it('a card with no printed numbers is answered by the verified menu driver, one arrow at a time, and a busy lock is told so', async () => {
     const RULE = '─'.repeat(60);
@@ -81,12 +84,12 @@ describe('answering a question card for another device', () => {
     // Claude Code: the arrow moves the cursor, Enter takes the highlighted row and the menu leaves
     const cc: ReturnType<typeof device> = device({ write: (_sid, w) => { cc.log.writes.push(w); if (w === '\u001b[B') cc.s.screen = trust(1); else if (w === '\r') cc.s.screen = ''; return true; } });
     cc.s.screen = trust(0); cc.s.prompts.set('p9', card('p9', buttons));
-    expect(await cc.a.answer('S', 'phone', { kind: 'card', promptId: 'p9', label: 'Yes, I trust this folder' })).toEqual({ status: 'done' });
+    expect(await cc.a.answer('S', 'phone', { kind: 'card', instance: INST, promptId: 'p9', label: 'Yes, I trust this folder' })).toEqual({ status: 'done' });
     expect(cc.log.writes).toEqual(['\u001b[B', '\r']);
     // another device is answering this session's menu right now
     const lock = new MenuAnswerLock(() => 0); lock.acquire('S', 'other-device');
     const held = device({ lock }); held.s.screen = trust(0); held.s.prompts.set('p9', card('p9', buttons));
-    expect(await held.a.answer('S', 'phone', { kind: 'card', promptId: 'p9', label: 'Yes, I trust this folder' })).toMatchObject({ status: 'refused', reason: 'busy' });
+    expect(await held.a.answer('S', 'phone', { kind: 'card', instance: INST, promptId: 'p9', label: 'Yes, I trust this folder' })).toMatchObject({ status: 'refused', reason: 'busy' });
     expect(held.log.writes).toEqual([]);
   });
 });
@@ -146,16 +149,47 @@ describe('answering a question (AskUserQuestion) for another device', () => {
   });
 });
 
+describe('a card is tied to ONE showing of it (instance token)', () => {
+  const btn = [{ label: 'Wait', input: '1' }, { label: 'Stop', input: '2' }];
+  it('a later card that looks the same (same id, new instance) is answerable, not "already answered"', async () => {
+    const d = deviceWithOptions(); d.s.prompts.set('menu_x', card('menu_x', btn, 'a'.repeat(24)));
+    expect(await d.a.answer('S', 'phone', { kind: 'card', promptId: 'menu_x', instance: 'a'.repeat(24), label: 'Wait' })).toEqual({ status: 'done' });
+    d.s.screen = '1. Wait\n2. Stop'; d.s.prompts.set('menu_x', card('menu_x', btn, 'b'.repeat(24)));   // the next card, identical words
+    expect(await d.a.answer('S', 'phone', { kind: 'card', promptId: 'menu_x', instance: 'b'.repeat(24), label: 'Stop' })).toEqual({ status: 'done' });
+    expect(d.log.writes).toEqual(['1', '2']);
+  });
+  it('a watcher still showing the FIRST card (answered by the host\'s own window) cannot answer the NEXT identical-looking one', async () => {
+    const d = deviceWithOptions();
+    // the host's own window answered card A (it claims nothing); card B, same words, is now open
+    d.s.prompts.set('menu_x', card('menu_x', btn, 'b'.repeat(24)));
+    expect(await d.a.answer('S', 'phone', { kind: 'card', promptId: 'menu_x', instance: 'a'.repeat(24), label: 'Stop' })).toMatchObject({ status: 'refused', reason: 'already-answered' });
+    expect(await d.a.answer('S', 'phone', { kind: 'card', promptId: 'menu_x', label: 'Stop' })).toMatchObject({ reason: 'already-answered' });   // no token at all
+    expect(d.log.writes).toEqual([]);
+  });
+  it('two answers at once (the window\'s own digit and a watcher\'s) cannot send two digits: the second is told busy', async () => {
+    const d = deviceWithOptions(); d.s.prompts.set('menu_x', card('menu_x', btn));
+    const lock = new MenuAnswerLock(() => d.s.t); lock.acquire('S', 'window-own');   // the window's own digit holds the lock
+    const held = deviceWithOptions({ lock }); held.s.prompts = d.s.prompts;
+    expect(await held.a.answer('S', 'phone', { kind: 'card', promptId: 'menu_x', instance: INST, label: 'Wait' })).toMatchObject({ reason: 'busy' });
+    expect(held.log.writes).toEqual([]);
+  });
+  it('a digit is not typed when the screen no longer shows the button', async () => {
+    const d = device(); d.s.screen = 'something else entirely'; d.s.prompts.set('menu_x', card('menu_x', btn));
+    expect(await d.a.answer('S', 'phone', { kind: 'card', promptId: 'menu_x', instance: INST, label: 'Wait' })).toMatchObject({ reason: 'menu-changed' });
+    expect(d.log.writes).toEqual([]);
+  });
+});
+
 describe('the closed calls for prompts (policy)', () => {
   const ok = (p: unknown) => checkPeerCall('prompt:answer', p);
   it('accepts exactly the three shapes and rebuilds them', () => {
-    expect(ok({ request: { kind: 'card', promptId: 'p1', label: 'Wait' } })).toEqual({ ok: true, payload: { request: { kind: 'card', promptId: 'p1', label: 'Wait' } } });
+    expect(ok({ request: { kind: 'card', instance: INST, promptId: 'p1', label: 'Wait' } })).toEqual({ ok: true, payload: { request: { kind: 'card', instance: INST, promptId: 'p1', label: 'Wait' } } });
     expect(ok({ request: { kind: 'plan', requestId: RID, signature: 's', answer: { kind: 'feedback', text: 'try again' } } })).toMatchObject({ ok: true });
     expect(ok({ request: { kind: 'question', requestId: RID, reply: { kind: 'deny' } } })).toMatchObject({ ok: true });
   });
   it.each([
-    ['an extra key', { request: { kind: 'card', promptId: 'p1', label: 'x', sessionId: 'victim' } }],
-    ['a session id beside the request', { sessionId: 'victim', request: { kind: 'card', promptId: 'p1', label: 'x' } }],
+    ['an extra key', { request: { kind: 'card', instance: INST, promptId: 'p1', label: 'x', sessionId: 'victim' } }],
+    ['a session id beside the request', { sessionId: 'victim', request: { kind: 'card', instance: INST, promptId: 'p1', label: 'x' } }],
     ['control characters in feedback', { request: { kind: 'plan', requestId: RID, signature: 's', answer: { kind: 'feedback', text: 'a\u001b[Zb' } } }],
     ['a plan number past 9', { request: { kind: 'plan', requestId: RID, signature: 's', answer: { kind: 'choice', number: 10, label: 'x' } } }],
     ['a request id that is not an id', { request: { kind: 'question', requestId: 'x', reply: { kind: 'deny' } } }],
@@ -175,7 +209,7 @@ async function world() {
   const w = await watchWorld(['host', 'watcher']);
   const host = w.devs.host; const watcher = w.devs.watcher;
   host.chat.hosted.set(V, 'claim-1');
-  const d = device(); d.s.prompts.set('p1', card('p1', [{ label: 'Wait', input: '1' }]));
+  const d = deviceWithOptions(); d.s.prompts.set('p1', card('p1', [{ label: 'Wait', input: '1' }]));
   const appCalls: Array<{ channel: string; payload: any }> = [];
   const app: MeshHostApp = {
     sessionIdForChat: () => HOST_SESSION, chatIdForSession: () => 'claude-code:c', open: async () => ({ ok: true }),
@@ -199,10 +233,10 @@ async function world() {
 describe('from a watching window, over the real link', () => {
   it('a card pick reaches the running device with ITS session id, types once, and the second try is "already answered"', async () => {
     const x = await world();
-    expect(await x.rc.promptAnswer(HOST_SESSION, { kind: 'card', promptId: 'p1', label: 'Wait' })).toEqual({ status: 'done' });
+    expect(await x.rc.promptAnswer(HOST_SESSION, { kind: 'card', instance: INST, promptId: 'p1', label: 'Wait' })).toEqual({ status: 'done' });
     expect(x.appCalls[0].payload.sessionId).toBe(HOST_SESSION);
     expect(x.d.log.writes).toEqual(['1']);
-    expect(await x.rc.promptAnswer(HOST_SESSION, { kind: 'card', promptId: 'p1', label: 'Wait' })).toMatchObject({ status: 'refused', reason: 'already-answered' });
+    expect(await x.rc.promptAnswer(HOST_SESSION, { kind: 'card', instance: INST, promptId: 'p1', label: 'Wait' })).toMatchObject({ status: 'refused', reason: 'already-answered' });
     expect(x.d.log.writes).toEqual(['1']);
   });
   it('a shape the closed list does not know never reaches the running device', async () => {
@@ -213,7 +247,7 @@ describe('from a watching window, over the real link', () => {
   });
   it('a chat the window is not watching is refused by name', async () => {
     const x = await world();
-    expect(await x.rc.promptAnswer('other', { kind: 'card', promptId: 'p1', label: 'Wait' })).toMatchObject({ status: 'refused', reason: 'menu-gone' });
+    expect(await x.rc.promptAnswer('other', { kind: 'card', instance: INST, promptId: 'p1', label: 'Wait' })).toMatchObject({ status: 'refused', reason: 'menu-gone' });
   });
 });
 
