@@ -3,9 +3,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatMover, GROUP_MOVE, type MoveRefusal, type MoveTargetPort } from '../../src/main/mesh/move-chat';
 
-/** The fields every request carries besides its role (nothing seen, made now, no provider). */
-const FULL = () => ({ from: '-', at: Date.now(), prov: '-', ref: '-' });
 const A = 'aa'.repeat(16); const B = 'bb'.repeat(16); const C = 'cc'.repeat(16);
+/** The fields every request carries besides its role (the device that runs the chat in this world, made now, no provider). */
+const FULL = () => ({ from: A, at: Date.now(), prov: '-', ref: '-' });
 const CHAT = 'claude-code:abc';
 
 class World {
@@ -266,15 +266,13 @@ describe('moving a chat safely: the hold comes first, holds have owners, a slow 
     expect(await settle(a.move(B, CHAT))).toMatchObject({ ok: false, reason: 'message-waiting' });
     expect(w.host).toBe(A); expect(a.sendHeld(CHAT)).toBeNull();
   });
-  it('M1: two askers hold the same chat; one letting go (or failing) does not drop the other\'s hold', async () => {
+  it('M1: a second asker is refused busy while another move holds the chat, and the hold goes when its own asker lets go', async () => {
     const w = new World(); w.host = C; const x = w.add(A); const y = w.add(B); const c = w.add(C); w.runs.add(C);
-    const ppx = x.prepare(CHAT, B, false); const ppy = y.prepare(CHAT, A, false);
-    await vi.advanceTimersByTimeAsync(100);
-    const px = await ppx; const py = await ppy;
+    const ppx = x.prepare(CHAT, B, false); await vi.advanceTimersByTimeAsync(100); const px = await ppx;
+    const ppy = y.prepare(CHAT, A, false); await vi.advanceTimersByTimeAsync(100); const py = await ppy;
+    expect(py.refused).toMatchObject({ ok: false, reason: 'busy' }); expect(py.held).toBeNull();
     expect(c.sendHeld(CHAT)).not.toBeNull();
     x.letGo(CHAT, px.held); await vi.advanceTimersByTimeAsync(100);
-    expect(c.sendHeld(CHAT)).not.toBeNull();            // y still relies on it
-    y.letGo(CHAT, py.held); await vi.advanceTimersByTimeAsync(100);
     expect(c.sendHeld(CHAT)).toBeNull();
   });
   it('M1: a move and a hand-over on one chat keep separate holds', () => {

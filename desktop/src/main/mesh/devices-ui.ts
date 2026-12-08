@@ -267,7 +267,8 @@ export class MeshDevicesUi {
     const idPart = chatId.slice(chatId.indexOf(':') + 1);
     // WHY the device the chat runs on is asked first (Destin, move follow-ups): a reply being written there must not be cut. An OFF device cannot answer, so the existing "device is off" flow is unchanged.
     const hold = await svc.holdForContinue(chatId, false);
-    if (hold.refused && !hold.refused.ok && (hold.refused.reason === 'reply-running' || hold.refused.reason === 'message-waiting')) return fail(hold.refused.reason);
+    // WHY every refusal (not only the two reasons the screen knows): an unreadable control log answers `error`, and carrying on to take over the chat then would skip the check that the device it runs on is not mid-reply
+    if (hold.refused && !hold.refused.ok) return fail(hold.refused.reason === 'reply-running' || hold.refused.reason === 'message-waiting' ? hold.refused.reason : 'error');
     try { await svc.takeOver(chatId, { reason: 'host-offline', knowing: true }); } catch (e) {
       svc.releaseContinue(chatId, hold.held);
       const m = e instanceof Error ? e.message : '';

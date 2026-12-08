@@ -30,58 +30,117 @@ export interface HandOverDeps {
   /** The move is done: the chat no longer runs here (its per-chat facts on this device go). */
   moved?(chat: string): Promise<void>;
   log?: (event: string) => void;
+  /** Timer for the retry of an end that failed (the service's clock; tests pass a fake). */
+  setTimeout?(fn: () => void, ms: number): { cancel(): void };
 }
 interface Note { v: 1; chat: string; to: string }
+/** WHY a second kind of file: the note above is deleted once the session ended, but this device must go on remembering "I handed chat X to device Y" until its OWN copy of the control log shows the new host (see `handedTo`). */
+interface Handed { v: 1; chat: string; to: string }
+const handedFile = (d: HandOverDeps, chat: string): string => path.join(d.dir, `handed-${createHash('sha256').update(chat).digest('hex').slice(0, 40)}.json`);
+/** How long to wait before trying again to end a session that would not end: 1 s, doubling, never more than 10 s (the hold on messages is renewed at every try, and it lasts 30 s). */
+const RETRY_FIRST_MS = 1000; const RETRY_MAX_MS = 10_000;
 const file = (d: HandOverDeps, chat: string): string => path.join(d.dir, `${createHash('sha256').update(chat).digest('hex').slice(0, 40)}.json`);
 
 export class HandOver {
   readonly #d: HandOverDeps;
   readonly #running = new Set<string>();
+  /** chat -> the device it was handed to, until this device's log shows a new host. Memory mirrors the `handed-*.json` files. */
+  readonly #handed = new Map<string, string>();
+  readonly #retries = new Map<string, { cancel(): void }>();
+  #closed = false;
   constructor(d: HandOverDeps) { this.#d = d; }
 
-  /** The control log says `chat` now runs on `to` (hex). Safe to call again for the same chat. */
-  async learned(chat: string, to: string): Promise<void> {
+  /** Did this device hand `chat` to another device, with its own log not yet showing the new host? Synchronous: on-demand start asks it before bringing a session up. */
+  handedTo(chat: string): string | null { return this.#handed.get(chat) ?? null; }
+  /** This device's log shows another host (or this device took the chat back on purpose): the memory is no longer needed. */
+  async forgetHanded(chat: string): Promise<void> {
+    if (!this.#handed.delete(chat)) return;
+    await fs.promises.rm(handedFile(this.#d, chat), { force: true });
+  }
+  /** The mesh stops: no more retries. (A note still on disk is finished at the next start.) */
+  close(): void { this.#closed = true; for (const t of this.#retries.values()) t.cancel(); this.#retries.clear(); }
+
+  /** The control log says `chat` now runs on `to` (hex). Safe to call again for the same chat. `record`: this device itself saw the move happen (its own log copy may not name the new host yet), so it remembers the move. */
+  async learned(chat: string, to: string, o: { record?: boolean } = {}): Promise<void> {
     if (this.#running.has(chat)) return;
     this.#running.add(chat);
+    let done = false;
     try {
       await ensureDir(this.#d.dir);
+      if (o.record) {
+        // WHY memory first, then the file: the next on-demand start may come before the file is written
+        this.#handed.set(chat, to);
+        await writeFileDurable(handedFile(this.#d, chat), Buffer.from(JSON.stringify({ v: 1, chat, to } satisfies Handed)));
+      }
       await writeFileDurable(file(this.#d, chat), Buffer.from(JSON.stringify({ v: 1, chat, to } satisfies Note)));
-      await this.finish(chat, to);
+      done = await this.finish(chat, to);
     } finally { this.#running.delete(chat); }
+    if (!done) this.retryLater(chat, to, 0);
   }
 
-  /** Steps 2 to 5 for one written note. */
-  private async finish(chat: string, to: string): Promise<void> {
+  /** Steps 2 to 5 for one written note. True when the session is gone (or never was) and the hold was let go; false when it could not be ended: the hold is KEPT and the caller tries again. */
+  private async finish(chat: string, to: string): Promise<boolean> {
     const app = this.#d.app();
     // WHY the hold comes first, even before looking for a session: a session may be about to appear (a start in flight), and nothing new may reach it once the move is known
     this.#d.hold(chat, to);
+    let ended = false;
     try {
       // a start that is still running is waited for: it ends itself if the log no longer names this device, and if not, it is ended here
       await startInFlight(chat)?.then(() => undefined, () => undefined /* benign: a failed start leaves no session; the check below sees that */);
       if (app?.hasSession(chat)) {
-        const { windowId } = await app.endSession(chat);
+        let windowId: number | null;
+        try { ({ windowId } = await app.endSession(chat)); }
+        catch { this.#d.log?.('handover-end-failed'); return false; /* WHY the hold stays: the old session still runs, and a chat must never keep taking messages on the device it left. The note stays too; a retry (and the next start) ends it. */ }
         // a window that cannot reach the other device now still has the chat (its copy is simply closed); the person opens it from the list. The note is deleted either way: the session HAS ended.
         // The window that made the move opens the other device's copy itself.
         if (!this.#d.initiated(chat) && !(await this.#d.openWatch(chat, windowId))) this.#d.log?.('handover-open-failed');
       }
       await fs.promises.rm(file(this.#d, chat), { force: true });
       await this.#d.moved?.(chat);
+      ended = true;
+      return true;
     } finally {
       // WHY the hold is let go only once the session is gone (or there never was one): until then a message could still reach it
-      this.#d.release(chat);
+      if (ended) this.#d.release(chat);
     }
   }
 
-  /** At start: finish every note a kill left behind. */
+  /** Try to end a session that would not end, again and again (slower each time, never slower than 10 s) while the app runs. WHY not only at the next start: the chat would keep running on two devices until then. */
+  private retryLater(chat: string, to: string, n: number): void {
+    if (this.#closed || this.#retries.has(chat)) return;
+    const wait = Math.min(RETRY_FIRST_MS * 2 ** n, RETRY_MAX_MS);
+    const set = this.#d.setTimeout ?? ((fn: () => void, ms: number) => { const t = setTimeout(fn, ms); t.unref?.(); return { cancel: () => clearTimeout(t) }; });
+    this.#retries.set(chat, set(() => {
+      this.#retries.delete(chat);
+      if (this.#closed) return;
+      if (this.#running.has(chat)) { this.retryLater(chat, to, n); return; }
+      this.#running.add(chat);
+      void this.finish(chat, to).then((ok) => { if (!ok) this.retryLater(chat, to, n + 1); }, () => { this.#d.log?.('handover-retry-failed'); this.retryLater(chat, to, n + 1); }).finally(() => { this.#running.delete(chat); });
+    }, wait));
+  }
+
+  /** At start: finish every note a kill left behind, and load what this device remembers having handed away. */
   async resume(): Promise<void> {
     let names: string[] = [];
     try { names = await fs.promises.readdir(this.#d.dir); } catch (e) { if ((e as { code?: string }).code !== 'ENOENT') throw e; }
     for (const n of names) {
+      if (/^handed-[0-9a-f]{40}\.json$/.test(n)) {
+        const raw = await readFileIfExists(path.join(this.#d.dir, n));
+        try { const j = JSON.parse(raw?.toString('utf8') ?? 'null') as Handed | null; if (j && j.v === 1 && typeof j.chat === 'string' && typeof j.to === 'string') this.#handed.set(j.chat, j.to); } catch { this.#d.log?.('handover-note-damaged'); /* benign: a damaged memory is dropped; the log then decides */ await fs.promises.rm(path.join(this.#d.dir, n), { force: true }); }
+        continue;
+      }
       if (!/^[0-9a-f]{40}\.json$/.test(n)) continue;
       const raw = await readFileIfExists(path.join(this.#d.dir, n));
       let note: Note | null = null;
       try { const j = JSON.parse(raw?.toString('utf8') ?? 'null') as Note | null; if (j && j.v === 1 && typeof j.chat === 'string') note = j; } catch { this.#d.log?.('handover-note-damaged'); /* benign: a damaged note is dropped below; the next control-log change names the move again */ }
-      if (note) { if (!this.#running.has(note.chat)) { this.#running.add(note.chat); try { await this.finish(note.chat, note.to); } finally { this.#running.delete(note.chat); } } }
+      if (note) {
+        if (!this.#running.has(note.chat)) {
+          this.#running.add(note.chat);
+          let ok = false;
+          try { ok = await this.finish(note.chat, note.to); } finally { this.#running.delete(note.chat); }
+          if (!ok) this.retryLater(note.chat, note.to, 0);
+        }
+      }
       else await fs.promises.rm(path.join(this.#d.dir, n), { force: true });
     }
   }
@@ -96,7 +155,11 @@ export interface StartDeps {
   sessionIdOf(chat: string): string;
   /** Does the control log STILL name this device as running the chat? Read fresh. False when it cannot be read. */
   stillMine(chat: string): Promise<boolean>;
+  /** How long one start may take before it is given up (default 60 s). A test shortens it. */
+  limitMs?: number;
+  setTimeout?(fn: () => void, ms: number): { cancel(): void };
 }
+const START_LIMIT_MS = 60_000;
 const inflight = new Map<string, Promise<boolean>>();
 /** A start of this chat that is running right now (undefined: none). The hand-over waits for it. */
 const startInFlight = (chat: string): Promise<boolean> | undefined => inflight.get(chat);
@@ -117,9 +180,16 @@ export function ensureRunning(d: StartDeps, chat: string): Promise<boolean> {
     const ok = await app.startSession({ chat, ...f, sessionId: d.sessionIdOf(chat) });
     if (ok && !(await d.stillMine(chat))) { await app.endSession(chat); return false; }
     return ok;
-  })().finally(() => { inflight.delete(chat); });
-  inflight.set(chat, p);
-  return p;
+  })();
+  // WHY a time limit: a start that never settles (facts that never arrive) would otherwise wedge every later open and send of the chat, and the hand-over too. After the limit the entry is dropped and the start is reported failed;
+  // if the start finishes LATER, the check above ends the session it made when the chat is no longer this device's.
+  const set = d.setTimeout ?? ((fn: () => void, ms: number) => { const t = setTimeout(fn, ms); t.unref?.(); return { cancel: () => clearTimeout(t) }; });
+  const guarded = new Promise<boolean>((resolve, reject) => {
+    const timer = set(() => { if (inflight.get(chat) === guarded) inflight.delete(chat); resolve(false); }, d.limitMs ?? START_LIMIT_MS);
+    p.then((v) => { timer.cancel(); resolve(v); }, (e) => { timer.cancel(); reject(e); });
+  }).finally(() => { if (inflight.get(chat) === guarded) inflight.delete(chat); });
+  inflight.set(chat, guarded);
+  return guarded;
 }
 
 /**

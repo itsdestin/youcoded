@@ -41,6 +41,18 @@ describe('a message sent while a chat is being moved away', () => {
   });
 });
 
+describe('the other queue actions while a chat is being moved away', () => {
+  it('clear, send-now and remove are refused like a new message, so the old session does nothing more', async () => {
+    bindMeshHost({ chatIdForSession: () => 'claude-code:c3' } as never);
+    setActiveMeshUi({ sendHeld: () => 'Laptop' } as never);
+    const { queueChannels } = await import('../../src/main/ipc/queue');
+    const h = queueChannels[0].handler as (p: unknown, c: unknown) => Promise<any>;
+    for (const action of [{ kind: 'clear' }, { kind: 'send-now', itemId: 'i1' }, { kind: 'remove', itemId: 'i1' }]) {
+      expect(await h({ sessionId: 's3', action }, {})).toMatchObject({ status: 'rejected', retryable: true, heldFor: 'Laptop' });
+    }
+  });
+});
+
 describe('/fast and /effort of a watched chat', () => {
   it('are a closed pair: one setting, one of its fixed values, nothing else', () => {
     expect(checkPeerCall('mode:set', { setting: 'fast', value: 'on' })).toEqual({ ok: true, payload: { setting: 'fast', value: 'on' } });

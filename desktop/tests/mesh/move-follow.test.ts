@@ -71,9 +71,10 @@ describe('a device whose chat moved to another device stops running it', () => {
     await h.learned(CHAT, 'bb'.repeat(16));
     expect(st.ended).toBe(1);
   });
-  it('killed between learning and ending the session: the next start finishes it', async () => {
+  it('killed after the end failed: the note is kept and the next start finishes it', async () => {
     const dir = tmp('handover-'); const first = app({ endFails: true });
-    await expect(handOver(dir, first.a).h.learned(CHAT, 'bb'.repeat(16))).rejects.toThrow('killed');
+    const firstRun = handOver(dir, first.a).h;
+    await firstRun.learned(CHAT, 'bb'.repeat(16)); firstRun.close();
     expect(fs.readdirSync(dir)).toHaveLength(1);               // the note survived the kill
     // a new run of the app: its session is still around (or restored), and the note is finished
     const opens: Array<[string, number | null]> = [];

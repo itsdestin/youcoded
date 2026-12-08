@@ -49,6 +49,11 @@ describe('Continue here while the other device is on (a reply must not be cut)',
     expect(await t.ui.continueHere({ version: 'ab12' })).toEqual({ ok: false, failure: { reason: 'reply-running' } });
     expect(t.takeOver).not.toHaveBeenCalled();
   });
+  it('is refused (error) when the device that runs the chat could not be asked, and nothing is taken over', async () => {
+    const t = withHold({ refused: { ok: false, reason: 'error', notes: [] }, notes: [], held: null });
+    expect(await t.ui.continueHere({ version: 'ab12' })).toEqual({ ok: false, failure: { reason: 'error' } });
+    expect(t.takeOver).not.toHaveBeenCalled();
+  });
   it('goes ahead when that device is not writing one', async () => {
     const t = withHold({ refused: null, notes: [], held: 'cc'.repeat(16) });
     expect(await t.ui.continueHere({ version: 'ab12' })).toMatchObject({ ok: true });

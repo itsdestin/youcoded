@@ -85,6 +85,8 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
         const req = payload as { kind?: string; command?: string; args?: string };
         // Destin, watching deck W-13: full parity. A model asked for from another device is checked against what THIS device offers; a name it does not have is refused by name, never passed to Claude Code to guess at.
         if (req.kind === 'command' && req.command === 'model' && !(await hostHasClaudeModel(s.app, peer, s.sessionId, req.args))) throw Object.assign(new Error('model-not-available'), { refusal: 'model-not-available' });
+        // WHY the same @-mention check as the queue and the assistant send: typed text reaches the chat's own terminal, where an @file is read by this device, so a watching device may only name files this chat may read
+        if (req.kind === 'send-text') { const t = (payload as { text?: unknown }).text; if (typeof t === 'string') await requireMentionsAllowed([t], s.app.projectDir?.(s.sessionId), s.app.attachmentRoots?.(s.sessionId) ?? [], s.app.attachmentDenied); }
         const out = await s.app.call(peer, channel, { sessionId: s.sessionId, request: payload });
         // /clear: the chat gets a NEW conversation here; tell the watcher which one, so it moves there and never types into the old one
         if (req.kind === 'command' && req.command === 'clear' && clearAccepted(out)) return { ...(out as object), follow: await followAfterClear(d, s.app, s.sessionId, d.chatOfVersion(version)) };

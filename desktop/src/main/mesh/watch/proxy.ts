@@ -59,6 +59,8 @@ export interface ProxyListener {
 }
 
 let callSeq = 0;
+/** Added to a /clear call's wait: longer than the host's own 20 s wait for the new conversation. */
+const CLEAR_EXTRA_WAIT_MS = 20_000;
 const newCallId = (): string => `c${Date.now().toString(36)}-${(++callSeq).toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
 /** One per device. Owns every proxy and receives the watching frames. */
@@ -283,6 +285,12 @@ export class SessionProxy {
       this.#calls.set(callId, { resolve, timer });
     });
   }
+  /** WHY /clear waits longer: the host itself waits up to 20 s for the chat's new conversation (host-port.ts followAfterClear). A watcher that gave up sooner would show a slow clear as failed when it worked. */
+  #waitFor(channel: string, payload: unknown): number {
+    const p = payload as { kind?: string; command?: string; action?: { kind?: string } } | null;
+    const clear = channel === 'native:clear' || (channel === 'session:claude-control' && p?.kind === 'command' && p.command === 'clear') || (channel === 'session:queue-action' && p?.action?.kind === 'clear');
+    return (this.#o.callTimeoutMs ?? 8000) + (clear ? CLEAR_EXTRA_WAIT_MS : 0);
+  }
   #call(channel: string, payload: unknown): Promise<SendResult> {
     if (this.#state !== 'live' || this.#hostEntry === null || this.#bootId === null) {
       return Promise.resolve({ state: 'not-sent', reason: this.#state === 'live' ? 'no-host' : this.#state, keepText: true });
@@ -301,7 +309,7 @@ export class SessionProxy {
         if (this.#timedOut.size > 200) this.#timedOut.delete(this.#timedOut.values().next().value as string);
         // no answer: the box keeps the text. The host may still have taken it; a late result clears the box (onLateConfirm).
         resolve({ state: 'not-sent', reason: 'no-answer', keepText: true, callId });
-      }, this.#o.callTimeoutMs ?? 8000);
+      }, this.#waitFor(channel, payload));
       this.#calls.set(callId, { resolve, timer });
     });
   }

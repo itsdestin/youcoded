@@ -466,7 +466,7 @@ export class MeshService {
     this.#planTimer?.cancel();
     this.#headsTimer?.cancel();
     // the feed stops first: a copy of a chat file in flight finishes before the store closes
-    this.#unsubPublish?.(); this.#unsubStatus?.(); this.#watching?.stop();
+    this.#unsubPublish?.(); this.#unsubStatus?.(); this.#watching?.stop(); this.#handOver?.close();
     await this.#feed?.stop().catch((cause) => reportFailure({ what: 'stop copying chat files when the mesh stops', cause, where: 'mesh.service' }));
     this.#rep?.stop();
     await this.#repStore?.close().catch((cause) => reportFailure({ what: 'close the chat store when the mesh stops', cause, where: 'mesh.service' }));
@@ -919,6 +919,7 @@ export class MeshService {
     const before = this.#hostEntries.get(chat) ?? null;
     this.#hostEntries.set(chat, mine);
     // this device stopped being the chat's host: the devices watching it are told ("not hosted") and drop it
+    if (host && host !== toHex(this.id.deviceId)) this.bg('forget a hand-over the log now shows', this.#handOver?.forgetHanded(chat) ?? Promise.resolve());
     if (before && !mine) { const v = this.#feed?.versionOf(chat); if (v) this.#watching?.router.chatMoved(v); if (host) this.bg('end the session of a chat that moved to another device', this.#handOver?.learned(chat, host) ?? Promise.resolve()); }
   }
   private async loadSettings(): Promise<void> {
@@ -996,6 +997,8 @@ export class MeshService {
   /** Make THIS device the chat's host ("Continue here" when the host is offline, the chip when it is on). Returns the takeover entry's id; throws by name: no-such-chat, checking, already-host, and (design 2.7) chat-body-on-no-device-that-is-on. The lines must be on this device first: If this device let them go and no device that holds them is reachable it refuses by name (design 2.7); a device never hosts a chat it cannot read. */
   async takeOver(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean }): Promise<string> {
     const entry = await this.takeOverEntry(chat, o);
+    // WHY: this device took the chat BACK on purpose, so "I handed it away" no longer holds
+    await this.#handOver?.forgetHanded(chat);
     // WHY here and not only from the control-change callback: "Continue here" is done when the chat is resumable, so the caller gets the answer after the file is placed (a kill before it is finished again at the next start)
     await this.onControlChanged(chat);
     return entry;
@@ -1069,7 +1072,8 @@ export class MeshService {
       hostOf: async (chat) => { const d = await this.hostChange.decision(chat); const h = d.versions[d.main]?.host; return typeof h === 'string' ? h : null; },
       nameOf: (h) => this.roster.activeDevices().find((d) => toHex(d.deviceId) === h)?.name ?? null,
       // WHY the session ends here when the target says yes, and not only when the control log arrives (H1): the old session must be gone whatever the window does next
-      onMoved: async (chat, target) => { await this.#handOver?.learned(chat, target); },
+      // WHY `record`: this device's own log copy may still name it as the host for a while; it remembers the move so a session is not brought back meanwhile (move-follow.ts handedTo)
+      onMoved: async (chat, target) => { await this.#handOver?.learned(chat, target, { record: true }); },
       port: {
         // WHY the same call "Continue here" makes, with the same named refusals: nothing about taking a chat over is decided anywhere else.
         takeOver: async (chat) => {
@@ -1109,7 +1113,7 @@ export class MeshService {
     this.#handOver = new HandOver({
       dir: path.join(this.dir, 'handover'), app: () => moveHost(),
       hold: (chat, to) => this.#mover?.holdSends(chat, 30_000, (this.roster.activeDevices().find((d) => toHex(d.deviceId) === to)?.name ?? undefined), 'handover'), release: (chat) => this.#mover?.releaseHold(chat, 'handover'),
-      initiated: (chat) => this.#initiated.has(chat),
+      initiated: (chat) => this.#initiated.has(chat), setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms),
       // WHY the record goes when the chat moves away: it describes a chat THIS device runs; a leftover would hand a stale provider to a later move back
       moved: async (chat) => { this.#providerNoted.delete(chat); await this.#providers.clear(chat); }, log: (e) => this.o.log(e, {}),
       // the window that showed the chat now watches it on its new device: the same open-to-watch path the menu uses
@@ -1144,7 +1148,8 @@ export class MeshService {
     return ensureRunning({
       app: () => moveHost(),
       factsOf: async (c) => { const row = (await this.chats()).find((r) => r.chatId === c); return row ? { cwd: row.project, runtime: row.runtime, model: row.model, provider: await this.#providers.get(c) } : null; },
-      stillMine: async (c) => { try { const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
+      // WHY a chat this device handed away is not "mine" even while its own log copy still says so: the session would come back right after the hand-over
+      stillMine: async (c) => { if (this.#handOver?.handedTo(c)) return false; try { const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
       // WHY the fresh id when the transcript was placed BESIDE an older file: that is the file the app resumes (become-host.ts `beside`)
       sessionIdOf: (c) => { const st = this.hostStatus(c); return st && 'beside' in st && st.beside ? st.beside.sessionId : c.slice(c.indexOf(':') + 1); },
     }, chat);
@@ -1164,8 +1169,10 @@ export class MeshService {
     // WHY one short try for a check: the popup waits on it, and "no answer" there only means the popup says nothing about the other device; the real move asks three times
     // WHY `initiated`: this device's own window ends its copy and opens the other device's itself (MoveChat.tsx); the hand-over must not do it a second time.
     if (!check) this.#initiated.add(chat);
-    try { return await this.#mover.move(deviceHex, chat, check, check ? { tries: 1, waitMs: 4000 } : {}); }
-    finally { if (!check) this.#clock.setTimeout(() => { this.#initiated.delete(chat); }, 60_000); }
+    // WHY the mark is dropped at once when the move did not happen: a late hand-over (a slow target committing after all) must then open the other device's copy itself; it stays 60 s only after a move that worked
+    let moved = false;
+    try { const r = await this.#mover.move(deviceHex, chat, check, check ? { tries: 1, waitMs: 4000 } : {}); moved = r.ok; return r; }
+    finally { if (!check) { if (moved) this.#clock.setTimeout(() => { this.#initiated.delete(chat); }, 60_000); else this.#initiated.delete(chat); } }
   }
   /** Is this project folder of this device shared with the other devices (project files)? Only a folder that was registered is. */
   projectShared(folder: string | null): boolean { return !!folder && this.#sharedFolders.has(folder); }
