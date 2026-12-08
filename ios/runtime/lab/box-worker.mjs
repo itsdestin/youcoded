@@ -1,0 +1,85 @@
+// lab/box-worker.mjs — the background thread of lab/box.html: a Linux computer inside the page, and Claude Code in it.
+//
+// WHY (card #89): an iPhone app may not start programs, but code run by the phone's own web engine is allowed, and
+// that engine is fast. So the experiment is a whole small Linux computer running inside a hidden page ("unkernel":
+// Linux built for the web engine, with a translator for ordinary phone-chip programs), with Anthropic's unmodified
+// Claude Code installed in it. This file measures, on the phone: does it start, how long each step takes, and how
+// much memory is in use. The same steps ran on a computer first (desk/box-worker.mjs).
+//
+// The box's internet: a page cannot open a plain internet connection, so each one is handed to the app over a
+// WebSocket to the phone itself (YouCoded/LabRelay.swift has the wire format). Names are looked up by the app too.
+import { createKernel, checkSupport } from './uk/web.mjs';
+
+const say = (o) => self.postMessage(o);
+const q = new URLSearchParams(self.location.search);
+const port = q.get('relay'); const token = q.get('token');
+const t0 = performance.now();
+const secs = (t) => Math.round((performance.now() - t) / 100) / 10;
+let relayErrors = 0;
+
+const relay = {
+  connect(addr, ev) {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/`);
+    ws.binaryType = 'arraybuffer';
+    let open = false, closed = false, paused = false;
+    const early = []; const held = [];
+    const close = (err) => { if (closed) return; closed = true; if (err) relayErrors++; ev.onClose(err); };
+    // "ack" tells the app one piece reached the box, so it reads the next from the internet (LabRelay.swift: WHY "ack").
+    const deliver = (d) => { ev.onData(d); if (ws.readyState === 1) ws.send('ack'); };
+    ws.onopen = () => ws.send(`open ${token} ${addr.host} ${addr.port}`);
+    ws.onmessage = (m) => {
+      if (typeof m.data === 'string') {
+        if (m.data === 'open') { open = true; ev.onConnect(); for (const d of early) ws.send(d); early.length = 0; }
+        else if (m.data === 'end') { if (paused) held.push(null); else ev.onEnd(); }
+        else if (m.data.startsWith('error:')) close(new Error(m.data.slice(6)));
+        return;
+      }
+      const d = new Uint8Array(m.data);
+      if (paused) held.push(d); else deliver(d);
+    };
+    ws.onclose = () => close(null);
+    ws.onerror = () => close(new Error('the app\'s relay did not accept the connection'));
+    return {
+      write(d) { const c = d.slice(); if (open) ws.send(c); else early.push(c); },
+      end() { if (open && ws.readyState === 1) ws.send('end'); },
+      destroy() { closed = true; try { ws.close(); } catch { /* benign: already closed */ } },
+      pause() { paused = true; },
+      resume() {
+        paused = false;
+        while (held.length && !paused) { const d = held.shift(); if (d === null) ev.onEnd(); else deliver(d); }
+      },
+      get buffered() { return ws.bufferedAmount; },
+    };
+  },
+  async lookup(name) {
+    const r = await fetch('lookup?name=' + encodeURIComponent(name));
+    const found = r.ok ? await r.json() : [];
+    if (!found.length) throw Object.assign(new Error('not found'), { code: 'ENOTFOUND' });
+    return found;
+  },
+};
+
+try {
+  const support = await checkSupport();
+  say({ support: support.ok, problems: support.problems, isolated: self.crossOriginIsolated === true });
+  const vm = await createKernel({ distro: new URL('distro/alpine', self.location.href).href, net: relay, memoryMiB: Number(q.get('mem') || 1280) });
+  say({ kernelCreatedS: secs(t0) });
+  const run = async (label, cmd) => {
+    const t = performance.now();
+    try {
+      const r = await vm.exec('sh', ['-lc', cmd], { timeout: 900000 });
+      say({ label, s: secs(t), exit: r.exitCode, out: (r.stdout || '').slice(-300), err: (r.stderr || '').slice(-300), relayErrors });
+    } catch (e) { say({ label, s: secs(t), failed: String(e && e.message || e).slice(0, 300), relayErrors }); }
+  };
+  const memory = "free -m | awk 'NR==2{print $3\" used, \"$5\" shared, \"$6\" cache, \"$7\" available\"}'";
+  await run('uname', 'uname -a');
+  await run('sum 1..1000000', "awk 'BEGIN{s=0;for(i=1;i<=1000000;i++)s+=i;print s}'");
+  await run('memory at start', memory);
+  await run('internet', 'wget -q -O /dev/null https://api.anthropic.com/; echo "wget exit $?"');
+  await run('install claude', 'claude --version');
+  await run('memory after install', memory);
+  await run('claude -p hi', 'claude -p hi < /dev/null');
+  await run('claude -p hi again', 'claude -p hi < /dev/null');
+  await run('memory at end', memory);
+} catch (e) { say({ threw: String(e && e.stack || e).slice(0, 600) }); }
+say({ totalS: secs(t0), done: true });

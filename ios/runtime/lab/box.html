@@ -1,0 +1,28 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>YouCoded lab box</title>
+<!-- lab/box.html — stage 4 of the hidden lab (LabRunner.swift): starts a small Linux computer inside this page and
+     tries to run the real Claude Code in it (card #89, Destin 2026-12-07: "start running some tests to figure out how
+     this would work"; 2026-12-08: his phone is on iOS 27, which has what the box needs).
+     Never shown to anyone. The box runs on a background thread (box-worker.mjs): on a computer that started Claude
+     Code in about 5 seconds, against 12 to 18 on the page's own thread. -->
+<script>
+const say = (o) => {
+  const line = JSON.stringify(o);
+  try { window.webkit.messageHandlers.lab.postMessage(line); } catch { console.log('LAB ' + line); }
+};
+const stage = 4;
+window.onerror = (m, s, l) => say({ stage, pageError: String(m), at: `${s}:${l}` });
+window.onunhandledrejection = (e) => say({ stage, pageRejection: String(e.reason && e.reason.message || e.reason) });
+say({ stage, started: true, cores: navigator.hardwareConcurrency, isolated: self.crossOriginIsolated === true });
+// A line every 20 seconds: if iOS ends the page mid-run, the last one says how long it lasted.
+const t0 = Date.now();
+setInterval(() => say({ stage, aliveS: Math.round((Date.now() - t0) / 1000) }), 20000);
+let w;
+try { w = new Worker('box-worker.mjs' + location.search, { type: 'module' }); }
+catch (e) { say({ stage, workerFailed: String(e && e.message || e) }); say({ stage, done: true }); }
+if (w) {
+  w.onmessage = (e) => say(Object.assign({ stage }, e.data));
+  w.onerror = (e) => { say({ stage, workerError: String(e.message || e), at: `${e.filename}:${e.lineno}` }); say({ stage, done: true }); };
+}
+</script>

@@ -15,6 +15,16 @@ final class LabRunner: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
     static let shared = LabRunner()
     private static let scheme = "youcoded-lab"
     private static let lastStage = 3
+    /// Stage 4 (2026-12-08, the phone is on iOS 27): a Linux computer inside the page with Claude Code in it
+    /// (runtime/lab/box.html). Asked for on its own, by the word "box" in the request file, because stages 1-3 fill
+    /// memory until iOS ends the page and need not be repeated every time. "mem=<MB>" in the file sets the box's memory.
+    private static let boxStage = 4
+    private var boxOnly = false
+    private var boxQuery = ""
+    private var relay: LabRelay?
+    /// Name lookups still being answered: a reply to a request the page has dropped would crash the app.
+    private var liveTasks = Set<ObjectIdentifier>()
+    private var keptAwake = false
     private var webView: WKWebView?
     private var stage = 0
     private var watchdog: Timer?
@@ -27,6 +37,14 @@ final class LabRunner: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
     func startIfRequested(in host: UIView) {
         guard webView == nil, FileManager.default.fileExists(atPath: request.path) else { return }
         try? FileManager.default.removeItem(at: output)
+        let asked = (try? String(contentsOf: request, encoding: .utf8)) ?? ""
+        boxOnly = asked.contains("box")
+        stage = boxOnly ? Self.boxStage : 0
+        let memory = asked.split(whereSeparator: { $0 == " " || $0 == "\n" }).first(where: { $0.hasPrefix("mem=") }).map { String($0) } ?? "mem=1280"
+        // WHY kept awake: the box stage takes minutes (it downloads Claude Code), and a phone that locks itself
+        // pauses the page. Put back when the run ends.
+        keptAwake = UIApplication.shared.isIdleTimerDisabled
+        UIApplication.shared.isIdleTimerDisabled = true
         write(["labStarted": ISO8601DateFormatter().string(from: Date()),
                "ios": UIDevice.current.systemVersion,
                "physicalMemoryMB": Int(ProcessInfo.processInfo.physicalMemory / 1_048_576)])
@@ -39,16 +57,27 @@ final class LabRunner: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
         view.navigationDelegate = self
         host.insertSubview(view, at: 0)
         webView = view
-        load()
+        guard boxOnly else { load(); return }
+        let relay = LabRelay()
+        self.relay = relay
+        relay.start { [weak self] port in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard let port else { self.write(["stage": self.stage, "relayFailedToStart": true]); self.finish(); return }
+                self.boxQuery = "relay=\(port)&token=\(relay.token)&\(memory)"
+                self.load()
+            }
+        }
     }
 
     private func load() {
-        guard let webView, let url = URL(string: "\(Self.scheme)://lab/probe.html?stage=\(stage)") else { return }
+        let page = stage == Self.boxStage ? "box.html?\(boxQuery)" : "probe.html?stage=\(stage)"
+        guard let webView, let url = URL(string: "\(Self.scheme)://lab/\(page)") else { return }
         write(["stage": stage, "loading": true])
         webView.load(URLRequest(url: url))
         // A stage that neither finishes nor is ended by iOS must not hold up the ones after it.
         watchdog?.invalidate()
-        watchdog = Timer.scheduledTimer(withTimeInterval: 300, repeats: false) { [weak self] _ in
+        watchdog = Timer.scheduledTimer(withTimeInterval: stage == Self.boxStage ? 1500 : 300, repeats: false) { [weak self] _ in
             guard let self else { return }
             self.write(["stage": self.stage, "timedOut": true])
             self.next()
@@ -57,17 +86,27 @@ final class LabRunner: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
 
     private func next() {
         watchdog?.invalidate()
-        guard stage < Self.lastStage else { finish(); return }
+        guard !boxOnly, stage < Self.lastStage else { finish(); return }
         stage += 1
         // A moment for iOS to take back the memory the stage before used.
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.load() }
     }
 
     private func finish() {
+        guard let relay else { end(); return }
+        self.relay = nil
+        relay.stats { [weak self] numbers in
+            DispatchQueue.main.async { self?.write(numbers); relay.stop(); self?.end() }
+        }
+    }
+
+    private func end() {
         write(["labFinished": ISO8601DateFormatter().string(from: Date())])
         try? FileManager.default.removeItem(at: request)
         webView?.removeFromSuperview()
         webView = nil
+        liveTasks.removeAll()
+        UIApplication.shared.isIdleTimerDisabled = keptAwake
     }
 
     private func write(_ object: [String: Any]) {
@@ -105,31 +144,80 @@ final class LabRunner: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
         next()
     }
 
-    // MARK: Serving the lab's two files
+    // MARK: Serving the lab's files
 
-    /// WHY its own address and these two headers: memory shared between threads (which a fast emulated computer
+    private static let types = ["html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8",
+                                "mjs": "text/javascript; charset=utf-8", "wasm": "application/wasm", "json": "application/json"]
+    private static let isolation = [
+        "Cache-Control": "no-store",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "Cross-Origin-Embedder-Policy": "require-corp",
+        "Cross-Origin-Resource-Policy": "same-origin",
+    ]
+
+    /// WHY its own address and these headers: memory shared between threads (which a fast emulated computer
     /// needs) is only given to a page that is "cross-origin isolated", and whether iOS grants that to a page an app
     /// serves itself is one of the things being measured.
+    /// Serves any file under the bundle's `web/lab` folder, whole or as a byte range (the box reads its Linux image
+    /// in pieces and refuses a server that cannot do that), and answers `lookup?name=` with the name's addresses.
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
         guard let url = task.request.url else { return }
-        let name = url.lastPathComponent
-        let file = AppPaths.webDir.appendingPathComponent("lab", isDirectory: true).appendingPathComponent(name)
-        let known = ["probe.html": "text/html; charset=utf-8", "probe-worker.js": "text/javascript; charset=utf-8"]
-        guard let type = known[name], let data = try? Data(contentsOf: file),
-              let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [
-                "Content-Type": type,
-                "Content-Length": String(data.count),
-                "Cache-Control": "no-store",
-                "Cross-Origin-Opener-Policy": "same-origin",
-                "Cross-Origin-Embedder-Policy": "require-corp",
-                "Cross-Origin-Resource-Policy": "same-origin",
-              ]) else {
+        let parts = url.path.split(separator: "/").map(String.init)
+        if parts == ["lookup"] { lookup(url, task); return }
+        let root = AppPaths.webDir.appendingPathComponent("lab", isDirectory: true)
+        guard !parts.isEmpty, !parts.contains(".."), !parts.contains("."),
+              let data = try? Data(contentsOf: parts.reduce(root) { $0.appendingPathComponent($1) }, options: .mappedIfSafe) else {
             task.didFailWithError(URLError(.fileDoesNotExist)); return
         }
+        var headers = Self.isolation
+        headers["Content-Type"] = Self.types[url.pathExtension] ?? "application/octet-stream"
+        headers["Accept-Ranges"] = "bytes"
+        var status = 200
+        var body = data
+        if let range = task.request.value(forHTTPHeaderField: "Range"), range.hasPrefix("bytes="), !data.isEmpty {
+            let ends = range.dropFirst(6).split(separator: "-", omittingEmptySubsequences: false)
+            if let first = ends.first, let from = Int(first), from < data.count {
+                let to = min(ends.count > 1 ? (Int(ends[1]) ?? data.count - 1) : data.count - 1, data.count - 1)
+                if to >= from {
+                    status = 206
+                    body = data.subdata(in: from..<(to + 1))
+                    headers["Content-Range"] = "bytes \(from)-\(to)/\(data.count)"
+                }
+            }
+        }
+        headers["Content-Length"] = String(body.count)
+        guard let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: headers) else {
+            task.didFailWithError(URLError(.badServerResponse)); return
+        }
         task.didReceive(response)
-        task.didReceive(data)
+        task.didReceive(body)
         task.didFinish()
     }
 
-    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+    private func lookup(_ url: URL, _ task: WKURLSchemeTask) {
+        let name = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "name" }?.value ?? ""
+        let id = ObjectIdentifier(task)
+        liveTasks.insert(id)
+        DispatchQueue.global(qos: .userInitiated).async {
+            let found = name.isEmpty ? [] : LabRelay.lookup(name)
+            let body = (try? JSONSerialization.data(withJSONObject: found)) ?? Data("[]".utf8)
+            DispatchQueue.main.async {
+                // The page may have dropped the request meanwhile (webView(_:stop:)); answering then is a crash.
+                guard self.liveTasks.remove(id) != nil else { return }
+                var headers = Self.isolation
+                headers["Content-Type"] = "application/json"
+                headers["Content-Length"] = String(body.count)
+                guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: headers) else {
+                    task.didFailWithError(URLError(.badServerResponse)); return
+                }
+                task.didReceive(response)
+                task.didReceive(body)
+                task.didFinish()
+            }
+        }
+    }
+
+    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {
+        liveTasks.remove(ObjectIdentifier(task))
+    }
 }

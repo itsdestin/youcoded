@@ -60,6 +60,28 @@ rm -rf "$BUILD/Resources/web/lab"
 mkdir -p "$BUILD/Resources/web/lab"
 cp "$HERE/runtime/lab/probe.html" "$HERE/runtime/lab/probe-worker.js" "$BUILD/Resources/web/lab/"
 
+# The lab's Linux box (stage 4: runtime/lab/box.html): the "unkernel" engine from npm, and its small Alpine Linux image,
+# which is not in the npm package and is downloaded by checksum like Node (runtime/pins.env).
+# WHY only these files: the page needs the web build and the kernel; the rest of the package is its Node and graphics halves.
+# NOTE the kernel is GPL-2.0 (Linux): fine for a test build on Destin's phone, a decision to make before any release.
+cp "$HERE/runtime/lab/box.html" "$HERE/runtime/lab/box-worker.mjs" "$BUILD/Resources/web/lab/"
+UNKERNEL="$HERE/runtime/node_modules/unkernel"
+[ -f "$UNKERNEL/dist/unkernel.wasm" ] || (cd "$HERE/runtime" && npm ci --ignore-scripts --no-audit --no-fund)
+mkdir -p "$BUILD/Resources/web/lab/uk/_chunks" "$BUILD/Resources/web/lab/distro"
+cp "$UNKERNEL/dist/web.mjs" "$UNKERNEL/dist/unkernel.wasm" "$UNKERNEL/LICENSE" "$UNKERNEL/LICENSE-MIT" "$UNKERNEL/THIRD-PARTY.md" "$BUILD/Resources/web/lab/uk/"
+for f in core.mjs client.mjs rolldown-runtime.mjs vk-host.mjs vk-shader.mjs; do cp "$UNKERNEL/dist/_chunks/$f" "$BUILD/Resources/web/lab/uk/_chunks/"; done
+# shellcheck disable=SC1091
+. "$HERE/runtime/pins.env"
+ALPINE_CACHE="$BUILD/cache/alpine-$UNKERNEL_ALPINE_SHA256.erofs"
+if [ ! -f "$ALPINE_CACHE" ]; then
+  mkdir -p "$BUILD/cache"
+  curl -fsSL --retry 3 -o "$ALPINE_CACHE.part" "$UNKERNEL_ALPINE_URL"
+  GOT="$( (sha256sum "$ALPINE_CACHE.part" 2>/dev/null || shasum -a 256 "$ALPINE_CACHE.part") | cut -d' ' -f1)"
+  [ "$GOT" = "$UNKERNEL_ALPINE_SHA256" ] || { echo "[ios] the Alpine image's checksum is $GOT, expected $UNKERNEL_ALPINE_SHA256" >&2; rm -f "$ALPINE_CACHE.part"; exit 1; }
+  mv "$ALPINE_CACHE.part" "$ALPINE_CACHE"
+fi
+cp "$ALPINE_CACHE" "$BUILD/Resources/web/lab/distro/alpine"
+
 say "bundling the backend"
 # WHY --ignore-scripts: just-bash lists two optional native compressors (one is LGPL-licensed) with install scripts. The
 # build never bundles them (build-backend.mjs leaves them out) and nothing here needs their scripts to run. `--omit=optional`

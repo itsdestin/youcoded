@@ -11,25 +11,32 @@ These are throwaway measuring scripts, kept so the numbers can be re-run. They e
 |---|---|
 | `t1.mjs` | Under Node: boot, first install of Claude Code, start time, with and without the engine's JIT |
 | `t2.mjs` | Under Node: memory as five Claude Codes run in one box |
-| `server.mjs`, `page.html` | In Chromium: the box on the page's main thread, internet through a local WebSocket-to-TCP relay |
-| `page2.html`, `box-worker.mjs` | The same with the box in a worker of the page |
+| `server.mjs` | In Chromium: stands in for the app and runs the phone's own `../box.html` and `../box-worker.mjs` unchanged (same isolation headers, byte ranges, name lookups and relay wire format as `LabRunner.swift` / `LabRelay.swift`) |
+| `../box.html`, `../box-worker.mjs` | On the phone, lab stage 4 (request file containing `box`): the Linux box in a worker of a hidden page, Claude Code installed and started in it |
 | `../probe.html`, `../probe-worker.js` | On the phone (LabRunner.swift): what the web engine offers |
-| `iphone15promax-ios26.7.3.jsonl` | The phone probe's raw findings |
+| `iphone15promax-ios26.7.3.jsonl`, `iphone15promax-ios27.2.1.jsonl` | The phone probe's raw findings, before and after the system update |
 
 ## Numbers (2026-12-07, this laptop unless said)
 
 - Box boots in 0.2 s. First install of Claude Code 2.1.339 (Anthropic's own download, 297 MB): about 65 s.
 - `claude -p hi` up to "Not logged in": 4.2 s under Node, 7 to 8 s with the JIT off, 5 s in a Chromium worker,
   12 to 18 s on a page's main thread (so the box belongs in a worker).
-- One download through the relay from the worker took 328 s against 66 s on the main thread: not understood yet,
-  probably the relay's flow control.
+- One download through the first relay took 328 s from the worker against 66 s on the main thread. With the relay's
+  "ack" flow control (2026-12-08: the app reads on only while fewer than 16 pieces wait in the page) the same
+  install takes 17 s, on a heavily loaded machine. The first relay let the download pile up in the page.
 - Memory: about 420 MB for the box with Claude Code installed in memory; each further idle Claude Code about 25 MB.
 - iPhone 15 Pro Max, iOS 26.7.3, in a hidden WKWebView on an app-served address: plain speed equal to the laptop
   per core; 20,000 small modules compiled in 1.1 s; OPFS 64 MB written in 35 ms; a page is ended by iOS at about
   1.9 GB of WebAssembly memory; no JSPI (the engine needs it; Safari 27), no 64-bit memory, not cross-origin
   isolated (so no shared memory between threads, so one CPU).
 
+## iOS 27.2.1 (2026-12-08, same phone)
+
+JSPI is there, the app-served page is cross-origin isolated and shared memory works, so the engine's needs are met.
+Speed and the memory ceiling are unchanged (the page is ended at about 1.9 GB plain, 2.0 GB shared). Still no 64-bit
+memory.
+
 ## Not measured yet
 
 A signed-in Claude Code answering (needs Destin's go-ahead), working sessions side by side, saving and reopening a
-running box, the box's disk in OPFS, sharing the phone's Documents folder, anything at all on iOS 27.
+running box, the box's disk in OPFS, sharing the phone's Documents folder, the box itself on the phone (build 16 asks).

@@ -1,6 +1,0 @@
-<!doctype html><meta charset="utf-8"><title>box</title>
-<script type="module">
-const w = new Worker('/box-worker.mjs' + location.search, { type: 'module' });
-w.onmessage = (e) => console.log('LAB ' + JSON.stringify(e.data));
-w.onerror = (e) => console.log('LAB ' + JSON.stringify({ workerError: String(e.message), done: true }));
-</script>
