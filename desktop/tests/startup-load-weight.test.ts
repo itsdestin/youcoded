@@ -85,7 +85,7 @@ describe('startup does not load features nobody has used yet', () => {
         if (hit) problems.push(`${f} via ${show(hit)}`);
       }
       expect(problems).toEqual([]);
-    });
+    }, 120_000); // WHY: walks every file startup loads, 15 s alone; a full run on a busy machine passed the default 30 s
   }
 
   it('the walker sees a known static import (so a pass above means something)', () => {

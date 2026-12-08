@@ -43,7 +43,8 @@ const VOICE: readonly ScreenEntry[] = [
 ];
 
 // WHY: the app's one-line notices (the toast), the most-seen wordings. Each is raised through the app's own announce().
-const TOASTS: readonly ScreenEntry[] = ['resume-failed', 'model-switch-failed', 'handoff-unavailable', 'slash-unavailable', 'stop-offline', 'mode-unconfirmed', 'download-failed']
+// No 'handoff-unavailable': master's notice catalogue pictures the same notice (dev/toast#n-live-handoff-unavailable).
+const TOASTS: readonly ScreenEntry[] = ['resume-failed', 'model-switch-failed', 'slash-unavailable', 'stop-offline', 'mode-unconfirmed', 'download-failed']
   .map((t) => ({ name: `dev/toast#${t}`, tags: ['chat', 'toast'], params: { toast: t } }));
 
 // WHY: the permission chip changes colour and words with each mode; each picture clicks it to the next mode.

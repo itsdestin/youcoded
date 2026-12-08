@@ -7,7 +7,6 @@ import { useEffect, useState } from 'react';
 import MovedGate from '../../components/MovedGate';
 import { InitializingCover } from '../../components/InitializingCover';
 import PendingHandoffView from '../../components/PendingHandoffView';
-import RemoteUnsupportedNotice from '../../components/RemoteUnsupportedNotice';
 import CompactingCard from '../../components/CompactingCard';
 import CopyPicker from '../../components/CopyPicker';
 import UsageCard from '../../components/UsageCard';
@@ -19,7 +18,6 @@ import { RootErrorBoundary } from '../../components/RootErrorBoundary';
 import ErrorBoundary from '../../components/ErrorBoundary';
 import { EscCloseProvider } from '../../hooks/use-esc-close';
 import type { VoiceNotice } from '../../hooks/useVoiceInput';
-import { REMOTE_UNSUPPORTED_EVENT } from '../../remote-unsupported';
 import type { UsageSnapshot } from '../../state/chat-types';
 import { ScreenMark, useScreenOpen } from '../../shoot-mode';
 
@@ -72,7 +70,6 @@ function Piece({ which }: { which: string }) {
       return <PendingHandoffView visible drawerOpen={false} expanded={false} gamePane={null} onRetry={noop} onContinue={noop}
         tab={{ tabId: 'h1', conversationId: 'wb-conv-1', provider: 'claude', projectSlug: 'practice', name: 'Plan my week', cwd: '/home/practice',
           phase: which === 'handoff-waiting' ? 'waiting' : 'incomplete' }} />;
-    case 'remote-unsupported': return <RemoteUnsupportedNotice />;
     case 'compacting': return <Column><CompactingCard startedAt={Date.now()} /></Column>;
     case 'copy-picker':
       return <Column><CopyPicker id="c1" onCopy={noop} onDismiss={noop} options={[
@@ -109,14 +106,6 @@ function Piece({ which }: { which: string }) {
 export default function OverlaysPractice() {
   const [which, setWhich] = useState<string | null>(null);
   useScreenOpen('dev/overlay', () => setWhich(new URLSearchParams(location.search).get('overlay') ?? 'moved'));
-  // The notice listens for this event, so it is raised once its listener is mounted (it clears itself after 6 s).
-  useEffect(() => {
-    if (which !== 'remote-unsupported') return undefined;
-    const t = setTimeout(() => window.dispatchEvent(new CustomEvent(REMOTE_UNSUPPORTED_EVENT, {
-      detail: { channel: 'social:list', feature: 'Friends and challenges', message: 'Friends and challenges isn’t available via remote access yet.' },
-    })), 50);
-    return () => clearTimeout(t);
-  }, [which]);
   // Escape closes it like any layer (shoot --check presses it).
   useEffect(() => {
     // WHY not for the voice card: it is a popover with its own Escape (VoiceButton closes it), and Escape must close only the
