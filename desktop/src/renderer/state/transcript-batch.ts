@@ -165,11 +165,20 @@ const QUIET_GAP_MS = 40;
 // Keep watching frames for this long after the last words, so the estimate sees CONSECUTIVE frames (words arrive between
 // frames at 150/s, so a callback armed only by a word would see every 2nd-3rd frame and learn a multiple of the period).
 const WATCH_AFTER_WORDS_MS = 100;
+// WHY (Mesh test rig, chat view froze while Claude's answers kept arriving): a window that is not being painted (covered, on another
+// desktop, a Wayland surface the compositor stopped asking for frames) can stop running animation frames while `visibilityState`
+// still says "visible", so the frame that flushes the queue never came, nothing flushed, and every later push saw "a frame is already
+// armed" and stood down: the screen stayed on its old lines, and a message just sent showed "Not sure this was sent" although it had
+// been delivered. A plain timer does not depend on painting, so it is armed beside the frame as a safety net: when frames run it never
+// fires (a frame flush clears it), when they do not it applies the queue at most this long after the first push.
+const FRAME_STALL_FALLBACK_MS = 100;
 
 export function installTranscriptBatcher(dispatch: DispatchBatch): TranscriptBatcher {
   const pending: ChatAction[] = [];
   let rafId: number | null = null;
   let timerId: ReturnType<typeof setTimeout> | null = null;
+  // The frame-stall safety net (FRAME_STALL_FALLBACK_MS): separate from timerId, which means "the window is hidden, flush on a timer".
+  let stallTimerId: ReturnType<typeof setTimeout> | null = null;
   let disposed = false;
   // The frame time of the last frame-driven flush; null until the first (the first update after any quiet
   // spell is therefore never delayed).
@@ -206,6 +215,7 @@ export function installTranscriptBatcher(dispatch: DispatchBatch): TranscriptBat
   function clearScheduled() {
     if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
     if (timerId !== null) { clearTimeout(timerId); timerId = null; }
+    if (stallTimerId !== null) { clearTimeout(stallTimerId); stallTimerId = null; }
   }
 
   function flush() {
@@ -222,6 +232,11 @@ export function installTranscriptBatcher(dispatch: DispatchBatch): TranscriptBat
     // arm a frame whose flush would only no-op — the batch is gone with the effect.
     if (disposed) return;
     pending.push(action);
+    // The safety net is armed on EVERY push that finds none armed, even when a frame is already waiting (that waiting frame is exactly
+    // what may never come).
+    if (stallTimerId === null && !document.hidden) {
+      stallTimerId = setTimeout(() => { stallTimerId = null; if (!disposed && pending.length > 0) flush(); }, FRAME_STALL_FALLBACK_MS);
+    }
     if (rafId !== null || timerId !== null) return;
     // Hidden-window caveat: Electron suspends requestAnimationFrame while the
     // window is minimized/occluded, which used to FREEZE chat state (queued
