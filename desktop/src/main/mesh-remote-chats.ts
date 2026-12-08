@@ -258,6 +258,8 @@ export class RemoteChats {
     });
     if (reply.hostSessionId && reply.hostSessionId !== e.sessionId) { next.close(); throw new Error('other-session'); }
     const old = e.proxy; e.off(); old.close();
+    // the numbers shown were the OLD conversation's (context %, branch, stats): drop them until the host sends this one's
+    e.status = null;
     e.proxy = next; e.version = next.version; e.latest = reply; e.since = []; e.filled = true;
     this.trackFill(e, reply);
     e.off = next.subscribe({ onOpen: (r) => { if (r.ok) this.onRefill(e, r); }, onPush: (p) => this.onPush(e, p), onState: (s) => { this.sendState(e); if (s === 'not-hosted') void this.repoint(e); }, onLateConfirm: (id, res) => this.onLate(e, id, res), onStatus: (s) => this.onStatus(e, s) });
@@ -368,7 +370,15 @@ if (r.state === 'sent') {
     if (!e) return { ok: false, reason: 'not-open' };
     if (e.following) await e.following.catch(() => undefined); // benign: a failed move to the new conversation is already told to the person by the /clear answer (afterClear); this wait only orders the calls
     const r = await e.proxy.call(channel, payload);
-    return r.state === 'sent' ? { ok: true, result: r.result } : { ok: false, reason: r.reason };
+    if (r.state !== 'sent') return { ok: false, reason: r.reason };
+    // a native chat's clear that gave the chat a NEW id: move to it before answering (so what is typed next lands in the new chat), as after /clear on a Claude Code chat
+    if (channel === 'native:clear' && r.result && typeof r.result === 'object' && 'follow' in (r.result as object)) {
+      const { follow, ...answer } = r.result as { follow?: unknown };
+      const moved = await this.afterClear(e, true, { status: 'done', follow }) as { status?: string };
+      // not moved = loud: the clear happened, but typing here would go to the old chat
+      return moved.status === 'unknown' ? { ok: false, reason: 'follow-failed' } : { ok: true, result: answer };
+    }
+    return { ok: true, result: r.result };
   }
 
   /** "Did the host get these sends?" for sends whose answer was lost: the host's own record answers. No answer = nothing is known ('unknown'), which the screen already treats as "keep the note". */

@@ -37,7 +37,7 @@ export type SessionLiveBody =
   /** A compaction ended WITHOUT a summary line (stopped or refused): take the spinner away. */
   | { kind: 'compact-end'; id: string; outcome: 'cancelled' | 'failed' }
   /** A card for a question Claude Code is asking in its own terminal (usage limit, trust folder, resume, ...). */
-  | { kind: 'prompt-show'; promptId: string; title: string; description?: string; buttons: PromptCardButton[]; defaultIndex?: number }
+  | { kind: 'prompt-show'; promptId: string; /** minted by the running device when the card appears: names THIS showing of the card (the id is made from the options, so a later card can share it) */ instance?: string; title: string; description?: string; buttons: PromptCardButton[]; defaultIndex?: number }
   | { kind: 'prompt-dismiss'; promptId: string }
   /**
    * The computer's own reading of a Claude Code turn: "may be stuck" (the spinner stopped moving, or nothing at all came from Claude Code),

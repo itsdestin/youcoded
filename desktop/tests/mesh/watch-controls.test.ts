@@ -36,7 +36,7 @@ async function world(opts: { provider?: 'claude' | 'native'; reply?: (channel: s
       return { status: 'accepted', requestId: 'r1' };
     },
   };
-  const port = makeHostPort({ app: () => app, chatOfVersion: (v) => chats[v] ?? null, hostEntryOfChat: (c) => { const v = Object.keys(chats).find((k) => chats[k] === c); return v ? host.chat.hosted.get(v) ?? null : null; }, versionOfChat: (c) => Object.keys(chats).find((k) => chats[k] === c) ?? null, followWaitMs: 2000, sleep: async () => { await settle(); } });
+  const port = makeHostPort({ app: () => app, chatOfVersion: (v) => chats[v] ?? null, hostEntryOfChat: (c) => { const v = Object.keys(chats).find((k) => chats[k] === c); return v ? host.chat.hosted.get(v) ?? null : null; }, versionOfChat: (c) => Object.keys(chats).find((k) => chats[k] === c) ?? null, followWaitMs: 2000, nativeClearLookMs: 300, sleep: async () => { await settle(); } });
   host.chat.call = (peer, v, channel, payload) => { version = v; return port.call(peer, v, channel, payload); };
   host.chat.hostEntryOf = (v) => (chats[v] && host.chat.hosted.get(v) && app.sessionIdForChat(chats[v]) ? host.chat.hosted.get(v) ?? null : null);
   const baseOpen = host.chat.open.bind(host.chat);
@@ -198,5 +198,55 @@ describe('skills and compact on an assistant chat', () => {
     expect(await x.rc.hostCall(HOST_SESSION, 'native:compact', {})).toEqual({ ok: true, result: { ok: true } });
     expect(await x.rc.hostCall(HOST_SESSION, 'native:clear', {})).toEqual({ ok: true, result: { ok: true } });
     expect(x.calls.filter((c) => c.channel.startsWith('native:')).every((c) => c.payload.sessionId === HOST_SESSION)).toBe(true);
+  });
+});
+
+describe('a native chat\'s clear from a watching window', () => {
+  const newIdOnClear = (hold: { x?: Awaited<ReturnType<typeof world>> }) => (ch: string) => {
+    if (ch !== 'native:clear') return undefined;
+    hold.x!.live.chat = 'claude-code:c2'; hold.x!.host.chat.hosted.delete(V1); hold.x!.host.chat.hosted.set(V2, 'claim-2');
+    return { ok: true };
+  };
+  it('when the chat gets a NEW id the window follows, and a message sent right after lands in the new chat only', async () => {
+    const hold: { x?: Awaited<ReturnType<typeof world>> } = {};
+    const x = await world({ provider: 'native', reply: newIdOnClear(hold) }); hold.x = x;
+    expect(await x.rc.hostCall(HOST_SESSION, 'native:clear', {})).toEqual({ ok: true, result: { ok: true } });
+    expect(x.rc.stateOf(HOST_SESSION)).toMatchObject({ version: V2, state: 'live' });
+    await x.rc.control(HOST_SESSION, { kind: 'send-text', text: 'after the clear', sendId: 'n-after-1' });
+    expect(x.calls.filter((c) => c.payload?.request?.kind === 'send-text').map((c) => c.version)).toEqual([V2]);
+  });
+  it('when the chat keeps its id nothing moves and nothing waits', async () => {
+    const x = await world({ provider: 'native', reply: (ch) => (ch === 'native:clear' ? { ok: true } : undefined) });
+    expect(await x.rc.hostCall(HOST_SESSION, 'native:clear', {})).toEqual({ ok: true, result: { ok: true } });
+    expect(x.rc.stateOf(HOST_SESSION)?.version).toBe(V1);
+  });
+  it('when the window cannot move to the new chat the clear is reported as a failure (loud), never as a plain success', async () => {
+    const hold: { x?: Awaited<ReturnType<typeof world>> } = {};
+    const x = await world({ provider: 'native', reply: newIdOnClear(hold) }); hold.x = x;
+    const open = x.host.chat.open.bind(x.host.chat);
+    x.host.chat.open = async (v: string) => { if (v === V2) await new Promise<void>(() => undefined); return open(v); };
+    expect(await x.rc.hostCall(HOST_SESSION, 'native:clear', {})).toEqual({ ok: false, reason: 'follow-failed' });
+  });
+});
+
+describe('the numbers after a /clear', () => {
+  const push = (x: Awaited<ReturnType<typeof world>>, v: string, n: number) => x.host.watching.router.pushStatus(v, { contextPercent: n, gitBranch: 'b', sessionStats: null, usage: null, chatgptUsage: null });
+  it('the old conversation\'s numbers are gone as soon as the window follows, and shown again only when the new one sends its own', async () => {
+    const x = await world();
+    push(x, V1, 83); await settle();
+    expect(x.rc.stateOf(HOST_SESSION)?.status).toMatchObject({ contextPercent: 83 });
+    await x.rc.control(HOST_SESSION, { kind: 'command', command: 'clear' });
+    expect(x.rc.stateOf(HOST_SESSION)?.version).toBe(V2);
+    expect(x.rc.stateOf(HOST_SESSION)?.status).toBeUndefined();
+    push(x, V2, 4); await settle();
+    expect(x.rc.stateOf(HOST_SESSION)?.status).toMatchObject({ contextPercent: 4 });
+  });
+  it('a chat that moved off this device keeps no numbers: a late push for it is never sent, and a new watcher is not handed the old ones', async () => {
+    const x = await world();
+    push(x, V1, 70); await settle();
+    x.host.watching.router.chatMoved(V1);
+    x.host.chat.hosted.set(V1, 'claim-9');
+    push(x, V1, 71); await settle();                                    // nobody watches it any more: nothing is sent
+    expect(x.watcher.framesSeen.filter((k) => k === 'watch-status')).toHaveLength(1);
   });
 });

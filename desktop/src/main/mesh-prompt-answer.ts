@@ -16,6 +16,8 @@ import type { MenuAnswerLock } from './menu-answer-lock';
 const SUBMIT_DELAY_MS = 150;
 /** Most card ids remembered as answered (a settled card stays settled long after anyone could answer it). */
 const ANSWERED_MAX = 500;
+/** How long the one-at-a-time lock stays held after a digit, so a second answer arriving at once is told "busy" (or finds the card gone). */
+const HOLD_AFTER_DIGIT_MS = 400;
 
 export interface PromptAnswerDeps {
   /** The visible screen of this session's terminal, or null. */
@@ -25,7 +27,7 @@ export interface PromptAnswerDeps {
   now(): number;
   lock: Pick<MenuAnswerLock, 'acquire' | 'release'>;
   /** The open card on THIS device, with its buttons; null when it is gone. */
-  promptOf(sessionId: string, promptId: string): { buttons: Array<{ label: string; input: string; submitInput?: string; pick?: { signature: string; index: number } }> } | null;
+  promptOf(sessionId: string, promptId: string): { instance?: string; buttons: Array<{ label: string; input: string; submitInput?: string; pick?: { signature: string; index: number } }> } | null;
   /** The open ask (its recorded event) with this request id, or null when it is gone. */
   askEventOf(sessionId: string, requestId: string): unknown | null;
   /** Answer an ask the way a window's own button does (the same code as `permission:respond`). */
@@ -55,10 +57,13 @@ export class PromptAnswerer {
 
   async answer(sessionId: string, deviceId: string, req: PromptAnswerRequest): Promise<PromptAnswerResult> {
     const d = this.#deps;
-    const id = req.kind === 'card' ? req.promptId : req.requestId;
     // 1. the card must still be open HERE. A stale id is the loud "already answered", never applied to whatever question is open now.
-    const open = req.kind === 'card' ? d.promptOf(sessionId, id) : d.askEventOf(sessionId, id);
+    const open = req.kind === 'card' ? d.promptOf(sessionId, req.promptId) : d.askEventOf(sessionId, req.requestId);
     if (!open) return refuse('already-answered');
+    // A card's id is made from its options' words, so a LATER card can share it. What names THIS showing is the instance token the running device minted when it appeared: an answer must carry exactly it,
+    // and the claim is kept per instance (a new showing starts unclaimed; a settled one is forgotten with its instance).
+    if (req.kind === 'card' && (!(open as { instance?: string }).instance || (open as { instance?: string }).instance !== req.instance)) return refuse('already-answered');
+    const id = req.kind === 'card' ? `${req.promptId}#${req.instance}` : req.requestId;
     // 2. first answer wins, across every device (and this device's own window, which settles the card by the same events)
     if (!this.#claim(sessionId, id)) return refuse('already-answered');
     let typed = false;
@@ -92,11 +97,20 @@ export class PromptAnswerer {
         return r.ok ? { status: 'done' } : refuse(r.reason);
       } finally { d.lock.release(sessionId, holder); }
     }
-    // a numbered menu: the digit picks and submits whatever the cursor is on (one byte)
-    typedNow(true);
-    if (!d.write(sessionId, button.input)) return refuse('unreachable');
-    if (button.submitInput) { const submit = button.submitInput; (d.after ?? ((fn, ms) => { setTimeout(fn, ms); }))(() => { d.write(sessionId, submit); }, SUBMIT_DELAY_MS); }
-    return { status: 'done' };
+    // A numbered menu: the digit picks and submits whatever the cursor is on (one byte), so it takes the SAME one-at-a-time lock as the other drivers and checks the screen still shows the button first.
+    // The lock is held a moment past the keystroke (the window's own digit takes it too), so two devices answering at once cannot send two digits.
+    const holder = `peer-${deviceId}`;
+    if (!d.lock.acquire(sessionId, holder)) return refuse('busy');
+    try {
+      const screen = d.read(sessionId);
+      if (!screen) return refuse('menu-gone');
+      if (!screen.toLowerCase().includes(button.label.slice(0, 10).toLowerCase())) return refuse('menu-changed');
+      typedNow(true);
+      if (!d.write(sessionId, button.input)) return refuse('unreachable');
+      if (button.submitInput) { const submit = button.submitInput; (d.after ?? ((fn, ms) => { setTimeout(fn, ms); }))(() => { d.write(sessionId, submit); }, SUBMIT_DELAY_MS); }
+      await d.settle(sessionId, HOLD_AFTER_DIGIT_MS);
+      return { status: 'done' };
+    } finally { d.lock.release(sessionId, holder); }
   }
 
   private async plan(sessionId: string, req: Extract<PromptAnswerRequest, { kind: 'plan' }>, typedNow: (t: boolean) => void): Promise<PromptAnswerResult> {

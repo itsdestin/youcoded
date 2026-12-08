@@ -9,6 +9,8 @@ import { findChannel } from './channel-table';
 
 export type { HostModels } from '../host-models';
 
+const DRAFT_REFUSED = { status: 'refused' as const, reason: 'draft-in-terminal', message: 'Something is already typed in the message box on the device running this chat, so nothing was changed.' };
+
 export const peerActionChannels = [
   // One press of Claude Code's mode cycle (Shift+Tab), made by THIS device the way its own screen makes it. Never raw keys from the other device: it names the step, this device types it.
   defineChannel({
@@ -19,6 +21,8 @@ export const peerActionChannels = [
       if (!info || info.provider === 'native' || info.provider === 'shell') return { status: 'refused' as const, reason: 'not-a-claude-chat', message: 'That chat has no mode to step through.' };
       // the window's own guard (App.cyclePermission): while a Claude Code pop-up or question holds the keyboard, Shift+Tab would go to IT, so nothing is typed
       if (ops.screens && ops.screens.queueInputBlock(sessionId) !== null) return { status: 'refused' as const, reason: 'keyboard-busy', message: 'Claude Code is waiting for an answer on the device running this chat, so the mode was not changed.' };
+      // A half-typed draft in this device's terminal would get the command appended and submitted: refuse (the prompt answerer's own "draft-in-terminal" rule).
+      if (ops.screens && ops.screens.boxDraft(sessionId) !== '') return DRAFT_REFUSED;
       if (!ops.sessionManager.sendInput(sessionId, '\x1b[Z')) return { status: 'refused' as const, reason: 'unreachable', message: 'The device running this chat could not take that.' };
       return { status: 'done' as const };
     },
@@ -31,6 +35,8 @@ export const peerActionChannels = [
       const info = ops.sessionManager.getSession(sessionId);
       if (!info || info.provider === 'native' || info.provider === 'shell') return { status: 'refused' as const, reason: 'not-a-claude-chat', message: 'That chat has no such setting.' };
       if (ops.screens && ops.screens.queueInputBlock(sessionId) !== null) return { status: 'refused' as const, reason: 'keyboard-busy', message: 'Claude Code is waiting for an answer on the device running this chat, so the setting was not changed.' };
+      // A half-typed draft in this device's terminal would get the command appended and submitted: refuse (the prompt answerer's own "draft-in-terminal" rule).
+      if (ops.screens && ops.screens.boxDraft(sessionId) !== '') return DRAFT_REFUSED;
       if (!ops.sessionManager.sendInput(sessionId, `/${setting} ${value}\r`)) return { status: 'refused' as const, reason: 'unreachable', message: 'The device running this chat could not take that.' };
       await findChannel(IPC.MODES_SET)?.handler(setting === 'fast' ? { fast: value === 'on' } : { effort: value }, ctx);
       return { status: 'done' as const };

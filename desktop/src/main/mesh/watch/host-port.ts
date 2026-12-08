@@ -17,6 +17,8 @@ export interface HostPortDeps {
   versionOfChat?(chatId: string): string | null;
   /** How long to wait for the new conversation after a /clear, and how often to look (a test shortens both). */
   followWaitMs?: number;
+  /** How long a native chat's clear looks for a NEW chat id before deciding it kept its own (a test shortens it). */
+  nativeClearLookMs?: number;
   sleep?(ms: number): Promise<void>;
 }
 
@@ -36,16 +38,16 @@ async function hostHasNativeModel(app: MeshHostApp, peer: PeerContext, sessionId
 }
 
 /** `/clear` makes a NEW conversation id on this device. Wait until the app maps the session to it AND this device hosts it (the claim exists), and answer its version, so the watching window can move to it. null = not seen in time. */
-async function followAfterClear(d: HostPortDeps, app: MeshHostApp, sessionId: string, oldChat: string | null): Promise<{ version: string } | null> {
+async function followAfterClear(d: HostPortDeps, app: MeshHostApp, sessionId: string, oldChat: string | null, maxWaitMs = d.followWaitMs ?? 20_000, sameIsFine = false): Promise<{ version: string } | null | 'same'> {
   const sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
-  const end = Date.now() + (d.followWaitMs ?? 20_000);
+  const end = Date.now() + maxWaitMs;
   for (;;) {
     const chat = app.chatIdForSession(sessionId);
     if (chat && chat !== oldChat) {
       const v = d.versionOfChat?.(chat) ?? null;
       if (v && d.hostEntryOfChat(chat)) return { version: v };
     }
-    if (Date.now() >= end) return null;
+    if (Date.now() >= end) return sameIsFine && app.chatIdForSession(sessionId) === oldChat ? 'same' : null;
     await sleep(150);
   }
 }
@@ -147,6 +149,11 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
       };
       if (!Object.prototype.hasOwnProperty.call(build, channel)) throw new Error('not-for-peers');
       const result = await s.app.call(peer, channel, await build[channel]());
+      // A native chat's clear: normally the chat keeps its id; if the running device gave it a NEW one, tell the watcher which, exactly as for /clear on a Claude Code chat (a short look: an unchanged id is the usual case).
+      if (channel === 'native:clear' && result && typeof result === 'object' && (result as { ok?: unknown }).ok !== false) {
+        const f = await followAfterClear(d, s.app, id, d.chatOfVersion(version), d.nativeClearLookMs ?? 1500, true);
+        return f === 'same' ? result : { ...(result as object), follow: f };
+      }
       if (channel === 'session:queue-action' && p.action?.kind === 'clear' && clearAccepted(result)) return { ...(result as object), follow: await followAfterClear(d, s.app, id, d.chatOfVersion(version)) };
       return result;
     },

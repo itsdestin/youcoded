@@ -1171,6 +1171,7 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
           kind: 'prompt',
           prompt: {
             promptId: action.promptId,
+            ...(action.instance ? { instance: action.instance } : {}),
             title: action.title,
             description: action.description,
             buttons: action.buttons, defaultIndex: action.defaultIndex,
