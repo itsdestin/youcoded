@@ -7,6 +7,7 @@
 // WHY lazy (loaded by mesh-gate.tsx only when the Mesh is on): people with it off load nothing of this.
 import { useEffect } from 'react';
 import { announce } from '../../utils/announce';
+import { showNeedsYou, closeNeedsYou } from '../../state/floating-notices';
 import type { MeshNotice } from '../../../shared/mesh-devices-types';
 import { W } from './mesh-words';
 
@@ -17,6 +18,9 @@ export default function DeviceNotices() {
     let alive = true;
     let busy = false;
     let again = false;
+    // The floating notice "This device was removed from your devices ...", while it is on screen. WHY kept: it must close ITSELF once this device has joined a set again; left up it kept
+    // saying the device was removed after the person had paired it again.
+    let removedNotice = 0;
     const check = async (): Promise<void> => {
       // WHY one pass at a time: a push that arrives while one is being shown asks for one more pass afterwards, so nothing is shown twice.
       if (busy) { again = true; return; }
@@ -27,9 +31,12 @@ export default function DeviceNotices() {
           const list: MeshNotice[] = await mesh.notices();
           for (const n of list) {
             if (!alive) return;
-            announce(n.kind === 'added' ? W.noticeAdded(n.names, n.by) : n.kind === 'removed-here' ? W.noticeRemovedHere(n.by) : W.noticeRemoved(n.names, n.by), { untilClosed: true });
+            // The same floating notice `announce(..., { untilClosed: true })` draws (FloatingNotices.routeNotice), made here so its id is known.
+            if (n.kind === 'removed-here') removedNotice = showNeedsYou({ message: W.noticeRemovedHere(n.by) });
+            else announce(n.kind === 'added' ? W.noticeAdded(n.names, n.by) : W.noticeRemoved(n.names, n.by), { untilClosed: true });
             await mesh.ackNotices(n.keys);
           }
+          if (removedNotice && (await mesh.state?.())?.inSet) { closeNeedsYou(removedNotice); removedNotice = 0; }
         } while (again && alive);
       } catch (cause) {
         // Not shown now is not lost: the engine lists it again at the next check (the next change or the next start).
