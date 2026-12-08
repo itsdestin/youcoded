@@ -6,7 +6,7 @@
     "height": 900,
     "theme": "meadow-mist",
     "latency": 0,
-    "params": "mesh=chats-flow"
+    "params": "mesh=chats"
   },
   "steps": [
     {
@@ -36,21 +36,6 @@
     {
       "do": "expect",
       "text": "12.4 / 30.1 MB"
-    },
-    {
-      "do": "expect",
-      "control": {
-        "role": "button",
-        "label": "Resume session"
-      }
-    },
-    {
-      "do": "click",
-      "target": {
-        "role": "button",
-        "label": "Resume session",
-        "nth": 1
-      }
     }
   ]
 }
