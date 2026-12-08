@@ -3349,6 +3349,14 @@ function AppInner() {
     if (epoch !== sessionEpochRef.current) return { launched: [], needModel: [] };
     recoveryBatchRef.current = true;
     const results = await Promise.all(rows.map(async (r) => {
+      // WHY (Mesh): a chat that now runs on ANOTHER device must never be started here a second time (two copies would each take messages and the
+      // chat would fork). It opens the way the Resume list opens it: as a watcher of the device that runs it. A chat whose device is off, or that only
+      // an off device holds, is left on the screen as "didn't reopen" (the Resume list explains it with its own popup), never started here.
+      if (r.mesh && !r.mesh.isThisDevice) {
+        if (r.mesh.contents === 'away' || !r.mesh.deviceOnline) return 'failed';
+        const opened = await (window as any).claude.mesh?.openChat(r.mesh.chatId);
+        return opened?.ok ? 'launched' : 'failed';
+      }
       let binding: ModelBinding | undefined;
       if (r.provider === 'native') {
         binding = resolveNativeBinding(r.lastUsedModel, providers as any[], catalog as any[]) ?? undefined;
