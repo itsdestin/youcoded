@@ -101,9 +101,10 @@ describe('the Resume list merge', () => {
     expect(out.map((r) => r.sessionId)).toEqual(['fresh']);
     expect(out[0].mesh).toMatchObject({ deviceName: 'Phone' });
   });
-  it('a placed chat that is open (its file is not listed) adds nothing, and the older file is hidden too', () => {
+  it('when the placed file has no row, the older file keeps its row so the chat does not vanish', () => {
     const facts = chatFacts([chat('old', SELF, { writer: SELF, mine: true })], on()).map((f) => ({ ...f, placedAs: 'fresh' }));
-    expect(mergeMeshRows([past('old')], facts)).toEqual([]);
+    const out = mergeMeshRows([past('old')], facts);
+    expect(out.map((r) => r.sessionId)).toEqual(['old']);
   });
   it('the list it was given is never changed (it may be a shared in-flight answer)', () => {
     const rows = [past('a')];

@@ -21,7 +21,10 @@ export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null)
   // WHY (one chat, one row): a chat taken over onto this device is bound to a file with a FRESH name when it was placed beside an older file of the same chat (moved away and back).
   // The chat's facts belong on the placed file's row; the older file is the same chat's earlier copy and gets no row of its own.
   const older = new Set<string>();
-  for (const f of facts) if (f.placedAs) { byId.set(f.placedAs, f); older.add(f.sessionId); }
+  // WHY the older file is hidden ONLY when the placed file really has a row (review fix): hiding it on the fact alone made a chat vanish from the list
+  // whenever the placed file was missing from `rows`; a duplicate-looking row is better than no row.
+  const listed = new Set(rows.map((r) => r.sessionId));
+  for (const f of facts) if (f.placedAs) { byId.set(f.placedAs, f); if (listed.has(f.placedAs)) older.add(f.sessionId); }
   const have = new Set<string>();
   const out: PastSession[] = rows.filter((s) => !older.has(s.sessionId)).map((s) => { have.add(s.sessionId); return { ...s, mesh: { ...(byId.get(s.sessionId) ?? localFact(s)), transcriptHere: true } }; });
   // the chat is "had" under both names, so a chat only another device runs is not added again beside its placed file
