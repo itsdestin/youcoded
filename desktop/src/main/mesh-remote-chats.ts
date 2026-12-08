@@ -286,11 +286,15 @@ export class RemoteChats {
    * the new device's session has its own id, and every event names it. WHY the old one is closed only AFTER the new one opens: a window that cannot reach the new device keeps its "no longer open there" strip
    * instead of losing the tab. WHY nothing of the old one carries over: its numbers (context, branch, usage) belong to the old device, and the new entry starts with none until the new device sends its own.
    */
-  private async repoint(e: Entry): Promise<void> {
+  private async repoint(e: Entry, deadProxy = false): Promise<void> {
     const reopen = this.#d.reopen; const w = [...e.windows][0];
     if (!reopen || w === undefined || e.repointing) return;
     e.repointing = true;
     try {
+      // WHY the old watch is let go FIRST when the chat came back under a new session id (Mesh live check: a tab stayed dead after the device running the chat restarted and resumed the SAME conversation):
+      // the app reuses a live watch of the same conversation, so "show it again" was handed the old, already-filled watch, never heard a fill, and waited for ever. Every line of this watch names the old
+      // session id and is dropped anyway, so nothing is lost by ending it; the window keeps its tab (and says "not connected" if the chat cannot be found).
+      if (deadProxy) { e.off(); e.proxy.close(); }
       // WHY a slow second phase (Mesh live check: after the other device restarted, one open tab stayed on "no longer has this chat open" for good while another came back by itself): the device is
       // often back BEFORE the person has resumed the chat on it, so the first few quick looks all say "not open there" and used to end the watching for good. The window now says "not connected" after the quick
       // looks (as before) but keeps looking every few seconds, so the tab comes back whenever the chat is resumed there, whether it resumes under the same conversation or a new one.
@@ -502,7 +506,7 @@ if (r.state === 'sent') {
     // exists, so that first refill was really the host coming back; skipping it left the window without the lines it missed while the host was away. Every fill this listener hears is a refill.
     // WHY (Mesh test rig, a watched chat did not come back after the device running it was restarted): the chat is running again there, but as a NEW conversation of that device with its own id, and every event it sends names
     // that id. This entry is keyed by the old one, so the window dropped every line and sat on its old lines for good. Show the chat again where it runs now, exactly as when it moves to another device (repoint).
-    if (reply.hostSessionId && reply.hostSessionId !== e.sessionId) { this.#d.log?.('watch re-point: the chat came back under another session id'); void this.repoint(e); return; }
+    if (reply.hostSessionId && reply.hostSessionId !== e.sessionId) { this.#d.log?.('watch re-point: the chat came back under another session id'); void this.repoint(e, true); return; }
     e.latest = reply; e.since = [];
     this.trackFill(e, reply);
     // a refill (the host came back, or a gap was found): every window shows it again from the new fill, the way a window whose fill expired does

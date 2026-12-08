@@ -148,6 +148,24 @@ describe('a window watching a chat that moves to another device', () => {
         expect(order).toEqual(['reopen chat-1 in 7']);
     expect(x.rc.owns('host-session-1')).toBe(false);
   });
+  it('a device that restarts and resumes the SAME conversation brings the tab back: the window is shown the chat again through the real watch (which the app reuses while it is live)', async () => {
+    const holder: { x?: Awaited<ReturnType<typeof world>> } = {};
+    const x = await world(async () => {
+      const w = holder.x!;
+      // the app's own "show it again": a watch of the same conversation (the client hands back the SAME live watch if the old one is still open)
+      const showing = w.rc.show(w.watcher.watching.client.watch(w.host.hex, 'chat-1'), {}); await settle();
+      const out = await Promise.race([showing, new Promise<{ ok: false; reason: string }>((r) => setTimeout(() => r({ ok: false, reason: 'never-filled' }), 1500))]);
+      return out.ok ? { ok: true as const } : { ok: false as const, reason: out.reason };
+    }, { repointSlowTries: 0 });
+    holder.x = x;
+    // the device restarted: the same conversation now runs under a NEW session id there
+    const baseOpen = x.host.chat.open.bind(x.host.chat);
+    x.host.chat.open = async (v: string) => { const o = await baseOpen(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: 'host-session-2' } }; };
+    x.proxy.ask(); for (let i = 0; i < 8; i++) await settle();
+    expect(x.rc.owns('host-session-2')).toBe(true);
+    expect(x.rc.owns('host-session-1')).toBe(false);
+    expect(x.rc.stateOf('host-session-2')?.state).toBe('live');
+  });
   it('the first fill after the device comes back is shown to the window (it is not swallowed as "the first fill"), with no reopen', async () => {
     const order: string[] = [];
     const x = await world(async (version) => { order.push(version); return { ok: true }; });
