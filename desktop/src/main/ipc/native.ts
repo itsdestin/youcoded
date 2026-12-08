@@ -26,6 +26,8 @@ import { noteModelUsed } from '../conversations/service';
 import { createHash } from 'crypto';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 import { remoteChats } from '../mesh-remote-chats';
+import { watchedCall, watchFailureText } from './watched';
+import { meshMoveHold } from './session';
 import { noteMilestone } from '../analytics-service';
 import { deliverableImageMediaType } from '../harness/image-support';
 import type { ModelAttachment } from '../harness/busy-message-boundary';
@@ -129,6 +131,8 @@ export const nativeChannels: MainChannelDef[] = [
       // Destin, watching deck W-13, 2026-12-07: full parity. A chat this window only WATCHES: the message (with its attachments, already uploaded to the device running it) goes there as a named call. Never to a local runtime, which has no such session.
       const watching = remoteChats();
       if (watching?.owns(sessionId)) return watching.nativeSend(sessionId, String(text ?? ''), files, typeof sendId === 'string' && sendId ? sendId : `w${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`);
+      // A chat being moved to another device takes no NEW message (mesh/move-chat.ts hold): the words stay in the box, and the sentence names the device. WHY before anything else local: it is the same hold Claude Code chats get, for every way a message arrives (a window, a phone, a paired device).
+      const moving = meshMoveHold(sessionId); if (moving) return { status: 'failed' as const, reason: 'moving' as const, to: moving };
       if (!ctx.runtime) return NOT_LIVE_SEND;
       const runtime = ctx.runtime;
       // WHY receipt-time admission: a draft received while blocked must not wait
@@ -178,8 +182,10 @@ export const nativeChannels: MainChannelDef[] = [
   } }),
   // Never throws across the bridge: a failure is a coded reason the screen can explain (error-message-standards.md).
   defineChannel({
-    name: IPC.NATIVE_COMPACT, kind: 'handle',
+    name: IPC.NATIVE_COMPACT, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: async ({ sessionId, focus }, ctx) => {
+      // Destin, watching deck W-13, 2026-12-07: full parity. On a chat another device runs, the running device compacts it.
+      const w = watchedCall(sessionId, 'native:compact', focus === undefined ? {} : { focus }, (r) => ({ ok: false as const, reason: 'error', detail: watchFailureText(r) })); if (w) return w as any;
       try { return ctx.runtime ? await ctx.runtime.nativeHost.compact(sessionId, focus) : { ok: false as const, reason: 'not-live' }; }
       catch (err: any) { return { ok: false as const, reason: 'error', detail: err?.message ?? String(err) }; }
     },
@@ -188,15 +194,17 @@ export const nativeChannels: MainChannelDef[] = [
   // WHY open to a phone (R6-1; Destin, 2026-09-30: "a phone may clear a session and run a skill command. Yes."): the bodies already
   // worked for any caller (they only reach the assistant host through ctx.runtime, which the phone's door fills too).
   defineChannel({
-    name: IPC.NATIVE_CLEAR, kind: 'handle',
+    name: IPC.NATIVE_CLEAR, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: ({ sessionId }, ctx) => {
+      const w = watchedCall(sessionId, 'native:clear', {}, (r) => ({ ok: false as const, reason: 'error', detail: watchFailureText(r) })); if (w) return w as any;
       try { return ctx.runtime!.nativeHost.clear(sessionId); }
       catch (err: any) { return { ok: false as const, reason: 'error', detail: err?.message ?? String(err) }; }
     },
   }),
   defineChannel({
-    name: IPC.NATIVE_INVOKE_SKILL, kind: 'handle',
+    name: IPC.NATIVE_INVOKE_SKILL, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: async ({ sessionId, skill, args }, ctx) => {
+      const w = watchedCall(sessionId, 'native:invoke-skill', { skill, ...(args === undefined ? {} : { args }) }, (r) => ({ ok: false as const, reason: 'error', detail: watchFailureText(r) })); if (w) return w as any;
       try { return await ctx.runtime!.nativeHost.invokeSkill(sessionId, skill, args); }
       catch (err: any) { return { ok: false as const, reason: 'error', detail: err?.message ?? String(err) }; }
     },
@@ -205,8 +213,10 @@ export const nativeChannels: MainChannelDef[] = [
   // ── Models and modes ────────────────────────────────────────────────────────
   // U11: the picker's switch; the model-used write happens only once the switch really happened.
   defineChannel({
-    name: IPC.NATIVE_SWITCH_MODEL, kind: 'handle',
+    name: IPC.NATIVE_SWITCH_MODEL, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: async ({ sessionId, binding, summarize }, ctx) => {
+      // Destin, watching deck W-13, 2026-12-07: full parity. The running device checks the model against ITS OWN list and does the switch; a refusal comes back as the picker's own "failed" answer (it never closes as if it changed).
+      const w = watchedCall(sessionId, 'native:switch-model', { binding, ...(summarize === undefined ? {} : { summarize }) }, (r) => ({ status: 'failed' as const, reason: 'error' as const, detail: watchFailureText(r) })); if (w) return w as any;
       try {
         if (!ctx.runtime) return { status: 'failed' as const, reason: 'not-live' as const };
         const result = await ctx.runtime.nativeHost.switchModel(sessionId, binding, summarize === true);
@@ -226,11 +236,12 @@ export const nativeChannels: MainChannelDef[] = [
   // setPermissionMode THROWS on an unknown mode: the caller sees the failure instead of a false "applied".
   // A phone with no runtime answers null, as it did.
   defineChannel({
-    name: IPC.NATIVE_SET_PERMISSION_MODE, kind: 'handle',
-    handler: ({ sessionId, mode }, ctx) => (ctx.runtime ? ctx.runtime.nativeHost.setPermissionMode(sessionId, mode) : null) as any,
+    name: IPC.NATIVE_SET_PERMISSION_MODE, kind: 'handle', peerAllowed: true, scope: 'session',
+    // Destin, watching deck W-13: full parity. The mode of a chat another device runs is changed by that device (its own list of modes); a refusal THROWS, which the chip reads as "leave the mode as it was".
+    handler: ({ sessionId, mode }, ctx) => (watchedCall(sessionId, 'native:set-permission-mode', { mode }, (r) => { throw new Error(watchFailureText(r)); }) as any) ?? (ctx.runtime ? ctx.runtime.nativeHost.setPermissionMode(sessionId, mode) : null) as any,
   }),
   // Read-only, never throws; 'ask' is the host's own default for an unknown or non-live id.
-  defineChannel({ name: IPC.NATIVE_GET_PERMISSION_MODE, kind: 'handle', handler: ({ sessionId }, ctx) => ctx.runtime ? ctx.runtime.nativeHost.getPermissionMode(sessionId) : 'ask' }),
+  defineChannel({ name: IPC.NATIVE_GET_PERMISSION_MODE, kind: 'handle', peerAllowed: true, scope: 'session', handler: ({ sessionId }, ctx) => (watchedCall(sessionId, 'native:get-permission-mode', {}, (r) => { throw new Error(watchFailureText(r)); }) as any) ?? (ctx.runtime ? ctx.runtime.nativeHost.getPermissionMode(sessionId) : 'ask') }),
   defineChannel({ name: IPC.NATIVE_GET_CONTEXT_PREFERENCES, kind: 'handle', handler: (_p, ctx) => requireNativeEnabled(ctx).contextSettings.read() }),
   defineChannel({
     name: IPC.NATIVE_SET_CONTEXT_PREFERENCES, kind: 'handle',

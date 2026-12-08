@@ -37,6 +37,7 @@ import { RunStatusLine } from '../specialists/RunStatusLine';
 import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../../shared/send-user-link';
 import { shellEndKind, shellFacts, specialistFacts } from '../../state/native-run-facts';
 import { whenEditsSaved } from '../artifact-views/dirty-editor-guard';
+import { useIsWatchedChat } from '../../state/watch-state';
 
 // Parsed views for expanded tool cards. One dispatcher + inline view functions;
 // splitting per-file only becomes worthwhile if a single view grows past ~80
@@ -153,6 +154,7 @@ function ToolFilePreview({ fp, sessionId, chips }: { fp: string; sessionId?: str
   // when ITS session's file list changes, not when any session writes a file.
   const sessionArts = useArtifactSelectorOptional((s) => s.sessionArtifacts?.[sessionId ?? '']);
   const artifactDispatch = useArtifactDispatchOptional();
+  const watched = useIsWatchedChat(sessionId);
   const artifact = useMemo(
     () => matchSessionArtifact(sessionArts ?? [], fp),
     [sessionArts, fp],
@@ -199,6 +201,7 @@ function ToolFilePreview({ fp, sessionId, chips }: { fp: string; sessionId?: str
           projectPath={projectRoot}
           bgClass="bg-canvas"
           className="w-11 h-11 rounded-md border border-edge shrink-0"
+          skipRead={watched}
         />
         <span className="flex-1 min-w-0">
           <span className="block text-sm-tight font-semibold text-fg truncate">{name}</span>

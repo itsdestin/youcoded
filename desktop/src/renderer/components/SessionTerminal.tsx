@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import TerminalView from './TerminalView';
+import { EmptyState } from './ui';
+import { useWatchedNotice } from '../state/watch-state';
 import type { SessionProvider } from '../../shared/types';
 
 // One session's terminal pane, mounted only when it can ever show anything.
@@ -25,6 +27,9 @@ export function SessionTerminal({ sessionId, provider, visible }: {
 }) {
   const [everVisible, setEverVisible] = useState(visible);
   useEffect(() => { if (visible) setEverVisible(true); }, [visible]);
+  // A chat another device runs has no terminal on this device (its screen lives on that device), so no terminal is started here and typing into one would reach nothing. The view switch stays; opening it says so.
+  const notice = useWatchedNotice(sessionId);
+  if (notice !== null) return visible ? <div className="absolute inset-0 flex items-center justify-center" data-watched-terminal><EmptyState message={notice} /></div> : null;
   if (provider === 'native' && !everVisible) return null;
   return <TerminalView sessionId={sessionId} visible={visible} />;
 }

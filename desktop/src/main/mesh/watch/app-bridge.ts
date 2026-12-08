@@ -48,3 +48,11 @@ const listeners = new Set<SessionPublishListener>();
 export function onSessionPublish(cb: SessionPublishListener): () => void { listeners.add(cb); return () => { listeners.delete(cb); }; }
 /** publish.ts calls this for every numbered session event. */
 export function notifyPublish(sessionId: string, seq: number | null, push: { type: string; payload: unknown }): void { for (const cb of [...listeners]) cb(sessionId, seq, push); }
+
+// Destin, watching deck W-13: full parity. The status numbers (context %, usage windows, git branch, session stats) of every chat this device runs, as the 10-second status push builds them. The service reads the
+// chats that someone is watching out of it and forwards just those (router.pushStatus). With nobody listening this is an empty loop.
+export interface HostStatusData { contextMap?: Record<string, number | null>; gitBranchMap?: Record<string, string | null>; sessionStatsMap?: Record<string, unknown>; usage?: unknown; chatgptUsage?: unknown }
+export type StatusListener = (data: HostStatusData) => void;
+const statusListeners = new Set<StatusListener>();
+export function onHostStatus(cb: StatusListener): () => void { statusListeners.add(cb); return () => { statusListeners.delete(cb); }; }
+export function notifyHostStatus(data: HostStatusData): void { for (const cb of [...statusListeners]) cb(data); }

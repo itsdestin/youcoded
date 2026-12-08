@@ -81,7 +81,7 @@ describe('the closed calls (policy)', () => {
     ['a bad queue id', { action: { ...enqueue('s-1'), queueId: 'nope' } }],
     ['control characters in the text', { action: enqueue('s-1', 'a\u001b[Zb') }],
     ['33 attachments', { action: enqueue('s-1', 'x', Array.from({ length: 33 }, (_, i) => `/a/${i}`)) }],
-    ['the /clear action (not decided for peers)', { action: { kind: 'clear' } }],
+    
     ['an unknown action', { action: { kind: 'checkout-everything' } }],
   ])('refuses %s', (_n, payload) => { expect(checkPeerCall('session:queue-action', payload)).toMatchObject({ ok: false }); });
   it('text that starts with / or holds @ is allowed (it goes through the queue, never raw terminal input), and raw terminal input stays refused', () => {

@@ -1,4 +1,5 @@
 import { fingerSized } from '../device';
+import { getWatchState } from '../state/watch-state';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, TextInput } from './ui';
 import { usePlanMenu, nextTerminalUpdate } from '../hooks/usePlanMenu';
@@ -48,12 +49,14 @@ function styleFor(label: string): string {
   return CHOICE_STYLES.neutral;
 }
 
-export function PlanApprovalCard({ sessionId, onAnswered }: {
+export function PlanApprovalCard({ sessionId, onAnswered, requestId }: {
   sessionId: string;
+  /** The plan ask's own id. Only a chat another device runs needs it (the pick names the ask, and the menu is read from that device's screen). */
+  requestId?: string;
   /** Called once Claude Code has taken the answer (its menu left the screen). */
   onAnswered: () => void;
 }) {
-  const read = usePlanMenu(sessionId);
+  const read = usePlanMenu(sessionId, requestId);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
@@ -85,6 +88,15 @@ export function PlanApprovalCard({ sessionId, onAnswered }: {
   const answer = useCallback(async (shown: PlanMenu, a: PlanAnswer) => {
     setSending(true);
     setError(null);
+    // Destin, watching deck W-13: full parity. A chat another device runs: that device types the keys against ITS screen; this window sends the pick and the options it showed.
+    if (getWatchState(sessionId)) {
+      const sent = requestId ? await window.claude.session.promptAnswer(sessionId, { kind: 'plan', requestId, signature: shown.signature, answer: a }).catch(() => null) : null;
+      if (!mounted.current) return;
+      if (sent && sent.status === 'done') { onAnsweredRef.current(); return; }
+      setSending(false);
+      setError(sent && sent.status === 'refused' ? sent.message : "The device running this chat could not be reached, so nothing was sent.");
+      return;
+    }
     const res = await answerPlanMenu(shown.signature, a, {
       read: () => getVisibleScreenText(sessionId),
       // A deliberate menu-driving write: it must NOT go through pty-input-gate
@@ -100,7 +112,7 @@ export function PlanApprovalCard({ sessionId, onAnswered }: {
     }
     setSending(false);
     setError(FAILURE_COPY[res.reason]);
-  }, [sessionId]);
+  }, [sessionId, requestId]);
 
   const pad = fingerSized() ? 'py-2' : 'py-1';
   const wrap = 'px-3 py-2 border-t border-edge bg-inset/30 space-y-2';

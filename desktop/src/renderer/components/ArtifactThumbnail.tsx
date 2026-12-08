@@ -27,6 +27,8 @@ interface Props {
   // Project View grid look). The tool-call preview card passes bg-canvas so the
   // thumbnail reads as recessed inside the raised bg-inset card.
   bgClass?: string;
+  /** Draw the plain file-type tile and read nothing. WHY: a chat another device runs names THAT device's files; this device's disk must not be read for them (a same-named local file would be shown in its place). */
+  skipRead?: boolean;
 }
 
 const IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif']);
@@ -62,15 +64,16 @@ function imageMime(ext: string): string {
   return `image/${ext}`;
 }
 
-export function ArtifactThumbnail({ artifact, projectPath, className = '', bgClass = 'bg-inset' }: Props) {
+export function ArtifactThumbnail({ artifact, projectPath, className = '', bgClass = 'bg-inset', skipRead = false }: Props) {
   const ext = getExt(artifact.path);
   const kind: Kind = useMemo(() => {
+    if (skipRead) return 'fallback';
     if (IMAGE_EXTS.has(ext)) return 'image';
     if (MARKDOWN_EXTS.has(ext)) return 'markdown';
     if (TEXT_EXTS.has(ext)) return 'text';
     if (HTML_EXTS.has(ext)) return 'html';
     return 'fallback';
-  }, [ext]);
+  }, [ext, skipRead]);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const [inView, setInView] = useState(false);

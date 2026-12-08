@@ -809,4 +809,7 @@ export const KIND_HEALS: Record<string, { durable: boolean; heal: string }> = {
   'storage.proof': { durable: false, heal: 'live, asked again by the next sweep of the device that wants the proof' },
   'reg-ask': { durable: false, heal: 'live, repeated by its sender' },
   'reg-answer': { durable: false, heal: 'live, repeated by its sender' },
+  // move-chat.ts: the asker repeats the SAME request id when no answer comes, then checks the control log; the person can also press again
+  'move.ask': { durable: false, heal: 'live, the asker repeats it with the same id, then checks the control log' },
+  'move.answer': { durable: false, heal: 'live, repeated by the target when the same request id is asked again' },
 };

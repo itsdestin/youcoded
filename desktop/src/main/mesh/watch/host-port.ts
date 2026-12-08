@@ -13,7 +13,43 @@ export interface HostPortDeps {
   /** The id of the `claim` entry that makes THIS device the chat's host, or null (not host / no claim yet). Synchronous: the service keeps it up to date from the control log. */
   hostEntryOfChat(chatId: string): string | null;
   note?(peer: PeerContext, version: string, what: string): void;
+  /** Destin, watching deck W-13: full parity. The version id (hex wire id) of a chat, once this device has it ingested, or null. Needed so a watcher can follow a `/clear` to the chat's NEW conversation. */
+  versionOfChat?(chatId: string): string | null;
+  /** How long to wait for the new conversation after a /clear, and how often to look (a test shortens both). */
+  followWaitMs?: number;
+  sleep?(ms: number): Promise<void>;
 }
+
+/** What this device offers for a chat's model (its own `models:available` answer). */
+interface HostModels { claudeAliases?: string[]; native?: Array<{ providerId: string; modelId: string }> }
+async function hostModels(app: MeshHostApp, peer: PeerContext, sessionId: string): Promise<HostModels | null> {
+  const m = await app.call(peer, 'models:available', { sessionId }).catch(() => null);
+  return m && typeof m === 'object' ? (m as HostModels) : null;
+}
+async function hostHasClaudeModel(app: MeshHostApp, peer: PeerContext, sessionId: string, name: unknown): Promise<boolean> {
+  const m = await hostModels(app, peer, sessionId);
+  return typeof name === 'string' && !!m?.claudeAliases?.includes(name);
+}
+async function hostHasNativeModel(app: MeshHostApp, peer: PeerContext, sessionId: string, b: { providerId: string; modelId: string }): Promise<boolean> {
+  const m = await hostModels(app, peer, sessionId);
+  return !!m?.native?.some((x) => x.providerId === b.providerId && x.modelId === b.modelId);
+}
+
+/** `/clear` makes a NEW conversation id on this device. Wait until the app maps the session to it AND this device hosts it (the claim exists), and answer its version, so the watching window can move to it. null = not seen in time. */
+async function followAfterClear(d: HostPortDeps, app: MeshHostApp, sessionId: string, oldChat: string | null): Promise<{ version: string } | null> {
+  const sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const end = Date.now() + (d.followWaitMs ?? 20_000);
+  for (;;) {
+    const chat = app.chatIdForSession(sessionId);
+    if (chat && chat !== oldChat) {
+      const v = d.versionOfChat?.(chat) ?? null;
+      if (v && d.hostEntryOfChat(chat)) return { version: v };
+    }
+    if (Date.now() >= end) return null;
+    await sleep(150);
+  }
+}
+const clearAccepted = (r: unknown): boolean => { const st = (r as { status?: unknown } | null)?.status; return st === 'accepted' || st === 'done'; };
 
 export function makeHostPort(d: HostPortDeps): HostSessionPort {
   const sessionOf = (version: string): { sessionId: string; app: MeshHostApp } | null => {
@@ -41,7 +77,15 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
       const s = sessionOf(version);
       if (!s) throw new Error('not-hosted');
       // the watcher names the CHAT (by version); the app's own handlers want the app's session id, put in here and never taken from the peer
-      if (channel === 'session:claude-control') return s.app.call(peer, channel, { sessionId: s.sessionId, request: payload });
+      if (channel === 'session:claude-control') {
+        const req = payload as { kind?: string; command?: string; args?: string };
+        // Destin, watching deck W-13: full parity. A model asked for from another device is checked against what THIS device offers; a name it does not have is refused by name, never passed to Claude Code to guess at.
+        if (req.kind === 'command' && req.command === 'model' && !(await hostHasClaudeModel(s.app, peer, s.sessionId, req.args))) throw Object.assign(new Error('model-not-available'), { refusal: 'model-not-available' });
+        const out = await s.app.call(peer, channel, { sessionId: s.sessionId, request: payload });
+        // /clear: the chat gets a NEW conversation here; tell the watcher which one, so it moves there and never types into the old one
+        if (req.kind === 'command' && req.command === 'clear' && clearAccepted(out)) return { ...(out as object), follow: await followAfterClear(d, s.app, s.sessionId, d.chatOfVersion(version)) };
+        return out;
+      }
       if (channel === 'permission:respond') {
         // the app's own answer shape (ToolCard), already checked against its closed list by policy.ts, forwarded exactly as a local window would send it (owner decision: "Always allow" works from any device)
         const p = payload as { requestId: string; decision: unknown };
@@ -70,6 +114,29 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
           await requireMentionsAllowed([p.text], s.app.projectDir?.(id), roots(), s.app.attachmentDenied);
           return { sessionId: id, text: p.text, attachments: await requireAttachmentsAllowed(p.attachments, roots(), s.app.attachmentDenied), sendId: p.sendId };
         },
+        // the pick names a card; the running device finds the card by its own session and id (an answer from another device can never reach another chat's card)
+        'prompt:answer': () => ({ sessionId: id, request: p.request }),
+        'session:set-flag': () => ({ sessionId: id, flag: p.flag, value: p.value }),
+        'session:set-tag': () => ({ sessionId: id, tagId: p.tagId, value: p.value }),
+        'session:set-note': () => ({ sessionId: id, note: p.note }),
+        'session-naming:rename': () => ({ sessionId: id, title: p.title }),
+        'prompt:menu': () => ({ sessionId: id, requestId: p.requestId }),
+        'native:switch-model': async () => {
+          const b = p.binding as { providerId: string; modelId: string };
+          if (!(await hostHasNativeModel(s.app, peer, id, b))) throw Object.assign(new Error('model-not-available'), { refusal: 'model-not-available' });
+          return { sessionId: id, binding: b, ...(p.summarize === undefined ? {} : { summarize: p.summarize }) };
+        },
+        'models:available': () => ({ sessionId: id }),
+        'native:set-permission-mode': () => ({ sessionId: id, mode: p.mode }),
+        'native:get-permission-mode': () => ({ sessionId: id }),
+        'mode:cycle': () => ({ sessionId: id }),
+        'mode:set': () => ({ sessionId: id, setting: p.setting, value: p.value }),
+        'native:clear': () => ({ sessionId: id }),
+        'native:compact': () => ({ sessionId: id, ...(p.focus === undefined ? {} : { focus: p.focus }) }),
+        'native:invoke-skill': () => ({ sessionId: id, skill: p.skill, ...(p.args === undefined ? {} : { args: p.args }) }),
+        // a helper is steered by ITS id inside THIS chat (the runtime checks the helper belongs to the session id given)
+        'specialists:steer': () => ({ sessionId: id, childId: p.childId, text: p.text }),
+        'specialists:interrupt': () => ({ sessionId: id, childId: p.childId }),
         'native:interrupt': () => ({ sessionId: id }),
         'native:retry': () => ({ sessionId: id }),
         'native:continue-turn': () => ({ sessionId: id }),
@@ -79,7 +146,9 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
         'session:send-outcomes': () => ({ sessionId: id, ids: p.ids, ...(p.epoch === undefined ? {} : { epoch: p.epoch }) }),
       };
       if (!Object.prototype.hasOwnProperty.call(build, channel)) throw new Error('not-for-peers');
-      return s.app.call(peer, channel, await build[channel]());
+      const result = await s.app.call(peer, channel, await build[channel]());
+      if (channel === 'session:queue-action' && p.action?.kind === 'clear' && clearAccepted(result)) return { ...(result as object), follow: await followAfterClear(d, s.app, id, d.chatOfVersion(version)) };
+      return result;
     },
     // An uploaded attachment, whole and checked, from a watching device: written by the app's own upload code (one folder, one size cap, owner-only file) and the path on THIS device returned.
     async saveUpload(_peer, version, name, bytes) {

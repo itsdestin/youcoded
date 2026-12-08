@@ -35,7 +35,7 @@ import StartupNotices from './components/StartupNotices';
 import { DevWindowLabel } from './components/DevWindowLabel';
 
 import ErrorBoundary from './components/ErrorBoundary';
-import { AnchorTip, Button, CARD_LEVEL_1, Dialog, ErrorState, OneJobCard, OneJobText, StatusStrip, Toast, Toggle } from './components/ui';
+import { AnchorTip, Button, CARD_LEVEL_1, Dialog, EmptyState, ErrorState, OneJobCard, OneJobText, StatusStrip, Toast, Toggle } from './components/ui';
 import ViewToggleHint from './components/ViewToggleHint';
 import { takeoverDialogCopy, HANDOFF_EXPLANATION } from './components/takeover-dialog-copy';
 import { runLeaseTakeoverGate } from './state/resume-lease-gate';
@@ -45,7 +45,7 @@ import { buildSessionCreateArgs } from '../shared/session-create-args';
 import BrowserPanel from './components/browser/BrowserPanel';
 import { useBrowserRightPane } from './hooks/use-browser-right-pane';
 import TerminalRightSlot from './components/TerminalRightSlot';
-import { getWatchState, useWatchState } from './state/watch-state';
+import { getWatchState, isWatchedChat, useWatchedNotice, useWatchState } from './state/watch-state';
 import { ChatProvider, useChatDispatch, useChatStore, useSessionIsThinking } from './state/chat-context';
 import { installTranscriptBatcher, flushTranscriptActions, routeTranscriptShrink } from './state/transcript-batch';
 import { attachTranscriptFeed, attachSessionLiveFeed } from './state/screen-feed';
@@ -471,6 +471,12 @@ function AppInner() {
     const open = () => { setSpecialistsAutoOpen(true); setSettingsOpen(true); };
     window.addEventListener(SPECIALIST_SETTINGS_EVENT, open);
     return () => window.removeEventListener(SPECIALIST_SETTINGS_EVENT, open);
+  }, []);
+  // "Manage devices…" in a chat's device menu: open Settings; the Devices row then opens its own popup. Plain string: App loads none of the Mesh code.
+  useEffect(() => {
+    const open = () => setSettingsOpen(true);
+    window.addEventListener('youcoded:open-devices', open);
+    return () => window.removeEventListener('youcoded:open-devices', open);
   }, []);
   // Track which sessions the user has "seen" (switched to after activity completed)
   const [viewedSessions, setViewedSessions] = useState<Set<string>>(new Set());
@@ -926,6 +932,8 @@ function AppInner() {
   // The Browser panel (2026-10-13): the right slot's third occupant, same exclusivity.
   const browserPaneOpen = useBrowserRightPane(sessionId, activeDrawerOpen, gameState.panelOpen,
     () => sessionId && dispatchArtifact({ type: 'DRAWER_CLOSED', sessionId }), () => gameDispatch({ type: 'TOGGLE_PANEL' }));
+  // A chat another device runs: its browser lives on that device, so the panel shows a notice instead of reading this device's browser.
+  const watchedNotice = useWatchedNotice(sessionId);
   // Gate on isLeader so only the first-launched window opens the lobby
   // socket — avoids duplicate presence for the same GitHub identity when
   // multiple peer windows are open. When detach isn't available (remote
@@ -1681,6 +1689,7 @@ function AppInner() {
         (window.claude as any).artifacts?.listSession?.(sessionId, projectRoot) ?? Promise.resolve(undefined),
       onSessionArtifacts: (sessionId, artifacts) =>
         dispatchArtifact({ type: 'SESSION_ARTIFACTS_LOADED', sessionId, artifacts: artifacts as any }),
+      isWatched: isWatchedChat,
     });
     const artifactToolUseHandler = window.claude.on.transcriptEvent?.((event) => {
       artifactTracker.handle(event);
@@ -3230,6 +3239,15 @@ function AppInner() {
     const apply = () => {
       if (cycleClaudeNow(sessionId, currentPermissionMode, next)) return;
       setPermissionModes((prev) => new Map(prev).set(sessionId, next));
+      // Destin, watching deck W-13: full parity. A chat another device runs: that device takes the step itself; a refusal puts the chip back (it never claims a mode that was not applied).
+      if (getWatchState(sessionId)) {
+        const was = currentPermissionMode;
+        void window.claude.mesh?.watchCall?.(sessionId, 'mode:cycle').then((r) => {
+          const done = r.ok && (r.result as { status?: string } | null)?.status === 'done';
+          if (!done) setPermissionModes((prev) => new Map(prev).set(sessionId, was));
+        }).catch(() => setPermissionModes((prev) => new Map(prev).set(sessionId, was)));
+        return;
+      }
       // Send Shift+Tab to the PTY to cycle Claude Code's permission mode
       window.claude.session.sendInput(sessionId, '\x1b[Z');
     };
@@ -3496,8 +3514,9 @@ function AppInner() {
     onResumeCommand: () => setResumeRequested(true), getUsageSnapshot, onOpenPreferences: () => setPreferencesOpen(true), onToast: (msg: string) => setToast(msg), getSessionState: (sid: string) => chatStateMapRef.current.get(sid), onOpenModelPicker: () => setModelPickerOpen(true), onModelSwitchCommand: handleModelSwitchCommand,
   }), [getUsageSnapshot, handleModelSwitchCommand]);
   // Destin, mesh parity audit row 24: a chat another device runs shows none of this device's numbers (see useStatusBarData).
-  const watchedHere = useWatchState(sessionId) !== undefined;
-  const statusBarData = useStatusBarData(statusData, sessionId, onChatGptPlan, watchedHere);
+  const watchState = useWatchState(sessionId);
+  const watchedHere = watchState !== undefined;
+  const statusBarData = useStatusBarData(statusData, sessionId, onChatGptPlan, watchedHere, watchState?.status ?? null);
   const handleStatusDispatch = useStatusBarDispatch({ sessionId, view: currentViewMode, provider: currentSession?.provider, dispatch, chatStateMapRef, runSlashResult, callbacks: slashCallbacks });
   // Open settings panel with sync popup auto-opened
   const handleOpenSync = useCallback(() => { setSyncAutoOpen(true); setSettingsOpen(true); }, []);
@@ -3589,7 +3608,7 @@ function AppInner() {
   const sidePaneOpen = browserPaneOpen || gameState.panelOpen;
   const activeSidePane = browserPaneOpen && sessionId ? (
     <ErrorBoundary name="Browser">
-      <BrowserPanel sessionId={sessionId} />
+      {watchedNotice !== null ? <div className="h-full flex items-center justify-center p-4" data-watched-browser><EmptyState message={watchedNotice} /></div> : <BrowserPanel sessionId={sessionId} />}
     </ErrorBoundary>
   ) : activeGamePane;
 

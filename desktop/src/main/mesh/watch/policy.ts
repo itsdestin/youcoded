@@ -6,6 +6,7 @@
 import type { Capabilities } from '../../../shared/capabilities';
 import { capabilitiesForChat, type ChatCapabilities } from '../../../shared/watch-limits';
 import { isClaudeControlRequest } from '../../../shared/claude-control-types';
+import { isClaudeModelAlias } from '../../../shared/claude-models';
 
 // ---------------------------------------------------------------- 1. what a peer may call
 export type PeerVerdict = { ok: true; payload: unknown } | { ok: false; refusal: string };
@@ -65,11 +66,12 @@ function paths(v: unknown): string[] | null {
 }
 
 /** The queue's actions a peer may ask for: the message path (identity, enqueue, lookup), stop, and the waiting-message items (remove, send-now, edit = checkout/ack/cancel, dismiss).
- *  `clear` (the /clear command) is not here: it changes the chat's history, and the owner has not decided it for peers. */
+ */
 function queueAction(a: unknown): Obj | null {
   if (!plain(a)) return null;
   switch (a.kind) {
-    case 'identity': case 'stop': return onlyKeys(a, ['kind']) ? { kind: a.kind } : null;
+    // `clear` (the /clear command) starts a NEW conversation id on the running device; from another device it is allowed (watching deck W-13) and the watching window follows (host-port.ts)
+    case 'identity': case 'stop': case 'clear': return onlyKeys(a, ['kind']) ? { kind: a.kind } : null;
     case 'enqueue': {
       if (!onlyKeys(a, ['kind', 'queueId', 'payload']) || typeof a.queueId !== 'string' || !UUID.test(a.queueId) || !plain(a.payload)) return null;
       const p = a.payload;
@@ -92,6 +94,60 @@ function queueAction(a: unknown): Obj | null {
     default: return null;
   }
 }
+/** The pick on a card (shared/prompt-answer-types.ts), rebuilt from a closed list. Only ids and choices: the running device keys everything off ITS OWN card. */
+const PROMPT_ID = /^[A-Za-z0-9._:-]{1,160}$/;
+const REQUEST_ID = /^(native-)?[A-Za-z0-9_-]{22,128}$/;
+const shortText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length >= 1 && v.length <= max && !HAS_CONTROL.test(v);
+function planAnswerOf(a: Obj): Obj | null {
+  if (a.kind === 'choice' && onlyKeys(a, ['kind', 'number', 'label']) && Number.isSafeInteger(a.number) && (a.number as number) >= 1 && (a.number as number) <= 9 && shortText(a.label, 300)) return { kind: 'choice', number: a.number, label: a.label };
+  // feedback follows the same text rules as a peer message (no control characters beyond newline and tab); the driver flattens it to one line
+  if (a.kind === 'feedback' && onlyKeys(a, ['kind', 'text']) && text(a.text) && (a.text as string).length >= 1 && (a.text as string).length <= 2000) return { kind: 'feedback', text: a.text };
+  if (a.kind === 'reject' && onlyKeys(a, ['kind'])) return { kind: 'reject' };
+  return null;
+}
+function strMapOf(m: unknown): Record<string, string> | null {
+  if (!plain(m) || Object.keys(m).length > 8) return null;
+  const out: Record<string, string> = {};
+  for (const k of Object.keys(m)) { if (!shortText(k, 1000) || !text(m[k]) || (m[k] as string).length > 8000) return null; out[k] = m[k] as string; }
+  return out;
+}
+function orderedOf(v: unknown): Array<{ answer: string; note?: string }> | null {
+  if (!Array.isArray(v) || v.length > 8) return null;
+  const out: Array<{ answer: string; note?: string }> = [];
+  for (const o of v) {
+    if (!plain(o) || !onlyKeys(o, ['answer', 'note']) || !text(o.answer) || (o.note !== undefined && !text(o.note))) return null;
+    out.push({ answer: o.answer as string, ...(o.note === undefined ? {} : { note: o.note as string }) });
+  }
+  return out;
+}
+function questionReplyOf(y: Obj): Obj | null {
+  if (y.kind === 'deny') return onlyKeys(y, ['kind']) ? { kind: 'deny' } : null;
+  if (y.kind !== 'answers' || !onlyKeys(y, ['kind', 'answers', 'notes', 'orderedAnswers'])) return null;
+  const answers = strMapOf(y.answers);
+  const notes = y.notes === undefined ? undefined : strMapOf(y.notes);
+  const ordered = y.orderedAnswers === undefined ? undefined : orderedOf(y.orderedAnswers);
+  if (!answers || notes === null || ordered === null) return null;
+  return { kind: 'answers', answers, ...(notes ? { notes } : {}), ...(ordered ? { orderedAnswers: ordered } : {}) };
+}
+function promptAnswer(p: unknown): Obj | null {
+  if (!plain(p) || !onlyKeys(p, ['request']) || !plain(p.request)) return null;
+  const r = p.request;
+  if (r.kind === 'card') {
+    return onlyKeys(r, ['kind', 'promptId', 'index', 'label']) && typeof r.promptId === 'string' && PROMPT_ID.test(r.promptId) && (r.index === undefined || (Number.isSafeInteger(r.index) && (r.index as number) >= 0 && (r.index as number) < 32)) && shortText(r.label, 300)
+      ? { request: { kind: 'card', promptId: r.promptId, ...(r.index === undefined ? {} : { index: r.index }), label: r.label } } : null;
+  }
+  if (r.kind === 'plan') {
+    if (!onlyKeys(r, ['kind', 'requestId', 'signature', 'answer']) || typeof r.requestId !== 'string' || !REQUEST_ID.test(r.requestId) || !shortText(r.signature, 1000) || !plain(r.answer)) return null;
+    const answer = planAnswerOf(r.answer);
+    return answer ? { request: { kind: 'plan', requestId: r.requestId, signature: r.signature, answer } } : null;
+  }
+  if (r.kind === 'question') {
+    if (!onlyKeys(r, ['kind', 'requestId', 'reply']) || typeof r.requestId !== 'string' || !REQUEST_ID.test(r.requestId) || !plain(r.reply)) return null;
+    const reply = questionReplyOf(r.reply);
+    return reply ? { request: { kind: 'question', requestId: r.requestId, reply } } : null;
+  }
+  return null;
+}
 const verdictOf = (v: unknown): PeerVerdict => (v ? { ok: true, payload: v } : { ok: false, refusal: 'bad-request' });
 const emptyCall = (p: unknown): PeerVerdict => (plain(p) && Object.keys(p).length === 0 ? { ok: true, payload: {} } : { ok: false, refusal: 'bad-request' });
 const idCall = (key: string) => (p: unknown): PeerVerdict => (plain(p) && onlyKeys(p, [key]) && typeof p[key] === 'string' && ITEM_ID.test(p[key] as string) ? { ok: true, payload: { [key]: p[key] } } : { ok: false, refusal: 'bad-request' });
@@ -107,10 +163,46 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
       if (BAD_CONTROL.test(p.text)) return { ok: false, refusal: 'control-characters' };
       return { ok: true, payload: { kind: 'send-text', text: p.text, sendId: p.sendId } };
     }
+    // Destin, watching deck W-13, 2026-12-07: full parity. /model, /clear and /compact from another device, as the closed command the app's own screens send (never as typed text).
+    // The model name is checked here against the closed list and again on the running device against ITS own (host-port.ts).
+    if (p.kind === 'command') {
+      if (p.notice !== undefined && p.notice !== 'model-switch') return { ok: false, refusal: 'bad-request' };
+      if (p.command === 'model') return isClaudeModelAlias(p.args) ? { ok: true, payload: { kind: 'command', command: 'model', args: p.args, ...(p.notice ? { notice: p.notice } : {}) } } : { ok: false, refusal: 'model-not-available' };
+      if (p.command === 'clear' && p.args === undefined) return { ok: true, payload: { kind: 'command', command: 'clear' } };
+      if (p.command === 'compact' && (p.args === undefined || (text(p.args) && p.args.length <= 8192))) return { ok: true, payload: { kind: 'command', command: 'compact', ...(p.args ? { args: p.args } : {}) } };
+    }
     return { ok: false, refusal: 'not-for-peers' };
   },
   // ---- Destin, watching deck W-13, 2026-12-07: full parity (see the block above)
   'session:queue-action': (p) => (plain(p) && onlyKeys(p, ['action']) ? verdictOf((() => { const a = queueAction(p.action); return a ? { action: a } : null; })()) : { ok: false, refusal: 'bad-request' }),
+  // Answer a question card / plan menu / AskUserQuestion: the pick only; the running device types the keys itself (main/mesh-prompt-answer.ts)
+  'prompt:answer': (p) => verdictOf(promptAnswer(p)),
+  // ---- model, mode, commands, specialists (Destin, watching deck W-13, 2026-12-07: full parity). Each rebuilt from a closed list; the running device re-checks the choice against ITS OWN lists.
+  'models:available': emptyCall,
+  'native:switch-model': (p) => {
+    if (!plain(p) || !onlyKeys(p, ['binding', 'summarize']) || !plain(p.binding) || !onlyKeys(p.binding, ['providerId', 'modelId']) || !shortText(p.binding.providerId, 128) || !shortText(p.binding.modelId, 256)) return { ok: false, refusal: 'bad-request' };
+    if (p.summarize !== undefined && typeof p.summarize !== 'boolean') return { ok: false, refusal: 'bad-request' };
+    return { ok: true, payload: { binding: { providerId: p.binding.providerId, modelId: p.binding.modelId }, ...(p.summarize === undefined ? {} : { summarize: p.summarize }) } };
+  },
+  'native:set-permission-mode': (p) => (plain(p) && onlyKeys(p, ['mode']) && (p.mode === 'ask' || p.mode === 'auto-edit' || p.mode === 'full-auto') ? { ok: true, payload: { mode: p.mode } } : { ok: false, refusal: 'bad-request' }),
+  'native:get-permission-mode': emptyCall,
+  // one press of Claude Code's mode cycle (Shift+Tab), done by the running device the way its own screen does: never raw keys from the peer
+  'mode:cycle': emptyCall,
+  // /fast and /effort of a Claude Code chat: a closed pair (which setting, one of its fixed values). The running device types the command itself, the way its own screen does.
+  'mode:set': (p) => (plain(p) && onlyKeys(p, ['setting', 'value']) && ((p.setting === 'fast' && (p.value === 'on' || p.value === 'off')) || (p.setting === 'effort' && typeof p.value === 'string' && ['low', 'medium', 'high', 'max', 'auto'].includes(p.value))) ? { ok: true, payload: { setting: p.setting, value: p.value } } : { ok: false, refusal: 'bad-request' }),
+  'native:clear': emptyCall,
+  'native:compact': (p) => (plain(p) && onlyKeys(p, ['focus']) && (p.focus === undefined || (text(p.focus) && p.focus.length <= 8192)) ? { ok: true, payload: p.focus === undefined ? {} : { focus: p.focus } } : { ok: false, refusal: 'bad-request' }),
+  'native:invoke-skill': (p) => (plain(p) && onlyKeys(p, ['skill', 'args']) && shortText(p.skill, 128) && (p.args === undefined || (text(p.args) && p.args.length <= 8192)) ? { ok: true, payload: { skill: p.skill, ...(p.args === undefined ? {} : { args: p.args }) } } : { ok: false, refusal: 'bad-request' }),
+  // helper agents (specialists), keyed by the helper's own id; the running device checks the helper belongs to this chat
+  'specialists:steer': (p) => (plain(p) && onlyKeys(p, ['childId', 'text']) && typeof p.childId === 'string' && ITEM_ID.test(p.childId) && text(p.text) && (p.text as string).length >= 1 ? { ok: true, payload: { childId: p.childId, text: p.text } } : { ok: false, refusal: 'bad-request' }),
+  'specialists:interrupt': idCall('childId'),
+  // ---- the chat's name, flags, tags and note (Destin, watching deck W-13, 2026-12-07: full parity). The running device writes them (and the control log), so every device shows them; this device writes no record of its own.
+  'session:set-flag': (p) => (plain(p) && onlyKeys(p, ['flag', 'value']) && (p.flag === 'complete' || p.flag === 'priority') && typeof p.value === 'boolean' ? { ok: true, payload: { flag: p.flag, value: p.value } } : { ok: false, refusal: 'bad-request' }),
+  'session:set-tag': (p) => (plain(p) && onlyKeys(p, ['tagId', 'value']) && typeof p.tagId === 'string' && /^tag_[A-Za-z0-9_-]{1,80}$/.test(p.tagId) && typeof p.value === 'boolean' ? { ok: true, payload: { tagId: p.tagId, value: p.value } } : { ok: false, refusal: 'bad-request' }),
+  'session:set-note': (p) => (plain(p) && onlyKeys(p, ['note']) && text(p.note) && (p.note as string).length <= 8000 ? { ok: true, payload: { note: p.note } } : { ok: false, refusal: 'bad-request' }),
+  'session-naming:rename': (p) => (plain(p) && onlyKeys(p, ['title']) && shortText(p.title, 200) && !/[\u200b-\u200f\u202a-\u202e]/.test(p.title as string) ? { ok: true, payload: { title: p.title } } : { ok: false, refusal: 'bad-request' }),
+  // the plan menu as the RUNNING device's screen shows it (a watching device has no terminal to read it from); read-only, keyed by the ask's own id
+  'prompt:menu': (p) => (plain(p) && onlyKeys(p, ['requestId']) && typeof p.requestId === 'string' && REQUEST_ID.test(p.requestId) ? { ok: true, payload: { requestId: p.requestId } } : { ok: false, refusal: 'bad-request' }),
   'native:send': (p) => {
     // a native chat's message; the sendId is REQUIRED from a peer so a repeat of the same message is recognised and delivered once (the host checks its record)
     if (!plain(p) || !onlyKeys(p, ['text', 'attachments', 'sendId']) || !text(p.text) || typeof p.sendId !== 'string' || !SEND_ID.test(p.sendId)) return { ok: false, refusal: 'bad-request' };

@@ -14,8 +14,10 @@ import path from 'path';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { remoteChats } from '../mesh-remote-chats';
 import { MAX_UPLOAD_BYTES } from '../upload-store';
-import type { MeshUploadResult } from '../../shared/mesh-watch-types';
+import type { MeshUploadResult, MeshWatchCallResult } from '../../shared/mesh-watch-types';
 
+/** Only strings of the right kind reach the engine layer. */
+const moveReq = (r: { chatId?: unknown; version?: unknown; sessionId?: unknown; to?: unknown } | undefined) => ({ sessionId: typeof r?.sessionId === 'string' ? r.sessionId : undefined, chatId: typeof r?.chatId === 'string' ? r.chatId : undefined, version: typeof r?.version === 'string' ? r.version : undefined, to: typeof r?.to === 'string' ? r.to : '' });
 const OFF: { ok: false; failure: { reason: 'off' } } = { ok: false, failure: { reason: 'off' } };
 /** Run `fn` on the service's screen layer, or answer `off` when the Mesh is not running. */
 const live = <T, O>(fn: (ui: MeshDevicesUi) => T | Promise<T>, off: O): T | O | Promise<T> => { const ui = activeMeshUi(); return ui ? fn(ui) : off; };
@@ -34,12 +36,21 @@ export const meshChannels: MainChannelDef[] = [
   // "Laptop was added by Phone" / "removed by": ask what is new, and say what was shown. The push that tells a window to ask (IPC.MESH_NOTICES_CHANGED) has no entry here, like every main -> window event.
   defineChannel({ name: IPC.MESH_NOTICES, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.notices(), []) }),
   defineChannel({ name: IPC.MESH_CONTINUE_HERE, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.continueHere({ chatId: typeof req?.chatId === 'string' ? req.chatId : undefined, version: typeof req?.version === 'string' ? req.version : undefined }), OFF) }),
+  // "Run it there" (watching deck 2, T-3..T-5). remoteAllowed:false like the rest: the tap is on this device.
+  defineChannel({ name: IPC.MESH_MOVE_FACTS, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.moveFacts(moveReq(req)), OFF) }),
+  defineChannel({ name: IPC.MESH_MOVE_CHAT, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.moveChat(moveReq(req)), OFF) }),
   defineChannel({ name: IPC.MESH_NOTICES_ACK, kind: 'handle', remoteAllowed: false, handler: ({ keys }) => live((ui) => ui.ackNotices(keys), OFF) }),
   // The Resume list's chats from every paired device (owner decks "Chats"). `remoteAllowed:false` like the rest: a visiting browser is refused, and the Android app's own page is the backend's owner.
   defineChannel({ name: IPC.MESH_CHATS, kind: 'handle', remoteAllowed: false, handler: async () => (await live((ui) => ui.chatFacts(), null)) ?? [] }),
   defineChannel({ name: IPC.MESH_OPEN_CHAT, kind: 'handle', remoteAllowed: false, handler: ({ chatId }, ctx) => live((ui) => ui.openChat(String(chatId ?? ''), ctx.sender?.id), { ok: false as const, reason: 'off' }) }),
   // Destin, watching deck W-13, 2026-12-07: full parity. A file, picture or drop for a chat another device RUNS is uploaded to that device first (chunked, checked, capped at the phone's 25 MB), and the path ON THAT DEVICE comes back for the message to name.
   // remoteAllowed:false like the rest: it reads a file of THIS computer by path, so only this computer's own windows may ask.
+  // Destin, watching deck W-13, 2026-12-07: full parity. A read of something only the device RUNNING a watched chat knows (the plan menu on its screen, the models it can use). Window-only, like the upload.
+  defineChannel({ name: IPC.MESH_WATCH_CALL, kind: 'handle', remoteAllowed: false, handler: async ({ sessionId, name, payload }): Promise<MeshWatchCallResult> => {
+    const watching = remoteChats();
+    if (typeof sessionId !== 'string' || !watching?.owns(sessionId)) return { ok: false, reason: 'not-watching' };
+    return watching.call(sessionId, String(name ?? ''), payload);
+  } }),
   defineChannel({ name: IPC.MESH_UPLOAD_ATTACHMENT, kind: 'handle', remoteAllowed: false, handler: async (req): Promise<MeshUploadResult> => uploadForWatchedChat(req) }),
 ];
 

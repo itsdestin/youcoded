@@ -19,7 +19,7 @@ import { getNativeStartup } from './native-startup-store';
 import { nativeStartupBlocked } from '../../shared/native-startup';
 import { reportSendFailure } from './native-send-copy';
 import { raiseNotice } from './raise-notice';
-import { SEND_HELD_BACK, CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX } from '../utils/notice-words';
+import { SEND_HELD_BACK, movingSentence, CHAT_COULDNT_TAKE_MESSAGE, CHAT_NOT_ANSWERING, MESSAGE_NOT_SENT_BACK_IN_BOX, MESSAGE_UNSURE, MESSAGE_UNSURE_BACK_IN_BOX } from '../utils/notice-words';
 import { announce } from '../utils/announce';
 import { onLateDelivered } from './watch-state';
 import { noteNotSent, clearNotSent } from './watch-not-sent';
@@ -144,6 +144,9 @@ async function sendViaHostQueue(o: OutgoingSend, sendId: string): Promise<void> 
     console.warn('[queue] send not accepted:', result);
     noteIfNotSent(o.sessionId, result);
     // watching another device's chat: a plain, specific reason when the engine gave one (too long, a file it will not take); never a generic cause invented
+    // a move in progress says its own sentence (the same words a send to an assistant chat gets), with the device's name
+    const heldFor = (result as { heldFor?: string }).heldFor;
+    if (heldFor) throw new QueueSendNotice(movingSentence(heldFor), false);
     const why = (result as { notSent?: { reason?: string } }).notSent?.reason;
     const watchedSentence = why === 'too-big' ? SEND_HELD_BACK['too-big'] : why === 'attachment-refused' || why === 'mention-refused' ? SEND_HELD_BACK['not-allowed'] : undefined;
     throw result.status === 'rejected'

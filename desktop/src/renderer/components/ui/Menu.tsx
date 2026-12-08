@@ -27,7 +27,9 @@ import { useEscClose } from '../../hooks/use-esc-close';
  * the trigger is the caller's own button: give it `onClick={() => onOpenChange(!open)}`.
  */
 
-const MENU = 'layer-surface absolute top-full mt-1 rounded-md p-1.5 text-xs shadow-md';
+// WHY two sides (Mesh device menu, watching deck 2 T-3): a chip at the foot of the window (the status bar) has no room below it, so its menu opens ABOVE it, as the model picker does.
+// Every existing menu keeps hanging under its trigger (the default).
+const MENU = 'layer-surface absolute rounded-md p-1.5 text-xs shadow-md';
 const ITEM = 'w-full text-left px-2 py-1.5 rounded text-fg-2 hover:text-fg hover:bg-inset focus:outline-none focus-visible:text-fg focus-visible:bg-inset disabled:opacity-40 transition-colors';
 const ITEMS = '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)';
 
@@ -41,6 +43,8 @@ interface MenuProps {
   trigger: ReactNode;
   /** Which edge of the trigger the menu lines up with. */
   align?: 'left' | 'right';
+  /** Which side of the trigger it opens on: under it (default) or above it (a chip at the foot of the window). */
+  side?: 'down' | 'up';
   /** The menu's name for a screen reader, e.g. "Your status". */
   label: string;
   /** Extra classes for the menu panel — a minimum width (`min-w-60`). */
@@ -48,7 +52,7 @@ interface MenuProps {
   children: ReactNode;
 }
 
-export function Menu({ open, onOpenChange, trigger, align = 'left', label, className = '', children }: MenuProps) {
+export function Menu({ open, onOpenChange, trigger, align = 'left', side = 'down', label, className = '', children }: MenuProps) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const items = () => [...(menuRef.current?.querySelectorAll<HTMLElement>(ITEMS) ?? [])];
@@ -116,7 +120,7 @@ export function Menu({ open, onOpenChange, trigger, align = 'left', label, class
           ref={menuRef}
           role="menu"
           aria-label={label}
-          className={`${MENU} ${align === 'right' ? 'right-0' : 'left-0'} ${className}`.trim()}
+          className={`${MENU} ${side === 'up' ? 'bottom-full mb-1' : 'top-full mt-1'} ${align === 'right' ? 'right-0' : 'left-0'} ${className}`.trim()}
           style={{ zIndex: 62 }}
         >
           <ChooseContext.Provider value={choose}>{children}</ChooseContext.Provider>
@@ -137,10 +141,11 @@ export function MenuItem({ onSelect, hint, disabled, children }: { onSelect: () 
 }
 
 /** One of a set of choices in a `Menu` where exactly one is current (Online / Incognito). */
-export function MenuRadioItem({ checked, onSelect, hint, disabled, children }: { checked: boolean; onSelect: () => void; hint?: ReactNode; disabled?: boolean; children: ReactNode }) {
+export function MenuRadioItem({ checked, onSelect, hint, disabled, showCurrent, children }: { checked: boolean; onSelect: () => void; hint?: ReactNode; disabled?: boolean; /** Draw the chosen row filled, the way the model picker's chosen model is (a light accent fill), with the picker's corner (every row of the menu, so hover and chosen share one shape). Off by default: the status menus (Online / Incognito) are unchanged. */ showCurrent?: boolean; children: ReactNode }) {
   const choose = useContext(ChooseContext);
   return (
-    <button type="button" role="menuitemradio" aria-checked={checked} disabled={disabled} onClick={() => choose(onSelect)} className={ITEM}>
+    // WHY the same box as every other row, only the fill added: the owner (watching deck 2, T-3b) found a highlight that was its own shape "janky"; here the chosen row and a hovered row share one set of corners and margins.
+    <button type="button" role="menuitemradio" aria-checked={checked} disabled={disabled} onClick={() => choose(onSelect)} className={showCurrent ? `${ITEM.replace(' rounded ', ' rounded-md ')}${checked ? ' bg-accent/15 text-fg font-medium' : ''}` : ITEM}>
       <ItemText hint={hint}>{children}</ItemText>
     </button>
   );

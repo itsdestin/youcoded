@@ -164,6 +164,17 @@ export class SessionScreens {
     return n;
   }
   hasTerminal(sessionId: string): boolean { return !!this.per.get(sessionId)?.term; }
+  /** Destin, watching deck W-13: full parity. The visible screen as text, for the menu drivers a peer's answer runs HERE (mesh-prompt-answer.ts): the same text the card reader works from. */
+  visibleScreen(sessionId: string): string | null { const s = this.per.get(sessionId); return s ? this.readScreen(s) : null; }
+  private readonly updateWaiters = new Map<string, Set<() => void>>();
+  /** Resolves on the next change to this session's screen, or after `ms`, whichever comes first (what the window's own driver waits on between keystrokes). */
+  nextUpdate(sessionId: string, ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const set = this.updateWaiters.get(sessionId) ?? new Set<() => void>(); this.updateWaiters.set(sessionId, set);
+      const done = (): void => { clearTimeout(timer); set.delete(done); if (!set.size) this.updateWaiters.delete(sessionId); resolve(); };
+      const timer = setTimeout(done, ms); set.add(done);
+    });
+  }
   /** Queue automation needs positive parsed ownership; a missing/unknown reading is NEVER safe. */
   queueInputSafe(sessionId: string): boolean { return this.queueInputBlock(sessionId) === null; }
 
@@ -215,6 +226,7 @@ export class SessionScreens {
       if (s.pending > 0) return;
       if (s.tickWhenReady) { s.tickWhenReady = false; this.tick(sessionId); }
       for (const notify of [...(this.queueWaiters.get(sessionId) ?? [])]) notify();
+      for (const wake of [...(this.updateWaiters.get(sessionId) ?? [])]) wake();
       if (this.queueInputSafe(sessionId)) this.deps.onQueueInputReady?.(sessionId);
     });
     this.scheduleScan(sessionId, s);

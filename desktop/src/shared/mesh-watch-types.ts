@@ -12,3 +12,8 @@ export interface MeshUploadRequest {
 }
 /** `reason` is the host's or the link's own word (too-big, host-offline, no-answer, ...); `message` is a sentence a chip can show as it is. */
 export type MeshUploadResult = { ok: true; path: string } | { ok: false; reason: string; message: string };
+
+/** The answer to a read asked of the device running a watched chat (`window.claude.mesh.watchCall`). `reason` is the host's or the link's own word. */
+export type MeshWatchCallResult = { ok: true; result: unknown } | { ok: false; reason: string };
+/** The calls a window may make of a watched chat's device without a screen of their own: reads and the one mode step; each is a named call the running device lists for peers (mesh/watch/policy.ts). */
+export const WATCH_CALLS = ['prompt:menu', 'models:available', 'mode:cycle', 'mode:set'] as const;

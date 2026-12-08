@@ -1,0 +1,116 @@
+// The move (device menu) and watching parity (model, status, /fast /effort) working as one:
+//   * a message sent to a chat that is being moved is held for BOTH kinds of chat, text kept, naming the device;
+//   * a window watching a chat that moved is shown the chat again on the device that runs it now, and nothing of the old device's numbers carries over;
+//   * /fast and /effort of a watched chat are a closed `mode:set` call that the running device types itself.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AudienceFills } from '../../src/main/audience-fill';
+import { RemoteChats, bindRemoteChats } from '../../src/main/mesh-remote-chats';
+import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';
+import { setActiveMeshUi } from '../../src/main/mesh/active';
+import { checkPeerCall } from '../../src/main/mesh/watch';
+import { makeHostPort } from '../../src/main/mesh/watch/host-port';
+import { IPC } from '../../src/shared/backend-contract';
+import { movingSentence } from '../../src/renderer/utils/notice-words';
+import { settle, watchWorld } from './watch-world';
+
+afterEach(() => { bindRemoteChats(null); bindMeshHost(null); setActiveMeshUi(null); });
+
+describe('a message sent while a chat is being moved away', () => {
+  it('an assistant chat refuses it with the same hold Claude Code chats have, naming the device, and nothing reaches the runtime', async () => {
+    bindMeshHost({ chatIdForSession: (id: string) => (id === 'ns1' ? 'native:c1' : null) } as never);
+    setActiveMeshUi({ sendHeld: (c: string) => (c === 'native:c1' ? 'Desktop' : null) } as never);
+    const { nativeChannels } = await import('../../src/main/ipc/native');
+    const send = vi.fn(() => ({ status: 'sent' }));
+    const ctx = { door: 'desktop', runtime: { nativeHost: { inputAdmission: () => ({ n: 1 }), inputAdmissionCurrent: () => true, startupStateFor: () => null, send }, records: { noteSend: () => undefined } } };
+    const h = nativeChannels.find((d) => d.name === IPC.NATIVE_SEND)!.handler as (p: unknown, c: unknown) => Promise<any>;
+    expect(await h({ sessionId: 'ns1', text: 'hello', attachments: [] }, ctx)).toEqual({ status: 'failed', reason: 'moving', to: 'Desktop' });
+    expect(send).not.toHaveBeenCalled();
+    expect(movingSentence('Desktop')).toBe('Moving this chat to Desktop. Your message is still here. Try again in a moment.');
+    expect(movingSentence()).toContain('another device');
+  });
+  it('a Claude Code chat\'s queue answers with the device name too, so both kinds say the same sentence', async () => {
+    bindMeshHost({ chatIdForSession: () => 'claude-code:c2' } as never);
+    setActiveMeshUi({ sendHeld: () => 'Laptop' } as never);
+    const { queueChannels } = await import('../../src/main/ipc/queue');
+    const h = queueChannels[0].handler as (p: unknown, c: unknown) => Promise<any>;
+    const out = await h({ sessionId: 's2', action: { kind: 'enqueue', queueId: '11111111-2222-4333-8444-555555555555', payload: { sendEpoch: '66666666-7777-4888-9999-aaaaaaaaaaaa', sendId: 'send-1', originalText: 'hi', displayContent: 'hi', attachments: [] } } }, { door: 'desktop' });
+    expect(out).toMatchObject({ status: 'rejected', retryable: true, heldFor: 'Laptop' });
+  });
+});
+
+describe('/fast and /effort of a watched chat', () => {
+  it('are a closed pair: one setting, one of its fixed values, nothing else', () => {
+    expect(checkPeerCall('mode:set', { setting: 'fast', value: 'on' })).toEqual({ ok: true, payload: { setting: 'fast', value: 'on' } });
+    expect(checkPeerCall('mode:set', { setting: 'effort', value: 'high' })).toMatchObject({ ok: true });
+    for (const bad of [{ setting: 'fast', value: 'maybe' }, { setting: 'effort', value: 'extreme' }, { setting: 'model', value: 'on' }, { setting: 'fast', value: 'on', keys: 'x' }, {}]) expect(checkPeerCall('mode:set', bad)).toMatchObject({ ok: false });
+  });
+  it('reach the running device with ITS session id, never the watcher\'s', async () => {
+    const calls: Array<{ channel: string; payload: unknown }> = [];
+    const port = makeHostPort({ app: () => ({ sessionIdForChat: () => 'host-1', chatIdForSession: () => 'claude-code:c', open: async () => ({ ok: true }), call: async (_p: unknown, channel: string, payload: unknown) => { calls.push({ channel, payload }); return { status: 'done' }; } }) as never, chatOfVersion: () => 'claude-code:c', hostEntryOfChat: () => 'claim' });
+    await port.call({ deviceId: 'd', name: 'Phone' } as never, 'v1', 'mode:set', { setting: 'effort', value: 'max' });
+    expect(calls).toEqual([{ channel: 'mode:set', payload: { sessionId: 'host-1', setting: 'effort', value: 'max' } }]);
+  });
+  it('the running device types the command itself, records it in its own settings, and refuses while a question holds the keyboard', async () => {
+    const { findChannel } = await import('../../src/main/ipc/channel-table');   // (the table is the front door; importing peer-actions first would load it half-built)
+    const h = findChannel(IPC.MODE_SET)!.handler as (p: unknown, c: unknown) => Promise<any>;
+    const typed: string[] = []; let blocked: string | null = null;
+    const ctx = { door: 'remote', peer: true, runtime: {}, sessionOps: undefined };
+    const { bindSessionOps } = await import('../../src/main/ipc/session');
+    bindSessionOps({ sessionManager: { getSession: () => ({ provider: 'claude' }), sendInput: (_id: string, t: string) => { typed.push(t); return true; } }, screens: { queueInputBlock: () => blocked } } as never);
+    try {
+      expect(await h({ sessionId: 's1', setting: 'fast', value: 'on' }, ctx)).toEqual({ status: 'done' });
+      expect(typed).toEqual(['/fast on\r']);
+      expect(JSON.parse(fs.readFileSync(path.join(os.homedir(), '.claude', 'youcoded-model-modes.json'), 'utf8'))).toMatchObject({ fast: true });   // the running device's own file (the test's temp home)
+      blocked = 'menu';
+      expect(await h({ sessionId: 's1', setting: 'effort', value: 'low' }, ctx)).toMatchObject({ status: 'refused', reason: 'keyboard-busy' });
+      expect(typed).toEqual(['/fast on\r']);
+    } finally { bindSessionOps(null); }
+  });
+});
+
+describe('a window watching a chat that moves to another device', () => {
+  async function world(reopen: (version: string, windowId: number) => Promise<{ ok: true } | { ok: false; reason: string }>) {
+    const w = await watchWorld(['host', 'watcher']);
+    const host = w.devs.host; const watcher = w.devs.watcher;
+    host.chat.hosted.set('chat-1', 'claim-1');
+    const baseOpen = host.chat.open.bind(host.chat);
+    host.chat.open = async (v: string) => { const o = await baseOpen(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: 'host-session-1' } }; };
+    const sent: Array<{ channel: string; args: unknown[] }> = [];
+    const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel, args) => { sent.push({ channel, args }); }, isLocalSession: () => false, defaultWindowId: () => 7, reopen, repointTries: 3, repointWaitMs: 1 });
+    bindRemoteChats(rc);
+    const showing = rc.show(watcher.watching.client.watch(host.hex, 'chat-1'), {}); await settle(); await showing;
+    return { host, rc, sent };
+  }
+  it('is shown the chat again where it runs now; the old entry closes only after the new one opened', async () => {
+    const order: string[] = [];
+    const x = await world(async (version, windowId) => { order.push(`reopen ${version} in ${windowId}`); return { ok: true }; });
+    x.host.watching.router.chatMoved('chat-1'); await settle();
+    expect(order).toEqual(['reopen chat-1 in 7']);
+    expect(x.rc.owns('host-session-1')).toBe(false);                                        // the old watch is closed
+    expect(x.sent.some((s) => s.channel === IPC.SESSION_DESTROYED)).toBe(true);
+  });
+  it('keeps its plain "no longer open there" state when the new device cannot be reached, and tries again a few times first', async () => {
+    let tries = 0;
+    const x = await world(async () => { tries++; return { ok: false, reason: 'device-offline' }; });
+    x.host.watching.router.chatMoved('chat-1'); await settle(); await settle();
+    expect(tries).toBe(3);
+    expect(x.rc.owns('host-session-1')).toBe(true);
+    expect(x.rc.stateOf('host-session-1')?.state).toBe('not-hosted');
+  });
+  it('does not try again for an answer that waiting cannot change (the chat now runs on this device)', async () => {
+    let tries = 0;
+    const x = await world(async () => { tries++; return { ok: false, reason: 'runs-here' }; });
+    x.host.watching.router.chatMoved('chat-1'); await settle();
+    expect(tries).toBe(1);
+  });
+  it('shows no number of the old device after the move: the old entry\'s status is never part of a new entry\'s state', async () => {
+    const x = await world(async () => ({ ok: true }));
+    x.host.watching.router.pushStatus('chat-1', { contextPercent: 41, gitBranch: 'old-branch', sessionStats: null, usage: null, chatgptUsage: null }); await settle();
+    expect(x.rc.stateOf('host-session-1')?.status).toMatchObject({ contextPercent: 41 });
+    x.host.watching.router.chatMoved('chat-1'); await settle();
+    expect(x.rc.stateOf('host-session-1')).toBeNull();
+  });
+});

@@ -11,6 +11,7 @@ import type {
 import type { CreateSessionOpts } from '../main/session-manager';
 import type { OpenRequest, OpenReply } from './session-open-types';
 import type { SendOutcomesReply } from './send-outcome-types';
+import type { PromptAnswerRequest, PromptAnswerResult } from './prompt-answer-types';
 import type { ClaudeControlRequest, ClaudeControlResult } from './claude-control-types';
 
 /** What a session-meta write answers: `ok:false` carries the reason a screen can show. */
@@ -37,6 +38,11 @@ export interface SessionChannelTypes {
   // Terminal flow control (desktop window only; a phone's copy is refused silently, so a slow phone can never brake the desktop's program).
   'session:terminal-ack': { request: { sessionId: string; chars: number }; response: void };
   'session:terminal-repaint': { request: { sessionId: string }; response: void };
+  'models:available': { request: { sessionId: string }; response: import('../main/ipc/peer-actions').HostModels };
+  'mode:set': { request: { sessionId: string; setting: 'fast' | 'effort'; value: string }; response: { status: 'done' } | { status: 'refused'; reason: string; message: string } };
+  'mode:cycle': { request: { sessionId: string }; response: { status: 'done' } | { status: 'refused'; reason: string; message: string } };
+  'prompt:menu': { request: { sessionId: string; requestId: string }; response: import('../renderer/parser/plan-menu-parser').PlanMenuRead };
+  'prompt:answer': { request: { sessionId: string; request: PromptAnswerRequest }; response: PromptAnswerResult };
   'session:menu-lock': { request: { sessionId: string; holder: string; action: 'acquire' | 'release' }; response: boolean };
   // Browsing and history.
   // includeOpen: also list the chats open right now, marked `open` (a page's chat list; spec 2026-10-16).

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { parsePlanMenu, type PlanMenuRead } from '../parser/plan-menu-parser';
 import { getVisibleScreenText, onBufferReady } from './terminal-registry';
 import { useOnScreen } from '../state/on-screen-context';
+import { useWatchState } from '../state/watch-state';
 
 /** How often to re-read even without terminal output — the card's
  *  "can't read the options" fallback is time-based, and a static screen
@@ -23,8 +24,9 @@ function keyOf(r: PlanMenuRead): string {
  * moment it starts (SessionTerminal.tsx). Re-renders only when what the card
  * would draw changes — not on every buffer flush.
  */
-export function usePlanMenu(sessionId: string): PlanMenuRead {
+export function usePlanMenu(sessionId: string, requestId?: string): PlanMenuRead {
   const onScreen = useOnScreen();
+  const watched = useWatchState(sessionId) !== undefined;
   const [read, setRead] = useState<PlanMenuRead>(() => parsePlanMenu(getVisibleScreenText(sessionId)));
   const keyRef = useRef(keyOf(read));
 
@@ -33,6 +35,20 @@ export function usePlanMenu(sessionId: string): PlanMenuRead {
     // showing the card again performs the same immediate fresh check.
     if (!onScreen) return;
     let active = true;
+    // Destin, watching deck W-13: full parity. A chat another device runs has no terminal here: its plan menu is read off the running device's own screen (read-only), the same twice a second.
+    if (watched) {
+      if (!requestId) return;
+      const ask = async () => {
+        const r = await window.claude.mesh?.watchCall?.(sessionId, 'prompt:menu', { requestId }).catch(() => null);
+        if (!active) return;
+        const next: PlanMenuRead = r && r.ok && r.result && typeof r.result === 'object' ? (r.result as PlanMenuRead) : { status: 'unreadable', reason: 'not-a-menu' } as PlanMenuRead;
+        const k = keyOf(next);
+        if (k !== keyRef.current) { keyRef.current = k; setRead(next); }
+      };
+      void ask();
+      const timer = setInterval(() => { void ask(); }, REREAD_MS + 200);
+      return () => { active = false; clearInterval(timer); };
+    }
     const check = () => {
       // Registry catch-up callbacks may already be queued when unsubscribed.
       if (!active) return;
@@ -47,7 +63,7 @@ export function usePlanMenu(sessionId: string): PlanMenuRead {
     const unsub = onBufferReady((sid) => { if (sid === sessionId) check(); });
     const timer = setInterval(check, REREAD_MS);
     return () => { active = false; unsub(); clearInterval(timer); };
-  }, [sessionId, onScreen]);
+  }, [sessionId, onScreen, watched, requestId]);
 
   return read;
 }

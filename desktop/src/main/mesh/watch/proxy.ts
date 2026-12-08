@@ -24,7 +24,7 @@ import { realClock, type Timer, type WatchClock } from './clock';
 import { createHash } from 'crypto';
 import { PUT_LIMITS } from './policy';
 import { clampUploadName } from '../../../shared/upload-name';
-import { enc, GROUP_WATCH, K, parseBody, WATCH_PROTO, type LiveBody, type NoBody, type OkBody, type ResultBody, type SnapBody } from './wire';
+import { enc, GROUP_WATCH, K, parseBody, WATCH_PROTO, type LiveBody, type NoBody, type OkBody, type ResultBody, type SnapBody, type StatusBody } from './wire';
 
 export type ProxyState = 'connecting' | 'live' | 'host-offline' | 'update-needed' | 'not-hosted' | 'gone' | 'closed';
 export type SendResult =
@@ -54,6 +54,8 @@ export interface ProxyListener {
   onPush?(push: Push): void;
   onState?(state: ProxyState): void;
   onLateConfirm?(callId: string, result?: unknown): void;
+  /** The running device's own numbers for this chat (Destin, watching deck W-13: full parity). Latest wins; only the chat's current host is believed. */
+  onStatus?(status: unknown): void;
 }
 
 let callSeq = 0;
@@ -82,7 +84,7 @@ export class WatchClient {
   /** Frames of the watching kinds from the link. false = not ours. Only the chat's own host may speak for it: a frame from anyone else is dropped. */
   onFrame(f: LinkFrame): boolean {
     const kind = f.header.kind;
-    if (kind !== K.ok && kind !== K.no && kind !== K.snap && kind !== K.live && kind !== K.beat && kind !== K.result) return false;
+    if (kind !== K.ok && kind !== K.no && kind !== K.snap && kind !== K.live && kind !== K.beat && kind !== K.result && kind !== K.status) return false;
     const from = f.header.from.toString('hex');
     const body = parseBody(kind, f.body);
     if (kind === K.beat) { for (const p of this.#proxies.values()) if (p.hostDevice === from) p.onBeat(body as { n: number; bootId: string }); return true; }
@@ -92,6 +94,7 @@ export class WatchClient {
     if (kind === K.ok) p.onOk(body as OkBody);
     else if (kind === K.no) p.onNo(body as NoBody);
     else if (kind === K.snap) p.onSnap(body as SnapBody);
+    else if (kind === K.status) p.onStatus(body as StatusBody);
     else p.onLive(body as LiveBody);
     return true;
   }
@@ -202,6 +205,13 @@ export class SessionProxy {
     try { payload = JSON.parse(b.json); } catch { this.#o.log?.('live-bad-json'); this.ask(); return; }
     this.#n = b.n;
     for (const l of [...this.#listeners]) l.onPush?.({ type: b.type, payload });
+  }
+  onStatus(b: StatusBody): void {
+    // a superseded host's numbers are ignored, like its events
+    if (b.hostEntry !== this.#hostEntry || this.#state === 'closed' || this.#state === 'connecting') return;
+    let status: unknown;
+    try { status = JSON.parse(b.json); } catch { this.#o.log?.('status-bad-json'); return; }
+    for (const l of [...this.#listeners]) l.onStatus?.(status);
   }
   onBeat(b: { n: number; bootId: string }): void {
     if (this.#state === 'closed' || this.#state === 'update-needed') return;

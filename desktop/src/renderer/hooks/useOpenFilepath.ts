@@ -17,6 +17,7 @@ import type { ArtifactAction } from '../state/artifact-actions';
 import type { ArtifactRecord } from '../../shared/artifacts/types';
 import { findBestMatch, buildArtifactifyArgs } from '../components/filepath-match';
 import { describeReadError } from '../components/artifact-views/read-error-copy';
+import { isWatchedChat } from '../state/watch-state';
 import { getCapabilities } from '../platform';
 import { plainMessage } from '../utils/ipc-error';
 import { whenEditsSaved } from '../components/artifact-views/dirty-editor-guard';
@@ -149,6 +150,9 @@ export async function openFilepath(
 ): Promise<void> {
   const { state } = ctx;
   const drawerOpensImmediately = options?.drawerOpensImmediately ?? true;
+  // A chat another device runs: the path is THAT device's, so nothing here may look it up, record it or read it on this one (a same-named local file would be shown in its place).
+  // A click still opens the files panel, which says plainly that this lives on the other device (SessionDrawer.tsx); an auto-open nobody clicked does nothing.
+  if (isWatchedChat(sessionId)) { if (drawerOpensImmediately) ctx.dispatch({ type: 'DRAWER_OPENED', sessionId }); return; }
   const name = path.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? path;
 
   let token: number;

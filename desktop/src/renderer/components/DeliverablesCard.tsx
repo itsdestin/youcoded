@@ -39,6 +39,7 @@ import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { useExpandAllToggle, getInitialExpanded } from '../hooks/useExpandAllToggle';
 import { ChevronIcon } from './Icons';
 import { useOpenFilepath } from '../hooks/useOpenFilepath';
+import { useIsWatchedChat } from '../state/watch-state';
 import { ArtifactThumbnail } from './ArtifactThumbnail';
 import { matchSessionArtifact } from './filepath-match';
 import { asString } from '../utils/tool-input';
@@ -166,6 +167,7 @@ export interface SentFileTileProps {
 
 export function SentFileTile({ path, sessionId, status, error, narrow, tileBg = 'bg-well', compact = false }: SentFileTileProps) {
   const open = useOpenFilepath(sessionId);
+  const watched = useIsWatchedChat(sessionId);
   // WHY narrow selectors (perf, 2026-09-23): this tile redraws only when its
   // own session's cwd or file list changes, not when any session writes a file.
   const cwd = useArtifactSelectorOptional((s) => s.sessionCwd?.[sessionId]);
@@ -211,6 +213,7 @@ export function SentFileTile({ path, sessionId, status, error, narrow, tileBg = 
           projectPath={projectPath}
           bgClass="bg-canvas"
           className="w-full h-full"
+          skipRead={watched}
         />
         {sending && (
           // Tool still running: the file isn't confirmed yet. Dim the preview

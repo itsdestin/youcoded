@@ -10,6 +10,7 @@
 //     one relay: phone to the other phones and this computer's windows, window to every phone.
 //   - system:notify-stack-state and terminal:get-screen-text are the computer's alone (the phone door refuses them from
 //     the table, with the same answer the old default gave; the shim already stops polling the second one).
+import { remoteChats } from '../mesh-remote-chats';
 import { IPC } from '../../shared/backend-contract';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
@@ -56,6 +57,8 @@ export const uiChannels: MainChannelDef[] = [
         // Tail read: serialising the full 1000+-row scrollback every second was pure waste. The caller says how many
         // buffer rows it wants (the attention classifier asks for 40 — audit W24); one that omits it gets the 120-row
         // tail this handler always used. Only a positive integer is honoured — anything else falls back to the default.
+        // A chat another device runs has no terminal on this device: nothing is read for it (a same-id terminal here, were there one, would be a different chat's).
+        if (remoteChats()?.owns(sessionId)) return '';
         const rows = Number.isInteger(tailRows) && (tailRows as number) > 0 ? (tailRows as number) : 120;
         const sender = ctx.sender as unknown as { executeJavaScript(code: string): Promise<string> };
         return await sender.executeJavaScript(`window.__terminalRegistry?.getScreenText(${JSON.stringify(sessionId)}, ${rows}) ?? ''`);

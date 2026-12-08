@@ -1,0 +1,22 @@
+// The seam between the Mesh's "run it there" code and the app's own sessions (the move-chat twin of watch/app-bridge.ts, which another builder is editing, so this lives beside it, not in it).
+// Only functions. The app binds them once (main/mesh-move-host.ts, from ipc-handlers.ts); the Mesh asks. With nothing bound every answer is the safe one: nothing is running, nothing can be started.
+type StartRefusal = 'project-missing' | 'model-missing' | 'signed-out' | 'cannot-start';
+interface MoveStart { chat: string; cwd: string | null; runtime: string; model: string | null }
+
+export interface MoveHostApp {
+  /** Is a live session of this chat open on this device? */
+  hasSession(chat: string): boolean;
+  /** Is a reply being written in this chat's live session right now (the computer's own record of the session, not a window's guess)? */
+  replyRunning(chat: string): boolean;
+  /** End this chat's live session cleanly (its background commands and helpers stop with it). Resolves the window that showed it (null: none or not known). Nothing is thrown when no session exists. */
+  endSession(chat: string): Promise<{ windowId: number | null }>;
+  /** Could this device start the chat by itself? Reads only: null = yes. WHY here and not in the Mesh: only the app knows which providers are signed in and which models are installed. */
+  canStart(a: MoveStart): Promise<StartRefusal | null>;
+  /** Start (resume) the chat as a background tab of the existing window: no new window, no focus taken. `sessionId` is the id the transcript was placed under. True when it started (or already runs). */
+  startSession(a: MoveStart & { sessionId: string }): Promise<boolean>;
+  /** Does the chat's project have "always allow" rules on this device? Those live in the project's own settings file and do not travel. */
+  alwaysAllow(cwd: string | null): Promise<boolean>;
+}
+let app: MoveHostApp | null = null;
+export const bindMoveHost = (next: MoveHostApp | null): void => { app = next; };
+export const moveHost = (): MoveHostApp | null => app;

@@ -162,7 +162,7 @@ describe('typing and permission answers from a watcher', () => {
 
   it.each([
     ['raw terminal input', 'session:input', { sessionId: V, data: '!rm -rf\r' }, 'not-for-peers'],
-    ['a model change', 'session:claude-control', { kind: 'command', command: 'model', args: 'x' }, 'not-for-peers'],
+    ['a model that is not on the closed list (a model change is allowed, but only to a model the running device offers)', 'session:claude-control', { kind: 'command', command: 'model', args: 'x' }, 'model-not-available'],
     ['session create', 'session:create', { cwd: '/' }, 'not-for-peers'],
     ['a settings write', 'settings:set', { k: 1 }, 'not-for-peers'],
     ['control characters in typed text', 'session:claude-control', { kind: 'send-text', text: 'a\u001b[Z', sendId: 's1' }, 'control-characters'],

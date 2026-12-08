@@ -42,9 +42,13 @@ import { bindIntegrations } from './ipc/integrations';
 import { bindBuddy } from './ipc/buddy';
 import { bindRemoteAdmin } from './ipc/remote-admin';
 import { registerDesktopChannels } from './ipc/channel-table';
-import { bindMeshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish } from './mesh/watch/app-bridge';
+import { bindMeshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyHostStatus as notifyMeshStatus } from './mesh/watch/app-bridge';
 import { RemoteChats, bindRemoteChats } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
+import { activeMeshUi } from './mesh/active';
+import { makeMoveHost } from './mesh-move-host';
+import { claudeModels, nativeModels } from './host-models';
+import { bindMoveHost } from './mesh/move-bridge';
 import { bindSkillsDeps } from './ipc/skills';
 import { bindSyncSpacesDeps } from './ipc/sync-spaces';
 import { bindSessionOps, sessionProviderFor, findTranscriptSlug } from './ipc/session';
@@ -1264,7 +1268,7 @@ export function registerIpcHandlers(
   const statusPush = startStatusPushGate({
     build: buildStatusDataShared,
     // Feed full status data to remote server for browser clients (single polling source)
-    deliver: (data) => { send(IPC.STATUS_DATA, data); if (remoteServer) remoteServer.broadcastStatusData(data); },
+    deliver: (data) => { send(IPC.STATUS_DATA, data); if (remoteServer) remoteServer.broadcastStatusData(data); notifyMeshStatus(data as never); },
     mainWindow, windowRegistry, remoteServer,
   });
   setSyncHealthGate(statusPush.hasAudience); const offUpdateStatus = updateService.onStatusChange(() => statusPush.push()); /* WHY kept (review F8): the update service is one shared object, so a listener never removed kept pushing for a registration that was over */ // 2nd: WHY (#183 T2, E13) "ready to restart" shows the moment a background download lands, not up to 10 s later // the sync health check asks the same question (audit W12)
@@ -2511,11 +2515,24 @@ export function registerIpcHandlers(
     runtime: () => runtime,
     broadcast: (channel, payload) => { remoteServer?.broadcast({ type: channel, payload }); broadcastToAllWindows(channel, payload); },
   }));
+  // "Run it there": the Mesh asks whether a reply is running, ends a session that moved away, and starts one that moved here (mesh/move-bridge.ts). Only functions; nothing runs until the mesh asks.
+  bindMoveHost(makeMoveHost({
+    working: (id) => runtime?.records.screenNeed(id)?.working ?? false,
+    destroySession,
+    ownerOf: (id) => windowRegistry?.getOwner(id) ?? null,
+    createSession: (opts) => createSession(null, opts),
+    claudeSignIn: async () => (await claudeAccount.status().catch(() => ({ state: 'unknown' as const }))).state,
+    modelsFor: (rt) => rt === 'native' ? nativeModels(runtime) : Promise.resolve(claudeModels()),
+  }));
   // A window can show a chat another device runs (mesh-remote-chats.ts). Only functions: nothing happens until the mesh test-control route (or a later screen) opens one.
   if (runtime) {
     const remote = new RemoteChats({
       fills: runtime.fills, toWindow: (id, channel, args) => sendToRenderer(webContents.fromId(id), channel, args),
       isLocalSession: (id) => !!sessionManager.getSession(id), defaultWindowId: () => windowRegistry?.getLeaderId() ?? null,
+      // Destin, watching deck W-13: full parity. After /clear the window moves to the chat's new conversation through the same service that opened it.
+      watchChat: (host, version) => { const ui = activeMeshUi(); if (!ui) throw new Error('mesh-off'); return ui.watchChat(host, version); },
+      // A chat that moved to another device while this window watched it: show it again where it runs now (mesh-remote-chats.ts repoint).
+      reopen: async (version, windowId) => { const ui = activeMeshUi(); if (!ui) return { ok: false, reason: 'not-available' }; const r = await ui.reopenVersion(version, windowId); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
     });
     bindRemoteChats(remote);
     bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id) });
