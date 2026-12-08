@@ -694,6 +694,14 @@ export class SessionRecords {
     return rec ? [...rec.prompts.values()].map((p) => ({ promptId: p.promptId, title: p.title, at: rec.promptAt.get(p.promptId) ?? 0 })) : [];
   }
 
+  /** Destin, watching deck W-13: full parity. The open card's own words and buttons, so an answer from another device is checked against THIS device's card, never what that device claims. */
+  promptOf(sessionId: string, promptId: string): { promptId: string; title: string; buttons: Array<{ label: string; input: string; submitInput?: string; pick?: { signature: string; index: number } }> } | null {
+    const p = this.records.get(sessionId)?.prompts.get(promptId) as unknown as { promptId: string; title: string; buttons?: unknown } | undefined;
+    return p && Array.isArray(p.buttons) ? (p as never) : null;
+  }
+  /** The open ask (permission, question or plan) with this request id, as its recorded event, or null when it is gone (answered or expired). */
+  askEventOf(sessionId: string, requestId: string): unknown | null { return this.records.get(sessionId)?.asks.get(requestId)?.event ?? null; }
+
   /** Is this card already open? (The host publishes a card once however many screens report it.) */
   hasPrompt(sessionId: string, promptId: string): boolean { return !!this.records.get(sessionId)?.prompts.has(promptId); }
 

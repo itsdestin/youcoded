@@ -131,6 +131,8 @@ const IPC = {
   SESSION_HISTORY: 'session:history',
   SESSION_SET_FLAG: 'session:set-flag',
   SESSION_MENU_LOCK: 'session:menu-lock',
+  PROMPT_ANSWER: 'prompt:answer',
+  PROMPT_MENU: 'prompt:menu',
   SESSION_META_CHANGED: 'session:meta-changed',
   SESSION_SET_TAG: 'session:set-tag',
   SESSION_SET_NOTE: 'session:set-note',
@@ -376,6 +378,7 @@ const IPC = {
   MESH_OPEN_CHAT: 'mesh:open-chat',
   MESH_CONTINUE_HERE: 'mesh:continue-here',
   MESH_UPLOAD_ATTACHMENT: 'mesh:upload-attachment',
+  MESH_WATCH_READ: 'mesh:watch-read',
   MESH_NOTICES_CHANGED: 'mesh:notices-changed',
   SEARCH_LIST: 'search:list',
   SEARCH_SET_KEY: 'search:set-key',
@@ -1140,6 +1143,7 @@ contextBridge.exposeInMainWorld('claude', {
     // One device at a time answers a menu by verified navigation — the lock
     // lives in main (menu-answer-lock.ts), shared with the remote host.
     menuLock: (sessionId: string, holder: string, action: 'acquire' | 'release'): Promise<boolean> => ipcRenderer.invoke(IPC.SESSION_MENU_LOCK, { sessionId, holder, action }),
+    promptAnswer: (sessionId: string, request: unknown) => ipcRenderer.invoke(IPC.PROMPT_ANSWER, { sessionId, request }),
     sendInput: (sessionId: string, text: string, notice?: 'model-switch', sendId?: string) =>
       ipcRenderer.send(IPC.SESSION_INPUT, { sessionId, text, notice, sendId }),
     queue: { action: (sessionId: string, action: import('../shared/conversation-queue-channel-types').ConversationQueueAction) => ipcRenderer.invoke(IPC.SESSION_QUEUE_ACTION, { sessionId, action }) },
@@ -2303,6 +2307,7 @@ contextBridge.exposeInMainWorld('claude', {
     openChat: (chatId: string) => ipcRenderer.invoke(IPC.MESH_OPEN_CHAT, { chatId }),
     continueHere: (req: { chatId?: string; version?: string }) => ipcRenderer.invoke(IPC.MESH_CONTINUE_HERE, req),
     uploadAttachment: (request: unknown) => ipcRenderer.invoke(IPC.MESH_UPLOAD_ATTACHMENT, request),
+    watchRead: (sessionId: string, name: string, payload?: unknown) => ipcRenderer.invoke(IPC.MESH_WATCH_READ, { sessionId, name, payload }),
     // WHY a push that only says "ask": the notice itself is read with notices() (and acknowledged only once shown), so a push that arrives with no window listening loses nothing.
     onNoticesChanged: (cb: () => void) => {
       const listener = () => cb();

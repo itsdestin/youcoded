@@ -2332,6 +2332,7 @@ export function installShim(): void {
       // The host's per-session answer lock (menu-answer-lock.ts, review F4).
       menuLock: (sessionId: string, holder: string, action: 'acquire' | 'release'): Promise<boolean> =>
         invoke('session:menu-lock', { sessionId, holder, action }),
+      promptAnswer: (sessionId: string, request: unknown) => invoke('prompt:answer', { sessionId, request }),
       // Toggle a custom user tag on a past session.
       setTag: (sessionId: string, tagId: string, value: boolean) =>
         invoke('session:set-tag', { sessionId, tagId, value }),
@@ -3595,6 +3596,7 @@ export function installShim(): void {
       openChat: (chatId: string) => invoke('mesh:open-chat', { chatId }),
       continueHere: (req: { chatId?: string; version?: string }) => invoke('mesh:continue-here', req),
       uploadAttachment: (request: unknown) => invoke('mesh:upload-attachment', request),
+      watchRead: (sessionId: string, name: string, payload?: unknown) => invoke('mesh:watch-read', { sessionId, name, payload }),
       onNoticesChanged: (cb: () => void) => { const handler = () => cb(); addListener('mesh:notices-changed', handler); return () => removeListener('mesh:notices-changed', handler); },
     },
     // WebSearch providers (Phase 2 Plan B) — WS transport. Object payloads match

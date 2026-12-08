@@ -14,7 +14,7 @@ import path from 'path';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { remoteChats } from '../mesh-remote-chats';
 import { MAX_UPLOAD_BYTES } from '../upload-store';
-import type { MeshUploadResult } from '../../shared/mesh-watch-types';
+import type { MeshUploadResult, MeshWatchReadResult } from '../../shared/mesh-watch-types';
 
 const OFF: { ok: false; failure: { reason: 'off' } } = { ok: false, failure: { reason: 'off' } };
 /** Run `fn` on the service's screen layer, or answer `off` when the Mesh is not running. */
@@ -40,6 +40,12 @@ export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_OPEN_CHAT, kind: 'handle', remoteAllowed: false, handler: ({ chatId }, ctx) => live((ui) => ui.openChat(String(chatId ?? ''), ctx.sender?.id), { ok: false as const, reason: 'off' }) }),
   // Destin, watching deck W-13, 2026-12-07: full parity. A file, picture or drop for a chat another device RUNS is uploaded to that device first (chunked, checked, capped at the phone's 25 MB), and the path ON THAT DEVICE comes back for the message to name.
   // remoteAllowed:false like the rest: it reads a file of THIS computer by path, so only this computer's own windows may ask.
+  // Destin, watching deck W-13, 2026-12-07: full parity. A read of something only the device RUNNING a watched chat knows (the plan menu on its screen, the models it can use). Window-only, like the upload.
+  defineChannel({ name: IPC.MESH_WATCH_READ, kind: 'handle', remoteAllowed: false, handler: async ({ sessionId, name, payload }): Promise<MeshWatchReadResult> => {
+    const watching = remoteChats();
+    if (typeof sessionId !== 'string' || !watching?.owns(sessionId)) return { ok: false, reason: 'not-watching' };
+    return watching.read(sessionId, String(name ?? ''), payload);
+  } }),
   defineChannel({ name: IPC.MESH_UPLOAD_ATTACHMENT, kind: 'handle', remoteAllowed: false, handler: async (req): Promise<MeshUploadResult> => uploadForWatchedChat(req) }),
 ];
 

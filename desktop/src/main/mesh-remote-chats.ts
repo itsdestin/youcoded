@@ -19,6 +19,8 @@ import type { ClaudeControlRequest, ClaudeControlResult } from '../shared/claude
 import type { ConversationQueueAction, ConversationQueueReply } from '../shared/conversation-queue-channel-types';
 import type { NativeSendResult } from '../shared/types';
 import type { SendOutcomesReply } from '../shared/send-outcome-types';
+import { WATCH_READS, type MeshWatchReadResult } from '../shared/mesh-watch-types';
+import { PROMPT_REFUSAL_COPY, type PromptAnswerRequest, type PromptAnswerResult, type PromptRefusal } from '../shared/prompt-answer-types';
 import type { AudienceFills } from './audience-fill';
 import type { ProxyState, SessionProxy } from './mesh/watch/proxy';
 
@@ -253,6 +255,31 @@ export class RemoteChats {
     // WHY a pushed refusal: these calls have no answer the screen waits on (a stop is a button press), so a refusal or silence is told to every window showing the chat
     for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_WATCH_STATE, [{ ...this.event(e), refused: { what, reason: r.reason } } satisfies WatchStateEvent]);
     return { ok: false, reason: r.reason };
+  }
+
+  /** Destin, watching deck W-13: full parity. A read-only question for the device running the chat (its plan menu, its models). Only the named reads (shared/mesh-watch-types.ts) go; nothing else is asked through here. */
+  async read(sessionId: string, name: string, payload: unknown): Promise<MeshWatchReadResult> {
+    const e = this.#by.get(sessionId);
+    if (!e) return { ok: false, reason: 'not-open' };
+    if (!(WATCH_READS as readonly string[]).includes(name)) return { ok: false, reason: 'not-a-read' };
+    const r = await e.proxy.call(name, payload ?? {});
+    return r.state === 'sent' ? { ok: true, result: r.result } : { ok: false, reason: r.reason };
+  }
+
+  /** Destin, watching deck W-13: full parity. A question card / plan menu / question answered from this window: the pick goes to the device running the chat, which does the typing. A refusal is data the card shows (never a quiet nothing). */
+  async promptAnswer(sessionId: string, request: PromptAnswerRequest): Promise<PromptAnswerResult> {
+    const e = this.#by.get(sessionId);
+    if (!e) return { status: 'refused', reason: 'menu-gone', message: PROMPT_REFUSAL_COPY['menu-gone'] };
+    const r = await e.proxy.call('prompt:answer', { request });
+    if (r.state === 'sent') {
+      const host = r.result as { status?: unknown; reason?: unknown } | null;
+      if (host && host.status === 'done') return { status: 'done' };
+      if (host && host.status === 'refused' && typeof host.reason === 'string' && host.reason in PROMPT_REFUSAL_COPY) return { status: 'refused', reason: host.reason as PromptRefusal, message: PROMPT_REFUSAL_COPY[host.reason as PromptRefusal] };
+      return { status: 'refused', reason: 'unreachable', message: 'The device running this chat answered in a way this app did not understand.' };
+    }
+    // 'settled': another device answered a moment ago, 'no-answer': the host may still have taken it (the card settles when its resolution arrives)
+    if (r.reason === 'no-answer') return { status: 'refused', reason: 'not-taken', message: notSentMessage(r.reason) };
+    return { status: 'refused', reason: 'unreachable', message: notSentMessage(r.reason) };
   }
 
   /** "Did the host get these sends?" for sends whose answer was lost: the host's own record answers. No answer = nothing is known ('unknown'), which the screen already treats as "keep the note". */

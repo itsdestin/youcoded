@@ -17,6 +17,14 @@ let hookRelay: HookRelay | undefined;
  *  one thing a table handler needs that the runtime does not carry. */
 export function bindPermissionHooks(relay: HookRelay | undefined): void { hookRelay = relay; }
 
+/** Answer one ask on THIS device: the native broker first, then the Claude Code hook relay. The one body of `permission:respond`, also used when a card answered from another device is carried out here (mesh-prompt-answer.ts). */
+export function respondToAsk(requestId: string, decision: object, ctx: { runtime?: { nativeHost: { respondPermission(id: string, d: Record<string, unknown>): boolean } } | null }): boolean {
+  if (ctx.runtime?.nativeHost.respondPermission(requestId, decision as Record<string, unknown>)) return true;
+  // Card #207: an outside-file comment answer may carry "Allow for this chat"; it is
+  // recorded and stripped here, since Claude Code's hook answer has no such field.
+  return hookRelay ? hookRelay.respond(requestId, takeCommentAnswer(requestId, decision)) : false;
+}
+
 export const permissionsChannels: MainChannelDef[] = [
   // Native asks share the channel; their ids are 'native-'-prefixed so routing is exact: the native broker
   // first, then the Claude Code hook relay (absent in a native-only run, which answers false).
@@ -33,10 +41,7 @@ export const permissionsChannels: MainChannelDef[] = [
         const behavior = (decision as { decision?: { behavior?: unknown } } | null)?.decision?.behavior;
         if (device) noteAnswerFromDevice(requestId, { device, allowed: behavior === 'allow' });
       }
-      if (ctx.runtime?.nativeHost.respondPermission(requestId, decision as Record<string, unknown>)) return true;
-      // Card #207: an outside-file comment answer may carry "Allow for this chat"; it is
-      // recorded and stripped here, since Claude Code's hook answer has no such field.
-      return hookRelay ? hookRelay.respond(requestId, takeCommentAnswer(requestId, decision as object)) : false;
+      return respondToAsk(requestId, decision as object, ctx);
     },
   }),
   // list READS the store directly: it only reports what is on disk. No runtime means no grants to show.

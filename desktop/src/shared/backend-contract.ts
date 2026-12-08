@@ -192,6 +192,9 @@ export const IPC = {
   // Mark/unmark a session flag (complete, priority, helpful, …)
   SESSION_SET_FLAG: 'session:set-flag',
   SESSION_MENU_LOCK: 'session:menu-lock',
+  // Destin, watching deck W-13: full parity. Answer a question card / plan menu / AskUserQuestion on the device that RUNS the chat.
+  PROMPT_ANSWER: 'prompt:answer',
+  PROMPT_MENU: 'prompt:menu',
   // Broadcast when session metadata changes (carries a flag + value)
   SESSION_META_CHANGED: 'session:meta-changed',
   // Custom session tags (registry CRUD + application) and per-session notes.
@@ -608,6 +611,8 @@ export const IPC = {
   MESH_OPEN_CHAT: 'mesh:open-chat',
   MESH_CONTINUE_HERE: 'mesh:continue-here',
   MESH_UPLOAD_ATTACHMENT: 'mesh:upload-attachment',
+  // Destin, watching deck W-13: full parity. A READ asked of the device running a watched chat (its plan menu, its model list).
+  MESH_WATCH_READ: 'mesh:watch-read',
   /** main -> window: there may be a new "added by" / "removed by" notice to ask for. No payload. */
   MESH_NOTICES_CHANGED: 'mesh:notices-changed',
   // ---- WebSearch providers (Phase 2 Plan B): keyed Tavily/Exa upgrades ----
@@ -1128,6 +1133,8 @@ interface SessionBridge {
   setFlag(sessionId: string, flag: string, value: boolean): Promise<unknown>;
   /** Per-session lock for answering a menu by verified navigation (one device at a time). */
   menuLock(sessionId: string, holder: string, action: 'acquire' | 'release'): Promise<boolean>;
+  /** Answer a question card, plan menu or question on the device that runs the chat (watching: a paired device does the typing). */
+  promptAnswer(sessionId: string, request: import('./prompt-answer-types').PromptAnswerRequest): Promise<import('./prompt-answer-types').PromptAnswerResult>;
   setTag(sessionId: string, tagId: string, value: boolean): Promise<unknown>;
   setNote(sessionId: string, note: string): Promise<unknown>;
   getMeta(sessionId: string): Promise<SessionMetaResult>;

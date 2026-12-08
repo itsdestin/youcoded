@@ -2,6 +2,7 @@ import type { PromptButton } from '../../shared/ink-select-parser';
 import { answerInkMenu, type InkMenuResult } from './ink-menu-driver';
 import { getVisibleScreenText, onBufferReady } from '../hooks/terminal-registry';
 import { nextTerminalUpdate } from '../hooks/usePlanMenu';
+import { getWatchState } from './watch-state';
 
 // The one way YouCoded answers a Claude Code Ink select menu (trust dialog,
 // bypass warning, Resume Session, theme/login pickers, usage-limit menu…).
@@ -108,7 +109,14 @@ export async function sendPromptInput(sessionId: string, button: PromptButton): 
  * never received — so it completes only on success, and the result goes back
  * to the card, which shows why it did not.
  */
-export function answerPrompt(sessionId: string, button: PromptButton, complete: () => void): Promise<PromptAnswerResult> | undefined {
+export function answerPrompt(sessionId: string, button: PromptButton, complete: () => void, card?: { promptId: string }): Promise<PromptAnswerResult> | undefined {
+  // Destin, watching deck W-13: full parity. A chat another device runs has no terminal here: the pick goes to the running device, which does the typing against ITS card.
+  if (card && getWatchState(sessionId)) {
+    return window.claude.session.promptAnswer(sessionId, { kind: 'card', promptId: card.promptId, label: button.label }).then((r): PromptAnswerResult => {
+      if (r.status === 'done') { complete(); return { ok: true }; }
+      return { ok: false, reason: WATCH_REASON[r.reason] ?? 'unreachable', typed: false };
+    }, (): PromptAnswerResult => ({ ok: false, reason: 'unreachable', typed: false }));
+  }
   if (button.pick) {
     return sendPromptInput(sessionId, button).then((r) => { if (r.ok) complete(); return r; });
   }
@@ -116,6 +124,12 @@ export function answerPrompt(sessionId: string, button: PromptButton, complete: 
   complete();
   return undefined;
 }
+
+/** The running device's refusal words, as the card's own failure kinds (PROMPT_FAILURE_COPY says each). */
+const WATCH_REASON: Record<string, Exclude<PromptAnswerResult, { ok: true }>['reason']> = {
+  'already-answered': 'menu-gone', 'menu-gone': 'menu-gone', 'menu-changed': 'menu-changed', 'bad-choice': 'menu-changed', 'not-taken': 'not-taken', busy: 'busy', unreachable: 'unreachable',
+  'text-mismatch': 'not-taken', 'draft-in-terminal': 'not-taken',
+};
 
 /** A card's last resort if an answer ever throws: the buttons come back, and
  *  the words promise nothing about the cause (it is unknown). */

@@ -92,6 +92,60 @@ function queueAction(a: unknown): Obj | null {
     default: return null;
   }
 }
+/** The pick on a card (shared/prompt-answer-types.ts), rebuilt from a closed list. Only ids and choices: the running device keys everything off ITS OWN card. */
+const PROMPT_ID = /^[A-Za-z0-9._:-]{1,160}$/;
+const REQUEST_ID = /^(native-)?[A-Za-z0-9_-]{22,128}$/;
+const shortText = (v: unknown, max: number): v is string => typeof v === 'string' && v.length >= 1 && v.length <= max && !HAS_CONTROL.test(v);
+function planAnswerOf(a: Obj): Obj | null {
+  if (a.kind === 'choice' && onlyKeys(a, ['kind', 'number', 'label']) && Number.isSafeInteger(a.number) && (a.number as number) >= 1 && (a.number as number) <= 9 && shortText(a.label, 300)) return { kind: 'choice', number: a.number, label: a.label };
+  // feedback follows the same text rules as a peer message (no control characters beyond newline and tab); the driver flattens it to one line
+  if (a.kind === 'feedback' && onlyKeys(a, ['kind', 'text']) && text(a.text) && (a.text as string).length >= 1 && (a.text as string).length <= 2000) return { kind: 'feedback', text: a.text };
+  if (a.kind === 'reject' && onlyKeys(a, ['kind'])) return { kind: 'reject' };
+  return null;
+}
+function strMapOf(m: unknown): Record<string, string> | null {
+  if (!plain(m) || Object.keys(m).length > 8) return null;
+  const out: Record<string, string> = {};
+  for (const k of Object.keys(m)) { if (!shortText(k, 1000) || !text(m[k]) || (m[k] as string).length > 8000) return null; out[k] = m[k] as string; }
+  return out;
+}
+function orderedOf(v: unknown): Array<{ answer: string; note?: string }> | null {
+  if (!Array.isArray(v) || v.length > 8) return null;
+  const out: Array<{ answer: string; note?: string }> = [];
+  for (const o of v) {
+    if (!plain(o) || !onlyKeys(o, ['answer', 'note']) || !text(o.answer) || (o.note !== undefined && !text(o.note))) return null;
+    out.push({ answer: o.answer as string, ...(o.note === undefined ? {} : { note: o.note as string }) });
+  }
+  return out;
+}
+function questionReplyOf(y: Obj): Obj | null {
+  if (y.kind === 'deny') return onlyKeys(y, ['kind']) ? { kind: 'deny' } : null;
+  if (y.kind !== 'answers' || !onlyKeys(y, ['kind', 'answers', 'notes', 'orderedAnswers'])) return null;
+  const answers = strMapOf(y.answers);
+  const notes = y.notes === undefined ? undefined : strMapOf(y.notes);
+  const ordered = y.orderedAnswers === undefined ? undefined : orderedOf(y.orderedAnswers);
+  if (!answers || notes === null || ordered === null) return null;
+  return { kind: 'answers', answers, ...(notes ? { notes } : {}), ...(ordered ? { orderedAnswers: ordered } : {}) };
+}
+function promptAnswer(p: unknown): Obj | null {
+  if (!plain(p) || !onlyKeys(p, ['request']) || !plain(p.request)) return null;
+  const r = p.request;
+  if (r.kind === 'card') {
+    return onlyKeys(r, ['kind', 'promptId', 'index', 'label']) && typeof r.promptId === 'string' && PROMPT_ID.test(r.promptId) && (r.index === undefined || (Number.isSafeInteger(r.index) && (r.index as number) >= 0 && (r.index as number) < 32)) && shortText(r.label, 300)
+      ? { request: { kind: 'card', promptId: r.promptId, ...(r.index === undefined ? {} : { index: r.index }), label: r.label } } : null;
+  }
+  if (r.kind === 'plan') {
+    if (!onlyKeys(r, ['kind', 'requestId', 'signature', 'answer']) || typeof r.requestId !== 'string' || !REQUEST_ID.test(r.requestId) || !shortText(r.signature, 1000) || !plain(r.answer)) return null;
+    const answer = planAnswerOf(r.answer);
+    return answer ? { request: { kind: 'plan', requestId: r.requestId, signature: r.signature, answer } } : null;
+  }
+  if (r.kind === 'question') {
+    if (!onlyKeys(r, ['kind', 'requestId', 'reply']) || typeof r.requestId !== 'string' || !REQUEST_ID.test(r.requestId) || !plain(r.reply)) return null;
+    const reply = questionReplyOf(r.reply);
+    return reply ? { request: { kind: 'question', requestId: r.requestId, reply } } : null;
+  }
+  return null;
+}
 const verdictOf = (v: unknown): PeerVerdict => (v ? { ok: true, payload: v } : { ok: false, refusal: 'bad-request' });
 const emptyCall = (p: unknown): PeerVerdict => (plain(p) && Object.keys(p).length === 0 ? { ok: true, payload: {} } : { ok: false, refusal: 'bad-request' });
 const idCall = (key: string) => (p: unknown): PeerVerdict => (plain(p) && onlyKeys(p, [key]) && typeof p[key] === 'string' && ITEM_ID.test(p[key] as string) ? { ok: true, payload: { [key]: p[key] } } : { ok: false, refusal: 'bad-request' });
@@ -111,6 +165,10 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
   },
   // ---- Destin, watching deck W-13, 2026-12-07: full parity (see the block above)
   'session:queue-action': (p) => (plain(p) && onlyKeys(p, ['action']) ? verdictOf((() => { const a = queueAction(p.action); return a ? { action: a } : null; })()) : { ok: false, refusal: 'bad-request' }),
+  // Answer a question card / plan menu / AskUserQuestion: the pick only; the running device types the keys itself (main/mesh-prompt-answer.ts)
+  'prompt:answer': (p) => verdictOf(promptAnswer(p)),
+  // the plan menu as the RUNNING device's screen shows it (a watching device has no terminal to read it from); read-only, keyed by the ask's own id
+  'prompt:menu': (p) => (plain(p) && onlyKeys(p, ['requestId']) && typeof p.requestId === 'string' && REQUEST_ID.test(p.requestId) ? { ok: true, payload: { requestId: p.requestId } } : { ok: false, refusal: 'bad-request' }),
   'native:send': (p) => {
     // a native chat's message; the sendId is REQUIRED from a peer so a repeat of the same message is recognised and delivered once (the host checks its record)
     if (!plain(p) || !onlyKeys(p, ['text', 'attachments', 'sendId']) || !text(p.text) || typeof p.sendId !== 'string' || !SEND_ID.test(p.sendId)) return { ok: false, refusal: 'bad-request' };

@@ -42,6 +42,7 @@ import { CLAUDE_CODE_LINK_TOOL, SEND_USER_LINK_TOOL } from '../../shared/send-us
 import { bareDocCommentsToolName } from '../../shared/doc-comments-mcp';
 import { toolActionLabel } from '../utils/tool-group-summary';
 import { PlanApprovalCard } from './PlanApprovalCard';
+import { getWatchState } from '../state/watch-state';
 import { ExpiredApprovalActions } from './ExpiredApprovalActions';
 import { shellEndKind } from '../state/native-run-facts';
 import { siteKeyFor } from '../../shared/site-key';
@@ -1085,9 +1086,11 @@ export function PermissionButtons({ requestId, suggestions, denyListed, command,
 // A model-authored option literally labelled "__other__" would collide, which
 // is not a real risk worth a second code path.
 
-function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: {
+function AskUserQuestionCard({ tool, requestId, sessionId, onResponded, onFailed }: {
   tool: ToolCallState;
   requestId: string;
+  /** The chat the card is in: a chat another device runs answers through that device (watching deck W-13). */
+  sessionId?: string;
   onResponded?: () => void;
   onFailed?: () => void;
 }) {
@@ -1174,6 +1177,16 @@ function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: {
     }
     const hasNotes = Object.keys(notesObj).length > 0;
     try {
+      // Destin, watching deck W-13: full parity. A question asked in a chat another device runs: the running device builds the answer from ITS OWN copy of the question
+      // (a watching device only says which options were picked) and the first answer from any device wins. A stale answer comes back "already answered".
+      if (sessionId && getWatchState(sessionId)) {
+        const r = await window.claude.session.promptAnswer(sessionId, { kind: 'question', requestId, reply: { kind: 'answers', answers: answersObj, ...(hasNotes ? { notes: notesObj } : {}), ...(isNative ? { orderedAnswers } : {}) } });
+        if (r.status === 'done') { if (onResponded) onResponded(); return; }
+        setResponding(false);
+        if (r.reason === 'already-answered' && onFailed) { onFailed(); return; }
+        setUnconfirmed(true);
+        return;
+      }
       const delivered = await (window as any).claude.session.respondToPermission(requestId, {
         decision: {
           behavior: 'allow',
@@ -1201,12 +1214,20 @@ function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: {
       // The card stays answerable and says the answer could not be confirmed.
       setUnconfirmed(true);
     }
-  }, [allAnswered, responding, questions, answers, text, requestId, isNative, onResponded, onFailed]);
+  }, [allAnswered, responding, questions, answers, text, requestId, sessionId, isNative, onResponded, onFailed]);
 
   const handleDeny = useCallback(async () => {
     setResponding(true);
     setUnconfirmed(false);
     try {
+      if (sessionId && getWatchState(sessionId)) {
+        const r = await window.claude.session.promptAnswer(sessionId, { kind: 'question', requestId, reply: { kind: 'deny' } });
+        if (r.status === 'done') { if (onResponded) onResponded(); return; }
+        setResponding(false);
+        if (r.reason === 'already-answered' && onFailed) { onFailed(); return; }
+        setUnconfirmed(true);
+        return;
+      }
       const delivered = await (window as any).claude.session.respondToPermission(requestId, {
         decision: { behavior: 'deny' },
       });
@@ -1221,7 +1242,7 @@ function AskUserQuestionCard({ tool, requestId, onResponded, onFailed }: {
       // Same as Submit: unanswered, not expired.
       setUnconfirmed(true);
     }
-  }, [requestId, onResponded, onFailed]);
+  }, [requestId, sessionId, onResponded, onFailed]);
 
   // Total flat list of all options across questions (for keyboard nav). The
   // synthetic Other row is a real stop in the list, after each question's own
@@ -1638,12 +1659,14 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
             key={tool.requestId} // WHY: indexes belong to this pending request, never the next one.
             tool={tool}
             requestId={tool.requestId}
+            sessionId={sessionId}
             onResponded={onRespondedCb}
             onFailed={onFailedCb}
           />
         ) : isPlanApproval && sessionId ? (
           <PlanApprovalCard
             sessionId={sessionId}
+            requestId={tool.requestId}
             onAnswered={() => {
               // Claude Code took the answer through its menu. Resolve the card
               // FIRST, so the socket release below cannot come back to this

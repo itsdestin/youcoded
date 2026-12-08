@@ -70,6 +70,9 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
           await requireMentionsAllowed([p.text], s.app.projectDir?.(id), roots(), s.app.attachmentDenied);
           return { sessionId: id, text: p.text, attachments: await requireAttachmentsAllowed(p.attachments, roots(), s.app.attachmentDenied), sendId: p.sendId };
         },
+        // the pick names a card; the running device finds the card by its own session and id (an answer from another device can never reach another chat's card)
+        'prompt:answer': () => ({ sessionId: id, request: p.request }),
+        'prompt:menu': () => ({ sessionId: id, requestId: p.requestId }),
         'native:interrupt': () => ({ sessionId: id }),
         'native:retry': () => ({ sessionId: id }),
         'native:continue-turn': () => ({ sessionId: id }),
