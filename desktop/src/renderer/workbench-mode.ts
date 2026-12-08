@@ -205,12 +205,12 @@ export function workbenchNetworkOffline(): boolean {
 
 
 /** Read aloud (card #267), Destin's picked design (the outline with a small Reading pill) drawn in the real chat,
- *  its chip in two styles: `?readAloud=chip-accent|chip-reply`.
+ *  its Reading chip: `?readAloud=chip`.
  *  With it on, every reply's right-click menu offers Read aloud and the outline shows while the (silent, practice)
  *  reading runs — components/read-aloud/ReadAloudPreview.tsx. null outside the workbench and the photo-only build,
  *  so the app never shows any of it. The other two designs went when he picked (2026-12-02). */
-export type ReadAloudVariant = 'chip-accent' | 'chip-reply';
-const READ_ALOUD_VARIANTS: readonly ReadAloudVariant[] = ['chip-accent', 'chip-reply'];
+export type ReadAloudVariant = 'chip';
+const READ_ALOUD_VARIANTS: readonly ReadAloudVariant[] = ['chip'];
 export function workbenchReadAloud(): ReadAloudVariant | null {
   if (!isWorkbenchMode()) return null;
   const raw = new URLSearchParams(location.search).get('readAloud');
