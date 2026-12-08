@@ -245,6 +245,9 @@ export function meshMoveHold(sessionId: string): string | null {
   return chat ? (activeMeshUi()?.sendHeld(chat) ?? null) : null;
 }
 
+/** The one sentence every refused entry says while a chat is being moved away (text, where there is some, stays where the person typed it). */
+export const movingWords = (to: string): string => `Moving this chat to ${to}. Try again in a moment.`;
+
 const sessionEntries: MainChannelDef[] = [
   // ── Lifecycle ────────────────────────────────────────────────────────────────
   defineChannel({
@@ -325,7 +328,8 @@ const sessionEntries: MainChannelDef[] = [
       // WHY: old remote bundles may still request mods Stop. Prove no dispatch so their existing Escape fallback is safe.
       if (request.kind === 'stop') return { status: 'unavailable' };
       // A chat that is being moved to another device takes no NEW message from the moment the move asks (mesh/move-chat.ts hold): answered loudly, the text stays in the box.
-      if (request.kind === 'send-text') { const held = meshMoveHold(sessionId); if (held) return { status: 'rejected', message: `Moving this chat to ${held}. Try again in a moment.` }; }
+      // (M7: every kind, so /compact, /clear and a model change are held too; Stop was answered above and is never held)
+      { const held = meshMoveHold(sessionId); if (held) return { status: 'rejected', message: movingWords(held) }; }
       const o = ops(); const records = ctx.runtime?.records;
       // WHY: rejecting a conflicting reuse of an ID must not erase the original operation's uncertainty.
       const newPending = request.kind === 'send-text' ? records?.noteSendPending(sessionId, request.sendId) : false;
@@ -347,6 +351,8 @@ const sessionEntries: MainChannelDef[] = [
   defineChannel({
     name: IPC.SESSION_INPUT, kind: 'on',
     handler: ({ sessionId, text, sendId }, ctx) => {
+      // M7: typing straight into the terminal of a chat that is being moved away is held too (it would feed the session that is about to end). A lone Escape or Ctrl-C (a stop) still goes through; there is nowhere to show a message, so the keys are simply not sent for these few seconds.
+      if (typeof text === 'string' && /[^\x00-\x1f]|\r|\n/.test(text) && meshMoveHold(sessionId)) return;
       const o = ops();
       // Only a write that reached the terminal is a fact worth announcing (a refused one changed nothing).
       if (o.sessionManager.sendInput(sessionId, text)) {

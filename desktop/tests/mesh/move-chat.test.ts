@@ -270,7 +270,7 @@ describe('review fixes: the hold comes first, holds have owners, a slow target i
     const w = new World(); w.host = C; const x = w.add(A); const y = w.add(B); const c = w.add(C); w.runs.add(C);
     const ppx = x.prepare(CHAT, B, false); const ppy = y.prepare(CHAT, A, false);
     await vi.advanceTimersByTimeAsync(100);
-    const px = (await ppx) as { held: never }; const py = (await ppy) as { held: never };
+    const px = await ppx; const py = await ppy;
     expect(c.sendHeld(CHAT)).not.toBeNull();
     x.letGo(CHAT, px.held); await vi.advanceTimersByTimeAsync(100);
     expect(c.sendHeld(CHAT)).not.toBeNull();            // y still relies on it

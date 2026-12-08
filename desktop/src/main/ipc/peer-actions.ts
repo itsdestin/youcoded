@@ -4,7 +4,7 @@
 import { IPC } from '../../shared/backend-contract';
 import { claudeModels, noModels, nativeModels, type HostModels, type HostModes } from '../host-models';
 import { defineChannel } from './channel-def';
-import { sessionOpsWhenReady } from './session';
+import { meshMoveHold, movingWords, sessionOpsWhenReady } from './session';
 import { findChannel } from './channel-table';
 
 export type { HostModels } from '../host-models';
@@ -14,6 +14,7 @@ export const peerActionChannels = [
   defineChannel({
     name: IPC.MODE_CYCLE, kind: 'handle', peerAllowed: true, remoteAllowed: false, scope: 'session',
     handler: async ({ sessionId }, ctx) => {
+      { const moving = meshMoveHold(sessionId); if (moving) return { status: 'refused' as const, reason: 'moving', message: movingWords(moving) }; }
       const ops = await sessionOpsWhenReady(ctx);
       const info = ops.sessionManager.getSession(sessionId);
       if (!info || info.provider === 'native' || info.provider === 'shell') return { status: 'refused' as const, reason: 'not-a-claude-chat', message: 'That chat has no mode to step through.' };
@@ -27,6 +28,7 @@ export const peerActionChannels = [
   defineChannel({
     name: IPC.MODE_SET, kind: 'handle', peerAllowed: true, remoteAllowed: false, scope: 'session',
     handler: async ({ sessionId, setting, value }, ctx) => {
+      { const moving = meshMoveHold(sessionId); if (moving) return { status: 'refused' as const, reason: 'moving', message: movingWords(moving) }; }
       const ops = await sessionOpsWhenReady(ctx);
       const info = ops.sessionManager.getSession(sessionId);
       if (!info || info.provider === 'native' || info.provider === 'shell') return { status: 'refused' as const, reason: 'not-a-claude-chat', message: 'That chat has no such setting.' };

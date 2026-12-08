@@ -9,6 +9,7 @@ import { IPC } from '../../shared/backend-contract';
 import { toListResult } from '../harness/specialists/catalog';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { watchedCall, watchFailureText } from './watched';
+import { meshMoveHold, movingWords } from './session';
 
 const NOT_CONNECTED = { ok: false as const, error: 'The assistant runtime isn’t connected.' };
 
@@ -30,6 +31,6 @@ export const specialistsChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.SPECIALISTS_DELEGATED_SET, kind: 'handle', handler: ({ tier, binding }, ctx) => ctx.runtime ? ctx.runtime.nativeHost.setDelegatedModel(tier, binding) : NOT_CONNECTED }),
   // Destin, watching deck W-13, 2026-12-07: full parity. Steer and interrupt on a chat another device runs go to that device (it checks the helper is in this chat).
   // (The helper-model tiers are an app-wide setting of each device, not a control of one chat, so they stay on the device they belong to.)
-  defineChannel({ name: IPC.SPECIALISTS_STEER, kind: 'handle', peerAllowed: true, scope: 'session', handler: ({ sessionId, childId, text }, ctx) => (watchedCall(sessionId, 'specialists:steer', { childId, text }, (r) => ({ ok: false as const, error: watchFailureText(r) })) as any) ?? (ctx.runtime ? ctx.runtime.nativeHost.steerFromUser(sessionId, childId, text) : NOT_CONNECTED) }),
+  defineChannel({ name: IPC.SPECIALISTS_STEER, kind: 'handle', peerAllowed: true, scope: 'session', handler: ({ sessionId, childId, text }, ctx) => (watchedCall(sessionId, 'specialists:steer', { childId, text }, (r) => ({ ok: false as const, error: watchFailureText(r) })) as any) ?? (meshMoveHold(sessionId) ? { ok: false as const, error: movingWords(meshMoveHold(sessionId) as string) } : ctx.runtime ? ctx.runtime.nativeHost.steerFromUser(sessionId, childId, text) : NOT_CONNECTED) }),
   defineChannel({ name: IPC.SPECIALISTS_INTERRUPT, kind: 'handle', peerAllowed: true, scope: 'session', handler: ({ sessionId, childId }, ctx) => (watchedCall(sessionId, 'specialists:interrupt', { childId }, (r) => ({ ok: false as const, error: watchFailureText(r) })) as any) ?? (ctx.runtime ? ctx.runtime.nativeHost.interruptFromUser(sessionId, childId) : NOT_CONNECTED) }),
 ];
