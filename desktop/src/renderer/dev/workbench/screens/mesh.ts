@@ -44,7 +44,9 @@ const MOVE = 'chat/mesh-move-confirm';
 const moveFrom = (state: string, o: { session?: string; more?: Record<string, string>; confirm?: boolean; quiet?: boolean } = {}): ScreenEntry[] => menuScenes(`${MOVE}#${state}`, {
   // `quiet` = a chat with nothing running (the `site` practice scenario with its conversation emptied), so the popup has only the facts the screen names
   session: o.session, watch: 'local', more: { ...(o.quiet ? { seed: 'none' } : {}), ...o.more }, mark: MOVE, steps: [],
-}).map((e) => (o.quiet ? { ...e, scenario: 'site' as const, session: 'site-1' } : e)).map((e) => (o.confirm ? { ...e, open: [{ do: 'click', target: { role: 'button', label: e.name.endsWith('-phone') ? 'Move to Desktop' : 'Move to Phone' } }] } : e));
+}).map((e) => (o.quiet ? { ...e, scenario: 'site' as const, session: 'site-1' } : e)).map((e) => (o.confirm ? { ...e, open: [{ do: 'click', target: { role: 'button', label: e.name.endsWith('-phone') ? 'Move to Desktop' : 'Move to Phone' } }] } : e))
+  // WHY Escape leaves the popup open while the move is running: the move cannot be taken back half way, so the popup refuses every way out until it finishes (Dialog `busy`)
+  .map((e) => (state === 'busy' ? { ...e, escapeStepsBack: 'a move in progress cannot be dismissed: Escape and the close mark do nothing until it finishes' } : e));
 
 export const MESH: readonly ScreenEntry[] = [
   // the menu of devices: a chat on another device (that device is the chosen row), and a chat on this one; the off device is greyed in both
