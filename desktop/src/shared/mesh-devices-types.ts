@@ -62,6 +62,14 @@ export interface MeshFailure {
     | 'chat-unreachable'  // the chat's contents are only on devices that are off right now
     | 'chat-too-big'      // the chat is too big to fetch back to this device
     | 'chat-not-found'    // no such chat in this device's list (it was deleted, or never arrived)
+    | 'device-offline'    // the device the chat was to move to is not connected right now
+    | 'no-answer'         // the device did not answer in time (it may or may not have acted; the screen says only that)
+    | 'project-missing'   // the chat's project folder is not on the device it was to move to
+    | 'target-busy'       // the device is already taking over another chat
+    | 'reply-running'     // a reply is still being written in the chat, so it cannot move yet
+    | 'model-missing'     // the other device does not have the chat's model
+    | 'signed-out'        // the other device is not signed in for this chat
+    | 'cannot-start'      // the other device cannot start this kind of chat by itself
     | 'already-here'      // this device already runs the chat
     | 'chat-arriving'     // the chat's lines are still arriving on this device, so it cannot be taken over yet
     | 'error';            // anything else: the engine reported it (never a guessed cause)
@@ -161,6 +169,29 @@ export type MeshContinueRequest = { chatId?: string; version?: string };
 export interface MeshResumeTarget { projectSlug: string; projectPath: string; provider: 'claude' | 'native'; model: string | null }
 export type MeshContinueResult = { ok: true; sessionId: string; resume?: MeshResumeTarget } | { ok: false; failure: MeshFailure };
 
+/**
+ * "Run it there" (watching deck 2, T-3..T-5). `to` is the device id (hex) the chat should run on; the chat is named by `chatId` or by the `version` the window watches.
+ * `moveFacts` asks what is TRUE about this move right now (only what the app can know); `moveChat` does it. The window ends its own copy of the chat and opens the other device's.
+ */
+export type MeshMoveRequest = { chatId?: string; version?: string; /** The app's own id of a chat this window shows (local or watched), when it knows no chat id. */ sessionId?: string; to: string };
+export interface MeshMoveFacts {
+  chatId: string;
+  /** Name of the device the chat would move to. */
+  targetName: string;
+  /** True when the chat runs on this device now (the person is moving it away), false when it runs on another device. */
+  chatIsHere: boolean;
+  /** The chat has a project folder, and it is NOT shared with other devices (so files it changed stay where they are). false when shared or when the chat has no project. */
+  projectNotShared: boolean;
+  /** The other device said it cannot take the chat, by named reason; null = it could, or it did not answer (nothing is claimed then). */
+  targetRefuses: MeshFailure['reason'] | null;
+  /** A reply is being written for the chat on the device that runs it (that device said so: it is the authority). */
+  replyRunning: boolean;
+  /** The device the chat runs now has "always allow" rules for the chat's project (they do not travel). */
+  alwaysAllow: boolean;
+}
+export type MeshMoveFactsResult = { ok: true; facts: MeshMoveFacts } | { ok: false; failure: MeshFailure };
+export type MeshMoveResult = { ok: true; chatId: string } | { ok: false; failure: MeshFailure };
+
 export interface MeshRemovePreview {
   device: MeshDeviceRow;
   /** Active devices this one added (the "devices it added" list), oldest first. */
@@ -186,6 +217,8 @@ export interface MeshChannelTypes {
   'mesh:chats': { request: void; response: MeshChatFact[] };
   'mesh:open-chat': { request: { chatId: string }; response: MeshOpenChatResult };
   'mesh:continue-here': { request: MeshContinueRequest; response: MeshContinueResult };
+  'mesh:move-facts': { request: MeshMoveRequest; response: MeshMoveFactsResult };
+  'mesh:move-chat': { request: MeshMoveRequest; response: MeshMoveResult };
   'mesh:upload-attachment': { request: MeshUploadRequest; response: MeshUploadResult };
   'mesh:watch-call': { request: { sessionId: string; name: string; payload?: unknown }; response: MeshWatchCallResult };
 }
@@ -214,6 +247,10 @@ export interface MeshBridge {
   openChat(chatId: string): Promise<MeshOpenChatResult>;
   /** "Continue here": make this device the chat's device and say which id to resume it under. The caller names the chat by `chatId` (the Resume list) or by the `version` it is watching (the chat view's strip). */
   continueHere(req: MeshContinueRequest): Promise<MeshContinueResult>;
+  /** What is true about moving a chat to another device that is on (the confirmation popup lists exactly these). */
+  moveFacts(req: MeshMoveRequest): Promise<MeshMoveFactsResult>;
+  /** Ask another device that is on to take the chat over. The caller then ends its own copy and opens the chat there. */
+  moveChat(req: MeshMoveRequest): Promise<MeshMoveResult>;
   /** Put a file or picture into a chat another device runs; answers the path on that device (Destin, watching deck W-13, 2026-12-07: full parity). Optional: a host without the Mesh has none. */
   uploadAttachment?(request: MeshUploadRequest): Promise<MeshUploadResult>;
   /** Destin, watching deck W-13: full parity. Ask the device running a watched chat for something only it knows (its plan menu, the models it can use). Optional like the upload. */

@@ -1,0 +1,10 @@
+{
+  "start": { "scenario": "default", "screen": null, "width": 1440, "height": 900, "theme": "meadow-mist", "latency": 0, "params": "mesh=watch&watch=local" },
+  "steps": [
+    { "do": "click", "target": { "role": "button", "label": "This chat runs on this device. Devices" } },
+    { "do": "click", "target": { "role": "menuitemradio", "label": "Phone" } },
+    { "do": "expect", "text": "A reply is still being written. Wait for it to finish, or stop it, then move the chat." },
+    { "do": "click", "target": { "role": "button", "label": "Cancel" } },
+    { "do": "expect", "text": "A reply is still being written.", "not": true }
+  ]
+}

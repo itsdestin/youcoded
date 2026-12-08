@@ -165,6 +165,60 @@ export const watchWords = {
   otherDevice: 'Another device',
 } as const;
 
+/**
+ * The confirmation popup for moving a chat to another device (watching deck 2, T-4/T-5: "a confirmation popup that explains consequences of moving, if any").
+ * DRAFT wording, everyday words. The lines are built ONLY from facts that are true for this chat at this moment (see `moveLines`); with none, one plain sentence.
+ */
+export const moveWords = {
+  menuLabel: 'Devices',
+  manage: 'Manage devices…',
+  /** The popup's title and its main button are the same words. */
+  to: (name: string) => `Move to ${name}`,
+  here: 'Continue here',
+  working: (name: string) => `Moving to ${name}…`,
+  workingHere: 'Continuing here…',
+  checking: 'Checking…',
+  none: (name: string) => `The chat will continue on ${name}.`,
+  cancel: 'Cancel',
+  ok: 'OK',
+  cannot: (name: string) => `${name} can't take this chat`,
+} as const;
+
+/** What is true now about a move, in the terms the lines need. `from` = the device the chat runs on now ("this device" when it is here); `to` = where it goes. */
+export interface MoveSituation {
+  /** The chat runs on THIS device now (the person is sending it away). */
+  fromHere: boolean;
+  from: string;
+  to: string;
+  replyRunning: boolean;
+  commandsRunning: number;
+  helpersRunning: number;
+  projectNotShared: boolean;
+  /** The device the chat leaves has "always allow" rules for the chat's project. */
+  alwaysAllow: boolean;
+}
+/** A reply being written blocks the move (the running device refuses it too): the popup says so and its main button waits. */
+const REPLY_RUNNING_LINE = 'A reply is still being written. Wait for it to finish, or stop it, then move the chat.';
+/**
+ * One short plain line per consequence that is TRUE for this move (never a generic list). Why each line is true:
+ *   - a reply being written blocks the move (move-chat.ts: the running device refuses, and takes no new messages from the moment it says yes), so nothing else is listed while it runs;
+ *   - commands and helpers run inside the session of the device the chat LEAVES, and that session is ended when the chat moves (move-follow.ts), here or on the other device, so they stop;
+ *   - project files travel only when the project is shared; otherwise files the chat changed stay on the device that changed them;
+ *   - "always allow" rules live in the project's settings file on the device that granted them and do not travel.
+ */
+export function moveLines(m: MoveSituation): string[] {
+  if (m.replyRunning) return [REPLY_RUNNING_LINE];
+  const out: string[] = [];
+  const where = m.fromHere ? 'here' : `on ${m.from}`;
+  const on = m.fromHere ? '' : ` on ${m.from}`;
+  const n = (k: number, one: string, many: string): string => (k === 1 ? one : many.replace('#', String(k)));
+  if (m.commandsRunning > 0) out.push(n(m.commandsRunning, `1 command running in the background${on} will stop.`, `# commands running in the background${on} will stop.`));
+  if (m.helpersRunning > 0) out.push(n(m.helpersRunning, `1 helper still working${on} will stop.`, `# helpers still working${on} will stop.`));
+  if (m.projectNotShared) out.push(`This project's files are not shared, so files changed ${where} are not on ${m.to}.`);
+  if (m.alwaysAllow) out.push(`Things you chose to always allow ${m.fromHere ? 'here' : `on ${m.from}`} will be asked again on ${m.to}.`);
+  return out;
+}
+
 /** A named reason as words. `message` for a specific, accurate sentence; `general` for the reasons that name no cause the engine knows. */
 export function failureWords(f: MeshFailure): { message: string } | { general: true } {
   switch (f.reason) {
@@ -199,6 +253,14 @@ export function failureWords(f: MeshFailure): { message: string } | { general: t
     case 'chat-not-found': return { message: 'This device has no copy of this chat to continue.' };
     case 'chat-arriving': return { message: 'The chat is still arriving here. Try again in a moment.' };
     case 'already-here': return { message: 'This device already runs this chat.' };
+    case 'reply-running': return { message: REPLY_RUNNING_LINE };
+    case 'model-missing': return { message: 'That device does not have this chat\'s model.' };
+    case 'signed-out': return { message: 'That device is not signed in for this chat.' };
+    case 'cannot-start': return { message: 'That device cannot start this kind of chat by itself yet.' };
+    case 'device-offline': return { message: 'That device is not connected right now. Try again when it is on.' };
+    case 'no-answer': return { message: 'That device did not answer.' };
+    case 'project-missing': return { message: 'That device does not have this chat\'s project.' };
+    case 'target-busy': return { message: 'That device is busy with another chat. Try again in a moment.' };
     case 'removal-pending': return { message: W.removePending };
     default: return { general: true };
   }

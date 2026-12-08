@@ -1,0 +1,125 @@
+// What a device does when a chat it RUNS has moved away, and how a chat that is its own gets started (move follow-ups, Destin 2026-12-07).
+import fs from 'node:fs';
+import { describe, expect, it, vi } from 'vitest';
+import { HandOver, ensureRunning, withOnDemandStart } from '../../src/main/mesh/move-follow';
+import type { MoveHostApp } from '../../src/main/mesh/move-bridge';
+import { startWatching, K, type HostSessionPort } from '../../src/main/mesh/watch';
+import { settle, watchWorld } from './watch-world';
+import { tmp } from './helpers';
+
+const CHAT = 'claude-code:abc';
+function app(o: { session?: boolean; endFails?: boolean } = {}) {
+  const st = { session: o.session ?? true, endFails: o.endFails ?? false, ended: 0, order: [] as string[] };
+  const a: MoveHostApp = {
+    hasSession: () => st.session,
+    replyRunning: () => false,
+    endSession: async () => { if (st.endFails) { st.endFails = false; throw new Error('killed'); } st.order.push('end'); st.session = false; st.ended++; return { windowId: 7 }; },
+    canStart: async () => null, startSession: async () => true, alwaysAllow: async () => false,
+  };
+  return { a, st };
+}
+function handOver(dir: string, a: MoveHostApp, o: { initiated?: boolean; opens?: Array<[string, number | null]>; st?: { order: string[] } } = {}) {
+  const holds: string[] = []; const releases: string[] = [];
+  const h = new HandOver({
+    dir, app: () => a, initiated: () => o.initiated ?? false,
+    hold: (c) => { holds.push(c); o.st?.order.push('hold'); }, release: (c) => { releases.push(c); },
+    openWatch: async (c, w) => { o.opens?.push([c, w]); return true; },
+  });
+  return { h, holds, releases };
+}
+
+describe('a device whose chat moved to another device stops running it', () => {
+  it('a move by a third device (or Continue here elsewhere while this one is on): new messages are refused, the session ends, and the window that showed it watches the chat on its new device', async () => {
+    const { a, st } = app(); const opens: Array<[string, number | null]> = [];
+    const { h, holds, releases } = handOver(tmp('handover-'), a, { opens, st });
+    await h.learned(CHAT, 'bb'.repeat(16));
+    expect(st.order).toEqual(['hold', 'end']);                 // no new input can reach the old session once the move is known
+    expect(holds).toEqual([CHAT]); expect(releases).toEqual([CHAT]);
+    expect(opens).toEqual([[CHAT, 7]]);                        // the same window, in place
+  });
+  it('the note it wrote first is gone when it is done', async () => {
+    const dir = tmp('handover-'); const { a } = app();
+    await handOver(dir, a).h.learned(CHAT, 'bb'.repeat(16));
+    expect(fs.existsSync(dir) ? fs.readdirSync(dir) : []).toEqual([]);
+  });
+  it('a move this device\'s own window made is left to that window', async () => {
+    const { a, st } = app();
+    await handOver(tmp('handover-'), a, { initiated: true }).h.learned(CHAT, 'bb'.repeat(16));
+    expect(st.ended).toBe(0);
+  });
+  it('a chat with no live session here needs nothing ended (and no window is touched)', async () => {
+    const { a, st } = app({ session: false }); const opens: Array<[string, number | null]> = [];
+    await handOver(tmp('handover-'), a, { opens }).h.learned(CHAT, 'bb'.repeat(16));
+    expect(st.ended).toBe(0); expect(opens).toEqual([]);
+  });
+  it('a device that was OFF when the chat moved does the same when it learns of it later', async () => {
+    const { a, st } = app();
+    const h = handOver(tmp('handover-'), a).h;
+    // (it learns when it comes back online and reads the control log: the same call)
+    await h.learned(CHAT, 'bb'.repeat(16));
+    expect(st.ended).toBe(1);
+  });
+  it('killed between learning and ending the session: the next start finishes it', async () => {
+    const dir = tmp('handover-'); const first = app({ endFails: true });
+    await expect(handOver(dir, first.a).h.learned(CHAT, 'bb'.repeat(16))).rejects.toThrow('killed');
+    expect(fs.readdirSync(dir)).toHaveLength(1);               // the note survived the kill
+    // a new run of the app: its session is still around (or restored), and the note is finished
+    const opens: Array<[string, number | null]> = [];
+    const second = app();
+    await handOver(dir, second.a, { opens }).h.resume();
+    expect(second.st.ended).toBe(1); expect(opens).toEqual([[CHAT, 7]]); expect(fs.readdirSync(dir)).toEqual([]);
+  });
+  it('a damaged note is dropped, never trusted', async () => {
+    const dir = tmp('handover-'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(`${dir}/${'a'.repeat(40)}.json`, 'not json');
+    const { a, st } = app();
+    await handOver(dir, a).h.resume();
+    expect(st.ended).toBe(0); expect(fs.readdirSync(dir)).toEqual([]);
+  });
+});
+
+describe('starting a chat that is this device\'s', () => {
+  const deps = (a: MoveHostApp) => ({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code', model: null }), sessionIdOf: () => 'abc' });
+  it('starts it once even when asked twice at the same time, and does nothing when it already runs', async () => {
+    const start = vi.fn(async () => true); const { a, st } = app({ session: false });
+    a.startSession = async () => { st.session = true; return start(); };
+    const d = deps(a);
+    await Promise.all([ensureRunning(d, CHAT), ensureRunning(d, CHAT)]);
+    expect(start).toHaveBeenCalledTimes(1);
+    await ensureRunning(d, CHAT); expect(start).toHaveBeenCalledTimes(1);
+  });
+  it('says no when the app cannot start it', async () => {
+    const { a } = app({ session: false }); a.startSession = async () => false;
+    expect(await ensureRunning(deps(a), CHAT)).toBe(false);
+  });
+});
+
+describe('after a move, a first message from another device just works', () => {
+  it('the device that opens the chat on the target starts it there, and its message is delivered once', async () => {
+    const w = await watchWorld(['target', 'asker']);
+    const V = 'chat-1'; const host = w.devs.target.chat;
+    // the chat is the target's by the control log (its claim) but nothing runs yet
+    let running = false; let starts = 0;
+    const base = { hostEntryOf: () => (running ? 'claim-1' : null), open: (v: string) => host.open(v), call: (p: never, v: string, c: string, pl: unknown) => host.call(p, v, c, pl), note: host.note.bind(host) } as unknown as HostSessionPort;
+    const port = withOnDemandStart(base, { chatOf: () => CHAT, hosted: () => 'claim-1', ensure: async () => { if (!running) { starts++; running = true; } return true; } });
+    w.devs.target.watching = startWatching({ link: w.devs.target.link, port, isMember: () => true, nameOf: () => 'asker', clock: w.clock, bootId: 'boot-target-2', appVersion: '1.0.0', beatMs: 1000 });
+    const p = w.devs.asker.watching.client.watch(w.devs.target.hex, V);
+    await settle();
+    expect(p.state).toBe('live'); expect(starts).toBe(1);        // opening the chat started it; no "no longer has this chat open"
+    const sent = await p.sendText('hello', 'send-1');
+    expect(sent.state).toBe('sent');
+    await settle();
+    expect(host.calls.filter((c) => c.channel === 'session:claude-control')).toHaveLength(1);   // delivered once
+    expect(starts).toBe(1);
+  });
+  it('when the target cannot start it the watcher is told the chat is gone, not left waiting', async () => {
+    const w = await watchWorld(['target', 'asker']);
+    const host = w.devs.target.chat;
+    const base = { hostEntryOf: () => null, open: (v: string) => host.open(v), call: (p: never, v: string, c: string, pl: unknown) => host.call(p, v, c, pl) } as unknown as HostSessionPort;
+    const port = withOnDemandStart(base, { chatOf: () => CHAT, hosted: () => 'claim-1', ensure: async () => false });
+    w.devs.target.watching = startWatching({ link: w.devs.target.link, port, isMember: () => true, nameOf: () => 'asker', clock: w.clock, bootId: 'boot-target-3', appVersion: '1.0.0', beatMs: 1000 });
+    const p = w.devs.asker.watching.client.watch(w.devs.target.hex, 'chat-1');
+    await settle();
+    expect(p.state).not.toBe('live'); expect(host.openCalls).toBe(0);
+    void K;
+  });
+});

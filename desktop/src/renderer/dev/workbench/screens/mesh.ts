@@ -25,7 +25,44 @@ const watchChat = (scene: string, wait?: number): ScreenEntry[] => {
   ];
 };
 
+// The device chip's menu and the popup that asks before a chat moves (watching deck 2, T-3..T-5). Every state, on the computer and on the phone.
+// The practice chat wb-1 is a Claude Code chat that is idle; wb-2 is the native chat with a reply still being written, and with `seed` it also has background commands running, so the popup lines that come from
+// the window's own chat state are real. `move=` picks what the engine's facts say (dev/workbench/mesh-mock.ts).
+const chip = (name: string) => ({ do: 'click', target: { role: 'button', label: name } });
+const CHIP_HERE = 'This chat runs on this device. Devices';
+const menuScenes = (name: string, o: { session?: string; watch: string; more?: Record<string, string>; steps: ScreenEntry['open']; mark?: string }): ScreenEntry[] => {
+  const tags = ['chat', 'view', 'mesh'];
+  const mk = (phone: boolean): ScreenEntry => ({
+    name: phone ? `${name}-phone` : name, tags: phone ? [...tags, 'narrow'] : tags, session: o.session ?? 'wb-1', ...(phone ? { viewport: PHONE } : {}),
+    params: { mesh: phone ? 'watch-phone' : 'watch', watch: o.watch, ...(o.more ?? {}) }, waitMs: 800, open: o.steps, ...(o.mark ? { mark: o.mark } : {}),
+  });
+  return [mk(false), mk(true)];
+};
+const MOVE = 'chat/mesh-move-confirm';
+// WHY no steps to open the popup: `shoot` opens it by its name (the chip registers an opener), for the first device the chat is not on: the Phone from the computer, the Desktop from the phone.
+// `confirm` presses the main button, which is named after that device.
+const moveFrom = (state: string, o: { session?: string; more?: Record<string, string>; confirm?: boolean; quiet?: boolean } = {}): ScreenEntry[] => menuScenes(`${MOVE}#${state}`, {
+  // `quiet` = a chat with nothing running (the `site` practice scenario with its conversation emptied), so the popup has only the facts the screen names
+  session: o.session, watch: 'local', more: { ...(o.quiet ? { seed: 'none' } : {}), ...o.more }, mark: MOVE, steps: [],
+}).map((e) => (o.quiet ? { ...e, scenario: 'site' as const, session: 'site-1' } : e)).map((e) => (o.confirm ? { ...e, open: [{ do: 'click', target: { role: 'button', label: e.name.endsWith('-phone') ? 'Move to Desktop' : 'Move to Phone' } }] } : e));
+
 export const MESH: readonly ScreenEntry[] = [
+  // the menu of devices: a chat on another device (that device is the chosen row), and a chat on this one; the off device is greyed in both
+  // (on the phone the chat runs on the Desktop, so its chip is named after that)
+  ...menuScenes('chat#mesh-menu-other', { watch: 'live', steps: [chip('This chat runs on Phone. Devices')] }).map((e) => (e.name.endsWith('-phone') ? { ...e, open: [chip('This chat runs on Desktop. Devices')] } : e)),
+  ...menuScenes('chat#mesh-menu-here', { watch: 'local', steps: [chip(CHIP_HERE)] }),
+  // the popup, one state each
+  ...moveFrom('plain', { quiet: true }),
+  ...moveFrom('reply', { session: 'wb-2' }),
+  ...moveFrom('commands', { session: 'wb-1', more: { seed: 'bubbles-background-cc' } }),
+  ...moveFrom('allow', { quiet: true, more: { move: 'allow' } }),
+  ...moveFrom('project', { quiet: true, more: { move: 'notshared' } }),
+  ...moveFrom('model', { quiet: true, more: { move: 'model' } }),
+  ...moveFrom('refuses', { quiet: true, more: { move: 'refuses' } }),
+  ...moveFrom('busy', { quiet: true, more: { move: 'busy' }, confirm: true }),
+  ...moveFrom('failed', { quiet: true, more: { move: 'failed' }, confirm: true }),
+  // bringing a chat that runs on another device here
+  ...menuScenes(`${MOVE}#here`, { watch: 'live', more: { move: 'both' }, mark: MOVE, steps: [] }),
   ...['local', 'live', 'offline', 'notsent', 'update', 'closed', 'busy', 'failed'].flatMap((x) => watchChat(x)),
   ...watchChat('connecting', 2200),
   { name: 'settings/devices', tags: ['settings', 'dialog', 'mesh'], ...params('list'), sameAs: { name: 'settings/devices#list', why: 'the plain name is the list; #list is the same screen kept beside the other states' } },

@@ -15,8 +15,8 @@ import type { SessionProxy } from './watch/proxy';
 import type { MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
-import { meshWatcher } from './watch/app-bridge';
-import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRow, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState } from '../../shared/mesh-devices-types';
+import { meshHost, meshWatcher } from './watch/app-bridge';
+import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRow, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult } from '../../shared/mesh-devices-types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A device not heard for this long gets the one-time offer (design 2.4). */
@@ -260,7 +260,11 @@ export class MeshDevicesUi {
     }
     if (!chatId) return fail('chat-not-found');
     const idPart = chatId.slice(chatId.indexOf(':') + 1);
+    // WHY the device the chat runs on is asked first (Destin, move follow-ups): a reply being written there must not be cut. An OFF device cannot answer, so the existing "device is off" flow is unchanged.
+    const hold = await svc.holdForContinue(chatId, false);
+    if (hold.refused && !hold.refused.ok && hold.refused.reason === 'reply-running') return fail('reply-running');
     try { await svc.takeOver(chatId, { reason: 'host-offline', knowing: true }); } catch (e) {
+      svc.releaseContinue(chatId, hold.held);
       const m = e instanceof Error ? e.message : '';
       // already ours (a second press, or the first finished after the screen was drawn): carry on to the id below
       if (!m.startsWith('already-host')) {
@@ -271,6 +275,7 @@ export class MeshDevicesUi {
         return fail('error');
       }
     }
+    svc.releaseContinue(chatId, hold.held);
     const st = svc.hostStatus(chatId);
     if (st?.outcome === 'waiting') return fail('chat-arriving');
     // WHY the fresh id when the chat was placed BESIDE an older file: the app resumes THAT file (become-host.ts `beside`).
@@ -280,6 +285,47 @@ export class MeshDevicesUi {
     const native = f?.runtime === 'native';
     const resume = f?.cwd ? { projectSlug: native ? nativeStoreSlug(f.cwd) : ccProjectSlug(f.cwd), projectPath: f.cwd, provider: native ? 'native' as const : 'claude' as const, model: f.model } : undefined;
     return { ok: true, sessionId, ...(resume ? { resume } : {}) };
+  }
+
+  // ---------------------------------------------------------------- "run it there": move a chat to another device that is on (watching deck 2, T-3..T-5)
+  /** The chat a request names, and the device it must go to: a paired device (not this one) that is connected now. Named failure otherwise. */
+  private async moveTarget(req: MeshMoveRequest, allowSelf = false): Promise<{ chat: string; target: MeshDeviceRow } | { failure: MeshFailure }> {
+    const svc = this.#svc;
+    if (!svc.inSet()) return { failure: { reason: 'off' } };
+    // WHY three ways to name the chat: a watched chat is known by its version, the Resume list by its chat id, and a chat running on this device only by the app's own session id (which the app maps back to the chat)
+    let chat: string | null | undefined = req.chatId;
+    if (!chat && req.version && /^[0-9a-f]{2,128}$/.test(req.version)) chat = svc.chatOfVersion(req.version);
+    if (!chat && req.sessionId) chat = meshHost()?.chatIdForSession(req.sessionId);
+    if (!chat) return { failure: { reason: 'chat-not-found' } };
+    const online = await svc.devicesOnline();
+    const target = this.rows(new Set(online)).rows.find((r) => r.id === req.to);
+    if (!target || (target.isThis && !allowSelf) || target.pending) return { failure: { reason: 'not-an-active-device' } };
+    if (!target.online && !target.isThis) return { failure: { reason: 'device-offline' } };
+    return { chat, target };
+  }
+  /**
+   * What is TRUE about this move now, for the confirmation popup: only things the app knows (the other device answers a read-only check; the project's sharing is this device's own record).
+   * WHY nothing is claimed when the other device does not answer: no answer proves nothing, so the popup then says only what this device itself knows.
+   */
+  async moveFacts(req: MeshMoveRequest): Promise<MeshMoveFactsResult> {
+    const t = await this.moveTarget(req, true);
+    if ('failure' in t) return { ok: false, failure: t.failure };
+    const row = (await this.#svc.chats()).find((r) => r.chatId === t.chat);
+    // WHY no question to the device when it is this one: bringing a chat here asks nobody; the engine checks it itself
+    // WHY bringing a chat HERE asks only the device it runs on ("is a reply running?"): the engine's own take-over checks the rest
+    let asked: { ok: boolean; reason?: string; notes: string[] };
+    if (t.target.isThis) { const h = await this.#svc.holdForContinue(t.chat, true); asked = h.refused && !h.refused.ok ? h.refused : { ok: true, notes: h.notes }; }
+    else asked = await this.#svc.moveChatTo(t.target.id, t.chat, true);
+    const replyRunning = !asked.ok && asked.reason === 'reply-running';
+    const refuses = !asked.ok && asked.reason && asked.reason !== 'no-answer' && asked.reason !== 'offline' && !replyRunning ? moveFailure(asked.reason).reason : null;
+    return { ok: true, facts: { chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row?.project && !this.#svc.projectShared(row.project), targetRefuses: refuses, replyRunning, alwaysAllow: asked.notes.includes('always-allow') } };
+  }
+  /** Ask the other device to take the chat over. The commit point is that device's takeover entry; this only reports what came back. */
+  async moveChat(req: MeshMoveRequest): Promise<MeshMoveResult> {
+    const t = await this.moveTarget(req);
+    if ('failure' in t) return { ok: false, failure: t.failure };
+    const r = await this.#svc.moveChatTo(t.target.id, t.chat);
+    return r.ok ? { ok: true, chatId: t.chat } : { ok: false, failure: moveFailure(r.reason) };
   }
 
   // ---------------------------------------------------------------- adding a device (this device shows the code)
@@ -371,6 +417,8 @@ export class MeshDevicesUi {
     }
     return { ok: true, removed, pending };
   }
+  /** Is a chat being moved away from this device right now? The app's send paths ask: null = no, otherwise the device's name for "Moving this chat to <name>". */
+  sendHeld(chat: string): string | null { return this.#svc.sendHeld(chat); }
   /** The name of one of this person's devices (hex id), or null when it is not one. Used to say which device answered a permission request. */
   /** Destin, watching deck W-13: full parity. Watch another conversation of a chat's host (the new one after a /clear), as `openChat` does for a chat from the list. */
   /** A rename / flag made from another device lands in the control log, so every device's Resume list shows it (the same entries a rename made here would write). Throws by name when the log is not running. */
@@ -390,5 +438,16 @@ export class MeshDevicesUi {
     const pv = await this.removePreview(device);
     if (!pv.ok) return pv;
     return this.remove([device]);
+  }
+}
+
+/** A target's named refusal (or the asker's own `offline` / `no-answer`) as the engine's failure reasons. */
+function moveFailure(reason: string): MeshFailure {
+  switch (reason) {
+    case 'offline': return { reason: 'device-offline' };
+    case 'no-answer': return { reason: 'no-answer' };
+    case 'busy': return { reason: 'target-busy' };
+    case 'project-missing': case 'reply-running': case 'model-missing': case 'signed-out': case 'cannot-start': case 'chat-not-found': case 'chat-checking': case 'chat-unreachable': case 'chat-too-big': return { reason };
+    default: return { reason: 'error' };
   }
 }

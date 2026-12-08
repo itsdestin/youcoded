@@ -13,6 +13,7 @@ import type { MeshAck, MeshFailure, MeshRemovePreview, MeshState } from '../../.
 import { CameraScan, canScan, codeFromScan } from './CameraScan';
 import { AddDeviceBody, CountsBody, DeviceListBody, FailureNotice, JoinScanBody, JoinTypeBody, NumberAskBody, NumberWaitBody, RemoveBody, StaleBody } from './DevicesViews';
 import { W } from './mesh-words';
+import { OPEN_DEVICES_EVENT, takeOpenDevices } from './open-devices';
 import { OneJobCard, OneJobText, Button, Callout } from '../ui';
 
 const POLL_MS = 1500;
@@ -71,6 +72,13 @@ export function MeshDevicesRow() {
   useEffect(() => { void refresh(); }, [refresh]);
   // WHY: another device added or removed one while the app was open: the row's count follows at once, with no reload (the open popup already re-reads every 1.5 s).
   useEffect(() => bridge()?.onNoticesChanged?.(() => { void refresh(); }), [refresh]);
+  // "Manage devices…" in a chat's device menu: open this popup (open-devices.ts). Checked once on arrival (Settings was not drawn when the request went out) and then live.
+  useEffect(() => {
+    if (takeOpenDevices()) setOpen(true);
+    const on = () => { if (takeOpenDevices()) setOpen(true); };
+    window.addEventListener(OPEN_DEVICES_EVENT, on);
+    return () => window.removeEventListener(OPEN_DEVICES_EVENT, on);
+  }, []);
   useScreenOpen('settings/devices', () => setOpen(true)); // photo-only build: `shoot` opens it by name
   // WHY a stable callback + memoWhileClosed on the dialog (performance rule 2): a closed Devices popup does no work when Settings redraws.
   const closeDevices = useCallback(() => { setOpen(false); void refresh(); }, [refresh]);

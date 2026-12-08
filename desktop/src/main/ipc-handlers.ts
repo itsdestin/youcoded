@@ -46,6 +46,8 @@ import { bindMeshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, noti
 import { RemoteChats, bindRemoteChats } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
 import { activeMeshUi } from './mesh/active';
+import { makeMoveHost } from './mesh-move-host';
+import { bindMoveHost } from './mesh/move-bridge';
 import { bindSkillsDeps } from './ipc/skills';
 import { bindSyncSpacesDeps } from './ipc/sync-spaces';
 import { bindSessionOps, sessionProviderFor, findTranscriptSlug } from './ipc/session';
@@ -2511,6 +2513,14 @@ export function registerIpcHandlers(
     cwdOf: (id) => sessionManager.getSession(id)?.cwd,
     runtime: () => runtime,
     broadcast: (channel, payload) => { remoteServer?.broadcast({ type: channel, payload }); broadcastToAllWindows(channel, payload); },
+  }));
+  // "Run it there": the Mesh asks whether a reply is running, ends a session that moved away, and starts one that moved here (mesh/move-bridge.ts). Only functions; nothing runs until the mesh asks.
+  bindMoveHost(makeMoveHost({
+    working: (id) => runtime?.records.screenNeed(id)?.working ?? false,
+    destroySession,
+    ownerOf: (id) => windowRegistry?.getOwner(id) ?? null,
+    createSession: (opts) => createSession(null, opts),
+    claudeSignIn: async () => (await claudeAccount.status().catch(() => ({ state: 'unknown' as const }))).state,
   }));
   // A window can show a chat another device runs (mesh-remote-chats.ts). Only functions: nothing happens until the mesh test-control route (or a later screen) opens one.
   if (runtime) {
