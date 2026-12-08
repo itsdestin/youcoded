@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { generateIdentity, setIdFor } from '../../src/main/mesh/crypto/identity';
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
 import { MemoryCarrier, MemoryHub } from '../../src/main/mesh/carrier-memory';
-import { Link } from '../../src/main/mesh/link';
+import { FrameRefused, Link } from '../../src/main/mesh/link';
 import { noteBody } from '../../src/main/mesh/wire';
 import { tmp } from './helpers';
 
@@ -37,5 +37,25 @@ describe('link: retrying a failing carrier', () => {
     timers.splice(0).forEach((f) => f());
     await sent;
     expect(logs.filter((l) => l === 'send-retry').length).toBeGreaterThanOrEqual(4);
+  });
+});
+
+describe('link: a frame the relay will never take', () => {
+  it('is rejected once, loudly, and the frames behind it still go', async () => {
+    const hub = new MemoryHub(); const id = generateIdentity(); const carrier: MemoryCarrier = hub.carrier('A');
+    const realHold = carrier.hold.bind(carrier); let n = 0;
+    carrier.hold = async (...a: Parameters<typeof realHold>) => { if (++n === 1) throw new FrameRefused('frame'); return realHold(...a); };
+    const logs: string[] = []; const secret = newSetSecret();
+    const link = new Link({
+      identity: id, setId: setIdFor(id.signKey), carrier, meshDir: tmp('link-toobig-'), secrets: () => new Map([[1, secret]]), signKeyFor: () => undefined, isRemoved: () => false,
+      counter: { get: () => 0, set: async () => undefined }, onFrame: () => undefined, log: (e) => logs.push(e),
+    });
+    await link.start(['g']);
+    const big = link.sendDurable({ group: 'g', kind: 'note', body: noteBody('too big') });
+    const next = link.sendDurable({ group: 'g', kind: 'note', body: noteBody('fits') });
+    await expect(big).rejects.toThrow('hold refused: frame');
+    await expect(next).resolves.toBeDefined();
+    expect(logs).toContain('send-refused-too-big');
+    expect(logs).not.toContain('send-retry');
   });
 });

@@ -73,6 +73,8 @@ export const MAX_FRAME_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_MAX_RANGES = 65_536;
 export const DEFAULT_MAX_SESSIONS = 10_000;
 const MIN_PAD_BUCKET = 256;
+/** The biggest padded body: 4 KiB under the relay's 1 MiB frame limit (shared/mesh-protocol.ts MAX_FRAME_BYTES), which the sealed frame's header and tag also have to fit in. */
+const MAX_PAD_BUCKET = 1024 * 1024 - 4096;
 
 export const newSessionId = (): Buffer => random(16);
 
@@ -187,8 +189,10 @@ export class FrameSender {
       // field's own length header changes size at 24/256/65536 bytes, so search the few candidates
       // around the arithmetic answer and take the first that reaches the bucket.
       const base = encode({ ...inner, p: Buffer.alloc(0) }).length;
+      // WHY the bucket is capped (a chat of a few megabytes never reached another device, and its refused frame was retried forever): a body of 600 KB padded up to the next power of two, 1 MiB, and the
+      // sealed frame (that plus the header and tag, 214 bytes) came to 1 MiB + 214, over the relay's 1 MiB frame limit, so the relay refused it every time. The top bucket now leaves room under the limit.
       let bucket = MIN_PAD_BUCKET;
-      while (bucket < base) bucket *= 2;
+      while (bucket < base && bucket < MAX_PAD_BUCKET) bucket = Math.min(bucket * 2, MAX_PAD_BUCKET);
       for (let n = Math.max(0, bucket - base - 3); ; n++) {
         const padded = { ...inner, p: Buffer.alloc(n) };
         if (encode(padded).length >= bucket) {

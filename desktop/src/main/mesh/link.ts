@@ -174,6 +174,8 @@ const outKey = (o: Outgoing): string => `${o.to ? o.to.toString('hex') : '*'}|${
 class NoSecretYet extends Error {}
 /** The relay's per-set holding switch is OFF: the relay did not store the frame. NOT an error: the frame stays in the outbox and is offered again later (and at once when the relay says holding is back on). */
 export class RelayOff extends Error { constructor() { super('relay-off'); this.name = 'RelayOff'; } }
+/** The relay will NEVER take this frame (it is over the relay's size limit): retrying the same bytes cannot help. */
+export class FrameRefused extends Error { constructor(why: string) { super(`hold refused: ${why}`); this.name = 'FrameRefused'; } }
 interface Outgoing { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean; /** the relay hold number of the CURRENT attempt, kept across ambiguous failures (so a retry is a recognised repeat) and dropped when the relay refused outright (so the retry takes a fresh, higher one) */ holdN?: number; resolve: (r: { counter: number }) => void; reject: (e: Error) => void; sealed?: { wire: Buffer; counter: number } }
 
 const WAITABLE = new Set(['unknown-signer', 'unknown-generation']);
@@ -410,6 +412,9 @@ export class Link {
             return; // no usable secret yet: kick() resumes when one arrives
           }
           if (e instanceof MeshCryptoError) { done(); head.reject(e); continue; } // cannot seal: not retryable
+          // WHY a frame the relay says is too big is given up on, loudly, and does not hold up the rest: the same bytes are refused every time, and before this the retry never ended and every frame queued behind it
+          // (for every other chat and device) waited too. The sender hears the refusal as a rejection.
+          if (e instanceof FrameRefused) { done(); this.#blocked.delete(outKey(head)); this.log('send-refused-too-big', { kind: head.kind, bytes: head.sealed?.wire.length ?? 0 }); head.reject(e); continue; }
           if (e instanceof RelayOff) {
             // WHY only this key waits, with a pause that grows to RELAY_OFF_RETRY_MS: the relay is switched off for this set on purpose, so hammering it helps nobody, but frames for OTHER devices or groups
             // (above all those for a super-host) must not wait behind one it refuses. The moment holding is back on, a device or keeper comes on, or anything calls kick(), every pause is cleared. Nothing is dropped.
@@ -421,7 +426,7 @@ export class Link {
             continue;
           }
           this.#retryTries++;
-          this.log('send-retry', { err: String((e as Error)?.message ?? e).slice(0, 80), tries: this.#retryTries }); // carrier trouble (offline, timeout): keep the same sealed bytes and try again
+          this.log('send-retry', { err: String((e as Error)?.message ?? e).slice(0, 80), tries: this.#retryTries, kind: head.kind, bytes: head.sealed?.wire.length ?? 0 }); // WHY kind and size (never the body): a frame the relay refuses as too big could not be told from any other trouble // carrier trouble (offline, timeout): keep the same sealed bytes and try again
           // A reconnect also triggers a flush; the timer covers a hiccup on a connection that stays up.
           // WHY `later` (the injected timer) and not a bare setTimeout (a test world on a virtual clock saw the length of its catch-up depend on how fast the machine was): in the app `later` IS a real unref'd setTimeout, so
           // nothing changes there; under a virtual clock this wait now counts in virtual time like every other wait of the link, instead of leaking real milliseconds into it.
