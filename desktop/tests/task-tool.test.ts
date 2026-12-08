@@ -65,6 +65,8 @@ interface RunOpts {
   // so every existing test in this file, which never cares about the budget,
   // keeps passing unmodified.
   budgetOk?: boolean;
+  /** Called each time the launch budget is spent. */
+  budgetSpy?: () => void;
   // Production native sessions always wire both. Tests may override them for
   // a specific provider/catalog scenario; the helper supplies a safe default.
   binding?: ModelBinding;
@@ -108,7 +110,7 @@ function runTaskTool(args: Record<string, unknown>, opts: RunOpts = {}) {
           return { ok: true, token: { parentId, writer: reserveOpts.writer } } as const;
         },
         release,
-        trySpendSpawnBudget: () => opts.budgetOk !== false,
+        trySpendSpawnBudget: () => { opts.budgetSpy?.(); return opts.budgetOk !== false; },
         listStatus: () => opts.listStatus ?? null,
         spawn,
         ...(opts.spawnBackground ? { spawnBackground: opts.spawnBackground } : {}),
@@ -204,6 +206,20 @@ describe('Task tool — typed refusals', () => {
       `Refused: this conversation has reached its specialist budget (${SPECIALIST_SPAWN_BUDGET_PER_SESSION}). `
       + 'This is a runaway guard — the user can start a fresh conversation to continue delegating.',
     );
+  });
+
+  it('a capacity refusal does not use up the conversation\'s launch budget', async () => {
+    const budgetSpy = vi.fn();
+    const r = await runTaskTool({ agent: 'explorer' }, { slotFree: false, budgetSpy });
+    expect(r.isError).toBe(true);
+    expect(budgetSpy).not.toHaveBeenCalled();
+  });
+
+  it('a budget refusal gives back the helper slot it reserved', async () => {
+    const release = vi.fn();
+    const r = await runTaskTool({ agent: 'explorer' }, { budgetOk: false, release });
+    expect(r.isError).toBe(true);
+    expect(release).toHaveBeenCalledTimes(1);
   });
 
   it('spawns normally when the budget still has room', async () => {

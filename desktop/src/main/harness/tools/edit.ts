@@ -121,7 +121,11 @@ const NORMALISED_MATCH_NOTE =
 // Hoisted out of defineTool so editLocked (below) can be typed from it.
 const EDIT_INPUT = z.object({
   file_path: z.string().describe('Absolute or workspace-relative path of the file to edit'),
-  old_string: z.string().describe(
+  // WHY .min(1) (2026-12-07 harness review): an EMPTY old_string with replace_all
+  // made `split('')` match between every character, so "abc" became "aXbXc" and
+  // the file was silently destroyed while the result said "Edited". Creating or
+  // overwriting a file whole is Write's job.
+  old_string: z.string().min(1, 'old_string must not be empty; use Write to create or replace a whole file').describe(
     'The exact text to replace. Must match exactly once in the file (or pass replace_all). '
     + 'Do NOT include the line-number prefix that Read prints (the number and the tab after it) — '
     + 'copy only the text after the tab. Keep it minimal: usually 1-3 lines, just enough to be unique.',
