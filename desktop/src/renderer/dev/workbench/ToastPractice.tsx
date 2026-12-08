@@ -42,6 +42,14 @@ const NOTICES: Record<string, string> = {
   'open-first': 'Open a conversation first, then try again.',
 };
 
+// WHY two call shapes (what-changed run 3, 2026-12-08): the before/after picture tool runs THIS page inside a copy of
+// the last release, whose announce() still took the time as a bare number (three parameters). Handed today's options
+// object it read the time as nothing, the notice vanished at once, and seven old notices read as "changed".
+const hold = (text: string) => {
+  if (announce.length >= 3) (announce as unknown as (m: string, ms: number) => void)(text, 60_000);
+  else announce(text, { durationMs: 60_000 });
+};
+
 export default function ToastPractice() {
   const [shown, setShown] = useState(false);
   // The red dot (`?dot=1`, waiting-notice T2): a failure raised for a chat nobody is looking at (wb-2, while wb-1 is on screen)
@@ -86,7 +94,7 @@ export default function ToastPractice() {
     else if (which === 'signed-out') announceSessionLost(() => {}, 60_000); // card #216
     // WHY: every notice either side supports must still open; NOTICES (this branch) covers the one-line toasts, and
     // announce() now takes { durationMs } (master) instead of a bare number.
-    else announce(which === 'password' ? savedPasswordRefusedNotice('Home PC') : (which && NOTICES[which]) || LOST_SEND_NOTICE, { durationMs: 60_000 });
+    else hold(which === 'password' ? savedPasswordRefusedNotice('Home PC') : (which && NOTICES[which]) || LOST_SEND_NOTICE);
     setShown(true);
   });
   // Escape closes the marker like any layer (shoot --check presses it).
