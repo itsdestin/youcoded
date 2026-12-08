@@ -14,8 +14,8 @@ import { JoinRefused } from './join-sets';
 import type { MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
-import { meshWatcher } from './watch/app-bridge';
-import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRow, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState } from '../../shared/mesh-devices-types';
+import { meshHost, meshWatcher } from './watch/app-bridge';
+import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRow, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult } from '../../shared/mesh-devices-types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A device not heard for this long gets the one-time offer (design 2.4). */
@@ -281,6 +281,43 @@ export class MeshDevicesUi {
     return { ok: true, sessionId, ...(resume ? { resume } : {}) };
   }
 
+  // ---------------------------------------------------------------- "run it there": move a chat to another device that is on (watching deck 2, T-3..T-5)
+  /** The chat a request names, and the device it must go to: a paired device (not this one) that is connected now. Named failure otherwise. */
+  private async moveTarget(req: MeshMoveRequest, allowSelf = false): Promise<{ chat: string; target: MeshDeviceRow } | { failure: MeshFailure }> {
+    const svc = this.#svc;
+    if (!svc.inSet()) return { failure: { reason: 'off' } };
+    // WHY three ways to name the chat: a watched chat is known by its version, the Resume list by its chat id, and a chat running on this device only by the app's own session id (which the app maps back to the chat)
+    let chat: string | null | undefined = req.chatId;
+    if (!chat && req.version && /^[0-9a-f]{2,128}$/.test(req.version)) chat = svc.chatOfVersion(req.version);
+    if (!chat && req.sessionId) chat = meshHost()?.chatIdForSession(req.sessionId);
+    if (!chat) return { failure: { reason: 'chat-not-found' } };
+    const online = await svc.devicesOnline();
+    const target = this.rows(new Set(online)).rows.find((r) => r.id === req.to);
+    if (!target || (target.isThis && !allowSelf) || target.pending) return { failure: { reason: 'not-an-active-device' } };
+    if (!target.online && !target.isThis) return { failure: { reason: 'device-offline' } };
+    return { chat, target };
+  }
+  /**
+   * What is TRUE about this move now, for the confirmation popup: only things the app knows (the other device answers a read-only check; the project's sharing is this device's own record).
+   * WHY nothing is claimed when the other device does not answer: no answer proves nothing, so the popup then says only what this device itself knows.
+   */
+  async moveFacts(req: MeshMoveRequest): Promise<MeshMoveFactsResult> {
+    const t = await this.moveTarget(req, true);
+    if ('failure' in t) return { ok: false, failure: t.failure };
+    const row = (await this.#svc.chats()).find((r) => r.chatId === t.chat);
+    // WHY no question to the device when it is this one: bringing a chat here asks nobody; the engine checks it itself
+    const asked: { ok: boolean; reason?: string; notes: string[] } = t.target.isThis ? { ok: true, notes: [] } : await this.#svc.moveChatTo(t.target.id, t.chat, true);
+    const refuses = !asked.ok && asked.reason && asked.reason !== 'no-answer' && asked.reason !== 'offline' ? moveFailure(asked.reason).reason : null;
+    return { ok: true, facts: { chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row?.project && !this.#svc.projectShared(row.project), targetRefuses: refuses, modelMissing: asked.notes.includes('model-missing') } };
+  }
+  /** Ask the other device to take the chat over. The commit point is that device's takeover entry; this only reports what came back. */
+  async moveChat(req: MeshMoveRequest): Promise<MeshMoveResult> {
+    const t = await this.moveTarget(req);
+    if ('failure' in t) return { ok: false, failure: t.failure };
+    const r = await this.#svc.moveChatTo(t.target.id, t.chat);
+    return r.ok ? { ok: true, chatId: t.chat } : { ok: false, failure: moveFailure(r.reason) };
+  }
+
   // ---------------------------------------------------------------- adding a device (this device shows the code)
   async addOpen(): Promise<MeshAck> {
     const svc = this.#svc;
@@ -384,5 +421,16 @@ export class MeshDevicesUi {
     const pv = await this.removePreview(device);
     if (!pv.ok) return pv;
     return this.remove([device]);
+  }
+}
+
+/** A target's named refusal (or the asker's own `offline` / `no-answer`) as the engine's failure reasons. */
+function moveFailure(reason: string): MeshFailure {
+  switch (reason) {
+    case 'offline': return { reason: 'device-offline' };
+    case 'no-answer': return { reason: 'no-answer' };
+    case 'busy': return { reason: 'target-busy' };
+    case 'project-missing': case 'chat-not-found': case 'chat-checking': case 'chat-unreachable': case 'chat-too-big': return { reason };
+    default: return { reason: 'error' };
   }
 }

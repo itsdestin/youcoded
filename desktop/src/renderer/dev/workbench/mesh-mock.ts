@@ -6,7 +6,7 @@
 import { meshChatsContinue, meshChatsFacts, meshChatsVariant } from './mesh-chats';
 import { applyWatchState } from '../../state/watch-state';
 import { noteNotSent } from '../../state/watch-not-sent';
-import type { MeshAck, MeshBridge, MeshContinueResult, MeshDeviceRow, MeshHosting, MeshJoining, MeshNotice, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
+import type { MeshAck, MeshBridge, MeshMoveFacts, MeshContinueResult, MeshDeviceRow, MeshHosting, MeshJoining, MeshNotice, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
 
 const NOW = Date.now();
 const H = 3_600_000;
@@ -127,6 +127,20 @@ export function createMeshMock(variant: string | null): MeshBridge {
       // from the Resume popup (names the chat): that chat's own id; from the chat view's strip (names a version): the practice chat, resumed here under a practice folder
       if (req.chatId) return meshChatsContinue(meshChatsVariant() ?? '', req.chatId);
       return { ok: true, sessionId: 'wb-continued', resume: { projectSlug: 'wb-project', projectPath: '/home/workbench/project', provider: 'claude', model: null } };
+    },
+    // "Run it there" (watching deck 2): `?move=` picks what the practice facts say, `?watch=failed|busy` what the move does. The reply / commands lines come from the practice chat's own state, not from here.
+    moveFacts: async (req) => {
+      const m = new URLSearchParams(location.search).get('move');
+      const to = all().find((d) => d.id === req.to);
+      if (m === 'busy-facts') return new Promise(() => undefined);
+      const facts: MeshMoveFacts = { chatId: 'claude-code:wb-1', targetName: to?.name ?? 'Phone', chatIsHere: watchParam === 'local', projectNotShared: m === 'notshared' || m === 'both' || m === 'model', targetRefuses: m === 'refuses' ? 'project-missing' : null, modelMissing: m === 'model' || m === 'both' };
+      return { ok: true, facts };
+    },
+    moveChat: async () => {
+      const m = new URLSearchParams(location.search).get('move');
+      if (m === 'busy') return new Promise(() => undefined);
+      if (m === 'failed') return { ok: false, failure: { reason: 'no-answer' } };
+      return { ok: true, chatId: 'claude-code:wb-1' };
     },
     notices: async () => pending,
     ackNotices: async (keys) => { pending = pending.filter((n) => !n.keys.every((k) => keys.includes(k))); return ok; },

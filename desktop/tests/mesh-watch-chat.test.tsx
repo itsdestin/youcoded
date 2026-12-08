@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // A chat that runs on another device (Mesh watching; owner's watching deck W-1..W-9 and chats-3 O-2): the status-bar device chip and the thin strip above the message box.
 // What is proved: the chip sits directly right of the model chip and says the right device (a chat running here reads this device; an off device reads "Phone (offline)"),
-// shows only once this device is paired with another and is a plain chip (no button); the strip says one short line per state the engine reports, "Continue here" runs the
+// shows only once this device is paired with another and is the button that opens the device menu; the strip says one short line per state the engine reports, "Continue here" runs the
 // engine's takeover with the standard busy strip and the standard error box with Try again, nothing shows when everything is normal, and with the Mesh off nothing
 // is drawn, nothing is asked and the new code is only ever loaded lazily.
 import fs from 'node:fs';
@@ -58,7 +58,8 @@ describe('the device chip in the status bar', () => {
     const model = screen.getByText('Model One');
     // the very next chip after the model chip in the row (nothing between them)
     const modelChip = model.closest('[data-model-chip]')!;
-    expect(modelChip.nextElementSibling).toBe(chip.closest('[data-device-chip]'));
+    // (the chip is the trigger of the shared Menu, whose wrapper is what sits in the row)
+    expect(modelChip.nextElementSibling).toBe(chip.closest('[data-device-chip]')!.parentElement);
   });
   it('names the device a watched chat runs on', async () => {
     watch('live');
@@ -70,12 +71,11 @@ describe('the device chip in the status bar', () => {
     bar();
     expect(await screen.findByText('Phone (offline)')).toBeInTheDocument();
   });
-  it('is a plain chip: not a button, nothing to tap yet (the menu is being designed)', async () => {
+  it('is a button that opens the menu of devices (watching deck 2, T-3)', async () => {
     bar();
     const chip = (await screen.findByText('This computer')).closest('[data-device-chip]')!;
-    expect(chip.tagName).toBe('SPAN');
-    expect(chip.closest('button')).toBeNull();
-    expect(chip.getAttribute('aria-haspopup')).toBeNull();
+    expect(chip.tagName).toBe('BUTTON');
+    expect(chip.getAttribute('aria-haspopup')).toBe('menu');
   });
   it('is hidden while this device is paired with nobody (one device, or the others have not finished joining)', async () => {
     mesh = on([DESKTOP]);

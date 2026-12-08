@@ -607,6 +607,8 @@ export const IPC = {
   MESH_CHATS: 'mesh:chats',
   MESH_OPEN_CHAT: 'mesh:open-chat',
   MESH_CONTINUE_HERE: 'mesh:continue-here',
+  MESH_MOVE_FACTS: 'mesh:move-facts',
+  MESH_MOVE_CHAT: 'mesh:move-chat',
   MESH_UPLOAD_ATTACHMENT: 'mesh:upload-attachment',
   /** main -> window: there may be a new "added by" / "removed by" notice to ask for. No payload. */
   MESH_NOTICES_CHANGED: 'mesh:notices-changed',

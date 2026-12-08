@@ -5,15 +5,17 @@
 //     "Continue here" runs the engine's takeover and shows the standard busy strip, then the standard error box with Try again if it fails.
 // WHY lazy: mesh-gate.tsx loads this file only when the Mesh is on, so a person with it off loads none of it (review F9).
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Button, StatusStrip } from '../ui';
+import { Button, Menu, MenuRadioItem, StatusStrip } from '../ui';
 import { BugReportPopup } from '../development/BugReportPopup';
 import { useWatchState, type WatchState } from '../../state/watch-state';
 import { useNotSent, clearNotSent } from '../../state/watch-not-sent';
-import { claudeAliasForModelId } from '../../../shared/model-ids';
-import type { MeshAck, MeshContinueResult, MeshDeviceRow, MeshResumeTarget } from '../../../shared/mesh-devices-types';
+import type { MeshContinueResult, MeshDeviceRow } from '../../../shared/mesh-devices-types';
 import { MonitorIcon } from './MonitorIcon';
 import { FailureNotice } from './DevicesViews';
-import { watchWords as T, deviceLabel } from './mesh-words';
+import { watchWords as T, moveWords as M, deviceLabel } from './mesh-words';
+import { MoveDialog, resumeHere } from './MoveChat';
+import { requestOpenDevices } from './open-devices';
+import { useScreenOpen } from '../../shoot-mode';
 
 const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
 
@@ -35,25 +37,54 @@ function useDevices(again: unknown): MeshDeviceRow[] | null {
 const pairedWithOthers = (rows: MeshDeviceRow[] | null): boolean => !!rows && rows.some((d) => !d.isThis && !d.pending);
 
 /**
- * The device chip: monitor icon + the name of the device the chat runs on; "Phone (offline)" when that device is off.
+ * The device chip: monitor icon + the name of the device the chat runs on; "Phone (offline)" when that device is off. Tapping it opens the menu of the person's devices
+ * (watching deck 2, T-3 pick a): every paired device is a row, the one the chat runs on is the chosen row, any other device that is ON can be picked, one that is OFF is greyed
+ * "(offline)" and cannot, and the last row after the tapered line is "Manage devices…". Picking asks first (MoveChat.tsx: what the move would cost, if anything).
  * Destin, watching deck W-1/W-2: "directly to the right of the model chip", phone and computer. Same recipe as the model chip (bg-panel, edge-dim, rounded-sm).
- * SEAM: a menu of the person's devices is being designed (W-3: "a menu of my devices that lets me change and view what is hosted where"). Until it is approved this is a plain
- * `span`, not a button, so nothing invites a tap that does nothing. The menu replaces this span with the trigger; the label logic above it stays.
+ * WHY the shared `Menu` (T-3b: "the highlight on the device rows looks janky/inconsistent with other menus. look at corner margins"): the rows, the hover, the chosen row and the panel's
+ * margins are the shared ones, not a drawing of our own. It opens ABOVE the chip (`side="up"`): the bar is at the foot of the window.
  */
 export function DeviceChip({ sessionId }: { sessionId: string | null }) {
   const watch = useWatchState(sessionId);
   const rows = useDevices(watch?.state);
+  const [open, setOpen] = useState(false);
+  const [picked, setPicked] = useState<MeshDeviceRow | null>(null);
+  // photo-only build: `shoot` opens the move popup by name, for the first device the chat is not on that is on (this one first, for a chat on another device)
+  useScreenOpen('chat/mesh-move-confirm', () => { const t = rows?.find((d) => !d.pending && (d.isThis || d.online) && d.id !== (watch ? watch.hostDevice : rows.find((x) => x.isThis)?.id)); if (t) setPicked(t); });
   if (!sessionId || !pairedWithOthers(rows)) return null;
   const host = watch ? rows!.find((d) => d.id === watch.hostDevice) : rows!.find((d) => d.isThis);
   const name = host?.name ?? T.otherDevice;
   const off = watch?.state === 'host-offline';
   // WHY the shared rule: the Resume rows name devices the same way ("This computer" for this device, "(offline)" beside a device that is off).
   const label = deviceLabel({ name, isThis: !watch, offline: off });
+  const paired = rows!.filter((d) => !d.pending);
   return (
-    <span data-device-chip="" className="flex items-center gap-1.5 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim max-w-[14rem]" aria-label={watch ? `This chat runs on ${name}${off ? ', which is offline' : ''}` : 'This chat runs on this device'}>
-      <MonitorIcon />
-      <span className="truncate min-w-0">{label}</span>
-    </span>
+    <>
+      <Menu open={open} onOpenChange={setOpen} side="up" label={M.menuLabel} className="min-w-56"
+        trigger={(
+          <button type="button" data-device-chip="" onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open}
+            className="flex items-center gap-1.5 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:border-edge hover:bg-inset transition-colors max-w-[14rem]"
+            aria-label={watch ? `This chat runs on ${name}${off ? ', which is offline' : ''}. Devices` : 'This chat runs on this device. Devices'}>
+            <MonitorIcon />
+            <span className="truncate min-w-0">{label}</span>
+          </button>
+        )}>
+        {paired.map((d) => {
+          const here = d.id === host?.id;
+          // A device that is off cannot be picked; this device is "on" for itself.
+          const on = d.isThis || d.online;
+          return (
+            <MenuRadioItem key={d.id} checked={here} showCurrent disabled={!on && !here} onSelect={() => { if (!here) setPicked(d); }}>
+              <span className="flex items-center gap-1.5 min-w-0"><MonitorIcon /><span className="truncate">{deviceLabel({ name: d.name, isThis: d.isThis, offline: !on })}</span></span>
+            </MenuRadioItem>
+          );
+        })}
+        {/* WHY the tapered line: guide "an action at the foot of a pick list is separated from the choices by the tapered line". */}
+        <div aria-hidden className="h-px mx-2 my-1" style={{ background: 'linear-gradient(to right, transparent, var(--edge-card) 8%, var(--edge-card) 92%, transparent)' }} />
+        <MenuRadioItem checked={false} showCurrent onSelect={requestOpenDevices}><span className="block text-center text-fg-muted">{M.manage}</span></MenuRadioItem>
+      </Menu>
+      {picked && <MoveDialog sessionId={sessionId} watch={watch} devices={rows!} target={picked} onClose={() => setPicked(null)} />}
+    </>
   );
 }
 
@@ -67,20 +98,6 @@ function useDelayed(on: boolean, ms: number): boolean {
     return () => window.clearTimeout(t);
   }, [on, ms]);
   return on && shown;
-}
-
-/**
- * Resume a chat that is this device's now, through the app's own resume (App.tsx handleResumeSession, the call the Resume list makes), under the id the engine gave,
- * with the chat's own last model. `replace` is the watched copy; App closes it once the local chat is up. Resolves to whether the local chat started.
- */
-function resumeHere(claudeSessionId: string, t: MeshResumeTarget, replace: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    window.dispatchEvent(new CustomEvent('youcoded:resume-here', { detail: {
-      claudeSessionId, projectSlug: t.projectSlug, projectPath: t.projectPath, provider: t.provider,
-      model: t.provider === 'claude' && t.model ? (claudeAliasForModelId(t.model) ?? undefined) : undefined,
-      replaceSessionId: replace, onResult: resolve,
-    } }));
-  });
 }
 
 type Doing = { kind: 'busy' } | { kind: 'failed'; ack: Extract<MeshContinueResult, { ok: false }> } | { kind: 'done' } | null;

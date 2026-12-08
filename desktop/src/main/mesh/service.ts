@@ -58,6 +58,7 @@ import { SendBudget } from './send-budget';
 import { ChatFeed, type ChatRoot, type FeedStatus } from './chat-feed';
 import { listChats, readChatLines, type ChatRow } from './chat-read';
 import { ConfirmedPairs } from './confirmed-pairs';
+import { ChatMover, GROUP_MOVE, isMoveKind, type MoveOutcome, type MoveRefusal } from './move-chat';
 import { ControlLog, CONTROL_KINDS } from './control';
 import { HostChange } from './host-change';
 import { becomeHost, loadAliases, type BecomeHostResult, type BesideInfo } from './become-host';
@@ -357,6 +358,10 @@ export class MeshService {
   #continued = new Map<string, { newChat: string; stage: 'begun' | 'placed' }>();
   /** Project files carrier (mesh/files); null unless the fence allows it. */
   #files: MeshFilesTransport | null = null;
+  /** "Run it there" (move-chat.ts): asks another device to take a chat over, and serves the same request from them. Null while watching is not running. */
+  #mover: ChatMover | null = null;
+  /** Project folders of THIS device registered for project-file sharing (the only fact the app has about whether a project's files travel). */
+  readonly #sharedFolders = new Set<string>();
   #removedSeen = 0;
   /** Super-host path: the relay-side carrier before any wrapping, the wrapper (when used) and the offers. */
   #base: Carrier | null = null;
@@ -475,7 +480,7 @@ export class MeshService {
     this.#stopped = true;
     await this.shutdownLive();
     this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
-    this.#watching = null; this.#unsubPublish = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#confirmed = null; this.#hostChange = null; this.#files = null;
+    this.#watching = null; this.#unsubPublish = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#confirmed = null; this.#hostChange = null; this.#files = null; this.#mover = null; this.#sharedFolders.clear();
     this.#hostMeeting = null; this.#joinMeeting = null;
     this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear();
     this.#settled.clear(); this.#waiters.clear(); this.#queueingEntry = 0; this.#draining = false; this.#drainAgain = false; this.#retryAttempt = 0; this.#rosterGaps = 0;
@@ -1015,6 +1020,7 @@ export class MeshService {
       isMember: (hex) => this.roster.signKeyFor(Buffer.from(hex, 'hex')) !== undefined,
       nameOf: (hex) => names().get(hex) ?? hex.slice(0, 8),
     });
+    this.startMoverNow(link);
     // events of the chats this device runs reach the devices watching them
     this.#unsubPublish = onSessionPublish((sessionId, seq, push) => {
       if (seq === null) return;
@@ -1022,6 +1028,46 @@ export class MeshService {
       const v = this.#feed?.versionOf(chat); if (v) this.#watching?.router.publish(v, seq, push);
     });
   }
+  /** "Run it there" (watching deck 2, T-4/T-5): the target side runs THIS device's own take-over; the asker side is `moveChatTo`. */
+  private startMoverNow(link: Link): void {
+    link.follow(GROUP_MOVE);
+    const selfHex = toHex(this.id.deviceId);
+    this.#mover = new ChatMover({
+      self: selfHex, link, isMember: (h) => this.isMember(h), setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms), log: this.o.log,
+      hostOf: async (chat) => { const d = await this.hostChange.decision(chat); const h = d.versions[d.main]?.host; return typeof h === 'string' ? h : null; },
+      port: {
+        // WHY the same call "Continue here" makes, with the same named refusals: nothing about taking a chat over is decided anywhere else.
+        takeOver: async (chat) => {
+          try { await this.takeOver(chat, { reason: 'chip', knowing: true }); } catch (e) {
+            const m = e instanceof Error ? e.message : '';
+            // already this device's (a repeat after a restart, or a second request): the chat IS here, which is what was asked
+            if (m.startsWith('already-host')) return { ok: true };
+            const reason: MoveRefusal = m.startsWith('no-such-chat') ? 'chat-not-found' : m.startsWith('checking') ? 'chat-checking' : m.startsWith('chat-body-on-no-device-that-is-on') ? 'chat-unreachable' : m.startsWith('chat-too-big') ? 'chat-too-big' : 'error';
+            return { ok: false, reason };
+          }
+          // WHY ok even when the transcript is still being placed ('waiting'): the takeover entry is written, so the control log already says this device hosts the chat; placing is retried by placeIfHost. Answering "failed" now would leave the chat on two devices.
+          return { ok: true };
+        },
+        precheck: async (chat) => {
+          const row = (await this.chats()).find((r) => r.chatId === chat);
+          if (!row || row.deleted) return 'chat-not-found';
+          // WHY a missing project folder refuses by name: the chat would be taken over by a device that cannot run it where it was working.
+          if (row.project) { try { if (!(await fs.promises.stat(row.project)).isDirectory()) return 'project-missing'; } catch { return 'project-missing'; /* benign: not there = missing */ } }
+          return null;
+        },
+        // SEAM: the chat's model is only knowable here for a local model file; nothing proves it yet, so no claim is made (the popup then says nothing about the model).
+        notes: async () => [],
+      },
+    });
+  }
+  /** Ask `deviceHex` to take `chat` over (or, with `check`, only whether it could). */
+  async moveChatTo(deviceHex: string, chat: string, check = false): Promise<MoveOutcome> {
+    if (!this.#mover) return { ok: false, reason: 'error', notes: [] };
+    // WHY one short try for a check: the popup waits on it, and "no answer" there only means the popup says nothing about the other device; the real move asks three times
+    return this.#mover.ask(deviceHex, chat, check, check ? { tries: 1, waitMs: 4000 } : {});
+  }
+  /** Is this project folder of this device shared with the other devices (project files)? Only a folder that was registered is. */
+  projectShared(folder: string | null): boolean { return !!folder && this.#sharedFolders.has(folder); }
   // ---------------------------------------------------------------- project files over the mesh (design 5.7): engine only, no screen, no setting
   private startFilesNow(link: Link): void {
     const selfHex = toHex(this.id.deviceId);
@@ -1037,6 +1083,7 @@ export class MeshService {
   async registerProject(space: SyncSpace, projectId: string): Promise<MeshProject> {
     const files = this.#files; const link = this.#link;
     if (!files || !link) throw new Error('project files are not running (needs test mode, the replicator flag, YOUCODED_MESH_FILES=1 and a set)');
+    this.#sharedFolders.add(space.root);
     const p = files.register(space, { projectId });
     link.follow(`project:${projectId}`);
     await files.init(space);
@@ -1165,6 +1212,8 @@ export class MeshService {
     // the replicator's own kinds (all start with `rep.`) belong to it; with no replicator running they are ignored like any unknown kind
     if (f.header.kind.startsWith('rep.')) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); return this.#rep?.onFrame(f); }
     // watching frames (live lane, group `live`): the host router and the watcher's proxies; with watching not running they are ignored like any unknown kind
+    // "run it there" frames (move-chat.ts): own group, own kinds; ignored when watching is not running like any unknown kind
+    if (f.group === GROUP_MOVE && isMoveKind(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#mover?.onFrame(f); return; }
     if (f.group === GROUP_WATCH) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#watching?.onFrame(f); return; }
     // project-files frames (`files.*`): the carrier of the project this device holds; ignored when project files are not running
     if (MeshFilesTransport.handles(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#files?.handleFrame(f); return; }

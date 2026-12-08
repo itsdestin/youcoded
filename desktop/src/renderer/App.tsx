@@ -472,6 +472,12 @@ function AppInner() {
     window.addEventListener(SPECIALIST_SETTINGS_EVENT, open);
     return () => window.removeEventListener(SPECIALIST_SETTINGS_EVENT, open);
   }, []);
+  // "Manage devices…" in a chat's device menu: open Settings; the Devices row then opens its own popup. Plain string: App loads none of the Mesh code.
+  useEffect(() => {
+    const open = () => setSettingsOpen(true);
+    window.addEventListener('youcoded:open-devices', open);
+    return () => window.removeEventListener('youcoded:open-devices', open);
+  }, []);
   // Track which sessions the user has "seen" (switched to after activity completed)
   const [viewedSessions, setViewedSessions] = useState<Set<string>>(new Set());
   const [resumeRequested, setResumeRequested] = useState(false);

@@ -3594,6 +3594,8 @@ export function installShim(): void {
       chats: () => invoke('mesh:chats').then((r: any) => (Array.isArray(r) ? r : []), () => []), // refused to a visiting browser: no chats from other devices
       openChat: (chatId: string) => invoke('mesh:open-chat', { chatId }),
       continueHere: (req: { chatId?: string; version?: string }) => invoke('mesh:continue-here', req),
+      moveFacts: (req: { chatId?: string; version?: string; sessionId?: string; to: string }) => invoke('mesh:move-facts', req),
+      moveChat: (req: { chatId?: string; version?: string; sessionId?: string; to: string }) => invoke('mesh:move-chat', req),
       uploadAttachment: (request: unknown) => invoke('mesh:upload-attachment', request),
       onNoticesChanged: (cb: () => void) => { const handler = () => cb(); addListener('mesh:notices-changed', handler); return () => removeListener('mesh:notices-changed', handler); },
     },

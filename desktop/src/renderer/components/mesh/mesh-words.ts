@@ -165,6 +165,59 @@ export const watchWords = {
   otherDevice: 'Another device',
 } as const;
 
+/**
+ * The confirmation popup for moving a chat to another device (watching deck 2, T-4/T-5: "a confirmation popup that explains consequences of moving, if any").
+ * DRAFT wording, everyday words. The lines are built ONLY from facts that are true for this chat at this moment (see `moveLines`); with none, one plain sentence.
+ */
+export const moveWords = {
+  menuLabel: 'Devices',
+  manage: 'Manage devices…',
+  /** The popup's title and its main button are the same words. */
+  to: (name: string) => `Move to ${name}`,
+  here: 'Continue here',
+  working: (name: string) => `Moving to ${name}…`,
+  workingHere: 'Continuing here…',
+  checking: 'Checking…',
+  none: (name: string) => `The chat will continue on ${name}.`,
+  cancel: 'Cancel',
+  ok: 'OK',
+  cannot: (name: string) => `${name} can't take this chat`,
+} as const;
+
+/** What is true now about a move, in the terms the lines need. `from` = the device the chat runs on now ("this device" when it is here); `to` = where it goes. */
+export interface MoveSituation {
+  /** The chat runs on THIS device now (the person is sending it away). */
+  fromHere: boolean;
+  from: string;
+  to: string;
+  replyRunning: boolean;
+  commandsRunning: number;
+  helpersRunning: number;
+  projectNotShared: boolean;
+  modelMissing: boolean;
+  /** The device the chat runs on now is on (so its copy of the chat is still open there). Always false when `fromHere`. */
+  fromOnline: boolean;
+}
+/**
+ * One short plain line per consequence that is TRUE for this move (never a generic list). Reasons each line is true:
+ *   - a reply running here is stopped when this window ends its copy; one running on ANOTHER device is not stopped (it stays there) and a move only carries the chat up to its last finished reply;
+ *   - commands and helpers run inside the session of the device that runs the chat: they stop with that session when it is here, and keep running there (not moved) when it is another device's;
+ *   - project files travel only when the project is shared; otherwise files the chat changed stay on the device that changed them;
+ *   - a model the other device does not have is only said when that device itself said so.
+ */
+export function moveLines(m: MoveSituation): string[] {
+  const out: string[] = [];
+  const where = m.fromHere ? 'here' : `on ${m.from}`;
+  const n = (k: number, one: string, many: string): string => (k === 1 ? one : many.replace('#', String(k)));
+  if (m.replyRunning) out.push(m.fromHere ? `The reply being written will stop. What is written so far stays on this device, not on ${m.to}.` : `The reply being written on ${m.from} is not moved. It stays on ${m.from}.`);
+  if (m.commandsRunning > 0) out.push(m.fromHere ? n(m.commandsRunning, '1 command running in the background will stop.', '# commands running in the background will stop.') : n(m.commandsRunning, `1 command running in the background keeps running on ${m.from}. It is not moved.`, `# commands running in the background keep running on ${m.from}. They are not moved.`));
+  if (m.helpersRunning > 0) out.push(m.fromHere ? n(m.helpersRunning, '1 helper still working will stop.', '# helpers still working will stop.') : n(m.helpersRunning, `1 helper still working keeps working on ${m.from}. It is not moved.`, `# helpers still working keep working on ${m.from}. They are not moved.`));
+  if (m.projectNotShared) out.push(`This project's files are not shared, so files changed ${where} are not on ${m.to}.`);
+  if (m.modelMissing) out.push(`${m.to} doesn't have this chat's model.`);
+  if (!m.fromHere && m.fromOnline) out.push(`${m.from} keeps its copy of the chat open until you close it there.`);
+  return out;
+}
+
 /** A named reason as words. `message` for a specific, accurate sentence; `general` for the reasons that name no cause the engine knows. */
 export function failureWords(f: MeshFailure): { message: string } | { general: true } {
   switch (f.reason) {
@@ -199,6 +252,10 @@ export function failureWords(f: MeshFailure): { message: string } | { general: t
     case 'chat-not-found': return { message: 'This device has no copy of this chat to continue.' };
     case 'chat-arriving': return { message: 'The chat is still arriving here. Try again in a moment.' };
     case 'already-here': return { message: 'This device already runs this chat.' };
+    case 'device-offline': return { message: 'That device is not connected right now. Try again when it is on.' };
+    case 'no-answer': return { message: 'That device did not answer.' };
+    case 'project-missing': return { message: 'That device does not have this chat\'s project.' };
+    case 'target-busy': return { message: 'That device is busy with another chat. Try again in a moment.' };
     case 'removal-pending': return { message: W.removePending };
     default: return { general: true };
   }
