@@ -70,6 +70,9 @@ export interface ClaudeEngineDeps {
   /** True while the app is closing. WHY: a run whose program ends because the app is quitting was cut off,
    *  not finished: it must keep its saved session and not be recorded as failed, so the next start resumes it. */
   isQuitting?: () => boolean;
+  /** Waits (milliseconds) between tries when resuming fails for a reason that is not a missing session (offline,
+   *  signed out, rate limited). One more try per entry. Injectable so tests need not wait. Default 5 s, then 30 s. */
+  retryDelaysMs?: number[];
   /** Test injection. Production runs the person's `claude`. */
   spawnClaude?: (args: string[], opts: { cwd: string }) => ClaudeProcess;
 }
@@ -363,22 +366,31 @@ export function claudeEngine(deps: ClaudeEngineDeps): RunEngine {
       let ended = await attemptOrClean(args, firstText);
       // A saved session that Claude Code could not resume. Only when it says the session is MISSING does the run
       // start over (after asking), exactly as when nothing was saved; the run list then says "Started over".
-      // Any other failure to resume (offline, signed out, rate limited) is not a reason to repeat steps: it
-      // fails with Claude Code's own words and KEEPS the session for a later try.
-      let keepSession = false;
+      // Any other failure to resume (offline, signed out, rate limited) is not a reason to repeat steps: the
+      // resume is tried again in place after a short wait (the run stays "running"), up to the 3-try cap. If the
+      // last try also fails the run fails with Claude Code's own words and its session is deleted like any other
+      // failed run's: nothing is kept for a run recorded as failed.
       if (saved && !ended.result && !ended.progressed && !stopped) {
         if (SESSION_MISSING.test(ended.errors)) {
           await confirmStartOver(run);
           if (stopped) throw new Error('stopped');
           startedOver = true;
           ended = await attemptOrClean(await freshSession(), firstMessage(run.instruction, run.eventData));
-        } else keepSession = true;
+        } else {
+          for (const wait of deps.retryDelaysMs ?? [5_000, 30_000]) {
+            if (stopped || deps.isQuitting?.() === true) break;
+            await new Promise<void>((r) => { const t = setTimeout(r, wait); (t as { unref?: () => void }).unref?.(); });
+            if (stopped || deps.isQuitting?.() === true) break;
+            ended = await attemptOrClean(args, firstText);
+            if (ended.result || ended.progressed) break;
+          }
+        }
       }
       // WHY the session is deleted at once when the run ends while the app is open (finished, failed or stopped):
       // nothing will ever resume it. Only a run cut off by the app CLOSING keeps it, since that is what the next
       // start resumes from.
       const cutOffByQuit = !ended.result && !stopped && deps.isQuitting?.() === true;
-      if (!keepSession && !cutOffByQuit) await removeSession();
+      if (!cutOffByQuit) await removeSession();
       if (ended.result?.ok) return { ...readEnding(ended.result.text), ...(startedOver ? { startedOver: true } : {}) };
       if (ended.result) throw new Error(ended.result.text || 'Claude Code ended the run with an error.');
       // Never an invented cause: what Claude Code itself printed, or only the fact that it stopped.

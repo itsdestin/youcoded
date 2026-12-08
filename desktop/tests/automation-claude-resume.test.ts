@@ -307,16 +307,42 @@ describe('F3: a run that ends while the app is open deletes its session at once'
   });
 });
 
-describe('F4: only a MISSING session starts over; any other failed resume keeps the session', () => {
-  it.each(['Error: offline', '401 authentication_error', 'rate limit reached'])('%s fails with its own words, keeps the session, and asks nothing', async (message) => {
-    const { file } = saveSession([userRow]);
-    const f = fakeClaude([(c) => { c.err(message); c.close(1); }]);
+describe('F4: only a MISSING session starts over; any other failed resume is retried in place', () => {
+  const engineFast = (f: ReturnType<typeof fakeClaude>, delays: number[]) => claudeEngine({
+    dir, workDirFor, projectsDir: projects, spawnClaude: f.spawnClaude, pageDir: async () => null, pagesProgram: async () => 'x', isQuitting: () => quitting, retryDelaysMs: delays,
+  });
+  const fail = (message: string) => (c: { err: (t: string) => void; close: (n: number) => void }) => { c.err(message); c.close(1); };
+
+  it('offline twice then back: resumes the same session, asks nothing more, does not start over', async () => {
+    saveSession([userRow]);
+    const f = fakeClaude([fail('Error: offline'), fail('Error: offline'), ok]);
     const asked: any[] = [];
-    await expect(engineWith(f)(runOf({ resume: true, ask: async (q) => { asked.push(q); return { allow: true, note: '' }; } })).done).rejects.toThrow(message);
-    expect(f.starts).toHaveLength(1);
+    const end = await engineFast(f, [1, 1])(runOf({ resume: true, ask: async (q) => { asked.push(q); return { allow: true, note: '' }; } })).done;
+    expect(f.starts).toHaveLength(3);
+    for (const st of f.starts) expect(st.args[st.args.indexOf('--resume') + 1]).toBe(ID);
     expect(asked).toEqual([]);
+    expect(end.startedOver).toBeUndefined();
+    expect(existsSync(noteFile())).toBe(false); // finished: cleaned up
+  });
+
+  it.each(['Error: offline', '401 authentication_error', 'rate limit reached'])('%s on every try fails with its own words and deletes the session and notes', async (message) => {
+    const { file } = saveSession([userRow], { allowed: [] });
+    const f = fakeClaude([fail(message), fail(message), fail(message)]);
+    const asked: any[] = [];
+    await expect(engineFast(f, [1, 1])(runOf({ resume: true, ask: async (q) => { asked.push(q); return { allow: true, note: '' }; } })).done).rejects.toThrow(message);
+    expect(f.starts).toHaveLength(3);
+    expect(asked).toEqual([]);
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(noteFile())).toBe(false);
+    expect(existsSync(`${noteFile()}.allowed`)).toBe(false);
+  });
+
+  it('the app closing during the wait stops the retries and keeps the session for the next start', async () => {
+    const { file } = saveSession([userRow]);
+    const f = fakeClaude([(c) => { quitting = true; c.err('Error: offline'); c.close(1); }]);
+    await expect(engineFast(f, [1, 1])(runOf({ resume: true })).done).rejects.toThrow('offline');
+    expect(f.starts).toHaveLength(1);
     expect(existsSync(file)).toBe(true);
-    expect(existsSync(noteFile())).toBe(true);
   });
 });
 
