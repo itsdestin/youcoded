@@ -220,3 +220,16 @@ export function workbenchNetworkOffline(): boolean {
   return new URLSearchParams(location.search).get('network') === 'offline';
 }
 
+
+/** Pages sharing, design stage (pages-finish sharing deck, 2026-12-08): which drawn design of which screen a
+ *  picture shows, as `?pagesSharing=<design>:<state>` (e.g. `publish-a:summary`, `listing-b`). The sample
+ *  components behind it (components/pages/sharing/) draw sample data only and call no backend; outside the
+ *  workbench and the photo-only build this is always null, so nothing here can show in the real app.
+ *  Delete the switch, the losing designs and their screen entries when Destin picks. */
+export function workbenchPagesSharing(): { design: string; state: string } | null {
+  if (!isWorkbenchMode()) return null;
+  const raw = new URLSearchParams(location.search).get('pagesSharing');
+  if (!raw) return null;
+  const [design, state = ''] = raw.split(':');
+  return { design, state };
+}

@@ -23,6 +23,8 @@ import { usePages, setPagePinned, refreshPages } from './use-pages';
 import { PageSettingsDialog } from './PageSettings';
 import { CogIcon } from '../project-view/icons';
 import { isWorkbenchMode } from '../../workbench-mode';
+// WHY: sharing designs (workbench-only switch; each renders null otherwise).
+import { SharingLibraryLayer, SharingLibraryInline, SharingUpdatePill } from './sharing/SharingLayers';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 // WHY (Office fix round 5): Retry reloads the window, so any open Office document saves first.
 import { reloadAfterOfficeSave } from '../office/office-store';
@@ -96,6 +98,7 @@ export function PagesView({ onMakePage, onEditPage }: PagesViewProps) {
 
       <main className="scroll-mask flex-1 overflow-y-auto min-h-0">
         <div className="w-full max-w-6xl mx-auto px-2 sm:px-4 py-4 flex flex-col gap-6">
+          <SharingLibraryInline />
           {!loaded && <LoadingState what="pages" />}
           {loaded && failed && (
             // WHY ScreenError (gt-r1#B-3): the whole Pages screen is this list.
@@ -128,6 +131,7 @@ export function PagesView({ onMakePage, onEditPage }: PagesViewProps) {
           ))}
         </div>
       </main>
+      <SharingLibraryLayer />
       <PageSettingsDialog page={settingsPage} onClose={() => setSettingsFor(null)} onConnect={(id) => { setSettingsFor(null); openPage(id); }}
         onEdit={(p) => { setSettingsFor(null); onEditPage(p); }} />
     </div>
@@ -202,6 +206,7 @@ function PageCard({ page, onOpen, onSettings, pinFull }: { page: PageSummary; on
       </div>
       <div className="flex items-center gap-2 text-2xs text-fg-muted">
         <span>{page.home.kind === 'personal' ? 'Personal' : page.home.kind === 'builtin' ? 'Built in' : page.home.name}</span>
+        <SharingUpdatePill pageId={page.id} />
         {page.home.kind !== 'builtin' && <>
           <span aria-hidden="true" className="text-fg-faint">·</span>
           <span>Updated {relative(page.updatedAt)}</span>

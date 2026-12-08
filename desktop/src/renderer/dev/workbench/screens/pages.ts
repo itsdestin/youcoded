@@ -7,6 +7,68 @@ import { homeVariantEntries } from '../fixtures/home-variants/registry';
 const pg = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['pages', ...tags] });
 const PHONE = { width: 390, height: 844 };
 
+
+// Pages sharing design pictures. WHY generated: six screens x two to three designs x a few states, and
+// every entry is the same shape (a real screen plus the switch); the list stays one readable table.
+const SEED = { pageChat: 'open', seed: 'bubbles-page-money-cc' };
+const sh = (name: string, design: string, state = '', extra: Record<string, string> = {}, phone = false): ScreenEntry => ({
+  ...pg(name, 'view', 'sharing', ...(phone ? ['narrow'] : [])),
+  params: { pagesSharing: state ? `${design}:${state}` : design, ...extra },
+  ...(phone ? { viewport: PHONE } : {}),
+  newIn: 'after',
+});
+const MONEY = 'pages/page/page-money';
+const FOCUS = 'pages/focus/page-money';
+const SHARING: readonly ScreenEntry[] = [
+  // 1. Publish a page
+  ...(['summary', 'where', 'done'] as const).map((st) => sh(st === 'summary' ? `${MONEY}/share` : `${MONEY}/share#publish-a-${st}`, 'publish-a', st)),
+  sh(`${MONEY}/share#publish-a-phone`, 'publish-a', 'summary', {}, true),
+  ...(['summary', 'where', 'done'] as const).map((st) => sh(`${MONEY}#publish-b-${st}`, 'publish-b', st, SEED)),
+  sh(`${FOCUS}#publish-b-phone`, 'publish-b', 'summary', SEED, true),
+  // C is one scroll holding every step, so its summary and where pictures are the same panel.
+  ...(['summary', 'where', 'done'] as const).map((st) => st === 'where'
+    ? { ...sh(`${MONEY}#publish-c-${st}`, 'publish-c', st), sameAs: { name: `${MONEY}#publish-c-summary`, why: 'the side panel holds every step in one scroll, so both fit in one picture' } }
+    : sh(`${MONEY}#publish-c-${st}`, 'publish-c', st)),
+  sh(`${FOCUS}#publish-c-phone`, 'publish-c', 'summary', {}, true),
+  // 2. A page's listing details
+  sh('pages/library/share', 'listing-a'),
+  sh('pages/library/share#listing-b', 'listing-b'),
+  sh('pages/library/share#listing-c', 'listing-c'),
+  sh('pages/library/share#listing-a-phone', 'listing-a', '', {}, true),
+  sh('pages/library/share#listing-b-phone', 'listing-b', '', {}, true),
+  sh('pages/library/share#listing-c-phone', 'listing-c', '', {}, true),
+  // 3. Installing from a private link or a file
+  sh('pages/library/share#install-a-paste', 'install-a', 'paste'),
+  sh('pages/library/share#install-a-ask', 'install-a', 'ask'),
+  sh('pages/library#install-b-field', 'install-b'),
+  sh('pages/library/share#install-b-ask', 'install-b', 'ask'),
+  sh(`${MONEY}#install-c`, 'install-c'),
+  sh('pages/library/share#install-a-ask-phone', 'install-a', 'ask', {}, true),
+  sh('pages/library#install-b-field-phone', 'install-b', '', {}, true),
+  sh(`${FOCUS}#install-c-phone`, 'install-c', '', {}, true),
+  // 4. An update is waiting
+  sh(`${MONEY}#update-a`, 'update-a', 'plain'),
+  sh(`${MONEY}#update-a-changed`, 'update-a', 'changed'),
+  sh('pages/library#update-b-badge', 'update-b'),
+  sh('pages/library/share#update-b', 'update-b', 'plain'),
+  sh('pages/library/share#update-b-changed', 'update-b', 'changed'),
+  sh(`${MONEY}#update-c`, 'update-c', 'plain'),
+  sh(`${MONEY}#update-c-changed`, 'update-c', 'changed'),
+  sh(`${FOCUS}#update-a-phone`, 'update-a', 'changed', {}, true),
+  sh('pages/library/share#update-b-phone', 'update-b', 'changed', {}, true),
+  // 5. First run of a program in an unreviewed page
+  sh('pages/page/page-work-board#firstrun-a', 'firstrun-a'),
+  sh('pages/page/page-work-board#firstrun-b', 'firstrun-b'),
+  sh('pages/page/page-work-board#firstrun-c', 'firstrun-c'),
+  sh('pages/page/page-work-board#firstrun-c-warn', 'firstrun-c', 'warn'),
+  sh('pages/focus/page-work-board#firstrun-a-phone', 'firstrun-a', '', {}, true),
+  sh('pages/focus/page-work-board#firstrun-b-phone', 'firstrun-b', '', {}, true),
+  sh('pages/focus/page-work-board#firstrun-c-warn-phone', 'firstrun-c', 'warn', {}, true),
+  // 6. Private sharing controls in Page settings
+  ...(['a', 'b', 'c'] as const).map((v) => ({ ...sh(`pages/library/settings#share-${v}`, `settings-${v}`, '', { pagesSettings: 'page-money'}) , tags: ['pages', 'dialog', 'sharing'] })),
+  ...(['a', 'b', 'c'] as const).map((v) => ({ ...sh(`pages/library/settings#share-${v}-phone`, `settings-${v}`, '', { pagesSettings: 'page-money' }, true), tags: ['pages', 'dialog', 'sharing', 'narrow'] })),
+];
+
 export const PAGES: readonly ScreenEntry[] = [
   pg('pages', 'view'),
   // The list couldn't be read: the full-screen error (gt-r1#B-3).
@@ -176,6 +238,9 @@ export const PAGES: readonly ScreenEntry[] = [
   pg('office/document-comments', 'view', 'office'),
   pg('office/spreadsheet-comments', 'view', 'office'),
   pg('office/versions', 'dialog', 'office'),
+  // Pages sharing, design stage (sharing deck, 2026-12-08): drawn alternatives per screen, chosen by the
+  // workbench switch `pagesSharing=<design>:<state>` (components/pages/sharing/). Sample data only.
+  ...SHARING,
   pg('pages/library', 'view'),
   // Page settings replaced the connections window (pages-finish deck 2, Q-settingswindow).
   { ...pg('pages/library/settings', 'dialog'), newIn: 'after' },

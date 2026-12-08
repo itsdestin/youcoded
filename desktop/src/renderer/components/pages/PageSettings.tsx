@@ -25,7 +25,8 @@ import { SettingRow, Toggle } from '../ui';
 import { automationsBridge, publishAutomations, useAutomations } from '../automations/use-automations';
 import { startWords } from '../automations/automation-words';
 import { ChoicePill } from '../automations/AutomationPermissions';
-import { isWorkbenchMode } from '../../workbench-mode';
+import { isWorkbenchMode, workbenchPagesSharing } from '../../workbench-mode';
+import { SettingsSharing } from './sharing/ShareDesigns';
 import { AUTOMATIONS_PAGE_ID } from '../../../shared/automation-types';
 
 function bridge(): PagesBridge | undefined {
@@ -126,6 +127,8 @@ function PageSettingsBody({ page, onConnect, onEdit }: { page: PageSummary; onCo
         </div>
       </section>
 
+      {/* WHY: sharing-controls designs (sharing deck, screen 6); workbench-only switch, null in the real app. */}
+      {(() => { const sh = workbenchPagesSharing(); return sh?.design.startsWith('settings-') ? <SettingsSharing variant={sh.design.slice(-1) as 'a' | 'b' | 'c'} /> : null; })()}
       <PageAutomations pageId={page.id} onOpen={onConnect} />
       <div ref={foot}><DeletePage page={page} /></div>
     </div>

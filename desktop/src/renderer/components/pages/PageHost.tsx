@@ -78,6 +78,8 @@ import { PageApproval, needsApproval } from './page-connections';
 import { answerPageChats } from './page-chats';
 import { PageFreshness } from './PageFreshness';
 import { PageCodeChanged } from './PageCodeChanged';
+// WHY: sharing designs (workbench-only switch; each renders null otherwise).
+import { SharingPageLayer, SharingBandButton, SharingChatTray, SharingSidebarCard, sharingPageInset } from './sharing/SharingLayers';
 import { PageSettingsDialog } from './PageSettings';
 import { PageOpenWebsite } from './PageOpenWebsite';
 import { PageFileChooser, type FileChooserMode } from './PageFileChooser';
@@ -865,6 +867,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               the request. Hidden until the page is approved. */}
           {summary && !awaitingApproval && <PageFreshness page={summary} onRefresh={askPageToRefresh} />}
           {summary && !awaitingApproval && <PageCodeChanged page={summary} />}
+          {summary && !awaitingApproval && <SharingBandButton />}
           {/* The page's Settings window (pages-finish deck 2, Q-settingswindow:
               "opened from its card and its top band"). Not on a built-in page. */}
           {summary && summary.home.kind !== 'builtin' && (
@@ -949,6 +952,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               </RailGroup>
             ))}
           </div>
+          <SharingSidebarCard />
           <div className="p-3 flex flex-col gap-2">
             {/* The welcome card owns the primary action when the library is empty (G-4). */}
             {ownPages.length > 0 && <Button variant="primary" onClick={onCreatePage} className="w-full justify-center rounded-full">
@@ -1018,6 +1022,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               // pages by it, and refuses to let one navigate itself away (design §4).
               name={PAGE_FRAME_NAME}
               sandbox="allow-scripts allow-forms"
+              style={sharingPageInset() ? { top: sharingPageInset(), height: `calc(100% - ${sharingPageInset()}px)` } : undefined}
               className={`scroll-mask-frame absolute inset-0 w-full h-full border-0 ${seeThrough ? '' : 'bg-canvas'}`}
               title={title}
             />
@@ -1027,12 +1032,13 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {/* WHY the floating chat is a Pages panel (round 4, Destin: "we need a conversation/chat window that feels
               native to these screens"): the same screen-pane surface as the page list, so every theme frames it the
               way it frames that list. Round 5: floating, not docked beside the page (Destin picked it). */}
+          {load.state === 'ready' && !awaitingApproval && <SharingPageLayer />}
           {showChat && summary && (
             <PageChatPane page={summary} sessionId={chatSessionId} sessionName={chatSessionName}
               status={isWorkbenchMode() ? 'ready' : assistant.status} error={assistant.error}
               chats={assistant.chats} onListChats={assistant.refreshChats} onOpenChat={assistant.openChat}
               onNewChat={assistant.startNew} onRetry={assistant.open}
-              onHide={() => setChatOpen(false)}
+              onHide={() => setChatOpen(false)} tray={<SharingChatTray />}
               beforePutBack={beforePutBack} afterPutBack={afterPutBack}
               permission={chatSessionId ? chatPermission?.(chatSessionId) ?? null : null}
               className={`screen-pane screen-pane--panel page-chat-floating absolute right-3 bottom-3 z-10 rounded-xl bg-canvas${seeThrough ? ' panel-glass' : ''}`}

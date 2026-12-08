@@ -16,8 +16,8 @@ import React, { useState } from 'react';
 import type { PageConnection, PageConnectionStatus, PageKeyPart, PageSummary, PagesBridge } from '../../../shared/pages-types';
 import { PLAID_SERVICE, plaidAddress } from '../../../shared/pages-types';
 import { getCapabilities, isRemoteMode } from '../../platform';
-import { isWorkbenchMode } from '../../workbench-mode';
-import { Button, CARD_LEVEL_2, Callout, ErrorState, FieldError, SectionLabel, TextInput, Tooltip } from '../ui';
+import { isWorkbenchMode, workbenchPagesSharing } from '../../workbench-mode';
+import { Button, CARD_LEVEL_2, Callout, ConsentRow, ErrorState, FieldError, SectionLabel, TextInput, Tooltip } from '../ui';
 import { PageGlyph } from './page-icons';
 import { cleanDeviceAddress, deviceAddressProblem } from '../../../shared/page-device-address';
 import { publishPages } from './use-pages';
@@ -515,7 +515,12 @@ function DeviceAddressField({ c, value, onChange }: { c: PageConnectionStatus & 
  *  continue button, then a second page that has instructions for how to find
  *  the relevant key"): step 1 is what the page may do, step 2 is the key. */
 export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: () => void }) {
-  const all = page.connections ?? [];
+  // Sharing deck, screen 5 (design stage): which drawn warning a picture shows (workbench-only switch; null in the real app).
+  const fr = workbenchPagesSharing();
+  const frDesign = fr?.design.startsWith('firstrun-') ? fr.design.slice(-1) : null;
+  const [understood, setUnderstood] = useState(false);
+  // WHY only the program line in the designs: the warning is about the program, so the picture shows it alone.
+  const all = frDesign ? (page.connections ?? []).filter((c) => c.kind === 'program') : (page.connections ?? []);
   const asking = all.filter((c) => !c.approved);
   const already = all.filter((c) => c.approved);
   // A re-ask after an edit shows what was already allowed too, so the new line
@@ -523,8 +528,9 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
   const isChange = already.length > 0;
   // `?pagesStep=keys` opens the key step directly in the workbench, so it is
   // a screen of its own (shoot) rather than only reachable by clicking.
-  const [step, setStep] = useState<'what' | 'keys'>(() =>
-    isWorkbenchMode() && new URLSearchParams(location.search).get('pagesStep') === 'keys' ? 'keys' : 'what');
+  const [step, setStep] = useState<'what' | 'keys' | 'warn'>(() =>
+    frDesign === 'c' && fr?.state === 'warn' ? 'warn'
+    : isWorkbenchMode() && new URLSearchParams(location.search).get('pagesStep') === 'keys' ? 'keys' : 'what');
   const [keys, setKeys] = useState<Record<string, string>>({});
   // A service that signs in with several values (Plaid's client ID and secret,
   // an Apple ID and app password): one box per part, joined into the one saved
@@ -635,6 +641,20 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
     </div>
   );
 
+  const WARNING = 'Nobody has reviewed this page. Its program can do whatever you can do on this computer.';
+  // Design C: the warning gets a card of its own, after the permissions, with the tick and the Allow button.
+  if (step === 'warn') {
+    return shell(<>
+      {heading('One more thing', 'Before you run its program')}
+      <Callout tone="warning" title="Not reviewed">{WARNING}</Callout>
+      <ConsentRow checked={understood} onChange={setUnderstood}>I understand, and I trust who sent this page.</ConsentRow>
+      <div className="flex flex-col gap-2">
+        <Button variant="primary" disabled={!understood} onClick={() => { void allow(); }} className="w-full">Allow and open</Button>
+        <Button variant="secondary" onClick={() => setStep('what')} className="w-full">Back</Button>
+      </div>
+    </>);
+  }
+
   if (step === 'keys') {
     const names = toType.map((c) => c.service);
     // A recipe that signs in with named parts (an Apple ID and a password) is a
@@ -698,6 +718,8 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
         asks for files or app abilities alone "wants access" (pages-finish step 2). */}
     {heading(isChange ? 'This page changed' : 'Before this page opens', isChange ? `${page.name} wants additional permissions` : asking.some((c) => c.kind !== 'files' && c.kind !== 'session' && c.kind !== 'chats' && c.kind !== 'program') ? `${page.name} wants to connect` : `${page.name} wants access`)}
 
+    {/* Design A: the warning first, across the card. */}
+    {frDesign === 'a' && <Callout tone="warning" title="Not reviewed">{WARNING}</Callout>}
     <div className="flex flex-col gap-2">
       <div className="text-xs text-fg-dim">This page would be able to:</div>
       {/* Two boxes on a re-ask, one under each label (review round 3, E-2):
@@ -765,6 +787,12 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
 
     {failureState}
 
+    {/* Design B: the warning sits with the Allow button as a tick that must be given. */}
+    {frDesign === 'b' && (<>
+      <Callout tone="warning" title="Not reviewed">{WARNING}</Callout>
+      <ConsentRow checked={understood} onChange={setUnderstood}>I understand, and I trust who sent this page.</ConsentRow>
+    </>)}
+
     <div className="flex flex-col gap-2">
       {/* On the phone a key cannot be typed (deck Q-phone). The button sits where
           Allow would, greyed, with the reason under it (review round 1, C-5). */}
@@ -790,8 +818,8 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
         // Guide "Buttons": a disabled control says why — here, in a hover hint, like an
         // action waiting on a tick box.
         <Tooltip text={!foldersOk ? 'Choose the folder first' : ''} placement="top">
-          <Button variant="primary" onClick={() => { void allow(); }} disabled={busy || !addressesOk || !foldersOk} className="w-full">
-            {busy ? 'Allowing…' : 'Allow and open'}
+          <Button variant="primary" onClick={() => { if (frDesign === 'c') setStep('warn'); else void allow(); }} disabled={busy || !addressesOk || !foldersOk || (frDesign === 'b' && !understood)} className="w-full">
+            {frDesign === 'c' ? 'Continue' : busy ? 'Allowing…' : 'Allow and open'}
           </Button>
         </Tooltip>
       )}

@@ -45,6 +45,8 @@ interface PageChatPaneProps {
   /** This chat's permission mode and the press that moves to the next one: the status bar's own chip, for this
    *  chat (Destin, 2026-11-10 review deck). Absent while there is no chat, or where the app cannot tell. */
   permission?: { mode: React.ComponentProps<typeof PermissionChip>['mode']; cycle: () => void } | null;
+  /** Cards held above the message box (sharing design B, workbench only). */
+  tray?: React.ReactNode;
   className?: string;
   /** Size and place, from the host. */
   style?: React.CSSProperties;
@@ -52,7 +54,7 @@ interface PageChatPaneProps {
 
 type Popover = 'chats' | 'versions' | null;
 
-export function PageChatPane({ page, sessionId, sessionName, status, error, chats, onListChats, onOpenChat, onNewChat, onRetry, onHide, beforePutBack, afterPutBack, permission, className = '', style }: PageChatPaneProps) {
+export function PageChatPane({ page, sessionId, sessionName, status, error, chats, onListChats, onOpenChat, onNewChat, onRetry, onHide, beforePutBack, afterPutBack, permission, tray, className = '', style }: PageChatPaneProps) {
   const paneRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const [popover, setPopover] = useState<Popover>(() => (workbenchPageVersionsOpen() ? 'versions' : null));
@@ -126,6 +128,8 @@ export function PageChatPane({ page, sessionId, sessionName, status, error, chat
             <div ref={bottomRef} className="chrome-wrapper chrome-wrapper--bottom bottom-float page-chat-bottom">
               <InputBar sessionId={sessionId} compact />
             </div>
+            {/* WHY: sharing design B draws its cards in the chat, above the message box; null in the real app. */}
+            {tray && <div className="absolute inset-x-2 z-30 flex flex-col justify-end empty:hidden" style={{ bottom: 'calc(var(--bottom-chrome-height, 80px) + 8px)', top: HEADER_PX + 8 }}>{tray}</div>}
           </>
         ) : (
           <div className="absolute inset-x-3 bottom-3" style={{ top: HEADER_PX + 8 }}>
