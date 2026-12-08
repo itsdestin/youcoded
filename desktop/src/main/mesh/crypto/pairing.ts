@@ -112,8 +112,8 @@ const ciFor = (mode: PairMode): Buffer => encode([LABEL + 'pair', mode]);
 const pairKeys = (isk: Bytes, sid: Bytes) => ({
   kcN: hkdfSha256(isk, sid, utf8(LABEL + 'pair/confirm-N')),
   kcE: hkdfSha256(isk, sid, utf8(LABEL + 'pair/confirm-E')),
-  kNE: hkdfSha256(isk, sid, utf8(LABEL + 'pair/enc-N2E')),
-  kEN: hkdfSha256(isk, sid, utf8(LABEL + 'pair/enc-E2N')),
+  kNE: hkdfSha256(isk, sid, utf8(LABEL + 'pair/enc-aes256gcm-N2E')),
+  kEN: hkdfSha256(isk, sid, utf8(LABEL + 'pair/enc-aes256gcm-E2N')),
 });
 const confirmMac = (k: Bytes, who: 'N' | 'E'): Buffer => hmacSha256(k, utf8(LABEL + 'pair/confirm/' + who));
 

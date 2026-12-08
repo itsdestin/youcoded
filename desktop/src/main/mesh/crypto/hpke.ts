@@ -1,10 +1,10 @@
 // HPKE (RFC 9180) base mode, one-shot Seal/Open.
-// Suite: DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / ChaCha20-Poly1305. T5 finding C6.
+// Suite: DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / AES-256-GCM (aead id 0x0002). T5 finding C6.
 //
 // WHY our own ~70 lines: one-shot base mode is three labelled HKDF calls plus one DH, built ONLY
 // from Node built-ins; an HPKE library would add ~100 KB and a one-maintainer dependency for the
-// same thing. Proof it is right: hpke.test.ts reproduces the RFC 9180 Appendix A.2 vector byte
-// for byte (encapsulated key and ciphertext). Used to seal a set-secret generation to ONE device.
+// same thing. Proof it is right: hpke.test.ts reproduces the RFC 9180 Appendix A.2 encapsulated key (the key exchange part, identical for every suite) and pins
+// the full AES-256-GCM output against an independent re-implementation (RFC 9180 has no X25519 + AES-256-GCM vector). Used to seal a set-secret generation to ONE device.
 // Base mode does not authenticate the sender, so callers always send the result inside a signed frame.
 import { randomBytes } from 'node:crypto';
 import { aeadOpen, aeadSeal } from './aead';
@@ -15,7 +15,8 @@ import { x25519Dh, x25519PublicFromSecret } from './curves';
 const i2osp2 = (n: number): Buffer => Buffer.from([(n >> 8) & 0xff, n & 0xff]);
 const ascii = (s: string): Buffer => Buffer.from(s, 'ascii');
 const SUITE_KEM = concat(ascii('KEM'), i2osp2(0x0020));
-const SUITE = concat(ascii('HPKE'), i2osp2(0x0020), i2osp2(0x0001), i2osp2(0x0003));
+const SUITE = concat(ascii('HPKE'), i2osp2(0x0020), i2osp2(0x0001), i2osp2(0x0002));
+// WHY 0x0002: RFC 9180 aead id for AES-256-GCM (was 0x0003, ChaCha20-Poly1305). It is inside every labelled HKDF call, so a blob sealed for the old suite derives a different key and fails closed.
 const V1 = ascii('HPKE-v1');
 const EMPTY = Buffer.alloc(0);
 

@@ -5,8 +5,8 @@ Source: `proto.ts` (handshake, records), `messages.ts` (record bodies), `discove
 ## Notation
 - `S_new` = the NEWEST set secret the device holds. Older secrets never open the direct door (a removed device keeps every old one).
 - `slot = floor(unixMs / 900000)`. `K = HMAC-SHA256(S_new, L("slot") | u64be(slot))`.
-- `L(x) = "youcoded-mesh/v1/direct/" x "\0"`. `|` is concatenation. `H` = SHA-256.
-- AEAD = ChaCha20-Poly1305, 16-byte tag, 12-byte ZERO nonce, a fresh key for every handshake message (one message per key). `HKDF(ikm, salt, info)` = HKDF-SHA256, 32 bytes.
+- `L(x) = "youcoded-mesh/v1/direct2/" x "\0"`. `|` is concatenation. `H` = SHA-256.
+- AEAD = AES-256-GCM, 16-byte tag, 12-byte ZERO nonce, a fresh key for every handshake message (one message per key). `HKDF(ikm, salt, info)` = HKDF-SHA256, 32 bytes.
 - Device id = first 16 bytes of `H("youcoded-mesh/v1/device-id\0" | Ed25519 signKey)`. `sign`/`verify` = Ed25519 with the device's ROSTER signing key; verifying keys come from the roster (`signKeyFor`: undefined for unknown or removed), never from a message.
 - `ephI, ephR` = fresh X25519 public keys; `dh = X25519(skI, ephR) = X25519(skR, ephI)`.
 
