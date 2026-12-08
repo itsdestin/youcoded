@@ -56,6 +56,14 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#signin-expired-openrouter', 'view'), session: 'wb-2', params: { seed: 'bubbles-openrouter-rejected' } },
   { ...chat('chat#offline-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-offline-cc', online: '0' } },
   { ...chat('chat#offline-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-offline', online: '0' } },
+  // Waiting-notice T4: the red card in the chat after /compact or /clear fails (native chat), wide and phone, with its Details open.
+  ...(['compact', 'compact-summary', 'compact-interrupted', 'compact-detail', 'clear', 'clear-detail'] as const).map((k) => ({
+    ...chat(`chat#control-failure-${k}`, 'view'), session: 'wb-2', params: { controlFailure: k },
+    ...(k.endsWith('detail') ? { open: ['Details'] } : {}), newIn: 'after' as const,
+  })),
+  { ...chat('chat#control-failure-phone', 'view', 'narrow'), session: 'wb-2', viewport: { width: 390, height: 844 }, params: { controlFailure: 'compact-detail', platform: 'android' }, open: ['Details'], newIn: 'after' as const },
+  // Waiting-notice T2/T6: the session list with the red dot on a chat whose failure you have not seen (wb-2).
+  { ...chat('chat/sessions#failure-dot', 'menu'), session: 'wb-1', params: { dot: '1' }, waitMs: 2_500, newIn: 'after' as const },
   chat('chat/sessions', 'menu'),
   // A row pointed at: its close x widens in (it takes no room until then; no newIn: the menu exists in v1.3.3).
   { ...chat('chat/sessions#close-hover', 'menu'), open: [{ do: 'hover', target: { role: 'button', labelStarts: 'theme contrast pass' } }] },
@@ -74,6 +82,15 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/find', 'bar'),
   chat('chat/skills', 'drawer'),
   chat('chat/commands', 'drawer'),
+  // Waiting-notice T5: the same "/c" search in a built-in assistant chat (Claude Code-only commands absent) and in a Claude Code chat (all there).
+  { ...chat('chat/commands#native', 'drawer'), session: 'wb-2', newIn: 'after' as const, open: [{ do: 'type', text: '/c' }] },
+  { ...chat('chat/commands#claude-code', 'drawer'), session: 'wb-1', newIn: 'after' as const, open: [{ do: 'type', text: '/c' }] },
+  // Waiting-notice T5: skills that can't start here, greyed with a line (built-in chat), and a skill whose instructions can't be read, marked in any chat.
+  { ...chat('chat/skills#native-greyed', 'drawer'), session: 'wb-2', params: { skillStates: '1' }, newIn: 'after' as const },
+  { ...chat('chat/skills#unreadable', 'drawer'), session: 'wb-1', params: { skillStates: '1' }, newIn: 'after' as const },
+  // Waiting-notice T5: two skills called Review; "/review" typed in a built-in chat asks which one instead of failing.
+  { ...chat('chat#which-skill', 'view'), session: 'wb-2', params: { skillStates: '1' }, newIn: 'after' as const, 
+    open: [{ do: 'type', target: { role: 'textbox', label: 'Message your assistant...' }, text: '/review' }, { do: 'key', key: 'Escape' }, { do: 'key', key: 'Enter' }] },
   { ...chat('chat/overflow', 'menu', 'narrow'), viewport: { width: 390, height: 844 } },
   chat('chat/model-picker', 'dialog'),
   // Custom providers (2026-10-20): a search that finds nothing offers "Check for new
@@ -87,6 +104,12 @@ export const CHAT: readonly ScreenEntry[] = [
   // Destin N1: the write of a setting fails, so the notice shows beside it and the switch goes back.
   { ...chat('chat/preferences#save-failed', 'dialog', 'error-state'), params: { fail: 'settings.set' }, open: [{ do: 'scroll', dir: 'down', times: 2 }, { do: 'click', target: { role: 'switch', label: 'Show turn duration' } }] },
   chat('chat/resume', 'dialog'),
+  // Waiting-notice T3/T6: a failed resume says so inside the list, with Try again; a handoff that is not available says so there too.
+  { ...chat('chat/resume#failed', 'dialog'), params: { resumeNotice: 'failed' }, newIn: 'after' as const },
+  { ...chat('chat/resume#unavailable', 'dialog'), params: { resumeNotice: 'unavailable' }, newIn: 'after' as const },
+  // The screen for moving a chat here, failed, plain and with the take-over sentence (Try again and Continue are its own buttons).
+  { ...chat('chat/handoff', 'view'), session: 'wb-1', newIn: 'after' as const },
+  { ...chat('chat/handoff#note', 'view'), session: 'wb-1', params: { handoffNote: '1' }, newIn: 'after' as const },
   { ...chat('chat/resume#stress', 'dialog'), scenario: 'stress' },
   chat('chat/open-tasks', 'dialog'),
   chat('chat/tags', 'dialog'),
@@ -229,6 +252,9 @@ export const CHAT: readonly ScreenEntry[] = [
   // and typed via explore rather than drawing a stand-in or changing the app.
   { ...chat('chat#questions-native', 'view'), session: 'wb-2', params: { seed: 'bubbles-questions-native' } },
   { ...chat('chat#questions-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-questions-cc' } },
+  // Waiting-notice review deck (2026-11-23): the real refusal notice, raised the way a person raises it: a question waits, they type and press Enter.
+  { ...chat('chat#blocked-send', 'view'), session: 'wb-1', params: { seed: 'bubbles-questions-cc' }, newIn: 'after' as const,
+    open: [{ do: 'type', target: { role: 'textbox', label: 'Message your assistant...' }, text: 'also make the trim match the doors' }, { do: 'key', key: 'Enter' }] },
   { ...chat('chat#chatgpt', 'view'), session: 'wb-3' },
   { ...chat('chat#chatgpt-plan-limit', 'view', 'error-state'), session: 'wb-3', params: { planLimit: '1' } },
   { ...chat('chat#chatgpt-app-limit', 'view', 'error-state'), session: 'wb-3', params: { planLimit: 'official', chatgpt: 'official' } },

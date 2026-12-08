@@ -337,7 +337,10 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(results[0].data.isError).toBe(false);
     expect(results[1].data.toolResult).toContain('permission lookup unavailable');
     expect(results[2].data.toolResult).toMatch(/not run/i);
-    expect((read as any).calls).toHaveLength(1);
+    // Back-to-back reads start together (CONCURRENT_SAFE_TOOLS), so c3 may already have
+    // looked at its file; it changes nothing, and its result is discarded, never delivered.
+    expect((read as any).calls.map((a: any) => a.file_path)).toEqual(['a.ts', 'c.ts']);
+    expect(results[2].data.toolResult).not.toContain('Read ran');
     expect(events.find(e => e.type === 'session-error')?.data.text).toContain('permission lookup unavailable');
   });
 
@@ -657,7 +660,104 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(history[1].content.filter((p: any) => p.type === 'tool-call').map((p: any) => p.toolCallId)).toEqual(['c1', 'c2']);
     expect(history[2].role).toBe('tool');
     expect(history[2].content.map((p: any) => p.toolCallId)).toEqual(['c1', 'c2']);
-    expect((read as any).calls).toHaveLength(2);   // both executed serially
+    expect((read as any).calls).toHaveLength(2);
+  });
+
+  it('runs back-to-back read-only calls at the same time but keeps results in the model’s order', async () => {
+    // Each Read waits for a release we control: if the loop were serial, the
+    // second Read could never start while the first is held, and this test hangs.
+    const releases: Array<() => void> = [];
+    const startedPaths: string[] = [];
+    const read = fakeTool('Read', {
+      onExecute: (args: any) => new Promise((resolve) => {
+        startedPaths.push(args.file_path);
+        releases.push(() => resolve({ text: `read ${args.file_path}` }));
+      }),
+    });
+    const model = scriptedModel([
+      stream(
+        toolCallChunk('c1', 'Read', { file_path: 'a.ts' }),
+        toolCallChunk('c2', 'Read', { file_path: 'b.ts' }),
+        finishChunk('tool-calls'),
+      ),
+      stream(...textChunks('b', 'done'), finishChunk('stop')),
+    ]);
+    const session = new HarnessSession(makeOpts({ tools: [read], decide: async () => ALLOW }), async () => model as any);
+    const events = collect(session);
+    const turn = session.send('go');
+    await vi.waitFor(() => expect(startedPaths).toEqual(['a.ts', 'b.ts']));   // both running at once
+    releases[1]();   // the SECOND finishes first…
+    releases[0]();
+    await turn;
+    const results = events.filter((e) => e.type === 'tool-result');
+    // …yet results are recorded in call order, so history and the saved chat match a serial run.
+    expect(results.map((e) => `${e.data.toolUseId}:${e.data.toolResult}`)).toEqual(['c1:read a.ts', 'c2:read b.ts']);
+    const history = (session as any).history as any[];
+    expect(history[2].content.map((p: any) => p.toolCallId)).toEqual(['c1', 'c2']);
+  });
+
+  it('identical lookups in one step raise one "repeated call" question, not two at once', async () => {
+    const read = fakeTool('Read');
+    const doomAsks: string[] = [];
+    const model = scriptedModel([
+      stream(
+        ...[1, 2, 3, 4].map((n) => toolCallChunk(`c${n}`, 'Read', { file_path: 'same.ts' })),
+        finishChunk('tool-calls'),
+      ),
+      stream(...textChunks('b', 'done'), finishChunk('stop')),
+    ]);
+    const session = new HarnessSession(makeOpts({ tools: [read], decide: async () => ALLOW,
+      askUser: async (req: AskRequest) => { if (req.toolName === 'doom_loop') doomAsks.push(req.toolName); return { behavior: 'allow' } as AskDecision; },
+    }), async () => model as any);
+    await session.send('go');
+    expect(doomAsks).toHaveLength(1);
+    expect((read as any).calls).toHaveLength(4);
+  });
+
+  it('starts at most eight lookups at once', async () => {
+    const held: Array<() => void> = [];
+    let holdNew = true;
+    const read = fakeTool('Read', {
+      onExecute: (args: any) => holdNew
+        ? new Promise((resolve) => { held.push(() => resolve({ text: `read ${args.file_path}` })); })
+        : { text: `read ${args.file_path}` },
+    });
+    const model = scriptedModel([
+      stream(...Array.from({ length: 10 }, (_, n) => toolCallChunk(`c${n}`, 'Read', { file_path: `f${n}.ts` })), finishChunk('tool-calls')),
+      stream(...textChunks('b', 'done'), finishChunk('stop')),
+    ]);
+    const session = new HarnessSession(makeOpts({ tools: [read], decide: async () => ALLOW }), async () => model as any);
+    const turn = session.send('go');
+    await vi.waitFor(() => expect(held).toHaveLength(8));
+    await new Promise((r) => setTimeout(r, 0));   // settle: nothing beyond the cap has started
+    expect((read as any).calls).toHaveLength(8);
+    holdNew = false;
+    held.forEach((release) => release());
+    await turn;
+    expect((read as any).calls).toHaveLength(10);
+  });
+
+  it('never starts an Edit before the read-only calls ahead of it have finished', async () => {
+    const order: string[] = [];
+    let releaseRead!: () => void;
+    const read = fakeTool('Read', {
+      onExecute: () => new Promise((resolve) => { order.push('read-start'); releaseRead = () => { order.push('read-end'); resolve({ text: 'ok' }); }; }),
+    });
+    const edit = fakeTool('Edit', { onExecute: () => { order.push('edit'); return { text: 'edited' }; } });
+    const model = scriptedModel([
+      stream(
+        toolCallChunk('c1', 'Read', { file_path: 'a.ts' }),
+        toolCallChunk('c2', 'Edit', { file_path: 'a.ts' }),
+        finishChunk('tool-calls'),
+      ),
+      stream(...textChunks('b', 'done'), finishChunk('stop')),
+    ]);
+    const session = new HarnessSession(makeOpts({ tools: [read, edit], decide: async () => ALLOW }), async () => model as any);
+    const turn = session.send('go');
+    await vi.waitFor(() => expect(order).toEqual(['read-start']));
+    releaseRead();
+    await turn;
+    expect(order).toEqual(['read-start', 'read-end', 'edit']);
   });
 
   it('decide() deny → isError tool-result with the blocked message; model sees refusal; loop continues', async () => {
@@ -1189,6 +1289,38 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(events.some(e => e.type === 'session-error')).toBe(true);
     expect(JSON.stringify((session as any).history)).not.toContain('ABANDONED_ATTEMPT');
     expect(JSON.stringify(session.acceptedHistory())).not.toContain('ABANDONED_ATTEMPT');
+  });
+
+  // Card #333 round 3: the local engine's verdict on a failed LOAD decides whether the step is asked again.
+  const loadFailure = (kind: string, code: string) => Object.assign(new Error('load failed'), {
+    statusCode: 500,
+    responseBody: JSON.stringify({ error: { code: 500, message: "engine's words", type: 'model_load_failed', metadata: { loadFailure: { kind, code } } } }),
+  });
+
+  it('a model the engine can never load is asked ONCE: no retry, one clear error card', async () => {
+    const seen: any[] = [];
+    const session = new HarnessSession(makeOpts({ retryDelays: [1, 1, 1, 1, 1, 1] }), async () => scriptedModel([
+      stream({ type: 'error', error: loadFailure('permanent', 'newer-engine') }),
+      stream(...textChunks('t', 'SHOULD_NEVER_RUN'), finishChunk('stop')),
+    ], seen) as any);
+    const events = collect(session);
+    await session.send('go');
+    expect(seen).toHaveLength(1);
+    const err = events.find((e) => e.type === 'session-error')!;
+    expect(err.data.errorKind).toBe('model-load');
+    expect(err.data.errorCode).toBe('newer-engine');
+    expect(err.data.text).toBe("engine's words");
+    expect(events.some((e) => e.type === 'assistant-thinking' && looseData(e).stallWarning)).toBe(false);   // no "trying again" line
+  });
+
+  it('a passing engine condition is retried a bounded number of times (twice), then reported', async () => {
+    const seen: any[] = [];
+    const busy = () => stream({ type: 'error', error: loadFailure('temporary', 'engine-busy') });
+    const session = new HarnessSession(makeOpts({ retryDelays: [1, 1, 1, 1, 1, 1] }), async () => scriptedModel([busy(), busy(), busy(), busy(), busy()], seen) as any);
+    const events = collect(session);
+    await session.send('go');
+    expect(seen).toHaveLength(3);                     // the first ask plus two retries - not the whole ladder
+    expect(events.some((e) => e.type === 'session-error')).toBe(true);
   });
 
   it('keeps the final failed attempt partial when the transient retry budget is exhausted', async () => {

@@ -759,8 +759,13 @@ export const BashTool = defineTool({
         tailBuf = (tailBuf + s).slice(-TAIL_RETAIN_CHARS);
         if (probe) probeTail = (probeTail + s).slice(-4096);
       };
-      const onStdout = (d: Buffer) => cap(String(d));
-      const onStderr = (d: Buffer) => cap(String(d));
+      const onStdout = (d: string) => cap(d);
+      const onStderr = (d: string) => cap(d);
+      // WHY setEncoding (2026-12-07): String(chunk) decoded each pipe chunk on its
+      // own, so a multi-byte character split across two chunks (CJK, emoji, box
+      // drawing) became two "\uFFFD" marks. A stream decoder holds the partial bytes.
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
       child.stdout.on('data', onStdout);
       child.stderr.on('data', onStderr);
       let done = false;

@@ -8,6 +8,8 @@ import { buildOutgoingMessage } from '../src/renderer/components/outgoing-messag
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import { SkillProvider } from '../src/renderer/state/skill-context';
 import InputBar from '../src/renderer/components/InputBar';
+import { clearChatNotice, getChatNotice } from '../src/renderer/state/chat-notice-store';
+import { MESSAGE_NOT_SENT, MESSAGE_UNSURE } from '../src/renderer/utils/notice-words';
 import type { NativeSendResult } from '../src/shared/types';
 
 class NoopResizeObserver { observe() {} unobserve() {} disconnect() {} }
@@ -86,6 +88,8 @@ describe('sendChatMessage', () => {
 // invite a duplicate; the draft is kept either way. A host that ANSWERED failed is a confirmed failure.
 describe('InputBar native send — an unanswered send is not reported as unsent', () => {
   beforeEach(() => { (global as any).ResizeObserver = NoopResizeObserver; });
+  // WHY (from master, waiting-notice T2): these words now land in THIS chat's strip, not onToast; clear it between cases.
+  afterEach(() => { clearChatNotice('sess-1'); });
 
   function sendHello(onToast: (msg: string) => void) {
     render(
@@ -107,8 +111,9 @@ describe('InputBar native send — an unanswered send is not reported as unsent'
     const onToast = vi.fn();
     const box = sendHello(onToast);
 
-    await waitFor(() => expect(onToast).toHaveBeenCalledWith(expect.stringMatching(/couldn.t confirm/i)));
-    expect(onToast).not.toHaveBeenCalledWith(expect.stringMatching(/could not be sent/i));
+    // The shared "can't tell" words (never the "not sent" ones) are in the chat's strip; nothing floats as a toast.
+    await waitFor(() => expect(getChatNotice('sess-1')?.text).toBe(MESSAGE_UNSURE));
+    expect(onToast).not.toHaveBeenCalled();
     await waitFor(() => expect(box.value).toBe('hello world'));
   });
 
@@ -117,8 +122,7 @@ describe('InputBar native send — an unanswered send is not reported as unsent'
     const onToast = vi.fn();
     sendHello(onToast);
 
-    await waitFor(() => expect(onToast).toHaveBeenCalledWith(expect.stringMatching(/couldn.t confirm/i)));
-    expect(onToast).not.toHaveBeenCalledWith(expect.stringMatching(/no response from the session host/i));
+    await waitFor(() => expect(getChatNotice('sess-1')?.text).toBe(MESSAGE_UNSURE));
   });
 
   it('a failure the host confirmed, for a reason without its own sentence, says only that', async () => {
@@ -126,6 +130,6 @@ describe('InputBar native send — an unanswered send is not reported as unsent'
     const onToast = vi.fn();
     sendHello(onToast);
 
-    await waitFor(() => expect(onToast).toHaveBeenCalledWith('The message could not be sent.'));
+    await waitFor(() => expect(getChatNotice('sess-1')?.text).toBe(MESSAGE_NOT_SENT));
   });
 });

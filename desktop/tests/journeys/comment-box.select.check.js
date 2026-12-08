@@ -21,27 +21,41 @@
   // which (rightly) closes the menu.
   await wait(800);
   const trial = (window.__cbTrial = (window.__cbTrial ?? -1) + 1);
-  const tw = document.createTreeWalker(v, NodeFilter.SHOW_TEXT, {
-    acceptNode: (n) => (n.data.trim().length > 20 && !n.parentElement.closest('mark') ? 1 : 3),
-  });
-  const nodes = [];
-  for (let n; (n = tw.nextNode());) nodes.push(n);
-  // Lines further down on each run, so the second comment is not on top of the first.
-  const node = nodes[Math.min(nodes.length - 1, 2 + trial * 4)];
-  if (!node) return { ok: false, why: 'no line of text long enough to select' };
-  node.parentElement.scrollIntoView({ block: 'center' });
-  await wait(250);
-  const r = document.createRange();
-  r.selectNodeContents(node);
-  getSelection().removeAllRanges();
-  getSelection().addRange(r);
-  window.__cbText = node.data;
-  node.parentElement.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
-  node.parentElement.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
-  // WHY up to 3 s: on a heavily loaded machine the menu took up to ~1 s just to draw (2026-11-27). The selection and
+  // WHY the selection is retried (final review, 2026-12-07): under a machine load near 90 the journey failed here once
+  // with "the menu never opened", on this branch's full run and never when run alone (quiet, 3 of 3 on the branch and on
+  // master). A late redraw of the file (its saved comments' highlights, the font finishing) can replace the selection
+  // after it was made, and the one-shot selection then had nothing to open the menu from. Selecting again is exactly
+  // what a person does; the menu check still fails the journey if it never opens within the whole budget.
+  const pick = () => {
+    const tw = document.createTreeWalker(v, NodeFilter.SHOW_TEXT, {
+      acceptNode: (n) => (n.data.trim().length > 20 && !n.parentElement.closest('mark') ? 1 : 3),
+    });
+    const nodes = [];
+    for (let n; (n = tw.nextNode());) nodes.push(n);
+    // Lines further down on each run, so the second comment is not on top of the first.
+    return nodes[Math.min(nodes.length - 1, 2 + trial * 4)];
+  };
+  const selectAndRelease = async () => {
+    const node = pick();
+    if (!node) return false;
+    node.parentElement.scrollIntoView({ block: 'center' });
+    await wait(250);
+    const r = document.createRange();
+    r.selectNodeContents(node);
+    getSelection().removeAllRanges();
+    getSelection().addRange(r);
+    window.__cbText = node.data;
+    node.parentElement.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    node.parentElement.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+    return true;
+  };
+  // WHY up to 3 s per try: on a heavily loaded machine the menu took up to ~1 s just to draw (2026-11-27). The selection and
   // release are sent in the same instant on purpose: the browser's "selection changed" notice for it then lands
   // after the menu is up, which used to close it (ReadingHighlights.tsx, onSelChange).
-  for (let j = 0; j < 120 && !document.querySelector('[role=menu]'); j++) await wait(25);
+  for (let attempt = 0; attempt < 4 && !document.querySelector('[role=menu]'); attempt++) {
+    if (!(await selectAndRelease())) return { ok: false, why: 'no line of text long enough to select' };
+    for (let j = 0; j < 120 && !document.querySelector('[role=menu]'); j++) await wait(25);
+  }
   if (!document.querySelector('[role=menu]')) return { ok: false, why: 'the menu never opened on the selection' };
   // WHY scroll the chat here (2026-11-27): the chat beside the file scrolls by itself — a streaming reply, or its
   // text re-wrapping when the app's font finishes loading — and that used to close this menu (it had no anchor, so ANY

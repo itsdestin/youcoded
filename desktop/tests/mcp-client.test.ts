@@ -57,6 +57,16 @@ describe('McpConnection', () => {
     expect(conn.lastError).toContain('spawn npx ENOENT');
   });
 
+  it('a close() while connect() is still loading its code wins: no server program is started', async () => {
+    const factory = vi.fn(() => fakeClient() as any);
+    const conn = createConnection(server, { clientFactory: factory });
+    const connecting = conn.connect();
+    await conn.close();
+    await connecting;
+    expect(factory).not.toHaveBeenCalled();
+    expect(conn.state).toBe('idle');
+  });
+
   it('reports needs-setup when the server demands auth', async () => {
     const err = new Error('Unauthorized'); err.name = 'UnauthorizedError';
     const client = fakeClient({ connect: vi.fn().mockRejectedValue(err) });

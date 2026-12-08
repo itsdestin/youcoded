@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { classifyFailure, retryAfterSeconds, retryWaitMs, abortableDelay, MAX_RETRY_AFTER_MS } from '../src/main/providers/provider-failure';
+import { classifyFailure, retryAfterSeconds, retryWaitMs, abortableDelay, MAX_RETRY_AFTER_MS, TEMPORARY_RETRY_DELAYS_MS } from '../src/main/providers/provider-failure';
 
 /** An AI SDK APICallError-shaped object, as the providers throw them. */
 const api = (statusCode: number | undefined, body?: unknown, extra: Record<string, unknown> = {}) =>
@@ -130,5 +130,44 @@ describe('logTurnFailure leaves a content-free trace of a turn that ended in a p
       expect(fields.tokenCounts).toEqual([34100, 32768]);
       expect(JSON.stringify(spy.mock.calls)).not.toContain('secret words');
     } finally { spy.mockRestore(); }
+  });
+});
+
+
+// Card #333 round 3: a local model that cannot LOAD must never ride the retry ladder.
+describe('a failed local-model load (engine verdict in the error body)', () => {
+  const loadError = (kind: string, code: string) => Object.assign(new Error('x'), {
+    statusCode: 500,
+    responseBody: JSON.stringify({ error: { code: 500, message: 'engine words', type: 'model_load_failed', metadata: { loadFailure: { kind, code } } } }),
+  });
+  it('a permanent one is its own kind and is never retried', () => {
+    const e = loadError('permanent', 'newer-engine');
+    expect(classifyFailure(e)).toEqual({ kind: 'model-load', code: 'newer-engine' });
+    expect(retryWaitMs(e, 0, TEMPORARY_RETRY_DELAYS_MS)).toBeNull();
+  });
+  it('out of memory and unknown are not retried blindly either', () => {
+    expect(retryWaitMs(loadError('memory', 'out-of-memory'), 0, TEMPORARY_RETRY_DELAYS_MS)).toBeNull();
+    expect(retryWaitMs(loadError('unknown', 'unknown-load-failure'), 0, TEMPORARY_RETRY_DELAYS_MS)).toBeNull();
+  });
+  it('a passing condition is retried, but only twice - not the minute-long ladder', () => {
+    const e = loadError('temporary', 'engine-busy');
+    expect(retryWaitMs(e, 0, TEMPORARY_RETRY_DELAYS_MS)).toBe(1000);
+    expect(retryWaitMs(e, 1, TEMPORARY_RETRY_DELAYS_MS)).toBe(2000);
+    expect(retryWaitMs(e, 2, TEMPORARY_RETRY_DELAYS_MS)).toBeNull();
+  });
+  it('an ordinary 500 from any other provider is still retried as before', () => {
+    expect(retryWaitMs(Object.assign(new Error('x'), { statusCode: 500 }), 0, TEMPORARY_RETRY_DELAYS_MS)).toBe(1000);
+  });
+});
+
+// Card #333 round 3: the AI SDK hands back `data` stripped to its own schema, so the load verdict must come from the raw body.
+describe('classifyFailure reads the load verdict from the raw body', () => {
+  it('keeps the code when the SDK stripped metadata from data', () => {
+    const err: any = {
+      statusCode: 500,
+      data: { error: { message: 'x', type: 'model_load_failed', code: 500 } },
+      responseBody: JSON.stringify({ error: { code: 500, message: 'x', type: 'model_load_failed', metadata: { loadFailure: { kind: 'permanent', code: 'newer-engine' } } } }),
+    };
+    expect(classifyFailure(err)).toEqual({ kind: 'model-load', code: 'newer-engine' });
   });
 });

@@ -43,6 +43,8 @@ interface RunOpts {
   release?: ReturnType<typeof vi.fn>;
   // The per-conversation spawn budget is a SEPARATE gate from the concurrency slot; default available.
   budgetOk?: boolean;
+  /** Called each time the launch budget is spent. */
+  budgetSpy?: () => void;
   // Production native sessions always wire both binding and models; the helper supplies safe defaults.
   binding?: ModelBinding;
   models?: { designated: DelegatedModels; catalog: () => Promise<CatalogModel[] | null> };
@@ -79,7 +81,7 @@ function runTaskTool(args: Record<string, unknown>, opts: RunOpts = {}) {
           return { ok: true, token: { parentId, writer: reserveOpts.writer } } as const;
         },
         release,
-        trySpendSpawnBudget: () => opts.budgetOk !== false,
+        trySpendSpawnBudget: () => { opts.budgetSpy?.(); return opts.budgetOk !== false; },
         listStatus: () => opts.listStatus ?? null,
         spawn,
         ...(opts.spawnBackground ? { spawnBackground: opts.spawnBackground } : {}),
@@ -167,6 +169,20 @@ describe('Task tool — typed refusals', () => {
       `Refused: this conversation has reached its specialist budget (${SPECIALIST_SPAWN_BUDGET_PER_SESSION}). `
       + 'This is a runaway guard — the user can start a fresh conversation to continue delegating.',
     );
+  });
+
+  it('a capacity refusal does not use up the conversation\'s launch budget', async () => {
+    const budgetSpy = vi.fn();
+    const r = await runTaskTool({ agent: 'explorer' }, { slotFree: false, budgetSpy });
+    expect(r.isError).toBe(true);
+    expect(budgetSpy).not.toHaveBeenCalled();
+  });
+
+  it('a budget refusal gives back the helper slot it reserved', async () => {
+    const release = vi.fn();
+    const r = await runTaskTool({ agent: 'explorer' }, { budgetOk: false, release });
+    expect(r.isError).toBe(true);
+    expect(release).toHaveBeenCalledTimes(1);
   });
 
   it('spawns normally when the budget still has room', async () => {

@@ -43,5 +43,9 @@ describe('pending handoff chat frame', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(retry).toHaveBeenCalledOnce();
     expect(screen.queryByRole('button', { name: 'Continue with these messages' })).toBeNull();
+    // WHY (Destin, 2026-11-30, from master): it floats over the chat as the solid notice band, announced as an alert, with no
+    // Dismiss: only a retry moves the chat on. Checked by role only; the see-through red box's class and the sentence are looks/wording.
+    expect(screen.getByRole('alert')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
   });
 });

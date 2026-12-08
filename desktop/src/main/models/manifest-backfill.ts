@@ -317,10 +317,13 @@ export class ManifestBackfill {
     repo: string, c: BackfillCandidate, quant: string
   ): Promise<QuantOption | null> {
     const options = await this.look.quantOptions(repo);
-    const option = options.find((o) => o.quant === quant);
+    // WHY the file name is part of the find, not a check after it: a repo can
+    // offer two options at one quant name (QuantOption.variant), and taking the
+    // first one would refuse the file that matches the second.
+    const option = options.find((o) => o.quant === quant
+      && (o.files[0].split('/').pop() ?? o.files[0]) === c.firstFileName);
     if (!option) return null;
     if (option.files.length !== c.parts) return null;
-    if ((option.files[0].split('/').pop() ?? option.files[0]) !== c.firstFileName) return null;
     if (Math.abs(option.totalSizeBytes - c.bytesPublished) > c.bytesPublished * SIZE_TOLERANCE) return null;
     return option;
   }

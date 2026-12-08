@@ -80,3 +80,27 @@ describe('a custom provider reads naturally mid-sentence', () => {
     }
   });
 });
+
+
+describe('the card for a local model that could not load (card #333 round 3)', () => {
+  it.each([
+    ['newer-engine', 'This model needs a newer version of the local engine than YouCoded has.', ['switch-model']],
+    ['file-missing', "The model file couldn't be opened.", ['switch-model']],
+    ['drive-away', "This model is on a drive that isn't connected.", ['switch-model', 'try-again']],
+    ['damaged', 'This model file looks damaged or incomplete.', ['switch-model']],
+    ['out-of-memory', "There isn't enough memory to load this model.", ['switch-model', 'try-again']],
+  ])('%s says one plain line, keeps the engine words under Details, and offers no pointless retry', (code, line, actions) => {
+    const c = errorCardCopy('model-load', code, "engine's own words", 'local-engine')!;
+    expect(c.line).toBe(line);
+    expect(c.details).toBe("engine's own words");
+    expect(c.actions).toEqual(actions);
+  });
+  it('an unrecognised load failure shows the engine\'s words as the line, never a guessed cause', () => {
+    const c = errorCardCopy('model-load', 'unknown-load-failure', 'something odd', 'local-engine')!;
+    expect(c.line).toBe('something odd');
+    expect(c.actions).toEqual(['switch-model', 'report-bug', 'try-again']);
+  });
+  it('a passing engine condition keeps Try again and says the app already tried', () => {
+    expect(errorCardCopy('temporary', 'load-busy', 'x', 'local-engine')!.line).toMatch(/wasn't ready\. The app tried again/);
+  });
+});

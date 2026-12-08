@@ -335,6 +335,14 @@ describe('Edit', () => {
     expect(r.text).toContain('matches 3 times');
   });
 
+  it('refuses an empty old_string instead of inserting text between every character', async () => {
+    const p = path.join(dir, 'a.txt');
+    fs.writeFileSync(p, 'abc');
+    await ReadTool.execute({ file_path: 'a.txt' }, ctx);
+    expect(EditTool.inputSchema.safeParse({ file_path: 'a.txt', old_string: '', new_string: 'X', replace_all: true }).success).toBe(false);
+    expect(fs.readFileSync(p, 'utf8')).toBe('abc');
+  });
+
   it('replace_all replaces every occurrence', async () => {
     const p = path.join(dir, 'a.txt');
     fs.writeFileSync(p, 'x\nx\nx\n');

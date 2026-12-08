@@ -7,7 +7,48 @@
 // One sentence per state says what to look for. tests/shoot-screens.test.ts keeps this list and the `newIn`
 // marks in step: every new state has a sentence, and every sentence belongs to a new state. Remove both after
 // the next release ships (types.ts `newIn`).
+import { NOTICE_CATALOGUE } from '../notice-catalogue';
+
+// WHY derived (merge of origin/master): master raised one picture per catalogue notice (about 120). Each one's sentence is its own
+// words plus where it shows, so the list cannot drift from the catalogue and nobody hand-writes 120 near-duplicates.
+const NOTICE_SENTENCES: Record<string, string> = Object.fromEntries(NOTICE_CATALOGUE.map((n) => [
+  `dev/toast#n-${n.id}`,
+  `${n.strip ? 'A notice in the chat\'s strip above the message box' : n.untilClosed ? 'A notice that stays until you close it' : 'A pop-up notice that fades on its own'}: \u201c${n.text}\u201d${n.button ? ` (button: ${n.button})` : ''}.`,
+]));
+
 export const WHATS_NEW: Readonly<Record<string, string>> = {
+  ...NOTICE_SENTENCES,
+  'dev/toast#n-compact-busy-phone': 'The \u201cstill working\u201d notice for /compact, on a phone: the buttons sit below the words.',
+  // Waiting-notice rework: the chat's own strip, the red failure card, the red dot and the new notices (merged from master)
+  'chat#blocked-send': 'A message held back by a question the assistant is waiting on: the strip above the message box.',
+  'chat#control-failure-compact': 'The red card in the chat when /compact fails, with Try again.',
+  'chat#control-failure-compact-detail': 'The same card with its Details opened.',
+  'chat#control-failure-compact-interrupted': 'The /compact card when it was interrupted before it finished.',
+  'chat#control-failure-compact-summary': 'The /compact card when the summary could not be written (nothing was trimmed).',
+  'chat#control-failure-clear': 'The red card in the chat when /clear fails, with Try again.',
+  'chat#control-failure-clear-detail': 'The /clear card with its Details opened.',
+  'chat#control-failure-phone': 'The /compact failure card on a phone, Details opened.',
+  'chat#which-skill': 'The ask when two installed skills share a name: which one to run.',
+  'chat/commands#claude-code': 'The slash-command list in a Claude Code chat.',
+  'chat/commands#native': 'The slash-command list in a YouCoded-runtime chat.',
+  'chat/handoff': 'The screen shown while a chat is moved here, in its failed state, with Try again.',
+  'chat/handoff#note': 'The same failed screen with the take-over sentence added.',
+  'chat/resume#failed': 'The resume list when resuming a conversation fails: a red notice with Try again.',
+  'chat/resume#unavailable': 'The resume list when live handoff is not available from this device: a warning notice.',
+  'chat/sessions#failure-dot': 'The session list with a red dot on a chat whose failure you have not seen.',
+  'chat/skills#native-greyed': 'The skills drawer in a YouCoded-runtime chat: skills that cannot run there are greyed out.',
+  'chat/skills#unreadable': 'The skills drawer when a skill file cannot be read.',
+  'dev/toast#k7-plugin-turned-off': 'The needs-you notice for a plug-in that was turned off: stays until closed, Dismiss on the left, its own button on the right.',
+  'dev/toast#k7-settings-repaired': 'The needs-you notice for the repaired settings file: Dismiss on the left, Show file on the right.',
+  'dev/toast#k7-saved-password-expired': 'The needs-you notice for a saved password that stopped working: Dismiss on the left, its own button on the right.',
+  'dev/toast#strip-held': 'The strip above the message box when a send is held back: Send anyway and Show card.',
+  'dev/toast#strip-held-phone': 'The held-back strip on a phone, buttons below the words.',
+  'dev/toast#strip-cant': 'The strip for something that cannot be done right now (compact while working); it leaves on your next action.',
+  'dev/toast#strip-failed': 'The red strip for a command that failed before anything was sent, with Try again.',
+  'dev/toast#strip-failed-phone': 'The red failure strip on a phone, button below the words.',
+  'dev/toast#two-needs-you-and-quick': 'A quick notice sitting above two notices that need you; the first shows \u201c1 more\u201d.',
+  'dev/toast#two-needs-you-and-quick-phone': 'The same stack on a phone.',
+  'settings/theme-new-chat': 'Settings\' \u201cBuild new theme with Claude\u201d with no chat open: the new-chat window with the theme builder waiting.',
   // The chat
   'chat#background-expired-cc': 'A background "watcher" that reached its time limit now reads as finished, instead of "Watching" forever (in the activity line under the last reply).',
   'chat/background#cc-expired': 'In the Background commands list, a watcher that reached its time limit now shows as Finished.',
