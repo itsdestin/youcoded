@@ -1,0 +1,24 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>YouCoded lab probe</title>
+<!-- lab/probe.html — measures what THIS phone's web engine can do, for the "real Claude Code inside the page"
+     experiment (card #89, Destin 2026-12-07: "start running some tests to figure out how this would work").
+     Never shown to anyone: the app loads it in a hidden view only when a request file exists (LabRunner.swift),
+     and each finding is written as one line to Documents/Logs/lab.jsonl. -->
+<script>
+const say = (o) => {
+  const line = JSON.stringify(o);
+  try { window.webkit.messageHandlers.lab.postMessage(line); } catch { console.log('LAB ' + line); }
+};
+const stage = Number(new URLSearchParams(location.search).get('stage') || 0);
+window.onerror = (m, s, l) => say({ stage, pageError: String(m), at: `${s}:${l}` });
+window.onunhandledrejection = (e) => say({ stage, pageRejection: String(e.reason && e.reason.message || e.reason) });
+say({ stage, started: true, ua: navigator.userAgent, cores: navigator.hardwareConcurrency, isolated: self.crossOriginIsolated === true,
+      sab: typeof SharedArrayBuffer, origin: location.origin });
+let w;
+try { w = new Worker('probe-worker.js?stage=' + stage); } catch (e) { say({ stage, workerFailed: String(e && e.message || e) }); say({ stage, done: true }); }
+if (w) {
+  w.onmessage = (e) => say(Object.assign({ stage }, e.data));
+  w.onerror = (e) => { say({ stage, workerError: String(e.message || e) }); say({ stage, done: true }); };
+}
+</script>

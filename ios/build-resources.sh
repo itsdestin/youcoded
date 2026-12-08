@@ -55,6 +55,11 @@ cp "$HERE/runtime/python/python-worker.mjs" "$HERE/runtime/python/python-page.js
 # Its licence (MPL-2.0) travels with it.
 for f in "$PYODIDE"/LICENSE* "$PYODIDE"/licen[sc]e*; do [ -f "$f" ] && cp "$f" "$BUILD/Resources/web/pyodide/"; done 2>/dev/null || true
 
+# The hidden engine probe (YouCoded/LabRunner.swift): two small files, run only when asked for over USB.
+rm -rf "$BUILD/Resources/web/lab"
+mkdir -p "$BUILD/Resources/web/lab"
+cp "$HERE/runtime/lab/probe.html" "$HERE/runtime/lab/probe-worker.js" "$BUILD/Resources/web/lab/"
+
 say "bundling the backend"
 # WHY --ignore-scripts: just-bash lists two optional native compressors (one is LGPL-licensed) with install scripts. The
 # build never bundles them (build-backend.mjs leaves them out) and nothing here needs their scripts to run. `--omit=optional`
