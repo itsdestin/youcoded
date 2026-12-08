@@ -32,14 +32,14 @@ const sender = (id: DeviceIdentity = A, extra: object = {}) => new FrameSender({
 const rx = (o: object = {}) => new FrameReceiver({ setId, secretFor: (g) => (g === 1 ? S1 : undefined), signKeyFor: (d) => everyone.get(hex(d)), ...o });
 const mk = (s: FrameSender = sender(), o: object = {}) => s.seal({ secret: S1, gen: 1, group: 'chat:v1', kind: 'lines', body: { lines: ['hello'] }, ...o });
 
-describe('known answers (cross-checked byte-for-byte against the T5 prototype)', () => {
+describe('known answers (regression pins of the AES-256-GCM frame; the cipher itself is checked against NIST vectors in aead.test.ts)', () => {
   const id = identityFromSecrets(Buffer.alloc(32, 7), Buffer.alloc(32, 9)); // synthetic
   const sid = setIdFor(id.signKey);
   it('a sealed frame is pinned, and a receiver opens it', () => {
     const s = new FrameSender({ identity: id, setId: sid, session: Buffer.alloc(16, 5) });
     const wire = s.seal({ secret: Buffer.alloc(32, 3), gen: 1, group: 'chat:v1', kind: 'lines', body: { lines: ['hello'], n: 1 } });
     expect(wire.length).toBe(244);
-    expect(sha(wire)).toBe('37cae20b0b377d9c83fff266116801e0514953ff6932754e0d6ff66422da2c9e');
+    expect(sha(wire)).toBe('0b1de8bda34a19c0f3cbd2ee35b283dba7118f6396150cfe780a0c438f6d802b');
     const r = new FrameReceiver({ setId: sid, secretFor: () => Buffer.alloc(32, 3), signKeyFor: () => id.signKey });
     expect((r.open(wire).body as { n: number }).n).toBe(1);
   });
@@ -50,7 +50,7 @@ describe('known answers (cross-checked byte-for-byte against the T5 prototype)',
   });
 });
 // Pinned from this implementation (regression pin for the padded layout; the unpadded frame above is the cross-checked one).
-const PADDED_SHA = '5897a74114d110bce70be7ab33e1a53a76d1b9df734f108ccd87d525d4197773';
+const PADDED_SHA = 'a70f9bb869247c16eb57663f4f38ef0729ffe88ebccb2d2ecff4e3773f266d65';
 
 describe('round trip and what a receiver learns', () => {
   it('opens, authenticates the signer, returns header and body', () => {
@@ -132,7 +132,12 @@ describe('rejections (each path has a test)', () => {
     expect(codeOf(() => rx({ secretFor: () => newSetSecret() }).open(mk()))).toBe('auth-failed');
   });
   it('unknown version is refused, never downgraded', () => {
-    expect(codeOf(() => rx().open(rewrite(mk(), { v: 2 })))).toBe('unsupported-version');
+    expect(codeOf(() => rx().open(rewrite(mk(), { v: FRAME_VERSION + 1 })))).toBe('unsupported-version');
+  });
+  it('a frame of the ChaCha20-Poly1305 generation (version 1) is refused by name, before any decryption, not reported as corrupt', () => {
+    expect(FRAME_VERSION).toBe(2);
+    expect(codeOf(() => rx().open(rewrite(mk(), { v: 1 })))).toBe('unsupported-version');
+    expect(codeOf(() => peekHeader(rewrite(mk(), { v: 1 })))).toBe('unsupported-version');
   });
   it('unknown extra header field, bad sizes and types', () => {
     const w = mk();
@@ -257,7 +262,7 @@ describe('nonce / persistence contract', () => {
     const { createCipheriv } = await import('node:crypto');
     const key = randomBytes(32);
     const nonce = Buffer.alloc(12);
-    const enc = (pt: Buffer): Buffer => { const c = createCipheriv('chacha20-poly1305', key, nonce, { authTagLength: 16 }); return Buffer.concat([c.update(pt), c.final()]); };
+    const enc = (pt: Buffer): Buffer => { const c = createCipheriv('aes-256-gcm', key, nonce, { authTagLength: 16 }); return Buffer.concat([c.update(pt), c.final()]); };
     const p1 = Buffer.from('attack at dawn!!');
     const p2 = Buffer.from('retreat at dusk!');
     const c1 = enc(p1);

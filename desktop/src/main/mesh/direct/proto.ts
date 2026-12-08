@@ -47,7 +47,9 @@ export const M3_BYTES = 80;
 export const MAX_RECORD_BYTES = 8 * 1024 * 1024 + 64 * 1024;
 
 const ZERO_NONCE = Buffer.alloc(12);
-const label = (s: string): Buffer => utf8(`${LABEL}direct/${s}\0`);
+// WHY "direct2": the first generation of this protocol sealed with ChaCha20-Poly1305. Every key here (slot key, k1..k3, traffic keys) derives from this label, so an
+// old-cipher peer never passes the keyed check and gets the same silence a stranger gets, instead of garbled bytes.
+const label = (s: string): Buffer => utf8(`${LABEL}direct2/${s}\0`);
 
 export const slotOf = (now: number): number => Math.floor(now / SLOT_MS);
 /** The key for one 15-minute slot, from one set secret. */
@@ -99,7 +101,7 @@ export interface Channel {
 class Keys {
   #send = 0; #recv = 0;
   constructor(private readonly sendKey: Buffer, private readonly recvKey: Buffer, readonly peer: Buffer) {}
-  // WHY the counter is the nonce: a (key, nonce) pair must never be used twice and TCP keeps order, so a record that does not carry the NEXT number is a replay or a splice.
+  // WHY the counter is the nonce (AES-GCM: a repeat would leak the authentication key; each Keys object has its own random-per-handshake key and starts at 0): a (key, nonce) pair must never be used twice and TCP keeps order, so a record that does not carry the NEXT number is a replay or a splice.
   seal(plain: Uint8Array): Buffer { return aeadSeal(this.sendKey, concat(Buffer.alloc(4), u64(this.#send++)), Buffer.alloc(0), plain); }
   open(record: Uint8Array): Buffer { const out = aeadOpen(this.recvKey, concat(Buffer.alloc(4), u64(this.#recv)), Buffer.alloc(0), record); this.#recv++; return out; }
 }

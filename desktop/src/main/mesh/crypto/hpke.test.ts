@@ -1,4 +1,4 @@
-// HPKE base mode: RFC 9180 Appendix A.2 (DHKEM X25519 / HKDF-SHA256 / ChaCha20-Poly1305) plus tamper checks.
+// HPKE base mode with AES-256-GCM: the RFC 9180 A.2 key exchange, an independently computed full vector, plus tamper checks.
 import { randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { hpkeOpen, hpkeOpenSealed, hpkeSeal, hpkeSealWithEphemeral } from './hpke';
@@ -7,7 +7,10 @@ import { MeshCryptoError } from './errors';
 import { fromHex } from './bytes';
 
 describe('HPKE', () => {
-  it('RFC 9180 A.2.1: encapsulated key and ciphertext match byte for byte', () => {
+  // WHY the ciphertext is not RFC bytes: RFC 9180 has no DHKEM(X25519) + AES-256-GCM vector, so the A.2 inputs (X25519 keys, info, aad, plaintext) are reused.
+  // The encapsulated key is the RFC's own (the key exchange is the same for every cipher suite). The ciphertext was computed by a separate implementation
+  // (Python `cryptography` AESGCM plus a from-the-RFC key schedule, written independently of hpke.ts).
+  it('the encapsulated key matches RFC 9180 A.2 and the AES-256-GCM ciphertext matches an independent computation, byte for byte', () => {
     const info = fromHex('4f6465206f6e2061204772656369616e2055726e');
     const skEm = fromHex('f4ec9b33b792c372c1d2c2063507b684ef925b8c75a42dbcbf57d63ccd381600');
     const pkRm = fromHex('4310ee97d88cc1f088a5576c77ab0cf5c3ac797f3d95139c6c84b5429c59662a');
@@ -16,7 +19,7 @@ describe('HPKE', () => {
     const aad = fromHex('436f756e742d30');
     const { enc, ct } = hpkeSealWithEphemeral(pkRm, info, aad, pt, skEm);
     expect(enc.toString('hex')).toBe('1afa08d3dec047a643885163f1180476fa7ddb54c6a8029ea33f95796bf2ac4a');
-    expect(ct.toString('hex')).toBe('1c5250d8034ec2b784ba2cfd69dbdb8af406cfe3ff938e131f0def8c8b60b4db21993c62ce81883d2dd1b51a28');
+    expect(ct.toString('hex')).toBe('64d58422a43fce86ccaa4dbc3dcae297e719eb0b0815f9c2c7d18345ce1881ac91cacfe99b24f9339ccf8388c2');
     expect(hpkeOpen(skRm, enc, info, aad, ct).toString('hex')).toBe(pt.toString('hex'));
   });
   it('round trip; tampering, wrong aad, wrong info and wrong key are all auth-failed', () => {

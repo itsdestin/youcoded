@@ -3,7 +3,7 @@
 //   header (outside, readable, CBOR): { v, set, to|null, group, gen, from, session, counter, kind }
 //   aad        = canonical(header)
 //   sig        = Ed25519( LABEL+"frame-sig\0" || u32(len aad) || aad || canonical(body) )
-//   ciphertext = ChaCha20-Poly1305( key = K(frame, gen, from, session), nonce = 0^4 || u64(counter),
+//   ciphertext = AES-256-GCM( key = K(frame, gen, from, session), nonce = 0^4 || u64(counter),
 //                                   aad, canonical{ b: body, s: sig [, p: padding] } )
 //   wire       = canonical{ h: header, c: ciphertext }
 //
@@ -15,8 +15,8 @@
 //  * `seq` is NOT here: the relay assigns it after sealing, so it is routing only (G3).
 //
 // ===== NONCE / PERSISTENCE CONTRACT (the part that must never be broken) =====
-// ChaCha20-Poly1305 with a repeated (key, nonce) leaks the XOR of two plaintexts and the
-// authentication key (RFC 8439 s2.3). So:
+// AES-256-GCM with a repeated (key, nonce) leaks the XOR of two plaintexts and the
+// authentication key (NIST SP 800-38D s8). So:
 //  1. The AEAD key is derived per (generation, sender, SESSION); the nonce is only the counter.
 //  2. `session` is 16 fresh random bytes chosen on EVERY PROCESS START (newSessionId()). A
 //     FrameSender is created once per process start and its counter starts at 0.
@@ -61,7 +61,9 @@ import { MeshCryptoError, callerCall, guard } from './errors';
 import { deviceIdFor, signWith, verifySig, type DeviceIdentity } from './identity';
 import { frameKey } from './keys';
 
-export const FRAME_VERSION = 1;
+// WHY 2: version 1 frames were sealed with ChaCha20-Poly1305; version 2 is AES-256-GCM. The header is read before any decryption, so a frame of the other
+// generation is refused as 'unsupported-version' (a clear, named refusal) instead of failing authentication as if it were corrupt.
+export const FRAME_VERSION = 2;
 export const MAX_FRAMES_PER_SESSION = 2 ** 32;
 /** Cap on one wire frame. Larger input is refused before any parsing work (design L-7). */
 export const MAX_FRAME_BYTES = 8 * 1024 * 1024;
