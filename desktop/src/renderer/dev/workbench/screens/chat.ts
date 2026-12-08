@@ -8,7 +8,7 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat', 'view'),
   // Card #267: the picked read-aloud design (the outline), drawn in the real chat behind ?readAloud=
   // (workbench-mode.ts), photographed part-way through a reading (readAloudDemo). Goes with the switch.
-  ...(['inside', 'bottom', 'left'] as const).map((v) => ({
+  ...(['center', 'third', 'below'] as const).map((v) => ({
     ...chat(`chat#read-aloud-${v}`, 'view'), session: 'wb-1', params: { readAloud: v, readAloudDemo: '1' }, newIn: 'after' as const,
   })),
   // UI-only queue review. Before preserves this branch's existing queue design, not old master.

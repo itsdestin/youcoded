@@ -1,7 +1,7 @@
 // Read aloud, practice preview (card #267). WHY this file exists before the feature does: Destin could not
 // picture the ways of showing a message being read ("confused about the controls, i think i need to see this"),
 // and design pictures must come from the real app (deck rule, 2026-11-23). So the design is drawn INSIDE the real
-// chat, switched on only by the workbench's `?readAloud=inside|bottom|left` (workbench-mode.ts). Outside the workbench and the
+// chat, switched on only by the workbench's `?readAloud=center|third|below` (workbench-mode.ts). Outside the workbench and the
 // photo-only build the switch is null, nothing here mounts, and no message carries a Read aloud item. Nothing
 // speaks: playing is a timer. He picked the outline (2026-12-02; the box under the message and the floating strip
 // were dropped); once its final look is approved this becomes the real component and the practice store goes.
@@ -79,27 +79,21 @@ function ChipButton({ title, onClick, children }: { title: string; onClick: () =
 // inside showed the wallpaper sharp through a tint while the reply around it showed it blurred — the "out of place"
 // look. Outside the bubble it takes the very same glass rule the reply does.
 
-// Where the chip sits — three different spots, side by side (Destin, 2026-12-08, after the polished across-the-top
-// chip: "i still dont like how the reading chip sits on message bubbles"):
-//   inside — inside the reply's top-right, clear of the outline; no fill of its own (the reply shows through), a
-//            yellow edge. The reply makes room at its top (chipRoom) so it never sits on the text.
-//   bottom — across the BOTTOM outline at the left (the right end holds the timestamp, which the chip covered), line
-//            through its lower third; pokes 8px into the gap below.
-//   left   — across the top outline like before, but at the reply's start (left), clear of the corner curves.
-// Every one is 24px tall with the same insides as the polished chip (2026-12-08).
-const SPOT: Record<ReadAloudVariant, { box: string; style: React.CSSProperties }> = {
-  inside: { box: 'right-4', style: { top: '0.625rem' } },
-  bottom: { box: 'left-10 bg-inset', style: { bottom: '-8px' } },
-  left: { box: 'left-10 bg-inset', style: { top: '-8px' } },
-};
+// The chip stays where Destin settled it — across the reply's top outline, at the right (2026-12-08: "i've already said
+// it stays in the top right. this is refinement, not rebuilding"). What is being refined is how it SITS on that line:
+// how deep the outline cuts across it. Three depths of the same polished chip (right-10, 24px, even insides):
+//   center — the outline runs through its middle (-13px): half above the reply, half inside.
+//   third  — the outline runs through its upper third (-8px): the chip he saw last, the polish of 2026-12-08.
+//   below  — the chip rests just under the outline (0): its top edge on the line, nothing above the reply; the reply
+//            makes room at its top (chipRoom) so it never sits on the text.
+const DEPTH: Record<ReadAloudVariant, string> = { center: '-13px', third: '-8px', below: '0px' };
 
-/** The chip, for the reply being read. Drawn BESIDE the bubble (see above), positioned over it. */
+/** The chip, for the reply being read. Drawn BESIDE the bubble (see above), positioned over its top-right. */
 export function ReadAloudChip({ bubbleKey }: { bubbleKey: string }) {
   const r = useReading();
   if (!r || r.key !== bubbleKey || !READ_ALOUD_VARIANT) return null;
-  const p = SPOT[READ_ALOUD_VARIANT];
   return (
-    <div style={p.style} className={`absolute flex h-6 items-center rounded-full border-2 border-accent pl-2.5 pr-1 text-xs leading-none text-fg-2 select-none ${p.box}`}>
+    <div style={{ top: DEPTH[READ_ALOUD_VARIANT] }} className="absolute right-10 flex h-6 items-center rounded-full border-2 border-accent bg-inset pl-2.5 pr-1 text-xs leading-none text-fg-2 select-none">
       <span className="inline-flex items-center gap-1.5 pr-1.5"><span className="inline-flex text-accent"><SpeakGlyph size={12} /></span>Reading</span>
       <ChipButton title={r.playing ? 'Pause' : 'Play'} onClick={readAloud.toggle}>{r.playing ? <PauseGlyph size={12} /> : <PlayGlyph size={12} />}</ChipButton>
       <ChipButton title="Stop" onClick={readAloud.stop}><StopGlyph size={12} /></ChipButton>
@@ -107,10 +101,10 @@ export function ReadAloudChip({ bubbleKey }: { bubbleKey: string }) {
   );
 }
 
-/** Room the reading reply makes for the chip: only `inside` sits within the reply's text area. Inline on the bubble
- *  because the "pill" bubble style's padding (globals.css) beats a pt- class. */
+/** Room the reading reply makes for the chip: only `below` reaches down into the reply's first line. Inline on the
+ *  bubble because the "pill" bubble style's padding (globals.css) beats a pt- class. */
 export function chipRoom(): React.CSSProperties | undefined {
-  return READ_ALOUD_VARIANT === 'inside' ? { paddingTop: '2.75rem' } : undefined;
+  return READ_ALOUD_VARIANT === 'below' ? { paddingTop: '2.5rem' } : undefined;
 }
 
 /** True while this bubble is being read — the bubble rings itself in the accent colour. */
@@ -119,7 +113,7 @@ export function useIsReading(bubbleKey: string): boolean {
   return !!r && r.key === bubbleKey;
 }
 
-/** The photo: `?readAloud=inside|bottom|left&readAloudDemo=1` starts the newest long reply part-way through, frozen, so the
+/** The photo: `?readAloud=center|third|below&readAloudDemo=1` starts the newest long reply part-way through, frozen, so the
  *  picture shows a reading in progress. Without it nothing reads until you choose Read aloud. Mounted only when the
  *  switch is on. */
 export function ReadAloudDemo() {
