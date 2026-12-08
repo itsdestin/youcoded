@@ -257,6 +257,7 @@ function offlineCarrier(): Carrier {
     pass: () => false, onPass: () => undefined,
   };
 }
+let serviceObjectsMade = 0;
 export class MeshService {
   readonly dir: string;
   readonly keys: MeshKeyStore;
@@ -818,6 +819,15 @@ export class MeshService {
   /** "Continue in a new chat" (owner deck 17, R-1): for a chat that refuses new lines because newer lines of its own are missing. Starts a NEW chat holding every line this device still has; the old chat stays listed, frozen
    *  and readable (see `continuedChats()`); lines that arrive later still land in the old chat. Refuses by name when the chat is not in that state. Safe to ask again. */
   async continueInNewChat(chat: string): Promise<NewChatResult> {
+    return this.runContinueInNewChat(chat).catch((e: unknown) => {
+      // WHY named here: a failure of this copy (a rename whose source is gone, a crash) used to carry only the file system's words; the log now says which chat, which service object (a restart makes a new one, so old and new instance differ) and the error's own path, so a recurrence can be traced to a writer
+      this.o.log('new-chat-failed', { chat, serviceObject: this.#runNo, error: e instanceof Error ? `${e.message}${(e as NodeJS.ErrnoException).path ? ` [path ${(e as NodeJS.ErrnoException).path}]` : ''}` : String(e) });
+      throw e;
+    });
+  }
+  /** Which service object this is in this process (1 = first made; a restart in a test world makes a new object). Only for the log line above. */
+  #runNo = ++serviceObjectsMade;
+  private async runContinueInNewChat(chat: string): Promise<NewChatResult> {
     const rep = this.#rep; const store = this.#repStore;
     if (!rep || !store || !this.o.chatRoots) throw new Error('the replicator is not running (needs test mode, the replicator flag and chat folders)');
     const r = await continueInNewChat({ fs: this.o.chatFs ?? realFs, dir: path.join(this.dir, 'new-chat'), self: this.id.deviceId, roots: this.o.chatRoots, rep, store, feedPath: (c) => this.#feed?.pathOf(c) ?? null }, chat);

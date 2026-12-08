@@ -1,6 +1,7 @@
 // "Continue in a new chat" (owner deck 17, R-1) through REAL services: a chat whose writer lost its own newest lines (its store was put back older while its own record kept the truth, and the device
 // that held the lines is away) is carried on as a NEW chat holding every line the device still has; the old chat stays listed, frozen and readable; the missing lines, when they come, land in the OLD chat.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cc } from '../../src/main/mesh/store/fixtures';
@@ -108,6 +109,66 @@ describe('Continue in a new chat', () => {
     expect(await B.svc.startChatOver(CHAT)).toEqual([]);
     expect(await B.svc.leftovers()).toEqual([]);
   }, 300_000);
+});
+
+describe('Continue in a new chat: two asks at the same moment', () => {
+  it('two asks for the same chat at once make exactly one new chat, both get the same answer, and no ask fails', async () => {
+    const { A } = await stuckWriter();
+    // WHY: a double click, or a person asking while the start-up is still finishing an earlier begun copy, runs two asks in one process at once. Each used to sweep away the other's half-written
+    // temporary file (rename then failed with ENOENT) or, with no journal yet, each made its own new chat.
+    const [r1, r2] = await Promise.all([A.svc.continueInNewChat(CHAT), A.svc.continueInNewChat(CHAT)]);
+    expect(r1.outcome).toBe('started'); expect(r2.outcome).toBe('started');
+    if (r1.outcome !== 'started' || r2.outcome !== 'started') return;
+    expect(r2.newChat).toBe(r1.newChat);
+    const dir = path.dirname(fileOf(A));
+    expect(fs.readdirSync(dir).filter((n) => n.endsWith('.jsonl') && n !== `${SESSION}.jsonl`), 'one new chat file').toHaveLength(1);
+    expect(fs.readdirSync(dir).filter((n) => !n.endsWith('.jsonl')), 'no stray temporary file').toEqual([]);
+    expect(A.svc.continuedChats()).toEqual([{ chat: CHAT, newChat: r1.newChat }]);
+  }, 300_000);
+});
+
+describe('Continue in a new chat: a begun copy found at start while the person asks too', () => {
+  it('the start-up finishing it and the person asking at the same moment make one whole new chat; neither fails', async () => {
+    const { A } = await stuckWriter();
+    await W.stop('A');
+    const { createHash } = await import('node:crypto');
+    const dir = path.join(W.dirs.A, 'mesh', 'new-chat'); fs.mkdirSync(dir, { recursive: true });
+    const bytes = fs.readFileSync(fileOf(A)); const n = bytes.toString().split('\n').length - 1;
+    const id = '9f9f9f9f-0000-4000-8000-000000000002';
+    const dest = path.join(path.dirname(fileOf(A)), `${id}.jsonl`);
+    const j = { v: 1, old: CHAT, newChat: `claude-code:${id}`, source: 'file', lines: n, bytes: bytes.length, sourceFile: fileOf(A), stage: 'begun', dest };
+    fs.writeFileSync(path.join(dir, `${createHash('sha256').update(CHAT).digest('hex').slice(0, 40)}.json`), JSON.stringify(j));
+    const A2 = await W.boot('A');                       // start() begins finishing the copy in the background ...
+    const r = await A2.svc.continueInNewChat(CHAT);     // ... and the person asks while it runs
+    expect(r).toMatchObject({ outcome: 'started', newChat: `claude-code:${id}` });
+    await W.quiet();
+    expect(fs.readFileSync(dest).equals(asNew(id))).toBe(true);
+    expect(fs.readdirSync(path.dirname(dest)).filter((x) => !x.endsWith('.jsonl')), 'no stray temporary file').toEqual([]);
+    expect(W.logs.filter((l) => /fail|ENOENT/i.test(l)), 'no failure reported').toEqual([]);
+  }, 300_000);
+});
+
+import { continueInNewChat as continueDirect } from '../../src/main/mesh/new-chat';
+describe('Continue in a new chat: a begun copy asked for twice at once (the code alone, no service)', () => {
+  it('both asks finish the one copy: one whole file, no temporary file left, neither ask throws', async () => {
+    const { createHash } = await import('node:crypto');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'newchat-direct-')); const proj = path.join(root, 'projects', 'p'); fs.mkdirSync(proj, { recursive: true });
+    try {
+      const src = path.join(proj, `${SESSION}.jsonl`); const bytes = cat([...done(1), ...done(2)]); fs.writeFileSync(src, bytes);
+      const id = '9f9f9f9f-0000-4000-8000-000000000003'; const dest = path.join(proj, `${id}.jsonl`); const dir = path.join(root, 'new-chat'); fs.mkdirSync(dir);
+      const j = { v: 1, old: CHAT, newChat: `claude-code:${id}`, source: 'file', lines: 6, bytes: bytes.length, sourceFile: src, stage: 'begun', dest };
+      fs.writeFileSync(path.join(dir, `${createHash('sha256').update(CHAT).digest('hex').slice(0, 40)}.json`), JSON.stringify(j));
+      // WHY the gate: the real-file steps of two simultaneous asks happen to interleave harmlessly; the harmful order (seen once in a full run) is the second ask sweeping the folder AFTER the first has made
+      // its temporary file. The second sweep is held until the first ask's temporary file exists, which forces that order every time.
+      let made!: () => void; const tempMade = new Promise<void>((r) => { made = r; }); let sweeps = 0;
+      const gated = { ...realFs, readdir: async (p: string) => { if (p === proj && ++sweeps === 2) await tempMade; return realFs.readdir(p); }, open: async (p: string, o: Parameters<typeof realFs.open>[1]) => { const f = await realFs.open(p, o); if (p.includes('.tmp-')) made(); return f; } };
+      const d = { fs: gated, dir, self: Buffer.alloc(32), roots: [{ runtime: 'claude-code' as const, dir: path.join(root, 'projects') }], rep: {} as never, store: {} as never, feedPath: () => src };
+      const [a, b] = await Promise.all([continueDirect(d, CHAT), continueDirect(d, CHAT)]);
+      expect(a).toMatchObject({ outcome: 'started', newChat: `claude-code:${id}` }); expect(b).toEqual(a);
+      expect(fs.readFileSync(dest).equals(asNew(id))).toBe(true);
+      expect(fs.readdirSync(proj).filter((x) => !x.endsWith('.jsonl'))).toEqual([]);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
 });
 
 describe('Continue in a new chat: a line that cannot be copied changes nothing', () => {

@@ -112,7 +112,18 @@ async function carryOut(d: NewChatDeps, j: Journal): Promise<void> {
   await writeFileAtomic(d.fs, journalPath(d, j.old), Buffer.from(JSON.stringify({ ...j, stage: 'placed' })));
 }
 
-export async function continueInNewChat(d: NewChatDeps, chat: string): Promise<NewChatResult> {
+// WHY one run per chat at a time (in this process): the start-up finishing a begun copy and the person's button (or a double click) both call this. Two runs at once either each made their own new
+// chat (no journal yet) or swept away each other's half-written temporary file so the rename failed with ENOENT (a kill-and-restart test saw exactly that once). A second ask joins the run in progress
+// and gets its answer; asking again AFTER it finished works as before (the journal makes it the same chat). Keyed by the journal's path, so two different devices' folders never wait on each other.
+const running = new Map<string, Promise<NewChatResult>>();
+export function continueInNewChat(d: NewChatDeps, chat: string): Promise<NewChatResult> {
+  const key = journalPath(d, chat);
+  const mine = running.get(key); if (mine) return mine;
+  const run = continueInNewChatOnce(d, chat).finally(() => { running.delete(key); });
+  running.set(key, run);
+  return run;
+}
+async function continueInNewChatOnce(d: NewChatDeps, chat: string): Promise<NewChatResult> {
   const parts = splitChatId(chat); if (!parts) return { outcome: 'refused', why: 'bad-chat-id' };
   // asked again (or finished after a kill): the one new chat is the same one
   const have = await d.fs.readFile(journalPath(d, chat));

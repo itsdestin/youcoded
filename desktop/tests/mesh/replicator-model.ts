@@ -128,7 +128,7 @@ export async function runSeed(seed: number, steps = 22): Promise<SeedReport> {
       out[n] = per;
     }
     out.events = world.events.map((e) => `v${e.v} r${e.r % 1_000_000} ${e.e}`);
-    const dir = process.env.MESH_REPLICATOR_DUMP_DIR ?? nodePath.join(os.tmpdir(), 'rep-fuzz-dumps'); fs.mkdirSync(dir, { recursive: true }); const file = nodePath.join(dir, `seed-${seed}.json`);
+    const dir = process.env.MESH_REPLICATOR_DUMP_DIR ?? nodePath.join(os.tmpdir(), `rep-fuzz-dumps-${process.pid}`)   /* WHY the process id: a fixed folder is shared by every concurrent copy of the suite (mkdtemp is not used: the temp cleanup would delete the dumps of a failed run) */; fs.mkdirSync(dir, { recursive: true }); const file = nodePath.join(dir, `seed-${seed}.json`);
     fs.writeFileSync(file, JSON.stringify(out, null, 1));
     return ` DUMP ${file}`;
   };
