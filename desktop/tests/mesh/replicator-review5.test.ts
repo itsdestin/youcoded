@@ -132,7 +132,9 @@ describe('a stale fault and a writer that is briefly behind', () => {
     claim(); await world.elapse(5_000, 1_000, true);
     expect((await world.devs.B.rep.status(V)).reason ?? '', 'still faulted after the first, unhelpful answer').toMatch(/writer-two-histories/);
     await world.elapse(60_000, 5_000, true);                        // the writer says nothing more: the copy itself looks again after half a minute
-    expect((await world.devs.B.rep.status(V)).reason ?? '').not.toMatch(/writer-two-histories/);
+    // WHY the message carries state (this test failed once in a full run and could not be explained afterwards): the copy's own status and counters, how many asks the scripted writer saw, and what the world counted as work still running
+    const st = await world.devs.B.rep.status(V);
+    expect(st.reason ?? '', `B status ${JSON.stringify({ state: st.state, reason: st.reason })}; asks the writer saw: ${asks}; B counters ${JSON.stringify(world.devs.B.rep.counters())}; outstanding work ${JSON.stringify(world.outstanding())}`).not.toMatch(/writer-two-histories/);
     expect(await textOf(world, 'B', V)).toEqual(keep);
   }, 300_000);
 });

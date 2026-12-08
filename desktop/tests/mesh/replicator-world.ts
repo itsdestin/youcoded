@@ -20,6 +20,7 @@ import { Replicator } from '../../src/main/mesh/replicator';
 import { incarnationId } from '../../src/main/mesh/replicator/idmap';
 import type { Clock } from '../../src/main/mesh/replicator';
 import { tmp } from './helpers';
+import { countingFs, fileSystemInFlight, fileSystemQuiet } from './fs-inflight';
 
 export const CHAT = 'synthetic:chat-1';
 export const wireId = (n: number | string): Buffer => createHash('sha256').update(`replicator-test-version-${n}`).digest();
@@ -54,7 +55,7 @@ export class VirtualClock implements Clock {
 }
 
 export interface WDev { name: string; id: DeviceIdentity; dir: string; carrier: MemoryCarrier; link: Link; store: ChatStore; rep: Replicator; roster: RosterStore }
-export interface WorldOptions { /** A random real delay of up to this many ms before every relay call and live delivery (default: the MESH_WORLD_JITTER_MS environment value, else none): work then takes real time, as it does on a loaded machine. */ jitterMs?: number; /** `false`: an UNLIMITED relay (a test that needs one says why). Default: the relay's own per-connection rules (more than 300 messages in 10 s closes the connection, more than 100 holds in 10 s is refused), in virtual time (review 8). */ relay?: false; serveQueueLimits?: { total?: number; perPeer?: number; ttlMs?: number; bytesPerWindow?: number }; writerBytesBudget?: number; scrubEveryMs?: number; stepLimitMs?: number; fsFor?: (name: string) => Fs | undefined; storeOpts?: StoreOptions; discoveryMs?: number; stallMs?: number; autoStart?: boolean; /** true: the product's directory (root ids must be derived from the writer); default false: ids may be arbitrary (older tests) */ bound?: boolean }
+export interface WorldOptions { /** Wait for file-system calls when judging the world quiet. Default: yes for worlds of up to four devices, no for larger ones (measured: waiting made a sixteen-device reconnect test and a six-device flood test two to four times slower, and a full run of the mesh tests then took hours; see fs-inflight.ts). */ fsWait?: boolean; /** A random real delay of up to this many ms before every relay call and live delivery (default: the MESH_WORLD_JITTER_MS environment value, else none): work then takes real time, as it does on a loaded machine. */ jitterMs?: number; /** `false`: an UNLIMITED relay (a test that needs one says why). Default: the relay's own per-connection rules (more than 300 messages in 10 s closes the connection, more than 100 holds in 10 s is refused), in virtual time (review 8). */ relay?: false; serveQueueLimits?: { total?: number; perPeer?: number; ttlMs?: number; bytesPerWindow?: number }; writerBytesBudget?: number; scrubEveryMs?: number; stepLimitMs?: number; fsFor?: (name: string) => Fs | undefined; storeOpts?: StoreOptions; discoveryMs?: number; stallMs?: number; autoStart?: boolean; /** true: the product's directory (root ids must be derived from the writer); default false: ids may be arbitrary (older tests) */ bound?: boolean }
 
 const secret = newSetSecret();
 
@@ -116,7 +117,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
       }
       for (const k of ['pass', 'hold', 'fetchAfter', 'received', 'ring', 'setOnline']) { const f = c[k].bind(carrier); c[k] = (...a: unknown[]): unknown => { log(`${n}.${k}${k === 'pass' || k === 'hold' ? ' ' + String(a[0]).slice(0, 12) + ' ' + String(a[1]).slice(0, 8) : k === 'setOnline' ? ' ' + String(a[0]) : ''}`); return f(...a); }; }
     }
-    const fsx = storeFs ?? o.fsFor?.(n);
+    const fsx = countingFs(storeFs ?? o.fsFor?.(n) ?? realFs);   // (counted so `settle` can tell file work is still running)
     const store = await ChatStore.open(path.join(dirs[n], 'store'), { ...o.storeOpts, ...(fsx ? { fs: fsx } : {}), proofVerifier: () => true });
     let rep: Replicator | null = null;
     const link = new Link({
@@ -147,11 +148,12 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
   }
   for (const n of names) devs[n] = await make(n);
 
-  // WHAT counts as outstanding work: a file-system request (the process lists those itself), a live frame handed to the relay and not yet delivered (`hub.inflight`), a jittered relay call, and an immediate (the product's repair
+  // WHAT counts as outstanding work: a file-system request (counted through the wrapped file door in fs-inflight.ts: the process does NOT list fs.promises requests itself, which let a step run over unfinished file writes), a live frame handed to the relay and not yet delivered (`hub.inflight`), a jittered relay call, and an immediate (the product's repair
   // and scrub loops yield with one, a slice per turn). NOT counted: a CloseReq (it stays outstanding for ever on the test runner's own pipes) and real timers of any age. A real timer is not "work in flight": the product's step
   // ceiling is a long real timer by design, its failure-path retries (two real seconds) are things a virtual-time world cannot wait for, and the world's own deliveries are counted exactly through `hub.inflight`. (An earlier
   // version counted a "young" real timer and made every `settle` wait a quarter of a second whenever a long timer existed: the RECEIVING crash sweep went from about a minute to eight.)
-  const livePending = (): string[] => [...process.getActiveResourcesInfo().filter((k) => !/Wrap$/.test(k) && k !== 'CloseReq' && k !== 'Timeout'), ...Array(hub.inflight + jitterInflight.n).fill('delivery')];
+  const waitFs = o.fsWait ?? names.length <= 4;
+  const livePending = (): string[] => [...process.getActiveResourcesInfo().filter((k) => !/Wrap$/.test(k) && k !== 'CloseReq' && k !== 'Timeout'), ...Array(hub.inflight + jitterInflight.n).fill('delivery'), ...Array(waitFs ? fileSystemInFlight() : 0).fill('fs-request')];
   clock.drain = async (): Promise<void> => {
     const turn = (): Promise<void> => new Promise((r) => setImmediate(r));
     await turn(); await turn();
@@ -170,6 +172,8 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
   };
   const world = {
     hub, clock, devs, ids, setId, dirs, names, secret, events, log, linkEvents,
+    /** What the world counts as work still running right now (for a failing test's message). */
+    outstanding: (): string[] => livePending(),
     /** The most live frames one device passed at a single instant of the virtual clock so far. */
     /** What the modelled relay did to each device: connections closed (more than 300 messages in 10 s) and holds refused (more than 100 in 10 s). */
     relayStats: (): Record<string, { closes: number; overLimit: number }> => Object.fromEntries(names.map((n) => [n, { ...devs[n].carrier.relayStats }])),
@@ -199,9 +203,11 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
         for (const n of names) await devs[n].rep.idle();
         await turn(); await turn();
         { const pn = pending(); if (pn !== lastPend) { lastPend = pn; progressAt = mono(); } }
-        if (pending() > 0) { same = 0; if (process.env.MESH_WORLD_SETTLE_DEBUG && mono() - t0 > 5_000) fs.appendFileSync(process.env.MESH_WORLD_SETTLE_DEBUG, `${mono() - t0} ms waiting; outstanding ${JSON.stringify(livePending())}\n`); await new Promise((r) => setTimeout(r, 2)); continue; }
+        if (pending() > 0) { same = 0; if (process.env.MESH_WORLD_SETTLE_DEBUG && mono() - t0 > 5_000) fs.appendFileSync(process.env.MESH_WORLD_SETTLE_DEBUG, `${mono() - t0} ms waiting; outstanding ${JSON.stringify(livePending())}\n`); await (waitFs && fileSystemInFlight() > 0 ? fileSystemQuiet(2) : new Promise((r) => setTimeout(r, 2))); continue; }
         const now = await snapshot();
         if (now !== last) progressAt = mono();
+        // WHY two turns first: the snapshot reads each copy's status from the store, which is itself file-system work; counted at once it would keep the world from ever being quiet (it was: millions of requests, no end). Its own requests finish within a turn or two.
+        await turn(); await turn();
         if (pending() > 0) { same = 0; continue; }
         same = now === last ? same + 1 : 0; last = now;
         if (same >= need - 1) { if (process.env.MESH_WORLD_SETTLE_TRACE) fs.appendFileSync(`${process.env.MESH_WORLD_SETTLE_TRACE}.${process.pid}`, `v${clock.now()} r${mono() % 1_000_000} quiet after ${mono() - t0} ms; A ${JSON.stringify(devs[names[0]].rep.counters())}\n`); return; }
