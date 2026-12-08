@@ -566,7 +566,7 @@ export class MeshService {
       this.#relay.on('removal-statement', (st: unknown) => { this.bg('note that this device was removed (checked against the keys it already trusts)', this.takeRemovalStatement(st)); });
       // A removed device learns it here: nothing more is sent, and the screen (later) says so.
       // WHY the link is stopped too: its queued frames would otherwise wait forever for a connection that will never return.
-      this.#relay.on('removed', () => { this.#removed = true; this.#link?.stop(); this.o.log('removed-from-set'); });
+      this.#relay.on('removed', () => { this.#removed = true; this.#link?.stop(); this.o.log('removed-from-set'); this.o.onRosterChange?.(); /* WHY: this device's own screens (the Settings "Devices" row, the chip, the Resume list) still said it was paired until the app was reopened */ });
       this.#relay.on('doorbell', () => { this.#doorbells++; });
       // WHY kick on "on": frames kept while the relay was off are offered again at once, not at the next slow retry.
       this.#relay.on('holding-changed', (m: { on: boolean }) => { this.o.log('relay-holding', { on: m.on }); if (m.on) this.#link?.kick(); });
@@ -1966,6 +1966,7 @@ export class MeshService {
       // WHY: the device may have started leaving while that save was in flight; the cleanup of the leave may already have passed this file, so take it away again (it belongs to the identity being dropped)
       if (this.#switching) await fs.promises.rm(path.join(this.dir, 'removal.json'), { force: true });
       this.o.log('removed-statement-verified');
+      this.o.onRosterChange?.(); // WHY: tell the open windows (see the relay 'removed' event above)
     } catch (cause) { reportFailure({ what: 'check the statement that this device was removed (it is not believed)', cause, where: 'mesh.service' }); }
   }
   /** The device was refused by the relay while its own list shows it: connect again at once and wait a moment for the statement of its removal (used when a person tries to join another set). */

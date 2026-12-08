@@ -16,6 +16,11 @@ describe('windows follow mesh changes', () => {
     expect(read('renderer/components/mesh/WatchChat.tsx')).toMatch(/onNoticesChanged\?\.\(ask\)/);
     expect(read('renderer/components/mesh/DevicesFlow.tsx')).toMatch(/onNoticesChanged\?\.\(\(\) => \{ void refresh\(\); \}\)/);
   });
+  it('a device told it was removed pokes its own windows too, so its Devices row stops saying it is paired', () => {
+    const src = read('main/mesh/service.ts');
+    expect(src).toMatch(/log\('removed-from-set'\); this\.o\.onRosterChange\?\.\(\)/);
+    expect(src).toMatch(/log\('removed-statement-verified'\);\s*\n\s*this\.o\.onRosterChange\?\.\(\)/);
+  });
   it('the service says when a chat\'s host may have changed', () => {
     expect(read('main/mesh/service.ts')).toMatch(/this\.o\.onChatsChange\?\.\(\);\s*\n\s*const dec = await hc\.decision/);
   });
