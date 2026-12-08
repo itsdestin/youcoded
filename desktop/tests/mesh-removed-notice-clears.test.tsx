@@ -37,4 +37,32 @@ describe('the removed-device notice', () => {
     poke(); await flush();
     expect(getFloatingNotices().needsYou).toHaveLength(1);
   });
+  it('a device-list change that arrives while a check is still running is not lost: the notice still closes', async () => {
+    let release: () => void = () => {};
+    (window as any).claude.mesh.state = () => new Promise((r) => { release = () => r({ inSet }); });
+    render(<DeviceNotices />); await flush();                  // first pass is waiting for the answer to "is this device in a set?"
+    inSet = true; poke(); release(); await flush();             // the device joins, and the poke lands mid-pass
+    release(); await flush();
+    expect(getFloatingNotices().needsYou).toEqual([]);
+  });
+  it('a host with no state call does not throw: the notice just stays, and later notices are still shown', async () => {
+    const acked: string[][] = [];
+    (window as any).claude.mesh.ackNotices = async (k: string[]) => { acked.push(k); return { ok: true }; };
+    delete (window as any).claude.mesh.state;
+    render(<DeviceNotices />); await flush();
+    pending = [{ keys: ['added:x'], kind: 'added', names: ['Laptop'], by: 'Phone' }];
+    poke(); await flush();
+    expect(getFloatingNotices().needsYou).toHaveLength(1);   // the removed notice stays
+    expect(acked).toContainEqual(['added:x']);                // and the new notice was still handled
+  });
+  it('a failing state call does not stop the notice from being shown, and a later poke can still close it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    (window as any).claude.mesh.state = async () => { throw new Error('no answer'); };
+    render(<DeviceNotices />); await flush();
+    expect(getFloatingNotices().needsYou).toHaveLength(1);
+    (window as any).claude.mesh.state = async () => ({ inSet: true });
+    poke(); await flush();
+    expect(getFloatingNotices().needsYou).toEqual([]);
+    warn.mockRestore();
+  });
 });

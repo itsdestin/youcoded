@@ -36,7 +36,13 @@ export default function DeviceNotices() {
             else announce(n.kind === 'added' ? W.noticeAdded(n.names, n.by) : W.noticeRemoved(n.names, n.by), { untilClosed: true });
             await mesh.ackNotices(n.keys);
           }
-          if (removedNotice && (await mesh.state?.())?.inSet) { closeNeedsYou(removedNotice); removedNotice = 0; }
+          // WHY its own guard (review fix): this runs on every poke (a device added or removed), and a host with no `state` call, or one whose answer fails, must neither throw nor stop the
+          // notices above from being shown; the notice simply stays until the next poke can tell.
+          if (removedNotice) {
+            let inSet = false;
+            try { inSet = !!(await mesh.state?.())?.inSet; } catch (cause) { console.warn("[mesh] couldn't tell whether this device is in a set:", cause instanceof Error ? cause.message : cause); }
+            if (inSet) { closeNeedsYou(removedNotice); removedNotice = 0; }
+          }
         } while (again && alive);
       } catch (cause) {
         // Not shown now is not lost: the engine lists it again at the next check (the next change or the next start).
