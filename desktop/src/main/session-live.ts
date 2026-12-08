@@ -149,7 +149,7 @@ export class SessionLiveFacts {
     const next = nextPermissionMode(known as PermissionMode | 'unknown', { ...opts, canAuto: opts.canAuto || known === 'auto' });
     if (next !== 'normal' || known === 'normal') return;
     this.deps.publish(sessionId, IPC.SESSION_PERMISSION_MODE, { sessionId, mode: next });
-    try { this.deps.onModeRead?.(sessionId, next); } catch { /* bookkeeping only */ }
+    try { this.deps.onModeRead?.(sessionId, next); } catch { /* benign: bookkeeping only, the mode was already published above */ }
   }
 
   /**

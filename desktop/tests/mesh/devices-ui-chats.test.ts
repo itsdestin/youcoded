@@ -14,14 +14,14 @@ const row = (over: Partial<ChatRow> = {}): ChatRow => ({
   versions: [{ version: 'v-phone', writer: PHONE, writerName: 'Phone', mine: false, lines: 10, conversationLines: 10, replyEnds: 1, state: 'in-sync', behindBy: 0, waiting: 0, stored: 'here', bytes: 100, heldBy: [PHONE] }],
   state: 'ok', lines: 10, deleted: false, logicalVersions: [], notices: [], ...over,
 });
-function fake(o: { devices?: string[]; online?: string[]; chats?: ChatRow[]; takeOver?: () => Promise<string>; hostStatus?: unknown; inSet?: boolean; removed?: boolean } = {}) {
+function fake(o: { placedAs?: string; devices?: string[]; online?: string[]; chats?: ChatRow[]; takeOver?: () => Promise<string>; hostStatus?: unknown; inSet?: boolean; removed?: boolean } = {}) {
   const devices = o.devices ?? [SELF, PHONE];
   const watchChat = vi.fn(() => ({ proxy: true }));
   const svc = {
     inSet: () => o.inSet ?? true, removedHere: () => o.removed ?? false,
     roster: { activeDevices: () => devices.map((d) => ({ deviceId: id(d), name: d === SELF ? 'Laptop' : 'Phone' })) },
     devicesOnline: async () => o.online ?? [PHONE], status: () => ({ deviceId: SELF }),
-    chats: async () => o.chats ?? [row()], watchChat,
+    chats: async () => o.chats ?? [row()], watchChat, placedSessionOf: () => o.placedAs ?? null,
     holdForContinue: async () => ({ refused: null, notes: [], held: null }), releaseContinue: () => {}, takeOver: o.takeOver ?? (async () => 'entry'), hostStatus: () => o.hostStatus ?? { outcome: 'placed' },
   };
   return { ui: new MeshDevicesUi(svc as never), watchChat };
@@ -33,6 +33,11 @@ describe('chat facts', () => {
     expect(await fake({ devices: [SELF] }).ui.chatFacts()).toBeNull();
     expect(await fake({ removed: true }).ui.chatFacts()).toBeNull();
     expect(await fake({ inSet: false }).ui.chatFacts()).toBeNull();
+  });
+  it('name this device\'s own file for a chat that was placed beside an older one, and say nothing when the file has the chat\'s own id', async () => {
+    expect(await fake({ placedAs: 'fresh-id' }).ui.chatFacts()).toMatchObject([{ chatId: 'claude-code:c1', placedAs: 'fresh-id' }]);
+    expect((await fake({ placedAs: 'c1' }).ui.chatFacts())![0].placedAs).toBeUndefined();
+    expect((await fake().ui.chatFacts())![0].placedAs).toBeUndefined();
   });
   it('say which device runs each chat and whether it is on', async () => {
     expect(await fake().ui.chatFacts()).toMatchObject([{ chatId: 'claude-code:c1', deviceName: 'Phone', deviceOnline: true }]);
