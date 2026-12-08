@@ -26,6 +26,7 @@ import os from 'os';
 import path from 'path';
 import { IPC } from '../../shared/backend-contract';
 import { tagFlagKey } from '../../shared/tags';
+import { listTagsForHost } from '../conversations/tag-registry-service';
 import { SESSION_FLAG_NAMES, type PastSession, type SessionFlagName, type SessionInfo, type SessionProvider, type TranscriptPageRequest, type TranscriptPageResult } from '../../shared/types';
 import { listPastSessions, loadHistory, SAFE_ID_RE } from '../session-browser';
 import { readTranscriptMeta } from '../transcript-utils';
@@ -681,7 +682,12 @@ const sessionEntries: MainChannelDef[] = [
           if (v.value && k.startsWith('tag:')) tags.push(k.slice(4));
           else if (v.value && (SESSION_FLAG_NAMES as string[]).includes(k)) reserved[k] = true;
         }
-        return { tags, note: rec.note || '', supported: true, flags: reserved };
+        // WHY: carry each applied tag's name and colour with the answer. A device that only WATCHES this chat
+        // has a different tag list (tags are per device), so without these it knew the ids and drew nothing.
+        // Read failure here just omits them (ids still answer); it never turns the whole read into a failure.
+        const all = await listTagsForHost();
+        const tagDefs = Array.isArray(all) ? all.filter((t) => tags.includes(t.id)) : undefined;
+        return { tags, note: rec.note || '', supported: true, flags: reserved, ...(tagDefs ? { tagDefs } : {}) };
       } catch (e) { return { tags: [], note: '', supported: true, unreadable: e instanceof Error && e.message ? e.message : "the conversation's record could not be read" }; }
     },
   }),

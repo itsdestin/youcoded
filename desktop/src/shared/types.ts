@@ -1485,6 +1485,10 @@ export interface SessionMetaResult {
    *  2026-07-31 so the in-session tag chip can offer Priority the same way the
    *  Resume Browser does — as a built-in tag rather than a separate control. */
   flags?: Partial<Record<SessionFlagName, boolean>>;
+  /** The name / colour of each applied tag, as the device that answered knows them.
+   *  WHY (Mesh): a device only WATCHING a chat has its own tag list, which does not hold the
+   *  other device's tags, so the ids alone drew no chips. OPTIONAL: older hosts omit it. */
+  tagDefs?: import('./tags').TagRecord[];
   /** OPTIONAL on purpose: any remote peer running an older build answers get-meta
    *  without this field. Callers must treat a MISSING value as supported — only an
    *  explicit `false` disables the UI. */
