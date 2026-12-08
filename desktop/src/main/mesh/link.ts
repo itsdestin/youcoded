@@ -208,6 +208,8 @@ export class Link {
   #holdCounter = 0;
   #blockWake = false;
   #flushing = false;
+  #retryTries = 0;       // consecutive carrier failures (grows the wait, reset by any success)
+  #retryWaiting = false; // one retry timer at a time, however many failures pile up
   #stopped = false;
   constructor(o: LinkOptions) {
     this.#o = o;
@@ -284,7 +286,7 @@ export class Link {
       return this.#o.carrier.pass(a.group, a.to ? a.to.toString('hex') : 'all', wire);
     } catch (e) {
       // not retryable and not worth a crash: no usable secret yet, or the body could not be sealed. Said by name, never with the body.
-      this.log('send-live-dropped', { reason: e instanceof MeshCryptoError ? e.code : e instanceof NoSecretYet ? 'no-secret' : 'error' });
+      this.log('send-live-dropped', { reason: e instanceof MeshCryptoError ? e.code : e instanceof NoSecretYet ? 'no-secret' : 'error', err: String((e as Error)?.message ?? e).slice(0, 80) });
       return false;
     }
   }
@@ -398,6 +400,7 @@ export class Link {
           if (metered && !this.budget.tryHold()) { this.later(() => { void this.flush(); }, this.budget.retryInMs(true)); return; }
           const r = await this.#o.carrier.hold(head.group, this.sessionHex, (head.holdN ??= ++this.#holdCounter), head.sealed.wire, head.line === true);
           if (r === 'stored') { if (metered) this.budget.spend(); this.#o.carrier.ring(head.group); }
+          this.#retryTries = 0;
           done(); this.#blocked.delete(outKey(head));
           head.resolve({ counter: head.sealed.counter });
         } catch (e) {
@@ -417,11 +420,13 @@ export class Link {
             this.log('relay-off');
             continue;
           }
-          this.log('send-retry'); // carrier trouble (offline, timeout): keep the same sealed bytes and try again
+          this.#retryTries++;
+          this.log('send-retry', { err: String((e as Error)?.message ?? e).slice(0, 80), tries: this.#retryTries }); // carrier trouble (offline, timeout): keep the same sealed bytes and try again
           // A reconnect also triggers a flush; the timer covers a hiccup on a connection that stays up.
           // WHY `later` (the injected timer) and not a bare setTimeout (a test world on a virtual clock saw the length of its catch-up depend on how fast the machine was): in the app `later` IS a real unref'd setTimeout, so
           // nothing changes there; under a virtual clock this wait now counts in virtual time like every other wait of the link, instead of leaking real milliseconds into it.
-          this.later(() => { void this.flush(); }, 2000);
+          // WHY a growing wait (2 s, 4 s ... 60 s) and a single timer: with a failure that never goes away (the real app once failed every seal) this retried several times a second forever, filling the log and burning battery.
+          if (!this.#retryWaiting) { this.#retryWaiting = true; this.later(() => { this.#retryWaiting = false; void this.flush(); }, Math.min(60_000, 2000 * 2 ** (this.#retryTries - 1))); }
           return;
         }
       }
