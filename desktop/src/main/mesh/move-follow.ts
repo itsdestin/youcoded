@@ -87,9 +87,11 @@ export class HandOver {
     this.#d.hold(chat, to);
     let ended = false;
     try {
-      // WHY the log is read again at every try (and at start-up): the chat may have come BACK to this device while the end kept failing; its session is then the right one and must not be ended
+      // WHY the log is read again at every try (and at start-up): the chat may have come BACK to this device while the end kept failing; its session is then the right one and must not be ended.
+      // WHY only when the handed-away memory is ALREADY cleared: this device's own copy of the log can still name it right after a move (the other device's entry has not arrived), which is not "came back".
+      // Only a deliberate take-back (takeOver -> forgetHanded) clears the memory, and the log showing ANOTHER host clears it too (service.ts noteHostRow) - which cannot happen while the log names this device.
       let here = false;
-      try { here = (await this.#d.hostIsHere?.(chat)) ?? false; } catch { this.#d.log?.('handover-host-read-failed'); return false; /* benign: not knowing is not a reason to end a session; the hold stays and the next try looks again */ }
+      try { here = this.#handed.has(chat) ? false : ((await this.#d.hostIsHere?.(chat)) ?? false); } catch { this.#d.log?.('handover-host-read-failed'); return false; /* benign: not knowing is not a reason to end a session; the hold stays and the next try looks again */ }
       if (here) {
         await fs.promises.rm(file(this.#d, chat), { force: true });
         await this.forgetHanded(chat);
@@ -134,6 +136,8 @@ export class HandOver {
   async resume(): Promise<void> {
     let names: string[] = [];
     try { names = await fs.promises.readdir(this.#d.dir); } catch (e) { if ((e as { code?: string }).code !== 'ENOENT') throw e; }
+    // WHY the memory files are read BEFORE any note is finished: `finish` must know the chat was handed away
+    names.sort((x, y) => Number(y.startsWith('handed-')) - Number(x.startsWith('handed-')));
     for (const n of names) {
       if (/^handed-[0-9a-f]{40}\.json$/.test(n)) {
         const raw = await readFileIfExists(path.join(this.#d.dir, n));

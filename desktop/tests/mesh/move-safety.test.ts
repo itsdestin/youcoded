@@ -174,10 +174,30 @@ describe('a retry of a hand-over whose end failed', () => {
     await h.learned(CHAT, B, { record: true });
     expect(st.session).toBe(true);
     hostHere = true;                                           // the chat came back while the end kept failing
+    await h.forgetHanded(CHAT);                                // ...because this device deliberately took it back (takeOver clears the memory)
     tm.q.shift()!.fn();
     await vi.waitFor(() => expect(calls).toContain('release'));
     expect(st.session).toBe(true); expect(st.ended).toBe(0);
     expect(fs.readdirSync(dir).filter((n) => !n.startsWith('handed-'))).toEqual([]);   // the note is gone
+  });
+});
+
+describe('a hand-over while this device\'s own copy of the log still names it', () => {
+  it('ends the session and keeps the memory, because a lagging log is not the chat coming back', async () => {
+    const { a, st } = app(); st.endFails = 1; const tm = timers(); const dir = tmp('handover-'); const calls: string[] = [];
+    const h = new HandOver({ dir, app: () => a, initiated: () => true, hold: () => calls.push('hold'), release: () => calls.push('release'), openWatch: async () => true, setTimeout: tm.setTimeout, hostIsHere: async () => true /* the log has not received the other device's entry */ });
+    await h.learned(CHAT, B, { record: true });
+    tm.q.shift()!.fn();
+    await vi.waitFor(() => expect(calls).toContain('release'));
+    expect(st.session).toBe(false); expect(st.ended).toBe(1); expect(h.handedTo(CHAT)).toBe(B);
+  });
+  it('also ends it at the next start, with the memory file read before the note is finished', async () => {
+    const { a, st } = app(); const dir = tmp('handover-');
+    const first = new HandOver({ dir, app: () => a, initiated: () => true, hold: () => undefined, release: () => undefined, openWatch: async () => true, hostIsHere: async () => true });
+    st.endFails = 1; await first.learned(CHAT, B, { record: true }); first.close();
+    const next = new HandOver({ dir, app: () => a, initiated: () => true, hold: () => undefined, release: () => undefined, openWatch: async () => true, hostIsHere: async () => true });
+    await next.resume();
+    expect(st.session).toBe(false); expect(next.handedTo(CHAT)).toBe(B);
   });
 });
 
