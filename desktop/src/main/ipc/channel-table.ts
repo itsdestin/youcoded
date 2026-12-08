@@ -38,6 +38,7 @@ import { githubChannels } from './github';
 import { sessionChannels } from './session';
 import { queueChannels } from './queue';
 import { promptAnswerChannels } from './prompt-answer';
+import { peerActionChannels } from './peer-actions';
 import { nativeChannels } from './native';
 import { permissionsChannels } from './permissions';
 import { specialistsChannels } from './specialists';
@@ -97,6 +98,7 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...sessionChannels,
   ...queueChannels,
   ...promptAnswerChannels,
+  ...peerActionChannels,
   ...nativeChannels,
   ...permissionsChannels,
   ...specialistsChannels,

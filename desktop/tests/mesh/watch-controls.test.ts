@@ -1,0 +1,202 @@
+// Model, mode, /clear, /compact and skills from a watching device (watching deck W-13: full parity), over real links and the REAL host port.
+// The running device checks every choice against ITS OWN lists, puts in its own session id, and refuses a call for a chat that moved. After a /clear the watching window follows to the NEW conversation.
+import { afterEach, describe, expect, it } from 'vitest';
+import { checkPeerCall, type PeerContext } from '../../src/main/mesh/watch';
+import { makeHostPort } from '../../src/main/mesh/watch/host-port';
+import type { MeshHostApp } from '../../src/main/mesh/watch/app-bridge';
+import { AudienceFills } from '../../src/main/audience-fill';
+import { RemoteChats, bindRemoteChats } from '../../src/main/mesh-remote-chats';
+import { IPC } from '../../src/shared/backend-contract';
+import { settle, watchWorld } from './watch-world';
+
+const V1 = 'chat-1'; const V2 = 'chat-2'; const HOST_SESSION = 'host-session-1';
+const UUID_A = '11111111-2222-4333-8444-555555555555'; const UUID_B = '66666666-7777-4888-9999-aaaaaaaaaaaa';
+afterEach(() => bindRemoteChats(null));
+
+async function world(opts: { provider?: 'claude' | 'native'; reply?: (channel: string, payload: any) => unknown } = {}) {
+  const w = await watchWorld(['host', 'watcher']);
+  const host = w.devs.host; const watcher = w.devs.watcher;
+  host.chat.hosted.set(V1, 'claim-1');
+  const chats: Record<string, string> = { [V1]: 'claude-code:c1', [V2]: 'claude-code:c2' };
+  const live = { chat: 'claude-code:c1' };
+  const calls: Array<{ version: string; channel: string; payload: any; peer: PeerContext }> = [];
+  const models = { provider: opts.provider ?? 'claude', claude: ['haiku', 'sonnet', 'opus'], native: [{ providerId: 'local', modelId: 'llama3.1:8b', label: 'Llama' }], providerLabels: { local: 'Local' }, binding: { providerId: 'local', modelId: 'llama3.1:8b' } };
+  let version = V1;
+  const app: MeshHostApp = {
+    sessionIdForChat: (c) => (c === live.chat ? HOST_SESSION : null), chatIdForSession: () => live.chat, open: async () => ({ ok: true }),
+    call: async (peer, channel, payload: any) => {
+      calls.push({ version, channel, payload, peer });
+      if (channel === 'models:available') return models;
+      if (opts.reply) { const r = opts.reply(channel, payload); if (r !== undefined) return r; }
+      if (channel === 'session:claude-control' && payload.request.kind === 'command' && payload.request.command === 'clear') {
+        // Claude Code starts a new conversation: the app maps the session to it, the old one is no longer run here, and the new one is claimed
+        live.chat = 'claude-code:c2'; host.chat.hosted.delete(V1); host.chat.hosted.set(V2, 'claim-2');
+        return { status: 'accepted', requestId: 'r1' };
+      }
+      return { status: 'accepted', requestId: 'r1' };
+    },
+  };
+  const port = makeHostPort({ app: () => app, chatOfVersion: (v) => chats[v] ?? null, hostEntryOfChat: (c) => { const v = Object.keys(chats).find((k) => chats[k] === c); return v ? host.chat.hosted.get(v) ?? null : null; }, versionOfChat: (c) => Object.keys(chats).find((k) => chats[k] === c) ?? null, followWaitMs: 2000, sleep: async () => { await settle(); } });
+  host.chat.call = (peer, v, channel, payload) => { version = v; return port.call(peer, v, channel, payload); };
+  host.chat.hostEntryOf = (v) => (chats[v] && host.chat.hosted.get(v) && app.sessionIdForChat(chats[v]) ? host.chat.hosted.get(v) ?? null : null);
+  const baseOpen = host.chat.open.bind(host.chat);
+  host.chat.open = async (v: string) => { const o = await baseOpen(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: HOST_SESSION } }; };
+  const sent: Array<{ channel: string; args: unknown[] }> = [];
+  const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel, args) => { sent.push({ channel, args }); }, isLocalSession: () => false, defaultWindowId: () => 7, watchChat: (h, v) => watcher.watching.client.watch(h, v), followFillMs: 400 });
+  bindRemoteChats(rc);
+  const proxy = watcher.watching.client.watch(host.hex, V1);
+  const showing = rc.show(proxy, {}); await settle(); expect((await showing).ok).toBe(true);
+  return { w, host, watcher, rc, calls, models, sent, live };
+}
+
+describe('the closed calls for model, mode and commands (policy)', () => {
+  it('a model command carries a name from the closed list, and nothing else', () => {
+    expect(checkPeerCall('session:claude-control', { kind: 'command', command: 'model', args: 'sonnet' })).toEqual({ ok: true, payload: { kind: 'command', command: 'model', args: 'sonnet' } });
+    expect(checkPeerCall('session:claude-control', { kind: 'command', command: 'model', args: 'rm -rf' })).toEqual({ ok: false, refusal: 'model-not-available' });
+    expect(checkPeerCall('session:claude-control', { kind: 'command', command: 'model' })).toMatchObject({ ok: false });
+    expect(checkPeerCall('session:claude-control', { kind: 'command', command: 'clear', args: 'x' })).toMatchObject({ ok: false });
+    expect(checkPeerCall('session:claude-control', { kind: 'command', command: 'clear' })).toMatchObject({ ok: true });
+    expect(checkPeerCall('session:claude-control', { kind: 'command', command: 'compact', args: 'focus on tests' })).toMatchObject({ ok: true });
+    expect(checkPeerCall('session:claude-control', { kind: 'command', command: 'model', args: 'sonnet', sessionId: 'victim' })).toMatchObject({ ok: false });
+  });
+  it('the queue\'s /clear is allowed now; mode is an enum or one cycle step, never keys', () => {
+    expect(checkPeerCall('session:queue-action', { action: { kind: 'clear' } })).toMatchObject({ ok: true });
+    expect(checkPeerCall('native:set-permission-mode', { mode: 'full-auto' })).toMatchObject({ ok: true });
+    expect(checkPeerCall('native:set-permission-mode', { mode: '\u001b[Z' })).toMatchObject({ ok: false });
+    expect(checkPeerCall('mode:cycle', {})).toMatchObject({ ok: true });
+    expect(checkPeerCall('mode:cycle', { keys: '\u001b[Z' })).toMatchObject({ ok: false });
+    expect(checkPeerCall('native:switch-model', { binding: { providerId: 'p', modelId: 'm' }, extra: 1 })).toMatchObject({ ok: false });
+    expect(checkPeerCall('native:invoke-skill', { skill: 'review', args: 'x' })).toMatchObject({ ok: true });
+    expect(checkPeerCall('native:invoke-skill', { skill: 'review', sessionId: 'victim' })).toMatchObject({ ok: false });
+  });
+});
+
+describe('switching the model of a chat another device runs', () => {
+  it('a Claude Code chat: a model the running device has is switched, with ITS session id', async () => {
+    const x = await world();
+    const r = await x.rc.control(HOST_SESSION, { kind: 'command', command: 'model', args: 'sonnet' });
+    expect(r).toMatchObject({ status: 'accepted' });
+    const c = x.calls.find((c) => c.channel === 'session:claude-control')!;
+    expect(c.payload).toEqual({ sessionId: HOST_SESSION, request: { kind: 'command', command: 'model', args: 'sonnet' } });
+  });
+  it('a name the running device does not offer is refused loudly and nothing reaches Claude Code', async () => {
+    const x = await world();
+    const r = await x.rc.control(HOST_SESSION, { kind: 'command', command: 'model', args: 'fable' });
+    expect(r).toMatchObject({ status: 'rejected', notSent: { reason: 'model-not-available' } });
+    expect(x.calls.filter((c) => c.channel === 'session:claude-control')).toEqual([]);
+  });
+  it('an assistant chat: the model must be in the RUNNING device\'s own list, and the picker reads that list from it', async () => {
+    const x = await world({ provider: 'native' });
+    const list = await x.rc.call(HOST_SESSION, 'models:available', {});
+    expect(list).toMatchObject({ ok: true, result: { native: [{ providerId: 'local', modelId: 'llama3.1:8b' }], binding: { providerId: 'local', modelId: 'llama3.1:8b' } } });
+    expect((await x.rc.hostCall(HOST_SESSION, 'native:switch-model', { binding: { providerId: 'local', modelId: 'llama3.1:8b' } })).ok).toBe(true);
+    const bad = await x.rc.hostCall(HOST_SESSION, 'native:switch-model', { binding: { providerId: 'cloud', modelId: 'gpt-x' } });
+    expect(bad).toEqual({ ok: false, reason: 'model-not-available' });
+    expect(x.calls.filter((c) => c.channel === 'native:switch-model')).toHaveLength(1);
+  });
+  it('a chat that moved off the running device is refused for a model change too', async () => {
+    const x = await world();
+    x.host.chat.hosted.delete(V1); x.live.chat = 'claude-code:other';
+    const r = await x.rc.control(HOST_SESSION, { kind: 'command', command: 'model', args: 'sonnet' });
+    expect(r).toMatchObject({ status: 'rejected', notSent: { reason: 'host-changed' } });
+    expect(x.calls.filter((c) => c.channel === 'session:claude-control')).toEqual([]);
+  });
+});
+
+describe('the mode of a chat another device runs', () => {
+  it('the assistant\'s own three modes are set by the running device; anything else never gets that far', async () => {
+    const x = await world({ provider: 'native', reply: (ch, p) => (ch === 'native:set-permission-mode' ? p.mode : undefined) });
+    expect(await x.rc.hostCall(HOST_SESSION, 'native:set-permission-mode', { mode: 'full-auto' })).toEqual({ ok: true, result: 'full-auto' });
+    expect(await x.rc.hostCall(HOST_SESSION, 'native:set-permission-mode', { mode: 'yolo' })).toEqual({ ok: false, reason: 'bad-request' });
+  });
+  it('a Claude Code chat takes one step of the cycle, made by the running device (the window never sends keys)', async () => {
+    const x = await world({ reply: (ch) => (ch === 'mode:cycle' ? { status: 'done' } : undefined) });
+    expect(await x.rc.call(HOST_SESSION, 'mode:cycle', {})).toEqual({ ok: true, result: { status: 'done' } });
+    expect(x.calls.find((c) => c.channel === 'mode:cycle')!.payload).toEqual({ sessionId: HOST_SESSION });
+    // only the named calls go through the window's door
+    expect(await x.rc.call(HOST_SESSION, 'session:input', { text: '\u001b[Z' })).toEqual({ ok: false, reason: 'not-a-call' });
+  });
+});
+
+describe('/clear from a watching window', () => {
+  it('the window moves to the NEW conversation, and a message sent right after lands there, never in the old one and never nowhere', async () => {
+    const x = await world();
+    const r = await x.rc.control(HOST_SESSION, { kind: 'command', command: 'clear' });
+    expect(r).toMatchObject({ status: 'accepted' });
+    expect((r as any).follow).toBeUndefined();                                  // the host's follow note is the window's own business
+    expect(x.rc.stateOf(HOST_SESSION)).toMatchObject({ version: V2, state: 'live' });
+    expect(x.sent.some((s) => s.channel === IPC.SESSION_REFILL)).toBe(true);     // the window redraws from the new conversation
+    const sentText = await x.rc.control(HOST_SESSION, { kind: 'send-text', text: 'hello after clear', sendId: 'after-clear-1' });
+    expect(sentText).toMatchObject({ status: 'accepted' });
+    const text = x.calls.filter((c) => c.channel === 'session:claude-control' && c.payload.request.kind === 'send-text');
+    expect(text).toHaveLength(1);
+    expect(text[0].version).toBe(V2);
+    expect(x.calls.some((c) => c.version === V1 && c.payload?.request?.kind === 'send-text')).toBe(false);
+  });
+  it('a message typed WHILE the window is still moving waits, then lands in the NEW conversation (never the old one, never nowhere)', async () => {
+    const x = await world();
+    let release!: () => void; const gate = new Promise<void>((r) => { release = r; });
+    const open = x.host.chat.open.bind(x.host.chat);
+    x.host.chat.open = async (v: string) => { if (v === V2) await gate; return open(v); };
+    const clearing = x.rc.control(HOST_SESSION, { kind: 'command', command: 'clear' });
+    await settle(); await settle();
+    const early = x.rc.control(HOST_SESSION, { kind: 'send-text', text: 'typed during the move', sendId: 'early-1' });
+    await settle();
+    expect(x.calls.some((c) => c.payload?.request?.kind === 'send-text')).toBe(false);   // held back, not sent anywhere yet
+    release();
+    expect(await clearing).toMatchObject({ status: 'accepted' });
+    expect(await early).toMatchObject({ status: 'accepted' });
+    expect(x.calls.filter((c) => c.payload?.request?.kind === 'send-text').map((c) => [c.version, c.payload.request.text])).toEqual([[V2, 'typed during the move']]);
+  });
+  it('if the window cannot move, a message waiting behind it is refused loudly by the old conversation (text kept), not delivered anywhere else', async () => {
+    const x = await world();
+    const open = x.host.chat.open.bind(x.host.chat);
+    x.host.chat.open = async (v: string) => { if (v === V2) await new Promise<void>(() => undefined); return open(v); };
+    const clearing = x.rc.control(HOST_SESSION, { kind: 'command', command: 'clear' });
+    await settle(); await settle();
+    const early = x.rc.control(HOST_SESSION, { kind: 'send-text', text: 'typed during the move', sendId: 'early-2' });
+    expect(await clearing).toMatchObject({ status: 'unknown' });
+    expect(await early).toMatchObject({ status: 'rejected', notSent: { reason: 'host-changed', keepText: true } });
+    expect(x.calls.some((c) => c.payload?.request?.kind === 'send-text')).toBe(false);
+  });
+  it('the queue\'s /clear (the one the chat view uses) follows the same way', async () => {
+    const hold: { x?: Awaited<ReturnType<typeof world>> } = {};
+    const x = await world({ reply: (ch, p) => {
+      if (ch !== 'session:queue-action' || p.action.kind !== 'clear') return undefined;
+      // the same thing that happens on the running device: a new conversation, the old one no longer run here
+      hold.x!.live.chat = 'claude-code:c2'; hold.x!.host.chat.hosted.delete(V1); hold.x!.host.chat.hosted.set(V2, 'claim-2');
+      return { status: 'done' };
+    } });
+    hold.x = x;
+    const r = await x.rc.queueAction(HOST_SESSION, { kind: 'clear' });
+    expect(r).toMatchObject({ status: 'done' });
+    expect(x.rc.stateOf(HOST_SESSION)?.version).toBe(V2);
+    const q = await x.rc.queueAction(HOST_SESSION, { kind: 'enqueue', queueId: UUID_A, payload: { sendEpoch: UUID_B, sendId: 's-new', originalText: 'hi', displayContent: 'hi', attachments: [] } } as never);
+    expect(q).toMatchObject({ status: 'accepted' });
+    expect(x.calls.filter((c) => c.channel === 'session:queue-action' && c.payload.action.kind === 'enqueue').map((c) => c.version)).toEqual([V2]);
+  });
+  it('when the new conversation never shows up, the clear is reported as unconfirmed (loud) and the window is not left pretending', async () => {
+    const x = await world();
+    const calls = x.calls;
+    // the host cannot name a new conversation: it never claims one
+    (x.host.chat as any).hosted.set(V1, 'claim-1');
+    const original = x.host.chat.call;
+    x.host.chat.call = async (peer, v, ch, p) => {
+      const out: any = await original(peer, v, ch, p);
+      return ch === 'session:claude-control' && out?.follow !== undefined ? { ...out, follow: null } : out;
+    };
+    const r = await x.rc.control(HOST_SESSION, { kind: 'command', command: 'clear' });
+    expect(r).toMatchObject({ status: 'unknown' });
+    expect(calls.length).toBeGreaterThan(0);
+  });
+});
+
+describe('skills and compact on an assistant chat', () => {
+  it('go to the running device with its own session id', async () => {
+    const x = await world({ provider: 'native', reply: () => ({ ok: true }) });
+    expect(await x.rc.hostCall(HOST_SESSION, 'native:invoke-skill', { skill: 'review', args: 'src' })).toEqual({ ok: true, result: { ok: true } });
+    expect(await x.rc.hostCall(HOST_SESSION, 'native:compact', {})).toEqual({ ok: true, result: { ok: true } });
+    expect(await x.rc.hostCall(HOST_SESSION, 'native:clear', {})).toEqual({ ok: true, result: { ok: true } });
+    expect(x.calls.filter((c) => c.channel.startsWith('native:')).every((c) => c.payload.sessionId === HOST_SESSION)).toBe(true);
+  });
+});

@@ -45,6 +45,7 @@ import { registerDesktopChannels } from './ipc/channel-table';
 import { bindMeshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish } from './mesh/watch/app-bridge';
 import { RemoteChats, bindRemoteChats } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
+import { activeMeshUi } from './mesh/active';
 import { bindSkillsDeps } from './ipc/skills';
 import { bindSyncSpacesDeps } from './ipc/sync-spaces';
 import { bindSessionOps, sessionProviderFor, findTranscriptSlug } from './ipc/session';
@@ -2516,6 +2517,8 @@ export function registerIpcHandlers(
     const remote = new RemoteChats({
       fills: runtime.fills, toWindow: (id, channel, args) => sendToRenderer(webContents.fromId(id), channel, args),
       isLocalSession: (id) => !!sessionManager.getSession(id), defaultWindowId: () => windowRegistry?.getLeaderId() ?? null,
+      // Destin, watching deck W-13: full parity. After /clear the window moves to the chat's new conversation through the same service that opened it.
+      watchChat: (host, version) => { const ui = activeMeshUi(); if (!ui) throw new Error('mesh-off'); return ui.watchChat(host, version); },
     });
     bindRemoteChats(remote);
     bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id) });

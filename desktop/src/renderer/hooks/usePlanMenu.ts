@@ -39,7 +39,7 @@ export function usePlanMenu(sessionId: string, requestId?: string): PlanMenuRead
     if (watched) {
       if (!requestId) return;
       const ask = async () => {
-        const r = await window.claude.mesh?.watchRead?.(sessionId, 'prompt:menu', { requestId }).catch(() => null);
+        const r = await window.claude.mesh?.watchCall?.(sessionId, 'prompt:menu', { requestId }).catch(() => null);
         if (!active) return;
         const next: PlanMenuRead = r && r.ok && r.result && typeof r.result === 'object' ? (r.result as PlanMenuRead) : { status: 'unreadable', reason: 'not-a-menu' } as PlanMenuRead;
         const k = keyOf(next);

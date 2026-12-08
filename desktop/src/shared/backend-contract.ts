@@ -195,6 +195,8 @@ export const IPC = {
   // Destin, watching deck W-13: full parity. Answer a question card / plan menu / AskUserQuestion on the device that RUNS the chat.
   PROMPT_ANSWER: 'prompt:answer',
   PROMPT_MENU: 'prompt:menu',
+  MODELS_AVAILABLE: 'models:available',
+  MODE_CYCLE: 'mode:cycle',
   // Broadcast when session metadata changes (carries a flag + value)
   SESSION_META_CHANGED: 'session:meta-changed',
   // Custom session tags (registry CRUD + application) and per-session notes.
@@ -612,7 +614,7 @@ export const IPC = {
   MESH_CONTINUE_HERE: 'mesh:continue-here',
   MESH_UPLOAD_ATTACHMENT: 'mesh:upload-attachment',
   // Destin, watching deck W-13: full parity. A READ asked of the device running a watched chat (its plan menu, its model list).
-  MESH_WATCH_READ: 'mesh:watch-read',
+  MESH_WATCH_CALL: 'mesh:watch-call',
   /** main -> window: there may be a new "added by" / "removed by" notice to ask for. No payload. */
   MESH_NOTICES_CHANGED: 'mesh:notices-changed',
   // ---- WebSearch providers (Phase 2 Plan B): keyed Tavily/Exa upgrades ----

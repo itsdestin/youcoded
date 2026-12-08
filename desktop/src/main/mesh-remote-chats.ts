@@ -19,7 +19,7 @@ import type { ClaudeControlRequest, ClaudeControlResult } from '../shared/claude
 import type { ConversationQueueAction, ConversationQueueReply } from '../shared/conversation-queue-channel-types';
 import type { NativeSendResult } from '../shared/types';
 import type { SendOutcomesReply } from '../shared/send-outcome-types';
-import { WATCH_READS, type MeshWatchReadResult } from '../shared/mesh-watch-types';
+import { WATCH_CALLS, type MeshWatchCallResult } from '../shared/mesh-watch-types';
 import { PROMPT_REFUSAL_COPY, type PromptAnswerRequest, type PromptAnswerResult, type PromptRefusal } from '../shared/prompt-answer-types';
 import type { AudienceFills } from './audience-fill';
 import type { ProxyState, SessionProxy } from './mesh/watch/proxy';
@@ -45,6 +45,10 @@ export interface RemoteChatsDeps {
   isLocalSession(sessionId: string): boolean;
   /** The window to show a chat in when the caller names none. */
   defaultWindowId(): number | null;
+  /** Destin, watching deck W-13: full parity. Start watching another conversation of the same host (a chat's new conversation after /clear). Absent = the window cannot follow and says so. */
+  watchChat?(hostDevice: string, version: string): SessionProxy;
+  /** How long to wait for the new conversation's first fill (a test shortens it). */
+  followFillMs?: number;
 }
 
 export type ShowResult =
@@ -69,6 +73,8 @@ interface Entry {
   asks: Set<string>;
   /** Sends whose answer never came, by the call id: a late confirmation names the send it belongs to. Bounded. */
   unconfirmed: Map<string, { sendId: string; kind: 'queue' | 'native' | 'control' }>;
+  /** Set while the window moves to the chat's NEW conversation after /clear (Destin, watching deck W-13): every call waits for it, so a message typed right after goes to the new chat. */
+  following: Promise<void> | null;
   off: () => void;
 }
 
@@ -137,7 +143,7 @@ export class RemoteChats {
       id: sessionId, name: o.name ?? 'Chat on another device', cwd: o.cwd ?? '', permissionMode: 'normal' as SessionInfo['permissionMode'], skipPermissions: false,
       status: 'active', createdAt: Date.now(), provider: o.provider ?? 'claude',
     };
-    const e: Entry = { proxy, sessionId, hostDevice: proxy.hostDevice, version: proxy.version, info, latest: filled.reply, since: [], windows: new Set([windowId]), filled: false, asks: new Set(), unconfirmed: new Map(), off: () => undefined };
+    const e: Entry = { proxy, sessionId, hostDevice: proxy.hostDevice, version: proxy.version, info, latest: filled.reply, since: [], windows: new Set([windowId]), filled: false, asks: new Set(), unconfirmed: new Map(), following: null, off: () => undefined };
     this.trackFill(e, filled.reply);
     // The listener that feeds the window from now on. Subscribed AFTER the first fill was captured above (the proxy hands out no push before its fill), in the same tick.
     e.off = proxy.subscribe({
@@ -167,11 +173,15 @@ export class RemoteChats {
   async control(sessionId: string, request: ClaudeControlRequest): Promise<ClaudeControlResult> {
     const e = this.#by.get(sessionId);
     if (!e) return { status: 'rejected', message: 'That conversation is not open on this device.' };
-    if (request.kind === 'command') return { status: 'rejected', message: 'Changing the model or clearing the chat has to be done on the device running it.', notSent: { reason: 'not-for-watchers', keepText: true } };
-    const r = request.kind === 'stop' ? await e.proxy.stopReply() : await e.proxy.sendText(request.text, request.sendId);
+    // Destin, watching deck W-13, 2026-12-07: full parity. /model, /clear and /compact go to the device running the chat as the same closed command its own screen sends. WHY wait for `following`: right after
+    // a /clear this window is still moving to the chat's NEW conversation; a message typed now must land there, never in the old one and never nowhere.
+    if (e.following) await e.following.catch(() => undefined);
+    const live = this.#by.get(sessionId); if (!live) return { status: 'rejected', message: 'That conversation is not open on this device.' };
+    const r = request.kind === 'command' ? await e.proxy.call('session:claude-control', request) : request.kind === 'stop' ? await e.proxy.stopReply() : await e.proxy.sendText(request.text, request.sendId);
     if (r.state === 'sent') {
-      const host = r.result as { status?: unknown } | null;
-      return host && typeof host === 'object' && typeof host.status === 'string' ? (host as ClaudeControlResult) : { status: 'unknown', message: 'The device running this chat answered in a way this app did not understand.' };
+      const host = r.result as { status?: unknown; follow?: unknown } | null;
+      if (!host || typeof host !== 'object' || typeof host.status !== 'string') return { status: 'unknown', message: 'The device running this chat answered in a way this app did not understand.' };
+      return (await this.afterClear(e, request.kind === 'command' && request.command === 'clear', host)) as ClaudeControlResult;
     }
     if (request.kind === 'send-text') this.trackUnconfirmed(e, r, request.sendId, 'control');
     return { status: r.reason === 'no-answer' ? 'unknown' : 'rejected', message: notSentMessage(r.reason), notSent: { reason: r.reason, keepText: true } };
@@ -211,14 +221,49 @@ export class RemoteChats {
     for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_WATCH_STATE, [ev]);
   }
 
+  /**
+   * After a /clear the host starts a NEW conversation for the same running chat. Strip the host's `follow` from the answer and move this window to it BEFORE the answer is returned, so a message typed right after
+   * lands in the new conversation (every call waits on `following`). If the host could not say which conversation, the clear is reported as unconfirmed and the window says so, never silently left on the old one.
+   */
+  private async afterClear(e: Entry, wasClear: boolean, host: { status?: unknown; follow?: unknown }): Promise<unknown> {
+    const { follow, ...answer } = host;
+    if (!wasClear || (answer.status !== 'accepted' && answer.status !== 'done')) return answer;
+    const to = follow && typeof follow === 'object' ? (follow as { version?: unknown }).version : null;
+    if (typeof to !== 'string' || !this.#d.watchChat) return { status: 'unknown', message: 'The chat was cleared, but this window could not move to its new conversation. Open it again from the list.' };
+    e.following = this.followTo(e, to).finally(() => { e.following = null; });
+    const moved = await e.following.then(() => true, () => false);
+    return moved ? answer : { status: 'unknown', message: 'The chat was cleared, but this window could not move to its new conversation. Open it again from the list.' };
+  }
+  /** Fill the NEW conversation, then swap it in under the same window and chat id (the host's session id does not change on /clear), exactly as a refill does. The old conversation's proxy is closed. */
+  private async followTo(e: Entry, version: string): Promise<void> {
+    const next = (this.#d.watchChat as NonNullable<RemoteChatsDeps['watchChat']>)(e.hostDevice, version);
+    const reply = await new Promise<Extract<OpenReply, { ok: true }>>((resolve, reject) => {
+      const timer = setTimeout(() => { off(); next.close(); reject(new Error('no-fill')); }, this.#d.followFillMs ?? 15_000);
+      const off = next.subscribe({
+        onOpen: (r) => { if (r.ok) { clearTimeout(timer); off(); resolve(r); } },
+        onState: (s) => { if (s !== 'connecting' && s !== 'live') { clearTimeout(timer); off(); next.close(); reject(new Error(s)); } },
+      });
+      if (next.state !== 'connecting' && next.state !== 'live') { clearTimeout(timer); off(); next.close(); reject(new Error(next.state)); }
+    });
+    if (reply.hostSessionId && reply.hostSessionId !== e.sessionId) { next.close(); throw new Error('other-session'); }
+    const old = e.proxy; e.off(); old.close();
+    e.proxy = next; e.version = next.version; e.latest = reply; e.since = []; e.filled = true;
+    this.trackFill(e, reply);
+    e.off = next.subscribe({ onOpen: (r) => { if (r.ok) this.onRefill(e, r); }, onPush: (p) => this.onPush(e, p), onState: () => this.sendState(e), onLateConfirm: (id, res) => this.onLate(e, id, res) });
+    for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_REFILL, [e.sessionId]);
+    this.sendState(e);
+  }
+
   /** A Claude Code chat's queue action (send, stop, remove, send-now, edit). The answer is always one the renderer can act on: NEVER `unavailable` (that word makes the renderer type into the terminal instead). */
   async queueAction(sessionId: string, action: ConversationQueueAction): Promise<ConversationQueueReply> {
     const e = this.#by.get(sessionId);
     if (!e) return { status: 'rejected', message: 'That conversation is not open on this device.' };
+    if (e.following) await e.following.catch(() => undefined);   // right after a /clear the window is moving to the new conversation: a message typed now goes THERE
     const r = await e.proxy.queueAction(action);
-    if (r.state === 'sent') {
+if (r.state === 'sent') {
       const host = r.result as { status?: unknown } | null;
       if (host && typeof host === 'object' && typeof host.status === 'string') {
+        if (action.kind === 'clear') return (await this.afterClear(e, true, host as { status?: unknown; follow?: unknown })) as ConversationQueueReply;
         // WHY: "unavailable" from the host means its queue is not set up for this chat; the watcher must not answer that by typing raw keys, so it is a named refusal here
         if (host.status === 'unavailable') return { status: 'rejected', message: 'The device running this chat cannot take messages right now.', notSent: { reason: 'host-unavailable', keepText: true } };
         return host as ConversationQueueReply;
@@ -235,6 +280,7 @@ export class RemoteChats {
   async nativeSend(sessionId: string, text: string, attachments: string[], sendId: string): Promise<NativeSendResult> {
     const e = this.#by.get(sessionId);
     if (!e) return { status: 'failed', reason: 'not-live' };
+    if (e.following) await e.following.catch(() => undefined);
     const r = await e.proxy.nativeSend(text, attachments, sendId);
     if (r.state === 'sent') {
       const host = r.result as { status?: unknown } | null;
@@ -249,6 +295,7 @@ export class RemoteChats {
   async nativeControl(sessionId: string, what: 'stop' | 'retry' | 'continue' | 'kill-shell' | 'queue-remove' | 'queue-send-now', payload: Record<string, unknown> = {}): Promise<{ ok: boolean; result?: unknown; reason?: string }> {
     const e = this.#by.get(sessionId);
     if (!e) return { ok: false, reason: 'not-open' };
+    if (e.following) await e.following.catch(() => undefined);
     const channel = { stop: 'native:interrupt', retry: 'native:retry', continue: 'native:continue-turn', 'kill-shell': 'native:kill-shell', 'queue-remove': 'native:queue-remove', 'queue-send-now': 'native:queue-send-now' }[what];
     const r = await e.proxy.call(channel, payload);
     if (r.state === 'sent') return { ok: true, result: r.result };
@@ -258,10 +305,10 @@ export class RemoteChats {
   }
 
   /** Destin, watching deck W-13: full parity. A read-only question for the device running the chat (its plan menu, its models). Only the named reads (shared/mesh-watch-types.ts) go; nothing else is asked through here. */
-  async read(sessionId: string, name: string, payload: unknown): Promise<MeshWatchReadResult> {
+  async call(sessionId: string, name: string, payload: unknown): Promise<MeshWatchCallResult> {
     const e = this.#by.get(sessionId);
     if (!e) return { ok: false, reason: 'not-open' };
-    if (!(WATCH_READS as readonly string[]).includes(name)) return { ok: false, reason: 'not-a-read' };
+    if (!(WATCH_CALLS as readonly string[]).includes(name)) return { ok: false, reason: 'not-a-call' };
     const r = await e.proxy.call(name, payload ?? {});
     return r.state === 'sent' ? { ok: true, result: r.result } : { ok: false, reason: r.reason };
   }
@@ -280,6 +327,16 @@ export class RemoteChats {
     // 'settled': another device answered a moment ago, 'no-answer': the host may still have taken it (the card settles when its resolution arrives)
     if (r.reason === 'no-answer') return { status: 'refused', reason: 'not-taken', message: notSentMessage(r.reason) };
     return { status: 'refused', reason: 'unreachable', message: notSentMessage(r.reason) };
+  }
+
+  /** Destin, watching deck W-13: full parity. ANY named call the host allows for a chat this window watches (model, mode, commands, flags, helper agents ...). The host decides whether the name is on its list;
+   *  an unlisted one comes back refused. A refusal is data the screen can show, never a quiet nothing. */
+  async hostCall(sessionId: string, channel: string, payload: Record<string, unknown> = {}): Promise<{ ok: true; result: unknown } | { ok: false; reason: string }> {
+    const e = this.#by.get(sessionId);
+    if (!e) return { ok: false, reason: 'not-open' };
+    if (e.following) await e.following.catch(() => undefined);
+    const r = await e.proxy.call(channel, payload);
+    return r.state === 'sent' ? { ok: true, result: r.result } : { ok: false, reason: r.reason };
   }
 
   /** "Did the host get these sends?" for sends whose answer was lost: the host's own record answers. No answer = nothing is known ('unknown'), which the screen already treats as "keep the note". */

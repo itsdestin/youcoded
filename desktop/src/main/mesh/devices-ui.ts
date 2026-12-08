@@ -11,6 +11,7 @@ import { deviceIdFor } from './crypto/identity';
 import { INVITE_LIFETIME_MS, type DeviceSummary } from './crypto/pairing';
 import { MeshCryptoError } from './crypto/errors';
 import { JoinRefused } from './join-sets';
+import type { SessionProxy } from './watch/proxy';
 import type { MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
@@ -371,6 +372,8 @@ export class MeshDevicesUi {
     return { ok: true, removed, pending };
   }
   /** The name of one of this person's devices (hex id), or null when it is not one. Used to say which device answered a permission request. */
+  /** Destin, watching deck W-13: full parity. Watch another conversation of a chat's host (the new one after a /clear), as `openChat` does for a chat from the list. */
+  watchChat(hostDevice: string, version: string): SessionProxy { return this.#svc.watchChat(hostDevice, version); }
   deviceName(hex: string): string | null { return this.#svc.roster.activeDevices().find((d) => toHex(d.deviceId) === hex)?.name ?? null; }
   async staleAnswer(device: string, remove: boolean): Promise<MeshAck | MeshRemoveResult> {
     if (!this.#svc.isMember(device)) return fail('not-an-active-device');

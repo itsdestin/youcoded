@@ -10,6 +10,7 @@ import ModelSwitchPrompt, { switchFailureMessage, type ModelSwitchPromptState } 
 import type { NativeSwitchResult } from '../../shared/types';
 import { useScreenOpen, ScreenMark } from '../shoot-mode';
 import { reportFailure } from '../utils/report-failure';
+import { getWatchState } from '../state/watch-state';
 
 // Model + effort + fast picker. Replaces the cycle-only status bar chip with
 // a full picker. Invoked by:
@@ -246,6 +247,19 @@ function ModelPickerPopup({ open, onClose, sessionId, currentModel, onSelectMode
 
   useEffect(() => {
     if (!open || provider !== 'native') return;
+    // Destin, watching deck W-13: full parity. A chat another device runs is switched on THAT device, so the list shown is the models that device has (its providers), never this device's own.
+    if (sessionId && getWatchState(sessionId)) {
+      let live = true;
+      void window.claude.mesh?.watchCall?.(sessionId, 'models:available').then((r) => {
+        if (!live) return;
+        const m = r.ok ? (r.result as { native?: Array<{ providerId: string; modelId: string; label: string }>; providerLabels?: Record<string, string>; binding?: { providerId: string; modelId: string } | null } | null) : null;
+        // no answer = an empty list and no binding (the picker shows nothing to pick), never this device's list passed off as the other's
+        setCatalog((m?.native ?? []).map((x) => ({ id: x.modelId, providerId: x.providerId, label: x.label })));
+        setProviderLabels(m?.providerLabels ?? {});
+        setNativeBinding(m?.binding ?? null);
+      });
+      return () => { live = false; };
+    }
     Promise.all([
       window.claude.providers.catalog().catch(() => []),
       window.claude.providers.list().catch(() => []),

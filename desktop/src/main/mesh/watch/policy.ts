@@ -6,6 +6,7 @@
 import type { Capabilities } from '../../../shared/capabilities';
 import { capabilitiesForChat, type ChatCapabilities } from '../../../shared/watch-limits';
 import { isClaudeControlRequest } from '../../../shared/claude-control-types';
+import { isClaudeModelAlias } from '../../../shared/claude-models';
 
 // ---------------------------------------------------------------- 1. what a peer may call
 export type PeerVerdict = { ok: true; payload: unknown } | { ok: false; refusal: string };
@@ -65,11 +66,12 @@ function paths(v: unknown): string[] | null {
 }
 
 /** The queue's actions a peer may ask for: the message path (identity, enqueue, lookup), stop, and the waiting-message items (remove, send-now, edit = checkout/ack/cancel, dismiss).
- *  `clear` (the /clear command) is not here: it changes the chat's history, and the owner has not decided it for peers. */
+ */
 function queueAction(a: unknown): Obj | null {
   if (!plain(a)) return null;
   switch (a.kind) {
-    case 'identity': case 'stop': return onlyKeys(a, ['kind']) ? { kind: a.kind } : null;
+    // `clear` (the /clear command) starts a NEW conversation id on the running device; from another device it is allowed (watching deck W-13) and the watching window follows (host-port.ts)
+    case 'identity': case 'stop': case 'clear': return onlyKeys(a, ['kind']) ? { kind: a.kind } : null;
     case 'enqueue': {
       if (!onlyKeys(a, ['kind', 'queueId', 'payload']) || typeof a.queueId !== 'string' || !UUID.test(a.queueId) || !plain(a.payload)) return null;
       const p = a.payload;
@@ -161,12 +163,37 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
       if (BAD_CONTROL.test(p.text)) return { ok: false, refusal: 'control-characters' };
       return { ok: true, payload: { kind: 'send-text', text: p.text, sendId: p.sendId } };
     }
+    // Destin, watching deck W-13, 2026-12-07: full parity. /model, /clear and /compact from another device, as the closed command the app's own screens send (never as typed text).
+    // The model name is checked here against the closed list and again on the running device against ITS own (host-port.ts).
+    if (p.kind === 'command') {
+      if (p.notice !== undefined && p.notice !== 'model-switch') return { ok: false, refusal: 'bad-request' };
+      if (p.command === 'model') return isClaudeModelAlias(p.args) ? { ok: true, payload: { kind: 'command', command: 'model', args: p.args, ...(p.notice ? { notice: p.notice } : {}) } } : { ok: false, refusal: 'model-not-available' };
+      if (p.command === 'clear' && p.args === undefined) return { ok: true, payload: { kind: 'command', command: 'clear' } };
+      if (p.command === 'compact' && (p.args === undefined || (text(p.args) && p.args.length <= 8192))) return { ok: true, payload: { kind: 'command', command: 'compact', ...(p.args ? { args: p.args } : {}) } };
+    }
     return { ok: false, refusal: 'not-for-peers' };
   },
   // ---- Destin, watching deck W-13, 2026-12-07: full parity (see the block above)
   'session:queue-action': (p) => (plain(p) && onlyKeys(p, ['action']) ? verdictOf((() => { const a = queueAction(p.action); return a ? { action: a } : null; })()) : { ok: false, refusal: 'bad-request' }),
   // Answer a question card / plan menu / AskUserQuestion: the pick only; the running device types the keys itself (main/mesh-prompt-answer.ts)
   'prompt:answer': (p) => verdictOf(promptAnswer(p)),
+  // ---- model, mode, commands, specialists (Destin, watching deck W-13, 2026-12-07: full parity). Each rebuilt from a closed list; the running device re-checks the choice against ITS OWN lists.
+  'models:available': emptyCall,
+  'native:switch-model': (p) => {
+    if (!plain(p) || !onlyKeys(p, ['binding', 'summarize']) || !plain(p.binding) || !onlyKeys(p.binding, ['providerId', 'modelId']) || !shortText(p.binding.providerId, 128) || !shortText(p.binding.modelId, 256)) return { ok: false, refusal: 'bad-request' };
+    if (p.summarize !== undefined && typeof p.summarize !== 'boolean') return { ok: false, refusal: 'bad-request' };
+    return { ok: true, payload: { binding: { providerId: p.binding.providerId, modelId: p.binding.modelId }, ...(p.summarize === undefined ? {} : { summarize: p.summarize }) } };
+  },
+  'native:set-permission-mode': (p) => (plain(p) && onlyKeys(p, ['mode']) && (p.mode === 'ask' || p.mode === 'auto-edit' || p.mode === 'full-auto') ? { ok: true, payload: { mode: p.mode } } : { ok: false, refusal: 'bad-request' }),
+  'native:get-permission-mode': emptyCall,
+  // one press of Claude Code's mode cycle (Shift+Tab), done by the running device the way its own screen does: never raw keys from the peer
+  'mode:cycle': emptyCall,
+  'native:clear': emptyCall,
+  'native:compact': (p) => (plain(p) && onlyKeys(p, ['focus']) && (p.focus === undefined || (text(p.focus) && p.focus.length <= 8192)) ? { ok: true, payload: p.focus === undefined ? {} : { focus: p.focus } } : { ok: false, refusal: 'bad-request' }),
+  'native:invoke-skill': (p) => (plain(p) && onlyKeys(p, ['skill', 'args']) && shortText(p.skill, 128) && (p.args === undefined || (text(p.args) && p.args.length <= 8192)) ? { ok: true, payload: { skill: p.skill, ...(p.args === undefined ? {} : { args: p.args }) } } : { ok: false, refusal: 'bad-request' }),
+  // helper agents (specialists), keyed by the helper's own id; the running device checks the helper belongs to this chat
+  'specialists:steer': (p) => (plain(p) && onlyKeys(p, ['childId', 'text']) && typeof p.childId === 'string' && ITEM_ID.test(p.childId) && text(p.text) && (p.text as string).length >= 1 ? { ok: true, payload: { childId: p.childId, text: p.text } } : { ok: false, refusal: 'bad-request' }),
+  'specialists:interrupt': idCall('childId'),
   // the plan menu as the RUNNING device's screen shows it (a watching device has no terminal to read it from); read-only, keyed by the ask's own id
   'prompt:menu': (p) => (plain(p) && onlyKeys(p, ['requestId']) && typeof p.requestId === 'string' && REQUEST_ID.test(p.requestId) ? { ok: true, payload: { requestId: p.requestId } } : { ok: false, refusal: 'bad-request' }),
   'native:send': (p) => {

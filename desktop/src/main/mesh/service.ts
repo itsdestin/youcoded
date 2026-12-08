@@ -1008,6 +1008,8 @@ export class MeshService {
       app: () => meshHost(),
       chatOfVersion: (v) => rep.describe(Buffer.from(v, 'hex'))?.chatId ?? null,
       hostEntryOfChat: (c) => this.#hostEntries.get(c) ?? null,
+      // Destin, watching deck W-13: full parity. A watcher follows a /clear to the chat's new conversation by its version id.
+      versionOfChat: (c) => this.#feed?.versionOf(c) ?? null,
     });
     const names = (): Map<string, string> => new Map(this.roster.activeDevices().map((d) => [toHex(d.deviceId), d.name]));
     this.#watching = startWatching({

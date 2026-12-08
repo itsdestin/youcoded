@@ -133,6 +133,8 @@ const IPC = {
   SESSION_MENU_LOCK: 'session:menu-lock',
   PROMPT_ANSWER: 'prompt:answer',
   PROMPT_MENU: 'prompt:menu',
+  MODELS_AVAILABLE: 'models:available',
+  MODE_CYCLE: 'mode:cycle',
   SESSION_META_CHANGED: 'session:meta-changed',
   SESSION_SET_TAG: 'session:set-tag',
   SESSION_SET_NOTE: 'session:set-note',
@@ -378,7 +380,7 @@ const IPC = {
   MESH_OPEN_CHAT: 'mesh:open-chat',
   MESH_CONTINUE_HERE: 'mesh:continue-here',
   MESH_UPLOAD_ATTACHMENT: 'mesh:upload-attachment',
-  MESH_WATCH_READ: 'mesh:watch-read',
+  MESH_WATCH_CALL: 'mesh:watch-call',
   MESH_NOTICES_CHANGED: 'mesh:notices-changed',
   SEARCH_LIST: 'search:list',
   SEARCH_SET_KEY: 'search:set-key',
@@ -2307,7 +2309,7 @@ contextBridge.exposeInMainWorld('claude', {
     openChat: (chatId: string) => ipcRenderer.invoke(IPC.MESH_OPEN_CHAT, { chatId }),
     continueHere: (req: { chatId?: string; version?: string }) => ipcRenderer.invoke(IPC.MESH_CONTINUE_HERE, req),
     uploadAttachment: (request: unknown) => ipcRenderer.invoke(IPC.MESH_UPLOAD_ATTACHMENT, request),
-    watchRead: (sessionId: string, name: string, payload?: unknown) => ipcRenderer.invoke(IPC.MESH_WATCH_READ, { sessionId, name, payload }),
+    watchCall: (sessionId: string, name: string, payload?: unknown) => ipcRenderer.invoke(IPC.MESH_WATCH_CALL, { sessionId, name, payload }),
     // WHY a push that only says "ask": the notice itself is read with notices() (and acknowledged only once shown), so a push that arrives with no window listening loses nothing.
     onNoticesChanged: (cb: () => void) => {
       const listener = () => cb();

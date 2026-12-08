@@ -3230,6 +3230,15 @@ function AppInner() {
     const apply = () => {
       if (cycleClaudeNow(sessionId, currentPermissionMode, next)) return;
       setPermissionModes((prev) => new Map(prev).set(sessionId, next));
+      // Destin, watching deck W-13: full parity. A chat another device runs: that device takes the step itself; a refusal puts the chip back (it never claims a mode that was not applied).
+      if (getWatchState(sessionId)) {
+        const was = currentPermissionMode;
+        void window.claude.mesh?.watchCall?.(sessionId, 'mode:cycle').then((r) => {
+          const done = r.ok && (r.result as { status?: string } | null)?.status === 'done';
+          if (!done) setPermissionModes((prev) => new Map(prev).set(sessionId, was));
+        }).catch(() => setPermissionModes((prev) => new Map(prev).set(sessionId, was)));
+        return;
+      }
       // Send Shift+Tab to the PTY to cycle Claude Code's permission mode
       window.claude.session.sendInput(sessionId, '\x1b[Z');
     };

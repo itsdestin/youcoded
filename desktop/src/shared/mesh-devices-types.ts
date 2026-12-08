@@ -11,7 +11,7 @@
 // devices that moves on its own (a number appears, a question arrives); polling one snapshot keeps every screen honest about
 // what the engine says NOW, with no second copy of the pairing stages in the screens.
 
-import type { MeshUploadRequest, MeshUploadResult, MeshWatchReadResult } from './mesh-watch-types';
+import type { MeshUploadRequest, MeshUploadResult, MeshWatchCallResult } from './mesh-watch-types';
 /** One device of this person's set, as a row shows it. */
 export interface MeshDeviceRow {
   /** The device id (hex), what the verbs below take. */
@@ -187,7 +187,7 @@ export interface MeshChannelTypes {
   'mesh:open-chat': { request: { chatId: string }; response: MeshOpenChatResult };
   'mesh:continue-here': { request: MeshContinueRequest; response: MeshContinueResult };
   'mesh:upload-attachment': { request: MeshUploadRequest; response: MeshUploadResult };
-  'mesh:watch-read': { request: { sessionId: string; name: string; payload?: unknown }; response: MeshWatchReadResult };
+  'mesh:watch-call': { request: { sessionId: string; name: string; payload?: unknown }; response: MeshWatchCallResult };
 }
 
 /** window.claude.mesh. Optional on Window['claude']: a host with no Mesh channels (an old phone shim) simply has none and the Devices row never shows. */
@@ -217,7 +217,7 @@ export interface MeshBridge {
   /** Put a file or picture into a chat another device runs; answers the path on that device (Destin, watching deck W-13, 2026-12-07: full parity). Optional: a host without the Mesh has none. */
   uploadAttachment?(request: MeshUploadRequest): Promise<MeshUploadResult>;
   /** Destin, watching deck W-13: full parity. Ask the device running a watched chat for something only it knows (its plan menu, the models it can use). Optional like the upload. */
-  watchRead?(sessionId: string, name: string, payload?: unknown): Promise<MeshWatchReadResult>;
+  watchCall?(sessionId: string, name: string, payload?: unknown): Promise<MeshWatchCallResult>;
   /** Called when there may be something new to show (a change arrived while the app was open). Returns its unsubscribe. A host that cannot push gives a do-nothing one. */
   onNoticesChanged(cb: () => void): () => void;
 }
