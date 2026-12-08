@@ -33,7 +33,10 @@ const KIND_FORMAT = 'format';
 
 const MAX_TITLE = 200;
 const MAX_NAME = 120;
-const MAX_FLAG_NAME = 32;
+// WHY 96 and ':' allowed: a chat's tag is stored as the flag `tag:<tag id>` (ipc/session.ts tagFlagKey); a tag id is `tag_` + a 36-character id, so
+// `tag:tag_...` is 45 characters and holds a ':'. The old 32-character limit refused EVERY tag change loudly ("couldn't tell the other devices"), on the
+// running device and from a watching one. 96 fits the longest tag id the watch policy accepts (`tag_` + 80) with its prefix.
+const MAX_FLAG_NAME = 96;
 const MAX_MODEL = 80;
 const MAX_PROJECT_ID = 256;
 
@@ -117,7 +120,7 @@ const KIND_READERS: Record<string, (body: unknown) => ParsedBody> = {
   [KIND_FLAG]: (b) => {
     const m = asMap(b, 'flag'); onlyKeys(m, ['name', 'on'], 'flag');
     const name = asText(m.name, 'name', MAX_FLAG_NAME);
-    if (!/^[A-Za-z0-9_-]{1,32}$/.test(name)) throw new MeshCryptoError('malformed', 'flag name');
+    if (!/^[A-Za-z0-9_:-]{1,96}$/.test(name)) throw new MeshCryptoError('malformed', 'flag name');
     if (typeof m.on !== 'boolean') throw new MeshCryptoError('malformed', 'flag on');
     return { kind: 'flag', name, on: m.on };
   },

@@ -101,6 +101,13 @@ describe('a change made on one device shows on another', () => {
     expect((await b.log.row(CHAT)).title).toBe('aaa second');
   });
 
+  it('a tag change (flag named tag:<tag id>) made on A shows on B', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    await a.log.claim(CHAT, { head: HEAD, ranHere: true }); await w.pump();
+    const name = 'tag:tag_5a717959-7498-4b7c-98b7-e6fa73daa04e';
+    await a.log.flag(CHAT, name, true); await w.pump();
+    expect((await b.log.row(CHAT)).flags).toEqual({ [name]: true });
+  });
   it('a flag switched off later reads off', async () => {
     const w = new World(); const a = await w.add('A'); const b = await w.add('B');
     await a.log.flag(CHAT, 'complete', true); await w.pump();
