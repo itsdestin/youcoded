@@ -294,6 +294,7 @@ export class RemoteChats {
       // WHY a slow second phase (Mesh live check: after the other device restarted, one open tab stayed on "no longer has this chat open" for good while another came back by itself): the device is
       // often back BEFORE the person has resumed the chat on it, so the first few quick looks all say "not open there" and used to end the watching for good. The window now says "not connected" after the quick
       // looks (as before) but keeps looking every few seconds, so the tab comes back whenever the chat is resumed there, whether it resumes under the same conversation or a new one.
+      let lastReason = '';
       const fast = this.#d.repointTries ?? 6; const total = fast + (this.#d.repointSlowTries ?? 60);
       for (let i = 0; i < total; i++) {
         if (this.#by.get(e.sessionId) !== e) return;   // closed meanwhile
@@ -313,6 +314,8 @@ export class RemoteChats {
         }
         // these three cannot change by waiting: this device now runs it (its own flow handles that), nothing to show, or the mesh is off
         if (r.reason === 'runs-here' || r.reason === 'no-such-chat' || r.reason === 'not-available') { this.giveUpRepoint(e, r.reason); return; }
+        // WHY the reason is logged when it changes (Mesh live check: a tab that never came back left no trace of why): words only, once per distinct reason.
+        if (r.reason !== lastReason) { lastReason = r.reason; this.#d.log?.(`watch re-point: not yet (${r.reason})`); }
         await new Promise((res) => setTimeout(res, i < fast ? (this.#d.repointWaitMs ?? 800) : (this.#d.repointSlowWaitMs ?? 10_000)));
       }
       this.giveUpRepoint(e, 'tries-used-up-for-good');
@@ -499,7 +502,7 @@ if (r.state === 'sent') {
     // exists, so that first refill was really the host coming back; skipping it left the window without the lines it missed while the host was away. Every fill this listener hears is a refill.
     // WHY (Mesh test rig, a watched chat did not come back after the device running it was restarted): the chat is running again there, but as a NEW conversation of that device with its own id, and every event it sends names
     // that id. This entry is keyed by the old one, so the window dropped every line and sat on its old lines for good. Show the chat again where it runs now, exactly as when it moves to another device (repoint).
-    if (reply.hostSessionId && reply.hostSessionId !== e.sessionId) { void this.repoint(e); return; }
+    if (reply.hostSessionId && reply.hostSessionId !== e.sessionId) { this.#d.log?.('watch re-point: the chat came back under another session id'); void this.repoint(e); return; }
     e.latest = reply; e.since = [];
     this.trackFill(e, reply);
     // a refill (the host came back, or a gap was found): every window shows it again from the new fill, the way a window whose fill expired does
