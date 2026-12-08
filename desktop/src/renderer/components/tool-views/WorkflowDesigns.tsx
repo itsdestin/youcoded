@@ -9,7 +9,7 @@
 // design is rebuilt on real data and this file is deleted before anything merges.
 import React, { useState } from 'react';
 import { isWorkbenchMode } from '../../workbench-mode';
-import { Button, Dialog, Pill, ProgressBar, SectionLabel } from '../ui';
+import { Button, Dialog, Pill, ProgressBar, SectionLabel, Select, SettingRow } from '../ui';
 import BrailleSpinner from '../BrailleSpinner';
 import { CheckIcon, ChevronIcon } from '../Icons';
 import { useScreenOpen } from '../../shoot-mode';
@@ -243,4 +243,50 @@ export function WorkflowChipDesign() {
       )}
     </>
   );
+}
+
+// --- Cross-session messages (same deck, same rules: workbench-only candidates) ---------------------------
+
+export const messagesDesign = () => param('msgDesign');
+
+/** Candidate: the setting for messages from your other sessions (Claude Code's crossSessionInbound). */
+export function SessionMessagesSettingDesign() {
+  const [value, setValue] = useState('default');
+  if (!messagesDesign()) return null;
+  return (
+    <section>
+      <SettingRow
+        variant="item"
+        title="Messages from your other sessions"
+        description="When one of your Claude Code sessions sends this one a message. Asking keeps a session that skips permissions from directing one that asks."
+        control={
+          <Select
+            aria-label="Messages from your other sessions"
+            className="w-60 shrink-0"
+            value={value}
+            onChange={setValue}
+            options={[
+              { value: 'default', label: 'Ask when their settings differ' },
+              { value: 'hold', label: 'Always ask me' },
+              { value: 'accept', label: 'Always deliver' },
+              { value: 'refuse', label: 'Never accept' },
+            ]}
+          />
+        }
+      />
+    </section>
+  );
+}
+
+/** Candidate: your title for a Claude Code session code, and what became of a message sent to it. */
+const DEMO_TITLES: Record<string, string> = { 'youcoded-dev-eb': 'Mesh build', 'youcoded-dev-6d': 'Store pages', 'youcoded-dev-41': 'Release notes' };
+const DEMO_DELIVERY: Record<string, string> = {
+  'youcoded-dev-eb': 'waiting for your OK in that session',
+  'youcoded-dev-6d': 'delivered',
+  'youcoded-dev-41': 'declined in that session',
+};
+export function sessionMessageDesign(to: string): { name: string; state?: string } | null {
+  if (!messagesDesign()) return null;
+  const code = to.replace(/\s*\[[0-9a-f]+\]$/, '');
+  return { name: DEMO_TITLES[code] ?? code, state: DEMO_DELIVERY[code] };
 }

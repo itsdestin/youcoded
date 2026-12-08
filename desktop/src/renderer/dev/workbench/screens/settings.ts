@@ -97,6 +97,8 @@ export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings/assistant/cloud/claude-code/sign-out', 'dialog'),
   settings('settings/assistant/cloud/openrouter/key', 'dialog'),
   settings('settings/assistant/permissions', 'dialog'),
+  // Design candidate (2026-12-08, deck cc-workflows-messaging): the setting for messages from your other sessions.
+  { ...settings('settings/assistant/permissions#session-messages', 'dialog'), params: { msgDesign: '1' }, newIn: 'after' as const },
   // A folder opened and pointed at: the card lights as one (the ST4-2 sweep).
   // Scrolls first: the backup warning at the top of the modes card (backup-warning-1) pushed the
   // folder rows below the fold at 1440×900.

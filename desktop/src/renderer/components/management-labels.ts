@@ -1,6 +1,6 @@
 import type { ToolCallState } from '../../shared/types';
 import { asString } from '../utils/tool-input';
-import { workflowApproveDesign } from './tool-views/WorkflowDesigns';
+import { sessionMessageDesign, workflowApproveDesign } from './tool-views/WorkflowDesigns';
 
 /**
  * Card wording for calls that MANAGE a helper or a background task rather than doing work
@@ -42,6 +42,12 @@ export function managementDisplay(
       const to = asString(input.to) || asString(input.recipient);
       const toSession = !targetLabel && isSessionMessage(tool);
       if (toSession) {
+        // Workbench design candidate only: your title for the session, and what became of the message.
+        const design = sessionMessageDesign(to);
+        if (design) {
+          const n = `"${truncate(design.name, 50)}"`;
+          return { label: active ? `Messaging ${n}` : `Sent a message to ${n}`, detail: design.state ? `· ${design.state}` : (note ? `· ${truncate(note, 80)}` : '') };
+        }
         const name = /^uds:/.test(to) ? 'another session' : `the session "${truncate(to.replace(/\s*\[[0-9a-f]+\]$/, ''), 50)}"`;
         return {
           label: active ? `Messaging ${name}` : tool.status === 'failed' ? `Couldn't message ${name}` : `Sent a message to ${name}`,

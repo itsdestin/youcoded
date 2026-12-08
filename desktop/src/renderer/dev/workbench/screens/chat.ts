@@ -43,6 +43,9 @@ export const CHAT: readonly ScreenEntry[] = [
   ...['inside', 'own'].map((c) => ({ ...chat(`chat/wf-chip-${c}`, 'dialog'), session: 'wb-1', params: { seed: 'bubbles-workflow-running-cc', wfDesign: 'steps', wfChip: c } , newIn: 'after' as const })),
   { ...chat('chat#wf-approve-today', 'view'), session: 'wb-1', params: { seed: 'bubbles-workflow-approve-cc' } },
   ...['full', 'short'].map((a) => ({ ...chat(`chat#wf-approve-${a}`, 'view'), session: 'wb-1', params: { seed: 'bubbles-workflow-approve-cc', wfApprove: a }, open: ['Wants to run a workflow · release-checks'], newIn: 'after' as const })),
+  { ...chat('chat#wf-run-steps-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-workflow-running-cc', wfDesign: 'steps', wfChip: 'own', platform: 'android' }, open: ['Running a sub-agent and running a workflow', 'Running a workflow · release-checks'], newIn: 'after' as const },
+  { ...chat('chat#session-messages-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-session-messages-cc', msgDesign: '1' }, open: ['Sent 3 messages to other sessions'], newIn: 'after' as const },
+  { ...chat('chat#held-message-titled-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-held-message-titled-cc' }, newIn: 'after' as const },
   { ...chat('chat#trust-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-trust-cc', platform: 'android' } },
   { ...chat('chat#phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
   // The Browser's approval card on a phone (card #205): the card the computer publishes, drawn like every other approval card.
