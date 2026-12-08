@@ -696,6 +696,24 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect(history[2].content.map((p: any) => p.toolCallId)).toEqual(['c1', 'c2']);
   });
 
+  it('identical lookups in one step raise one "repeated call" question, not two at once', async () => {
+    const read = fakeTool('Read');
+    const doomAsks: string[] = [];
+    const model = scriptedModel([
+      stream(
+        ...[1, 2, 3, 4].map((n) => toolCallChunk(`c${n}`, 'Read', { file_path: 'same.ts' })),
+        finishChunk('tool-calls'),
+      ),
+      stream(...textChunks('b', 'done'), finishChunk('stop')),
+    ]);
+    const session = new HarnessSession(makeOpts({ tools: [read], decide: async () => ALLOW,
+      askUser: async (req: AskRequest) => { if (req.toolName === 'doom_loop') doomAsks.push(req.toolName); return { behavior: 'allow' } as AskDecision; },
+    }), async () => model as any);
+    await session.send('go');
+    expect(doomAsks).toHaveLength(1);
+    expect((read as any).calls).toHaveLength(4);
+  });
+
   it('never starts an Edit before the read-only calls ahead of it have finished', async () => {
     const order: string[] = [];
     let releaseRead!: () => void;

@@ -113,8 +113,9 @@ const READ_ONLY_PATH_TOOLS = new Set(['Read', 'Grep', 'Glob']);
  *  after another, so a batched step cost the sum of its calls instead of the
  *  slowest one. Only calls that change nothing AND never raise a card at the
  *  baseline (permission-types.ts `rulesForMode`: "reads + web free in every mode")
- *  are here, so running them together can neither reorder side effects nor stack
- *  approval cards. WebFetch is left out: in Ask first it asks once per website,
+ *  are here, so running them together cannot reorder side effects and, at the
+ *  baseline, raises no card. (A person's own "ask" rule on one of these tools can
+ *  still show several cards at once; each is answered independently.) WebFetch is left out: in Ask first it asks once per website,
  *  and two fetches of one new site would show two cards. Write/Edit/Bash and
  *  everything else stay strictly in order. Results are still processed, capped
  *  and recorded in the model's order (see the tool loop), so history is unchanged. */
@@ -3305,13 +3306,27 @@ export class HarnessSession extends EventEmitter {
         // one is still being awaited; a bare rejected promise would be "unhandled".
         const startTool = (call: ToolCall): Promise<Settled> =>
           this.runOneTool(call, recentCalls).then(value => ({ ok: true as const, value }), error => ({ ok: false as const, error }));
+        // A started later sibling may have recorded its Read as "served" although its
+        // result is about to be discarded (Stop, or a failed permission check). The model
+        // never saw it, so forget served ranges rather than answer a repeat "unchanged".
+        const forgetDiscardedReads = (from: number): void => {
+          for (const j of started.keys()) if (j > from) { this.servedReads.clear(); return; }
+        };
         for (let i = 0; i < step.toolCalls.length; i++) {
           const call = step.toolCalls[i];
           if (!started.has(i) && CONCURRENT_SAFE_TOOLS.has(call.toolName) && !this.interrupted && !this.abort.signal.aborted) {
             // runOneTool's doom-loop bookkeeping runs synchronously before its first
             // await, so starting the run in order keeps `recentCalls` in model order.
-            for (let j = i; j < step.toolCalls.length && CONCURRENT_SAFE_TOOLS.has(step.toolCalls[j].toolName); j++)
+            // WHY a repeat ends the run: identical calls are what the doom-loop check
+            // counts, and its ask is only resolved once the earlier call's ask closes.
+            // Started together, a repeat would open a second "stuck?" card at once.
+            const seen = new Set<string>();
+            for (let j = i; j < step.toolCalls.length && CONCURRENT_SAFE_TOOLS.has(step.toolCalls[j].toolName); j++) {
+              const sig = `${step.toolCalls[j].toolName}:${JSON.stringify(step.toolCalls[j].input)}`;
+              if (seen.has(sig)) break;
+              seen.add(sig);
               started.set(j, startTool(step.toolCalls[j]));
+            }
           }
           if ((call.toolName === 'Write' || call.toolName === 'Edit') &&
               !this.interrupted && !this.abort.signal.aborted) {
@@ -3374,6 +3389,7 @@ export class HarnessSession extends EventEmitter {
             resultParts.push(...remaining.parts);
             this.history.push({ role: 'tool', content: resultParts });
             this.historyOrigins.push([...resultOrigins]);
+            forgetDiscardedReads(i);
             throw err;
             }
           }
@@ -3385,6 +3401,7 @@ export class HarnessSession extends EventEmitter {
               (rem, text) => this.toolResultPart(rem, text));
             canceled.origins.forEach(recordResult);
             resultParts.push(...canceled.parts);
+            forgetDiscardedReads(i);
             this.history.push({ role: 'tool', content: resultParts });
             this.historyOrigins.push([...resultOrigins]);
             this.emitEvent('user-interrupt', abandonedTurnUsage());
