@@ -49,7 +49,7 @@ import { defineChannel, type MainChannelDef } from './channel-def';
 import { noteMilestone } from '../analytics-service';
 import { remoteChats } from '../mesh-remote-chats';
 import { watchedCall, watchFailureText } from './watched';
-import { meshHost } from '../mesh/watch/app-bridge';
+import { meshHost, notifyHostMeta } from '../mesh/watch/app-bridge';
 import { activeMeshUi } from '../mesh/active';
 import { reportFailure } from '../report-failure';
 
@@ -196,6 +196,8 @@ function announceMeta(resolved: string, change: Record<string, unknown>): void {
   // otherwise deliver this to nobody (found by the dev smoke: a tag change reached only a phone that watched every conversation).
   ops().publish(resolved, IPC.SESSION_META_CHANGED, { sessionId: resolved, ...change }, { windowArgs: [resolved, change], everyPhone: true });
   emitConversationMetaChanged();
+  // WHY: a device watching this chat does not hear the window event above; tell the mesh so it can say "read it again" to them.
+  notifyHostMeta(resolved);
 }
 
 /** The transcript file for a conversation id, probing the caller's project-folder hint FIRST and scanning
@@ -657,8 +659,11 @@ const sessionEntries: MainChannelDef[] = [
   // A live or past session's applied tags + note (session:browse excludes live sessions, so the in-session
   // tag chip reads here).
   defineChannel({
-    name: IPC.SESSION_GET_META, kind: 'handle',
+    name: IPC.SESSION_GET_META, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: async ({ sessionId }) => {
+      // WHY: a chat this window only WATCHES has no record here (its id is the other device's); reading the local store showed pin / complete / tags as off. The device running it answers instead.
+      // A failed ask is the existing "could not be read" answer (the editor greys out with the reason), never a quiet "off".
+      const w = watchedCall(sessionId, 'session:get-meta', {}, (r) => ({ tags: [], note: '', supported: true, unreadable: watchFailureText(r) })); if (w) return w as any;
       const store = getConversationStore();
       const resolved = ops().sessionIdMap.get(sessionId) || sessionId;
       // `unreadable` (a missing store or a failed read) is not "none": the close prompt once showed "No

@@ -56,3 +56,11 @@ export type StatusListener = (data: HostStatusData) => void;
 const statusListeners = new Set<StatusListener>();
 export function onHostStatus(cb: StatusListener): () => void { statusListeners.add(cb); return () => { statusListeners.delete(cb); }; }
 export function notifyHostStatus(data: HostStatusData): void { for (const cb of [...statusListeners]) cb(data); }
+
+// WHY (Mesh live check, 2026-12-08): pin, complete and tags of a chat are stored on the device running it, but a device WATCHING the chat read its own (empty) store and showed them off.
+// The running device now says "this conversation's flags/tags/note changed" through this seam; the mesh service turns it into a status push the watcher answers by reading the running device again.
+export type MetaListener = (conversationId: string) => void;
+const metaListeners = new Set<MetaListener>();
+export function onHostMeta(cb: MetaListener): () => void { metaListeners.add(cb); return () => { metaListeners.delete(cb); }; }
+/** `conversationId` is the Claude conversation id the store keys the change by. */
+export function notifyHostMeta(conversationId: string): void { for (const cb of [...metaListeners]) cb(conversationId); }

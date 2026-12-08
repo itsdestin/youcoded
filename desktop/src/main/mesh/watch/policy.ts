@@ -179,6 +179,8 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
   'prompt:answer': (p) => verdictOf(promptAnswer(p)),
   // ---- model, mode, commands, specialists (Destin, watching deck W-13, 2026-12-07: full parity). Each rebuilt from a closed list; the running device re-checks the choice against ITS OWN lists.
   'models:available': emptyCall,
+  // read-only: the chat's tags, pin, complete and note as the RUNNING device holds them (a watcher has no record of its own to read)
+  'session:get-meta': emptyCall,
   'native:switch-model': (p) => {
     if (!plain(p) || !onlyKeys(p, ['binding', 'summarize']) || !plain(p.binding) || !onlyKeys(p.binding, ['providerId', 'modelId']) || !shortText(p.binding.providerId, 128) || !shortText(p.binding.modelId, 256)) return { ok: false, refusal: 'bad-request' };
     if (p.summarize !== undefined && typeof p.summarize !== 'boolean') return { ok: false, refusal: 'bad-request' };

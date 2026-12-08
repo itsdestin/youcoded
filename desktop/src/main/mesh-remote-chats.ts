@@ -461,7 +461,10 @@ if (r.state === 'sent') {
   private event(e: Entry): WatchStateEvent { return { sessionId: e.sessionId, hostDevice: e.hostDevice, version: e.version, state: e.repointFailed ? 'not-hosted' : e.proxy.state, ...(e.status && !e.repointFailed && e.proxy.state === 'live' ? { status: e.status } : {}) }; }  // (numbers read while the host was reachable are not shown once it is not: they would be stale)
   private onStatus(e: Entry, s: unknown): void {
     if (!s || typeof s !== 'object' || Array.isArray(s)) return;
+    // WHY: the device running the chat bumps `metaRev` when its pin / complete / tags / note change; the window's Session details reads them again (it listens for this same event a local change sends).
+    const was = e.status?.metaRev; const now = (s as Record<string, unknown>).metaRev;
     e.status = s as Record<string, unknown>;
+    if (typeof now === 'number' && was !== undefined && was !== now) for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_META_CHANGED, [e.sessionId, {}]);
     this.sendState(e);
   }
   private sendState(e: Entry, only?: number): void {

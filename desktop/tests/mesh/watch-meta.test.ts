@@ -26,6 +26,8 @@ describe('the closed calls for names, flags, tags, notes and helper agents (poli
     expect(checkPeerCall('session:set-flag', { flag: 'complete', value: true })).toEqual({ ok: true, payload: { flag: 'complete', value: true } });
     expect(checkPeerCall('session:set-flag', { flag: 'star', value: true })).toMatchObject({ ok: false });
     expect(checkPeerCall('session:set-flag', { flag: 'complete', value: 'yes' })).toMatchObject({ ok: false });
+    expect(checkPeerCall('session:get-meta', {})).toEqual({ ok: true, payload: {} });
+    expect(checkPeerCall('session:get-meta', { sessionId: 'victim' })).toMatchObject({ ok: false });
     expect(checkPeerCall('session:set-tag', { tagId: 'tag_ab12', value: false })).toMatchObject({ ok: true });
     expect(checkPeerCall('session:set-tag', { tagId: 'work', value: true })).toMatchObject({ ok: false });
     expect(checkPeerCall('session:set-note', { note: 'line one\nline two' })).toMatchObject({ ok: true });
@@ -72,6 +74,34 @@ describe('on the watching device', () => {
     expect(x.calls.every((c) => c.payload.sessionId === HOST_SESSION)).toBe(true);
     expect(store.flags).toEqual([]); expect(store.notes).toEqual([]);                   // the phantom-record gate: nothing written under the other device's id
     expect(x.sent.some((s) => s.channel === IPC.SESSION_RENAMED && (s.args as unknown[])[1] === 'Taxes 2026')).toBe(true);   // the window's own name follows
+  });
+  it('the Session details of a watched chat show the pin, complete and tags the DEVICE RUNNING IT holds, not this device\'s empty record', async () => {
+    const x = await world((ch) => (ch === 'session:get-meta' ? { tags: ['tag_work'], note: 'n', supported: true, flags: { priority: true, complete: true } } : { ok: true }));
+    const { sessionChannels, bindSessionOps } = await import('../../src/main/ipc/session');
+    bindSessionOps({} as never);
+    const get = sessionChannels.find((d) => d.name === IPC.SESSION_GET_META)!.handler as (p: unknown, c: unknown) => Promise<any>;
+    expect(await get({ sessionId: HOST_SESSION }, { door: 'desktop', windowId: 7 })).toEqual({ tags: ['tag_work'], note: 'n', supported: true, flags: { priority: true, complete: true } });
+    expect(x.calls.map((c) => c.channel)).toEqual(['session:get-meta']);
+  });
+  it('when the running device cannot be asked, the details say they could not be read (never "off")', async () => {
+    const x = await world();
+    x.rc.hostCall = async () => ({ ok: false, reason: 'host-offline' });
+    const { sessionChannels, bindSessionOps } = await import('../../src/main/ipc/session');
+    bindSessionOps({} as never);
+    const get = sessionChannels.find((d) => d.name === IPC.SESSION_GET_META)!.handler as (p: unknown, c: unknown) => Promise<any>;
+    expect(await get({ sessionId: HOST_SESSION }, { door: 'desktop', windowId: 7 })).toMatchObject({ unreadable: expect.stringContaining('not reachable') });
+  });
+  it('a pin / complete / tag change on the running device makes the watching window read them again (live), and an unchanged status does not', async () => {
+    const x = await world();
+    const router = x.w.devs.host.watching.router;
+    router.pushStatus(V, { metaRev: 0, contextPercent: 1 }); await settle();
+    const hits = () => x.sent.filter((s) => s.channel === IPC.SESSION_META_CHANGED).length;
+    await x.w.clock.advance(5000);   // (a status goes out at most once every few seconds; the next one waits its turn)
+    router.pushStatus(V, { metaRev: 0, contextPercent: 2 }); await settle();
+    expect(hits()).toBe(0);
+    await x.w.clock.advance(5000);
+    router.pushStatus(V, { metaRev: 1, contextPercent: 2 }); await settle();
+    expect(hits()).toBe(1);
   });
   it('a refusal or silence is an error the screen shows, never a quiet success; still nothing written here', async () => {
     const x = await world();

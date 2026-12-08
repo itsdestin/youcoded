@@ -93,7 +93,7 @@ import type { SyncSpace } from '../sync-spaces/types';
 import { startWatching, GROUP_WATCH } from './watch';
 import type { SessionProxy } from './watch/proxy';
 import { makeHostPort } from './watch/host-port';
-import { meshHost, onHostStatus, onSessionPublish } from './watch/app-bridge';
+import { meshHost, onHostMeta, onHostStatus, onSessionPublish } from './watch/app-bridge';
 
 type MeshLog = (event: string, fields?: Record<string, string | number | boolean>) => void;
 export interface MeshServiceOptions {
@@ -471,7 +471,7 @@ export class MeshService {
     this.#planTimer?.cancel();
     this.#headsTimer?.cancel();
     // the feed stops first: a copy of a chat file in flight finishes before the store closes
-    this.#unsubPublish?.(); this.#unsubStatus?.(); this.#watching?.stop(); this.#handOver?.close();
+    this.#unsubPublish?.(); this.#unsubStatus?.(); this.#unsubMeta?.(); this.#watching?.stop(); this.#handOver?.close();
     await this.#feed?.stop().catch((cause) => reportFailure({ what: 'stop copying chat files when the mesh stops', cause, where: 'mesh.service' }));
     this.#rep?.stop();
     await this.#repStore?.close().catch((cause) => reportFailure({ what: 'close the chat store when the mesh stops', cause, where: 'mesh.service' }));
@@ -499,7 +499,7 @@ export class MeshService {
     this.#stopped = true;
     await this.shutdownLive();
     this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
-    this.#watching = null; this.#unsubPublish = null; this.#unsubStatus = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#confirmed = null; this.#hostChange = null; this.#files = null; this.#mover = null; this.#handOver = null; this.#initiated.clear(); this.#providerNoted.clear(); this.#sharedFolders.clear();
+    this.#watching = null; this.#unsubPublish = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#confirmed = null; this.#hostChange = null; this.#files = null; this.#mover = null; this.#handOver = null; this.#initiated.clear(); this.#providerNoted.clear(); this.#sharedFolders.clear();
     this.#hostMeeting = null; this.#joinMeeting = null;
     this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear();
     this.#settled.clear(); this.#waiters.clear(); this.#queueingEntry = 0; this.#draining = false; this.#drainAgain = false; this.#retryAttempt = 0; this.#rosterGaps = 0;
@@ -1074,10 +1074,21 @@ export class MeshService {
       for (const id of ids) {
         const chat = host.chatIdForSession(id); const v = chat ? this.#feed?.versionOf(chat) : null;
         if (!v || router.watchersOf(v).length === 0) continue;
-        router.pushStatus(v, { contextPercent: data.contextMap?.[id] ?? null, gitBranch: data.gitBranchMap?.[id] ?? null, sessionStats: data.sessionStatsMap?.[id] ?? null, usage: data.usage ?? null, chatgptUsage: data.chatgptUsage ?? null });
+        router.pushStatus(v, { metaRev: this.#metaRev.get(v) ?? 0, contextPercent: data.contextMap?.[id] ?? null, gitBranch: data.gitBranchMap?.[id] ?? null, sessionStats: data.sessionStatsMap?.[id] ?? null, usage: data.usage ?? null, chatgptUsage: data.chatgptUsage ?? null });
       }
     });
+    // WHY (Mesh live check): pin, complete and tags changed on this device must reach a device watching the chat. The change is a counter inside the status push (the watcher reads the values again when it moves).
+    this.#unsubMeta = onHostMeta((conversationId) => {
+      const router = this.#watching?.router; if (!router) return;
+      const chat = `claude-code:${conversationId}`; const v = this.#feed?.versionOf(chat);
+      if (!v || router.watchersOf(v).length === 0) return;
+      const rev = (this.#metaRev.get(v) ?? 0) + 1; this.#metaRev.set(v, rev);
+      router.pushStatus(v, { ...(router.lastStatus(v) ?? {}), metaRev: rev });
+    });
   }
+  /** Counts how often a watched chat's pin / complete / tags / note changed on this device. It rides the status push; a watcher that sees it change reads the values again. */
+  readonly #metaRev = new Map<string, number>();
+  #unsubMeta: (() => void) | null = null;
   /** "Run it there" (watching deck 2, T-4/T-5): the target side runs THIS device's own take-over; the asker side is `moveChatTo`. */
   private startMoverNow(link: Link): void {
     link.follow(GROUP_MOVE);

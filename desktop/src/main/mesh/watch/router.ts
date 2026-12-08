@@ -128,6 +128,11 @@ export class SessionRouter {
     this.#status.set(version, { json, sentAt: now, held: null });
     for (const d of set) this.send(d, K.status, { version, hostEntry, json });
   }
+  /** The newest numbers pushed (or waiting to be) for a chat, or null. */
+  lastStatus(version: string): Record<string, unknown> | null {
+    const l = this.#status.get(version); if (!l) return null;
+    try { const v = JSON.parse(l.held ?? l.json); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch { return null; }
+  }
   watchersOf(version: string): string[] { return [...(this.#watchers.get(version) ?? [])]; }
   /** The host stopped hosting this chat, or a device was removed: those watchers are dropped (and told, when the chat moved). */
   dropDevice(deviceHex: string): void { for (const set of this.#watchers.values()) set.delete(deviceHex); for (const [k, u] of this.#uploads) if (u.from === deviceHex) this.dropUpload(k); }
