@@ -116,14 +116,14 @@ describe('a window showing a chat that runs on another device', () => {
     void B;
   }, 120_000);
 
-  it('typed text needs no setting and reaches A; a model/clear command is still refused here', async () => {
+  it('typed text needs no setting and reaches A; a /clear is carried out by A, and with no new conversation to follow it is reported as unconfirmed, not as done', async () => {
     const { app, win, shown } = await setup();
     expect(shown.ok).toBe(true);
     const control = win.handler(IPC.SESSION_CLAUDE_CONTROL);
     const sent = await control({ sessionId: APP_SESSION, request: { kind: 'send-text', text: 'hello from B', sendId: 'send-0123456789abcdef0123' } }, win.ctx);
     expect(sent).toMatchObject({ status: 'accepted' });
     expect(app.calls.map((c) => c.channel)).toEqual(['session:claude-control']);
-    expect(await control({ sessionId: APP_SESSION, request: { kind: 'command', command: 'clear' } }, win.ctx)).toMatchObject({ status: 'rejected', notSent: { reason: 'not-for-watchers' } });
+    expect(await control({ sessionId: APP_SESSION, request: { kind: 'command', command: 'clear' } }, win.ctx)).toMatchObject({ status: 'unknown' });
   }, 120_000);
 
   it('a permission answer from the window settles at A (allow, deny or always allow, exactly as a local window sends it; a shape that is not the app’s own is refused)', async () => {
