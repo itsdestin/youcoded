@@ -246,9 +246,15 @@ export class RemoteChats {
     const { follow, ...answer } = host;
     if (!wasClear || (answer.status !== 'accepted' && answer.status !== 'done')) return answer;
     const to = follow && typeof follow === 'object' ? (follow as { version?: unknown }).version : null;
-    if (typeof to !== 'string' || !this.#d.watchChat) return { status: 'unknown', message: 'The chat was cleared, but this window could not move to its new conversation. Open it again from the list.' };
-    e.following = this.followTo(e, to).finally(() => { e.following = null; });
-    const moved = await e.following.then(() => true, () => false);
+    // WHY a line per way out (Mesh live check: a /clear once ended in "could not move" and left no trace): ids and words only, never chat text.
+    if (typeof to !== 'string') { this.#d.log?.('clear follow: the device running the chat named no new conversation'); return { status: 'unknown', message: 'The chat was cleared, but this window could not move to its new conversation. Open it again from the list.' }; }
+    if (!this.#d.watchChat) { this.#d.log?.('clear follow: this window cannot follow'); return { status: 'unknown', message: 'The chat was cleared, but this window could not move to its new conversation. Open it again from the list.' }; }
+    // WHY two tries (Mesh live check): the first fill can be slow or the link can blink; the new conversation is known by name, so one more look is cheap and keeps the window from being left on a dead conversation. A second failure is loud (the answer below).
+    const tryFollow = (): Promise<boolean> => {
+      e.following = this.followTo(e, to).finally(() => { e.following = null; });
+      return e.following.then(() => true, (err: unknown) => { this.#d.log?.(`clear follow: could not move to the new conversation (${err instanceof Error ? err.message : 'error'})`); return false; });
+    };
+    const moved = (await tryFollow()) || (this.#by.get(e.sessionId) === e && (await tryFollow()));
     return moved ? answer : { status: 'unknown', message: 'The chat was cleared, but this window could not move to its new conversation. Open it again from the list.' };
   }
   /** Fill the NEW conversation, then swap it in under the same window and chat id (the host's session id does not change on /clear), exactly as a refill does. The old conversation's proxy is closed. */
@@ -266,7 +272,7 @@ export class RemoteChats {
     const old = e.proxy; e.off(); old.close();
     // the numbers shown were the OLD conversation's (context %, branch, stats): drop them until the host sends this one's
     e.status = null;
-    e.proxy = next; e.version = next.version; e.latest = reply; e.since = []; e.filled = true;
+    e.repointFailed = false; e.proxy = next; e.version = next.version; e.latest = reply; e.since = []; e.filled = true;
     this.trackFill(e, reply);
     e.off = next.subscribe({ onOpen: (r) => { if (r.ok) this.onRefill(e, r); }, onPush: (p) => this.onPush(e, p), onState: (s) => { this.sendState(e); if (s === 'not-hosted') void this.repoint(e); }, onLateConfirm: (id, res) => this.onLate(e, id, res), onStatus: (s) => this.onStatus(e, s) });
     for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_REFILL, [e.sessionId]);

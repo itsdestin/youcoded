@@ -20,6 +20,8 @@ export interface HostPortDeps {
   /** How long a native chat's clear looks for a NEW chat id before deciding it kept its own (a test shortens it). */
   nativeClearLookMs?: number;
   sleep?(ms: number): Promise<void>;
+  /** A line for the app log (ids / reasons only, never chat text). */
+  log?(line: string): void;
 }
 
 /** What this device offers for a chat's model (its own `models:available` answer). */
@@ -43,13 +45,22 @@ async function hostHasNativeModel(app: MeshHostApp, peer: PeerContext, sessionId
 async function followAfterClear(d: HostPortDeps, app: MeshHostApp, sessionId: string, oldChat: string | null, maxWaitMs = d.followWaitMs ?? 20_000, sameIsFine = false): Promise<{ version: string } | null | 'same'> {
   const sleep = d.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const end = Date.now() + maxWaitMs;
+  // WHY the reason is remembered (Mesh live check: "Can't tell if /clear went through" once, with no trace): a null answer has three causes that look the same to the watcher. Each now leaves one log line, ids and words only.
+  let last = 'session-has-no-chat';
   for (;;) {
     const chat = app.chatIdForSession(sessionId);
+    if (!chat) last = 'session-has-no-chat';
+    else if (chat === oldChat) last = 'conversation-unchanged';
     if (chat && chat !== oldChat) {
       const v = d.versionOfChat?.(chat) ?? null;
       if (v && d.hostEntryOfChat(chat)) return { version: v };
+      last = !v ? 'new-conversation-not-yet-known-to-the-mesh' : 'new-conversation-not-yet-claimed-here';
     }
-    if (Date.now() >= end) return sameIsFine && app.chatIdForSession(sessionId) === oldChat ? 'same' : null;
+    if (Date.now() >= end) {
+      if (sameIsFine && app.chatIdForSession(sessionId) === oldChat) return 'same';
+      d.log?.(`clear follow: gave up after ${maxWaitMs} ms (${last})`);
+      return null;
+    }
     await sleep(150);
   }
 }

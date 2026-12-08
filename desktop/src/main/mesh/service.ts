@@ -1048,6 +1048,7 @@ export class MeshService {
       hostEntryOfChat: (c) => this.#hostEntries.get(c) ?? null,
       // Destin, watching deck W-13: full parity. A watcher follows a /clear to the chat's new conversation by its version id.
       versionOfChat: (c) => this.#feed?.versionOf(c) ?? null,
+      log: (m) => this.o.log('clear-follow', { note: m.slice(0, 120) }),
     });
     // WHY the port is wrapped (Destin, move follow-ups): a chat that is this device's by the control log but has no live session here (it was just moved here, or its session ended) must START when another of the person's
     // devices opens it or types into it, instead of answering "no longer has this chat open". The start is the app's own resume in the background (move-follow.ts ensureRunning); one at a time per chat. watch/** is untouched.

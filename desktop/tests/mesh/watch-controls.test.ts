@@ -13,7 +13,7 @@ const V1 = 'chat-1'; const V2 = 'chat-2'; const HOST_SESSION = 'host-session-1';
 const UUID_A = '11111111-2222-4333-8444-555555555555'; const UUID_B = '66666666-7777-4888-9999-aaaaaaaaaaaa';
 afterEach(() => bindRemoteChats(null));
 
-async function world(opts: { provider?: 'claude' | 'native'; reply?: (channel: string, payload: any) => unknown } = {}) {
+async function world(opts: { provider?: 'claude' | 'native'; reply?: (channel: string, payload: any) => unknown; logs?: string[]; liveStaysOld?: boolean } = {}) {
   const w = await watchWorld(['host', 'watcher']);
   const host = w.devs.host; const watcher = w.devs.watcher;
   host.chat.hosted.set(V1, 'claim-1');
@@ -30,19 +30,19 @@ async function world(opts: { provider?: 'claude' | 'native'; reply?: (channel: s
       if (opts.reply) { const r = opts.reply(channel, payload); if (r !== undefined) return r; }
       if (channel === 'session:claude-control' && payload.request.kind === 'command' && payload.request.command === 'clear') {
         // Claude Code starts a new conversation: the app maps the session to it, the old one is no longer run here, and the new one is claimed
-        live.chat = 'claude-code:c2'; host.chat.hosted.delete(V1); host.chat.hosted.set(V2, 'claim-2');
+        if (!opts.liveStaysOld) { live.chat = 'claude-code:c2'; host.chat.hosted.delete(V1); host.chat.hosted.set(V2, 'claim-2'); }
         return { status: 'accepted', requestId: 'r1' };
       }
       return { status: 'accepted', requestId: 'r1' };
     },
   };
-  const port = makeHostPort({ app: () => app, chatOfVersion: (v) => chats[v] ?? null, hostEntryOfChat: (c) => { const v = Object.keys(chats).find((k) => chats[k] === c); return v ? host.chat.hosted.get(v) ?? null : null; }, versionOfChat: (c) => Object.keys(chats).find((k) => chats[k] === c) ?? null, followWaitMs: 2000, nativeClearLookMs: 300, sleep: async () => { await settle(); } });
+  const port = makeHostPort({ app: () => app, chatOfVersion: (v) => chats[v] ?? null, hostEntryOfChat: (c) => { const v = Object.keys(chats).find((k) => chats[k] === c); return v ? host.chat.hosted.get(v) ?? null : null; }, versionOfChat: (c) => Object.keys(chats).find((k) => chats[k] === c) ?? null, followWaitMs: 2000, nativeClearLookMs: 300, log: (m) => opts.logs?.push(`host: ${m}`), sleep: async () => { await settle(); } });
   host.chat.call = (peer, v, channel, payload) => { version = v; return port.call(peer, v, channel, payload); };
   host.chat.hostEntryOf = (v) => (chats[v] && host.chat.hosted.get(v) && app.sessionIdForChat(chats[v]) ? host.chat.hosted.get(v) ?? null : null);
   const baseOpen = host.chat.open.bind(host.chat);
   host.chat.open = async (v: string) => { const o = await baseOpen(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: HOST_SESSION } }; };
   const sent: Array<{ channel: string; args: unknown[] }> = [];
-  const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel, args) => { sent.push({ channel, args }); }, isLocalSession: () => false, defaultWindowId: () => 7, watchChat: (h, v) => watcher.watching.client.watch(h, v), followFillMs: 400 });
+  const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel, args) => { sent.push({ channel, args }); }, isLocalSession: () => false, defaultWindowId: () => 7, watchChat: (h, v) => watcher.watching.client.watch(h, v), followFillMs: 400, log: (m) => opts.logs?.push(`watcher: ${m}`) });
   bindRemoteChats(rc);
   const proxy = watcher.watching.client.watch(host.hex, V1);
   const showing = rc.show(proxy, {}); await settle(); expect((await showing).ok).toBe(true);
@@ -188,6 +188,40 @@ describe('/clear from a watching window', () => {
     const r = await x.rc.control(HOST_SESSION, { kind: 'command', command: 'clear' });
     expect(r).toMatchObject({ status: 'unknown' });
     expect(calls.length).toBeGreaterThan(0);
+  });
+});
+
+describe('a /clear whose follow goes wrong', () => {
+  it('a slow first fill of the new conversation is healed by the second try: the window ends on the new conversation and later messages land there', async () => {
+    const logs: string[] = [];
+    const x = await world({ logs });
+    const open = x.host.chat.open.bind(x.host.chat);
+    let seen = 0;
+    x.host.chat.open = async (v: string) => { if (v === V2 && seen++ === 0) await new Promise<void>(() => undefined); return open(v); };   // the first look never answers, the second does
+    const r = await x.rc.control(HOST_SESSION, { kind: 'command', command: 'clear' });
+    expect(r).toMatchObject({ status: 'accepted' });
+    expect(x.rc.stateOf(HOST_SESSION)).toMatchObject({ version: V2, state: 'live' });
+    expect(logs.some((l) => l.startsWith('watcher: clear follow: could not move') && l.includes('no-fill'))).toBe(true);   // the miss left a trace
+    const t = await x.rc.control(HOST_SESSION, { kind: 'send-text', text: 'after', sendId: 'heal-1' });
+    expect(t).toMatchObject({ status: 'accepted' });
+    expect(x.calls.filter((c) => c.payload?.request?.kind === 'send-text').map((c) => c.version)).toEqual([V2]);
+  });
+  it('when the host never sees a new conversation it logs why (ids and words only) and the clear is reported unconfirmed', async () => {
+    const logs: string[] = [];
+    const x = await world({ logs, liveStaysOld: true });
+    const r = await x.rc.control(HOST_SESSION, { kind: 'command', command: 'clear' });
+    expect(r).toMatchObject({ status: 'unknown' });
+    expect(logs.some((l) => l.startsWith('host: clear follow: gave up') && l.includes('conversation-unchanged'))).toBe(true);
+    expect(logs.some((l) => l.startsWith('watcher: clear follow: the device running the chat named no new conversation'))).toBe(true);
+  });
+  it('a new conversation that names a different chat is refused loudly and logged, never adopted', async () => {
+    const logs: string[] = [];
+    const x = await world({ logs });
+    const open = x.host.chat.open.bind(x.host.chat);
+    x.host.chat.open = async (v: string) => { const o: any = await open(v); return v === V2 ? { ok: true as const, reply: { ...o.reply, hostSessionId: 'someone-else' } } : o; };
+    const r = await x.rc.control(HOST_SESSION, { kind: 'command', command: 'clear' });
+    expect(r).toMatchObject({ status: 'unknown' });
+    expect(logs.filter((l) => l.includes('other-session')).length).toBeGreaterThan(0);
   });
 });
 
