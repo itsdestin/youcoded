@@ -13,7 +13,6 @@ import type { PortableModelRef } from '../../../shared/types';
 import { useTagRegistry } from '../../hooks/useTagRegistry';
 import { resolveModelBrand } from '../provider-brand';
 import { PhoneSessionCard, PhoneCardGroup, type PhoneCardActions, type PhoneCardModel } from './phone-session-card';
-import { PHONE_CARDS } from './phone-menu-options';
 import { CARD_LEVEL_1 } from '../ui/cardLevels';
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
 import { useBackReturn } from '../../hooks/use-esc-close';
@@ -200,9 +199,9 @@ function dayLabel(ms: number, now: number): string {
  *  out open chats).
  *  WHY useChunkedReveal (code review F6, 2026-12-07; renderer-lists rule): someone with 1,600 past chats
  *  must not get 1,600 rows built when the menu opens. 50 are drawn, more as the list nears its end. */
-export function ScreenMenuPrevious({ openIds, onOpen, onDetails, onRename, onAllChats }: {
+export function ScreenMenuPrevious({ openIds, onOpen, onDetails, onAllChats }: {
   openIds: ReadonlySet<string>; onOpen: (row: PastRow) => void;
-  onDetails?: (id: string, name: string) => void; onRename?: (id: string, name: string) => void; onAllChats?: () => void;
+  onDetails?: (id: string, name: string) => void; onAllChats?: () => void;
 }) {
   const [rows, setRows] = useState<PastRow[] | null>(null);
   // WHY hidden by default (walkthrough W-2, Destin: "what about the hidden complete session rows and the
@@ -219,12 +218,6 @@ export function ScreenMenuPrevious({ openIds, onOpen, onDetails, onRename, onAll
     return () => { live = false; };
     // Once per opening: the menu remounts this on every open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  // Marking one complete here hides it at once (Resume keeps it in view until the list changes; on a phone
-  // the card's own button is the only feedback, so the card leaving is the answer).
-  const setComplete = useCallback((id: string, next: boolean) => {
-    void (window as any).claude?.session?.setFlag?.(id, 'complete', next);
-    setRows((rs) => rs && rs.map((r) => (r.sessionId === id ? { ...r, flags: { ...r.flags, complete: next } } : r)));
   }, []);
   const matching = useMemo(
     () => (rows ?? []).filter((x) => (showComplete || !x.flags?.complete) && matchesScreenQuery(x.name, q)),
@@ -244,13 +237,11 @@ export function ScreenMenuPrevious({ openIds, onOpen, onDetails, onRename, onAll
     return out;
   }, [visible]);
   // One stable actions object for every memoised card; the handlers read the latest props through a ref.
-  const latest = useRef({ rows, onOpen, onDetails, onRename, setComplete });
-  latest.current = { rows, onOpen, onDetails, onRename, setComplete };
+  const latest = useRef({ rows, onOpen, onDetails });
+  latest.current = { rows, onOpen, onDetails };
   const actions = useMemo<PhoneCardActions>(() => ({
     open: (id) => { const r = latest.current.rows?.find((x) => x.sessionId === id); if (r) latest.current.onOpen(r); },
     details: (id) => { const r = latest.current.rows?.find((x) => x.sessionId === id); if (r) latest.current.onDetails?.(id, r.name); },
-    rename: (id) => { const r = latest.current.rows?.find((x) => x.sessionId === id); if (r) latest.current.onRename?.(id, r.name); },
-    complete: (id, next) => latest.current.setComplete(id, next),
   }), []);
   // The list's last ACTIONS_H px sit under the floating search + New session; this spacer lets the
   // last row scroll clear of them.
@@ -270,7 +261,7 @@ export function ScreenMenuPrevious({ openIds, onOpen, onDetails, onRename, onAll
       {groups.map((g) => (
         <div key={g.label}>
           <div className="mx-3 mt-2 mb-0.5 text-xs text-fg-muted">{g.label}</div>
-          <PhoneCardGroup look={PHONE_CARDS}>
+          <PhoneCardGroup>
             {g.rows.map((r) => <PastChatCard key={r.sessionId} row={r} tagsById={registry.byId} actions={actions} />)}
           </PhoneCardGroup>
         </div>
@@ -298,5 +289,5 @@ const PastChatCard = React.memo(function PastChatCard({ row: r, tagsById, action
     note: !!r.note,
     complete: !!r.flags?.complete,
   };
-  return <PhoneSessionCard model={model} look={PHONE_CARDS} actions={actions} />;
+  return <PhoneSessionCard model={model} actions={actions} />;
 });

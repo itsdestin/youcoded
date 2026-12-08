@@ -646,10 +646,14 @@ export default React.memo(function HeaderBar({
           files and terminal buttons". The name is 14px (was 12px at zoom 0.9), the row aligns tops
           (items-start), the name column drops to the ☰ glyph's top bar, and the lights start at the
           name's first letter. Offsets: PHONE_TITLE_* below, measured in the phone pictures. */}
-      <div className="flex flex-col items-start min-w-0 gap-0.5" style={{ marginTop: PHONE_TITLE_DROP, marginLeft: PHONE_TITLE_GAP }}>
+      {/* WHY gap-px and -mt-1.5 on the lights: Destin, 2026-12-08: "the dots were supposed to be much closer
+          to the text, we had decided on this a few rounds ago" (rounds of 2026-11-28 and 12-01: "reduce space
+          between text and status dots by a lotttt"). The 12-07 pass had dropped the -mt-1.5 that tucks the
+          lights up under the name's letters, into the empty space at the bottom of its line. */}
+      <div className="flex flex-col items-start min-w-0 gap-px" style={{ marginTop: PHONE_TITLE_DROP, marginLeft: PHONE_TITLE_GAP }}>
       {sessionStrip}
       {/* ml-px: the current chat's ring pulls 1px left (-mx-px); this puts its edge on the name's first letter. */}
-      <span className="h-2 ml-px flex items-center"><SessionLights ids={sessions.filter((s) => !isPastTabId(s.id)).map((s) => s.id) /* a past chat's tab is not an open session */} activeId={activeSessionId} statuses={sessionStatuses} ringActive /></span>
+      <span className="h-2 ml-px -mt-1.5 flex items-center"><SessionLights ids={sessions.filter((s) => !isPastTabId(s.id)).map((s) => s.id) /* a past chat's tab is not an open session */} activeId={activeSessionId} statuses={sessionStatuses} ringActive /></span>
       </div>
       </div>
       ) : sessionStrip}

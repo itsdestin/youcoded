@@ -74,13 +74,9 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/sessions', 'menu'),
   // The phone app's full-screen menu.
   { ...chat('chat/sessions#menu-tiles', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, newIn: 'after' as const },
-  // Design options for the phone menu's chat cards and places (deck pending, header/phone-menu-options.ts).
-  { ...chat('chat/sessions#cards-a', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', phoneCards: 'a' }, newIn: 'after' as const, sameAs: { name: 'chat/sessions#menu-tiles', why: 'option a is the default look, shown as its own deck option' } },
-  { ...chat('chat/sessions#cards-b', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', phoneCards: 'b' }, newIn: 'after' as const },
-  { ...chat('chat/sessions#cards-c', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', phoneCards: 'c' }, newIn: 'after' as const },
-  // N-3 round 2 (Destin: "this is also a bad review surface because it only shows \"active\" sessions and no resumable
-  // sessions. i also dont know what's behind the 3-dot menu"): each look scrolled down to Previous sessions (behind ⋯ is the chat/tags popup).
-  ...(['a', 'b', 'c'] as const).map((l) => ({ ...chat(`chat/sessions#cards-${l}-previous`, 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', phoneCards: l }, open: [{ do: 'scroll', dir: 'down', times: 5 }], newIn: 'after' as const })),
+  // The phone menu scrolled down to Previous sessions, so open and past chats' cards are both seen (Destin on N-3,
+  // 2026-12-07: a picture of open chats alone "is also a bad review surface").
+  { ...chat('chat/sessions#menu-previous', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, open: [{ do: 'scroll', dir: 'down', times: 5 }], newIn: 'after' as const },
   // The phone bar's ☰ against the chat's name: the two alignments on the deck (phone-menu-options.ts PHONE_BAR).
   { ...chat('chat#phone-bar-top', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android', phoneBar: 'top' }, newIn: 'after' as const, sameAs: { name: 'chat#phone', why: 'top is the default alignment, shown as its own deck option' } },
   { ...chat('chat#phone-bar-center', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android', phoneBar: 'center' }, newIn: 'after' as const },
