@@ -121,7 +121,11 @@ export class ChatMover {
     }
     // WHY the control log is read before saying "no answer": the target may have finished the take-over and been killed (or lost its answer) before telling us. When the log says it hosts the chat, the move DID happen, and
     // saying "failed" would leave the person with a chat on two devices.
-    if (!check && (await this.#o.hostOf?.(chat).catch(() => null)) === target) return { ok: true, notes: [] };
+    if (!check) {
+      let host: string | null = null;
+      try { host = (await this.#o.hostOf?.(chat)) ?? null; } catch { this.#o.log?.('move-host-read-failed'); /* benign: the log could not be read, so "moved" is not claimed and the person is told "no answer" */ }
+      if (host === target) return { ok: true, notes: [] };
+    }
     return { ok: false, reason: 'no-answer', notes: [] };
   }
 
