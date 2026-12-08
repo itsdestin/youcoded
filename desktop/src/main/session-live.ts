@@ -22,7 +22,6 @@ import type { Publish } from './publish';
 import type { BrowserPrompt } from '../shared/browser-types';
 import type { SessionRecords } from './session-record';
 import { detectPermissionMode, detectAutoRefused } from '../shared/permission-mode-detect';
-import { nextPermissionMode } from '../shared/permission-mode-cycle';
 import type { PermissionMode } from '../shared/types';
 /** How much of the previous terminal piece is kept: the footer line (glyph + phrase + escapes) fits well inside it. */
 const OUTPUT_TAIL_CHARS = 200;
@@ -35,6 +34,9 @@ import type { PromptCardButton, SessionLiveBody } from '../shared/session-live-t
 import type { InputBlock } from '../shared/cc-input-focus';
 import type { ClaudeControlRequest, ClaudeControlResult } from '../shared/claude-control-types';
 import type { TranscriptEvent } from '../shared/types';
+
+/** How long after a watcher's mode step the terminal is given to redraw its footer before it is read. */
+const MODE_SETTLE_MS = 400;
 
 /** Typed into the terminal as a whole write: `/model opus[1m]` + Enter. A write that is only part of a line never matches. */
 const MODEL_COMMAND_RE = /^\/model[ \t]+(\S+)[ \t]*\r?$/;
@@ -92,6 +94,8 @@ export class SessionLiveFacts {
   /** The end of each Claude Code session's last terminal piece (see noteOutput). */
   private readonly outputTails = new Map<string, string>();
   private readonly firstOutputAt = new Map<string, number>();
+  /** The wait after a watcher's mode step (see noteModeStepped), one per session. */
+  private readonly modeSettle = new Map<string, unknown>();
   private readonly stopTargets = new Map<string, { sessionId: string; epoch: string; userUuid: string; accepted?: boolean }>();
 
   constructor(private readonly deps: SessionLiveDeps) {
@@ -137,19 +141,32 @@ export class SessionLiveFacts {
   }
 
   /**
-   * A mode step (Shift+Tab) was typed into a Claude Code session on behalf of a WATCHING device: record the mode it lands on.
-   * WHY (Mesh test rig): Claude Code draws no footer for its plain mode, so stepping from auto to plain left this computer saying AUTO
-   * (nothing for noteOutput to read) while Claude Code and the watcher's chip said NORMAL. Every other mode draws a footer that noteOutput
-   * reads, so only a step INTO plain needs naming here; `canAuto`/`canBypass` are the same two facts the window's own cycle uses.
+   * A mode step (Shift+Tab) was typed into a Claude Code session on behalf of a WATCHING device: once the terminal has settled, read the mode it
+   * actually shows and record that.
+   * WHY OBSERVE, NOT PREDICT (review fix): the old code worked out the new mode from the last mode this device knew. Two quick steps, an unknown
+   * starting mode, or a key swallowed by an open dialog each left the watcher's chip on a mode Claude Code was not in (a wrong permission chip).
+   * Claude Code draws no footer for its plain mode, so "a mode footer is on screen" = that mode, "none" = normal. A second step restarts the wait,
+   * so only the final screen is read. When something else covers the footer (a dialog, a card, an unreadable screen) nothing is published: a
+   * missing update is safe, a wrong one is not.
    */
-  noteModeStepped(sessionId: string, opts: { canAuto: boolean; canBypass: boolean }): void {
+  noteModeStepped(sessionId: string, observe: () => { covered: boolean; screen: string | null }): void {
     if (!this.deps.isClaude(sessionId)) return;
-    const known = this.deps.records.facts(sessionId)?.permissionMode ?? this.deps.currentMode?.(sessionId) ?? 'unknown';
-    // A session already in auto proves auto is available, whatever model name this device holds for it.
-    const next = nextPermissionMode(known as PermissionMode | 'unknown', { ...opts, canAuto: opts.canAuto || known === 'auto' });
-    if (next !== 'normal' || known === 'normal') return;
-    this.deps.publish(sessionId, IPC.SESSION_PERMISSION_MODE, { sessionId, mode: next });
-    try { this.deps.onModeRead?.(sessionId, next); } catch { /* benign: bookkeeping only, the mode was already published above */ }
+    const set = this.deps.setTimer ?? ((fn: () => void, ms: number) => { const t = setTimeout(fn, ms); t.unref?.(); return t; });
+    const earlier = this.modeSettle.get(sessionId);
+    if (earlier !== undefined) (this.deps.clearTimer ?? ((h: unknown) => clearTimeout(h as NodeJS.Timeout)))(earlier);
+    const handle = set(() => {
+      // WHY: clearing a timer does not retract a callback already queued; only the newest wait may publish.
+      if (this.modeSettle.get(sessionId) !== handle) return;
+      this.modeSettle.delete(sessionId);
+      const seen = observe();
+      if (seen.covered || seen.screen === null) return;
+      const mode: PermissionMode = detectPermissionMode(seen.screen, 0) ?? 'normal';
+      const known = this.deps.records.facts(sessionId)?.permissionMode ?? null;
+      if (known === mode) return;
+      this.deps.publish(sessionId, IPC.SESSION_PERMISSION_MODE, { sessionId, mode });
+      try { this.deps.onModeRead?.(sessionId, mode); } catch { /* benign: bookkeeping only, the mode was already published above */ }
+    }, MODE_SETTLE_MS);
+    this.modeSettle.set(sessionId, handle);
   }
 
   /**
@@ -415,6 +432,9 @@ export class SessionLiveFacts {
   forget(sessionId: string): void {
     this.directReceipts.delete(sessionId);
     this.outputTails.delete(sessionId);
+    const ms = this.modeSettle.get(sessionId);
+    if (ms !== undefined) (this.deps.clearTimer ?? ((h: unknown) => clearTimeout(h as NodeJS.Timeout)))(ms);
+    this.modeSettle.delete(sessionId);
     this.firstOutputAt.delete(sessionId);
     for (const [id, target] of this.stopTargets) if (target.sessionId === sessionId) this.stopTargets.delete(id);
     this.disarm(sessionId);

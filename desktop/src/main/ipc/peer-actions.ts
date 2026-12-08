@@ -25,8 +25,13 @@ export const peerActionChannels = [
       // A half-typed draft in this device's terminal would get the command appended and submitted: refuse (the prompt answerer's own "draft-in-terminal" rule).
       if (ops.screens && ops.screens.boxDraft(sessionId) !== '') return DRAFT_REFUSED;
       if (!ops.sessionManager.sendInput(sessionId, '\x1b[Z')) return { status: 'refused' as const, reason: 'unreachable', message: 'The device running this chat could not take that.' };
-      // WHY: Claude Code draws no footer for its plain mode, so a step into it would leave this device's own chip on the old mode; name it (session-live.ts noteModeStepped).
-      ops.liveFacts?.noteModeStepped(sessionId, { canAuto: info.model === 'opus[1m]', canBypass: info.skipPermissions === true });
+      // WHY: Claude Code draws no footer for its plain mode, so the new mode is read off the screen after it settles (session-live.ts noteModeStepped), never guessed.
+      // "covered" = a dialog or question holds the screen (or no screen is readable): then nothing is published.
+      const screens = ops.screens;
+      ops.liveFacts?.noteModeStepped(sessionId, () => {
+        if (!screens || screens.queueInputBlock(sessionId) !== null) return { covered: true, screen: null };
+        return { covered: false, screen: screens.visibleScreen(sessionId) };
+      });
       return { status: 'done' as const };
     },
   }),
