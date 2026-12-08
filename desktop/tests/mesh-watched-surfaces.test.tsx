@@ -100,8 +100,8 @@ describe('surfaces of a watched chat read nothing of this device', () => {
     });
     const ev = (sessionId: string) => ({ type: 'tool-use', sessionId, data: { toolName: 'Write', toolUseId: `t-${sessionId}`, toolInput: { file_path: '/p/a.md' } } }) as never;
     tracker.handle(ev(W)); tracker.handle(ev(LOCAL));
-    await new Promise((r) => setTimeout(r, 20));
-    expect(appended).toEqual([LOCAL]); expect(listed).toEqual([LOCAL]);
+    // the local chat's record and list read are awaited (the positive half); the watched chat's absence is then judged
+    await vi.waitFor(() => { expect(appended).toEqual([LOCAL]); expect(listed).toEqual([LOCAL]); });
     tracker.dispose();
   });
 });

@@ -1027,7 +1027,8 @@ export class MeshService {
     });
     // WHY the port is wrapped (Destin, move follow-ups): a chat that is this device's by the control log but has no live session here (it was just moved here, or its session ended) must START when another of the person's
     // devices opens it or types into it, instead of answering "no longer has this chat open". The start is the app's own resume in the background (move-follow.ts ensureRunning); one at a time per chat. watch/** is untouched.
-    const port = withOnDemandStart(base, { chatOf, hosted: (c) => this.#hostEntries.get(c) ?? null, ensure: (c) => this.startChatHere(c) });
+    // WHY `hosted` says nothing when the app has bound no way to start sessions (headless, tests): with nothing to start WITH, a chat with no live session must be answered "not hosted" exactly as before on-demand start existed.
+    const port = withOnDemandStart(base, { chatOf, hosted: (c) => (moveHost() ? this.#hostEntries.get(c) ?? null : null), ensure: (c) => this.startChatHere(c) });
     const names = (): Map<string, string> => new Map(this.roster.activeDevices().map((d) => [toHex(d.deviceId), d.name]));
     this.#watching = startWatching({
       link, port, appVersion: this.o.appVersion ?? 'dev', clock: wclock, log: this.o.log,
