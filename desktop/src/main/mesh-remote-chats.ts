@@ -203,6 +203,8 @@ export class RemoteChats {
       return (await this.afterClear(e, request.kind === 'command' && request.command === 'clear', host)) as ClaudeControlResult;
     }
     if (request.kind === 'send-text') this.trackUnconfirmed(e, r, request.sendId, 'control');
+    // WHY (Mesh live check: "Can't tell if /clear went through" left no trace): a command the device running the chat did not answer, or refused, is logged with its reason (words only, never the text).
+    if (request.kind === 'command') this.#d.log?.(`watch command ${request.command} not confirmed (${r.reason})`);
     return { status: r.reason === 'no-answer' ? 'unknown' : 'rejected', message: notSentMessage(r.reason), notSent: { reason: r.reason, keepText: true } };
   }
 
@@ -350,6 +352,7 @@ if (r.state === 'sent') {
       return { status: 'unknown', message: 'The device running this chat answered in a way this app did not understand.' };
     }
     if (action.kind === 'enqueue') this.trackUnconfirmed(e, r, action.payload.sendId, 'queue');
+    else if (action.kind === 'clear') this.#d.log?.(`watch clear not confirmed (${r.reason})`);   // WHY: same as for typed commands above
     const notSent = { reason: r.reason, keepText: true as const };
     if (r.reason === 'no-answer') return { status: 'unknown', message: notSentMessage(r.reason), notSent };
     return { status: 'rejected', message: notSentMessage(r.reason), notSent, ...(['connecting', 'stale', 'host-restarted'].includes(r.reason) ? { retryable: true } : {}) };

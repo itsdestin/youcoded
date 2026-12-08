@@ -225,6 +225,17 @@ describe('a /clear whose follow goes wrong', () => {
   });
 });
 
+describe('a /clear the running device never answers', () => {
+  it('says "unconfirmed" to the window and leaves a log line with the reason (no text), the way the first sighting should have', async () => {
+    const logs: string[] = [];
+    const x = await world({ logs, reply: (ch) => (ch === 'session:queue-action' ? new Promise(() => undefined) : undefined) });   // the device is busy and never answers
+    const asked = x.rc.queueAction(HOST_SESSION, { kind: 'clear' });
+    await settle(); await settle(); for (let i = 0; i < 8; i++) await x.w.clock.advance(5000); await settle();
+    expect(await asked).toMatchObject({ status: 'unknown' });
+    expect(logs).toContain('watcher: watch clear not confirmed (no-answer)');
+  });
+});
+
 describe('skills and compact on an assistant chat', () => {
   it('go to the running device with its own session id', async () => {
     const x = await world({ provider: 'native', reply: () => ({ ok: true }) });
