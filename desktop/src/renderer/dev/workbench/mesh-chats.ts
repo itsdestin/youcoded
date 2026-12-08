@@ -1,7 +1,7 @@
 // Practice chats for the Mesh Resume list ("Chats on every device"), for the workbench and `shoot`. The real list is built by main (main/mesh/chat-facts.ts and
 // browse-rows.ts); this hands the SAME shape to the same screens, with made-up devices and sizes, one state per `?mesh=chats...` switch:
 //   chats        the list: a chat on this computer, on a device that is on, still arriving, on a device that is off, only on a device that is off, and a long-named one
-//   chats-flow   the same, with the engine's side played for the saved click paths (the arriving chat finishes after a few asks; Continue here makes a chat this device's)
+//   chats-flow   the same, with the engine's side played for the saved click paths (the arriving chat finishes two asks after its starting numbers were shown; Continue here makes a chat this device's)
 //   chats-solo   no second device: rows exactly as today (no facts at all)
 // Nothing here is loaded by the real app.
 import type { PastSession } from '../../../shared/types';
@@ -31,7 +31,10 @@ const row = (id: string, name: string, project: string, agoMs: number, f: Partia
 let asks = 0;
 export function meshChatsPast(variant: string): PastSession[] {
   if (variant === 'chats-solo') return [];
-  const left = variant === 'chats-flow' ? Math.min(30_100_000, 12_400_000 + asks * 6_000_000) : 12_400_000;
+  // WHY the flow variant counts an ask only once the starting numbers have been on the page (found when the saved click path failed on a slow machine): it used to move on with every ask, and how many asks happen
+  // before the card is opened depends on the wall clock (the list's two-second ask) and on every other caller of mesh.chats(), so a slow run opened the card on an already-arrived chat and found no download line.
+  // Now the engine "downloads" only after the line has been seen at an ask, so the path is the same on every machine.
+  const left = variant === 'chats-flow' ? Math.min(30_100_000, 12_400_000 + asks * 9_000_000) : 12_400_000;
   return [
     row('wb-mc-0', 'fix chat scroll stick', 'youcoded', 20 * 60_000, { isThisDevice: true, deviceName: 'Laptop', device: 'self' }, { tags: ['tag_bug'], lastUsedModel: claude('claude-opus-5') }),
     row('wb-mc-1', 'theme contrast pass', 'wecoded-themes', 1 * H, {}),
@@ -43,7 +46,7 @@ export function meshChatsPast(variant: string): PastSession[] {
 }
 /** Rows with the practice facts, as the engine would answer `mesh.chats()` after `asks` asks. */
 export function meshChatsFacts(variant: string): MeshChatFact[] {
-  asks += 1;
+  if (variant === 'chats-flow') { if (asks > 0 || (typeof document !== 'undefined' && (document.body?.textContent ?? '').includes('12.4 / 30.1 MB'))) asks += 1; } else asks += 1;
   return meshChatsPast(variant).map((r) => r.mesh as MeshChatFact);
 }
 /** "Continue here" in the workbench: the chat becomes this device's. */

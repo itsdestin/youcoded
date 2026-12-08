@@ -14,18 +14,29 @@ const WRITE = (f: unknown): boolean => (typeof f === 'string' ? /[wax+]/.test(f)
 
 async function scenario(killAt: number | null): Promise<{ ops: number; killed: boolean }> {
   W = await new JoinWorld().init();
-  let armed = false; let ops = 0; let dead = false; let killed = false; let dir = '';
+  let armed = false; let removalRmSeen = false; let ops = 0; let dead = false; let killed = false; let dir = '';
   const under = (p: unknown): boolean => typeof p === 'string' && dir !== '' && p.startsWith(dir);
-  const tick = (what: string, p: unknown): void => {
+  // WHY these writes are not counted (found by logging every counted operation over 25 runs: one calibration counted 13 operations, all the others 11): the relay may hand this device the signed statement that it was
+  // removed at any moment, and the device then saves removal.json (temp file, then rename) in the background. Whether that save lands inside the window depends on the relay's timing, not on leaving the set, and it is
+  // dropped again by the leave itself (the `rm removal.json` below IS counted). A save that starts after the leave began is now refused by the service (removal-statement-ignored-leaving).
+  const isStatementSave = (what: string, p: unknown, from: unknown): boolean => {
+    const f = path.relative(dir, String(p)); const src = typeof from === 'string' ? path.relative(dir, from) : '';
+    if (what === 'open') return /^removal\.json\.tmp\.\d+\.\d+$/.test(f);
+    if (what === 'rename') return f === 'removal.json' && /^removal\.json\.tmp\.\d+\.\d+$/.test(src);
+    // a save that was already under way when the leave began takes its own file away again once it finishes (service takeRemovalStatement): only the FIRST removal of removal.json is a step of the leave
+    if (what === 'rm' && f === 'removal.json') { if (removalRmSeen) return true; removalRmSeen = true; }
+    return false;
+  };
+  const tick = (what: string, p: unknown, from?: unknown): void => {
     if (!under(p)) return;
     if (dead) throw new InjectedCrash(ops, `after-crash:${what}`);
-    if (!armed) return;
+    if (!armed || isStatementSave(what, p, from)) return;
     ops++;
     if (killAt !== null && ops === killAt) { dead = true; killed = true; throw new InjectedCrash(ops, what); }
   };
   const real = { open: fs.promises.open.bind(fs.promises), rename: fs.promises.rename.bind(fs.promises), rm: fs.promises.rm.bind(fs.promises) };
   vi.spyOn(fs.promises, 'open').mockImplementation(((p: never, flags: never, mode: never) => { if (WRITE(flags)) tick('open', p); return real.open(p, flags, mode); }) as never);
-  vi.spyOn(fs.promises, 'rename').mockImplementation(((a: never, b: never) => { tick('rename', b); return real.rename(a, b); }) as never);
+  vi.spyOn(fs.promises, 'rename').mockImplementation(((a: never, b: never) => { tick('rename', b, a); return real.rename(a, b); }) as never);
   vi.spyOn(fs.promises, 'rm').mockImplementation(((p: never, o: never) => { tick('rm', p); return real.rm(p, o); }) as never);
   for (const n of ['A', 'B', 'C']) await W.boot(n);
   await W.makeSet('A', 'B', 'C');
@@ -66,7 +77,8 @@ async function scenario(killAt: number | null): Promise<{ ops: number; killed: b
 describe('a kill at every file operation of leaving a set after removal', () => {
   it('every operation (calibrated, then each one killed in turn): one state after the restart, and it can be paired again', async () => {
     const total = (await scenario(null)).ops;
-    expect(total).toBeGreaterThan(4);
+    // pinned: archive identity (open, rename), keys (open, rename), device list (rename), then five files removed, then feed/base-set-id
+    expect(total).toBe(11);
     await W.close(); vi.restoreAllMocks();
     for (let k = 1; k <= total; k++) {
       const r = await scenario(k);

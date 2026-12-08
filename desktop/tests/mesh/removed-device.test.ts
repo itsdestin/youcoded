@@ -29,6 +29,22 @@ describe('a removed device learns it was removed (checked, never taken on the re
     expect(W.get('C').status().relayRefusesListedDevice).toBe(false); // known, not a retry loop
   }, 90_000);
 
+  it('a statement of the removal that reaches a device while it is leaving the set is ignored and leaves no removal note behind', async () => {
+    W = await new JoinWorld().init();
+    for (const n of ['A', 'B', 'C']) await W.boot(n);
+    await W.makeSet('A', 'B', 'C');
+    await W.get('A').removeDevice(W.deviceId('C'));
+    await until(() => learned('C'), 'C knows it was removed', 30_000);
+    const dir = path.join(W.devs.get('C')!.dir, 'mesh');
+    // the statement arrives in the same moment the person's own "leave" starts (the leave marks itself before its first wait)
+    const leaving = W.get('C').forgetRemovedSet();
+    await (W.get('C') as unknown as { takeRemovalStatement(st: unknown): Promise<void> }).takeRemovalStatement({ chain: [] });
+    await leaving;
+    expect(W.logs.some((l) => l.startsWith('C removal-statement-ignored-leaving'))).toBe(true);
+    expect(fs.existsSync(path.join(dir, 'removal.json'))).toBe(false); // a fresh identity must never start up believing it was removed
+    expect(learned('C')).toBe(false);
+  }, 90_000);
+
   it('removed while offline, reconnecting days later: told the same way', async () => {
     W = await new JoinWorld().init();
     for (const n of ['A', 'B', 'C']) await W.boot(n);

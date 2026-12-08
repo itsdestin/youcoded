@@ -1770,6 +1770,9 @@ export class MeshService {
    * "refused while listed"). Nothing newer than the removal is read, so this learns nothing else.
    */
   private async takeRemovalStatement(st: unknown): Promise<void> {
+    // WHY: while the device is leaving the set (forgetRemovedSet), a statement from the relay must write nothing. It would save removal.json for the identity being thrown away; if that save landed after
+    // the cleanup had removed the note, the fresh identity would start up believing it was removed. (Also what made the number of file operations of a leave differ from run to run.)
+    if (this.#switching) { this.o.log('removal-statement-ignored-leaving'); return; }
     if (this.#removed || !this.#k.setId) return;
     // WHY: a statement that arrives while the relay is ACCEPTING this device contradicts itself (it is a member there): it is not believed, and nothing is marked
     if (this.#relay?.state === 'ready') { this.o.log('removal-statement-ignored-relay-accepts-this-device'); return; }
@@ -1785,6 +1788,8 @@ export class MeshService {
       this.#relayRefusesMe = false; // it is known now, not a refusal it keeps retrying
       this.#link?.stop();
       await writeFileDurable(path.join(this.dir, 'removal.json'), Buffer.from(JSON.stringify({ by: verdict.by })), 0o600);
+      // WHY: the device may have started leaving while that save was in flight; the cleanup of the leave may already have passed this file, so take it away again (it belongs to the identity being dropped)
+      if (this.#switching) await fs.promises.rm(path.join(this.dir, 'removal.json'), { force: true });
       this.o.log('removed-statement-verified');
     } catch (cause) { reportFailure({ what: 'check the statement that this device was removed (it is not believed)', cause, where: 'mesh.service' }); }
   }

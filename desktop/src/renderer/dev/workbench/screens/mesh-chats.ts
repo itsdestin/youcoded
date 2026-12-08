@@ -29,7 +29,7 @@ export const MESH_CHATS: readonly ScreenEntry[] = [
   T('chat/resume#mesh-list-phone', { viewport: PHONE_LIST }),
   // with no second device the rows are exactly today's (no chip, the model back)
   T('chat/resume#mesh-solo', { viewport: DESK, params: params('chats-solo'), sameAs: { name: 'chat/resume', why: 'with no second device the list is exactly today\'s' } }),
-  T('chat/resume#mesh-solo-phone', { viewport: PHONE_LIST, params: params('chats-solo'), sameAs: { name: 'chat/resume#mesh-list-phone', why: 'with no second device the list is exactly today\'s' } }),
+  T('chat/resume#mesh-solo-phone', { viewport: PHONE_LIST, params: params('chats-solo') }), // WHY no sameAs: no plain phone Resume list exists to equal, and it is NOT the device-chip list (mesh-list-phone): this one shows today's list with models
   // opened cards: the normal card for a chat here, on a device that is on, and on a device that is off
   ...both('mesh-open-own', [OWN]),
   ...both('mesh-open-on', [ON]),
