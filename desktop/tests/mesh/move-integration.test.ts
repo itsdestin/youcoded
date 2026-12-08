@@ -121,8 +121,9 @@ describe('a window watching a chat that moves to another device', () => {
     for (let i = 0; i < 3; i++) await settle();
     expect(x.rc.stateOf('host-session-1')?.state).toBe('not-hosted');            // after the quick tries it already says so
     expect(x.logs.some((l) => l.includes('gave up (tries-used-up)'))).toBe(true);
-    await new Promise((r) => setTimeout(r, 900)); await settle();
-    expect(tries).toBe(6);
+    // WHY a wait on the count, not a fixed sleep: the slow looks run on a real timer, and a busy machine outruns any fixed pause
+    await vi.waitFor(() => expect(tries).toBe(6), { timeout: 10_000 }); await settle();
+    await vi.waitFor(() => expect(x.rc.owns('host-session-1')).toBe(false), { timeout: 10_000 });
     expect(x.rc.owns('host-session-1')).toBe(false);                             // the old entry was replaced once the chat could be opened
   });
   it('does not try again for an answer that waiting cannot change (the chat now runs on this device)', async () => {
