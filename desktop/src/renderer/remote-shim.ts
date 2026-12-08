@@ -946,6 +946,8 @@ export const REJECT_ON_NOT_OK: ReadonlySet<string> = new Set([
   // refused save — a context length under the floor, an engine option the
   // binary does not know — has to reach the dialog's error line.
   'models:settings', 'models:set-settings', 'models:add-vision',
+  // Card #333: the three folder writes answer { ok:false } on a phone; it must reach the screen's error line.
+  'models:add-folder', 'models:remove-folder', 'models:set-download-folder',
   'native:get-step-guard', 'native:set-step-guard',
   'native:get-context-preferences', 'native:set-context-preferences',
   // Document comments watch/unwatch (T3, design §1.6): new channels with no
@@ -3661,7 +3663,7 @@ export function installShim(): void {
       quants: (repo: string) => invoke('models:quants', { repo }),
       download: (repo: string, quant: unknown) => invoke('models:download', { repo, quant }),
       downloadCancel: (downloadId: string) => invoke('models:download-cancel', { downloadId }),
-      delete: (id: string) => invoke('models:delete', { id }),
+      delete: (id: string, shownFiles?: string[]) => invoke('models:delete', { id, shownFiles }),
       installed: () => invoke('models:installed'),
       resume: (modelId: string) => invoke('models:resume', { modelId }),
       // Per-model settings + vision (2026-09-05). Object payloads, matching how
@@ -3672,6 +3674,10 @@ export function installShim(): void {
       settings: (modelId: string) => invoke('models:settings', { modelId }),
       setSettings: (modelId: string, patch: unknown) => invoke('models:set-settings', { modelId, patch }),
       addVision: (modelId: string) => invoke('models:add-vision', { modelId }) as Promise<{ downloadId: string }>,
+      folders: (probe?: boolean) => invoke('models:folders', { probe }),
+      addFolder: (path: string) => invoke('models:add-folder', { path }),
+      removeFolder: (path: string) => invoke('models:remove-folder', { path }),
+      setDownloadFolder: (path: string | null) => invoke('models:set-download-folder', { path }),
       detectEndpoints: () => invoke('endpoints:detect'),
       setBackend: (backend: string) => invoke('engine:set-backend', { backend }),
       memoryCheck: (modelId: string) => invoke('models:memory-check', { modelId }),

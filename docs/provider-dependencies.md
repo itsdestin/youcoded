@@ -188,7 +188,10 @@ Guards: `cloud-context.test.ts`, `chatgpt-oauth.test.ts`, and
 - **HF model search** —
   `https://huggingface.co/api/models?search=<q>&filter=gguf&sort=downloads&limit=30`.
   Fields consumed per row: `id` (string, required — rows without it are
-  skipped), `downloads` / `likes` (numbers, default 0 when absent). Parsed
+  skipped), `downloads` / `likes` (numbers, default 0 when absent),
+  `pipeline_tag` (optional string; a row whose task is plainly not chat —
+  speech, image, video, embeddings, classifiers — is dropped, and a row with
+  no tag is KEPT, since about a third of real chat repos carry none). Parsed
   DEFENSIVELY — a non-array response yields no hits. Consumer:
   `src/main/models/hf-client.ts`. (hf-client)
 - **HF repo tree** —

@@ -29,7 +29,7 @@ import { isVisionProjectorFile } from '../models/quant-parser';
 
 // llama.cpp split-GGUF convention: <name>-00001-of-000NN.gguf. The model is
 // addressed through its FIRST part; other parts are the same model's payload.
-const PART_RE = /-(\d{5})-of-(\d{5})\.gguf$/i;
+export const PART_RE = /-(\d{5})-of-(\d{5})\.gguf$/i;
 
 export function ggufIdFromFileName(fileName: string): string {
   return fileName.replace(/\.gguf$/i, '');
@@ -131,11 +131,11 @@ async function scanOneDirAsync(dirAbs: string, subdir: string | null, listed?: f
 
 /** A file this scan cares about: published weights, an in-flight .partial, or
  *  a download manifest. Notes, .tmp and anything else are ignored. */
-function isCacheFile(name: string): boolean {
+export function isCacheFile(name: string): boolean {
   return /\.gguf$/i.test(name) || /\.gguf\.partial$/i.test(name) || name.endsWith(`.gguf${MANIFEST_SUFFIX}`);
 }
 
-interface SizedFile { name: string; sizeBytes: number }
+export interface SizedFile { name: string; sizeBytes: number }
 
 function readDirents(dir: string): fs.Dirent[] {
   try {
@@ -162,7 +162,7 @@ function scanOneDir(dirAbs: string, subdir: string | null): LocalDownload[] {
 /** The pure half of scanning one directory: group its (name, size) list into
  *  download rows. Shared by scanOneDir and scanOneDirAsync so the two can never
  *  disagree about what a folder holds. */
-function foldOneDir(files: SizedFile[], subdir: string | null): LocalDownload[] {
+export function foldOneDir(files: SizedFile[], subdir: string | null): LocalDownload[] {
   const sets = new Map<string, LocalDownload>();
   // The projector is tracked apart from the sets on purpose — see hasProjector.
   let projectorBytes = 0;
