@@ -12,7 +12,7 @@ function app(o: { session?: boolean; endFails?: boolean } = {}) {
   const st = { session: o.session ?? true, endFails: o.endFails ?? false, ended: 0, order: [] as string[] };
   const a: MoveHostApp = {
     hasSession: () => st.session,
-    replyRunning: () => false,
+    replyRunning: () => false, messageWaiting: () => false, providerOf: () => null,
     endSession: async () => { if (st.endFails) { st.endFails = false; throw new Error('killed'); } st.order.push('end'); st.session = false; st.ended++; return { windowId: 7 }; },
     canStart: async () => null, startSession: async () => true, alwaysAllow: async () => false,
   };
@@ -42,10 +42,22 @@ describe('a device whose chat moved to another device stops running it', () => {
     await handOver(dir, a).h.learned(CHAT, 'bb'.repeat(16));
     expect(fs.existsSync(dir) ? fs.readdirSync(dir) : []).toEqual([]);
   });
-  it('a move this device\'s own window made is left to that window', async () => {
-    const { a, st } = app();
-    await handOver(tmp('handover-'), a, { initiated: true }).h.learned(CHAT, 'bb'.repeat(16));
-    expect(st.ended).toBe(0);
+  it('H1: a move this device\'s own window made ends the session too (a closed popup or a failed open must never leave it running); the window opens the other device\'s copy itself', async () => {
+    const { a, st } = app(); const opens: Array<[string, number | null]> = [];
+    await handOver(tmp('handover-'), a, { initiated: true, opens }).h.learned(CHAT, 'bb'.repeat(16));
+    expect(st.ended).toBe(1); expect(opens).toEqual([]);
+  });
+  it('H1: the hold is kept until the session is really gone, and let go after', async () => {
+    const { a, st } = app(); const order: string[] = [];
+    const h = new HandOver({ dir: tmp('handover-'), app: () => a, initiated: () => false, hold: () => order.push('hold'), release: () => order.push(st.session ? 'release-too-early' : 'release'), openWatch: async () => true });
+    await h.learned(CHAT, 'bb'.repeat(16));
+    expect(order).toEqual(['hold', 'release']);
+  });
+  it('H1: a window that cannot open the other device\'s copy leaves the session ended and the note gone', async () => {
+    const dir = tmp('handover-'); const { a, st } = app();
+    const h = new HandOver({ dir, app: () => a, initiated: () => false, hold: () => undefined, release: () => undefined, openWatch: async () => false });
+    await h.learned(CHAT, 'bb'.repeat(16));
+    expect(st.ended).toBe(1); expect(fs.readdirSync(dir)).toEqual([]);
   });
   it('a chat with no live session here needs nothing ended (and no window is touched)', async () => {
     const { a, st } = app({ session: false }); const opens: Array<[string, number | null]> = [];
@@ -78,7 +90,7 @@ describe('a device whose chat moved to another device stops running it', () => {
 });
 
 describe('starting a chat that is this device\'s', () => {
-  const deps = (a: MoveHostApp) => ({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code', model: null }), sessionIdOf: () => 'abc' });
+  const deps = (a: MoveHostApp) => ({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code', model: null, provider: null }), sessionIdOf: () => 'abc', stillMine: async () => true });
   it('starts it once even when asked twice at the same time, and does nothing when it already runs', async () => {
     const start = vi.fn(async () => true); const { a, st } = app({ session: false });
     a.startSession = async () => { st.session = true; return start(); };
@@ -121,5 +133,38 @@ describe('after a move, a first message from another device just works', () => {
     await settle();
     expect(p.state).not.toBe('live'); expect(host.openCalls).toBe(0);
     void K;
+  });
+});
+
+describe('H2: a start that is under way when the move is learned never leaves a session behind', () => {
+  const gate = () => { let open!: () => void; const p = new Promise<void>((r) => { open = r; }); return { p, open }; };
+  it('the hand-over waits for the start, then ends what it brought up', async () => {
+    const { a, st } = app({ session: false }); const g = gate(); let mine = true;
+    a.startSession = async () => { await g.p; st.session = true; return true; };
+    const run = ensureRunning({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code', model: null, provider: null }), sessionIdOf: () => 'abc', stillMine: async () => mine }, CHAT);
+    await new Promise((r) => setTimeout(r, 5));
+    mine = false;                                                      // the log now names another device
+    const done = handOver(tmp('handover-'), a).h.learned(CHAT, 'bb'.repeat(16));
+    await new Promise((r) => setTimeout(r, 5)); g.open();
+    await done; await run;
+    expect(st.session).toBe(false); expect(st.ended).toBeGreaterThanOrEqual(1);
+  });
+  it('a start that finds the log no longer names this device after the session came up ends it at once', async () => {
+    const { a, st } = app({ session: false }); let calls = 0;
+    a.startSession = async () => { st.session = true; return true; };
+    const ok = await ensureRunning({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code', model: null, provider: null }), sessionIdOf: () => 'abc', stillMine: async () => (++calls < 2) }, CHAT);
+    expect(ok).toBe(false); expect(st.session).toBe(false);
+  });
+  it('the loser of two moves (the log names the other device before the start) never starts', async () => {
+    const { a } = app({ session: false }); const start = vi.fn(async () => true); a.startSession = start;
+    expect(await ensureRunning({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code', model: null, provider: null }), sessionIdOf: () => 'abc', stillMine: async () => false }, CHAT)).toBe(false);
+    expect(start).not.toHaveBeenCalled();
+  });
+  it('an on-demand start runs the same checks as a move and refuses by name (project, sign-in, model)', async () => {
+    for (const why of ['project-missing', 'signed-out', 'model-missing'] as const) {
+      const { a } = app({ session: false }); const start = vi.fn(async () => true); a.startSession = start; a.canStart = async () => why;
+      expect(await ensureRunning({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude-code', model: null, provider: null }), sessionIdOf: () => 'abc', stillMine: async () => true }, CHAT)).toBe(false);
+      expect(start).not.toHaveBeenCalled();
+    }
   });
 });

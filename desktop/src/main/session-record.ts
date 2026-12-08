@@ -33,6 +33,8 @@ import type { InputBlock } from '../shared/cc-input-focus';
 import { isNativeStartupState, type NativeStartupState } from '../shared/native-startup';
 import { isSendId, type SendOutcome } from '../shared/send-outcome-types';
 
+/** How long a taken send counts as "on its way into a turn" when no line of it has been recorded yet. */
+const SEND_IN_FLIGHT_MS = 10_000;
 export const RING_MAX_EVENTS = 2000;
 export const RING_MAX_BYTES = 2 * 1024 * 1024;
 /** The fill tail's bounds: merged entries are few, so the byte bound is what matters. */
@@ -223,6 +225,9 @@ interface Rec {
   uncertainSends: Set<string>;
   /** True once an old id was let go: an id that is NOT in `sends` may then be one of those. */
   sendsLetGo: boolean;
+  /** When the computer last took (or began to take) a send for this session, and when a turn last ended: a send newer than the last turn end is on its way into a turn that no fact says is running yet. */
+  lastSendAt: number;
+  lastTurnEndAt: number;
 }
 
 const asObject = (v: unknown): Record<string, any> => (v && typeof v === 'object' ? (v as Record<string, any>) : {});
@@ -362,7 +367,7 @@ export class SessionRecords {
         working: false, attention: 'ok', reportedAttention: null, hasHistory: false,
         lastActivityAt: this.now(), permissionMode: null, model: null, modelState: null,
       },
-      progressAt: 0, seen: new Set(), summaryKey: '', needKey: '', sends: new Set(), uncertainSends: new Set(), sendsLetGo: false,
+      progressAt: 0, seen: new Set(), summaryKey: '', needKey: '', sends: new Set(), uncertainSends: new Set(), sendsLetGo: false, lastSendAt: 0, lastTurnEndAt: 0,
     });
     // A session appearing is a summary change (the strip learns it exists as "idle, no history").
     this.announceIfChanged(sessionId, this.records.get(sessionId)!);
@@ -568,6 +573,7 @@ export class SessionRecords {
     const rec = this.records.get(sessionId);
     if (!rec) return;
     rec.uncertainSends.delete(sendId);
+    rec.lastSendAt = Date.now();
     rec.sends.add(sendId);
     if (rec.sends.size > SENDS_MAX) {
       const oldest = rec.sends.values().next().value;
@@ -582,6 +588,7 @@ export class SessionRecords {
     const rec = this.records.get(sessionId);
     if (!rec || rec.sends.has(sendId) || rec.uncertainSends.has(sendId)) return false;
     rec.uncertainSends.add(sendId);
+    rec.lastSendAt = Date.now();
     if (rec.uncertainSends.size > SENDS_MAX) {
       const oldest = rec.uncertainSends.values().next().value;
       if (oldest !== undefined) rec.uncertainSends.delete(oldest);
@@ -741,6 +748,17 @@ export class SessionRecords {
     return out;
   }
 
+  /**
+   * Is a reply being written or about to be, and is anything waiting to be sent? WHY more than `working` (a move must never cut a reply): `working` is only set once the turn's first line is folded, so it reads false (a) between
+   * a send being accepted and its line being recorded, which `lastSendAt` covers for a few seconds until a turn ends, and (b) while messages wait behind a card or pop-up, which `queued` says.
+   */
+  busy(sessionId: string, now = Date.now()): { reply: boolean; waiting: boolean } {
+    const rec = this.records.get(sessionId);
+    if (!rec) return { reply: false, waiting: false };
+    const inFlight = rec.lastSendAt > rec.lastTurnEndAt && now - rec.lastSendAt < SEND_IN_FLIGHT_MS;
+    return { reply: rec.facts.working || inFlight, waiting: (this.facts(sessionId)?.queued.length ?? 0) > 0 };
+  }
+
   facts(sessionId: string): SessionFacts | null {
     const rec = this.records.get(sessionId);
     if (!rec) return null;
@@ -793,6 +811,7 @@ export class SessionRecords {
   private endTurn(rec: Rec, terminalTimestamp?: number): void {
     // chat-reducer endTurn(): turn over, attention back to ok, orphaned asks failed.
     rec.facts.working = false;
+    rec.lastTurnEndAt = Date.now();
     rec.facts.attention = 'ok';
     rec.runningTools.clear();
     // "May be stuck" cannot outlive its turn, whoever said it (the computer's reading, or a window's relay of it).

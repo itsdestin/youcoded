@@ -22,8 +22,10 @@ export interface HostPortDeps {
 
 /** What this device offers for a chat's model (its own `models:available` answer). */
 interface HostModels { claudeAliases?: string[]; native?: Array<{ providerId: string; modelId: string }> }
+/** WHY a failed read is its own answer (not "no models"): a device that could not be asked has not said it lacks the model, so the caller refuses `host-error` ("could not be reached"), never `model-not-available`. */
 async function hostModels(app: MeshHostApp, peer: PeerContext, sessionId: string): Promise<HostModels | null> {
-  const m = await app.call(peer, 'models:available', { sessionId }).catch(() => null); // benign: no answer means the model is not offered, and every caller then refuses by name (model-not-available)
+  let m: unknown;
+  try { m = await app.call(peer, 'models:available', { sessionId }); } catch (cause) { throw Object.assign(new Error('models-unreadable', { cause }), { refusal: 'host-error' }); }
   return m && typeof m === 'object' ? (m as HostModels) : null;
 }
 async function hostHasClaudeModel(app: MeshHostApp, peer: PeerContext, sessionId: string, name: unknown): Promise<boolean> {

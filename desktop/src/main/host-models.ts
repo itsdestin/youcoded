@@ -44,13 +44,13 @@ export async function nativeModels(rt: ModelSources | null | undefined, binding:
 
 /**
  * Does `models` (this device's own list) have the chat's last model? Returns the binding to start an assistant chat on, or a named reason it cannot.
- * A Claude chat names a Claude model that this device offers as an alias. An assistant chat names a model id; the transcript does not record WHICH provider served it,
- * so the id must match exactly one model of this device's list (zero: the device lacks it; several: it would be a guess which provider is billed, so it is refused by name).
+ * A Claude chat names a Claude model that this device offers as an alias. An assistant chat is started only on the SAME provider AND model it ran on (`provider`, sent by the device it ran on): the
+ * same model id can be served by two providers that bill differently, so a chat is never moved onto a provider the person did not use. No provider known (nothing was running): refused, never guessed.
  */
-export function resolveChatModel(models: HostModels, runtime: string, model: string | null): { ok: true; alias?: string; binding?: ModelBinding } | { ok: false } {
+export function resolveChatModel(models: HostModels, runtime: string, model: string | null, provider: string | null = null): { ok: true; alias?: string; binding?: ModelBinding } | { ok: false } {
   if (runtime === 'native') {
-    if (!model) return { ok: false };
-    const hits = models.native.filter((m) => m.modelId === model);
+    if (!model || !provider) return { ok: false };
+    const hits = models.native.filter((m) => m.modelId === model && m.providerId === provider);
     return hits.length === 1 ? { ok: true, binding: { providerId: hits[0].providerId, modelId: hits[0].modelId } } : { ok: false };
   }
   if (!model) return { ok: true };

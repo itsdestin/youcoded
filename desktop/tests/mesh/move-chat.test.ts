@@ -3,6 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatMover, GROUP_MOVE, type MoveRefusal, type MoveTargetPort } from '../../src/main/mesh/move-chat';
 
+/** The fields every request carries besides its role (nothing seen, made now, no provider). */
+const FULL = () => ({ from: '-', at: Date.now(), prov: '-', ref: '-' });
 const A = 'aa'.repeat(16); const B = 'bb'.repeat(16); const C = 'cc'.repeat(16);
 const CHAT = 'claude-code:abc';
 
@@ -18,13 +20,14 @@ class World {
   take: Record<string, (chat: string) => Promise<{ ok: true } | { ok: false; reason: MoveRefusal }>> = {};
   pre: Record<string, MoveRefusal | null> = {};
   /** Devices that run the chat now (a live session), and the ones writing a reply. */
-  runs = new Set<string>(); replying = new Set<string>(); allow = new Set<string>(); started: string[] = [];
+  runs = new Set<string>(); replying = new Set<string>(); allow = new Set<string>(); started: string[] = []; prov = new Map<string, string>(); waiting = new Set<string>();
   add(me: string, mutate: Partial<MoveTargetPort> = {}): ChatMover {
     const port: MoveTargetPort = {
       runsHere: () => this.runs.has(me), replyRunning: () => this.replying.has(me), alwaysAllow: async () => this.allow.has(me),
       startHere: async () => { this.started.push(me); },
       takeOver: async (chat) => { this.takeOvers.push(me); if (this.take[me]) return this.take[me](chat); this.host = me; return { ok: true }; },
-      precheck: async () => this.pre[me] ?? null,
+      precheck: async () => this.pre[me] ?? null, messageWaiting: () => this.waiting.has(me),
+      hostNow: async () => this.host, providerOf: () => this.prov.get(me) ?? null,
       notes: async () => [],
       ...mutate,
     };
@@ -46,7 +49,7 @@ class World {
 }
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
-const settle = async (p: Promise<unknown>) => { const r = p.then((v) => v, (e) => e); await vi.advanceTimersByTimeAsync(10_000); return r; };
+const settle = async (p: Promise<unknown>) => { const r = p.then((v) => v, (e) => e); await vi.advanceTimersByTimeAsync(40_000); return r; };
 
 describe('moving a chat to another device', () => {
   it('the target takes it over and says ok: the chat is on the target and nowhere else', async () => {
@@ -80,7 +83,7 @@ describe('moving a chat to another device', () => {
   it('a repeated request id does nothing twice and gets the same answer', async () => {
     const w = new World(); const b = w.add(B); const answers: unknown[] = [];
     w.add(A); w.movers.get(A)!.onFrame; // (A only listens)
-    const ask = { id: 'req00001', chat: CHAT, check: false, role: 'take' as const };
+    const ask = { id: 'req00001', chat: CHAT, check: false, role: 'take' as const, ...FULL() };
     await b.serve(A, ask); await b.serve(A, ask);
     expect(w.takeOvers).toEqual([B]); answers.push(w.sent.filter((s) => s.kind === 'move.answer').length);
     expect(answers).toEqual([2]);
@@ -124,9 +127,9 @@ describe('moving a chat to another device', () => {
     const w = new World(); const b = w.add(B); w.add(A); w.add(C);
     let release!: () => void;
     w.take[B] = () => new Promise((res) => { release = () => { w.host = B; res({ ok: true }); }; });
-    const first = b.serve(A, { id: 'req00001', chat: CHAT, check: false, role: 'take' });
+    const first = b.serve(A, { id: 'req00001', chat: CHAT, check: false, role: 'take', ...FULL() });
     await vi.advanceTimersByTimeAsync(1);
-    await b.serve(C, { id: 'req00002', chat: 'claude-code:other', check: false, role: 'take' });
+    await b.serve(C, { id: 'req00002', chat: 'claude-code:other', check: false, role: 'take', ...FULL() });
     expect(w.sent.some((s) => s.kind === 'move.answer' && s.to === C)).toBe(true);
     release(); await first;
     expect(w.takeOvers).toEqual([B]); expect(w.host).toBe(B);
@@ -134,9 +137,9 @@ describe('moving a chat to another device', () => {
   it('a frame with a stray field or a bad id is refused by the parser, never acted on', async () => {
     const w = new World(); const b = w.add(B);
     const bad = (body: unknown) => b.onFrame({ group: GROUP_MOVE, header: { kind: 'move.ask', from: Buffer.from(A, 'hex') }, body } as never);
-    await expect(bad({ id: 'req00001', chat: CHAT, check: false, role: 'take', extra: 1 })).rejects.toBeDefined();
-    await expect(bad({ id: 'x', chat: CHAT, check: false, role: 'take' })).rejects.toBeDefined();
-    await expect(bad({ id: 'req00001', chat: 'bad chat!', check: false, role: 'take' })).rejects.toBeDefined();
+    await expect(bad({ id: 'req00001', chat: CHAT, check: false, role: 'take', ...FULL(), extra: 1 })).rejects.toBeDefined();
+    await expect(bad({ id: 'x', chat: CHAT, check: false, role: 'take', ...FULL() })).rejects.toBeDefined();
+    await expect(bad({ id: 'req00001', chat: 'bad chat!', check: false, role: 'take', ...FULL() })).rejects.toBeDefined();
     expect(w.takeOvers).toEqual([]);
   });
 });
@@ -228,5 +231,100 @@ describe('the target starts the chat', () => {
   it('a start that fails after the commit is logged and does not undo the move (the log already names the target)', async () => {
     const w = new World(); const a = w.add(A); w.add(B, { startHere: async () => { throw new Error('boom'); } });
     expect(await settle(a.move(B, CHAT))).toMatchObject({ ok: true }); expect(w.host).toBe(B);
+  });
+});
+
+describe('review fixes: the hold comes first, holds have owners, a slow target is cancelled, a replay cannot take a chat back', () => {
+  it('H3: the hold is already there when the reply is looked for, and when the always-allow read is awaited (a reply cannot start in between)', async () => {
+    const w = new World(); const a = w.add(A, { replyRunning: () => { seen.push(a.sendHeld(CHAT)); return false; }, alwaysAllow: async () => { seen.push(a.sendHeld(CHAT)); return false; } }); w.add(B); w.runs.add(A);
+    const seen: Array<string | null> = [];
+    await settle(a.move(B, CHAT, true));
+    expect(seen).toEqual(['Desktop', 'Desktop']);
+  });
+  it('H3: a reply found running releases the hold it just took', async () => {
+    const w = new World(); const a = w.add(A); w.add(B); w.runs.add(A); w.replying.add(A);
+    expect(await settle(a.move(B, CHAT))).toMatchObject({ ok: false, reason: 'reply-running' });
+    expect(a.sendHeld(CHAT)).toBeNull();
+  });
+  it('H3: on the running THIRD device the hold is taken before the reply is looked for', async () => {
+    const w = new World(); w.host = C; const a = w.add(A); w.add(B); let during: string | null = 'unset';
+    const c = w.add(C, { replyRunning: () => { during = c.sendHeld(CHAT); return false; } }); w.runs.add(C);
+    await settle(a.move(B, CHAT, true));
+    expect(during).toBe('another device');
+  });
+  it('H3: a control log that cannot be read is a refusal ("error"), never a silent skip: nothing is held, nothing taken', async () => {
+    const w = new World(); const a = w.add(A, {}); w.add(B);
+    const broken = new ChatMover({ self: A, port: { ...({} as MoveTargetPort), runsHere: () => true, replyRunning: () => false, messageWaiting: () => false, providerOf: () => null, alwaysAllow: async () => false } as MoveTargetPort, isMember: () => true, setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); return { cancel: () => clearTimeout(t) }; }, hostOf: async () => { throw new Error('unreadable'); }, link: { sendLive: () => true } });
+    expect(await settle(broken.move(B, CHAT))).toEqual({ ok: false, reason: 'error', notes: [] });
+    expect(broken.sendHeld(CHAT)).toBeNull(); expect(w.takeOvers).toEqual([]); void a;
+  });
+  it('a send taken but not yet recorded, and a message waiting behind a card, both block the move (the popup then says which)', async () => {
+    const w = new World(); const a = w.add(A); w.add(B); w.runs.add(A);
+    w.replying.add(A);                       // the record's "busy" covers a send that is on its way into a turn (session-record busy())
+    expect(await settle(a.move(B, CHAT))).toMatchObject({ ok: false, reason: 'reply-running' });
+    w.replying.delete(A); w.waiting.add(A);
+    expect(await settle(a.move(B, CHAT))).toMatchObject({ ok: false, reason: 'message-waiting' });
+    expect(w.host).toBe(A); expect(a.sendHeld(CHAT)).toBeNull();
+  });
+  it('M1: two askers hold the same chat; one letting go (or failing) does not drop the other\'s hold', async () => {
+    const w = new World(); w.host = C; const x = w.add(A); const y = w.add(B); const c = w.add(C); w.runs.add(C);
+    const ppx = x.prepare(CHAT, B, false); const ppy = y.prepare(CHAT, A, false);
+    await vi.advanceTimersByTimeAsync(100);
+    const px = (await ppx) as { held: never }; const py = (await ppy) as { held: never };
+    expect(c.sendHeld(CHAT)).not.toBeNull();
+    x.letGo(CHAT, px.held); await vi.advanceTimersByTimeAsync(100);
+    expect(c.sendHeld(CHAT)).not.toBeNull();            // y still relies on it
+    y.letGo(CHAT, py.held); await vi.advanceTimersByTimeAsync(100);
+    expect(c.sendHeld(CHAT)).toBeNull();
+  });
+  it('M1: a move and a hand-over on one chat keep separate holds', () => {
+    const w = new World(); const a = w.add(A);
+    a.holdSends(CHAT, 20_000, 'Desktop', 'req1'); a.holdSends(CHAT, 20_000, 'Desktop', 'handover');
+    a.releaseHold(CHAT, 'req1'); expect(a.sendHeld(CHAT)).toBe('Desktop');
+    a.releaseHold(CHAT, 'handover'); expect(a.sendHeld(CHAT)).toBeNull();
+  });
+  it('M2: a slow target that is still committing when the asker gives up: the cancel is refused (past the point of no return), the hold is KEPT, and the late "yes" is reported as the true outcome', async () => {
+    const w = new World(); const a = w.add(A); w.add(B); w.runs.add(A);
+    let finish!: () => void; let heldAtCancel: string | null = null;
+    w.take[B] = () => new Promise((res) => { finish = () => { w.host = B; res({ ok: true }); }; });
+    const p = a.move(B, CHAT);
+    await vi.advanceTimersByTimeAsync(12_000);                       // 3 tries of 1 s, then the cancel (refused), now in limbo
+    heldAtCancel = a.sendHeld(CHAT);
+    finish();
+    expect(await settle(p)).toMatchObject({ ok: true });
+    expect(heldAtCancel).toBe('Desktop'); expect(w.host).toBe(B); expect(a.sendHeld(CHAT)).toBeNull();
+  });
+  it('M2: a target that has not committed yet acknowledges the cancel and then never commits: the outcome is "no answer" and nothing moved', async () => {
+    const w = new World(); const a = w.add(A); w.runs.add(A);
+    let release!: () => void;
+    w.add(B, { precheck: () => new Promise((res) => { release = () => res(null); }) });
+    const p = a.move(B, CHAT);
+    await vi.advanceTimersByTimeAsync(12_000);                       // the cancel is made while precheck is still waiting
+    release(); const r = await settle(p);
+    expect(r).toMatchObject({ ok: false, reason: 'no-answer' });
+    expect(w.takeOvers).toEqual([]); expect(w.host).toBe(A); expect(a.sendHeld(CHAT)).toBeNull();
+  });
+  it('M6: a replayed ask, after the target restarted and the chat moved on, is refused "stale" and takes nothing back', async () => {
+    const w = new World(); w.host = C;                                // the chat has moved on to C
+    const b = w.add(B);                                               // B restarted: no memory of the old request
+    await b.serve(A, { id: 'old00001', chat: CHAT, check: false, role: 'take', from: A, at: Date.now(), prov: '-', ref: '-' });
+    expect(w.takeOvers).toEqual([]); expect(w.host).toBe(C);
+  });
+  it('M6: a request older than the bound is refused even when the chat has not moved', async () => {
+    const w = new World(); const b = w.add(B);
+    await b.serve(A, { id: 'old00002', chat: CHAT, check: false, role: 'take', from: A, at: Date.now() - 5 * 60_000, prov: '-', ref: '-' });
+    expect(w.takeOvers).toEqual([]);
+  });
+  it('M6: a replay for a chat this device already runs is answered ok and does nothing', async () => {
+    const w = new World(); w.host = B; const b = w.add(B);
+    await b.serve(A, { id: 'old00003', chat: CHAT, check: false, role: 'take', from: A, at: Date.now(), prov: '-', ref: '-' });
+    expect(w.takeOvers).toEqual([]); expect(w.sent.filter((s) => s.kind === 'move.answer')).toHaveLength(1);
+  });
+  it('M5: the provider the chat runs on travels with the ask and reaches the target\'s check and its start', async () => {
+    const w = new World(); const a = w.add(A); w.runs.add(A); w.prov.set(A, 'openrouter');
+    let preProv: string | null = 'unset'; let startProv: string | null = 'unset';
+    w.add(B, { precheck: async (_c, p) => { preProv = p; return null; }, startHere: async (_c, p) => { startProv = p; } });
+    await settle(a.move(B, CHAT));
+    expect(preProv).toBe('openrouter'); expect(startProv).toBe('openrouter');
   });
 });

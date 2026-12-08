@@ -19,7 +19,7 @@
 //   * `check: true` runs every refusal check and then STOPS: it is the popup's question "could you take it?" and changes nothing.
 // WHAT THE TARGET DOES NOT DO: it does not open a window or start the assistant. It becomes the device the chat belongs to; the chat starts running there when someone
 // opens it there. (A device that watches a chat sees "not running" until then. See the report.)
-import { asMap, asText, onlyKeys, type CborValue } from './crypto/cbor';
+import { asMap, asText, asUint, onlyKeys, type CborValue } from './crypto/cbor';
 import { MeshCryptoError, guard } from './crypto/errors';
 import type { LinkFrame } from './link';
 import { randomBytes } from 'node:crypto';
@@ -30,64 +30,84 @@ const KIND_MOVE_ANSWER = 'move.answer';
 export const isMoveKind = (kind: string): boolean => kind === KIND_MOVE_ASK || kind === KIND_MOVE_ANSWER;
 
 /** The named reasons a target gives. Letters and dashes only: they travel as words and become `MeshFailure` reasons at the asker. */
-export type MoveRefusal = 'busy' | 'project-missing' | 'chat-not-found' | 'chat-checking' | 'chat-unreachable' | 'chat-too-big' | 'reply-running' | 'model-missing' | 'signed-out' | 'cannot-start' | 'error';
-const REFUSALS: readonly string[] = ['busy', 'project-missing', 'chat-not-found', 'chat-checking', 'chat-unreachable', 'chat-too-big', 'reply-running', 'model-missing', 'signed-out', 'cannot-start', 'error'];
+export type MoveRefusal = 'busy' | 'project-missing' | 'chat-not-found' | 'chat-checking' | 'chat-unreachable' | 'chat-too-big' | 'reply-running' | 'message-waiting' | 'model-missing' | 'signed-out' | 'cannot-start' | 'stale' | 'error';
+const REFUSALS: readonly string[] = ['busy', 'project-missing', 'chat-not-found', 'chat-checking', 'chat-unreachable', 'chat-too-big', 'reply-running', 'message-waiting', 'model-missing', 'signed-out', 'cannot-start', 'stale', 'error'];
 /** Things a device can PROVE about itself that the person should hear before moving (the popup lists them). */
 type MoveNote = 'always-allow';
 const NOTES: readonly string[] = ['always-allow'];
-/** Who the request is for: `take` = the device the chat goes to; `hold` = the device the chat runs on now ("is a reply running? then stop taking new messages for the chat"); `release` = the move was given up, take messages again. */
-type MoveRole = 'take' | 'hold' | 'release';
-const ROLES: readonly string[] = ['take', 'hold', 'release'];
-/** A hold on new messages never lasts longer than this: a move that never finishes must not leave a chat that cannot be typed into. */
+/** Who the request is for: `take` = the device the chat goes to; `hold` = the device the chat runs on now ("is a reply running? then stop taking new messages for the chat"); `release` = the hold of request `ref` is no longer needed;
+ *  `cancel` = "do not commit request `ref`" (answered ok = it never will; refused `busy` = it is past the point of no return). */
+type MoveRole = 'take' | 'hold' | 'release' | 'cancel';
+const ROLES: readonly string[] = ['take', 'hold', 'release', 'cancel'];
+/** A hold on new messages never lasts longer than this on its own: a move that never finishes must not leave a chat that cannot be typed into. A move that is still waiting renews it. */
 const HOLD_MS = 20_000;
+/** A move request older than this (by the asker's clock, either way) is refused: a replayed or very late frame must never take a chat back. */
+const STALE_MS = 120_000;
+/** How long an asker keeps a hold and keeps listening after "no answer" when the target would not say it will not commit. */
+const LIMBO_MS = 60_000;
+/** ...and when the target is silent altogether (off, or gone): only a short while, then "no answer". The hand-over in move-follow.ts ends this device's session whenever the log later names the target, so a late commit is still safe. */
+const LIMBO_SILENT_MS = 12_000;
+const LIMBO_STEP_MS = 3_000;
+const NONE = '-';
 
-interface AskBody { id: string; chat: string; check: boolean; role: MoveRole }
-interface AnswerBody { id: string; ok: boolean; reason?: string; notes?: string }
+interface AskBody { id: string; chat: string; check: boolean; role: MoveRole; /** the device the asker saw running the chat ('-' = none) */ from: string; /** when the asker made the request (ms) */ at: number; /** the provider id the chat was running on ('-' = unknown) */ prov: string; /** for release / cancel: the request it is about ('-' = none) */ ref: string }
+interface AnswerBody { id: string; ok: boolean; reason?: string; notes?: string; /** hold answers: the provider the chat is running on */ prov?: string }
 const ID = /^[A-Za-z0-9]{8,64}$/;
 const CHAT = /^[A-Za-z0-9._:-]{1,200}$/;
+const DEV = /^([0-9a-f]{32}|-)$/;
+const PROV = /^([A-Za-z0-9._:/-]{1,80}|-)$/;
 const id = (v: unknown, what: string): string => { const s = asText(v, what, 64); if (!ID.test(s)) throw new MeshCryptoError('malformed', what); return s; };
+const text = (v: unknown, what: string, re: RegExp, max: number): string => { const s = asText(v, what, max); if (!re.test(s)) throw new MeshCryptoError('malformed', what); return s; };
 
 function parseAsk(body: unknown): AskBody {
   return guard(() => {
-    const m = asMap(body, 'move.ask'); onlyKeys(m, ['id', 'chat', 'check', 'role'], 'move.ask');
+    const m = asMap(body, 'move.ask'); onlyKeys(m, ['id', 'chat', 'check', 'role', 'from', 'at', 'prov', 'ref'], 'move.ask');
     const chat = asText(m.chat, 'chat', 200); if (!CHAT.test(chat)) throw new MeshCryptoError('malformed', 'chat');
     if (typeof m.check !== 'boolean') throw new MeshCryptoError('malformed', 'check');
     const role = asText(m.role, 'role', 16); if (!ROLES.includes(role)) throw new MeshCryptoError('malformed', 'role');
-    return { id: id(m.id, 'id'), chat, check: m.check, role: role as MoveRole };
+    const ref = text(m.ref, 'ref', /^([A-Za-z0-9]{8,64}|-)$/, 64);
+    return { id: id(m.id, 'id'), chat, check: m.check, role: role as MoveRole, from: text(m.from, 'from', DEV, 32), at: asUint(m.at, 'at'), prov: text(m.prov, 'prov', PROV, 80), ref };
   }) as AskBody;
 }
 function parseAnswer(body: unknown): AnswerBody {
   return guard(() => {
-    const m = asMap(body, 'move.answer'); onlyKeys(m, ['id', 'ok', 'reason', 'notes'], 'move.answer');
+    const m = asMap(body, 'move.answer'); onlyKeys(m, ['id', 'ok', 'reason', 'notes', 'prov'], 'move.answer');
     if (typeof m.ok !== 'boolean') throw new MeshCryptoError('malformed', 'ok');
     const reason = m.reason === undefined ? undefined : asText(m.reason, 'reason', 40);
     if (reason !== undefined && !REFUSALS.includes(reason)) throw new MeshCryptoError('malformed', 'reason');
     const notes = m.notes === undefined ? undefined : asText(m.notes, 'notes', 80);
     if (notes !== undefined && notes.split(',').some((n) => !NOTES.includes(n))) throw new MeshCryptoError('malformed', 'notes');
-    return { id: id(m.id, 'id'), ok: m.ok, ...(reason === undefined ? {} : { reason }), ...(notes === undefined ? {} : { notes }) };
+    const prov = m.prov === undefined ? undefined : text(m.prov, 'prov', PROV, 80);
+    return { id: id(m.id, 'id'), ok: m.ok, ...(reason === undefined ? {} : { reason }), ...(notes === undefined ? {} : { notes }), ...(prov === undefined ? {} : { prov }) };
   }) as AnswerBody;
 }
 
 /** What the asker is told. `no-answer`: nothing came back in time (the target may or may not have acted: the asker checks the control log before saying so). `offline`: the frame could not even be sent. */
 export type MoveOutcome =
-  | { ok: true; notes: MoveNote[] }
+  | { ok: true; notes: MoveNote[]; /** the provider a hold answer named */ prov?: string }
   | { ok: false; reason: MoveRefusal | 'offline' | 'no-answer'; notes: MoveNote[] };
 
 /** What the target's own device is asked to do. Both throw nothing: they answer by name. */
 export interface MoveTargetPort {
   /** Run this device's own take-over of the chat. `ok` also when the chat is ALREADY this device's (a repeat after a restart). Answers a named refusal otherwise. Nothing is left half done when it refuses. */
   takeOver(chat: string): Promise<{ ok: true } | { ok: false; reason: MoveRefusal }>;
-  /** Could this device take the chat over now? Reads only. null = nothing in the way. */
-  precheck(chat: string): Promise<MoveRefusal | null>;
+  /** Could this device take the chat over now? Reads only. null = nothing in the way. `provider` = the provider the chat ran on (null: not known). */
+  precheck(chat: string, provider: string | null): Promise<MoveRefusal | null>;
   /** Facts this device can PROVE about itself for the chat that the person should hear. Reads only. */
   notes(chat: string): Promise<MoveNote[]>;
-  /** After the take-over is committed and the transcript is in place: start the chat running here, in the background. Best effort: a failure is logged, the chat stays this device's (the control log says so). */
-  startHere?(chat: string): Promise<void>;
+  /** After the take-over is committed and the transcript is in place: start the chat running here, in the background. `provider` as for `precheck`. Best effort: a failure is logged, the chat stays this device's (the control log says so). */
+  startHere?(chat: string, provider: string | null): Promise<void>;
+  /** Which device the control log names as running the chat NOW, read fresh. Throws when it cannot be read (that is a refusal, never a guess). */
+  hostNow(chat: string): Promise<string | null>;
   // ---- the device the chat runs on NOW (the `hold` role, and the asker itself when the chat runs on it)
   /** Does a live session of this chat run on this device? */
   runsHere(chat: string): boolean;
   /** Is a reply being written for the chat on this device right now? */
   replyRunning(chat: string): boolean;
+  /** Is a message waiting to be sent in the chat (queued behind a card or a pop-up)? */
+  messageWaiting(chat: string): boolean;
+  /** The provider the chat's live session runs on (null: not known / not an assistant chat). */
+  providerOf(chat: string): string | null;
   /** Does the chat's project have "always allow" rules on this device (which do not travel)? */
   alwaysAllow(chat: string): Promise<boolean>;
 }
@@ -97,102 +117,151 @@ export interface MoverOptions {
   isMember(deviceHex: string): boolean;
   port: MoveTargetPort;
   setTimeout(fn: () => void, ms: number): { cancel(): void };
-  /** The control log's answer to "which device hosts this chat now" (hex), read fresh: the asker's tie-break when no answer came. */
+  /** The control log's answer to "which device hosts this chat now" (hex), read fresh. */
   hostOf?(chat: string): Promise<string | null>;
+  /** The chat was moved (the target said ok, or the log names it): end this device's own session NOW (move-follow.ts), before the move's hold is let go. */
+  onMoved?(chat: string, target: string): Promise<void>;
   /** A device's name for the "moving to <name>" answer a refused message gets. */
   nameOf?(deviceHex: string): string | null;
+  now?(): number;
   /** Test seam: how long the asker waits for one answer, and how many times it asks (with the SAME request id). */
   waitMs?: number;
   tries?: number;
   newId?: () => string;
   log?: (event: string, fields?: Record<string, string | number>) => void;
 }
+/** One hold: who asked for it (a request id, or 'handover'), and whom the refusal names. */
+export interface MoveHold { device: string; owner: string; /** the name a refused message says */ to?: string }
+interface Held { cancel(): void; to: string }
+interface AskOpts { tries?: number; waitMs?: number; id?: string; from?: string; prov?: string; ref?: string; /** called while the asker waits in limbo: renew what it holds */ keep?: () => void }
 
 const REMEMBER = 200;
 export class ChatMover {
   readonly #o: MoverOptions;
-  /** Target side: request id -> the answer already given (so a repeat is answered, never done twice). Memory only: a restart is covered by "already the host" in the port. */
+  /** Target side: request id -> the answer already given (so a repeat is answered, never done twice). Memory only: a restart is covered by "already the host" and the stale check. */
   readonly #done = new Map<string, AnswerBody>();
   /** Target side: the one take-over in progress (its request id and chat). */
   #busy: { id: string; chat: string } | null = null;
+  /** Target side: take requests that were cancelled before commit, and the one that is past the point of no return. */
+  readonly #cancelled = new Set<string>();
+  #committing: string | null = null;
   /** Asker side: request id -> who waits for its answer. */
   readonly #waiting = new Map<string, (a: AnswerBody) => void>();
   constructor(o: MoverOptions) { this.#o = o; }
+  private now(): number { return (this.#o.now ?? Date.now)(); }
+  private newId(): string { return (this.#o.newId ?? (() => randomBytes(12).toString('hex')))(); }
 
   // ---------------------------------------------------------------- the asker
   /** Ask `target` (hex) to take `chat` over. `check: true` only asks whether it could. Safe to call again: each call is a fresh request, but one call's own retries share one id. */
   ask(target: string, chat: string, check = false, o: { tries?: number; waitMs?: number } = {}): Promise<MoveOutcome> { return this.askRole(target, chat, 'take', check, o); }
 
-  /** The whole move, as the person's device runs it: first the device the chat runs on is asked "is a reply running?" (and stops taking new messages for the chat), then the target takes the chat over, then the hold is let go.
-   *  WHY the running device is the authority (Destin's decision for the three gaps): a reply being written must never be cut by a move; the popup of a device that last looked a minute ago cannot bypass it. */
+  /** The whole move, as the person's device runs it: first the device the chat runs on is asked "is a reply running?" (and stops taking new messages for the chat), then the target takes the chat over, then this device's own session ends (if it ran
+   *  the chat), and only then is the hold let go. WHY the running device is the authority: a reply being written must never be cut by a move; the popup of a device that last looked a minute ago cannot bypass it. */
   async move(target: string, chat: string, check = false, o: { tries?: number; waitMs?: number } = {}): Promise<MoveOutcome> {
-    const p = await this.prepare(chat, target, check);
+    const owner = this.newId();
+    const p = await this.prepare(chat, target, check, owner);
     if (p.refused) return p.refused;
-    const taken = await this.askRole(target, chat, 'take', check, o);
+    const taken = await this.askRole(target, chat, 'take', check, { ...o, from: p.from ?? NONE, prov: p.prov ?? NONE, keep: () => this.renew(chat, p.held) });
+    // WHY the session ends BEFORE the hold is let go, and not only when the control log arrives: the old session must be gone the moment the target says yes, whatever the window does next (a closed popup, a failed open).
+    if (taken.ok && !check) { try { await this.#o.onMoved?.(chat, target); } catch { this.#o.log?.('move-end-failed'); /* benign: the control-log path ends the session too, and its note survives a kill */ } }
     this.letGo(chat, p.held);
     const all = [...new Set([...p.notes, ...taken.notes])];
     return taken.ok ? { ok: true, notes: all } : { ok: false, reason: taken.reason, notes: all };
   }
 
-  /** The first half of any hand-over of a chat TO `taker` (hex; this device for "Continue here"): ask the device the chat runs on now whether a reply is running, and have it stop taking new messages for the chat.
-   *  `held` says where the hold is, to be let go with `letGo`. Not used when the chat already runs on `taker`. */
-  async prepare(chat: string, taker: string, check: boolean): Promise<{ refused: MoveOutcome | null; notes: MoveNote[]; held: 'here' | string | null }> {
-    let host: string | null = null;
-    try { host = (await this.#o.hostOf?.(chat)) ?? null; } catch { this.#o.log?.('move-host-read-failed'); /* benign: unknown host = no hold is taken; the target's own checks still run */ }
+  /** The first half of any hand-over of a chat TO `taker` (hex; this device for "Continue here"): the device the chat runs on now stops taking new messages FIRST, and only then is it asked whether a reply is running (so a reply cannot
+   *  start in between). `held` says where the hold is, to be let go with `letGo`. Not used when the chat already runs on `taker`. An unreadable control log is a refusal, never a silent skip. */
+  async prepare(chat: string, taker: string, check: boolean, owner = this.newId()): Promise<{ refused: MoveOutcome | null; notes: MoveNote[]; held: MoveHold | null; from: string | null; prov: string | null }> {
     const notes: MoveNote[] = [];
-    let held: 'here' | string | null = null;
+    let host: string | null = null;
+    try { host = (await this.#o.hostOf?.(chat)) ?? null; } catch { this.#o.log?.('move-host-read-failed'); return { refused: { ok: false, reason: 'error', notes }, notes, held: null, from: null, prov: null }; }
+    let held: MoveHold | null = null; let prov: string | null = null;
     if (host === this.#o.self && taker !== this.#o.self) {
-      if (this.#o.port.replyRunning(chat)) return { refused: { ok: false, reason: 'reply-running', notes }, notes, held };
+      // hold first, then look: a reply that starts after the look would otherwise be cut by the move
+      this.holdSends(chat, HOLD_MS, this.#o.nameOf?.(taker) ?? undefined, owner);
+      if (this.#o.port.replyRunning(chat)) { this.releaseHold(chat, owner); return { refused: { ok: false, reason: 'reply-running', notes }, notes, held: null, from: host, prov: null }; }
+      if (this.#o.port.messageWaiting(chat)) { this.releaseHold(chat, owner); return { refused: { ok: false, reason: 'message-waiting', notes }, notes, held: null, from: host, prov: null }; }
       if (await this.#o.port.alwaysAllow(chat)) notes.push('always-allow');
-      if (!check) { this.holdSends(chat, HOLD_MS, this.#o.nameOf?.(taker) ?? undefined); held = 'here'; }
+      prov = this.#o.port.providerOf(chat);
+      if (check) this.releaseHold(chat, owner); else held = { device: 'here', owner, to: this.#o.nameOf?.(taker) ?? undefined };
     } else if (host && host !== taker && host !== this.#o.self) {
-      const r = await this.askRole(host, chat, 'hold', check, { tries: 1, waitMs: 4000 });
-      if (!r.ok && r.reason === 'reply-running') return { refused: r, notes, held };
+      const r = await this.askRole(host, chat, 'hold', check, { tries: 1, waitMs: 4000, id: owner, from: host });
+      if (!r.ok && (r.reason === 'reply-running' || r.reason === 'message-waiting')) return { refused: r, notes, held: null, from: host, prov: null };
       // a running device that is off or silent is not running the chat for anyone: nothing to hold, and the target's own checks decide
-      if (r.ok) { notes.push(...r.notes); if (!check) held = host; }
+      if (r.ok) { notes.push(...r.notes); prov = r.prov ?? null; if (!check) held = { device: host, owner }; }
     }
-    return { refused: null, notes, held };
+    return { refused: null, notes, held, from: host, prov };
   }
-  /** Let a hold taken by `prepare` go (the move finished or was given up). */
-  letGo(chat: string, held: 'here' | string | null): void {
-    if (held === 'here') this.releaseHold(chat);
-    else if (held) void this.askRole(held, chat, 'release', false, { tries: 1, waitMs: 2000 });
+  /** Let a hold taken by `prepare` go (the move finished or was given up). Only THIS asker's hold: another move's hold on the same chat stays. */
+  letGo(chat: string, held: MoveHold | null): void {
+    if (!held) return;
+    if (held.device === 'here') this.releaseHold(chat, held.owner);
+    else void this.askRole(held.device, chat, 'release', false, { tries: 1, waitMs: 2000, ref: held.owner });
+  }
+  private renew(chat: string, held: MoveHold | null): void {
+    if (!held) return;
+    if (held.device === 'here') this.holdSends(chat, HOLD_MS, held.to, held.owner);
+    else void this.askRole(held.device, chat, 'hold', false, { tries: 1, waitMs: 2000, id: held.owner });
   }
 
   // ---- new messages for a chat that is being moved are refused for a short time (a loud "moving" answer, the text stays in the box)
-  readonly #holds = new Map<string, { cancel(): void; to: string }>();
-  /** Stop taking new messages for `chat` (until released, or the bound runs out). `to` = the device's name when known. */
-  holdSends(chat: string, ms = HOLD_MS, to = 'another device'): void {
-    this.#holds.get(chat)?.cancel();
-    this.#holds.set(chat, { ...this.#o.setTimeout(() => { this.#holds.delete(chat); }, ms), to });
+  readonly #holds = new Map<string, Map<string, Held>>();
+  /** Stop taking new messages for `chat` (until released by the same `owner`, or the bound runs out). `to` = the device's name when known. */
+  holdSends(chat: string, ms = HOLD_MS, to = 'another device', owner = 'default'): void {
+    let by = this.#holds.get(chat); if (!by) this.#holds.set(chat, (by = new Map()));
+    by.get(owner)?.cancel();
+    const t = this.#o.setTimeout(() => { const m = this.#holds.get(chat); m?.delete(owner); if (m && m.size === 0) this.#holds.delete(chat); }, ms);
+    by.set(owner, { cancel: () => t.cancel(), to });
   }
-  releaseHold(chat: string): void { this.#holds.get(chat)?.cancel(); this.#holds.delete(chat); }
+  /** Let one owner's hold go. WHY per owner: two moves of one chat, or a move and a hand-over, must not drop each other's hold. */
+  releaseHold(chat: string, owner = 'default'): void {
+    const by = this.#holds.get(chat); if (!by) return;
+    by.get(owner)?.cancel(); by.delete(owner); if (by.size === 0) this.#holds.delete(chat);
+  }
   /** Is `chat` being moved away from here right now? The send paths of the app ask this: null = no, otherwise the name to say ("Moving this chat to Desktop"). */
-  sendHeld(chat: string): string | null { return this.#holds.get(chat)?.to ?? null; }
+  sendHeld(chat: string): string | null { const by = this.#holds.get(chat); return by && by.size ? ([...by.values()][0].to) : null; }
 
-  private async askRole(target: string, chat: string, role: MoveRole, check: boolean, o: { tries?: number; waitMs?: number } = {}): Promise<MoveOutcome> {
-    const reqId = (this.#o.newId ?? (() => randomBytes(12).toString('hex')))();
+  private async askRole(target: string, chat: string, role: MoveRole, check: boolean, o: AskOpts = {}): Promise<MoveOutcome> {
+    const reqId = o.id ?? this.newId();
     const tries = o.tries ?? this.#o.tries ?? 3; const waitMs = o.waitMs ?? this.#o.waitMs ?? 6000;
+    const at = this.now();
     let sentOnce = false;
+    const body = { id: reqId, chat, check, role, from: o.from ?? NONE, at, prov: o.prov ?? NONE, ref: o.ref ?? NONE };
     for (let i = 0; i < tries; i++) {
-      const answer = new Promise<AnswerBody | null>((resolve) => {
-        const t = this.#o.setTimeout(() => { this.#waiting.delete(reqId); resolve(null); }, waitMs);
-        this.#waiting.set(reqId, (a) => { t.cancel(); this.#waiting.delete(reqId); resolve(a); });
-      });
-      const sent = this.#o.link.sendLive({ group: GROUP_MOVE, kind: KIND_MOVE_ASK, body: { id: reqId, chat, check, role }, to: Buffer.from(target, 'hex') });
+      const answer = this.listen(reqId, waitMs);
+      const sent = this.#o.link.sendLive({ group: GROUP_MOVE, kind: KIND_MOVE_ASK, body, to: Buffer.from(target, 'hex') });
       if (!sent) { this.#waiting.delete(reqId); if (!sentOnce) return { ok: false, reason: 'offline', notes: [] }; continue; }
       sentOnce = true;
       const a = await answer;
-      if (a) return a.ok ? { ok: true, notes: notesOf(a.notes) } : { ok: false, reason: a.reason as MoveRefusal, notes: notesOf(a.notes) };
+      if (a) return this.outcome(a);
     }
-    // WHY the control log is read before saying "no answer": the target may have finished the take-over and been killed (or lost its answer) before telling us. When the log says it hosts the chat, the move DID happen, and
-    // saying "failed" would leave the person with a chat on two devices.
-    if (!check && role === 'take') {
-      let host: string | null = null;
-      try { host = (await this.#o.hostOf?.(chat)) ?? null; } catch { this.#o.log?.('move-host-read-failed'); /* benign: the log could not be read, so "moved" is not claimed and the person is told "no answer" */ }
-      if (host === target) return { ok: true, notes: [] };
+    if (check || role !== 'take') return { ok: false, reason: 'no-answer', notes: [] };
+    // WHY the control log is read before saying "no answer": the target may have finished the take-over and been killed (or lost its answer) before telling us. When the log says it hosts the chat, the move DID happen.
+    if (await this.logNames(chat, target)) return { ok: true, notes: [] };
+    // WHY the target is told to NOT commit before the asker gives up (and holds on until it says so): a slow target may still commit a minute later, and the person would then have a chat that moved after "it did not".
+    const c = await this.askRole(target, chat, 'cancel', false, { tries: 2, waitMs: 3000, ref: reqId });
+    if (c.ok) return { ok: false, reason: 'no-answer', notes: [] };   // acknowledged: it will never commit this request
+    // Not acknowledged (past the point of no return, or silent): keep listening for its answer and watching the log, keeping the hold alive, for a bounded while.
+    const until = this.now() + (!c.ok && c.reason === 'busy' ? LIMBO_MS : LIMBO_SILENT_MS);
+    while (this.now() < until) {
+      o.keep?.();
+      const late = await this.listen(reqId, LIMBO_STEP_MS);
+      if (late) return this.outcome(late);
+      if (await this.logNames(chat, target)) return { ok: true, notes: [] };
     }
     return { ok: false, reason: 'no-answer', notes: [] };
+  }
+  private listen(reqId: string, ms: number): Promise<AnswerBody | null> {
+    return new Promise<AnswerBody | null>((resolve) => {
+      const t = this.#o.setTimeout(() => { this.#waiting.delete(reqId); resolve(null); }, ms);
+      this.#waiting.set(reqId, (a) => { t.cancel(); this.#waiting.delete(reqId); resolve(a); });
+    });
+  }
+  private outcome(a: AnswerBody): MoveOutcome {
+    return a.ok ? Object.assign({ ok: true as const, notes: notesOf(a.notes) }, a.prov ? { prov: a.prov } : {}) : { ok: false, reason: a.reason as MoveRefusal, notes: notesOf(a.notes) };
+  }
+  private async logNames(chat: string, target: string): Promise<boolean> {
+    try { return ((await this.#o.hostOf?.(chat)) ?? null) === target; } catch { this.#o.log?.('move-host-read-failed'); return false; /* benign: the log could not be read, so "moved" is not claimed */ }
   }
 
   // ---------------------------------------------------------------- frames in
@@ -205,46 +274,67 @@ export class ChatMover {
   }
 
   private reply(to: string, a: AnswerBody): void {
-    this.#o.link.sendLive({ group: GROUP_MOVE, kind: KIND_MOVE_ANSWER, body: { id: a.id, ok: a.ok, ...(a.reason ? { reason: a.reason } : {}), ...(a.notes ? { notes: a.notes } : {}) }, to: Buffer.from(to, 'hex') });
+    this.#o.link.sendLive({ group: GROUP_MOVE, kind: KIND_MOVE_ANSWER, body: { id: a.id, ok: a.ok, ...(a.reason ? { reason: a.reason } : {}), ...(a.notes ? { notes: a.notes } : {}), ...(a.prov ? { prov: a.prov } : {}) }, to: Buffer.from(to, 'hex') });
   }
   private remember(a: AnswerBody): void { this.#done.set(a.id, a); if (this.#done.size > REMEMBER) this.#done.delete(this.#done.keys().next().value as string); }
 
   /** Target side. Public so a test drives it without frames. */
   async serve(from: string, ask: AskBody): Promise<void> {
     const said = this.#done.get(ask.id);
-    if (said) { this.reply(from, said); return; }                                           // a repeat: the same answer, nothing done twice
+    if (said && ask.role === 'take') { this.reply(from, said); return; }                  // a repeat: the same answer, nothing done twice
     // The same request still being worked on: its answer will go out when it finishes; a second copy of the work is never started.
-    if (this.#busy?.id === ask.id) return;
+    if (this.#busy?.id === ask.id && ask.role === 'take') return;
     const finish = (a: AnswerBody, keep = true): void => { if (keep) this.remember(a); this.reply(from, a); };
     const port = this.#o.port;
-    if (ask.role === 'release') { this.releaseHold(ask.chat); finish({ id: ask.id, ok: true }, false); return; }
+    if (ask.role === 'release') { this.releaseHold(ask.chat, ask.ref); finish({ id: ask.id, ok: true }, false); return; }
+    if (ask.role === 'cancel') {
+      const was = this.#done.get(ask.ref);
+      // past the point of no return, or already committed: it WILL (or did) happen; otherwise it never will
+      if (this.#committing === ask.ref || (was && was.ok)) { finish({ id: ask.id, ok: false, reason: 'busy' }, false); return; }
+      this.#cancelled.add(ask.ref); if (this.#cancelled.size > REMEMBER) this.#cancelled.delete(this.#cancelled.values().next().value as string);
+      finish({ id: ask.id, ok: true }, false); return;
+    }
     if (ask.role === 'hold') {
       try {
         if (!port.runsHere(ask.chat)) { finish({ id: ask.id, ok: true }, false); return; }
-        if (port.replyRunning(ask.chat)) { finish({ id: ask.id, ok: false, reason: 'reply-running' }, false); return; }
+        // hold FIRST, then look (a reply that starts after the look must find the hold already there)
+        this.holdSends(ask.chat, HOLD_MS, undefined, ask.id);
+        if (port.replyRunning(ask.chat)) { this.releaseHold(ask.chat, ask.id); finish({ id: ask.id, ok: false, reason: 'reply-running' }, false); return; }
+        if (port.messageWaiting(ask.chat)) { this.releaseHold(ask.chat, ask.id); finish({ id: ask.id, ok: false, reason: 'message-waiting' }, false); return; }
         const n = (await port.alwaysAllow(ask.chat)) ? 'always-allow' : '';
-        if (!ask.check) this.holdSends(ask.chat);
-        finish({ id: ask.id, ok: true, ...(n ? { notes: n } : {}) }, false);
-      } catch (e) { this.#o.log?.('move-failed', { reason: e instanceof Error ? e.message.slice(0, 40) : 'error' }); finish({ id: ask.id, ok: false, reason: 'error' }, false); }
+        const prov = port.providerOf(ask.chat);
+        if (ask.check) this.releaseHold(ask.chat, ask.id);
+        finish({ id: ask.id, ok: true, ...(n ? { notes: n } : {}), ...(prov ? { prov } : {}) }, false);
+      } catch (e) { this.releaseHold(ask.chat, ask.id); this.#o.log?.('move-failed', { reason: e instanceof Error ? e.message.slice(0, 40) : 'error' }); finish({ id: ask.id, ok: false, reason: 'error' }, false); }
       return;
     }
     // WHY busy covers a CHECK too: a check is read only, but answering it while a take-over is half written would describe a chat in motion.
     if (this.#busy) { finish({ id: ask.id, ok: false, reason: 'busy' }, false); return; }
     this.#busy = { id: ask.id, chat: ask.chat };
     try {
-      const notes = (await this.#o.port.notes(ask.chat)).join(',');
-      const nope = await this.#o.port.precheck(ask.chat);
+      if (!ask.check) {
+        // WHY the log and the clock are looked at before anything: a frame that is old, or that was aimed at a chat that has since moved on, must never take it back (a replay after this device restarted finds an empty memory).
+        const cur = await port.hostNow(ask.chat);
+        if (cur === this.#o.self) { finish({ id: ask.id, ok: true }, false); return; }   // already this device's: nothing to take
+        if (Math.abs(this.now() - ask.at) > STALE_MS || (ask.from !== NONE && cur !== ask.from)) { finish({ id: ask.id, ok: false, reason: 'stale' }, false); return; }
+      }
+      const prov = ask.prov === NONE ? null : ask.prov;
+      const notes = (await port.notes(ask.chat)).join(',');
+      const nope = await port.precheck(ask.chat, prov);
       if (nope) { finish({ id: ask.id, ok: false, reason: nope, ...(notes ? { notes } : {}) }, !ask.check); return; }
       if (ask.check) { finish({ id: ask.id, ok: true, ...(notes ? { notes } : {}) }, false); return; }
-      const r = await this.#o.port.takeOver(ask.chat);
+      // the last moment a cancel can still stop it; from the next line on the request is committing
+      if (this.#cancelled.has(ask.id)) { finish({ id: ask.id, ok: false, reason: 'stale' }, false); return; }
+      this.#committing = ask.id;
+      const r = await port.takeOver(ask.chat);
       // WHY the chat is started AFTER the answer is decided but before it is sent: the person's next message from the asking device must find a chat that runs. A failure to start is logged and leaves the chat this device's (the log already says so).
-      if (r.ok) { try { await port.startHere?.(ask.chat); } catch { this.#o.log?.('move-start-failed'); /* benign: the chat belongs here by the control log; it starts when someone opens it */ } }
+      if (r.ok) { try { await port.startHere?.(ask.chat, prov); } catch { this.#o.log?.('move-start-failed'); /* benign: the chat belongs here by the control log; it starts when someone opens it */ } }
       finish(r.ok ? { id: ask.id, ok: true, ...(notes ? { notes } : {}) } : { id: ask.id, ok: false, reason: r.reason }, r.ok);
     } catch (e) {
       // a port that threw instead of answering: said as the general word; nothing was committed that the port did not report (the takeover entry is the only commit)
       this.#o.log?.('move-failed', { reason: e instanceof Error ? e.message.slice(0, 40) : 'error' });
       finish({ id: ask.id, ok: false, reason: 'error' }, false);
-    } finally { this.#busy = null; }
+    } finally { this.#busy = null; this.#committing = null; }
   }
 }
 const notesOf = (s: string | undefined): MoveNote[] => (s ? (s.split(',').filter((n) => NOTES.includes(n)) as MoveNote[]) : []);

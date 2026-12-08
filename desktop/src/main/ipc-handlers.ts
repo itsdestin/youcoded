@@ -2517,11 +2517,12 @@ export function registerIpcHandlers(
   }));
   // "Run it there": the Mesh asks whether a reply is running, ends a session that moved away, and starts one that moved here (mesh/move-bridge.ts). Only functions; nothing runs until the mesh asks.
   bindMoveHost(makeMoveHost({
-    working: (id) => runtime?.records.screenNeed(id)?.working ?? false,
+    busy: (id) => runtime?.records.busy(id) ?? { reply: false, waiting: false },
     destroySession,
     ownerOf: (id) => windowRegistry?.getOwner(id) ?? null,
     createSession: (opts) => createSession(null, opts),
     claudeSignIn: async () => (await claudeAccount.status().catch(() => ({ state: 'unknown' as const }))).state,
+    providerOf: (id) => runtime?.nativeHost.providerForSession(id) ?? null,
     modelsFor: (rt) => rt === 'native' ? nativeModels(runtime) : Promise.resolve(claudeModels()),
   }));
   // A window can show a chat another device runs (mesh-remote-chats.ts). Only functions: nothing happens until the mesh test-control route (or a later screen) opens one.

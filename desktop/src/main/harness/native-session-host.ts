@@ -2614,6 +2614,11 @@ export class NativeSessionHost extends EventEmitter {
     return [...(this.modelRefs.get(modelId) ?? [])];
   }
 
+  /** The provider id a live session is bound to right now (null if not live): a move starts the chat on this same provider on the other device, never on another one that serves the same model id. */
+  providerForSession(sessionId: string): string | null {
+    return this.live.get(sessionId)?.session.binding.providerId ?? null;
+  }
+
   /** The model a live session is bound to right now (null if not live). */
   modelForSession(sessionId: string): string | null {
     return this.live.get(sessionId)?.session.binding.modelId ?? null;

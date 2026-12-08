@@ -58,7 +58,7 @@ import { SendBudget } from './send-budget';
 import { ChatFeed, type ChatRoot, type FeedStatus } from './chat-feed';
 import { listChats, readChatLines, type ChatRow } from './chat-read';
 import { ConfirmedPairs } from './confirmed-pairs';
-import { ChatMover, GROUP_MOVE, isMoveKind, type MoveOutcome, type MoveRefusal } from './move-chat';
+import { ChatMover, GROUP_MOVE, isMoveKind, type MoveHold, type MoveOutcome, type MoveRefusal } from './move-chat';
 import { HandOver, ensureRunning, withOnDemandStart } from './move-follow';
 import { moveHost } from './move-bridge';
 import { activeMeshUi } from './active';
@@ -368,6 +368,8 @@ export class MeshService {
   #handOver: HandOver | null = null;
   /** Chats this device's own window is moving away itself right now (its window ends them, not the hand-over). */
   readonly #initiated = new Set<string>();
+  /** The provider an assistant chat was moved here on (memory only; without it an assistant chat is not started on demand). */
+  readonly #chatProvider = new Map<string, string>();
   /** Project folders of THIS device registered for project-file sharing (the only fact the app has about whether a project's files travel). */
   readonly #sharedFolders = new Set<string>();
   #removedSeen = 0;
@@ -488,7 +490,7 @@ export class MeshService {
     this.#stopped = true;
     await this.shutdownLive();
     this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
-    this.#watching = null; this.#unsubPublish = null; this.#unsubStatus = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#confirmed = null; this.#hostChange = null; this.#files = null; this.#mover = null; this.#handOver = null; this.#initiated.clear(); this.#sharedFolders.clear();
+    this.#watching = null; this.#unsubPublish = null; this.#unsubStatus = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#confirmed = null; this.#hostChange = null; this.#files = null; this.#mover = null; this.#handOver = null; this.#initiated.clear(); this.#chatProvider.clear(); this.#sharedFolders.clear();
     this.#hostMeeting = null; this.#joinMeeting = null;
     this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear();
     this.#settled.clear(); this.#waiters.clear(); this.#queueingEntry = 0; this.#draining = false; this.#drainAgain = false; this.#retryAttempt = 0; this.#rosterGaps = 0;
@@ -1061,6 +1063,8 @@ export class MeshService {
       self: selfHex, link, isMember: (h) => this.isMember(h), setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms), log: this.o.log,
       hostOf: async (chat) => { const d = await this.hostChange.decision(chat); const h = d.versions[d.main]?.host; return typeof h === 'string' ? h : null; },
       nameOf: (h) => this.roster.activeDevices().find((d) => toHex(d.deviceId) === h)?.name ?? null,
+      // WHY the session ends here when the target says yes, and not only when the control log arrives (H1): the old session must be gone whatever the window does next
+      onMoved: async (chat, target) => { await this.#handOver?.learned(chat, target); },
       port: {
         // WHY the same call "Continue here" makes, with the same named refusals: nothing about taking a chat over is decided anywhere else.
         takeOver: async (chat) => {
@@ -1074,28 +1078,32 @@ export class MeshService {
           // WHY ok even when the transcript is still being placed ('waiting'): the takeover entry is written, so the control log already says this device hosts the chat; placing is retried by placeIfHost. Answering "failed" now would leave the chat on two devices.
           return { ok: true };
         },
-        precheck: async (chat) => {
+        precheck: async (chat, prov) => {
           const row = (await this.chats()).find((r) => r.chatId === chat);
           if (!row || row.deleted) return 'chat-not-found';
           // WHY a missing project folder refuses by name: the chat would be taken over by a device that cannot run it where it was working.
           if (row.project) { try { if (!(await fs.promises.stat(row.project)).isDirectory()) return 'project-missing'; } catch { return 'project-missing'; /* benign: not there = missing */ } }
           // WHY the app is asked BEFORE anything is written (Destin: "if the target cannot start it ... the move is refused before commit and the chat stays where it is"): sign-in and model are only known to the app.
           // MERGE NOTE: `canStart` (move-bridge.ts, answered in main/mesh-move-host.ts) is the model check of this branch; a later merge with the running device's model list (parity-b) should make it ask that list.
-          const refusal = await moveHost()?.canStart({ chat, cwd: row.project, runtime: row.runtime, model: row.model });
+          const refusal = await moveHost()?.canStart({ chat, cwd: row.project, runtime: row.runtime, model: row.model, provider: prov });
           return refusal ?? null;
         },
         notes: async () => [],
         // after the take-over: start the chat here, in the background (the same resume the Resume list makes, with no window and no focus taken)
-        startHere: async (chat) => { await this.startChatHere(chat); },
+        // the provider the chat ran on is remembered with the chat so a later on-demand start uses the same one (an assistant chat is never started on another provider)
+        startHere: async (chat, prov) => { if (prov) this.#chatProvider.set(chat, prov); await this.startChatHere(chat); },
+        hostNow: async (chat) => { const d = await this.hostChange.decision(chat); const h = d.versions[d.main]?.host; return typeof h === 'string' ? h : null; },
+        providerOf: (chat) => moveHost()?.providerOf(chat) ?? null,
         runsHere: (chat) => moveHost()?.hasSession(chat) ?? false,
         replyRunning: (chat) => moveHost()?.replyRunning(chat) ?? false,
+        messageWaiting: (chat) => moveHost()?.messageWaiting(chat) ?? false,
         alwaysAllow: async (chat) => { const row = (await this.chats()).find((r) => r.chatId === chat); return (await moveHost()?.alwaysAllow(row?.project ?? null)) ?? false; },
       },
     });
     // WHY a note on disk and a start-up pass: a kill between learning of the move and ending the session must still end it (move-follow.ts)
     this.#handOver = new HandOver({
       dir: path.join(this.dir, 'handover'), app: () => moveHost(),
-      hold: (chat, to) => this.#mover?.holdSends(chat, 30_000, (this.roster.activeDevices().find((d) => toHex(d.deviceId) === to)?.name ?? undefined)), release: (chat) => this.#mover?.releaseHold(chat),
+      hold: (chat, to) => this.#mover?.holdSends(chat, 30_000, (this.roster.activeDevices().find((d) => toHex(d.deviceId) === to)?.name ?? undefined), 'handover'), release: (chat) => this.#mover?.releaseHold(chat, 'handover'),
       initiated: (chat) => this.#initiated.has(chat), log: (e) => this.o.log(e, {}),
       // the window that showed the chat now watches it on its new device: the same open-to-watch path the menu uses
       openWatch: async (chat, windowId) => {
@@ -1114,18 +1122,19 @@ export class MeshService {
   private startChatHere(chat: string): Promise<boolean> {
     return ensureRunning({
       app: () => moveHost(),
-      factsOf: async (c) => { const row = (await this.chats()).find((r) => r.chatId === c); return row ? { cwd: row.project, runtime: row.runtime, model: row.model } : null; },
+      factsOf: async (c) => { const row = (await this.chats()).find((r) => r.chatId === c); return row ? { cwd: row.project, runtime: row.runtime, model: row.model, provider: this.#chatProvider.get(c) ?? null } : null; },
+      stillMine: async (c) => { try { const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
       // WHY the fresh id when the transcript was placed BESIDE an older file: that is the file the app resumes (become-host.ts `beside`)
       sessionIdOf: (c) => { const st = this.hostStatus(c); return st && 'beside' in st && st.beside ? st.beside.sessionId : c.slice(c.indexOf(':') + 1); },
     }, chat);
   }
   /** "Continue here" while the device the chat runs on is ON: ask it whether a reply is running (and have it stop taking new messages). `check` only asks. Returns the refusal, or the hold to let go later. */
-  async holdForContinue(chat: string, check: boolean): Promise<{ refused: MoveOutcome | null; notes: string[]; held: string | null }> {
+  async holdForContinue(chat: string, check: boolean): Promise<{ refused: MoveOutcome | null; notes: string[]; held: MoveHold | null }> {
     if (!this.#mover) return { refused: null, notes: [], held: null };
     const p = await this.#mover.prepare(chat, toHex(this.id.deviceId), check);
     return p;
   }
-  releaseContinue(chat: string, held: string | null): void { this.#mover?.letGo(chat, held); }
+  releaseContinue(chat: string, held: MoveHold | null): void { this.#mover?.letGo(chat, held); }
   /** Is `chat` being moved away from here right now? The app's send paths ask, and answer the person loudly with the text kept. */
   sendHeld(chat: string): string | null { return this.#mover?.sendHeld(chat) ?? null; }
   /** Ask `deviceHex` to take `chat` over (or, with `check`, only whether it could). */
