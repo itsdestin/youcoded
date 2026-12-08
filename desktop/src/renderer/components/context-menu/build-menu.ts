@@ -24,6 +24,7 @@ import { quoteContextAt } from '../../../shared/doc-comments-anchor';
 // this end either, or the two ends would disagree about what the document's
 // "real" text even is.
 import { isAnchorSkipped } from '../comments/anchor-skip';
+import { openPathFromElement, revealFromElement } from '../../utils/chat-shell';
 
 // Builds the chat right-click menu for a given DOM target. Pure inspection of
 // the DOM + current selection → a list of entries; the host owns positioning,
@@ -328,12 +329,12 @@ function filePillMenu(el: HTMLElement): MenuEntry[] {
   const abs = el.getAttribute('data-file-path') || '';
   const name = baseName(abs);
   const entries: MenuEntry[] = [];
-  // WHY only Copy for a chat another device runs: Open file / View in folder act on THIS device's copy of the path, which is a different file (or none). The main handlers refuse too (windowShowsWatchedChat).
+  // WHY only Copy for a chat another device runs: Open file / View in folder act on THIS device's copy of the path, which is a different file (or none). The main handlers refuse too (an origin that is a watched chat).
   const watched = isWatchedChat(el.closest('[data-chat-session-id]')?.getAttribute('data-chat-session-id'));
   if (getCapabilities().openInOs && !watched) {
     entries.push(
-      { type: 'item', id: 'open-file', label: 'Open file', icon: 'open', primary: true, run: () => shell()?.openPath(abs) },
-      { type: 'item', id: 'reveal', label: 'View in folder', icon: 'folder', run: () => shell()?.showItemInFolder(abs) },
+      { type: 'item', id: 'open-file', label: 'Open file', icon: 'open', primary: true, run: () => void openPathFromElement(el, abs) },
+      { type: 'item', id: 'reveal', label: 'View in folder', icon: 'folder', run: () => revealFromElement(el, abs) },
       { type: 'sep' },
     );
   }

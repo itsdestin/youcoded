@@ -99,7 +99,7 @@ describe('Open with the default app', () => {
     mount({}, { openPath });
     await press('Open with the default app');
     await vi.waitFor(() => expect(t.got).toEqual(["Couldn't open the file."]));
-    expect(openPath).toHaveBeenCalledWith('/home/u/proj/notes.md');
+    expect(openPath).toHaveBeenCalledWith('/home/u/proj/notes.md', 'sess'); // the chat it came from goes along
   });
   it('says it for a rejected call too', async () => {
     mount({}, { openPath: vi.fn().mockRejectedValue(new Error('ipc closed')) });

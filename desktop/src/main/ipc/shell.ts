@@ -11,7 +11,7 @@ import { clipboard, dialog, nativeImage, shell, type BrowserWindow } from 'elect
 import { safeOpenExternal, openPathSafely } from '../safe-open';
 import { IPC } from '../../shared/backend-contract';
 import { runPictureAction } from '../picture-actions';
-import { windowShowsWatchedChat } from './session';
+import { isWatchedOrigin } from './session';
 import { privateTempDirOrFresh } from '../private-temp-dir';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
@@ -135,8 +135,9 @@ export const shellChannels: MainChannelDef[] = [
   // Reveal a local file in the OS file manager (the artifact panel's "Reveal in folder"). No-op for empty / non-string paths.
   defineChannel({
     name: IPC.SHOW_ITEM_IN_FOLDER, kind: 'handle', desktopOnly: true,
-    // (a window showing a chat another device runs reveals nothing here: its paths name files on that device)
-    handler: async ({ filePath }, ctx) => { if (windowShowsWatchedChat(ctx.windowId)) return; if (typeof filePath === 'string' && filePath.length > 0) shell.showItemInFolder(filePath); },
+    // WHY by ORIGIN, not by the window's selected tab: only a path a watched chat produced names a file on the other device. A
+    // reveal from Settings, a project or a download, in the same window, is this device's own and must work.
+    handler: async ({ filePath, originSessionId }) => { if (isWatchedOrigin(originSessionId)) return; if (typeof filePath === 'string' && filePath.length > 0) shell.showItemInFolder(filePath); },
   }),
 
   // Copy or save a picture from a chat (card #143 a). desktopOnly: it uses the computer's clipboard and save window.
@@ -150,6 +151,6 @@ export const shellChannels: MainChannelDef[] = [
   // run — one click on a file chip must never start a program. Same '' result, so no error appears.
   defineChannel({
     name: IPC.OPEN_PATH, kind: 'handle', desktopOnly: true,
-    handler: async ({ filePath }, ctx) => (windowShowsWatchedChat(ctx.windowId) ? 'That file is on another device.' : typeof filePath !== 'string' || filePath.length === 0 ? 'no path' : openPathSafely(filePath)),
+    handler: async ({ filePath, originSessionId }) => (isWatchedOrigin(originSessionId) ? 'That file is on another device.' : typeof filePath !== 'string' || filePath.length === 0 ? 'no path' : openPathSafely(filePath)),
   }),
 ];

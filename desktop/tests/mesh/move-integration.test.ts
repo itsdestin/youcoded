@@ -59,7 +59,7 @@ describe('/fast and /effort of a watched chat', () => {
     const typed: string[] = []; let blocked: string | null = null;
     const ctx = { door: 'remote', peer: true, runtime: {}, sessionOps: undefined };
     const { bindSessionOps } = await import('../../src/main/ipc/session');
-    bindSessionOps({ sessionManager: { getSession: () => ({ provider: 'claude' }), sendInput: (_id: string, t: string) => { typed.push(t); return true; } }, screens: { queueInputBlock: () => blocked } } as never);
+    bindSessionOps({ sessionManager: { getSession: () => ({ provider: 'claude' }), sendInput: (_id: string, t: string) => { typed.push(t); return true; } }, screens: { queueInputBlock: () => blocked, boxDraft: () => '' } } as never);
     try {
       expect(await h({ sessionId: 's1', setting: 'fast', value: 'on' }, ctx)).toEqual({ status: 'done' });
       expect(typed).toEqual(['/fast on\r']);

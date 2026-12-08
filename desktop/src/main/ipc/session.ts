@@ -246,14 +246,12 @@ export function meshMoveHold(sessionId: string): string | null {
 }
 
 /**
- * True when the window that asked is showing a chat ANOTHER device runs. WHY a main-side mechanism (Destin, watching deck W-13: "a chat another device runs must never read, or act on, this device's files"): the open-file and
- * reveal-in-folder handlers receive only a path, and a path in a watched chat names a file on the OTHER device; opening the same path here would open a different file that happens to share it. Every such handler asks this, so a
- * surface nobody listed cannot slip past a list of screens.
+ * True when the chat that PRODUCED a path is one ANOTHER device runs. WHY by origin (Destin, watching deck W-13: "a chat another device runs must never read, or act on, this device's files"): a path in a watched chat names a file on the OTHER
+ * device; opening the same path here would open a different file that happens to share it. The first version asked "is the asking window showing a watched chat", which also refused Settings, project and download actions in that window with a
+ * false "on another device". Now each open/reveal request carries the chat it came from (renderer chat-shell.ts); a request with no chat origin is never refused here.
  */
-export function windowShowsWatchedChat(windowId: number | null | undefined): boolean {
-  if (windowId == null || !boundOps) return false;
-  const sid = boundOps.windowRegistry?.getSelectedSessionOf(windowId);
-  return !!sid && !!remoteChats()?.owns(sid);
+export function isWatchedOrigin(originSessionId: unknown): boolean {
+  return typeof originSessionId === 'string' && originSessionId.length > 0 && !!remoteChats()?.owns(originSessionId);
 }
 
 /** The one sentence every refused entry says while a chat is being moved away (text, where there is some, stays where the person typed it). */

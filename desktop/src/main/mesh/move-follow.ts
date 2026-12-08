@@ -27,6 +27,8 @@ export interface HandOverDeps {
   openWatch(chat: string, windowId: number | null): Promise<boolean>;
   /** Chats this device's own window is moving away itself right now. */
   initiated(chat: string): boolean;
+  /** The move is done: the chat no longer runs here (its per-chat facts on this device go). */
+  moved?(chat: string): Promise<void>;
   log?: (event: string) => void;
 }
 interface Note { v: 1; chat: string; to: string }
@@ -63,6 +65,7 @@ export class HandOver {
         if (!this.#d.initiated(chat) && !(await this.#d.openWatch(chat, windowId))) this.#d.log?.('handover-open-failed');
       }
       await fs.promises.rm(file(this.#d, chat), { force: true });
+      await this.#d.moved?.(chat);
     } finally {
       // WHY the hold is let go only once the session is gone (or there never was one): until then a message could still reach it
       this.#d.release(chat);

@@ -22,4 +22,12 @@ describe('the file chip menu', () => {
     const got = ids(chip('watched-1'));
     expect(got).toEqual(['copy-name', 'copy-path']);
   });
+  it('Open file and View in folder send the chat the chip belongs to, so main can tell whose file it is', async () => {
+    const openPath = vi.fn(async () => ''); const showItemInFolder = vi.fn();
+    (window as any).claude = { shell: { openPath, showItemInFolder } };
+    const items = buildContextMenu(chip('local-1')) ?? [];
+    for (const id of ['open-file', 'reveal']) await (items.find((e) => 'id' in e && e.id === id) as { run: () => unknown }).run();
+    expect(openPath).toHaveBeenCalledWith('/home/someone/project/notes.md', 'local-1');
+    expect(showItemInFolder).toHaveBeenCalledWith('/home/someone/project/notes.md', 'local-1');
+  });
 });

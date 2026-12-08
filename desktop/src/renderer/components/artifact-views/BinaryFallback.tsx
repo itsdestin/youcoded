@@ -2,9 +2,11 @@ import type { ArtifactViewProps } from './types';
 import { getCapabilities } from '../../platform';
 import { Button } from '../ui';
 import { READ_BINARY_MAX_BYTES } from '../../../shared/artifacts/editable-path-policy';
+import { useChatShell } from '../../utils/chat-shell';
 import { formatBytes } from '../../../shared/format-bytes';
 
 export function BinaryFallback({ path, absolutePath, contentInfo, sniffedBinaryTextFile }: ArtifactViewProps) {
+  const chatShell = useChatShell();
   const ext = path.split('.').pop()?.toLowerCase() ?? '';
   const size = contentInfo?.sizeBytes;
   // State the TRUE reason. Size is the reason ONLY when the file is genuinely
@@ -31,7 +33,7 @@ export function BinaryFallback({ path, absolutePath, contentInfo, sniffedBinaryT
   const canOpenInOs = getCapabilities().openInOs;
   const openExternally = () => {
     // Open with the OS default app via shell.openPath (HTML→browser, etc.).
-    (window.claude as any).shell?.openPath?.(absolutePath);
+    void chatShell.open(absolutePath);
   };
   return (
     <div className="flex flex-col items-center justify-center h-full p-8 text-fg-muted">

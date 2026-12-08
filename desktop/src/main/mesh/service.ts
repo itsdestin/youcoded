@@ -60,6 +60,7 @@ import { listChats, readChatLines, type ChatRow } from './chat-read';
 import { ConfirmedPairs } from './confirmed-pairs';
 import { ChatMover, GROUP_MOVE, isMoveKind, type MoveHold, type MoveOutcome, type MoveRefusal } from './move-chat';
 import { HandOver, ensureRunning, withOnDemandStart } from './move-follow';
+import { ChatProviderRecordDamaged, ChatProviderRecords } from './chat-provider-record';
 import { moveHost } from './move-bridge';
 import { activeMeshUi } from './active';
 import { ControlLog, CONTROL_KINDS } from './control';
@@ -368,8 +369,10 @@ export class MeshService {
   #handOver: HandOver | null = null;
   /** Chats this device's own window is moving away itself right now (its window ends them, not the hand-over). */
   readonly #initiated = new Set<string>();
-  /** The provider an assistant chat was moved here on (memory only; without it an assistant chat is not started on demand). */
-  readonly #chatProvider = new Map<string, string>();
+  /** The provider each assistant chat runs on, kept in a file per chat so an on-demand start still works after this device restarts (chat-provider-record.ts). */
+  readonly #providers: ChatProviderRecords;
+  /** Chats whose provider was written during this run (so the per-event hook below writes once, not on every event). */
+  readonly #providerNoted = new Set<string>();
   /** Project folders of THIS device registered for project-file sharing (the only fact the app has about whether a project's files travel). */
   readonly #sharedFolders = new Set<string>();
   #removedSeen = 0;
@@ -387,6 +390,7 @@ export class MeshService {
     this.o = opts.clock && !opts.now ? { ...opts, now: () => (opts.clock as Clock).now() } : opts;
     const o = this.o;
     this.dir = path.join(o.userData, 'mesh');
+    this.#providers = new ChatProviderRecords(path.join(this.dir, 'chat-provider'));
     this.keys = new MeshKeyStore(this.dir, o.sealer);
     this.roster = new RosterStore(this.dir, o.now);
     this.seen = new DeviceSeen(this.dir, () => this.now());
@@ -490,7 +494,7 @@ export class MeshService {
     this.#stopped = true;
     await this.shutdownLive();
     this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
-    this.#watching = null; this.#unsubPublish = null; this.#unsubStatus = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#confirmed = null; this.#hostChange = null; this.#files = null; this.#mover = null; this.#handOver = null; this.#initiated.clear(); this.#chatProvider.clear(); this.#sharedFolders.clear();
+    this.#watching = null; this.#unsubPublish = null; this.#unsubStatus = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#confirmed = null; this.#hostChange = null; this.#files = null; this.#mover = null; this.#handOver = null; this.#initiated.clear(); this.#providerNoted.clear(); this.#sharedFolders.clear();
     this.#hostMeeting = null; this.#joinMeeting = null;
     this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear();
     this.#settled.clear(); this.#waiters.clear(); this.#queueingEntry = 0; this.#draining = false; this.#drainAgain = false; this.#retryAttempt = 0; this.#rosterGaps = 0;
@@ -1042,6 +1046,7 @@ export class MeshService {
     this.#unsubPublish = onSessionPublish((sessionId, seq, push) => {
       if (seq === null) return;
       const chat = meshHost()?.chatIdForSession(sessionId); if (!chat) return;
+      this.noteProvider(chat);
       const v = this.#feed?.versionOf(chat); if (v) this.#watching?.router.publish(v, seq, push);
     });
     // Destin, watching deck W-13: full parity. The numbers the status bar draws for a chat (context %, branch, session stats) and this device's plan windows, forwarded for chats someone is watching.
@@ -1090,8 +1095,8 @@ export class MeshService {
         },
         notes: async () => [],
         // after the take-over: start the chat here, in the background (the same resume the Resume list makes, with no window and no focus taken)
-        // the provider the chat ran on is remembered with the chat so a later on-demand start uses the same one (an assistant chat is never started on another provider)
-        startHere: async (chat, prov) => { if (prov) this.#chatProvider.set(chat, prov); await this.startChatHere(chat); },
+        // the provider the chat ran on is remembered, in a file, with the chat so a later on-demand start (even after a restart) uses the same one (an assistant chat is never started on another provider)
+        startHere: async (chat, prov) => { if (prov) { await this.#providers.set(chat, prov); this.#providerNoted.add(chat); } await this.startChatHere(chat); },
         hostNow: async (chat) => { const d = await this.hostChange.decision(chat); const h = d.versions[d.main]?.host; return typeof h === 'string' ? h : null; },
         providerOf: (chat) => moveHost()?.providerOf(chat) ?? null,
         runsHere: (chat) => moveHost()?.hasSession(chat) ?? false,
@@ -1104,7 +1109,9 @@ export class MeshService {
     this.#handOver = new HandOver({
       dir: path.join(this.dir, 'handover'), app: () => moveHost(),
       hold: (chat, to) => this.#mover?.holdSends(chat, 30_000, (this.roster.activeDevices().find((d) => toHex(d.deviceId) === to)?.name ?? undefined), 'handover'), release: (chat) => this.#mover?.releaseHold(chat, 'handover'),
-      initiated: (chat) => this.#initiated.has(chat), log: (e) => this.o.log(e, {}),
+      initiated: (chat) => this.#initiated.has(chat),
+      // WHY the record goes when the chat moves away: it describes a chat THIS device runs; a leftover would hand a stale provider to a later move back
+      moved: async (chat) => { this.#providerNoted.delete(chat); await this.#providers.clear(chat); }, log: (e) => this.o.log(e, {}),
       // the window that showed the chat now watches it on its new device: the same open-to-watch path the menu uses
       openWatch: async (chat, windowId) => {
         for (let i = 0; i < 6; i++) {
@@ -1120,9 +1127,23 @@ export class MeshService {
   }
   /** Start the chat as a session here, in the background, when this device is its host and none runs. Used after a move and when another device first opens a chat that has no live session here. */
   private startChatHere(chat: string): Promise<boolean> {
+    return this.startChatHereUnchecked(chat).catch((e) => {
+      // WHY loud and not a guess: an unreadable provider record means this device cannot know which provider the chat ran on; the chat stays where it is and the log says why
+      if (e instanceof ChatProviderRecordDamaged) { this.o.log('chat-provider-record-damaged', {}); return false; }
+      throw e;
+    });
+  }
+  /** A chat that starts on this device records its provider (once per run), so an on-demand start after a restart finds it even if the chat never moved. Assistant chats only: other kinds have no provider. */
+  private noteProvider(chat: string): void {
+    if (!chat.startsWith('native:') || this.#providerNoted.has(chat)) return;
+    const prov = moveHost()?.providerOf(chat); if (!prov) return;
+    this.#providerNoted.add(chat);
+    this.bg('record the provider an assistant chat runs on', this.#providers.set(chat, prov).catch((e) => { this.#providerNoted.delete(chat); throw e; }));
+  }
+  private startChatHereUnchecked(chat: string): Promise<boolean> {
     return ensureRunning({
       app: () => moveHost(),
-      factsOf: async (c) => { const row = (await this.chats()).find((r) => r.chatId === c); return row ? { cwd: row.project, runtime: row.runtime, model: row.model, provider: this.#chatProvider.get(c) ?? null } : null; },
+      factsOf: async (c) => { const row = (await this.chats()).find((r) => r.chatId === c); return row ? { cwd: row.project, runtime: row.runtime, model: row.model, provider: await this.#providers.get(c) } : null; },
       stillMine: async (c) => { try { const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
       // WHY the fresh id when the transcript was placed BESIDE an older file: that is the file the app resumes (become-host.ts `beside`)
       sessionIdOf: (c) => { const st = this.hostStatus(c); return st && 'beside' in st && st.beside ? st.beside.sessionId : c.slice(c.indexOf(':') + 1); },

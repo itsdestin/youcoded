@@ -27,6 +27,7 @@ import { CodeCommentsRail } from '../comments/CodeCommentsRail';
 import { CodeCommentPopover } from '../comments/CodeCommentPopover';
 import { requestThreadAgain } from '../comments/CommentsMargin';
 import { useDocComments } from '../../state/doc-comments-store';
+import { ChatOriginContext, openPathFromChat } from '../../utils/chat-shell';
 import { commentTargetFor } from '../comments/comment-target';
 import { useNarrowByRef } from '../../hooks/use-container-narrow';
 // Round 3: Comments mode needs margin-card room the drawer's DEFAULT width
@@ -992,6 +993,8 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
   return (
     <CommentsActionsInPaneContext.Provider value={commentsActionsInPane ?? null}>
     <CommentsCloseContext.Provider value={closeCommentsPane}>
+    {/* WHY: the viewers below open/reveal files; they must say which chat the file came from (chat-shell.ts). */}
+    <ChatOriginContext.Provider value={sessionId}>
     <div ref={rootRef} className="h-full flex flex-col relative">
       {/* Conflict banner — shown when the file changes on disk while the user
           has UNSAVED edits. Three actions: keep draft, accept the disk version,
@@ -1109,10 +1112,11 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
         <PartialFileBanner
           sizeBytes={contentInfo!.sizeBytes!}
           onLoadFull={loadFull}
-          onOpenExternally={() => (window.claude as any).shell?.openPath?.(absolutePath)}
+          onOpenExternally={() => { void openPathFromChat(sessionId, absolutePath); }}
         />
       )}
     </div>
+    </ChatOriginContext.Provider>
     </CommentsCloseContext.Provider>
     </CommentsActionsInPaneContext.Provider>
   );
