@@ -7,7 +7,7 @@
 //
 // AFTER A MOVE: the other device now owns the chat. This window ends its own copy (a chat that ran here), opens the chat the way any chat on another device is opened (mesh:open-chat),
 // and closes the old watched copy (a chat that ran on a third device). A failure is the standard error with Try again, named through `failureWords`.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Dialog, FieldError, OneJobCard, OneJobText } from '../ui';
 import { BugReportPopup } from '../development/BugReportPopup';
 import { useChatStore } from '../../state/chat-context';
@@ -36,14 +36,15 @@ export function resumeHere(claudeSessionId: string, t: MeshResumeTarget, replace
   });
 }
 
-/** What the window itself knows about the chat right now: a reply being written, commands and helpers still running. Read once when the popup opens (a snapshot is what the words describe). */
+/** What the window itself knows about the chat, LIVE: a reply being written, commands and helpers still running. The popup follows it, so a reply that finishes while the popup is open enables its button by itself. */
 function useRunningFacts(sessionId: string): { replyRunning: boolean; commandsRunning: number; helpersRunning: number } {
   const store = useChatStore();
   const helpers = useSpecialistSummary(sessionId).working;
-  const s = store.getSession(sessionId);
+  const sub = useCallback((cb: () => void) => store.subscribeSession(sessionId, cb), [store, sessionId]);
+  const replyRunning = useSyncExternalStore(sub, () => !!store.getSession(sessionId).isThinking);
   // WHY a command that belongs to a helper is not counted a second time: the helper line already says the helper's work stops.
-  const commandsRunning = backgroundCommandList(s).filter((c) => c.status === 'running' && !c.ownerHelper && !c.viewOnly).length;
-  return { replyRunning: !!s.isThinking, commandsRunning, helpersRunning: helpers };
+  const commandsRunning = useSyncExternalStore(sub, () => backgroundCommandList(store.getSession(sessionId)).filter((c) => c.status === 'running' && !c.ownerHelper && !c.viewOnly).length);
+  return { replyRunning, commandsRunning, helpersRunning: helpers };
 }
 
 type Step =
@@ -93,8 +94,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     // WHY nothing is said about a device that is off: what it was doing is not known, and the chat can only be taken from its last finished reply
     ...(fromHere || (watch && watch.state !== 'host-offline') ? running : { replyRunning: false, commandsRunning: 0, helpersRunning: 0 }),
     projectNotShared: step.kind === 'ask' && !!step.facts?.projectNotShared,
-    modelMissing: step.kind === 'ask' && !!step.facts?.modelMissing,
-    fromOnline: !fromHere && watch?.state !== 'host-offline',
+    alwaysAllow: step.kind === 'ask' && !!step.facts?.alwaysAllow,
   };
 
   const openMoved = useCallback(async (chatId: string): Promise<boolean> => {
@@ -169,7 +169,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
         <Button variant="primary" onClick={onClose}>{M.ok}</Button>
       ) : (<>
         {/* WHY no main button while the error shows: its own Try again does the same thing, and two buttons for one action read as two choices. */}
-        {step.kind !== 'failed' && <Button variant="primary" onClick={confirm} disabled={step.kind === 'checking' || step.kind === 'busy'}>{step.kind === 'busy' ? (toHere ? M.workingHere : M.working(target.name)) : main}</Button>}
+        {step.kind !== 'failed' && <Button variant="primary" onClick={confirm} disabled={step.kind === 'checking' || step.kind === 'busy' || situation.replyRunning}>{step.kind === 'busy' ? (toHere ? M.workingHere : M.working(target.name)) : main}</Button>}
         <Button variant="secondary" onClick={onClose} disabled={step.kind === 'busy'}>{M.cancel}</Button>
       </>)}>
         {step.kind === 'failed' ? (

@@ -194,27 +194,28 @@ export interface MoveSituation {
   commandsRunning: number;
   helpersRunning: number;
   projectNotShared: boolean;
-  modelMissing: boolean;
-  /** The device the chat runs on now is on (so its copy of the chat is still open there). Always false when `fromHere`. */
-  fromOnline: boolean;
+  /** The device the chat leaves has "always allow" rules for the chat's project. */
+  alwaysAllow: boolean;
 }
+/** A reply being written blocks the move (the running device refuses it too): the popup says so and its main button waits. */
+const REPLY_RUNNING_LINE = 'A reply is still being written. Wait for it to finish, or stop it, then move the chat.';
 /**
- * One short plain line per consequence that is TRUE for this move (never a generic list). Reasons each line is true:
- *   - a reply running here is stopped when this window ends its copy; one running on ANOTHER device is not stopped (it stays there) and a move only carries the chat up to its last finished reply;
- *   - commands and helpers run inside the session of the device that runs the chat: they stop with that session when it is here, and keep running there (not moved) when it is another device's;
+ * One short plain line per consequence that is TRUE for this move (never a generic list). Why each line is true:
+ *   - a reply being written blocks the move (move-chat.ts: the running device refuses, and takes no new messages from the moment it says yes), so nothing else is listed while it runs;
+ *   - commands and helpers run inside the session of the device the chat LEAVES, and that session is ended when the chat moves (move-follow.ts), here or on the other device, so they stop;
  *   - project files travel only when the project is shared; otherwise files the chat changed stay on the device that changed them;
- *   - a model the other device does not have is only said when that device itself said so.
+ *   - "always allow" rules live in the project's settings file on the device that granted them and do not travel.
  */
 export function moveLines(m: MoveSituation): string[] {
+  if (m.replyRunning) return [REPLY_RUNNING_LINE];
   const out: string[] = [];
   const where = m.fromHere ? 'here' : `on ${m.from}`;
+  const on = m.fromHere ? '' : ` on ${m.from}`;
   const n = (k: number, one: string, many: string): string => (k === 1 ? one : many.replace('#', String(k)));
-  if (m.replyRunning) out.push(m.fromHere ? `The reply being written will stop. What is written so far stays on this device, not on ${m.to}.` : `The reply being written on ${m.from} is not moved. It stays on ${m.from}.`);
-  if (m.commandsRunning > 0) out.push(m.fromHere ? n(m.commandsRunning, '1 command running in the background will stop.', '# commands running in the background will stop.') : n(m.commandsRunning, `1 command running in the background keeps running on ${m.from}. It is not moved.`, `# commands running in the background keep running on ${m.from}. They are not moved.`));
-  if (m.helpersRunning > 0) out.push(m.fromHere ? n(m.helpersRunning, '1 helper still working will stop.', '# helpers still working will stop.') : n(m.helpersRunning, `1 helper still working keeps working on ${m.from}. It is not moved.`, `# helpers still working keep working on ${m.from}. They are not moved.`));
+  if (m.commandsRunning > 0) out.push(n(m.commandsRunning, `1 command running in the background${on} will stop.`, `# commands running in the background${on} will stop.`));
+  if (m.helpersRunning > 0) out.push(n(m.helpersRunning, `1 helper still working${on} will stop.`, `# helpers still working${on} will stop.`));
   if (m.projectNotShared) out.push(`This project's files are not shared, so files changed ${where} are not on ${m.to}.`);
-  if (m.modelMissing) out.push(`${m.to} doesn't have this chat's model.`);
-  if (!m.fromHere && m.fromOnline) out.push(`${m.from} keeps its copy of the chat open until you close it there.`);
+  if (m.alwaysAllow) out.push(`Things you chose to always allow ${m.fromHere ? 'here' : `on ${m.from}`} will be asked again on ${m.to}.`);
   return out;
 }
 
@@ -252,6 +253,10 @@ export function failureWords(f: MeshFailure): { message: string } | { general: t
     case 'chat-not-found': return { message: 'This device has no copy of this chat to continue.' };
     case 'chat-arriving': return { message: 'The chat is still arriving here. Try again in a moment.' };
     case 'already-here': return { message: 'This device already runs this chat.' };
+    case 'reply-running': return { message: REPLY_RUNNING_LINE };
+    case 'model-missing': return { message: 'That device does not have this chat\'s model.' };
+    case 'signed-out': return { message: 'That device is not signed in for this chat.' };
+    case 'cannot-start': return { message: 'That device cannot start this kind of chat by itself yet.' };
     case 'device-offline': return { message: 'That device is not connected right now. Try again when it is on.' };
     case 'no-answer': return { message: 'That device did not answer.' };
     case 'project-missing': return { message: 'That device does not have this chat\'s project.' };

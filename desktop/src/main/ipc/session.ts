@@ -49,6 +49,7 @@ import { defineChannel, type MainChannelDef } from './channel-def';
 import { noteMilestone } from '../analytics-service';
 import { remoteChats } from '../mesh-remote-chats';
 import { activeMeshUi } from '../mesh/active';
+import { meshHost } from '../mesh/watch/app-bridge';
 import { reportFailure } from '../report-failure';
 
 /** What registerIpcHandlers hands over: the shared maps and objects, and the few bodies that lean on
@@ -220,6 +221,12 @@ export function recordClaudeControlResult(records: Pick<SessionRecords, 'noteSen
   else if (mayClearRefusal && (result.status === 'rejected' || result.status === 'unavailable')) records.noteSendRefused(sessionId, request.sendId);
 }
 
+/** While a chat of this device is being moved away: the name to say ("Moving this chat to Desktop"), else null. WHY here: every way a message reaches the chat (a window, a phone, a paired device) goes through these handlers. */
+export function meshMoveHold(sessionId: string): string | null {
+  const chat = meshHost()?.chatIdForSession(sessionId);
+  return chat ? (activeMeshUi()?.sendHeld(chat) ?? null) : null;
+}
+
 const sessionEntries: MainChannelDef[] = [
   // ── Lifecycle ────────────────────────────────────────────────────────────────
   defineChannel({
@@ -299,6 +306,8 @@ const sessionEntries: MainChannelDef[] = [
       if (watching?.owns(sessionId)) return watching.control(sessionId, request);
       // WHY: old remote bundles may still request mods Stop. Prove no dispatch so their existing Escape fallback is safe.
       if (request.kind === 'stop') return { status: 'unavailable' };
+      // A chat that is being moved to another device takes no NEW message from the moment the move asks (mesh/move-chat.ts hold): answered loudly, the text stays in the box.
+      if (request.kind === 'send-text') { const held = meshMoveHold(sessionId); if (held) return { status: 'rejected', message: `Moving this chat to ${held}. Try again in a moment.` }; }
       const o = ops(); const records = ctx.runtime?.records;
       // WHY: rejecting a conflicting reuse of an ID must not erase the original operation's uncertainty.
       const newPending = request.kind === 'send-text' ? records?.noteSendPending(sessionId, request.sendId) : false;

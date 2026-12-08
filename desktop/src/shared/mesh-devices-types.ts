@@ -66,6 +66,10 @@ export interface MeshFailure {
     | 'no-answer'         // the device did not answer in time (it may or may not have acted; the screen says only that)
     | 'project-missing'   // the chat's project folder is not on the device it was to move to
     | 'target-busy'       // the device is already taking over another chat
+    | 'reply-running'     // a reply is still being written in the chat, so it cannot move yet
+    | 'model-missing'     // the other device does not have the chat's model
+    | 'signed-out'        // the other device is not signed in for this chat
+    | 'cannot-start'      // the other device cannot start this kind of chat by itself
     | 'already-here'      // this device already runs the chat
     | 'chat-arriving'     // the chat's lines are still arriving on this device, so it cannot be taken over yet
     | 'error';            // anything else: the engine reported it (never a guessed cause)
@@ -180,8 +184,10 @@ export interface MeshMoveFacts {
   projectNotShared: boolean;
   /** The other device said it cannot take the chat, by named reason; null = it could, or it did not answer (nothing is claimed then). */
   targetRefuses: MeshFailure['reason'] | null;
-  /** The other device proved it does not have the chat's model. */
-  modelMissing: boolean;
+  /** A reply is being written for the chat on the device that runs it (that device said so: it is the authority). */
+  replyRunning: boolean;
+  /** The device the chat runs now has "always allow" rules for the chat's project (they do not travel). */
+  alwaysAllow: boolean;
 }
 export type MeshMoveFactsResult = { ok: true; facts: MeshMoveFacts } | { ok: false; failure: MeshFailure };
 export type MeshMoveResult = { ok: true; chatId: string } | { ok: false; failure: MeshFailure };

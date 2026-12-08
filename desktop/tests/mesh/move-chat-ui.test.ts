@@ -15,7 +15,7 @@ function ui(o: { online?: string[]; out?: Out; shared?: boolean; project?: strin
     keepers: () => [], seen: { firstSeen: () => 0, get: () => null },
     devicesOnline: async () => o.online ?? [DESK], chatOfVersion: (v: string) => (v === 'ab12' ? 'claude-code:abc' : null),
     chats: async () => [{ chatId: 'claude-code:abc', project: o.project === undefined ? '/home/x/p' : o.project }],
-    projectShared: () => o.shared === true, moveChatTo,
+    projectShared: () => o.shared === true, moveChatTo, holdForContinue: async () => ({ refused: null, notes: [], held: null }),
   };
   return { ui: new MeshDevicesUi(svc as never), moveChatTo };
 }
@@ -24,18 +24,20 @@ afterEach(() => setActiveMeshUi(null));
 describe('moveFacts', () => {
   it('names the device and says the project is not shared when it is not', async () => {
     const r = await ui().ui.moveFacts({ version: 'ab12', to: DESK });
-    expect(r).toEqual({ ok: true, facts: { chatId: 'claude-code:abc', targetName: 'Desktop', chatIsHere: false, projectNotShared: true, targetRefuses: null, modelMissing: false, chatIsHere: false } });
+    expect(r).toEqual({ ok: true, facts: { chatId: 'claude-code:abc', targetName: 'Desktop', chatIsHere: false, projectNotShared: true, targetRefuses: null, replyRunning: false, alwaysAllow: false } });
   });
   it('says nothing about sharing when the project is shared or the chat has none', async () => {
     expect(await ui({ shared: true }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { projectNotShared: false } });
     expect(await ui({ project: null }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { projectNotShared: false } });
   });
   it('reports what the other device proved (no model there) and what it refuses by name', async () => {
-    expect(await ui({ out: { ok: true, notes: ['model-missing'] } }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { modelMissing: true } });
+    expect(await ui({ out: { ok: true, notes: ['always-allow'] } }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { alwaysAllow: true } });
+    expect(await ui({ out: { ok: false, reason: 'model-missing', notes: [] } }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { targetRefuses: 'model-missing' } });
+    expect(await ui({ out: { ok: false, reason: 'reply-running', notes: [] } }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { replyRunning: true, targetRefuses: null } });
     expect(await ui({ out: { ok: false, reason: 'project-missing', notes: [] } }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { targetRefuses: 'project-missing' } });
   });
   it('claims nothing when the other device does not answer', async () => {
-    expect(await ui({ out: { ok: false, reason: 'no-answer', notes: [] } }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { targetRefuses: null, modelMissing: false } });
+    expect(await ui({ out: { ok: false, reason: 'no-answer', notes: [] } }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { targetRefuses: null, replyRunning: false } });
   });
   it('only asks the other device to CHECK (never to move)', async () => {
     const t = ui(); await t.ui.moveFacts({ chatId: 'claude-code:abc', to: DESK });
@@ -57,7 +59,7 @@ describe('moveChat', () => {
     expect(await t.ui.moveChat({ version: 'ff00', to: DESK })).toEqual({ ok: false, failure: { reason: 'chat-not-found' } });
     expect(t.moveChatTo).not.toHaveBeenCalled();
   });
-  it.each([['project-missing', 'project-missing'], ['busy', 'target-busy'], ['no-answer', 'no-answer'], ['chat-unreachable', 'chat-unreachable'], ['error', 'error']])('the other device\'s "%s" is the named reason "%s"', async (said, reason) => {
+  it.each([['project-missing', 'project-missing'], ['reply-running', 'reply-running'], ['model-missing', 'model-missing'], ['signed-out', 'signed-out'], ['cannot-start', 'cannot-start'], ['busy', 'target-busy'], ['no-answer', 'no-answer'], ['chat-unreachable', 'chat-unreachable'], ['error', 'error']])('the other device\'s "%s" is the named reason "%s"', async (said, reason) => {
     expect(await ui({ out: { ok: false, reason: said, notes: [] } }).ui.moveChat({ chatId: 'claude-code:abc', to: DESK })).toEqual({ ok: false, failure: { reason } });
   });
 });

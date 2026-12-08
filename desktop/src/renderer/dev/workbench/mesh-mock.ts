@@ -133,7 +133,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
       const m = new URLSearchParams(location.search).get('move');
       const to = all().find((d) => d.id === req.to);
       if (m === 'busy-facts') return new Promise(() => undefined);
-      const facts: MeshMoveFacts = { chatId: 'claude-code:wb-1', targetName: to?.name ?? 'Phone', chatIsHere: watchParam === 'local', projectNotShared: m === 'notshared' || m === 'both' || m === 'model', targetRefuses: m === 'refuses' ? 'project-missing' : null, modelMissing: m === 'model' || m === 'both' };
+      const facts: MeshMoveFacts = { chatId: 'claude-code:wb-1', targetName: to?.name ?? 'Phone', chatIsHere: watchParam === 'local', projectNotShared: m === 'notshared' || m === 'both', targetRefuses: m === 'refuses' ? 'project-missing' : m === 'model' ? 'model-missing' : null, replyRunning: false, alwaysAllow: m === 'allow' || m === 'both' };
       return { ok: true, facts };
     },
     moveChat: async () => {

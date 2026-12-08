@@ -54,14 +54,15 @@ export const MESH: readonly ScreenEntry[] = [
   // the popup, one state each
   ...moveFrom('plain', { quiet: true }),
   ...moveFrom('reply', { session: 'wb-2' }),
-  ...moveFrom('commands', { session: 'wb-2', more: { seed: 'bubbles-background-native' } }),
+  ...moveFrom('commands', { session: 'wb-1', more: { seed: 'bubbles-background-cc' } }),
+  ...moveFrom('allow', { quiet: true, more: { move: 'allow' } }),
   ...moveFrom('project', { quiet: true, more: { move: 'notshared' } }),
   ...moveFrom('model', { quiet: true, more: { move: 'model' } }),
   ...moveFrom('refuses', { quiet: true, more: { move: 'refuses' } }),
   ...moveFrom('busy', { quiet: true, more: { move: 'busy' }, confirm: true }),
   ...moveFrom('failed', { quiet: true, more: { move: 'failed' }, confirm: true }),
   // bringing a chat that runs on another device here
-  ...menuScenes(`${MOVE}#here`, { watch: 'live', more: { move: 'notshared' }, mark: MOVE, steps: [] }),
+  ...menuScenes(`${MOVE}#here`, { watch: 'live', more: { move: 'both' }, mark: MOVE, steps: [] }),
   ...['local', 'live', 'offline', 'notsent', 'update', 'closed', 'busy', 'failed'].flatMap((x) => watchChat(x)),
   ...watchChat('connecting', 2200),
   { name: 'settings/devices', tags: ['settings', 'dialog', 'mesh'], ...params('list'), sameAs: { name: 'settings/devices#list', why: 'the plain name is the list; #list is the same screen kept beside the other states' } },

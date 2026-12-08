@@ -21,10 +21,10 @@ const PHONE = dev('phone', 'Phone');
 const HOME = dev('home', 'Home server');
 const LAPTOP = dev('laptop', 'Laptop', { online: false });
 const SID = 's1';
-const Store = makeStoreWrapper([SID]).wrapper;
+const { wrapper: Store, store: chatStore } = makeStoreWrapper([SID]);
 // the app's Escape stack lives at its root; the shared Menu and popup close through it
 const render = (ui: ReactElement) => rtlRender(<EscCloseProvider>{ui}</EscCloseProvider>, { wrapper: Store });
-const facts = (o: Partial<MeshMoveFacts> = {}): MeshMoveFactsResult => ({ ok: true, facts: { chatId: 'claude-code:abc', targetName: 'Phone', chatIsHere: true, projectNotShared: false, targetRefuses: null, modelMissing: false, ...o } });
+const facts = (o: Partial<MeshMoveFacts> = {}): MeshMoveFactsResult => ({ ok: true, facts: { chatId: 'claude-code:abc', targetName: 'Phone', chatIsHere: true, projectNotShared: false, targetRefuses: null, replyRunning: false, alwaysAllow: false, ...o } });
 
 let moveFacts: ReturnType<typeof vi.fn>; let moveChat: ReturnType<typeof vi.fn>; let continueHere: ReturnType<typeof vi.fn>; let openChat: ReturnType<typeof vi.fn>; let destroy: ReturnType<typeof vi.fn>;
 beforeEach(() => {
@@ -101,11 +101,11 @@ describe('moving a chat that runs here to another device', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(moveChat).not.toHaveBeenCalled(); expect(destroy).not.toHaveBeenCalled();
   });
-  it('lists the project and the model only when the facts say so', async () => {
-    moveFacts.mockResolvedValue(facts({ projectNotShared: true, modelMissing: true }));
+  it('lists the project and the always-allow rules only when the facts say so', async () => {
+    moveFacts.mockResolvedValue(facts({ projectNotShared: true, alwaysAllow: true }));
     await pick();
     expect(await screen.findByText(/project's files are not shared/)).toBeInTheDocument();
-    expect(screen.getByText(/doesn't have this chat's model/)).toBeInTheDocument();
+    expect(screen.getByText(/always allow here will be asked again on Phone/)).toBeInTheDocument();
     expect(screen.queryByText('The chat will continue on Phone.')).toBeNull();
   });
   it('when the other device cannot take the chat it says so by name and offers only OK', async () => {
@@ -158,14 +158,49 @@ describe('moving a chat that runs here to another device', () => {
   });
 });
 
+describe('a reply being written blocks the move', () => {
+  const REPLY = 'A reply is still being written. Wait for it to finish, or stop it, then move the chat.';
+  it('says so in one line, disables the main button, and enables it by itself when the reply finishes', async () => {
+    await openMenu('This computer');
+    act(() => { chatStore.dispatch({ type: 'USER_PROMPT', sessionId: SID, content: 'hi', timestamp: 1, sendId: 'a' } as never); });
+    fireEvent.click(row('Phone'));
+    await screen.findByRole('dialog');
+    expect(await screen.findByText(REPLY)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Move to Phone' })).toBeDisabled();
+    expect(moveChat).not.toHaveBeenCalled();
+    act(() => { chatStore.dispatch({ type: 'TRANSCRIPT_TURN_COMPLETE', sessionId: SID, uuid: 't1', timestamp: 2 } as never); });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Move to Phone' })).not.toBeDisabled());
+    expect(screen.queryByText(REPLY)).toBeNull();
+  });
+  it('a device that refuses at the moment of moving (a reply started meanwhile) shows the same words as the standard error', async () => {
+    moveChat.mockResolvedValueOnce({ ok: false, failure: { reason: 'reply-running' } });
+    await openMenu('This computer');
+    fireEvent.click(row('Phone')); await screen.findByRole('dialog');
+    await screen.findByText('The chat will continue on Phone.');
+    fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
+    expect(await screen.findByText(REPLY)).toBeInTheDocument();
+    expect(destroy).not.toHaveBeenCalled();
+  });
+  it('a device that cannot take the chat names why: model, sign-in, kind of chat', async () => {
+    for (const [reason, words] of [['model-missing', /does not have this chat's model/], ['signed-out', /not signed in/], ['cannot-start', /cannot start this kind of chat/]] as const) {
+      cleanup(); forgetMeshAnswer();
+      moveFacts.mockResolvedValue(facts({ targetRefuses: reason }));
+      await openMenu('This computer');
+      fireEvent.click(row('Phone')); await screen.findByRole('dialog');
+      expect(await screen.findByText(words)).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Move to Phone' })).toBeNull();
+    }
+  });
+});
+
 describe('bringing a chat that runs on another device here', () => {
   it('asks first, and the main button is the existing Continue here with its follow-through', async () => {
     act(() => { applyWatchState({ sessionId: SID, hostDevice: 'phone', version: 'ab12', state: 'live' }); });
-    moveFacts.mockResolvedValue(facts({ chatIsHere: false, targetName: 'Desktop' }));
+    moveFacts.mockResolvedValue(facts({ chatIsHere: false, targetName: 'Desktop', alwaysAllow: true }));
     await openMenu('Phone');
     fireEvent.click(row('This computer'));
     await screen.findByRole('dialog');
-    expect(await screen.findByText(/Phone keeps its copy of the chat open/)).toBeInTheDocument();
+    expect(await screen.findByText('Things you chose to always allow on Phone will be asked again on this device.')).toBeInTheDocument();
     expect(continueHere).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Continue here' }));
     await waitFor(() => expect(continueHere).toHaveBeenCalledWith({ version: 'ab12' }));
@@ -173,29 +208,28 @@ describe('bringing a chat that runs on another device here', () => {
 });
 
 describe('the lines of the popup', () => {
-  const base: MoveSituation = { fromHere: true, from: 'this device', to: 'Phone', replyRunning: false, commandsRunning: 0, helpersRunning: 0, projectNotShared: false, modelMissing: false, fromOnline: false };
+  const base: MoveSituation = { fromHere: true, from: 'this device', to: 'Phone', replyRunning: false, commandsRunning: 0, helpersRunning: 0, projectNotShared: false, alwaysAllow: false };
   it('says nothing for a move that costs nothing', () => { expect(moveLines(base)).toEqual([]); });
-  it('a chat running here: its reply, commands and helpers stop; files are named only when the project is not shared', () => {
-    expect(moveLines({ ...base, replyRunning: true, commandsRunning: 2, helpersRunning: 1, projectNotShared: true })).toEqual([
-      'The reply being written will stop. What is written so far stays on this device, not on Phone.',
+  it('a reply being written is the only thing said: it blocks the move', () => {
+    expect(moveLines({ ...base, replyRunning: true, commandsRunning: 2, projectNotShared: true })).toEqual(['A reply is still being written. Wait for it to finish, or stop it, then move the chat.']);
+  });
+  it('a chat running here: its commands and helpers stop; files and always-allow rules are named only when true', () => {
+    expect(moveLines({ ...base, commandsRunning: 2, helpersRunning: 1, projectNotShared: true, alwaysAllow: true })).toEqual([
       '2 commands running in the background will stop.',
       '1 helper still working will stop.',
       "This project's files are not shared, so files changed here are not on Phone.",
+      'Things you chose to always allow here will be asked again on Phone.',
     ]);
   });
-  it('a chat on another device: its work is not moved and keeps going there', () => {
-    expect(moveLines({ ...base, fromHere: false, from: 'Laptop', to: 'this device', replyRunning: true, commandsRunning: 1, fromOnline: true, projectNotShared: true })).toEqual([
-      'The reply being written on Laptop is not moved. It stays on Laptop.',
-      '1 command running in the background keeps running on Laptop. It is not moved.',
+  it('a chat on another device: the same facts, now about that device (its session is ended when the chat moves)', () => {
+    expect(moveLines({ ...base, fromHere: false, from: 'Laptop', to: 'this device', commandsRunning: 1, projectNotShared: true, alwaysAllow: true })).toEqual([
+      '1 command running in the background on Laptop will stop.',
       "This project's files are not shared, so files changed on Laptop are not on this device.",
-      'Laptop keeps its copy of the chat open until you close it there.',
+      'Things you chose to always allow on Laptop will be asked again on this device.',
     ]);
-  });
-  it('a device that is off is not described as still running things', () => {
-    expect(moveLines({ ...base, fromHere: false, from: 'Laptop', to: 'this device', fromOnline: false })).toEqual([]);
   });
   it('never uses the engine words', () => {
-    const all = moveLines({ ...base, replyRunning: true, commandsRunning: 3, helpersRunning: 2, projectNotShared: true, modelMissing: true }).join(' ') + moveLines({ ...base, fromHere: false, fromOnline: true, replyRunning: true, commandsRunning: 1, helpersRunning: 1, projectNotShared: true }).join(' ');
+    const all = moveLines({ ...base, commandsRunning: 3, helpersRunning: 2, projectNotShared: true, alwaysAllow: true }).join(' ') + moveLines({ ...base, fromHere: false, commandsRunning: 1, helpersRunning: 1, projectNotShared: true }).join(' ');
     expect(all).not.toMatch(/\b(host|relay|roster|engine|folder|segment)/i);
   });
 });

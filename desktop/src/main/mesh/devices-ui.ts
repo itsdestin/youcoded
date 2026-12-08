@@ -259,7 +259,11 @@ export class MeshDevicesUi {
     }
     if (!chatId) return fail('chat-not-found');
     const idPart = chatId.slice(chatId.indexOf(':') + 1);
+    // WHY the device the chat runs on is asked first (Destin, move follow-ups): a reply being written there must not be cut. An OFF device cannot answer, so the existing "device is off" flow is unchanged.
+    const hold = await svc.holdForContinue(chatId, false);
+    if (hold.refused && !hold.refused.ok && hold.refused.reason === 'reply-running') return fail('reply-running');
     try { await svc.takeOver(chatId, { reason: 'host-offline', knowing: true }); } catch (e) {
+      svc.releaseContinue(chatId, hold.held);
       const m = e instanceof Error ? e.message : '';
       // already ours (a second press, or the first finished after the screen was drawn): carry on to the id below
       if (!m.startsWith('already-host')) {
@@ -270,6 +274,7 @@ export class MeshDevicesUi {
         return fail('error');
       }
     }
+    svc.releaseContinue(chatId, hold.held);
     const st = svc.hostStatus(chatId);
     if (st?.outcome === 'waiting') return fail('chat-arriving');
     // WHY the fresh id when the chat was placed BESIDE an older file: the app resumes THAT file (become-host.ts `beside`).
@@ -306,9 +311,13 @@ export class MeshDevicesUi {
     if ('failure' in t) return { ok: false, failure: t.failure };
     const row = (await this.#svc.chats()).find((r) => r.chatId === t.chat);
     // WHY no question to the device when it is this one: bringing a chat here asks nobody; the engine checks it itself
-    const asked: { ok: boolean; reason?: string; notes: string[] } = t.target.isThis ? { ok: true, notes: [] } : await this.#svc.moveChatTo(t.target.id, t.chat, true);
-    const refuses = !asked.ok && asked.reason && asked.reason !== 'no-answer' && asked.reason !== 'offline' ? moveFailure(asked.reason).reason : null;
-    return { ok: true, facts: { chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row?.project && !this.#svc.projectShared(row.project), targetRefuses: refuses, modelMissing: asked.notes.includes('model-missing') } };
+    // WHY bringing a chat HERE asks only the device it runs on ("is a reply running?"): the engine's own take-over checks the rest
+    let asked: { ok: boolean; reason?: string; notes: string[] };
+    if (t.target.isThis) { const h = await this.#svc.holdForContinue(t.chat, true); asked = h.refused && !h.refused.ok ? h.refused : { ok: true, notes: h.notes }; }
+    else asked = await this.#svc.moveChatTo(t.target.id, t.chat, true);
+    const replyRunning = !asked.ok && asked.reason === 'reply-running';
+    const refuses = !asked.ok && asked.reason && asked.reason !== 'no-answer' && asked.reason !== 'offline' && !replyRunning ? moveFailure(asked.reason).reason : null;
+    return { ok: true, facts: { chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row?.project && !this.#svc.projectShared(row.project), targetRefuses: refuses, replyRunning, alwaysAllow: asked.notes.includes('always-allow') } };
   }
   /** Ask the other device to take the chat over. The commit point is that device's takeover entry; this only reports what came back. */
   async moveChat(req: MeshMoveRequest): Promise<MeshMoveResult> {
@@ -407,6 +416,8 @@ export class MeshDevicesUi {
     }
     return { ok: true, removed, pending };
   }
+  /** Is a chat being moved away from this device right now? The app's send paths ask: null = no, otherwise the device's name for "Moving this chat to <name>". */
+  sendHeld(chat: string): string | null { return this.#svc.sendHeld(chat); }
   /** The name of one of this person's devices (hex id), or null when it is not one. Used to say which device answered a permission request. */
   deviceName(hex: string): string | null { return this.#svc.roster.activeDevices().find((d) => toHex(d.deviceId) === hex)?.name ?? null; }
   async staleAnswer(device: string, remove: boolean): Promise<MeshAck | MeshRemoveResult> {
@@ -430,7 +441,7 @@ function moveFailure(reason: string): MeshFailure {
     case 'offline': return { reason: 'device-offline' };
     case 'no-answer': return { reason: 'no-answer' };
     case 'busy': return { reason: 'target-busy' };
-    case 'project-missing': case 'chat-not-found': case 'chat-checking': case 'chat-unreachable': case 'chat-too-big': return { reason };
+    case 'project-missing': case 'reply-running': case 'model-missing': case 'signed-out': case 'cannot-start': case 'chat-not-found': case 'chat-checking': case 'chat-unreachable': case 'chat-too-big': return { reason };
     default: return { reason: 'error' };
   }
 }
