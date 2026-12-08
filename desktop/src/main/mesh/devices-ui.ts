@@ -373,6 +373,9 @@ export class MeshDevicesUi {
   }
   /** The name of one of this person's devices (hex id), or null when it is not one. Used to say which device answered a permission request. */
   /** Destin, watching deck W-13: full parity. Watch another conversation of a chat's host (the new one after a /clear), as `openChat` does for a chat from the list. */
+  /** A rename / flag made from another device lands in the control log, so every device's Resume list shows it (the same entries a rename made here would write). Throws by name when the log is not running. */
+  renameChat(chatId: string, title: string): Promise<void> { return this.#svc.renameChat(chatId, title); }
+  flagChat(chatId: string, name: string, on: boolean): Promise<void> { return this.#svc.flagChat(chatId, name, on); }
   watchChat(hostDevice: string, version: string): SessionProxy { return this.#svc.watchChat(hostDevice, version); }
   deviceName(hex: string): string | null { return this.#svc.roster.activeDevices().find((d) => toHex(d.deviceId) === hex)?.name ?? null; }
   async staleAnswer(device: string, remove: boolean): Promise<MeshAck | MeshRemoveResult> {

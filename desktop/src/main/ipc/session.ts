@@ -48,6 +48,8 @@ import type { WelcomeBackStore } from '../welcome-back-store';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { noteMilestone } from '../analytics-service';
 import { remoteChats } from '../mesh-remote-chats';
+import { watchedCall, watchFailureText } from './watched';
+import { meshHost } from '../mesh/watch/app-bridge';
 import { activeMeshUi } from '../mesh/active';
 import { reportFailure } from '../report-failure';
 
@@ -151,6 +153,23 @@ function withMeshChats(rows: Promise<PastSession[]>): Promise<PastSession[]> {
       return list;
     }
   });
+}
+
+/**
+ * Destin, watching deck W-13, 2026-12-07: full parity. When ANOTHER DEVICE renamed, flagged or tagged this device's chat (a peer call), the change is also written to the Mesh's control log, so every device's chat list
+ * shows it (the Resume list reads a chat's title from there). A change made at this device's own screen is unchanged. Returns a failure to hand back (the store write is already done, so say so loudly), or null.
+ */
+async function mirrorToControlLog(ctx: { peer?: boolean }, sessionId: string, what: { rename: string } | { flag: string; on: boolean }): Promise<{ ok: false; error: string } | null> {
+  if (ctx.peer !== true) return null;
+  const ui = activeMeshUi(); const chat = meshHost()?.chatIdForSession(sessionId);
+  if (!ui || !chat) return null;
+  try {
+    if ('rename' in what) await ui.renameChat(chat, what.rename); else await ui.flagChat(chat, what.flag, what.on);
+    return null;
+  } catch (cause) {
+    reportFailure({ what: 'tell the other devices about a change made from one of them', cause, where: 'mesh.chat-meta' });
+    return { ok: false, error: 'The change was saved on the device running this chat, but the other devices were not told. Try again.' };
+  }
 }
 
 /** Provider bucket to READ a resolved session's meta from. 'native' when the host recognizes the id
@@ -552,9 +571,12 @@ const sessionEntries: MainChannelDef[] = [
   // it was refused only because the phone's old code had no case for it. The body is the computer's own, so a phone's flag lands in the
   // same store record and is announced to every screen the same way. Tags and notes were already open to a phone.
   defineChannel({
-    name: IPC.SESSION_SET_FLAG, kind: 'handle',
-    handler: async ({ sessionId, flag, value }) => {
+    name: IPC.SESSION_SET_FLAG, kind: 'handle', peerAllowed: true, scope: 'session',
+    handler: async ({ sessionId, flag, value }, ctx) => {
       if (!SESSION_FLAG_NAMES.includes(flag as SessionFlagName)) return { ok: false as const, error: `unknown flag: ${flag}` };
+      // Destin, watching deck W-13, 2026-12-07: full parity. A chat this window only WATCHES is flagged by the device running it, and nothing is written here: the phantom-record gate below
+      // is about THIS device's store, and a watched chat's id is another device's (a record written for it would be a phantom, synced everywhere and never pruned).
+      const w = watchedCall(sessionId, 'session:set-flag', { flag, value: !!value }, (r) => ({ ok: false as const, error: watchFailureText(r) })); if (w) return w as any;
       const { sessionIdMap, nativeHost } = ops();
       const resolved = sessionIdMap.get(sessionId) || sessionId;
       try {
@@ -567,14 +589,15 @@ const sessionEntries: MainChannelDef[] = [
           if (!res.ok) return { ok: false as const, error: SAVE_REFUSED };
         }
         announceMeta(resolved, { flag, value: !!value });
-        return { ok: true as const };
+        return (await mirrorToControlLog(ctx, sessionId, { flag, on: !!value })) ?? { ok: true as const };
       } catch (e: any) { return { ok: false as const, error: e?.message || String(e) }; }
     },
   }),
   defineChannel({
-    name: IPC.SESSION_SET_TAG, kind: 'handle',
-    handler: async ({ sessionId, tagId, value }) => {
+    name: IPC.SESSION_SET_TAG, kind: 'handle', peerAllowed: true, scope: 'session',
+    handler: async ({ sessionId, tagId, value }, ctx) => {
       if (typeof tagId !== 'string' || !tagId.startsWith('tag_')) return { ok: false as const, error: `invalid tag id: ${tagId}` };
+      const w = watchedCall(sessionId, 'session:set-tag', { tagId, value: !!value }, (r) => ({ ok: false as const, error: watchFailureText(r) })); if (w) return w as any;
       const { sessionIdMap, nativeHost } = ops();
       const resolved = sessionIdMap.get(sessionId) || sessionId;
       const key = tagFlagKey(tagId);
@@ -586,13 +609,14 @@ const sessionEntries: MainChannelDef[] = [
           if (!res.ok) return { ok: false as const, error: SAVE_REFUSED };
         }
         announceMeta(resolved, { flag: key, value: !!value });
-        return { ok: true as const };
+        return (await mirrorToControlLog(ctx, sessionId, { flag: key, on: !!value })) ?? { ok: true as const };
       } catch (e: any) { return { ok: false as const, error: e?.message || String(e) }; }
     },
   }),
   defineChannel({
-    name: IPC.SESSION_SET_NOTE, kind: 'handle',
+    name: IPC.SESSION_SET_NOTE, kind: 'handle', peerAllowed: true, scope: 'session',
     handler: async ({ sessionId, note }) => {
+      const w = watchedCall(sessionId, 'session:set-note', { note: String(note ?? '') }, (r) => ({ ok: false as const, error: watchFailureText(r) })); if (w) return w as any;
       const { sessionIdMap, nativeHost } = ops();
       const resolved = sessionIdMap.get(sessionId) || sessionId;
       const text = String(note ?? '');
@@ -641,7 +665,14 @@ const sessionEntries: MainChannelDef[] = [
   defineChannel({ name: IPC.SESSION_NAMING_GET, kind: 'handle', handler: () => ops().naming.get() as any }),
   defineChannel({ name: IPC.SESSION_NAMING_SET, kind: 'handle', handler: ({ value }) => ops().naming.set(value) as any }),
   defineChannel({ name: IPC.SESSION_NAMING_TITLE, kind: 'handle', handler: ({ sessionId, fallback }) => ops().naming.title(String(sessionId ?? ''), String(fallback ?? '')) as any }),
-  defineChannel({ name: IPC.SESSION_NAMING_RENAME, kind: 'handle', handler: ({ sessionId, title }) => ops().naming.rename(String(sessionId ?? ''), String(title ?? '')) as any }),
+  defineChannel({ name: IPC.SESSION_NAMING_RENAME, kind: 'handle', peerAllowed: true, scope: 'session', handler: async ({ sessionId, title }, ctx) => {
+    // Destin, watching deck W-13, 2026-12-07: full parity. Renaming a watched chat renames it on the device running it (which tells every device through the control log); this device keeps no record of its own.
+    const w = watchedCall(sessionId, 'session-naming:rename', { title: String(title ?? '') }, (r) => ({ ok: false as const, error: watchFailureText(r) }));
+    if (w) { const out = await w as { ok?: boolean; name?: string }; if (out?.ok && typeof out.name === 'string') remoteChats()?.noteRenamed(String(sessionId), out.name); return out as any; }
+    const out = await ops().naming.rename(String(sessionId ?? ''), String(title ?? '')) as { ok?: boolean; name?: string };
+    if (out?.ok && typeof out.name === 'string') { const failed = await mirrorToControlLog(ctx, String(sessionId ?? ''), { rename: out.name }); if (failed) return failed as any; }
+    return out as any;
+  } }),
 
   // ── Welcome back (the computer's own screen) ─────────────────────────────────
   // A phone never shows it, so it is told "nothing to offer" without the handler running.

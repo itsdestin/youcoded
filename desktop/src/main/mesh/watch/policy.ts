@@ -194,6 +194,11 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
   // helper agents (specialists), keyed by the helper's own id; the running device checks the helper belongs to this chat
   'specialists:steer': (p) => (plain(p) && onlyKeys(p, ['childId', 'text']) && typeof p.childId === 'string' && ITEM_ID.test(p.childId) && text(p.text) && (p.text as string).length >= 1 ? { ok: true, payload: { childId: p.childId, text: p.text } } : { ok: false, refusal: 'bad-request' }),
   'specialists:interrupt': idCall('childId'),
+  // ---- the chat's name, flags, tags and note (Destin, watching deck W-13, 2026-12-07: full parity). The running device writes them (and the control log), so every device shows them; this device writes no record of its own.
+  'session:set-flag': (p) => (plain(p) && onlyKeys(p, ['flag', 'value']) && (p.flag === 'complete' || p.flag === 'priority') && typeof p.value === 'boolean' ? { ok: true, payload: { flag: p.flag, value: p.value } } : { ok: false, refusal: 'bad-request' }),
+  'session:set-tag': (p) => (plain(p) && onlyKeys(p, ['tagId', 'value']) && typeof p.tagId === 'string' && /^tag_[A-Za-z0-9_-]{1,80}$/.test(p.tagId) && typeof p.value === 'boolean' ? { ok: true, payload: { tagId: p.tagId, value: p.value } } : { ok: false, refusal: 'bad-request' }),
+  'session:set-note': (p) => (plain(p) && onlyKeys(p, ['note']) && text(p.note) && (p.note as string).length <= 8000 ? { ok: true, payload: { note: p.note } } : { ok: false, refusal: 'bad-request' }),
+  'session-naming:rename': (p) => (plain(p) && onlyKeys(p, ['title']) && shortText(p.title, 200) && !/[\u200b-\u200f\u202a-\u202e]/.test(p.title as string) ? { ok: true, payload: { title: p.title } } : { ok: false, refusal: 'bad-request' }),
   // the plan menu as the RUNNING device's screen shows it (a watching device has no terminal to read it from); read-only, keyed by the ask's own id
   'prompt:menu': (p) => (plain(p) && onlyKeys(p, ['requestId']) && typeof p.requestId === 'string' && REQUEST_ID.test(p.requestId) ? { ok: true, payload: { requestId: p.requestId } } : { ok: false, refusal: 'bad-request' }),
   'native:send': (p) => {

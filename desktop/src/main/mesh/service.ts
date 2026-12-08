@@ -1130,6 +1130,8 @@ export class MeshService {
     };
   }
   /** Rename a chat everywhere (a `renamed` control entry). The settings/chat screens call this later. */
+  /** Destin, watching deck W-13: full parity. Set or clear one named flag (`complete`, `priority`, `tag:<id>`) on a chat everywhere (a `flag` control entry). Each flag is its own name, so two devices setting DIFFERENT flags both keep theirs. */
+  async flagChat(chatId: string, name: string, on: boolean): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.flag(chatId, name, on); }
   async renameChat(chatId: string, title: string): Promise<void> { if (!this.#ctl) throw new Error('the control log is not running'); await this.#ctl.rename(chatId, title); }
 
   // ---------------------------------------------------------------- the read path (no screen yet): what a chat list and a chat view will consume

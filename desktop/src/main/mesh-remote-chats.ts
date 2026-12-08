@@ -366,6 +366,14 @@ if (r.state === 'sent') {
   /** Is a watched chat waiting on this permission request? */
   hasAsk(requestId: string): boolean { for (const e of this.#by.values()) if (e.asks.has(requestId)) return true; return false; }
 
+  /** The name of a watched chat was changed from this window (the running device took it): the window's own copy follows, as a local rename's push does. */
+  noteRenamed(sessionId: string, name: string): void {
+    const e = this.#by.get(sessionId);
+    if (!e) return;
+    e.info = { ...e.info, name };
+    for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_RENAMED, [sessionId, name]);
+  }
+
   /** A window stopped showing the chat (closed it, or the window went). The proxy closes when nobody shows it. */
   leave(sessionId: string, windowId?: number): void {
     const e = this.#by.get(sessionId);
