@@ -75,6 +75,8 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
   const dirs = Object.fromEntries(names.map((n) => [n, path.join(worldRoot, n)]));
   for (const d of Object.values(dirs)) fs.mkdirSync(d);
   const devs: Record<string, WDev> = {};
+  // WHY a box the replicators read on every step (not a number copied in): a test that needs a tiny ceiling for ONE held step must not also give it to the world's own setup steps (create, append), which on a busy machine take longer than a tiny ceiling and are then refused as `store-call-blocked`. Such a test starts with the default and calls `setStepLimit` just before the step it holds.
+  const stepLimit: { ms: number | undefined } = { ms: o.stepLimitMs };
   const saves = Object.fromEntries(names.map((n) => [n, { n: 0 }]));
   // WHY (review 7): the settle limit is a REAL-time gate (progress is judged on state, never on the clock); on a loaded machine (twelve fuzz workers beside other sessions) ordinary steps ran past 20 s, eight in 4,800 seeds, each passing alone
   const SETTLE_MS = 60_000;
@@ -140,7 +142,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
     const dirFs = fsx ?? realFs; const Dir = o.bound ? InterimDirectory : LegacyDirectory;
     const directory = new Dir(dirFs, path.join(dirs[n], 'replicator'), crypto, { setId }); await directory.load();
     rep = await Replicator.create({
-      store, link, dir: path.join(dirs[n], 'replicator'), setId, clock, ...(fsx ? { fs: fsx } : {}), discoveryMs: o.discoveryMs, stallMs: o.stallMs, scrubEveryMs: o.scrubEveryMs ?? 0, stepLimitMs: o.stepLimitMs, writerBytesBudget: o.writerBytesBudget, serveQueueLimits: o.serveQueueLimits, 
+      store, link, dir: path.join(dirs[n], 'replicator'), setId, clock, ...(fsx ? { fs: fsx } : {}), discoveryMs: o.discoveryMs, stallMs: o.stallMs, scrubEveryMs: o.scrubEveryMs ?? 0, get stepLimitMs(): number | undefined { return stepLimit.ms; }, writerBytesBudget: o.writerBytesBudget, serveQueueLimits: o.serveQueueLimits, 
       crypto, directory,
       devices: () => names.filter((x) => x !== n).map((x) => ids[x].deviceId),
     });
@@ -279,6 +281,8 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
       return fresh;
     },
     /** Remove every device folder now (the fuzz runs thousands of worlds in one test; the helper only cleans after the test). */
+    /** Change the step ceiling of every device (undefined: the product's default) from now on; steps already running keep the one they started with. */
+    setStepLimit(ms: number | undefined): void { stepLimit.ms = ms; },
     cleanup(): void { fs.rmSync(worldRoot, { recursive: true, force: true }); },
     async stopAll(): Promise<void> { for (const n of names) { devs[n].rep.stop(); devs[n].link.stop(); try { await devs[n].store.close(); } catch { /* benign (test teardown): the store may already be closed by a restart */ } } },
   };
