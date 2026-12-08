@@ -51,6 +51,7 @@ export function chatFacts(rows: readonly ChatRow[], d: ChatFactsInput): MeshChat
       device: r.hostDevice, deviceName: isThis ? (d.names.get(d.self) ?? UNKNOWN_NAME) : (r.hostDeviceName ?? d.names.get(r.hostDevice) ?? UNKNOWN_NAME),
       isThisDevice: isThis, deviceOnline: hostOn,
       contents, bytesHere, bytesTotal,
+      ...(Object.keys(r.flags ?? {}).length > 0 ? { flags: r.flags } : {}),
       heldOn: contents === 'away' ? (holderName ?? r.hostDeviceName ?? UNKNOWN_NAME) : null,
     });
   }

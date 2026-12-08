@@ -13,7 +13,7 @@ type V = Partial<ChatRow['versions'][number]>;
 const version = (o: V = {}): ChatRow['versions'][number] => ({ version: 'v1', writer: PHONE, writerName: 'Phone', mine: false, lines: 100, conversationLines: 90, replyEnds: 10, state: 'in-sync', behindBy: 0, waiting: 0, stored: 'here', bytes: 30_100_000, heldBy: [PHONE], ...o });
 const chat = (id: string, host: string, v: V | null = {}, o: Partial<ChatRow> = {}): ChatRow => ({
   chatId: `claude-code:${id}`, runtime: 'claude-code', title: 'A title', project: '/home/x/proj', model: 'claude-sonnet-4-6', lastUsedMs: 5, hostDevice: host, hostDeviceName: names.get(host) ?? null,
-  behindBy: 0, waiting: 0, versions: v === null ? [] : [version(v)], state: 'ok', lines: 100, deleted: false, logicalVersions: [], notices: [], ...o,
+  behindBy: 0, waiting: 0, versions: v === null ? [] : [version(v)], state: 'ok', lines: 100, deleted: false, logicalVersions: [], notices: [], flags: {}, ...o,
 });
 
 describe('which device runs a chat and whether it is on', () => {
@@ -110,5 +110,24 @@ describe('the Resume list merge', () => {
     const rows = [past('a')];
     mergeMeshRows(rows, chatFacts([chat('a', PHONE)], on()));
     expect(rows[0].mesh).toBeUndefined();
+  });
+});
+
+describe('pin and complete of a chat that runs on another device', () => {
+  const past = (id: string): PastSession => ({ sessionId: id, name: 'n', projectSlug: 'p', projectPath: '/home/x/proj', lastModified: 1, size: 10, provider: 'claude' });
+  it('a chat only the other device holds is listed pinned and completed as that device says', () => {
+    const facts = chatFacts([chat('c1', PHONE, {}, { flags: { priority: true, complete: true } })], on(PHONE));
+    const [row] = mergeMeshRows([], facts);
+    expect(row.flags).toEqual({ priority: true, complete: true });
+  });
+  it('a chat this device also has a file for takes the shared pin and complete over its own stale record', () => {
+    const facts = chatFacts([chat('c1', PHONE, {}, { flags: { complete: false, priority: true } })], on(PHONE));
+    const [row] = mergeMeshRows([{ ...past('c1'), flags: { complete: true } }], facts);
+    expect(row.flags).toEqual({ complete: false, priority: true });
+  });
+  it("a chat this device runs keeps its own record's flags", () => {
+    const facts = chatFacts([chat('c1', SELF, { writer: SELF, mine: true, heldBy: [] }, { flags: { complete: true } })], on());
+    const [row] = mergeMeshRows([{ ...past('c1'), flags: { priority: true } }], facts);
+    expect(row.flags).toEqual({ priority: true });
   });
 });
