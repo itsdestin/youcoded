@@ -1770,7 +1770,9 @@ export class MeshService {
           this.#joinState = { stage: r.stage, sas: r.sas, done: r.done, failed: r.failed, offer: r.offer, refusal: r.refusal };
           for (const out of r.out) client.send(out);
           if (r.done || r.failed || r.stage === 'merging') client.close();
-        } catch {
+        } catch (cause) {
+          // WHY said out loud: this swallowed the real reason, so a failed pairing on a real run showed only "something went wrong" with nothing in the log to explain it
+          reportFailure({ what: 'work out the next step of joining a device set (the join stops and can be started again)', cause, where: 'mesh.join' });
           this.#joinState = { stage: 'failed', done: false, failed: 'pairing-error' };
           client.close();
         }
