@@ -5,12 +5,14 @@
 // lstat (never stat) so we NEVER follow a link; remove ONLY symlinks/junctions.
 import fs from 'node:fs';
 import path from 'node:path';
+import { isAutomationSlug } from '../slug-encoding';
 
 export function sweepProjectSymlinks(projectsDir: string): { removed: number; failed: number } {
   let removed = 0, failed = 0;
   let slugs: string[] = [];
   try { slugs = fs.readdirSync(projectsDir); } catch { return { removed, failed }; }
   for (const slug of slugs) {
+    if (isAutomationSlug(slug)) continue; // WHY: automation run folders are not part of the legacy chat-link mess
     const slugPath = path.join(projectsDir, slug);
     try {
       const slugStat = fs.lstatSync(slugPath);

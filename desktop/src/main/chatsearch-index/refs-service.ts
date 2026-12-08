@@ -13,7 +13,7 @@ import { readTranscriptSlice, type SliceCacheEntry } from './transcript-reader';
 import type { ChatsearchMetaFile } from './index-format';
 import { buildLocalProjectResolver } from '../conversations/service';
 import { getManagedRoots } from '../sync-spaces/service';
-import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
+import { ccProjectSlug, isAutomationSlug, nativeStoreSlug } from '../slug-encoding';
 import { NativeHome } from '../native-home';
 import type {
   ChatsearchProvider, ChatsearchReadRequest, ChatsearchReadResponse, ResolvedConversation,
@@ -88,7 +88,8 @@ async function findLocalTranscript(provider: ChatsearchProvider, id: string): Pr
   const root = provider === 'native' ? NATIVE_SESSIONS() : CLAUDE_PROJECTS();
   let slugs: string[];
   try { slugs = await fs.promises.readdir(root); } catch { return null; }
-  const hits = await Promise.all(slugs.map(async (slug) => {
+  // WHY skipped: an automation run's saved session is never a conversation (see isAutomationSlug).
+  const hits = await Promise.all(slugs.filter((slug) => !isAutomationSlug(slug)).map(async (slug) => {
     const p = path.join(root, slug, `${id}.jsonl`);
     return (await exists(p)) ? p : null;
   }));

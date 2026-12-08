@@ -46,7 +46,7 @@ const runOf = (j: StoredAutomation, over: Partial<EngineRun> = {}): EngineRun =>
   ask: async () => ({ allow: true, note: '' }), spent: async () => true, ...over,
 });
 const engineWith = (f: ReturnType<typeof fakeClaude>) => claudeEngine({
-  dir: () => path.join(root, 'automations'), workDirFor: (id) => path.join(root, 'automations', 'work', id), spawnClaude: f.spawnClaude,
+  dir: () => path.join(root, '.youcoded', 'automations'), projectsDir: () => path.join(root, 'claude-projects'), workDirFor: (id) => path.join(root, '.youcoded', 'automations', 'work', id), spawnClaude: f.spawnClaude,
   pageDir: async (id) => (id === 'personal:money' ? path.join(root, 'Personal', 'Pages', 'money') : null),
   pagesProgram: async () => path.join(root, 'page-tools', 'pages-mcp.js'),
 });
@@ -55,21 +55,21 @@ const ask = (id: string, tool: string, input: Record<string, unknown>) => ({ typ
 const answerTo = (f: ReturnType<typeof fakeClaude>, id: string) => f.written.find((w) => w.type === 'control_response' && w.response.request_id === id)?.response.response;
 
 describe('claude engine', () => {
-  it('starts Claude Code restricted, with the settings that hand every step to the app, and saves no session', async () => {
+  it('starts Claude Code restricted, with the settings that hand every step to the app, and a session id it wrote down', async () => {
     const f = fakeClaude();
     const handle = engineWith(f)(runOf(job()));
     await started(f);
     const a = f.seen.args!;
-    for (const flag of ['-p', '--restricted', '--strict-mcp-config', '--no-session-persistence']) expect(a).toContain(flag);
+    for (const flag of ['-p', '--restricted', '--strict-mcp-config', '--session-id']) expect(a).toContain(flag);
+    expect(a).not.toContain('--no-session-persistence');
     expect(a.slice(a.indexOf('--permission-prompts'), a.indexOf('--permission-prompts') + 4)).toEqual(['--permission-prompts', 'host', '--permission-prompt-tool', 'stdio']);
     expect(a[a.indexOf('--model') + 1]).toBe('haiku');
     expect(a[a.indexOf('--add-dir') + 1]).toBe(path.join(tmpdir(), 'yc-claude-engine-folder'));
-    expect(a).not.toContain('--session-id');
     expect(readFileSync(a[a.indexOf('--settings') + 1], 'utf8')).toBe(RUN_SETTINGS);
     expect(JSON.parse(RUN_SETTINGS).hooks.PreToolUse[0]).toMatchObject({ matcher: '*' });
     expect(JSON.parse(RUN_SETTINGS).hooks.PreToolUse[0].hooks[0].command).toContain('"permissionDecision":"ask"');
     expect(readFileSync(a[a.indexOf('--append-system-prompt-file') + 1], 'utf8')).toContain('Run this command exactly as written: mail -s hi sam');
-    expect(f.seen.cwd).toBe(path.join(root, 'automations', 'work', 'one'));
+    expect(f.seen.cwd).toBe(path.join(root, '.youcoded', 'automations', 'work', 'one'));
     expect(f.written[0]).toEqual({ type: 'user', message: { role: 'user', content: 'do it' } });
     f.print({ type: 'result', subtype: 'success', is_error: false, result: 'Summary: Sent it.\nTell them: no' });
     f.close();

@@ -16,7 +16,7 @@ import type { ModelMessage } from 'ai';
 import type { TranscriptEvent } from '../../shared/types';
 import { hasUnpairedToolCalls, rebuildHistory } from '../harness/history-rebuild';
 import type { AskDecision, AskRequest } from '../harness/permission-broker';
-import { confirmStartOver, type EngineHandle, type EngineRun, type RunEngine } from './automation-runner';
+import { confirmStartOver, resumeMessage, type EngineHandle, type EngineRun, type RunEngine } from './automation-runner';
 import { buildJobDecide } from './job-decide';
 import { firstMessage, readEnding, runBrief } from './run-brief';
 import { PAGE_CHANGE_TOOL, PAGE_READ_TOOL, PAGE_REFUSED, describePages, pageArgAllowed, runPagesFor } from './run-pages';
@@ -117,20 +117,6 @@ async function savedRun(file: string): Promise<{ messages: ModelMessage[]; cutOf
       }),
     };
   } catch { return null; }
-}
-
-/** What a picked-up run is told. The half-done step asks the person first (Destin, 2026-11-14: "okay to
- *  ask"): an email may already have been sent, a file already moved. */
-async function resumeMessage(run: EngineRun, cutOff: { action: string; detail?: string }[]): Promise<string> {
-  const lines = ['This run was cut off when YouCoded was closed and is now continuing. Carry on from where you stopped. Do not repeat steps that already finished.'];
-  for (const step of cutOff) {
-    const what = step.detail ? `${step.action}: ${step.detail}` : step.action;
-    const a = await run.ask({ action: 'Run a step again that may have already run', detail: what });
-    lines.push(a.allow
-      ? `The step you were on when it stopped (${what}) may or may not have finished. The person says to run it again.`
-      : `The step you were on when it stopped (${what}) may or may not have finished. Do not run it again; carry on without it.${a.note ? ` ${a.note}` : ''}`);
-  }
-  return lines.join('\n');
 }
 
 export function nativeEngine(deps: NativeEngineDeps): RunEngine {

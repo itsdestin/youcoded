@@ -5,6 +5,7 @@
 // WHY one service with small methods that each answer with the fresh list: the screens are drawn against
 // `AutomationsBridge` (shared/automation-types.ts), where every change returns the whole list, so a
 // window never shows a half-updated one.
+import os from 'node:os';
 import path from 'node:path';
 import { promises as fs } from 'node:fs';
 import { atomicWrite } from '../atomic-write';
@@ -12,6 +13,7 @@ import type { AutomationRun, AutomationSummary } from '../../shared/automation-t
 import { AutomationStore, type StoredAutomation } from './automation-store';
 import { AutomationRunner, type RunEngine, type StartResult } from './automation-runner';
 import { dueSince } from './schedule';
+import { removeClaudeJobSessions, removeClaudeSession } from './automation-sessions';
 import { reportFailure } from '../report-failure';
 
 export interface AutomationsServiceDeps {
@@ -22,6 +24,8 @@ export interface AutomationsServiceDeps {
   /** Send the fresh list to every window and phone. */
   broadcast: (jobs: AutomationSummary[]) => void;
   now?: () => number;
+  /** `~/.claude/projects`, where Claude Code saves a Claude run's session. Injected so tests never touch the real one. */
+  claudeProjectsDir?: () => string;
 }
 
 /** How often the schedule is checked (plan decision 6). */
@@ -45,7 +49,13 @@ export class AutomationsService {
   constructor(private readonly deps: AutomationsServiceDeps) {
     this.now = deps.now ?? Date.now;
     this.lastChecked = this.now();
-    this.store = new AutomationStore(deps.dir);
+    // WHY: deleting an automation, or a run falling off its list, also deletes the Claude Code session that run
+    // saved (automation-sessions.ts proves each target is inside an automation's own folder first).
+    const projects = (): string => (deps.claudeProjectsDir ?? (() => path.join(os.homedir(), '.claude', 'projects')))();
+    this.store = new AutomationStore(deps.dir, {
+      claudeSessionDropped: (jobId, sessionId) => removeClaudeSession(projects(), this.workDirFor(jobId), sessionId),
+      claudeJobDropped: (jobId) => removeClaudeJobSessions(projects(), this.workDirFor(jobId)),
+    });
     this.runner = new AutomationRunner({ store: this.store, engineFor: deps.engineFor, onChanged: () => this.changed(), now: this.now });
   }
 

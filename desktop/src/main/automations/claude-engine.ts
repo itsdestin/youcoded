@@ -6,7 +6,7 @@
 //   claude -p --input-format stream-json --output-format stream-json --verbose
 //          --restricted --strict-mcp-config --settings <file> --tools <the run's tools>
 //          --permission-prompts host --permission-prompt-tool stdio
-//          --no-session-persistence --model <model> --append-system-prompt-file <the run's rules> [--add-dir <folder>…]
+//          --session-id <id> (or --resume <id>) --model <model> --append-system-prompt-file <the run's rules> [--add-dir <folder>…]
 //
 // How every step reaches the app (measured against Claude Code 2.1.325 on 2026-11-14, see
 // youcoded/docs/cc-dependencies.md → Automations):
@@ -19,21 +19,27 @@
 //   - The answer comes from the same job-decide.ts the app's own models use, so an automation behaves the
 //     same on every model (Destin: "the underlying engine … should be easily interchangeable").
 //
-// WHY nothing is saved by Claude Code (`--no-session-persistence`), where the plan said "saved, kept apart":
-// a saved session lands in ~/.claude/projects, which the chat list, Resume, the reconciler, chat search and
-// sync all read (fifteen places on 2026-11-14). Keeping a run out of every one of them is exactly the kind
-// of filter that gets missed once, and "runs never become chats" (plan decision 1) is the stronger promise.
-// The cost: a Claude run cut off by closing the app starts over instead of picking up where it stopped.
+// WHY the session IS saved (Destin, 2026-12-08: a Claude run should carry on after a restart, like the others):
+// each run is started with a session id the app chose and wrote down (`--session-id`), in the automation's own
+// work folder, so Claude Code saves it to a ~/.claude/projects folder that carries automation-sessions.ts's
+// marker. Every place that lists that folder skips such folders, so a run never becomes a chat (an earlier
+// version used `--no-session-persistence` for exactly that reason). After a restart the run is started again
+// with `--resume <that id>`; steps that finished are not redone, and a step that was cut off is asked about
+// first, in the same words the app's own models use. A saved session that cannot be resumed starts the run over
+// (after asking), and the run list says "Started over".
+// A finished or stopped run deletes its saved session at once; an automation's deletion deletes the rest.
 //
 // Rules of the road (plan-b#E-tos): the person signs in inside Claude Code; YouCoded never touches the
 // login, never modifies the program and never resells usage. Runs count toward their plan's normal limits.
 // A flag that this Claude Code does not know fails the run with the reason; it never runs unprotected.
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { siteKeyFor } from '../../shared/site-key';
-import { confirmStartOver, type EngineHandle, type EngineRun, type RunEngine } from './automation-runner';
+import { confirmStartOver, resumeMessage, type EngineHandle, type EngineRun, type RunEngine } from './automation-runner';
+import { automationProjectDir, isSessionId, removeClaudeSession, savedClaudeRun, claudeSessionFile } from './automation-sessions';
 import { buildJobDecide } from './job-decide';
 import { firstMessage, readEnding, runBrief } from './run-brief';
 import { PAGE_CHANGE_TOOL, PAGE_READ_TOOL, PAGE_REFUSED, describePages, pageArgAllowed, runPagesFor } from './run-pages';
@@ -57,6 +63,10 @@ export interface ClaudeEngineDeps {
   pageDir: (pageId: string) => Promise<string | null>;
   /** Write the page-data program somewhere and return its path (claude-code-pages-mcp.ts). */
   pagesProgram: () => Promise<string>;
+  /** `~/.claude/projects` — where Claude Code saves a run's session. Injected so tests never touch the real one. */
+  projectsDir?: () => string;
+  /** The small file that remembers which Claude Code session a run is using (so a restart can resume it). */
+  sessionIdFileFor?: (jobId: string, runId: string) => string;
   /** Test injection. Production runs the person's `claude`. */
   spawnClaude?: (args: string[], opts: { cwd: string }) => ClaudeProcess;
 }
@@ -172,96 +182,149 @@ export function claudeEngine(deps: ClaudeEngineDeps): RunEngine {
       }
 
       const home = os.homedir();
-      const args = [
+      const projectsDir = (deps.projectsDir ?? (() => path.join(home, '.claude', 'projects')))();
+      const idFile = (deps.sessionIdFileFor ?? ((j, r) => path.join(deps.dir(), 'runs', j, `${r}.claude-session`)))(run.job.id, run.runId);
+      await fs.mkdir(path.dirname(idFile), { recursive: true });
+      const baseArgs = [
         '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
         '--restricted', '--strict-mcp-config', '--settings', settingsFile,
         '--tools', ...claudeToolsFor(run.job),
         '--permission-prompts', 'host', '--permission-prompt-tool', 'stdio',
-        '--no-session-persistence', '--model', on.modelId,
-        '--append-system-prompt-file', briefFile,
       ];
+      const tailArgs = ['--model', on.modelId, '--append-system-prompt-file', briefFile];
       const dirs = addDirsFor(run.job, home);
-      if (dirs.length) args.push('--add-dir', ...dirs);
-      if (mcpFile) args.push('--mcp-config', mcpFile);
-      // Claude Code saved nothing to continue from (see the header): starting over could repeat steps, so the
-      // person is asked first.
-      if (run.resume) await confirmStartOver(run);
+      if (dirs.length) tailArgs.push('--add-dir', ...dirs);
+      if (mcpFile) tailArgs.push('--mcp-config', mcpFile);
+
+      // A picked-up run: the session Claude Code saved for it, when there is one with something to continue.
+      let sessionId = '';
+      let saved: Awaited<ReturnType<typeof savedClaudeRun>> = null;
+      if (run.resume) {
+        sessionId = (await fs.readFile(idFile, 'utf8').catch(() => '')).trim(); // benign: no note = nothing saved
+        const file = isSessionId(sessionId) ? claudeSessionFile(projectsDir, workDir, sessionId) : null;
+        saved = file ? await savedClaudeRun(file) : null;
+      }
+      /** A brand-new session for a run that starts (or starts over): its id is written down BEFORE Claude Code
+       *  starts, so a restart at any moment later can find the session. */
+      const freshSession = async (): Promise<string[]> => {
+        if (sessionId) await removeClaudeSession(projectsDir, workDir, sessionId); // the abandoned one goes
+        // WHY the safety net: a session is saved only where every chat list is known to skip it (the work folder
+        // sits under .youcoded/automations/work). Anywhere else it would show up as a chat, so nothing is saved
+        // and the run simply starts over after a restart, as it did before.
+        if (!automationProjectDir(projectsDir, workDir)) { sessionId = ''; return [...baseArgs, '--no-session-persistence', ...tailArgs]; }
+        sessionId = randomUUID();
+        await fs.writeFile(idFile, sessionId);
+        return [...baseArgs, '--session-id', sessionId, ...tailArgs];
+      };
+
+      let startedOver = false;
+      let firstText: string;
+      let args: string[];
+      if (saved) {
+        // WHY the same question and words as the app's own models (resumeMessage): a step that was cut off may
+        // already have run (a mail sent), so the person decides whether it runs again.
+        firstText = await resumeMessage(run, saved.cutOff.map((c) => wordAsk(c.tool, c.input)));
+        args = [...baseArgs, '--resume', sessionId, ...tailArgs];
+      } else {
+        // Nothing to continue from: starting over could repeat steps, so the person is asked first.
+        if (run.resume) { await confirmStartOver(run); startedOver = true; }
+        firstText = firstMessage(run.instruction, run.eventData);
+        args = await freshSession();
+      }
       if (stopped) throw new Error('stopped');
-      const child = spawnClaude(args, { cwd: workDir });
-      proc = child;
 
-      const decide = buildJobDecide({ rules: run.current, workDir, home });
-      /** Requests Claude Code took back before they were answered: a late answer to one is not sent. */
-      const cancelled = new Set<string>();
-      const reply = (requestId: string, response: Record<string, unknown>): void => {
-        if (cancelled.has(requestId)) return;
-        try { child.stdin.write(`${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } })}\n`); }
-        catch { /* benign: the process ended while the person was deciding */ }
-      };
-      /** One permission question from Claude Code. Every tool call arrives here (see the header). */
-      const permission = async (requestId: string, tool: string, input: Record<string, unknown>): Promise<void> => {
-        // A page tool: only for a page this automation is linked to, whatever else it is allowed.
-        if (tool.startsWith(`mcp__${PAGES_MCP_SERVER_ID}__`) && !pageArgAllowed(pages, input.page)) {
-          reply(requestId, { behavior: 'deny', message: PAGE_REFUSED });
-          return;
-        }
-        const d = await decide(tool, subjectOf(tool, input));
-        if (d.action === 'allow') { reply(requestId, { behavior: 'allow', updatedInput: input }); return; }
-        if (d.action === 'deny') { reply(requestId, { behavior: 'deny', message: d.message ?? 'This automation is not allowed to do that.' }); return; }
-        const a = await run.ask({ ...wordAsk(tool, input), ...(d.toolId ? { toolId: d.toolId } : {}) });
-        reply(requestId, a.allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: a.note || 'The person said no. Carry on without it.' });
-      };
+      /** One start of `claude`. Settles when it ends; `progressed` = it got far enough to say anything, which
+       *  tells a session that could not be resumed apart from a run that failed on its own. */
+      const attempt = (argv: string[], text: string): Promise<{ result?: { ok: boolean; text: string }; progressed: boolean; errors: string; code: number | null }> => {
+        const child = spawnClaude(argv, { cwd: workDir });
+        proc = child;
 
-      return await new Promise<{ summary: string; news?: boolean; startedOver?: boolean }>((resolve, reject) => {
-        let buffer = '';
-        let errors = '';
-        let result: { ok: boolean; text: string } | undefined;
-        const counted = new Set<string>();
-        child.stdout.on('data', (chunk) => {
-          buffer += String(chunk);
-          let at: number;
-          while ((at = buffer.indexOf('\n')) >= 0) {
-            const line = buffer.slice(0, at).trim();
-            buffer = buffer.slice(at + 1);
-            if (!line) continue;
-            let m: Record<string, any>;
-            try { m = JSON.parse(line) as Record<string, any>; } catch { continue; }
-            if (m.type === 'control_request' && m.request?.subtype === 'can_use_tool' && typeof m.request_id === 'string') {
-              // A failure to decide is a refusal, never a silent yes.
-              void permission(m.request_id, String(m.request.tool_name ?? ''), (m.request.input ?? {}) as Record<string, unknown>)
-                .catch(() => reply(m.request_id as string, { behavior: 'deny', message: 'This step could not be checked, so it was refused.' }));
-            } else if (m.type === 'control_request' && typeof m.request_id === 'string') {
-              // Any other kind of request: say plainly that it is not supported, so Claude Code does not wait
-              // forever for an answer that will never come.
-              try { child.stdin.write(`${JSON.stringify({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: 'Not supported in an automation run.' } })}\n`); } catch { /* benign: ended */ }
-            } else if (m.type === 'control_cancel_request' && typeof m.request_id === 'string') {
-              cancelled.add(m.request_id);
-            } else if (m.type === 'assistant' && m.message?.usage && !counted.has(String(m.message.id ?? ''))) {
-              // One reply can arrive in several lines carrying the same count: each reply is counted once.
-              if (m.message.id) counted.add(String(m.message.id));
-              const u = m.message.usage as { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number };
-              // A plan, not a bill: tokens only (plan decision 8). Text read back from the cache is left out; it
-              // would count the same words again on every step.
-              void run.spent(0, (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0));
-            } else if (m.type === 'result') {
-              result = { ok: m.is_error !== true && m.subtype === 'success', text: typeof m.result === 'string' ? m.result : '' };
-              // The one message has been answered: closing stdin lets the program end by itself.
-              try { child.stdin.end(); } catch { /* benign: already closed */ }
-            }
+        const decide = buildJobDecide({ rules: run.current, workDir, home });
+        /** Requests Claude Code took back before they were answered: a late answer to one is not sent. */
+        const cancelled = new Set<string>();
+        const reply = (requestId: string, response: Record<string, unknown>): void => {
+          if (cancelled.has(requestId)) return;
+          try { child.stdin.write(`${JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: requestId, response } })}\n`); }
+          catch { /* benign: the process ended while the person was deciding */ }
+        };
+        /** One permission question from Claude Code. Every tool call arrives here (see the header). */
+        const permission = async (requestId: string, tool: string, input: Record<string, unknown>): Promise<void> => {
+          // A page tool: only for a page this automation is linked to, whatever else it is allowed.
+          if (tool.startsWith(`mcp__${PAGES_MCP_SERVER_ID}__`) && !pageArgAllowed(pages, input.page)) {
+            reply(requestId, { behavior: 'deny', message: PAGE_REFUSED });
+            return;
           }
+          const d = await decide(tool, subjectOf(tool, input));
+          if (d.action === 'allow') { reply(requestId, { behavior: 'allow', updatedInput: input }); return; }
+          if (d.action === 'deny') { reply(requestId, { behavior: 'deny', message: d.message ?? 'This automation is not allowed to do that.' }); return; }
+          const a = await run.ask({ ...wordAsk(tool, input), ...(d.toolId ? { toolId: d.toolId } : {}) });
+          reply(requestId, a.allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: a.note || 'The person said no. Carry on without it.' });
+        };
+
+        return new Promise((resolve, reject) => {
+          let buffer = '';
+          let errors = '';
+          let progressed = false;
+          let result: { ok: boolean; text: string } | undefined;
+          const counted = new Set<string>();
+          child.stdout.on('data', (chunk) => {
+            buffer += String(chunk);
+            let at: number;
+            while ((at = buffer.indexOf('\n')) >= 0) {
+              const line = buffer.slice(0, at).trim();
+              buffer = buffer.slice(at + 1);
+              if (!line) continue;
+              let m: Record<string, any>;
+              try { m = JSON.parse(line) as Record<string, any>; } catch { continue; }
+              if (m.type === 'control_request' || m.type === 'assistant' || m.type === 'result') progressed = true;
+              if (m.type === 'control_request' && m.request?.subtype === 'can_use_tool' && typeof m.request_id === 'string') {
+                // A failure to decide is a refusal, never a silent yes.
+                void permission(m.request_id, String(m.request.tool_name ?? ''), (m.request.input ?? {}) as Record<string, unknown>)
+                  .catch(() => reply(m.request_id as string, { behavior: 'deny', message: 'This step could not be checked, so it was refused.' }));
+              } else if (m.type === 'control_request' && typeof m.request_id === 'string') {
+                // Any other kind of request: say plainly that it is not supported, so Claude Code does not wait
+                // forever for an answer that will never come.
+                try { child.stdin.write(`${JSON.stringify({ type: 'control_response', response: { subtype: 'error', request_id: m.request_id, error: 'Not supported in an automation run.' } })}\n`); } catch { /* benign: ended */ }
+              } else if (m.type === 'control_cancel_request' && typeof m.request_id === 'string') {
+                cancelled.add(m.request_id);
+              } else if (m.type === 'assistant' && m.message?.usage && !counted.has(String(m.message.id ?? ''))) {
+                // One reply can arrive in several lines carrying the same count: each reply is counted once.
+                if (m.message.id) counted.add(String(m.message.id));
+                const u = m.message.usage as { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number };
+                // A plan, not a bill: tokens only (plan decision 8). Text read back from the cache is left out; it
+                // would count the same words again on every step.
+                void run.spent(0, (u.input_tokens ?? 0) + (u.output_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0));
+              } else if (m.type === 'result') {
+                result = { ok: m.is_error !== true && m.subtype === 'success', text: typeof m.result === 'string' ? m.result : '' };
+                // The one message has been answered: closing stdin lets the program end by itself.
+                try { child.stdin.end(); } catch { /* benign: already closed */ }
+              }
+            }
+          });
+          child.stderr.on('data', (chunk) => { if (errors.length < 2000) errors += String(chunk); });
+          child.on('error', (err) => reject(new Error((err as NodeJS.ErrnoException).code === 'ENOENT' ? 'Claude Code is not installed on this computer.' : err.message)));
+          child.on('close', (code) => resolve({ ...(result ? { result } : {}), progressed, errors, code }));
+          try { child.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: text } })}\n`); }
+          catch (err) { reject(err instanceof Error ? err : new Error(String(err))); }
         });
-        child.stderr.on('data', (chunk) => { if (errors.length < 2000) errors += String(chunk); });
-        child.on('error', (err) => reject(new Error((err as NodeJS.ErrnoException).code === 'ENOENT' ? 'Claude Code is not installed on this computer.' : err.message)));
-        child.on('close', (code) => {
-          // Claude Code saves no session (see the header), so a picked-up run always begins again.
-          if (result?.ok) resolve({ ...readEnding(result.text), ...(run.resume ? { startedOver: true } : {}) });
-          else if (result) reject(new Error(result.text || 'Claude Code ended the run with an error.'));
-          // Never an invented cause: what Claude Code itself printed, or only the fact that it stopped.
-          else reject(new Error(errors.trim().split('\n').slice(-1)[0] || `Claude Code stopped before finishing (code ${code ?? 'unknown'}).`));
-        });
-        try { child.stdin.write(`${JSON.stringify({ type: 'user', message: { role: 'user', content: firstMessage(run.instruction, run.eventData) } })}\n`); }
-        catch (err) { reject(err instanceof Error ? err : new Error(String(err))); }
-      });
+      };
+
+      let ended = await attempt(args, firstText);
+      // A saved session that Claude Code could not resume (it said nothing before ending): start over, after
+      // asking, exactly as when nothing was saved. The run list then says "Started over".
+      if (saved && !ended.result && !ended.progressed && !stopped) {
+        await confirmStartOver(run);
+        if (stopped) throw new Error('stopped');
+        startedOver = true;
+        ended = await attempt(await freshSession(), firstMessage(run.instruction, run.eventData));
+      }
+      // WHY the session is deleted only when the run reached an ending (or was stopped): a run whose program
+      // died with the app must keep it, since that is what the next start resumes from.
+      if (ended.result || stopped) { await removeClaudeSession(projectsDir, workDir, sessionId); await fs.rm(idFile, { force: true }).catch(() => {}); } // benign: a file already gone
+      if (ended.result?.ok) return { ...readEnding(ended.result.text), ...(startedOver ? { startedOver: true } : {}) };
+      if (ended.result) throw new Error(ended.result.text || 'Claude Code ended the run with an error.');
+      // Never an invented cause: what Claude Code itself printed, or only the fact that it stopped.
+      throw new Error(ended.errors.trim().split('\n').slice(-1)[0] || `Claude Code stopped before finishing (code ${ended.code ?? 'unknown'}).`);
     })();
 
     return {

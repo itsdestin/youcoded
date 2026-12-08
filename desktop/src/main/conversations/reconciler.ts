@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readSessionTranscriptMeta, readSessionTranscriptMetaCached } from '../session-browser';
-import { ccProjectSlug } from '../slug-encoding';
+import { ccProjectSlug, isAutomationSlug } from '../slug-encoding';
 import { transcriptSkipReason, MIN_TRANSCRIPT_BYTES } from './lane-guards';
 import type { ConversationStore } from './conversation-store';
 import type { ConversationRecord } from './store-core';
@@ -118,6 +118,8 @@ export async function reconcile(opts: ReconcileOpts): Promise<number> {
   let slugs: string[] = [];
   // No projects dir → nothing to reconcile.
   try { slugs = await fs.promises.readdir(opts.projectsDir); } catch { return 0; }
+  // WHY: a Claude automation's saved session is not a conversation; adopting it would put it in the chat list.
+  slugs = slugs.filter((s) => !isAutomationSlug(s));
 
   // Recover exact folder names for this device's known folders (see the helper).
   const slugToName = await buildSlugToName(opts.knownFolders);

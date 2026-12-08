@@ -8,7 +8,7 @@ import { isPlaceholderModelId } from '../shared/model-ids';
 // nativeStoreSlug is the FROZEN app-private rule for native rows (deliberately
 // NOT ccProjectSlug — see harness/session-store.ts's slug-divergence comment).
 // Both live on slug-encoding.ts; ipc-handlers.ts imports from there too.
-import { ccProjectSlug, nativeStoreSlug, CC_SLUG_MAX } from './slug-encoding';
+import { ccProjectSlug, nativeStoreSlug, CC_SLUG_MAX, isAutomationSlug } from './slug-encoding';
 import type { NativeSessionListEntry } from './harness/session-store';
 import { r1CwdForDir } from './transcript-cwd';
 import { perfMark } from './perf-marks';
@@ -531,7 +531,8 @@ export async function listPastSessions(
         } catch { return null; }
       })
     );
-    slugs = statResults.filter((s): s is string => s !== null);
+    // WHY isAutomationSlug: a Claude automation's saved session lives here too, and must never be listed as a chat.
+    slugs = statResults.filter((s): s is string => s !== null && !isAutomationSlug(s));
   } catch (err) {
     // A missing/unreadable projects dir is NORMAL on a fresh secondary device
     // (store synced, but no local CC transcripts written here yet). Degrade to

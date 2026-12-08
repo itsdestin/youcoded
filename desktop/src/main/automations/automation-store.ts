@@ -66,7 +66,15 @@ export class AutomationStore {
   private loading: Promise<void> | null = null;
   private saving: Promise<void> = Promise.resolve();
 
-  constructor(private readonly dir: () => string) {}
+  /** WHY hooks and not a path here: a Claude run's saved session lives under ~/.claude/projects, which the store
+   *  knows nothing about; the service says how to remove one so deleting a run or an automation leaves no
+   *  orphan behind (and nothing else is touched). */
+  constructor(private readonly dir: () => string, private readonly hooks: {
+    /** One run's record was dropped: delete the Claude Code session it was using. */
+    claudeSessionDropped?: (jobId: string, sessionId: string) => Promise<void>;
+    /** An automation was deleted: delete every Claude Code session its runs saved. */
+    claudeJobDropped?: (jobId: string) => Promise<void>;
+  } = {}) {}
 
   private jobsFile(): string { return path.join(this.dir(), 'jobs.json'); }
   private usageFile(): string { return path.join(this.dir(), 'usage.json'); }
@@ -124,7 +132,11 @@ export class AutomationStore {
     this.saveJobs();
     this.saveUsage();
     if (safeId(id)) {
-      this.queue(() => fs.rm(this.runsDir(id), { recursive: true, force: true }));
+      this.queue(async () => {
+        // The Claude sessions first, then the folder that remembers which session each run used.
+        await this.hooks.claudeJobDropped?.(id)?.catch(() => {}); // benign: a leftover session file is only disk space
+        await fs.rm(this.runsDir(id), { recursive: true, force: true });
+      });
       // Its work folder and the two small files a Claude run is started with.
       const work = path.join(this.dir(), 'work');
       this.queue(async () => {
@@ -241,6 +253,11 @@ export class AutomationStore {
     dated.sort((a, b) => b.at - a.at);
     for (const old of dated.slice(MAX_RUNS_KEPT)) {
       await fs.rm(path.join(this.runsDir(jobId), old.n), { force: true });
+      // Its saved Claude Code session goes with it (the small file names which one), then the note itself.
+      const noteFile = path.join(this.runsDir(jobId), `${old.n.slice(0, -'.json'.length)}.claude-session`);
+      const sessionId = (await fs.readFile(noteFile, 'utf8').catch(() => '')).trim(); // benign: a native run has no note
+      if (sessionId) await this.hooks.claudeSessionDropped?.(jobId, sessionId)?.catch(() => {}); // benign: a leftover session file is only disk space
+      await fs.rm(noteFile, { force: true });
       // Its conversation goes with it.
       await fs.rm(path.join(this.runsDir(jobId), `${old.n.slice(0, -'.json'.length)}.jsonl`), { force: true });
     }
