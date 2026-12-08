@@ -2081,7 +2081,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                   <>
                     {/* Mesh (chats-3 D-1/D-2): nothing to read on this device yet, said with the app's own empty state, no loose text. The sentences for "arriving" and "not here" are the ones in the drawings he answered; the third (the chat is held by the mesh with no transcript file here) is awaiting his confirmation. */}
                     {meshNoPreview(s) && s.mesh && (
-                      <div className="absolute inset-0 flex items-center justify-center px-8">
+                      // WHY pointer-events-none: this message box fills the whole sheet and sat ON TOP of the action card below the conversation (Model, Skip permissions, "Resume session"), so a click on
+                      // "Resume session" for a chat held by another device hit the message and did nothing. The message is only words; clicks must reach the button under it.
+                      <div className="absolute inset-0 flex items-center justify-center px-8 pointer-events-none">
                         <ScreenMark name="chat/resume/preview" />
                         <EmptyState message={s.mesh.contents === 'arriving' ? 'You can read this chat once it arrives.' : s.mesh.contents === 'away' ? "This chat isn't on this device yet." : 'Resume this chat to read it.'} />
                       </div>
