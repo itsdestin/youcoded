@@ -1,7 +1,8 @@
 // HarnessSession — the native runtime's multi-step agentic turn driver
 // (spec §2.3/§2.4). Phase 2 (Task 9) replaced v0's single streamText call with a
 // step LOOP: each step is one streamText consumption; tool-calls are validated,
-// permission-gated, and executed serially; results feed the next step until the
+// permission-gated, and executed in the model's order (back-to-back read-only
+// lookups are started together — CONCURRENT_SAFE_TOOLS); results feed the next step until the
 // model stops (no tool calls) or a budget/interrupt ends the turn.
 //
 // The v0 outer shell survives verbatim: the re-entrancy guard, the abort-race
@@ -120,6 +121,16 @@ const READ_ONLY_PATH_TOOLS = new Set(['Read', 'Grep', 'Glob']);
  *  everything else stay strictly in order. Results are still processed, capped
  *  and recorded in the model's order (see the tool loop), so history is unchanged. */
 const CONCURRENT_SAFE_TOOLS: ReadonlySet<string> = new Set(['Read', 'Grep', 'Glob', 'WebSearch']);
+/** At most this many lookups start together; the next call starts a fresh run when the loop
+ *  reaches it. WHY: a step of 30 Greps would otherwise launch 30 ripgrep processes at once. */
+const MAX_CONCURRENT_LOOKUPS = 8;
+/** Key-order-independent JSON, so two calls that differ only in key order count as one repeat.
+ *  (The AI SDK already hands over schema-ordered input today; this keeps that from mattering.) */
+function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
+  if (v && typeof v === 'object') return `{${Object.keys(v as object).sort().map(k => `${JSON.stringify(k)}:${stableJson((v as Record<string, unknown>)[k])}`).join(',')}}`;
+  return JSON.stringify(v) ?? 'null';
+}
 /** G-1: a poll is SUPPOSED to repeat, so BashOutput is exempt from the
  *  doom-loop signature window (spec §4.2); BASH_OUTPUT_READS_PER_TURN is the
  *  guard instead. */
@@ -3262,7 +3273,7 @@ export class HarnessSession extends EventEmitter {
         }
 
         // Emit ALL of this step's tool-use events FIRST (one per call, in order),
-        // THEN execute serially — so the persisted event stream mirrors the
+        // THEN execute in order — so the persisted event stream mirrors the
         // STEP-GROUPED history we push below (assistant[text?, c1, c2] then
         // tool[r1, r2]). If we interleaved use→result→use→result instead,
         // rebuildHistory (pure event-adjacency, Task 10) would wrongly split a
@@ -3309,8 +3320,14 @@ export class HarnessSession extends EventEmitter {
         // A started later sibling may have recorded its Read as "served" although its
         // result is about to be discarded (Stop, or a failed permission check). The model
         // never saw it, so forget served ranges rather than answer a repeat "unchanged".
+        // WHY clear twice: Read does not stop on abort, so a sibling still running could record
+        // its range again after the first clear. Clearing once more when they settle closes that,
+        // without making Stop wait for them (a later extra clear only costs a real re-read).
         const forgetDiscardedReads = (from: number): void => {
-          for (const j of started.keys()) if (j > from) { this.servedReads.clear(); return; }
+          const later = [...started.entries()].filter(([j]) => j > from).map(([, p]) => p);
+          if (later.length === 0) return;
+          this.servedReads.clear();
+          void Promise.allSettled(later).then(() => this.servedReads.clear());
         };
         for (let i = 0; i < step.toolCalls.length; i++) {
           const call = step.toolCalls[i];
@@ -3321,8 +3338,8 @@ export class HarnessSession extends EventEmitter {
             // counts, and its ask is only resolved once the earlier call's ask closes.
             // Started together, a repeat would open a second "stuck?" card at once.
             const seen = new Set<string>();
-            for (let j = i; j < step.toolCalls.length && CONCURRENT_SAFE_TOOLS.has(step.toolCalls[j].toolName); j++) {
-              const sig = `${step.toolCalls[j].toolName}:${JSON.stringify(step.toolCalls[j].input)}`;
+            for (let j = i; j < step.toolCalls.length && j - i < MAX_CONCURRENT_LOOKUPS && CONCURRENT_SAFE_TOOLS.has(step.toolCalls[j].toolName); j++) {
+              const sig = `${step.toolCalls[j].toolName}:${stableJson(step.toolCalls[j].input)}`;
               if (seen.has(sig)) break;
               seen.add(sig);
               started.set(j, startTool(step.toolCalls[j]));

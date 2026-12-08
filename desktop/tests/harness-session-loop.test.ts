@@ -714,6 +714,29 @@ describe('HarnessSession — multi-step turn driver', () => {
     expect((read as any).calls).toHaveLength(4);
   });
 
+  it('starts at most eight lookups at once', async () => {
+    const held: Array<() => void> = [];
+    let holdNew = true;
+    const read = fakeTool('Read', {
+      onExecute: (args: any) => holdNew
+        ? new Promise((resolve) => { held.push(() => resolve({ text: `read ${args.file_path}` })); })
+        : { text: `read ${args.file_path}` },
+    });
+    const model = scriptedModel([
+      stream(...Array.from({ length: 10 }, (_, n) => toolCallChunk(`c${n}`, 'Read', { file_path: `f${n}.ts` })), finishChunk('tool-calls')),
+      stream(...textChunks('b', 'done'), finishChunk('stop')),
+    ]);
+    const session = new HarnessSession(makeOpts({ tools: [read], decide: async () => ALLOW }), async () => model as any);
+    const turn = session.send('go');
+    await vi.waitFor(() => expect(held).toHaveLength(8));
+    await new Promise((r) => setTimeout(r, 0));   // settle: nothing beyond the cap has started
+    expect((read as any).calls).toHaveLength(8);
+    holdNew = false;
+    held.forEach((release) => release());
+    await turn;
+    expect((read as any).calls).toHaveLength(10);
+  });
+
   it('never starts an Edit before the read-only calls ahead of it have finished', async () => {
     const order: string[] = [];
     let releaseRead!: () => void;
