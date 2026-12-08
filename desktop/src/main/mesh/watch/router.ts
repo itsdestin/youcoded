@@ -22,7 +22,7 @@ import { realClock, type Timer, type WatchClock } from './clock';
 import { createHash } from 'crypto';
 import { clampUploadName } from '../../../shared/upload-name';
 import { checkPeerCall, PeerRegistry, PUT_LIMITS, type PeerContext } from './policy';
-import { enc, GROUP_WATCH, K, MAX_EVENT_JSON, MAX_SNAP_CHUNKS, MIN_WATCHER_PROTO, parseBody, SNAP_CHUNK_CHARS, WATCH_PROTO, type AskBody, type CallBody, type NoBody, type PutBody, type StopBody } from './wire';
+import { enc, GROUP_WATCH, K, MAX_EVENT_JSON, MAX_STATUS_JSON, MAX_SNAP_CHUNKS, MIN_WATCHER_PROTO, parseBody, SNAP_CHUNK_CHARS, WATCH_PROTO, type AskBody, type CallBody, type NoBody, type PutBody, type StopBody } from './wire';
 
 interface WatchLinkOut {
   sendLive(a: { group: string; kind: string; body: ReturnType<typeof enc>; to?: Buffer }): boolean;
@@ -58,6 +58,8 @@ export interface RouterOptions {
 const MAX_BEAT_LAG = 3;
 /** Most permission ids kept as settled; the oldest are let go (a settled request stays settled long after anyone could answer it). */
 const SETTLED_MAX = 2000;
+/** The least time between two status pushes of one chat. */
+const STATUS_MIN_MS = 4000;
 
 /** The named reason a host-side check attached to its error, when it did (letters, digits and dashes only: it travels to the watcher). */
 function refusalOf(e: unknown): string | null {
@@ -104,11 +106,28 @@ export class SessionRouter {
     this.#beat++;
     // forget call ids older than the window: they are refused by beat count from here on
     for (const [id, b] of this.#seen) if (this.#beat - b > MAX_BEAT_LAG + 1) this.#seen.delete(id);
+    // a status that had to wait its turn goes out now that the turn has come
+    for (const [v, s] of this.#status) if (s.held !== null && this.#clock.now() - s.sentAt >= STATUS_MIN_MS) { const held = s.held; s.held = null; try { this.pushStatus(v, JSON.parse(held)); } catch { this.log('status-bad-json'); } }
     const devices = new Set<string>();
     for (const set of this.#watchers.values()) for (const d of set) devices.add(d);
     for (const d of devices) this.send(d, K.beat, { n: this.#beat, bootId: this.bootId });
   }
 
+  /** The newest numbers sent for each chat, and when: a status goes out only when it CHANGED and at most once every STATUS_MIN_MS, and a device that starts watching is given the latest at once. */
+  readonly #status = new Map<string, { json: string; sentAt: number; held: string | null }>();
+  /** Destin, watching deck W-13: full parity. The running device's own numbers for a chat, sent to the devices watching it. Bounded: same text is not resent, and at most one per STATUS_MIN_MS per chat (the newest waits its turn). */
+  pushStatus(version: string, payload: unknown): void {
+    const set = this.#watchers.get(version); const hostEntry = this.#o.port.hostEntryOf(version);
+    if (!set || set.size === 0 || !hostEntry) return;
+    const json = JSON.stringify(payload ?? null);
+    if (json.length > MAX_STATUS_JSON) { this.log('status-too-big'); return; }
+    const last = this.#status.get(version);
+    const now = this.#clock.now();
+    if (last && last.json === json) return;
+    if (last && now - last.sentAt < STATUS_MIN_MS) { last.held = json; return; }
+    this.#status.set(version, { json, sentAt: now, held: null });
+    for (const d of set) this.send(d, K.status, { version, hostEntry, json });
+  }
   watchersOf(version: string): string[] { return [...(this.#watchers.get(version) ?? [])]; }
   /** The host stopped hosting this chat, or a device was removed: those watchers are dropped (and told, when the chat moved). */
   dropDevice(deviceHex: string): void { for (const set of this.#watchers.values()) set.delete(deviceHex); for (const [k, u] of this.#uploads) if (u.from === deviceHex) this.dropUpload(k); }
@@ -167,8 +186,11 @@ export class SessionRouter {
     const chunks = Math.max(1, Math.ceil(json.length / SNAP_CHUNK_CHARS));
     if (chunks > MAX_SNAP_CHUNKS) { set.delete(from); return no('too-big'); }
     const snapId = `${this.bootId}-${++this.#snap}`;
+    // (the latest numbers follow the snapshot below)
     this.send(from, K.ok, { version: a.version, hostEntry, proto: WATCH_PROTO, bootId: this.bootId, beat: this.#beat, beatMs: this.beatMs, snapId, chunks });
     for (let i = 0; i < chunks; i++) this.send(from, K.snap, { version: a.version, snapId, index: i, of: chunks, json: json.slice(i * SNAP_CHUNK_CHARS, (i + 1) * SNAP_CHUNK_CHARS) });
+    const have = this.#status.get(a.version);
+    if (have) this.send(from, K.status, { version: a.version, hostEntry, json: have.json });
   }
 
   private async onCall(from: string, c: CallBody): Promise<void> {

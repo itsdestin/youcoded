@@ -3505,8 +3505,9 @@ function AppInner() {
     onResumeCommand: () => setResumeRequested(true), getUsageSnapshot, onOpenPreferences: () => setPreferencesOpen(true), onToast: (msg: string) => setToast(msg), getSessionState: (sid: string) => chatStateMapRef.current.get(sid), onOpenModelPicker: () => setModelPickerOpen(true), onModelSwitchCommand: handleModelSwitchCommand,
   }), [getUsageSnapshot, handleModelSwitchCommand]);
   // Destin, mesh parity audit row 24: a chat another device runs shows none of this device's numbers (see useStatusBarData).
-  const watchedHere = useWatchState(sessionId) !== undefined;
-  const statusBarData = useStatusBarData(statusData, sessionId, onChatGptPlan, watchedHere);
+  const watchState = useWatchState(sessionId);
+  const watchedHere = watchState !== undefined;
+  const statusBarData = useStatusBarData(statusData, sessionId, onChatGptPlan, watchedHere, watchState?.status ?? null);
   const handleStatusDispatch = useStatusBarDispatch({ sessionId, view: currentViewMode, provider: currentSession?.provider, dispatch, chatStateMapRef, runSlashResult, callbacks: slashCallbacks });
   // Open settings panel with sync popup auto-opened
   const handleOpenSync = useCallback(() => { setSyncAutoOpen(true); setSettingsOpen(true); }, []);

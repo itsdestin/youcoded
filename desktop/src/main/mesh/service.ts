@@ -88,7 +88,7 @@ import type { SyncSpace } from '../sync-spaces/types';
 import { startWatching, GROUP_WATCH } from './watch';
 import type { SessionProxy } from './watch/proxy';
 import { makeHostPort } from './watch/host-port';
-import { meshHost, onSessionPublish } from './watch/app-bridge';
+import { meshHost, onHostStatus, onSessionPublish } from './watch/app-bridge';
 
 type MeshLog = (event: string, fields?: Record<string, string | number | boolean>) => void;
 export interface MeshServiceOptions {
@@ -312,6 +312,7 @@ export class MeshService {
   /** Watching chats across devices (mesh/watch): the host router and the watcher's proxies. Created with the replicator, same fence. */
   #watching: ReturnType<typeof startWatching> | null = null;
   #unsubPublish: (() => void) | null = null;
+  #unsubStatus: (() => void) | null = null;
   /** chat id -> the id of the claim that makes THIS device the chat's host (null: not the host). Kept from the control log so the router can ask synchronously. */
   readonly #hostEntries = new Map<string, string | null>();
   /** The storage setting this device was given (design 2.2); null = never chosen, so the platform's default applies. Saved in mesh-settings.json (the only thing in it). */
@@ -447,7 +448,7 @@ export class MeshService {
     this.#planTimer?.cancel();
     this.#headsTimer?.cancel();
     // the feed stops first: a copy of a chat file in flight finishes before the store closes
-    this.#unsubPublish?.(); this.#watching?.stop();
+    this.#unsubPublish?.(); this.#unsubStatus?.(); this.#watching?.stop();
     await this.#feed?.stop().catch((cause) => reportFailure({ what: 'stop copying chat files when the mesh stops', cause, where: 'mesh.service' }));
     this.#rep?.stop();
     await this.#repStore?.close().catch((cause) => reportFailure({ what: 'close the chat store when the mesh stops', cause, where: 'mesh.service' }));
@@ -475,7 +476,7 @@ export class MeshService {
     this.#stopped = true;
     await this.shutdownLive();
     this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
-    this.#watching = null; this.#unsubPublish = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#confirmed = null; this.#hostChange = null; this.#files = null;
+    this.#watching = null; this.#unsubPublish = null; this.#unsubStatus = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#confirmed = null; this.#hostChange = null; this.#files = null;
     this.#hostMeeting = null; this.#joinMeeting = null;
     this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear();
     this.#settled.clear(); this.#waiters.clear(); this.#queueingEntry = 0; this.#draining = false; this.#drainAgain = false; this.#retryAttempt = 0; this.#rosterGaps = 0;
@@ -1022,6 +1023,16 @@ export class MeshService {
       if (seq === null) return;
       const chat = meshHost()?.chatIdForSession(sessionId); if (!chat) return;
       const v = this.#feed?.versionOf(chat); if (v) this.#watching?.router.publish(v, seq, push);
+    });
+    // Destin, watching deck W-13: full parity. The numbers the status bar draws for a chat (context %, branch, session stats) and this device's plan windows, forwarded for chats someone is watching.
+    this.#unsubStatus = onHostStatus((data) => {
+      const router = this.#watching?.router; const host = meshHost(); if (!router || !host) return;
+      const ids = new Set([...Object.keys(data.contextMap ?? {}), ...Object.keys(data.gitBranchMap ?? {}), ...Object.keys(data.sessionStatsMap ?? {})]);
+      for (const id of ids) {
+        const chat = host.chatIdForSession(id); const v = chat ? this.#feed?.versionOf(chat) : null;
+        if (!v || router.watchersOf(v).length === 0) continue;
+        router.pushStatus(v, { contextPercent: data.contextMap?.[id] ?? null, gitBranch: data.gitBranchMap?.[id] ?? null, sessionStats: data.sessionStatsMap?.[id] ?? null, usage: data.usage ?? null, chatgptUsage: data.chatgptUsage ?? null });
+      }
     });
   }
   // ---------------------------------------------------------------- project files over the mesh (design 5.7): engine only, no screen, no setting

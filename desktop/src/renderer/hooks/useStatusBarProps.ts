@@ -26,13 +26,14 @@ export interface StatusFeed<S> {
   syncWarnings: SyncWarning[] | null;
 }
 
-export function useStatusBarData<S>(feed: StatusFeed<S>, sessionId: string | null, onChatGptPlan: boolean, watched = false) {
-  // WHY `watched` hides every number (Destin, mesh parity audit row 24): this device's status feed describes THIS device's own chats and its own account's plan windows.
-  // For a chat another device runs it would show the wrong device's numbers, silently. Until the running device forwards that chat's own numbers, none are shown.
-  const usage = watched ? null : onChatGptPlan ? feed.chatgptUsage : feed.usage;
-  const contextPercent = sessionId && !watched ? (feed.contextMap[sessionId] ?? null) : null;
-  const gitBranch = sessionId && !watched ? (feed.gitBranchMap[sessionId] ?? null) : null;
-  const sessionStats: S | null = sessionId && !watched ? (feed.sessionStatsMap[sessionId] ?? null) : null;
+export function useStatusBarData<S>(feed: StatusFeed<S>, sessionId: string | null, onChatGptPlan: boolean, watched = false, watchedStatus: { contextPercent: number | null; gitBranch: string | null; sessionStats: unknown; usage: unknown; chatgptUsage: unknown } | null = null) {
+  // WHY `watched` never reads this device's feed (Destin, mesh parity audit row 24): this device's status feed describes THIS device's own chats and its own account's plan windows.
+  // For a chat another device runs it would show the wrong device's numbers, silently. Destin, watching deck W-13: full parity - the numbers shown are the ones the device RUNNING the chat sent
+  // for it (`watchedStatus`); until the first set has arrived (and while that device is unreachable) none are shown.
+  const usage = watched ? ((onChatGptPlan ? watchedStatus?.chatgptUsage : watchedStatus?.usage) ?? null) as typeof feed.usage : onChatGptPlan ? feed.chatgptUsage : feed.usage;
+  const contextPercent = watched ? (watchedStatus?.contextPercent ?? null) : sessionId ? (feed.contextMap[sessionId] ?? null) : null;
+  const gitBranch = watched ? (watchedStatus?.gitBranch ?? null) : sessionId ? (feed.gitBranchMap[sessionId] ?? null) : null;
+  const sessionStats: S | null = watched ? ((watchedStatus?.sessionStats ?? null) as S | null) : sessionId ? (feed.sessionStatsMap[sessionId] ?? null) : null;
   const { updateStatus, announcement, syncWarnings } = feed;
   return useMemo(
     () => ({ usage, updateStatus, announcement, contextPercent, gitBranch, sessionStats, syncWarnings }),

@@ -25,15 +25,17 @@ export const K = {
   beat: 'watch-beat',     // host -> watcher: the host is alive (numbered)
   call: 'watch-call',     // watcher -> host: a typed message / permission answer
   result: 'watch-result', // host -> watcher: what the host did with the call
+  status: 'watch-status', // host -> watcher: the watched chat's own numbers (context %, usage windows, git branch, session stats), latest-wins, never numbered (Destin, watching deck W-13: full parity)
   put: 'watch-put',       // watcher -> host: one piece of an attachment being uploaded (Destin, watching deck W-13, 2026-12-07: full parity); each is answered with a watch-result
 } as const;
 // WHY plain names for the switch below: tests/channel-table-complete.test.ts reads every `case K.x:` as a possible phone channel; these are mesh frame kinds, not channels.
-const { ask: K_ask, stop: K_stop, ok: K_ok, no: K_no, snap: K_snap, live: K_live, beat: K_beat, call: K_call, result: K_result, put: K_put } = K;
+const { ask: K_ask, stop: K_stop, ok: K_ok, no: K_no, snap: K_snap, live: K_live, beat: K_beat, call: K_call, result: K_result, put: K_put, status: K_status } = K;
 const WATCH_KINDS: ReadonlySet<string> = new Set(Object.values(K));
 export const isWatchKind = (kind: string): boolean => WATCH_KINDS.has(kind);
 
 /** Bounds (a frame on the live lane is at most 1 MiB, design S3). */
 export const MAX_EVENT_JSON = 900_000;
+export const MAX_STATUS_JSON = 20_000;
 export const SNAP_CHUNK_CHARS = 256_000;
 export const MAX_SNAP_CHUNKS = 32;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -55,12 +57,14 @@ export interface SnapBody { version: string; snapId: string; index: number; of: 
 export interface LiveBody { version: string; hostEntry: string; n: number; type: string; json: string }
 interface BeatBody { n: number; bootId: string }
 export interface CallBody { callId: string; version: string; hostEntry: string; bootId: string; afterBeat: number; channel: string; json: string }
+/** The chat's own numbers as the RUNNING device reads them: one bounded JSON text (what the status bar draws). `hostEntry` says whose they are, so a superseded host's numbers are ignored. */
+export interface StatusBody { version: string; hostEntry: string; json: string }
 export interface ResultBody { callId: string; ok: boolean; refusal?: string; json?: string }
 
 /** One piece of an upload. `callId` of its answer is `<uploadId>:<index>`. `sha256` and `total` (bytes) describe the WHOLE file and must be the same in every piece. `data` is base64. */
 export interface PutBody { uploadId: string; version: string; hostEntry: string; bootId: string; afterBeat: number; name: string; index: number; of: number; total: number; sha256: string; data: string }
 
-export type Body = AskBody | StopBody | OkBody | NoBody | SnapBody | LiveBody | BeatBody | CallBody | ResultBody | PutBody;
+export type Body = StatusBody | AskBody | StopBody | OkBody | NoBody | SnapBody | LiveBody | BeatBody | CallBody | ResultBody | PutBody;
 /** Encoders return CborValue (no undefined keys are written: the canonical encoder skips them, but we omit them anyway). */
 export const enc = (b: Body): CborValue => {
   const o: Record<string, CborValue> = {};
@@ -92,6 +96,8 @@ export function parseBody(kind: string, body: unknown): Body {
       case K_result: onlyKeys(m, ['callId', 'ok', 'refusal', 'json'], kind);
         if (typeof m.ok !== 'boolean') throw new MeshCryptoError('malformed', 'ok');
         return { callId: idText(m.callId, 'callId'), ok: m.ok, ...(m.refusal === undefined ? {} : { refusal: asText(m.refusal, 'refusal', 128) }), ...(m.json === undefined ? {} : { json: jsonText(m.json, 'json', 300_000) }) };
+      case K_status: onlyKeys(m, ['version', 'hostEntry', 'json'], kind);
+        return { version: idText(m.version, 'version'), hostEntry: idText(m.hostEntry, 'hostEntry'), json: jsonText(m.json, 'json', MAX_STATUS_JSON) };
       case K_put: onlyKeys(m, ['uploadId', 'version', 'hostEntry', 'bootId', 'afterBeat', 'name', 'index', 'of', 'total', 'sha256', 'data'], kind);
         {
           const sha256 = asText(m.sha256, 'sha256', 64);

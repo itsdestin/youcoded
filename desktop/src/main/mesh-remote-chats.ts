@@ -35,6 +35,8 @@ export interface WatchStateEvent {
   lateDelivered?: string[];
   /** A fire-and-forget control (stop, retry, continue, end a command, remove / send-now a waiting message) the host did not take, with the host's or the link's own word. One-off: it is not part of the state. */
   refused?: { what: string; reason: string };
+  /** Destin, watching deck W-13: full parity. The chat's OWN numbers as the device running it reads them (context %, usage windows, git branch, session stats). Absent until the first set has arrived: a screen never shows this device's numbers for this chat. */
+  status?: Record<string, unknown>;
 }
 
 export interface RemoteChatsDeps {
@@ -75,6 +77,8 @@ interface Entry {
   unconfirmed: Map<string, { sendId: string; kind: 'queue' | 'native' | 'control' }>;
   /** Set while the window moves to the chat's NEW conversation after /clear (Destin, watching deck W-13): every call waits for it, so a message typed right after goes to the new chat. */
   following: Promise<void> | null;
+  /** The newest numbers the host sent for this chat, or null before the first. */
+  status: Record<string, unknown> | null;
   off: () => void;
 }
 
@@ -143,7 +147,7 @@ export class RemoteChats {
       id: sessionId, name: o.name ?? 'Chat on another device', cwd: o.cwd ?? '', permissionMode: 'normal' as SessionInfo['permissionMode'], skipPermissions: false,
       status: 'active', createdAt: Date.now(), provider: o.provider ?? 'claude',
     };
-    const e: Entry = { proxy, sessionId, hostDevice: proxy.hostDevice, version: proxy.version, info, latest: filled.reply, since: [], windows: new Set([windowId]), filled: false, asks: new Set(), unconfirmed: new Map(), following: null, off: () => undefined };
+    const e: Entry = { proxy, sessionId, hostDevice: proxy.hostDevice, version: proxy.version, info, latest: filled.reply, since: [], windows: new Set([windowId]), filled: false, asks: new Set(), unconfirmed: new Map(), following: null, status: null, off: () => undefined };
     this.trackFill(e, filled.reply);
     // The listener that feeds the window from now on. Subscribed AFTER the first fill was captured above (the proxy hands out no push before its fill), in the same tick.
     e.off = proxy.subscribe({
@@ -151,6 +155,7 @@ export class RemoteChats {
       onPush: (push) => this.onPush(e, push),
       onState: () => this.sendState(e),
       onLateConfirm: (callId, result) => this.onLate(e, callId, result),
+      onStatus: (s) => this.onStatus(e, s),
     });
     this.#by.set(sessionId, e);
     this.#d.toWindow(windowId, IPC.SESSION_CREATED, [info]);
@@ -249,7 +254,7 @@ export class RemoteChats {
     const old = e.proxy; e.off(); old.close();
     e.proxy = next; e.version = next.version; e.latest = reply; e.since = []; e.filled = true;
     this.trackFill(e, reply);
-    e.off = next.subscribe({ onOpen: (r) => { if (r.ok) this.onRefill(e, r); }, onPush: (p) => this.onPush(e, p), onState: () => this.sendState(e), onLateConfirm: (id, res) => this.onLate(e, id, res) });
+    e.off = next.subscribe({ onOpen: (r) => { if (r.ok) this.onRefill(e, r); }, onPush: (p) => this.onPush(e, p), onState: () => this.sendState(e), onLateConfirm: (id, res) => this.onLate(e, id, res), onStatus: (s) => this.onStatus(e, s) });
     for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_REFILL, [e.sessionId]);
     this.sendState(e);
   }
@@ -383,7 +388,12 @@ if (r.state === 'sent') {
   closeAll(): void { for (const id of [...this.#by.keys()]) this.close(id); }
 
   // ---------------------------------------------------------------- inside
-  private event(e: Entry): WatchStateEvent { return { sessionId: e.sessionId, hostDevice: e.hostDevice, version: e.version, state: e.proxy.state }; }
+  private event(e: Entry): WatchStateEvent { return { sessionId: e.sessionId, hostDevice: e.hostDevice, version: e.version, state: e.proxy.state, ...(e.status && e.proxy.state === 'live' ? { status: e.status } : {}) }; }  // (numbers read while the host was reachable are not shown once it is not: they would be stale)
+  private onStatus(e: Entry, s: unknown): void {
+    if (!s || typeof s !== 'object' || Array.isArray(s)) return;
+    e.status = s as Record<string, unknown>;
+    this.sendState(e);
+  }
   private sendState(e: Entry, only?: number): void {
     const ev = this.event(e);
     for (const w of only !== undefined ? [only] : e.windows) this.#d.toWindow(w, IPC.SESSION_WATCH_STATE, [ev]);

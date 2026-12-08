@@ -23,7 +23,11 @@ export interface WatchState {
   lateDelivered?: string[];
   /** ONE-OFF, never stored: a stop / retry / continue / end-command the host did not take (read with `onWatchRefused`). `reason` is the host's or the link's own word. */
   refused?: { what: string; reason: string };
+  /** Destin, watching deck W-13: full parity. The chat's own numbers as the device RUNNING it reads them; absent until the first set arrives and while that device is unreachable. */
+  status?: WatchStatus;
 }
+/** What the status bar draws for a chat, from the device running it (same fields the bar reads for a local chat). */
+export interface WatchStatus { contextPercent: number | null; gitBranch: string | null; sessionStats: unknown; usage: unknown; chatgptUsage: unknown }
 
 type LateListener = (sessionId: string, sendIds: string[]) => void;
 type RefusedListener = (sessionId: string, refused: { what: string; reason: string }) => void;
@@ -43,7 +47,7 @@ export function applyWatchState(incoming: WatchState): void {
   if (refused) for (const cb of [...refusedSubs]) cb(e.sessionId, refused);
   const had = by.get(e.sessionId);
   if (e.state === 'closed') { if (by.delete(e.sessionId)) emit(); return; }
-  if (had && had.state === e.state && had.hostDevice === e.hostDevice && had.version === e.version) return;
+  if (had && had.state === e.state && had.hostDevice === e.hostDevice && had.version === e.version && JSON.stringify(had.status) === JSON.stringify(e.status)) return;
   by.set(e.sessionId, e);
   emit();
 }

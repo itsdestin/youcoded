@@ -42,7 +42,7 @@ import { bindIntegrations } from './ipc/integrations';
 import { bindBuddy } from './ipc/buddy';
 import { bindRemoteAdmin } from './ipc/remote-admin';
 import { registerDesktopChannels } from './ipc/channel-table';
-import { bindMeshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish } from './mesh/watch/app-bridge';
+import { bindMeshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, notifyHostStatus as notifyMeshStatus } from './mesh/watch/app-bridge';
 import { RemoteChats, bindRemoteChats } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
 import { activeMeshUi } from './mesh/active';
@@ -1265,7 +1265,7 @@ export function registerIpcHandlers(
   const statusPush = startStatusPushGate({
     build: buildStatusDataShared,
     // Feed full status data to remote server for browser clients (single polling source)
-    deliver: (data) => { send(IPC.STATUS_DATA, data); if (remoteServer) remoteServer.broadcastStatusData(data); },
+    deliver: (data) => { send(IPC.STATUS_DATA, data); if (remoteServer) remoteServer.broadcastStatusData(data); notifyMeshStatus(data as never); },
     mainWindow, windowRegistry, remoteServer,
   });
   setSyncHealthGate(statusPush.hasAudience); const offUpdateStatus = updateService.onStatusChange(() => statusPush.push()); /* WHY kept (review F8): the update service is one shared object, so a listener never removed kept pushing for a registration that was over */ // 2nd: WHY (#183 T2, E13) "ready to restart" shows the moment a background download lands, not up to 10 s later // the sync health check asks the same question (audit W12)
