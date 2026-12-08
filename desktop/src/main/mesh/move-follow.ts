@@ -32,6 +32,8 @@ export interface HandOverDeps {
   log?: (event: string) => void;
   /** Timer for the retry of an end that failed (the service's clock; tests pass a fake). */
   setTimeout?(fn: () => void, ms: number): { cancel(): void };
+  /** Does the control log, read fresh, name THIS device as the chat's host now? Throws when it cannot be read. */
+  hostIsHere?(chat: string): Promise<boolean>;
 }
 interface Note { v: 1; chat: string; to: string }
 /** WHY a second kind of file: the note above is deleted once the session ended, but this device must go on remembering "I handed chat X to device Y" until its OWN copy of the control log shows the new host (see `handedTo`). */
@@ -85,6 +87,15 @@ export class HandOver {
     this.#d.hold(chat, to);
     let ended = false;
     try {
+      // WHY the log is read again at every try (and at start-up): the chat may have come BACK to this device while the end kept failing; its session is then the right one and must not be ended
+      let here = false;
+      try { here = (await this.#d.hostIsHere?.(chat)) ?? false; } catch { this.#d.log?.('handover-host-read-failed'); return false; /* benign: not knowing is not a reason to end a session; the hold stays and the next try looks again */ }
+      if (here) {
+        await fs.promises.rm(file(this.#d, chat), { force: true });
+        await this.forgetHanded(chat);
+        ended = true;
+        return true;
+      }
       // a start that is still running is waited for: it ends itself if the log no longer names this device, and if not, it is ended here
       await startInFlight(chat)?.then(() => undefined, () => undefined /* benign: a failed start leaves no session; the check below sees that */);
       if (app?.hasSession(chat)) {
@@ -160,16 +171,26 @@ export interface StartDeps {
   setTimeout?(fn: () => void, ms: number): { cancel(): void };
 }
 const START_LIMIT_MS = 60_000;
+/** WHY the entry is the REAL start (not a time-limited copy): a start that outlives its limit is still running, and a second open must join it, never begin another (two sessions writing one chat). Each caller applies its own limit. */
 const inflight = new Map<string, Promise<boolean>>();
-/** A start of this chat that is running right now (undefined: none). The hand-over waits for it. */
-const startInFlight = (chat: string): Promise<boolean> | undefined => inflight.get(chat);
+const limited = (p: Promise<boolean>, ms: number, setT: StartDeps['setTimeout']): Promise<boolean> => {
+  const set = setT ?? ((fn: () => void, n: number) => { const t = setTimeout(fn, n); t.unref?.(); return { cancel: () => clearTimeout(t) }; });
+  return new Promise<boolean>((resolve, reject) => {
+    const timer = set(() => resolve(false), ms);
+    p.then((v) => { timer.cancel(); resolve(v); }, (e) => { timer.cancel(); reject(e); });
+  });
+};
+/** A start of this chat that is running right now (undefined: none). The hand-over waits for it, but never longer than the limit. */
+const startInFlight = (chat: string): Promise<boolean> | undefined => { const p = inflight.get(chat); return p ? limited(p, START_LIMIT_MS, undefined) : undefined; };
 /** Make sure the chat runs here: nothing to do when a session exists; otherwise start it in the background. One start per chat at a time. */
 export function ensureRunning(d: StartDeps, chat: string): Promise<boolean> {
   const app = d.app();
   if (!app) return Promise.resolve(false);
   if (app.hasSession(chat)) return Promise.resolve(true);
   const hit = inflight.get(chat);
-  if (hit) return hit;
+  // WHY a time limit per caller: a start that never settles (facts that never arrive) would otherwise wedge every later open and send of the chat. A caller past its limit is told "failed"; the start itself goes on, and
+  // if it finishes LATER the check below ends the session it made when the chat is no longer this device's.
+  if (hit) return limited(hit, d.limitMs ?? START_LIMIT_MS, d.setTimeout);
   const p = (async (): Promise<boolean> => {
     const f = await d.factsOf(chat);
     if (!f) return false;
@@ -180,16 +201,9 @@ export function ensureRunning(d: StartDeps, chat: string): Promise<boolean> {
     const ok = await app.startSession({ chat, ...f, sessionId: d.sessionIdOf(chat) });
     if (ok && !(await d.stillMine(chat))) { await app.endSession(chat); return false; }
     return ok;
-  })();
-  // WHY a time limit: a start that never settles (facts that never arrive) would otherwise wedge every later open and send of the chat, and the hand-over too. After the limit the entry is dropped and the start is reported failed;
-  // if the start finishes LATER, the check above ends the session it made when the chat is no longer this device's.
-  const set = d.setTimeout ?? ((fn: () => void, ms: number) => { const t = setTimeout(fn, ms); t.unref?.(); return { cancel: () => clearTimeout(t) }; });
-  const guarded = new Promise<boolean>((resolve, reject) => {
-    const timer = set(() => { if (inflight.get(chat) === guarded) inflight.delete(chat); resolve(false); }, d.limitMs ?? START_LIMIT_MS);
-    p.then((v) => { timer.cancel(); resolve(v); }, (e) => { timer.cancel(); reject(e); });
-  }).finally(() => { if (inflight.get(chat) === guarded) inflight.delete(chat); });
-  inflight.set(chat, guarded);
-  return guarded;
+  })().finally(() => { if (inflight.get(chat) === p) inflight.delete(chat); });
+  inflight.set(chat, p);
+  return limited(p, d.limitMs ?? START_LIMIT_MS, d.setTimeout);
 }
 
 /**

@@ -1114,6 +1114,7 @@ export class MeshService {
       dir: path.join(this.dir, 'handover'), app: () => moveHost(),
       hold: (chat, to) => this.#mover?.holdSends(chat, 30_000, (this.roster.activeDevices().find((d) => toHex(d.deviceId) === to)?.name ?? undefined), 'handover'), release: (chat) => this.#mover?.releaseHold(chat, 'handover'),
       initiated: (chat) => this.#initiated.has(chat), setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms),
+      hostIsHere: async (chat) => { const d = await this.hostChange.decision(chat); return d.versions[d.main]?.host === toHex(this.id.deviceId); },
       // WHY the record goes when the chat moves away: it describes a chat THIS device runs; a leftover would hand a stale provider to a later move back
       moved: async (chat) => { this.#providerNoted.delete(chat); await this.#providers.clear(chat); }, log: (e) => this.o.log(e, {}),
       // the window that showed the chat now watches it on its new device: the same open-to-watch path the menu uses

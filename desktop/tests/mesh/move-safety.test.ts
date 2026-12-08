@@ -17,10 +17,10 @@ const run = async <T>(p: Promise<T>, ms = 60_000): Promise<T> => { const r = p.t
 class World {
   host = A; members = new Set([A, B, C, D]); movers = new Map<string, ChatMover>();
   drop: Array<(kind: string, to: string, from: string) => boolean> = [];
-  takeOvers: string[] = []; runs = new Set<string>();
+  takeOvers: string[] = []; runs = new Set<string>(); replying = new Set<string>();
   add(me: string, mutate: Partial<MoveTargetPort> = {}, opts: { tries?: number; waitMs?: number } = {}): ChatMover {
     const port: MoveTargetPort = {
-      runsHere: () => this.runs.has(me), replyRunning: () => false, messageWaiting: () => false, providerOf: () => null, hostNow: async () => this.host, alwaysAllow: async () => false,
+      runsHere: () => this.runs.has(me), replyRunning: () => this.replying.has(me), messageWaiting: () => false, providerOf: () => null, hostNow: async () => this.host, alwaysAllow: async () => false,
       takeOver: async () => { this.takeOvers.push(me); this.host = me; return { ok: true }; },
       precheck: async () => null, notes: async () => [], ...mutate,
     };
@@ -123,22 +123,24 @@ describe('a chat handed to another device', () => {
 });
 
 describe('a start that never finishes', () => {
-  it('is given up after the limit, reported failed, and a later start is not stuck behind it', async () => {
-    const { a, st } = app(); st.session = false;
-    const hung = ensureRunning({ app: () => a, factsOf: () => new Promise(() => undefined), sessionIdOf: () => 'x', stillMine: async () => true, limitMs: 5000 }, CHAT);
+  const facts = async () => ({ cwd: '/p', runtime: 'claude', model: null, provider: null });
+  it('is given up after the limit and reported failed, and a later caller is not stuck behind it either', async () => {
+    const { a, st } = app(); st.session = false; const ch = 'claude-code:hung1';
+    const hung = ensureRunning({ app: () => a, factsOf: () => new Promise(() => undefined), sessionIdOf: () => 'x', stillMine: async () => true, limitMs: 5000 }, ch);
     await vi.advanceTimersByTimeAsync(5001);
     expect(await hung).toBe(false);
-    const later = ensureRunning({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude', model: null, provider: null }), sessionIdOf: () => 'x', stillMine: async () => true, limitMs: 5000 }, CHAT);
-    expect(await later).toBe(true); expect(st.session).toBe(true);
+    const later = ensureRunning({ app: () => a, factsOf: facts, sessionIdOf: () => 'x', stillMine: async () => true, limitMs: 5000 }, ch);   // joins the same start, with its own limit
+    await vi.advanceTimersByTimeAsync(5001);
+    expect(await later).toBe(false); expect(st.session).toBe(false);
   });
   it('ends a session that comes up late for a chat that is no longer this device\'s', async () => {
-    const { a, st } = app(); st.session = false; let mine = true; let release!: () => void;
+    const { a, st } = app(); st.session = false; let mine = true; let release!: () => void; const ch = 'claude-code:late1';
     a.startSession = () => new Promise((r) => { release = () => { st.session = true; r(true); }; });
-    const first = ensureRunning({ app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude', model: null, provider: null }), sessionIdOf: () => 'x', stillMine: async () => mine, limitMs: 5000 }, CHAT);
+    const first = ensureRunning({ app: () => a, factsOf: facts, sessionIdOf: () => 'x', stillMine: async () => mine, limitMs: 5000 }, ch);
     await vi.advanceTimersByTimeAsync(5001);
     expect(await first).toBe(false);
     mine = false; release(); await vi.advanceTimersByTimeAsync(0);
-    expect(st.session).toBe(false);
+    await vi.waitFor(() => expect(st.session).toBe(false));
   });
 });
 
@@ -148,5 +150,46 @@ describe('an @-mention in typed text from a watching device', () => {
     const port = makeHostPort({ app: () => ({ sessionIdForChat: () => 'host-1', chatIdForSession: () => 'claude-code:c', open: async () => ({ ok: true }), projectDir: () => tmp('proj-'), attachmentRoots: () => [], call: async (_p: unknown, channel: string, payload: unknown) => { calls.push({ channel, payload }); return { status: 'done' }; } }) as never, chatOfVersion: () => 'claude-code:c', hostEntryOfChat: () => 'claim' });
     await expect(port.call({ deviceId: 'd', name: 'P' } as never, 'v1', 'session:claude-control', { kind: 'send-text', text: `read @${outside}/secret.txt`, sendId: 's1' })).rejects.toBeTruthy();
     expect(calls).toEqual([]);
+  });
+});
+
+describe('a second open while a slow start is still under way', () => {
+  it('joins the start that is running (after the first caller gave up waiting) instead of starting the chat again', async () => {
+    const { a, st } = app(); st.session = false; let starts = 0;
+    a.startSession = async () => { starts++; await new Promise((r) => setTimeout(r, 150)); st.session = true; return true; };
+    const d = { app: () => a, factsOf: async () => ({ cwd: '/p', runtime: 'claude', model: null, provider: null }), sessionIdOf: () => 'x', stillMine: async () => true, limitMs: 30 };
+    const first = ensureRunning(d, 'claude-code:h12');
+    await vi.advanceTimersByTimeAsync(40);
+    expect(await first).toBe(false);                          // the first caller waited its limit
+    const second = ensureRunning({ ...d, limitMs: 1000 }, 'claude-code:h12');   // joins the running start, with a limit of its own
+    await vi.advanceTimersByTimeAsync(300);
+    expect(starts).toBe(1); expect(await second).toBe(true);
+  });
+});
+
+describe('a retry of a hand-over whose end failed', () => {
+  it('looks at the log again and does not end the session when the chat is this device\'s again', async () => {
+    const { a, st } = app(); st.endFails = 1; const tm = timers(); const dir = tmp('handover-'); const calls: string[] = []; let hostHere = false;
+    const h = new HandOver({ dir, app: () => a, initiated: () => true, hold: () => calls.push('hold'), release: () => calls.push('release'), openWatch: async () => true, setTimeout: tm.setTimeout, hostIsHere: async () => hostHere });
+    await h.learned(CHAT, B, { record: true });
+    expect(st.session).toBe(true);
+    hostHere = true;                                           // the chat came back while the end kept failing
+    tm.q.shift()!.fn();
+    await vi.waitFor(() => expect(calls).toContain('release'));
+    expect(st.session).toBe(true); expect(st.ended).toBe(0);
+    expect(fs.readdirSync(dir).filter((n) => !n.startsWith('handed-'))).toEqual([]);   // the note is gone
+  });
+});
+
+describe('a hold renewal that finds a reply running on the device the chat runs on', () => {
+  it('stops the move: it is cancelled and refused as reply-running, never carried on without the hold', async () => {
+    const w = new World(); w.host = C; w.runs.add(C); w.add(C); const a = w.add(A);
+    w.add(B, { precheck: () => new Promise(() => undefined) });
+    const p = a.move(B, CHAT); void p.catch(() => undefined);
+    await vi.advanceTimersByTimeAsync(1000);
+    w.replying.add(C);                                         // a reply starts by itself (a helper or an automation)
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(await p).toMatchObject({ ok: false, reason: 'reply-running' });
+    expect(w.takeOvers).toEqual([]);
   });
 });

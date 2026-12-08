@@ -135,7 +135,7 @@ export interface MoverOptions {
 /** One hold: who asked for it (a request id, or 'handover'), and whom the refusal names. */
 export interface MoveHold { device: string; owner: string; /** the name a refused message says */ to?: string }
 interface Held { cancel(): void; to: string }
-interface AskOpts { tries?: number; waitMs?: number; id?: string; from?: string; prov?: string; ref?: string }
+interface AskOpts { tries?: number; waitMs?: number; id?: string; from?: string; prov?: string; ref?: string; /** set by the asker when the move must stop: the next try gives this refusal */ abort?: { reason?: MoveRefusal } }
 
 const REMEMBER = 200;
 export class ChatMover {
@@ -169,9 +169,14 @@ export class ChatMover {
     const p = await this.prepare(chat, target, check, owner);
     if (p.refused) return p.refused;
     // WHY the hold is renewed on a timer for the whole of the ask (and not only inside the waiting loop of a silent target): a hold lasts 20 s on its own, and the asking, the cancel and the late wait can together take longer, leaving a gap in which a message could still reach the old session while a slow target commits.
-    const stopKeeping = this.keepAlive(chat, p.held);
+    // WHY the take request's id is made here: a renewal that finds a reply running must be able to cancel exactly this request
+    const takeId = this.newId(); const abort: { reason?: MoveRefusal } = {};
+    const stopKeeping = this.keepAlive(chat, p.held, (reason) => {
+      // WHY the move stops (and never goes on without the hold): the running device dropped the hold because a reply began; the target is told not to commit, and only an acknowledged cancel turns the answer into a refusal
+      void this.askRole(target, chat, 'cancel', false, { tries: 2, waitMs: 3000, ref: takeId }).then((c) => { if (c.ok) { abort.reason = reason; this.#waiting.get(takeId)?.({ id: takeId, ok: false, reason }); } });
+    });
     let taken: MoveOutcome;
-    try { taken = await this.askRole(target, chat, 'take', check, { ...o, from: p.from ?? NONE, prov: p.prov ?? NONE }); } finally { stopKeeping(); }
+    try { taken = await this.askRole(target, chat, 'take', check, { ...o, id: takeId, abort, from: p.from ?? NONE, prov: p.prov ?? NONE }); } finally { stopKeeping(); }
     // WHY the session ends BEFORE the hold is let go, and not only when the control log arrives: the old session must be gone the moment the target says yes, whatever the window does next (a closed popup, a failed open).
     if (taken.ok && !check) { try { await this.#o.onMoved?.(chat, target); } catch { this.#o.log?.('move-end-failed'); /* benign: the control-log path ends the session too, and its note survives a kill */ } }
     this.letGo(chat, p.held);
@@ -212,17 +217,17 @@ export class ChatMover {
     else void this.askRole(held.device, chat, 'release', false, { tries: 1, waitMs: 2000, ref: held.owner });
   }
   /** Renew `held` every few seconds until the returned function is called. */
-  private keepAlive(chat: string, held: MoveHold | null): () => void {
+  private keepAlive(chat: string, held: MoveHold | null, onRefused: (reason: MoveRefusal) => void): () => void {
     if (!held) return () => undefined;
     let t: { cancel(): void } | null = null; let stopped = false;
-    const tick = (): void => { if (stopped) return; this.renew(chat, held); t = this.#o.setTimeout(tick, HOLD_RENEW_MS); };
+    const tick = (): void => { if (stopped) return; void this.renew(chat, held).then((r) => { if (r && !r.ok && (r.reason === 'reply-running' || r.reason === 'message-waiting')) { stopped = true; t?.cancel(); onRefused(r.reason); } }); t = this.#o.setTimeout(tick, HOLD_RENEW_MS); };
     t = this.#o.setTimeout(tick, HOLD_RENEW_MS);
     return () => { stopped = true; t?.cancel(); };
   }
-  private renew(chat: string, held: MoveHold | null): void {
-    if (!held) return;
-    if (held.device === 'here') this.holdSends(chat, HOLD_MS, held.to, held.owner);
-    else void this.askRole(held.device, chat, 'hold', false, { tries: 1, waitMs: 2000, id: held.owner });
+  private async renew(chat: string, held: MoveHold | null): Promise<MoveOutcome | null> {
+    if (!held) return null;
+    if (held.device === 'here') { this.holdSends(chat, HOLD_MS, held.to, held.owner); return null; }
+    return this.askRole(held.device, chat, 'hold', false, { tries: 1, waitMs: 2000, id: held.owner });
   }
 
   // ---- new messages for a chat that is being moved are refused for a short time (a loud "moving" answer, the text stays in the box)
@@ -251,6 +256,7 @@ export class ChatMover {
     let sentOnce = false;
     const body = { id: reqId, chat, check, role, from: o.from ?? NONE, at, prov: o.prov ?? NONE, ref: o.ref ?? NONE };
     for (let i = 0; i < tries; i++) {
+      if (o.abort?.reason) return { ok: false, reason: o.abort.reason, notes: [] };
       const answer = this.listen(reqId, waitMs);
       const sent = this.#o.link.sendLive({ group: GROUP_MOVE, kind: KIND_MOVE_ASK, body, to: Buffer.from(target, 'hex') });
       if (!sent) { this.#waiting.delete(reqId); if (!sentOnce) return { ok: false, reason: 'offline', notes: [] }; continue; }
