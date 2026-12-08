@@ -142,7 +142,7 @@ describe('F2b: two conflicting batches that reach the writer back to back start 
 
 describe('F2c: a step the ceiling gave up on cannot let a second conflicting batch start a second move', () => {
   it('two conflicting batches whose first step outlived the step ceiling start one move of the chat, not two', async () => {
-    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, stepLimitMs: 30 }); const world = w; const V = wireId('r4-f2e');
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r4-f2e');
     await world.create('A', V); await world.settle();
     const { SignedHeads } = await import('../../src/main/mesh/replicator/signed-heads'); const { realFs } = await import('../../src/main/mesh/store/fsio');
     await down(world, 'B'); const dev = await world.restart('B', { graceful: false, start: false });
@@ -151,6 +151,10 @@ describe('F2c: a step the ceiling gave up on cannot let a second conflicting bat
     await new SignedHeads(realFs, nodePath.join(world.dirs.B, 'replicator')).add(V, { lines: 5, hash: ch, sig: signWith(world.ids.A, headMessage(V, 5, ch)), spanBytes: 100 });
     world.devs.B.carrier.setOnline(false); await dev.rep.start(); await world.elapse(8_000, 1_000, true);
     await world.append('A', V, lineSet(5, 'xx'));
+    // WHY the ceiling is made tiny only here, not when the world is built: the setup steps above (create, append) are ordinary steps, and on a busy machine they outlast a 30 ms ceiling and are refused as `store-call-blocked`
+    // before the test has begun (a full-suite run failed exactly so). Only the step held by the latch below may meet the tiny ceiling.
+    await world.devs.A.rep.idle(); // (no step of A is still running from the setup: a step that began under the normal ceiling would keep it even after the latch holds it)
+    world.setStepLimit(30);
     // WHY a latch on the chain-value read: the step that judges the first batch is held longer than the step ceiling (30 ms of real time), so the queue gives it up and starts judging the second batch while the first is
     // still running. Both then reach the conflict, whatever the speed of the machine; before the fix each of them asked for a move of its own.
     const store = world.devs.A.store; const realHash = store.hashAt.bind(store);
@@ -160,7 +164,7 @@ describe('F2c: a step the ceiling gave up on cannot let a second conflicting bat
     world.devs.B.carrier.setOnline(true);
     await send(); await send();
     await vi.waitFor(() => expect(world.devs.A.rep.counters()['store-call-blocked'] ?? 0).toBeGreaterThanOrEqual(2), { timeout: 60_000, interval: 10 }); // both steps were given up while held
-    release(); store.hashAt = realHash;
+    release(); store.hashAt = realHash; world.setStepLimit(undefined); // (every later step gets the normal ceiling again)
     await world.elapse(200_000, 10_000, true);
     expect(held).toBeGreaterThanOrEqual(2);
     expect(world.devs.A.rep.counters()['writer-self-fork'], `counters ${JSON.stringify(world.devs.A.rep.counters())}`).toBe(1);
