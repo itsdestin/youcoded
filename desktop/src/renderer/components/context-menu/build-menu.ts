@@ -9,6 +9,7 @@ import type { MenuIconName } from './menu-icons';
 // event needed (unlike "Ask about this", which must reach InputBar, a
 // component this module has no other handle on).
 import { addComment as addDocComment } from '../../state/doc-comments-store';
+import { isWatchedChat } from '../../state/watch-state';
 // Round 2: "Ask about this" builds a ComposeRef pill (ported from
 // session/comments-mock-c) instead of a {quote, sourceLabel} chip.
 import { genRefId, truncateQuote, type ComposeRef } from './compose-ref';
@@ -327,7 +328,9 @@ function filePillMenu(el: HTMLElement): MenuEntry[] {
   const abs = el.getAttribute('data-file-path') || '';
   const name = baseName(abs);
   const entries: MenuEntry[] = [];
-  if (getCapabilities().openInOs) {
+  // WHY only Copy for a chat another device runs: Open file / View in folder act on THIS device's copy of the path, which is a different file (or none). The main handlers refuse too (windowShowsWatchedChat).
+  const watched = isWatchedChat(el.closest('[data-chat-session-id]')?.getAttribute('data-chat-session-id'));
+  if (getCapabilities().openInOs && !watched) {
     entries.push(
       { type: 'item', id: 'open-file', label: 'Open file', icon: 'open', primary: true, run: () => shell()?.openPath(abs) },
       { type: 'item', id: 'reveal', label: 'View in folder', icon: 'folder', run: () => shell()?.showItemInFolder(abs) },

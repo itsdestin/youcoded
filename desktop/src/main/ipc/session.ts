@@ -245,6 +245,17 @@ export function meshMoveHold(sessionId: string): string | null {
   return chat ? (activeMeshUi()?.sendHeld(chat) ?? null) : null;
 }
 
+/**
+ * True when the window that asked is showing a chat ANOTHER device runs. WHY a main-side mechanism (Destin, watching deck W-13: "a chat another device runs must never read, or act on, this device's files"): the open-file and
+ * reveal-in-folder handlers receive only a path, and a path in a watched chat names a file on the OTHER device; opening the same path here would open a different file that happens to share it. Every such handler asks this, so a
+ * surface nobody listed cannot slip past a list of screens.
+ */
+export function windowShowsWatchedChat(windowId: number | null | undefined): boolean {
+  if (windowId == null || !boundOps) return false;
+  const sid = boundOps.windowRegistry?.getSelectedSessionOf(windowId);
+  return !!sid && !!remoteChats()?.owns(sid);
+}
+
 /** The one sentence every refused entry says while a chat is being moved away (text, where there is some, stays where the person typed it). */
 export const movingWords = (to: string): string => `Moving this chat to ${to}. Try again in a moment.`;
 

@@ -11,6 +11,7 @@ import { clipboard, dialog, nativeImage, shell, type BrowserWindow } from 'elect
 import { safeOpenExternal, openPathSafely } from '../safe-open';
 import { IPC } from '../../shared/backend-contract';
 import { runPictureAction } from '../picture-actions';
+import { windowShowsWatchedChat } from './session';
 import { privateTempDirOrFresh } from '../private-temp-dir';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
@@ -134,7 +135,8 @@ export const shellChannels: MainChannelDef[] = [
   // Reveal a local file in the OS file manager (the artifact panel's "Reveal in folder"). No-op for empty / non-string paths.
   defineChannel({
     name: IPC.SHOW_ITEM_IN_FOLDER, kind: 'handle', desktopOnly: true,
-    handler: async ({ filePath }) => { if (typeof filePath === 'string' && filePath.length > 0) shell.showItemInFolder(filePath); },
+    // (a window showing a chat another device runs reveals nothing here: its paths name files on that device)
+    handler: async ({ filePath }, ctx) => { if (windowShowsWatchedChat(ctx.windowId)) return; if (typeof filePath === 'string' && filePath.length > 0) shell.showItemInFolder(filePath); },
   }),
 
   // Copy or save a picture from a chat (card #143 a). desktopOnly: it uses the computer's clipboard and save window.
@@ -148,6 +150,6 @@ export const shellChannels: MainChannelDef[] = [
   // run — one click on a file chip must never start a program. Same '' result, so no error appears.
   defineChannel({
     name: IPC.OPEN_PATH, kind: 'handle', desktopOnly: true,
-    handler: async ({ filePath }) => (typeof filePath !== 'string' || filePath.length === 0 ? 'no path' : openPathSafely(filePath)),
+    handler: async ({ filePath }, ctx) => (windowShowsWatchedChat(ctx.windowId) ? 'That file is on another device.' : typeof filePath !== 'string' || filePath.length === 0 ? 'no path' : openPathSafely(filePath)),
   }),
 ];

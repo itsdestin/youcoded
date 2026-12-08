@@ -308,6 +308,9 @@ export class WindowRegistry extends EventEmitter {
     else this.selected.delete(windowId);
   }
 
+  /** The session a main window reports as the one it shows (null: none reported). */
+  getSelectedSessionOf(windowId: number): string | null { return this.selected.get(windowId) ?? null; }
+
   noteFocused(windowId: number): void {
     if (this.windows.get(windowId)?.kind === 'main') this.lastFocusedMain = windowId;
   }
