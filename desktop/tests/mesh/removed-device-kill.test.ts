@@ -77,16 +77,19 @@ async function scenario(killAt: number | null): Promise<{ ops: number; killed: b
 }
 
 describe('a kill at every file operation of leaving a set after removal', () => {
-  // The operations that leaving MUST do, by kind and file (names only). Anything else seen in a run is reported in the failure text and still killed at.
+  // The operations that leaving MUST do, by kind and file (names only). Any OTHER operation seen in any run fails the test and prints the ordered list: a write into the folder that leaving does not account for is the fault this test exists to catch.
+  const extras = (list: string[]): string[] => list.filter((o) => !REQUIRED.some((r) => r.test(o)));
   const REQUIRED = [/^open:old-identity\.json\.tmp\./, /^rename:old-identity\.json$/, /^open:keys\.bin\.tmp\./, /^rename:keys\.bin$/, /^rename:roster\.log$/, /^rm:link-state\.bin$/, /^rm:relay-sync\.json$/, /^rm:removal\.json$/, /^rm:reissue-removals\.json$/, /^rm:moves\.json$/, /^rm:base-set-id$/];
   it('every operation (observed, then each one killed in turn): one state after the restart, and it can be paired again', async () => {
     const cal = await scenario(null); const total = cal.ops;
-    // WHY the count is no longer pinned to 11 (it was 12 once in a full run, and 11 in 30 re-runs alone): the set of operations that leaving must do is pinned by name instead, and the sweep kills at every operation
+    // WHY the operations are pinned by name instead of a count (it was 12 once in a full run, and 11 in 30 re-runs alone): an unexpected operation now fails with the ordered list, so the next time it names the extra one. The sweep kills at every operation
     // that the calibration run actually saw. A run that does fewer operations than the kill point is only accepted when it still did every required one (it ended before the kill point, nothing more).
     for (const need of REQUIRED) expect(cal.list.some((o) => need.test(o)), `required operation ${need} missing; seen: ${cal.list.join(' | ')}`).toBe(true);
+    expect(extras(cal.list), `operations leaving does not account for; seen in order: ${cal.list.join(' | ')}`).toEqual([]);
     await W.close(); vi.restoreAllMocks();
     for (let k = 1; k <= total; k++) {
       const r = await scenario(k);
+      expect(extras(r.list), `kill point ${k}: operations leaving does not account for; seen in order: ${r.list.join(' | ')}`).toEqual([]);
       if (!r.killed) {
         for (const need of REQUIRED) expect(r.list.some((o) => need.test(o)), `the run for kill point ${k} ended early (${r.ops} operations) without ${need}; seen: ${r.list.join(' | ')}`).toBe(true);
         expect(r.ops, `kill point ${k} was not reached; seen: ${r.list.join(' | ')}`).toBeLessThan(k);
