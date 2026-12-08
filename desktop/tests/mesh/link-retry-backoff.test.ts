@@ -1,5 +1,5 @@
 // A carrier that keeps failing must be retried with growing waits and ONE timer, not several times a second forever.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { generateIdentity, setIdFor } from '../../src/main/mesh/crypto/identity';
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
 import { MemoryCarrier, MemoryHub } from '../../src/main/mesh/carrier-memory';
@@ -25,10 +25,10 @@ describe('link: retrying a failing carrier', () => {
     });
     await link.start(['g']);
     const sent = link.sendDurable({ group: 'g', kind: 'note', body: noteBody('x') });
-    for (let i = 0; i < 4; i++) { await new Promise((r) => setTimeout(r, 20)); const t = timers.splice(0); t.forEach((f) => f()); }
+    for (let i = 0; i < 4; i++) { await vi.waitFor(() => expect(timers.length).toBeGreaterThan(0)); timers.splice(0).forEach((f) => f()); }
     // extra pokes while a retry is already waiting must not stack timers
     void link.sendDurable({ group: 'g', kind: 'note', body: noteBody('y') }).catch(() => undefined);
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.waitFor(() => expect(timers.length).toBe(1)); // the pokes added no second retry timer
     const retryWaits = waits.filter((w) => w >= 2000);
     expect(retryWaits.slice(0, 4)).toEqual([2000, 4000, 8000, 16000]);
     expect(Math.max(...retryWaits)).toBeLessThanOrEqual(60_000);
