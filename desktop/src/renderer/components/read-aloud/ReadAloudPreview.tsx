@@ -1,7 +1,7 @@
 // Read aloud, practice preview (card #267). WHY this file exists before the feature does: Destin could not
 // picture the ways of showing a message being read ("confused about the controls, i think i need to see this"),
 // and design pictures must come from the real app (deck rule, 2026-11-23). So the design is drawn INSIDE the real
-// chat, switched on only by the workbench's `?readAloud=edge|foot` (workbench-mode.ts). Outside the workbench and the
+// chat, switched on only by the workbench's `?readAloud=chip-accent|chip-reply` (workbench-mode.ts). Outside the workbench and the
 // photo-only build the switch is null, nothing here mounts, and no message carries a Read aloud item. Nothing
 // speaks: playing is a timer. He picked the outline (2026-12-02; the box under the message and the floating strip
 // were dropped); once its final look is approved this becomes the real component and the practice store goes.
@@ -62,49 +62,44 @@ const PauseGlyph = ({ size }: { size: number }) => <G size={size}><path d="M8 5v
 const PlayGlyph = ({ size }: { size: number }) => <G size={size}><path d="M7 5v14l11-7z" /></G>;
 const StopGlyph = ({ size }: { size: number }) => <G size={size}><rect x="6" y="6" width="12" height="12" rx="2" /></G>;
 
-/** The pill's round buttons: PanelIconButton is 28px, taller than the whole pill. */
-function PillButton({ title, onClick, children }: { title: string; onClick: () => void; children: React.ReactNode }) {
+/** The chip's round buttons: PanelIconButton is 28px, taller than the whole chip. */
+function ChipButton({ title, onClick, tone, children }: { title: string; onClick: () => void; tone: string; children: React.ReactNode }) {
   return (
     <Tooltip text={title}>
-      <button type="button" aria-label={title} onClick={onClick} className="inline-flex h-5 w-5 items-center justify-center rounded-full text-fg-dim hover:text-fg hover:bg-well">{children}</button>
+      <button type="button" aria-label={title} onClick={onClick} className={`inline-flex h-5 w-5 items-center justify-center rounded-full ${tone}`}>{children}</button>
     </Tooltip>
   );
 }
 
-// Two placements of the Reading pill on the outlined reply, drawn side by side because four rounds of describing
-// one in words missed (Destin, 2026-12-03: "positioning and border blending need a lot of work ... looks super out
-// of place"). Each joins the outline differently:
-//   edge   — sits ACROSS the top outline like a label on a box: the yellow line runs into the pill's sides. Pokes
-//            ~10px above the reply, so it can touch a reply right above it (they sit 4px apart).
-// (A third, "corner" — the pill filling the reply's top-right corner — was dropped before he saw it: the bubble's
-// corner curve is 30px, taller than the pill, so the pill can't follow it without being as tall as the one he
-// called too big.)
-//   foot   — no border of its own: the words and buttons on a line added at the reply's foot; the outline is the frame.
-const PLACE: Record<ReadAloudVariant, { box: string; style?: React.CSSProperties }> = {
-  edge: { box: 'right-5 h-5 rounded-full border-2 border-accent bg-inset', style: { top: '-11px' } },
-  foot: { box: 'left-4 h-6', style: { bottom: '0.5rem' } },
+// The Reading chip sits ACROSS the reply's top outline, like a label on a box: the yellow line runs into its sides
+// (Destin, 2026-12-08: "i want a chip/bubble like in a, but we need to fix the styling ... better blends into
+// message bubble/border"). Two ways of making it part of the reply, side by side:
+//   chip-accent — filled with the outline's own yellow, so the chip reads as a knot in the outline.
+//   chip-reply  — the reply's own surface, glass included, with the yellow outline around it.
+// WHY the chip is drawn BESIDE the bubble (ReadAloudChipHost), not inside it: on wallpaper themes the theme engine
+// strips the blur from any .bg-inset inside a reply (a nested blur is wasted work), so the earlier chip showed the
+// wallpaper sharp through a tint while the reply around it showed it blurred — the "out of place" look. Outside the
+// bubble it takes the very same glass rule the reply does.
+const CHIP: Record<ReadAloudVariant, { box: string; glyph: string; button: string }> = {
+  'chip-accent': { box: 'bg-accent text-on-accent', glyph: '', button: 'hover:bg-on-accent/20' },
+  'chip-reply': { box: 'bg-inset text-fg-2', glyph: 'text-accent', button: 'text-fg-dim hover:text-fg hover:bg-well' },
 };
 
-/** Mounted inside every reply bubble while the switch is on; draws only on the one being read (the bubble draws
- *  the outline itself, from `useIsReading`, and makes room where the placement needs it). */
-export function ReadAloudInBubble({ bubbleKey }: { bubbleKey: string }) {
+/** The chip, for the reply being read. 24px tall, set LOW on the outline (Destin, 2026-12-03: "offset down a bit"):
+ *  the line runs through its upper third (-8px), so it pokes 8px above the reply — clear of a message in the next
+ *  turn (~10px away), though two replies back to back (4px apart) still touch. Centred, it touched in Midnight. */
+export function ReadAloudChip({ bubbleKey }: { bubbleKey: string }) {
   const r = useReading();
   if (!r || r.key !== bubbleKey || !READ_ALOUD_VARIANT) return null;
-  const p = PLACE[READ_ALOUD_VARIANT];
+  const c = CHIP[READ_ALOUD_VARIANT];
   return (
-    <div style={p.style} className={`absolute flex items-center gap-1 pl-2.5 pr-1 text-xs leading-none text-fg-2 select-none ${p.box}`}>
-      <span className="inline-flex text-accent"><SpeakGlyph size={12} /></span>
-      <span className="mr-0.5">Reading</span>
-      <PillButton title={r.playing ? 'Pause' : 'Play'} onClick={readAloud.toggle}>{r.playing ? <PauseGlyph size={12} /> : <PlayGlyph size={12} />}</PillButton>
-      <PillButton title="Stop" onClick={readAloud.stop}><StopGlyph size={12} /></PillButton>
+    <div style={{ top: '-8px' }} className={`absolute right-5 flex h-6 items-center gap-1 rounded-full border-2 border-accent pl-3 pr-1 text-xs leading-none select-none ${c.box}`}>
+      <span className={`inline-flex ${c.glyph}`}><SpeakGlyph size={12} /></span>
+      <span className="mr-1">Reading</span>
+      <ChipButton tone={c.button} title={r.playing ? 'Pause' : 'Play'} onClick={readAloud.toggle}>{r.playing ? <PauseGlyph size={12} /> : <PlayGlyph size={12} />}</ChipButton>
+      <ChipButton tone={c.button} title="Stop" onClick={readAloud.stop}><StopGlyph size={12} /></ChipButton>
     </div>
   );
-}
-
-/** Where the reading reply makes room for the pill (none for edge, which sits on the outline itself). */
-export function readingRoom(): React.CSSProperties | undefined {
-  if (READ_ALOUD_VARIANT === 'foot') return { paddingBottom: '2.5rem' };
-  return undefined;
 }
 
 /** True while this bubble is being read — the bubble rings itself in the accent colour. */
@@ -113,7 +108,7 @@ export function useIsReading(bubbleKey: string): boolean {
   return !!r && r.key === bubbleKey;
 }
 
-/** The photo: `?readAloud=edge|foot&readAloudDemo=1` starts the newest long reply part-way through, frozen, so the
+/** The photo: `?readAloud=chip-accent|chip-reply&readAloudDemo=1` starts the newest long reply part-way through, frozen, so the
  *  picture shows a reading in progress. Without it nothing reads until you choose Read aloud. Mounted only when the
  *  switch is on. */
 export function ReadAloudDemo() {

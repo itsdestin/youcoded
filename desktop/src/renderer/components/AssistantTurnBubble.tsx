@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { READ_ALOUD_VARIANT, ReadAloudInBubble, useIsReading, readingRoom } from './read-aloud/ReadAloudPreview';
+import { READ_ALOUD_VARIANT, ReadAloudChip, useIsReading } from './read-aloud/ReadAloudPreview';
 import { AssistantTurn, abnormalStopReason } from '../state/chat-types';
 import { ToolCallState, ToolGroupState, SessionProvider } from '../../shared/types';
 import { assistantName } from '../utils/assistant-name';
@@ -798,22 +798,21 @@ function ToolGroupInline({
 
 /** The bubble's own box. Outside the read-aloud practice designs (READ_ALOUD_VARIANT null: every real build) it is
  *  exactly the plain div it replaced. With it on, a bubble with text carries data-read-key (the menu's Read aloud
- *  finds it by that), and while it reads it is ringed in the accent colour and carries the Reading pill. */
+ *  finds it by that), and while it reads it is ringed in the accent colour and carries the Reading chip. */
 function ReadAloudShell({ bubbleKey, readable, className, children }: { bubbleKey: string; readable: boolean; className: string; children: React.ReactNode }) {
   if (!READ_ALOUD_VARIANT || !readable) return <div className={className}>{children}</div>;
   return <ReadAloudShellOn bubbleKey={bubbleKey} className={className}>{children}</ReadAloudShellOn>;
 }
 function ReadAloudShellOn({ bubbleKey, className, children }: { bubbleKey: string; className: string; children: React.ReactNode }) {
   const reading = useIsReading(bubbleKey);
-  const ring = reading ? ' relative ring-2 ring-accent' : ' relative';
-  // While it reads, the reply makes room where the pill's placement needs it, so the pill never sits on its text.
-  // WHY inline, not a pt-/pb- class: the "pill" bubble style sets padding in globals.css with a stronger selector,
-  // which beat the class in Devil's Garden (the pill sat on the text in its photo, 2026-12-03).
-  const room = reading ? readingRoom() : undefined;
+  // WHY a wrapper: the Reading chip is drawn beside the bubble, not inside it, so it takes the bubble's own glass on
+  // wallpaper themes (see ReadAloudChip). The wrapper takes over the 85% width cap so the bubble sizes as before.
   return (
-    <div className={className + ring} style={room} data-read-key={bubbleKey}>
-      {children}
-      <ReadAloudInBubble bubbleKey={bubbleKey} />
+    <div className="relative flex min-w-0 max-w-[85%]">
+      <div className={className.replace('max-w-[85%]', 'max-w-full') + (reading ? ' ring-2 ring-accent' : '')} data-read-key={bubbleKey}>
+        {children}
+      </div>
+      <ReadAloudChip bubbleKey={bubbleKey} />
     </div>
   );
 }
