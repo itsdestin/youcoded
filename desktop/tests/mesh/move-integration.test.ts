@@ -93,8 +93,9 @@ describe('a window watching a chat that moves to another device', () => {
     const sent: Array<{ channel: string; args: unknown[] }> = [];
     const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel, args) => { sent.push({ channel, args }); }, isLocalSession: () => false, defaultWindowId: () => 7, reopen, repointTries: 3, repointWaitMs: 1 });
     bindRemoteChats(rc);
-    const showing = rc.show(watcher.watching.client.watch(host.hex, 'chat-1'), {}); await settle(); await showing;
-    return { host, rc, sent };
+    const proxy = watcher.watching.client.watch(host.hex, 'chat-1');
+    const showing = rc.show(proxy, {}); await settle(); await showing;
+    return { host, rc, sent, proxy };
   }
   it('is shown the chat again where it runs now; the old entry closes only after the new one opened', async () => {
     const order: string[] = [];
@@ -124,5 +125,23 @@ describe('a window watching a chat that moves to another device', () => {
     expect(x.rc.stateOf('host-session-1')?.status).toMatchObject({ contextPercent: 41 });
     x.host.watching.router.chatMoved('chat-1'); await settle();
     expect(x.rc.stateOf('host-session-1')).toBeNull();
+  });
+  it('is shown the chat again when the device running it comes back with the chat as a NEW conversation (the old id is dead)', async () => {
+    const order: string[] = [];
+    const x = await world(async (version, windowId) => { order.push(`reopen ${version} in ${windowId}`); return { ok: true }; });
+    // the device restarted and resumed the chat: it now names a different session id in its fill
+    const baseOpen = x.host.chat.open.bind(x.host.chat);
+    x.host.chat.open = async (v: string) => { const o = await baseOpen(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: 'host-session-2' } }; };
+    x.proxy.ask(); await settle(); await settle();
+        expect(order).toEqual(['reopen chat-1 in 7']);
+    expect(x.rc.owns('host-session-1')).toBe(false);
+  });
+  it('the first fill after the device comes back is shown to the window (it is not swallowed as "the first fill"), with no reopen', async () => {
+    const order: string[] = [];
+    const x = await world(async (version) => { order.push(version); return { ok: true }; });
+    x.proxy.ask(); await settle(); await settle();
+    expect(order).toEqual([]);
+    expect(x.rc.owns('host-session-1')).toBe(true);
+    expect(x.sent.some((m) => m.channel === IPC.SESSION_REFILL)).toBe(true);
   });
 });

@@ -153,7 +153,7 @@ export class RemoteChats {
       id: sessionId, name: o.name ?? 'Chat on another device', cwd: o.cwd ?? '', permissionMode: 'normal' as SessionInfo['permissionMode'], skipPermissions: false,
       status: 'active', createdAt: Date.now(), provider: o.provider ?? 'claude',
     };
-    const e: Entry = { proxy, sessionId, hostDevice: proxy.hostDevice, version: proxy.version, info, latest: filled.reply, since: [], windows: new Set([windowId]), filled: false, asks: new Set(), unconfirmed: new Map(), following: null, status: null, off: () => undefined };
+    const e: Entry = { proxy, sessionId, hostDevice: proxy.hostDevice, version: proxy.version, info, latest: filled.reply, since: [], windows: new Set([windowId]), filled: true, asks: new Set(), unconfirmed: new Map(), following: null, status: null, off: () => undefined };
     this.trackFill(e, filled.reply);
     // The listener that feeds the window from now on. Subscribed AFTER the first fill was captured above (the proxy hands out no push before its fill), in the same tick.
     e.off = proxy.subscribe({
@@ -454,7 +454,11 @@ if (r.state === 'sent') {
   private trackFill(e: Entry, r: Extract<OpenReply, { ok: true }>): void { e.asks.clear(); for (const p of r.before) this.trackAsk(e, p); for (const p of r.after) this.trackAsk(e, p); }
 
   private onRefill(e: Entry, reply: Extract<OpenReply, { ok: true }>): void {
-    if (!e.filled) { e.filled = true; return; }            // the first fill was captured by show()
+    // WHY no "first fill" swallow any more (Mesh test rig): the entry used to skip the FIRST refill it heard, on the idea that it was the fill show() had already taken. show() takes its fill BEFORE this listener
+    // exists, so that first refill was really the host coming back; skipping it left the window without the lines it missed while the host was away. Every fill this listener hears is a refill.
+    // WHY (Mesh test rig, a watched chat did not come back after the device running it was restarted): the chat is running again there, but as a NEW conversation of that device with its own id, and every event it sends names
+    // that id. This entry is keyed by the old one, so the window dropped every line and sat on its old lines for good. Show the chat again where it runs now, exactly as when it moves to another device (repoint).
+    if (reply.hostSessionId && reply.hostSessionId !== e.sessionId) { void this.repoint(e); return; }
     e.latest = reply; e.since = [];
     this.trackFill(e, reply);
     // a refill (the host came back, or a gap was found): every window shows it again from the new fill, the way a window whose fill expired does
