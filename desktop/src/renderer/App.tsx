@@ -367,6 +367,13 @@ function AppInner() {
   // which over remote access waits behind a catch-up.
   const [startingSession, setStartingSession] = useState(false);
   const [startFailed, setStartFailed] = useState<string | null>(null);
+  // WHY (Destin, design deck 2026-12-03, D-3 "Install on Start"): a session on a Claude Code model, on a
+  // computer without Claude Code, used to look ready and then fail. Start now installs it first. He asked
+  // that the wait REPLACE the whole form ("i shouldn't see project folder/model/skip perms toggle while
+  // installing"), so it shares the Starting notice's place. `installFailed` words the failure as an
+  // install failure, not a session failure, so the message never names the wrong cause.
+  const [installingClaude, setInstallingClaude] = useState(false);
+  const [installFailed, setInstallFailed] = useState(false);
   const startArgsRef = useRef<unknown[] | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerSearchMode, setDrawerSearchMode] = useState(false);
@@ -2063,7 +2070,7 @@ function AppInner() {
       // Batch 2 (§3): a new host means a new place, decided when its session list arrives.
       placeDecidedRef.current = false;
       sessionEpochRef.current++;
-      setStartingSession(false); setStartFailed(null); startArgsRef.current = null;
+      setStartingSession(false); setStartFailed(null); setInstallingClaude(false); setInstallFailed(false); startArgsRef.current = null;
       // Back on this device's own runtime there is no computer's copy to describe; a strip
       // left saying "reconnecting" would never clear (T4 review, 3).
       if (mode === 'local') setConversationStatus(undefined);
@@ -2644,7 +2651,37 @@ function AppInner() {
     // The screen changes on the tap, not when the computer answers.
     setStartingSession(true);
     setStartFailed(null);
+    setInstallFailed(false);
     startArgsRef.current = [cwd, dangerous, sessionModel, provider, launchInNewWindow, binding, preset];
+    // Install on Start (D-3, see installingClaude above). Only a DEFINITE "not-installed" installs: an
+    // unanswered or unknown status counts as available everywhere else in the app (availability.ts), and
+    // a surprise download on a guess would be worse than the start failing with its own reason.
+    if (provider !== 'native') {
+      let missing = false;
+      try { missing = (await (window as any).claude?.claudeCode?.status?.({ refresh: true }))?.state === 'not-installed'; } catch { /* benign: a status that cannot be read counts as available, as everywhere else (availability.ts); the start below then reports its own failure */ }
+      if (epoch !== sessionEpochRef.current) return;
+      if (missing) {
+        // With a chat already open the welcome screen (and its notice) is not showing, so say it there too.
+        const inChat = sessionsRef.current.length > 0;
+        setInstallingClaude(true);
+        if (inChat) setToast({ message: 'Installing Claude Code, then starting your session. This can take a few minutes.', durationMs: 8000 });
+        let error: string | null = null;
+        try {
+          const r = await (window as any).claude?.claudeCode?.install?.();
+          // The installer's own sentence is shown as-is; with none, nothing is guessed (error-message-standards.md).
+          if (!r || r.success === false) error = r?.error ?? '';
+        } catch (e) { error = e instanceof Error ? e.message : ''; }
+        if (epoch !== sessionEpochRef.current) return;
+        setInstallingClaude(false);
+        if (error !== null) {
+          setStartingSession(false);
+          setInstallFailed(true);
+          setStartFailed(error);
+          if (inChat) setToast({ message: error ? `Couldn't install Claude Code: ${error}` : "Couldn't install Claude Code.", durationMs: 8000 });
+          return;
+        }
+      }
+    }
     let info: any;
     try {
       info = await (window.claude.session.create as any)(buildSessionCreateArgs({
@@ -3864,6 +3901,9 @@ function AppInner() {
                 has not received its first copy yet must not invite a new session. */}
             {remoteCatchingUp ? (
               <StatusStrip tone="busy" detail="Loading the newest messages…">Catching up with your computer…</StatusStrip>
+            ) : startingSession && installingClaude ? (
+              /* D-3: the form is hidden (the `hidden` class below keys on startingSession), so this is all there is to see. */
+              <StatusStrip tone="busy" detail="First time only. This can take a few minutes.">Installing Claude Code, then starting your session…</StatusStrip>
             ) : startingSession ? (
               /* The wait between the tap and the session existing. The Initializing screen
                  takes over the moment it does; on a phone this covers the round trip. */
@@ -3871,7 +3911,9 @@ function AppInner() {
             ) : startFailed !== null ? (
               <ErrorState
                 variant="inline"
-                message={startFailed ? `Couldn't start the session: ${startFailed}` : "Couldn't start the session."}
+                message={installFailed
+                  ? (startFailed ? `Couldn't install Claude Code: ${startFailed}` : "Couldn't install Claude Code.")
+                  : (startFailed ? `Couldn't start the session: ${startFailed}` : "Couldn't start the session.")}
                 onRetry={() => {
                   const args = startArgsRef.current;
                   setStartFailed(null);

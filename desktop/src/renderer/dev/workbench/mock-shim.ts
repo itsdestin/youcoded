@@ -1437,10 +1437,15 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     cancelSignIn: async () => { if (claudeSignInTimer) clearTimeout(claudeSignInTimer); claudeSignInTimer = null; return true; },
     // First-run local models (F-5): a short wait, then installed but signed out —
     // what a real install leaves behind before the Claude sign-in.
+    // `?ccInstall=wait` never finishes and `?ccInstall=fail` is refused: the two states of Install on Start
+    // (design deck 2026-12-03, D-3) that no real photo run could reach. The reply has the real channel's shape.
     install: async () => {
-      await new Promise((resolve) => setTimeout(resolve, 2500));
+      const pin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('ccInstall') : null;
+      if (pin === 'wait') await new Promise(() => {});
+      await new Promise((resolve) => setTimeout(resolve, pin === 'fail' ? 0 : 2500));
+      if (pin === 'fail') return { success: false, error: 'The download did not finish. Check your internet connection.' };
       claudeCodeStatus = { state: 'signed-out' };
-      return true;
+      return { success: true };
     },
   };
 

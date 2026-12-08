@@ -177,6 +177,11 @@ export const CHAT: readonly ScreenEntry[] = [
   { name: 'welcome/new-session#folders-small-window', tags: ['view', 'narrow'], scenario: 'empty', viewport: { width: 320, height: 380 }, open: ['youcoded'] },
   // A returning user: past conversations but none open, so Resume session shows beside New session.
   { name: 'welcome#returning', tags: ['view'], scenario: 'returning' },
+  // Install on Start (design deck 2026-12-03, D-3): a Claude Code model chosen on a computer without Claude Code.
+  // Start installs it first, and the wait (or the failure) takes the whole form's place.
+  { name: 'welcome#installing-claude-code', tags: ['view'], scenario: 'empty', mark: 'welcome', params: { claudeCode: 'not-installed', ccInstall: 'wait' }, open: ['Start session'] },
+  { name: 'welcome#install-claude-code-failed', tags: ['view'], scenario: 'empty', mark: 'welcome', params: { claudeCode: 'not-installed', ccInstall: 'fail' }, open: ['Start session'] },
+  { name: 'welcome#installing-claude-code-phone', tags: ['view', 'narrow'], scenario: 'empty', mark: 'welcome', viewport: { width: 390, height: 844 }, params: { claudeCode: 'not-installed', ccInstall: 'wait' }, open: ['Start session'] },
   { name: 'welcome/new-session', tags: ['view'], scenario: 'empty', sameAs: { name: 'welcome', why: 'a first-ever launch opens the form already' } },
   { name: 'projects', tags: ['view', 'projects'] },
   { name: 'marketplace', tags: ['view', 'marketplace'] },
