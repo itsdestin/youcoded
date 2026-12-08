@@ -29,9 +29,9 @@ describe.skipIf(!existsSync(electronBin))('mesh code inside the Electron runtime
     const failed = Object.entries(probe.steps).filter(([, v]) => typeof v === 'string' && v.startsWith('FAILED'));
     expect(failed).toEqual([]);
   });
-  it('seals a frame to the same bytes the built-in cipher makes in plain Node', () => {
-    const c = createCipheriv('chacha20-poly1305', Buffer.alloc(32, 7), Buffer.alloc(12, 3), { authTagLength: 16 });
-    c.setAAD(Buffer.from('aad'), { plaintextLength: 10 });
+  it('seals a frame to the same bytes AES-256-GCM makes in plain Node', () => {
+    const c = createCipheriv('aes-256-gcm', Buffer.alloc(32, 7), Buffer.alloc(12, 3), { authTagLength: 16 });
+    c.setAAD(Buffer.from('aad'));
     const want = Buffer.concat([c.update(Buffer.from('frame body')), c.final(), c.getAuthTag()]).toString('hex');
     expect(probe.steps.aead).toBe(want);
   });
