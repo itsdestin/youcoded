@@ -134,8 +134,37 @@ export class JoinFlow {
   resumePrepared(): Promise<void> {
     return this.serial(async () => {
       if ((await this.#sw.state()) !== 'prepared') return;
-      await this.deliverAndCommit();
+      try { await this.deliverAndCommit(); }
+      catch (e) { if (e instanceof JoinRefused) throw e; this.armFollowRetry(e); throw e; }
     });
+  }
+  // WHY a companion retries by itself (a kill is finished by the restart, a FAILURE has no restart): a follow that fails after the merge was prepared leaves a "prepared" folder that maybeMove skips and a
+  // service that is already stopped, so nothing would ever run again (the joiner has its own 3-second retry; this is the companion's). Each try first does what a restart does: finish a committed switch,
+  // remove an unfinished preparation, resume a prepared one, go live on new keys the service has not yet picked up, and otherwise look at the move again.
+  #followRetry = false;
+  private armFollowRetry(cause: unknown): void {
+    reportFailure({ what: 'follow a device set that was joined to another (it is tried again in a few seconds)', cause, where: 'mesh.join' });
+    if (this.#followRetry) return;
+    this.#followRetry = true;
+    this.h.later(() => {
+      this.#followRetry = false;
+      void this.serial(() => this.recoverFollow()).then((merged) => (merged ? undefined : this.maybeMove().then(() => undefined))).catch((e) => this.armFollowRetry(e));
+    }, 3000);
+  }
+  private async recoverFollow(): Promise<boolean> {
+    const st = await this.#sw.state();
+    if (st === 'prepared') { await this.deliverAndCommit(); return true; }
+    if (st === 'committed') await this.#sw.finish();
+    else if (st === 'partial') await this.#sw.discard();
+    // the keys on disk are the new set's but the running service still holds the old: only the going live is left
+    const onDisk = (await this.h.keys.load())?.setId ?? null;
+    const live = this.h.setId();
+    if (onDisk && live && !onDisk.equals(live)) { await this.h.restartLive(); this.lastResult = 'merged'; return true; }
+    return false;
+  }
+  private async followOrRetry(w: MoveWelcome): Promise<boolean> {
+    try { return await this.follow(w); }
+    catch (e) { if (e instanceof JoinRefused) throw e; this.armFollowRetry(e); throw e; }
   }
   /** The `moved` entry signed at preparation (kept in the prepared folder), and whether the old log already holds it. */
   private async movedEntry(): Promise<{ entry: SignedEntry | null; fresh: boolean }> {
@@ -252,7 +281,7 @@ export class JoinFlow {
         const acc = moves.accepted.find((a) => a.from === toHex(e.device));
         if (!acc) continue;
         const w = readWelcome({ entry: e, me, accepted: acc });
-        if (w) return this.follow(w);
+        if (w) return this.followOrRetry(w);
       }
       // 2. an invitation
       const now = this.h.now();

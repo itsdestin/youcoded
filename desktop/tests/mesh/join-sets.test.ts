@@ -228,7 +228,13 @@ describe('a kill at every durable step', () => {
         // after every kill the device is in ONE set, and the sets' other members agree: it either completes the merge by itself, or (a kill before the merge was decided) merges when told again
         const preparedBefore = SWITCH_STEPS.indexOf(step) >= SWITCH_STEPS.indexOf('next-keys-written');
         if (preparedBefore || who === 'companion') {
-          await until(async () => (await W.setIdOf(victim)) === aSet, `${victim} merged after the restart`, 60_000);
+          try { await until(async () => (await W.setIdOf(victim)) === aSet, `${victim} merged after the restart`, 60_000); }
+          catch (e) {
+            // WHY the failure carries the evidence: what the restarted device holds on disk and what it logged says which retry never came (diagnostic only)
+            const d = W.devs.get(victim)!.dir; const ls = (x: string): string => { try { return fs.readdirSync(x).join(','); } catch { return '-'; } };
+            let moves = '-'; try { moves = fs.readFileSync(path.join(d, 'mesh', 'moves.json'), 'utf8'); } catch { /* diagnostic only */ }
+            throw new Error(`${(e as Error).message}\nDIAG dir=${ls(path.join(d, 'mesh'))} next=${ls(path.join(d, 'mesh', 'next'))} moves=${moves} kinds=${W.get(victim).status().rosterIds.length}\nLOG\n${W.logs.filter((l) => l.startsWith(`${victim} `)).slice(-40).join('\n')}`);
+          }
           await W.settle(['A', 'B', 'C'], 60_000);
           await sameRoster(W, ['A', 'B', 'C']);
           await W.note(victim, 'after the kill'); await W.allHeard(['A', 'B', 'C'], { [victim]: 'after the kill' }, 60_000);
@@ -242,6 +248,27 @@ describe('a kill at every durable step', () => {
         }
       }, 240_000);
     }
+  }
+});
+
+// ---------------------------------------------------------------- a failure that is NOT a kill: nobody restarts the device, so the retry must come from the device itself
+describe('a companion whose own follow fails once, without a restart', () => {
+  for (const step of ['next-roster-written', 'next-keys-written', 'keys-committed', 'roster-in-place'] as const) {
+    it(`still ends merged by itself when one attempt fails at "${step}" (the device is not restarted)`, async () => {
+      W = await new JoinWorld().init();
+      let failed = false;
+      // WHY it fails ONCE and then lets the device alone: a failed disk write is not a kill, so no restart comes to finish the job; the device has to try again by itself
+      const failOnce = (s: SwitchStep): void => { if (!failed && s === step) { failed = true; throw new Error(`injected failure at ${s}`); } };
+      await W.boot('A'); await W.makeSet('A');
+      await W.boot('B'); await W.boot('C', { joinCrash: failOnce });
+      await W.makeSet('B', 'C');
+      const aSet = await W.setIdOf('A');
+      await W.pair('A', 'B', { waitDone: false });
+      await until(() => failed, `the failure point ${step} was reached`, 40_000);
+      await until(async () => (await W.setIdOf('C')) === aSet, `C merged although one attempt failed at ${step}`, 60_000);
+      await W.settle(['A', 'B', 'C'], 60_000);
+      await sameRoster(W, ['A', 'B', 'C']);
+    }, 240_000);
   }
 });
 

@@ -3,6 +3,7 @@
 // This is the replicator test world (replicator-world.ts) one level up: there the replicator is built by hand; here `MeshService` builds it, exactly as the app does.
 // Synthetic data only; temp folders only.
 import fs from 'node:fs';
+import { createHook } from 'node:async_hooks';
 import path from 'node:path';
 import { insecureTestSealer } from '../../src/main/mesh/keystore';
 import { MeshService } from '../../src/main/mesh/service';
@@ -40,7 +41,22 @@ export interface SDev { name: string; dir: string; home: string; claudeDir: stri
 
 const turn = (): Promise<void> => new Promise((r) => setImmediate(r));
 
+// WHY file-system work is counted here: process.getActiveResourcesInfo() does NOT list file-system requests at all (measured: a chain of 40 awaited fs.promises calls was
+// still running after quiet() returned in 291 of 300 trials), so a step could be declared quiet while the service was still writing the previous step's files and the
+// virtual clock then moved on over it (a timer armed thousands of virtual ms late). The async hook counts every file-system request from its start until it completes.
+// Enabled once per test file on first use (each test file has its own module copy); it only observes.
+const fsInFlight = new Set<number>();
+let fsHook: ReturnType<typeof createHook> | null = null;
+function countFileSystemWork(): void {
+  if (fsHook) return;
+  fsHook = createHook({
+    init(id, type) { if (type.startsWith('FSREQ') || type === 'FILEHANDLECLOSEREQ') fsInFlight.add(id); },
+    destroy(id) { fsInFlight.delete(id); },
+  }).enable();
+}
+
 export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: boolean; headsEveryMs?: number; /** the same-wifi direct path over real loopback sockets (test fence: env flag) */ direct?: boolean; /** project files over the mesh (test fence: env flag) */ files?: boolean; /** real time and real timers (a test of the folder watcher); the virtual helpers are not used */ real?: boolean; /** devices that run as a super-host (the `keeper` option) */ keepers?: string[]; /** every device speaks the keeper path (offers over the relay's live lane) */ keeperPath?: boolean; /** how often the storage policy sweeps by itself (default: the service's 6 hours) */ sweepEveryMs?: number } = {}) {
+  countFileSystemWork();
   const hub = new MemoryHub();
   const clock = new Virtual();
   const devs: Record<string, SDev> = {};
@@ -74,7 +90,7 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
     return d;
   }
 
-  const pending = (): number => process.getActiveResourcesInfo().filter((k) => !/Wrap$/.test(k) && k !== 'CloseReq' && k !== 'Timeout').length + hub.inflight;
+  const pending = (): number => process.getActiveResourcesInfo().filter((k) => !/Wrap$/.test(k) && k !== 'CloseReq' && k !== 'Timeout').length + fsInFlight.size + hub.inflight;
   /** Wait (real time) until no file-system request or live frame is in flight on two looks, so a virtual step is never taken over work that has not run. */
   async function quiet(maxMs = 60_000): Promise<void> {
     const t0 = performance.now(); let calm = 0;
