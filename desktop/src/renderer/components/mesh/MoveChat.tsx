@@ -7,6 +7,7 @@
 //
 // AFTER A MOVE: the other device now owns the chat. This window ends its own copy (a chat that ran here), opens the chat the way any chat on another device is opened (mesh:open-chat),
 // and closes the old watched copy (a chat that ran on a third device). A failure is the standard error with Try again, named through `failureWords`.
+import { reportFailure } from '../../utils/report-failure';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Dialog, FieldError, OneJobCard, OneJobText } from '../ui';
 import { BugReportPopup } from '../development/BugReportPopup';
@@ -46,6 +47,45 @@ function useRunningFacts(sessionId: string): { replyRunning: boolean; messageWai
   const commandsRunning = useSyncExternalStore(sub, () => backgroundCommandList(store.getSession(sessionId)).filter((c) => c.status === 'running' && !c.ownerHelper && !c.viewOnly).length);
   const messageWaiting = useSyncExternalStore(sub, () => store.getSession(sessionId).queuedMessages.length > 0);
   return { replyRunning, messageWaiting, commandsRunning, helpersRunning: helpers };
+}
+
+
+/** The steps after the person confirms "Move to <device>", with no screen in them so they can be tested: ask the engine to move, open the chat on the other device, then close this window's old copy.
+ *  WHY it never stops because the popup is gone (it used to, and the window was left on "No active session" with the chat shown nowhere): the move ENDS the chat's session on this device, which removes this popup's own
+ *  chat view and unmounts the popup in the middle of these calls. Everything below is plain calls and runs to its end; `shown()` only decides whether a failure can be drawn in the popup. */
+export interface FollowMoveDeps {
+  moveChat: () => Promise<{ ok: true; chatId: string } | { ok: false; failure: MeshFailure }>;
+  openChat: (chatId: string) => Promise<{ ok: true } | { ok: false; reason: string }>;
+  destroyOld: () => void;
+  shown: () => boolean;
+  tries?: number; gapMs?: number;
+  onMoveFailed: (failure: MeshFailure) => void;
+  onOpenFailed: (chatId: string, popupStillShown: boolean) => void;
+  onDone: () => void;
+}
+export async function openAfterMove(d: Pick<FollowMoveDeps, 'openChat' | 'tries' | 'gapMs'>, chatId: string): Promise<boolean> {
+  for (let i = 0; i < (d.tries ?? OPEN_TRIES); i++) {
+    let r: { ok: true } | { ok: false; reason: string };
+    try { r = await d.openChat(chatId); } catch { return false; }
+    if (r.ok) return true;
+    // the engine's list still names the old device for a moment: ask again (these two words mean "not there yet")
+    if (r.reason !== 'runs-here' && r.reason !== 'no-such-chat') return false;
+    await new Promise((res) => setTimeout(res, d.gapMs ?? OPEN_GAP_MS));
+  }
+  return false;
+}
+export async function followMove(d: FollowMoveDeps, moved?: { chatId: string }): Promise<void> {
+  let chatId = moved?.chatId;
+  if (!chatId) {
+    let r: Awaited<ReturnType<FollowMoveDeps['moveChat']>>;
+    try { r = await d.moveChat(); } catch { r = { ok: false, failure: { reason: 'error' } }; }
+    if (!r.ok) { if (d.shown()) d.onMoveFailed(r.failure); return; }
+    chatId = r.chatId;
+  }
+  if (!(await openAfterMove(d, chatId))) { d.onOpenFailed(chatId, d.shown()); return; }
+  // WHY the old copy is closed only after the new one is open: a failed open leaves the person's only view of the chat in place.
+  d.destroyOld();
+  if (d.shown()) d.onDone();
 }
 
 type Step =
@@ -98,30 +138,20 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     alwaysAllow: step.kind === 'ask' && !!step.facts?.alwaysAllow,
   };
 
-  const openMoved = useCallback(async (chatId: string): Promise<boolean> => {
-    const b = bridge();
-    if (!b) return false;
-    for (let i = 0; i < OPEN_TRIES; i++) {
-      let r: Awaited<ReturnType<typeof b.openChat>>;
-      try { r = await b.openChat(chatId); } catch { return false; }
-      if (!alive.current) return true;
-      if (r.ok) return true;
-      // the engine's list still names the old device for a moment: ask again (these two words mean "not there yet")
-      if (r.reason !== 'runs-here' && r.reason !== 'no-such-chat') return false;
-      await new Promise((res) => setTimeout(res, OPEN_GAP_MS));
-    }
-    return false;
-  }, []);
-
-  const finishMove = useCallback(async (chatId: string): Promise<void> => {
+  const deps = useCallback((): FollowMoveDeps => ({
+    moveChat: () => bridge()!.moveChat(req(target.id)),
+    openChat: (chatId) => bridge()!.openChat(chatId),
     // A chat that ran here ends here, cleanly, before the window shows the other device's copy; a chat watched from a third device just closes its watch (ipc/session.ts).
-    const opened = await openMoved(chatId);
-    if (!alive.current) return;
-    if (!opened) { setStep({ kind: 'failed', failure: { reason: 'error' }, again: 'open', chatId }); return; }
-    // WHY the old copy is closed only after the new one is open: a failed open leaves the person's only view of the chat in place.
-    void window.claude.session.destroy(sessionId);
-    onClose();
-  }, [openMoved, onClose, sessionId]);
+    destroyOld: () => { void window.claude.session.destroy(sessionId); },
+    shown: () => alive.current,
+    onMoveFailed: (failure) => setStep({ kind: 'failed', failure, again: 'move' }),
+    onOpenFailed: (chatId, shownStill) => {
+      if (shownStill) setStep({ kind: 'failed', failure: { reason: 'error' }, again: 'open', chatId });
+      // the popup went with the old chat view: say so in the app's own notice instead of leaving a blank window
+      else reportFailure({ what: 'show the chat on the other device (it was moved; open it from the Resume list)', cause: 'the chat did not open in time', where: 'MoveChat.followMove', show: 'toast' });
+    },
+    onDone: onClose,
+  }), [req, target.id, sessionId, onClose]);
 
   const continueHere = useCallback(async () => {
     const b = bridge();
@@ -142,21 +172,16 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   }, [watch, sessionId, onClose]);
 
   const moveAway = useCallback(async () => {
-    const b = bridge();
-    if (!b) return;
+    if (!bridge()) return;
     setStep({ kind: 'busy' });
-    let r: Awaited<ReturnType<typeof b.moveChat>>;
-    try { r = await b.moveChat(req(target.id)); } catch { r = { ok: false, failure: { reason: 'error' } }; }
-    if (!alive.current) return;
-    if (!r.ok) { setStep({ kind: 'failed', failure: r.failure, again: 'move' }); return; }
-    await finishMove(r.chatId);
-  }, [req, target.id, finishMove]);
+    await followMove(deps());
+  }, [deps]);
 
   const confirm = (): void => { void (toHere ? continueHere() : moveAway()); };
   const retry = (): void => {
     if (step.kind !== 'failed') return;
     // WHY an open that failed is retried alone: the other device already took the chat over, so asking it to move again would be wrong.
-    if (step.again === 'open' && step.chatId) { setStep({ kind: 'busy' }); void finishMove(step.chatId); return; }
+    if (step.again === 'open' && step.chatId) { setStep({ kind: 'busy' }); void followMove(deps(), { chatId: step.chatId }); return; }
     confirm();
   };
 

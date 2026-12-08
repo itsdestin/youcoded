@@ -1,0 +1,53 @@
+// What happens after the person confirms "Move to <device>": the chat must end up shown on the other device even though the move removes this window's own chat view (and the popup with it).
+import { describe, expect, it, vi } from 'vitest';
+import { followMove, type FollowMoveDeps } from '../../src/renderer/components/mesh/MoveChat';
+
+function deps(o: Partial<FollowMoveDeps> & { shownAfterMove?: boolean } = {}) {
+  let shown = true;
+  const d = {
+    // the engine's move ends this window's chat, so the popup is gone by the time its answer comes back
+    moveChat: vi.fn(async () => { shown = o.shownAfterMove ?? false; return { ok: true as const, chatId: 'claude-code:abc' }; }),
+    openChat: vi.fn(async () => ({ ok: true as const })),
+    destroyOld: vi.fn(), shown: () => shown, gapMs: 1,
+    onMoveFailed: vi.fn(), onOpenFailed: vi.fn(), onDone: vi.fn(),
+    ...o,
+  } satisfies FollowMoveDeps;
+  return d;
+}
+
+describe('following a move', () => {
+  it('opens the chat on the other device and closes the old copy even when the popup is already gone', async () => {
+    const d = deps();
+    await followMove(d);
+    expect(d.openChat).toHaveBeenCalledWith('claude-code:abc');
+    expect(d.destroyOld).toHaveBeenCalledTimes(1);
+    expect(d.onDone).not.toHaveBeenCalled(); // nothing to close: the popup is not on screen
+  });
+  it('closes the popup when it is still there', async () => {
+    const d = deps({ shownAfterMove: true });
+    await followMove(d);
+    expect(d.onDone).toHaveBeenCalledTimes(1);
+  });
+  it('asks again while the engine still names this device as the host, then opens', async () => {
+    let n = 0;
+    const d = deps({ openChat: vi.fn(async () => (++n < 3 ? { ok: false as const, reason: 'runs-here' } : { ok: true as const })) });
+    await followMove(d);
+    expect(d.openChat).toHaveBeenCalledTimes(3);
+    expect(d.destroyOld).toHaveBeenCalledTimes(1);
+  });
+  it('keeps the old copy and says so when the chat will not open, with or without the popup', async () => {
+    const gone = deps({ openChat: vi.fn(async () => ({ ok: false as const, reason: 'device-offline' })) });
+    await followMove(gone);
+    expect(gone.destroyOld).not.toHaveBeenCalled();
+    expect(gone.onOpenFailed).toHaveBeenCalledWith('claude-code:abc', false);
+    const here = deps({ shownAfterMove: true, openChat: vi.fn(async () => ({ ok: false as const, reason: 'device-offline' })) });
+    await followMove(here);
+    expect(here.onOpenFailed).toHaveBeenCalledWith('claude-code:abc', true);
+  });
+  it('names a refused move in the popup and opens nothing', async () => {
+    const d = deps({ shownAfterMove: true, moveChat: vi.fn(async () => ({ ok: false as const, failure: { reason: 'reply-running' as const } })) });
+    await followMove(d);
+    expect(d.onMoveFailed).toHaveBeenCalledWith({ reason: 'reply-running' });
+    expect(d.openChat).not.toHaveBeenCalled();
+  });
+});
