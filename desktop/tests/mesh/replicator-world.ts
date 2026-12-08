@@ -4,7 +4,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
-import { vi } from 'vitest';
+import { onTestFailed, vi } from 'vitest';
 import { generateIdentity, setIdFor, signWith, verifySig, type DeviceIdentity } from '../../src/main/mesh/crypto/identity';
 import { makeAddEntry, makeGenesisEntry, seenForNextEntry } from '../../src/main/mesh/crypto/roster';
 import { newSetSecret } from '../../src/main/mesh/crypto/keys';
@@ -271,6 +271,8 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
     cleanup(): void { for (const d of Object.values(dirs)) fs.rmSync(d, { recursive: true, force: true }); },
     async stopAll(): Promise<void> { for (const n of names) { devs[n].rep.stop(); devs[n].link.stop(); try { await devs[n].store.close(); } catch { /* benign (test teardown): the store may already be closed by a restart */ } } },
   };
+  // WHY: a test that fails only on a busy machine must explain itself: the last 120 things the world saw (virtual and real time of each) and every device's counters are printed with the failure, so the cause can be read instead of guessed
+  try { onTestFailed(() => { console.log('WORLDDIAG ' + JSON.stringify({ counters: Object.fromEntries(names.map((n) => [n, devs[n].rep.counters()])), link: linkEvents, events: events.slice(-120) })); }); } catch { /* outside a test */ }
   return world;
 }
 export type World = Awaited<ReturnType<typeof repWorld>>;

@@ -137,6 +137,33 @@ describe('a stale fault and a writer that is briefly behind', () => {
   }, 300_000);
 });
 
+describe('a stale-fault ask that finds the relay budget full is made again, not lost', () => {
+  it('when the half-minute ask to the writer cannot leave because the connection has no room, it leaves as soon as there is room, and the copy is taken off the fault long before the next half minute', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-stale-budget');
+    await world.create('A', V); await world.append('A', V, lineSet(6)); await world.settle();
+    world.devs.A.rep.stop(); const keep = await textOf(world, 'B', V); const mine = await world.readAll('B', V);
+    const other = lineSet(5, 'FORK'); const ch = other.reduce((h, l) => chainStep(h, l), seed0());
+    await world.devs.A.link.sendDurable({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, line: true, to: world.ids.B.deviceId, body: linesBody({ version: V, from: 0, lines: other, head: { lines: 5, hash: ch, sig: signWith(world.ids.A, headMessage(V, 5, ch)) } }) });
+    await vi.waitFor(async () => expect((await world.devs.B.rep.status(V)).reason ?? '').toMatch(/writer-two-histories/));
+    const chain6 = mine.reduce((h, l) => chainStep(h, l), seed0()); const bId = world.ids.B.deviceId; let asks = 0;
+    const claim = (): boolean => world.devs.A.link.sendLive({ group: GROUP_LIVE, kind: KIND_HEADS, to: bId, body: headsBodyOf({ page: 0, of: 1, ask: false, heads: [{ version: V, lines: 6, hash: chain6, conversationHash: Buffer.alloc(32), stamp: 0, state: 'ok' }] }) });
+    world.devs.A.rep.onFrame = async (f) => {                       // A is scripted: its first answer says it is behind (`gap`), every later one is the signed head
+      if (f.header.kind !== KIND_WANT) return; const wb = parseWantBody(f.body); if (wb.intro || !wb.version.equals(V)) return; asks++;
+      if (asks === 1) { world.devs.A.link.sendLive({ group: GROUP_LIVE, kind: KIND_NAK, to: bId, body: nakBodyOf({ version: V, at: 5, why: 'gap', hashAtYourCount: null }) }); return; }
+      world.devs.A.link.sendLive({ group: GROUP_LIVE, kind: KIND_LINES, to: bId, body: linesBody({ version: V, from: wb.haveLines, lines: mine.slice(wb.haveLines), head: { lines: 6, hash: chain6, sig: signWith(world.ids.A, headMessage(V, 6, chain6)) } }) });
+    };
+    claim(); await world.elapse(5_000, 1_000, true);
+    expect((await world.devs.B.rep.status(V)).reason ?? '', 'still faulted after the first, unhelpful answer').toMatch(/writer-two-histories/);
+    await world.elapse(24_000, 4_000, true);                        // just before the copy's own half-minute look
+    // WHY the budget is filled by hand: the ask that is made once per half minute is also the only ask that carries no retry of its own; when the connection has no room at that moment (a busy relay), it used to be counted as made and
+    // the copy then waited another half minute. The filled window is the busy relay, made exact instead of waiting for the machine to be slow.
+    for (let i = 0; i < world.devs.B.link.budget.maxMessages; i++) world.devs.B.link.budget.spend();
+    await world.elapse(25_000, 1_000, true);                        // the window frees after 10 s; the next half-minute ask would only come at about 61 s
+    expect((await world.devs.B.rep.status(V)).reason ?? '').not.toMatch(/writer-two-histories/);
+    expect(await textOf(world, 'B', V)).toEqual(keep);
+  }, 300_000);
+});
+
 describe('a chat copy set aside as many times as the store allows', () => {
   it('says by name that it cannot be copied again (stuck, too many set-aside copies) instead of throwing from every call', async () => {
     w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r5-incarnations');

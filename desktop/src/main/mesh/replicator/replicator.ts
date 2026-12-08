@@ -971,7 +971,13 @@ export class Replicator {
         if (wp && wh && wh.state === 'ok' && wh.lines === head.lines && wh.hash === head.hash && this.#ctx.clock.now() - (run.wantAt.get(`cs:${wp.hex}`) ?? -Infinity) >= STALE_ASK_REPEAT_MS) {
           // WHY every STALE_ASK_REPEAT_MS, not once per hello (seed 14938): the writer may be briefly BEHIND me when it is first asked (it answers `gap`); it then catches up, says the same thing again, and nothing asked a second
           // time until the next hello. One ask per half minute per writer and chat is bounded and loses no answer.
-          run.wantAt.set(`cs:${wp.hex}`, this.#ctx.clock.now()); this.#ctx.bump('stale-fault-asks-writer'); this.#ctx.clock.setTimeout(() => { if (run.fault && !this.#stopped) void this.reconsider(wire).catch((e: unknown) => this.#fail({ what: 'look at a copy under a stale fault again', cause: e, where: 'mesh.replicator' })); }, STALE_ASK_REPEAT_MS + 100); /* (nothing else would look again: the fault is quiet) */ await this.want(wire, wp, { haveLines: head.lines - 1, restart: true }); // (exempt from the ask spacing: it has its own, above)
+          run.wantAt.set(`cs:${wp.hex}`, this.#ctx.clock.now()); this.#ctx.bump('stale-fault-asks-writer'); this.#ctx.clock.setTimeout(() => { if (run.fault && !this.#stopped) void this.reconsider(wire).catch((e: unknown) => this.#fail({ what: 'look at a copy under a stale fault again', cause: e, where: 'mesh.replicator' })); }, STALE_ASK_REPEAT_MS + 100); /* (nothing else would look again: the fault is quiet) */ { const sentBefore = run.wantAt.get(`n:${wp.hex}`); await this.want(wire, wp, { haveLines: head.lines - 1, restart: true }); // (exempt from the ask spacing: it has its own, above)
+          // WHY the stamp is taken back and a look of its own is armed when nothing left (`want` returns without sending when the connection has no room or the asks are paced): the stamp above means "asked", and an ask that never left
+          // cost the copy another half minute under its fault. The look is NOT the shared stall/retry timer: this very pass ends by cancelling that one when every peer agrees with this copy, which is exactly this case.
+          if (run.wantAt.get(`n:${wp.hex}`) === sentBefore) {
+            run.wantAt.delete(`cs:${wp.hex}`); this.#ctx.bump('stale-fault-ask-not-sent');
+            this.#ctx.clock.setTimeout(() => { if (run.fault && !this.#stopped) void this.reconsider(wire).catch((e: unknown) => this.#fail({ what: 'look at a copy under a stale fault again (its ask had not left)', cause: e, where: 'mesh.replicator' })); }, Math.max(WANT_GAP_MS, this.#ctx.askRate.retryInMs, this.#ctx.budget.hasMessageRoom() ? 0 : this.#ctx.budget.retryInMs()));
+          } }
         }
       }
       if (diverged) {

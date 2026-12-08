@@ -8,6 +8,7 @@ import { insecureTestSealer } from '../../src/main/mesh/keystore';
 import { MeshService } from '../../src/main/mesh/service';
 import { MemoryCarrier, MemoryHub } from '../../src/main/mesh/carrier-memory';
 import type { Clock } from '../../src/main/mesh/replicator';
+import { onTestFailed } from 'vitest';
 import { tmp } from './helpers';
 
 /** A clock the test moves by hand. It starts at the real time of day so timestamps look real. */
@@ -126,5 +127,7 @@ export function serviceWorld(names: string[], o: { relay?: false; feedWatch?: bo
   }
   async function stop(n: string): Promise<void> { await devs[n].svc.stop(); devs[n].carrier.setOnline(false); /* the relay sees the connection go */ }
   async function stopAll(): Promise<void> { for (const d of Object.values(devs)) await d.svc.stop().catch(() => undefined /* benign (test cleanup): a service already stopped */); }
+  // WHY: a failure that only shows under load must explain itself (the cause of such a failure was found only because the last events were kept); the last service events of every device are printed with a failing test
+  try { onTestFailed(() => { console.log('WORLDDIAG ' + JSON.stringify({ virtualNow: clock.now(), logs: logs.slice(-80) })); }); } catch { /* outside a test */ }
   return { hub, clock, devs, dirs, logs, boot, quiet, until, elapse, inSync, pair, stop, stopAll };
 }

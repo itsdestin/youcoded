@@ -129,14 +129,21 @@ describe('a slow anchor', () => {
     const held: Array<{ g: string; to: string; f: Buffer }> = []; let capture = false;
     const A = R.W.devs.A; const bHex = hexOf('B');
     A.carrier.passFilter = (g, to, f) => { if (capture && (to === bHex || to === 'all')) { held.push({ g, to, f }); return 'drop'; } return 'deliver'; };
+    const passedBefore = R.W.devs.B.carrier.passed;
     const p = R.W.devs.B.svc.storageSweep();
+    // WHY the sweep's own first message is waited for (a full run of the mesh tests failed here with "the filter really held back A's answers: 0"): the windows below are measured from the moment the sweep starts its first wait. The
+    // sweep begins with disk reads, and on a busy machine the world's quiet check can say "nothing in flight" between two of them, so the clock had already run past the whole window when the sweep first asked anyone. The first ask leaving
+    // B is the signal that the sweep is waiting on the clock; from then on virtual time is measured from it.
+    await vi.waitFor(() => expect(R.W.devs.B.carrier.passed, 'the sweep sent its first ask').toBeGreaterThan(passedBefore));
+    const t0 = R.W.clock.now(); const sinceAsk = (): number => R.W.clock.now() - t0;
     // WHY these times: the sweep's first wait (the "are you an anchor" answers) lasts 2 s of the world's clock and A's mode answer must get through it; from 1.9 s on, everything A sends is kept back, so the
     // ack to the solicit (sent at 2 s) misses the 2 s window that follows; it is let through at 4.4 s, 0.4 s after that window closed. The old fixed wait refused here ("no-anchor-holds-every-line").
-    await R.W.elapse(1_900, 100); capture = true;
-    await R.W.elapse(2_500, 100);
+    while (sinceAsk() < 1_900) await R.W.elapse(100, 100);
+    capture = true;
+    while (sinceAsk() < 4_400) await R.W.elapse(100, 100);
+    expect(held.length, 'the filter really held back A\'s answers').toBeGreaterThan(0);
     capture = false; A.carrier.passFilter = null; for (const h of held) A.carrier.pass(h.g, h.to, h.f);
     const sw = await R.drive(p);
-    expect(held.length, 'the filter really held back A\'s answers').toBeGreaterThan(0);
     expect(sw.letGo, `the sweep kept: ${JSON.stringify(sw.kept)} refused: ${sw.refused ?? 'no'}`).toEqual([CHAT]);
   });
 });
