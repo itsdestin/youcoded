@@ -247,7 +247,7 @@ export function WorkflowChipDesign() {
 
 // --- Cross-session messages (same deck, same rules: workbench-only candidates) ---------------------------
 
-export const messagesDesign = () => param('msgDesign');
+const messagesDesign = () => param('msgDesign');
 
 /** Candidate: the setting for messages from your other sessions (Claude Code's crossSessionInbound). */
 export function SessionMessagesSettingDesign() {
