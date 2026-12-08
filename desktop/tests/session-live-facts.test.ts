@@ -372,13 +372,16 @@ describe('confirmed direct commands', () => {
     h.live.directCommandFinished(S, { kind: 'command', command: 'clear' }, { status: 'accepted', requestId: 'clear-r', claudeSessionId: 'new-conversation' });
     expect(h.lives().filter(e => e.kind === 'clear')).toHaveLength(1);
   });
-  it('keeps an ambiguous compaction pending but ends a definite refusal', () => {
+  it('ends the spinner when a /compact is unconfirmed or refused, never leaving it running for minutes', () => {
     const h = host(); const request = { kind: 'command', command: 'compact' } as const;
     h.live.directCommandStarted(S, request);
     expect(h.records.isCompacting(S)).toBe(true);
     h.live.directCommandFinished(S, request, { status: 'unknown', message: 'reply lost' });
+    expect(h.records.isCompacting(S)).toBe(false);
+    const again = { kind: 'command', command: 'compact' } as const;
+    h.live.directCommandStarted(S, again);
     expect(h.records.isCompacting(S)).toBe(true);
-    h.live.directCommandFinished(S, request, { status: 'rejected', message: 'refused before invocation' });
+    h.live.directCommandFinished(S, again, { status: 'rejected', message: 'refused before invocation' });
     expect(h.records.isCompacting(S)).toBe(false);
     h.live.forget(S);
   });

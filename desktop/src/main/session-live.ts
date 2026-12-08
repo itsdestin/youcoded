@@ -245,7 +245,15 @@ export class SessionLiveFacts {
       }
       return;
     }
-    if (result.status !== 'accepted') return; // Unknown is not a failed operation.
+    if (result.status === 'unknown' && request.command === 'compact') {
+      // WHY: an unconfirmed /compact (Claude's command call threw, e.g. right after Stop) has no summary coming, yet its spinner would
+      // run on every screen until the 3-minute idle watchdog. The person already gets the loud "Can't tell if /compact went through"
+      // notice; a compaction that did run still shows its own "Conversation compacted" divider when its summary arrives.
+      const id = this.directCompactions.get(request);
+      if (id) this.compactEnded(sessionId, 'failed', id);
+      return;
+    }
+    if (result.status !== 'accepted') return; // Unknown is not a failed operation (a /compact is handled above).
     const seen = this.directReceipts.get(sessionId) ?? new Set<string>();
     if (seen.has(result.requestId)) return;
     seen.add(result.requestId); this.directReceipts.set(sessionId, seen);
