@@ -57,7 +57,12 @@ export interface DirectoryOptions {
 }
 
 export class InterimDirectory implements VersionDirectory {
+  /** The announcements that are ON DISK (and so may be acted on: describe, wanted, list, intro). */
   readonly #byWire = new Map<string, IntroBody>();
+  /** The first-wins decision, made synchronously: an announcement claimed here but possibly still being written. `saved` settles when it is durable (or rejects when the write failed).
+   *  WHY two maps: the claim must be instant (two announcements in one turn cannot both win), but nothing may be stored for, answered about or acknowledged for a version whose record a power cut
+   *  could still take away (the sender that got the acknowledgement would never offer those lines again). */
+  readonly #claimed = new Map<string, { b: IntroBody; saved: Promise<void> }>();
   readonly #conflicts = new Map<string, string>();
   /** versions announced to me by each OTHER device (hex of the device id), for the per-device budget */
   readonly #announced = new Map<string, number>();
@@ -94,7 +99,7 @@ export class InterimDirectory implements VersionDirectory {
           if (this.check(body) === 'ok') { if (!kept) kept = body; } else { bad++; reportFailure({ what: 'trust a saved version announcement (it fails its checks and is ignored)', where: 'mesh.replicator.directory' }); }
         } catch (cause) { bad++; reportFailure({ what: 'read a saved version announcement (it is ignored)', cause, where: 'mesh.replicator.directory' }); }
       }
-      if (kept) { this.#byWire.set(name, kept); this.count(kept); if (bad > 0) await this.saveIntro(kept).catch((cause: unknown) => reportFailure({ what: 'rewrite a damaged copy of a version announcement', cause, where: 'mesh.replicator.directory' })); }
+      if (kept) { this.#byWire.set(name, kept); this.#claimed.set(name, { b: kept, saved: Promise.resolve() }); this.count(kept); if (bad > 0) await this.saveIntro(kept).catch((cause: unknown) => reportFailure({ what: 'rewrite a damaged copy of a version announcement', cause, where: 'mesh.replicator.directory' })); }
     }
     for (const name of await this.fs.readdir(nodePath.join(this.dir, 'conflict'))) {
       if (!/^[0-9a-f]{2,128}$/.test(name)) continue;
@@ -134,10 +139,11 @@ export class InterimDirectory implements VersionDirectory {
     const key = b.version.toString('hex');
     const verdict = this.check(b);
     if (verdict !== 'ok') return verdict;
-    const have = this.#byWire.get(key);
-    if (have) {
+    const claim = this.#claimed.get(key);
+    if (claim) {
+      const have = claim.b;
       const { sig: _a, ...x } = have; const { sig: _b, ...y } = b; // eslint-disable-line @typescript-eslint/no-unused-vars
-      if (introMessage(x).equals(introMessage(y))) return 'known';
+      if (introMessage(x).equals(introMessage(y))) { await claim.saved; return 'known'; } // (a second copy waits for the first copy's write: 'known' is only said of what is on disk)
       // a different announcement for a known version: remembered IN the directory (durable), never in a status flag a later append could clear
       if (!this.#conflicts.has(key)) {
         const why = `writer ${b.writer.toString('hex').slice(0, 8)} announced this version differently from ${have.writer.toString('hex').slice(0, 8)}`;
@@ -149,8 +155,13 @@ export class InterimDirectory implements VersionDirectory {
     }
     // the per-device budget (review 4, F7): checked before anything is kept or written, in the same synchronous stretch as the first-wins decision
     if (!b.writer.equals(this.crypto.self) && !(this.#covered?.(b.version) ?? false) && (this.#announced.get(b.writer.toString('hex')) ?? 0) + this.#reserved >= MAX_ANNOUNCED_PER_DEVICE) return 'over-budget';
-    this.#byWire.set(key, b); this.count(b);
-    await this.saveIntro(b);
+    const saved = this.saveIntro(b); this.#claimed.set(key, { b, saved }); this.count(b);
+    try { await saved; } catch (cause) {
+      // the write failed: forget the claim (and its count) so memory never holds what the disk does not, and a later copy can be taken
+      this.#claimed.delete(key); if (!b.writer.equals(this.crypto.self)) { const k = b.writer.toString('hex'); this.#announced.set(k, Math.max(0, (this.#announced.get(k) ?? 1) - 1)); }
+      throw cause;
+    }
+    this.#byWire.set(key, b);
     for (const cb of this.#cbs) cb(b.version);
     return 'new';
   }

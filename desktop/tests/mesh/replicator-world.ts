@@ -68,7 +68,12 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
   const entries = [makeGenesisEntry(first, names[0], 'linux', 1)];
   // WHY (review 7): one signer may admit at most 4 devices (MAX_ADMISSIONS_PER_SIGNER), so device i is admitted by device floor((i-1)/4): sets of up to 16 devices (the set limit) can be built
   names.slice(1).forEach((n, k) => { const sg = ids[names[Math.floor(k / 4)]]; entries.push(makeAddEntry(sg, { name: n, platform: 'linux', signKey: ids[n].signKey, agreeKey: ids[n].agreeKey }, seenForNextEntry(entries, sg.deviceId), 2)); });
-  const dirs = Object.fromEntries(names.map((n) => [n, tmp(`rep-${n}-`)]));
+  // WHY every device folder sits inside ONE folder made for this world: tests keep backups of a device BESIDE its folder (`join(dirs.A, '..', 'bk-...')`). The folders used to sit straight in the shared temp
+  // folder, so two test files (or two copies of one) running at the same time wrote their backups to the SAME path, and one restored the other's backup: a device that then found an announcement
+  // signed by another world's writer, refused it ("unknown-writer"), and answered "unknown version". Nothing in the product was wrong; the test worlds were sharing a backup folder.
+  const worldRoot = tmp('rep-world-');
+  const dirs = Object.fromEntries(names.map((n) => [n, path.join(worldRoot, n)]));
+  for (const d of Object.values(dirs)) fs.mkdirSync(d);
   const devs: Record<string, WDev> = {};
   const saves = Object.fromEntries(names.map((n) => [n, { n: 0 }]));
   // WHY (review 7): the settle limit is a REAL-time gate (progress is judged on state, never on the clock); on a loaded machine (twelve fuzz workers beside other sessions) ordinary steps ran past 20 s, eight in 4,800 seeds, each passing alone
@@ -274,7 +279,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
       return fresh;
     },
     /** Remove every device folder now (the fuzz runs thousands of worlds in one test; the helper only cleans after the test). */
-    cleanup(): void { for (const d of Object.values(dirs)) fs.rmSync(d, { recursive: true, force: true }); },
+    cleanup(): void { fs.rmSync(worldRoot, { recursive: true, force: true }); },
     async stopAll(): Promise<void> { for (const n of names) { devs[n].rep.stop(); devs[n].link.stop(); try { await devs[n].store.close(); } catch { /* benign (test teardown): the store may already be closed by a restart */ } } },
   };
   // WHY: a test that fails only on a busy machine must explain itself: the last 120 things the world saw (virtual and real time of each) and every device's counters are printed with the failure, so the cause can be read instead of guessed
