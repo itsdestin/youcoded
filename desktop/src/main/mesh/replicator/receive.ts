@@ -238,8 +238,13 @@ async function applyLines(ctx: RepCtx, peer: PeerInfo, b: LinesBody, lines: Buff
   // goes to a named fault, never set aside on a guess (review 2, finding 5). Only a copy whose points reach its head can be shown to be unendorsed.
   if (iAmWriter) {
     // I signed both histories: the lines from the point where they part move to a second version of mine, and my copy of this one is brought back to the history the peers hold (selffork.ts)
+    const point = await conflictPoint(ctx, v.local, b.from, lines, head.lines);
+    // WHY the check comes AFTER the awaited look and BEFORE the mark is set, with nothing awaited in between: a step the queue gave up on (its ceiling passed) lets the next batch be judged while this one is
+    // still running, so two batches can both reach this point. The first to get here marks the chat as being moved; the second must see that mark and ask for nothing. Without it the chat was moved TWICE
+    // (two second versions, two refills from the peers). The batch is not acknowledged, so the sender offers it again, and it is then judged after the move on the chat as the move left it.
+    if (selfForkAlreadyRunning(ctx, wire)) return;
     ctx.bump('writer-self-fork');
-    await ctx.selfFork(wire, await conflictPoint(ctx, v.local, b.from, lines, head.lines));
+    await ctx.selfFork(wire, point);
     return;
   }
   const unsignable = !iAmWriter && (await vouchLines(ctx, wire, v.local, desc, head)).unsignable;
@@ -260,6 +265,15 @@ async function applyLines(ctx: RepCtx, peer: PeerInfo, b: LinesBody, lines: Buff
 }
 
 /** Was my copy, at the first line where the new batch disagrees, covered by a writer signature I hold (a saved signed point above that line whose chain value is mine)? */
+/** True (and counted) when a move of this chat is already marked. A separate function so `applyLines` stays under the complexity limit. */
+function selfForkAlreadyRunning(ctx: RepCtx, wire: Buffer): boolean {
+  // WHY `moveAttempts === 0`: a move that already FAILED (a full disk) keeps its mark and waits for a retry; a new meeting with a peer that shows the other history is one of the two ways it gets going again (review 5
+  // test 'finishes within a minute of the space coming back'), so only a move that has not failed yet (queued or running) blocks a second request.
+  const run = ctx.runOf(wire);
+  if (!run.selfForking || run.moveAttempts > 0) return false;
+  ctx.bump('writer-self-fork-already-running');
+  return true;
+}
 /** The first line where a batch (starting at `from`) parts from my copy: walk the batch along MY chain. */
 async function conflictPoint(ctx: RepCtx, local: Buffer, from: number, lines: Buffer[], head: number): Promise<number> {
   let conflict = Math.max(0, from - 1);

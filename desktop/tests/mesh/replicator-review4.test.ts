@@ -112,9 +112,59 @@ describe('F2: a long move keeps the chat\'s queue and refuses appends by name', 
     release();
     await world.elapse(200_000, 10_000, true); store.read = realRead; // (reads stay slow while the second batch waits behind the move)
     expect(refused).toBeGreaterThanOrEqual(1);
-    expect(world.devs.A.rep.counters()['writer-self-fork']).toBe(1); // one move, not several overlapping ones (the second conflicting batch waited behind the first)
+    // WHY the message: if a second move ever starts, the counters and the moves A recorded show which batch started it
+    expect(world.devs.A.rep.counters()['writer-self-fork'], `counters ${JSON.stringify(world.devs.A.rep.counters())} moves ${JSON.stringify(world.devs.A.rep.selfForks().map((f) => ({ from: V.toString('hex').slice(0, 8), to: f.movedTo.toString('hex').slice(0, 8) })))}`).toBe(1); // one move, not several overlapping ones (the second conflicting batch waited behind the first)
     const all: string[] = []; for (const n of ['A', 'B']) for (const v of world.devs[n].rep.versions()) all.push(...(await textOf(world, n, v)));
     for (const l of told) expect(all.some((x) => x.includes(l.trim().slice(0, 20)))).toBe(true); // a line that WAS told saved is somewhere
+  }, 300_000);
+});
+
+describe('F2b: two conflicting batches that reach the writer back to back start one move, not two', () => {
+  it('the same history of another device sent twice at once (a resend) moves the writer\'s lines once', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r4-f2b');
+    await world.create('A', V); await world.settle();
+    const { SignedHeads } = await import('../../src/main/mesh/replicator/signed-heads'); const { realFs } = await import('../../src/main/mesh/store/fsio');
+    await down(world, 'B'); const dev = await world.restart('B', { graceful: false, start: false });
+    const y = lineSet(5, 'yy'); const ch = y.reduce((h, l) => chainStep(h, l), seed());
+    await dev.store.append((await world.localOf('B', V)) as Buffer, 0, 0, y);
+    await new SignedHeads(realFs, nodePath.join(world.dirs.B, 'replicator')).add(V, { lines: 5, hash: ch, sig: signWith(world.ids.A, headMessage(V, 5, ch)), spanBytes: 100 });
+    world.devs.B.carrier.setOnline(false); await dev.rep.start(); await world.elapse(8_000, 1_000, true);
+    await world.append('A', V, lineSet(5, 'xx'));
+    const send = (): Promise<unknown> => world.devs.B.link.sendDurable({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, line: true, to: world.ids.A.deviceId, body: linesBody({ version: V, from: 0, lines: y, head: { lines: 5, hash: ch, sig: signWith(world.ids.A, headMessage(V, 5, ch)) } }) });
+    world.devs.B.carrier.setOnline(true);
+    // WHY both at once: a resend that is already on its way when the first one is being judged is queued BEFORE the move the first one asks for; it must not ask for a second move of the same chat
+    await Promise.all([send(), send(), send()]);
+    await world.elapse(200_000, 10_000, true);
+    expect(world.devs.A.rep.counters()['writer-self-fork'], `counters ${JSON.stringify(world.devs.A.rep.counters())}`).toBe(1);
+    expect(world.devs.A.rep.selfForks()).toHaveLength(1);
+  }, 300_000);
+});
+
+describe('F2c: a step the ceiling gave up on cannot let a second conflicting batch start a second move', () => {
+  it('two conflicting batches whose first step outlived the step ceiling start one move of the chat, not two', async () => {
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, stepLimitMs: 30 }); const world = w; const V = wireId('r4-f2e');
+    await world.create('A', V); await world.settle();
+    const { SignedHeads } = await import('../../src/main/mesh/replicator/signed-heads'); const { realFs } = await import('../../src/main/mesh/store/fsio');
+    await down(world, 'B'); const dev = await world.restart('B', { graceful: false, start: false });
+    const y = lineSet(5, 'yy'); const ch = y.reduce((h, l) => chainStep(h, l), seed());
+    await dev.store.append((await world.localOf('B', V)) as Buffer, 0, 0, y);
+    await new SignedHeads(realFs, nodePath.join(world.dirs.B, 'replicator')).add(V, { lines: 5, hash: ch, sig: signWith(world.ids.A, headMessage(V, 5, ch)), spanBytes: 100 });
+    world.devs.B.carrier.setOnline(false); await dev.rep.start(); await world.elapse(8_000, 1_000, true);
+    await world.append('A', V, lineSet(5, 'xx'));
+    // WHY a latch on the chain-value read: the step that judges the first batch is held longer than the step ceiling (30 ms of real time), so the queue gives it up and starts judging the second batch while the first is
+    // still running. Both then reach the conflict, whatever the speed of the machine; before the fix each of them asked for a move of its own.
+    const store = world.devs.A.store; const realHash = store.hashAt.bind(store);
+    let release!: () => void; const gate = new Promise<void>((r) => { release = r; }); let held = 0;
+    store.hashAt = (async (...a: Parameters<typeof realHash>) => { held++; await gate; return realHash(...a); }) as typeof realHash;
+    const send = (): Promise<unknown> => world.devs.B.link.sendDurable({ group: chatGroup(world.setId, CHAT), kind: KIND_LINES, line: true, to: world.ids.A.deviceId, body: linesBody({ version: V, from: 0, lines: y, head: { lines: 5, hash: ch, sig: signWith(world.ids.A, headMessage(V, 5, ch)) } }) });
+    world.devs.B.carrier.setOnline(true);
+    await send(); await send();
+    await vi.waitFor(() => expect(world.devs.A.rep.counters()['store-call-blocked'] ?? 0).toBeGreaterThanOrEqual(2), { timeout: 60_000, interval: 10 }); // both steps were given up while held
+    release(); store.hashAt = realHash;
+    await world.elapse(200_000, 10_000, true);
+    expect(held).toBeGreaterThanOrEqual(2);
+    expect(world.devs.A.rep.counters()['writer-self-fork'], `counters ${JSON.stringify(world.devs.A.rep.counters())}`).toBe(1);
+    expect(world.devs.A.rep.selfForks()).toHaveLength(1);
   }, 300_000);
 });
 

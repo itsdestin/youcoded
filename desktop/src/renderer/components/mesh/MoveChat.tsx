@@ -63,7 +63,8 @@ export interface FollowMoveDeps {
   onOpenFailed: (chatId: string, popupStillShown: boolean) => void;
   onDone: () => void;
 }
-export async function openAfterMove(d: Pick<FollowMoveDeps, 'openChat' | 'tries' | 'gapMs'>, chatId: string): Promise<boolean> {
+// WHY not exported: only followMove below uses it; knip counts a dormant export as dead code.
+async function openAfterMove(d: Pick<FollowMoveDeps, 'openChat' | 'tries' | 'gapMs'>, chatId: string): Promise<boolean> {
   for (let i = 0; i < (d.tries ?? OPEN_TRIES); i++) {
     let r: { ok: true } | { ok: false; reason: string };
     try { r = await d.openChat(chatId); } catch { return false; }

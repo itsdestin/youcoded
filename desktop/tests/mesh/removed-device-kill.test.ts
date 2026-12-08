@@ -12,9 +12,9 @@ let W: JoinWorld;
 afterEach(async () => { vi.restoreAllMocks(); await W?.close(); });
 const WRITE = (f: unknown): boolean => (typeof f === 'string' ? /[wax+]/.test(f) : typeof f === 'number' ? (f & (fs.constants.O_WRONLY | fs.constants.O_RDWR | fs.constants.O_APPEND | fs.constants.O_CREAT)) !== 0 : false);
 
-async function scenario(killAt: number | null): Promise<{ ops: number; killed: boolean }> {
+async function scenario(killAt: number | null): Promise<{ ops: number; killed: boolean; list: string[] }> {
   W = await new JoinWorld().init();
-  let armed = false; let removalRmSeen = false; let ops = 0; let dead = false; let killed = false; let dir = '';
+  let armed = false; let removalRmSeen = false; let ops = 0; let dead = false; let killed = false; let dir = ''; const list: string[] = [];
   const under = (p: unknown): boolean => typeof p === 'string' && dir !== '' && p.startsWith(dir);
   // WHY these writes are not counted (found by logging every counted operation over 25 runs: one calibration counted 13 operations, all the others 11): the relay may hand this device the signed statement that it was
   // removed at any moment, and the device then saves removal.json (temp file, then rename) in the background. Whether that save lands inside the window depends on the relay's timing, not on leaving the set, and it is
@@ -32,6 +32,8 @@ async function scenario(killAt: number | null): Promise<{ ops: number; killed: b
     if (dead) throw new InjectedCrash(ops, `after-crash:${what}`);
     if (!armed || isStatementSave(what, p, from)) return;
     ops++;
+    // WHY: names only (kind + file basename, never contents), so a count that differs from the pinned one shows WHICH operation is extra
+    list.push(`${what}:${path.basename(String(p))}`);
     if (killAt !== null && ops === killAt) { dead = true; killed = true; throw new InjectedCrash(ops, what); }
   };
   const real = { open: fs.promises.open.bind(fs.promises), rename: fs.promises.rename.bind(fs.promises), rm: fs.promises.rm.bind(fs.promises) };
@@ -46,9 +48,9 @@ async function scenario(killAt: number | null): Promise<{ ops: number; killed: b
   await until(() => W.get('C').removedHere(), 'C knows', 30_000);
   armed = true;
   const done = W.get('C').forgetRemovedSet().then(() => 'done', (e: Error) => e.message);
-  if (killAt === null) { await done; armed = false; return { ops, killed: false }; }
+  if (killAt === null) { await done; armed = false; return { ops, killed: false, list }; }
   await done;
-  if (!killed) return { ops, killed: false };
+  if (!killed) return { ops, killed: false, list };
   await W.stop('C').catch(() => undefined /* benign (a killed process): its own shutdown may fail on the dead file system */);
   dead = false; armed = false;
   const k = await new MeshKeyStore(dir, insecureTestSealer({ testMode: true })).load();
@@ -71,18 +73,24 @@ async function scenario(killAt: number | null): Promise<{ ops: number; killed: b
   await W.settle(['A', 'B', 'C']);
   expect(W.deviceId('C')).not.toBe(oldId);
   expect(W.get('A').status().removedDevices).toContain(oldId);
-  return { ops, killed: true };
+  return { ops, killed: true, list };
 }
 
 describe('a kill at every file operation of leaving a set after removal', () => {
-  it('every operation (calibrated, then each one killed in turn): one state after the restart, and it can be paired again', async () => {
-    const total = (await scenario(null)).ops;
-    // pinned: archive identity (open, rename), keys (open, rename), device list (rename), then five files removed, then feed/base-set-id
-    expect(total).toBe(11);
+  // The operations that leaving MUST do, by kind and file (names only). Anything else seen in a run is reported in the failure text and still killed at.
+  const REQUIRED = [/^open:old-identity\.json\.tmp\./, /^rename:old-identity\.json$/, /^open:keys\.bin\.tmp\./, /^rename:keys\.bin$/, /^rename:roster\.log$/, /^rm:link-state\.bin$/, /^rm:relay-sync\.json$/, /^rm:removal\.json$/, /^rm:reissue-removals\.json$/, /^rm:moves\.json$/, /^rm:base-set-id$/];
+  it('every operation (observed, then each one killed in turn): one state after the restart, and it can be paired again', async () => {
+    const cal = await scenario(null); const total = cal.ops;
+    // WHY the count is no longer pinned to 11 (it was 12 once in a full run, and 11 in 30 re-runs alone): the set of operations that leaving must do is pinned by name instead, and the sweep kills at every operation
+    // that the calibration run actually saw. A run that does fewer operations than the kill point is only accepted when it still did every required one (it ended before the kill point, nothing more).
+    for (const need of REQUIRED) expect(cal.list.some((o) => need.test(o)), `required operation ${need} missing; seen: ${cal.list.join(' | ')}`).toBe(true);
     await W.close(); vi.restoreAllMocks();
     for (let k = 1; k <= total; k++) {
       const r = await scenario(k);
-      expect(r.killed, `operation ${k} of ${total} was reached`).toBe(true);
+      if (!r.killed) {
+        for (const need of REQUIRED) expect(r.list.some((o) => need.test(o)), `the run for kill point ${k} ended early (${r.ops} operations) without ${need}; seen: ${r.list.join(' | ')}`).toBe(true);
+        expect(r.ops, `kill point ${k} was not reached; seen: ${r.list.join(' | ')}`).toBeLessThan(k);
+      }
       await W.close(); vi.restoreAllMocks();
     }
   }, 3_000_000);
