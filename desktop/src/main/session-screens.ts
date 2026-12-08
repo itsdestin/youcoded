@@ -287,6 +287,8 @@ export class SessionScreens {
     if (s) { this.dispose(sessionId, s); this.per.delete(sessionId); }
     this.sizes.delete(sessionId);
     for(const notify of [...(this.queueWaiters.get(sessionId) ?? [])])notify();
+    // WHY: a menu driver waiting on this chat's next screen change must not sit out its timer after the chat ended; waking it also removes its entry (each waiter deletes itself)
+    for (const wake of [...(this.updateWaiters.get(sessionId) ?? [])]) wake();
   }
 
   /** Quit teardown. */

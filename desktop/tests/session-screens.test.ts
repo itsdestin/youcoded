@@ -420,3 +420,15 @@ describe('cards: the computer reads the same menus the window did, from real cap
     expect(rig.records.openPrompts(S)).toEqual([]);
   });
 });
+
+describe('a chat that ends while a menu driver waits on its screen', () => {
+  it('wakes the waiter at once and leaves no waiting entry behind', async () => {
+    const rig = makeRig();
+    let woke = false;
+    const waiting = rig.screens.nextUpdate(S, 60_000).then(() => { woke = true; });
+    rig.screens.forget(S);
+    await waiting;                                                  // resolves without waiting out its 60 s
+    expect(woke).toBe(true);
+    expect((rig.screens as unknown as { updateWaiters: Map<string, unknown> }).updateWaiters.size).toBe(0);
+  });
+});

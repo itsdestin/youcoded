@@ -11,7 +11,7 @@ const F = 'forget';
 const LISTS: Record<string, Record<string, string>> = {
   'session-manager.ts': { sessions: F, handoffStops: F, handoffStopping: F, ptySizes: F, inputBlocked: F },
   'session-live.ts': { timers: F, lastCompactStart: F, clearTimers: F, lastClearAt: F, popupTimers: F, pendingModel: F, directReceipts: F, outputTails: F, firstOutputAt: F, stopTargets: F },
-  'session-screens.ts': { per: F, sizes: F, queueWaiters: F },
+  'session-screens.ts': { per: F, sizes: F, queueWaiters: F, updateWaiters: F },
   'session-record.ts': { records: F, gone: 'exempt: tombstones, capped at TOMBSTONES_MAX', extraSummaryListeners: 'exempt: app-wide listeners, not per chat' },
   'harness/native-session-host.ts': {
     live: F, modelRefs: 'exempt: keyed by model, released per chat', specialistMetaByChildId: F,

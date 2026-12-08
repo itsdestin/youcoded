@@ -56,6 +56,12 @@ export const INTERNAL_CHANNELS: Array<{ channel: string; why: string }> = [
   { channel: 'ui:action:broadcast', why: 'The computer tells its own windows an action happened.' },
   { channel: 'system:notify-stack-state', why: 'The computer tells its own windows about stacked notices.' },
   { channel: 'attention:', why: 'Reports that the computer\'s windows send to each other about a chat needing attention.' },
+  // WHY these are plumbing: only one of the person's OTHER paired computers or phones watching a chat asks them (a closed call the device running the chat answers for itself); a phone app's own screens and a browser never do, so there is no feature to show or hide.
+  { channel: 'mode:cycle', why: 'A device watching a chat asks the device running it to step Claude Code\'s permission mode.' },
+  { channel: 'mode:set', why: 'A device watching a chat asks the device running it to change Fast mode or the effort level.' },
+  { channel: 'models:available', why: 'A device watching a chat asks the device running it which models that device offers.' },
+  { channel: 'prompt:menu', why: 'A device watching a chat asks the device running it to read the plan menu on its screen.' },
+  { channel: 'prompt:answer', why: 'A device watching a chat sends its pick for a waiting question to the device running it.' },
   { channel: 'remote:attention-changed', why: 'The computer tells its windows that a chat\'s attention state changed.' },
 ];
 

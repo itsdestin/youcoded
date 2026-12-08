@@ -76,8 +76,14 @@ describe('start this chat over on this device', () => {
     const r = await world.devs.B.rep.startOver(V);
     expect(r.outcome).toBe('started');
     // the leftover is kept (a claim never decides), and hidden because the fresh copy covers it entirely
-    for (let i = 0; i < 8; i++) { await world.elapse(10_000, 10_000, true); await world.devs.B.rep.unlistedView(); }
+    // WHY the fresh copy's own line count is the signal, not a fixed stretch of time: the leftover is hidden only by comparing it with a fresh copy that has ARRIVED in full (the copy arrives over the link, in real time)
+    // and then stayed quiet for the quiet period; a fixed 80 s of pretend time could end before the last lines landed
+    const freshLines = async (): Promise<number> => (await world.devs.B.store.head((await world.localOf('B', V)) as Buffer)).lines;
+    for (let i = 0; i < 60 && (await freshLines()) < 6; i++) await world.elapse(1_000, 1_000, true);
+    expect(await freshLines(), 'the fresh copy arrived in full').toBe(6);
+    await world.elapse(31_000, 1_000, true);                                    // quiet longer than the 30 s the rule asks
     expect(await world.devs.B.rep.unlistedView()).toEqual([]);
+    expect((await world.devs.B.rep.unlistedWaiting()).size, 'nothing is left waiting to be judged').toBe(0);
   }, 300_000);
 });
 

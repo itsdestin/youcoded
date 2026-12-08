@@ -186,7 +186,7 @@ export class RemoteChats {
     if (!e) return { status: 'rejected', message: 'That conversation is not open on this device.' };
     // Destin, watching deck W-13, 2026-12-07: full parity. /model, /clear and /compact go to the device running the chat as the same closed command its own screen sends. WHY wait for `following`: right after
     // a /clear this window is still moving to the chat's NEW conversation; a message typed now must land there, never in the old one and never nowhere.
-    if (e.following) await e.following.catch(() => undefined);
+    if (e.following) await e.following.catch(() => undefined); // benign: a failed move to the new conversation is already told to the person by the /clear answer (afterClear); this wait only orders the calls
     const live = this.#by.get(sessionId); if (!live) return { status: 'rejected', message: 'That conversation is not open on this device.' };
     const r = request.kind === 'command' ? await e.proxy.call('session:claude-control', request) : request.kind === 'stop' ? await e.proxy.stopReply() : await e.proxy.sendText(request.text, request.sendId);
     if (r.state === 'sent') {
@@ -290,7 +290,7 @@ export class RemoteChats {
   async queueAction(sessionId: string, action: ConversationQueueAction): Promise<ConversationQueueReply> {
     const e = this.#by.get(sessionId);
     if (!e) return { status: 'rejected', message: 'That conversation is not open on this device.' };
-    if (e.following) await e.following.catch(() => undefined);   // right after a /clear the window is moving to the new conversation: a message typed now goes THERE
+    if (e.following) await e.following.catch(() => undefined);   // right after a /clear the window is moving to the new conversation: a message typed now goes THERE // benign: a failed move to the new conversation is already told to the person by the /clear answer (afterClear); this wait only orders the calls
     const r = await e.proxy.queueAction(action);
 if (r.state === 'sent') {
       const host = r.result as { status?: unknown } | null;
@@ -312,7 +312,7 @@ if (r.state === 'sent') {
   async nativeSend(sessionId: string, text: string, attachments: string[], sendId: string): Promise<NativeSendResult> {
     const e = this.#by.get(sessionId);
     if (!e) return { status: 'failed', reason: 'not-live' };
-    if (e.following) await e.following.catch(() => undefined);
+    if (e.following) await e.following.catch(() => undefined); // benign: a failed move to the new conversation is already told to the person by the /clear answer (afterClear); this wait only orders the calls
     const r = await e.proxy.nativeSend(text, attachments, sendId);
     if (r.state === 'sent') {
       const host = r.result as { status?: unknown } | null;
@@ -327,7 +327,7 @@ if (r.state === 'sent') {
   async nativeControl(sessionId: string, what: 'stop' | 'retry' | 'continue' | 'kill-shell' | 'queue-remove' | 'queue-send-now', payload: Record<string, unknown> = {}): Promise<{ ok: boolean; result?: unknown; reason?: string }> {
     const e = this.#by.get(sessionId);
     if (!e) return { ok: false, reason: 'not-open' };
-    if (e.following) await e.following.catch(() => undefined);
+    if (e.following) await e.following.catch(() => undefined); // benign: a failed move to the new conversation is already told to the person by the /clear answer (afterClear); this wait only orders the calls
     const channel = { stop: 'native:interrupt', retry: 'native:retry', continue: 'native:continue-turn', 'kill-shell': 'native:kill-shell', 'queue-remove': 'native:queue-remove', 'queue-send-now': 'native:queue-send-now' }[what];
     const r = await e.proxy.call(channel, payload);
     if (r.state === 'sent') return { ok: true, result: r.result };
@@ -366,7 +366,7 @@ if (r.state === 'sent') {
   async hostCall(sessionId: string, channel: string, payload: Record<string, unknown> = {}): Promise<{ ok: true; result: unknown } | { ok: false; reason: string }> {
     const e = this.#by.get(sessionId);
     if (!e) return { ok: false, reason: 'not-open' };
-    if (e.following) await e.following.catch(() => undefined);
+    if (e.following) await e.following.catch(() => undefined); // benign: a failed move to the new conversation is already told to the person by the /clear answer (afterClear); this wait only orders the calls
     const r = await e.proxy.call(channel, payload);
     return r.state === 'sent' ? { ok: true, result: r.result } : { ok: false, reason: r.reason };
   }

@@ -90,7 +90,7 @@ export function PlanApprovalCard({ sessionId, onAnswered, requestId }: {
     setError(null);
     // Destin, watching deck W-13: full parity. A chat another device runs: that device types the keys against ITS screen; this window sends the pick and the options it showed.
     if (getWatchState(sessionId)) {
-      const sent = requestId ? await window.claude.session.promptAnswer(sessionId, { kind: 'plan', requestId, signature: shown.signature, answer: a }).catch(() => null) : null;
+      const sent = requestId ? await window.claude.session.promptAnswer(sessionId, { kind: 'plan', requestId, signature: shown.signature, answer: a }).catch(() => null) : null; // benign: no answer is shown below as "could not be reached, so nothing was sent"
       if (!mounted.current) return;
       if (sent && sent.status === 'done') { onAnsweredRef.current(); return; }
       setSending(false);

@@ -22,9 +22,9 @@ describe('what is in the table and who may call it', () => {
   it('every request name in the contract for these families has an entry; the pushes have none', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v) && v !== IPC.ENGINE_MODELS_CHANGED);
-    // 13 models + 9 engine + 8 provider + 4 search + 4 chatgpt + 3 openrouter + 4 claude-code + endpoints:detect;
+    // 14 models (the 14th, models:available, is only for a paired device watching a chat) + 9 engine + 8 provider + 4 search + 4 chatgpt + 3 openrouter + 4 claude-code + endpoints:detect;
     // a new one must be decided here.
-    expect(names.length).toBe(46);
+    expect(names.length).toBe(47);
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
     for (const p of PUSHES) expect(findChannel(p)).toBeUndefined();
   });
@@ -32,10 +32,13 @@ describe('what is in the table and who may call it', () => {
   it('a phone may use exactly what it could before: only the sign-in starts (and Claude\'s cancel) are refused, and they answer false', async () => {
     const refused = CHANNEL_TABLE.filter((d) => FAMILY.test(d.name) && (d.desktopOnly || d.remoteAllowed === false)).map((d) => d.name).sort();
     // Card #236: Claude Code's sign-in again (and its cancel) join them — the card tells a phone to sign in from the host.
-    expect(refused).toEqual(['chatgpt:sign-in', 'claude-code:cancel-sign-in', 'claude-code:sign-in', 'openrouter:sign-in']);
+    // models:available is new and refused for a phone or browser from the start (it is the watching-device call "which models does the device running this chat offer"), so a phone gains nothing and loses nothing.
+    expect(refused).toEqual(['chatgpt:sign-in', 'claude-code:cancel-sign-in', 'claude-code:sign-in', 'models:available', 'openrouter:sign-in']);
     const signIn = vi.fn(async () => true);
     const rt: any = { chatgptAuth: { signIn }, openRouterSignIn: { signIn } };
-    for (const name of refused) expect(await serve(name, undefined, phoneCtx(rt))).toEqual({ reply: true, payload: false });
+    for (const name of refused.filter((n) => n !== 'models:available')) expect(await serve(name, undefined, phoneCtx(rt))).toEqual({ reply: true, payload: false });
+    // the watching-device call gets the app's standard "not available over remote access" answer, and never reaches its handler
+    expect(await serve('models:available', { sessionId: 's' }, phoneCtx(rt))).toEqual({ reply: true, payload: { ok: false, unsupported: true, error: expect.stringContaining('models:available') } });
     expect(signIn).not.toHaveBeenCalled(); // never reached the browser-opening code
     // The computer's own window runs them.
     expect(await call('chatgpt:sign-in', undefined, desktopCtx(rt))).toBe(true);
