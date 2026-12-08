@@ -133,8 +133,8 @@ function promptAnswer(p: unknown): Obj | null {
   if (!plain(p) || !onlyKeys(p, ['request']) || !plain(p.request)) return null;
   const r = p.request;
   if (r.kind === 'card') {
-    return onlyKeys(r, ['kind', 'promptId', 'index', 'label']) && typeof r.promptId === 'string' && PROMPT_ID.test(r.promptId) && (r.index === undefined || (Number.isSafeInteger(r.index) && (r.index as number) >= 0 && (r.index as number) < 32)) && shortText(r.label, 300)
-      ? { request: { kind: 'card', promptId: r.promptId, ...(r.index === undefined ? {} : { index: r.index }), label: r.label } } : null;
+    return onlyKeys(r, ['kind', 'promptId', 'instance', 'index', 'label']) && typeof r.promptId === 'string' && PROMPT_ID.test(r.promptId) && (r.instance === undefined || (typeof r.instance === 'string' && /^[0-9a-f]{24}$/.test(r.instance))) && (r.index === undefined || (Number.isSafeInteger(r.index) && (r.index as number) >= 0 && (r.index as number) < 32)) && shortText(r.label, 300)
+      ? { request: { kind: 'card', promptId: r.promptId, ...(typeof r.instance === 'string' ? { instance: r.instance } : {}), ...(r.index === undefined ? {} : { index: r.index }), label: r.label } } : null;
   }
   if (r.kind === 'plan') {
     if (!onlyKeys(r, ['kind', 'requestId', 'signature', 'answer']) || typeof r.requestId !== 'string' || !REQUEST_ID.test(r.requestId) || !shortText(r.signature, 1000) || !plain(r.answer)) return null;

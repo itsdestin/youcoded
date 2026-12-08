@@ -8,7 +8,8 @@
 //   5. the note is deleted.
 //  Anything the person typed and sent that had not reached the other device stays in this device's copy as the other version, exactly as before: nothing here touches the chat's lines.
 //  A device that was OFF when the move happened learns it from the control log when it comes back and does the same.
-//  A chat the person moved from THIS device's own window (`initiated`) is handled by that window's own steps, not here.
+//  The session is ended for EVERY move, including one this device's own window made: `initiated` only decides who OPENS the watch view (the window does it itself then). A window that closes, or fails to open the other
+//  device's copy, still leaves no session behind (a chat must never run on two devices). A start that is still in flight when the move is learned is waited for and ended (H2).
 import path from 'node:path';
 import fs from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -26,6 +27,8 @@ export interface HandOverDeps {
   openWatch(chat: string, windowId: number | null): Promise<boolean>;
   /** Chats this device's own window is moving away itself right now. */
   initiated(chat: string): boolean;
+  /** The move is done: the chat no longer runs here (its per-chat facts on this device go). */
+  moved?(chat: string): Promise<void>;
   log?: (event: string) => void;
 }
 interface Note { v: 1; chat: string; to: string }
@@ -38,7 +41,7 @@ export class HandOver {
 
   /** The control log says `chat` now runs on `to` (hex). Safe to call again for the same chat. */
   async learned(chat: string, to: string): Promise<void> {
-    if (this.#d.initiated(chat) || this.#running.has(chat)) return;
+    if (this.#running.has(chat)) return;
     this.#running.add(chat);
     try {
       await ensureDir(this.#d.dir);
@@ -50,15 +53,23 @@ export class HandOver {
   /** Steps 2 to 5 for one written note. */
   private async finish(chat: string, to: string): Promise<void> {
     const app = this.#d.app();
-    if (app?.hasSession(chat)) {
-      this.#d.hold(chat, to);
-      const { windowId } = await app.endSession(chat);
-      // WHY the hold is let go only once the session is gone: until then a message could still reach it
+    // WHY the hold comes first, even before looking for a session: a session may be about to appear (a start in flight), and nothing new may reach it once the move is known
+    this.#d.hold(chat, to);
+    try {
+      // a start that is still running is waited for: it ends itself if the log no longer names this device, and if not, it is ended here
+      await startInFlight(chat)?.then(() => undefined, () => undefined /* benign: a failed start leaves no session; the check below sees that */);
+      if (app?.hasSession(chat)) {
+        const { windowId } = await app.endSession(chat);
+        // a window that cannot reach the other device now still has the chat (its copy is simply closed); the person opens it from the list. The note is deleted either way: the session HAS ended.
+        // The window that made the move opens the other device's copy itself.
+        if (!this.#d.initiated(chat) && !(await this.#d.openWatch(chat, windowId))) this.#d.log?.('handover-open-failed');
+      }
+      await fs.promises.rm(file(this.#d, chat), { force: true });
+      await this.#d.moved?.(chat);
+    } finally {
+      // WHY the hold is let go only once the session is gone (or there never was one): until then a message could still reach it
       this.#d.release(chat);
-      // a window that cannot reach the other device now still has the chat (its copy is simply closed); the person opens it from the list. The note is deleted either way: the session HAS ended.
-      if (!(await this.#d.openWatch(chat, windowId))) this.#d.log?.('handover-open-failed');
     }
-    await fs.promises.rm(file(this.#d, chat), { force: true });
   }
 
   /** At start: finish every note a kill left behind. */
@@ -80,11 +91,15 @@ export class HandOver {
 export interface StartDeps {
   app: () => MoveHostApp | null;
   /** What the chat names: project folder, kind, last model (from the chat's own facts). null = the chat is not known. */
-  factsOf(chat: string): Promise<{ cwd: string | null; runtime: string; model: string | null } | null>;
+  factsOf(chat: string): Promise<{ cwd: string | null; runtime: string; model: string | null; provider: string | null } | null>;
   /** The id the transcript was placed under (a fresh one when it was placed beside an older file). */
   sessionIdOf(chat: string): string;
+  /** Does the control log STILL name this device as running the chat? Read fresh. False when it cannot be read. */
+  stillMine(chat: string): Promise<boolean>;
 }
 const inflight = new Map<string, Promise<boolean>>();
+/** A start of this chat that is running right now (undefined: none). The hand-over waits for it. */
+const startInFlight = (chat: string): Promise<boolean> | undefined => inflight.get(chat);
 /** Make sure the chat runs here: nothing to do when a session exists; otherwise start it in the background. One start per chat at a time. */
 export function ensureRunning(d: StartDeps, chat: string): Promise<boolean> {
   const app = d.app();
@@ -95,7 +110,13 @@ export function ensureRunning(d: StartDeps, chat: string): Promise<boolean> {
   const p = (async (): Promise<boolean> => {
     const f = await d.factsOf(chat);
     if (!f) return false;
-    return app.startSession({ chat, ...f, sessionId: d.sessionIdOf(chat) });
+    // WHY the log is looked at again after the facts and after the start (H2): a move can be learned, or a second move can win, while this start is under way; a session that comes up for a chat that now runs elsewhere is ended at once
+    if (!(await d.stillMine(chat))) return false;
+    // WHY the SAME checks a move makes (project, sign-in, provider and model): a chat opened by another device must never start on something the target would have refused it for
+    if (await app.canStart({ chat, ...f })) return false;
+    const ok = await app.startSession({ chat, ...f, sessionId: d.sessionIdOf(chat) });
+    if (ok && !(await d.stillMine(chat))) { await app.endSession(chat); return false; }
+    return ok;
   })().finally(() => { inflight.delete(chat); });
   inflight.set(chat, p);
   return p;

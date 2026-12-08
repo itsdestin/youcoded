@@ -61,6 +61,7 @@ import { ScreenMark, useScreenOpen } from '../shoot-mode';
 import { officeHeaderAction, useOfficeEditScreen } from './office/use-office-edit-screen';
 import { PanelIcon as Ic, PanelIconButton as IconBtn } from './panel-icon-button';
 import { formatBytes } from '../../shared/format-bytes';
+import { openPathFromChat, revealFromChat } from '../utils/chat-shell';
 
 // 'type' removed 2026-07-23 — the Type FILTER supersedes sorting by type.
 type SortKey = 'recent' | 'name';
@@ -534,16 +535,16 @@ const LocalSessionDrawer = React.memo(function LocalSessionDrawer({ sessionId, p
   }, [absolutePath]);
 
   const handleReveal = useCallback(() => {
-    if (absolutePath) (window.claude as any).shell?.showItemInFolder?.(absolutePath);
-  }, [absolutePath]);
+    if (absolutePath) revealFromChat(sessionId, absolutePath);
+  }, [absolutePath, sessionId]);
 
   // Open the file with the OS default app (HTML→browser, .docx→Word, etc.) —
   // the right action for formats the in-app viewer can't fully render. Desktop
   // only (shell.openPath); the button is gated on canOpenInOs like Reveal.
   const handleOpenExternal = useCallback(() => {
     // shell.openPath answers with the OS's error text when it fails ('' on success); a rejection is a failure too (card #134).
-    if (absolutePath) void Promise.resolve((window.claude as any).shell?.openPath?.(absolutePath)).then((err) => { if (typeof err === 'string' && err) announceFailed('open the file', err); }, (e) => announceFailed('open the file', e));
-  }, [absolutePath]);
+    if (absolutePath) void openPathFromChat(sessionId, absolutePath).then((err) => { if (typeof err === 'string' && err) announceFailed('open the file', err); }, (e) => announceFailed('open the file', e));
+  }, [absolutePath, sessionId]);
 
   // Remote access batch 3 (questions deck 2026-09-10, Q-7 yes): a phone cannot
   // reveal or open a file that lives on another computer, so it gets Download —

@@ -9,7 +9,7 @@ type PlanAnswerWire =
 /** What a person picked on a card. The ids name the specific card instance, so a stale answer can never land on a later question. */
 export type PromptAnswerRequest =
   /** A button of a question Claude Code asks in its terminal (usage limit, trust folder, ...): the card's id, which button (its place and its words, both checked). */
-  | { kind: 'card'; promptId: string; /** the button's place, when the screen knows it; the words alone pick it when only one button has them */ index?: number; label: string }
+  | { kind: 'card'; promptId: string; /** the running device's token for this showing of the card; without it (or with a different one) the answer is refused */ instance?: string; /** the button's place, when the screen knows it; the words alone pick it when only one button has them */ index?: number; label: string }
   /** Claude Code's plan menu. `requestId` is the plan ask's id; `signature` is the option set the card showed (the driver refuses if the screen no longer shows it). */
   | { kind: 'plan'; requestId: string; signature: string; answer: PlanAnswerWire }
   /** A question the assistant asked (AskUserQuestion), Claude Code's or the assistant's own. `answers` is by question wording; the questions themselves come from the running device's own ask. */

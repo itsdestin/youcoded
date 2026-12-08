@@ -1556,15 +1556,16 @@ contextBridge.exposeInMainWorld('claude', {
     openExternal: (url: string): Promise<void> =>
       ipcRenderer.invoke(IPC.OPEN_EXTERNAL, { url }),
     // Reveal a file in the OS file manager (Finder / Explorer / Files).
-    showItemInFolder: (filePath: string): Promise<void> =>
-      ipcRenderer.invoke(IPC.SHOW_ITEM_IN_FOLDER, { filePath }),
+    // originSessionId: the chat whose content named this path, when one did; main refuses only when THAT chat is a watched one.
+    showItemInFolder: (filePath: string, originSessionId?: string): Promise<void> =>
+      ipcRenderer.invoke(IPC.SHOW_ITEM_IN_FOLDER, { filePath, originSessionId }),
     // Copy a chat picture to the clipboard, or save it where the person picks (card #143 a). The computer fetches the bytes.
     pictureAction: (action: 'copy' | 'save', src: string): Promise<{ ok: boolean; canceled?: boolean; reason?: string }> =>
       ipcRenderer.invoke(IPC.PICTURE_ACTION, { action, src }),
     // Open a local file with the OS default app (HTML→browser, .docx→Word, …).
     // Returns the empty string on success, or an error message on failure.
-    openPath: (filePath: string): Promise<string> =>
-      ipcRenderer.invoke(IPC.OPEN_PATH, { filePath }),
+    openPath: (filePath: string, originSessionId?: string): Promise<string> =>
+      ipcRenderer.invoke(IPC.OPEN_PATH, { filePath, originSessionId }),
   },
   update: {
     changelog: (opts: { forceRefresh: boolean }): Promise<ChangelogIpcResult> =>

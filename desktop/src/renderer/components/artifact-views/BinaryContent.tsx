@@ -3,6 +3,7 @@ import { useArtifactBytes } from './useArtifactBytes';
 import { getCapabilities, isRemoteMode } from '../../platform';
 import { Button, ErrorState, LoadingState } from '../ui';
 import { RemoteFileCard } from './RemoteFileCard';
+import { useChatShell } from '../../utils/chat-shell';
 
 // Shared loading/error shell for every binary viewer (pdf/docx/xlsx/image).
 // Each viewer previously re-wired useArtifactBytes + its own loading/error
@@ -67,6 +68,7 @@ export function BinaryContent({ absolutePath, noun, children }: {
   children: (bytes: Uint8Array) => React.ReactElement;
 }) {
   const { bytes, loading, error, sizeBytes, reload } = useArtifactBytes(absolutePath);
+  const chatShell = useChatShell();
   if (loading) return <CenterLoading what={noun} />;
   if (error === 'too-large' && isRemoteMode()) {
     // Over remote access the host refuses a file over the phone's preview
@@ -92,7 +94,7 @@ export function BinaryContent({ absolutePath, noun, children }: {
           <ErrorState
             message={describeBytesError(code, noun)}
             onRetry={reload}
-            moreActions={canOpenInOs ? [{ label: 'Open in default app', onClick: () => (window.claude as any).shell?.openPath?.(absolutePath) }] : undefined}
+            moreActions={canOpenInOs ? [{ label: 'Open in default app', onClick: () => void chatShell.open(absolutePath) }] : undefined}
           />
         </div>
       );
@@ -102,7 +104,7 @@ export function BinaryContent({ absolutePath, noun, children }: {
         <div className="flex flex-col items-center gap-3">
           <span>{describeBytesError(code, noun)}</span>
           {canOpenInOs && (
-            <Button size="sm" onClick={() => (window.claude as any).shell?.openPath?.(absolutePath)}>
+            <Button size="sm" onClick={() => void chatShell.open(absolutePath)}>
               Open in default app
             </Button>
           )}

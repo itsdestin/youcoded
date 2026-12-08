@@ -108,7 +108,7 @@ export function routeSessionLive(live: SessionLive, deps: { batcher: Pick<Transc
     case 'prompt-show':
       deps.batcher.push({
         type: 'SHOW_PROMPT', sessionId, promptId: live.promptId, title: live.title, description: live.description,
-        buttons: live.buttons as never, defaultIndex: live.defaultIndex,
+        buttons: live.buttons as never, defaultIndex: live.defaultIndex, instance: live.instance,
       });
       return;
     case 'prompt-dismiss':

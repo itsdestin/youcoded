@@ -37,14 +37,15 @@ export function resumeHere(claudeSessionId: string, t: MeshResumeTarget, replace
 }
 
 /** What the window itself knows about the chat, LIVE: a reply being written, commands and helpers still running. The popup follows it, so a reply that finishes while the popup is open enables its button by itself. */
-function useRunningFacts(sessionId: string): { replyRunning: boolean; commandsRunning: number; helpersRunning: number } {
+function useRunningFacts(sessionId: string): { replyRunning: boolean; messageWaiting: boolean; commandsRunning: number; helpersRunning: number } {
   const store = useChatStore();
   const helpers = useSpecialistSummary(sessionId).working;
   const sub = useCallback((cb: () => void) => store.subscribeSession(sessionId, cb), [store, sessionId]);
   const replyRunning = useSyncExternalStore(sub, () => !!store.getSession(sessionId).isThinking);
   // WHY a command that belongs to a helper is not counted a second time: the helper line already says the helper's work stops.
   const commandsRunning = useSyncExternalStore(sub, () => backgroundCommandList(store.getSession(sessionId)).filter((c) => c.status === 'running' && !c.ownerHelper && !c.viewOnly).length);
-  return { replyRunning, commandsRunning, helpersRunning: helpers };
+  const messageWaiting = useSyncExternalStore(sub, () => store.getSession(sessionId).queuedMessages.length > 0);
+  return { replyRunning, messageWaiting, commandsRunning, helpersRunning: helpers };
 }
 
 type Step =
@@ -92,7 +93,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   const situation: MoveSituation = {
     fromHere, from: fromName, to: toHere ? 'this device' : target.name,
     // WHY nothing is said about a device that is off: what it was doing is not known, and the chat can only be taken from its last finished reply
-    ...(fromHere || (watch && watch.state !== 'host-offline') ? running : { replyRunning: false, commandsRunning: 0, helpersRunning: 0 }),
+    ...(fromHere || (watch && watch.state !== 'host-offline') ? running : { replyRunning: false, messageWaiting: false, commandsRunning: 0, helpersRunning: 0 }),
     projectNotShared: step.kind === 'ask' && !!step.facts?.projectNotShared,
     alwaysAllow: step.kind === 'ask' && !!step.facts?.alwaysAllow,
   };
@@ -169,7 +170,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
         <Button variant="primary" onClick={onClose}>{M.ok}</Button>
       ) : (<>
         {/* WHY no main button while the error shows: its own Try again does the same thing, and two buttons for one action read as two choices. */}
-        {step.kind !== 'failed' && <Button variant="primary" onClick={confirm} disabled={step.kind === 'checking' || step.kind === 'busy' || situation.replyRunning}>{step.kind === 'busy' ? (toHere ? M.workingHere : M.working(target.name)) : main}</Button>}
+        {step.kind !== 'failed' && <Button variant="primary" onClick={confirm} disabled={step.kind === 'checking' || step.kind === 'busy' || situation.replyRunning || !!situation.messageWaiting}>{step.kind === 'busy' ? (toHere ? M.workingHere : M.working(target.name)) : main}</Button>}
         <Button variant="secondary" onClick={onClose} disabled={step.kind === 'busy'}>{M.cancel}</Button>
       </>)}>
         {step.kind === 'failed' ? (

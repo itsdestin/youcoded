@@ -16,6 +16,8 @@ interface PromptButtonSpec {
 
 export interface InteractivePrompt {
   promptId: string;
+  /** The running device's token for this showing of the card (watching): an answer from another device must carry it. */
+  instance?: string;
   title: string;
   description?: string; // Contextual text explaining the prompt (e.g., resume trade-offs)
   // `input` is the keystroke(s) that pick this option — a bare digit for CC's
@@ -672,6 +674,7 @@ export type ChatAction =
       type: 'SHOW_PROMPT';
       sessionId: string;
       promptId: string;
+      instance?: string;
       title: string;
       description?: string;
       buttons: PromptButtonSpec[];

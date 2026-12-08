@@ -267,7 +267,7 @@ export class MeshDevicesUi {
     const idPart = chatId.slice(chatId.indexOf(':') + 1);
     // WHY the device the chat runs on is asked first (Destin, move follow-ups): a reply being written there must not be cut. An OFF device cannot answer, so the existing "device is off" flow is unchanged.
     const hold = await svc.holdForContinue(chatId, false);
-    if (hold.refused && !hold.refused.ok && hold.refused.reason === 'reply-running') return fail('reply-running');
+    if (hold.refused && !hold.refused.ok && (hold.refused.reason === 'reply-running' || hold.refused.reason === 'message-waiting')) return fail(hold.refused.reason);
     try { await svc.takeOver(chatId, { reason: 'host-offline', knowing: true }); } catch (e) {
       svc.releaseContinue(chatId, hold.held);
       const m = e instanceof Error ? e.message : '';
@@ -321,7 +321,7 @@ export class MeshDevicesUi {
     let asked: { ok: boolean; reason?: string; notes: string[] };
     if (t.target.isThis) { const h = await this.#svc.holdForContinue(t.chat, true); asked = h.refused && !h.refused.ok ? h.refused : { ok: true, notes: h.notes }; }
     else asked = await this.#svc.moveChatTo(t.target.id, t.chat, true);
-    const replyRunning = !asked.ok && asked.reason === 'reply-running';
+    const replyRunning = !asked.ok && (asked.reason === 'reply-running' || asked.reason === 'message-waiting');
     const refuses = !asked.ok && asked.reason && asked.reason !== 'no-answer' && asked.reason !== 'offline' && !replyRunning ? moveFailure(asked.reason).reason : null;
     return { ok: true, facts: { chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row?.project && !this.#svc.projectShared(row.project), targetRefuses: refuses, replyRunning, alwaysAllow: asked.notes.includes('always-allow') } };
   }
@@ -452,7 +452,7 @@ function moveFailure(reason: string): MeshFailure {
     case 'offline': return { reason: 'device-offline' };
     case 'no-answer': return { reason: 'no-answer' };
     case 'busy': return { reason: 'target-busy' };
-    case 'project-missing': case 'reply-running': case 'model-missing': case 'signed-out': case 'cannot-start': case 'chat-not-found': case 'chat-checking': case 'chat-unreachable': case 'chat-too-big': return { reason };
+    case 'project-missing': case 'reply-running': case 'message-waiting': case 'model-missing': case 'signed-out': case 'cannot-start': case 'chat-not-found': case 'chat-checking': case 'chat-unreachable': case 'chat-too-big': return { reason };
     default: return { reason: 'error' };
   }
 }

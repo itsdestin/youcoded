@@ -67,6 +67,7 @@ export interface MeshFailure {
     | 'project-missing'   // the chat's project folder is not on the device it was to move to
     | 'target-busy'       // the device is already taking over another chat
     | 'reply-running'     // a reply is still being written in the chat, so it cannot move yet
+    | 'message-waiting'   // a message is still waiting to be sent in the chat, so it cannot move yet
     | 'model-missing'     // the other device does not have the chat's model
     | 'signed-out'        // the other device is not signed in for this chat
     | 'cannot-start'      // the other device cannot start this kind of chat by itself

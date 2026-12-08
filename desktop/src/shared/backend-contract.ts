@@ -1242,7 +1242,9 @@ interface ClaudeApi {
     // existing (window.claude as any).shell.openPath call site) can drop
     // the cast. Already real — preload.ts's shell.openPath, unrelated to
     // this feature.
-    openPath: (filePath: string) => Promise<string>;
+    // originSessionId: the chat whose content named the path (chat-shell.ts); omitted for Settings, projects, downloads.
+    openPath: (filePath: string, originSessionId?: string) => Promise<string>;
+    showItemInFolder: (filePath: string, originSessionId?: string) => Promise<void>;
     // Card #143 a: chat picture right-click — the computer fetches the picture, then copies or saves it.
     pictureAction: (action: 'copy' | 'save', src: string) => Promise<{ ok: boolean; canceled?: boolean; reason?: string }>;
   };

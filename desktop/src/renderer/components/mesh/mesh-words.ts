@@ -196,7 +196,10 @@ export interface MoveSituation {
   projectNotShared: boolean;
   /** The device the chat leaves has "always allow" rules for the chat's project. */
   alwaysAllow: boolean;
+  /** A message is waiting to be sent in the chat (queued behind a card or pop-up). */
+  messageWaiting?: boolean;
 }
+const MESSAGE_WAITING_LINE = 'A message is still waiting to be sent in this chat. Send or remove it, then move the chat.';
 /** A reply being written blocks the move (the running device refuses it too): the popup says so and its main button waits. */
 const REPLY_RUNNING_LINE = 'A reply is still being written. Wait for it to finish, or stop it, then move the chat.';
 /**
@@ -208,6 +211,7 @@ const REPLY_RUNNING_LINE = 'A reply is still being written. Wait for it to finis
  */
 export function moveLines(m: MoveSituation): string[] {
   if (m.replyRunning) return [REPLY_RUNNING_LINE];
+  if (m.messageWaiting) return [MESSAGE_WAITING_LINE];
   const out: string[] = [];
   const where = m.fromHere ? 'here' : `on ${m.from}`;
   const on = m.fromHere ? '' : ` on ${m.from}`;
@@ -254,6 +258,7 @@ export function failureWords(f: MeshFailure): { message: string } | { general: t
     case 'chat-arriving': return { message: 'The chat is still arriving here. Try again in a moment.' };
     case 'already-here': return { message: 'This device already runs this chat.' };
     case 'reply-running': return { message: REPLY_RUNNING_LINE };
+    case 'message-waiting': return { message: MESSAGE_WAITING_LINE };
     case 'model-missing': return { message: 'That device does not have this chat\'s model.' };
     case 'signed-out': return { message: 'That device is not signed in for this chat.' };
     case 'cannot-start': return { message: 'That device cannot start this kind of chat by itself yet.' };

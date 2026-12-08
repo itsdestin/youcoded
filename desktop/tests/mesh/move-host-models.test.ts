@@ -17,7 +17,7 @@ function host(over: Partial<MoveHostDeps> = {}) {
   const live = new Map<string, string>();
   bindMeshHost({ sessionIdForChat: (c: string) => live.get(c) ?? null, chatIdForSession: () => null } as never);
   const deps: MoveHostDeps = {
-    working: () => false, destroySession: async () => true, ownerOf: () => null,
+    busy: () => ({ reply: false, waiting: false }), providerOf: () => null, destroySession: async () => true, ownerOf: () => null,
     createSession: async (o) => { created.push(o); live.set('native:c1', 's1'); live.set('claude-code:c2', 's2'); return null; },
     claudeSignIn: async () => 'signed-in',
     modelsFor: async (rt) => (rt === 'native' ? NATIVE : claudeModels()),
@@ -33,11 +33,13 @@ describe('one model list for the picker and for a move', () => {
     expect(resolveChatModel(noModels(), 'claude-code', 'claude-sonnet-4-5')).toEqual({ ok: false });   // a target with an empty list refuses
     expect(resolveChatModel(claudeModels(), 'claude-code', null)).toEqual({ ok: true });                // a chat that never named a model starts on the target's default
   });
-  it('an assistant chat needs its model to match exactly one model of the target; two providers with the same id would be a guess at who is billed', () => {
-    expect(resolveChatModel(NATIVE, 'native', 'gpt-x')).toEqual({ ok: true, binding: { providerId: 'openrouter', modelId: 'gpt-x' } });
-    expect(resolveChatModel(NATIVE, 'native', 'missing')).toEqual({ ok: false });
-    expect(resolveChatModel(NATIVE, 'native', 'dup')).toEqual({ ok: false });
-    expect(resolveChatModel(NATIVE, 'native', null)).toEqual({ ok: false });
+  it('an assistant chat is started only on the SAME provider and model it ran on (the device it ran on says which); another provider that serves the id is never used, and no provider known is refused', () => {
+    expect(resolveChatModel(NATIVE, 'native', 'gpt-x', 'openrouter')).toEqual({ ok: true, binding: { providerId: 'openrouter', modelId: 'gpt-x' } });
+    expect(resolveChatModel(NATIVE, 'native', 'gpt-x', 'local')).toEqual({ ok: false });       // the model exists on ONE provider here, but the chat ran on another (billed) one
+    expect(resolveChatModel(NATIVE, 'native', 'gpt-x', null)).toEqual({ ok: false });
+    expect(resolveChatModel(NATIVE, 'native', 'missing', 'openrouter')).toEqual({ ok: false });
+    expect(resolveChatModel(NATIVE, 'native', 'dup', 'a')).toEqual({ ok: true, binding: { providerId: 'a', modelId: 'dup' } });   // two providers share an id: the named one is exact
+    expect(resolveChatModel(NATIVE, 'native', null, 'a')).toEqual({ ok: false });
   });
   it('the assistant list is built from the target\'s own providers and catalog, with each model labelled', async () => {
     const out = await nativeModels({ providerRegistry: { list: async () => [{ id: 'local', label: 'This computer' }] }, modelCatalog: { get: async () => [{ id: 'llama3', providerId: 'local', label: 'Llama 3' }] } } as never, { providerId: 'local', modelId: 'llama3' });
@@ -48,30 +50,37 @@ describe('one model list for the picker and for a move', () => {
 describe('the move target checks, then starts, a chat', () => {
   it('a Claude chat on a model the target lacks is refused model-missing before anything starts', async () => {
     const { app, created } = host();
-    expect(await app.canStart({ chat: 'claude-code:c2', cwd: os.tmpdir(), runtime: 'claude-code', model: 'gpt-x' })).toBe('model-missing');
+    expect(await app.canStart({ chat: 'claude-code:c2', cwd: os.tmpdir(), runtime: 'claude-code', model: 'gpt-x', provider: null })).toBe('model-missing');
     expect(created).toEqual([]);
   });
   it('an assistant chat with a model the target has is movable (no longer refused cannot-start) and starts on THAT model with no question asked', async () => {
     const { app, created } = host();
-    const facts = { chat: 'native:c1', cwd: os.tmpdir(), runtime: 'native', model: 'gpt-x' };
+    const facts = { chat: 'native:c1', cwd: os.tmpdir(), runtime: 'native', model: 'gpt-x', provider: 'openrouter' };
     expect(await app.canStart(facts)).toBeNull();
     expect(await app.startSession({ ...facts, sessionId: 'c1' })).toBe(true);
     expect(created).toEqual([expect.objectContaining({ provider: 'native', resumeSessionId: 'c1', binding: { providerId: 'openrouter', modelId: 'gpt-x' }, skipPermissions: false })]);
   });
   it('an assistant chat whose model the target does not have is refused by name, and nothing starts', async () => {
     const { app, created } = host();
-    expect(await app.canStart({ chat: 'native:c1', cwd: os.tmpdir(), runtime: 'native', model: 'not-here' })).toBe('model-missing');
-    expect(await app.startSession({ chat: 'native:c1', cwd: os.tmpdir(), runtime: 'native', model: 'not-here', sessionId: 'c1' })).toBe(false);
+    expect(await app.canStart({ chat: 'native:c1', cwd: os.tmpdir(), runtime: 'native', model: 'not-here', provider: 'openrouter' })).toBe('model-missing');
+    expect(await app.startSession({ chat: 'native:c1', cwd: os.tmpdir(), runtime: 'native', model: 'not-here', provider: 'openrouter', sessionId: 'c1' })).toBe(false);
+    expect(created).toEqual([]);
+  });
+  it('M5: an assistant chat that ran on a DIFFERENT provider than the one the target has the model on is refused model-missing, and never started there', async () => {
+    const { app, created } = host();
+    const facts = { chat: 'native:c1', cwd: os.tmpdir(), runtime: 'native', model: 'gpt-x', provider: 'local' };    // gpt-x exists on 'openrouter' here, the chat ran on 'local'
+    expect(await app.canStart(facts)).toBe('model-missing');
+    expect(await app.startSession({ ...facts, sessionId: 'c1' })).toBe(false);
     expect(created).toEqual([]);
   });
   it('an assistant chat does not need the Claude account to be signed in', async () => {
     const { app } = host({ claudeSignIn: async () => 'signed-out' });
-    expect(await app.canStart({ chat: 'native:c1', cwd: os.tmpdir(), runtime: 'native', model: 'llama3' })).toBeNull();
-    expect(await app.canStart({ chat: 'claude-code:c2', cwd: os.tmpdir(), runtime: 'claude-code', model: 'claude-sonnet-4-5' })).toBe('signed-out');
+    expect(await app.canStart({ chat: 'native:c1', cwd: os.tmpdir(), runtime: 'native', model: 'llama3', provider: 'local' })).toBeNull();
+    expect(await app.canStart({ chat: 'claude-code:c2', cwd: os.tmpdir(), runtime: 'claude-code', model: 'claude-sonnet-4-5', provider: null })).toBe('signed-out');
   });
   it('a Claude chat starts as it always did (alias, no binding)', async () => {
     const { app, created } = host();
-    await app.startSession({ chat: 'claude-code:c2', cwd: os.tmpdir(), runtime: 'claude-code', model: 'claude-sonnet-4-5', sessionId: 'c2' });
+    await app.startSession({ chat: 'claude-code:c2', cwd: os.tmpdir(), runtime: 'claude-code', model: 'claude-sonnet-4-5', provider: null, sessionId: 'c2' });
     expect(created).toEqual([expect.objectContaining({ provider: 'claude', resumeSessionId: 'c2' })]);
     expect((created[0] as { binding?: unknown }).binding).toBeUndefined();
   });
