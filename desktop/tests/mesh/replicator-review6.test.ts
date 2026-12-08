@@ -1,4 +1,5 @@
 // Review 6 findings, one directed test each (the reviewer's repros d1..d11 re-built on the project's own world). Every test here failed on 289b05eb7.
+import os from 'node:os';
 import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
 import { randomBytes } from 'node:crypto';
@@ -134,7 +135,7 @@ describe('catching up on many small versions', () => {
     await world.restart('C');
     // WHY 8 virtual minutes: with four serve slots and a 20-second retry the reviewer measured 12 versions a minute (200 versions: 17 minutes); the bound is generous for the queue
     let took = 0; for (; took < 1800 && (await caughtUp(world, 'C', vs)) < vs.length; took += 30) await world.elapse(30_000, 10_000, true);
-    if (process.env.CU_DBG) fs.appendFileSync('/tmp/cu.out', `forks200 took ${took}\n`);
+    if (process.env.CU_DBG) fs.appendFileSync(`${os.tmpdir()}/cu-${process.pid}.out`, `forks200 took ${took}\n`);
     expect(await caughtUp(world, 'C', vs), 'versions C holds after 8 virtual minutes').toBe(vs.length);
     expect(world.devs.A.rep.counters()['serve-session-limit'] ?? 0, 'asks refused for lack of a slot').toBeLessThan(40);
     for (const v of vs) expect((await world.devs.C.rep.status(v)).reason ?? '').not.toMatch(/no-peer-can-serve/);

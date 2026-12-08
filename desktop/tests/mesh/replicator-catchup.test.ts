@@ -1,4 +1,5 @@
 // A device that lost everything catches up on many tiny chats quickly, announcements first, with the asks paced and the serve slots freed at the last batch (review 7, finding 7).
+import os from 'node:os';
 import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -37,7 +38,7 @@ async function run(K: number, hostile: number, junk = false): Promise<{ dPaced: 
   const base = world.relayStats();
   await world.restart('D');
   let t = 0; let all = false; let peakA = 0;
-  for (; t < (K > 300 ? 720 : 120); t++) { if (hostile) flood(); await world.clock.advance(STEP / 5); peakA = Math.max(peakA, world.devs.A.link.budget.used().messages); await q(); peakA = Math.max(peakA, world.devs.A.link.budget.used().messages); await world.clock.advance(STEP * 4 / 5); await q(); if (process.env.CU_DBG) fs.appendFileSync('/tmp/cu.out', `${t} ${await linesOf('D')} Dver${world.devs.D.rep.versions().length} Abud${JSON.stringify(world.devs.A.link.budget.used())} Dbud${JSON.stringify(world.devs.D.link.budget.used())} Dops${JSON.stringify(world.devs.D.carrier.windowOps())} Aops${JSON.stringify(world.devs.A.carrier.windowOps())} relay${JSON.stringify(world.relayStats())} A${JSON.stringify(world.devs.A.rep.counters())} D${JSON.stringify(world.devs.D.rep.counters())}\n`); if ((await linesOf('D')) === K * 30) { all = true; t += 1; break; } }
+  for (; t < (K > 300 ? 720 : 120); t++) { if (hostile) flood(); await world.clock.advance(STEP / 5); peakA = Math.max(peakA, world.devs.A.link.budget.used().messages); await q(); peakA = Math.max(peakA, world.devs.A.link.budget.used().messages); await world.clock.advance(STEP * 4 / 5); await q(); if (process.env.CU_DBG) fs.appendFileSync(dbgFile, `${t} ${await linesOf('D')} Dver${world.devs.D.rep.versions().length} Abud${JSON.stringify(world.devs.A.link.budget.used())} Dbud${JSON.stringify(world.devs.D.link.budget.used())} Dops${JSON.stringify(world.devs.D.carrier.windowOps())} Aops${JSON.stringify(world.devs.A.carrier.windowOps())} relay${JSON.stringify(world.relayStats())} A${JSON.stringify(world.devs.A.rep.counters())} D${JSON.stringify(world.devs.D.rep.counters())}\n`); if ((await linesOf('D')) === K * 30) { all = true; t += 1; break; } }
   const now = world.relayStats(); const closes = Object.fromEntries(names.map((n) => [n, now[n].closes - base[n].closes])); const over = Object.fromEntries(names.map((n) => [n, now[n].overLimit - base[n].overLimit]));
   const out = { linkEvents: { A: world.linkEvents.A, D: world.linkEvents.D }, dPaced: world.devs.D.rep.counters()['want-paced'] ?? 0, peakA, virtualSeconds: t * (STEP / 1000), all, closes, over, lastClose: Object.fromEntries(names.map((n) => [n, world.devs[n].carrier.relayStats.lastClose])) };
   if (process.env.MESH_REPLICATOR_BIG_OUT) fs.appendFileSync(process.env.MESH_REPLICATOR_BIG_OUT, `${K} chats, hostile ${hostile}: ${JSON.stringify(out)}\n`);
@@ -68,6 +69,8 @@ describe('a device that lost everything catches up on many tiny chats, inside th
   }, 14_400_000);
 });
 
+// WHY not a fixed /tmp/cu.out: two copies of the suite on one machine would write into each other's file; the process id keeps every copy's debug output apart (only used with CU_DBG set)
+const dbgFile = `${os.tmpdir()}/cu-${process.pid}.out`;
 describe('the relay\'s limits hold under the things that used to break them', () => {
   const sum = (o: Record<string, number>): number => Object.values(o).reduce((a, b) => a + b, 0);
   // WHY (review 9, finding 2): answers used to be sent whether or not the connection had room, and each asker started with more answers than its cap, so 14 hostile askers at once pushed the honest device past the
@@ -76,7 +79,6 @@ describe('the relay\'s limits hold under the things that used to break them', ()
     const r = await run(30, 15, true); expect(r.all, 'every chat complete').toBe(true);
     expect(Object.entries(r.closes).filter(([n]) => !n.startsWith('X')).reduce((a, [, b]) => a + b, 0), 'honest devices closed by the relay').toBe(0);
     expect(Object.entries(r.over).filter(([n]) => !n.startsWith('X')).reduce((a, [, b]) => a + b, 0), 'honest holds refused').toBe(0);
-    fs.appendFileSync('/tmp/peak.out', 'PEAKA ' + r.peakA + ' ' + r.virtualSeconds + '\n');
     expect(r.peakA, 'most messages the honest device sent in any ten seconds (the relay closes a connection above 300)').toBeLessThanOrEqual(RELAY_MAX_MESSAGES);
     const world = w as World; const V = wireId('cu0');
     const before = (await world.heads('D', V)).lines; await world.append('A', V, lineSet(1, 'live', before));
