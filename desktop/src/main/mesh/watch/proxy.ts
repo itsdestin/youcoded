@@ -26,6 +26,8 @@ import { PUT_LIMITS } from './policy';
 import { clampUploadName } from '../../../shared/upload-name';
 import { enc, GROUP_WATCH, K, parseBody, WATCH_PROTO, type LiveBody, type NoBody, type OkBody, type ResultBody, type SnapBody, type StatusBody } from './wire';
 
+/** While the host is offline the watcher quietly asks again every this many heartbeat intervals. */
+const OFFLINE_RETRY_TICKS = 5;
 export type ProxyState = 'connecting' | 'live' | 'host-offline' | 'update-needed' | 'not-hosted' | 'gone' | 'closed';
 export type SendResult =
   | { state: 'sent'; callId: string; result: unknown }
@@ -120,6 +122,7 @@ export class SessionProxy {
   #expectSnap: string | null = null;
   #awaitingSnapTimer: Timer | null = null;
   #beatTimer: Timer | null = null;
+  #offlineTicks = 0;
   readonly #calls = new Map<string, { resolve: (r: SendResult) => void; timer: Timer }>();
   readonly #timedOut = new Set<string>();
   /** The first answer to an open, for callers that just want to wait for it. */
@@ -230,6 +233,14 @@ export class SessionProxy {
   #startBeatWatch(): void {
     this.#beatTimer?.cancel();
     this.#beatTimer = this.#c.clock.setInterval(() => {
+      if (this.#state === 'host-offline') {
+        // WHY a quiet re-ask (a restarted host never beats to a watcher it has forgotten, and the one ask sent when its device came back can
+        // reach it before it is ready): without this the watcher would say "offline" forever after the host app restarts. It sends no state
+        // change of its own, so a host that really is off shows no flicker; a host that answers fills the view and the state turns live.
+        if (++this.#offlineTicks % OFFLINE_RETRY_TICKS === 0) this.out(K.ask, { version: this.version, proto: this.#o.proto ?? WATCH_PROTO, appVersion: this.#o.appVersion });
+        return;
+      }
+      this.#offlineTicks = 0;
       if (this.#state !== 'live') return;
       if (this.#c.clock.now() - this.#lastBeatAt > (this.#o.missBeats ?? 3) * this.#beatMs) this.set('host-offline');
     }, this.#beatMs);

@@ -291,6 +291,22 @@ describe('the host drops mid-message', () => {
     expect(states[0]).toBe('host-offline');
   });
 
+  it('a host app that restarted while the watcher said offline is found again by itself, without a presence change', async () => {
+    const w = await setup();
+    const p = await watch(w);
+    const h = w.devs.host;
+    const { startWatching } = await import('../../src/main/mesh/watch');
+    // the host app restarts: its new router knows no watcher, so it will never send this one a heartbeat
+    h.watching.stop();
+    h.watching = startWatching({ link: h.link, port: h.chat, isMember: () => true, clock: w.clock, bootId: 'boot-host-2', appVersion: '1', beatMs: 1000 });
+    h.chat.publishTo = (v, s, pu) => h.watching.router.publish(v, s, pu);
+    // the watcher was told the device went away, and is never told it came back (the one ask sent then was lost)
+    p.hostPresence(false);
+    expect(p.state).toBe('host-offline');
+    await w.clock.advance(30_000);
+    expect(p.state).toBe('live');
+  });
+
   it('the host goes silent right after the call is sent: the box keeps the text (not-sent), and a late confirmation is reported, not lost', async () => {
     const w = await setup();
     const p = await watch(w);
