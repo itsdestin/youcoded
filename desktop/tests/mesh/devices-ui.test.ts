@@ -621,8 +621,8 @@ describe('the Mesh switch is off', () => {
     expect(fs.readdirSync(userData)).toEqual([]);
   });
   it('every Devices channel refuses a visiting browser (remoteAllowed:false) and is in the table', () => {
-    // Devices screens, the Resume list's chats and open-chat, ONE continue-here (for the Resume popup and the chat strip) and upload-attachment
-    expect(meshChannels.length).toBe(16);
+    // Devices screens, the Resume list's chats and open-chat, ONE continue-here (for the Resume popup and the chat strip) upload-attachment, and the two move calls (facts, move)
+    expect(meshChannels.length).toBe(18);
     for (const c of meshChannels) { expect(c.remoteAllowed, c.name).toBe(false); expect(c.name.startsWith('mesh:')).toBe(true); }
   });
 });

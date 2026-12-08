@@ -24,7 +24,7 @@ afterEach(() => setActiveMeshUi(null));
 describe('moveFacts', () => {
   it('names the device and says the project is not shared when it is not', async () => {
     const r = await ui().ui.moveFacts({ version: 'ab12', to: DESK });
-    expect(r).toEqual({ ok: true, facts: { chatId: 'claude-code:abc', targetName: 'Desktop', projectNotShared: true, targetRefuses: null, modelMissing: false } });
+    expect(r).toEqual({ ok: true, facts: { chatId: 'claude-code:abc', targetName: 'Desktop', chatIsHere: false, projectNotShared: true, targetRefuses: null, modelMissing: false, chatIsHere: false } });
   });
   it('says nothing about sharing when the project is shared or the chat has none', async () => {
     expect(await ui({ shared: true }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { projectNotShared: false } });
