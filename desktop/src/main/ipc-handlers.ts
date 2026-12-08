@@ -2532,6 +2532,7 @@ export function registerIpcHandlers(
       isLocalSession: (id) => !!sessionManager.getSession(id), defaultWindowId: () => windowRegistry?.getLeaderId() ?? null,
       // Destin, watching deck W-13: full parity. After /clear the window moves to the chat's new conversation through the same service that opened it.
       watchChat: (host, version) => { const ui = activeMeshUi(); if (!ui) throw new Error('mesh-off'); return ui.watchChat(host, version); },
+      log: (line) => log('WARN', 'Mesh', line),
       // A chat that moved to another device while this window watched it: show it again where it runs now (mesh-remote-chats.ts repoint).
       reopen: async (version, windowId) => { const ui = activeMeshUi(); if (!ui) return { ok: false, reason: 'not-available' }; const r = await ui.reopenVersion(version, windowId); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
     });

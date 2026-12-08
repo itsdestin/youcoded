@@ -11,6 +11,7 @@
 //   per-chat limits sentence          chatCapabilities(...) + WATCHER_LIMITS / limitSentence (shared/watch-limits.ts)
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { Capabilities } from '../../shared/capabilities';
+import { noteNotSent } from './watch-not-sent';
 import { capabilitiesForChat, type ChatCapabilities } from '../../shared/watch-limits';
 
 export interface WatchState {
@@ -21,6 +22,8 @@ export interface WatchState {
   state: string;
   /** Destin, watching deck W-13, 2026-12-07: full parity. ONE-OFF, never stored: send ids the host confirmed AFTER this device gave up waiting (read with `onLateDelivered`). */
   lateDelivered?: string[];
+  /** ONE-OFF, never stored: sends typed before a re-point that were never confirmed; shown in doubt (the "did not confirm" strip), never resent. */
+  inDoubt?: string[];
   /** ONE-OFF, never stored: a stop / retry / continue / end-command the host did not take (read with `onWatchRefused`). `reason` is the host's or the link's own word. */
   refused?: { what: string; reason: string };
   /** Destin, watching deck W-13: full parity. The chat's own numbers as the device RUNNING it reads them; absent until the first set arrives and while that device is unreachable. */
@@ -42,7 +45,9 @@ const emit = (): void => { for (const cb of [...subs]) cb(); };
 /** Apply one pushed state (exported so a test can drive it without a bridge). A closed chat is forgotten. */
 export function applyWatchState(incoming: WatchState): void {
   // the one-off fields are told to their listeners and never stored: a stored copy would be told again on every later state change
-  const { lateDelivered, refused, ...e } = incoming;
+  const { lateDelivered, refused, inDoubt, ...e } = incoming;
+  // WHY: a send in doubt must stay visibly in doubt on the re-opened chat (same strip a timed-out send gets), never silently vanish
+  if (inDoubt?.length) noteNotSent(e.sessionId, 'no-answer');
   if (lateDelivered?.length) for (const cb of [...lateSubs]) cb(e.sessionId, lateDelivered);
   if (refused) for (const cb of [...refusedSubs]) cb(e.sessionId, refused);
   const had = by.get(e.sessionId);

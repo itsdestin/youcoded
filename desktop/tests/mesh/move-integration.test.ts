@@ -90,12 +90,12 @@ describe('a window watching a chat that moves to another device', () => {
     host.chat.hosted.set('chat-1', 'claim-1');
     const baseOpen = host.chat.open.bind(host.chat);
     host.chat.open = async (v: string) => { const o = await baseOpen(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: 'host-session-1' } }; };
-    const sent: Array<{ channel: string; args: unknown[] }> = [];
-    const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel, args) => { sent.push({ channel, args }); }, isLocalSession: () => false, defaultWindowId: () => 7, reopen, repointTries: 3, repointWaitMs: 1 });
+    const sent: Array<{ channel: string; args: unknown[] }> = []; const logs: string[] = [];
+    const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel, args) => { sent.push({ channel, args }); }, isLocalSession: () => false, defaultWindowId: () => 7, reopen, repointTries: 3, repointWaitMs: 1, log: (l) => { logs.push(l); } });
     bindRemoteChats(rc);
     const proxy = watcher.watching.client.watch(host.hex, 'chat-1');
     const showing = rc.show(proxy, {}); await settle(); await showing;
-    return { host, rc, sent, proxy };
+    return { host, rc, sent, proxy, logs, watcher, clock: w.clock };
   }
   it('is shown the chat again where it runs now; the old entry closes only after the new one opened', async () => {
     const order: string[] = [];
@@ -108,7 +108,7 @@ describe('a window watching a chat that moves to another device', () => {
   it('keeps its plain "no longer open there" state when the new device cannot be reached, and tries again a few times first', async () => {
     let tries = 0;
     const x = await world(async () => { tries++; return { ok: false, reason: 'device-offline' }; });
-    x.host.watching.router.chatMoved('chat-1'); await settle(); await settle();
+    x.host.watching.router.chatMoved('chat-1'); for (let i = 0; i < 6; i++) await settle();
     expect(tries).toBe(3);
     expect(x.rc.owns('host-session-1')).toBe(true);
     expect(x.rc.stateOf('host-session-1')?.state).toBe('not-hosted');
@@ -143,5 +143,39 @@ describe('a window watching a chat that moves to another device', () => {
     expect(order).toEqual([]);
     expect(x.rc.owns('host-session-1')).toBe(true);
     expect(x.sent.some((m) => m.channel === IPC.SESSION_REFILL)).toBe(true);
+  });
+  it('a send that was never confirmed stays in doubt on the re-opened chat (the new watch is told; nothing is resent)', async () => {
+    const holder: { x?: Awaited<ReturnType<typeof world>> } = {};
+    const x = await world(async () => {
+      const w = holder.x!;
+      w.host.chat.hosted.set('chat-1', 'claim-2');   // the chat now runs on the device the re-point opens it on
+      const base = w.host.chat.open.bind(w.host.chat);
+      w.host.chat.open = async (v: string) => { const o = await base(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: 'host-session-2' } }; };
+      w.proxy.close();   // (this test's one host device stands in for both; the client reuses a live proxy of the same chat, so end the old one first)
+      await settle();   // (the real reopen is asynchronous too: the old watch's "not hosted" frame must be fully handled before the new watch starts)
+      const showing = w.rc.show(w.watcher.watching.client.watch(w.host.hex, 'chat-1'), {}); await settle(); await showing;
+      return { ok: true };
+    });
+    holder.x = x;
+    x.host.chat.onCall = () => new Promise(() => undefined);   // the old device never answers the typed line
+    const typed = x.rc.control('host-session-1', { kind: 'send-text', text: 'hello', sendId: 's-doubt' } as never);
+    await x.clock.advance(8100);
+    expect(await typed).toMatchObject({ status: 'unknown' });
+    const callsBefore = x.host.chat.calls.length;
+    x.host.watching.router.chatMoved('chat-1'); for (let i = 0; i < 6; i++) await settle();
+    expect(x.rc.owns('host-session-1')).toBe(false);
+    expect(x.rc.owns('host-session-2')).toBe(true);
+    const told = x.sent.filter((m) => m.channel === IPC.SESSION_WATCH_STATE).map((m) => m.args[0] as any).filter((e) => e.inDoubt);
+    expect(told).toEqual([expect.objectContaining({ sessionId: 'host-session-2', inDoubt: ['s-doubt'] })]);
+    expect(x.host.chat.calls.length).toBe(callsBefore);   // never resent by itself
+  });
+  it('a re-point that gives up is logged and the view says it is not connected, even when the trigger was a refill under a new id', async () => {
+    const x = await world(async () => ({ ok: false, reason: 'device-offline' }));
+    const base = x.host.chat.open.bind(x.host.chat);
+    x.host.chat.open = async (v: string) => { const o = await base(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: 'host-session-2' } }; };
+    x.proxy.ask(); await settle(); await settle();
+    expect(x.rc.owns('host-session-1')).toBe(true);
+    expect(x.rc.stateOf('host-session-1')?.state).toBe('not-hosted');
+    expect(x.logs.some((l) => l.includes('gave up'))).toBe(true);
   });
 });

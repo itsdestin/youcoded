@@ -33,6 +33,8 @@ export interface WatchStateEvent {
   state: ProxyState;
   /** Destin, watching deck W-13, 2026-12-07: full parity. Send ids the host confirmed AFTER this device had given up waiting (a slow answer): the text that was put back in the box for them is already delivered. Absent on every ordinary state change. */
   lateDelivered?: string[];
+  /** ONE-OFF: sends that were typed in the chat's previous watch and never confirmed, when that watch was replaced by a re-point. The screen shows them in doubt (the "did not confirm" strip); nothing is resent. */
+  inDoubt?: string[];
   /** A fire-and-forget control (stop, retry, continue, end a command, remove / send-now a waiting message) the host did not take, with the host's or the link's own word. One-off: it is not part of the state. */
   refused?: { what: string; reason: string };
   /** Destin, watching deck W-13: full parity. The chat's OWN numbers as the device running it reads them (context %, usage windows, git branch, session stats). Absent until the first set has arrived: a screen never shows this device's numbers for this chat. */
@@ -55,6 +57,8 @@ export interface RemoteChatsDeps {
   reopen?(version: string, windowId: number): Promise<{ ok: true } | { ok: false; reason: string }>;
   /** Test seam: how often and how long apart a re-point asks (the new device's claim may reach this device a moment after the old one stops). */
   repointTries?: number; repointWaitMs?: number;
+  /** A line for the app log (no message text ever goes in it). */
+  log?(line: string): void;
 }
 
 export type ShowResult =
@@ -83,6 +87,8 @@ interface Entry {
   following: Promise<void> | null;
   /** A re-point to the chat's new device is in progress. */
   repointing?: boolean;
+  /** A re-point gave up: this entry is stale (the chat runs elsewhere under another id), so it must never look live. */
+  repointFailed?: boolean;
   /** The newest numbers the host sent for this chat, or null before the first. */
   status: Record<string, unknown> | null;
   off: () => void;
@@ -280,12 +286,31 @@ export class RemoteChats {
       for (let i = 0; i < (this.#d.repointTries ?? 6); i++) {
         if (this.#by.get(e.sessionId) !== e) return;   // closed meanwhile
         const r = await reopen(e.version, w);
-        if (r.ok) { this.close(e.sessionId); return; }
+        if (r.ok) {
+          // WHY (review fix): closing the old watch used to throw away the sends typed here that the device never confirmed, so a message in doubt just vanished. They are handed to the
+          // re-opened watch as "in doubt" (shown with the existing "did not confirm" strip). Never resent: the person decides.
+          const inDoubt = [...e.unconfirmed.values()].map((u) => u.sendId);
+          const next = [...this.#by.values()].find((x) => x !== e && x.version === e.version);
+          this.close(e.sessionId);
+          if (inDoubt.length) {
+            if (next) { const ev: WatchStateEvent = { ...this.event(next), inDoubt }; for (const nw of next.windows) this.#d.toWindow(nw, IPC.SESSION_WATCH_STATE, [ev]); }
+            else this.#d.log?.(`watch re-point: ${inDoubt.length} unconfirmed send(s) could not be handed to the re-opened chat`);
+          }
+          return;
+        }
         // these three cannot change by waiting: this device now runs it (its own flow handles that), nothing to show, or the mesh is off
-        if (r.reason === 'runs-here' || r.reason === 'no-such-chat' || r.reason === 'not-available') return;
+        if (r.reason === 'runs-here' || r.reason === 'no-such-chat' || r.reason === 'not-available') { this.giveUpRepoint(e, r.reason); return; }
         await new Promise((res) => setTimeout(res, this.#d.repointWaitMs ?? 800));
       }
+      this.giveUpRepoint(e, 'tries-used-up');
     } finally { e.repointing = false; }
+  }
+  /** WHY (review fix): giving up used to be silent, and when the trigger was a refill under a new conversation id the view kept looking live. Now it is logged and shown as "not connected". */
+  private giveUpRepoint(e: Entry, reason: string): void {
+    if (this.#by.get(e.sessionId) !== e) return;
+    e.repointFailed = true;
+    this.#d.log?.(`watch re-point gave up (${reason})`);
+    this.sendState(e);
   }
 
   /** A Claude Code chat's queue action (send, stop, remove, send-now, edit). The answer is always one the renderer can act on: NEVER `unavailable` (that word makes the renderer type into the terminal instead). */
@@ -433,7 +458,7 @@ if (r.state === 'sent') {
   closeAll(): void { for (const id of [...this.#by.keys()]) this.close(id); }
 
   // ---------------------------------------------------------------- inside
-  private event(e: Entry): WatchStateEvent { return { sessionId: e.sessionId, hostDevice: e.hostDevice, version: e.version, state: e.proxy.state, ...(e.status && e.proxy.state === 'live' ? { status: e.status } : {}) }; }  // (numbers read while the host was reachable are not shown once it is not: they would be stale)
+  private event(e: Entry): WatchStateEvent { return { sessionId: e.sessionId, hostDevice: e.hostDevice, version: e.version, state: e.repointFailed ? 'not-hosted' : e.proxy.state, ...(e.status && !e.repointFailed && e.proxy.state === 'live' ? { status: e.status } : {}) }; }  // (numbers read while the host was reachable are not shown once it is not: they would be stale)
   private onStatus(e: Entry, s: unknown): void {
     if (!s || typeof s !== 'object' || Array.isArray(s)) return;
     e.status = s as Record<string, unknown>;
