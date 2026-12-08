@@ -647,7 +647,7 @@ export function registerIpcHandlers(
       ? snapshotResumeBoundary(opts.cwd, opts.resumeSessionId) : null;
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
     const info = sessionManager.createSession(opts);
-    if (resumeBoundary) resumePageBoundaries.set(info.id, resumeBoundary);
+    if (resumeBoundary) { resumePageBoundaries.set(info.id, resumeBoundary); pageSources.rememberResumed(info.id, resumeBoundary.jsonlPath); } // WHY: see TranscriptPageSources.rememberResumed (a chat started by a move has no screen to say where its history is)
     // WHY: a holder takeover can arrive during the FIRST native await or before
     // CC emits SessionStart. Register the resumed identity synchronously now.
     if (opts.resumeSessionId) {

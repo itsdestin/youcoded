@@ -162,6 +162,8 @@ export interface MeshServiceOptions {
   removedRetryMs?: number;
   /** Called after every change to this device's roster has been worked through (the gateway's owner listens: join-flow.ts). */
   onRosterChange?: () => void;
+  /** Called when the control log says a chat's host or duties may have changed (a chat moved, taken over): the app tells its open windows so a Resume list or device chip redraws. */
+  onChatsChange?: () => void;
   /** TEST SEAM: called before each durable step of a set switch; a test throws to play a kill between two steps. Never set by the app. */
   joinCrash?: (step: SwitchStep) => void;
   /** How often this device looks at who is on (ms). Default five minutes; tests shorten it. */
@@ -810,6 +812,7 @@ export class MeshService {
   /** A chat's control entries changed (or the roster did): note who hosts it, then do what this device owes for it (releases, relations, a rule-9 claim). */
   private async onControlChanged(chat: string): Promise<void> {
     const hc = this.#hostChange; if (!hc || this.#stopped) return;
+    this.o.onChatsChange?.();
     const dec = await hc.decision(chat);
     const mv = dec.versions[dec.main];
     this.noteHostRow(chat, mv && typeof mv.host === 'string' && mv.host !== 'pending' ? mv.host : null, mv?.hostEntry ?? null);

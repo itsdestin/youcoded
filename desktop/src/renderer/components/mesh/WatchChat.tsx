@@ -27,8 +27,11 @@ function useDevices(again: unknown): MeshDeviceRow[] | null {
     const b = bridge();
     if (!b) return undefined;
     // WHY a failed or empty read is "no devices": a host that cannot answer has nothing to name, and the chip would rather hide than guess a name.
-    void b.state().then((s) => { if (live) setRows(s?.on && s.inSet ? (s.devices ?? []) : null); }, () => { if (live) setRows(null); });
-    return () => { live = false; };
+    const ask = (): void => { void b.state().then((s) => { if (live) setRows(s?.on && s.inSet ? (s.devices ?? []) : null); }, () => { if (live) setRows(null); }); };
+    ask();
+    // WHY also on the app's poke (a device added or removed, a chat moved): the chip's list was read once and kept saying the old devices until something else about the chat changed.
+    const off = b.onNoticesChanged?.(ask);
+    return () => { live = false; off?.(); };
   }, [again]);
   return rows;
 }
@@ -46,8 +49,8 @@ const pairedWithOthers = (rows: MeshDeviceRow[] | null): boolean => !!rows && ro
  */
 export function DeviceChip({ sessionId }: { sessionId: string | null }) {
   const watch = useWatchState(sessionId);
-  const rows = useDevices(watch?.state);
   const [open, setOpen] = useState(false);
+  const rows = useDevices(`${watch?.state ?? ''}|${open}`); // WHY `open`: opening the menu asks again, so a device that came on or went off since the chip was drawn is shown as it is now
   const [picked, setPicked] = useState<MeshDeviceRow | null>(null);
   // photo-only build: `shoot` opens the move popup by name, for the first device the chat is not on that is on (this one first, for a chat on another device)
   useScreenOpen('chat/mesh-move-confirm', () => { const t = rows?.find((d) => !d.pending && (d.isThis || d.online) && d.id !== (watch ? watch.hostDevice : rows.find((x) => x.isThis)?.id)); if (t) setPicked(t); });

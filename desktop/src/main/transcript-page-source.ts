@@ -104,6 +104,16 @@ export class TranscriptPageSources {
   }
 
   /**
+   * Remember the file a resumed session was started on, at the moment it is started (the file `snapshotResumeBoundary` found).
+   * WHY: a session started by the MAIN process (a chat moved here from another device) has no screen asking with a locator, and Claude Code's
+   * SessionStart hook can be minutes away (the folder-trust prompt waits for a person), so the first page used to answer "not found" until the
+   * screen gave up and drew an empty chat ("Start a conversation") over a chat with all its history. The hook's own path still overwrites this.
+   */
+  rememberResumed(sessionId: string, jsonlPath: string): void {
+    this.remember(sessionId, { jsonlPath, subagentsDir: path.join(path.dirname(jsonlPath), path.basename(jsonlPath, '.jsonl'), 'subagents') });
+  }
+
+  /**
    * The remembered source, or null. Existence is checked HERE rather than at
    * remember time: a file that has been deleted (or was never written) must
    * read as "could not locate it", never as an empty conversation.

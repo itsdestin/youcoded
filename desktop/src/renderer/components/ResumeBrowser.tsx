@@ -1274,6 +1274,23 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     }
   };
 
+  // Re-ask the engine for the facts of the rows that came from the mesh and put them in place (where a chat runs, whether it is here, how much has arrived).
+  const refreshMeshFacts = useCallback(() => {
+    void (window as any).claude.mesh?.chats().then((facts: Array<import('../../shared/mesh-devices-types').MeshChatFact>) => {
+      const byId = new Map(facts.map((f) => [f.sessionId, f]));
+      setSessions((prev) => prev.map((r) => {
+        const f = r.mesh ? byId.get(r.mesh.sessionId) : undefined;
+        if (!r.mesh || !f) return r;
+        // a row built from the mesh alone has no file, so its size is the chat's (the same number the bar uses)
+        return { ...r, mesh: { ...f, transcriptHere: r.mesh.transcriptHere }, ...(r.mesh.transcriptHere === false ? { size: f.bytesTotal ?? f.bytesHere } : {}) };
+      }));
+    }, () => undefined /* benign: the next tick or poke asks again */);
+  }, []);
+  // WHY (a chat moved while this list was open still said "Mesh A" on the old row until the list was reopened): the app pokes every window when a device list or a chat's host may have changed (boot-hook.ts), and the open list asks again then.
+  useEffect(() => {
+    if (!open) return;
+    return (window as any).claude.mesh?.onNoticesChanged?.(() => refreshMeshFacts());
+  }, [open, refreshMeshFacts]);
   // A chat still arriving: ask again every couple of seconds so the numbers move and the Resume button comes back by itself. WHY only while one is arriving: with the Mesh off no row has facts, so nothing is ever asked.
   const arrivingCount = sessions.filter((r) => r.mesh?.contents === 'arriving').length;
   useEffect(() => {
@@ -1281,18 +1298,10 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     const t = setInterval(() => {
       // WHY skip while hidden: nobody is looking at the numbers, so asking again would only wake the engine for nothing (tests/visible-intervals.test.ts).
       if (document.hidden) return;
-      void (window as any).claude.mesh?.chats().then((facts: Array<import('../../shared/mesh-devices-types').MeshChatFact>) => {
-        const byId = new Map(facts.map((f) => [f.sessionId, f]));
-        setSessions((prev) => prev.map((r) => {
-          const f = r.mesh ? byId.get(r.mesh.sessionId) : undefined;
-          if (!r.mesh || !f) return r;
-          // a row built from the mesh alone has no file, so its size is the chat's (the same number the bar uses)
-          return { ...r, mesh: { ...f, transcriptHere: r.mesh.transcriptHere }, ...(r.mesh.transcriptHere === false ? { size: f.bytesTotal ?? f.bytesHere } : {}) };
-        }));
-      }, () => undefined /* benign: the next tick asks again */);
+      refreshMeshFacts();
     }, 2000);
     return () => clearInterval(t);
-  }, [open, arrivingCount > 0]);
+  }, [open, arrivingCount > 0, refreshMeshFacts]);
 
   // Photo-only build: the two Mesh popups, opened on the practice chats (a chat whose device is off; one only an off device holds). Not in the real app.
   useScreenOpen('chat/resume/mesh-offline', () => { const f = sessions.find((r) => r.mesh && !r.mesh.deviceOnline && r.mesh.contents === 'here')?.mesh; if (f) setMeshPrompt({ kind: 'offline', fact: f }); });

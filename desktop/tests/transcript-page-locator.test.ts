@@ -191,6 +191,23 @@ describe('transcript:page locator memory', () => {
     expect(older.reconcileInterrupted).toBe(true);
   });
 
+  it('a chat started by the app itself (a move) answers its first page with the whole history before Claude Code reports any path', async () => {
+    writeTranscript(3);
+    const manager: any = {
+      createSession: vi.fn(() => ({ id: 'desktop-moved', provider: 'claude', cwd: '/home/destin/project', status: 'active' })),
+      destroySession: vi.fn(), listSessions: vi.fn(() => []), getSession: vi.fn(),
+      sendInput: vi.fn(), resizeSession: vi.fn(), on: vi.fn(),
+    };
+    const handler = pageHandler(new WindowRegistry(), manager);
+    const create = [...(mockIpcMain.handle as any).mock.calls].reverse().find((c: any) => c[0] === 'session:create')[1];
+    await create(evt, { provider: 'claude', cwd: '/home/destin/project', resumeSessionId: CC_ID, name: 'Moved here' });
+    // no locator in the ask (nobody on a screen started this session) and no watcher yet: still found, never "Start a conversation"
+    const page = await handler(evt, { sessionId: 'desktop-moved', beforeCursor: null, toEnd: true });
+    expect(page.unresolved).toBeUndefined();
+    expect(page.events.some((e: any) => e.data?.text === 'prompt 2')).toBe(true);
+    expect(page.events.some((e: any) => e.data?.text === 'prompt 0')).toBe(true);
+  });
+
   // A7/C3 (2026-10-22 audit): a conversation that is only being VIEWED (no watcher, no process we
   // spawned) cannot have background work still running — the page says so, and the renderer reads
   // the page's unreported "running" work as stopped. A just-resumed session is NOT that case: its new
