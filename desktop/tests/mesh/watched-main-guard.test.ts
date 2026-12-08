@@ -2,7 +2,7 @@
 // chat names a file on the other device, so they ask one question (windowShowsWatchedChat) instead of every screen being listed.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const openPath = vi.fn(async () => ''); const showItemInFolder = vi.fn();
+const openPath = vi.fn(async (_p?: string) => ''); const showItemInFolder = vi.fn();
 vi.mock('electron', () => ({ shell: { showItemInFolder, openPath, openExternal: vi.fn() }, clipboard: {}, dialog: {}, nativeImage: {}, app: { getPath: () => '/tmp' }, BrowserWindow: class {} }));
 vi.mock('../../src/main/safe-open', () => ({ safeOpenExternal: vi.fn(), openPathSafely: async (p: string) => { openPath(p); return ''; } }));
 vi.mock('../../src/main/mesh-remote-chats', () => ({ remoteChats: () => ({ owns: (id: string) => id === 'watched-1' }) }));

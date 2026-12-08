@@ -96,7 +96,7 @@ export interface StartDeps {
 }
 const inflight = new Map<string, Promise<boolean>>();
 /** A start of this chat that is running right now (undefined: none). The hand-over waits for it. */
-export const startInFlight = (chat: string): Promise<boolean> | undefined => inflight.get(chat);
+const startInFlight = (chat: string): Promise<boolean> | undefined => inflight.get(chat);
 /** Make sure the chat runs here: nothing to do when a session exists; otherwise start it in the background. One start per chat at a time. */
 export function ensureRunning(d: StartDeps, chat: string): Promise<boolean> {
   const app = d.app();
