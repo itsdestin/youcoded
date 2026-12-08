@@ -55,6 +55,19 @@ export function resumeRoute(f: MeshChatFact | undefined): MeshResumeRoute {
 }
 
 /**
+ * What the Resume screen does with the answer of `mesh.openChat` for a chat that runs on another device.
+ * WHY a function: in "Welcome back" the single row's Resume used to call onClose() on success, which in that mode removes nothing, so the click looked dead
+ * (the chat opened behind the panel). The bulk Resume marks its rows as launched; the single row must do exactly the same. In the normal Resume list the
+ * screen closes. Failure words are the existing ones: the offline popup, or the failure toast.
+ */
+export type MeshOpenStep = 'close-list' | 'mark-launched' | 'offline-popup' | 'failure';
+export function meshOpenStep(r: { ok?: boolean; reason?: string } | null | undefined, inWelcomeBack: boolean): MeshOpenStep {
+  if (r?.ok) return inWelcomeBack ? 'mark-launched' : 'close-list';
+  if (r?.reason === 'device-offline') return 'offline-popup';
+  return 'failure';
+}
+
+/**
  * What went wrong with "Continue here", in words that say only what is known (docs/error-message-standards.md). `away` keeps the device's name from the popup;
  * every other named reason uses the Mesh's own sentence (failureWords), so the strip and this popup never say two things for the same refusal.
  */

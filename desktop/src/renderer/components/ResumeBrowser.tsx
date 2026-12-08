@@ -36,7 +36,7 @@ import { resolveNativeBinding } from '../state/welcome-back';
 import { ScreenMark, useScreenOpen } from '../shoot-mode';
 import { prefersTouchInput } from '../utils/touch-input';
 import { Tooltip } from './ui';
-import { DeviceChip, DownloadLine, MeshPromptDialog, continueFailure, resumeRoute, type MeshPrompt } from './MeshChatBits';
+import { DeviceChip, DownloadLine, MeshPromptDialog, continueFailure, resumeRoute, meshOpenStep, type MeshPrompt } from './MeshChatBits';
 import { reportFailure } from '../utils/report-failure';
 
 // ── The conversation preview panel (2026-09-10) ─────────────────────────────
@@ -1255,9 +1255,12 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     if (!f || route === 'normal') return false;
     if (route === 'offline' || route === 'away') { setMeshPrompt({ kind: route, fact: f }); return true; }
     const r = await (window as any).claude.mesh?.openChat(f.chatId);
-    if (r?.ok) { onClose(); return true; }
+    // WHY the step comes from meshOpenStep: in Welcome back the row must be marked launched (like the bulk Resume does); closing did nothing there and the click looked dead.
+    const step = meshOpenStep(r, !!wb);
+    if (step === 'close-list') { onClose(); return true; }
+    if (step === 'mark-launched') { setLaunched((prev) => new Set(prev).add(s.sessionId)); return true; }
     // the device went off after the list was drawn: say so with the same popup rather than a failure
-    if (r?.reason === 'device-offline') { setMeshPrompt({ kind: 'offline', fact: { ...f, deviceOnline: false } }); return true; }
+    if (step === 'offline-popup') { setMeshPrompt({ kind: 'offline', fact: { ...f, deviceOnline: false } }); return true; }
     reportFailure({ what: 'open this chat', cause: r?.reason, where: 'ResumeBrowser.meshOpen', show: 'toast' });
     return true;
   };
