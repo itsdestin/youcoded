@@ -1,7 +1,8 @@
 // HarnessSession — the native runtime's multi-step agentic turn driver
 // (spec §2.3/§2.4). Phase 2 (Task 9) replaced v0's single streamText call with a
 // step LOOP: each step is one streamText consumption; tool-calls are validated,
-// permission-gated, and executed serially; results feed the next step until the
+// permission-gated, and executed in the model's order (back-to-back read-only
+// lookups are started together — CONCURRENT_SAFE_TOOLS); results feed the next step until the
 // model stops (no tool calls) or a budget/interrupt ends the turn.
 //
 // The v0 outer shell survives verbatim: the re-entrancy guard, the abort-race
@@ -50,7 +51,7 @@ import { bashGrantOptions, type GrantScope } from '../../shared/bash-grant-shape
 import { folderRulesFor, isFileEditTool } from '../../shared/edit-grants';
 import { getShell } from './tools/bash';
 import type { NativeTool, ServedRead, ToolContext, ToolResultPayload, ToolServices } from './tools/types';
-import { checkPathGuard, workspaceMatchFor } from './tools/guards';
+import { canonicalize, checkPathGuard, workspaceMatchFor } from './tools/guards';
 import { outsideCommentsVerdict } from './tools/doc-comments-tools';
 import { syncBrowserTools } from './tools/browser';
 import { destructiveRmVerdict } from './tools/rm-target';
@@ -107,6 +108,29 @@ const NON_PATH_SUBJECT_TOOLS = new Set(['Bash', 'Skill', 'Task',
  *  Every other harness draws the line in the same place: Codex and Hermes fence
  *  writes and leave reads open, Pi gates neither. */
 const READ_ONLY_PATH_TOOLS = new Set(['Read', 'Grep', 'Glob']);
+/** Tools that may run AT THE SAME TIME when a model asks for several in one step.
+ *  WHY (2026-12-07, harness review): the doctrine has told cloud models to batch
+ *  independent reads and searches since 2026-09, but the loop still ran them one
+ *  after another, so a batched step cost the sum of its calls instead of the
+ *  slowest one. Only calls that change nothing AND never raise a card at the
+ *  baseline (permission-types.ts `rulesForMode`: "reads + web free in every mode")
+ *  are here, so running them together cannot reorder side effects and, at the
+ *  baseline, raises no card. (A person's own "ask" rule on one of these tools can
+ *  still show several cards at once; each is answered independently.) WebFetch is left out: in Ask first it asks once per website,
+ *  and two fetches of one new site would show two cards. Write/Edit/Bash and
+ *  everything else stay strictly in order. Results are still processed, capped
+ *  and recorded in the model's order (see the tool loop), so history is unchanged. */
+const CONCURRENT_SAFE_TOOLS: ReadonlySet<string> = new Set(['Read', 'Grep', 'Glob', 'WebSearch']);
+/** At most this many lookups start together; the next call starts a fresh run when the loop
+ *  reaches it. WHY: a step of 30 Greps would otherwise launch 30 ripgrep processes at once. */
+const MAX_CONCURRENT_LOOKUPS = 8;
+/** Key-order-independent JSON, so two calls that differ only in key order count as one repeat.
+ *  (The AI SDK already hands over schema-ordered input today; this keeps that from mattering.) */
+function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
+  if (v && typeof v === 'object') return `{${Object.keys(v as object).sort().map(k => `${JSON.stringify(k)}:${stableJson((v as Record<string, unknown>)[k])}`).join(',')}}`;
+  return JSON.stringify(v) ?? 'null';
+}
 /** G-1: a poll is SUPPOSED to repeat, so BashOutput is exempt from the
  *  doom-loop signature window (spec §4.2); BASH_OUTPUT_READS_PER_TURN is the
  *  guard instead. */
@@ -3249,7 +3273,7 @@ export class HarnessSession extends EventEmitter {
         }
 
         // Emit ALL of this step's tool-use events FIRST (one per call, in order),
-        // THEN execute serially — so the persisted event stream mirrors the
+        // THEN execute in order — so the persisted event stream mirrors the
         // STEP-GROUPED history we push below (assistant[text?, c1, c2] then
         // tool[r1, r2]). If we interleaved use→result→use→result instead,
         // rebuildHistory (pure event-adjacency, Task 10) would wrongly split a
@@ -3279,12 +3303,48 @@ export class HarnessSession extends EventEmitter {
             this.historyOrigins[assistantOriginIndex]!.push(uuid);
         }
 
-        // Execute tool calls SERIALLY; collect their results for the next step.
+        // Execute tool calls in the model's order; collect their results for the next step.
+        // A run of back-to-back CONCURRENT_SAFE_TOOLS calls is STARTED together the first
+        // time the loop reaches it, then each result is awaited and handled at its own
+        // index below exactly as a serial call was — so capping, image budgets, interrupt
+        // back-fill and the persisted event order are all unchanged.
         const resultParts: any[] = [];
         const resultOrigins: string[] = [];
         const recordResult = (uuid: string): void => { this.capture.recordEvent(uuid); resultOrigins.push(uuid); };
+        type Settled = { ok: true; value: Awaited<ReturnType<HarnessSession['runOneTool']>> } | { ok: false; error: unknown };
+        const started = new Map<number, Promise<Settled>>();
+        // WHY settle instead of reject: a later call in the run may fail while an earlier
+        // one is still being awaited; a bare rejected promise would be "unhandled".
+        const startTool = (call: ToolCall): Promise<Settled> =>
+          this.runOneTool(call, recentCalls).then(value => ({ ok: true as const, value }), error => ({ ok: false as const, error }));
+        // A started later sibling may have recorded its Read as "served" although its
+        // result is about to be discarded (Stop, or a failed permission check). The model
+        // never saw it, so forget served ranges rather than answer a repeat "unchanged".
+        // WHY clear twice: Read does not stop on abort, so a sibling still running could record
+        // its range again after the first clear. Clearing once more when they settle closes that,
+        // without making Stop wait for them (a later extra clear only costs a real re-read).
+        const forgetDiscardedReads = (from: number): void => {
+          const later = [...started.entries()].filter(([j]) => j > from).map(([, p]) => p);
+          if (later.length === 0) return;
+          this.servedReads.clear();
+          void Promise.allSettled(later).then(() => this.servedReads.clear());
+        };
         for (let i = 0; i < step.toolCalls.length; i++) {
           const call = step.toolCalls[i];
+          if (!started.has(i) && CONCURRENT_SAFE_TOOLS.has(call.toolName) && !this.interrupted && !this.abort.signal.aborted) {
+            // runOneTool's doom-loop bookkeeping runs synchronously before its first
+            // await, so starting the run in order keeps `recentCalls` in model order.
+            // WHY a repeat ends the run: identical calls are what the doom-loop check
+            // counts, and its ask is only resolved once the earlier call's ask closes.
+            // Started together, a repeat would open a second "stuck?" card at once.
+            const seen = new Set<string>();
+            for (let j = i; j < step.toolCalls.length && j - i < MAX_CONCURRENT_LOOKUPS && CONCURRENT_SAFE_TOOLS.has(step.toolCalls[j].toolName); j++) {
+              const sig = `${step.toolCalls[j].toolName}:${stableJson(step.toolCalls[j].input)}`;
+              if (seen.has(sig)) break;
+              seen.add(sig);
+              started.set(j, startTool(step.toolCalls[j]));
+            }
+          }
           if ((call.toolName === 'Write' || call.toolName === 'Edit') &&
               !this.interrupted && !this.abort.signal.aborted) {
             const newlyRelevant = this.pendingPathTriggers([call]);
@@ -3319,7 +3379,14 @@ export class HarnessSession extends EventEmitter {
           }
           let payload: ToolResultPayload | 'interrupted' | EndTurnResult;
           try {
-            payload = await this.runOneTool(call, recentCalls);
+            const pre = started.get(i);
+            if (pre) {
+              const settled = await pre;
+              if (!settled.ok) throw settled.error;   // same catch as a serial throw
+              payload = settled.value;
+            } else {
+              payload = await this.runOneTool(call, recentCalls);
+            }
           } catch (err) {
             if (!(err instanceof PermissionCallbackFailure)) {
               // Answer the call, never leave it dangling (unexpectedToolThrowResult's WHY).
@@ -3339,6 +3406,7 @@ export class HarnessSession extends EventEmitter {
             resultParts.push(...remaining.parts);
             this.history.push({ role: 'tool', content: resultParts });
             this.historyOrigins.push([...resultOrigins]);
+            forgetDiscardedReads(i);
             throw err;
             }
           }
@@ -3350,6 +3418,7 @@ export class HarnessSession extends EventEmitter {
               (rem, text) => this.toolResultPart(rem, text));
             canceled.origins.forEach(recordResult);
             resultParts.push(...canceled.parts);
+            forgetDiscardedReads(i);
             this.history.push({ role: 'tool', content: resultParts });
             this.historyOrigins.push([...resultOrigins]);
             this.emitEvent('user-interrupt', abandonedTurnUsage());
@@ -3377,7 +3446,20 @@ export class HarnessSession extends EventEmitter {
           // the same (cut) text, and the call/result pairing is untouched (same part, shorter text).
           // Room = what the next request can still hold below the compaction trigger, counting the
           // results already gathered for this step. A big window never bites in practice.
-          const delivered = this.resolveToolImages({ ...payload, text: await this.capToolText(call.toolName, payload.text, resultParts) }, imageBudget, call.toolCallId);
+          const roomText = await this.capToolText(call.toolName, payload.text, resultParts);
+          // WHY (2026-12-07 harness review): Read records a range as "served" before this
+          // cap runs. When the cap cuts a Read, the model never got the whole range, yet a
+          // repeat of the same Read answered "unchanged, you already have it" and the rest
+          // of the file stayed out of reach until the next summary. Forget the file's
+          // served ranges so a repeat really re-reads.
+          if (call.toolName === 'Read' && roomText !== payload.text) {
+            const fp = (call.input as { file_path?: unknown } | undefined)?.file_path;
+            if (typeof fp === 'string') {
+              const prefix = `${canonicalize(fp, this.opts.cwd)}|`;
+              for (const key of [...this.servedReads.keys()]) if (key.startsWith(prefix)) this.servedReads.delete(key);
+            }
+          }
+          const delivered = this.resolveToolImages({ ...payload, text: roomText }, imageBudget, call.toolCallId);
           // WHY: the tool-result event is also the visible persisted transcript,
           // so it carries exactly the (possibly room-capped) text the model got —
           // never a second, different trim here.

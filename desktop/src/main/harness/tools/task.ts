@@ -592,19 +592,6 @@ export function createTaskTool(
           }
         : undefined;
 
-      // Per-conversation spawn budget (Task 12, item 3): a LIFETIME cap,
-      // distinct from the concurrency slot below — checked BEFORE reserving a
-      // slot so a budget refusal never needs to release one. A runaway-loop
-      // backstop for a model that keeps delegating without end, not a normal
-      // capacity limit; the user's fix is a fresh conversation, not "wait".
-      if (!services.trySpendSpawnBudget(parentId)) {
-        return {
-          text: `Refused: this conversation has reached its specialist budget (${SPECIALIST_SPAWN_BUDGET_PER_SESSION}). `
-            + 'This is a runaway guard — the user can start a fresh conversation to continue delegating.',
-          isError: true,
-        };
-      }
-
       // Task 1 (plan 1b): ONE synchronous reserve-or-refuse call, folding the
       // single-writer check and the slot check into the same step (host-side:
       // reserveSpecialist). 1a's split — check isWriterBusy() here, then set
@@ -615,6 +602,23 @@ export function createTaskTool(
       // error-message-standards.md) — only WHEN it fires moved.
       const reservation = services.reserve(parentId, { writer: specialist.charter === 'read-write' });
       if (!reservation.ok) return { text: reservationRefusalText(reservation), isError: true };
+
+      // Per-conversation spawn budget (Task 12, item 3): a LIFETIME cap,
+      // distinct from the concurrency slot above. WHY it is spent AFTER the slot
+      // is reserved (2026-12-07 harness review): spent first, every "a writer is
+      // busy" / "at capacity" refusal burned one launch that never ran, so a model
+      // retrying while a helper worked could hit the runaway guard with nothing
+      // launched. A budget refusal now releases the slot it just took. A runaway-loop
+      // backstop for a model that keeps delegating without end, not a normal
+      // capacity limit; the user's fix is a fresh conversation, not "wait".
+      if (!services.trySpendSpawnBudget(parentId)) {
+        services.release(reservation.token);
+        return {
+          text: `Refused: this conversation has reached its specialist budget (${SPECIALIST_SPAWN_BUDGET_PER_SESSION}). `
+            + 'This is a runaway guard — the user can start a fresh conversation to continue delegating.',
+          isError: true,
+        };
+      }
 
       // Task 4 (plan 1b) — background: the reservation's release ownership
       // moves off THIS call site the moment spawnBackground actually returns:

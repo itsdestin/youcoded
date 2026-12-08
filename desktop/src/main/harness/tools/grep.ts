@@ -408,6 +408,9 @@ export const GrepTool = defineTool({
       let tailBuf = '';
       let totalChars = 0;
       let err = '';
+      // WHY setEncoding: see bash.ts — chunk-by-chunk String() split multi-byte characters.
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
       child.stdout.on('data', (d) => {
         const s = String(d);
         totalChars += s.length;

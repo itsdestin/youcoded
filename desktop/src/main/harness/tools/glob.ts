@@ -6,7 +6,11 @@ import { z } from 'zod';
 import { defineTool, SEARCH_TIMEOUT_MS } from './registry';
 import { resolveP, toPosix, shellCwdMissHint, lunaPathRefused } from './guards';
 
-const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next']);
+// WHY venv + __pycache__ (2026-12-07 harness review): in a Python project `*.py`
+// walked a virtual environment's thousands of installed-library files, which
+// crowded the project's own files out of the 2,000-result list. Both names are
+// never hand-written source. (`.venv` is already skipped as a hidden folder.)
+const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', 'venv', '__pycache__']);
 /** How many matches we RETURN. */
 const RESULT_LIMIT = 2_000;
 /** How many we are willing to hold in memory while walking. Far above any real
