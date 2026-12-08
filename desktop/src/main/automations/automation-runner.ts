@@ -123,6 +123,12 @@ export class AutomationRunner {
     this.newId = opts.newId ?? (() => `r${this.now().toString(36)}${(this.seq++).toString(36)}`);
   }
 
+  /** True once the app has begun closing. WHY: a program that ends because the app is quitting was cut off,
+   *  not failed; its run must stay "running" on disk so the next start picks it up (recover()). */
+  private quitting = false;
+  beginQuit(): void { this.quitting = true; }
+  isQuitting(): boolean { return this.quitting; }
+
   private liveFor(jobId: string): LiveRun[] { return [...this.live.values()].filter((r) => r.jobId === jobId); }
   /** Is a run of this automation going right now? */
   isRunning(jobId: string): boolean { return this.liveFor(jobId).length > 0; }
@@ -355,6 +361,8 @@ export class AutomationRunner {
 
   private async finish(run: LiveRun, outcome: AutomationOutcome, summary: string): Promise<void> {
     if (!this.live.delete(run.record.id)) return; // already finished (stopped, then the engine settled)
+    // The app is closing and this run only ended because of it: leave its record as it was, so it resumes next start.
+    if (this.quitting && outcome === 'failed' && !run.ended) return;
     const end = run.ended ?? { outcome, summary };
     for (const w of this.takeWaiting(run)) w.settle({ allow: false, note: 'This run has ended.' });
     run.record = { ...run.record, endedAt: this.now(), outcome: end.outcome, summary: end.summary, ...(run.skipped.length ? { skipped: run.skipped } : {}) };

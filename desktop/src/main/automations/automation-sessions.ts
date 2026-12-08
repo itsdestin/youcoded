@@ -15,7 +15,7 @@ import path from 'node:path';
 import { ccProjectSlug, isAutomationSlug } from '../slug-encoding';
 
 const SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-export const isSessionId = (s: string): boolean => SESSION_ID_RE.test(s);
+const isSessionId = (s: string): boolean => SESSION_ID_RE.test(s);
 
 /** The folder Claude Code keeps this work folder's sessions in, or null when it would not be an automation
  *  folder (never anything else under the projects folder). */
@@ -45,26 +45,50 @@ export async function removeClaudeJobSessions(projectsDir: string, workDir: stri
   if (dir) await fs.rm(dir, { recursive: true, force: true }).catch(() => {}); // benign: already gone
 }
 
-/** What a saved Claude run holds, when there is something to continue from: the steps that were asked for but
- *  have no result (the app closed while they ran, or before they began). Null when nothing was saved. */
-export async function savedClaudeRun(file: string): Promise<{ cutOff: { tool: string; input: Record<string, unknown> }[] } | null> {
+/** The note a run keeps beside its record: which Claude Code session it uses, how many times it has been
+ *  picked up after the app closed, and how far into the session file the last pick-up had read.
+ *  WHY `afterRow` is OUR marker and not something read from Claude Code's file: a step cut off once has no
+ *  result row, ever; without a marker of our own it would be asked about again after every later restart.
+ *  WHY `resumes`: a crash-looping app must not pick the same run up forever. */
+export interface RunNote { id: string; resumes: number; afterRow: number }
+
+export function parseRunNote(text: string): RunNote | null {
+  const t = text.trim();
+  if (!t) return null;
+  if (isSessionId(t)) return { id: t, resumes: 0, afterRow: 0 };
+  try {
+    const n = JSON.parse(t) as Partial<RunNote>;
+    if (typeof n.id !== 'string' || !isSessionId(n.id)) return null;
+    return { id: n.id, resumes: Number.isInteger(n.resumes) && n.resumes! >= 0 ? n.resumes! : 0, afterRow: Number.isInteger(n.afterRow) && n.afterRow! >= 0 ? n.afterRow! : 0 };
+  } catch { return null; }
+}
+
+/** Steps that change nothing, so running one again costs nothing: they are never asked about. */
+export const READ_ONLY_TOOLS: ReadonlySet<string> = new Set(['Read', 'Glob', 'Grep', 'TodoWrite']);
+
+/** What a saved Claude run holds, when there is something to continue from: the steps asked for after row
+ *  `afterRow` that have no result (the app closed while they ran, or before they began), and how many rows
+ *  the file has now. Null when nothing was saved. */
+export async function savedClaudeRun(file: string, afterRow = 0): Promise<{ cutOff: { id: string; tool: string; input: Record<string, unknown> }[]; rows: number } | null> {
   let text: string;
   try { text = await fs.readFile(file, 'utf8'); } catch { return null; }
   const asked: { id: string; tool: string; input: Record<string, unknown> }[] = [];
   const answered = new Set<string>();
   let began = false;
+  let row = -1;
   for (const line of text.split('\n')) {
     if (!line.trim()) continue;
-    let row: { type?: string; message?: { content?: unknown } };
-    try { row = JSON.parse(line); } catch { continue; } // benign: a last line cut off mid-write is left out
-    if (row.type === 'user') began = true;
-    const content = row.message?.content;
+    let parsed: { type?: string; message?: { content?: unknown } };
+    try { parsed = JSON.parse(line); } catch { continue; } // benign: a last line cut off mid-write is left out
+    row++;
+    if (parsed.type === 'user') began = true;
+    const content = parsed.message?.content;
     if (!Array.isArray(content)) continue;
     for (const part of content as Record<string, unknown>[]) {
-      if (part?.type === 'tool_use' && typeof part.id === 'string') asked.push({ id: part.id, tool: String(part.name ?? ''), input: (part.input ?? {}) as Record<string, unknown> });
+      if (part?.type === 'tool_use' && typeof part.id === 'string') { if (row >= afterRow) asked.push({ id: part.id, tool: String(part.name ?? ''), input: (part.input ?? {}) as Record<string, unknown> }); }
       else if (part?.type === 'tool_result' && typeof part.tool_use_id === 'string') answered.add(part.tool_use_id);
     }
   }
   if (!began) return null;
-  return { cutOff: asked.filter((a) => !answered.has(a.id)).map(({ tool, input }) => ({ tool, input })) };
+  return { cutOff: asked.filter((a) => !answered.has(a.id)), rows: row + 1 };
 }

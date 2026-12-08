@@ -15,6 +15,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '../atomic-write';
+import { parseRunNote } from './automation-sessions';
 import type { AutomationOutcome, AutomationSummary } from '../../shared/automation-types';
 
 /** What is saved for an automation: its settings, without the parts worked out fresh each time it is listed. */
@@ -255,9 +256,10 @@ export class AutomationStore {
       await fs.rm(path.join(this.runsDir(jobId), old.n), { force: true });
       // Its saved Claude Code session goes with it (the small file names which one), then the note itself.
       const noteFile = path.join(this.runsDir(jobId), `${old.n.slice(0, -'.json'.length)}.claude-session`);
-      const sessionId = (await fs.readFile(noteFile, 'utf8').catch(() => '')).trim(); // benign: a native run has no note
+      const sessionId = parseRunNote(await fs.readFile(noteFile, 'utf8').catch(() => ''))?.id ?? ''; // benign: a native run has no note
       if (sessionId) await this.hooks.claudeSessionDropped?.(jobId, sessionId)?.catch(() => {}); // benign: a leftover session file is only disk space
       await fs.rm(noteFile, { force: true });
+      await fs.rm(`${noteFile}.allowed`, { force: true });
       // Its conversation goes with it.
       await fs.rm(path.join(this.runsDir(jobId), `${old.n.slice(0, -'.json'.length)}.jsonl`), { force: true });
     }

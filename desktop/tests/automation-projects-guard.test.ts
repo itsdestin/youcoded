@@ -83,6 +83,37 @@ describe('source scan: whoever lists ~/.claude/projects skips automation folders
     expect(offenders, 'these files list the Claude projects folder without skipping automation runs; filter with isAutomationSlug (slug-encoding.ts)').toEqual([]);
   });
 
+  it('every single place that lists it filters, not just one of several in the same file', () => {
+    // WHY per listing: a file with two listings and one filter would pass the whole-file check above. Each
+    // readdir whose neighbourhood names the projects folder must be followed, shortly after, by a filter call.
+    const offenders: string[] = [];
+    for (const file of walk(main)) {
+      const rel = path.relative(main, file).split(path.sep).join('/');
+      if (rel.startsWith('automations/') || rel in NOT_LISTERS) continue;
+      const text = fs.readFileSync(file, 'utf8');
+      if (!mentionsProjects.test(text)) continue;
+      const re = /readdir(Sync)?\s*\(/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(text))) {
+        const before = text.slice(Math.max(0, m.index - 500), m.index + 120);
+        if (!mentionsProjects.test(before)) continue; // a listing of something else
+        // A listing INSIDE one project folder (its transcript files) comes after that folder was already filtered.
+        if (/^readdir(Sync)?\s*\(\s*(dir|slugDir)\b/.test(text.slice(m.index, m.index + 40))) continue;
+        const after = text.slice(m.index, m.index + 1400);
+        if (!after.includes('isAutomationSlug(')) offenders.push(`${rel}:${text.slice(0, m.index).split('\n').length}`);
+      }
+    }
+    expect(offenders, 'a listing of the Claude projects folder with no isAutomationSlug( filter after it').toEqual([]);
+  });
+
+  it('the per-listing check really catches a file that filters only one of two listings (self-test)', () => {
+    const two = "const projectsDir = x;\nreaddirSync(projectsDir).filter((s) => !isAutomationSlug(s));\n" + 'x'.repeat(2000) + "\nreaddirSync(projectsDir);\n";
+    const re = /readdir(Sync)?\s*\(/g;
+    let bad = 0; let m: RegExpExecArray | null;
+    while ((m = re.exec(two))) { const before = two.slice(Math.max(0, m.index - 500), m.index + 120); if (mentionsProjects.test(before) && !two.slice(m.index, m.index + 1400).includes('isAutomationSlug(')) bad++; }
+    expect(bad).toBe(1);
+  });
+
   it('every excused file still exists (a stale excuse hides a gap)', () => {
     for (const rel of Object.keys(NOT_LISTERS)) expect(fs.existsSync(path.join(main, rel)), rel).toBe(true);
   });

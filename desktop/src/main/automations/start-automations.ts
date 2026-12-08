@@ -57,7 +57,7 @@ export function startAutomations(deps: {
     workDirFor: (id) => service.workDirFor(id),
     transcriptFor: (id, runId) => service.transcriptFor(id, runId),
   });
-  const claude = claudeEngine({ dir: () => dir, workDirFor: (id) => service.workDirFor(id), pageDir, pagesProgram });
+  const claude = claudeEngine({ isQuitting: () => service.isQuitting(), dir: () => dir, workDirFor: (id) => service.workDirFor(id), pageDir, pagesProgram });
   // WHY no wake-from-sleep listener: each 30-second check compares the clock with the last check, so the
   // first check after the computer wakes sees every time it slept through (and the phone's backend has
   // no such listener to offer).

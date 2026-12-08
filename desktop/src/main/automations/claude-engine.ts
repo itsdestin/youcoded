@@ -39,7 +39,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { siteKeyFor } from '../../shared/site-key';
 import { confirmStartOver, resumeMessage, type EngineHandle, type EngineRun, type RunEngine } from './automation-runner';
-import { automationProjectDir, isSessionId, removeClaudeSession, savedClaudeRun, claudeSessionFile } from './automation-sessions';
+import { automationProjectDir, claudeSessionFile, parseRunNote, READ_ONLY_TOOLS, removeClaudeSession, savedClaudeRun, type RunNote } from './automation-sessions';
 import { buildJobDecide } from './job-decide';
 import { firstMessage, readEnding, runBrief } from './run-brief';
 import { PAGE_CHANGE_TOOL, PAGE_READ_TOOL, PAGE_REFUSED, describePages, pageArgAllowed, runPagesFor } from './run-pages';
@@ -67,6 +67,9 @@ export interface ClaudeEngineDeps {
   projectsDir?: () => string;
   /** The small file that remembers which Claude Code session a run is using (so a restart can resume it). */
   sessionIdFileFor?: (jobId: string, runId: string) => string;
+  /** True while the app is closing. WHY: a run whose program ends because the app is quitting was cut off,
+   *  not finished: it must keep its saved session and not be recorded as failed, so the next start resumes it. */
+  isQuitting?: () => boolean;
   /** Test injection. Production runs the person's `claude`. */
   spawnClaude?: (args: string[], opts: { cwd: string }) => ClaudeProcess;
 }
@@ -150,6 +153,11 @@ function defaultSpawn(args: string[], opts: { cwd: string }): ClaudeProcess {
   return spawn('claude', quoted, { cwd: opts.cwd, env, stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true, shell: true }) as unknown as ClaudeProcess;
 }
 
+/** How many times a run is picked up after the app closed before it is given up on. */
+const MAX_RESUMES = 3;
+/** What Claude Code prints when the session to resume is gone (as opposed to offline, signed out, rate limited). */
+const SESSION_MISSING = /no (conversation|session) found|session .*(not found|does not exist|missing)|could not find .*(conversation|session)/i;
+
 export function claudeEngine(deps: ClaudeEngineDeps): RunEngine {
   const spawnClaude = deps.spawnClaude ?? defaultSpawn;
   return (run: EngineRun): EngineHandle => {
@@ -184,7 +192,15 @@ export function claudeEngine(deps: ClaudeEngineDeps): RunEngine {
       const home = os.homedir();
       const projectsDir = (deps.projectsDir ?? (() => path.join(home, '.claude', 'projects')))();
       const idFile = (deps.sessionIdFileFor ?? ((j, r) => path.join(deps.dir(), 'runs', j, `${r}.claude-session`)))(run.job.id, run.runId);
-      await fs.mkdir(path.dirname(idFile), { recursive: true });
+      // The steps this app has answered "yes" to (one tool-call id per line). WHY: a step that was still waiting
+      // for the person's OK when the app closed never ran, so it must not be reported as "may have already run".
+      const allowedFile = `${idFile}.allowed`;
+      /** Write into the run's folder only while its automation still exists: a run that ends after its
+       *  automation was deleted must not bring the (empty) folder back. */
+      const whileAlive = async (write: () => Promise<unknown>): Promise<void> => {
+        if (!run.current()) return;
+        try { await fs.mkdir(path.dirname(idFile), { recursive: true }); await write(); } catch { /* benign: without the note this run simply starts over after a restart */ }
+      };
       const baseArgs = [
         '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
         '--restricted', '--strict-mcp-config', '--settings', settingsFile,
@@ -197,12 +213,26 @@ export function claudeEngine(deps: ClaudeEngineDeps): RunEngine {
       if (mcpFile) tailArgs.push('--mcp-config', mcpFile);
 
       // A picked-up run: the session Claude Code saved for it, when there is one with something to continue.
+      let note: RunNote | null = null;
       let sessionId = '';
       let saved: Awaited<ReturnType<typeof savedClaudeRun>> = null;
       if (run.resume) {
-        sessionId = (await fs.readFile(idFile, 'utf8').catch(() => '')).trim(); // benign: no note = nothing saved
-        const file = isSessionId(sessionId) ? claudeSessionFile(projectsDir, workDir, sessionId) : null;
-        saved = file ? await savedClaudeRun(file) : null;
+        note = parseRunNote(await fs.readFile(idFile, 'utf8').catch(() => '')); // benign: no note = nothing saved
+        sessionId = note?.id ?? '';
+        // WHY a cap: an app that crashes as soon as it starts would otherwise pick the same run up forever.
+        // The wording is the run list's existing one for a program that stopped early.
+        if ((note?.resumes ?? 0) >= MAX_RESUMES) {
+          await removeSession();
+          throw new Error('Claude Code stopped before finishing (code unknown).');
+        }
+        const file = sessionId ? claudeSessionFile(projectsDir, workDir, sessionId) : null;
+        saved = file ? await savedClaudeRun(file, note?.afterRow ?? 0) : null;
+      }
+      /** Delete this run's saved session and its notes. */
+      async function removeSession(): Promise<void> {
+        if (sessionId) await removeClaudeSession(projectsDir, workDir, sessionId);
+        await fs.rm(idFile, { force: true }).catch(() => {}); // benign: already gone
+        await fs.rm(allowedFile, { force: true }).catch(() => {}); // benign: already gone
       }
       /** A brand-new session for a run that starts (or starts over): its id is written down BEFORE Claude Code
        *  starts, so a restart at any moment later can find the session. */
@@ -213,7 +243,8 @@ export function claudeEngine(deps: ClaudeEngineDeps): RunEngine {
         // and the run simply starts over after a restart, as it did before.
         if (!automationProjectDir(projectsDir, workDir)) { sessionId = ''; return [...baseArgs, '--no-session-persistence', ...tailArgs]; }
         sessionId = randomUUID();
-        await fs.writeFile(idFile, sessionId);
+        const fresh: RunNote = { id: sessionId, resumes: note?.resumes ?? 0, afterRow: 0 };
+        await whileAlive(async () => { await fs.writeFile(idFile, JSON.stringify(fresh)); await fs.writeFile(allowedFile, ''); });
         return [...baseArgs, '--session-id', sessionId, ...tailArgs];
       };
 
@@ -221,17 +252,28 @@ export function claudeEngine(deps: ClaudeEngineDeps): RunEngine {
       let firstText: string;
       let args: string[];
       if (saved) {
+        // Which cut-off steps to ask about. WHY not all: a step that only reads (Read, Glob, Grep, a to-do list,
+        // a page's information) changes nothing, so it just runs again; and a step this app never said "yes"
+        // to was still waiting for an OK and never ran. When the app's own record of its "yes" answers is
+        // missing or unreliable, every changing step is asked about (never a silent skip).
+        const allowedText = await fs.readFile(allowedFile, 'utf8').catch(() => null); // benign: no file = unknown
+        const lines = allowedText === null ? null : allowedText.split('\n').filter(Boolean);
+        const known = lines !== null && !lines.includes('?');
+        const ask = saved.cutOff.filter((c) => !READ_ONLY_TOOLS.has(c.tool) && c.tool !== `mcp__${PAGES_MCP_SERVER_ID}__${PAGE_READ_TOOL}` && (!known || lines!.includes(c.id)));
         // WHY the same question and words as the app's own models (resumeMessage): a step that was cut off may
         // already have run (a mail sent), so the person decides whether it runs again.
-        firstText = await resumeMessage(run, saved.cutOff.map((c) => wordAsk(c.tool, c.input)));
+        firstText = await resumeMessage(run, ask.map((c) => wordAsk(c.tool, c.input)));
         args = [...baseArgs, '--resume', sessionId, ...tailArgs];
+        // Our own marker: steps cut off BEFORE this point are settled now and never asked about again.
+        const marked: RunNote = { id: sessionId, resumes: (note?.resumes ?? 0) + 1, afterRow: saved.rows };
+        await whileAlive(() => fs.writeFile(idFile, JSON.stringify(marked)));
       } else {
         // Nothing to continue from: starting over could repeat steps, so the person is asked first.
         if (run.resume) { await confirmStartOver(run); startedOver = true; }
         firstText = firstMessage(run.instruction, run.eventData);
         args = await freshSession();
       }
-      if (stopped) throw new Error('stopped');
+      if (stopped) { await removeSession(); throw new Error('stopped'); }
 
       /** One start of `claude`. Settles when it ends; `progressed` = it got far enough to say anything, which
        *  tells a session that could not be resumed apart from a run that failed on its own. */
@@ -248,16 +290,20 @@ export function claudeEngine(deps: ClaudeEngineDeps): RunEngine {
           catch { /* benign: the process ended while the person was deciding */ }
         };
         /** One permission question from Claude Code. Every tool call arrives here (see the header). */
-        const permission = async (requestId: string, tool: string, input: Record<string, unknown>): Promise<void> => {
+        const permission = async (requestId: string, tool: string, input: Record<string, unknown>, toolUseId?: string): Promise<void> => {
           // A page tool: only for a page this automation is linked to, whatever else it is allowed.
           if (tool.startsWith(`mcp__${PAGES_MCP_SERVER_ID}__`) && !pageArgAllowed(pages, input.page)) {
             reply(requestId, { behavior: 'deny', message: PAGE_REFUSED });
             return;
           }
           const d = await decide(tool, subjectOf(tool, input));
-          if (d.action === 'allow') { reply(requestId, { behavior: 'allow', updatedInput: input }); return; }
+          // WHY written BEFORE the answer: the step can only run after this "yes", so a restart can tell a step
+          // that was allowed (and may have run) from one that never got its OK.
+          const allowed = async (): Promise<void> => { if (sessionId) await whileAlive(() => fs.appendFile(allowedFile, `${toolUseId ?? '?'}\n`)); };
+          if (d.action === 'allow') { await allowed(); reply(requestId, { behavior: 'allow', updatedInput: input }); return; }
           if (d.action === 'deny') { reply(requestId, { behavior: 'deny', message: d.message ?? 'This automation is not allowed to do that.' }); return; }
           const a = await run.ask({ ...wordAsk(tool, input), ...(d.toolId ? { toolId: d.toolId } : {}) });
+          if (a.allow) await allowed();
           reply(requestId, a.allow ? { behavior: 'allow', updatedInput: input } : { behavior: 'deny', message: a.note || 'The person said no. Carry on without it.' });
         };
 
@@ -279,7 +325,7 @@ export function claudeEngine(deps: ClaudeEngineDeps): RunEngine {
               if (m.type === 'control_request' || m.type === 'assistant' || m.type === 'result') progressed = true;
               if (m.type === 'control_request' && m.request?.subtype === 'can_use_tool' && typeof m.request_id === 'string') {
                 // A failure to decide is a refusal, never a silent yes.
-                void permission(m.request_id, String(m.request.tool_name ?? ''), (m.request.input ?? {}) as Record<string, unknown>)
+                void permission(m.request_id, String(m.request.tool_name ?? ''), (m.request.input ?? {}) as Record<string, unknown>, typeof m.request.tool_use_id === 'string' ? m.request.tool_use_id : undefined)
                   .catch(() => reply(m.request_id as string, { behavior: 'deny', message: 'This step could not be checked, so it was refused.' }));
               } else if (m.type === 'control_request' && typeof m.request_id === 'string') {
                 // Any other kind of request: say plainly that it is not supported, so Claude Code does not wait
@@ -309,18 +355,30 @@ export function claudeEngine(deps: ClaudeEngineDeps): RunEngine {
         });
       };
 
-      let ended = await attempt(args, firstText);
-      // A saved session that Claude Code could not resume (it said nothing before ending): start over, after
-      // asking, exactly as when nothing was saved. The run list then says "Started over".
+      // A program that could not even start (Claude Code not installed) ends the run while the app is open, so
+      // its session goes too.
+      const attemptOrClean = async (argv: string[], text: string): ReturnType<typeof attempt> => {
+        try { return await attempt(argv, text); } catch (err) { await removeSession(); throw err; }
+      };
+      let ended = await attemptOrClean(args, firstText);
+      // A saved session that Claude Code could not resume. Only when it says the session is MISSING does the run
+      // start over (after asking), exactly as when nothing was saved; the run list then says "Started over".
+      // Any other failure to resume (offline, signed out, rate limited) is not a reason to repeat steps: it
+      // fails with Claude Code's own words and KEEPS the session for a later try.
+      let keepSession = false;
       if (saved && !ended.result && !ended.progressed && !stopped) {
-        await confirmStartOver(run);
-        if (stopped) throw new Error('stopped');
-        startedOver = true;
-        ended = await attempt(await freshSession(), firstMessage(run.instruction, run.eventData));
+        if (SESSION_MISSING.test(ended.errors)) {
+          await confirmStartOver(run);
+          if (stopped) throw new Error('stopped');
+          startedOver = true;
+          ended = await attemptOrClean(await freshSession(), firstMessage(run.instruction, run.eventData));
+        } else keepSession = true;
       }
-      // WHY the session is deleted only when the run reached an ending (or was stopped): a run whose program
-      // died with the app must keep it, since that is what the next start resumes from.
-      if (ended.result || stopped) { await removeClaudeSession(projectsDir, workDir, sessionId); await fs.rm(idFile, { force: true }).catch(() => {}); } // benign: a file already gone
+      // WHY the session is deleted at once when the run ends while the app is open (finished, failed or stopped):
+      // nothing will ever resume it. Only a run cut off by the app CLOSING keeps it, since that is what the next
+      // start resumes from.
+      const cutOffByQuit = !ended.result && !stopped && deps.isQuitting?.() === true;
+      if (!keepSession && !cutOffByQuit) await removeSession();
       if (ended.result?.ok) return { ...readEnding(ended.result.text), ...(startedOver ? { startedOver: true } : {}) };
       if (ended.result) throw new Error(ended.result.text || 'Claude Code ended the run with an error.');
       // Never an invented cause: what Claude Code itself printed, or only the fact that it stopped.

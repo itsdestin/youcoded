@@ -12,8 +12,8 @@ import type { EngineRun } from '../src/main/automations/automation-runner';
 import type { StoredAutomation } from '../src/main/automations/automation-store';
 import { AutomationStore } from '../src/main/automations/automation-store';
 import { AutomationsService } from '../src/main/automations/automations-service';
-import { automationProjectDir, claudeSessionFile, removeClaudeJobSessions, removeClaudeSession, savedClaudeRun } from '../src/main/automations/automation-sessions';
-import { isAutomationSlug } from '../src/main/slug-encoding';
+import { automationProjectDir, claudeSessionFile, parseRunNote, removeClaudeJobSessions, removeClaudeSession, savedClaudeRun } from '../src/main/automations/automation-sessions';
+import { ccProjectSlug, isAutomationSlug } from '../src/main/slug-encoding';
 
 let root: string;
 beforeEach(() => { root = mkdtempSync(path.join(tmpdir(), 'claude-resume-')); });
@@ -49,21 +49,27 @@ function fakeClaude(scripts: ((c: { print: (m: unknown) => void; close: (code: n
 }
 const ok = (c: { print: (m: unknown) => void; close: (n: number) => void }) => { c.print({ type: 'result', subtype: 'success', is_error: false, result: 'Summary: Done.\nTell them: no' }); c.close(0); };
 
+let quitting = false;
+beforeEach(() => { quitting = false; });
 const engineWith = (f: ReturnType<typeof fakeClaude>) => claudeEngine({
-  dir, workDirFor, projectsDir: projects, spawnClaude: f.spawnClaude, pageDir: async () => null, pagesProgram: async () => 'x',
+  dir, workDirFor, projectsDir: projects, spawnClaude: f.spawnClaude, pageDir: async () => null, pagesProgram: async () => 'x', isQuitting: () => quitting,
 });
+const noteFile = () => path.join(dir(), 'runs', 'one', 'r1.claude-session');
+const noteOf = () => parseRunNote(readFileSync(noteFile(), 'utf8'))!;
 const runOf = (over: Partial<EngineRun> = {}): EngineRun => ({
   runId: 'r1', job: job(), instruction: 'do it', current: () => job(), ask: async () => ({ allow: true, note: '' }), spent: async () => true, ...over,
 });
-/** Put a saved Claude session where Claude Code would, and remember it as the run's session. */
-function saveSession(rows: unknown[], id = ID) {
+/** Put a saved Claude session where Claude Code would, and remember it as the run's session.
+ *  `allowed` = the tool-call ids this app said yes to (absent = the record is missing, so every step is asked about). */
+function saveSession(rows: unknown[], opts: { id?: string; resumes?: number; afterRow?: number; allowed?: string[] } = {}) {
+  const id = opts.id ?? ID;
   const file = claudeSessionFile(projects(), workDirFor('one'), id)!;
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
-  const note = path.join(dir(), 'runs', 'one', 'r1.claude-session');
-  mkdirSync(path.dirname(note), { recursive: true });
-  writeFileSync(note, id);
-  return { file, note };
+  mkdirSync(path.dirname(noteFile()), { recursive: true });
+  writeFileSync(noteFile(), JSON.stringify({ id, resumes: opts.resumes ?? 0, afterRow: opts.afterRow ?? 0 }));
+  if (opts.allowed) writeFileSync(`${noteFile()}.allowed`, opts.allowed.map((x) => `${x}\n`).join(''));
+  return { file, note: noteFile() };
 }
 const userRow = { type: 'user', message: { role: 'user', content: 'do it' } };
 const toolUse = (id: string, name: string, input: Record<string, unknown>) => ({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } });
@@ -74,7 +80,7 @@ describe('claude run: saves its session', () => {
     let sessionSeen = ''; let file = '';
     const f = fakeClaude([(c) => {
       // By now Claude Code would have written its session; the engine has already written the id down.
-      sessionSeen = readFileSync(path.join(dir(), 'runs', 'one', 'r1.claude-session'), 'utf8');
+      sessionSeen = noteOf().id;
       file = claudeSessionFile(projects(), workDirFor('one'), sessionSeen)!;
       mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, '{}\n');
       ok(c);
@@ -99,7 +105,7 @@ describe('claude run: saves its session', () => {
 
 describe('claude run: carrying on after the app closed', () => {
   it('resumes the saved session, asks about the half-done step, and does not start over', async () => {
-    saveSession([userRow, toolUse('t1', 'Bash', { command: 'echo done' }), toolResult('t1'), toolUse('t2', 'Bash', { command: 'mail -s hi sam' })]);
+    saveSession([userRow, toolUse('t1', 'Bash', { command: 'echo done' }), toolResult('t1'), toolUse('t2', 'Bash', { command: 'mail -s hi sam' })], { allowed: ['t1', 't2'] });
     const f = fakeClaude([ok]);
     const asked: any[] = [];
     const handle = engineWith(f)(runOf({ resume: true, ask: async (q) => { asked.push(q); return { allow: false, note: '' }; } }));
@@ -116,7 +122,7 @@ describe('claude run: carrying on after the app closed', () => {
   });
 
   it('a yes on the half-done step tells the run to do it again', async () => {
-    saveSession([userRow, toolUse('t2', 'Write', { file_path: '/x/y.txt' })]);
+    saveSession([userRow, toolUse('t2', 'Write', { file_path: '/x/y.txt' })], { allowed: ['t2'] });
     const f = fakeClaude([ok]);
     await engineWith(f)(runOf({ resume: true })).done;
     expect(f.starts[0].written[0].message.content).toContain('The person says to run it again');
@@ -146,16 +152,18 @@ describe('claude run: carrying on after the app closed', () => {
     expect(existsSync(file)).toBe(false); // the abandoned session is gone
   });
 
-  it('a run whose program died with the app keeps its session for the next start', async () => {
+  it('a run whose program ended because the app is closing keeps its session for the next start', async () => {
     let file = '';
     const g = fakeClaude([(c) => {
-      const sid = readFileSync(path.join(dir(), 'runs', 'one', 'r1.claude-session'), 'utf8');
+      const sid = noteOf().id;
       file = claudeSessionFile(projects(), workDirFor('one'), sid)!;
       mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, '{}\n');
+      quitting = true; // the app began closing, and that is what ended the program
       c.close(1);
     }]);
     await expect(engineWith(g)(runOf()).done).rejects.toThrow();
     expect(existsSync(file)).toBe(true);
+    expect(existsSync(noteFile())).toBe(true);
   });
 });
 
@@ -163,7 +171,7 @@ describe('saved sessions are read and removed only inside an automation folder',
   it('savedClaudeRun lists steps with no result and ignores a half-written last line', async () => {
     const { file } = saveSession([userRow, toolUse('a', 'Read', { file_path: '/p' }), toolResult('a'), toolUse('b', 'Edit', { file_path: '/q' })]);
     writeFileSync(file, readFileSync(file, 'utf8') + '{"type":"assis');
-    expect(await savedClaudeRun(file)).toEqual({ cutOff: [{ tool: 'Edit', input: { file_path: '/q' } }] });
+    expect(await savedClaudeRun(file)).toEqual({ cutOff: [{ id: 'b', tool: 'Edit', input: { file_path: '/q' } }], rows: 4 });
     expect(await savedClaudeRun(path.join(root, 'nope.jsonl'))).toBeNull();
     writeFileSync(file, JSON.stringify({ type: 'system' }) + '\n');
     expect(await savedClaudeRun(file)).toBeNull(); // nothing to continue from
@@ -191,7 +199,7 @@ describe('deleting removes the saved sessions', () => {
   it('deleting an automation deletes all its saved Claude sessions and nothing else', async () => {
     const service = new AutomationsService({ dir, engineFor: () => () => { throw new Error('unused'); }, broadcast: () => {}, claudeProjectsDir: projects });
     await service.store.save(job());
-    saveSession([userRow]); saveSession([userRow], ID2);
+    saveSession([userRow]); saveSession([userRow], { id: ID2 });
     const other = claudeSessionFile(projects(), workDirFor('two'), ID)!; mkdirSync(path.dirname(other), { recursive: true }); writeFileSync(other, '{}');
     const chat = path.join(projects(), '-home-me-code'); mkdirSync(chat, { recursive: true }); writeFileSync(path.join(chat, 'keep.jsonl'), '{}');
     await service.remove('one');
@@ -212,5 +220,146 @@ describe('deleting removes the saved sessions', () => {
     await store.whenSaved();
     expect(dropped).toEqual([ID]);
     expect(existsSync(path.join(dir(), 'runs', 'one', 'r1.claude-session'))).toBe(false);
+  });
+});
+
+// ---- the reviewer's follow-ups (F1-F6) -------------------------------------------------------------------------
+
+describe('F1: a step cut off once is asked about once, not after every restart', () => {
+  it('two restarts in a row: the second asks only about steps cut off after the first pick-up', async () => {
+    saveSession([userRow, toolUse('t1', 'Bash', { command: 'mail -s hi sam' })], { allowed: ['t1'] });
+    // First restart: asked about t1. The program is then cut off again (app closing) before it finishes.
+    const f1 = fakeClaude([(c) => { quitting = true; c.close(1); }]);
+    const asked1: any[] = [];
+    await expect(engineWith(f1)(runOf({ resume: true, ask: async (q) => { asked1.push(q); return { allow: false, note: '' }; } })).done).rejects.toThrow();
+    expect(asked1.map((q) => q.detail)).toEqual(['Run a command: mail -s hi sam']);
+    expect(noteOf()).toMatchObject({ resumes: 1, afterRow: 2 });
+    // Claude Code never wrote a result for t1; it added the resume message and then did something new, also cut off.
+    const file = claudeSessionFile(projects(), workDirFor('one'), ID)!;
+    writeFileSync(file, readFileSync(file, 'utf8') + [userRow, toolUse('t2', 'Write', { file_path: '/x' })].map((r) => JSON.stringify(r)).join('\n') + '\n');
+    writeFileSync(`${noteFile()}.allowed`, 't1\nt2\n');
+    quitting = false;
+    const f2 = fakeClaude([ok]);
+    const asked2: any[] = [];
+    await engineWith(f2)(runOf({ resume: true, ask: async (q) => { asked2.push(q); return { allow: false, note: '' }; } })).done;
+    expect(asked2.map((q) => q.detail)).toEqual(['Write a file: /x']); // t1 is not asked about again
+    expect(f2.starts[0].written[0].message.content).not.toContain('mail -s hi sam');
+  });
+});
+
+describe('F2: only steps that changed something and were allowed are asked about', () => {
+  it('read-only steps just run again', async () => {
+    saveSession([userRow, toolUse('a', 'Read', { file_path: '/p' }), toolUse('b', 'Glob', { pattern: '*' }), toolUse('c', 'Grep', { pattern: 'x' }), toolUse('d', 'TodoWrite', { todos: [] })], { allowed: ['a', 'b', 'c', 'd'] });
+    const f = fakeClaude([ok]);
+    const asked: any[] = [];
+    await engineWith(f)(runOf({ resume: true, ask: async (q) => { asked.push(q); return { allow: true, note: '' }; } })).done;
+    expect(asked).toEqual([]);
+    expect(f.starts[0].args).toContain('--resume');
+  });
+
+  it('a step that never got the app\'s OK never ran, so it is not asked about; an allowed one is', async () => {
+    saveSession([userRow, toolUse('waits', 'Bash', { command: 'rm -rf x' }), toolUse('ran', 'Write', { file_path: '/w' })], { allowed: ['ran'] });
+    const f = fakeClaude([ok]);
+    const asked: any[] = [];
+    await engineWith(f)(runOf({ resume: true, ask: async (q) => { asked.push(q); return { allow: false, note: '' }; } })).done;
+    expect(asked.map((q) => q.detail)).toEqual(['Write a file: /w']);
+  });
+
+  it('with no record of the app\'s answers, every changing step is asked about (never a silent skip)', async () => {
+    saveSession([userRow, toolUse('x', 'Bash', { command: 'ls' }), toolUse('y', 'Read', { file_path: '/r' })]);
+    const f = fakeClaude([ok]);
+    const asked: any[] = [];
+    await engineWith(f)(runOf({ resume: true, ask: async (q) => { asked.push(q); return { allow: false, note: '' }; } })).done;
+    expect(asked.map((q) => q.detail)).toEqual(['Run a command: ls']);
+  });
+
+  it('the engine writes down each step it says yes to, before answering', async () => {
+    let seenAllowed = '';
+    const f = fakeClaude([async (c) => {
+      c.print({ type: 'control_request', request_id: 'q1', request: { subtype: 'can_use_tool', tool_name: 'Glob', input: { pattern: '*' }, tool_use_id: 'toolu_1' } });
+      await new Promise((r) => setTimeout(r, 40));
+      seenAllowed = readFileSync(`${noteFile()}.allowed`, 'utf8');
+      ok(c);
+    }]);
+    await engineWith(f)(runOf()).done;
+    expect(seenAllowed).toBe('toolu_1\n');
+  });
+});
+
+describe('F3: a run that ends while the app is open deletes its session at once', () => {
+  it('failed (program ended on its own) deletes the session and notes', async () => {
+    let file = '';
+    const f = fakeClaude([(c) => { file = claudeSessionFile(projects(), workDirFor('one'), noteOf().id)!; mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, '{}\n'); c.close(1); }]);
+    await expect(engineWith(f)(runOf()).done).rejects.toThrow();
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(noteFile())).toBe(false);
+    expect(existsSync(`${noteFile()}.allowed`)).toBe(false);
+  });
+
+  it('stopped by the person deletes it too', async () => {
+    let file = '';
+    const f = fakeClaude([(c) => { file = claudeSessionFile(projects(), workDirFor('one'), noteOf().id)!; mkdirSync(path.dirname(file), { recursive: true }); writeFileSync(file, '{}\n'); }]);
+    const handle = engineWith(f)(runOf());
+    await expect.poll(() => file).not.toBe('');
+    handle.stop();
+    await handle.done.catch(() => {});
+    expect(existsSync(file)).toBe(false);
+  });
+});
+
+describe('F4: only a MISSING session starts over; any other failed resume keeps the session', () => {
+  it.each(['Error: offline', '401 authentication_error', 'rate limit reached'])('%s fails with its own words, keeps the session, and asks nothing', async (message) => {
+    const { file } = saveSession([userRow]);
+    const f = fakeClaude([(c) => { c.err(message); c.close(1); }]);
+    const asked: any[] = [];
+    await expect(engineWith(f)(runOf({ resume: true, ask: async (q) => { asked.push(q); return { allow: true, note: '' }; } })).done).rejects.toThrow(message);
+    expect(f.starts).toHaveLength(1);
+    expect(asked).toEqual([]);
+    expect(existsSync(file)).toBe(true);
+    expect(existsSync(noteFile())).toBe(true);
+  });
+});
+
+describe('F6: a crash loop gives up, and a deleted automation gets no folder back', () => {
+  it('after 3 pick-ups the run fails with the existing wording and its session is cleaned up', async () => {
+    const { file } = saveSession([userRow], { resumes: 3 });
+    const f = fakeClaude([]);
+    await expect(engineWith(f)(runOf({ resume: true })).done).rejects.toThrow('Claude Code stopped before finishing (code unknown).');
+    expect(f.starts).toHaveLength(0);
+    expect(existsSync(file)).toBe(false);
+    expect(existsSync(noteFile())).toBe(false);
+  });
+
+  it('each pick-up counts', async () => {
+    saveSession([userRow]);
+    const f = fakeClaude([(c) => { quitting = true; c.close(1); }]);
+    await expect(engineWith(f)(runOf({ resume: true, ask: async () => ({ allow: false, note: '' }) })).done).rejects.toThrow();
+    expect(noteOf().resumes).toBe(1);
+  });
+
+  it('a run of a deleted automation writes no runs/<id> folder', async () => {
+    const f = fakeClaude([ok]);
+    await engineWith(f)(runOf({ current: () => undefined })).done;
+    expect(existsSync(path.join(dir(), 'runs'))).toBe(false);
+  });
+});
+
+describe('slug rules', () => {
+  it('a Windows-style work folder goes through the real slug rule and is still recognised', () => {
+    for (const p of ['C:\\Users\\Destin\\.youcoded\\automations\\work\\abc', 'c:/Users/Destin/.youcoded/automations/work/abc']) {
+      expect(isAutomationSlug(ccProjectSlug(p)), p).toBe(true);
+    }
+    expect(isAutomationSlug(ccProjectSlug('C:\\Users\\Destin\\Documents\\automations'))).toBe(false);
+  });
+
+  it('a path so long that Claude Code truncates its slug cannot be hidden, so nothing is saved', async () => {
+    const longRoot = path.join(root, 'a'.repeat(230));
+    const wd = (id: string) => path.join(longRoot, '.youcoded', 'automations', 'work', id);
+    expect(isAutomationSlug(ccProjectSlug(wd('one')))).toBe(false); // the marker fell off the end
+    expect(automationProjectDir(projects(), wd('one'))).toBeNull();
+    const f = fakeClaude([ok]);
+    await claudeEngine({ dir: () => path.join(longRoot, '.youcoded', 'automations'), workDirFor: wd, projectsDir: projects, spawnClaude: f.spawnClaude, pageDir: async () => null, pagesProgram: async () => 'x' })(runOf()).done;
+    expect(f.starts[0].args).toContain('--no-session-persistence');
+    expect(f.starts[0].args).not.toContain('--session-id');
   });
 });

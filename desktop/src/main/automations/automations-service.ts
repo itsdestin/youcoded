@@ -222,6 +222,10 @@ export class AutomationsService {
     await this.tick();
   }
 
+  /** The app is closing: runs that end from now on were cut off, not failed (see AutomationRunner.beginQuit). */
+  beginQuit(): void { this.runner.beginQuit(); }
+  isQuitting(): boolean { return this.runner.isQuitting(); }
+
   stop(): void {
     if (this.timer) { clearInterval(this.timer); this.timer = null; }
   }

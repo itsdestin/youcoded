@@ -162,7 +162,8 @@ describe('claude engine', () => {
     f.print(ask('p2', 'mcp__youcoded-pages__ReadPageData', { page: 'budget' }));
     f.print(ask('p3', 'mcp__youcoded-pages__UpdatePageData', { page: 'money', ops: [] }));
     f.print(ask('p4', 'mcp__youcoded-pages__ListPages', {}));
-    await expect.poll(() => answerTo(f, 'p4')).toBeTruthy();
+    // An allowed step's answer waits for the app to write its "allowed" note first, so it can arrive after a refusal.
+    await expect.poll(() => ['p1', 'p2', 'p3', 'p4'].every((id) => answerTo(f, id))).toBe(true);
     expect(answerTo(f, 'p1')).toMatchObject({ behavior: 'allow' });
     expect(answerTo(f, 'p2')).toMatchObject({ behavior: 'deny' }); // not its page
     expect(answerTo(f, 'p3')).toMatchObject({ behavior: 'deny' }); // may read, not change

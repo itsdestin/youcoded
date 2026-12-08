@@ -94,6 +94,7 @@ import { upsertSelf } from './sync-spaces/device-registry';
 // Conversation Store (Phase 2a): records + transcript sync ride the personal
 // space. Imported statically like the sync-spaces stop so the non-async quit
 // handler can call stopConversationStore() directly.
+import { getAutomationsService } from './automations/automations-service';
 import { startConversationStore, stopConversationStore, materializeOne, resumeSweeps, HANDOFF_SYNC_TIMEOUT_MS } from './conversations/service';
 import { runSlugRepair } from './conversations/slug-repair';
 import { startChatsearchIndex, stopChatsearchIndex } from './chatsearch-index/index-service';
@@ -2001,6 +2002,9 @@ function shutdownApp(): Promise<void> {
 }
 
 async function runShutdown(): Promise<void> {
+  // WHY first: from here on, an automation run whose program ends was cut off by the app closing, not failed,
+  // so it stays resumable and is not recorded as failed (AutomationRunner.beginQuit).
+  try { getAutomationsService()?.beginQuit(); } catch { /* benign: no automations service yet, so there is no run to protect */ }
   // Restart to update, reopen:false: untrack NOW, once the unsaved-files gate has passed (a held Restart never
   // gets here, so its chats stay tracked) and before the flush below writes it (#183 rev 4 F6).
   for (const sid of takeUntrackForTeardown()) welcomeBackStore?.untrack(sid);
