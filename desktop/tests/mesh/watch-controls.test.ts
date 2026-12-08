@@ -20,7 +20,7 @@ async function world(opts: { provider?: 'claude' | 'native'; reply?: (channel: s
   const chats: Record<string, string> = { [V1]: 'claude-code:c1', [V2]: 'claude-code:c2' };
   const live = { chat: 'claude-code:c1' };
   const calls: Array<{ version: string; channel: string; payload: any; peer: PeerContext }> = [];
-  const models = { provider: opts.provider ?? 'claude', claude: ['haiku', 'sonnet', 'opus'], native: [{ providerId: 'local', modelId: 'llama3.1:8b', label: 'Llama' }], providerLabels: { local: 'Local' }, binding: { providerId: 'local', modelId: 'llama3.1:8b' } };
+  const models = { provider: opts.provider ?? 'claude', claudeAliases: ['haiku', 'sonnet', 'opus'], native: [{ providerId: 'local', modelId: 'llama3.1:8b', label: 'Llama' }], providerLabels: { local: 'Local' }, binding: { providerId: 'local', modelId: 'llama3.1:8b' } };
   let version = V1;
   const app: MeshHostApp = {
     sessionIdForChat: (c) => (c === live.chat ? HOST_SESSION : null), chatIdForSession: () => live.chat, open: async () => ({ ok: true }),

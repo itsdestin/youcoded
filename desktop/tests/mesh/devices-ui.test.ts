@@ -622,7 +622,7 @@ describe('the Mesh switch is off', () => {
   });
   it('every Devices channel refuses a visiting browser (remoteAllowed:false) and is in the table', () => {
     // Devices screens, the Resume list's chats and open-chat, ONE continue-here (for the Resume popup and the chat strip) and upload-attachment
-    expect(meshChannels.length).toBe(16);
+    expect(meshChannels.length).toBe(17);   // (+ watch-call: the window's door to a watched chat's own device, watching deck W-13)
     for (const c of meshChannels) { expect(c.remoteAllowed, c.name).toBe(false); expect(c.name.startsWith('mesh:')).toBe(true); }
   });
 });

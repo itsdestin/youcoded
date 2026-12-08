@@ -21,14 +21,14 @@ export interface HostPortDeps {
 }
 
 /** What this device offers for a chat's model (its own `models:available` answer). */
-interface HostModels { claude?: string[]; native?: Array<{ providerId: string; modelId: string }> }
+interface HostModels { claudeAliases?: string[]; native?: Array<{ providerId: string; modelId: string }> }
 async function hostModels(app: MeshHostApp, peer: PeerContext, sessionId: string): Promise<HostModels | null> {
   const m = await app.call(peer, 'models:available', { sessionId }).catch(() => null);
   return m && typeof m === 'object' ? (m as HostModels) : null;
 }
 async function hostHasClaudeModel(app: MeshHostApp, peer: PeerContext, sessionId: string, name: unknown): Promise<boolean> {
   const m = await hostModels(app, peer, sessionId);
-  return typeof name === 'string' && !!m?.claude?.includes(name);
+  return typeof name === 'string' && !!m?.claudeAliases?.includes(name);
 }
 async function hostHasNativeModel(app: MeshHostApp, peer: PeerContext, sessionId: string, b: { providerId: string; modelId: string }): Promise<boolean> {
   const m = await hostModels(app, peer, sessionId);
