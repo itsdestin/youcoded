@@ -89,6 +89,22 @@ describe('the Resume list merge', () => {
     const facts = chatFacts([chat('open', SELF, { writer: SELF, mine: true })], on());
     expect(mergeMeshRows([], facts)).toEqual([]);
   });
+  it('a chat placed beside an older file of the same chat is ONE row, on the placed file (moved away and back)', () => {
+    const facts = chatFacts([chat('old', SELF, { writer: SELF, mine: true })], on()).map((f) => ({ ...f, placedAs: 'fresh' }));
+    const out = mergeMeshRows([past('old', { size: 10 }), past('fresh', { size: 30 })], facts);
+    expect(out.map((r) => r.sessionId)).toEqual(['fresh']);
+    expect(out[0].mesh).toMatchObject({ chatId: 'claude-code:old', transcriptHere: true });
+  });
+  it('a chat that now runs on another device is still one row when this device holds both an older file and the placed one', () => {
+    const facts = chatFacts([chat('old', PHONE)], on()).map((f) => ({ ...f, placedAs: 'fresh' }));
+    const out = mergeMeshRows([past('old'), past('fresh')], facts);
+    expect(out.map((r) => r.sessionId)).toEqual(['fresh']);
+    expect(out[0].mesh).toMatchObject({ deviceName: 'Phone' });
+  });
+  it('a placed chat that is open (its file is not listed) adds nothing, and the older file is hidden too', () => {
+    const facts = chatFacts([chat('old', SELF, { writer: SELF, mine: true })], on()).map((f) => ({ ...f, placedAs: 'fresh' }));
+    expect(mergeMeshRows([past('old')], facts)).toEqual([]);
+  });
   it('the list it was given is never changed (it may be a shared in-flight answer)', () => {
     const rows = [past('a')];
     mergeMeshRows(rows, chatFacts([chat('a', PHONE)], on()));

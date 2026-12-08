@@ -221,7 +221,8 @@ export class MeshDevicesUi {
     if (!svc.inSet() || svc.removedHere() || svc.roster.activeDevices().length < 2) return null;
     const online = new Set(await svc.devicesOnline());
     const names = new Map(svc.roster.activeDevices().map((d) => [toHex(d.deviceId), d.name]));
-    return chatFacts(await svc.chats(), { self: svc.status().deviceId, online, names });
+    // WHY placedAs: a chat taken over onto this device lives in a file with a fresh name; the list must put the chat on that file, not show the older file too (browse-rows.ts).
+    return chatFacts(await svc.chats(), { self: svc.status().deviceId, online, names }).map((f) => { const placed = svc.placedSessionOf(f.chatId); return placed && placed !== f.sessionId ? { ...f, placedAs: placed } : f; });
   }
   /**
    * Show a chat that runs on another device that is ON, in the window that asked (the app then selects it, like any chat it is told about). Named failure otherwise.

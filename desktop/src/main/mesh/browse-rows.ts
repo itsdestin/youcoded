@@ -18,8 +18,14 @@ const localFact = (s: PastSession): MeshChatFact => ({
 export function mergeMeshRows(rows: PastSession[], facts: MeshChatFact[] | null): PastSession[] {
   if (!facts) return rows;
   const byId = new Map(facts.map((f) => [f.sessionId, f]));
+  // WHY (one chat, one row): a chat taken over onto this device is bound to a file with a FRESH name when it was placed beside an older file of the same chat (moved away and back).
+  // The chat's facts belong on the placed file's row; the older file is the same chat's earlier copy and gets no row of its own.
+  const older = new Set<string>();
+  for (const f of facts) if (f.placedAs) { byId.set(f.placedAs, f); older.add(f.sessionId); }
   const have = new Set<string>();
-  const out: PastSession[] = rows.map((s) => { have.add(s.sessionId); return { ...s, mesh: { ...(byId.get(s.sessionId) ?? localFact(s)), transcriptHere: true } }; });
+  const out: PastSession[] = rows.filter((s) => !older.has(s.sessionId)).map((s) => { have.add(s.sessionId); return { ...s, mesh: { ...(byId.get(s.sessionId) ?? localFact(s)), transcriptHere: true } }; });
+  // the chat is "had" under both names, so a chat only another device runs is not added again beside its placed file
+  for (const f of facts) if (f.placedAs && have.has(f.placedAs)) have.add(f.sessionId);
   for (const f of facts) {
     // WHY a chat this device runs and has no row for is skipped: it is open right now (the Resume list leaves open chats out), or it has no transcript yet.
     if (have.has(f.sessionId) || f.isThisDevice) continue;
