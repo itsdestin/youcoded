@@ -234,7 +234,7 @@ describe('the target starts the chat', () => {
   });
 });
 
-describe('review fixes: the hold comes first, holds have owners, a slow target is cancelled, a replay cannot take a chat back', () => {
+describe('moving a chat safely: the hold comes first, holds have owners, a slow target is cancelled, a replay cannot take a chat back', () => {
   it('H3: the hold is already there when the reply is looked for, and when the always-allow read is awaited (a reply cannot start in between)', async () => {
     const w = new World(); const a = w.add(A, { replyRunning: () => { seen.push(a.sendHeld(CHAT)); return false; }, alwaysAllow: async () => { seen.push(a.sendHeld(CHAT)); return false; } }); w.add(B); w.runs.add(A);
     const seen: Array<string | null> = [];
