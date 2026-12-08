@@ -52,9 +52,11 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
     // WHY a late-bound hook: the screen layer (below) is made after the service. A device-list change tells the open windows to ask for notices ONLY when the list of things to show changed (devices-ui.ts noticesChanged).
     let tell: (() => void) | null = null;
     let tellChats: (() => void) | null = null;
+    let tellPresence: (() => void) | null = null;
     const svc = new MeshService({
       onRosterChange: () => tell?.(),
       onChatsChange: () => tellChats?.(),
+      onPresenceChange: () => tellPresence?.(),
       userData: i.userData, sealer, testMode: sw.testMode, deviceName: process.env.YOUCODED_DEVICE_NAME || os.hostname(), platform: i.platform ?? process.platform, log: event,
       relayUrl: sw.testMode ? process.env.YOUCODED_MESH_RELAY_URL : undefined,
       relayBaseDelayMs: sw.testMode && process.env.YOUCODED_MESH_RELAY_BACKOFF_MS ? Number(process.env.YOUCODED_MESH_RELAY_BACKOFF_MS) : undefined,
@@ -95,6 +97,9 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
     // WHY at most one poke a second: a move writes several control entries in a row, and each window re-asks the engine when poked.
     let lastChatsPoke = 0;
     tellChats = () => { const t = Date.now(); if (t - lastChatsPoke < 1000) return; lastChatsPoke = t; pokeAll(); };
+    // WHY one poke 0.4 s after the first change, shared by any change inside that moment: a device that reconnects flips on/off a few times in a row; the windows ask once, for the settled answer.
+    let presenceTimer: ReturnType<typeof setTimeout> | null = null;
+    tellPresence = () => { if (presenceTimer) return; presenceTimer = setTimeout(() => { presenceTimer = null; pokeAll(); }, 400); presenceTimer.unref?.(); };
     tell = () => { pokeAll(); void ui.noticesChanged().then(() => undefined /* the poke above already told the windows; this only keeps the "last told" list current */).catch((cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'check for devices added or removed by another of your devices (it is checked again at the next change)', cause, where: 'mesh.notices' }))); };
     let control: { close(): Promise<void> } | null = null;
     const token = process.env.YOUCODED_MESH_TEST_TOKEN;
@@ -106,7 +111,7 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
     const sockPath = process.env[SUPERHOST_SOCKET_ENV];
     let superControl: { close(): Promise<void> } | null = null;
     if (sockPath && process.env[KEEPER_ENV] === '1') superControl = await (await import('../headless/superhost-control')).startControlSocket(svc, sockPath);
-    return { stop: async () => { tell = null; tellChats = null; (await import('./active')).setActiveMeshUi(null); await control?.close(); await superControl?.close(); await svc.stop(); } };
+    return { stop: async () => { tell = null; tellChats = null; tellPresence = null; if (presenceTimer) clearTimeout(presenceTimer); (await import('./active')).setActiveMeshUi(null); await control?.close(); await superControl?.close(); await svc.stop(); } };
   } catch {
     // A failing mesh must never take the app down with it; nothing from the error is logged (it could echo bytes).
     event('start-failed');

@@ -21,6 +21,10 @@ describe('windows follow mesh changes', () => {
     expect(src).toMatch(/log\('removed-from-set'\); this\.o\.onRosterChange\?\.\(\)/);
     expect(src).toMatch(/log\('removed-statement-verified'\);\s*\n\s*this\.o\.onRosterChange\?\.\(\)/);
   });
+  it('a device coming on or going off pokes the open windows (Devices list, chip, Resume rows)', () => {
+    expect(read('main/mesh/service.ts')).toMatch(/this\.isMember\(p\.device\)\) this\.o\.onPresenceChange\?\.\(\)/);
+    expect(read('main/mesh/boot-hook.ts')).toMatch(/onPresenceChange: \(\) => tellPresence\?\.\(\)/);
+  });
   it('the service says when a chat\'s host may have changed', () => {
     expect(read('main/mesh/service.ts')).toMatch(/this\.o\.onChatsChange\?\.\(\);\s*\n\s*const dec = await hc\.decision/);
   });
