@@ -1,7 +1,7 @@
 // prompt-answer-types.ts — the one call a window (or a paired device watching a chat) uses to answer a question card, a plan menu or an AskUserQuestion on the
 // device that RUNS the chat (Destin, watching deck W-13: full parity). The words are shared by the renderer (what it sends), the mesh policy (the closed list it
 // accepts) and the host (what it does). Nothing here is a keystroke: the running device decides the keystrokes from ITS OWN card.
-export type PlanAnswerWire =
+type PlanAnswerWire =
   | { kind: 'choice'; number: number; label: string }
   | { kind: 'feedback'; text: string }
   | { kind: 'reject' };

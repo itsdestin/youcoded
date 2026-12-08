@@ -27,7 +27,7 @@ export interface WatchState {
   status?: WatchStatus;
 }
 /** What the status bar draws for a chat, from the device running it (same fields the bar reads for a local chat). */
-export interface WatchStatus { contextPercent: number | null; gitBranch: string | null; sessionStats: unknown; usage: unknown; chatgptUsage: unknown }
+interface WatchStatus { contextPercent: number | null; gitBranch: string | null; sessionStats: unknown; usage: unknown; chatgptUsage: unknown }
 
 type LateListener = (sessionId: string, sendIds: string[]) => void;
 type RefusedListener = (sessionId: string, refused: { what: string; reason: string }) => void;
