@@ -9,11 +9,11 @@
  * "make text a smidge bigger in session tab"). The pieces are the Resume card's own (SessionCardDetails):
  * its surface, tag chips, Complete button and pin, so the phone and the desktop cards cannot drift.
  *
- * Look a, picked on the deck (Destin, 2026-12-08, N-3): a card per chat with a Details button and ✕ to close.
- * WHY a worded "Details" button, not ⋯ (his note on that pick: "a different/new "details" button that just opens
+ * Look a, picked on the deck (Destin, 2026-12-08, N-3): a card per chat with a details icon and ✕ to close.
+ * WHY not ⋯ (his note on that pick: "a different/new "details" button that just opens
  * our session details menu for that session (like the one used on desktop for close session menu/session details
  * status bar chip"; the round before: "i also dont know what's behind the 3-dot menu"): it opens the same
- * Session details popup as the status bar chip, and now says so.
+ * Session details popup as the status bar chip.
  */
 import React from 'react';
 import type { TagRecord } from '../../../shared/tags';
@@ -24,6 +24,9 @@ import { ProviderIcon } from '../ProviderIcon';
 import type { ProviderIconKey } from '../provider-brand';
 import { formatRelativeTime } from '../../utils/format-time';
 import { Tooltip, Dialog } from '../ui';
+import { TagGlyph } from '../tags/glyphs';
+import { InfoIcon } from '../project-view/icons';
+import { PHONE_DETAILS_ICON } from './phone-menu-options';
 import { SessionDetails } from '../tags/SessionDetails';
 import SessionRenameDialog from '../SessionRenameDialog';
 import { useSessionMeta } from '../../hooks/useSessionMeta';
@@ -97,15 +100,28 @@ function Meta({ m, withTime = true }: { m: PhoneCardModel; withTime?: boolean })
   );
 }
 
+// WHY an icon (Destin, 2026-12-08, on the worded "Details" button: "this should be iconography"): the same square
+// icon button as ✕ beside it. Which icon is on the deck (phone-menu-options.ts PHONE_DETAILS_ICON); the tag is the
+// Resume card's own "Tags & note" button, which opens this same popup.
+function DetailsGlyph() {
+  if (PHONE_DETAILS_ICON === 'info') return <InfoIcon size={16} />;
+  if (PHONE_DETAILS_ICON === 'sliders') {
+    return (
+      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden>
+        <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" /><circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" />
+      </svg>
+    );
+  }
+  return <TagGlyph className="w-4 h-4" />;
+}
 function DetailsButton({ m, a }: { m: PhoneCardModel; a: PhoneCardActions }) {
-  // The status bar chip's own surface (SessionTagsChip: bg-panel, edge-dim border, small radius), so the two
-  // doors into Session details look alike; coarse-hit keeps a 44px touch target around the small pill.
   return (
-    <button type="button" aria-label={`Details for ${m.name}`} aria-haspopup="dialog"
-      className="coarse-hit shrink-0 mr-1 px-2 h-6 flex items-center rounded-sm bg-panel border border-edge-dim text-xs text-fg-2 hover:bg-inset hover:text-fg focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-      onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); a.details(m.id); }}>
-      Details
-    </button>
+    <Tooltip text="Session details">
+      <button type="button" aria-label={`Details for ${m.name}`} aria-haspopup="dialog" className={ICON_BTN}
+        onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); a.details(m.id); }}>
+        <DetailsGlyph />
+      </button>
+    </Tooltip>
   );
 }
 function CloseButtonFor({ m, a }: { m: PhoneCardModel; a: PhoneCardActions }) {
@@ -126,7 +142,7 @@ function CardA({ m, a }: { m: PhoneCardModel; a: PhoneCardActions }) {
     <div className={`${SESSION_CARD_SURFACE} relative ${m.current ? '!border-accent/60' : ''}`}>
       <button type="button" onClick={() => a.open(m.id)} className="coarse-roomy w-full text-left px-3 py-2.5 flex flex-col gap-1">
         {/* Only the name's line makes room for the corner buttons; the lines under it use the full width. */}
-        <span className={`flex items-start gap-1.5 min-w-0 ${a.close ? 'mr-24' : 'mr-16'}`}>
+        <span className={`flex items-start gap-1.5 min-w-0 ${a.close ? 'mr-14' : 'mr-7'}`}>
           {m.pinned && <PinIcon className="w-3 h-3 mt-1 shrink-0 text-fg-2" />}
           <Name name={m.name} />
         </span>

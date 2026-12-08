@@ -21,19 +21,29 @@ import { Tooltip } from './ui';
 import { ON_INSET_CONTROL, HEADER_ICON_BUTTON } from './header/control-states';
 import { FOCUS_RING } from './ui/Button';
 import { PagesButton, PinnedPageButtons } from './pages/PagesButton';
-import { PHONE_BAR } from './header/phone-menu-options';
+import { PHONE_BAR, PHONE_DOTS } from './header/phone-menu-options';
 
 // Phone bar, the ☰ + name button (Destin, 2026-12-07). Measured at 390px (ui-probe): the Session
 // files / terminal buttons' outer boxes start 6px down the bar. PHONE_MENU_LIFT raises the whole
 // button 4px; PHONE_GLYPH_LIFT raises the ☰ a further 8px, so its top bar is at 6px, level with
 // those boxes; PHONE_TITLE_DROP brings the name's letters down level with that bar.
-// 2026-12-07, second pass (Destin: "this doesnt look aligned at alll"): measured again in the pictures, the
-// name's letter tops sat 1.3px below the ☰'s top bar, so 'top' raises the name by 1. 'center' (the other deck
-// option, phone-menu-options.ts) drops the ☰ 3px and raises the name 3px, so the ☰'s middle bar lines up with
-// the middle of the name's small letters.
-const PHONE_MENU_LIFT = -4;
-const PHONE_GLYPH_LIFT = PHONE_BAR === 'center' ? -5 : -8;
-const PHONE_TITLE_DROP = PHONE_BAR === 'center' ? -2 : 0;
+// 2026-12-08 (Destin, after top/centre: "neither. also the dots are too close to the text now. give me a better
+// range of alignement options"): five alignments and three dot gaps for the deck (phone-menu-options.ts). Each
+// row: menu = the whole button's lift, glyph = the ☰'s own lift, title = the name column's drop, all in px and
+// measured in the practice app's phone pictures.
+const PHONE_BAR_GEOMETRY: Record<typeof PHONE_BAR, { menu: number; glyph: number; title: number }> = {
+  top: { menu: -4, glyph: -8, title: 0 },
+  name: { menu: -4, glyph: -8, title: -2 },
+  block: { menu: -4, glyph: -3, title: -2 },
+  dots: { menu: -4, glyph: 3, title: -2 },
+  buttons: { menu: 0, glyph: -1, title: 0 },
+};
+// The dots' own lift under the name (gap-px between them): -6 was "too close", +1 (the 12-07 spacing) too far.
+const PHONE_DOTS_LIFT: Record<typeof PHONE_DOTS, number> = { tight: -4, mid: -2, loose: 0 };
+const PHONE_MENU_LIFT = PHONE_BAR_GEOMETRY[PHONE_BAR].menu;
+const PHONE_GLYPH_LIFT = PHONE_BAR_GEOMETRY[PHONE_BAR].glyph;
+const PHONE_TITLE_DROP = PHONE_BAR_GEOMETRY[PHONE_BAR].title;
+const PHONE_DOTS_DROP = PHONE_DOTS_LIFT[PHONE_DOTS];
 const PHONE_TITLE_GAP = 0;
 import { ProjectsIcon } from './screen-icons';
 
@@ -646,14 +656,14 @@ export default React.memo(function HeaderBar({
           files and terminal buttons". The name is 14px (was 12px at zoom 0.9), the row aligns tops
           (items-start), the name column drops to the ☰ glyph's top bar, and the lights start at the
           name's first letter. Offsets: PHONE_TITLE_* below, measured in the phone pictures. */}
-      {/* WHY gap-px and -mt-1.5 on the lights: Destin, 2026-12-08: "the dots were supposed to be much closer
+      {/* WHY gap-px and a lift on the lights (PHONE_DOTS_DROP): Destin, 2026-12-08: "the dots were supposed to be much closer
           to the text, we had decided on this a few rounds ago" (rounds of 2026-11-28 and 12-01: "reduce space
-          between text and status dots by a lotttt"). The 12-07 pass had dropped the -mt-1.5 that tucks the
-          lights up under the name's letters, into the empty space at the bottom of its line. */}
+          between text and status dots by a lotttt"). A lift of 6px then read "too close to the text now"; the deck
+          compares three gaps between, PHONE_DOTS_LIFT above. */}
       <div className="flex flex-col items-start min-w-0 gap-px" style={{ marginTop: PHONE_TITLE_DROP, marginLeft: PHONE_TITLE_GAP }}>
       {sessionStrip}
       {/* ml-px: the current chat's ring pulls 1px left (-mx-px); this puts its edge on the name's first letter. */}
-      <span className="h-2 ml-px -mt-1.5 flex items-center"><SessionLights ids={sessions.filter((s) => !isPastTabId(s.id)).map((s) => s.id) /* a past chat's tab is not an open session */} activeId={activeSessionId} statuses={sessionStatuses} ringActive /></span>
+      <span className="h-2 ml-px flex items-center" style={{ marginTop: PHONE_DOTS_DROP }}><SessionLights ids={sessions.filter((s) => !isPastTabId(s.id)).map((s) => s.id) /* a past chat's tab is not an open session */} activeId={activeSessionId} statuses={sessionStatuses} ringActive /></span>
       </div>
       </div>
       ) : sessionStrip}
