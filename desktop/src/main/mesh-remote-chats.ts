@@ -57,6 +57,8 @@ export interface RemoteChatsDeps {
   reopen?(version: string, windowId: number): Promise<{ ok: true } | { ok: false; reason: string }>;
   /** Test seam: how often and how long apart a re-point asks (the new device's claim may reach this device a moment after the old one stops). */
   repointTries?: number; repointWaitMs?: number;
+  /** After the quick tries: how many slower tries, and how long apart (a test shortens both). */
+  repointSlowTries?: number; repointSlowWaitMs?: number;
   /** A line for the app log (no message text ever goes in it). */
   log?(line: string): void;
 }
@@ -289,8 +291,13 @@ export class RemoteChats {
     if (!reopen || w === undefined || e.repointing) return;
     e.repointing = true;
     try {
-      for (let i = 0; i < (this.#d.repointTries ?? 6); i++) {
+      // WHY a slow second phase (Mesh live check: after the other device restarted, one open tab stayed on "no longer has this chat open" for good while another came back by itself): the device is
+      // often back BEFORE the person has resumed the chat on it, so the first few quick looks all say "not open there" and used to end the watching for good. The window now says "not connected" after the quick
+      // looks (as before) but keeps looking every few seconds, so the tab comes back whenever the chat is resumed there, whether it resumes under the same conversation or a new one.
+      const fast = this.#d.repointTries ?? 6; const total = fast + (this.#d.repointSlowTries ?? 60);
+      for (let i = 0; i < total; i++) {
         if (this.#by.get(e.sessionId) !== e) return;   // closed meanwhile
+        if (i === fast) this.giveUpRepoint(e, 'tries-used-up');   // say so once; keep looking below
         const r = await reopen(e.version, w);
         if (r.ok) {
           // WHY (review fix): closing the old watch used to throw away the sends typed here that the device never confirmed, so a message in doubt just vanished. They are handed to the
@@ -306,9 +313,9 @@ export class RemoteChats {
         }
         // these three cannot change by waiting: this device now runs it (its own flow handles that), nothing to show, or the mesh is off
         if (r.reason === 'runs-here' || r.reason === 'no-such-chat' || r.reason === 'not-available') { this.giveUpRepoint(e, r.reason); return; }
-        await new Promise((res) => setTimeout(res, this.#d.repointWaitMs ?? 800));
+        await new Promise((res) => setTimeout(res, i < fast ? (this.#d.repointWaitMs ?? 800) : (this.#d.repointSlowWaitMs ?? 10_000)));
       }
-      this.giveUpRepoint(e, 'tries-used-up');
+      this.giveUpRepoint(e, 'tries-used-up-for-good');
     } finally { e.repointing = false; }
   }
   /** WHY (review fix): giving up used to be silent, and when the trigger was a refill under a new conversation id the view kept looking live. Now it is logged and shown as "not connected". */

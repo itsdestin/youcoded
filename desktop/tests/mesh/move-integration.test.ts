@@ -84,14 +84,14 @@ describe('/fast and /effort of a watched chat', () => {
 });
 
 describe('a window watching a chat that moves to another device', () => {
-  async function world(reopen: (version: string, windowId: number) => Promise<{ ok: true } | { ok: false; reason: string }>) {
+  async function world(reopen: (version: string, windowId: number) => Promise<{ ok: true } | { ok: false; reason: string }>, more: { repointSlowTries?: number; repointSlowWaitMs?: number } = {}) {
     const w = await watchWorld(['host', 'watcher']);
     const host = w.devs.host; const watcher = w.devs.watcher;
     host.chat.hosted.set('chat-1', 'claim-1');
     const baseOpen = host.chat.open.bind(host.chat);
     host.chat.open = async (v: string) => { const o = await baseOpen(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: 'host-session-1' } }; };
     const sent: Array<{ channel: string; args: unknown[] }> = []; const logs: string[] = [];
-    const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel, args) => { sent.push({ channel, args }); }, isLocalSession: () => false, defaultWindowId: () => 7, reopen, repointTries: 3, repointWaitMs: 1, log: (l) => { logs.push(l); } });
+    const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel, args) => { sent.push({ channel, args }); }, isLocalSession: () => false, defaultWindowId: () => 7, reopen, repointTries: 3, repointWaitMs: 1, ...more, log: (l) => { logs.push(l); } });
     bindRemoteChats(rc);
     const proxy = watcher.watching.client.watch(host.hex, 'chat-1');
     const showing = rc.show(proxy, {}); await settle(); await showing;
@@ -109,9 +109,21 @@ describe('a window watching a chat that moves to another device', () => {
     let tries = 0;
     const x = await world(async () => { tries++; return { ok: false, reason: 'device-offline' }; });
     x.host.watching.router.chatMoved('chat-1'); for (let i = 0; i < 6; i++) await settle();
-    expect(tries).toBe(3);
+    expect(tries).toBeGreaterThanOrEqual(3);   // (the slow looks start after the three quick ones)
     expect(x.rc.owns('host-session-1')).toBe(true);
     expect(x.rc.stateOf('host-session-1')?.state).toBe('not-hosted');
+  });
+  it('keeps looking after the quick tries: a chat resumed on the other device LATER brings the tab back (it says "not connected" meanwhile)', async () => {
+    let tries = 0;
+    // the device is on but the chat is not open there yet for the first five looks (three quick, two slow); then the person resumes it
+    const x = await world(async () => { tries++; return tries <= 5 ? { ok: false, reason: 'device-offline' } : { ok: true }; }, { repointSlowTries: 10, repointSlowWaitMs: 150 });
+    x.host.watching.router.chatMoved('chat-1');
+    for (let i = 0; i < 3; i++) await settle();
+    expect(x.rc.stateOf('host-session-1')?.state).toBe('not-hosted');            // after the quick tries it already says so
+    expect(x.logs.some((l) => l.includes('gave up (tries-used-up)'))).toBe(true);
+    await new Promise((r) => setTimeout(r, 900)); await settle();
+    expect(tries).toBe(6);
+    expect(x.rc.owns('host-session-1')).toBe(false);                             // the old entry was replaced once the chat could be opened
   });
   it('does not try again for an answer that waiting cannot change (the chat now runs on this device)', async () => {
     let tries = 0;
