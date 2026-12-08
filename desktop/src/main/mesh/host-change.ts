@@ -88,7 +88,9 @@ export class HostChange {
     const copy = (await this.copies(chat)).find((c) => c.writer === hostHex) ?? (await this.copies(chat))[0];
     if (copy) {
       const ends = (await this.#d.store.replyEnds(copy.local)).confirmed;
-      atLines = ends.length ? Math.max(...ends) : 0;
+      // WHY +1 (a moved chat arrived on the other device WITHOUT its last reply, so the assistant there did not know it and the watcher showed the last question unanswered): the store gives a reply end as the
+      // 0-based position of its LAST LINE, but the takeover point is a COUNT of lines kept. Using the position as the count cut the finished reply's own final line off, every time.
+      atLines = ends.length ? Math.max(...ends) + 1 : 0;
       atHash = (await this.#d.store.hashAt(copy.local, 0, atLines)) ?? ZERO;
     }
     // WHY 'host-removed' whenever no parent is left: a removal without a cut-off voids the removed host's own entries, so there may be no host entry to name. entries.ts refuses a
@@ -160,7 +162,7 @@ export class HostChange {
         tailLines = Math.max(0, h.lines - point);
         if (tailLines > 0) {
           tailHash = h.hash;
-          const ends = (await this.#d.store.replyEnds(copy.local)).confirmed.filter((n) => n > point);
+          const ends = (await this.#d.store.replyEnds(copy.local)).confirmed.filter((n) => n >= point); // WHY >=: a reply end is a 0-based position, so one AT `point` is the first line of the tail, not part of what was kept
           lastReplyEnd = ends.length ? Math.max(...ends) : null;
         }
       }

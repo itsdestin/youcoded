@@ -72,7 +72,8 @@ export class SimDev {
       head: async (l: Buffer) => { const c = copyOf(l); return { lines: c.lines.length, hash: rawHashAt(c.lines, c.lines.length), evictedLines: me.evicted.has(`${c.writer}:${c.gen}`) ? c.lines.length : 0 }; },
       read: async (l: Buffer, _s: number, a: number, b: number) => { const c = copyOf(l); return me.evicted.has(`${c.writer}:${c.gen}`) ? 'evicted' : c.lines.slice(a, b); },
       hashAt: async (l: Buffer, _s: number, n: number) => rawHashAt(copyOf(l).lines, n),
-      replyEnds: async (l: Buffer) => ({ confirmed: copyOf(l).lines.flatMap((x, i) => (JSON.parse(x.toString()).type === 'assistant' ? [i + 1] : [])), pending: null }),
+      // WHY `i`, not `i + 1`: the real store's reply ends are 0-based positions of the reply's last line (a stand-in with a different rule hid an off-by-one in the takeover point)
+      replyEnds: async (l: Buffer) => ({ confirmed: copyOf(l).lines.flatMap((x, i) => (JSON.parse(x.toString()).type === 'assistant' ? [i] : [])), pending: null }),
       summary: async (l: Buffer) => { const c = copyOf(l); return { lines: c.lines.length, conversationLines: c.lines.length, replyEnds: 0, title: null, cwd: null, model: null, lastAppendMs: 1 }; },
     };
     const rv = { decideView: () => ({ devices: () => this.net.devs.map((d) => d.hex), isKnown: () => true, isRemoved: () => false, removalsOf: () => [] }) };
