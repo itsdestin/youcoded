@@ -1,12 +1,12 @@
 {
   "start": {
-    "scenario": "default",
+    "scenario": "site",
     "screen": null,
     "width": 1440,
     "height": 900,
     "theme": "meadow-mist",
     "latency": 0,
-    "params": "mesh=watch&watch=local"
+    "params": "mesh=watch&watch=local&seed=none"
   },
   "steps": [
     { "do": "expect", "text": "This computer" },
