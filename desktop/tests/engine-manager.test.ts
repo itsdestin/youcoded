@@ -1293,6 +1293,29 @@ describe('EngineManager — on a temp home', () => {
       expect(readEngineConfig(home).backend).toBe('rocm');
     });
 
+    it('refuses a second install or switch while a switch is running, and frees the lock afterwards', async () => {
+      plantInstall('vulkan');
+      const mgr = new EngineManager(home, userData, 9999);
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      const installSpy = vi.spyOn((mgr as any).acquisition, 'install').mockImplementation(async () => {
+        await gate;
+        throw new Error('download failed');
+      });
+      const first = mgr.setBackend('rocm');
+      // setBackend writes config before it downloads; wait until it is mid-download.
+      await vi.waitFor(() => expect(installSpy).toHaveBeenCalledTimes(1));
+      // WHY: two installs share scratch files and would clobber each other.
+      expect(await refusalOf(mgr.setBackend('rocm'))).toBe('An engine install is already running.');
+      expect(await refusalOf(mgr.install())).toBe('An engine install is already running.');
+      expect(installSpy).toHaveBeenCalledTimes(1);
+      release();
+      expect(await refusalOf(first)).toBe('download failed');
+      // Lock released even though the switch failed.
+      installSpy.mockRejectedValue(new Error('again'));
+      expect(await refusalOf(mgr.setBackend('rocm'))).toBe('again');
+    });
+
     it('and the faster-engine row says the check is still to come while the cache is empty', async () => {
       plantInstall('vulkan');
       const cacheDir = path.join(root, 'empty-cache-2');
