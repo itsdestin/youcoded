@@ -1438,9 +1438,18 @@ function cleanupEmptyCommentPartsIfNeeded(archive: XlsxArchive, ctx: WorksheetCo
   if (ctx.vmlPartPath) archive.zip.remove(ctx.vmlPartPath);
   if (ctx.threadedPartPath) archive.zip.remove(ctx.threadedPartPath);
 
+  // WHY: header/footer pictures use the same vmlDrawing relationship type as
+  // the comments drawing. Only drop the one `<legacyDrawing>` points at, or the
+  // header picture's link is lost while `<legacyDrawingHF>` still references it
+  // and Excel reports the file as corrupt.
+  const commentsVmlRelId = elementsByTag(ctx.worksheetDoc, 'legacyDrawing')[0]?.getAttribute('r:id') ?? null;
   for (const el of elementsByTag(ctx.relsDoc, 'Relationship')) {
     const type = el.getAttribute('Type');
-    if (type === COMMENTS_REL_TYPE || type === VML_REL_TYPE || type === THREADED_COMMENT_REL_TYPE) {
+    if (
+      type === COMMENTS_REL_TYPE ||
+      type === THREADED_COMMENT_REL_TYPE ||
+      (type === VML_REL_TYPE && el.getAttribute('Id') === commentsVmlRelId)
+    ) {
       el.parentNode?.removeChild(el as unknown as Node);
     }
   }
