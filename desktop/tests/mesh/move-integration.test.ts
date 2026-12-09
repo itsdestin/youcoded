@@ -200,6 +200,28 @@ describe('a window watching a chat that moves to another device', () => {
     expect(told).toEqual([expect.objectContaining({ sessionId: 'host-session-2', inDoubt: ['s-doubt'] })]);
     expect(x.host.chat.calls.length).toBe(callsBefore);   // never resent by itself
   });
+  it('a send still waiting for its answer when the chat moves is shown in doubt on the re-opened chat, never as "not sent"', async () => {
+    const holder: { x?: Awaited<ReturnType<typeof world>> } = {};
+    const x = await world(async () => {
+      const w = holder.x!;
+      w.host.chat.hosted.set('chat-1', 'claim-2');
+      const base = w.host.chat.open.bind(w.host.chat);
+      w.host.chat.open = async (v: string) => { const o = await base(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: 'host-session-2' } }; };
+      w.proxy.close();   // (one host device stands in for both and the client reuses a live proxy of the same chat, so end the old one first, as the other test does)
+      await settle();
+      const showing = w.rc.show(w.watcher.watching.client.watch(w.host.hex, 'chat-1'), {}); await settle(); await showing;
+      return { ok: true };
+    });
+    holder.x = x;
+    x.host.chat.onCall = () => new Promise(() => undefined);   // the old device took the line but never answered before it went
+    const typed = x.rc.control('host-session-1', { kind: 'send-text', text: 'hello', sendId: 's-pending' } as never);
+    await settle();   // the line is on the link, unanswered
+    x.host.watching.router.chatMoved('chat-1'); for (let i = 0; i < 6; i++) await settle();
+    // not "rejected": a rejected line puts the words back as unsent and a resend would deliver it twice
+    expect(await typed).toMatchObject({ status: 'unknown' });
+    const told = x.sent.filter((m) => m.channel === IPC.SESSION_WATCH_STATE).map((m) => m.args[0] as any).filter((e) => e.inDoubt);
+    expect(told).toEqual([expect.objectContaining({ sessionId: 'host-session-2', inDoubt: ['s-pending'] })]);
+  });
   it('a re-point that gives up is logged and the view says it is not connected, even when the trigger was a refill under a new id', async () => {
     const x = await world(async () => ({ ok: false, reason: 'device-offline' }));
     const base = x.host.chat.open.bind(x.host.chat);

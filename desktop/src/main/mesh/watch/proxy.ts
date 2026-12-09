@@ -165,7 +165,9 @@ export class SessionProxy {
     this.out(K.stop, { version: this.version });
     this.set('closed');
     this.#awaitingSnapTimer?.cancel(); this.#beatTimer?.cancel();
-    for (const [id, c] of this.#calls) { c.timer.cancel(); c.resolve({ state: 'not-sent', reason: 'closed', keepText: true, callId: id }); }
+    // WHY 'no-answer' and not 'closed': every call still waiting here WAS handed to the link (a call that could not be sent resolves 'host-offline' at once), so the host may have taken it. Saying
+    // "not sent" would let the person resend a message that was delivered (a double send); "no answer" is the honest, in-doubt word, and the watcher records it so a re-point can carry it over.
+    for (const [id, c] of this.#calls) { c.timer.cancel(); c.resolve({ state: 'not-sent', reason: 'no-answer', keepText: true, callId: id }); }
     this.#calls.clear();
     this.#c.forget(this.version, this);
   }

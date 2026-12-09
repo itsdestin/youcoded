@@ -309,6 +309,9 @@ export class RemoteChats {
         if (r.ok) {
           // WHY (review fix): closing the old watch used to throw away the sends typed here that the device never confirmed, so a message in doubt just vanished. They are handed to the
           // re-opened watch as "in doubt" (shown with the existing "did not confirm" strip). Never resent: the person decides.
+          // WHY the old watch is ended and one turn of the event loop is given BEFORE the list is read: a line typed here that is still waiting for its answer is only settled (as "no answer") when the
+          // watch ends, and the send's own code records it as in doubt a moment later. Reading the list first would miss it and the line would be shown as plain "not sent" (a resend then delivers it twice).
+          e.off(); e.proxy.close(); await new Promise<void>((res) => setImmediate(res));
           const inDoubt = [...e.unconfirmed.values()].map((u) => u.sendId);
           const next = [...this.#by.values()].find((x) => x !== e && x.version === e.version);
           this.close(e.sessionId);
