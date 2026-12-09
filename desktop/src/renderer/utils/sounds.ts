@@ -221,11 +221,13 @@ function isAiffPath(filePath: string): boolean {
  * characters don't produce a malformed URL that fetch rejects. Windows
  * backslashes are normalized to forward slashes first.
  */
-function fileUrlFromPath(filePath: string): string {
+export function fileUrlFromPath(filePath: string): string {
   if (filePath.startsWith('file://')) return filePath;
   const normalized = filePath.replace(/\\/g, '/');
   // encodeURI preserves / and : but encodes spaces/unicode/etc.
-  const encoded = encodeURI(normalized);
+  // WHY: encodeURI leaves '#' and '?' alone, so the URL parser treated them as
+  // fragment/query and dropped the rest of the file name (sound never played).
+  const encoded = encodeURI(normalized).replace(/#/g, '%23').replace(/\?/g, '%3F');
   return encoded.startsWith('/') ? `file://${encoded}` : `file:///${encoded}`;
 }
 
