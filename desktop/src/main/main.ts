@@ -1,4 +1,5 @@
 import { app, BrowserWindow, ipcMain, powerMonitor, Menu, protocol, screen, webContents, dialog, net } from 'electron';
+import { survivingMainWindow } from './surviving-main-window';
 import { useFetchForNetworkCheck } from './network-check';
 import { browserToolService, startBrowserSupport, stopBrowserSupport, wireBrowserSessionCleanup } from './assistant-browser/browser-main';
 import path from 'path';
@@ -1190,7 +1191,8 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
     if (skip) return; // an auto-approved ask never reached any window
     const ownerId = windowRegistry.getOwner(sessionId);
     const win = ownerId != null ? windowFromWcId(ownerId) : null;
-    const target = win && !win.isDestroyed() ? win : (mainWindow && !mainWindow.isDestroyed() ? mainWindow : null);
+    const target = win && !win.isDestroyed() ? win : survivingMainWindow(mainWindow, windowRegistry, windowFromWcId);
+    // WHY: window 1 may be closed while another window is open; fall back to a surviving main window so an ownerless session's hook still lands.
     for (const wid of hookWindowTargets(args[0] as { type?: string }, target ? target.webContents.id : null, windowRegistry.getSubscribers(sessionId))) {
       const w = windowFromWcId(wid);
       const deliver = () => { if (w && !w.isDestroyed()) w.webContents.send(channel, ...args); };
@@ -1789,7 +1791,7 @@ void app.whenReady().then(async () => {
   // WHY (2026-10-01 one-core R3-8): every buddy:* channel is a table entry (main/ipc/buddy.ts), including the consent gate
   // (design section 5: a decline means no buddy at all, enforced where the buddy is shown, not in the settings screen) and
   // the desktop capture. They lean on the window manager and registry built here, handed over once.
-  bindBuddy({ buddyManager, windowRegistry, getMainWindow: () => mainWindow });
+  bindBuddy({ buddyManager, windowRegistry, getMainWindow: () => survivingMainWindow(mainWindow, windowRegistry, windowFromWcId) });
 
   // Wire the attention:report / attention:get-summary channels. Renderers push per-session states; module-scope
   // attentionReports + debouncedBroadcastAttention aggregate and fan out the summary. The Map and debouncer are module-scope so
