@@ -243,14 +243,17 @@ async function remapSidecarManualPaths(newRoot: string, oldRoot: string): Promis
  *  (~/.claude/projects/<slug>/), not stored — so a move silently orphans every
  *  past conversation unless the dir is renamed to the new path's slug. When
  *  the new slug dir already exists (rare), merge file-by-file, never clobber. */
-async function remapTranscriptDir(oldPath: string, newPath: string, claudeDir: string): Promise<void> {
+async function remapTranscriptDir(oldPath: string, newPath: string, claudeDir: string, resolvedOldPath?: string): Promise<void> {
   const projectsDir = path.join(claudeDir, 'projects');
   // CC slugs realpath(cwd) (see slug-encoding.ts fixture "symlink resolves to
   // realpath"). Resolve the same way, falling back exactly as CC's Px() does,
   // so a symlinked project folder finds CC's real directory. fs.promises.realpath
   // is the libuv (native) realpath — the async twin of realpathSync.native.
+  // WHY: the old folder is already gone by now, so realpath(oldPath) would always
+  // fail; use the real path the caller resolved BEFORE the move.
   let resolvedOld: string;
-  try { resolvedOld = await fs.promises.realpath(oldPath); } catch { resolvedOld = oldPath; }
+  if (resolvedOldPath) resolvedOld = resolvedOldPath;
+  else { try { resolvedOld = await fs.promises.realpath(oldPath); } catch { resolvedOld = oldPath; } }
   let resolvedNew: string;
   try { resolvedNew = await fs.promises.realpath(newPath); } catch { resolvedNew = newPath; }
   const oldDir = path.join(projectsDir, ccProjectSlug(resolvedOld));
@@ -289,9 +292,13 @@ export async function importProjectFolder(opts: ImportOpts): Promise<ImportResul
   if (inFlightImports.has(claim)) return { ok: false, error: 'A folder is already being imported under that name. Wait for it to finish, then try again.' };
   inFlightImports.add(claim);
   let warnings: string[];
+  // WHY: CC slugged the REAL path of the old folder; it must be resolved before
+  // moveFolder removes it, or a symlinked parent gives a different slug.
+  let resolvedSource: string | undefined;
   try {
     const err = await checkImport(opts);
     if (err) return { ok: false, error: err };
+    try { resolvedSource = await fs.promises.realpath(opts.sourcePath); } catch { /* fall back to raw path */ }
     try {
       warnings = await moveFolder(opts.sourcePath, dest);
     } catch (e: any) {
@@ -311,7 +318,7 @@ export async function importProjectFolder(opts: ImportOpts): Promise<ImportResul
   try { await remapSidecarManualPaths(dest, opts.sourcePath); }
   catch { warnings.push('Manually added files in the artifact drawer may need re-adding.'); }
 
-  try { await remapTranscriptDir(opts.sourcePath, dest, claudeDir); }
+  try { await remapTranscriptDir(opts.sourcePath, dest, claudeDir, resolvedSource); }
   catch { warnings.push('Past conversations could not be re-linked to the new location.'); }
 
   return { ok: true, path: dest, warnings };
