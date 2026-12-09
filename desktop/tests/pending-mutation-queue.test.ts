@@ -489,6 +489,7 @@ describe('a request body with a bad id is dropped, never writes outside .pending
     await fs.promises.writeFile(path.join(dir, `${fileId}.json`), JSON.stringify({ id: '../../../victim', token: 'nope' }));
     const nullId = randomUUID();
     await fs.promises.writeFile(path.join(dir, `${nullId}.json`), 'null');
+    // settle (negative assertion): no file may be written outside the queue folder.
     await new Promise((r) => setTimeout(r, 600));
     expect(fs.existsSync(path.join(realRoot, 'victim.result.json'))).toBe(false);
     expect(fs.existsSync(path.join(dir, `${fileId}.claimed`))).toBe(false);

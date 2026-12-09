@@ -298,7 +298,7 @@ export async function importProjectFolder(opts: ImportOpts): Promise<ImportResul
   try {
     const err = await checkImport(opts);
     if (err) return { ok: false, error: err };
-    try { resolvedSource = await fs.promises.realpath(opts.sourcePath); } catch { /* fall back to raw path */ }
+    try { resolvedSource = await fs.promises.realpath(opts.sourcePath); } catch { /* benign: an unresolvable path falls back to the raw path, as before this fix */ }
     try {
       warnings = await moveFolder(opts.sourcePath, dest);
     } catch (e: any) {

@@ -149,7 +149,7 @@ const CONTENT_LINE_SAFETY = 200;
 /** Classify one line of ripgrep CONTENT-mode output.
  *
  *  WHY NUL-separated, not a guess from the text: a path can itself contain
- *  anything that looks like a line-number field (`docs/2026-04-21-plan.md`,
+ *  anything that looks like a line-number field (a file named like `2026-04-21-plan.md`,
  *  `v1.2-3-x/Makefile`), so no regex over `path:N:text` can find the real
  *  field reliably. The call site runs ripgrep with `--null`, which puts a NUL
  *  byte (impossible inside a path) right after the path: `path\0N:text` for a

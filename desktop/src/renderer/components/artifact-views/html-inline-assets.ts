@@ -54,7 +54,7 @@ export function resolveRelativeRef(htmlAbsPath: string, ref: string): string {
   let clean = ref.split(/[?#]/)[0]; // strip query/fragment for the disk path
   // WHY: HTML writes spaces/non-ASCII names percent-encoded (hero%20image.png) but the
   // file on disk has the real name; a browser decodes before loading, so we must too.
-  try { clean = decodeURIComponent(clean); } catch { /* malformed escape: keep literal */ }
+  try { clean = decodeURIComponent(clean); } catch { /* benign: a malformed escape is kept literally, exactly as before this fix */ }
   const parts = (baseDir + clean).split('/');
   const out: string[] = [];
   for (const p of parts) {

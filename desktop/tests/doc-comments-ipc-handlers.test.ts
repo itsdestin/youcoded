@@ -652,6 +652,7 @@ describe('registerDocCommentsHandlers', () => {
     known = [root];
     deps.sent.length = 0;
     await addComment({ path: 'docs/live2.md', projectRoot: root, selector: CELL_SELECTOR, text: 'x', author: 'user' });
+    // settle (negative assertion): nothing may be pushed to a window that unwatched the file.
     await new Promise((r) => setTimeout(r, 1200));
     expect(deps.sent.some((s) => s.channel === DOC_COMMENTS_IPC.CHANGED)).toBe(false);
   });

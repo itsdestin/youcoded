@@ -360,7 +360,7 @@ async function handleNewRequest(entry: Entry, absPath: string): Promise<void> {
     // differs from the file name is not a genuine request: drop it quietly,
     // same as malformed JSON.
     if (!req || typeof req !== 'object' || typeof req.id !== 'string' || req.id !== id) {
-      await fs.unlink(claimedPath).catch(() => { /* already gone */ });
+      await fs.unlink(claimedPath).catch(() => { /* benign: the request file is already gone, which is what we wanted */ });
       return;
     }
     const resultPath = path.join(entry.pendingDir, `${id}.result.json`);
