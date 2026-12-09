@@ -80,6 +80,13 @@ const watchedSenders = new Set<number>();
 // remembers the exact target it registered, per subscriber + path, and unwatch releases that — no re-authorizing.
 import type { CommentsWatchTarget } from '../doc-comments/doc-comments-store';
 const watchedTargets = new Map<string, CommentsWatchTarget[]>();
+// WHY: a phone's per-socket id has no 'destroyed' hook like a window, so remote-server calls this when the socket
+// closes; otherwise every reconnect would leave its old keys in watchedTargets forever.
+export function forgetWatchedTargetsFor(id: number): void {
+  for (const k of [...watchedTargets.keys()]) if (k.startsWith(`${id}\0`)) watchedTargets.delete(k);
+}
+/** Test-only: how many bookkeeping keys are held. */
+export const __watchedTargetKeyCountForTest = (): number => watchedTargets.size;
 const watchMemoKey = (id: number, filePath: string, projectRoot: string | undefined) => `${id}\0${filePath}\0${projectRoot ?? ''}`;
 
 export const docCommentsChannels: MainChannelDef[] = [
@@ -140,7 +147,7 @@ export const docCommentsChannels: MainChannelDef[] = [
         sender.once?.('destroyed', () => {
           watchedSenders.delete(sender.id);
           dropDocCommentsSubscriber(sender.id);
-          for (const k of [...watchedTargets.keys()]) if (k.startsWith(`${sender.id}\0`)) watchedTargets.delete(k);
+          forgetWatchedTargetsFor(sender.id);
         });
       }
       const wk = watchMemoKey(sender.id, filePath, projectRoot);

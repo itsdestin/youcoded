@@ -43,6 +43,7 @@ import type { SpecialistCatalog } from './harness/specialists/catalog';
 import type { ChatGptAuth } from './providers/chatgpt-auth';
 import type { OpenRouterSignIn } from './providers/openrouter-oauth';
 import type { RemoteNativeRuntime } from './create-runtime';
+import { forgetWatchedTargetsFor } from './ipc/doc-comments';
 import { findChannel, serveRemoteChannel } from './ipc/channel-table';
 import { getPagesService } from './pages/pages-service';
 import { clientOwnerKey, sendToClient } from './pages/page-owner';
@@ -1378,7 +1379,11 @@ export class RemoteServer {
       const watchId = this.nextWatchId--;
       client.docCommentsWatchId = watchId;
       if (typeof (client.ws as any).once === 'function') {
-        client.ws.once('close', () => dropDocCommentsSubscriber(watchId));
+        client.ws.once('close', () => {
+          dropDocCommentsSubscriber(watchId);
+          // WHY: also forget this socket's watch bookkeeping, or reconnects leak entries that no unwatch can match.
+          forgetWatchedTargetsFor(watchId);
+        });
       }
     }
     return client.docCommentsWatchId;
