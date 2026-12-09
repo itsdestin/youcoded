@@ -71,11 +71,12 @@ describe('photo-only build stays out of the app and the landing page', () => {
 
   beforeAll(async () => {
     root = mkdtempSync(join(tmpdir(), 'shoot-guard-'));
-    [text.app, text.site, text.shoot] = await Promise.all([
-      build(join(root, 'app'), {}),
-      build(join(root, 'site'), { VITE_WORKBENCH: '1' }),
-      build(join(root, 'shoot'), { VITE_WORKBENCH: '1', VITE_SHOOT: '1' }),
-    ]);
+    // WHY one at a time (2026-12-09 memory measurement): each full build holds ~2 GB, and three at
+    // once were ~6 GB of a ~12 GB whole-suite peak, beside 31 other test workers. In sequence the same
+    // three builds are checked with a third of the memory, while the other workers keep running.
+    text.app = await build(join(root, 'app'), {});
+    text.site = await build(join(root, 'site'), { VITE_WORKBENCH: '1' });
+    text.shoot = await build(join(root, 'shoot'), { VITE_WORKBENCH: '1', VITE_SHOOT: '1' });
   }, 180_000);
   afterAll(() => { if (root) rmSync(root, { recursive: true, force: true, maxRetries: 5 }); });
 
