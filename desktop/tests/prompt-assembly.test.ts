@@ -479,3 +479,16 @@ describe('findProjectInstructions', () => {
     expect(findProjectInstructions(dir)).toBeNull();
   });
 });
+
+describe('gitSnapshotAsync — git not installed', () => {
+  it('says not a repository (not "repository present") when the git binary cannot be found', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pa-nogit-'));
+    const oldPath = process.env.PATH;
+    process.env.PATH = dir; // empty dir: git cannot be spawned (ENOENT)
+    try {
+      expect(await gitSnapshotAsync(dir)).toBe('Git: not a repository');
+    } finally {
+      process.env.PATH = oldPath;
+    }
+  });
+});

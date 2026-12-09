@@ -56,6 +56,13 @@ function gitLine(branch: string, dirty: string): string {
 const NOT_A_REPO = 'Git: not a repository';
 const GIT_UNKNOWN = 'Git: repository present (status could not be read)';
 // 64 MB: status on a tree with tens of thousands of changes overflows the 1 MB default.
+// WHY: git not installed (spawn ENOENT) means there is no usable repository
+// either; saying "repository present" would invite the model to run git commands
+// that cannot work. Exit 128 and a missing git binary both mean "no git here".
+function probeSaysNoRepo(e: unknown): boolean {
+  const { status, code } = e as { status?: unknown; code?: unknown };
+  return status === 128 || code === 128 || code === 'ENOENT';
+}
 const GIT_MAX_BUFFER = 64 * 1024 * 1024;
 
 function gitSnapshot(cwd: string): string {
@@ -63,7 +70,7 @@ function gitSnapshot(cwd: string): string {
   // with `fatal: not a repository`.
   const run = (args: string[]) => execFileSync('git', ['-C', cwd, ...args], { timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
   try { run(['rev-parse', '--is-inside-work-tree']); }
-  catch (e) { return (e as { status?: number }).status === 128 ? NOT_A_REPO : GIT_UNKNOWN; }
+  catch (e) { return probeSaysNoRepo(e) ? NOT_A_REPO : GIT_UNKNOWN; }
   try {
     // WHY symbolic-ref fallback: a repo with no commits has no HEAD to resolve,
     // but it still has a branch name.
@@ -91,7 +98,7 @@ export async function gitSnapshotAsync(cwd: string): Promise<string> {
   const run = async (args: string[]) => (await execFileP('git', ['-C', cwd, ...args], { timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, windowsHide: true })).stdout.trim();
   // WHY: see NOT_A_REPO above — only git's exit 128 means "no repository".
   try { await run(['rev-parse', '--is-inside-work-tree']); }
-  catch (e) { return (e as { code?: unknown }).code === 128 ? NOT_A_REPO : GIT_UNKNOWN; }
+  catch (e) { return probeSaysNoRepo(e) ? NOT_A_REPO : GIT_UNKNOWN; }
   try {
     let branch: string;
     try { branch = await run(['rev-parse', '--abbrev-ref', 'HEAD']); } catch { branch = await run(['symbolic-ref', '--short', 'HEAD']); }
