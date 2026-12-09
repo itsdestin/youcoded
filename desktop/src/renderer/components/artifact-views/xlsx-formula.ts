@@ -251,7 +251,21 @@ function evaluate(toks: Tok[], resolve: RefResolver, bounds?: RangeBounds): Cell
       case 'MAX': return flat.length ? Math.max(...flat) : 0;
       case 'COUNT': return flat.length;
       case 'COUNTA': return values.filter((v) => v != null && v !== '').length;
-      case 'ROUND': { const d = values[1] != null ? toNum(values[1]) : 0; const f = Math.pow(10, d); return Math.round(toNum(values[0]) * f) / f; }
+      case 'ROUND': {
+        // WHY: Excel rounds halves away from zero (-2.5 -> -3) and treats 1.005 as exactly
+        // 1.005 (-> 1.01). Math.round(x*f) rounds -2.5 up to -2 and 1.005*100 is 100.4999...
+        // so shift the decimal point via exponent text instead of multiplying.
+        const d = values[1] != null ? Math.trunc(toNum(values[1])) : 0;
+        const x = toNum(values[0]);
+        if (!Number.isFinite(x)) return x;
+        const abs = Math.abs(x);
+        const clean = Number(abs.toPrecision(15)); // drop binary noise like 1.005000000000000115
+        const shifted = Math.round(Number(`${clean}e${d}`));
+        let r = Number(`${shifted}e${-d}`);
+        // Very small/large numbers print with their own "e", which breaks the trick; fall back.
+        if (Number.isNaN(r)) { const f = Math.pow(10, d); r = Math.round(abs * f) / f; }
+        return x < 0 ? -r : r;
+      }
       case 'ABS': return Math.abs(toNum(values[0]));
       case 'SQRT': return Math.sqrt(toNum(values[0]));
       case 'POWER': return Math.pow(toNum(values[0]), toNum(values[1]));
