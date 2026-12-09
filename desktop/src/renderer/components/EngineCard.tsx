@@ -647,7 +647,7 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
                     disabled={busy}
                     onChange={(e) => setCtxDraft(e.target.value === '' ? null : Number(e.target.value))}
                     onBlur={() => void commitContext()}
-                    onKeyDown={(e) => { if (e.key === 'Enter') void commitContext(); }}
+                    onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void commitContext(); }}
                     className="w-24"
                   />
                 )}

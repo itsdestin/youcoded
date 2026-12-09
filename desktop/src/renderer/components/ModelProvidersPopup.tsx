@@ -963,7 +963,7 @@ function ConnectOpenRouterModal({
                 autoFocus
                 value={keyDraft}
                 onChange={(e) => setKeyDraft(e.target.value)}
-                onKeyDown={(e) => { if (e.key === 'Enter') void save(); }}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void save(); }}
                 placeholder="Paste your OpenRouter API key"
                 className="w-full"
               />
@@ -1205,7 +1205,7 @@ export function SearchProvidersBlock({ withHeader = true, card = false }: { with
                       autoFocus
                       value={draft}
                       onChange={(e) => setDraft(e.target.value)}
-                      onKeyDown={(e) => { if (e.key === 'Enter') void save(row.id); }}
+                      onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) void save(row.id); }}
                       placeholder={`Paste your ${row.label} API key`}
                       aria-label={`${row.label} API key`}
                     />

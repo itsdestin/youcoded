@@ -1279,7 +1279,7 @@ function ModelSettingsDialog({ open, modelId, name, onClose }: { open: boolean; 
             value={ctxDraft}
             onChange={(e) => setCtxDraft(e.target.value)}
             onBlur={commitContext}
-            onKeyDown={(e) => { if (e.key === 'Enter') commitContext(); }}
+            onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) commitContext(); }}
             className="w-32"
           />
         )}
