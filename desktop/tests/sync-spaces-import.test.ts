@@ -364,6 +364,23 @@ describe('importProjectFolder', () => {
     expect(fs.existsSync(s.source)).toBe(false);
   });
 
+  it('cross-drive import keeps relative symlinks relative (not pointing at the deleted source)', async () => {
+    const s = await setup();
+    fs.symlinkSync(path.join('..', 'docs', 'plan.md'), path.join(s.source, 'docs', 'link.md'));
+    const realRename = fs.promises.rename;
+    vi.spyOn(fs.promises, 'rename').mockImplementation(async (from, to) => {
+      if (String(from) === s.source) throw Object.assign(new Error('cross-device link'), { code: 'EXDEV' });
+      return realRename(from, to);
+    });
+    const result = await importProjectFolder({
+      sourcePath: s.source, name: 'budget-app',
+      projectsRoot: s.projectsRoot, youcodedRoot: s.youcodedRoot,
+      liveCwds: [], claudeDir: s.claudeDir,
+    });
+    expect(result.ok).toBe(true);
+    expect(fs.readlinkSync(path.join(s.projectsRoot, 'budget-app', 'docs', 'link.md'))).toBe(path.join('..', 'docs', 'plan.md'));
+  });
+
   it('cross-drive import refuses, touching nothing, when the destination appeared after the check', async () => {
     const s = await setup();
     const dest = path.join(s.projectsRoot, 'budget-app');

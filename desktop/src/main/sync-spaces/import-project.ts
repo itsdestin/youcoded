@@ -181,7 +181,10 @@ async function moveFolder(src: string, dest: string): Promise<string[]> {
         // WHY async: a cross-drive copy is a full-tree copy of however big the
         // folder is — synchronously that froze every window until it finished.
         // Same options as the old cpSync (recursive; symlinks copied as links).
-        await fs.promises.cp(src, dest, { recursive: true });
+        // WHY verbatimSymlinks: without it Node rewrites a relative link target
+        // (../a.txt) into an absolute path inside the SOURCE folder, which is
+        // deleted right after — leaving every relative link dangling.
+        await fs.promises.cp(src, dest, { recursive: true, verbatimSymlinks: true });
       } catch {
         // A half-copied dest would shadow checkImport's name guard ("A project
         // with that name already exists") on EVERY retry, permanently blocking
