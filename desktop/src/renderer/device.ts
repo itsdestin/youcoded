@@ -5,7 +5,7 @@
 // disagreed. Two accidents came from it: a hidden terminal on the COMPUTER app started resizing its session (a phone
 // fix with one check missing), and a MOUSE laptop reaching a computer through a web browser has drawn the phone's
 // terminal (message box, key row, scroll arrows) since April while still accepting typing straight into the terminal.
-// The history, with pictures: youcoded-dev docs/active/design/2026-11-09-phone-final-review/terminal-by-device.html
+// The history, with pictures: youcoded-dev docs/archive/design/2026-11-09-phone-final-review/terminal-by-device.html
 //
 // Four facts, each read at CALL time (the app kind and connection are only known after the backend says hello):
 //   phone app      inPhoneApp(), below

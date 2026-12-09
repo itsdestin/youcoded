@@ -168,7 +168,7 @@ function ToolFilePreview({ fp, sessionId, chips }: { fp: string; sessionId?: str
   }
 
   // For internal artifacts, prefer the project-relative path for the labels so
-  // the folder line stays short (e.g. "docs/specs/") instead of the full
+  // the folder line stays short (e.g. "docs/specs", a folder name) instead of the full
   // absolute path. External artifacts use the absolute path as-is.
   const labelPath = artifact.kind === 'internal' ? artifact.path : fp;
   const name = basename(labelPath);

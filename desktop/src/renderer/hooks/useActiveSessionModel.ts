@@ -16,7 +16,7 @@ import { claudeAliasForModelId, isPlaceholderModelId } from '../../shared/model-
 // subscribes to the store and, via useSyncExternalStore's Object.is compare on
 // the returned primitive, re-renders the host ONLY when the active session's
 // alias actually changes — preserving both triggers without the per-dispatch
-// cost. See docs/active/plans/2026-07-17-appinner-tranche1-perf.md (Task 9,
+// cost. See docs/archive/plans/2026-07-17-appinner-tranche1-perf.md (Task 9,
 // option c: the dispatch-only subscription form dropped the switch trigger and
 // left a switched-into idle session's pill stale — this restores it).
 export function useActiveSessionModel(sessionId: string | null): ModelAlias | null {

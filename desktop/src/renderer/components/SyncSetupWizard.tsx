@@ -213,8 +213,8 @@ export default function SyncSetupWizard({ initialType, existingBackends, onCompl
   if (step === 'type') {
     const types: { type: BackendType; desc: string }[] = [
       { type: 'drive', desc: 'Stores your data in a Google Drive folder. Works on any device.' },
-      // GitHub only where it still backs anything up: the phone app's own backup service
-      // (SyncService.kt pushGithub). WHY (small-fixes-2, Destin "yes, proceed"): on a computer the
+      // GitHub only where it still backs anything up: the phone app (githubBackupWorks()).
+      // WHY (small-fixes-2, Destin "yes, proceed"): on a computer the
       // GitHub backup was removed (sync-service.ts, sync-legacy-demolition), so the option made a
       // backup that copied nothing. A computer's GitHub copy is cross-device sync, above.
       ...(githubBackupWorks()

@@ -1,11 +1,11 @@
 # Reverse-direction WRITE parity goldens (T21 §9.3 "the same in reverse")
 
 Every OTHER cross-platform WRITE golden in this build goes one direction only — desktop
-writes, Android reads (`desktop/tests/fixtures/doc-comments/write-golden/`, consumed by
-`DocxCommentsCrossPlatformParityTest.kt`/`XlsxCommentsCrossPlatformParityTest.kt`). This
+writes, Android reads (`desktop/tests/fixtures/doc-comments/write-golden/`, once also consumed by the Kotlin
+`DocxCommentsCrossPlatformParityTest.kt`/`XlsxCommentsCrossPlatformParityTest.kt`, deleted 2026-10-14). This
 directory closes the other direction: a snapshot of ONE JVM run each, produced by a
 disposable, JUnit-test-shaped generator (run by hand, then deleted — see each `.json`
-recipe's own field names and `docs/active/specs/2026-09-26-doc-comments-build-design.md`
+recipe's own field names and `docs/archive/specs/2026-09-26-doc-comments-build-design.md`
 §9.3), proving desktop's REAL readers (`docx-comments.ts`/`xlsx-comments.ts`) can parse what
 Kotlin wrote.
 
@@ -27,7 +27,9 @@ Consumer: `desktop/tests/doc-comments-kotlin-write-golden.test.ts`.
 ## Regenerating
 
 Write a disposable JUnit-test-shaped Kotlin class under
-`app/src/test/kotlin/com/youcoded/app/doccomments/`, gated on `System.getenv("GENERATE_GOLDEN")
+a test folder under `app/src/test/kotlin/` (that Kotlin test tree was deleted 2026-10-14 when
+Android moved to the desktop backend, so these files are now frozen snapshots; recover the old
+writer from git history before that date to regenerate), gated on `System.getenv("GENERATE_GOLDEN")
 == "1"` so it never runs in CI, that applies the desired operation(s) with the real Kotlin
 writer against a copy of the named test-resource fixture and writes the result directly into
 this directory. Run it via `JAVA_HOME=<a JDK 21> ANDROID_HOME=$HOME/.android-sdk ./gradlew

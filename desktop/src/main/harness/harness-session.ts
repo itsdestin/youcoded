@@ -1,5 +1,5 @@
 // HarnessSession — the native runtime's multi-step agentic turn driver
-// (spec §2.3/§2.4). Phase 2 (Task 9) replaced v0's single streamText call with a
+// (spec §2.3/§2.4). Phase 2 replaced v0's single streamText call with a
 // step LOOP: each step is one streamText consumption; tool-calls are validated,
 // permission-gated, and executed in the model's order (back-to-back read-only
 // lookups are started together — CONCURRENT_SAFE_TOOLS); results feed the next step until the
@@ -132,7 +132,7 @@ function stableJson(v: unknown): string {
   return JSON.stringify(v) ?? 'null';
 }
 /** G-1: a poll is SUPPOSED to repeat, so BashOutput is exempt from the
- *  doom-loop signature window (spec §4.2); BASH_OUTPUT_READS_PER_TURN is the
+ *  doom-loop signature window; BASH_OUTPUT_READS_PER_TURN is the
  *  guard instead. */
 const DOOM_LOOP_EXEMPT_TOOLS = new Set(['BashOutput']);
 /** D7: flat cap on BashOutput calls per turn, regardless of result — a chatty
@@ -283,7 +283,7 @@ export interface HarnessSessionOpts {
    *  card of all zeroes). Resolved by the host alongside `pricing`, because
    *  only the host knows the provider type. */
   free?: boolean;
-  // --- Plan A (Task 9) additions — all injected by NativeSessionHost: ---
+  // --- Plan A additions — all injected by NativeSessionHost: ---
   /** The tool set this session may call. Absent/[] = v0 chat behavior (the
    *  Chat-preset path: plain text, no tool plumbing invoked). */
   tools?: NativeTool[];
@@ -296,7 +296,7 @@ export interface HarnessSessionOpts {
   /** Raise an interactive permission ask (broker.ask bound to this session).
    *  Also the surface for the max_steps / doom_loop budget asks. */
   askUser?: (req: AskRequest) => Promise<AskDecision>;
-  /** System prompt assembled ONCE at init (Task 11); falls back to the
+  /** System prompt assembled ONCE at init; falls back to the
    *  harness's own systemPrompt for the Chat preset. */
   systemPrompt?: string;
   /** The labelled pieces `systemPrompt` was joined from, for the "What the
@@ -305,7 +305,7 @@ export interface HarnessSessionOpts {
    *  date or branch than the prompt the model actually received. Absent for a
    *  caller that assembled its own prompt (specialist children, tests). */
   promptParts?: Array<{ id: string; label: string; text: string }>;
-  /** Runtime services threaded into every tool's ToolContext (spec §3.2).
+  /** Runtime services threaded into every tool's ToolContext.
    *  Injected by NativeSessionHost (e.g. { search } → WebSearch). */
   toolServices?: ToolServices;
   /** Test hook: step-level retry backoff (ms). Defaults to [1000, 2000, 4000]. */
@@ -322,7 +322,7 @@ export interface HarnessSessionOpts {
    *  larger than) `stallWarningMs` because prefill on a local model legitimately
    *  runs to minutes. Defaults to prefillBudgetMs(promptTokens). */
   prefillWarningMs?: number;
-  /** Resolved capability profile (Task 5): steers the doom-loop window and
+  /** Resolved capability profile: steers the doom-loop window and
    *  whether tools are attached at all. Absent → CLOUD_DEFAULT (full posture). */
   profile?: CapabilityProfile;
   /** Installed-skill source for the Skill tool (M3 item 1). Injected so tests can
@@ -334,11 +334,11 @@ export interface HarnessSessionOpts {
    *  Absent → no path-triggered injection, which is exactly the pre-M3 behavior
    *  every existing caller and test relies on. */
   triggers?: TriggerIndex;
-  /** The MCP servers this session may use (Task 6), acquired by
+  /** The MCP servers this session may use, acquired by
    *  NativeSessionHost from the process-level McpManager at create/resume.
    *  Absent/[] → no MCP tools attached, exactly the pre-Task-6 behavior. */
   mcpServers?: ReadyServer[];
-  /** Set ONLY by NativeSessionHost.createChild (Task 6) — true for a
+  /** Set ONLY by NativeSessionHost.createChild — true for a
    *  specialist child session. Belt-and-suspenders against depth-2
    *  delegation: createChild already never puts 'Task' in a child's filtered
    *  tool set (no SpecialistDefinition.allowedTools lists it), so this is a
@@ -348,7 +348,7 @@ export interface HarnessSessionOpts {
   isSpecialistChild?: boolean;
   /** A helper reads the sites its parent chat already approved (Ask first). */
   parentApprovedSites?: () => ReadonlySet<string>;
-  /** Task 10 (plan 1b): directories checkPathGuard treats as internal to THIS
+  /** Task 10: directories checkPathGuard treats as internal to THIS
    *  session — readable without an external_directory ask, the same way
    *  Bash's own spillRoot() is (tools/guards.ts). Wired by NativeSessionHost
    *  (toolWiring) to exactly one root: this project's own
@@ -363,7 +363,7 @@ export interface HarnessSessionOpts {
    *  exemption, which is the pre-Task-10 behavior every existing session (and
    *  every specialist CHILD, which never gets this wired) still gets. */
   internalReadRoots?: string[];
-  /** Task 4 (plan 1c) — this project folder's per-cwd specialist roster
+  /** Task 4 — this project folder's per-cwd specialist roster
    *  (SpecialistCatalog.roster(cwd)), wired by NativeSessionHost.toolWiring
    *  for a ROOT session only. syncTaskTool rebuilds the Task tool from THIS
    *  roster at the start of every turn — never once at construction — so a
@@ -801,7 +801,7 @@ export class HarnessSession extends EventEmitter {
   // is a full prefill" (first step, or history rewritten by compaction, which
   // invalidates the cached prefix).
   private lastStepPromptTokens = 0;
-  /** Running pair for the SESSION-wide cost self-check (Task 30). The per-turn
+  /** Running pair for the SESSION-wide cost self-check. The per-turn
    *  check can never fire on a cheap model — a whole turn there costs a
    *  fraction of the comparison floor — but these sums cross it, so a
    *  systematic pricing error shows up where no single turn could show it.
@@ -890,7 +890,7 @@ export class HarnessSession extends EventEmitter {
    *  after the step threw and so never saw a StepResult. */
   private lastAttempt: AttemptId | undefined;
 
-  // Tool runtime state (Task 9). readRegistry + todos are per-SESSION runtime
+  // Tool runtime state. readRegistry + todos are per-SESSION runtime
   // state — NOT persisted transcript. seedHistory() clears both on resume.
   private toolByName: Map<string, NativeTool>;
   private readRegistry = new Map<string, string>();  // canonical path → content fingerprint at last Read (tools/file-fingerprint.ts)
@@ -943,7 +943,7 @@ export class HarnessSession extends EventEmitter {
   readonly approvedSites = new Set<string>();
   private adminCommandsAllowed = false; // memory-only consent, never serialized
   private retryDelays: number[];
-  // Resolved capability profile (Task 5). Drives the doom-loop window + tool
+  // Resolved capability profile. Drives the doom-loop window + tool
   // attachment; re-assigned by setBinding on a mid-session model swap.
   private profile: CapabilityProfile;
   /** Rule dedupe survives turns, but is reconciled after history rewrites. */
@@ -1069,7 +1069,7 @@ export class HarnessSession extends EventEmitter {
   get contextWindowTokens(): number | null { return this.opts.contextLength ?? null; }
 
   // Ids of MCP servers left off the LAST buildAiTools() pass for budget reasons
-  // (Task 6) — recomputed every call, so a UI reading this after buildAiTools
+  // — recomputed every call, so a UI reading this after buildAiTools
   // always sees the CURRENT reason, not a stale one from a prior model/binding.
   private _droppedMcpServers: string[] = [];
   /** Read-only view for the UI (a later task wires the actual surface — this
@@ -1317,7 +1317,7 @@ export class HarnessSession extends EventEmitter {
     this.emitEvent('subagent-usage', data);
   }
 
-  /** Effective system prompt: the assembled one (Task 11) or the harness's own. */
+  /** Effective system prompt: the assembled one or the harness's own. */
   private get systemText(): string { return this.opts.systemPrompt ?? this.opts.harness.systemPrompt; }
 
   /** Chars/4 estimate of everything the model currently holds — system prompt,
@@ -1615,7 +1615,7 @@ export class HarnessSession extends EventEmitter {
   }
 
   /** Add or remove the Task tool — and, since Task 14, ModelSearch alongside
-   *  it — to match the CURRENT profile + session kind (Task 6, spec decision 4).
+   *  it — to match the CURRENT profile + session kind.
    *
    *  Two independent gates, BOTH required:
    *   - profile.canDelegate: a weak/unverified orchestrator serial-collapses
@@ -1626,7 +1626,7 @@ export class HarnessSession extends EventEmitter {
    *
    *  ModelSearch rides the IDENTICAL gate and never attaches alone: it exists
    *  to name a specific model for a Task delegation, so a session that
-   *  cannot delegate has nothing for it to do (Task 14).
+   *  cannot delegate has nothing for it to do.
    *
    *  Run per buildAiTools (not once in the constructor), same reason
    *  syncSkillTool is: setBinding() re-resolves the profile on a model swap,
@@ -1637,7 +1637,7 @@ export class HarnessSession extends EventEmitter {
   private syncTaskTool(): void {
     const wanted = this.profile.canDelegate && !this.opts.isSpecialistChild;
     if (!wanted) { this.toolByName.delete('Task'); this.toolByName.delete('ModelSearch'); return; }
-    // Task 4 (plan 1c): Task is rebuilt UNCONDITIONALLY every turn (no
+    // Task 4: Task is rebuilt UNCONDITIONALLY every turn (no
     // has()-guard, unlike ModelSearch below) — it has to be, since the
     // in-memory specialist catalog can change between turns (a file dropped
     // into a specialists folder) and this is the one place that shows up in
@@ -1729,7 +1729,7 @@ export class HarnessSession extends EventEmitter {
     this.syncTaskTool();
     syncBrowserTools(this.toolByName, !!this.opts.toolServices?.browser && !this.opts.isSpecialistChild && this.profile.maxToolPresentation !== 'simplified');
     this.syncMcpTools();
-    // Simplified presentation (spec §4.2): small local models get each tool's
+    // Simplified presentation: small local models get each tool's
     // compact shortDescription (falling back to the full description when a tool
     // defines none) so the schema stays small enough for a weak model to follow.
     // The tool SET is identical either way — we only shrink the wording.
@@ -1779,7 +1779,7 @@ export class HarnessSession extends EventEmitter {
   }
 
   /** Tool-result history part. The `output: { type:'text', value }` shape is
-   *  pinned (Task 1) — `result`/other field names throw AI_InvalidPromptError.
+   *  pinned — `result`/other field names throw AI_InvalidPromptError.
    *  `images` defaults to `[]` so every existing caller (including the interrupt
    *  back-fill, which passes only `text`) keeps emitting the byte-identical
    *  text-only shape. When images ARE present, the output becomes ai@7's
@@ -3003,7 +3003,7 @@ export class HarnessSession extends EventEmitter {
         // already pushed and already accepted, would be pushed a SECOND time as
         // a fresh assistant message (and re-accepted against a consumed attempt).
         partialAssistantText = '';
-        // WHY: steering (spec §3) applies at the child's next iteration boundary — a
+        // WHY: steering applies at the child's next iteration boundary — a
         // tool call is never cut. History-only, like injectPathTriggers: not a
         // transcript event, so it costs nothing on the frozen emit surface.
         if (this.pendingSteers.length > 0) {
@@ -3490,7 +3490,7 @@ export class HarnessSession extends EventEmitter {
         // read once the whole batch of actions the assistant already chose has
         // run — never by discarding planned actions — then it replans with it.
         if (this.interrupted || this.abort.signal.aborted || !absorbReadyMessage()) stepsSinceApproval++;
-        // Budget gate (spec §2.4) — surfaces as a permission ASK, not a new
+        // Budget gate — surfaces as a permission ASK, not a new
         // event. Allow resets the counter and continues; anything else ends the
         // turn with stopReason 'max_steps'; canceled is an interrupt.
         if (maxSteps !== undefined && stepsSinceApproval >= maxSteps) {
@@ -3532,7 +3532,7 @@ export class HarnessSession extends EventEmitter {
           relativeGap: Number(costGap.toFixed(4)),
         });
       }
-      // ...and the same comparison across the whole session (Task 30). The
+      // ...and the same comparison across the whole session. The
       // per-turn line above localises a fault to ONE turn but is silent
       // forever on a cheap model, where a whole turn costs a third of the
       // floor; these sums cross the floor after a handful of turns, so a
@@ -3589,10 +3589,10 @@ export class HarnessSession extends EventEmitter {
         // turnModelId), so a swap that landed mid-stream is not credited here.
         model: turnModelId,
         stopReason,
-        // Carry the session's REAL context window (Task 4/5) on the usage payload so
+        // Carry the session's REAL context window on the usage payload so
         // the renderer's StatusBar can compute context % without a separate IPC. It's
         // a session constant, but co-locating it with per-turn usage keeps the whole
-        // native-chip payload on one existing event (Task 12). null when unknown.
+        // native-chip payload on one existing event. null when unknown.
         usage: {
           ...turnUsage,
           tokensPerSecond: Math.round(turnUsage.outputTokens / seconds),
@@ -3607,9 +3607,9 @@ export class HarnessSession extends EventEmitter {
             : this.estimateContextTokens(),
           // Priced HERE, where the model that ran this turn is known. A
           // mid-session swap re-resolves opts.pricing, so already-counted turns
-          // keep the price they actually ran at (spec §5).
+          // keep the price they actually ran at.
           //
-          // `free` WINS over any rate card (Task 22): the two facts are
+          // `free` WINS over any rate card: the two facts are
           // resolved from different sources — the provider type says free, the
           // catalog says the price — and nothing else stopped them
           // contradicting each other. A local-engine binding whose model id
@@ -4302,7 +4302,7 @@ export class HarnessSession extends EventEmitter {
     //    `args` is parsed.data (zod-NORMALIZED), so the signature is canonical:
     //    two calls that differ only in JSON key order still count as identical.
     const sig = `${call.toolName}:${JSON.stringify(args)}`;
-    // Window length = the profile's doom-loop threshold (Task 5): small local
+    // Window length = the profile's doom-loop threshold: small local
     // models (threshold 2) trip sooner than cloud models (default 3). Trip when
     // the last `threshold` calls are all identical; an allow resets the window.
     // G-1: BashOutput never enters the window — see DOOM_LOOP_EXEMPT_TOOLS.
@@ -4460,7 +4460,7 @@ export class HarnessSession extends EventEmitter {
       if (!this.opts.askUser) return { text: `No approval handler is wired for this session; the ${call.toolName} call cannot be approved. This is a configuration error.`, isError: true };
       // `external` tells the renderer this ask was forced by the path guard, so
       // ToolCard hides "Always allow" (see the guarded emit below for why).
-      // `subject` (Task 11) is the SAME value the remember-rule emit below uses
+      // `subject` is the SAME value the remember-rule emit below uses
       // as `pattern` — threaded through so a routed CHILD ask (child-ask-
       // router.ts, which has no other way to reach it) can persist the exact
       // same rule a root session's own remember-rule listener would.
@@ -4628,7 +4628,7 @@ export class HarnessSession extends EventEmitter {
     return true;
   }
 
-  /** Queue a mid-run course correction (spec §3). Drains as a history-only
+  /** Queue a mid-run course correction. Drains as a history-only
    *  user message at the top of the NEXT turn-loop iteration — never
    *  mid-step, so an in-flight tool call is never cut. Returns whether a
    *  turn is actually in flight to receive it (`this.abort !== null` is the

@@ -362,7 +362,7 @@ describe('Edit', () => {
   });
 
   // 2026-09-16: the gate compares CONTENTS, not modification times (closing
-  // docs/active/investigations/2026-09-01-write-edit-mtime-staleness.md). The
+  // docs/archive/investigations/2026-09-01-write-edit-mtime-staleness.md). The
   // two cases below are the two ways the old mtime check lied.
   it('rejects an edit when the file’s contents changed since Read, even with the SAME mtime', async () => {
     const p = path.join(dir, 'a.txt');
@@ -1201,7 +1201,7 @@ describe('Bash', () => {
   // of pure noise at the OLD ~28,000-char cap ("more expensive than everything
   // else combined"). New contract: ~4,000-char head+tail sandwich, line-aware
   // cut, full output always spilled to disk on overflow, path named in the
-  // notice. See docs/active/investigations/2026-08-10-harness-output-truncation-prior-art.md.
+  // notice. See docs/archive/investigations/2026-08-10-harness-output-truncation-prior-art.md.
   describe('output cap tightening', () => {
     const seqCmd = `node -e "for(let i=1;i<=20000;i++)console.log(i)"`;
     const visibleBody = (text: string) => text.split('\n[cwd:')[0];
@@ -1609,7 +1609,7 @@ describe('Glob', () => {
   // reviewing models hit this independently (Kimi K3, Grok 4.5); Kimi called
   // it "the only result in the whole battery I'd call misleading" -- a false
   // negative indistinguishable from a genuinely empty result. See
-  // docs/active/investigations/2026-08-10-harness-search-tools-prior-art.md item 1.
+  // docs/archive/investigations/2026-08-10-harness-search-tools-prior-art.md item 1.
   it('expands non-nested brace alternation ({a,b,c}), matching ripgrep/Claude Code semantics', async () => {
     fs.writeFileSync(path.join(dir, 'a.ts'), '');
     fs.writeFileSync(path.join(dir, 'b.kt'), '');

@@ -1,4 +1,4 @@
-// Merged, disk-cached model catalog (spec §2.2): OpenRouter /api/v1/models for
+// Merged, disk-cached model catalog: OpenRouter /api/v1/models for
 // the openrouter provider; models.dev api.json metadata for direct-key
 // providers (anthropic/openai/google). openai-compatible custom endpoints get
 // models.dev rows when their address matches a published provider address

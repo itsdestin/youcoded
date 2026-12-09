@@ -1,4 +1,4 @@
-// Ledger items from docs/active/investigations/2026-08-26-native-tools-vs-other-harnesses.md
+// Ledger items from docs/archive/investigations/2026-08-26-native-tools-vs-other-harnesses.md
 // (batches A + B). Each `describe` names the ledger id it pins. Wording pins
 // assert the NEW sentence is present and the OLD one absent — the description
 // is the only place a model learns a tool's rules before it trips one.

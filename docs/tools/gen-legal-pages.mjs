@@ -18,13 +18,16 @@ export const pages = {
   terms: { label: 'Terms', eyebrow: 'Legal', dated: true, description: 'Terms for using the YouCoded applications and services.' },
   security: { label: 'Security', eyebrow: 'Help', dated: false, description: 'How to report a security problem in YouCoded privately.' },
   changelog: { label: 'Changelog', eyebrow: 'Updates', dated: false, description: 'What changed in each YouCoded release.' },
+  // WHY: the app's Help menu → Roadmap opens youcoded.ai/roadmap. It is a
+  // "coming soon" page until the public roadmap (card #174) is built (Destin, 2026-12-09).
+  roadmap: { label: 'Roadmap', eyebrow: 'Updates', dated: false, description: 'What YouCoded is building next.' },
 };
 export const policies = Object.keys(pages);
 const github = 'https://github.com/itsdestin/youcoded/blob/master/';
 const escape = (text) => text.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
 
 export function policyLink(href) {
-  return href.replace(/^(?:\.\/)?(PRIVACY|TERMS|SECURITY|CHANGELOG)\.md(?=$|[#?])/i, (_, name) => `${name.toLowerCase()}.html`);
+  return href.replace(/^(?:\.\/)?(PRIVACY|TERMS|SECURITY|CHANGELOG|ROADMAP)\.md(?=$|[#?])/i, (_, name) => `${name.toLowerCase()}.html`);
 }
 
 // WHY: the changelog keeps Keep-a-Changelog's "## [1.3.3] — date" headings and an

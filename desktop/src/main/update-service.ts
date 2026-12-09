@@ -160,7 +160,7 @@ function createUpdateService() {
 
   // -------------------------------------------------------------------------
   // In-app update installer — download + launch the platform installer.
-  // Spec: docs/superpowers/specs/2026-04-22-in-app-update-installer-design.md
+  // Spec: docs/archive/specs/2026-04-22-in-app-update-installer-design.md
   // -------------------------------------------------------------------------
   const updateCacheDir = path.join(app.getPath('userData'), 'update-cache');
 

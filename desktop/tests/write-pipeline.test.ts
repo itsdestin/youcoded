@@ -1,5 +1,5 @@
 // Pins the generic backup -> atomic-replace -> verify -> automatic-rollback
-// pipeline T13 (docs/active/specs/2026-09-26-doc-comments-build-design.md
+// pipeline T13 (docs/archive/specs/2026-09-26-doc-comments-build-design.md
 // §4.3, mirroring §3.3 steps 1/6) factored out for xlsx-comments.ts's own
 // write path (`desktop/src/main/doc-comments/write-pipeline.ts`) — the same
 // contract docx-comments.ts's own `writeDocxMutation` pins inline in

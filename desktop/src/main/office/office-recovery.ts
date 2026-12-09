@@ -1,11 +1,11 @@
-// Crash recovery for Office documents (finish plan Task 8): the editor's OWN recovery, kept by main.
+// Crash recovery for Office documents: the editor's OWN recovery, kept by main.
 //
 // WHY: Euro-Office's bridge.js already streams every batch of edits to its host as it is made
 // (save_changes, about once a second while the person types) and can replay such a log through the
 // editor's own open pipeline (recovery_load → _recoveryEnqueue). Its host only had to keep the log.
 // With it kept, nothing typed is lost when the app crashes, is killed, or a window closes before the
 // next save — the next open of that file replays what never reached it. That made the close/quit
-// "save every document first" handshake unnecessary, and it is gone (Task 8).
+// "save every document first" handshake unnecessary, and it is gone.
 //
 // One journal per document, in a private folder under <userData>/office-recovery/ (0700, like the
 // session temp folders), named by a hash of the file's path so no folder name says where it lives:
@@ -253,7 +253,7 @@ export async function loadRecovery(s: OfficeSession, id: unknown, maxBytes: numb
   };
 }
 
-// ── Edits kept for a file that changed outside Office since (fix round 1) ──
+// ── Edits kept for a file that changed outside Office since ──
 // WHY never replayed on their own: the edits were made to the file as it was, and replaying them
 // would overwrite what changed it since (the assistant's comments, another app). So at open such a
 // journal is set aside (<key>.held), the file opens as it is on disk, and the person chooses on
@@ -299,7 +299,7 @@ export async function discardHeldRecovery(file: string): Promise<void> {
   if (root) await fsp.rm(heldDir(file), { recursive: true, force: true }).catch(() => {});
 }
 
-/** A restore put a kept version back (fix round 1): edits journaled against the old content are
+/** A restore put a kept version back: edits journaled against the old content are
  *  meaningless now. The reloading editor begins a fresh journal from the restored file. */
 export async function discardRecoveryFor(file: string): Promise<void> {
   if (!root) return;
@@ -353,7 +353,7 @@ export async function moveRecovery(oldFile: string, newFile: string): Promise<vo
   }
 }
 
-/** Startup tidy-up (fix round 1), never awaited by anyone: journals of files that are gone, and
+/** Startup tidy-up, never awaited by anyone: journals of files that are gone, and
  *  journals nothing touched for 30 days, are removed. */
 export const RECOVERY_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 

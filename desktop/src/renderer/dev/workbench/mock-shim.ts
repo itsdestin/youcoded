@@ -135,7 +135,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'models.detectEndpoints',
   'engine.status', 'engine.models', 'engine.install', 'engine.restart', 'engine.setContext',
   'engine.onInstallProgress', 'engine.onStatusChanged', 'engine.onModelsChanged',
-  // Local-engine upgrades (2026-09-05, docs/active/design/2026-09-04-local-engine-upgrades).
+  // Local-engine upgrades (2026-09-05, docs/archive/design/2026-09-04-local-engine-upgrades).
   // Real channels given fixture data so the redesigned panel has something to show:
   'models.quants', 'models.search', 'models.download', 'models.setBackend',
   // Also real now, and kept fake here so the workbench can walk the flows without a
@@ -164,7 +164,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'native.killShell', 'on.shellEvent',
   // admin-password (2026-09-26) — real backend on all five surfaces
   // (permission-broker.ts's password kind, admin-password-service.ts,
-  // ipc-handlers/preload/remote-shim/remote-server/SessionService.kt);
+  // ipc-handlers/preload/remote-shim/remote-server);
   // hand-written so the gallery's password card can be reviewed with no
   // real sudo, socket or askpass helper.
   'native.submitAdminPassword',
@@ -4003,7 +4003,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // The buddy floater. Every one of these mirrors preload.ts, including the
   // three Linux/KDE helper calls — those had no real backend while the popup was
   // being designed and came off MOCK_ONLY on 2026-09-04 when it landed
-  // (docs/active/design/2026-09-04-linux-buddy-helper/). The fakes below stay so
+  // (docs/archive/design/2026-09-04-linux-buddy-helper/). The fakes below stay so
   // the workbench can still show every state without a KDE desktop.
   //
   // ?buddyHelper= picks which desktop the workbench is pretending to be. All

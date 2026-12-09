@@ -1,5 +1,5 @@
 // IPC channel constants for the document-comments surface (T3, design
-// docs/active/specs/2026-09-26-doc-comments-build-design.md §1.6). A
+// docs/archive/specs/2026-09-26-doc-comments-build-design.md §1.6). A
 // dedicated, separately-imported map — same convention as ARTIFACT_IPC/
 // GIT_IPC, not shared/types.ts's IPC const — since preload.ts inlines these
 // as literal strings anyway (Electron's sandbox forbids the relative import).

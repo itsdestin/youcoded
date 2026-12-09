@@ -123,7 +123,7 @@ export interface DownloadProgress {
 }
 
 /** What state a download on disk is in. A model is only usable when every
- *  declared part is published — see docs/active/specs/2026-08-26-model-download-resume-design.md.
+ *  declared part is published — see docs/archive/specs/2026-08-26-model-download-resume-design.md.
  *    complete    — every part present; the ordinary case
  *    unfinished  — short of parts (a .partial, or nothing but a manifest yet),
  *                  WITH an UNSTAMPED manifest → resumable

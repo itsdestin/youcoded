@@ -1820,7 +1820,7 @@ describe('HarnessSession — multi-step turn driver', () => {
     });
   });
 
-  // Admin-password design (docs/active/specs/2026-09-26-admin-password-technical-design.md
+  // Admin-password design (docs/archive/specs/2026-09-26-admin-password-technical-design.md
   // §4): a Bash command that visibly runs `sudo` always asks — even under a
   // saved "Always allow" or Full auto — because saying yes opens a password
   // prompt inside the app. `doas`/`su`/`pkexec`/`run0` are refused outright:

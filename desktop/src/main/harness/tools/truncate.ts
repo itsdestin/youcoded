@@ -1,4 +1,4 @@
-// ONE truncation policy for every tool (spec §2.3): head+tail preservation and
+// ONE truncation policy for every tool: head+tail preservation and
 // an explicit notice telling the model HOW to get more — never silent cuts.
 //
 // WHY the advice string left this file (2026-08-06): it was hardcoded to

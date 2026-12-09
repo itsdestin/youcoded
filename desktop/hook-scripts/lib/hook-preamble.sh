@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# hook-preamble.sh — Shared infrastructure for all YouCoded hooks.
-# Source this as the first action in every hook script.
-# Provides: trap handlers, cleanup registration, error capture,
-#           portable timeout, log rotation, atomic file writes.
+# hook-preamble.sh — Shared infrastructure for YouCoded hook scripts.
+# Source this as the first action in a hook script.
+# Provides: trap handlers, cleanup registration, log rotation.
+#
+# WHY trimmed (2026-12 cleanup): _capture_err, _with_timeout, atomic_write and
+# the backup.log rotation were left over from the retired backup/sync scripts;
+# the only script that sources this file (statusline.sh) uses none of them.
 
 # ---------------------------------------------------------------------------
 # Cleanup registration + trap handler
@@ -28,56 +31,6 @@ _run_cleanup() {
 trap _run_cleanup EXIT SIGTERM SIGINT
 
 # ---------------------------------------------------------------------------
-# Conditional error capture — replaces 2>/dev/null || true
-# Logs error detail on failure instead of discarding it.
-# Usage: _capture_err "description" command arg1 arg2 ...
-# ---------------------------------------------------------------------------
-_capture_err() {
-    local cmd_name="$1"; shift
-    local _tmp_err
-    _tmp_err=$(mktemp 2>/dev/null || echo "${TMPDIR:-/tmp}/_capture_err_$$")
-    register_cleanup "rm -f '$_tmp_err'"
-    if "$@" 2>"$_tmp_err"; then
-        rm -f "$_tmp_err"
-        return 0
-    else
-        local _rc=$?
-        local _err_summary
-        _err_summary=$(head -5 "$_tmp_err" 2>/dev/null | tr '\n' ' ')
-        # log_backup may not be available yet (if backup-common.sh hasn't been sourced).
-        # Fall back to direct append if log_backup isn't defined.
-        if declare -f log_backup &>/dev/null; then
-            log_backup "WARN" "$cmd_name failed (exit $_rc): $_err_summary"
-        elif [[ -n "${BACKUP_LOG:-}" ]]; then
-            echo "[$(date '+%Y-%m-%d %H:%M:%S')] [WARN] $cmd_name failed (exit $_rc): $_err_summary" >> "$BACKUP_LOG"
-        fi
-        rm -f "$_tmp_err"
-        return $_rc
-    fi
-}
-
-# ---------------------------------------------------------------------------
-# Portable timeout wrapper — macOS lacks GNU timeout
-# Usage: _with_timeout 30 command arg1 arg2 ...
-# ---------------------------------------------------------------------------
-_with_timeout() {
-    local _secs="$1"; shift
-    if command -v timeout &>/dev/null; then
-        timeout "$_secs" "$@"
-    else
-        "$@" &
-        local _pid=$!
-        ( sleep "$_secs"; kill -TERM "$_pid" 2>/dev/null ) &
-        local _wd=$!
-        wait "$_pid" 2>/dev/null
-        local _rc=$?
-        kill "$_wd" 2>/dev/null
-        wait "$_wd" 2>/dev/null
-        return $_rc
-    fi
-}
-
-# ---------------------------------------------------------------------------
 # Log rotation — trims log to max_lines when it exceeds 2x threshold.
 # Runs on every hook invocation; the wc -l check is <1ms.
 # ---------------------------------------------------------------------------
@@ -92,19 +45,5 @@ _rotate_log() {
     fi
 }
 
-# Rotate backup.log and statusline.log on every hook invocation
-_rotate_log "${HOME}/.claude/backup.log" 1000
+# Rotate statusline.log on every hook invocation
 _rotate_log "${HOME}/.claude/statusline.log" 200
-
-# ---------------------------------------------------------------------------
-# Atomic file write — uses same-directory temp file for rename(2) atomicity.
-# IMPORTANT: Do NOT refactor to use mktemp ($TMPDIR may be a different mount,
-# breaking rename(2) atomicity). Same-directory temp is intentional.
-# Usage: atomic_write "/path/to/file" "content"
-# ---------------------------------------------------------------------------
-atomic_write() {
-    local _target="$1" _content="$2"
-    local _tmp="${_target}.tmp.$$"
-    echo "$_content" > "$_tmp"
-    mv -f "$_tmp" "$_target"
-}

@@ -1246,7 +1246,7 @@ describe('office:* channel parity', () => {
 });
 
 // docComments:* IPC parity — T3/T4 of the doc-comments build (design
-// docs/active/specs/2026-09-26-doc-comments-build-design.md §1.6). T4 adds
+// docs/archive/specs/2026-09-26-doc-comments-build-design.md §1.6). T4 adds
 describe('docComments:* IPC parity', () => {
   const preload = readSourceFile(path.join(__dirname, '../src/main/preload.ts'));
   const shim = readSourceFile(path.join(__dirname, '../src/renderer/remote-shim.ts'));
@@ -1570,7 +1570,7 @@ describe('arcade:* channel parity', () => {
 });
 
 // Regression net for the three Linux/KDE buddy helper channels
-// (docs/active/design/2026-09-04-linux-buddy-helper/, §4). Hand-written, like
+// (docs/archive/design/2026-09-04-linux-buddy-helper/, §4). Hand-written, like
 // every block above — this file does NOT pick a new channel up for free.
 //
 // THREE surfaces, not five, and that is deliberate. The blocks above assert

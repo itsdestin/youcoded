@@ -50,7 +50,7 @@ export interface EstimatableCell {
 //     GPT 5.6 Luna 4,098 · Grok 4.5 3,662
 //
 // Source 2 — the saved transcripts of the 2026-08-11 whole-roster round, read
-// out of `docs/active/investigations/harness-review-runs/2026-08-11/*.json`
+// out of `youcoded-dev/docs/active/investigations/harness-review-runs/2026-08-11/*.json`
 // (`run.metrics.inputTokens` / `.outputTokens`, which HarnessSession accumulates
 // across every step of a run). This round covers ALL EIGHT roster models and is
 // the only one that recorded INPUT, which is the side that dominates the bill:

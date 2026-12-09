@@ -1,4 +1,4 @@
-// Assembled ONCE per session (spec §2.2): the <env> values are a SNAPSHOT at
+// Assembled ONCE per session: the <env> values are a SNAPSHOT at
 // session start, labeled as such — the model uses tools for current state.
 // Byte-stable by construction; do NOT add anything that changes between turns.
 //

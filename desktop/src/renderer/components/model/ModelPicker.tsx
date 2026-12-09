@@ -262,8 +262,7 @@ function Chip({ active, onClick, children }: {
 function Group({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-1.5">
-      {/* WHY SectionLabel, not the old spaced-caps eyebrow (labels batch,
-          guide: no spaced capitals — decisions H-3/L-1…L-4). */}
+      {/* SectionLabel: the design guide's section heading. */}
       <SectionLabel>{label}</SectionLabel>
       <div className="flex flex-wrap gap-1.5" role="group" aria-label={label}>{children}</div>
     </div>

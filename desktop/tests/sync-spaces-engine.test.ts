@@ -443,7 +443,7 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
     await engine.stop();
   });
 
-  // 2026-09-16 (docs/roadmap/sync.md, "Last synced just now while offline for
+  // 2026-09-16 (docs/archive/design/2026-10-05-roadmap-triage/ledger/sync.md, "Last synced just now while offline for
   // days"): an offline cycle still completes and emits 'synced' — the panel's
   // state machine needs the cycle end — but carries contacted:false, which is
   // what service.broadcast() reads before stamping recency.

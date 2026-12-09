@@ -9,16 +9,16 @@
 // tracked absolutePath field converts an in-root write into an arbitrary
 // out-of-root write).
 //
-// Placement: lives in shared/ because BOTH sides consume it — main (and the
-// Kotlin port EditablePathPolicy.kt) ENFORCE it on the resolved absolute path;
+// Placement: lives in shared/ because BOTH sides consume it — main ENFORCES
+// it on the resolved absolute path (Android runs the same main code);
 // the renderer only MIRRORS it to hide the Edit affordance and to show the
 // confirm dialog before offering an action main would refuse.
 //
 // Contract: callers pass a CANONICAL path (canonicalize(p, null)) of the
 // RESOLVED target — after fs.realpath — so symlinks and Windows case tricks
 // cannot dodge a segment match. Pure module (no fs/path imports) so it stays
-// unit-testable; the shared fixture editable-path-policy-cases.json pins the
-// TS and Kotlin implementations to identical verdicts.
+// unit-testable; the shared fixture editable-path-policy-cases.json pins its
+// verdicts (TS-only now that the Kotlin port is gone).
 
 export type EditTier = 'free' | 'needs-confirm' | 'denied';
 
@@ -96,9 +96,8 @@ export function protectedReadPath(canonicalPath: string): boolean {
  * by clicking it. A planted `../` record is different — nobody chose it — so it
  * gets this stricter check. The names overlap the harness file tools' list
  * (main/harness/tools/credential-paths.ts), which additionally covers browser
- * profiles; that list is home-anchored, this one matches anywhere. Mirrored in
- * Kotlin (EditablePathPolicy.privateForRecordTrust), pinned by the shared
- * fixture's `recordPrivate` field. Lowercased before matching.
+ * profiles; that list is home-anchored, this one matches anywhere. Pinned by
+ * the shared fixture's `recordPrivate` field. Lowercased before matching.
  */
 const RECORD_PRIVATE_BASENAMES = new Set([
   '.git-credentials', '.git-credentials-store', '.npmrc', '.pypirc', '.pgpass', '.claude.json',

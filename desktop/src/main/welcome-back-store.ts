@@ -1,7 +1,7 @@
 // Per-install "Welcome back" bookkeeping — which desktop sessions are open
 // THIS run (the "strip"), and which prior conversations should be offered for
 // reopen the next time the app launches. Persisted at
-// <userData>/welcome-back.json. Design: docs/active/specs/2026-09-24-welcome-back-design.md §1.
+// <userData>/welcome-back.json. Design: docs/archive/specs/2026-09-24-welcome-back-design.md §1.
 //
 // WHY its own file, not the Conversation Store: this fact is per-INSTALL, not
 // a fact any other device should ever learn. Syncing it would leave a

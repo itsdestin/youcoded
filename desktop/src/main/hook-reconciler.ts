@@ -14,7 +14,7 @@ import { mutateSettings } from './claude-settings';
  *   - Update stale command paths (e.g., old core/hooks/ → hooks/ after
  *     decomposition flattens the core directory)
  *   - Prune plugin-owned entries whose target file no longer exists on disk
- *     (e.g., hooks dropped from the manifest in phase-3 flatten: sync.sh,
+ *     (e.g., hooks removed from the manifest in phase-3 flatten: sync.sh,
  *     title-update.sh, done-sound.sh, etc.), plus entries under the deleted
  *     legacy youcoded-core clone (see ownedLegacyRoots). Never touches
  *     entries whose command path is outside every one of those roots —

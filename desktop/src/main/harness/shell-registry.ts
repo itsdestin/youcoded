@@ -19,7 +19,7 @@ import { forgetOnCallExit } from './askpass/admin-forget';
 import { OWNER } from './specialists/delegation-ledger';
 import { groupAlive, judgeOrphan, processStartStamp, type PersistedShellRun, type ShellPersistence } from './shell-sidecar';
 
-/** Explicit background starts allowed at once (spec §3.6). Hand-offs never count (D5). */
+/** Explicit background starts allowed at once. Hand-offs never count (D5). */
 export const MAX_EXPLICIT_RUNNING = 5;
 /** Lines kept main-side per run — enough for the 50-line finished notice with margin. */
 export const RING_LINES = 200;
@@ -30,13 +30,13 @@ export const RING_LINES = 200;
 export const EXIT_DRAIN_GRACE_MS = 200;
 /** Lines sent to the card per 'change' event (review G: the wire is a phone on cellular). */
 export const WIRE_TAIL_LINES = 40;
-/** Lines quoted in the finished notice (spec §4.4). */
+/** Lines quoted in the finished notice. */
 export const NOTICE_TAIL_LINES = 50;
-/** SIGTERM first, SIGKILL this long after (spec §5.2). */
+/** SIGTERM first, SIGKILL this long after. */
 export const TERM_GRACE_MS = 2_000;
-/** How long KillShell waits for the exit before reporting (spec §4.3). */
+/** How long KillShell waits for the exit before reporting. */
 export const KILL_WAIT_MS = 5_000;
-/** ≤4 'change' events per second per run (spec §5.1). */
+/** ≤4 'change' events per second per run. */
 export const CHANGE_DEBOUNCE_MS = 250;
 /** How long a run may go before the model is told it is STILL running — once
  *  at each mark, as a plain notice at the next idle boundary (the same lane a
@@ -404,7 +404,7 @@ export class ShellRegistry extends EventEmitter {
     }
   }
 
-  /** Hand-off (spec §5.5): the same process bash.ts already spawned, adopted
+  /** Hand-off: the same process bash.ts already spawned, adopted
    *  in place. Never refused — a working build is not killed over a
    *  bookkeeping number (D5). */
   adopt(spec: ShellAdoptSpec): ShellRun {

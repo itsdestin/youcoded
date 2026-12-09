@@ -1,6 +1,5 @@
 // Shared XML 1.0 well-formedness guard for user/assistant-authored comment
-// text — used by xlsx-comments.ts and docx-comments.ts (and ported to
-// Android's DocxComments.kt). XML 1.0 forbids the control characters
+// text — used by xlsx-comments.ts and docx-comments.ts. XML 1.0 forbids the control characters
 // U+0000-U+0008, U+000B-U+000C, and U+000E-U+001F anywhere in a
 // well-formed document (tab U+0009, LF U+000A, CR U+000D are the only C0
 // codepoints allowed) — EVEN as a numeric character reference, so escaping
@@ -23,12 +22,8 @@
 // per-format policy choice, so the two independently-maintained write
 // modules (kept independent everywhere else — see write-pipeline.ts's own
 // header for why) must not be allowed to silently diverge on this one
-// shared fact. DocxComments.kt (Android's own Word writer) ports the same
-// character class as its own `stripIllegalXmlChars` — see that file's own
-// doc comment for why Kotlin's failure mode without this check is a crash
-// (an uncaught `TransformerException`), not silent corruption like
-// linkedom's. XlsxComments.kt (Android's Excel port) has no write path yet
-// (T19 unbuilt) — nothing to apply this to there until it does.
+// shared fact. Without this check linkedom silently writes a corrupt document.
+// Android runs this same code, so there is no second writer to keep in step.
 const ILLEGAL_XML_CHAR_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F]/g;
 
 /** Removes every XML 1.0-illegal control character from `text`, leaving tab

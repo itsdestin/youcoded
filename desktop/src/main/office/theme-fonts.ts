@@ -115,7 +115,7 @@ export function createThemeFonts(deps: {
   themeFontLinks: () => Promise<string[]>;
 }): ThemeFonts {
   const inflight = new Map<string, Promise<Bytes | null>>();
-  /** WHY an allow-list, not only a host check (fix round 1): any css2 query or gstatic path is
+  /** WHY an allow-list, not only a host check: any css2 query or gstatic path is
    *  a request main would make on the editor's behalf, and its text is a channel out — a
    *  compromised editor could spell a document into it. So main fetches only the stylesheet the
    *  current theme names, and only the font files that stylesheet itself referenced. */
@@ -125,7 +125,7 @@ export function createThemeFonts(deps: {
     path.join(deps.cacheDir, createHash('sha256').update(u).digest('hex') + ext);
 
   async function download(u: string, max: number): Promise<Bytes | null> {
-    // WHY stream with a running count (fix round 1): content-length can be absent or wrong, and
+    // WHY stream with a running count: content-length can be absent or wrong, and
     // reading the whole body first would already have taken the bytes the cap is meant to refuse.
     const abort = new AbortController();
     try {

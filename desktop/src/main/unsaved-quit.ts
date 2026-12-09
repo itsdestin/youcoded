@@ -8,9 +8,9 @@
 // stopped; and a parked draft has no editor to veto anything. So each window tells main the names
 // of its unsaved files whenever they change, and the quit gate refuses to begin while any has one.
 //
-// WHY no Office save handshake any more (finish plan Task 8): main used to ask every window to save
+// WHY no Office save handshake any more: main used to ask every window to save
 // its Office documents before a close or quit, wait for the answer, and hold the close with a
-// second prompt when a save failed (office-flush.ts). Every edit now also reaches the document's
+// second prompt when a save failed (the old office-flush module, since deleted). Every edit now also reaches the document's
 // recovery journal as it is made (office/office-recovery.ts), so a window that closes, crashes or
 // hangs before its next save loses nothing — the next open of the file offers the edits back. An
 // unsaved Office document still counts here, so a normal quit asks first, like any unsaved file.
@@ -57,7 +57,7 @@ export function watchUnsavedEdits(ipc: UnsavedIpc = officeIpc): void {
     watchedSenders.add(id);
     s.once?.('destroyed', () => { unsaved.delete(id); watchedSenders.delete(id); });
     s.on?.('did-start-navigation', (d) => { if (d?.isMainFrame && !d.isSameDocument) unsaved.delete(id); });
-    // A crashed page has lost its editor (and its edits) already: it cannot hold a quit (fix round 10).
+    // A crashed page has lost its editor (and its edits) already: it cannot hold a quit.
     s.on?.('render-process-gone', () => { unsaved.delete(id); });
   });
 }
@@ -67,8 +67,8 @@ export function watchUnsavedEdits(ipc: UnsavedIpc = officeIpc): void {
  * its list, where the person can save each one, or discard them all and go on (office:proceed →
  * `act`). Returns whether it refused. The quit gate (before teardown), a quit repeated after
  * teardown, and the quit watchdog all ask this; `afterTeardown`/`restartDropped` make the prompt
- * say the chats have stopped and that a restart became a quit (fix round 11).
- * WHY a hung window is skipped (fix round 10): it can neither save nor answer, so it could only
+ * say the chats have stopped and that a restart became a quit.
+ * WHY a hung window is skipped: it can neither save nor answer, so it could only
  * block the quit forever — after teardown the quit watchdog lets a hung window go.
  */
 export function refuseQuitForUnsaved(
@@ -92,7 +92,7 @@ export function refuseCloseForUnsaved(
   opts: { ipc?: UnsavedIpc; hung?: (w: PromptWindow) => boolean } = {},
 ): boolean {
   if (win.isDestroyed() || !unsaved.has(win.webContents.id)) return false;
-  // A hung window is not asked (fix round 12): it could not show the list, and a refusal would only
+  // A hung window is not asked: it could not show the list, and a refusal would only
   // hold its close — the close gate's "not responding, close it anyway?" question must be reachable.
   if ((opts.hung ?? ((w: PromptWindow) => isUnresponsive(w as unknown as BrowserWindow)))(win)) return false;
   return refuseIn(win, 'close', () => { if (!win.isDestroyed()) win.close(); }, { ipc: opts.ipc });
@@ -104,7 +104,7 @@ const proceedListening = new WeakSet<object>();
 function listenForProceed(ipc: UnsavedIpc): void {
   if (proceedListening.has(ipc)) return;
   proceedListening.add(ipc);
-  // The prompt was dismissed: its held quit/close must not fire on a later proceed (fix round 12).
+  // The prompt was dismissed: its held quit/close must not fire on a later proceed.
   ipc.on(OFFICE_DISMISS, (e: unknown) => {
     const id = (e as { sender?: { id?: unknown } } | null)?.sender?.id;
     if (typeof id === 'number') held.delete(id);

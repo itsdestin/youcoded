@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 //
 // Settings → Buddy floater, in each of the four states the desktop can report
-// (docs/active/design/2026-09-04-linux-buddy-helper/ §4's table).
+// (docs/archive/design/2026-09-04-linux-buddy-helper/ §4's table).
 //
 // WHAT THIS FILE IS REALLY GUARDING. The buddy works today on Windows, macOS,
 // Linux X11, and on Wayland sessions whose windows are really XWayland ones. For

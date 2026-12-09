@@ -14,7 +14,7 @@
 //   - one OPT-OUT notice when the switch is turned off, then nothing again.
 //
 // Privacy: the raw machine_id never leaves the device. See the design
-// spec at docs/superpowers/specs/2026-05-01-device-id-analytics-design.md
+// spec at docs/archive/specs/2026-05-01-device-id-analytics-design.md
 // for the threat model.
 import { app } from "electron";
 import * as fs from "node:fs";
@@ -26,7 +26,7 @@ import { ANALYTICS_SALT } from "./analytics-salt";
 import { OFFICIAL_BUILD } from "./official-build";
 import { log } from "./logger";
 
-// WHY: Moved to its own domain so Cloudflare's cache and rate limiter apply; the old workers.dev address still answers for older app versions.
+// WHY own domain, not workers.dev: see renderer/state/marketplace-api-client.ts.
 const API_BASE = "https://api.youcoded.ai";
 const ANALYTICS_FILE = path.join(os.homedir(), ".claude", "youcoded-analytics.json");
 // WHY a separate marker file, not a setting: scripts (the dev workspace's setup,

@@ -1,4 +1,4 @@
-// Ollama / LM Studio detectors (spec §4.5): probe the default localhost ports;
+// Ollama / LM Studio detectors: probe the default localhost ports;
 // a hit becomes a one-click "add as endpoint" that creates a plain
 // openai-compatible provider entry via the EXISTING provider:upsert IPC.
 // Never required, never auto-added (ADR 007) — this module only DETECTS.

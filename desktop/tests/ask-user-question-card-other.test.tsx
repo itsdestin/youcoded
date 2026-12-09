@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /**
- * Ledger G-2 (docs/active/investigations/2026-08-26-native-tools-vs-other-harnesses.md):
+ * Ledger G-2 (docs/archive/investigations/2026-08-26-native-tools-vs-other-harnesses.md):
  * the AskUserQuestion card offers an "Other" row and a text box per question.
  *   - Other picked → the box is the answer ("Explain…"), required for Submit,
  *     and its text is sent IN PLACE of a label.

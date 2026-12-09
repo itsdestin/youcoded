@@ -1,5 +1,5 @@
 // Word (.docx) comment READING — T10 of the doc-comments build
-// (docs/active/specs/2026-09-26-doc-comments-build-design.md §3.2, §8 T10).
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §3.2, §8 T10).
 // Parses word/comments.xml + word/commentsExtended.xml (Word 2013+'s
 // resolve/reply-thread part) into PersistedComment-shaped records, run in
 // the Electron MAIN process — not the renderer, and not through mammoth.
@@ -493,7 +493,7 @@ export async function readDocxComments(bytes: Uint8Array | Buffer, path: string)
 
 // =============================================================================
 // Word (.docx) comment WRITING — T11 of the doc-comments build
-// (docs/active/specs/2026-09-26-doc-comments-build-design.md §3.3, §8 T11).
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §3.3, §8 T11).
 // add / reply / resolve / reopen / move, all in the SAME module as the reader
 // above (§3.3: "Same module, mirrored write functions, applied to the loaded
 // JSZip archive in memory") and run in the same Electron MAIN process for the

@@ -194,7 +194,7 @@ export const buddyChannels: MainChannelDef[] = [
   // toggle, whose Settings row went 2026-09-04; the three-window buddy is pinned by the KWin helper, not a saved preference.
   defineChannel({ name: IPC.BUDDY_GET_STATUS, kind: 'handle', desktopOnly: true, handler: () => manager().getStatus() }),
   // Restore + focus the main window, then ask it to switch to the buddy's viewed session so the user lands in the same
-  // conversation (spec §4.2).
+  // conversation.
   defineChannel({
     name: IPC.BUDDY_OPEN_MAIN, kind: 'handle', desktopOnly: true,
     handler: (request) => {

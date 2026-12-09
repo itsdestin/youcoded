@@ -11,8 +11,8 @@
 // synchronous try/catch around spawn itself.
 //
 // The QUERY IS LITERAL TEXT (-F), case-insensitive: this is a user typing
-// words they remember into a search box, not a regex surface. Desktop-only —
-// Android has no ripgrep binary (D2), the Kotlin side is a stub.
+// words they remember into a search box, not a regex surface. It needs a
+// ripgrep binary (the phone's bundled runtime ships one in app/runtime/pins.env).
 import { spawn } from 'child_process';
 import { SENSITIVE_SEGMENTS, SENSITIVE_BASENAMES, SENSITIVE_SUBPATHS } from '../../shared/artifacts/editable-path-policy';
 import { resolveRgPath } from '../harness/tools/grep';
