@@ -1,0 +1,18 @@
+{"physicalMemoryMB":7655,"ios":"27.2.1","labStarted":"2026-12-09T08:41:56Z"}
+{"loading":true,"stage":4}
+{"stage":4,"started":true,"cores":4,"isolated":true}
+{"stage":4,"support":true,"problems":[],"isolated":true}
+{"stage":4,"kernelCreatedS":0.1}
+{"stage":4,"label":"uname","s":0.2,"exit":0,"out":"Linux unkernel 7.3.8+ #a9be400c86b1 Sun Dec  6 00:19:17 UTC 2026 aarch64 Linux\n","err":"","relayErrors":0}
+{"stage":4,"label":"sum 1..1000000","s":4.4,"exit":0,"out":"500000500000\n","err":"","relayErrors":0}
+{"stage":4,"label":"memory at start","s":0,"exit":0,"out":"8 used, 2 shared, 4 cache, 1231 available\n","err":"","relayErrors":0}
+{"stage":4,"label":"internet","s":0.6,"exit":0,"out":"wget exit 1\n","err":"wget: server returned error: HTTP/1.1 404 Not Found\n","relayErrors":0}
+{"stage":4,"aliveS":20}
+{"stage":4,"label":"install claude","s":15,"exit":0,"out":"2.1.340 (Claude Code)\n","err":"claude: sudo apk add zstd\nclaude: installing claude 2.1.340 (https://downloads.claude.ai/claude-code-releases/2.1.340/linux-arm64-musl/claude.zst)\nclaude: installed /home/user/.local/bin/claude\n","relayErrors":0}
+{"stage":4,"label":"memory after install","s":0,"exit":0,"out":"8 used, 305 shared, 319 cache, 922 available\n","err":"","relayErrors":0}
+{"stage":4,"label":"claude -p hi","s":3.7,"exit":1,"out":"Not logged in · Please run /login\n","err":"","relayErrors":0}
+{"stage":4,"label":"claude -p hi again","s":3.1,"exit":1,"out":"Not logged in · Please run /login\n","err":"","relayErrors":3}
+{"stage":4,"label":"memory at end","s":0,"exit":0,"out":"8 used, 305 shared, 319 cache, 922 available\n","err":"","relayErrors":3}
+{"stage":4,"totalS":27.1,"done":true}
+{"relayMBIn":112,"relayMBOut":0,"relayConnections":10}
+{"labFinished":"2026-12-09T08:42:24Z"}

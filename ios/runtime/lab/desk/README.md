@@ -36,7 +36,18 @@ JSPI is there, the app-served page is cross-origin isolated and shared memory wo
 Speed and the memory ceiling are unchanged (the page is ended at about 1.9 GB plain, 2.0 GB shared). Still no 64-bit
 memory.
 
+## The box on the phone (2026-12-09, build 16, `iphone15promax-ios27.2.1-box.jsonl`)
+
+It works. In a hidden page of the app, with the app carrying its internet: Linux up in 0.1 s; Claude Code 2.1.340
+downloaded and installed in 15 s (112 MB over Wi-Fi); `claude -p hi` up to "Not logged in" in 3.7 s, then 3.1 s
+(faster than this laptop under Node); the whole run 27 s; the page was not ended by iOS. Guest memory after install:
+8 MB used, 305 MB held by Claude Code's files (they live in memory until the box has a disk). Three relay
+connections closed with an error during the second start: not looked into yet.
+
+Freezing a box with Claude Code installed (under Node, `t3`): 0.3 s to save, 0.5 s to reopen, 349 MB saved (mostly
+those in-memory files).
+
 ## Not measured yet
 
 A signed-in Claude Code answering (needs Destin's go-ahead), working sessions side by side, saving and reopening a
-running box, the box's disk in OPFS, sharing the phone's Documents folder, the box itself on the phone (build 16 asks).
+running box, the box's disk in OPFS, sharing the phone's Documents folder, a lasting disk on the phone.
