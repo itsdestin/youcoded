@@ -123,7 +123,7 @@ export class ClaudeQueue {
       await this.commit(r, null); return r.queueId;
     });
   }
-  async enqueue(id: string, input: QueuePayload, prepare?: (payload: QueuePayload) => Promise<string[]>, immediate = false): Promise<QueueEnqueueResult> {
+  async enqueue(id: string, input: QueuePayload, prepare?: (payload: QueuePayload) => Promise<string[]>, immediate = false, holdPaused = false): Promise<QueueEnqueueResult> {
     // Copy at call time: renderer/caller mutation while IO is queued cannot change accepted bytes.
     const p = validateQueuePayload(input);
     return this.transition(id, async r => {
@@ -145,7 +145,8 @@ export class ClaudeQueue {
       // New deliberate messages after resolution have independent eligibility, in FIFO order;
       // never promote a burst in LIFO order or auto-flush the old paused waiting items.
       if (!r.quarantines.length && !r.items.some(i => i.status === 'uncertain' && !i.attempt?.receipt) && !this.hasPendingClear(r)) {
-        if (r.paused) item.pauseBypass = true;
+        // WHY holdPaused: typed after a /clear that could not be confirmed, so it waits (Paused) for the person to decide.
+        if (r.paused && !holdPaused) item.pauseBypass = true;
         if (immediate && !r.items.some(i => !r.paused || i.pauseBypass)) item.immediate = true;
         if (!r.items.length && immediate) { r.paused = false; delete r.pauseCause; }
       }
