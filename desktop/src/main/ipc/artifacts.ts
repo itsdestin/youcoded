@@ -246,6 +246,15 @@ export const artifactsChannels: MainChannelDef[] = [
           watchedSenders.delete(sender.id);
           dropSubscriber(sender.id);
         });
+        // WHY: a reload or crash recovery keeps the same window id and never fires 'destroyed', yet the old
+        // page's watch counts die with it. Without releasing them here, the new page's counts stack on top
+        // and the folder watcher never reaches zero, so it is never closed. (The new page re-subscribes after
+        // the navigation starts, so releasing now is safe.)
+        const releaseOldPage = () => dropSubscriber(sender.id);
+        sender.on?.('did-start-navigation', (details: { isMainFrame?: boolean; isSameDocument?: boolean }) => {
+          if (details?.isMainFrame && !details.isSameDocument) releaseOldPage();
+        });
+        sender.on?.('render-process-gone', releaseOldPage);
       }
       return watchProject(projectRoot, sender.id);
     },
