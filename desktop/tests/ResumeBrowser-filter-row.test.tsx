@@ -125,6 +125,35 @@ describe('desktop width', () => {
     document.body.removeEventListener('click', behind);
   });
 
+  it('a slow press does not let its release click through, and a press with no release does not eat the next click', async () => {
+    render(<ResumeBrowser open onClose={() => {}} onResume={() => {}} />);
+    await screen.findByText('Alpha');
+    const behind = vi.fn();
+    document.body.addEventListener('click', behind);
+    // WHY: slow press (held past the old 1s timer) must still be swallowed.
+    try {
+      fireEvent.click(chip('Tags'));
+      expect((await screen.findAllByRole('option')).length).toBe(2);
+      fireEvent.mouseDown(document.body);
+      // settle: hold past the old 1s timer before releasing, then assert the click is still swallowed
+      await new Promise((r) => setTimeout(r, 1100));
+      fireEvent.mouseUp(document.body);
+      fireEvent.click(document.body);
+      expect(behind).not.toHaveBeenCalled();
+      // WHY: scroll-bar press: mousedown but the mouseup never arrives. The
+      // next press proves it is over, so that press's click goes through.
+      fireEvent.click(chip('Tags'));
+      expect((await screen.findAllByRole('option')).length).toBe(2);
+      fireEvent.mouseDown(document.body);
+      fireEvent.mouseDown(document.body);
+      fireEvent.mouseUp(document.body);
+      fireEvent.click(document.body);
+      expect(behind).toHaveBeenCalledTimes(1);
+    } finally {
+      document.body.removeEventListener('click', behind);
+    }
+  });
+
   it('one pick names the chip; two show a count', async () => {
     render(<ResumeBrowser open onClose={() => {}} onResume={() => {}} />);
     await screen.findByText('Alpha');
