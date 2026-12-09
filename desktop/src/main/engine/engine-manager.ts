@@ -2053,6 +2053,20 @@ export class EngineManager extends EventEmitter {
    *  load a whole model". Writing the CURRENT backend down BEFORE the download
    *  closes all three at once. */
   async setBackend(backend: EngineBackend): Promise<void> {
+    // WHY: install() and the launch auto-update already refuse to overlap; a
+    // backend switch did not, so a second window, a phone, or auto-update could
+    // start a download into the same scratch files and ruin both installs. The
+    // flag is taken before any await so two near-simultaneous calls cannot both pass.
+    if (this.installing) throw new Error('An engine install is already running.');
+    this.installing = true;
+    try {
+      await this.setBackendUnguarded(backend);
+    } finally {
+      this.installing = false;
+    }
+  }
+
+  private async setBackendUnguarded(backend: EngineBackend): Promise<void> {
     const asset = pickAsset(process.platform, process.arch, backend);
     if (!asset) {
       throw new Error(`That backend is not available for this platform (${process.platform}/${process.arch}).`);
