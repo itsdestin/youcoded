@@ -499,7 +499,7 @@ export class MeshService {
     this.#stopped = true;
     await this.shutdownLive();
     this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
-    this.#watching = null; this.#unsubPublish = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#confirmed = null; this.#hostChange = null; this.#files = null; this.#mover = null; this.#handOver = null; this.#initiated.clear(); this.#providerNoted.clear(); this.#sharedFolders.clear();
+    this.#watching = null; this.#unsubPublish = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#confirmed = null; this.#hostChange = null; this.#files = null; this.#mover = null; this.#handOver = null; this.#initiated.clear(); this.#metaRev.clear(); this.#providerNoted.clear(); this.#sharedFolders.clear();
     this.#hostMeeting = null; this.#joinMeeting = null;
     this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear();
     this.#settled.clear(); this.#waiters.clear(); this.#queueingEntry = 0; this.#draining = false; this.#drainAgain = false; this.#retryAttempt = 0; this.#rosterGaps = 0;
@@ -935,7 +935,7 @@ export class MeshService {
     this.#hostEntries.set(chat, mine);
     // this device stopped being the chat's host: the devices watching it are told ("not hosted") and drop it
     if (host && host !== toHex(this.id.deviceId)) this.bg('forget a hand-over the log now shows', this.#handOver?.forgetHanded(chat) ?? Promise.resolve());
-    if (before && !mine) { const v = this.#feed?.versionOf(chat); if (v) this.#watching?.router.chatMoved(v); if (host) this.bg('end the session of a chat that moved to another device', this.#handOver?.learned(chat, host) ?? Promise.resolve()); }
+    if (before && !mine) { const v = this.#feed?.versionOf(chat); if (v) { this.#watching?.router.chatMoved(v); this.#metaRev.delete(v); /* WHY: the counter only means something while this device runs the chat; a moved chat's would stay for ever */ } if (host) this.bg('end the session of a chat that moved to another device', this.#handOver?.learned(chat, host) ?? Promise.resolve()); }
   }
   private async loadSettings(): Promise<void> {
     const raw = await readFileIfExists(path.join(this.dir, 'mesh-settings.json'));

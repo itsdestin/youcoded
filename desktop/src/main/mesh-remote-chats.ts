@@ -489,7 +489,10 @@ if (r.state === 'sent') {
     if (!s || typeof s !== 'object' || Array.isArray(s)) return;
     // WHY: the device running the chat bumps `metaRev` when its pin / complete / tags / note change; the window's Session details reads them again (it listens for this same event a local change sends).
     const was = e.status?.metaRev; const now = (s as Record<string, unknown>).metaRev;
-    e.status = s as Record<string, unknown>;
+    // WHY a push that carries ONLY the change counter is merged into what is already shown: the device running the chat sends it when a pin / tag changes before it has any numbers of its own, and replacing the
+    // status wholesale would blank the context %, branch and usage until the next full push. A full push still replaces everything (a number that went away must go away).
+    const incoming = s as Record<string, unknown>;
+    e.status = Object.keys(incoming).every((k) => k === 'metaRev') ? { ...(e.status ?? {}), ...incoming } : incoming;
     if (typeof now === 'number' && was !== undefined && was !== now) for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_META_CHANGED, [e.sessionId, {}]);
     this.sendState(e);
   }

@@ -103,6 +103,16 @@ describe('on the watching device', () => {
     router.pushStatus(V, { metaRev: 1, contextPercent: 2 }); await settle();
     expect(hits()).toBe(1);
   });
+  it('a pin / tag change that arrives before any numbers keeps the context %, branch and usage already shown', async () => {
+    const x = await world();
+    const router = x.w.devs.host.watching.router;
+    router.pushStatus(V, { metaRev: 0, contextPercent: 41, gitBranch: 'main' });
+    await vi.waitFor(() => expect(x.rc.stateOf(HOST_SESSION)?.status).toMatchObject({ contextPercent: 41 }));
+    await x.w.clock.advance(5000);
+    router.pushStatus(V, { metaRev: 1 });   // the counter alone, as a pin / tag change sends it
+    await vi.waitFor(() => expect(x.rc.stateOf(HOST_SESSION)?.status).toMatchObject({ metaRev: 1 }));
+    expect(x.rc.stateOf(HOST_SESSION)?.status).toMatchObject({ contextPercent: 41, gitBranch: 'main', metaRev: 1 });
+  });
   it('a refusal or silence is an error the screen shows, never a quiet success; still nothing written here', async () => {
     const x = await world();
     x.rc.hostCall = async () => ({ ok: false, reason: 'host-offline' });
