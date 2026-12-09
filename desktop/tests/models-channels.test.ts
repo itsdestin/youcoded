@@ -10,7 +10,7 @@ import { bindSessionOps } from '../src/main/ipc/session';
 
 const FAMILY = /^(models|engine|provider|search|chatgpt|openrouter|claude-code|endpoints):/;
 // Pushes are never entries.
-const PUSHES = new Set<string>([IPC.ENGINE_INSTALL_PROGRESS, IPC.ENGINE_STATUS_CHANGED, IPC.ENGINE_MODELS_CHANGED, IPC.MODELS_DOWNLOAD_PROGRESS]);
+const PUSHES = new Set<string>([IPC.ENGINE_INSTALL_PROGRESS, IPC.ENGINE_STATUS_CHANGED, IPC.ENGINE_MODELS_CHANGED, IPC.MODELS_DOWNLOAD_PROGRESS, IPC.CLAUDE_CODE_INSTALL_PROGRESS]);
 const desktopCtx = (runtime: any, extra: any = {}): any => ({ door: 'desktop', runtime, broadcast: () => {}, windowId: 1, ...extra });
 const phoneCtx = (runtime: any, extra: any = {}): any => ({ door: 'remote', runtime, broadcast: () => {}, clientId: 'phone-a', ...extra });
 const call = (name: string, payload: unknown, ctx: any) => findChannel(name)!.handler(payload, ctx);

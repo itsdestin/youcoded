@@ -22,6 +22,7 @@ import { AttachIcon, CompassIcon } from './Icons';
 import { VoiceButton, VoiceListeningStrip, VoiceMeter, VoiceStyleContext } from './VoiceButton';
 import { LocalModelDownloadStrip } from './LocalModelDownloadStrip';
 import { NativeStartupNotice } from './NativeStartupNotice';
+import { ClaudeInstallNotice } from './ClaudeInstall';
 import { ChatNoticeStrip } from './ChatNoticeStrip';
 import { chatNoticeUserActed, clearChatNotice } from '../state/chat-notice-store';
 import { ConnectionStrip, type ConnectionStripProps } from './ConnectionStrip';
@@ -1156,6 +1157,8 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       {/* A model chosen at setup that is still downloading (first-run local
           models, Q-4/Q-7): the same thin band, above the box. */}
       <NativeStartupNotice sessionId={sessionId} enabled={provider === 'native'} />
+      {/* Install on Start (2026-12-09): the "New session" tab waiting for Claude Code shows its download here, in the same slot. Renders nothing for any other chat. */}
+      <ClaudeInstallNotice sessionId={sessionId} />
       {/* This chat's own notice (held-back send, can't do that here, a command that failed): chat-notice-store.ts. */}
       <ChatNoticeStrip sessionId={sessionId} chatVisible={view !== 'terminal'} />
       {!minimal && <LocalModelDownloadStrip sessionId={sessionId} />}

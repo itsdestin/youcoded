@@ -203,8 +203,16 @@ export const CHAT: readonly ScreenEntry[] = [
   // Install on Start (design deck 2026-12-03, D-3): a Claude Code model chosen on a computer without Claude Code.
   // Start installs it first, and the wait (or the failure) takes the whole form's place.
   { name: 'welcome#installing-claude-code', tags: ['view'], scenario: 'empty', mark: 'welcome', params: { claudeCode: 'not-installed', ccInstall: 'wait' }, open: ['Start session'] },
+  { name: 'welcome#installing-claude-code-unknown-total', tags: ['view'], scenario: 'empty', mark: 'welcome', params: { claudeCode: 'not-installed', ccInstall: 'wait-unknown' }, open: ['Start session'] },
   { name: 'welcome#install-claude-code-failed', tags: ['view'], scenario: 'empty', mark: 'welcome', params: { claudeCode: 'not-installed', ccInstall: 'fail' }, open: ['Start session'] },
   { name: 'welcome#installing-claude-code-phone', tags: ['view', 'narrow'], scenario: 'empty', mark: 'welcome', viewport: { width: 390, height: 844 }, params: { claudeCode: 'not-installed', ccInstall: 'wait' }, open: ['Start session'] },
+  { name: 'welcome#install-claude-code-failed-phone', tags: ['view', 'narrow'], scenario: 'empty', mark: 'welcome', viewport: { width: 390, height: 844 }, params: { claudeCode: 'not-installed', ccInstall: 'fail' }, open: ['Start session'] },
+  // Install on Start with a chat already open: Start adds a "New session" tab that looks like an ordinary empty chat, with the download
+  // band above the message box; a failure keeps the tab and shows the notice in its pane. (`installTab=1` presses Start for the screen.)
+  { ...chat('chat#installing-claude-code-tab', 'view'), session: 'wb-1', params: { claudeCode: 'not-installed', ccInstall: 'wait', installTab: '1' } },
+  { ...chat('chat#installing-claude-code-tab-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { claudeCode: 'not-installed', ccInstall: 'wait', installTab: '1', platform: 'android' } },
+  { ...chat('chat#install-claude-code-tab-failed', 'view'), session: 'wb-1', params: { claudeCode: 'not-installed', ccInstall: 'fail', installTab: '1' } },
+  { ...chat('chat#install-claude-code-tab-failed-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { claudeCode: 'not-installed', ccInstall: 'fail', installTab: '1', platform: 'android' } },
   { name: 'welcome/new-session', tags: ['view'], scenario: 'empty', sameAs: { name: 'welcome', why: 'a first-ever launch opens the form already' } },
   { name: 'projects', tags: ['view', 'projects'] },
   { name: 'marketplace', tags: ['view', 'marketplace'] },

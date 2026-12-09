@@ -580,6 +580,9 @@ export const IPC = {
   // Install Claude Code on demand (first-run local models, F-5): setup no longer
   // installs it for everyone, so Settings offers it. Desktop and remote desktop only.
   CLAUDE_CODE_INSTALL: 'claude-code:install',
+  // PUSH (no request): how far the Claude Code download above has got, so Install on Start can show "84 of 212 MB". Payload is a
+  // ClaudeInstallProgress (shared/claude-install-types.ts). Sent to every window and phone by the install's own handler.
+  CLAUDE_CODE_INSTALL_PROGRESS: 'claude-code:install-progress',
   // Sign in to Claude Code again (card #236): opens the browser through `claude auth login`
   // and answers true once it is open (a THROWN sentence when no link appeared); cancel stops it.
   // The end of the sign-in is read from CLAUDE_CODE_STATUS, like the other providers.

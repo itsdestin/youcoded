@@ -1429,6 +1429,8 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // finishes after 2.5 s, like the ChatGPT and OpenRouter fakes above.
   const signInPin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('signIn') : null;
   let claudeSignInTimer: ReturnType<typeof setTimeout> | null = null;
+  const installListeners = new Set<(p: any) => void>();
+  let lastInstallFrame: any = null;
   const claudeCode = { status: async () => claudeCodeStatus,
     // Card #236 (MOCK_ONLY): the first-launch browser sign-in, offered again from the chat and Settings.
     signIn: async () => {
@@ -1443,13 +1445,28 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // what a real install leaves behind before the Claude sign-in.
     // `?ccInstall=wait` never finishes and `?ccInstall=fail` is refused: the two states of Install on Start
     // (design deck 2026-12-03, D-3) that no real photo run could reach. The reply has the real channel's shape.
+    // Redesign 2026-12-09: the wait states report progress frozen at 84 of 212 MB so pictures are deterministic.
+    // `?ccInstall=wait` = known total, `wait-unknown` = MB received but no total (the sweeping bar), `wait-blind` = nothing seen yet.
     install: async () => {
       const pin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('ccInstall') : null;
-      if (pin === 'wait') await new Promise(() => {});
+      if (pin === 'wait' || pin === 'wait-unknown' || pin === 'wait-blind') {
+        const frame = pin === 'wait' ? { running: true, receivedBytes: 84_000_000, totalBytes: 212_000_000 }
+          : pin === 'wait-unknown' ? { running: true, receivedBytes: 84_000_000, totalBytes: null }
+          : { running: true, receivedBytes: null, totalBytes: null };
+        lastInstallFrame = frame;
+        for (const l of installListeners) l(frame);
+        await new Promise(() => {});
+      }
       await new Promise((resolve) => setTimeout(resolve, pin === 'fail' ? 0 : 2500));
       if (pin === 'fail') return { success: false, error: 'The download did not finish. Check your internet connection.' };
       claudeCodeStatus = { state: 'signed-out' };
       return { success: true };
+    },
+    onInstallProgress: (cb: (p: any) => void) => {
+      installListeners.add(cb);
+      // A screen that mounts after the install began still sees where it stands (the real channel re-sends on every change).
+      if (lastInstallFrame) cb(lastInstallFrame);
+      return () => { installListeners.delete(cb); };
     },
   };
 

@@ -67,6 +67,8 @@ export type AppScreenSetters = {
   setResumeNotice: Setter<ScreenNoticeData | null>;
   setPendingTab: Setter<PendingTab | null>;
   setHandoffNote: Setter<{ tabId: string; text: string } | null>;
+  // Install on Start with a chat open: presses Start for a Claude Code session (the screen's `?installTab=1`), which adds the waiting tab.
+  startInstallTab: () => void;
 };
 
 export function useAppScreens(s: AppScreenSetters): void {
@@ -82,7 +84,11 @@ export function useAppScreens(s: AppScreenSetters): void {
   // Not a screen: the driver selects an entry's practice session through this first.
   useScreenOpen('_select-session', (id) => { if (id) s.selectSession(id); });
   // The chat itself: nothing to open, it is where the app starts.
-  useScreenOpen('chat', () => s.setActiveView('chat'));
+  useScreenOpen('chat', () => {
+    s.setActiveView('chat');
+    // WHY a switch, not a button click: the Start press lives inside a portal'd list; the screen only needs the press itself.
+    if (new URLSearchParams(location.search).get('installTab') === '1') s.startInstallTab();
+  });
   // The welcome screen shows when there is no session (its entry uses the `empty` scenario).
   useScreenOpen('welcome', () => {});
   useScreenOpen('welcome/new-session', s.openWelcomeForm);

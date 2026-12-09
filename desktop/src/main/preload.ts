@@ -356,6 +356,7 @@ const IPC = {
   OPENROUTER_CANCEL_SIGN_IN: 'openrouter:cancel-sign-in',
   CLAUDE_CODE_STATUS: 'claude-code:status',
   CLAUDE_CODE_INSTALL: 'claude-code:install',
+  CLAUDE_CODE_INSTALL_PROGRESS: 'claude-code:install-progress',
   CLAUDE_CODE_SIGN_IN: 'claude-code:sign-in',
   CLAUDE_CODE_CANCEL_SIGN_IN: 'claude-code:cancel-sign-in',
   NETWORK_CHECK: 'network:check',
@@ -2256,6 +2257,12 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.CLAUDE_CODE_STATUS, opts),
     // First-run local models (F-5): the Settings card's Install Claude Code.
     install: (): Promise<{ success: boolean; error?: string }> => ipcRenderer.invoke(IPC.CLAUDE_CODE_INSTALL),
+    // How far the install's download has got (shared/claude-install-types.ts). Pushed to every window while an install runs.
+    onInstallProgress: (cb: (p: import('../shared/claude-install-types').ClaudeInstallProgress) => void) => {
+      const listener = (_e: unknown, p: import('../shared/claude-install-types').ClaudeInstallProgress) => cb(p);
+      ipcRenderer.on(IPC.CLAUDE_CODE_INSTALL_PROGRESS, listener);
+      return () => ipcRenderer.removeListener(IPC.CLAUDE_CODE_INSTALL_PROGRESS, listener);
+    },
     // Card #236: sign in again. signIn() can THROW a sentence written for the screen, so it
     // goes through unwrapInvokeError like the other providers' sign-ins.
     signIn: (): Promise<boolean> => unwrapInvokeError(ipcRenderer.invoke(IPC.CLAUDE_CODE_SIGN_IN)),

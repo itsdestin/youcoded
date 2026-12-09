@@ -1306,6 +1306,10 @@ function routePush(type: string, payload: any): void {
     case 'engine:install-progress':
       dispatchEvent('engine:install-progress', payload);
       break;
+    case 'claude-code:install-progress':
+      // The computer's Claude Code download, so a phone that pressed Start sees it move (Install on Start).
+      dispatchEvent('claude-code:install-progress', payload);
+      break;
     case 'engine:status-changed':
       dispatchEvent('engine:status-changed', payload);
       break;
@@ -3559,6 +3563,11 @@ export function installShim(): void {
       // for a phone too. A failure or refusal answers {ok:false}, which REJECT_ON_NOT_OK turns
       // into an error the Settings card shows.
       install: () => invoke('claude-code:install'),
+      onInstallProgress: (cb: (p: unknown) => void) => {
+        const handler: Callback = (payload: any) => cb(payload);
+        addListener('claude-code:install-progress', handler);
+        return () => removeListener('claude-code:install-progress', handler);
+      },
       // Card #236: refused over remote access (a visiting phone answers false; the card tells
       // people to sign in from the host computer). Invokes exist for parity.
       signIn: () => invoke('claude-code:sign-in'),

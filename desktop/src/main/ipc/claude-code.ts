@@ -8,6 +8,7 @@
 import { IPC } from '../../shared/backend-contract';
 import { installClaude, nodeRefusal } from '../prerequisite-installer';
 import { claudeSignIn } from '../claude-sign-in';
+import { watchClaudeInstall } from '../claude-install-watcher';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
 export const claudeCodeChannels: MainChannelDef[] = [
@@ -27,9 +28,16 @@ export const claudeCodeChannels: MainChannelDef[] = [
       // without it. Both doors, as before (the computer's handler and the phone's case each had this).
       const refusal = await nodeRefusal('to install Claude Code');
       if (refusal) return { success: false, error: refusal };
-      const result = await installClaude();
-      ctx.runtime?.claudeAccount?.invalidate();
-      return result;
+      // WHY the watcher (Install on Start redesign): the installer says nothing while it downloads, so the file it grows is read
+      // and pushed to every window and phone as "84 of 212 MB". It only reports; any failure inside it is swallowed, and it is
+      // always stopped (which sends the closing frame) however the install ends.
+      let stopWatch: (() => void) | null = null;
+      try { stopWatch = watchClaudeInstall({ emit: (p) => ctx.broadcast(IPC.CLAUDE_CODE_INSTALL_PROGRESS, p) }); } catch { /* benign: progress is optional; the install runs without it */ }
+      try {
+        const result = await installClaude();
+        ctx.runtime?.claudeAccount?.invalidate();
+        return result;
+      } finally { try { stopWatch?.(); } catch { /* benign: stopping the watcher is best effort */ } }
     },
   }),
   // Sign in again (card #236). Reuses first launch's `claude auth login` (claude-sign-in.ts). `desktopOnly`: a VISITING

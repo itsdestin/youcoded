@@ -1935,6 +1935,24 @@ describe('claude-code:install channel parity', () => {
 
 });
 
+// Install on Start (redesign 2026-12-09): the Claude Code download's progress is a PUSH, so a phone sees the install the computer is running.
+describe('claude-code:install-progress push parity', () => {
+  const T = 'claude-code:install-progress';
+  const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
+  it('is named in the contract, listened for by preload, and relayed by the remote shim', () => {
+    expect(read('src', 'shared', 'backend-contract.ts')).toContain(`CLAUDE_CODE_INSTALL_PROGRESS: '${T}'`);
+    expect(read('src', 'main', 'preload.ts')).toContain('IPC.CLAUDE_CODE_INSTALL_PROGRESS');
+    const shim = read('src', 'renderer', 'remote-shim.ts');
+    expect(shim).toContain(`case '${T}'`);
+    expect(shim).toContain(`addListener('${T}'`);
+  });
+  it('the install handler sends it to every window and phone (ctx.broadcast) and always stops the watcher', () => {
+    const src = read('src', 'main', 'ipc', 'claude-code.ts');
+    expect(src).toContain('IPC.CLAUDE_CODE_INSTALL_PROGRESS');
+    expect(src).toMatch(/finally\s*\{[^}]*stopWatch/);
+  });
+});
+
 describe('first-run local channels', () => {
   const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
 
