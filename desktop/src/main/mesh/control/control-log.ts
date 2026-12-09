@@ -24,7 +24,7 @@ import { guard } from '../crypto/errors';
 import { encodeEntry, type SignedEntry } from '../crypto/roster';
 import type { DeviceIdentity } from '../crypto/identity';
 import type { ControlEntry } from '../store';
-import { FrameReject } from '../link';
+import { FrameReject, failureCode } from '../link';
 import { ControlRefused, makeEntry, openEntry, readStored, toStoreEntry, type NewEntry } from './entries';
 import { digestOf, fold, headsOf, type ChatControl, type ParsedEntry } from './fold';
 import { decide, type DecideRoster, type Decision, type DecisionTools } from './decide';
@@ -84,7 +84,8 @@ export class ControlLog {
 
   private serial<T>(fn: () => Promise<T>): Promise<T> {
     const run = this.#queue.then(fn, fn);
-    this.#queue = run.catch((e) => { this.#o.log?.('control-step-failed', { reason: e instanceof Error ? e.name : 'error' }); });
+    // WHY failureCode: the class name alone ("StoreError") hid which refusal it was (store-locked, closed, disk-full); the code names it, never entry content
+    this.#queue = run.catch((e) => { this.#o.log?.('control-step-failed', { reason: failureCode(e) }); });
     return run;
   }
 

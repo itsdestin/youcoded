@@ -6,6 +6,7 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cc } from '../../src/main/mesh/store/fixtures';
+import { StoreError } from '../../src/main/mesh/store/errors';
 import { serviceWorld } from './service-world';
 
 let W: ReturnType<typeof serviceWorld>;
@@ -24,6 +25,7 @@ async function copyOnB(dev: { svc: import('../../src/main/mesh/service').MeshSer
   const row = rows.find((r) => r.chatId === chatId);
   if (!row) return null;
   const v = row.versions[0];
+  if (!v) return null; // WHY: a chat B has heard of (a control entry) but holds no copy of yet lists no version
   if (v.lines === 0) return { bytes: Buffer.alloc(0), lines: 0, version: v.version };
   return { bytes: Buffer.concat(await dev.svc.chatLines(v.version, 0, v.lines)), lines: v.lines, version: v.version };
 }
@@ -118,4 +120,36 @@ describe('chats copy between two real services', () => {
     appendTo(file, exchange(n++)); await A.svc.chatFeedPoke();
     await W.until(async () => (await copyOnB(B))?.bytes.length === fs.readFileSync(file).length, 'B holds a fresh exchange', 2_000);
   }, 600_000);
+
+  // WHY (the 03:06 full-suite failure: B logged StoreError on its control and chat frames and then did not catch up): a frame whose handler hits a store error
+  // is retried a few times and then GIVEN UP (acknowledged, so the relay will not offer it again). That is only safe if the replicator later asks again. This
+  // injects the fault directly (B's frame handling throws StoreError for a stretch, then works) instead of hoping for a busy machine, and proves B still ends
+  // up holding exactly A's file: a store error at the wrong moment must never leave a chat permanently behind.
+  it('B\'s store failing for every frame for a while (frames given up), then working again: B still catches up to exactly A\'s file', async () => {
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); const B = await W.boot('B');
+    await A.svc.createSet();
+    await W.pair('A', 'B');
+    await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both devices know both devices', 60_000);
+
+    // B's handler fails for everything that is not the roster's own business, until `healed`
+    const svc = B.svc as unknown as { onFrame: (f: { group: string; header: { kind: string } }) => Promise<void> };
+    const real = svc.onFrame.bind(svc);
+    let healed = false; let failures = 0;
+    svc.onFrame = async (f) => {
+      if (!healed && (f.header.kind.startsWith('rep.') || f.group.startsWith('ctl.') || f.group.startsWith('chat.'))) { failures++; throw new StoreError('disk-full', 'injected'); }
+      return real(f);
+    };
+    const file = chatFile(A.claudeDir);
+    fs.writeFileSync(file, Buffer.concat([...exchange(1), ...exchange(2)]));
+    await A.svc.chatFeedPoke();
+    // long enough for every frame to burn all its tries and be given up
+    await W.elapse(120_000, 2_000);
+    expect(failures).toBeGreaterThan(3);
+    expect(W.logs.some((l) => l.startsWith('B handler-failed') && l.includes('"reason":"disk-full"'))).toBe(true); // the log names WHICH refusal it was
+    healed = true;
+    appendTo(file, exchange(3)); await A.svc.chatFeedPoke();
+    await W.until(async () => (await copyOnB(B))?.bytes.length === fs.readFileSync(file).length, 'B holds all of A\'s file after its store recovered', 300_000, 500);
+    expect((await copyOnB(B))!.bytes.equals(fs.readFileSync(file))).toBe(true);
+  }, 120_000);
 });
