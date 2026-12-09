@@ -1324,7 +1324,7 @@ export class EngineManager extends EventEmitter {
   /** Why a model failed to load, decided in ONE place (load-failure.ts) from the router's answer and the engine's
    *  own output. Returns null when the answer is not a load failure at all (some other server error).
    *  Also records it as the model's `lastLoadError` - so every send that fails shows up in model settings too. */
-  async explainLoadFailure(modelId: string, status: number, body: string): Promise<LoadFailure | null> {
+  async explainLoadFailure(modelId: string, status: number, body: string, at: number = ++this.noteSeq): Promise<LoadFailure | null> {
     const routerMessage = routerErrorText(status, body);
     if (!isRouterLoadFailure(routerMessage)) return null;
     // The engine writes the reason a moment BEFORE the router answers, but the pipe can lag: look twice.
@@ -1337,7 +1337,7 @@ export class EngineManager extends EventEmitter {
     // A model on a drive that is not there is a fact we know, not something to infer from the engine's words.
     const away = await this.driveAwayFor(modelId);
     if (away) failure = { kind: 'permanent', code: 'drive-away', plain: `${away} isn't connected. Plug it in to load this model.`, engineWords: failure.engineWords };
-    void this.noteLoadError(modelId, loadFailureText(failure));
+    void this.noteLoadError(modelId, loadFailureText(failure), at);
     return failure;
   }
 
@@ -1356,13 +1356,26 @@ export class EngineManager extends EventEmitter {
    *  it when the same model loads. Both of `lastLoadError`'s sources land here
    *  (design §C2). Writes NOTHING when the answer has not changed — this runs on
    *  every load, and rewriting config each time would churn a locked file. */
-  private async noteLoadError(modelId: string, message: string | null): Promise<void> {
-    let had: string | null;
-    try { had = this.modelSettings(modelId).lastLoadError ?? null; } catch { return; }
-    if (had === message) return;
-    try { await updateModelSettings(this.home, modelId, { lastLoadError: message }); } catch { return; }
-    this.emit('status-changed');
+  private async noteLoadError(modelId: string, message: string | null, at: number = ++this.noteSeq): Promise<void> {
+    // WHY in order, newest wins (2026-12-09, seen as a test failing on slow build machines): a failed load is noted after
+    // a short wait for the engine's own words, and twice. A reload that succeeded straight after cleared the note, then
+    // the late note of the OLD failure landed on top, and model settings kept showing an error for a model that had
+    // loaded. `at` is taken when the event happened, not when its note is finally written.
+    const run = async () => {
+      if ((this.noteApplied.get(modelId) ?? 0) > at) return;
+      this.noteApplied.set(modelId, at);
+      let had: string | null;
+      try { had = this.modelSettings(modelId).lastLoadError ?? null; } catch { return; }
+      if (had === message) return;
+      try { await updateModelSettings(this.home, modelId, { lastLoadError: message }); } catch { return; }
+      this.emit('status-changed');
+    };
+    this.noteChain = this.noteChain.then(run, run);
+    return this.noteChain;
   }
+  private noteSeq = 0;
+  private noteApplied = new Map<string, number>();
+  private noteChain: Promise<void> = Promise.resolve();
 
   /** Install the pinned engine for this machine. Vulkan-first on win/linux
    *  with an automatic CPU fallback when the Vulkan build won't BOOT (spec
@@ -1637,8 +1650,9 @@ export class EngineManager extends EventEmitter {
         }
         // Round 3: the router only says "failed to load"; the engine's own sentence says why. Same explainer
         // the chat's send path uses, so the chat card and model settings always agree.
-        void this.explainLoadFailure(e.modelId, e.status, e.body).then((f) => {
-          void this.noteLoadError(e.modelId, f ? loadFailureText(f) : routerErrorText(e.status!, e.body));
+        const at = ++this.noteSeq;   // when the failure happened (see noteLoadError)
+        void this.explainLoadFailure(e.modelId, e.status, e.body, at).then((f) => {
+          void this.noteLoadError(e.modelId, f ? loadFailureText(f) : routerErrorText(e.status!, e.body), at);
         });
       };
       if (this.mtpFallback.onLoadResult(e.modelId, e.ok, e.status !== null, report)) return;   // being retried without MTP
