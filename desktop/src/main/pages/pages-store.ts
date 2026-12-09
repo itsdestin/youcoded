@@ -347,7 +347,7 @@ export class PagesStore {
     const copies = await this.conflictCopies(dir, base);
     if (copies.length === 0) return;
     const canonical = path.join(dir, base);
-    await mutateFileUnderLock(canonical, (onDisk) => {
+    const folded = await mutateFileUnderLock(canonical, (onDisk) => {
       let best: { text: string; stamp: number; file: string | null } = { text: onDisk ?? '', stamp: stampOf(onDisk, stampField), file: null };
       for (const c of copies) {
         const text = c.text;
@@ -357,6 +357,9 @@ export class PagesStore {
       // Return null when the canonical file already holds the winner.
       return best.file === null ? null : best.text;
     });
+    // WHY: false means the lock timed out and nothing was written, so a copy with
+    // the newer save has not been folded in yet. Keep the copies and retry next read.
+    if (!folded) return;
     for (const c of copies) await fs.rm(c.file, { force: true }).catch(() => {});
   }
 
