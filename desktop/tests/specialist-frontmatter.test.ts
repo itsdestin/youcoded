@@ -59,3 +59,22 @@ describe('parseFrontmatter', () => {
     expect('data' in result && result.body).toBe('\nLine one.\n\nLine two with   extra   spaces.\n');
   });
 });
+
+describe('parseFrontmatter wrapped lines, blank lines and comments', () => {
+  const parse = (fm: string) => {
+    const r = parseFrontmatter(`---\n${fm}\n---\nbody`);
+    if ('error' in r) throw new Error(r.error);
+    return r.data;
+  };
+  it('keeps wrapped plain values', () => {
+    expect(parse('description: Use this when\n  asked for review\nname: x').description).toBe('Use this when asked for review');
+    expect(parse('description: Use this when\n  asked for review\nname: x').name).toBe('x');
+  });
+  it('keeps list items after blank lines and ignores comments', () => {
+    expect(parse('tools:\n  - Read\n\n  - Grep').tools).toEqual(['Read', 'Grep']);
+    expect(parse('tools:\n  - Read\n  # reads only\n  - Grep').tools).toEqual(['Read', 'Grep']);
+  });
+  it('keeps folded paragraphs after a blank line', () => {
+    expect(parse('description: >\n  one\n  two\n\n  three').description).toBe('one two\nthree');
+  });
+});
