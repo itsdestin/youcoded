@@ -191,6 +191,25 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     expect(r.log[0].subject).toBe('test: from the drawer');
   });
 
+  it('commit with a file path commits in the nested repo that file lives in, not the outer one', async () => {
+    // WHY: a project can contain an independent nested repo (e.g. a worktree folder). Staging goes
+    // to the file's own repo, so the commit must too.
+    const nested = path.join(root, 'inner');
+    await fs.promises.mkdir(nested);
+    sh(nested, ['init', '-b', 'main']);
+    sh(nested, ['config', 'core.autocrlf', 'false']);
+    await fs.promises.writeFile(path.join(nested, 'n.txt'), 'x\n');
+    sh(nested, ['add', '.']);
+    sh(nested, ['commit', '-m', 'nested initial']);
+    await fs.promises.writeFile(path.join(nested, 'n.txt'), 'y\n');
+    invalidateRepoRootCache();
+    expect((await gitStage(root, 'inner/n.txt')).ok).toBe(true);
+    const c = await gitCommit(root, 'nested change', 'inner/n.txt');
+    expect(c).toEqual({ ok: true });
+    expect(sh(nested, ['log', '-1', '--format=%s']).trim()).toBe('nested change');
+    expect(sh(root, ['log', '-1', '--format=%s']).trim()).toBe('initial');
+  });
+
   it('commit with empty index fails with real git stderr', async () => {
     const c = await gitCommit(root, 'nothing to commit');
     expect(c.ok).toBe(false);

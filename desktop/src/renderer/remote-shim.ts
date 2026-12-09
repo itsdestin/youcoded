@@ -3035,7 +3035,7 @@ export function installShim(): void {
         invoke('git:commit-file-diff', { projectRoot, sha, relPath, prevPath }),
       stage: (projectRoot: string, relPath: string) => invoke('git:stage', { projectRoot, relPath }),
       unstage: (projectRoot: string, relPath: string) => invoke('git:unstage', { projectRoot, relPath }),
-      commit: (projectRoot: string, message: string) => invoke('git:commit', { projectRoot, message }),
+      commit: (projectRoot: string, message: string, relPath?: string) => invoke('git:commit', { projectRoot, message, relPath }),
       discard: (projectRoot: string, relPath: string) => invoke('git:discard', { projectRoot, relPath }),
       watch: (projectRoot: string) => invoke('git:watch', { projectRoot }),
       unwatch: (projectRoot: string) => invoke('git:unwatch', { projectRoot }),

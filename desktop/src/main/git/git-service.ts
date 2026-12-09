@@ -307,9 +307,19 @@ export async function gitUnstage(projectRoot: string, relPath: string): Promise<
   return first;
 }
 
-export async function gitCommit(projectRoot: string, message: string): Promise<GitOpResult> {
+export async function gitCommit(projectRoot: string, message: string, relPath?: string): Promise<GitOpResult> {
   if (!message.trim()) return { ok: false, error: 'empty-commit-message' };
-  const repoRoot = await resolveRepoRoot(projectRoot);
+  // WHY relPath: stage/unstage put the file in the repo that contains the FILE (possibly a
+  // nested repo such as a worktree folder), so the commit must run in that same repo, not
+  // the outer project's. Without a path we keep the old project-root behaviour.
+  let repoRoot: string | null;
+  if (relPath) {
+    const loc = await locate(projectRoot, relPath);
+    if (loc === 'outside') return { ok: false, error: 'path-outside-project' };
+    repoRoot = loc ? loc.repoRoot : null;
+  } else {
+    repoRoot = await resolveRepoRoot(projectRoot);
+  }
   if (!repoRoot) return { ok: false, error: 'not-a-git-repository' };
   const r = await execGit(repoRoot, ['commit', '-m', message]);
   return r.code === 0 ? { ok: true } : { ok: false, error: r.stderr.trim() || r.stdout.trim() || `git exited with code ${r.code}` };

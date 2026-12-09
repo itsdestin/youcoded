@@ -2622,8 +2622,8 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke('git:stage', { projectRoot, relPath }),
     unstage: (projectRoot: string, relPath: string) =>
       ipcRenderer.invoke('git:unstage', { projectRoot, relPath }),
-    commit: (projectRoot: string, message: string) =>
-      ipcRenderer.invoke('git:commit', { projectRoot, message }),
+    commit: (projectRoot: string, message: string, relPath?: string) =>
+      ipcRenderer.invoke('git:commit', { projectRoot, message, relPath }),
     discard: (projectRoot: string, relPath: string) =>
       ipcRenderer.invoke('git:discard', { projectRoot, relPath }),
     watch: (projectRoot: string) => ipcRenderer.invoke('git:watch', { projectRoot }),
