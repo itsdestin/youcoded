@@ -148,7 +148,7 @@ function userLocalNodeDir(): string {
  * tarball extraction, which uses `--strip-components=1` into `userLocalNodeDir()`
  * and would clobber anything else living there on a Node reinstall.
  */
-function userLocalToolsBinDir(): string {
+export function userLocalToolsBinDir(): string {
   return path.join(youcodedDataDir(), 'bin');
 }
 
@@ -350,7 +350,10 @@ function persistPathToShellProfiles(dir: string): void {
     try {
       let existing = '';
       try { existing = fs.readFileSync(file, 'utf8'); } catch { /* file doesn't exist — that's fine */ }
-      if (existing.includes(PATH_MARKER)) continue;
+      // WHY: skip only when THIS folder's line is already there. The marker is
+      // shared by every folder we add, so checking it alone made the GitHub CLI
+      // folder get skipped after Node's setup had already written the marker.
+      if (existing.includes(line)) continue;
       // mkdir -p the parent so ~/.config/fish/ is created for a fish user who
       // has never written a config.fish. No-op for the home-dir profiles.
       fs.mkdirSync(path.dirname(file), { recursive: true });

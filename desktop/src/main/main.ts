@@ -48,7 +48,7 @@ import { VITE_DEV_PORT } from '../shared/ports';
 import { wireDevLoadRecovery } from './dev-load-recovery';
 import { log, rotateLog } from './logger';
 import { startPluginOffSwitch } from './plugin-blocklist';
-import { applyWindowsUserToolsToEnv } from './prerequisite-installer';
+import { applyWindowsUserToolsToEnv, userLocalToolsBinDir } from './prerequisite-installer';
 import { isSmokeTest, reportWhenRendered } from './smoke-probe';
 import { hangDeps, installCrashDiagnostics, reportPreviousCrashes, wireWindowHangDiagnostics } from './crash-diagnostics';
 import { canDeliverToRenderer, sendToRenderer, wireRendererRecovery } from './renderer-recovery';
@@ -219,6 +219,9 @@ if (process.platform === 'win32') {
     // reads .bashrc — Claude Code and Terminal sessions could not find node.
     extraPaths.unshift(`${home}/.youcoded/node/bin`);
   }
+  // WHY: the GitHub CLI is installed into the YouCoded tools folder. Menu
+  // launchers never read .bashrc, so without this `gh` vanishes after relaunch.
+  extraPaths.push(userLocalToolsBinDir());
   process.env.PATH = `${extraPaths.join(path.delimiter)}${path.delimiter}${process.env.PATH}`;
 }
 
