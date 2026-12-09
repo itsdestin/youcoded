@@ -228,16 +228,19 @@ describe('a kill at every durable step', () => {
         // after every kill the device is in ONE set, and the sets' other members agree: it either completes the merge by itself, or (a kill before the merge was decided) merges when told again
         const preparedBefore = SWITCH_STEPS.indexOf(step) >= SWITCH_STEPS.indexOf('next-keys-written');
         if (preparedBefore || who === 'companion') {
-          try { await until(async () => (await W.setIdOf(victim)) === aSet, `${victim} merged after the restart`, 60_000); }
+          // WHY 240 s of REAL time (full-suite run at load ~130: the wait timed out at 60 s, then the same file passed alone): the restart resumes the merge by itself and on a timer
+          // (service.ts activate -> afterChange -> join-flow maybeMove at start, again on every relay ready/connect and every heads tick, plus the 3 s follow retry), and it logs nothing when it
+          // succeeds, so a slow merge and a stuck one look the same in the log. Alone it merges in ~1 s; this is a bound on a starved machine, not a pause the merge needs.
+          try { await until(async () => (await W.setIdOf(victim)) === aSet, `${victim} merged after the restart`, 240_000); }
           catch (e) {
             // WHY the failure carries the evidence: what the restarted device holds on disk and what it logged says which retry never came (diagnostic only)
             const d = W.devs.get(victim)!.dir; const ls = (x: string): string => { try { return fs.readdirSync(x).join(','); } catch { return '-'; } };
             let moves = '-'; try { moves = fs.readFileSync(path.join(d, 'mesh', 'moves.json'), 'utf8'); } catch { /* diagnostic only */ }
             throw new Error(`${(e as Error).message}\nDIAG dir=${ls(path.join(d, 'mesh'))} next=${ls(path.join(d, 'mesh', 'next'))} moves=${moves} kinds=${W.get(victim).status().rosterIds.length}\nLOG\n${W.logs.filter((l) => l.startsWith(`${victim} `)).slice(-40).join('\n')}`);
           }
-          await W.settle(['A', 'B', 'C'], 60_000);
+          await W.settle(['A', 'B', 'C'], 240_000);
           await sameRoster(W, ['A', 'B', 'C']);
-          await W.note(victim, 'after the kill'); await W.allHeard(['A', 'B', 'C'], { [victim]: 'after the kill' }, 60_000);
+          await W.note(victim, 'after the kill'); await W.allHeard(['A', 'B', 'C'], { [victim]: 'after the kill' }, 240_000);
           void other;
         } else {
           expect(await consistent(victim, 'wait')).toBe('y'); // not merged: still in its own set, whole
@@ -246,7 +249,7 @@ describe('a kill at every durable step', () => {
           await W.settle(['A', 'B', 'C'], 60_000);
           expect(await W.setIdOf('C')).toBe(aSet);
         }
-      }, 240_000);
+      }, 600_000);
     }
   }
 });
