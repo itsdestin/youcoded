@@ -302,10 +302,10 @@ function parseCommentsXml(xml: string): RawComment[] {
     const texts = Array.from(el.getElementsByTagName('w:t'));
     const text = texts.map((t) => (t as unknown as Element).textContent ?? '').join('');
     const paras = Array.from(el.getElementsByTagName('w:p'));
-    // Real Word writes this as `w14:paraId` on the comment's own first
-    // paragraph — the same identifier commentsExtended.xml's `w15:paraId`
-    // refers back to.
-    const paraId = paras.length > 0 ? (paras[0] as unknown as Element).getAttribute('w14:paraId') : null;
+    // WHY: Word links commentsExtended.xml (resolved flag, reply parent) to the
+    // LAST paragraph of a comment, not the first. Using the first made
+    // multi-paragraph comments look open and split their replies off.
+    const paraId = paras.length > 0 ? (paras[paras.length - 1] as unknown as Element).getAttribute('w14:paraId') : null;
     return { id, author, date, text, paraId };
   });
 }
@@ -612,11 +612,19 @@ function maxExistingCommentId(commentsDoc: Document): number {
   return max;
 }
 
+/** WHY: Word keys commentsExtended.xml to a comment's LAST paragraph, so every
+ *  lookup of "the comment's paraId" must use the last one (same as the first
+ *  for one-paragraph comments). */
+function commentParaIdOf(commentEl: Element): string | null {
+  const paras = elementsByTag(commentEl as unknown as Document, 'w:p');
+  const p = paras[paras.length - 1];
+  return p ? p.getAttribute('w14:paraId') : null;
+}
+
 function findCommentParaId(commentsDoc: Document, rawId: string): string | null {
   const el = findByAttr(commentsDoc, 'w:comment', 'w:id', rawId);
   if (!el) return null;
-  const p = elementsByTag(el as unknown as Document, 'w:p')[0];
-  return p ? p.getAttribute('w14:paraId') : null;
+  return commentParaIdOf(el);
 }
 
 interface LoadedArchive {
@@ -1123,7 +1131,8 @@ function replyOrdinalFromId(replyId: string): number | null {
  *  keyed off it. */
 function replaceCommentParagraphText(commentsDoc: Document, commentEl: Element, text: string): void {
   const paras = elementsByTag(commentEl as unknown as Document, 'w:p');
-  const paraId = paras[0]?.getAttribute('w14:paraId') ?? null;
+  // WHY: keep the LAST paragraph's id, the one commentsExtended.xml points at.
+  const paraId = paras[paras.length - 1]?.getAttribute('w14:paraId') ?? null;
   for (const p of paras) {
     (p.parentNode as unknown as Element)?.removeChild(p as unknown as Node);
   }
@@ -1158,8 +1167,7 @@ function collectReplyEntries(archive: LoadedArchive, rootParaId: string): Elemen
   const extended = buildExtendedMap(archive.extendedDoc);
   const out: Element[] = [];
   for (const el of elementsByTag(archive.commentsDoc, 'w:comment')) {
-    const p = elementsByTag(el as unknown as Document, 'w:p')[0];
-    const paraId = p ? p.getAttribute('w14:paraId') : null;
+    const paraId = commentParaIdOf(el);
     if (!paraId || paraId === rootParaId) continue;
     if (resolveRootParaId(paraId, extended) === rootParaId) out.push(el);
   }
@@ -1646,8 +1654,7 @@ async function mutateDeleteThread(
   const { archive } = loaded;
   const rootEl = findByAttr(archive.commentsDoc, 'w:comment', 'w:id', rawId);
   if (!rootEl) return { ok: false, error: 'comment-not-found' };
-  const rootP = elementsByTag(rootEl as unknown as Document, 'w:p')[0];
-  const rootParaId = rootP ? rootP.getAttribute('w14:paraId') : null;
+  const rootParaId = commentParaIdOf(rootEl);
   if (!rootParaId) return { ok: false, error: 'comment-not-found' };
 
   // Only the root has a document.xml anchor — removed here, mirroring
@@ -1658,8 +1665,7 @@ async function mutateDeleteThread(
   archive.documentChanged = true;
 
   for (const replyEl of collectReplyEntries(archive, rootParaId)) {
-    const p = elementsByTag(replyEl as unknown as Document, 'w:p')[0];
-    const paraId = p ? p.getAttribute('w14:paraId') : null;
+    const paraId = commentParaIdOf(replyEl);
     // WHY (review M-4a): a reply written by real Word has its OWN
     // commentRangeStart/End/Reference in document.xml. Removing only the
     // comment body left those marks pointing at nothing (Word's "unreadable
@@ -1700,8 +1706,7 @@ async function mutateDeleteReply(
   if (rootParaId === null) return { ok: false, error: 'comment-not-found' };
   const target = collectReplyEntries(archive, rootParaId)[ordinal - 1];
   if (!target) return { ok: false, error: 'comment-not-found' };
-  const p = elementsByTag(target as unknown as Document, 'w:p')[0];
-  const paraId = p ? p.getAttribute('w14:paraId') : null;
+  const paraId = commentParaIdOf(target);
   // WHY (review, same bug as M-4a): a reply written by real Word has its OWN
   // commentRangeStart/End/Reference in document.xml. Removing only the body
   // left those marks pointing at nothing (Word's "unreadable content" repair
