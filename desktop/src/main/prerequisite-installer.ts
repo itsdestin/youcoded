@@ -588,40 +588,78 @@ export function resolveCommand(cmd: string): string {
 }
 
 /**
- * Download a file via HTTPS, following 301/302 redirects.
+ * Download a file via HTTPS, following redirects (301/302/307/308).
  * Returns a Promise that resolves when writing is complete.
  */
-function downloadFile(url: string, dest: string): Promise<void> {
+// WHY exported: lets tests drive it with a fake connection.
+export function downloadFile(url: string, dest: string): Promise<void> {
+  // WHY: if the connection goes quiet this long, give up instead of spinning forever.
+  const STALL_MS = 60_000;
+  const MAX_REDIRECTS = 5;
   return new Promise((resolve, reject) => {
-    const request = (targetUrl: string) => {
-      https.get(targetUrl, (res) => {
-        // Follow redirects
-        if (
-          (res.statusCode === 301 || res.statusCode === 302) &&
-          res.headers.location
-        ) {
-          request(res.headers.location);
-          return;
-        }
+    let settled = false;
+    // WHY: every failure path ends here so the half-written file is removed and the
+    // promise always settles exactly once.
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      fs.unlink(dest, () => {}); // best-effort cleanup
+      reject(err);
+    };
+    const request = (targetUrl: string, hops: number) => {
+      let req: ReturnType<typeof https.get>;
+      try {
+        req = https.get(targetUrl, { timeout: STALL_MS }, (res) => {
+          const code = res.statusCode;
+          if ((code === 301 || code === 302 || code === 307 || code === 308) && res.headers.location) {
+            res.resume(); // drop the redirect body
+            if (hops >= MAX_REDIRECTS) {
+              fail(new Error(`Too many redirects downloading ${url}`));
+              return;
+            }
+            let next: string;
+            try {
+              // WHY: a relative Location would otherwise make https.get throw inside this callback.
+              next = new URL(res.headers.location, targetUrl).toString();
+            } catch (err) {
+              fail(err as Error);
+              return;
+            }
+            request(next, hops + 1);
+            return;
+          }
 
-        if (res.statusCode !== 200) {
-          reject(new Error(`HTTP ${res.statusCode} downloading ${targetUrl}`));
-          return;
-        }
+          if (code !== 200) {
+            res.resume();
+            fail(new Error(`HTTP ${code} downloading ${targetUrl}`));
+            return;
+          }
 
-        const file = fs.createWriteStream(dest);
-        res.pipe(file);
-        file.on('finish', () => {
-          file.close(() => resolve());
+          const file = fs.createWriteStream(dest);
+          // WHY: a mid-download connection reset is emitted on the response; with no
+          // listener it crashed the main process.
+          res.on('error', (err) => { file.destroy(); fail(err); });
+          res.on('aborted', () => { file.destroy(); fail(new Error('Download connection was interrupted')); });
+          res.pipe(file);
+          file.on('finish', () => {
+            file.close(() => {
+              if (settled) return;
+              settled = true;
+              resolve();
+            });
+          });
+          file.on('error', fail);
         });
-        file.on('error', (err) => {
-          fs.unlink(dest, () => {}); // best-effort cleanup
-          reject(err);
-        });
-      }).on('error', reject);
+      } catch (err) {
+        fail(err as Error);
+        return;
+      }
+      // WHY: idle timeout covers stalls before and during the body.
+      req.on('timeout', () => req.destroy(new Error(`Download stalled: ${targetUrl}`)));
+      req.on('error', fail);
     };
 
-    request(url);
+    request(url, 0);
   });
 }
 
