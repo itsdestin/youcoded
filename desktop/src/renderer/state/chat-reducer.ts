@@ -29,6 +29,7 @@ import { updatePendingSendEntry } from './pending-send-entry';
 import { interruptedAssistantTurns } from './interrupted-turn';
 import { applyBrowserAsk } from './browser-ask-fact';
 import { applyPeerDelivery } from './peer-delivery-fact';
+import { applyWorkflowProgress } from './workflow-progress-fact';
 import { touchTurnTime } from './turn-time';
 
 // Fix: message ids are used as React keys. A hydrated remote client restarts
@@ -953,6 +954,8 @@ export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   if (browserAsk) return browserAsk;
   const delivery = applyPeerDelivery(state, action); // peer-delivery-fact.ts (deck cc-workflows-messaging A-8)
   if (delivery) return delivery;
+  const workflow = applyWorkflowProgress(state, action); // workflow-progress-fact.ts (deck cc-workflows-messaging A-4)
+  if (workflow) return workflow;
   let next = chatReducerCases(state, action);
   const id = (action as { sessionId?: string }).sessionId;
   if (next === state || !id) return next;

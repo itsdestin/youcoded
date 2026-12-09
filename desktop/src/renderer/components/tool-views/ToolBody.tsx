@@ -27,7 +27,8 @@ import ChatsearchShowCard from './ChatsearchShowCard';
 // string methods / React child rendering, or renders "[object Object]".
 // asString (from the PR #295 ToolCard fix) treats non-strings as absent.
 import { asString } from '../../utils/tool-input';
-import { WorkflowDesignBody } from './WorkflowDesigns';
+import { WorkflowStepsList, WorkflowStop } from './WorkflowSteps';
+import { useWorkflowProgress, workflowRunView } from '../../hooks/useWorkflowRuns';
 // G-1: the running-in-the-background strip and its Stop button.
 import { StatusStrip, Button, Tooltip } from '../ui';
 import SpecialistModelUnavailable, { parseSpecialistModelUnavailable } from '../SpecialistModelUnavailable';
@@ -1226,33 +1227,60 @@ function workflowResultText(raw: string): string {
  * later in its <task-notification> (ccBackground.result), was never shown. This shows the result, or how it ended,
  * and keeps the script one click away. Live per-step progress is a separate, designed surface.
  */
-function WorkflowView({ tool }: { tool: ToolCallState }) {
-  // Workbench only: the design candidates photographed for the deck (WorkflowDesigns.tsx). Null in the app.
-  const design = WorkflowDesignBody();
-  if (design) return design;
+function WorkflowView({ tool, sessionId }: { tool: ToolCallState; sessionId?: string }) {
+  const progress = useWorkflowProgress(sessionId, tool.toolUseId);
+  const run = useMemo(() => workflowRunView(tool, progress), [tool, progress]);
   const bg = tool.ccBackground;
   const script = asString(tool.input.script);
-  const description = /description:\s*['"]([^'"]+)['"]/.exec(script)?.[1];
-  const ended = bg && bg.status !== 'running';
+  const helperCount = run.steps.reduce((n, s) => n + s.helpers.length, 0);
   const result = bg?.result ? workflowResultText(bg.result) : undefined;
+  const scriptFold = script && (
+    <AgentSection title="Script" defaultOpen={false}>
+      <CollapsibleBlock maxLines={40}>{script}</CollapsibleBlock>
+    </AgentSection>
+  );
+  // Waiting for approval (deck W-2 "Full list", C-7): every step and helper the script names, showing at once.
+  if (tool.status === 'awaiting-approval') {
+    return (
+      <div className="space-y-2">
+        <div className="text-sm text-fg-2">
+          Claude wants to run a workflow{helperCount > 0 ? `: ${helperCount} ${helperCount === 1 ? 'helper' : 'helpers'} in ${run.steps.length} ${run.steps.length === 1 ? 'step' : 'steps'}` : ''}.
+        </div>
+        {run.description && <div className="text-sm text-fg-dim">{run.description}</div>}
+        {run.steps.length > 0 && <WorkflowStepsList steps={run.steps} parallelNote />}
+        {scriptFold}
+      </div>
+    );
+  }
+  const running = run.state === 'running' && !tool.error;
   return (
     <div className="space-y-2">
-      {description && <div className="text-sm text-fg-dim">{description}</div>}
-      {!ended && !tool.error && (
-        <div className="text-xs text-fg-muted">Running in the background. Its result appears here when it finishes.</div>
+      {run.description && <div className="text-sm text-fg-dim">{run.description}</div>}
+      {running && (
+        <>
+          {run.steps.length > 0
+            ? <WorkflowStepsList steps={run.steps} />
+            : <div className="text-xs text-fg-muted">Starting…</div>}
+          <WorkflowStop sessionId={sessionId} name={run.name} />
+        </>
       )}
-      {ended && (result
+      {!running && (result
         ? (
-          <AgentSection title={bg.status === 'failed' ? 'Result — failed' : 'Result'} defaultOpen={true}>
+          <AgentSection title={run.state === 'failed' ? 'Result — failed' : 'Result'} defaultOpen={true}>
             <div className="text-sm text-fg-dim"><MarkdownContent content={result} /></div>
           </AgentSection>
         )
-        : bg.summary ? <div className="text-xs text-fg-muted">{bg.summary}</div> : null)}
-      {script && (
-        <AgentSection title="Script" defaultOpen={false}>
-          <CollapsibleBlock maxLines={40}>{script}</CollapsibleBlock>
+        // Claude Code's own words for how it ended, when it gave any; a stop it reported no words for says so plainly.
+        : bg?.summary ? <div className="text-xs text-fg-muted">{bg.summary}</div>
+        : run.state === 'stopped' ? <div className="text-xs text-fg-muted">Stopped. Helpers that had finished kept their results.</div>
+        : null)}
+      {/* After the end, the steps stay one click away (only when this screen saw them run). */}
+      {!running && progress && run.steps.length > 0 && (
+        <AgentSection title="Steps" defaultOpen={false}>
+          <WorkflowStepsList steps={run.steps} />
         </AgentSection>
       )}
+      {scriptFold}
       {tool.error && <ErrorBlock error={tool.error} />}
     </div>
   );
@@ -1377,7 +1405,7 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
       case 'Task':
         return <AgentView tool={tool} sessionId={sessionId} />;
       case 'Workflow':
-        return <WorkflowView tool={tool} />;
+        return <WorkflowView tool={tool} sessionId={sessionId} />;
       case 'Grep':
         return <GrepView tool={tool} />;
       case 'Glob':

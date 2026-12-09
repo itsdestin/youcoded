@@ -787,6 +787,17 @@ function AppInner() {
     return chatStore.subscribeAll(() => { chatStateMapRef.current = chatStore.getState(); });
   }, [chatStore]);
 
+  // A card deep in the chat asks for its session's terminal view (the workflow card when Stop could not work, deck
+  // cc-workflows-messaging C-3): a window event, as Manage models does, so no prop drills through the timeline.
+  useEffect(() => {
+    const open = (e: Event) => {
+      const sid = (e as CustomEvent<{ sessionId?: string }>).detail?.sessionId;
+      if (typeof sid === 'string' && sid) setViewModes((prev) => new Map(prev).set(sid, 'terminal'));
+    };
+    window.addEventListener('youcoded:open-terminal-view', open);
+    return () => window.removeEventListener('youcoded:open-terminal-view', open);
+  }, []);
+
   // Refused sends and their toast (pending cards, then the live screen).
   const { showBlockedSend, notifyIfPtyBlocked } = useBlockedSend({ chatState: chatStateMapRef,
     openTerminal: (sid) => setViewModes((prev) => new Map(prev).set(sid, 'terminal')) });

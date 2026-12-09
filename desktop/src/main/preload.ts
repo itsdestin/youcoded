@@ -138,6 +138,7 @@ const IPC = {
   SESSION_NAMING_SET: 'session-naming:set',
   SESSION_NAMING_TITLE: 'session-naming:title',
   SESSION_NAMING_RENAME: 'session-naming:rename',
+  SESSION_WORKFLOW_STOP: 'session:workflow-stop',
   SESSION_PEER_TITLES: 'session:peer-titles',
   SESSION_GET_META: 'session:get-meta',
   SESSION_REOPEN_LIST: 'session:reopen-list',
@@ -1101,6 +1102,7 @@ contextBridge.exposeInMainWorld('claude', {
     // computer's door answers ok and changes nothing; this exists so the bridge has one shape on every screen.
     unwatch: (sessionId: string) => ipcRenderer.invoke(IPC.SESSION_UNWATCH, { sessionId }),
     peerTitles: () => ipcRenderer.invoke(IPC.SESSION_PEER_TITLES) as Promise<Record<string, string>>,
+    stopWorkflow: (sessionId: string, name?: string) => ipcRenderer.invoke(IPC.SESSION_WORKFLOW_STOP, { sessionId, name }),
     // Hand pushes (an open's `before` / `after`) to the SAME listeners a live push reaches. `ipcRenderer` is an event emitter, so
     // emitting the channel locally runs exactly the handlers `on.*` registered, with no second set of rules for a filled window.
     onRefill: (cb: (sessionId: string) => void) => {

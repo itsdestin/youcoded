@@ -30,7 +30,7 @@ export async function readCcSessionFiles(dir = path.join(os.homedir(), '.claude'
         sessionId: d.sessionId,
         ...(typeof d.messagingSocketPath === 'string' && d.messagingSocketPath ? { socket: d.messagingSocketPath } : {}),
       });
-    } catch { /* a file being rewritten or not Claude Code's: skip */ }
+    } catch { /* benign: a file being rewritten, or not Claude Code's, is skipped; the next read sees it */ }
   }));
   return out;
 }
@@ -75,7 +75,7 @@ export function createPeerTitleCache(load: () => Promise<Record<string, string>>
     get: (code: string): string | undefined => map[code],
     warm(): void {
       if (inFlight || now() - at < 5_000) return;
-      inFlight = load().then((m) => { map = m; at = now(); }).catch(() => {}).finally(() => { inFlight = null; });
+      inFlight = load().then((m) => { map = m; at = now(); }).catch(() => {}).finally(() => { inFlight = null; }); // benign: a failed read keeps the last titles; cards show codes until the next
     },
   };
 }

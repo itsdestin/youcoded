@@ -6,6 +6,7 @@ import { EventEmitter } from 'events';
 import { TranscriptEvent, StampableEvent } from '../shared/types';
 import { SubagentIndex } from './subagent-index';
 import { SubagentWatcher } from './subagent-watcher';
+import { WorkflowWatcher, workflowRunDirOf } from './workflow-watcher';
 import { ccProjectSlug } from './slug-encoding';
 import { parseQueueWire } from '../shared/claude-queue-wire';
 import { claudeAliasForModelId, isPlaceholderModelId } from '../shared/model-ids';
@@ -719,6 +720,8 @@ interface WatchedSession {
   needsPoll: boolean;
   subagentIndex: SubagentIndex;
   subagentWatcher: SubagentWatcher;
+  /** Follows this conversation's running workflows (deck cc-workflows-messaging A-4); idle with none running. */
+  workflowWatcher: WorkflowWatcher;
 }
 
 /**
@@ -776,6 +779,12 @@ export class TranscriptWatcher extends EventEmitter {
     let startOffset = 0;
     try { startOffset = fs.statSync(jsonlPath).size; } catch { startOffset = 0; }
 
+    // Emitted as its own event, not a transcript event: progress is a live fact (session-live.ts workflow), never history.
+    const workflowWatcher = new WorkflowWatcher({
+      subagentsDir,
+      emit: (toolUseId, progress) => this.emit('workflow-progress', desktopSessionId, toolUseId, progress),
+    });
+
     const session: WatchedSession = {
       desktopSessionId, claudeSessionId, cwd, jsonlPath,
       offset: startOffset,
@@ -790,6 +799,7 @@ export class TranscriptWatcher extends EventEmitter {
       needsPoll: true,
       subagentIndex,
       subagentWatcher,
+      workflowWatcher,
     };
     this.sessions.set(desktopSessionId, session);
 
@@ -978,6 +988,7 @@ export class TranscriptWatcher extends EventEmitter {
     }
     session.needsPoll = false;
     session.subagentWatcher.stop();
+    session.workflowWatcher.stop();
   }
 
   /**
@@ -1186,6 +1197,13 @@ export class TranscriptWatcher extends EventEmitter {
         }
         if (event.type === 'background-task' && event.data.toolUseId) {
           void session.subagentWatcher.settleByParent(event.data.toolUseId);
+          session.workflowWatcher.end(event.data.toolUseId);
+        }
+        // A Workflow launch receipt names its run folder: follow it while it runs. The watcher refuses any folder
+        // outside this conversation's own workflows.
+        if (event.type === 'tool-result' && event.data.toolUseId && event.data.backgroundTaskId && !event.data.parentAgentToolUseId) {
+          const runDir = workflowRunDirOf(event.data.toolResult ?? '');
+          if (runDir) session.workflowWatcher.track(event.data.toolUseId, runDir);
         }
       }
     }

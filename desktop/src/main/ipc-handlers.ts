@@ -1517,6 +1517,10 @@ export function registerIpcHandlers(
 
   // (lastModelSeen — last model id written per CLAUDE session id — lives in session-state.ts.)
 
+  // A running workflow's progress (deck cc-workflows-messaging A-4): a live fact, so the computer and a phone draw the same steps.
+  transcriptWatcher.on('workflow-progress', (sessionId: string, toolUseId: string, progress: import('../shared/workflow-plan').WorkflowProgress) => {
+    liveFacts.workflow(sessionId, toolUseId, progress);
+  });
   transcriptWatcher.on('transcript-event', (sourceEvent: TranscriptEvent) => {
     // WHY: certify the operation before the record and screens consume a live
     // CC summary, without mutating the saved transcript line.

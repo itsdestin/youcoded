@@ -1959,5 +1959,40 @@
     "app": [],
     "buddy": [],
     "page": null
+  },
+  "peer-delivery held": {
+    "app": [
+      {
+        "via": "batch",
+        "action": {
+          "type": "PEER_DELIVERY",
+          "sessionId": "s1",
+          "msgId": "a1f910bd-da5f",
+          "state": "held"
+        }
+      }
+    ],
+    "buddy": [
+      {
+        "via": "batch",
+        "action": {
+          "type": "PEER_DELIVERY",
+          "sessionId": "s1",
+          "msgId": "a1f910bd-da5f",
+          "state": "held"
+        }
+      }
+    ],
+    "page": {
+      "type": "PEER_DELIVERY",
+      "sessionId": "s1",
+      "msgId": "a1f910bd-da5f",
+      "state": "held"
+    }
+  },
+  "peer-delivery without id": {
+    "app": [],
+    "buddy": [],
+    "page": null
   }
 }

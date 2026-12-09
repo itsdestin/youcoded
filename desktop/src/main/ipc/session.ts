@@ -38,6 +38,7 @@ import { isClaudeControlRequest, type ClaudeControlRequest, type ClaudeControlRe
 import type { SessionRecords } from '../session-record';
 import { readTranscriptPage } from '../transcript-page';
 import { menuAnswerLock } from '../menu-answer-lock';
+import { stopWorkflow } from '../../shared/workflow-stop-driver';
 import { shareInFlight } from '../share-in-flight';
 import { perfMark } from '../perf-marks';
 import { getConversationStore, noteFlagChanged, noteSessionNote, emitConversationMetaChanged } from '../conversations/service';
@@ -601,6 +602,29 @@ const sessionEntries: MainChannelDef[] = [
   defineChannel({
     name: IPC.SESSION_PEER_TITLES, kind: 'handle',
     handler: () => { const o = ops(); return loadPeerTitles(o.sessionManager.listSessions(), o.sessionIdMap); },
+  }),
+  // Stop one running workflow (deck cc-workflows-messaging A-6, C-2, C-3). Driven HERE, on the computer, so a phone's Stop
+  // works the same and its keys cannot mix with another device's: the one-device menu lock is held for the whole drive.
+  defineChannel({
+    name: IPC.SESSION_WORKFLOW_STOP, kind: 'handle',
+    handler: async ({ sessionId, name }) => {
+      const o = ops();
+      const id = String(sessionId ?? '');
+      if (!o.screens?.hasTerminal(id) || o.screens.queueInputBlock(id) !== null) return { ok: false as const, reason: 'busy' as const, typed: false };
+      const holder = 'workflow-stop';
+      if (!menuAnswerLock.acquire(id, holder)) return { ok: false as const, reason: 'busy' as const, typed: false };
+      try {
+        return await stopWorkflow(typeof name === 'string' && name ? name : undefined, {
+          read: () => o.screens?.screenText(id) ?? null,
+          // A deliberate drive of Claude Code's own screen (like the card drivers), so it bypasses the input gate.
+          write: (d) => { if (o.sessionManager.sendInput(id, d)) o.screens?.noteInput(id, d); },
+          sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+          now: () => Date.now(),
+        });
+      } finally {
+        menuAnswerLock.release(id, holder);
+      }
+    },
   }),
   defineChannel({ name: IPC.SESSION_NAMING_RENAME, kind: 'handle', handler: ({ sessionId, title }) => ops().naming.rename(String(sessionId ?? ''), String(title ?? '')) as any }),
 

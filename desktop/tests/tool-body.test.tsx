@@ -94,9 +94,10 @@ describe('a Claude Code Workflow card', () => {
     expect(c.textContent).not.toContain('export const meta');
   });
 
-  it('says it is still running until the result lands, with the script one click away', () => {
+  it('while it runs, shows its steps and Stop, with the script one click away', () => {
     const c = renderBody(wf({ taskId: 'w0jp1p0s1', status: 'running' }));
-    expect(c.textContent).toContain('Its result appears here when it finishes');
+    expect(c.textContent).toContain('1. Check');
+    expect(screen.getByRole('button', { name: 'Stop the workflow' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Script/ }));
     expect(c.textContent).toContain('export const meta');
   });
@@ -105,6 +106,12 @@ describe('a Claude Code Workflow card', () => {
     const c = renderBody(wf({ taskId: 'w0jp1p0s1', status: 'completed', result: '{"build":"Installer built","tests":"5,216 passed"}' }));
     expect(c.textContent).toContain('build: Installer built');
     expect(c.textContent).not.toContain('{');
+  });
+
+  it('while it waits for your OK, lists every step it would run', () => {
+    const c = renderBody({ ...wf(), status: 'awaiting-approval' } as ToolCallState);
+    expect(c.textContent).toContain('Claude wants to run a workflow');
+    expect(c.textContent).toContain('1. Check');
   });
 
   it('a stopped workflow with no result says how it ended', () => {

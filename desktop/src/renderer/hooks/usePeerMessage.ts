@@ -34,7 +34,7 @@ function refreshTitles(): void {
       titles = next;
       for (const l of listeners) l();
     })
-    // An older host has no such call: codes stay as they are.
+    // benign: an older host has no such call, or it failed; codes stay as they are until the next ask.
     .catch(() => {})
     .finally(() => { inFlight = false; });
 }

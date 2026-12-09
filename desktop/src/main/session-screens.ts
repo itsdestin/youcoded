@@ -166,6 +166,12 @@ export class SessionScreens {
     return n;
   }
   hasTerminal(sessionId: string): boolean { return !!this.per.get(sessionId)?.term; }
+
+  /** The session's visible screen as the computer reads it (the workflow Stop driver checks every key against it). */
+  screenText(sessionId: string): string | null {
+    const s = this.per.get(sessionId);
+    return s ? this.readScreen(s) : null;
+  }
   /** Queue automation needs positive parsed ownership; a missing/unknown reading is NEVER safe. */
   queueInputSafe(sessionId: string): boolean { return this.queueInputBlock(sessionId) === null; }
 

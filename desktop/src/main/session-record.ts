@@ -52,6 +52,8 @@ const OPEN_ASKS_MAX = 200;
 const SEEN_UUIDS_MAX = 512;
 /** Send ids a session's record remembers (the lost-send check, R5-4b). Past this the oldest are let go, and an id not found can no longer be called "not received". */
 const SENDS_MAX = 500;
+/** Workflows whose latest progress a session's record keeps for a late screen (deck C-6: two at once is rare). */
+const WORKFLOWS_KEPT = 8;
 /** Ids of sessions that ended, so a late event cannot resurrect a dead session's record. */
 const TOMBSTONES_MAX = 256;
 
@@ -203,6 +205,8 @@ interface Rec {
   inputBlockSeen: boolean;
   /** The Browser's open card for this conversation (a session-live `browser-ask`), or null. A phone that opens the conversation is handed it. */
   browserAsk: BrowserPrompt | null;
+  /** The latest progress of each workflow this session ran (session-live `workflow`), newest last, at most WORKFLOWS_KEPT. */
+  workflows?: Map<string, unknown>;
   queueSnapshot?: import('../shared/session-live-types').SessionLiveBody & {kind:'queue'};
   /** The "Started with …" record as last published (native:session-context). WHY: a Claude Code session has no host to ask, so a fill
    *  (whose SESSION_FILL_RESET clears the screen's copy) could only get it back from here — without this the banner vanished on open. */
@@ -729,6 +733,8 @@ export class SessionRecords {
     if (rec.queueSnapshot) out.push({type:'session:live',payload:{sessionId,...rec.queueSnapshot}});
     // A Browser card still waiting: a phone that opens the conversation now must see it (card #205).
     if (rec.browserAsk) out.push({ type: 'session:live', payload: { sessionId, kind: 'browser-ask', prompt: rec.browserAsk } });
+    // Each workflow's latest progress: a screen opened mid-run draws its steps at once (deck cc-workflows-messaging A-4).
+    for (const [toolUseId, progress] of rec.workflows ?? []) out.push({ type: 'session:live', payload: { sessionId, kind: 'workflow', toolUseId, progress } });
     if (rec.inputBlockSeen) out.push({ type: 'session:live', payload: { sessionId, kind: 'input-block', block: rec.inputBlock } });
     return out;
   }
@@ -961,6 +967,14 @@ export class SessionRecords {
       case 'browser-ask':
         rec.browserAsk = live.prompt && typeof live.prompt === 'object' && typeof live.prompt.id === 'string' ? (live.prompt as BrowserPrompt) : null;
         return;
+      case 'workflow': {
+        if (typeof live.toolUseId !== 'string' || !live.progress || typeof live.progress !== 'object') return;
+        const w = rec.workflows ?? (rec.workflows = new Map());
+        w.delete(live.toolUseId);
+        w.set(live.toolUseId, live.progress);
+        while (w.size > WORKFLOWS_KEPT) w.delete(w.keys().next().value as string);
+        return;
+      }
       default:
         return;
     }
