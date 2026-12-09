@@ -72,15 +72,24 @@ describe('standalone Claude control mod', () => {
     expect(h.results.find(r => r.requestId === 'clear').result.status).toBe('accepted')
   })
 
-  it('carries Claude Code\'s own error text back when a command throws, cut short and on one line', async () => {
+  it('carries Claude Code\'s own error text in a separate field, cut short, leaving the message as it was', async () => {
     const h = harness([op('clear', { kind: 'command', command: 'clear' })])
     h.$.command.run.mockImplementationOnce(async () => { throw Object.assign(new Error('cannot clear\nwhile busy ' + 'x'.repeat(400)), { name: 'CommandRefused' }) })
     await h.start()
     await vi.waitFor(() => expect(h.results.find(r => r.requestId === 'clear')).toBeTruthy())
     const r = h.results.find(r => r.requestId === 'clear').result
     expect(r.status).toBe('unknown')
-    expect(r.message).toMatch(/^Control operation may have executed; its receipt is unknown \(CommandRefused: cannot clear while busy x+\)$/)
-    expect(r.message.length).toBeLessThan(300)
+    expect(r.message).toBe('Control operation may have executed; its receipt is unknown')
+    expect(r.why).toMatch(/^CommandRefused: cannot clear while busy x+$/); expect(r.why.length).toBeLessThanOrEqual(200)
+  })
+  it('never attaches an error reason to a send-text result (it could quote the person\'s words)', async () => {
+    const h = harness([op('say', { kind: 'send-text', text: 'my secret words', sendId: 'one' })])
+    h.$.prompt.submit.mockImplementationOnce(async () => { throw new Error('could not submit: my secret words') })
+    await h.start()
+    await vi.waitFor(() => expect(h.results.find(r => r.requestId === 'say')).toBeTruthy())
+    const r = h.results.find(r => r.requestId === 'say').result
+    expect(r).toEqual({ status: 'unknown', message: 'Control operation may have executed; its receipt is unknown' })
+    expect(JSON.stringify(h.results)).not.toContain('secret')
   })
   it('calls Claude Code\'s "stopped and nobody has sent input" refusal a clean refusal, not unknown', async () => {
     const h = harness([op('clear', { kind: 'command', command: 'clear' })])

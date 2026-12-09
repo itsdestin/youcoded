@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { isClaudeControlRequest, type ClaudeControlRequest, type ClaudeControlResult, type ClaudeControlState } from '../shared/claude-control-types'
 import { CLAUDE_CONTROL_PLUGIN_SOURCE } from './claude-control-plugin'
+import { log } from './logger'
 import type { ClaudeQueueTransport } from './claude-queue-transport'
 
 interface Tombstone { fingerprint: string; result?: ClaudeControlResult; promise?: Promise<ClaudeControlResult> }
@@ -349,9 +350,13 @@ export class ClaudeControlBridge extends EventEmitter {
     if (r.status === 'accepted' && Object.keys(r).every(key => ['status', 'model', 'claudeSessionId'].includes(key))
       && (r.model === undefined || bounded(r.model)) && (r.claudeSessionId === undefined || bounded(r.claudeSessionId))) {
       result = { status: 'accepted', requestId: op.requestId, ...(r.model ? { model: r.model as string } : {}), ...(r.claudeSessionId ? { claudeSessionId: r.claudeSessionId as string } : {}) }
-    } else if ((r.status === 'rejected' || r.status === 'unknown') && Object.keys(r).every(key => ['status', 'message'].includes(key))
-      && typeof r.message === 'string' && r.message.length > 0 && r.message.length <= 2048) {
+    } else if ((r.status === 'rejected' || r.status === 'unknown') && Object.keys(r).every(key => ['status', 'message', 'why'].includes(key))
+      && typeof r.message === 'string' && r.message.length > 0 && r.message.length <= 2048
+      && (r.why === undefined || (typeof r.why === 'string' && r.why.length <= 300))) {
       result = { status: r.status, message: r.message }
+      // WHY: Claude Code's own error wording is for the main log only (never in the result that screens and paired devices see),
+      // and never for send-text, whose error could quote the person's words.
+      if (typeof r.why === 'string' && op.request.kind !== 'send-text') log('WARN', 'ClaudeControl', 'Claude Code refused a command', { sessionId: s.id, command: op.request.kind === 'command' ? op.request.command : op.request.kind, why: r.why })
     } else { this.reply(res, 400, {}); return }
     this.settle(s, op, result, true, true)
     this.reply(res, 200, {})
