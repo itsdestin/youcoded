@@ -100,7 +100,7 @@ import { startChatsearchIndex, stopChatsearchIndex } from './chatsearch-index/in
 import { startOutboxDrain, stopOutboxDrain, type OutboxBroadcast } from './chatsearch-index/outbox-drain';
 import { stopProjectWatchers } from './artifacts/project-watcher';
 // One-time cleanup of the legacy sync-service's slug-symlink aggregation.
-import { sweepProjectSymlinks } from './conversations/symlink-sweep';
+import { sweepProjectSymlinksOnce } from './conversations/symlink-sweep';
 import { startTagRegistry } from './conversations/tag-registry-service';
 // Welcome back (design 2026-09-24 §1): the per-install "sessions open at last
 // shutdown" list. Its own file (userData, never synced) — see T1's WHY there.
@@ -1926,19 +1926,19 @@ void app.whenReady().then(async () => {
     .finally(() => { perfMark('bg:slug-repair:done'); resumeSweeps(); });
 
   // One-time symlink sweep: the legacy SyncService.aggregateConversations()/
-  // rewriteProjectSlugs() (deleted this release) left ~hundreds of symlinks/junctions
-  // in ~/.claude/projects/. Deleting the creators does NOT remove links already on
-  // disk — this sweep does. lstat-only, removes ONLY symlinks/junctions, never real
-  // files. Idempotent (0 removals after the first run), so no once-marker is needed.
-  // Detached so ~hundreds of lstats never block startup. The 2a reconciler's own
-  // symlink-skip (conversations/reconciler.ts) stays as a harmless defense.
+  // rewriteProjectSlugs() (deleted) left ~hundreds of symlinks/junctions in
+  // ~/.claude/projects/. Deleting the creators does NOT remove links already on
+  // disk — this sweep does. lstat-only; removes slug-level links and *.jsonl links
+  // inside a slug dir, never real files. WHY a marker (userData): it must not keep
+  // deleting links the user makes later. Detached so lstats never block startup.
+  // The 2a reconciler's own symlink-skip (conversations/reconciler.ts) stays as defense.
   setImmediate(() => {
-    try {
-      const { removed, failed } = sweepProjectSymlinks(path.join(os.homedir(), '.claude', 'projects'));
-      log('INFO', 'Main', 'Legacy slug-symlink sweep complete', { removed, failed });
-    } catch (e) {
-      log('ERROR', 'Main', 'Legacy slug-symlink sweep failed', { error: String(e) });
-    }
+    sweepProjectSymlinksOnce(
+      path.join(os.homedir(), '.claude', 'projects'),
+      path.join(app.getPath('userData'), 'legacy-symlink-sweep.done'),
+    )
+      .then(({ removed, failed, skipped }) => { if (!skipped) log('INFO', 'Main', 'Legacy slug-symlink sweep complete', { removed, failed }); })
+      .catch(e => log('ERROR', 'Main', 'Legacy slug-symlink sweep failed', { error: String(e) }));
   });
 
   // Tag registry (design §"Storage & sync layout") — same Personal sync space,
