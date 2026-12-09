@@ -112,9 +112,12 @@ export function filesAtMaxCount(out: string, mode: string, maxCount = MAX_COUNT,
       const n = Number(line.slice(at + 1));
       if (Number.isFinite(n)) perFile.set(line.slice(0, at), n);
     } else {
-      const at = line.indexOf(':');
-      if (at === -1) continue;
-      const f = line.slice(0, at);
+      // WHY: the filename ends at the first ":<digits>:" (the line number), not the
+      // first colon. A Windows drive path (C:/x/a.ts:12:t) or a name with a colon
+      // was cut at the wrong place and every match got lumped under one bogus key.
+      const m = /^(.+?):\d+:/.exec(line);
+      if (!m) continue;
+      const f = m[1];
       perFile.set(f, (perFile.get(f) ?? 0) + 1);
     }
   }
