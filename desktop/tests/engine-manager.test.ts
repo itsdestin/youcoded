@@ -510,6 +510,19 @@ describe('EngineManager — on a temp home', () => {
       }]);
     });
 
+    it('deleteModel(): refuses ids that are not plain file names (never wipes the models folder or its parent)', async () => {
+      plantInstall();
+      const cacheDir = path.join(root, 'cache'); fs.mkdirSync(cacheDir, { recursive: true });
+      fs.writeFileSync(path.join(cacheDir, 'keep.gguf'), Buffer.alloc(1));
+      await home.mutateJson('config.json', () => ({ v: 1, engine: { cacheDir } }));
+      const mgr = new EngineManager(home, userData, 9999);
+      for (const bad of ['', '.', '..', '../cache', '../x', 'a/b', 'a\\b']) {
+        await expect(mgr.deleteModel(bad)).rejects.toThrow(/Invalid model id/);
+      }
+      expect(fs.readdirSync(cacheDir)).toEqual(['keep.gguf']);
+      expect(fs.existsSync(root)).toBe(true);
+    });
+
     it('deleteModel(): removes every part + partials', async () => {
       plantInstall();
       const cacheDir = path.join(root, 'cache'); fs.mkdirSync(cacheDir, { recursive: true });
