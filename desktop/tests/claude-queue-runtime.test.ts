@@ -245,4 +245,17 @@ describe('instance-owned Claude queue runtime', () => {
   const next=await transport.poll('s','inc-2');expect(next.kind).not.toBe('stage');
   await f.runtime.close();
  });
+ it('retries queue start-up after a failed first attempt instead of failing every later chat', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'queue-runtime-')); roots.push(root);
+  const bridge = Object.assign(new EventEmitter(), { attachQueueTransport: vi.fn(), setQueueInitializer: vi.fn() });
+  const runtime = new ClaudeQueueRuntime({ userDataRoot: () => root, bridge: bridge as any, manager: {} as any, inputSafe: () => false, working: () => false, publish: vi.fn(), noteSend: vi.fn() });
+  const init = bridge.setQueueInitializer.mock.calls[0][0] as () => Promise<void>;
+  const restore = vi.spyOn(ClaudeQueue.prototype, 'restore').mockRejectedValueOnce(new Error('EBUSY'));
+  try {
+   await expect(init()).rejects.toThrow('EBUSY');
+   await expect(init()).resolves.toBeUndefined();
+   expect(bridge.attachQueueTransport).toHaveBeenCalledTimes(1);
+  } finally { restore.mockRestore(); }
+  await runtime.close();
+ });
 });
