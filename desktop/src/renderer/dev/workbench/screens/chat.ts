@@ -77,8 +77,6 @@ export const CHAT: readonly ScreenEntry[] = [
   // The phone menu scrolled down to Previous sessions, so open and past chats' cards are both seen (Destin on N-3,
   // 2026-12-07: a picture of open chats alone "is also a bad review surface").
   { ...chat('chat/sessions#menu-previous', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, open: [{ do: 'scroll', dir: 'down', times: 5 }], newIn: 'after' as const },
-  // The chat cards' details icon: five icons for the deck (phone-menu-options.ts PHONE_DETAILS_ICON).
-  ...(['tagpen', 'pentag', 'tagpenin', 'tagpenover', 'tag'] as const).map((ic) => ({ ...chat(`chat/sessions#details-${ic}`, 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', phoneDetailsIcon: ic }, open: [{ do: 'scroll', dir: 'down', times: 5 }], newIn: 'after' as const, ...(ic === 'tagpen' ? { sameAs: { name: 'chat/sessions#menu-previous', why: 'tagpen is the default icon, shown as its own deck option' } } : {}) })),
   // The phone menu with New session pressed: the form alone, no search or New session button over it.
   { ...chat('chat/sessions#menu-new', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, open: ['+ New session'], newIn: 'after' as const, escapeStepsBack: 'Back on the form returns to the session list (Destin, 2026-12-07: back gestures should step back)' },
   // A past chat opened from the phone menu to read; sending continues it (components/PastChatReader.tsx).

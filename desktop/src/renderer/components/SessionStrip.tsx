@@ -898,7 +898,7 @@ export default function SessionStrip({
   }, []));
   // The phone cards' buttons (header/phone-session-card.tsx). One stable object whose handlers read the
   // latest props through a ref, so the memoised cards never redraw for a new closure (renderer-lists).
-  const [phoneDetails, setPhoneDetails] = useState<{ id: string; name: string; rename?: boolean } | null>(null);
+  const [phoneDetails, setPhoneDetails] = useState<{ id: string; name: string } | null>(null);
   const cardLatest = useRef({ sessions, onSelectSession, onCloseSession });
   cardLatest.current = { sessions, onSelectSession, onCloseSession };
   const nameOf = (id: string) => cardLatest.current.sessions.find((x) => x.id === id)?.name ?? 'Untitled session';
@@ -910,16 +910,12 @@ export default function SessionStrip({
     // Session details is a popup, drawn under this full-screen menu, so the menu steps aside and comes
     // back when the popup closes — the way Back from any place returns to the menu.
     details: (id) => { setMenuOpen(false); setPhoneDetails({ id, name: nameOf(id) }); },
-    // The name's rename button (Destin, 2026-12-09: "reintroduce the hover-over-name rename feature used elsewhere").
-    // The rename popup sits under the full-screen menu like the close question, so the menu steps aside and returns.
-    rename: (id) => { setMenuOpen(false); backReturnRef.current(() => setMenuOpen(true), { always: true }); setRenameId(id); },
     // WHY the menu comes back afterwards (outside UX tester U5, 2026-12-07: closing a chat "dropped me into
     // the chat, so closing several chats means reopening the menu each time"): the close question sits under the
     // full-screen menu, which steps aside for it and returns when it closes, however it closes.
     close: (id) => { setMenuOpen(false); backReturnRef.current(() => setMenuOpen(true), { always: true }); cardLatest.current.onCloseSession(id, nameOf(id)); },
   }), []); // eslint-disable-line react-hooks/exhaustive-deps
   const pastCardDetails = useCallback((id: string, name: string) => { setMenuOpen(false); setPhoneDetails({ id, name }); }, []);
-  const pastCardRename = useCallback((id: string, name: string) => { setMenuOpen(false); setPhoneDetails({ id, name, rename: true }); }, []);
   // Stable, so the phone menu's head does not re-run its open/close effect on every render.
   const closeMenuList = useCallback(() => setMenuOpen(false), []);
   const reopenMenuList = useCallback(() => setMenuOpen(true), []);
@@ -2338,9 +2334,7 @@ export default function SessionStrip({
             </React.Fragment>
           );
         })}
-        {phoneDetails && (phoneDetails.rename
-          ? <SessionRenameDialog id={phoneDetails.id} name={phoneDetails.name} onClose={() => { setPhoneDetails(null); setMenuOpen(true); }} />
-          : <PhoneSessionDetails id={phoneDetails.id} name={phoneDetails.name} onClose={() => { setPhoneDetails(null); setMenuOpen(true); }} />)}
+        {phoneDetails && <PhoneSessionDetails id={phoneDetails.id} name={phoneDetails.name} onClose={() => { setPhoneDetails(null); setMenuOpen(true); }} />}
         {renameId && <SessionRenameDialog id={renameId} name={sessions.find((s) => s.id === renameId)?.name ?? 'Untitled session'} onClose={() => setRenameId(null)} />}
         {skipPermissionsDialog}
         {smallModelDialog}
@@ -2726,7 +2720,7 @@ export default function SessionStrip({
                   </div>
                 );
               }))}
-              {phone && <ScreenMenuPrevious openIds={new Set(sessions.flatMap((x) => [x.id, x.name]))} onDetails={pastCardDetails} onRename={pastCardRename} onAllChats={() => { setMenuOpen(false); onOpenResumeBrowser(); }} onOpen={openPastChat /* read first; the menu stays open under it (past-chat-reader.ts) */} />}
+              {phone && <ScreenMenuPrevious openIds={new Set(sessions.flatMap((x) => [x.id, x.name]))} onDetails={pastCardDetails} onAllChats={() => { setMenuOpen(false); onOpenResumeBrowser(); }} onOpen={openPastChat /* read first; the menu stays open under it (past-chat-reader.ts) */} />}
             </div>
           )}
 

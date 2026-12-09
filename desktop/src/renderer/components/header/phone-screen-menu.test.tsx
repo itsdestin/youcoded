@@ -33,19 +33,8 @@ describe('Previous sessions in the phone menu', () => {
     (window as any).claude = { session: { browse: vi.fn().mockResolvedValue(past(3)) } };
     const onOpen = vi.fn();
     render(<ScreenMenuPrevious openIds={new Set()} onOpen={onOpen} />);
-    // The card's own open button fills it; the name is a rename button of its own (Destin, 2026-12-09).
-    (await screen.findByRole('button', { name: 'Open Chat 1' })).click();
+    (await screen.findByText('Chat 1')).closest('button')!.click();
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'c-1', projectSlug: 'p' }));
-  });
-
-  it('renames, not opens, when the name itself is tapped', async () => {
-    (window as any).claude = { session: { browse: vi.fn().mockResolvedValue(past(3)) } };
-    const onOpen = vi.fn();
-    const onRename = vi.fn();
-    render(<ScreenMenuPrevious openIds={new Set()} onOpen={onOpen} onRename={onRename} />);
-    (await screen.findByRole('button', { name: 'Rename Chat 1' })).click();
-    expect(onRename).toHaveBeenCalledWith('c-1', 'Chat 1');
-    expect(onOpen).not.toHaveBeenCalled();
   });
 });
 

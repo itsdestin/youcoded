@@ -24,7 +24,6 @@ import { ProviderIcon } from '../ProviderIcon';
 import type { ProviderIconKey } from '../provider-brand';
 import { formatRelativeTime } from '../../utils/format-time';
 import { Tooltip, Dialog } from '../ui';
-import { PHONE_DETAILS_ICON } from './phone-menu-options';
 import { SessionDetails } from '../tags/SessionDetails';
 import SessionRenameDialog from '../SessionRenameDialog';
 import { useSessionMeta } from '../../hooks/useSessionMeta';
@@ -54,8 +53,6 @@ export interface PhoneCardModel {
 export interface PhoneCardActions {
   open: (id: string) => void;
   details: (id: string) => void;
-  /** The name's own rename button (both open and previous chats). */
-  rename: (id: string) => void;
   close?: (id: string) => void;
 }
 
@@ -79,7 +76,12 @@ function FolderIcon() {
 
 // WHY two lines at most, and no tags line (Destin on the deck, 2026-12-07, N-3: "i want to explore limiting each row
 // to no more than two lines (hide tag chips line)"): every card is the name, then where and on what it runs. A long
-// name ends in "…" on its one line (RenameName); tags and the note stay one tap away, in Session details.
+// name ends in "…" on its one line; tags, the note and rename stay one tap away, in Session details.
+// WHY no rename on the name itself (Destin, 2026-12-09, after trying it: "nevermind. go back. no rename button here.
+// forgot this is touch surface. just the details button."): on a phone the whole card opens the chat.
+function Name({ name }: { name: string }) {
+  return <span className="min-w-0 text-fg font-medium text-sm leading-snug truncate">{name}</span>;
+}
 
 function Meta({ m, withTime = true }: { m: PhoneCardModel; withTime?: boolean }) {
   return (
@@ -97,38 +99,17 @@ function Meta({ m, withTime = true }: { m: PhoneCardModel; withTime?: boolean })
   );
 }
 
-// WHY an icon (Destin, 2026-12-08, on the worded "Details" button: "this should be iconography"; 2026-12-09: "tag is
-// the best ... more options"): the same square icon button as ✕ beside it. Which icon is on the deck
-// (phone-menu-options.ts PHONE_DETAILS_ICON); the tag is the Resume card's own "Tags & note" icon, drawn here
-// from the same outline as TagGlyph so the variants can build on it.
+// WHY this icon (Destin: on a worded "Details" button, 2026-12-08, "this should be iconography"; 2026-12-09, after
+// three, six and five drawn icons, he picked the tag with a pencil): the tag is Resume's own icon for this same popup,
+// and the pencil says it changes things. Same square button as ✕ beside it. The tag is TagGlyph's outline, mirrored
+// so its point aims back into the card, drawn smaller to leave the pencil room.
 function DetailsGlyph() {
-  const svg = (children: React.ReactNode) => (
-    <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{children}</svg>
+  return (
+    <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <g transform="translate(17,0) scale(-0.7,0.7)" strokeWidth={2.85}><path d="M3 12.5V4.5A1.5 1.5 0 014.5 3h8l8.5 8.5a1.5 1.5 0 010 2.1l-6.9 6.9a1.5 1.5 0 01-2.1 0L3 12.5z" /><circle cx="7.75" cy="7.75" r="1.25" /></g>
+      <path d="M13.5 21.5l.8-3.3 5.4-5.4a1.6 1.6 0 012.3 2.3l-5.4 5.4z" />
+    </svg>
   );
-  // The tag's outline, mirrored like TagGlyph so the point aims back into the card.
-  const tag = (d = 'M3 12.5V4.5A1.5 1.5 0 014.5 3h8l8.5 8.5a1.5 1.5 0 010 2.1l-6.9 6.9a1.5 1.5 0 01-2.1 0L3 12.5z') => (
-    <g transform="translate(24,0) scale(-1,1)"><path d={d} /><circle cx="7.75" cy="7.75" r="1.25" /></g>
-  );
-  // 2026-12-09, after six icons: "more like b" (the tag with a pencil). Four versions of the tag and pencil.
-  const smallTag = (t: string, w: number) => (
-    <g transform={t} strokeWidth={w}><path d="M3 12.5V4.5A1.5 1.5 0 014.5 3h8l8.5 8.5a1.5 1.5 0 010 2.1l-6.9 6.9a1.5 1.5 0 01-2.1 0L3 12.5z" /><circle cx="7.75" cy="7.75" r="1.25" /></g>
-  );
-  switch (PHONE_DETAILS_ICON) {
-    case 'tagpen':
-      // A smaller tag up and left, the pencil below and right of it, apart.
-      return svg(<>{smallTag('translate(17,0) scale(-0.7,0.7)', 2.85)}<path d="M13.5 21.5l.8-3.3 5.4-5.4a1.6 1.6 0 012.3 2.3l-5.4 5.4z" /></>);
-    case 'pentag':
-      // The pencil leads, long across the box, a small tag hung at its top.
-      return svg(<>{smallTag('translate(12,0) scale(-0.5,0.5)', 4)}<path d="M5 21l1.1-4.2L17.6 5.3a2 2 0 012.9 2.9L9 19.7z" /></>);
-    case 'tagpenin':
-      // The full tag, with the pencil drawn inside its body.
-      return svg(<>{tag()}<path d="M9.5 15.5l.4-1.6 3.4-3.4a.9.9 0 011.3 1.3l-3.4 3.4z" strokeWidth={1.6} /></>);
-    case 'tagpenover':
-      // The full tag, the pencil laid over its lower corner.
-      return svg(<>{smallTag('translate(21,0) scale(-0.85,0.85)', 2.35)}<path d="M12.5 22l.9-3.4 6-6a1.7 1.7 0 012.4 2.4l-6 6z" /></>);
-    default:
-      return svg(tag());
-  }
 }
 function DetailsButton({ m, a }: { m: PhoneCardModel; a: PhoneCardActions }) {
   return (
@@ -152,42 +133,21 @@ function CloseButtonFor({ m, a }: { m: PhoneCardModel; a: PhoneCardActions }) {
   );
 }
 
-/** The name, as a rename button: the session drawer's file name and Resume's card title do the same. A dotted
- *  underline and a pencil come in on hover; on a touch screen (no hover) the pencil always shows (touch-reveal).
- *  WHY (Destin, 2026-12-09: "reintroduce the hover-over-name rename feature used elsewhere with the existing icons
- *  and such"). */
-function RenameName({ m, a }: { m: PhoneCardModel; a: PhoneCardActions }) {
-  return (
-    <button type="button" aria-label={`Rename ${m.name}`} aria-haspopup="dialog"
-      className="group/name relative z-10 flex items-center gap-1.5 min-w-0 -ml-1 px-1 rounded-md cursor-text hover:bg-well transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-      onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); a.rename(m.id); }}>
-      <span className="min-w-0 text-fg font-medium text-sm leading-snug truncate decoration-dotted underline-offset-[3px] group-hover/name:underline group-hover/name:decoration-fg-muted">{m.name}</span>
-      <span className="text-fg-muted shrink-0 opacity-0 group-hover/name:opacity-100 touch-reveal">
-        <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-          <path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-        </svg>
-      </span>
-    </button>
-  );
-}
-
-/** A card per chat: name, then where and on what it runs; details and ✕ in the top-right corner. The open button
- *  fills the card behind its content, so the name can be a button of its own (a button cannot hold another). */
+/** A card per chat: name, then where and on what it runs; details and ✕ in the top-right corner. */
 function CardA({ m, a }: { m: PhoneCardModel; a: PhoneCardActions }) {
   return (
     <div className={`${SESSION_CARD_SURFACE} relative ${m.current ? '!border-accent/60' : ''}`}>
-      <button type="button" aria-label={`Open ${m.name}`} onClick={() => a.open(m.id)} className="coarse-roomy absolute inset-0 rounded-[inherit] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent" />
-      <div className="relative pointer-events-none px-3 py-2.5 flex flex-col gap-1">
+      <button type="button" onClick={() => a.open(m.id)} className="coarse-roomy w-full text-left px-3 py-2.5 flex flex-col gap-1">
         {/* Only the name's line makes room for the corner buttons; the lines under it use the full width. */}
-        <span className={`flex items-center gap-1.5 min-w-0 ${a.close ? 'mr-14' : 'mr-7'}`}>
-          {m.pinned && <PinIcon className="w-3 h-3 shrink-0 text-fg-2" />}
-          <span className="pointer-events-auto min-w-0 flex"><RenameName m={m} a={a} /></span>
+        <span className={`flex items-start gap-1.5 min-w-0 ${a.close ? 'mr-14' : 'mr-7'}`}>
+          {m.pinned && <PinIcon className="w-3 h-3 mt-1 shrink-0 text-fg-2" />}
+          <Name name={m.name} />
         </span>
         <span className="flex items-center gap-2 min-w-0">
           <span className="flex-1 min-w-0"><Meta m={m} /></span>
           {m.status?.pill}
         </span>
-      </div>
+      </button>
       {/* The buttons own the card's top-right corner, as on the Resume card; the name never runs under them.
           WHY -ml-1.5 on ✕ (Destin, 2026-12-09: "fix the spacing between the x and this icon"): two 28px buttons
           side by side left 13px of air between the two marks, wider than the marks themselves; now about 7px. */}
