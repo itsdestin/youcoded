@@ -167,6 +167,38 @@ describe('instance-owned Claude queue runtime', () => {
    expect(JSON.parse(await readFile(join(f.root,'claude-queues',identity.identity.queueId+'.json'),'utf8'))).toMatchObject({alias:{conversationId:'external-conversation'},paused:true});
   } finally {releaseRebind.resolve();releaseDuplicate.resolve();freeze.mockRestore();rebind.mockRestore();await f.runtime.close();}
  });
+ it('holds a Clear typed right after Stop until Claude Code reports the interrupted turn over', async () => {
+  const f=await fixture(); let active=true; (f.bridge as any).turnActive=()=>active;
+  expect(await f.runtime.action('s',{kind:'stop'})).toMatchObject({status:'done'});
+  // The command records whether Claude Code still had the interrupted turn open at the moment it went out.
+  let activeWhenSent: boolean|undefined; f.bridge.executeQueueClear.mockImplementation(async()=>{activeWhenSent=active;return {status:'accepted',requestId:'clear',claudeSessionId:'new-conversation'};});
+  // The Clear parks itself on the bridge's turn reports; a Clear that did not wait would never add this listener.
+  const listening=f.bridge.listenerCount('state');
+  const clearing=f.runtime.action('s',{kind:'clear'});
+  await vi.waitFor(()=>expect(f.bridge.listenerCount('state')).toBe(listening+1));
+  expect(activeWhenSent).toBeUndefined();
+  active=false; f.bridge.emit('state','s',{claudeSessionId:'conversation',turnId:null});
+  expect(await clearing).toMatchObject({status:'done'}); expect(activeWhenSent).toBe(false);
+  await f.runtime.close();
+ });
+ it('does not hold a Clear sent mid-reply when no Stop came first', async () => {
+  const f=await fixture(); (f.bridge as any).turnActive=()=>true;
+  expect(await f.runtime.action('s',{kind:'clear'})).toMatchObject({status:'done'}); expect(f.bridge.executeQueueClear).toHaveBeenCalledTimes(1);
+  await f.runtime.close();
+ });
+ it('ends the freeze of a Clear that was never confirmed, so later messages can be queued again', async () => {
+  const f=await fixture(); const identity=await f.runtime.action('s',{kind:'identity'}); if(identity.status!=='identity')throw Error('identity');
+  f.bridge.executeQueueClear.mockImplementation(async()=>({status:'unknown',message:'Control operation may have executed; its receipt is unknown'}) as any);
+  expect(await f.runtime.action('s',{kind:'clear'})).toMatchObject({status:'unknown'});
+  const payload={sendEpoch:identity.identity.sendEpoch,sendId:'after',originalText:'later',attachments:[],displayContent:'later'};
+  // Typing still works, but the message is held and "send now" is refused while the Clear is unsettled (nothing may go into a half-cleared chat).
+  const queued=await f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload}); if(queued.status!=='queued')throw Error('enqueue');
+  expect(await f.runtime.action('s',{kind:'send-now',itemId:queued.itemId})).toMatchObject({status:'rejected',message:expect.stringMatching(/frozen/)});
+  f.bridge.emit('state','s',{claudeSessionId:'conversation',turnId:null});
+  await vi.waitFor(async()=>expect(await f.runtime.action('s',{kind:'send-now',itemId:queued.itemId})).toMatchObject({status:'done'}));
+  expect(JSON.parse(await readFile(join(f.root,'claude-queues',identity.identity.queueId+'.json'),'utf8'))).toMatchObject({alias:{conversationId:'conversation'},clear:{phase:'rebound'},paused:false});
+  await f.runtime.close();
+ });
  it('pauses retained messages around Clear and uses one authorized command, preserving the current-only Stop byte', async () => {
   const f = await fixture(); const identity = await f.runtime.action('s', { kind: 'identity' }); if (identity.status !== 'identity') throw Error('identity');
   await f.runtime.action('s', { kind: 'enqueue', queueId: identity.identity.queueId, payload: { sendEpoch: identity.identity.sendEpoch, sendId: 'one', originalText: 'keep', attachments: [], displayContent: 'keep' } });

@@ -162,6 +162,9 @@ export class ClaudeControlBridge extends EventEmitter {
     return !!s && !s.closed && !s.sealed && !!s.incarnation && Date.now() - s.seen < this.leaseMs
   }
 
+  /** True while Claude Code's last report says a turn is running (a Stop's Esc may still be being handled). */
+  turnActive(sessionId: string): boolean { return !!this.sessions.get(sessionId)?.state.turnId }
+
   executeQueueClear(sessionId: string, clearId: string): Promise<ClaudeControlResult> {
     const old = this.queueClears.get(sessionId)
     if (old?.clearId === clearId) return old.promise

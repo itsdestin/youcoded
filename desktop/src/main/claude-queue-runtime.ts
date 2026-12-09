@@ -36,7 +36,11 @@ const SEND_NOW_WAITING: Record<QueueInputBlock | 'none', string | undefined> = {
 /** Recent confirmed sends whose transcript identity is republished with every queue snapshot. */
 const BOUND_SENDS = 16;
 /** `seenConversationId`: the conversation the helper last reported, kept even when linking it failed, so the link can be retried. */
-interface Binding { incarnation: string; conversationId?: string; seenConversationId?: string; queueId?: string; ready: Promise<void>; clearId?: string; transitioning?: boolean }
+interface Binding { incarnation: string; conversationId?: string; seenConversationId?: string; queueId?: string; ready: Promise<void>; clearId?: string; transitioning?: boolean;
+ /** Stop was pressed while a turn was running and Claude Code has not yet reported that turn over. */
+ interrupted?: boolean;
+ /** A Clear whose answer was never confirmed: the next report of the conversation's identity settles it. */
+ unconfirmedClear?: string }
 /** One lazy instance per runtime. No userData read/staging before final dev profile selection. */
 export class ClaudeQueueRuntime {
  private service?: Promise<{ queue: ClaudeQueue; transport: ClaudeQueueTransport }>;
@@ -70,7 +74,20 @@ export class ClaudeQueueRuntime {
    const b = this.bindings.get(id); if (!b || !state.claudeSessionId || this.closed) return;
    const identity = state.claudeSessionId;
    b.seenConversationId = identity;
+   // WHY: the aborted turn is over once Claude Code says no turn is running; a /clear after that needs no waiting.
+   if (!this.options.bridge.turnActive?.(id)) b.interrupted = false;
    b.ready = b.ready.then(async () => {
+    // WHY (live fault, /clear right after Stop): a Clear that was never confirmed left the queue frozen for good, so every
+    // later message sat as "Paused". The helper reports the conversation's identity right after each command, so that report
+    // says what happened. SAME identity: the Clear did not happen, nothing is clearing, so end the freeze on the old
+    // conversation (retained messages stay paused, exactly as after a Clear). A DIFFERENT identity falls through to the
+    // existing path below, where Claude Code's own "clear" start-of-session notice completes the rebind.
+    if (b.unconfirmedClear && b.queueId && b.conversationId === identity) {
+     const { queue, transport } = await this.get();
+     await queue.rebindAfterClear(b.queueId, b.unconfirmedClear, { provider: 'claude', conversationId: identity }, b.incarnation);
+     transport.rebind(id, { queueId: b.queueId, incarnation: b.incarnation, alias: { provider: 'claude', conversationId: identity }, cwd: this.options.manager.getSession(id)?.cwd ?? '' });
+     b.transitioning = false; b.clearId = undefined; b.unconfirmedClear = undefined; return;
+    }
     if (b.queueId && b.conversationId !== identity) {
      // Receipt of a different ID alone is NOT a Clear authorization. Freeze; the
      // authoritative lifecycle hook/our executing Clear resolves the replacement.
@@ -205,7 +222,7 @@ export class ClaudeQueueRuntime {
    }
    await s.queue.rebindAfterClear(b.queueId, c.clearId, { provider: 'claude', conversationId }, b.incarnation);
    s.transport.rebind(id, { queueId: b.queueId, incarnation: b.incarnation, alias: { provider: 'claude', conversationId }, cwd: this.options.manager.getSession(id)?.cwd ?? '' });
-   b.conversationId = conversationId; b.transitioning = false; b.clearId = undefined;
+   b.conversationId = conversationId; b.transitioning = false; b.clearId = undefined; b.unconfirmedClear = undefined;
   });
   b.ready = transition.catch(() => { b.transitioning = true; });
   await transition;
@@ -215,6 +232,8 @@ export class ClaudeQueueRuntime {
   if (action.kind === 'stop' && !this.closed && this.options.manager.getSession(id)) {
    // WHY: deliberate cancellation must not wait for bridge health, binding IO or cleanup replies.
    this.options.manager.sendInput(id,'\x1b');
+   // WHY: remember the interrupt so a /clear typed right after it waits for Claude Code to finish handling it (see 'clear').
+   if (b && this.options.bridge.turnActive?.(id)) b.interrupted = true;
    if(b)void b.ready.then(async()=>{const s=await this.get();const revoke=s.transport.revoke(id).catch(()=>{});if(b.queueId)await s.queue.stop(b.queueId,b.incarnation);await revoke;}).catch(()=>{});
    return {status:'done'};
   }
@@ -276,14 +295,28 @@ export class ClaudeQueueRuntime {
     transport.requestIdle(id); return { status: 'done' };
    }
    if (action.kind === 'clear') {
+    // WHY (live fault): Claude Code refuses a /clear while it is still winding down an interrupted reply, so it was never
+    // cleared. Wait (bounded) until it reports the turn over. Only after a Stop: a /clear mid-reply works and must not wait.
+    if (b.interrupted) { await this.waitTurnOver(id); b.interrupted = false; }
     const c = await queue.freezeForClear(root,b.incarnation); b.clearId = c.clearId;
     await transport.revokeAndWait(id); await queue.beginClear(root,c.clearId);
     const result = await this.options.bridge.executeQueueClear(id,c.clearId);
-    if (result.status !== 'accepted' || !result.claudeSessionId) return { status: 'unknown', message: 'Clear was not confirmed. Queued messages remain paused.' };
+    // WHY: not confirmed. Do not leave the queue frozen: the helper's next identity report settles it (see onState).
+    if (result.status !== 'accepted' || !result.claudeSessionId) { b.unconfirmedClear = c.clearId; return { status: 'unknown', message: 'Clear was not confirmed. Queued messages remain paused.' }; }
     await this.identityChanged(id,'clear',result.claudeSessionId); return { status: 'done' };
    }
    return { status: 'rejected', message: 'Unsupported queue operation.' };
   } catch (error) { this.note(id, 'Queue action refused', error); return { status: 'rejected', message: error instanceof Error ? error.message : 'Queue action could not be confirmed.' }; }
+ }
+ /** Resolves when Claude Code reports no turn running, or after the limit (the Clear is then tried anyway and judged by its own answer). */
+ private waitTurnOver(id: string, limitMs = 20000): Promise<void> {
+  const bridge = this.options.bridge;
+  return new Promise(resolve => {
+   if (!bridge.turnActive?.(id)) { resolve(); return; }
+   const done = () => { clearTimeout(timer); bridge.off('state', check); resolve(); };
+   const check = (sid: string) => { if (sid === id && !bridge.turnActive?.(id)) done(); };
+   const timer = setTimeout(done, limitMs); bridge.on('state', check);
+  });
  }
  async forget(id: string): Promise<void> {
   const b = this.bindings.get(id); if (!b) return;
