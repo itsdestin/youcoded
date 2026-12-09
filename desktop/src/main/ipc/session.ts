@@ -53,6 +53,7 @@ import { watchedCall, watchFailureText } from './watched';
 import { meshHost, notifyHostMeta } from '../mesh/watch/app-bridge';
 import { activeMeshUi } from '../mesh/active';
 import { reportFailure } from '../report-failure';
+import { answerAfterStoppedRefusal } from '../claude-stopped-refusal';
 
 /** What registerIpcHandlers hands over: the shared maps and objects, and the few bodies that lean on
  *  its private state. A phone and the computer's windows reach the same ones. */
@@ -351,7 +352,11 @@ const sessionEntries: MainChannelDef[] = [
       catch { result = { status: 'unknown', message: 'Claude did not confirm this action. Check the conversation before trying again.' }; }
       recordClaudeControlResult(records, sessionId, request, result, newPending === true);
       o.liveFacts?.directCommandFinished(sessionId, request, result);
-      return result;
+      // WHY (live: Stop, then change model or compact): Claude Code refuses helper commands until the person types something. The
+      // refusal is definite, so at an idle, empty message box the answer becomes "unavailable" and the screen types the person's own
+      // command, exactly as its existing fallback does; anywhere else the loud refusal stands. (/clear does the same in the queue.)
+      const s = o.screens;
+      return answerAfterStoppedRefusal(request, result, s && records ? { waitMessageBox: (id, d) => s.waitForQueueInputSafe(id, d), boxDraft: id => s.boxDraft(id), working: id => records.facts(id)?.working === true } : undefined, sessionId);
     },
   }),
 
