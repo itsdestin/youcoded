@@ -1,0 +1,503 @@
+// Pins the contract of the artifacts:* channel entries (main/ipc/artifacts.ts): which are phone-refused, what each door forces on a read, the folder/watch gates, and the save/include/exclude/delete bodies — because the surrounding services are mocked, a regression in this wiring (not in the services) is what fails here.
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+// WHY: every temp folder a test makes is recorded and removed after it, so the suite leaves nothing behind in /tmp.
+const tempDirs: string[] = [];
+const mkTemp = (prefix: string) => { const d = fs.mkdtempSync(path.join(os.tmpdir(), prefix)); tempDirs.push(d); return d; };
+afterEach(() => { for (const d of tempDirs.splice(0)) fs.rmSync(d, { recursive: true, force: true }); });
+
+const m = vi.hoisted(() => {
+  const f = () => vi.fn();
+  return {
+    appendVersion: f(), readSidecar: f(), readSidecarShared: f(), writeSidecar: f(), renameArtifact: f(), removeArtifactRecord: f(),
+    listProjects: f(), removeProject: f(), listProjectsIndex: f(), invalidateDiscoveryCache: f(),
+    ensureProject: f(), ensureProjectCoalesced: f(), applyGitTreatmentCoalesced: f(), sweepStaleTmp: f(),
+    watchProject: f(), unwatchProject: f(), dropSubscriber: f(), noteOwnWrite: f(), invalidateSidecarIdCache: f(),
+    authorizeArtifactWrite: f(), importFile: f(), noteProjectActive: f(),
+    listSessionFiles: f(), listProjectFiles: f(), listAllFiles: f(), listFolder: f(), readArtifactText: f(), readArtifactBytes: f(),
+    searchArtifactContent: f(), checkArtifactExistence: f(), resolveArtifactPath: f(), judgeRecordLocation: f(), isKnownRoot: f(),
+    refuseUnknownRoot: f(), refuseUnknownProject: f(), refuseUnlessRecorded: f(),
+  };
+});
+
+vi.mock('../src/main/artifacts/artifact-store', () => ({
+  appendVersion: m.appendVersion, readSidecar: m.readSidecar, readSidecarShared: m.readSidecarShared,
+  writeSidecar: m.writeSidecar, renameArtifact: m.renameArtifact, removeArtifactRecord: m.removeArtifactRecord,
+}));
+vi.mock('../src/main/artifacts/central-index', () => ({ listProjects: m.listProjects, removeProject: m.removeProject }));
+vi.mock('../src/main/artifacts/projects-index', () => ({ listProjectsIndex: m.listProjectsIndex }));
+vi.mock('../src/main/artifacts/project-file-discovery', () => ({ invalidateDiscoveryCache: m.invalidateDiscoveryCache }));
+vi.mock('../src/main/artifacts/project-manager', () => ({
+  ensureProject: m.ensureProject, ensureProjectCoalesced: m.ensureProjectCoalesced, applyGitTreatmentCoalesced: m.applyGitTreatmentCoalesced,
+}));
+vi.mock('../src/main/artifacts/cas-write', () => ({ sweepStaleTmp: m.sweepStaleTmp }));
+vi.mock('../src/main/artifacts/project-watcher', () => ({
+  watchProject: m.watchProject, unwatchProject: m.unwatchProject, dropSubscriber: m.dropSubscriber,
+  noteOwnWrite: m.noteOwnWrite, invalidateSidecarIdCache: m.invalidateSidecarIdCache,
+}));
+vi.mock('../src/main/artifacts/write-authorization', () => ({ authorizeArtifactWrite: m.authorizeArtifactWrite }));
+vi.mock('../src/main/artifacts/import-file', () => ({ importFile: m.importFile }));
+vi.mock('../src/main/artifacts/sidecar-cleanup', () => ({ noteProjectActive: m.noteProjectActive }));
+vi.mock('../src/main/artifacts/read-service', () => ({
+  listSessionFiles: m.listSessionFiles, listProjectFiles: m.listProjectFiles, listAllFiles: m.listAllFiles, listFolder: m.listFolder,
+  readArtifactText: m.readArtifactText, readArtifactBytes: m.readArtifactBytes, searchArtifactContent: m.searchArtifactContent,
+  checkArtifactExistence: m.checkArtifactExistence, resolveArtifactPath: m.resolveArtifactPath,
+  judgeRecordLocation: m.judgeRecordLocation, isKnownRoot: m.isKnownRoot,
+}));
+vi.mock('../src/main/ipc/file-gates', () => ({
+  refuseUnknownRoot: m.refuseUnknownRoot, refuseUnknownProject: m.refuseUnknownProject, refuseUnlessRecorded: m.refuseUnlessRecorded,
+}));
+
+import { artifactsChannels } from '../src/main/ipc/artifacts';
+import { IPC } from '../src/shared/backend-contract';
+import { REMOTE_TEXT_PREVIEW_MAX_BYTES, REMOTE_BINARY_PREVIEW_MAX_BYTES } from '../src/shared/remote-file-limits';
+
+const chan = (name: string) => {
+  const c = artifactsChannels.find((x) => x.name === name);
+  if (!c) throw new Error(`no channel ${name}`);
+  return c as any;
+};
+const sendToWindows = vi.fn();
+const desktopCtx = (extra: any = {}) => ({ door: 'desktop', desktop: { sendToWindows }, runtime: { sessionState: { sessionIdMap: new Map() } }, ...extra }) as any;
+const remoteCtx = (extra: any = {}) => ({ door: 'remote', runtime: { sessionState: { sessionIdMap: new Map() } }, ...extra }) as any;
+
+beforeEach(() => {
+  for (const fn of Object.values(m)) fn.mockReset();
+  sendToWindows.mockReset();
+  m.refuseUnknownRoot.mockResolvedValue(null);
+  m.refuseUnknownProject.mockResolvedValue(null);
+  m.refuseUnlessRecorded.mockResolvedValue(null);
+});
+
+describe('door policy', () => {
+  it('refuses every write channel to a phone and allows every read', () => {
+    const writes = [IPC.ARTIFACTS_APPEND_VERSION, IPC.ARTIFACTS_RENAME, IPC.ARTIFACTS_REMOVE_RECORD, IPC.ARTIFACTS_SAVE,
+      IPC.ARTIFACTS_IMPORT_FILE, IPC.ARTIFACTS_INCLUDE_EXTERNAL, IPC.ARTIFACTS_EXCLUDE, IPC.ARTIFACTS_DELETE_PROJECT];
+    for (const c of artifactsChannels as any[]) {
+      expect(c.remoteAllowed === false, c.name).toBe(writes.includes(c.name));
+    }
+    for (const w of writes) expect(artifactsChannels.some((c) => c.name === w)).toBe(true);
+  });
+
+  it('has no duplicate channel names', () => {
+    const names = artifactsChannels.map((c) => c.name);
+    expect(new Set(names).size).toBe(names.length);
+  });
+});
+
+describe('phone read guards', () => {
+  it('list-session rejects a non-string sessionId before any folder lookup, then applies the records gate', async () => {
+    const g = chan(IPC.ARTIFACTS_LIST_SESSION).remoteGuard;
+    expect(await g({ sessionId: 5, projectRoot: '/p' }, remoteCtx())).toEqual({ ok: false, error: 'bad-request' });
+    expect(m.refuseUnknownRoot).not.toHaveBeenCalled();
+    m.refuseUnknownRoot.mockResolvedValueOnce({ ok: false, error: 'not-allowed' });
+    expect(await g({ sessionId: 's', projectRoot: '/p' }, remoteCtx())).toEqual({ ok: false, error: 'not-allowed' });
+    expect(m.refuseUnknownRoot).toHaveBeenCalledWith('/p', expect.anything(), { records: true });
+    expect(await g({ sessionId: 's', projectRoot: '/p' }, remoteCtx())).toBeUndefined();
+  });
+
+  it('list-folder and resolve-path reject malformed payloads', async () => {
+    expect(await chan(IPC.ARTIFACTS_LIST_FOLDER).remoteGuard({ projectId: 'p', relDir: 3 }, remoteCtx())).toEqual({ ok: false, error: 'bad-request' });
+    const rp = chan(IPC.ARTIFACTS_RESOLVE_PATH).remoteGuard;
+    expect(await rp({ path: '', projectRoot: '/p' }, remoteCtx())).toEqual({ ok: false, error: 'bad-request' });
+    expect(await rp({ projectRoot: '/p' }, remoteCtx())).toEqual({ ok: false, error: 'bad-request' });
+    expect(await rp(undefined, remoteCtx())).toEqual({ ok: false, error: 'bad-request' });
+  });
+
+  it('get: a root the computer does not show falls back to the session-record gate, then to "recorded by id"', async () => {
+    const g = chan(IPC.ARTIFACTS_GET).remoteGuard;
+    expect(await g({ projectRoot: '/p' }, remoteCtx())).toEqual({ ok: false, error: 'bad-request' });
+    // Known root: passes with a single gate call.
+    expect(await g({ projectRoot: '/p', artifactId: 'a' }, remoteCtx())).toBeUndefined();
+    expect(m.refuseUnlessRecorded).not.toHaveBeenCalled();
+    // Unknown root, but a live session's folder, and the id is recorded.
+    m.refuseUnknownRoot.mockImplementation(async (_r: any, _c: any, o: any) => (o?.records ? null : { ok: false, error: 'not-allowed' }));
+    expect(await g({ projectRoot: '/p', artifactId: 'a' }, remoteCtx())).toBeUndefined();
+    expect(m.refuseUnlessRecorded).toHaveBeenCalledWith('/p', 'a');
+    // Same, but the id is not one the session recorded.
+    m.refuseUnlessRecorded.mockResolvedValueOnce({ ok: false, error: 'not-allowed' });
+    expect(await g({ projectRoot: '/p', artifactId: 'x' }, remoteCtx())).toEqual({ ok: false, error: 'not-allowed' });
+    // Not even a session folder.
+    m.refuseUnknownRoot.mockResolvedValue({ ok: false, error: 'not-allowed' });
+    expect(await g({ projectRoot: '/p', artifactId: 'a' }, remoteCtx())).toEqual({ ok: false, error: 'not-allowed' });
+  });
+
+  it('a throwing read answers a phone with {ok:false,error:<message>}', () => {
+    const f = chan(IPC.ARTIFACTS_GET).remoteOnError;
+    expect(f(new Error('boom'))).toEqual({ ok: false, error: 'boom' });
+    expect(f('plain')).toEqual({ ok: false, error: 'plain' });
+  });
+});
+
+describe('what each door forces on a read', () => {
+  it('get: the phone door forces the smaller text ceiling; the computer ignores any maxBytes it is sent', async () => {
+    const c = chan(IPC.ARTIFACTS_GET);
+    expect(c.remotePayload({ projectRoot: '/p', artifactId: 'a', maxBytes: 999999999 }).maxBytes).toBe(REMOTE_TEXT_PREVIEW_MAX_BYTES);
+    m.readArtifactText.mockResolvedValue('r');
+    await c.handler({ projectRoot: '/p', artifactId: 'a', full: true, maxBytes: 5 }, desktopCtx());
+    expect(m.readArtifactText).toHaveBeenLastCalledWith('/p', 'a', { full: true, maxBytes: undefined, refusePrivate: false });
+    await c.handler({ projectRoot: '/p', artifactId: 'a', full: 'yes', maxBytes: 5 }, remoteCtx());
+    // `full` only counts when exactly true.
+    expect(m.readArtifactText).toHaveBeenLastCalledWith('/p', 'a', { full: false, maxBytes: 5, refusePrivate: true });
+  });
+
+  it('read-binary: ceiling and private-file refusal apply to the phone door only', async () => {
+    const c = chan(IPC.ARTIFACTS_READ_BINARY);
+    expect(c.remotePayload({ absolutePath: '/x', maxBytes: 1e12 }).maxBytes).toBe(REMOTE_BINARY_PREVIEW_MAX_BYTES);
+    await c.handler({ absolutePath: '/x', maxBytes: 7 }, desktopCtx());
+    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { maxBytes: undefined, refusePrivate: false });
+    await c.handler({ absolutePath: '/x', maxBytes: 7 }, remoteCtx());
+    expect(m.readArtifactBytes).toHaveBeenLastCalledWith('/x', { maxBytes: 7, refusePrivate: true });
+  });
+
+  it('list-folder and search-content: refusePrivate only for a phone', async () => {
+    await chan(IPC.ARTIFACTS_LIST_FOLDER).handler({ projectId: 'p', relDir: 'd', opts: { limit: 2 } }, remoteCtx());
+    expect(m.listFolder).toHaveBeenLastCalledWith('p', 'd', { limit: 2, refusePrivate: true });
+    await chan(IPC.ARTIFACTS_LIST_FOLDER).handler({ projectId: 'p', relDir: 'd', opts: { limit: 2 } }, desktopCtx());
+    expect(m.listFolder).toHaveBeenLastCalledWith('p', 'd', { limit: 2 });
+    await chan(IPC.ARTIFACTS_SEARCH_CONTENT).handler({ projectRoot: '/p', query: 'q' }, remoteCtx());
+    expect(m.searchArtifactContent).toHaveBeenLastCalledWith('/p', 'q', { refusePrivate: true });
+    await chan(IPC.ARTIFACTS_SEARCH_CONTENT).handler({ projectRoot: '/p', query: 'q' }, desktopCtx());
+    expect(m.searchArtifactContent).toHaveBeenLastCalledWith('/p', 'q', { refusePrivate: false });
+  });
+
+  it('resolve-path: the phone door decides trackedOnly itself and never passes a sessionId', async () => {
+    const c = chan(IPC.ARTIFACTS_RESOLVE_PATH);
+    m.isKnownRoot.mockResolvedValueOnce(false);
+    expect((await c.remotePayload({ projectRoot: '/p', path: 'a', trackedOnly: false })).trackedOnly).toBe(true);
+    m.isKnownRoot.mockResolvedValueOnce(true);
+    expect((await c.remotePayload({ projectRoot: '/p', path: 'a', trackedOnly: true })).trackedOnly).toBe(false);
+
+    await c.handler({ projectRoot: '/p', path: 'a', trackedOnly: true, sessionId: 's' }, remoteCtx());
+    expect(m.resolveArtifactPath).toHaveBeenLastCalledWith('/p', 'a', { trackedOnly: true, refusePrivate: true });
+    await c.handler({ projectRoot: '/p', path: 'a', sessionId: 's' }, remoteCtx());
+    expect(m.resolveArtifactPath).toHaveBeenLastCalledWith('/p', 'a', { refusePrivate: true });
+  });
+
+  it('resolve-path: the computer ignores trackedOnly and looks beside the chat only for a real sessionId', async () => {
+    const c = chan(IPC.ARTIFACTS_RESOLVE_PATH);
+    const ctx = desktopCtx();
+    ctx.runtime.sessionState.sessionIdMap.set('s', 'conv-1');
+    await c.handler({ projectRoot: '/p', path: 'a', trackedOnly: true, sessionId: 's' }, ctx);
+    expect(m.resolveArtifactPath).toHaveBeenLastCalledWith('/p', 'a', { nearSession: { sessionId: 's', conversationId: 'conv-1' } });
+    await c.handler({ projectRoot: '/p', path: 'a', trackedOnly: true, sessionId: '' }, ctx);
+    expect(m.resolveArtifactPath).toHaveBeenLastCalledWith('/p', 'a', undefined);
+    await c.handler({ projectRoot: '/p', path: 'a', sessionId: 42 }, ctx);
+    expect(m.resolveArtifactPath).toHaveBeenLastCalledWith('/p', 'a', undefined);
+  });
+
+  it('list-session passes a conversation id only when it differs from the desktop id', async () => {
+    const c = chan(IPC.ARTIFACTS_LIST_SESSION);
+    const ctx = desktopCtx();
+    ctx.runtime.sessionState.sessionIdMap.set('same', 'same').set('resumed', 'conv-2');
+    await c.handler({ sessionId: 'same', projectRoot: '/p' }, ctx);
+    expect(m.listSessionFiles).toHaveBeenLastCalledWith('same', '/p', undefined);
+    await c.handler({ sessionId: 'resumed', projectRoot: '/p' }, ctx);
+    expect(m.listSessionFiles).toHaveBeenLastCalledWith('resumed', '/p', 'conv-2');
+    await c.handler({ sessionId: 'unmapped', projectRoot: '/p' }, ctx);
+    expect(m.listSessionFiles).toHaveBeenLastCalledWith('unmapped', '/p', undefined);
+  });
+});
+
+describe('watch / unwatch', () => {
+  it('guard: refuses an unknown root, and a 5th distinct root per socket, but not a re-watch of one it has', async () => {
+    const g = chan(IPC.ARTIFACTS_WATCH_PROJECT).remoteGuard;
+    const watchedRoots = new Set(['/a', '/b', '/c', '/d']);
+    expect(await g({ projectRoot: '/e' }, remoteCtx({ remote: { watchedRoots } }))).toEqual({ ok: false, error: 'too-many' });
+    expect(await g({ projectRoot: '/a' }, remoteCtx({ remote: { watchedRoots } }))).toBeUndefined();
+    watchedRoots.delete('/d');
+    expect(await g({ projectRoot: '/e' }, remoteCtx({ remote: { watchedRoots } }))).toBeUndefined();
+    m.refuseUnknownRoot.mockResolvedValueOnce({ ok: false, error: 'not-allowed', extra: 1 });
+    expect(await g({ projectRoot: '/e' }, remoteCtx({ remote: { watchedRoots } }))).toEqual({ ok: false, error: 'not-allowed' });
+  });
+
+  it('handler: rejects an empty or non-string root and a window with no sender', async () => {
+    const h = chan(IPC.ARTIFACTS_WATCH_PROJECT).handler;
+    expect(await h({ projectRoot: '' }, desktopCtx({ sender: { id: 1 } }))).toEqual({ ok: false });
+    expect(await h({ projectRoot: 3 }, desktopCtx({ sender: { id: 1 } }))).toEqual({ ok: false });
+    expect(await h({ projectRoot: '/p' }, desktopCtx())).toEqual({ ok: false });
+    expect(m.watchProject).not.toHaveBeenCalled();
+  });
+
+  it('handler: a phone subscribes under its own id and the root is remembered', async () => {
+    const watchedRoots = new Set<string>();
+    m.watchProject.mockResolvedValue({ ok: true });
+    const r = await chan(IPC.ARTIFACTS_WATCH_PROJECT).handler({ projectRoot: '/p' }, remoteCtx({ remote: { watchedRoots, watchSubscriberId: () => -3 } }));
+    expect(r).toEqual({ ok: true });
+    expect(m.watchProject).toHaveBeenCalledWith('/p', -3);
+    expect(watchedRoots.has('/p')).toBe(true);
+  });
+
+  it('handler: a window gets exactly one destroyed-listener however often it subscribes, and a destroyed one is dropped', async () => {
+    const h = chan(IPC.ARTIFACTS_WATCH_PROJECT).handler;
+    const once = vi.fn();
+    const sender = { id: 9101, once };
+    await h({ projectRoot: '/p' }, desktopCtx({ sender }));
+    await h({ projectRoot: '/q' }, desktopCtx({ sender }));
+    expect(once).toHaveBeenCalledTimes(1);
+    expect(m.watchProject).toHaveBeenCalledWith('/q', 9101);
+    once.mock.calls[0][1]();
+    expect(m.dropSubscriber).toHaveBeenCalledWith(9101);
+    // After destroy, a new subscribe by the same id re-attaches a listener.
+    await h({ projectRoot: '/p' }, desktopCtx({ sender }));
+    expect(once).toHaveBeenCalledTimes(2);
+  });
+
+  it('unwatch: a phone with no watcher yet is a no-op ok; with one it unwatches and forgets the root', async () => {
+    const h = chan(IPC.ARTIFACTS_UNWATCH_PROJECT).handler;
+    const watchedRoots = new Set(['/p']);
+    expect(await h({ projectRoot: '/p' }, remoteCtx({ remote: { watchedRoots, currentWatchId: () => undefined } }))).toEqual({ ok: true });
+    expect(m.unwatchProject).not.toHaveBeenCalled();
+    expect(watchedRoots.has('/p')).toBe(true);
+    expect(await h({ projectRoot: '/p' }, remoteCtx({ remote: { watchedRoots, currentWatchId: () => -2 } }))).toEqual({ ok: true });
+    expect(m.unwatchProject).toHaveBeenCalledWith('/p', -2);
+    expect(watchedRoots.has('/p')).toBe(false);
+    expect(await h({ projectRoot: '' }, desktopCtx({ sender: { id: 1 } }))).toEqual({ ok: false });
+    expect(await h({ projectRoot: '/p' }, desktopCtx({ sender: { id: 4 } }))).toEqual({ ok: true });
+    expect(m.unwatchProject).toHaveBeenLastCalledWith('/p', 4);
+  });
+});
+
+describe('download', () => {
+  const h = () => chan(IPC.ARTIFACTS_DOWNLOAD).handler;
+  it('refuses on the computer with the not-remote code', async () => {
+    expect(await h()({ absolutePath: '/x' }, desktopCtx())).toEqual({ ok: false, code: 'not-remote' });
+  });
+  it('uses the record route only for a root the computer (or a live session) shows; otherwise the path alone decides', async () => {
+    const mintDownload = vi.fn(async (r: any) => ({ minted: r }));
+    const remote = { mintDownload, sessionRoots: () => ['/live'] };
+    m.isKnownRoot.mockResolvedValueOnce(true);
+    expect(await h()({ absolutePath: '/p/a', projectRoot: '/p', artifactId: 'a' }, remoteCtx({ remote }))).toEqual({ minted: { absolutePath: '/p/a', projectRoot: '/p', artifactId: 'a' } });
+    expect(m.isKnownRoot).toHaveBeenLastCalledWith('/p', ['/live']);
+    m.isKnownRoot.mockResolvedValueOnce(false);
+    expect(await h()({ absolutePath: '/p/a', projectRoot: '/p', artifactId: 'a' }, remoteCtx({ remote }))).toEqual({ minted: { absolutePath: '/p/a' } });
+    // No artifactId: the record route is not even considered.
+    m.isKnownRoot.mockClear();
+    expect(await h()({ absolutePath: '/p/a', projectRoot: '/p' }, remoteCtx({ remote }))).toEqual({ minted: { absolutePath: '/p/a' } });
+    expect(m.isKnownRoot).not.toHaveBeenCalled();
+    // An undefined payload does not throw.
+    expect(await h()(undefined, remoteCtx({ remote }))).toEqual({ minted: { absolutePath: undefined } });
+  });
+});
+
+describe('append-version', () => {
+  const args = { path: 'a.md', kind: 'internal', absolutePath: null, type: 'create', author: 'claude', toolUseId: 'tu1' };
+  beforeEach(() => {
+    m.ensureProjectCoalesced.mockResolvedValue({ project: { id: 'pid', name: 'Proj' } });
+  });
+  it('records, invalidates caches after the append, and announces a real edit with the real artifact id', async () => {
+    m.appendVersion.mockResolvedValue({ committed: true, deduped: false, artifactId: 'art-1' });
+    const order: string[] = [];
+    m.appendVersion.mockImplementation(async () => { order.push('append'); return { committed: true, deduped: false, artifactId: 'art-1' }; });
+    m.invalidateSidecarIdCache.mockImplementation(() => order.push('invalidate'));
+    const ctx = desktopCtx();
+    ctx.runtime.sessionState.sessionIdMap.set('s', 'conv');
+    const r = await chan(IPC.ARTIFACTS_APPEND_VERSION).handler({ projectRoot: '/p', sessionId: 's', args }, ctx);
+    expect(r).toEqual({ ok: true, project: { id: 'pid', name: 'Proj' } });
+    expect(m.appendVersion).toHaveBeenCalledWith('/p', 'pid', 'Proj', expect.objectContaining({ sessionId: 's', conversationId: 'conv', toolUseId: 'tu1' }));
+    // The stale-map invalidate must come AFTER the queued append resolves.
+    expect(order.lastIndexOf('invalidate')).toBeGreaterThan(order.indexOf('append'));
+    expect(m.invalidateDiscoveryCache).toHaveBeenCalledWith('/p');
+    expect(sendToWindows).toHaveBeenCalledWith(IPC.ARTIFACTS_CHANGED, { projectRoot: '/p', artifactId: 'art-1', kind: 'create', by: 'claude' });
+  });
+  it('a deduped (replayed) append announces nothing, and a blank toolUseId is dropped', async () => {
+    m.appendVersion.mockResolvedValue({ committed: false, deduped: true, artifactId: 'art-1' });
+    const r = await chan(IPC.ARTIFACTS_APPEND_VERSION).handler({ projectRoot: '/p', sessionId: 's', args: { ...args, toolUseId: '' } }, desktopCtx());
+    expect(r.ok).toBe(false);
+    expect(sendToWindows).not.toHaveBeenCalled();
+    expect(m.appendVersion.mock.calls[0][3].toolUseId).toBeUndefined();
+  });
+});
+
+describe('rename / remove-record broadcast only on success', () => {
+  it.each([[IPC.ARTIFACTS_RENAME, 'renameArtifact', 'rename'], [IPC.ARTIFACTS_REMOVE_RECORD, 'removeArtifactRecord', 'remove']] as const)('%s', async (name, svc, kind) => {
+    (m as any)[svc].mockResolvedValueOnce({ ok: false, error: 'nope' });
+    expect(await chan(name).handler({ projectRoot: '/p', artifactId: 'a', newName: 'n' }, desktopCtx())).toEqual({ ok: false, error: 'nope' });
+    expect(sendToWindows).not.toHaveBeenCalled();
+    expect(m.invalidateSidecarIdCache).toHaveBeenCalledWith('/p');
+    (m as any)[svc].mockResolvedValueOnce({ ok: true });
+    await chan(name).handler({ projectRoot: '/p', artifactId: 'a', newName: 'n' }, desktopCtx());
+    expect(sendToWindows).toHaveBeenCalledWith(IPC.ARTIFACTS_CHANGED, { projectRoot: '/p', artifactId: 'a', kind, by: 'user' });
+  });
+});
+
+describe('save', () => {
+  let root: string;
+  beforeEach(() => {
+    root = mkTemp('yc-art-save-');
+    m.readSidecarShared.mockResolvedValue(null);
+    m.judgeRecordLocation.mockResolvedValue(null);
+    m.authorizeArtifactWrite.mockImplementation(async ({ fullPath }: any) => ({ ok: true, realPath: fullPath }));
+  });
+  const save = (p: any, ctx = desktopCtx()) => chan(IPC.ARTIFACTS_SAVE).handler({ projectRoot: root, projectId: 'pid', projectName: 'Proj', sessionId: 's', ...p }, ctx);
+
+  it('rejects a discovered id that escapes the folder without consulting the authorizer or writing', async () => {
+    const outside = path.join(path.dirname(root), `${path.basename(root)}-evil.txt`);
+    expect(await save({ artifactId: '../' + path.basename(root) + '-evil.txt', content: 'x' })).toEqual({ ok: false, error: 'artifact-not-found' });
+    expect(m.authorizeArtifactWrite).not.toHaveBeenCalled();
+    expect(fs.existsSync(outside)).toBe(false);
+  });
+
+  it('writes a discovered file atomically, leaves no tmp, never touches the sidecar, and announces the edit', async () => {
+    fs.writeFileSync(path.join(root, 'doc.md'), 'old');
+    const r = await save({ artifactId: 'doc.md', content: 'new text', baseMtimeMs: 123, confirmed: true });
+    expect(r.ok).toBe(true);
+    expect(typeof r.mtimeMs).toBe('number');
+    expect(fs.readFileSync(path.join(root, 'doc.md'), 'utf8')).toBe('new text');
+    expect(fs.readdirSync(root)).toEqual(['doc.md']);
+    expect(m.authorizeArtifactWrite).toHaveBeenCalledWith({ projectRoot: root, fullPath: path.join(root, 'doc.md'), mustStayInRoot: true, baseMtimeMs: 123, confirmed: true });
+    expect(m.noteOwnWrite).toHaveBeenCalledWith(path.join(root, 'doc.md'));
+    expect(m.appendVersion).not.toHaveBeenCalled();
+    expect(m.invalidateDiscoveryCache).toHaveBeenCalledWith(root);
+    expect(sendToWindows).toHaveBeenCalledWith(IPC.ARTIFACTS_CHANGED, { projectRoot: root, artifactId: 'doc.md', kind: 'edit', by: 'user' });
+  });
+
+  it('returns the authorizer refusal untouched and writes nothing', async () => {
+    fs.writeFileSync(path.join(root, 'doc.md'), 'old');
+    m.authorizeArtifactWrite.mockResolvedValueOnce({ ok: false, error: 'conflict' });
+    expect(await save({ artifactId: 'doc.md', content: 'new' })).toEqual({ ok: false, error: 'conflict' });
+    expect(fs.readFileSync(path.join(root, 'doc.md'), 'utf8')).toBe('old');
+    expect(sendToWindows).not.toHaveBeenCalled();
+  });
+
+  it('a tracked internal record saves, is held to the folder, and appends a user edit version (not the discovery path)', async () => {
+    fs.writeFileSync(path.join(root, 'a.md'), 'old');
+    m.readSidecarShared.mockResolvedValue({ artifacts: [{ id: 'rec1', kind: 'internal', path: 'a.md', absolutePath: null }] });
+    await save({ artifactId: 'rec1', content: 'v2' });
+    expect(m.authorizeArtifactWrite).toHaveBeenCalledWith(expect.objectContaining({ fullPath: path.join(root, 'a.md'), mustStayInRoot: true }));
+    expect(m.appendVersion).toHaveBeenCalledWith(root, 'pid', 'Proj', { path: 'a.md', kind: 'internal', absolutePath: null, sessionId: 's', type: 'edit', author: 'user' });
+    expect(m.invalidateDiscoveryCache).not.toHaveBeenCalled();
+  });
+
+  it('a tracked external record is written at its absolute path and is not forced inside the folder', async () => {
+    const ext = mkTemp('yc-art-ext-');
+    fs.writeFileSync(path.join(ext, 'e.md'), 'old');
+    m.readSidecarShared.mockResolvedValue({ artifacts: [{ id: 'ext', kind: 'external', path: 'e.md', absolutePath: path.join(ext, 'e.md') }] });
+    await save({ artifactId: 'ext', content: 'ext-new' });
+    expect(m.authorizeArtifactWrite).toHaveBeenCalledWith(expect.objectContaining({ fullPath: path.join(ext, 'e.md'), mustStayInRoot: false }));
+    expect(fs.readFileSync(path.join(ext, 'e.md'), 'utf8')).toBe('ext-new');
+  });
+
+  it('a corrupted sidecar is treated as no record (discovered-file path)', async () => {
+    fs.writeFileSync(path.join(root, 'doc.md'), 'old');
+    m.readSidecarShared.mockResolvedValue({ corrupted: true });
+    expect((await save({ artifactId: 'doc.md', content: 'n' })).ok).toBe(true);
+    expect(m.appendVersion).not.toHaveBeenCalled();
+  });
+
+  it('a record whose real location is missing answers artifact-not-found; any other judged refusal passes through', async () => {
+    m.readSidecarShared.mockResolvedValue({ artifacts: [{ id: 'r', kind: 'internal', path: 'a.md', absolutePath: null }] });
+    m.judgeRecordLocation.mockResolvedValueOnce({ ok: false, error: 'missing' });
+    expect(await save({ artifactId: 'r', content: 'x' })).toEqual({ ok: false, error: 'artifact-not-found' });
+    m.judgeRecordLocation.mockResolvedValueOnce({ ok: false, error: 'not-allowed' });
+    expect(await save({ artifactId: 'r', content: 'x' })).toEqual({ ok: false, error: 'not-allowed' });
+    expect(m.authorizeArtifactWrite).not.toHaveBeenCalled();
+  });
+
+  it('a judged (resolved) record location is what gets authorized', async () => {
+    m.readSidecarShared.mockResolvedValue({ artifacts: [{ id: 'r', kind: 'internal', path: '../x.md', absolutePath: null }] });
+    const real = path.join(root, 'real.md');
+    fs.writeFileSync(real, 'old');
+    m.judgeRecordLocation.mockResolvedValueOnce({ ok: true, realPath: real });
+    await save({ artifactId: 'r', content: 'z' });
+    expect(m.authorizeArtifactWrite).toHaveBeenCalledWith(expect.objectContaining({ fullPath: real }));
+  });
+
+  it('a failed write rethrows and leaves no tmp file behind', async () => {
+    m.authorizeArtifactWrite.mockResolvedValueOnce({ ok: true, realPath: path.join(root, 'no-such-dir', 'f.md') });
+    await expect(save({ artifactId: 'f.md', content: 'x' })).rejects.toThrow();
+    expect(sendToWindows).not.toHaveBeenCalled();
+    expect(fs.readdirSync(root)).toEqual([]);
+  });
+});
+
+describe('include / exclude (legacy pins)', () => {
+  const sidecar = (over: any = {}) => ({ updatedAt: 't0', manualIncludes: [], manualExcludes: [], artifacts: [], ...over });
+  beforeEach(() => {
+    m.ensureProject.mockResolvedValue({ project: { id: 'pid', name: 'P' } });
+    m.appendVersion.mockResolvedValue({ artifactId: 'aid' });
+    m.writeSidecar.mockResolvedValue({ committed: true });
+  });
+
+  it('exclude: drops the pin, adds a sticky exclude once, and reports sidecar-missing for a corrupted or absent sidecar', async () => {
+    const sc = sidecar({ manualIncludes: [{ path: '/e/x.md' }], manualExcludes: ['/e/x.md'] });
+    m.readSidecar.mockResolvedValue(sc);
+    expect(await chan(IPC.ARTIFACTS_EXCLUDE).handler({ projectRoot: '/p', canonicalPath: '/e/x.md' }, desktopCtx())).toEqual({ ok: true });
+    expect(sc.manualIncludes).toEqual([]);
+    expect(sc.manualExcludes).toEqual(['/e/x.md']); // not duplicated
+    expect(sendToWindows).toHaveBeenCalledWith(IPC.ARTIFACTS_CHANGED, { projectRoot: '/p', artifactId: null, kind: 'exclude', by: 'user' });
+    m.readSidecar.mockResolvedValue({ corrupted: true });
+    expect(await chan(IPC.ARTIFACTS_EXCLUDE).handler({ projectRoot: '/p', canonicalPath: '/e/x.md' }, desktopCtx())).toEqual({ ok: false, error: 'sidecar-missing' });
+    m.readSidecar.mockResolvedValue(null);
+    expect(await chan(IPC.ARTIFACTS_EXCLUDE).handler({ projectRoot: '/p', canonicalPath: '/e/x.md' }, desktopCtx())).toEqual({ ok: false, error: 'sidecar-missing' });
+  });
+
+  it('exclude: normalizes a relative path against the project root and retries a lost compare-and-swap up to 5 times', async () => {
+    m.readSidecar.mockImplementation(async () => sidecar());
+    m.writeSidecar.mockResolvedValue({ committed: false });
+    await chan(IPC.ARTIFACTS_EXCLUDE).handler({ projectRoot: '/p', canonicalPath: 'sub\\f.md' }, desktopCtx());
+    expect(m.writeSidecar).toHaveBeenCalledTimes(5);
+    expect(m.writeSidecar.mock.calls[0][2].manualExcludes).toEqual(['/p/sub/f.md']);
+    expect(m.writeSidecar.mock.calls[0][1]).toBe('t0');
+  });
+
+  it('include: an external file is pinned by absolute path with its basename as the record path', async () => {
+    const sc = sidecar({ manualExcludes: ['/ext/n.md'] });
+    m.readSidecar.mockResolvedValue(sc);
+    expect(await chan(IPC.ARTIFACTS_INCLUDE_EXTERNAL).handler({ projectRoot: '/p', absolutePath: '/ext/n.md' }, desktopCtx())).toEqual({ ok: true });
+    expect(m.appendVersion).toHaveBeenCalledWith('/p', 'pid', 'P', expect.objectContaining({ path: 'n.md', kind: 'external', absolutePath: '/ext/n.md', type: 'read', author: 'user', sessionId: 'manual-include' }));
+    expect(sc.manualIncludes.map((i: any) => i.path)).toEqual(['/ext/n.md']);
+    expect(sc.manualExcludes).toEqual([]); // standing exclude cleared
+    expect(sendToWindows).toHaveBeenCalledWith(IPC.ARTIFACTS_CHANGED, { projectRoot: '/p', artifactId: 'aid', kind: 'include', by: 'user' });
+  });
+
+  it('include: a file inside the project is an internal record with a root-relative path; a lookalike sibling folder is external', async () => {
+    m.readSidecar.mockResolvedValue(sidecar());
+    await chan(IPC.ARTIFACTS_INCLUDE_EXTERNAL).handler({ projectRoot: '/p', absolutePath: '/p/docs/a.md' }, desktopCtx());
+    expect(m.appendVersion).toHaveBeenLastCalledWith('/p', 'pid', 'P', expect.objectContaining({ path: 'docs/a.md', kind: 'internal', absolutePath: null }));
+    await chan(IPC.ARTIFACTS_INCLUDE_EXTERNAL).handler({ projectRoot: '/p', absolutePath: '/p-other/a.md' }, desktopCtx());
+    expect(m.appendVersion).toHaveBeenLastCalledWith('/p', 'pid', 'P', expect.objectContaining({ path: 'a.md', kind: 'external', absolutePath: '/p-other/a.md' }));
+  });
+
+  it('include: an already-pinned, not-excluded file is not rewritten; a missing sidecar fails', async () => {
+    m.readSidecar.mockResolvedValue(sidecar({ manualIncludes: [{ path: '/ext/n.md' }] }));
+    await chan(IPC.ARTIFACTS_INCLUDE_EXTERNAL).handler({ projectRoot: '/p', absolutePath: '/ext/n.md' }, desktopCtx());
+    expect(m.writeSidecar).not.toHaveBeenCalled();
+    m.readSidecar.mockResolvedValue(null);
+    expect(await chan(IPC.ARTIFACTS_INCLUDE_EXTERNAL).handler({ projectRoot: '/p', absolutePath: '/ext/n.md' }, desktopCtx())).toEqual({ ok: false, error: 'sidecar-missing' });
+  });
+});
+
+describe('delete-project', () => {
+  it('answers project-not-found without removing anything', async () => {
+    m.listProjects.mockResolvedValue([{ id: 'other', path: '/o' }]);
+    expect(await chan(IPC.ARTIFACTS_DELETE_PROJECT).handler({ projectId: 'x', deleteSidecar: true }, desktopCtx())).toEqual({ ok: false, error: 'project-not-found' });
+    expect(m.removeProject).not.toHaveBeenCalled();
+  });
+  it('removes the index entry only by default, and also the sidecar file on request (tolerating one already gone)', async () => {
+    const dir = mkTemp('yc-art-del-');
+    fs.mkdirSync(path.join(dir, '.youcoded'));
+    fs.writeFileSync(path.join(dir, '.youcoded', 'artifacts.json'), '{}');
+    fs.writeFileSync(path.join(dir, 'keep.md'), 'user file');
+    m.listProjects.mockResolvedValue([{ id: 'p1', path: dir }]);
+    const h = chan(IPC.ARTIFACTS_DELETE_PROJECT).handler;
+    expect(await h({ projectId: 'p1' }, desktopCtx())).toEqual({ ok: true });
+    expect(m.removeProject).toHaveBeenCalledWith(expect.any(String), 'p1');
+    expect(fs.existsSync(path.join(dir, '.youcoded', 'artifacts.json'))).toBe(true);
+    expect(await h({ projectId: 'p1', deleteSidecar: true }, desktopCtx())).toEqual({ ok: true });
+    expect(fs.existsSync(path.join(dir, '.youcoded', 'artifacts.json'))).toBe(false);
+    expect(fs.readFileSync(path.join(dir, 'keep.md'), 'utf8')).toBe('user file');
+    expect(await h({ projectId: 'p1', deleteSidecar: true }, desktopCtx())).toEqual({ ok: true });
+  });
+});
+
+describe('import-file', () => {
+  it('forwards exactly the policy fields the renderer disclosed', async () => {
+    m.importFile.mockResolvedValue({ ok: true });
+    await chan(IPC.ARTIFACTS_IMPORT_FILE).handler({ projectRoot: '/p', sourcePath: '/s', destDir: 'd', opts: { mode: 'copy', onCollision: 'replace', disclosedCollisions: ['a.md'], extra: 1 } }, desktopCtx());
+    expect(m.importFile).toHaveBeenCalledWith({ projectRoot: '/p', sourcePath: '/s', destDir: 'd', mode: 'copy', onCollision: 'replace', disclosedCollisions: ['a.md'] });
+  });
+});
