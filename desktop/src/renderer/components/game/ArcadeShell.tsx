@@ -9,7 +9,7 @@
 // what the server said to what a screen renders, so those states can be tested
 // without mounting anything. This file only decides which screen is showing.
 
-import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useGameState, useGameDispatch } from '../../state/game-context';
 import { useAccount } from '../../state/account-context';
 import { useTheme } from '../../state/theme-context';
@@ -199,8 +199,17 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
   // A challenge arriving while the picker is open lands on the game it is FOR.
   // The reducer now keeps `challengeGame` (§3.1 item 3), so this is the real
   // game rather than the Connect 4 it used to always assume.
+  // WHY route once per challenge: this used to re-run whenever no game was open,
+  // so pressing Back with a challenge unanswered reopened the game at once and
+  // the picker could not be reached. Now it fires when a challenge arrives (keyed
+  // on the sender) and not again after the player backs out.
+  const routedChallengeFrom = useRef<string | null>(null);
   useEffect(() => {
-    if (state.challengeFrom && !openGame) {
+    const from = state.challengeFrom?.id ?? null;
+    if (!from) { routedChallengeFrom.current = null; return; }
+    if (routedChallengeFrom.current === from) return;
+    routedChallengeFrom.current = from;
+    if (!openGame) {
       const g = GAMES.find((x) => x.id === state.challengeGame);
       setOpenGame(g ?? GAMES.find((x) => x.id === 'connect-four') ?? null);
     }
