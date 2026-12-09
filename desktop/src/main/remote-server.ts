@@ -773,7 +773,12 @@ export class RemoteServer {
         return;
       }
 
-      this.sendStatic(req, res, url, path.extname(filePath).toLowerCase(), data);
+      // WHY: key the compressed-copy cache by the real file, not the raw URL. Otherwise
+      // `?1`, `?2`, ... (or %-encoded spellings) each look like a new file, so one
+      // unauthenticated peer could queue endless slow background compressions and
+      // push the genuine cached copies out.
+      const assetKey = '/' + path.relative(staticDir, filePath).split(path.sep).join('/');
+      this.sendStatic(req, res, assetKey, path.extname(filePath).toLowerCase(), data);
     });
   }
 
