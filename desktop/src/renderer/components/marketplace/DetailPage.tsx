@@ -46,7 +46,7 @@ const NarrowColumn = React.createContext(false);
 /** True when the top card puts its buttons on its text's line (`iconLayout="row"`): they
  *  then hug the right like any text-and-buttons line (guide "Buttons" → text and buttons
  *  in one box, on one line when they fit; decisions NB-2), never full width. */
-const InlineActions = React.createContext(false);
+export const InlineActions = React.createContext(false);
 
 /** A labelled group: the small label, then one first-level card holding it. */
 function LabelledCard({ section, grow = false }: { section: DetailSection; grow?: boolean }) {

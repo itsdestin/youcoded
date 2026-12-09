@@ -91,9 +91,12 @@ export function SharingPageLayer() {
   const [dlg, setDlg] = useState(false);
   useScreenOpen('pages/page/page-money/share', () => setDlg(true));
   const [panel, setPanel] = useState(true);
+  // The Update review popup opens by a click on "Review update" or, for its picture, by this screen name.
+  const [upd, setUpd] = useState(false);
+  useScreenOpen('pages/page/page-money/update-review', () => setUpd(true));
   if (!s) return null;
   if (s.design === 'r2-publish') return dlg ? <PublishPopupR2 state={r2Step(s.state)} onClose={() => setDlg(false)} screen={PAGE_SCREEN} /> : null;
-  if (s.design === 'r2-update') return <UpdateBannerR2 state={s.state as UpdateR2State} />;
+  if (s.design === 'r2-update') return <UpdateBannerR2 state={s.state as UpdateR2State} reviewOpen={upd} onReview={setUpd} />;
   if (s.design === 'publish-a') return dlg ? <PublishPopup initial={step(s.state)} onClose={() => setDlg(false)} screen={PAGE_SCREEN} /> : null;
   if (s.design === 'publish-c') return panel ? <PublishSidePanel initial={step(s.state)} onClose={() => setPanel(false)} /> : null;
   if (s.design === 'update-a') return <UpdateBanner changed={s.state === 'changed'} />;
@@ -106,7 +109,7 @@ export function sharingPageInset(): number {
   const s = workbenchPagesSharing();
   // WHY wider on a phone: the notice's words and buttons wrap onto more lines there.
   const phone = typeof window !== 'undefined' && window.innerWidth < 640;
-  if (s?.design === 'r2-update') return s.state === 'dot' ? 0 : phone ? 56 : s.state === 'changed' ? 100 : 56;
+  if (s?.design === 'r2-update') return s.state === 'dot' ? 0 : phone ? 84 : 52;
   return s?.design === 'update-a' ? (s.state === 'changed' ? (phone ? 150 : 92) : (phone ? 100 : 64)) : 0;
 }
 

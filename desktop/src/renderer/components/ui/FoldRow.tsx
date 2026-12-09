@@ -24,6 +24,8 @@ export type FoldRowProps = {
   title: React.ReactNode;
   /** Optional hint under the title, like any setting row. */
   description?: React.ReactNode;
+  /** Optional leading icon, as on any setting row (a permission row's kind). */
+  icon?: React.ReactNode;
   open?: boolean;
   onToggle?: (next: boolean) => void;
   defaultOpen?: boolean;
@@ -34,7 +36,7 @@ export type FoldRowProps = {
   flush?: boolean;
 };
 
-export function FoldRow({ title, description, open, onToggle, defaultOpen = false, children, className = '', flush = false }: FoldRowProps) {
+export function FoldRow({ title, description, icon, open, onToggle, defaultOpen = false, children, className = '', flush = false }: FoldRowProps) {
   const [inner, setInner] = useState(defaultOpen);
   const isOpen = open ?? inner;
   const toggle = () => {
@@ -56,7 +58,7 @@ export function FoldRow({ title, description, open, onToggle, defaultOpen = fals
     // sat as a square strip inside a rounded box or, opened, ended in a hard line across the
     // card. The box's own corners shape the highlight, open or closed, with no line in it.
     <div className={`${CARD_LEVEL_1} stepped-hover has-[>button:hover]:bg-inset ${className}`.trim()}>
-      <SettingRow variant="item" header title={title} description={description} onClick={toggle} expanded={isOpen}
+      <SettingRow variant="item" header icon={icon} title={title} description={description} onClick={toggle} expanded={isOpen}
         className="px-3 py-2" />
       {isOpen && <div className={flush ? '' : 'px-3 pt-1 pb-2'}>{children}</div>}
     </div>

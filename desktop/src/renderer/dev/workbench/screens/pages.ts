@@ -102,7 +102,9 @@ const R2: readonly ScreenEntry[] = [
   sh(`${MONEY}#r2-update-changed`, 'r2-update', 'changed'),
   sh(`${MONEY}#r2-update-dot`, 'r2-update', 'dot'),
   sh(`${FOCUS}#r2-update-banner-phone`, 'r2-update', 'changed', {}, true),
-  sh(`${FOCUS}#r2-update-sheet-phone`, 'r2-update', 'sheet', {}, true),
+  // The review popup (a normal narrow popup, desktop and phone); opened by its screen name.
+  sh(`${MONEY}/update-review`, 'r2-update', 'review'),
+  sh(`${MONEY}/update-review#r2-phone`, 'r2-update', 'review', {}, true),
 ];
 
 export const PAGES: readonly ScreenEntry[] = [

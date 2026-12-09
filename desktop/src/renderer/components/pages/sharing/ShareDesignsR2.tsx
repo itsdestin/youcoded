@@ -8,11 +8,9 @@
 // public link and no private link control.
 import React, { useState } from 'react';
 import {
-  Button, CARD_LEVEL_1, CARD_LEVEL_2, Callout, ConsentRow, Dialog, FoldRow, Menu, MenuItem, SectionLabel, SettingRow, TextInput,
+  Button, CARD_LEVEL_1, CARD_LEVEL_2, Callout, Dialog, FoldRow, Menu, MenuItem, OneJobCard, OneJobHint, OneJobLabel, OneJobText, SectionLabel, SettingRow, TextInput, Toggle,
 } from '../../ui';
-import { Scrim } from '../../overlays/Overlay';
-import { RadioGroup } from '../../ui/Radio';
-import { DetailPage, DetailActions } from '../../marketplace/DetailPage';
+import { DetailPage, DetailActions, DetailIdentity, InlineActions } from '../../marketplace/DetailPage';
 import { Chip } from '../../ui';
 import { CapabilityIcon } from '../../marketplace/type-icons';
 import { useNarrowViewport } from '../../../hooks/use-narrow-viewport';
@@ -34,61 +32,69 @@ function Done({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** A link in its own box with Copy beside it (one line). */
-function LinkLine({ link }: { link: string }) {
-  return (
-    <div className="flex items-center gap-2">
-      <div className={`${CARD_LEVEL_2} flex-1 min-w-0 px-3 py-2 text-xs text-fg-2 truncate select-text`}>{link}</div>
-      <Button variant="secondary" size="sm" className="shrink-0">Copy</Button>
-    </div>
-  );
-}
-
 // ── A. Publish popup: three steps ───────────────────────────────────────────
 export type PublishR2State = 'summary' | 'who' | 'done-public' | 'done-private';
 type Who = 'public' | 'private';
+
+/** The large icon tile of the Add a page popup's rows, shared so the "Who can get this?" rows are the same rows (Destin round 3:
+ *  "switch this ... to styling of add page menu"). */
+function NavTile({ d }: { d: string }) {
+  return <span className="inline-flex w-9 h-9 rounded-md bg-inset border border-edge-dim items-center justify-center">{glyph(d)}</span>;
+}
 
 export function PublishPopupR2({ state, onClose, screen }: { state: PublishR2State; onClose: () => void; screen: string }) {
   const [step, setStep] = useState<'summary' | 'who' | 'done'>(state === 'summary' ? 'summary' : state === 'who' ? 'who' : 'done');
   const [who, setWho] = useState<Who>(state === 'done-private' ? 'private' : 'public');
   const [typed, setTyped] = useState(false);
   const n = step === 'summary' ? 1 : step === 'who' ? 2 : 3;
-  const label = step === 'summary' ? 'What will be shared' : step === 'who' ? 'Who can get this?' : 'Shared';
   const stack = 'flex flex-col gap-2 [&>*]:w-full';
+  // WHY the footer only on step 1 and the last: the "who" step is two rows that go on when pressed (the Add a page popup's
+  // way), and its way back is the popup's own back arrow (guide "A page inside a popup"), not a button.
   const footer = step === 'summary'
-    ? <div className={stack}><Button onClick={() => setStep('who')}>Continue</Button><Button variant="secondary" onClick={onClose}>Cancel</Button></div>
-    : step === 'who'
-      ? <div className={stack}><Button onClick={() => setStep('done')}>{who === 'public' ? 'Share' : 'Create link'}</Button><Button variant="secondary" onClick={() => setStep('summary')}>Back</Button></div>
-      : <div className={stack}><Button onClick={onClose}>Done</Button></div>;
+    ? <div className={stack}><Button onClick={() => setStep('who')}>Continue</Button></div>
+    : step === 'done' ? <div className={stack}><Button onClick={onClose}>Done</Button></div> : undefined;
   return (
-    <Dialog open onClose={onClose} size="panel" screen={screen} title={`Share ${SHARE_SAMPLE.name}`} footer={footer}>
-      <div className="flex flex-col gap-3">
-        <SectionLabel>{`Step ${n} of 3 · ${label}`}</SectionLabel>
-        {step === 'summary' && <>
-          <div className={`${CARD_LEVEL_1} p-3`}><PreparedList /></div>
-          <ConsentRow checked={typed} onChange={setTyped}>Include what I typed into the page as starter content</ConsentRow>
-        </>}
-        {step === 'who' && (
-          <RadioGroup options={['public', 'private']} value={who} onChange={(v) => setWho(v as Who)} aria-label="Who can get this">
-            <div className="flex flex-col gap-2">
-              <SettingRow variant="item" title="Everyone, in the marketplace" selected={who === 'public'} onSelect={() => setWho('public')} radioTabIndex={who === 'public' ? 0 : -1} />
-              <SettingRow variant="item" title="Only people I send it to" selected={who === 'private'} onSelect={() => setWho('private')} radioTabIndex={who === 'private' ? 0 : -1} />
+    <Dialog open onClose={onClose} size="panel" screen={screen} title={`Share ${SHARE_SAMPLE.name}`}
+      subtitle={`Step ${n} of 3`} onBack={step === 'who' ? () => setStep('summary') : undefined} footer={footer}>
+      {step === 'summary' && (
+        // WHY this shape (Destin: "Include what I typed into the page as starter content ... very confusing"; guide "Writing
+        // something others will read" + "Choosing what goes with something", reference Submit a ticket → Include with ticket):
+        // a label over one card of what was done, a label over one card whose single row names the real things the switch adds.
+        <div className="flex flex-col gap-4">
+          <section>
+            <SectionLabel className="mb-2">What the assistant did</SectionLabel>
+            <div className={`${CARD_LEVEL_1} p-3`}><PreparedList /></div>
+          </section>
+          <section>
+            <SectionLabel className="mb-2">Include with the page</SectionLabel>
+            <div className={`${CARD_LEVEL_1} p-3`}>
+              <SettingRow variant="item" title="Your entries" description="Your 14 bills and 3 accounts. Off: the page arrives empty."
+                control={<Toggle checked={typed} onChange={setTyped} aria-label="Include your entries" />} />
             </div>
-          </RadioGroup>
-        )}
-        {step === 'done' && (
-          <div className={`${CARD_LEVEL_1} p-3 flex flex-col gap-3`} data-share-done>
+          </section>
+        </div>
+      )}
+      {step === 'who' && (
+        <div className="flex flex-col gap-2">
+          <SettingRow variant="nav" icon={<NavTile d={ADD_ENTRIES[1].d} />} title="Everyone, in the marketplace" description="Anyone can find and add it"
+            onClick={() => { setWho('public'); setStep('done'); }} />
+          <SettingRow variant="nav" icon={<NavTile d={ADD_ENTRIES[2].d} />} title="Only people I send it to" description="A private link, or a file"
+            onClick={() => { setWho('private'); setStep('done'); }} />
+        </div>
+      )}
+      {step === 'done' && (
+        <section>
+          <SectionLabel className="mb-2">Shared</SectionLabel>
+          <div className={`${CARD_LEVEL_1} p-3 flex flex-col gap-2`} data-share-done>
             <Done>{who === 'public' ? 'Shared in the marketplace' : 'Link ready'}</Done>
-            <LinkLine link={who === 'public' ? PUBLIC_LINK : SHARE_SAMPLE.link} />
+            <SettingRow variant="item" title={who === 'public' ? 'Public link' : 'Link'} description={who === 'public' ? PUBLIC_LINK : SHARE_SAMPLE.link}
+              descriptionClassName="text-fg-muted truncate" control={<Button variant="secondary" size="sm">Copy link</Button>} />
             {who === 'public'
-              ? <Button variant="secondary" className="w-full">View in marketplace</Button>
-              : <div className="flex flex-col gap-1.5">
-                  <Button variant="secondary" className="w-full">Save as a file</Button>
-                  <div className="text-xs text-fg-muted leading-relaxed">A file won&rsquo;t update itself. Send a new one after changes.</div>
-                </div>}
+              ? <SettingRow variant="item" title="Marketplace listing" description={`${SHARE_SAMPLE.installs} installs`} control={<Button variant="secondary" size="sm">View</Button>} />
+              : <SettingRow variant="item" title="Save as a file" description="A file won’t update itself. Send a new one after changes." control={<Button variant="secondary" size="sm">Save</Button>} />}
           </div>
-        )}
-      </div>
+        </section>
+      )}
     </Dialog>
   );
 }
@@ -100,28 +106,34 @@ export function SettingsSharingR2({ mode, open }: { mode: SettingsR2Mode; open: 
   // WHY scrolled into view: the section sits above Automations and Delete page (same as round 1).
   const top = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => { top.current?.scrollIntoView({ block: 'center' }); }, []);
-  const title = mode === 'none' ? 'Not shared' : mode === 'link' ? 'Shared with a link' : 'Public in the marketplace';
-  // One line per control: a text on the left, its button on the right.
-  const line = 'flex items-center gap-2 min-h-8';
+  // WHY shared setting rows, not a hand-made link box and pill buttons (Destin round 3: "button styling and overall layout is
+  // terrible ... inconsistent with existing/similar menus elsewhere"): each thing is one SettingRow — title, grey hint under it,
+  // its small button at the right on the same line — exactly as the Automations card below and Settings → Backup & sync draw them.
+  const row = (title: string, description: string, control: React.ReactNode, link = false) => (
+    <SettingRow key={title} variant="item" title={title} description={description} control={control}
+      descriptionClassName={link ? 'text-fg-muted truncate' : undefined} />
+  );
+  const rows = mode === 'link' ? <>
+    {row('Link', SHARE_SAMPLE.link, <Button variant="secondary" size="sm">Copy link</Button>, true)}
+    {row('Save as a file', 'Version 3', <Button variant="secondary" size="sm">Save</Button>)}
+    {row('Share in the marketplace', 'Replaces the private link', <Button variant="secondary" size="sm">Make public</Button>)}
+    {row('Stop sharing', 'The link stops working for everyone', <Button variant="danger-outline" size="sm">Stop sharing</Button>)}
+  </> : <>
+    {row('Public link', PUBLIC_LINK, <Button variant="secondary" size="sm">Copy link</Button>, true)}
+    {row('Marketplace listing', `${SHARE_SAMPLE.installs} installs`, <Button variant="secondary" size="sm">View</Button>)}
+    {row('Publish changes', 'Your page changed since version 4', <Button size="sm">Publish</Button>)}
+    {row('Remove from marketplace', 'Copies people already added stay theirs', <Button variant="danger-outline" size="sm">Remove</Button>)}
+  </>;
   return (
     <div ref={top}>
       <section className="flex flex-col gap-2" data-share-settings={`r2-${mode}`}>
         <SectionLabel>Sharing</SectionLabel>
-        <FoldRow title={title} defaultOpen={open}>
-          <div className="flex flex-col gap-2">
-            {mode === 'none' && <div className={line}><div className="flex-1" /><Button size="sm">Share…</Button></div>}
-            {mode === 'link' && <>
-              <LinkLine link={SHARE_SAMPLE.link} />
-              <div className={line}><span className="flex-1 text-xs text-fg-2">Save as a file<span className="text-fg-muted"> · version 3</span></span><Button variant="secondary" size="sm">Save…</Button></div>
-              <div className={`${line} justify-end`}><Button variant="secondary" size="sm">Make public</Button><Button variant="danger-outline" size="sm">Stop sharing</Button></div>
-            </>}
-            {mode === 'public' && <>
-              <LinkLine link={PUBLIC_LINK} />
-              <div className={line}><span className="flex-1 text-xs text-fg-2">Listed in the marketplace</span><Button variant="secondary" size="sm">View in marketplace</Button></div>
-              <div className={`${line} justify-end`}><Button variant="secondary" size="sm">Publish changes</Button><Button variant="danger-outline" size="sm">Remove from marketplace</Button></div>
-            </>}
-          </div>
-        </FoldRow>
+        {mode === 'none'
+          // WHY no fold when not shared: a fold that opens onto one button is the blank row he saw. One row, its button at the right.
+          ? <div className={`${CARD_LEVEL_1} p-3`}>{row('Not shared', 'Only on this computer', <Button size="sm">Share</Button>)}</div>
+          : <FoldRow title={mode === 'link' ? 'Shared with a link' : 'Public in the marketplace'} defaultOpen={open}>
+              <div className="flex flex-col gap-2">{rows}</div>
+            </FoldRow>}
       </section>
     </div>
   );
@@ -149,18 +161,6 @@ function PagePreview({ compact, fill }: { compact?: boolean; fill?: boolean }) {
   );
 }
 
-/** A row that opens in place to show more and offer the two ways to look closer. Same fold-out as FoldRow, one level
- *  down so it sits inside a card. Skills' own pages open sub-parts from rows like this (MarketplaceDetailOverlay). */
-function OpenRow({ icon, title, hint, open, children }: { icon?: React.ReactNode; title: string; hint?: string; open?: boolean; children?: React.ReactNode }) {
-  const [o, setO] = useState(!!open);
-  return (
-    <div className={`${CARD_LEVEL_2} stepped-hover has-[>button:hover]:bg-inset`} data-share-open-row={o ? 'open' : 'closed'}>
-      <SettingRow variant="item" header icon={icon} title={title} description={hint} onClick={() => setO(!o)} expanded={o} />
-      {o && <div className="px-3 pt-1 pb-3 flex flex-col gap-2.5">{children}</div>}
-    </div>
-  );
-}
-
 function AskView({ what }: { what: string }) {
   return (
     <>
@@ -172,22 +172,25 @@ function AskView({ what }: { what: string }) {
 
 const icon = (kind: React.ComponentProps<typeof CapabilityIcon>['kind']) => <span className="text-fg-dim inline-flex"><CapabilityIcon kind={kind} /></span>;
 
-/** "What this can do" as rows that open. `open` names the one shown opened in the pictures. */
+/** "What this can do" as rows that open. `open` names the one shown opened in the pictures.
+ *  WHY the shared FoldRow (Destin round 3: "no hand-made boxes"): it opens inside itself, lights as one box, and — sitting inside a
+ *  first-level card — takes the nested look on its own. */
 function CanDoRows({ open }: { open?: 'connects' | 'runs' }) {
   return (
     <div className="flex flex-col gap-2" data-share-candoo>
-      <OpenRow icon={icon('network')} title="Connects to your bank" hint="Through Plaid · balances and bills only" open={open === 'connects'}>
-        <AskView what="Looks up what you owe and what was paid. It cannot move money or change anything at the bank." />
-      </OpenRow>
-      <OpenRow icon={icon('shell')} title="Runs a program" hint="bills.mjs · on this computer" open={open === 'runs'}>
-        <AskView what="A small program that reads your bill list. Nobody has checked it, and it can do anything you can do on this computer." />
-      </OpenRow>
+      <FoldRow icon={icon('network')} title="Connects to your bank" description="Through Plaid · balances and bills only" defaultOpen={open === 'connects'}>
+        <div className="flex flex-col gap-2"><AskView what="Looks up what you owe and what was paid. It cannot move money or change anything at the bank." /></div>
+      </FoldRow>
+      <FoldRow icon={icon('shell')} title="Runs a program" description="bills.mjs · on this computer" defaultOpen={open === 'runs'}>
+        <div className="flex flex-col gap-2"><AskView what="A small program that reads your bill list. Nobody has checked it, and it can do anything you can do on this computer." /></div>
+      </FoldRow>
     </div>
   );
 }
 
 function NeedsRows() {
-  return <OpenRow icon={icon('secret')} title="Your own Plaid sign-in" hint="You add it. It never travels." />;
+  // A row that only opens a thing (the marketplace page's own "What's inside" rows are these).
+  return <SettingRow variant="item" icon={icon('secret')} title="Your own Plaid sign-in" description="You add it. It never travels." onClick={() => {}} />;
 }
 
 const WHAT_IT_DOES = (
@@ -207,39 +210,28 @@ function WhatChanged() {
   );
 }
 
-/** The top card both designs share, drawn compact (Destin, round 3: the old card was ~310px with its right half and the
- *  band beside the buttons empty — "dead space"). One header block: icon, name with the chips on the SAME line, the
- *  description and "Runs a program" right under, and the buttons at the top right centred on the header. On a phone the
- *  chips wrap under the name and the buttons stack full width below.
- *  WHY a local card instead of DetailIdentity: its layouts all give the buttons a row of their own or push chips under the
- *  name; changing it would change the real marketplace pages. */
+/** The top card both designs share: the marketplace's own DetailIdentity (round 3, Destin: "you're still ignoring our design guide and
+ *  existing references"). Name on the top line with the icon, the ONE chip row under it, the description, then the last line:
+ *  "Runs a program" at the left and the buttons at the right of that same line. */
 function listingIdentity(plugin = false) {
-  return <CompactListingCard plugin={plugin} />;
+  return (
+    <DetailIdentity icon={<PageTile />} name={plugin ? 'Money plan' : SHARE_SAMPLE.name}
+      chips={plugin ? <><Chip>Plugin</Chip><NotReviewedChip /><CountChip n={SHARE_SAMPLE.installs} word="install" /></> : <ListingChips />}
+      description={SHARE_SAMPLE.description}>
+      <ListingFoot plugin={plugin} />
+    </DetailIdentity>
+  );
 }
 
-function CompactListingCard({ plugin }: { plugin: boolean }) {
+function ListingFoot({ plugin }: { plugin: boolean }) {
   const phone = useNarrowViewport();
-  const name = <div className="text-lg font-semibold text-fg leading-tight min-w-0 break-words">{plugin ? 'Money plan' : SHARE_SAMPLE.name}</div>;
-  const chips = plugin ? <><Chip>Plugin</Chip><NotReviewedChip /><CountChip n={SHARE_SAMPLE.installs} word="install" /></> : <ListingChips />;
-  const buttons = (
-    <DetailActions>{!plugin && <Button variant="secondary" size="lg">Create your own</Button>}<Button size="lg">Install</Button></DetailActions>
-  );
+  const buttons = <DetailActions>{!plugin && <Button variant="secondary" size="lg">Create your own</Button>}<Button size="lg">Install</Button></DetailActions>;
   return (
-    <div className={`${CARD_LEVEL_1} p-4 flex flex-col gap-3`} data-detail-identity>
-      <div className="flex items-center gap-3">
-        <PageTile />
-        <div className="min-w-0 flex-1 flex flex-col gap-1">
-          {phone ? (
-            <>{name}<div className="flex flex-wrap items-center gap-2">{chips}</div></>
-          ) : (
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">{name}{chips}</div>
-          )}
-          <p className="text-sm text-fg-2">{SHARE_SAMPLE.description}</p>
-          <div className="flex items-center gap-2 text-xs text-fg-2">{icon('shell')}Runs a program</div>
-        </div>
-        {!phone && <div className="shrink-0">{buttons}</div>}
-      </div>
-      {phone && buttons}
+    // WHY InlineActions on a wide window: DetailActions would stack a lone button full width under the text; here the buttons hug the
+    // right edge of the text's own line. On a phone they stack full width under it, as everywhere.
+    <div className={phone ? 'flex flex-col gap-3' : 'flex items-center justify-between gap-3'}>
+      <div className="flex items-center gap-2 text-xs text-fg-2">{icon('shell')}Runs a program</div>
+      {phone ? buttons : <InlineActions.Provider value>{buttons}</InlineActions.Provider>}
     </div>
   );
 }
@@ -254,33 +246,37 @@ export function ListingDetailsR2({ variant, open, onClose, screen }: { variant: 
   const changed = (side = false) => ({ id: 'changed', label: 'What changed', node: <WhatChanged />, side });
   // WHY: on a phone the permission rows sit under the reading, so the picture of an opened row scrolls to it
   // (Dialog's body is the scroller). Desktop already shows them.
-  React.useEffect(() => { if (open && window.innerWidth < 640) document.querySelector('[data-share-open-row="open"]')?.scrollIntoView({ block: 'center' }); }, [open]);
+  React.useEffect(() => { if (open && window.innerWidth < 640) document.querySelector('[data-share-candoo] [aria-expanded="true"]')?.scrollIntoView({ block: 'center' }); }, [open]);
   let sections;
   if (variant === 'c1') sections = [preview, does, can(true), needs(true), changed(true)];
   else if (variant === 'c2') sections = [can(false), needs(false), preview, does, changed()];
   else {
+    // WHY the marketplace's own shape (Destin round 3: "same here, weird margins"): a group label with its small count, then rows —
+    // exactly ComponentsList in MarketplaceDetailOverlay. The page row opens inside itself (FoldRow), so its box sits 12px in from the
+    // card edge with 8px between rows like every other nested box.
+    const group = (label: string, body: React.ReactNode) => (
+      <div>
+        <div className="text-xs font-medium text-fg-2 mb-2">{label} <span className="text-3xs text-fg-muted font-normal ml-0.5">1</span></div>
+        <div className="space-y-2">{body}</div>
+      </div>
+    );
     const inside = {
       id: 'inside', label: "What's inside", node: (
         <div className="space-y-3">
-          <div>
-            <div className="text-xs font-medium text-fg-2 mb-2">Page <span className="text-3xs text-fg-muted font-normal ml-0.5">1</span></div>
-            <OpenRow icon={<PageTile />} title={SHARE_SAMPLE.name} hint={SHARE_SAMPLE.description} open>
-              <PagePreview compact />
-              <div className="flex flex-col gap-1.5 text-xs text-fg-2">
-                <div className="flex items-center gap-2">{icon('network')}Connects to your bank, through Plaid</div>
-                <div className="flex items-center gap-2">{icon('shell')}Runs bills.mjs on this computer</div>
+          {group('Page', (
+            <FoldRow title={SHARE_SAMPLE.name} description={SHARE_SAMPLE.description} icon={<PageTile />} defaultOpen>
+              <div className="flex flex-col gap-2">
+                <PagePreview compact />
+                <div className="flex flex-col gap-1.5 text-xs text-fg-2">
+                  <div className="flex items-center gap-2">{icon('network')}Connects to your bank, through Plaid</div>
+                  <div className="flex items-center gap-2">{icon('shell')}Runs bills.mjs on this computer</div>
+                </div>
+                <div className="flex items-center justify-end gap-2"><Button variant="secondary" size="sm">View</Button><Button size="sm">Ask the assistant</Button></div>
               </div>
-              <div className="flex items-center justify-end gap-2"><Button variant="secondary" size="sm">View</Button><Button size="sm">Ask the assistant</Button></div>
-            </OpenRow>
-          </div>
-          <div>
-            <div className="text-xs font-medium text-fg-2 mb-2">Skills <span className="text-3xs text-fg-muted font-normal ml-0.5">1</span></div>
-            <SettingRow variant="item" title="Bill reader" description="Reads a bill you drop in and adds it to Money" onClick={() => {}} />
-          </div>
-          <div>
-            <div className="text-xs font-medium text-fg-2 mb-2">Connections <span className="text-3xs text-fg-muted font-normal ml-0.5">1</span></div>
-            <SettingRow variant="item" title="Plaid" description="Your bank, read only" onClick={() => {}} />
-          </div>
+            </FoldRow>
+          ))}
+          {group('Skills', <SettingRow variant="item" title="Bill reader" description="Reads a bill you drop in and adds it to Money" onClick={() => {}} />)}
+          {group('Connections', <SettingRow variant="item" title="Plaid" description="Your bank, read only" onClick={() => {}} />)}
         </div>) };
     sections = [does, inside, can(true), needs(true), changed(true)];
   }
@@ -308,7 +304,7 @@ export function AddPopupD1({ step: initial, onClose, screen }: { step: AddStep; 
     <Dialog open onClose={onClose} size="panel" screen={screen} title="Add a page">
       <div className="flex flex-col gap-2">
         {ADD_ENTRIES.map((e) => (
-          <SettingRow key={e.id} variant="nav" icon={<span className="inline-flex w-9 h-9 rounded-md bg-inset border border-edge-dim items-center justify-center">{glyph(e.d)}</span>}
+          <SettingRow key={e.id} variant="nav" icon={<NavTile d={e.d} />}
             title={e.title} description={e.line} onClick={e.id === 'private' ? () => setStep('paste') : onClose} />
         ))}
       </div>
@@ -329,15 +325,20 @@ export function AddButtonMenu({ open: startOpen, onPrivate }: { open: boolean; o
   );
 }
 
-/** The one box for a pasted link or a dropped file, with Open a file… below it. */
+/** The paste popup, drawn as the shared one-job card (Destin round 3: "i dont like the new outer dashed box, thats an unapproved unique
+ *  design element"; reference: Rename session, Connect OpenRouter): the name "Link" over the box, grey words under it, then the buttons
+ *  stacked full width, filled on top. The ✕ closes it, so no Cancel. Dropping a file on the popup still works but draws nothing. */
 export function AddPaste({ onClose, onContinue, screen }: { onClose: () => void; onContinue?: () => void; screen: string }) {
   return (
-    <Dialog open onClose={onClose} size="panel" screen={screen} title="Import a shared page"
-      footer={<div className="flex flex-col gap-2 [&>*]:w-full"><Button onClick={onContinue}>Continue</Button><Button variant="secondary">Open a file…</Button><Button variant="secondary" onClick={onClose}>Cancel</Button></div>}>
-      <div className="flex flex-col gap-2">
-        <div className="rounded-lg border-2 border-dashed border-edge p-4 flex flex-col gap-3 items-stretch" data-share-dropbox>
-          <TextInput placeholder="Paste a link, or drop a file here" defaultValue={`https://${SHARE_SAMPLE.link}`} aria-label="Link or file" className="w-full select-text" />
-        </div>
+    <Dialog open onClose={onClose} size="panel" screen={screen} title="Import a shared page">
+      <div onDragOver={(e) => e.preventDefault()} onDrop={(e) => e.preventDefault()}>
+        <OneJobCard actions={<><Button onClick={onContinue}>Continue</Button><Button variant="secondary">Open a file…</Button></>}>
+          <div>
+            <OneJobLabel htmlFor="import-link">Link</OneJobLabel>
+            <TextInput id="import-link" defaultValue={`https://${SHARE_SAMPLE.link}`} className="w-full select-text" />
+            <OneJobHint>Paste the link you were sent</OneJobHint>
+          </div>
+        </OneJobCard>
       </div>
     </Dialog>
   );
@@ -364,49 +365,34 @@ export function AddConfirm({ onClose, screen }: { onClose: () => void; screen: s
 }
 
 // ── F. Update banner ────────────────────────────────────────────────────────
-export type UpdateR2State = 'plain' | 'changed' | 'sheet' | 'dot';
+export type UpdateR2State = 'plain' | 'changed' | 'review' | 'dot';
 
-function ChangedChoices({ stacked }: { stacked?: boolean }) {
-  const cls = stacked ? 'flex flex-col gap-2 [&>*]:w-full' : 'contents';
-  return <div className={cls}><Button size="sm">Update and keep my changes</Button><Button variant="secondary" size="sm">Replace with the new one</Button><Button variant="secondary" size="sm">Keep mine</Button></div>;
-}
-
-/** The banner across the top of the open page. On a phone it is one line that opens a bottom sheet. */
-export function UpdateBannerR2({ state }: { state: UpdateR2State }) {
-  const phone = useNarrowViewport();
-  const changed = state !== 'plain';
-  const [sheet, setSheet] = useState(state === 'sheet');
+/** The banner across the top of the open page: the shared slim Callout (info), one sentence beside its buttons on one line, on every
+ *  size (Destin round 3: "this alignment is fucked ... look at all that dead space"; phone: "i dont like this unique styling" —
+ *  so the bottom sheet is gone). "Review update" opens a normal narrow popup (guide: at phone width a popup stays a popup). */
+export function UpdateBannerR2({ state, reviewOpen, onReview }: { state: UpdateR2State; reviewOpen: boolean; onReview: (open: boolean) => void }) {
   if (state === 'dot') return null;
-  if (phone) {
-    return (
-      <>
-        <div className="absolute top-2 inset-x-2 z-20" data-share-update-banner>
-          <Callout tone="info" actions={<Button size="sm" variant="secondary" onClick={() => setSheet(true)}>Review</Button>}>Update available</Callout>
-        </div>
-        {sheet && (
-          // WHY drawn by hand: the app has no bottom sheet yet (its popups are centred cards), so this is the one new part.
-          // (the dimming itself is the app's own Scrim)
-          <Scrim layer={2} className="flex items-end" >
-            <div className="layer-surface w-full rounded-t-2xl p-4 pb-5 flex flex-col gap-3">
-              <div className="mx-auto w-9 h-1 rounded-full bg-edge" aria-hidden="true" />
-              <div className="text-sm font-medium text-fg">A new version is available</div>
-              {changed ? <ChangedChoices stacked /> : <Button className="w-full">Update</Button>}
-              <Button variant="ghost" className="w-full" onClick={() => setSheet(false)}>Later</Button>
-            </div>
-          </Scrim>
-        )}
-      </>
-    );
-  }
+  const changed = state !== 'plain';
   return (
-    <div className="absolute top-2 inset-x-2 z-20" data-share-update-banner>
-      <Callout tone="info" actionsPlacement={changed ? 'below' : 'right'}
-        actions={changed
-          ? <><Button variant="secondary" size="sm">Later</Button><Button variant="secondary" size="sm">Keep mine</Button><Button variant="secondary" size="sm">Replace with the new one</Button><Button size="sm">Update and keep my changes</Button></>
-          : <><Button variant="secondary" size="sm">Later</Button><Button size="sm">Update</Button></>}>
-        A new version is available
-      </Callout>
-    </div>
+    <>
+      <div className="absolute top-2 inset-x-2 z-20" data-share-update-banner>
+        <Callout tone="info" compact
+          actions={<><Button variant="secondary" size="sm">Later</Button>{changed ? <Button size="sm" onClick={() => onReview(true)}>Review update</Button> : <Button size="sm">Update</Button>}</>}>
+          A new version of {SHARE_SAMPLE.name} is available.
+        </Callout>
+      </div>
+      {reviewOpen && (
+        <Dialog open onClose={() => onReview(false)} size="panel" screen="pages/page/page-money/update-review" title={`Update ${SHARE_SAMPLE.name}`}>
+          <OneJobCard actions={<>
+            <Button>Update and keep my changes</Button>
+            <Button variant="secondary">Replace with the new one</Button>
+            <Button variant="secondary" onClick={() => onReview(false)}>Keep mine</Button>
+          </>}>
+            <OneJobText>You changed this page since you added it.</OneJobText>
+          </OneJobCard>
+        </Dialog>
+      )}
+    </>
   );
 }
 
