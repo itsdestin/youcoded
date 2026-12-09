@@ -24,7 +24,7 @@ import { PageSettingsDialog } from './PageSettings';
 import { CogIcon } from '../project-view/icons';
 import { isWorkbenchMode } from '../../workbench-mode';
 // WHY: sharing designs (workbench-only switch; each renders null otherwise).
-import { SharingLibraryLayer, SharingLibraryInline, SharingUpdatePill } from './sharing/SharingLayers';
+import { SharingLibraryLayer, SharingLibraryInline, SharingUpdatePill, SharingAddButton } from './sharing/SharingLayers';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 // WHY (Office fix round 5): Retry reloads the window, so any open Office document saves first.
 import { reloadAfterOfficeSave } from '../office/office-store';
@@ -77,9 +77,10 @@ export function PagesView({ onMakePage, onEditPage }: PagesViewProps) {
           Manage pages
         </h2>
         <div className="flex-1" />
-        <Button variant="primary" size="sm" onClick={onMakePage} className="shrink-0">
+        {/* WHY: sharing deck round 2 draws "Add a page" here (workbench switch only; the real app keeps "Make a page"). */}
+        <SharingAddButton onMake={onMakePage} fallback={<Button variant="primary" size="sm" onClick={onMakePage} className="shrink-0">
           Make a page
-        </Button>
+        </Button>} />
         <Button
           variant="ghost"
           onClick={close}

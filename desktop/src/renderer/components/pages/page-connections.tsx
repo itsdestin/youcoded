@@ -518,9 +518,11 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
   // Sharing deck, screen 5 (design stage): which drawn warning a picture shows (workbench-only switch; null in the real app).
   const fr = workbenchPagesSharing();
   const frDesign = fr?.design.startsWith('firstrun-') ? fr.design.slice(-1) : null;
-  const [understood, setUnderstood] = useState(false);
+  // Round 2 (2026-12-09): the one chosen design, the tick INSIDE the yellow box; `ticked` is the picture with it given.
+  const frR2 = fr?.design === 'r2-firstrun';
+  const [understood, setUnderstood] = useState(frR2 && fr?.state === 'ticked');
   // WHY only the program line in the designs: the warning is about the program, so the picture shows it alone.
-  const all = frDesign ? (page.connections ?? []).filter((c) => c.kind === 'program') : (page.connections ?? []);
+  const all = frDesign || frR2 ? (page.connections ?? []).filter((c) => c.kind === 'program') : (page.connections ?? []);
   const asking = all.filter((c) => !c.approved);
   const already = all.filter((c) => c.approved);
   // A re-ask after an edit shows what was already allowed too, so the new line
@@ -788,6 +790,15 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
     {failureState}
 
     {/* Design B: the warning sits with the Allow button as a tick that must be given. */}
+    {frR2 && (
+      <Callout tone="warning" title="Not reviewed">
+        <div className="flex flex-col gap-3">
+          <div>Nobody has reviewed this program. It can do anything you can do on this computer.</div>
+          <ConsentRow checked={understood} onChange={setUnderstood}>I understand, and I trust where this page came from.</ConsentRow>
+        </div>
+      </Callout>
+    )}
+
     {frDesign === 'b' && (<>
       <Callout tone="warning" title="Not reviewed">{WARNING}</Callout>
       <ConsentRow checked={understood} onChange={setUnderstood}>I understand, and I trust who sent this page.</ConsentRow>
@@ -818,7 +829,7 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
         // Guide "Buttons": a disabled control says why — here, in a hover hint, like an
         // action waiting on a tick box.
         <Tooltip text={!foldersOk ? 'Choose the folder first' : ''} placement="top">
-          <Button variant="primary" onClick={() => { if (frDesign === 'c') setStep('warn'); else void allow(); }} disabled={busy || !addressesOk || !foldersOk || (frDesign === 'b' && !understood)} className="w-full">
+          <Button variant="primary" onClick={() => { if (frDesign === 'c') setStep('warn'); else void allow(); }} disabled={busy || !addressesOk || !foldersOk || ((frDesign === 'b' || frR2) && !understood)} className="w-full">
             {frDesign === 'c' ? 'Continue' : busy ? 'Allowing…' : 'Allow and open'}
           </Button>
         </Tooltip>

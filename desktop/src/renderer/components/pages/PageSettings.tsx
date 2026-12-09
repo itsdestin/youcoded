@@ -27,6 +27,7 @@ import { startWords } from '../automations/automation-words';
 import { ChoicePill } from '../automations/AutomationPermissions';
 import { isWorkbenchMode, workbenchPagesSharing } from '../../workbench-mode';
 import { SettingsSharing } from './sharing/ShareDesigns';
+import { SettingsSharingR2, type SettingsR2Mode } from './sharing/ShareDesignsR2';
 import { AUTOMATIONS_PAGE_ID } from '../../../shared/automation-types';
 
 function bridge(): PagesBridge | undefined {
@@ -128,7 +129,8 @@ function PageSettingsBody({ page, onConnect, onEdit }: { page: PageSummary; onCo
       </section>
 
       {/* WHY: sharing-controls designs (sharing deck, screen 6); workbench-only switch, null in the real app. */}
-      {(() => { const sh = workbenchPagesSharing(); return sh?.design.startsWith('settings-') ? <SettingsSharing variant={sh.design.slice(-1) as 'a' | 'b' | 'c'} /> : null; })()}
+      {(() => { const sh = workbenchPagesSharing(); if (sh?.design === 'r2-settings') return <SettingsSharingR2 mode={sh.state.replace('-open', '') as SettingsR2Mode} open={sh.state.endsWith('-open')} />;
+        return sh?.design.startsWith('settings-') ? <SettingsSharing variant={sh.design.slice(-1) as 'a' | 'b' | 'c'} /> : null; })()}
       <PageAutomations pageId={page.id} onOpen={onConnect} />
       <div ref={foot}><DeletePage page={page} /></div>
     </div>

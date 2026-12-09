@@ -139,12 +139,14 @@ export function ConnectsContent() {
 }
 
 /** The box for what programs it runs. The warning is the plain one the brief asks for. */
-export function ProgramsContent() {
+export function ProgramsContent({ plain }: { plain?: boolean } = {}) {
   return (
     <div className="flex flex-col gap-2 text-sm" data-share-programs>
       <div className="flex items-start gap-2"><span className="text-fg-dim inline-flex mt-0.5 shrink-0"><CapabilityIcon kind="shell" /></span>
         <span className="text-fg-2">bills.mjs<span className="text-fg-dim"> · runs on this computer</span></span></div>
-      <Callout tone="warning">Nobody has reviewed this program. It can do whatever you can do on this computer.</Callout>
+      {/* WHY `plain` (design round 2): the add popup and the listing already say "Not reviewed" once, and the owner
+          wants no second program warning there; the warning lives at first open instead. */}
+      {!plain && <Callout tone="warning">Nobody has reviewed this program. It can do whatever you can do on this computer.</Callout>}
     </div>
   );
 }

@@ -69,6 +69,41 @@ const SHARING: readonly ScreenEntry[] = [
   ...(['a', 'b', 'c'] as const).map((v) => ({ ...sh(`pages/library/settings#share-${v}-phone`, `settings-${v}`, '', { pagesSettings: 'page-money' }, true), tags: ['pages', 'dialog', 'sharing', 'narrow'] })),
 ];
 
+// Design round 2 (2026-12-09): the owner's picks and changes, drawn again with new design ids (round 1 above stays).
+// Each screen is shot at desktop and phone width; `both` writes the pair.
+const both = (name: string, design: string, state = '', extra: Record<string, string> = {}, phoneName?: string): ScreenEntry[] => [
+  sh(name, design, state, extra),
+  sh(phoneName ?? `${name}-phone`, design, state, extra, true),
+];
+const SETTINGS_TAGS = ['pages', 'dialog', 'sharing'];
+const R2: readonly ScreenEntry[] = [
+  // A. Publish popup
+  ...(['summary', 'who', 'done-public', 'done-private'] as const).flatMap((st) => both(`${MONEY}/share#r2-publish-${st}`, 'r2-publish', st)),
+  // B. Sharing in Page settings: one fold-out row, three states, closed and open
+  ...(['none', 'link', 'public'] as const).flatMap((m) => ['', '-open'].flatMap((o) =>
+    both(`pages/library/settings#r2-settings-${m}${o}`, 'r2-settings', `${m}${o}`, { pagesSettings: 'page-money' }).map((e, i) => ({ ...e, tags: i ? [...SETTINGS_TAGS, 'narrow'] : SETTINGS_TAGS })))),
+  // C. Listing: C1 main column + rail, C2 one column, C3 a plugin with the page inside "What's inside"
+  ...['c1', 'c2'].flatMap((v) => [...both(`pages/library/share#r2-listing-${v}`, `r2-listing-${v}`), ...both(`pages/library/share#r2-listing-${v}-open`, `r2-listing-${v}`, 'open')]),
+  ...both('pages/library/share#r2-listing-c3', 'r2-listing-c3'),
+  // The same three listings on a taller window, so the whole layout (and where each column ends) is in one picture.
+  ...['c1', 'c2', 'c3'].map((v) => ({ ...sh(`pages/library/share#r2-listing-${v}-tall`, `r2-listing-${v}`), viewport: { width: 1440, height: 1500 } })),
+  // D. Add a page: the button, D1 popup, D2 menu, the paste/drop box, the confirm popup
+  ...both('pages/library#r2-add-button', 'r2-add', 'button'),
+  ...both('pages/library#r2-add-d2', 'r2-add', 'd2'),
+  ...both('pages/library/share#r2-add-d1', 'r2-add', 'd1'),
+  ...both('pages/library/share#r2-add-paste', 'r2-add', 'paste'),
+  ...both('pages/library/share#r2-add-confirm', 'r2-add', 'confirm'),
+  // E. Program warning at first open
+  ...both('pages/page/page-work-board#r2-firstrun', 'r2-firstrun', '', {}, 'pages/focus/page-work-board#r2-firstrun-phone'),
+  ...both('pages/page/page-work-board#r2-firstrun-ticked', 'r2-firstrun', 'ticked', {}, 'pages/focus/page-work-board#r2-firstrun-ticked-phone'),
+  // F. Update banner (phone: a one-line banner that opens a bottom sheet), and the dot in the side list
+  sh(`${MONEY}#r2-update-plain`, 'r2-update', 'plain'),
+  sh(`${MONEY}#r2-update-changed`, 'r2-update', 'changed'),
+  sh(`${MONEY}#r2-update-dot`, 'r2-update', 'dot'),
+  sh(`${FOCUS}#r2-update-banner-phone`, 'r2-update', 'changed', {}, true),
+  sh(`${FOCUS}#r2-update-sheet-phone`, 'r2-update', 'sheet', {}, true),
+];
+
 export const PAGES: readonly ScreenEntry[] = [
   pg('pages', 'view'),
   // The list couldn't be read: the full-screen error (gt-r1#B-3).
@@ -241,6 +276,7 @@ export const PAGES: readonly ScreenEntry[] = [
   // Pages sharing, design stage (sharing deck, 2026-12-08): drawn alternatives per screen, chosen by the
   // workbench switch `pagesSharing=<design>:<state>` (components/pages/sharing/). Sample data only.
   ...SHARING,
+  ...R2,
   pg('pages/library', 'view'),
   // Page settings replaced the connections window (pages-finish deck 2, Q-settingswindow).
   { ...pg('pages/library/settings', 'dialog'), newIn: 'after' },

@@ -79,7 +79,7 @@ import { answerPageChats } from './page-chats';
 import { PageFreshness } from './PageFreshness';
 import { PageCodeChanged } from './PageCodeChanged';
 // WHY: sharing designs (workbench-only switch; each renders null otherwise).
-import { SharingPageLayer, SharingBandButton, SharingChatTray, SharingSidebarCard, sharingPageInset } from './sharing/SharingLayers';
+import { SharingPageLayer, SharingBandButton, SharingChatTray, SharingSidebarCard, SharingRailDot, sharingPageInset } from './sharing/SharingLayers';
 import { PageSettingsDialog } from './PageSettings';
 import { PageOpenWebsite } from './PageOpenWebsite';
 import { PageFileChooser, type FileChooserMode } from './PageFileChooser';
@@ -1127,6 +1127,8 @@ function RailRow({ page, current, pinFull, onOpen }: { page: PageSummary; curren
       <PageGlyph icon={page.icon} customIcon={page.customIcon} className="w-4 h-4 shrink-0" />
       <span className="flex-1 min-w-0 truncate">{page.name}</span>
       {waits && <span className="shrink-0 w-2 h-2 rounded-full bg-amber-500" role="img" aria-label="Waiting for you" data-rail-waiting />}
+      {/* WHY: sharing deck round 2, the update dot (workbench switch only). */}
+      <SharingRailDot pageId={page.id} />
       <Tooltip text={cannotPin ? `Up to ${MAX_PINNED_PAGES} pinned pages` : page.pinned ? 'Unpin from the top bar' : 'Pin to the top bar'} placement="bottom">
         <Button
           size="icon-sm"
