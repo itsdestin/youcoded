@@ -10,7 +10,7 @@ import type { QueueJournal } from '../shared/conversation-queue-types';
 import type { ConversationQueueAction, ConversationQueueReply } from '../shared/conversation-queue-channel-types';
 import type { SessionLiveBody } from '../shared/session-live-types';
 import { log } from './logger';
-import { CLAUDE_STOPPED_REFUSAL } from './claude-control-plugin';
+import { isStoppedRefusal } from './claude-stopped-refusal';
 
 interface Options {
  userDataRoot(): string;
@@ -330,7 +330,7 @@ export class ClaudeQueueRuntime {
      // helper until the person has typed something. That refusal is definite (nothing ran), and waiting or asking again can
      // never lift it. The person's /clear IS their own input, so type it into the terminal exactly as the composer's fallback
      // does, but only when the terminal is verifiably at an empty message box (nothing to glue onto, nothing to overwrite).
-     if (result.status === 'rejected' && result.message.includes(CLAUDE_STOPPED_REFUSAL)) {
+     if (isStoppedRefusal(result)) {
       if (await this.typeClear(id, b)) { b.clearUnsure = false; return { status: 'done' }; }
      }
      // WHY: not confirmed. Do not leave the queue frozen: the helper's next identity report settles it (see onState), and says
