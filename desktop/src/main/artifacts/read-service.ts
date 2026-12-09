@@ -14,6 +14,7 @@
 // remote caller passes them. Over the ceiling the answer is
 // `{ ok:false, error:'too-large', sizeBytes, limitBytes }` decided from `stat`
 // alone — never a prefix, never a read (§9).
+import { isUtf8 } from 'buffer';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -541,6 +542,10 @@ export async function readArtifactText(
     // soup — return binary:true + null content so the renderer routes to the
     // binary fallback instead of a garbage text view.
     binary = looksBinary(buf.subarray(0, 8192));
+    // WHY: a file that is not valid UTF-8 (Latin-1 / Windows-1252 text) would decode with
+    // replacement characters, and saving that text would permanently overwrite the original
+    // bytes. Treating it as binary keeps it read-only through the existing fallback.
+    if (!binary && !isUtf8(buf)) binary = true;
     if (!binary) content = buf.toString('utf8');
   } catch (e: any) {
     if (e.code !== 'ENOENT') throw e;
