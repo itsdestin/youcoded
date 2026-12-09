@@ -455,8 +455,6 @@
     {"file": "remote-config.ts", "fn": "RemoteConfig.save", "call": "fs.mkdirSync", "count": 1},
     {"file": "remote-config.ts", "fn": "RemoteConfig.save", "call": "fs.writeFileSync", "count": 1},
     {"file": "remote-devices.ts", "fn": "RemoteDeviceStore.load", "call": "fs.readFileSync", "count": 1},
-    {"file": "remote-devices.ts", "fn": "RemoteDeviceStore.save", "call": "fs.mkdirSync", "count": 1},
-    {"file": "remote-devices.ts", "fn": "RemoteDeviceStore.save", "call": "fs.writeFileSync", "count": 1},
     {"file": "remote-server.ts", "fn": "RemoteServer.listen", "call": "fs.existsSync", "count": 1},
     {"file": "remote-server.ts", "fn": "RemoteServer.listen", "call": "fs.statSync", "count": 1},
     {"file": "saved-folders.ts", "fn": "readFolders", "call": "fs.readFileSync", "count": 1},
