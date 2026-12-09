@@ -82,6 +82,13 @@ describe('standalone Claude control mod', () => {
     expect(r.message).toMatch(/^Control operation may have executed; its receipt is unknown \(CommandRefused: cannot clear while busy x+\)$/)
     expect(r.message.length).toBeLessThan(300)
   })
+  it('calls Claude Code\'s "stopped and nobody has sent input" refusal a clean refusal, not unknown', async () => {
+    const h = harness([op('clear', { kind: 'command', command: 'clear' })])
+    h.$.command.run.mockImplementationOnce(async () => { throw Object.assign(new Error('youcoded-control-bridge: $.command.run: the session was stopped and nobody has sent input since'), { name: 'HooksError' }) })
+    await h.start()
+    await vi.waitFor(() => expect(h.results.find(r => r.requestId === 'clear')).toBeTruthy())
+    expect(h.results.find(r => r.requestId === 'clear').result).toEqual({ status: 'rejected', message: 'Claude Code refused: the session was stopped and nobody has sent input since' })
+  })
   it('keeps controls alive when session.end gives any other reason and Claude Code carries on', async () => {
     // It used to switch the helper off for good, so every later send in the chat said "Queue identity is not ready".
     const h = harness([op('end', { kind: 'command', command: 'compact' }), op('after', { kind: 'send-text', text: 'still here', sendId: 'after' })])
