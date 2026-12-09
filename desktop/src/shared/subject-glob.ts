@@ -168,9 +168,12 @@ export function wildcardGrantCovers(pattern: string, subject: string, context: M
   // in its wildcard ('npm run*') is honestly open-ended and is exempt.
   const bounded = !/[*?]$/.test(pattern);
   if (bounded) {
+    const patternWords = pattern.split(/\s+/);
     for (const raw of subject.split(/\s+/)) {
       const token = raw.split('=')[0]; // --force-with-lease=origin/x
-      if (BOUNDED_RUNG_VETO.includes(token) && !pattern.includes(token)) return false;
+      // WHY: compare whole words. A plain substring test let a branch name like
+      // "add-feature" (contains "-f") switch off the force-push veto.
+      if (BOUNDED_RUNG_VETO.includes(token) && !patternWords.includes(token)) return false;
     }
   }
 
