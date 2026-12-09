@@ -104,11 +104,16 @@ async function perform($, op) {
         try { result.claudeSessionId = await $.session.id(); } catch (_) {}
       }
     }
-  } catch (_) {
+  } catch (error) {
+    // WHY the reason travels (live fault: /clear after an interrupt answered "unknown" with no way to tell why): Claude Code's own
+    // error name and message, cut short. It is the program's wording, never chat text, and it goes only to the host's log.
+    let why = '';
+    try { why = String((error && error.name) || 'Error') + ': ' + String((error && error.message) || error); } catch (_) { why = 'Error'; }
+    why = why.replace(/[\r\n\t]+/g, ' ').slice(0, 200);
     // WHY: an exception after invocation may be "effect then throw". Never invite an automatic resend.
-    result = { status: invoked ? 'unknown' : 'rejected', message: invoked
+    result = { status: invoked ? 'unknown' : 'rejected', message: (invoked
       ? 'Control operation may have executed; its receipt is unknown'
-      : 'Control operation was refused before invocation' };
+      : 'Control operation was refused before invocation') + ' (' + why + ')' };
   }
   try { await post($, 'result', { requestId: op.requestId, result }); } catch (_) {}
   scheduleObservation($);

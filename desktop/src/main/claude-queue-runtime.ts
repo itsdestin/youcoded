@@ -20,6 +20,8 @@ interface Options {
  inputBlock?(sessionId: string): QueueInputBlock | null;
  waitInputSafe?(sessionId: string, deadline: number): Promise<boolean>;
  working(sessionId: string): boolean;
+ /** Waits this long (tests replace it with one they control). */
+ pause?(ms: number): Promise<void>;
  publish(sessionId: string, body: SessionLiveBody): void;
  noteSend(sessionId: string, sendId: string): void;
 }
@@ -33,6 +35,8 @@ const SEND_NOW_WAITING: Record<QueueInputBlock | 'none', string | undefined> = {
  question: 'Waiting for your answer to the question in this chat.',
  screen: 'Waiting — something in the terminal has the keyboard. Open the terminal to see it.',
 };
+/** How long a refused Clear waits before it is asked again. */
+const RETRY_PAUSE_MS = 1500;
 /** Recent confirmed sends whose transcript identity is republished with every queue snapshot. */
 const BOUND_SENDS = 16;
 /** `seenConversationId`: the conversation the helper last reported, kept even when linking it failed, so the link can be retried. */
@@ -318,14 +322,16 @@ export class ClaudeQueueRuntime {
       const c = await queue.freezeForClear(root,b.incarnation); b.clearId = c.clearId;
       await transport.revokeAndWait(id); await queue.beginClear(root,c.clearId);
       const result = await this.options.bridge.executeQueueClear(id,c.clearId);
-      log('INFO', 'ClaudeQueue', 'Clear answered', { sessionId: id, status: result.status, attempt });
+      log('INFO', 'ClaudeQueue', 'Clear answered', { sessionId: id, status: result.status, attempt, ...(result.status === 'accepted' ? {} : { reason: 'message' in result ? result.message : undefined }) });
       if (result.status === 'accepted' && result.claudeSessionId) { await this.identityChanged(id,'clear',result.claudeSessionId); b.clearUnsure = false; return { status: 'done' }; }
       // WHY: not confirmed. Do not leave the queue frozen: the helper's next identity report settles it (see onState), and says
       // whether anything changed. Unchanged means nothing happened, so ask again (twice at most); changed means it did happen late.
       const settled = new Promise<'same' | 'changed' | 'none'>(resolve => { b.clearSettled = resolve; setTimeout(() => resolve('none'), 5000).unref?.(); });
       b.unconfirmedClear = c.clearId;
       const how = await settled; b.clearSettled = undefined;
-      if (how === 'same' && attempt < 3) continue;
+      // WHY a real pause (live run: three tries 10 ms apart, so the second and third were the same instant as the first): the
+      // helper's report arrives right after its answer, so waiting for it alone waits for nothing.
+      if (how === 'same' && attempt < 3) { await (this.options.pause ?? (ms => new Promise<void>(r => setTimeout(r, ms))))(RETRY_PAUSE_MS); continue; }
       // WHY: whatever the person types next was typed expecting a cleared chat; it stays Paused for them to decide.
       b.clearUnsure = how !== 'changed';
       return { status: 'unknown', message: 'Clear was not confirmed. Queued messages remain paused.' };
