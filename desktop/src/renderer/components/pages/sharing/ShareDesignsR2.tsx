@@ -87,8 +87,8 @@ export function PublishPopupR2({ state, onClose, screen }: { state: PublishR2Sta
           <SectionLabel className="mb-2">Shared</SectionLabel>
           <div className={`${CARD_LEVEL_1} p-3 flex flex-col gap-2`} data-share-done>
             <Done>{who === 'public' ? 'Shared in the marketplace' : 'Link ready'}</Done>
-            <SettingRow variant="item" title={who === 'public' ? 'Public link' : 'Link'} description={who === 'public' ? PUBLIC_LINK : SHARE_SAMPLE.link}
-              descriptionClassName="text-fg-muted truncate" control={<Button variant="secondary" size="sm">Copy link</Button>} />
+            <SettingRow variant="item" title={who === 'public' ? 'Public link' : 'Link'} description={<span className="block truncate">{who === 'public' ? PUBLIC_LINK : SHARE_SAMPLE.link}</span>}
+              control={<Button variant="secondary" size="sm">Copy link</Button>} />
             {who === 'public'
               ? <SettingRow variant="item" title="Marketplace listing" description={`${SHARE_SAMPLE.installs} installs`} control={<Button variant="secondary" size="sm">View</Button>} />
               : <SettingRow variant="item" title="Save as a file" description="A file won’t update itself. Send a new one after changes." control={<Button variant="secondary" size="sm">Save</Button>} />}
@@ -110,8 +110,8 @@ export function SettingsSharingR2({ mode, open }: { mode: SettingsR2Mode; open: 
   // terrible ... inconsistent with existing/similar menus elsewhere"): each thing is one SettingRow — title, grey hint under it,
   // its small button at the right on the same line — exactly as the Automations card below and Settings → Backup & sync draw them.
   const row = (title: string, description: string, control: React.ReactNode, link = false) => (
-    <SettingRow key={title} variant="item" title={title} description={description} control={control}
-      descriptionClassName={link ? 'text-fg-muted truncate' : undefined} />
+    // WHY a truncating span for a link hint: the hint stays one line with an ellipsis, in the row's own hint colour.
+    <SettingRow key={title} variant="item" title={title} description={link ? <span className="block truncate">{description}</span> : description} control={control} />
   );
   const rows = mode === 'link' ? <>
     {row('Link', SHARE_SAMPLE.link, <Button variant="secondary" size="sm">Copy link</Button>, true)}
