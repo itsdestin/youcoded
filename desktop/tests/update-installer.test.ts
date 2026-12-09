@@ -344,6 +344,21 @@ describe('findCachedDownload', () => {
     expect(await findCachedDownload(tmpDir, '1.2.3', 'win32')).toBeNull();
   });
 
+  // WHY: a leftover beta installer must not pass as the cached full release.
+  it('does not treat a pre-release installer as the full release', async () => {
+    fs.writeFileSync(path.join(tmpDir, 'YouCoded-Installer-1.3.0-beta.77.exe'), 'x');
+    expect(await findCachedDownload(tmpDir, '1.3.0', 'win32')).toBeNull();
+    const real = path.join(tmpDir, 'YouCoded-Installer-1.3.0.exe');
+    fs.writeFileSync(real, 'x');
+    expect(await findCachedDownload(tmpDir, '1.3.0', 'win32')).toEqual({ filePath: real, version: '1.3.0' });
+  });
+
+  it('still matches mac arch suffixes after the version', async () => {
+    const f = path.join(tmpDir, 'YouCoded-Installer-1.3.0-arm64.dmg');
+    fs.writeFileSync(f, 'x');
+    expect(await findCachedDownload(tmpDir, '1.3.0', 'darwin')).toEqual({ filePath: f, version: '1.3.0' });
+  });
+
   it('returns null when cacheDir does not exist', async () => {
     expect(await findCachedDownload(path.join(tmpDir, 'missing'), '1.2.3', 'win32')).toBeNull();
   });
