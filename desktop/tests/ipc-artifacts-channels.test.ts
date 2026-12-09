@@ -41,7 +41,9 @@ vi.mock('../src/main/artifacts/project-watcher', () => ({
 vi.mock('../src/main/artifacts/write-authorization', () => ({ authorizeArtifactWrite: m.authorizeArtifactWrite }));
 vi.mock('../src/main/artifacts/import-file', () => ({ importFile: m.importFile }));
 vi.mock('../src/main/artifacts/sidecar-cleanup', () => ({ noteProjectActive: m.noteProjectActive }));
-vi.mock('../src/main/artifacts/read-service', () => ({
+vi.mock('../src/main/artifacts/read-service', async (importOriginal) => ({
+  // WHY: the real containment check is pure path math, so the save path's root guard runs for real here.
+  isWithinRoot: (await importOriginal<typeof import('../src/main/artifacts/read-service')>()).isWithinRoot,
   listSessionFiles: m.listSessionFiles, listProjectFiles: m.listProjectFiles, listAllFiles: m.listAllFiles, listFolder: m.listFolder,
   readArtifactText: m.readArtifactText, readArtifactBytes: m.readArtifactBytes, searchArtifactContent: m.searchArtifactContent,
   checkArtifactExistence: m.checkArtifactExistence, resolveArtifactPath: m.resolveArtifactPath,

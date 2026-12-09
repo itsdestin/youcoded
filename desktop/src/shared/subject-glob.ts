@@ -28,14 +28,14 @@ export function subjectMatches(subject: string, pattern?: string): boolean {
 /** The command as the shell would run it, with the two spellings that hide a program from a plain-text pattern removed:
  *  a directory in front of the program ('/usr/bin/git', '/bin/rm') and git's own options before its subcommand
  *  ('git -C /repo push', 'git --no-pager push'). Only a word in COMMAND position (start of the line or right after
- *  ; & | ( ` $( or a new line) is touched, so 'git commit -m "fix push bug"', 'git log -- push.ts' and
+ *  ; & | ( ` $( or a new line) is touched, so 'git commit -m "fix push bug"', 'git log -- push-notes' and
  *  'cat docs/rm x' come out unchanged. */
 const GIT_OPTION = String.raw`(?:-[Cc]|--git-dir|--work-tree|--namespace)\s+(?:"[^"]*"|'[^']*'|[^\s;&|]+)|--[A-Za-z][\w-]*(?:=(?:"[^"]*"|'[^']*'|[^\s;&|]*))?|-[pP]`;
 const COMMAND_HEAD = new RegExp(
   String.raw`(^|[;&|\n(\`]|\$\()(\s*)(?:[^\s;&|()\`]*[\\/])?(git|rm|rmdir|sudo)((?:\s+(?:${GIT_OPTION}))*)(?=\s|$)`,
   'gi',
 );
-export function normalizeCommandForDenyList(command: string): string {
+function normalizeCommandForDenyList(command: string): string {
   return command.replace(COMMAND_HEAD, (_m, lead: string, ws: string, prog: string, opts: string) =>
     // Git's leading options are dropped; for any other program there are none to drop (the group only captures after git).
     lead + ws + prog + (prog.toLowerCase() === 'git' ? '' : opts));
