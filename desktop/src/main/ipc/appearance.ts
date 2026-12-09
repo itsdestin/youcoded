@@ -16,6 +16,7 @@ import path from 'path';
 import { BrowserWindow } from 'electron';
 import { IPC } from '../../shared/backend-contract';
 import { listUserThemes, userThemeDir, userThemeManifest, THEMES_DIR } from '../theme-watcher';
+import { atomicWrite } from '../atomic-write';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { THEME_DEFAULT_FIELD, decideThemeDefault, parseThemeDefault } from '../../shared/theme-default';
 
@@ -36,18 +37,28 @@ export function bindAppearance(store: ThemeFavorites): void { favorites = store;
 // and before the first window exists — and written once into the appearance file, so a later launch (when
 // the wizard has finished and the install looks "existing") cannot change the answer. appearance:get and
 // appearance:set wait for it, so no screen reads the file before the answer is in it and no write races it.
+// WHY: appearance:set is fired without waiting, so two saves can overlap. Each save reads the file, merges, and
+// writes; run side by side they both read the OLD file and the later write erased the earlier change. The whole
+// read-merge-write now runs one at a time (this queue), and the write is temp-file-and-rename so a reader never
+// sees a half-written file (which used to look like "no settings" and wipe everything on the next save).
+let appearanceQueue: Promise<unknown> = Promise.resolve();
+function updateAppearanceFile<T>(job: () => Promise<T>): Promise<T> {
+  const next = appearanceQueue.then(job, job);
+  appearanceQueue = next.catch(() => {});
+  return next;
+}
+
 let themeDefaultSettled: Promise<void> = Promise.resolve();
 export function settleThemeDefault(isNewInstall: boolean, file = appearancePrefPath()): Promise<void> {
-  themeDefaultSettled = (async () => {
+  themeDefaultSettled = updateAppearanceFile(async () => {
     let existing: Record<string, unknown> = {};
     try { existing = JSON.parse(await fs.promises.readFile(file, 'utf8')); } catch { /* no file yet */ }
     if (!existing || typeof existing !== 'object' || Array.isArray(existing)) existing = {};
     if (parseThemeDefault(existing[THEME_DEFAULT_FIELD])) return; // already decided on an earlier launch
     try {
-      await fs.promises.mkdir(path.dirname(file), { recursive: true });
-      await fs.promises.writeFile(file, JSON.stringify({ ...existing, [THEME_DEFAULT_FIELD]: decideThemeDefault(isNewInstall) }));
+      await atomicWrite(file, JSON.stringify({ ...existing, [THEME_DEFAULT_FIELD]: decideThemeDefault(isNewInstall) }));
     } catch { /* a failed write is decided again next launch; the renderer keeps its own guess meanwhile */ }
-  })();
+  });
   return themeDefaultSettled;
 }
 
@@ -94,11 +105,12 @@ export const appearanceChannels: MainChannelDef[] = [
     handler: async (prefs) => {
       await themeDefaultSettled;
       try {
-        let existing: Record<string, unknown> = {};
-        try { existing = JSON.parse(await fs.promises.readFile(appearancePrefPath(), 'utf8')); } catch { /* first write */ }
-        await fs.promises.mkdir(path.dirname(appearancePrefPath()), { recursive: true });
-        await fs.promises.writeFile(appearancePrefPath(), JSON.stringify({ ...existing, ...prefs }));
-        return true;
+        return await updateAppearanceFile(async () => {
+          let existing: Record<string, unknown> = {};
+          try { existing = JSON.parse(await fs.promises.readFile(appearancePrefPath(), 'utf8')); } catch { /* first write */ }
+          await atomicWrite(appearancePrefPath(), JSON.stringify({ ...existing, ...prefs }));
+          return true;
+        });
       } catch { return false; }
     },
   }),
