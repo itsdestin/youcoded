@@ -719,7 +719,8 @@ export class Link {
         if (note) note.refused = true;
         return 'verified';
       }
-      this.log('handler-failed', { group: f.group });
+      // WHY the code: a 03:06 full-suite failure logged only "handler-failed" and the cause (a store refusal? a closed store?) could not be recovered afterwards. The short machine code names it without carrying any frame content.
+      this.log('handler-failed', { group: f.group, reason: failureCode(e) });
       this.#failedOpen.set(key, { opened, tries });
       return 'blocked';
     }
@@ -823,3 +824,9 @@ export const KIND_HEALS: Record<string, { durable: boolean; heal: string }> = {
   'move.ask': { durable: false, heal: 'live, the asker repeats it with the same id, then checks the control log' },
   'move.answer': { durable: false, heal: 'live, repeated by the target when the same request id is asked again' },
 };
+
+/** A short, content-free name for why a step failed: a store refusal's code (e.g. 'store-locked', 'closed', 'disk-full'), else a system error's code, else the error's class. */
+export function failureCode(e: unknown): string {
+  const c = (e as { code?: unknown } | null)?.code;
+  return typeof c === 'string' ? c : e instanceof Error ? e.name : 'error';
+}

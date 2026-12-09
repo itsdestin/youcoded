@@ -339,7 +339,10 @@ describe('a restart in the middle loses nothing', () => {
       await log.claim(CHAT, { head: HEAD }); await log.rename(CHAT, 'final'); await log.flag(CHAT, 'complete', true);
       expect(await log.row(CHAT)).toMatchObject({ title: 'final', flags: { complete: true }, host: id.deviceId.toString('hex') });
     }
-  });
+    // WHY an explicit limit (03:06 full-suite run at load 88: this case hit the default 30 s; alone it takes ~1.1 s): it makes a fresh folder and a full redo for every
+    // disk step, twice over (clean kill and torn kill), so on a starved machine it is many small real disk calls waiting in line. Every step is still checked; the limit only stops
+    // that waiting from being read as a failure. 120 s is ~100x the quiet cost.
+  }, 120_000);
 });
 
 describe('storage helpers', () => {
