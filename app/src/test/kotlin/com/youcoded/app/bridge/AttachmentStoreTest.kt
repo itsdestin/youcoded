@@ -99,4 +99,12 @@ class SafeNameTest {
         assertEquals("attachment", AttachmentStore.safeName(null))
         assertEquals("attachment", AttachmentStore.safeName("***"))
     }
+
+    @Test fun `a provider that throws leaves its file out instead of crashing`() {
+        val r = AttachmentStore.copyAll(listOf("a", "bad", "c")) {
+            if (it == "bad") throw SecurityException("access revoked") else "/p/$it"
+        }
+        assertEquals(listOf("/p/a", "/p/c"), r.paths)
+        assertEquals(1, r.refused.size)
+    }
 }
