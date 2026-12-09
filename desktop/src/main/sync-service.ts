@@ -573,7 +573,21 @@ export class SyncService extends EventEmitter {
     }
     // Fallback to fs.cpSync
     fs.mkdirSync(dst, { recursive: true });
-    fs.cpSync(src, dst, { recursive: true, force: !updateOnly });
+    // WHY: cpSync with force=false silently skips every file already at the destination, so a
+    // second backup the same day kept the morning's stale copies. Mirror rsync --update instead:
+    // overwrite, but only when the source file is newer than what is already there. Async copy
+    // so the main process is not blocked while stat-ing every file.
+    const filter = updateOnly
+      ? async (s: string, d: string): Promise<boolean> => {
+          const ss = await fs.promises.stat(s);
+          if (ss.isDirectory()) return true;
+          try {
+            const ds = await fs.promises.stat(d);
+            return ss.mtimeMs > ds.mtimeMs;
+          } catch { return true; } // benign: destination missing means copy it
+        }
+      : undefined;
+    await fs.promises.cp(src, dst, { recursive: true, force: true, filter });
   }
 
   // =========================================================================
