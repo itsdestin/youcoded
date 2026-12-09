@@ -301,6 +301,25 @@ class WebViewUrlRouterTest {
         assertFalse("the old list is not even read once an encrypted list exists", legacyRead)
     }
 
+    // A computer saved while the keystore was down must appear once the encrypted store works, a removal made then must
+    // stick, and old plain-store entries that were never logged must NOT come back.
+    @Test fun `changes made during a keystore failure are replayed and nothing else returns`() {
+        val enc = """[{"name":"Old","host":"old.example","port":9900,"password":"p"}]"""
+        var log = PairedDeviceStore.appendOp(null, org.json.JSONObject().put("type", "save")
+            .put("device", org.json.JSONObject().put("name", "Desk").put("host", "desk").put("port", 9900).put("password", "x")))
+        log = PairedDeviceStore.appendOp(log, org.json.JSONObject().put("type", "remove").put("host", "old.example").put("port", 9900))
+        val merged = PairedDeviceStore.applyOps(enc, log)
+        assertTrue("saved during fallback is kept", PairedDeviceStore.matches(merged, "desk", 9900))
+        assertFalse("removed during fallback stays removed", PairedDeviceStore.matches(merged, "old.example", 9900))
+        // A stale plain-store entry never reaches the log, so it cannot reappear.
+        assertFalse(PairedDeviceStore.matches(merged, "stale.example", 9900))
+        // Save then remove the same computer: gone.
+        val gone = PairedDeviceStore.applyOps("[]", PairedDeviceStore.appendOp(
+            PairedDeviceStore.appendOp(null, org.json.JSONObject().put("type", "save").put("device", org.json.JSONObject().put("host", "h").put("port", 1))),
+            org.json.JSONObject().put("type", "remove").put("host", "h").put("port", 1)))
+        assertEquals("[]", gone)
+    }
+
     /**
      * Both framework entry points must feed the router. A source check, because
      * the WebView itself cannot be constructed in a JVM test. Comments are

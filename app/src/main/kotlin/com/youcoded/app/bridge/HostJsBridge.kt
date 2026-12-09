@@ -80,13 +80,16 @@ class HostJsBridge(
                 // shows this message as "Couldn’t save <name>: ...".
                 if (!CleartextPolicy.isAllowedHost(host)) throw IllegalArgumentException(CleartextPolicy.MESSAGE)
                 val kept = without(readDevices(), host, port)
-                kept.put(JSONObject().put("name", p.optString("name", "Computer")).put("host", host).put("port", port).put("password", p.optString("password")))
-                PairedDeviceStore.prefs(context).edit().putString(DEVICES, kept.toString()).apply()
+                val device = JSONObject().put("name", p.optString("name", "Computer")).put("host", host).put("port", port).put("password", p.optString("password"))
+                kept.put(device)
+                // WHY: write() logs the change when the keystore is down so it is not lost once the encrypted store works again.
+                PairedDeviceStore.write(context, kept.toString(), JSONObject().put("type", "save").put("device", device))
                 reply(id, true)
             }
             "android:remove-paired-device" -> {
                 val kept = without(readDevices(), p.optString("host"), p.optInt("port", 9900))
-                PairedDeviceStore.prefs(context).edit().putString(DEVICES, kept.toString()).apply()
+                PairedDeviceStore.write(context, kept.toString(),
+                    JSONObject().put("type", "remove").put("host", p.optString("host")).put("port", p.optInt("port", 9900)))
                 reply(id, true)
             }
             // WHY the app answers (Destin, 2026-11-10): the backend's Tailscale check looks for a computer program the phone
