@@ -5,6 +5,14 @@
  */
 import { CLAUDE_QUEUE_PLUGIN_SOURCE } from './claude-queue-plugin';
 
+/**
+ * The stable part of Claude Code's refusal of a helper-run command after the person stopped the session
+ * ("$.command.run: the session was stopped and nobody has sent input since"). The ONE place its wording lives: the helper
+ * below uses it to call the refusal definite, and the queue runtime uses it to type the person's command instead.
+ * A wording change in Claude Code makes the refusal fall back to "unsure" (loud, never silent); see docs/cc-dependencies.md.
+ */
+export const CLAUDE_STOPPED_REFUSAL = 'the session was stopped and nobody has sent input since';
+
 export const CLAUDE_CONTROL_PLUGIN_SOURCE = String.raw`
 let endpoint = '';
 let secret = '';
@@ -110,8 +118,11 @@ async function perform($, op) {
     let why = '';
     try { why = String((error && error.name) || 'Error') + ': ' + String((error && error.message) || error); } catch (_) { why = 'Error'; }
     why = why.replace(/[\r\n\t]+/g, ' ').slice(0, 200);
+    // WHY: this one refusal is Claude Code saying the command did NOT run (it is raised before anything happens), so it is a clean
+    // refusal the host may answer by typing the command for the person. Every other exception stays "unknown".
+    const stoppedRefusal = invoked && why.includes(${JSON.stringify(CLAUDE_STOPPED_REFUSAL)});
     // WHY: an exception after invocation may be "effect then throw". Never invite an automatic resend.
-    result = { status: invoked ? 'unknown' : 'rejected', message: (invoked
+    result = stoppedRefusal ? { status: 'rejected', message: 'Claude Code refused: ' + ${JSON.stringify(CLAUDE_STOPPED_REFUSAL)} } : { status: invoked ? 'unknown' : 'rejected', message: (invoked
       ? 'Control operation may have executed; its receipt is unknown'
       : 'Control operation was refused before invocation') + ' (' + why + ')' };
   }

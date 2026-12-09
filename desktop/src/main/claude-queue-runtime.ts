@@ -10,6 +10,7 @@ import type { QueueJournal } from '../shared/conversation-queue-types';
 import type { ConversationQueueAction, ConversationQueueReply } from '../shared/conversation-queue-channel-types';
 import type { SessionLiveBody } from '../shared/session-live-types';
 import { log } from './logger';
+import { CLAUDE_STOPPED_REFUSAL } from './claude-control-plugin';
 
 interface Options {
  userDataRoot(): string;
@@ -20,8 +21,8 @@ interface Options {
  inputBlock?(sessionId: string): QueueInputBlock | null;
  waitInputSafe?(sessionId: string, deadline: number): Promise<boolean>;
  working(sessionId: string): boolean;
- /** Waits this long (tests replace it with one they control). */
- pause?(ms: number): Promise<void>;
+ /** What is typed in Claude Code's message box right now ('' = empty, null = unknown). */
+ boxDraft?(sessionId: string): string | null;
  publish(sessionId: string, body: SessionLiveBody): void;
  noteSend(sessionId: string, sendId: string): void;
 }
@@ -35,8 +36,8 @@ const SEND_NOW_WAITING: Record<QueueInputBlock | 'none', string | undefined> = {
  question: 'Waiting for your answer to the question in this chat.',
  screen: 'Waiting — something in the terminal has the keyboard. Open the terminal to see it.',
 };
-/** How long a refused Clear waits before it is asked again. */
-const RETRY_PAUSE_MS = 1500;
+/** How long a typed /clear may take to show its proof (the new conversation) before it counts as unconfirmed. */
+const CLEAR_CONFIRM_MS = 10000;
 /** Recent confirmed sends whose transcript identity is republished with every queue snapshot. */
 const BOUND_SENDS = 16;
 /** `seenConversationId`: the conversation the helper last reported, kept even when linking it failed, so the link can be retried. */
@@ -49,6 +50,8 @@ interface Binding { incarnation: string; conversationId?: string; seenConversati
  clearSettled?: (how: 'same' | 'changed') => void;
  /** A Clear whose answer was never confirmed: the next report of the conversation's identity settles it. */
  unconfirmedClear?: string;
+ /** Wakes the typed /clear that is waiting for its proof. */
+ typedClearDone?: () => void;
  /** Settles when the Clear being run for this chat is over (answered or failed). */
  clearing?: Promise<void> }
 /** One lazy instance per runtime. No userData read/staging before final dev profile selection. */
@@ -231,7 +234,7 @@ export class ClaudeQueueRuntime {
    }
    await s.queue.rebindAfterClear(b.queueId, c.clearId, { provider: 'claude', conversationId }, b.incarnation);
    s.transport.rebind(id, { queueId: b.queueId, incarnation: b.incarnation, alias: { provider: 'claude', conversationId }, cwd: this.options.manager.getSession(id)?.cwd ?? '' });
-   b.conversationId = conversationId; b.transitioning = false; b.clearId = undefined; b.unconfirmedClear = undefined;
+   b.conversationId = conversationId; b.transitioning = false; b.clearId = undefined; b.unconfirmedClear = undefined; b.typedClearDone?.();
   });
   b.ready = transition.catch(() => { b.transitioning = true; });
   await transition;
@@ -316,26 +319,28 @@ export class ClaudeQueueRuntime {
      // mid-reply works and must not wait.
      const afterStop = b.stoppedAt !== undefined && Date.now() - b.stoppedAt < 30000;
      log('INFO', 'ClaudeQueue', 'Clear asked for', { sessionId: id, afterStop });
-     for (let attempt = 1; ; attempt++) {
-      if (afterStop || attempt > 1) { const how = await this.waitTurnOver(id); log(how === 'expired' ? 'WARN' : 'INFO', 'ClaudeQueue', how === 'expired' ? 'Clear hold expired; trying anyway' : 'Clear hold ended', { sessionId: id, attempt }); }
-      b.stoppedAt = undefined;
-      const c = await queue.freezeForClear(root,b.incarnation); b.clearId = c.clearId;
-      await transport.revokeAndWait(id); await queue.beginClear(root,c.clearId);
-      const result = await this.options.bridge.executeQueueClear(id,c.clearId);
-      log('INFO', 'ClaudeQueue', 'Clear answered', { sessionId: id, status: result.status, attempt, ...(result.status === 'accepted' ? {} : { reason: 'message' in result ? result.message : undefined }) });
-      if (result.status === 'accepted' && result.claudeSessionId) { await this.identityChanged(id,'clear',result.claudeSessionId); b.clearUnsure = false; return { status: 'done' }; }
-      // WHY: not confirmed. Do not leave the queue frozen: the helper's next identity report settles it (see onState), and says
-      // whether anything changed. Unchanged means nothing happened, so ask again (twice at most); changed means it did happen late.
-      const settled = new Promise<'same' | 'changed' | 'none'>(resolve => { b.clearSettled = resolve; setTimeout(() => resolve('none'), 5000).unref?.(); });
-      b.unconfirmedClear = c.clearId;
-      const how = await settled; b.clearSettled = undefined;
-      // WHY a real pause (live run: three tries 10 ms apart, so the second and third were the same instant as the first): the
-      // helper's report arrives right after its answer, so waiting for it alone waits for nothing.
-      if (how === 'same' && attempt < 3) { await (this.options.pause ?? (ms => new Promise<void>(r => setTimeout(r, ms))))(RETRY_PAUSE_MS); continue; }
-      // WHY: whatever the person types next was typed expecting a cleared chat; it stays Paused for them to decide.
-      b.clearUnsure = how !== 'changed';
-      return { status: 'unknown', message: 'Clear was not confirmed. Queued messages remain paused.' };
+     if (afterStop) { const how = await this.waitTurnOver(id); log(how === 'expired' ? 'WARN' : 'INFO', 'ClaudeQueue', how === 'expired' ? 'Clear hold expired; trying anyway' : 'Clear hold ended', { sessionId: id }); }
+     b.stoppedAt = undefined;
+     const c = await queue.freezeForClear(root,b.incarnation); b.clearId = c.clearId;
+     await transport.revokeAndWait(id); await queue.beginClear(root,c.clearId);
+     const result = await this.options.bridge.executeQueueClear(id,c.clearId);
+     log('INFO', 'ClaudeQueue', 'Clear answered', { sessionId: id, status: result.status, ...(result.status === 'accepted' ? {} : { reason: 'message' in result ? result.message : undefined }) });
+     if (result.status === 'accepted' && result.claudeSessionId) { await this.identityChanged(id,'clear',result.claudeSessionId); b.clearUnsure = false; return { status: 'done' }; }
+     // WHY (live fault, read off Claude Code's own refusal text): after a Stop, Claude Code refuses ANY command run by the
+     // helper until the person has typed something. That refusal is definite (nothing ran), and waiting or asking again can
+     // never lift it. The person's /clear IS their own input, so type it into the terminal exactly as the composer's fallback
+     // does, but only when the terminal is verifiably at an empty message box (nothing to glue onto, nothing to overwrite).
+     if (result.status === 'rejected' && result.message.includes(CLAUDE_STOPPED_REFUSAL)) {
+      if (await this.typeClear(id, b)) { b.clearUnsure = false; return { status: 'done' }; }
      }
+     // WHY: not confirmed. Do not leave the queue frozen: the helper's next identity report settles it (see onState), and says
+     // whether anything changed. Unchanged means nothing happened; changed means the clear did happen, late.
+     const settled = new Promise<'same' | 'changed' | 'none'>(resolve => { b.clearSettled = resolve; setTimeout(() => resolve('none'), 5000).unref?.(); });
+     b.unconfirmedClear = c.clearId;
+     const how = await settled; b.clearSettled = undefined;
+     // WHY: whatever the person types next was typed expecting a cleared chat; it stays Paused for them to decide.
+     b.clearUnsure = how !== 'changed';
+     return { status: 'unknown', message: 'Clear was not confirmed. Queued messages remain paused.' };
     })();
     const tracked = run.then(() => undefined, () => undefined).finally(() => { if (b.clearing === tracked) b.clearing = undefined; });
     b.clearing = tracked;
@@ -343,6 +348,22 @@ export class ClaudeQueueRuntime {
    }
    return { status: 'rejected', message: 'Unsupported queue operation.' };
   } catch (error) { this.note(id, 'Queue action refused', error); return { status: 'rejected', message: error instanceof Error ? error.message : 'Queue action could not be confirmed.' }; }
+ }
+ /**
+  * Types the person's /clear into the terminal and waits for Claude Code's own proof (the new conversation id, arriving through
+  * identityChanged). False means it was not typed, or no proof came in time; the caller then reports it as unconfirmed.
+  * WHY these checks: typing needs the idle message box (waitTurnOver reads the screen) and an EMPTY box, or the line would be
+  * glued onto whatever is already there.
+  */
+ private async typeClear(id: string, b: Binding): Promise<boolean> {
+  if (await this.waitTurnOver(id) !== 'idle') { log('WARN', 'ClaudeQueue', 'Clear not typed: terminal not at its message box', { sessionId: id }); return false; }
+  if (this.options.boxDraft?.(id) !== '') { log('WARN', 'ClaudeQueue', 'Clear not typed: message box is not empty', { sessionId: id }); return false; }
+  const proof = new Promise<boolean>(resolve => { b.typedClearDone = () => resolve(true); setTimeout(() => resolve(false), CLEAR_CONFIRM_MS).unref?.(); });
+  if (!this.options.manager.sendInput(id, '/clear\r')) { b.typedClearDone = undefined; log('WARN', 'ClaudeQueue', 'Clear not typed: terminal refused the write', { sessionId: id }); return false; }
+  log('INFO', 'ClaudeQueue', 'Clear typed into the terminal', { sessionId: id });
+  const ok = await proof; b.typedClearDone = undefined;
+  log(ok ? 'INFO' : 'WARN', 'ClaudeQueue', ok ? 'Typed Clear confirmed' : 'Typed Clear not confirmed in time', { sessionId: id });
+  return ok;
  }
  /**
   * Waits (bounded) until the chat is verifiably idle: Claude Code reports no turn, the app reads the chat as not working, and
