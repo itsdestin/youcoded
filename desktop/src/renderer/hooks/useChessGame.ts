@@ -149,6 +149,9 @@ export function useChessGame(
             // WHY: the room never sends a player their own messages (it relays to the OTHER seat only), and names are not unique, so a same-name opponent must not be mistaken for an echo of ourselves.
             const current = playRef.current;
             if (!current) break;
+            // WHY: the room only relays, so a modified opponent could send a move that is legal for OUR colour
+            // while it is our turn and have our board play it for us. Only the opponent's own turn accepts one.
+            if (turnSeatOf(current) === (seatRef.current ?? 0)) break;
             const move = readWireMove(data.move);
             if (!move) break;
             // THE WIRE IS NOT TRUSTED. An illegal move is ignored outright —

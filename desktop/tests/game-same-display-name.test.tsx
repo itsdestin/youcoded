@@ -2,6 +2,8 @@
 // Two players who share a display name must still be able to play each other.
 // The room relays only to the OTHER seat, so every message the hook receives is
 // the opponent's, whatever name it carries.
+// WHY joinGame: the joiner plays second, so the opponent's first move arrives on THEIR turn
+// (moves that arrive on our own turn are now rejected as forged).
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderHook, act, cleanup } from '@testing-library/react';
 
@@ -35,7 +37,7 @@ describe.each([
   it('starts the game, applies their move and shows their chat', () => {
     __setPartySocketFactory(FakeSocket as never);
     const hook = renderHook(() => (useIt as () => any)());
-    act(() => { hook.result.current.challengePlayer('account-2', 'x'); });
+    act(() => { hook.result.current.joinGame('ROOM1', 'x'); });
     act(() => { FakeSocket.last!.emit({ type: 'player-joined', username: 'Alex' }); });
     expect(h.dispatch).toHaveBeenCalledWith(expect.objectContaining({ type: 'GAME_START', opponent: 'Alex' }));
     act(() => { FakeSocket.last!.emit(move); });
