@@ -31,6 +31,7 @@ import { WindowRegistry } from './window-registry';
 import { PendingAcquireQueue } from './pending-acquire';
 import { bindApp } from './ipc/app';
 import { bindWindow } from './ipc/window';
+import { pickLiveWindow } from './live-window';
 import { bindDetach } from './ipc/detach';
 import { bindBuddy } from './ipc/buddy';
 import { registerIpcHandlers, cachedBuddyHelperStatus, refreshBuddyHelperStatus, setBuddyHelperLostHandler } from './ipc-handlers';
@@ -1299,8 +1300,9 @@ function bindWindowPlumbing() {
     service: () => getUpdateService(),
     allSessionIds: () => windowRegistry.getWindowIds().flatMap((id) => windowRegistry.sessionsForWindow(id)),
     ask: async (count) => {
-      const win = mainWindow;
-      if (!win || win.isDestroyed() || !canDeliverToRenderer(win.webContents)) return { close: false };
+      // WHY pickLiveWindow: window 1 may be closed while another stays open; the dead reference hid the prompt.
+      const win = pickLiveWindow(null, mainWindow);
+      if (!win || !canDeliverToRenderer(win.webContents)) return { close: false };
       return closeRequests.request(UPDATE_REQUEST_KEY, count, (push) => sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST, [push]), { reason: 'update' });
     },
     shuttingDown: () => !!shuttingDown,
@@ -1991,7 +1993,7 @@ wireBrowserSessionCleanup(sessionManager);
 // describing a window that runShutdown() is about to tear down anyway.
 function settlePendingCloseRequests(): void {
   closeRequests.settleAll((windowId, requestId) => {
-    const win = windowId === UPDATE_REQUEST_KEY ? mainWindow : windowFromWcId(windowId); // the update prompt is shown in the main window
+    const win = windowId === UPDATE_REQUEST_KEY ? pickLiveWindow(null, mainWindow) : windowFromWcId(windowId); // the update prompt is shown in the main window
     if (win && !win.isDestroyed()) sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST_CANCELLED, [{ requestId }]);
   });
 }
