@@ -440,7 +440,11 @@ function buildVersionRegex(expectedVersion: string): RegExp {
   // Must be preceded by `-` or `_` (or string start) and followed by `.`, `-`,
   // `_`, or end-of-string. Prevents `1.2.3` matching `1.2.30` or `2.0` matching
   // `1.2.0`.
-  return new RegExp(`(?:^|[_-])${escaped}(?=[_.\\-]|$)`);
+  // WHY the extra (?!-tag.N) guard: without it, looking for 1.3.0 also matched a
+  // leftover 'YouCoded-Installer-1.3.0-beta.77.exe' (a pre-release of that version),
+  // which is not in the signed manifest and got treated as the cached download.
+  // '-arm64'/'-x64' still pass because they are not followed by '.<digit>'.
+  return new RegExp(`(?:^|[_-])${escaped}(?=[_.\\-]|$)(?!-[A-Za-z][\\w]*\\.\\d)`);
 }
 
 // WHY async (#183 T2): it now runs on the background download path and on every popup open.
