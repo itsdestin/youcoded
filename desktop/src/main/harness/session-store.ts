@@ -341,7 +341,18 @@ export class SessionStore {
     // Delete BEFORE the async write so a re-entrant append during the await
     // can't double-flush the same part.
     this.open.delete(sessionId);
-    await this.home.appendSessionLine(open.slug, sessionId, open.event);
+    try {
+      await this.home.appendSessionLine(open.slug, sessionId, open.event);
+    } catch (error) {
+      // WHY: a brief disk/lock error used to throw the streamed text away for
+      // good while the save barrier still said "all saved". Put the part back
+      // (unless a newer part has since opened) so a later flush retries it,
+      // and mark the session failed so nothing claims the history is saved.
+      // A retry that half-wrote a line is harmless: reads dedup by uuid.
+      if (!this.open.has(sessionId)) this.open.set(sessionId, open);
+      this.failed.add(sessionId);
+      throw error;
+    }
   }
 
   /**

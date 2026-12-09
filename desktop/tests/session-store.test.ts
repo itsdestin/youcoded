@@ -137,6 +137,26 @@ describe('SessionStore', () => {
     await expect(store.flushReferences('s-1', ['a1'])).resolves.toEqual({ ok: false, reason: 'persistence-failed' });
   });
 
+  it('keeps a streamed part buffered and flagged when its flush write fails', async () => {
+    await store.create(HEADER);
+    await store.append(HEADER.cwd, ev('assistant-text', { text: 'kept', partId: 'p1' }, 'a1') as any);
+    const home = (store as any).home;
+    const append = home.appendSessionLine.bind(home);
+    let broken = true;
+    home.appendSessionLine = async (...args: any[]) => {
+      if (broken) throw new Error('EBUSY');
+      return append(...args);
+    };
+    // The turn boundary's flush fails: the append throws...
+    await expect(store.append(HEADER.cwd, ev('turn-complete', { stopReason: 'end_turn' }, 't1') as any)).rejects.toThrow('EBUSY');
+    // ...and a LATER barrier must not report success for the lost part.
+    broken = false;
+    await expect(store.flushReferences('s-1', ['a1'])).resolves.toEqual({ ok: false, reason: 'persistence-failed' });
+    // The text was retried from the buffer and reached disk.
+    const events = store.readEvents('s-1', HEADER.cwd);
+    expect((events[0] as any).data).toMatchObject({ text: 'kept', partId: 'p1' });
+  });
+
   it('coalesces same-partId text deltas into ONE persisted event with concatenated text', async () => {
     await store.create(HEADER);
     await store.append(HEADER.cwd, ev('user-message', { text: 'hi' }, 'u1') as any);
