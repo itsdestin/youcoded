@@ -38,6 +38,12 @@ function createUpdateService() {
   let afterCheck: Promise<void> = Promise.resolve();
   let lastReleaseCheck = 0;
   const RELEASE_CHECK_INTERVAL = 30 * 60 * 1000; // 30 minutes
+  // WHY: a failed check (502 page, timeout, offline) never stamps lastReleaseCheck, so every ~10 s
+  // status poll started another GitHub request. Poll-driven checks are now spaced at least this far
+  // apart whatever the outcome. Deliberate callers (beta toggle, restart) call fetchLatestRelease
+  // directly and are NOT throttled, so they still get their own fresh request.
+  const RELEASE_RETRY_INTERVAL = 2 * 60 * 1000; // 2 minutes
+  let lastPollAttempt = 0;
 
   // WHY its own NativeHome and not the shared `nativeHome` below: that const is
   // declared ~600 lines further down, and the first update check fires before it
@@ -66,11 +72,17 @@ function createUpdateService() {
       }, (res) => {
         if (res.statusCode === 301 || res.statusCode === 302) {
           // Follow redirect (GitHub sometimes redirects)
-          https.get(res.headers.location!, { headers: { 'User-Agent': 'YouCoded', 'Accept': 'application/vnd.github.v3+json' }, timeout: 10000 }, (rRes) => {
+          const rReq = https.get(res.headers.location!, { headers: { 'User-Agent': 'YouCoded', 'Accept': 'application/vnd.github.v3+json' }, timeout: 10000 }, (rRes) => {
+            // WHY: a body that errors mid-stream must settle the promise instead of hanging.
+            rRes.on('error', () => { resolve(); });
             let body = '';
             rRes.on('data', (chunk: Buffer) => { body += chunk.toString(); });
             rRes.on('end', () => { void primeLinuxInstallKind().finally(() => { if (parseReleaseResponse(body, listing)) afterCheck = onCheckSucceeded().catch(() => {}); resolve(); }); });
-          }).on('error', () => { resolve(); });
+          });
+          rReq.on('error', () => { resolve(); });
+          // WHY: the redirect hop had a timeout option but no listener, so a stalled hop never
+          // resolved and kept its socket open. Destroy it like the first hop does.
+          rReq.on('timeout', () => { rReq.destroy(); resolve(); });
           return;
         }
         let body = '';
@@ -121,7 +133,9 @@ function createUpdateService() {
 
   function getUpdateStatus() {
     // Return cached value, kick off background refresh if stale
-    if (Date.now() - lastReleaseCheck > RELEASE_CHECK_INTERVAL) {
+    const now = Date.now();
+    if (now - lastReleaseCheck > RELEASE_CHECK_INTERVAL && now - lastPollAttempt > RELEASE_RETRY_INTERVAL) {
+      lastPollAttempt = now;
       fetchLatestRelease().catch(() => {});
     }
     // WHY currentOnlyStatus, not a shorter literal: before the first check finishes the answer must have the SAME
