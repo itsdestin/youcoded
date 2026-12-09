@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { announceFailed } from '../utils/announce';
 import { useTheme } from '../state/theme-context';
 import { useMarketplace } from '../state/marketplace-context';
@@ -120,14 +120,37 @@ export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpen
   // edge fades whenever there is more to scroll, so it reads as scrollable (AR-1).
   useScrollFade(favBoxRef);
   const userScrolledFavs = useRef(false);
+
+  // The strip at the box's bottom that Browse / Build sit in, MEASURED. WHY (2026-12-09,
+  // "in themes like Golden Sunbreak the cards can be seen behind Browse marketplace —
+  // they're supposed to begin fading above the buttons"): it used to be a fixed 40px
+  // (8px padding + a 32px button), but the buttons are 34px (their 1px border) and grow
+  // with the theme's font, so the cards' fade ran on behind the see-through Browse button.
+  // Measured, the fade always ends at the strip's top — 8px above the buttons, the same
+  // gap as between cards — whatever the font. 50 = today's 8 + 34 + 8, for the first frame.
+  const buttonRowRef = useRef<HTMLDivElement>(null);
+  const [buttonZone, setButtonZone] = useState(50);
+  useLayoutEffect(() => {
+    const row = buttonRowRef.current;
+    if (!row) return;
+    // Only a real size is taken (a test page has no layout and reads 0); an unchanged
+    // one is skipped, so a resize that does not move the strip costs no render.
+    const update = () => { const h = row.offsetHeight; if (h > 0) setButtonZone((prev) => (prev === h ? prev : h)); };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(update);
+    ro.observe(row);
+    return () => ro.disconnect();
+  }, []);
+
   useLayoutEffect(() => {
     const box = favBoxRef.current;
     const card = box?.querySelector<HTMLElement>('[data-active-theme]');
     if (!box || !card || userScrolledFavs.current) return;
     const top = card.offsetTop; // the box is `relative`, so this is measured from its top
-    // 48 = the button zone at the box's bottom (pb-12): a card under the buttons is not "in view".
-    if (top + card.offsetHeight > box.scrollTop + box.clientHeight - 48) box.scrollTop = top - 8;
-  }, [gridThemes]);
+    // A card under the buttons' strip is not "in view".
+    if (top + card.offsetHeight > box.scrollTop + box.clientHeight - buttonZone) box.scrollTop = top - 8;
+  }, [gridThemes, buttonZone]);
   const markFavsTouched = () => { userScrolledFavs.current = true; };
 
   if (showInfo) {
@@ -156,10 +179,10 @@ export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpen
           <div
             ref={favBoxRef}
             onWheel={markFavsTouched} onPointerDown={markFavsTouched} onTouchStart={markFavsTouched}
-            className="scroll-mask overflow-y-auto scrollbar-none max-h-64 overscroll-contain p-2 pb-12"
-            // 40 = the buttons' top edge (8px padding + a 32px button). pb-12 (48) leaves the
-            // last card 8px above them — the same gap as between cards (review-4 AR4-1).
-            style={{ ['--scroll-mask-under' as string]: '40px' }}
+            className="scroll-mask overflow-y-auto scrollbar-none max-h-64 overscroll-contain p-2"
+            // The fade ends at the strip's top, and the last card stops there too: 8px above
+            // the buttons, the same gap as between cards (review-4 AR4-1). See buttonZone.
+            style={{ ['--scroll-mask-under' as string]: `${buttonZone}px`, paddingBottom: buttonZone }}
             aria-label="Favorited themes"
           >
           <div className="grid grid-cols-2 gap-2" data-guide-anchor="theme-grid">
@@ -174,12 +197,13 @@ export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpen
                 // The share icon exists only on the user's own themes (canPublish).
                 onShare={canPublish(t) && onPublishTheme ? () => onPublishTheme(t.slug) : undefined}
                 fallbackPreview={libraryPreviews.get(t.slug)}
+                previewPending={!mp.themesListed}
               />
             ))}
           </div>
         </div>
 
-          <div className="absolute inset-x-0 bottom-0 grid grid-cols-2 gap-2 p-2">
+          <div ref={buttonRowRef} className="absolute inset-x-0 bottom-0 grid grid-cols-2 gap-2 p-2">
         {/* Browse marketplace — above Build (Destin, Phase C P-3 #3, 2026-08-27):
             the old "Browse all themes →" button is gone; it opened Your library ›
             Themes and read as a duplicate of this one. Installed themes are one
