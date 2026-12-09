@@ -710,6 +710,16 @@ function collectAllParaIds(archive: LoadedArchive): Set<string> {
   return set;
 }
 
+/** WHY: Word treats a paragraph/comment id of 0x80000000 or higher (or 0) as
+ *  invalid and may "repair" the file. Random 32-bit values land there half the
+ *  time, so clear the top bit and re-roll zero and 0x7FFFFFFF (durable ids
+ *  must stay strictly under 0x7FFFFFFF). */
+function randomWordId(): string | null {
+  const n = randomBytes(4).readUInt32BE(0) & 0x7fffffff;
+  if (n === 0 || n === 0x7fffffff) return null;
+  return n.toString(16).toUpperCase().padStart(8, '0');
+}
+
 /** An 8-hex-digit value "the way Word itself does" (§3.3, F6) — never
  *  sequential, and re-rolled on the rare collision against every paraId
  *  already in the archive. 100 attempts is generous: a 32-bit space colliding
@@ -717,8 +727,8 @@ function collectAllParaIds(archive: LoadedArchive): Set<string> {
  *  is already vanishingly unlikely. */
 function generateParaId(existing: ReadonlySet<string>): string {
   for (let attempt = 0; attempt < 100; attempt++) {
-    const candidate = randomBytes(4).toString('hex').toUpperCase();
-    if (!existing.has(candidate)) return candidate;
+    const candidate = randomWordId();
+    if (candidate && !existing.has(candidate)) return candidate;
   }
   throw new Error('docx-comments: could not generate a unique paraId');
 }
@@ -752,8 +762,8 @@ function collectAllDurableIds(archive: LoadedArchive): Set<string> {
  *  a future change to one id kind's shape doesn't silently affect the other. */
 function generateDurableId(existing: ReadonlySet<string>): string {
   for (let attempt = 0; attempt < 100; attempt++) {
-    const candidate = randomBytes(4).toString('hex').toUpperCase();
-    if (!existing.has(candidate)) return candidate;
+    const candidate = randomWordId();
+    if (candidate && !existing.has(candidate)) return candidate;
   }
   throw new Error('docx-comments: could not generate a unique durableId');
 }
