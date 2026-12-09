@@ -2450,6 +2450,12 @@ export class EngineManager extends EventEmitter {
       const away = this.externalHolderOf(id);
       if (away) throw new Error(`${away.name} isn't connected. Plug it in to delete ${id} from it.`);
     }
+    // WHY: the id arrives unchecked from IPC (paired phones and remote web too). An empty id points at the
+    // whole models folder and '..' at its parent, and the folder branch below deletes recursively — so only a
+    // plain file name is accepted. Real model ids are plain names and behave exactly as before.
+    if (!id || id === '.' || id === '..' || id !== path.basename(id) || id.includes('\\') || id.includes('\0')) {
+      throw new Error(`Invalid model id: ${JSON.stringify(id)}`);
+    }
     if (this.supervisor?.status() === 'running') {
       try {
         await (this.supervisor?.authedFetch ?? this.opts.fetchImpl ?? fetch)(`http://127.0.0.1:${this.port}/models/unload`, {
