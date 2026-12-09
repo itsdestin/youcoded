@@ -299,9 +299,23 @@ function parseCommentsXml(xml: string): RawComment[] {
     const id = el.getAttribute('w:id') ?? '';
     const author = el.getAttribute('w:author') ?? '';
     const date = el.getAttribute('w:date') ?? '';
-    const texts = Array.from(el.getElementsByTagName('w:t'));
-    const text = texts.map((t) => (t as unknown as Element).textContent ?? '').join('');
     const paras = Array.from(el.getElementsByTagName('w:p'));
+    // WHY: a multi-paragraph Word comment used to read as one run-together
+    // string. Each paragraph's text is now joined with a newline, and a
+    // w:br inside a paragraph counts as a newline too.
+    // Plain recursive walk (the XML DOM here has no '*' tag lookup).
+    const paraText = (node: Element): string => {
+      let out = '';
+      for (let c = node.firstChild; c; c = c.nextSibling) {
+        if (c.nodeType !== 1) continue;
+        const ce = c as unknown as Element;
+        if (ce.tagName === 'w:t') out += ce.textContent ?? '';
+        else if (ce.tagName === 'w:br') out += '\n';
+        else out += paraText(ce);
+      }
+      return out;
+    };
+    const text = paras.map((p) => paraText(p as unknown as Element)).join('\n');
     // WHY: Word links commentsExtended.xml (resolved flag, reply parent) to the
     // LAST paragraph of a comment, not the first. Using the first made
     // multi-paragraph comments look open and split their replies off.
@@ -1136,18 +1150,22 @@ function replaceCommentParagraphText(commentsDoc: Document, commentEl: Element, 
   for (const p of paras) {
     (p.parentNode as unknown as Element)?.removeChild(p as unknown as Node);
   }
-  const pEl = commentsDoc.createElement('w:p');
-  if (paraId) {
-    ensureW14NamespaceDeclared(commentsDoc);
-    pEl.setAttribute('w14:paraId', paraId);
-  }
-  const rEl = commentsDoc.createElement('w:r');
-  const tEl = commentsDoc.createElement('w:t');
-  tEl.setAttribute('xml:space', 'preserve');
-  tEl.textContent = text;
-  rEl.appendChild(tEl);
-  pEl.appendChild(rEl);
-  commentEl.appendChild(pEl);
+  // WHY: the read path joins paragraphs with a newline, so write one
+  // paragraph per line to keep an edited multi-paragraph comment's structure.
+  text.split('\n').forEach((line, i) => {
+    const pEl = commentsDoc.createElement('w:p');
+    if (paraId && i === 0) {
+      ensureW14NamespaceDeclared(commentsDoc);
+      pEl.setAttribute('w14:paraId', paraId);
+    }
+    const rEl = commentsDoc.createElement('w:r');
+    const tEl = commentsDoc.createElement('w:t');
+    tEl.setAttribute('xml:space', 'preserve');
+    tEl.textContent = line;
+    rEl.appendChild(tEl);
+    pEl.appendChild(rEl);
+    commentEl.appendChild(pEl);
+  });
 }
 
 function buildExtendedMap(extendedDoc: Document): Map<string, ExtendedInfo> {
