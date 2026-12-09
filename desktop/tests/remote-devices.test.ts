@@ -9,10 +9,14 @@ import { RemoteDeviceStore } from '../src/main/remote-devices';
 let dir: string;
 let storePath: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'remote-devices-')); storePath = join(dir, '.remote-devices.json'); });
-afterEach(() => { rmSync(dir, { recursive: true, force: true, maxRetries: 3 }); });
-
-// WHY: saves are written in the background now, so a "restart" must wait for every store opened here to finish writing.
+// WHY: saves are written in the background now, so a "restart" must wait for every store opened here to finish writing,
+// and teardown must too — a write still in flight would otherwise re-create the deleted folder.
 const opened: RemoteDeviceStore[] = [];
+afterEach(async () => {
+  await Promise.all(opened.map(st => st.flush().catch(() => {}))); // benign: a store whose folder is already gone has nothing left to save
+  opened.length = 0;
+  rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+});
 const mk = () => { const st = new RemoteDeviceStore(storePath); opened.push(st); return st; };
 const reopen = async () => { await Promise.all(opened.map(st => st.flush())); return mk(); };
 

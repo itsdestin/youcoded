@@ -2032,7 +2032,8 @@ async function runShutdown(): Promise<void> {
   // an unflushed write just means that one session's offer is a run stale,
   // not lost (the desktop-lifecycle `open` entry it came from is harmless).
   await Promise.race([
-    Promise.all([welcomeBackStore?.flush(), hitchRecorder?.stop(), flushDebouncedJsonWrites()]),
+    // WHY remoteServer: the paired-phone list now saves in the background; quit waits for it like the other stores.
+    Promise.all([welcomeBackStore?.flush(), hitchRecorder?.stop(), flushDebouncedJsonWrites(), remoteServer.flushPairedDevices()]),
     new Promise<void>((r) => setTimeout(r, 1_000)),
   ]).catch(() => {});
   // Office: a save mid-translation finishes (≤5 s), then the temp base goes; unsaved edits stay in their recovery journals. Awaited last.
