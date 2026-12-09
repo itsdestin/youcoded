@@ -60,13 +60,14 @@ export function SharingAddButton({ fallback, onMake }: { fallback: React.ReactNo
 /** Round 3: the side list's own button. In an r2 design it reads "Add a page" and opens the same popup as the Manage pages
  *  button (Destin: both buttons must say and do the same thing); otherwise the caller's real "Create a page" button.
  *  WHY a hook with the real button passed in: the workbench switch is the only thing that changes it, so the real app is untouched. */
-export function SharingRailAddButton({ fallback, glyph }: { fallback: React.ReactNode; glyph: React.ReactNode }) {
+export function SharingRailAddButton({ fallback, glyph }: { fallback: React.ReactElement<{ onClick?: () => void; children?: React.ReactNode }>; glyph: React.ReactNode }) {
   const s = workbenchPagesSharing();
   const [open, setOpen] = useState(false);
   if (!s || !s.design.startsWith('r2-')) return <>{fallback}</>;
+  // WHY cloneElement: the real button's own look (shape, width) is kept, only its words and click change.
   return (
     <>
-      <Button variant="primary" onClick={() => setOpen(true)} className="w-full justify-center rounded-full">{glyph}Add a page</Button>
+      {React.cloneElement(fallback, { onClick: () => setOpen(true), children: <>{glyph}Add a page</> })}
       {open && <AddPopupD1 step="menu" onClose={() => setOpen(false)} screen={LIBRARY_SCREEN} />}
     </>
   );
