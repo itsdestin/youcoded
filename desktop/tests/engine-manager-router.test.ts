@@ -1217,7 +1217,9 @@ describe('per-model settings', () => {
       // after one bad afternoon.
       failing = false;
       await mgr.loadModel('alpha');
-      await vi.waitFor(() => { expect(storedFor('alpha').lastLoadError).toBeUndefined(); });
+      // WHY ten seconds (2026-12-09): the default one-second wait ran out twice on the installer build's Linux machine,
+      // which runs the whole suite at once; the cleared message arrived, only later.
+      await vi.waitFor(() => { expect(storedFor('alpha').lastLoadError).toBeUndefined(); }, { timeout: 10_000 });
     });
 
     it('source 2 — the startup rejection, for a model that never got a router row to fail on', async () => {
