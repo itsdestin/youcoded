@@ -13,7 +13,7 @@ afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { rec
 async function fixture(opts: { inputBlock?: (id: string) => QueueInputBlock | null; working?: () => boolean; boxDraft?: () => string | null; clearConfirmMs?: number; clearSettleMs?: number } = {}) {
  const root = await mkdtemp(join(tmpdir(), 'queue-runtime-')); roots.push(root);
  const bridge = Object.assign(new EventEmitter(), { attachQueueTransport: vi.fn(), setQueueInitializer: vi.fn(), isReady: ():boolean => true, executeQueueClear: vi.fn(async () => ({ status: 'accepted', requestId: 'clear', claudeSessionId: 'new-conversation' })) });
- const manager = { getSession: () => ({ id: 's', cwd: root, provider: 'claude' }), sendInput: vi.fn(() => true), queueWorkerCommand: vi.fn(async (_id: string, command: {type:string}) => ({ status: command.type==='queue-acquire'?'owned':['queue-release','queue-abandon'].includes(command.type)?'released':'revoked' })) };
+ const manager = { getSession: () => ({ id: 's', cwd: root, provider: 'claude' }), sendInput: vi.fn((_id: string, _text: string) => true), queueWorkerCommand: vi.fn(async (_id: string, command: {type:string}) => ({ status: command.type==='queue-acquire'?'owned':['queue-release','queue-abandon'].includes(command.type)?'released':'revoked' })) };
  const publish = vi.fn(); const noteSend = vi.fn(); let safe = false;
  const runtime = new ClaudeQueueRuntime({ userDataRoot: () => root, bridge: bridge as any, manager: manager as any, inputSafe: () => safe, ...(opts.inputBlock ? { inputBlock: opts.inputBlock } : {}), working: opts.working ?? (() => false), boxDraft: opts.boxDraft ?? (() => ''), ...(opts.clearConfirmMs ? { clearConfirmMs: opts.clearConfirmMs } : {}), ...(opts.clearSettleMs ? { clearSettleMs: opts.clearSettleMs } : {}), publish, noteSend });
  bridge.emit('native-ready', 's', 'inc'); bridge.emit('state', 's', { claudeSessionId: 'conversation', turnId: null });
@@ -221,7 +221,7 @@ describe('instance-owned Claude queue runtime', () => {
   const order:string[]=[]; f.noteSend.mockImplementation(()=>{order.push('send');});
   f.bridge.executeQueueClear.mockImplementation(async()=>({status:'rejected',message:STOPPED}) as any);
   let confirm!:()=>void; const typedAt=new Promise<void>(r=>{confirm=r;});
-  f.manager.sendInput.mockImplementation(((_id:string,text:string)=>{ if(text==='/clear\r'){order.push('typed');void typedAt.then(()=>f.runtime.identityChanged('s','clear','new-conversation'));} return true; }) as any);
+  f.manager.sendInput.mockImplementation((_id:string,text:string)=>{ if(text==='/clear\r'){order.push('typed');void typedAt.then(()=>f.runtime.identityChanged('s','clear','new-conversation'));} return true; });
   const clearing=f.runtime.action('s',{kind:'clear'});
   await vi.waitFor(()=>expect(order).toEqual(['typed']));
   const sending=f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId:'pear',originalText:'pear',attachments:[],displayContent:'pear'}});
@@ -237,7 +237,7 @@ describe('instance-owned Claude queue runtime', () => {
   const f=await fixture(); f.safe();
   f.bridge.executeQueueClear.mockImplementation(async()=>({status:'rejected',message:STOPPED}) as any);
   let confirm!:()=>void; const typedAt=new Promise<void>(r=>{confirm=r;});
-  f.manager.sendInput.mockImplementation(((_id:string,text:string)=>{ if(text==='/clear\r')void typedAt.then(()=>f.runtime.identityChanged('s','clear','new-conversation')); return true; }) as any);
+  f.manager.sendInput.mockImplementation((_id:string,text:string)=>{ if(text==='/clear\r')void typedAt.then(()=>f.runtime.identityChanged('s','clear','new-conversation')); return true; });
   const first=f.runtime.action('s',{kind:'clear'});
   await vi.waitFor(()=>expect(f.manager.sendInput.mock.calls.filter(c=>c[1]==='/clear\r')).toHaveLength(1));
   const second=f.runtime.action('s',{kind:'clear'});
