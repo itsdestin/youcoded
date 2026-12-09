@@ -596,6 +596,7 @@
     {"file": "theme-watcher.ts", "fn": "listUserThemes", "call": "fs.readdirSync", "count": 1},
     {"file": "theme-watcher.ts", "fn": "listUserThemes", "call": "fs.statSync", "count": 1},
     {"file": "transcript-page-source.ts", "fn": "TranscriptPageSources.get", "call": "fs.existsSync", "count": 1},
+    {"file": "transcript-page-source.ts", "fn": "chooseTranscriptPath", "call": "fs.existsSync", "count": 2, "reason": "once per chat start, beside startWatching's own existsSync; picks which file to follow before the follow begins"},
     {"file": "transcript-page-source.ts", "fn": "snapshotResumeBoundary", "call": "fs.statSync", "count": 1},
     {"file": "transcript-watcher.ts", "fn": "TranscriptWatcher.startWatching", "call": "fs.existsSync", "count": 1},
     {"file": "transcript-watcher.ts", "fn": "TranscriptWatcher.startWatching", "call": "fs.statSync", "count": 1},

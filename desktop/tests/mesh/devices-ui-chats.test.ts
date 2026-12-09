@@ -13,7 +13,7 @@ const row = (over: Partial<ChatRow> = {}): ChatRow => ({
   chatId: 'claude-code:c1', runtime: 'claude-code', title: 'Plan', project: '/home/x/p', model: null, lastUsedMs: 1, hostDevice: PHONE, hostDeviceName: 'Phone', behindBy: 0, waiting: 0,
   versions: [{ version: 'v-phone', writer: PHONE, writerName: 'Phone', mine: false, lines: 10, conversationLines: 10, replyEnds: 1, state: 'in-sync', behindBy: 0, waiting: 0, stored: 'here', bytes: 100, heldBy: [PHONE] }],
   state: 'ok', lines: 10, deleted: false, logicalVersions: [], notices: [], ...over,
-});
+} as ChatRow); // (Partial allows `flags: undefined`, which the exact-optional row type refuses)
 function fake(o: { placedAs?: string; devices?: string[]; online?: string[]; chats?: ChatRow[]; takeOver?: () => Promise<string>; hostStatus?: unknown; inSet?: boolean; removed?: boolean } = {}) {
   const devices = o.devices ?? [SELF, PHONE];
   const watchChat = vi.fn(() => ({ proxy: true }));
