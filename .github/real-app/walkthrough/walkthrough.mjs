@@ -239,8 +239,22 @@ try {
     }
     if ((await box.inputValue().catch(() => '')).trim()) throw new Error('the message never left the box (Enter and Send did nothing for 60s)');
     const waited = Math.round((Date.now() - t0) / 1000);
-    await page.waitForFunction((a) => new RegExp(a).test(document.body.innerText), answer.source, { timeout });
-    return waited > 3 ? `the first send was ignored; it went through after ${waited}s` : '';
+    // WHY a loop that presses Yes (2026-12-09): on all three systems the assistant chose to run a command to
+    // work out 6 x 7 and stopped at its permission card; a real user would press Yes, so the walk-through does,
+    // and says so in the report instead of timing out with the answer one press away.
+    const end = Date.now() + timeout;
+    let approved = 0;
+    for (;;) {
+      if (await page.evaluate((a) => new RegExp(a).test(document.body.innerText), answer.source)) break;
+      if (Date.now() > end) throw new Error(`no answer after ${Math.round(timeout / 1000)}s${approved ? ` (pressed Yes on ${approved} permission card(s))` : ''}`);
+      const yes = page.getByRole('button', { name: WORDS.approve }).first();
+      if (await yes.isVisible().catch(() => false)) { await yes.click().catch(() => {}); approved++; }
+      await sleep(1500);
+    }
+    const notes = [];
+    if (waited > 3) notes.push(`the first send was ignored; it went through after ${waited}s`);
+    if (approved) notes.push(`the assistant asked permission to run a command for a simple sum; pressed Yes ${approved} time(s)`);
+    return notes.join('; ');
   }
 
   // Open a file through the Files panel (the header's 📄 button). WHY not the chat: the assistant only sometimes
