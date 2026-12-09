@@ -237,6 +237,14 @@ describe.skipIf(!posix)('ShellRegistry (POSIX processes)', () => {
     expect(fs.existsSync(envFile)).toBe(false);
   });
 
+  it('a replayed "recent" ending in \\r does not add a stray blank line at the hand-off seam', async () => {
+    // WHY: seedLog already covered `recent`; its held-back \r must not reach the live log.
+    const child = spawnDetached('/bin/bash', ['-c', 'echo live'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
+    const run = reg.adopt({ toolUseId: 'tu-cr', command: 'x', cwd: dir, child, startedAt: Date.now(), seedLog: 'head\r', recent: 'head\r', logPath: null, logStream: null, captureEnv: false });
+    await run.exited;
+    expect(fs.readFileSync(run.logPath, 'utf8')).toBe('head\nlive\n');
+  });
+
   it("an adopted run's seeded head is ANSI-stripped like everything that follows it", async () => {
     // bash.ts keeps headBuf RAW and strips only at write time (bash.ts's own
     // spill does `stripAnsi(headBuf)`), so the registry must strip it too —

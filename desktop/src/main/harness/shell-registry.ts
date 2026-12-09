@@ -477,7 +477,13 @@ export class ShellRegistry extends EventEmitter {
     // half of a handed-off log carries colour codes while everything after it
     // is clean, and the model's first BashOutput reads `\x1b[1m\x1b[30m RUN`.
     if (spec.seedLog && !spec.logStream) this.writeLog(run, stripAnsi(normalizeNewlines(spec.seedLog)));
-    if (spec.recent) this.ingest(run, spec.recent, false);
+    if (spec.recent) {
+      this.ingest(run, spec.recent, false);
+      // WHY: seedLog already wrote this text to the log, so a trailing \r or half colour
+      // code held back from it must not be glued onto the first live chunk (it would
+      // add a stray blank line at the hand-off seam).
+      run.rawCarry = '';
+    }
     this.runs.set(shellId, run);
     // D2: record the start at once; the process-identity stamp follows (async) so
     // a later restart can tell a surviving group from a reused pid (D3).
