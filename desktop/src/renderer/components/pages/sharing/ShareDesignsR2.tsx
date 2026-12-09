@@ -10,7 +10,7 @@ import React, { useState } from 'react';
 import {
   Button, CARD_LEVEL_1, CARD_LEVEL_2, Callout, Dialog, FoldRow, Menu, MenuItem, OneJobCard, OneJobHint, OneJobLabel, OneJobText, SectionLabel, SettingRow, TextInput, Toggle,
 } from '../../ui';
-import { DetailPage, DetailActions, DetailIdentity, InlineActions } from '../../marketplace/DetailPage';
+import { DetailPage, DetailActions, DetailIdentity } from '../../marketplace/DetailPage';
 import { Chip } from '../../ui';
 import { CapabilityIcon } from '../../marketplace/type-icons';
 import { useNarrowViewport } from '../../../hooks/use-narrow-viewport';
@@ -210,29 +210,18 @@ function WhatChanged() {
   );
 }
 
-/** The top card both designs share: the marketplace's own DetailIdentity (round 3, Destin: "you're still ignoring our design guide and
- *  existing references"). Name on the top line with the icon, the ONE chip row under it, the description, then the last line:
- *  "Runs a program" at the left and the buttons at the right of that same line. */
+/** The top card, drawn the way the real Theme details popup draws its own (guide "Detail pages": "A picture of the item is a card with
+ *  no label; beside it the top card and the facts stack on the right"). It sits at the head of the narrow right column, so the shared
+ *  DetailActions stack its buttons full width there (filled Install on top). Name and icon, the one chip row, the description, the
+ *  "Runs a program" line, then the buttons. */
 function listingIdentity(plugin = false) {
   return (
     <DetailIdentity icon={<PageTile />} name={plugin ? 'Money plan' : SHARE_SAMPLE.name}
       chips={plugin ? <><Chip>Plugin</Chip><NotReviewedChip /><CountChip n={SHARE_SAMPLE.installs} word="install" /></> : <ListingChips />}
-      description={SHARE_SAMPLE.description}>
-      <ListingFoot plugin={plugin} />
-    </DetailIdentity>
-  );
-}
-
-function ListingFoot({ plugin }: { plugin: boolean }) {
-  const phone = useNarrowViewport();
-  const buttons = <DetailActions>{!plugin && <Button variant="secondary" size="lg">Create your own</Button>}<Button size="lg">Install</Button></DetailActions>;
-  return (
-    // WHY InlineActions on a wide window: DetailActions would stack a lone button full width under the text; here the buttons hug the
-    // right edge of the text's own line. On a phone they stack full width under it, as everywhere.
-    <div className={phone ? 'flex flex-col gap-3' : 'flex items-center justify-between gap-3'}>
+      description={SHARE_SAMPLE.description}
+      actions={<DetailActions>{!plugin && <Button variant="secondary" size="lg">Create your own</Button>}<Button size="lg">Install</Button></DetailActions>}>
       <div className="flex items-center gap-2 text-xs text-fg-2">{icon('shell')}Runs a program</div>
-      {phone ? buttons : <InlineActions.Provider value>{buttons}</InlineActions.Provider>}
-    </div>
+    </DetailIdentity>
   );
 }
 
@@ -248,7 +237,7 @@ export function ListingDetailsR2({ variant, open, onClose, screen }: { variant: 
   // (Dialog's body is the scroller). Desktop already shows them.
   React.useEffect(() => { if (open && window.innerWidth < 640) document.querySelector('[data-share-candoo] [aria-expanded="true"]')?.scrollIntoView({ block: 'center' }); }, [open]);
   let sections;
-  if (variant === 'c1') sections = [preview, does, can(true), needs(true), changed(true)];
+  if (variant === 'c1') sections = [preview, does, changed(false), can(true), needs(true)];
   else if (variant === 'c2') sections = [can(false), needs(false), preview, does, changed()];
   else {
     // WHY the marketplace's own shape (Destin round 3: "same here, weird margins"): a group label with its small count, then rows —
@@ -280,7 +269,7 @@ export function ListingDetailsR2({ variant, open, onClose, screen }: { variant: 
         </div>) };
     sections = [does, inside, can(true), needs(true), changed(true)];
   }
-  return <DetailPage title={variant === 'c3' ? 'Plugin details' : 'Page details'} screen={screen} onClose={onClose} identity={listingIdentity(variant === 'c3')} sections={sections} balanceColumns />;
+  return <DetailPage title={variant === 'c3' ? 'Plugin details' : 'Page details'} screen={screen} onClose={onClose} identity={listingIdentity(variant === 'c3')} sections={sections} balanceColumns identitySide={variant !== 'c2'} />;
 }
 
 // ── D. Add a page ───────────────────────────────────────────────────────────
