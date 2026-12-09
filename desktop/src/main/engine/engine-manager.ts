@@ -997,12 +997,22 @@ export class EngineManager extends EventEmitter {
     this.configApplyError = null;
     // An existing waiter keeps ITS deadline: that one is the oldest pending
     // change, and it is the one the bound is owed to.
-    if (!this.applyWaiter) {
-      this.applyDeadline = Date.now() + (this.opts.configApplyMaxWaitMs ?? CONFIG_APPLY_MAX_WAIT_MS);
-      this.applyWaiter = this.drainApplies()
-        .finally(() => { this.applyWaiter = null; this.emit('status-changed'); });
-    }
+    if (!this.applyWaiter) this.startApplyWaiter();
     this.emit('status-changed');    // the "Applies after the current reply" footer
+  }
+
+  private startApplyWaiter(): void {
+    this.applyDeadline = Date.now() + (this.opts.configApplyMaxWaitMs ?? CONFIG_APPLY_MAX_WAIT_MS);
+    this.applyWaiter = this.drainApplies()
+      .finally(() => {
+        this.applyWaiter = null;
+        // WHY: a change saved while the previous apply was running (a restart
+        // can take 10+ s) set a flag, but no new waiter started because this one
+        // was still alive. Without this re-check the flag stays set with nobody
+        // watching it and the change never lands.
+        if (!this.stopped && (this.needsReload || this.needsRestart)) this.startApplyWaiter();
+        this.emit('status-changed');
+      });
   }
 
   /** Wait for the engine to be free, then apply everything asked for since the
