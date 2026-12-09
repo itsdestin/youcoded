@@ -26,6 +26,7 @@ let lastUserSeen = false;
 let lastUserText = null;
 let lastUserReplied = false;
 let lastUserShape = '';
+let lastUserUuid = null;
 let observation = 0;
 let observationPending = false;
 let observationRetries = 0;
@@ -80,6 +81,7 @@ function scheduleObservation($) {
 
 async function perform($, op) {
   let invoked = false;
+  let settledUuid;
   let result;
   try {
     // WHY: host cleanup can settle before the native HTTP continuation releases its fence.
@@ -118,12 +120,20 @@ async function perform($, op) {
           } else if (box.text !== lastUserText) {
             result = { status: 'rejected', message: 'Nothing to settle: the message box holds something else (box ' + box.text.length + ' characters, message ' + lastUserText.length + ')' };
           } else {
-            invoked = true;
-            const cleared = await $.prompt.fill({ text: '', mode: 'replace' });
-            if (!cleared.isFilled || (await $.prompt.read()).text !== '') throw new Error('Message box was not cleared');
-            queueGeneration++; turnId = null; turnUserUuid = null; openingUserUuid = null; lastUserSeen = false; lastUserText = null;
-            scheduleObservation($);
-            if (queueEnabled) $.clock.after(0, () => queueOffer($, 'idle'));
+            // WHY read again right before the clear: the API has no "clear only if it still holds X", so this narrows (never closes) the gap in
+            // which something typed in the terminal after the first read would be wiped. What remains is the instant between this read and the fill.
+            const again = await $.prompt.read();
+            if (again.text !== lastUserText) {
+              result = { status: 'rejected', message: 'Nothing to settle: the message box changed while checking' };
+            } else {
+              invoked = true;
+              const cleared = await $.prompt.fill({ text: '', mode: 'replace' });
+              if (!cleared.isFilled || (await $.prompt.read()).text !== '') throw new Error('Message box was not cleared');
+              settledUuid = typeof lastUserUuid === 'string' ? lastUserUuid : undefined;
+              queueGeneration++; turnId = null; turnUserUuid = null; openingUserUuid = null; lastUserSeen = false; lastUserText = null;
+              scheduleObservation($);
+              if (queueEnabled) $.clock.after(0, () => queueOffer($, 'idle'));
+            }
           }
         }
       } else if (op.request.kind === 'stop') {
@@ -140,6 +150,8 @@ async function perform($, op) {
         // Getters cannot turn a resolved API invocation into a refusal.
         try { result.model = await $.session.model(); } catch (_) {}
         try { result.claudeSessionId = await $.session.id(); } catch (_) {}
+        // The id (never the words) of the person's message the settle judged by, so the host tells the chat about exactly that turn.
+        if (settledUuid) result.settledUuid = settledUuid;
       }
     }
   } catch (error) {
@@ -223,6 +235,12 @@ function promptContent(message) {
   if (!message) return undefined;
   return message.content !== undefined ? message.content : (message.message ? message.message.content : undefined);
 }
+// A slash command is written as a user row too (Claude Code wraps it in command tags, or the row is the typed "/..." itself).
+// It is never "the person's message" to compare against the box, whether or not it reaches this hook as a prompt.
+function isCommandRow(message) {
+  const text = plainPromptText(message);
+  return typeof text === 'string' && /^\s*(<command-name>|<command-message>|<local-command-|\/)/.test(text);
+}
 // A tool's answer is carried as a user message too; it is never the person's own words.
 function isToolAnswer(message) {
   const content = promptContent(message);
@@ -246,7 +264,7 @@ function onAppend($, e, next) {
   // Consume it once, never infer identity from text or reuse it for a continuation or a child turn.
   if (e.agentId === undefined && e.door === 'prompt' && e.message.type === 'user' && !e.message.isMeta) {
     openingUserUuid = e.uuid;
-    if (!isToolAnswer(e.message)) { lastUserSeen = true; lastUserText = plainPromptText(e.message); lastUserShape = promptShape(e.message); lastUserReplied = false; }
+    if (!isToolAnswer(e.message) && !isCommandRow(e.message)) { lastUserUuid = e.uuid; lastUserSeen = true; lastUserText = plainPromptText(e.message); lastUserShape = promptShape(e.message); lastUserReplied = false; }
   }
   // WHY: any assistant row after the last user row means it was answered, so a prompt left in the box is not an "early Stop" leftover.
   if (e.agentId === undefined && e.message.type === 'assistant') lastUserReplied = true;

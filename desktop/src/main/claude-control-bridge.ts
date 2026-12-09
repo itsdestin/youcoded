@@ -357,9 +357,9 @@ export class ClaudeControlBridge extends EventEmitter {
     if (op.phase !== 'claimed' || !object(b.result)) { this.reply(res, 409, {}); return }
     const r = b.result
     let result: ClaudeControlResult
-    if (r.status === 'accepted' && Object.keys(r).every(key => ['status', 'model', 'claudeSessionId'].includes(key))
-      && (r.model === undefined || bounded(r.model)) && (r.claudeSessionId === undefined || bounded(r.claudeSessionId))) {
-      result = { status: 'accepted', requestId: op.requestId, ...(r.model ? { model: r.model as string } : {}), ...(r.claudeSessionId ? { claudeSessionId: r.claudeSessionId as string } : {}) }
+    if (r.status === 'accepted' && Object.keys(r).every(key => ['status', 'model', 'claudeSessionId', 'settledUuid'].includes(key))
+      && (r.model === undefined || bounded(r.model)) && (r.claudeSessionId === undefined || bounded(r.claudeSessionId)) && (r.settledUuid === undefined || bounded(r.settledUuid))) {
+      result = { status: 'accepted', requestId: op.requestId, ...(r.model ? { model: r.model as string } : {}), ...(r.claudeSessionId ? { claudeSessionId: r.claudeSessionId as string } : {}), ...(r.settledUuid ? { settledUuid: r.settledUuid as string } : {}) }
     } else if ((r.status === 'rejected' || r.status === 'unknown') && Object.keys(r).every(key => ['status', 'message', 'why'].includes(key))
       && typeof r.message === 'string' && r.message.length > 0 && r.message.length <= 2048
       && (r.why === undefined || (typeof r.why === 'string' && r.why.length <= 300))) {

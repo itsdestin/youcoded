@@ -160,6 +160,31 @@ describe('standalone Claude control mod', () => {
       await vi.waitFor(() => expect(h.results.find(r => r.requestId === 'settle')).toBeTruthy())
       expect(h.results.find(r => r.requestId === 'settle').result.status).toBe('accepted'); expect(box).toBe('')
     })
+    it('answers with the id (never the words) of the message it judged by', async () => {
+      const { result } = await stoppedEarly()
+      expect(result).toMatchObject({ status: 'accepted', settledUuid: 'user-1' }); expect(JSON.stringify(result)).not.toContain('Quillon')
+    })
+    it('a slash-command row is never taken as the last human message', async () => {
+      const h = harness([op('settle', { kind: 'settle-stop' })])
+      let box = '/clear'
+      ;(h.$.prompt as any).read = vi.fn(async () => ({ text: box }))
+      ;(h.$.prompt as any).fill = vi.fn(async (a: any) => { box = a.text; return { isFilled: true } })
+      await h.event('session.append', { door: 'prompt', uuid: 'cmd-1', message: { type: 'user', content: '/clear' } })
+      await h.event('session.append', { door: 'prompt', uuid: 'cmd-2', message: { type: 'user', content: '<command-name>/compact</command-name>\n<command-message>compact</command-message>' } })
+      await h.start()
+      await vi.waitFor(() => expect(h.results.find(r => r.requestId === 'settle')).toBeTruthy())
+      expect(h.results.find(r => r.requestId === 'settle').result.status).toBe('rejected'); expect(box).toBe('/clear')
+    })
+    it('skips the clear when the box changed between its two reads', async () => {
+      const h = harness([op('settle', { kind: 'settle-stop' })])
+      const reads = ['hello there', 'hello there plus typing']; let n = 0; const fills: any[] = []
+      ;(h.$.prompt as any).read = vi.fn(async () => ({ text: reads[Math.min(n++, 1)] }))
+      ;(h.$.prompt as any).fill = vi.fn(async (a: any) => { fills.push(a); return { isFilled: true } })
+      await h.event('session.append', { door: 'prompt', uuid: 'u1', message: { type: 'user', content: 'hello there' } })
+      await h.start()
+      await vi.waitFor(() => expect(h.results.find(r => r.requestId === 'settle')).toBeTruthy())
+      expect(h.results.find(r => r.requestId === 'settle').result).toMatchObject({ status: 'rejected' }); expect(fills).toEqual([])
+    })
     it('names why it declined, without any chat text', async () => {
       const a = await stoppedEarly({ reply: true }); expect(a.result.message).toBe('Nothing to settle: the last message has a reply')
       const b = await stoppedEarly({ box: 'other words here' }); expect(b.result.message).toMatch(/^Nothing to settle: the message box holds something else \(box \d+ characters, message \d+\)$/)

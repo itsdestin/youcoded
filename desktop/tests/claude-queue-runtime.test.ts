@@ -250,6 +250,35 @@ describe('instance-owned Claude queue runtime', () => {
    expect((f.bridge as any).settleStop).toHaveBeenCalledTimes(1);
    await f.runtime.close();
   });
+  it('tells the chat about the message the HELPER judged by, even when the record names another or none', async () => {
+   const told = vi.fn(); const f=await fixture({settleStopMs:20,stoppedBeforeReply:told,working:()=>true});
+   (f.bridge as any).turnActive=()=>false; (f.bridge as any).turnUserUuid=()=>'record-row'; (f.bridge as any).settleStop=vi.fn(async()=>({status:'accepted',requestId:'r',settledUuid:'helper-row'}));
+   await f.runtime.action('s',{kind:'stop'});
+   await vi.waitFor(()=>expect(told).toHaveBeenCalledExactlyOnceWith('s','helper-row'));
+   await f.runtime.close();
+  });
+  it('with no message id anywhere, still ends the chat (interrupt marker route) instead of leaving it working', async () => {
+   const told = vi.fn(); const f=await fixture({settleStopMs:20,stoppedBeforeReply:told,working:()=>true});
+   (f.bridge as any).turnActive=()=>false; (f.bridge as any).turnUserUuid=()=>undefined; (f.bridge as any).settleStop=vi.fn(async()=>({status:'accepted',requestId:'r'}));
+   await f.runtime.action('s',{kind:'stop'});
+   await vi.waitFor(()=>expect(told).toHaveBeenCalledExactlyOnceWith('s',null));
+   await f.runtime.close();
+  });
+  it('repeated Stops keep one pending check, and closing the chat cancels it', async () => {
+   const told = vi.fn(); const f=await fixture({settleStopMs:30,stoppedBeforeReply:told,working:()=>true});
+   const settle=vi.fn(async()=>({status:'accepted',requestId:'r',settledUuid:'row'}));
+   (f.bridge as any).turnActive=()=>true; (f.bridge as any).settleStop=settle;
+   vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
+   try {
+    await f.runtime.action('s',{kind:'stop'}); await f.runtime.action('s',{kind:'stop'}); await f.runtime.action('s',{kind:'stop'});
+    expect(vi.getTimerCount()).toBe(1);
+    await f.runtime.forget('s'); // closing the chat
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(100);
+   } finally { vi.useRealTimers(); }
+   expect(settle).not.toHaveBeenCalled(); expect(told).not.toHaveBeenCalled();
+   await f.runtime.close();
+  });
   it('asks again (three tries at most) when the helper says there is nothing it can safely settle, and never tells the chat', async () => {
    const told = vi.fn(); const f=await fixture({settleStopMs:10,stoppedBeforeReply:told});
    (f.bridge as any).turnActive=()=>true; (f.bridge as any).turnUserUuid=()=>'user-1'; (f.bridge as any).settleStop=vi.fn(async()=>({status:'rejected',message:'Nothing to settle'}));

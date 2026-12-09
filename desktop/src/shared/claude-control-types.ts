@@ -10,7 +10,7 @@ export type ClaudeControlRequest =
 interface WatchNotSent { reason: string; keepText: true }
 
 export type ClaudeControlResult =
-  | { status: 'accepted'; requestId: string; model?: string; claudeSessionId?: string }
+  | { status: 'accepted'; requestId: string; model?: string; claudeSessionId?: string; settledUuid?: string }
   | { status: 'unavailable' }
   | { status: 'rejected'; message: string; notSent?: WatchNotSent }
   | { status: 'unknown'; message: string; notSent?: WatchNotSent }

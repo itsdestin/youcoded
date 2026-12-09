@@ -25,7 +25,8 @@ interface Options {
  boxDraft?(sessionId: string): string | null;
  /** Test knobs: how long a typed /clear and an unconfirmed one wait for proof (defaults 10 s and 5 s). */
  /** A Stop pressed before any reply ended the turn without a trace: the chat is told it stopped (see settleStop). */
- stoppedBeforeReply?(sessionId: string, userUuid: string): void;
+ /** `userUuid` null: neither side knows the stopped message's id, so the chat is ended by an interrupt marker instead. */
+ stoppedBeforeReply?(sessionId: string, userUuid: string | null): void;
  /** The opening user row the record holds for the turn it shows as running. */
  turnUserUuid?(sessionId: string): string | null | undefined;
  settleStopMs?: number;
@@ -72,6 +73,8 @@ export class ClaudeQueueRuntime {
  /** `sendNow`: the note says why Send now could not send yet; it is re-read on every publish (see publish). */
  private readonly issues = new Map<string,{ message: string; queueItemId?: string; sendNow?: true }>();
  private readonly composerBusy = new Set<string>();
+ /** One pending Stop check per chat: a new Stop restarts it, closing the chat cancels it. */
+ private readonly settleTimers = new Map<string, ReturnType<typeof setTimeout>>();
  private readonly republishTimers = new Map<string, ReturnType<typeof setTimeout>>();
  private readonly onReady: (id: string, incarnation: string) => void;
  private readonly onState: (id: string, state: { claudeSessionId?: string }) => void;
@@ -389,24 +392,33 @@ export class ClaudeQueueRuntime {
   * chat is told it stopped exactly as a confirmed direct Stop is (stop-confirmed). Any doubt, and nothing is touched.
   */
  private settleStop(id: string, tries = 3): void {
-  const timer = setTimeout(() => { void (async () => {
+  // WHY one chain per chat: repeated Stops used to start parallel chains of checks; a new Stop replaces the pending one.
+  const pending = this.settleTimers.get(id); if (pending) clearTimeout(pending);
+  const timer = setTimeout(() => { this.settleTimers.delete(id); void (async () => {
    const bridge = this.options.bridge;
+   // A chat closed meanwhile (forget) has nothing left to settle.
+   if (this.closed || !this.bindings.has(id)) return;
    // WHY both: the helper's turn flag can be off while the chat still shows working (live: second turn stopped before any reply), so the
    // chat's own state counts too. Every step leaves one log line (ids and words only, no chat text).
    const turnReported = !!bridge.turnActive?.(id); const working = this.options.working(id);
    log('INFO', 'ClaudeQueue', 'Stop check', { sessionId: id, turnReported, working, triesLeft: tries });
-   if (this.closed || (!turnReported && !working)) return;
-   const userUuid = this.options.turnUserUuid?.(id) ?? bridge.turnUserUuid?.(id);
+   if (!turnReported && !working) return;
    log('INFO', 'ClaudeQueue', 'Settle-stop sent to the helper', { sessionId: id });
    const answer = await bridge.settleStop(id).catch(() => undefined);
    log('INFO', 'ClaudeQueue', 'Settle-stop answered', { sessionId: id, status: answer?.status ?? 'no-answer', ...(answer && answer.status !== 'accepted' && answer.status !== 'unavailable' ? { reason: answer.message } : {}) });
    if (answer?.status === 'accepted') {
-    log('INFO', 'ClaudeQueue', 'Stopped before any reply: message box cleared and chat told it stopped', { sessionId: id, known: !!userUuid });
-    if (userUuid) this.options.stoppedBeforeReply?.(id, userUuid);
+    // WHY the helper's id first: it judged by its own last human row, and has already cleared the box and dropped its turn, so the chat must be
+    // told about exactly that message (the record still refuses a mismatch). The record's id is the fallback; with neither, the chat is
+    // ended by an interrupt marker instead, so it is never left "working" over an empty box.
+    const userUuid = answer.settledUuid ?? this.options.turnUserUuid?.(id) ?? bridge.turnUserUuid?.(id) ?? null;
+    if (!userUuid) log('WARN', 'ClaudeQueue', 'Stopped before any reply, but no message id is known: ending the chat with an interrupt marker', { sessionId: id });
+    else log('INFO', 'ClaudeQueue', 'Stopped before any reply: message box cleared and chat told it stopped', { sessionId: id, from: answer.settledUuid ? 'helper' : 'record' });
+    this.options.stoppedBeforeReply?.(id, userUuid);
     return;
    }
    if (tries > 1) this.settleStop(id, tries - 1);
   })(); }, this.options.settleStopMs ?? 3000);
+  this.settleTimers.set(id, timer);
   timer.unref?.();
  }
  /**
@@ -430,6 +442,7 @@ export class ClaudeQueueRuntime {
   // Per-session notes and timers end with the session, so a reopened conversation never inherits a stale "waiting" note.
   this.issues.delete(id); this.composerBusy.delete(id); this.noted.delete(id);
   const timer = this.republishTimers.get(id); if (timer) { clearTimeout(timer); this.republishTimers.delete(id); }
+  const settle = this.settleTimers.get(id); if (settle) { clearTimeout(settle); this.settleTimers.delete(id); }
   try {
    if (this.service) { const s = await this.service; await s.transport.unbind(id); if (b.queueId) {
      const r=s.queue.snapshot(b.queueId);

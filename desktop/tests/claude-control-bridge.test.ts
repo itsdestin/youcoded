@@ -76,8 +76,8 @@ describe('ClaudeControlBridge', () => {
     expect(await bridge.execute('app-session', { kind: 'settle-stop' } as any)).toMatchObject({ status: 'rejected' })
     const pending = bridge.settleStop('app-session')
     const op = await take(); expect(op.request).toEqual({ kind: 'settle-stop' }); await claim(op)
-    await finish(op, { status: 'accepted' })
-    expect(await pending).toMatchObject({ status: 'accepted' })
+    await finish(op, { status: 'accepted', settledUuid: 'row-1' })
+    expect(await pending).toMatchObject({ status: 'accepted', settledUuid: 'row-1' })
   })
   it('announces the actual addressed Stop identity, never an accepted idle no-op', async () => {
     await hello();
