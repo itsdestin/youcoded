@@ -843,6 +843,11 @@ export class RemoteServer {
     let releasedUnauth = false;
     const releaseUnauth = () => { if (!releasedUnauth) { releasedUnauth = true; this.unauthSockets--; if (!this.local) this.authThrottle.releaseUnauth(ip); } };
     ws.once('close', releaseUnauth);
+    // WHY: the library reports a malformed frame (bad opcode, bad text encoding, a declared size over
+    // the limit) as an 'error' event. With nobody listening, Node turns that into an uncaught crash of
+    // the whole app, and a stranger could trigger it without a password. The library closes the socket
+    // itself after such an error, so ignoring it here is enough; addClient() adds its own logging later.
+    ws.on('error', () => { /* intentionally empty: see WHY above */ });
     // ONE auth attempt per connection. The handler below detaches itself on the first
     // message and every failure path closes the socket, so a guesser pays a full
     // reconnect per try and cannot spend anyone else's budget.
