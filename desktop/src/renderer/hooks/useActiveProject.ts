@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { canonicalize } from '../../shared/artifacts/canonicalize';
 
 export interface ActiveProject {
   id: string;
@@ -34,8 +35,13 @@ export function useActiveProject(cwd: string | undefined, enabled: boolean): Act
       }
       // Normalize separators for comparison (Windows paths use backslashes).
       const normalizedCwd = cwd.replace(/\\/g, '/');
+      // WHY: the index stores paths in canonical form (drive letter lowercased,
+      // rest keeps its capitals, no trailing slash). Compare against that exact
+      // form too, or any Windows folder with a capital letter never matches.
+      const canonicalCwd = canonicalize(cwd, null);
       const candidate = (res.projects as ActiveProject[]).find(
-        (p) => p.path === cwd || p.path === normalizedCwd || p.path === normalizedCwd.toLowerCase(),
+        (p) => p.path === cwd || p.path === normalizedCwd || p.path === normalizedCwd.toLowerCase()
+          || p.path === canonicalCwd,
       );
       setActiveProject(candidate ?? { id: '', name: 'project', path: cwd });
     }).catch(() => {
