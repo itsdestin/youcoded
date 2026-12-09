@@ -113,6 +113,13 @@ export function MarketplaceStatsProvider({
 
     try {
       const stats = await client.getStats();
+      // WHY: a proxy or captive portal can answer 200 with a non-JSON page, which the client
+      // turns into {}. Reject it here so it is not cached or stored as undefined totals;
+      // the existing error path keeps the totals already on screen.
+      if (!stats || typeof stats.plugins !== "object" || !stats.plugins ||
+          typeof stats.themes !== "object" || !stats.themes) {
+        throw new Error("the community totals did not answer");
+      }
       cachedStats = { fetchedAt: Date.now(), value: stats };
       if (cancelledRef.current) return;
       setPlugins(stats.plugins);

@@ -168,4 +168,18 @@ describe("MarketplaceStatsProvider", () => {
     // Should have logged a warning, not thrown
     expect(console.warn).toHaveBeenCalled();
   });
+
+  it("ignores a 200 reply with an unparseable body: no crash, not cached", async () => {
+    // WHY: captive portal HTML makes the client return {}; plugins/themes must stay objects.
+    __resetStatsCacheForTests();
+    (globalThis as any).fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: vi.fn().mockRejectedValue(new SyntaxError("bad json")),
+    });
+    const { getByTestId } = render(<MarketplaceStatsProvider><Probe /></MarketplaceStatsProvider>);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(getByTestId("pluginCount").textContent).toBe("0");
+    expect(getByTestId("themeCount").textContent).toBe("0");
+  });
 });
