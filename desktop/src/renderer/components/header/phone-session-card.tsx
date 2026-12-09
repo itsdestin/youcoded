@@ -24,8 +24,6 @@ import { ProviderIcon } from '../ProviderIcon';
 import type { ProviderIconKey } from '../provider-brand';
 import { formatRelativeTime } from '../../utils/format-time';
 import { Tooltip, Dialog } from '../ui';
-import { TagGlyph } from '../tags/glyphs';
-import { InfoIcon } from '../project-view/icons';
 import { PHONE_DETAILS_ICON } from './phone-menu-options';
 import { SessionDetails } from '../tags/SessionDetails';
 import SessionRenameDialog from '../SessionRenameDialog';
@@ -100,19 +98,41 @@ function Meta({ m, withTime = true }: { m: PhoneCardModel; withTime?: boolean })
   );
 }
 
-// WHY an icon (Destin, 2026-12-08, on the worded "Details" button: "this should be iconography"): the same square
-// icon button as ✕ beside it. Which icon is on the deck (phone-menu-options.ts PHONE_DETAILS_ICON); the tag is the
-// Resume card's own "Tags & note" button, which opens this same popup.
+// WHY an icon (Destin, 2026-12-08, on the worded "Details" button: "this should be iconography"; 2026-12-09: "tag is
+// the best ... more options"): the same square icon button as ✕ beside it. Which icon is on the deck
+// (phone-menu-options.ts PHONE_DETAILS_ICON); the tag is the Resume card's own "Tags & note" icon, drawn here
+// from the same outline as TagGlyph so the variants can build on it.
 function DetailsGlyph() {
-  if (PHONE_DETAILS_ICON === 'info') return <InfoIcon size={16} />;
-  if (PHONE_DETAILS_ICON === 'sliders') {
-    return (
-      <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden>
-        <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" /><circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" />
-      </svg>
-    );
+  const svg = (children: React.ReactNode) => (
+    <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>{children}</svg>
+  );
+  // The tag's outline, mirrored like TagGlyph so the point aims back into the card.
+  const tag = (d = 'M3 12.5V4.5A1.5 1.5 0 014.5 3h8l8.5 8.5a1.5 1.5 0 010 2.1l-6.9 6.9a1.5 1.5 0 01-2.1 0L3 12.5z') => (
+    <g transform="translate(24,0) scale(-1,1)"><path d={d} /><circle cx="7.75" cy="7.75" r="1.25" /></g>
+  );
+  switch (PHONE_DETAILS_ICON) {
+    case 'tagpen':
+      return svg(<>
+        <g transform="translate(17,0) scale(-0.7,0.7)" strokeWidth={2.85}><path d="M3 12.5V4.5A1.5 1.5 0 014.5 3h8l8.5 8.5a1.5 1.5 0 010 2.1l-6.9 6.9a1.5 1.5 0 01-2.1 0L3 12.5z" /><circle cx="7.75" cy="7.75" r="1.25" /></g>
+        <path d="M13.5 21.5l.8-3.3 5.4-5.4a1.6 1.6 0 012.3 2.3l-5.4 5.4z" />
+      </>);
+    case 'tags':
+      return svg(<>
+        <g transform="translate(24,0) scale(-1,1)"><path d="M3 11V4.2A1.2 1.2 0 014.2 3h6.6l7 7a1.2 1.2 0 010 1.7l-5.6 5.6a1.2 1.2 0 01-1.7 0L3 11z" /><circle cx="6.8" cy="6.8" r="1" /></g>
+        <path d="M21 15.5l-6.2 6.2a1.2 1.2 0 01-1.7 0L6 14.6" />
+      </>);
+    case 'tagnote':
+      return svg(<>
+        <path d="M12 9h7a1.5 1.5 0 011.5 1.5v9A1.5 1.5 0 0119 21h-8.5A1.5 1.5 0 019 19.5V15" /><path d="M13 14h4M12.5 17.5h4.5" />
+        <g transform="translate(14,0) scale(-0.6,0.6)" strokeWidth={3.3}><path d="M3 12.5V4.5A1.5 1.5 0 014.5 3h8l8.5 8.5a1.5 1.5 0 010 2.1l-6.9 6.9a1.5 1.5 0 01-2.1 0L3 12.5z" /><circle cx="7.75" cy="7.75" r="1.25" /></g>
+      </>);
+    case 'card':
+      return svg(<><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M7 10h7M7 14h10" /></>);
+    case 'sliders':
+      return svg(<><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" /><circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" /></>);
+    default:
+      return svg(tag());
   }
-  return <TagGlyph className="w-4 h-4" />;
 }
 function DetailsButton({ m, a }: { m: PhoneCardModel; a: PhoneCardActions }) {
   return (

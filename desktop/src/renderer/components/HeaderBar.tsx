@@ -9,7 +9,7 @@ import { getCapabilities, isAndroid, isRemoteMode } from '../platform';
 import { fingerSized } from '../device';   // device.ts: touch screen or narrow window
 // Artifact drawer trigger — reads session artifact count for the badge.
 import { useArtifactSelector, useArtifactDispatch } from '../state/ArtifactContext';
-import { ScreenMenuButton, ScreenMenuFooter } from './OverflowMenu';
+import { ScreenMenuButton, type MenuGlyph, ScreenMenuFooter } from './OverflowMenu';
 import { usePhoneLayout } from '../hooks/use-phone-layout';
 import { SessionLights } from './header/phone-session-menu';
 import { isPastTabId } from '../state/past-chat-reader';
@@ -21,30 +21,28 @@ import { Tooltip } from './ui';
 import { ON_INSET_CONTROL, HEADER_ICON_BUTTON } from './header/control-states';
 import { FOCUS_RING } from './ui/Button';
 import { PagesButton, PinnedPageButtons } from './pages/PagesButton';
-import { PHONE_BAR, PHONE_DOTS } from './header/phone-menu-options';
+import { PHONE_BAR } from './header/phone-menu-options';
 
-// Phone bar, the ☰ + name button (Destin, 2026-12-07). Measured at 390px (ui-probe): the Session
-// files / terminal buttons' outer boxes start 6px down the bar. PHONE_MENU_LIFT raises the whole
-// button 4px; PHONE_GLYPH_LIFT raises the ☰ a further 8px, so its top bar is at 6px, level with
-// those boxes; PHONE_TITLE_DROP brings the name's letters down level with that bar.
-// 2026-12-08 (Destin, after top/centre: "neither. also the dots are too close to the text now. give me a better
-// range of alignement options"): five alignments and three dot gaps for the deck (phone-menu-options.ts). Each
-// row: menu = the whole button's lift, glyph = the ☰'s own lift, title = the name column's drop, all in px and
-// measured in the practice app's phone pictures.
-const PHONE_BAR_GEOMETRY: Record<typeof PHONE_BAR, { menu: number; glyph: number; title: number }> = {
-  top: { menu: -4, glyph: -8, title: 0 },
-  name: { menu: -4, glyph: -8, title: -2 },
-  block: { menu: -4, glyph: -3, title: -2 },
-  dots: { menu: -4, glyph: 3, title: -2 },
-  buttons: { menu: 0, glyph: -1, title: 0 },
+// Phone bar, the ☰ + name button. 2026-12-09 (Destin, after five alignments: "i want the text to better look like
+// its part of/similar to the 3-line menu, then the dots below. slightly reduce gap between 3-line and text, then
+// make text and 3-liine look more aligned/balanced"): the ☰ and the name share one line, the dots sit under the
+// name, and the ☰ is drawn to match the letters (phone-menu-options.ts PHONE_BAR holds the four looks on the deck).
+// glyph: the ☰'s width, height and bar thickness in px; shift: px to move it from the middle of the name's line
+// to the middle of the letters it matches, measured in the practice app's phone pictures.
+const PHONE_BAR_LOOK: Record<typeof PHONE_BAR, { glyph: MenuGlyph; shift: number }> = {
+  letters: { glyph: { w: 14, h: 10, stroke: 1.5, tone: 'name' }, shift: -1 },
+  heavy: { glyph: { w: 14, h: 10, stroke: 2, tone: 'name' }, shift: -1 },
+  smalls: { glyph: { w: 11, h: 7.5, stroke: 1.5, tone: 'name' }, shift: 0.5 },
+  today: { glyph: { w: 12, h: 9.33, stroke: 1.33, tone: 'muted' }, shift: -1 },
 };
-// The dots' own lift under the name (gap-px between them): -6 was "too close", +1 (the 12-07 spacing) too far.
-const PHONE_DOTS_LIFT: Record<typeof PHONE_DOTS, number> = { tight: -4, mid: -2, loose: 0 };
-const PHONE_MENU_LIFT = PHONE_BAR_GEOMETRY[PHONE_BAR].menu;
-const PHONE_GLYPH_LIFT = PHONE_BAR_GEOMETRY[PHONE_BAR].glyph;
-const PHONE_TITLE_DROP = PHONE_BAR_GEOMETRY[PHONE_BAR].title;
-const PHONE_DOTS_DROP = PHONE_DOTS_LIFT[PHONE_DOTS];
-const PHONE_TITLE_GAP = 0;
+const PHONE_LOOK = PHONE_BAR_LOOK[PHONE_BAR];
+// The whole button's lift, so the name's line keeps its place on the bar (it was 4px for the 12-07 layout).
+const PHONE_MENU_LIFT = -4;
+// 7px from the ☰ to the name: "slightly reduce" from about 11px.
+const PHONE_GLYPH_GAP = 7;
+// The dots' lift under the name. Destin picked the closest of three on 2026-12-08 ("tight"): 6px was "too close",
+// the 12-07 spacing too far.
+const PHONE_DOTS_DROP = -4;
 import { ProjectsIcon } from './screen-icons';
 
 const isMac = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac');
@@ -647,24 +645,14 @@ export default React.memo(function HeaderBar({
       // (Destin on U-3: "they still stay under the name, to the right of the 3-line button. but they
       // align with the left side of name now"). The contains() check: the menu is a portal whose
       // clicks still bubble here through React, so its close button would reopen it otherwise.
-      <div onClick={(e) => { if (e.currentTarget.contains(e.target as Node)) stripApi.current?.openList(); }} className="session-name-stack group isolate relative cursor-pointer flex items-start min-w-0 max-w-full pr-2 py-1" style={{ marginTop: PHONE_MENU_LIFT }}>
+      <div onClick={(e) => { if (e.currentTarget.contains(e.target as Node)) stripApi.current?.openList(); }} className="session-name-stack group isolate relative cursor-pointer grid grid-cols-[auto_minmax(0,1fr)] items-center gap-y-px min-w-0 max-w-full pl-2.5 pr-2 py-1" style={{ marginTop: PHONE_MENU_LIFT, columnGap: PHONE_GLYPH_GAP }}>
       <span aria-hidden className="absolute inset-x-0 inset-y-1 -z-10 rounded-lg pointer-events-none transition-colors group-hover:bg-inset" />
-      <span className="shrink-0" style={{ marginTop: PHONE_GLYPH_LIFT }}><ScreenMenuButton onOpen={() => stripApi.current?.openList()} /></span>
-      {/* WHY (Destin, 2026-12-07, replacing rounds 3-5's centring and zoom): "increasing font size for
-          session name, top aligning text directly with 3-line symbol, fully left-align status dots under
-          the text, and shift the 3-line menu up a bit so it top aligns with outer container of session
-          files and terminal buttons". The name is 14px (was 12px at zoom 0.9), the row aligns tops
-          (items-start), the name column drops to the ☰ glyph's top bar, and the lights start at the
-          name's first letter. Offsets: PHONE_TITLE_* below, measured in the phone pictures. */}
-      {/* WHY gap-px and a lift on the lights (PHONE_DOTS_DROP): Destin, 2026-12-08: "the dots were supposed to be much closer
-          to the text, we had decided on this a few rounds ago" (rounds of 2026-11-28 and 12-01: "reduce space
-          between text and status dots by a lotttt"). A lift of 6px then read "too close to the text now"; the deck
-          compares three gaps between, PHONE_DOTS_LIFT above. */}
-      <div className="flex flex-col items-start min-w-0 gap-px" style={{ marginTop: PHONE_TITLE_DROP, marginLeft: PHONE_TITLE_GAP }}>
-      {sessionStrip}
-      {/* ml-px: the current chat's ring pulls 1px left (-mx-px); this puts its edge on the name's first letter. */}
-      <span className="h-2 ml-px flex items-center" style={{ marginTop: PHONE_DOTS_DROP }}><SessionLights ids={sessions.filter((s) => !isPastTabId(s.id)).map((s) => s.id) /* a past chat's tab is not an open session */} activeId={activeSessionId} statuses={sessionStatuses} ringActive /></span>
-      </div>
+      {/* Row 1: the ☰ and the name on one line, the ☰ centred on the letters it matches (PHONE_BAR_LOOK). */}
+      <span className="row-start-1 col-start-1 flex" style={{ transform: `translateY(${PHONE_LOOK.shift}px)` }}><ScreenMenuButton glyph={PHONE_LOOK.glyph} onOpen={() => stripApi.current?.openList()} /></span>
+      <span className="row-start-1 col-start-2 min-w-0 flex">{sessionStrip}</span>
+      {/* Row 2: the lights under the name, starting at its first letter. ml-px: the current chat's ring pulls 1px
+          left (-mx-px); this puts its edge on the name's first letter. */}
+      <span className="row-start-2 col-start-2 h-2 ml-px flex items-center" style={{ marginTop: PHONE_DOTS_DROP }}><SessionLights ids={sessions.filter((s) => !isPastTabId(s.id)).map((s) => s.id) /* a past chat's tab is not an open session */} activeId={activeSessionId} statuses={sessionStatuses} ringActive /></span>
       </div>
       ) : sessionStrip}
       </div>

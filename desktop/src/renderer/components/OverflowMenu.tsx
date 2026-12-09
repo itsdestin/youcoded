@@ -33,35 +33,6 @@ interface Props {
   challengePending?: boolean;
 }
 
-/** The ☰ button itself, drawn inside the phone bar's ☰ + name button (ScreenMenuButton). */
-function MenuButton({ open, onClick, badgeColor, anchorRef }: {
-  open: boolean; onClick: () => void; badgeColor: string | null;
-  anchorRef?: React.Ref<HTMLButtonElement>;
-}) {
-  return (
-      <Tooltip text="Menu">
-      <button
-        ref={anchorRef}
-        type="button"
-        onClick={onClick}
-        // coarse-hit gives this a 44x44 touch target without changing its
-        // visual box (globals.css). p-2 matches the Android cog sizing.
-        className={`coarse-hit relative p-2 rounded-sm hover:bg-inset hover:text-fg transition-colors shrink-0 ${FOCUS_RING} ${open ? 'text-fg bg-inset' : 'text-fg-muted'}`}
-        aria-label="Open menu"
-        aria-haspopup="menu"
-        aria-expanded={open}
-      >
-        {/* Three horizontal bars — the ||| affordance. */}
-        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-        </svg>
-        {badgeColor && !open && (
-          <span className={`absolute top-0.5 right-0.5 w-2 h-2 rounded-full ${badgeColor}`} />
-        )}
-      </button>
-      </Tooltip>
-  );
-}
 
 /** The full-screen phone menu (2026-11-28, built 2026-12-06; header/phone-screen-menu.tsx): one row
  *  of place tiles at the menu's foot. D-2, Destin picked tiles and asked for "settings [to]
@@ -97,8 +68,25 @@ export function ScreenMenuFooter(props: Props) {
  *  status dot from the 3-line menu, the backup/other error status dot should go on the specific
  *  settings … button"). No badge here: Settings' dot sits on its tile in the menu, the games
  *  challenge on the Games tile, the Browser's on its own top-right button. */
-export function ScreenMenuButton({ onOpen }: { onOpen: () => void }) {
-  return <MenuButton open={false} onClick={onOpen} badgeColor={null} />;
+export interface MenuGlyph { w: number; h: number; stroke: number; tone: 'muted' | 'name' }
+export function ScreenMenuButton({ onOpen, glyph }: { onOpen: () => void; glyph: MenuGlyph }) {
+  // WHY its own drawing of the ☰ (Destin, 2026-12-09, on the phone bar: "i want the text to better look like
+  // its part of/similar to the 3-line menu ... slightly reduce gap between 3-line and text, then make text and
+  // 3-liine look more aligned/balanced"): the bars are drawn at an exact height and stroke in screen pixels, so
+  // they can match the name's letters, and the button has no padding of its own: the bar's row sets the gap.
+  // coarse-hit keeps the 44px touch target; the whole ☰ + name button around it opens the menu too.
+  const { w, h, stroke } = glyph;
+  const y = [stroke / 2, h / 2, h - stroke / 2];
+  return (
+    <Tooltip text="Menu">
+      <button type="button" onClick={onOpen} aria-label="Open menu" aria-haspopup="menu" aria-expanded={false}
+        className={`coarse-hit relative flex rounded-sm transition-colors shrink-0 ${FOCUS_RING} ${glyph.tone === 'name' ? 'text-fg-2' : 'text-fg-muted'} hover:text-fg`}>
+        <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} fill="none" stroke="currentColor" strokeWidth={stroke} strokeLinecap="round" aria-hidden>
+          {y.map((yy) => <path key={yy} d={`M${stroke / 2} ${yy}H${w - stroke / 2}`} />)}
+        </svg>
+      </button>
+    </Tooltip>
+  );
 }
 
 function useOverflowRows({

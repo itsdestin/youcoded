@@ -11,22 +11,25 @@ function pick<T extends string>(name: string, allowed: readonly T[], fallback: T
   } catch { return fallback; }
 }
 
-/** How the ☰ lines up with the chat's name on the phone bar (HeaderBar.tsx). Destin, 2026-12-08, after two
- *  options: "neither. ... give me a better range of alignement options".
- *  top      the ☰'s top bar level with the tops of the name's letters (and the files button's top);
- *  name     the ☰ centred on the name's line alone;
- *  block    the ☰ centred on the name and the dots together;
- *  dots     the ☰'s bottom bar level with the dots;
- *  buttons  the ☰ centred on the files and terminal buttons at the right, name and dots centred on it too. */
-export type PhoneBarAlign = 'top' | 'name' | 'block' | 'dots' | 'buttons';
-export const PHONE_BAR: PhoneBarAlign = pick('phoneBar', ['top', 'name', 'block', 'dots', 'buttons'] as const, 'top');
-
-/** The space between the name's letters and the status dots. Destin, 2026-12-08: the first spacing "mess[ed] up
- *  the dot spacing" (too far), the second was "too close to the text now". Three steps in between. */
-export type PhoneDotsGap = 'tight' | 'mid' | 'loose';
-export const PHONE_DOTS: PhoneDotsGap = pick('phoneDots', ['tight', 'mid', 'loose'] as const, 'mid');
+/** The ☰ beside the chat's name on the phone bar (HeaderBar.tsx). Destin, 2026-12-09, after five alignments: "i want
+ *  the text to better look like its part of/similar to the 3-line menu, then the dots below. slightly reduce gap
+ *  between 3-line and text, then make text and 3-liine look more aligned/balanced". Every look puts the ☰ in the
+ *  name's line with the dots below, 7px from the name (was about 11px):
+ *  letters  the ☰ as tall as the name's tall letters, in the name's colour and about its stroke;
+ *  heavy    the same, with bars as thick as today's;
+ *  smalls   the ☰ as tall as the small letters, sitting on the line like one more letter;
+ *  today    today's ☰ and colour, only centred on the name and closer. */
+export type PhoneBarAlign = 'letters' | 'heavy' | 'smalls' | 'today';
+export const PHONE_BAR: PhoneBarAlign = pick('phoneBar', ['letters', 'heavy', 'smalls', 'today'] as const, 'letters');
 
 /** The icon on each chat card that opens Session details. Destin, 2026-12-08, on a worded "Details" button: "this
- *  should be iconography". tag: the Resume card's own "Tags & note" icon; info: the ⓘ; sliders: a settings mark. */
-export type PhoneDetailsIcon = 'tag' | 'info' | 'sliders';
-export const PHONE_DETAILS_ICON: PhoneDetailsIcon = pick('phoneDetailsIcon', ['tag', 'info', 'sliders'] as const, 'tag');
+ *  should be iconography"; 2026-12-09, on tag / ⓘ / sliders: "get more creative with it. tag is the best, i strongly
+ *  dislike the i circle. more options". All but sliders build on the tag (phone-session-card.tsx DetailsGlyph):
+ *  tag      the Resume card's own "Tags & note" icon;
+ *  tagpen   the tag with a small pencil at its corner: "change this chat's details";
+ *  tags     two tags, one behind the other: "this chat's labels";
+ *  tagnote  the tag over a note page: the two things the popup holds most;
+ *  card     a small card with a name line and two detail lines: "this chat's details";
+ *  sliders  three slider lines, a settings mark. */
+export type PhoneDetailsIcon = 'tag' | 'tagpen' | 'tags' | 'tagnote' | 'card' | 'sliders';
+export const PHONE_DETAILS_ICON: PhoneDetailsIcon = pick('phoneDetailsIcon', ['tag', 'tagpen', 'tags', 'tagnote', 'card', 'sliders'] as const, 'tag');
