@@ -404,7 +404,7 @@ export class ClaudeQueueRuntime {
    log('INFO', 'ClaudeQueue', 'Stop check', { sessionId: id, turnReported, working, triesLeft: tries });
    if (!turnReported && !working) return;
    log('INFO', 'ClaudeQueue', 'Settle-stop sent to the helper', { sessionId: id });
-   const answer = await bridge.settleStop(id).catch(() => undefined);
+   const answer = await bridge.settleStop(id).catch(error => { this.note(id, 'Settle-stop failed', error); return undefined; }); // WHY: a failed ask is recorded, not swallowed; the next try (or giving up) follows as before
    log('INFO', 'ClaudeQueue', 'Settle-stop answered', { sessionId: id, status: answer?.status ?? 'no-answer', ...(answer && answer.status !== 'accepted' && answer.status !== 'unavailable' ? { reason: answer.message } : {}) });
    if (answer?.status === 'accepted') {
     // WHY the helper's id first: it judged by its own last human row, and has already cleared the box and dropped its turn, so the chat must be
