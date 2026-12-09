@@ -34,6 +34,8 @@ interface SkillContextValue extends SkillState, SkillActions {
   drawerSkills: SkillEntry[];
   /** Slash commands for the CommandDrawer — shown only in search mode. */
   drawerCommands: CommandEntry[];
+  /** Re-ask the backend for the slash-command list (project/user commands change). */
+  refreshCommands: () => void;
 }
 
 // localStorage key tracking which curated-default skill ids have already been
@@ -144,10 +146,10 @@ export function SkillProvider({ children }: { children: ReactNode }) {
   const publish = useCallback((id: string) => window.claude.skills.publish(id), []);
 
   const value = useMemo<SkillContextValue>(() => ({
-    installed, favorites, chips, loadError, loading, drawerSkills, drawerCommands,
+    installed, favorites, chips, loadError, loading, drawerSkills, drawerCommands, refreshCommands: loadCommands,
     refreshInstalled, retryLoad, setFavorite: setFavoriteAction, setChips: setChipsAction,
     getShareLink, publish,
-  }), [installed, favorites, chips, loadError, loading, drawerSkills, drawerCommands,
+  }), [installed, favorites, chips, loadError, loading, drawerSkills, drawerCommands, loadCommands,
        refreshInstalled, retryLoad, setFavoriteAction, setChipsAction,
        getShareLink, publish]);
 
