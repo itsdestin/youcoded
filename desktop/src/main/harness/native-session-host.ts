@@ -5683,7 +5683,11 @@ export class NativeSessionHost extends EventEmitter {
       // keepShells: the app-quit sweep below kills EVERY registry with the
       // honest reason, including orphans from earlier takeovers that no live
       // session still points at.
-      await this.destroy(id, { keepShells: true });
+      // WHY: destroy() rethrows when a chat's last transcript write fails (disk
+      // full, locked file). One bad chat must not stop the quit sweep, or the
+      // other chats, background commands and MCP server processes are never cleaned up.
+      try { await this.destroy(id, { keepShells: true }); }
+      catch (err) { log('WARN', 'NativeSessionHost', 'destroy on quit failed', { sessionId: id, error: String(err) }); }
     }
     // G-1 (D2): app quit stops every background command with the honest
     // reason. SIGKILL at once: the process is exiting and a deferred
