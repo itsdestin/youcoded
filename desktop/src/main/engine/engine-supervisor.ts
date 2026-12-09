@@ -74,7 +74,7 @@ export interface EngineSupervisorOpts {
   fetchImpl?: typeof fetch;  // test override
   readyDeadlineMs?: number;  // default 30_000 — first Vulkan init can be slow
   readyPollMs?: number;      // default 250
-  idleMs?: number;           // default 25 min (spec §3.2); raised 10→25 min 2026-09-07
+  idleMs?: number;           // default 25 min; raised 10→25 min 2026-09-07
   idleCheckMs?: number;      // default 60s
   modelPollMs?: number;      // /models state poll cadence when idle; default MODEL_POLL_IDLE_MS
   modelPollLoadingMs?: number; // faster cadence while a model is loading; default MODEL_POLL_LOADING_MS
@@ -207,7 +207,7 @@ const MODELS_MAX = 2;
 // line). One constant, two writers — a second copy would let the command line
 // and the preset disagree about when a model sleeps.
 export const SLEEP_IDLE_SECONDS = 900;
-// Crash strike-out (spec §3.2): 3 crashes within 5 minutes → error state,
+// Crash strike-out: 3 crashes within 5 minutes → error state,
 // stop retrying until the user acts (EngineCard's Restart button).
 const STRIKE_LIMIT = 3;
 const STRIKE_WINDOW_MS = 5 * 60_000;

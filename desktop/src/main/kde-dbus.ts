@@ -30,7 +30,7 @@ const KDE_CALL_TIMEOUT_MS = 4000;
  *
  * Deliberately dumb: it makes no judgement about the CONTENT of stdout. That
  * judgement lives in kdeCall() below; the split dates from when the former
- * kwin-keep-above.ts ran its own retry loop over this call with no options
+ * kwin-keep-above.ts (deleted 2026-09-16) ran its own retry loop over this call with no options
  * (so no timeout), and it has to keep working that way for any raw caller.
  */
 export async function execQdbus(

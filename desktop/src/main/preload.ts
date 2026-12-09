@@ -76,7 +76,6 @@ const IPC = {
   PLATFORM_GET: 'platform:get',
   SKILLS_GET_INTEGRATION_INFO: 'skills:get-integration-info',
   SKILLS_INSTALL_MANY: 'skills:install-many',
-  SKILLS_APPLY_OUTPUT_STYLE: 'skills:apply-output-style',
   TERMINAL_READY: 'session:terminal-ready',
   TERMINAL_ACK: 'session:terminal-ack',
   TERMINAL_REPAINT: 'session:terminal-repaint',
@@ -1276,7 +1275,7 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on('tags:changed', handler);
       return () => ipcRenderer.removeListener('tags:changed', handler);
     },
-    // Specialists 1c (Task 8) — one hire's ledger record changed (status,
+    // Specialists 1c — one hire's ledger record changed (status,
     // model, a new note). Fired by nativeHost's 'specialists-event' listener
     // in ipc-handlers.ts, itself fed by DelegationLedger's own mutate()
     // chokepoint — never a direct emit per host method. Unsubscribe fn, same
@@ -1327,7 +1326,7 @@ contextBridge.exposeInMainWorld('claude', {
     },
   },
   // Remote-access state sync — Electron-only surface (not in remote-shim.ts).
-  // fireRemoteAttentionChanged: renderer→main fire when attentionState diffs (Task 8).
+  // fireRemoteAttentionChanged: renderer→main fire when attentionState diffs.
   // (The chat-snapshot export that used to live here — a phone's copy of this window's chat state — is gone: a phone fills from the
   // computer's record, one-core R5-2.)
   fireRemoteAttentionChanged: (payload: { sessionId: string; state: string }) =>
@@ -1357,8 +1356,6 @@ contextBridge.exposeInMainWorld('claude', {
     // Decomposition v3 §9.10: onboarding helpers
     installMany: (ids: string[]): Promise<Array<{ id: string; status: string; error?: string }>> =>
       ipcRenderer.invoke(IPC.SKILLS_INSTALL_MANY, { ids }),
-    applyOutputStyle: (styleId: string): Promise<{ ok: boolean }> =>
-      ipcRenderer.invoke(IPC.SKILLS_APPLY_OUTPUT_STYLE, { styleId }),
     // Phase 3b: update an already-installed plugin
     update: (id: string): Promise<any> => ipcRenderer.invoke(IPC.SKILLS_UPDATE, { id }),
   },
@@ -1465,7 +1462,7 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.SOCIAL_UNBLOCK, { userId }),
     listBlocks: (): Promise<ApiResult<unknown>> =>
       ipcRenderer.invoke(IPC.SOCIAL_LIST_BLOCKS),
-    // Presence socket (Task 6). connect/disconnect/send return { ok: true };
+    // Presence socket. connect/disconnect/send return { ok: true };
     // all real data arrives asynchronously via onPresenceEvent. message is
     // passed positionally (matches the ipcMain.handle signature).
     presenceConnect: (opts?: { hidden?: boolean }): Promise<{ ok: true }> => // hidden = incognito (presence-socket.ts)
@@ -1486,7 +1483,7 @@ contextBridge.exposeInMainWorld('claude', {
     },
   },
   // Marketplace write endpoints — all return ApiResult so the renderer can
-  // surface install-gate (403) vs. generic errors (Task 7+).
+  // surface install-gate (403) vs. generic errors.
   marketplaceApi: {
     install: (pluginId: string): Promise<ApiResult<void>> =>
       ipcRenderer.invoke(IPC.MARKETPLACE_INSTALL, { pluginId }),
@@ -1724,11 +1721,11 @@ contextBridge.exposeInMainWorld('claude', {
     // Remove = stop syncing + off every device's lists; files and GitHub untouched (backlog row 10).
     removeProject: (name: string) =>
       ipcRenderer.invoke(IPC.SYNC_SPACES_REMOVE_PROJECT, { name }),
-    // Synced project description (Task 3) — payload-object shape, same convention
+    // Synced project description — payload-object shape, same convention
     // as renameProject above.
     setProjectDescription: (name: string, description: string) =>
       ipcRenderer.invoke(IPC.SYNC_SPACES_SET_PROJECT_DESCRIPTION, { name, description }),
-    // Conversation-lease takeover (Plan 2b Task 9). The Resume Browser calls
+    // Conversation-lease takeover. The Resume Browser calls
     // leaseQuery before resuming a store-backed row; if held elsewhere it offers
     // leaseTakeover (ask-hand-off), falling back to leaseForce on timeout.
     leaseQuery: (claudeSessionId: string) =>
@@ -1737,7 +1734,7 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.invoke(IPC.SYNC_SPACES_LEASE_TAKEOVER, { claudeSessionId }),
     leaseForce: (claudeSessionId: string) =>
       ipcRenderer.invoke(IPC.SYNC_SPACES_LEASE_FORCE, { claudeSessionId }),
-    // Device registry (Plan 2b spec §10a): the "Your devices" list marks the
+    // Device registry: the "Your devices" list marks the
     // current machine with self:true; renameDevice sets a friendly label.
     listDevices: () => ipcRenderer.invoke(IPC.SYNC_SPACES_LIST_DEVICES),
     renameDevice: (id: string, name: string) =>
@@ -2265,7 +2262,7 @@ contextBridge.exposeInMainWorld('claude', {
   network: {
     check: (): Promise<{ online: boolean }> => ipcRenderer.invoke(IPC.NETWORK_CHECK),
   },
-  // WebSearch providers (Phase 2 Plan B): keyed Tavily/Exa upgrades. list = the
+  // WebSearch providers: keyed Tavily/Exa upgrades. list = the
   // fixed backend rows (hasKey flags); set/remove-key manage the encrypted key;
   // test = never-throws connectivity check. Positional args match ipc-handlers.
   search: {
@@ -2285,7 +2282,7 @@ contextBridge.exposeInMainWorld('claude', {
   fs: {
     readHead: (filePath: string, maxBytes?: number) => ipcRenderer.invoke('fs:read-head', { filePath, maxBytes }),
   },
-  // Games arcade scores (spec §6.1). Positional args like every other namespace
+  // Games arcade scores. Positional args like every other namespace
   // here. Scores cross as raw NUMBERS — how a game WORDS its score ("31 pipes")
   // comes from game-registry.ts in the renderer, so adding a game never touches
   // this file, main, or the Worker.
@@ -2303,7 +2300,7 @@ contextBridge.exposeInMainWorld('claude', {
     remove: (slug: string, rule: unknown) => ipcRenderer.invoke('permissions:remove', { slug, rule }),
     removeProject: (slug: string) => ipcRenderer.invoke('permissions:remove-project', { slug }),
   },
-  // Specialists 1c (Task 8) — roster + tier reads/writes + card actions.
+  // Specialists 1c — roster + tier reads/writes + card actions.
   // Positional args, matching every other request-response namespace above
   // (permissions, search, providers) — the remote-shim equivalent below takes
   // an object payload instead, same split as those.

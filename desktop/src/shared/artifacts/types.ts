@@ -29,7 +29,7 @@ export interface VersionEvent {
   // (see App.tsx / transcript-watcher's offset-0 read), and without a stable
   // per-tool-call id every re-open appended the same edits again, so
   // artifacts.json grew without bound (14k versions / 4.4 MB in youcoded-dev,
-  // measured 2026-08-15). Mirrored in Android's SidecarSchema.kt VersionEvent.
+  // measured 2026-08-15).
   // SCOPE (review 2026-08-15): the dedupe key is (sessionId, toolUseId) and
   // sessionId is the DESKTOP session id. Native sessions keep their id across
   // resumes, so they are fully idempotent; a Claude Code `--resume` mints a
@@ -45,7 +45,6 @@ export interface VersionEvent {
   // matches it as well as sessionId, so a resumed Claude Code conversation's
   // files list still holds what it touched before the resume — it used to show
   // only the new turns. Versions written before this field existed have none.
-  // Mirrored in Android's SidecarSchema.kt VersionEvent.
   conversationId?: string;
 }
 

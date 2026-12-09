@@ -1,5 +1,5 @@
 // Chokidar-backed relay for docComments:watch/:unwatch — T3 of the doc-comments
-// build (docs/active/specs/2026-09-26-doc-comments-build-design.md §1.5
+// build (docs/archive/specs/2026-09-26-doc-comments-build-design.md §1.5
 // "Watching"/"Broadcast scope", §1.6). Refcounted per (project's comments
 // directory | fallback file), mirroring git-watcher.ts's simple immediate-
 // close model rather than project-watcher.ts's grace-period one: unlike a

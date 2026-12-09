@@ -1,7 +1,7 @@
 /**
  * The caption channel — how the app tells KWin where to put a buddy window.
  *
- * WHY THIS EXISTS AT ALL (the whole reason the Linux buddy is broken today):
+ * WHY THIS EXISTS AT ALL (why the Linux buddy needs a KWin helper):
  * on native Wayland an app is NOT allowed to position its own windows. It can
  * ask, and the compositor silently ignores it — `setPosition` does nothing and
  * `getPosition` cheerfully echoes back the number you asked for, so nothing in

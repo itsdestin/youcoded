@@ -2,11 +2,11 @@
 // Pure data — no file-on-disk loading yet (that's a later task; see registry.ts
 // for the lookup surface). Each definition pairs a native tool allowlist with a
 // system prompt tuned for that one job, so a child session launched via the Task
-// tool (Task 5) inherits a narrow, predictable capability set instead of the
+// tool inherits a narrow, predictable capability set instead of the
 // parent's full toolbox.
 import { type SpecialistDefinition } from './registry';
 
-// WHY: probe 2 (plan 1a) found that starting every specialist prompt with the
+// WHY: probe 2 found that starting every specialist prompt with the
 // SAME literal text lets the provider's KV cache reuse that prefix across
 // specialist launches in the same session, instead of re-paying prefill for
 // near-identical boilerplate each time. Any wording change here must be copied
@@ -18,7 +18,7 @@ const SHARED_PREFIX = `You are a specialist subagent, spawned by a parent Claude
 // instruction to make that message the whole deliverable.
 const SHARED_SUFFIX = `Your last message is your report to the requester — make it self-contained; include file paths for anything you produced or found.`;
 
-// Task 2 (plan 1c): file-defined specialists (definition-files.ts) need the
+// Task 2: file-defined specialists (definition-files.ts) need the
 // same shared prefix/suffix wrapping the built-ins already do by hand below,
 // so their prompts also get the KV-cache prefix reuse described above. This
 // is the one seam exported out of an otherwise-private module — SHARED_PREFIX

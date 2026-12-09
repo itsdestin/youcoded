@@ -751,8 +751,7 @@ export class EngineManager extends EventEmitter {
    *  GPU device's pool, which is the only number that says what this machine's
    *  graphics chip will really hold.
    *
-   *  Null for an install whose marker predates that field — which is every
-   *  install until the acquisition change ships. That is a fallback, not an
+   *  Null for an install whose marker predates that field. That is a fallback, not an
    *  error: fit-estimator.ts then scores against detected VRAM or total RAM and
    *  never claims a model "fits on your GPU" on evidence it does not have. */
   installedDevices(): unknown {
@@ -2249,7 +2248,7 @@ export class EngineManager extends EventEmitter {
     }
   }
 
-  /** Plan C: installed models with quant metadata (spec §4.5). lastUsedAt +
+  /** Plan C: installed models with quant metadata. lastUsedAt +
    *  defaultForTier were CUT from v1 (Amendment 2026-07-14 G). */
   /** Every download in the cache dir, complete or not, with the state the Local
    *  Models screen renders. Unlike liveModels() this deliberately does NOT

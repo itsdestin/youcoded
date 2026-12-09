@@ -1,4 +1,4 @@
-// WebSearch (spec §3.2): thin over the injected SearchService — ONE stable tool
+// WebSearch: thin over the injected SearchService — ONE stable tool
 // interface regardless of which backend answered. Result is a markdown string
 // (the WebSearchView + collapsed header read input.query / a text response).
 import { z } from 'zod';
@@ -14,7 +14,7 @@ export const WebSearchTool = defineTool<z.infer<typeof inputSchema>>({
   // Compact form for small local models (simplified presentation).
   shortDescription: 'Search the web and return titles, URLs, and snippets for a query.',
   inputSchema,
-  // Static fallback for composeNotice's no-bounds branch (Task 19): `bounds`
+  // Static fallback for composeNotice's no-bounds branch: `bounds`
   // below is undefined whenever `unique.length <= 8` (nothing was withheld at
   // the RESULT-COUNT level), but an untrimmed title/URL in one of those <= 8
   // results could still push the joined text past the pipeline's default

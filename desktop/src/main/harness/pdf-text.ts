@@ -4,7 +4,7 @@
 // by several concurrent efforts; everything PDF-shaped lives here so Read only
 // gains ONE call site. Runs in the Electron MAIN process, so the memory rules
 // below are load-bearing — see the 2026-08-27 sidecar OOM investigation
-// (docs/active/investigations/2026-08-27-artifacts-sidecar-oom-crash.md): N
+// (docs/archive/investigations/2026-08-27-artifacts-sidecar-oom-crash.md): N
 // simultaneous parses of one file killed the app. Here every extraction is
 // serialized through one module-level promise chain, pages are cleaned up as
 // they are read, and the document is destroyed in `finally`.

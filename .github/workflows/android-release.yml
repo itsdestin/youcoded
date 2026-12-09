@@ -77,16 +77,11 @@ jobs:
           path: app/build/runtime-cache
           key: android-runtime-${{ hashFiles('app/runtime/pins.env') }}
 
-      # build-web-ui.sh runs `npm run build` in desktop/, which invokes
-      # electron-builder for every configured Linux target (AppImage + deb +
-      # rpm + pacman), so this runner needs rpm + bsdtar even though Android
-      # never consumes the installers. PR #98 added the pacman+rpm targets and
-      # updated android-ci.yml and android-test-build.yml but NOT this file --
-      # so the Android RELEASE workflow has been broken since 2026-05-20 and
-      # nobody noticed, because v1.2.4 (18 May) is the last release cut.
-      # Failure signature: bsdtar exit 127 inside fpm's pacman step.
-      #   libarchive-tools -> provides bsdtar (pacman target)
-      #   rpm              -> provides rpmbuild (rpm target)
+      # LEFTOVER: build-web-ui.sh now runs `npm run build:web` (the web bundle
+      # only, no installers; see android-ci.yml), so rpm + bsdtar are probably no
+      # longer needed here. Kept because this step is harmless and only a release
+      # run could prove its removal safe.
+      #   libarchive-tools -> bsdtar, rpm -> rpmbuild (only electron-builder used them)
       - name: Install Linux build deps
         # `apt-get update` prefix: the cached package index on ubuntu-latest
         # often points to .deb versions that have rolled off the mirror, so

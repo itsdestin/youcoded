@@ -11,7 +11,7 @@ import { getShell } from '../tools/bash';
 // gain a capability the direct (root-session) version never had.
 export const BUDGET_ASK_TOOL_NAMES = new Set(['doom_loop']);
 
-// Child ask routing (plan 1b, Task 8). Replaces child-ask-policy.ts's
+// Child ask routing. Replaces child-ask-policy.ts's
 // deny-everything stub: a specialist child has no user of its own, but it now
 // has a PARENT that does. doom_loop and a decide-originated ask (today only
 // the deny-listed-inside-a-granted-envelope case — see
@@ -25,8 +25,8 @@ export const BUDGET_ASK_TOOL_NAMES = new Set(['doom_loop']);
 // the "held" card state and the late-answer route were all removed.
 //
 // Interactive (AskUserQuestion) and external-forced asks are the two
-// exceptions that STILL deny instantly, exactly as child-ask-policy.ts always
-// denied everything:
+// exceptions that STILL deny instantly, exactly as the old deny-everything
+// stub (child-ask-policy.ts, now deleted) always denied everything:
 //  - AskUserQuestion is never in a specialist's allowedTools (cold-start
 //    contract), so this branch is currently unreachable in production — kept
 //    as belt-and-suspenders in case a future definition ever lists it, since
@@ -47,7 +47,7 @@ export interface ChildAskRouterDeps {
   childId: string;
   agentType: string;
   title: string;
-  /** The Task-tool call that spawned this specialist (Task 6, 1c) — rides
+  /** The Task-tool call that spawned this specialist — rides
    *  onto the routed ask's `specialist` payload so the renderer can nest the
    *  ask row under the right specialist card instead of just labelling it. */
   parentToolCallId: string;

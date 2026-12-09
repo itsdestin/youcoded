@@ -814,7 +814,7 @@ function ThemeButton({ onSendInput, onRunCommand, onOpenMarketplace, onPublishTh
 // pattern). Toggling fires window.claude.buddy.show/hide; App.tsx also reads
 // the flag on mount to auto-show if previously enabled. Follows the same
 // row-opens-popup pattern as Sound/Appearance/Remote access instead of being
-// a bare checkbox — see docs/active/specs/2026-07-15-settings-panel-card-redesign-design.md.
+// a bare checkbox — see docs/archive/specs/2026-07-15-settings-panel-card-redesign-design.md.
 function BuddyIcon() {
   // Simplified outline mascot silhouette (rounded head + dot eyes + arm/leg
   // stubs) — deliberately NOT the full WelcomeAppIcon/AppIcon/ThemeMascot
@@ -872,7 +872,7 @@ export function BuddyButton() {
   // on Windows or macOS desktop builds.
   const platform = useCurrentPlatform();
 
-  // The Linux/KDE helper (docs/active/design/2026-09-04-linux-buddy-helper/ §4).
+  // The Linux/KDE helper (docs/archive/design/2026-09-04-linux-buddy-helper/ §4).
   // THREE facts, not two:
   //   needed    — this app cannot move its own windows here (native Wayland only)
   //   supported — a helper could work on this desktop at all (KDE 6 on Wayland)
@@ -958,7 +958,7 @@ export function BuddyButton() {
   // thing the app could do on Wayland; the helper now pins the buddy itself, and
   // without the helper the buddy cannot be switched on at all — so the control
   // had nothing left to control. Its backend (`buddy.setKeepAbove`, the
-  // `buddy:overlay-keep-above` channel and kwin-keep-above.ts) went with the
+  // `buddy:overlay-keep-above` channel and kwin-keep-above.ts) were deleted with the
   // never-reachable one-window buddy overlay on 2026-09-16. The helper script
   // sets keepAbove on the buddy window itself.
 
@@ -2205,8 +2205,7 @@ export function RemoteAccessMockPanel({ view, onAction }: { view: RemoteAccessVi
   return <RemoteButton mockView={view} mockAction={onAction} config={null} tailscale={null} clients={[]} loading={false} hasActiveSession={false} newPassword="" passwordStatus="idle" copied={false} showSetupQR={false} showAddDevice={false} onSetNewPassword={noop} onSetPassword={noop} onToggleEnabled={noop} enableError="" onSetKeepAwake={noop} onRunSetup={noop} onConfirmSetup={noop} onCancelSetup={noop} setupStatus="idle" setupError="" setupCheck={null} onUnpairDevice={noop} status={null} onCopyLink={noop} onSetShowSetupQR={noop} onSetShowAddDevice={noop} onReportIssue={noop} />;
 }
 
-// Mirrors PackageTier.kt — descriptions list the actual packages each tier
-// installs, matching the native first-run TierPickerScreen labels.
+// Descriptions list the actual packages each tier installs.
 const TIER_OPTIONS = [
   { id: 'CORE', name: 'Core', desc: 'Everything needed for basic Claude Code functionality' },
   { id: 'DEVELOPER', name: 'Developer essentials', desc: 'fd, fzf, jq, bat, tmux, nano, micro' },

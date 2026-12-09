@@ -155,7 +155,7 @@ export function wireWindowHangDiagnostics(win: BrowserWindow, label: string): { 
       hungForMs: Date.now() - hungSince,
     });
   });
-  // Read by the window close gate and the quit watchdog (fix rounds 7–8).
+  // Read by the window close gate and the quit watchdog.
   const hang = { get unresponsive() { return hungSince !== null; } };
   hangs.set(win, hang);
   return hang;
@@ -178,7 +178,7 @@ export function hangDeps(win: BrowserWindow) {
 
 /**
  * The native "this window isn't responding" question, asked by the window close gate on a second
- * X while the page is hung (Task 6 fix round 7). Native because the hung page cannot draw one.
+ * X while the page is hung. Native because the hung page cannot draw one.
  * Resolves true for Close anyway; Wait is the default and what Escape picks.
  */
 async function askCloseHungWindow(win: BrowserWindow): Promise<boolean> {

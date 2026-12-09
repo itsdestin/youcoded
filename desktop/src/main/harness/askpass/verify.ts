@@ -80,7 +80,7 @@ interface VerifyOk {
   sudoArgv: string[];
   /** The RunningCalls root pid this chain resolved to. */
   callRoot: number;
-  /** The EXACT path this chain validated as the genuine setuid sudo (item 2)
+  /** The EXACT path this chain validated as the genuine setuid sudo
    *  — never a PATH lookup. Task 5's forget step (design §5) runs `-K`
    *  against this path, never anything re-derived from PATH. */
   sudoExePath: string;
@@ -441,9 +441,9 @@ export async function verifyAskpassPeer(pid: number, deps: VerifyDeps): Promise<
         // actually guards against a mid-check change, not re-reading argv).
 
         // via names the OUTERMOST script under the call root (T3-3) — e.g.
-        // call root → install.sh → helper.sh → sudo reports 'install.sh',
+        // call root → install.sh → a helper script → sudo reports 'install.sh',
         // the thing the user actually approved running, even though sudo's
-        // OWN immediate parent is helper.sh. `walked` is
+        // OWN immediate parent is the helper script. `walked` is
         // [sudoPid, hop1, hop2, ..., callRoot]; length 1 means sudoPid
         // itself was the registered root (no parent chain to speak of);
         // length 2 means sudoPid's own parent IS callRoot (the simple,

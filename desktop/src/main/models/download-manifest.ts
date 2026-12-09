@@ -14,7 +14,7 @@
 // the download, so it cannot drift out of sync with the cache dir, and it
 // survives the user repointing engine.cacheDir.
 //
-// Spec: docs/active/specs/2026-08-26-model-download-resume-design.md §3.1
+// Spec: docs/archive/specs/2026-08-26-model-download-resume-design.md §3.1
 import * as fs from 'fs';
 import * as path from 'path';
 import type { DownloadManifest, ManifestVisionFile, QuantOption } from '../../shared/model-manager-types';

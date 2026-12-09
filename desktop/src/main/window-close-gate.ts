@@ -7,15 +7,15 @@
 // preventDefault — an unsaved text file's guard) clears a remembered sessions answer, so the next
 // X asks again instead of skipping the prompt.
 //
-// WHY the sessions answer waits (fix rounds 7–8): it is only remembered — with the sessions owned
+// WHY the sessions answer waits: it is only remembered — with the sessions owned
 // at that moment, so one started later is never ended — and carried out on the close that actually
 // goes through (the one this gate re-issues). Any refusal in between drops it.
 //
-// WHY no Office step (finish plan Task 8): Office documents used to be saved here first, holding
+// WHY no Office step: Office documents used to be saved here first, holding
 // the close for up to 5 s and asking again when a save failed. Their edits now reach a recovery
 // journal as they are made (office/office-recovery.ts), so a window can close at once.
 //
-// WHY a hung-window question (fix round 7): a renderer that stopped responding never runs its
+// WHY a hung-window question: a renderer that stopped responding never runs its
 // unload, so the window cannot close and every X only starts another wait. A second X within
 // 10 s of the previous one, while the window is unresponsive, asks natively (the page cannot draw
 // anything): close it anyway, or wait. Closing anyway destroys the window without its unload — the
@@ -37,7 +37,7 @@ export interface CloseGateDeps<Answer> {
   /** This window has unsaved edits (a text editor, a parked draft, an Office document): it was just
    *  shown their list instead of closing (fix round 11; every window since card #34). */
   refuseForUnsaved?(): boolean;
-  /** Office (Task 8 fix round 1): this window's editors send their newest edits to the recovery
+  /** Office: this window's editors send their newest edits to the recovery
    *  journal before it closes. null when it has no Office documents; capped by the caller. */
   syncJournals?(): Promise<void> | null;
   /** The chat sessions this window owns right now. */
@@ -91,14 +91,14 @@ export function createCloseGate<Answer>(d: CloseGateDeps<Answer>) {
         return;
       }
       lastCloseAt = t;
-      // Unsaved edits in this window: say so before anything else (fix round 11).
+      // Unsaved edits in this window: say so before anything else.
       // WHY every window (card #34, Destin's wave-2 deck Q-5): it used to be only the last one, so a second window
       // closed at once and a parked draft (no editor on screen, so no unload veto) went with it unasked. Asking
       // here also keeps the chats running: nothing is ended until the window has really closed (onClosed).
       if (d.refuseForUnsaved?.()) {
         ev.preventDefault();
         // Even on the close re-issued after the sessions prompt: that answer must not be carried
-        // out later by some other close (fix round 12).
+        // out later by some other close.
         confirmed = null;
         return;
       }
@@ -127,7 +127,7 @@ export function createCloseGate<Answer>(d: CloseGateDeps<Answer>) {
       const ids = d.sessionIds();
       if (ids.length === 0) return; // no sessions — close freely
       ev.preventDefault();
-      // WHY a flag (fix round 9): a second press while the prompt is up must neither ask again
+      // WHY a flag: a second press while the prompt is up must neither ask again
       // nor re-issue a second close; the first press carries the answer out.
       if (asking) return;
       asking = true;

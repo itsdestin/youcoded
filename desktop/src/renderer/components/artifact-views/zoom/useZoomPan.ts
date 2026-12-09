@@ -31,8 +31,8 @@ export function useZoomPan(sizes: Sizes) {
   const ceiling = rungs.length ? rungs[rungs.length - 1] : fit;
 
   const drag = useRef<{ id: number; startX: number; startY: number; base: Offset; live: boolean } | null>(null);
-  // Two-pointer pinch. Android disables WebView zoom (WebViewHost.kt) and both
-  // index.html copies ship user-scalable=no, so there is no native pinch to
+  // Two-pointer pinch. Android disables WebView zoom (AppWebView.kt) and
+  // renderer/index.html ships user-scalable=no, so there is no native pinch to
   // conflict with — this is the only pinch a phone gets.
   const pinch = useRef<Map<number, { x: number; y: number }>>(new Map());
   const pinchStart = useRef<{ dist: number; scale: number } | null>(null);

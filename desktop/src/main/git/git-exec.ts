@@ -56,7 +56,7 @@ export async function execGit(cwd: string, args: string[]): Promise<GitExecResul
 
 // dir -> repo toplevel (or null). Cached: the footer asks on every artifact
 // switch and status refresh; rev-parse per keystroke would be wasteful.
-// Invalidated wholesale on git:changed (Task 5) — repos appear/vanish rarely.
+// Invalidated wholesale on git:changed — repos appear/vanish rarely.
 const rootCache = new Map<string, string | null>();
 
 export async function resolveRepoRoot(dir: string): Promise<string | null> {

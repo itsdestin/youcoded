@@ -17,7 +17,7 @@
 //   - remote:disconnect-client has NO entry on purpose, so it still falls to the door's "unsupported" answer. It was kept as
 //     an explicit `{ ok:false }` refusal once, but a shim only rejects `{ ok:false }` for channels in its own
 //     REJECT_ON_NOT_OK and no released version lists this one, so that refusal resolved as success — another false
-//     success. The honest "no" is the unsupported answer every shim version rejects. Pinned by remote-admin-channels.test.ts.
+//     success. The honest "no" is the unsupported answer every shim version rejects. Pinned by channel-table-policy.test.ts and remote-channel-parity.test.ts.
 // Connection housekeeping — client:ready, remote:ping, remote:rehydrate, remote:request-outcome, replay buffers, pairing and
 // auth — is transport, not a feature, and stays in remote-server.ts.
 import { safeOpenExternal } from '../safe-open';

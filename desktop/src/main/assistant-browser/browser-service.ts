@@ -1,5 +1,5 @@
 // BrowserService — the ONE owner of the assistant's Browser
-// (spec docs/active/specs/2026-10-13-assistant-browser-design.md §2).
+// (spec docs/archive/specs/2026-10-13-assistant-browser-design.md §2).
 //
 // Runs inside the Browser's utilityProcess (browser-host.ts), never on the
 // Electron main thread: CDP traffic, page outlines and Playwright's own state

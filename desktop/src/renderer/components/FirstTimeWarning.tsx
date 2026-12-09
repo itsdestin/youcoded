@@ -1,6 +1,6 @@
 // The first-time warning dialog and the gate hook around it.
 //
-// Spec: docs/active/specs/2026-09-10-first-run-guide-design.md §1 item 7, §3
+// Spec: docs/archive/specs/2026-09-10-first-run-guide-design.md §1 item 7, §3
 // "First-time warning", §5 "Warnings". One <Dialog> for the three kinds; copy
 // and the acknowledgement flag live in first-time-warnings.ts so they can be
 // tested without a DOM.

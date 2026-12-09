@@ -1582,7 +1582,7 @@ function ModeRow({ m, value, onChange }: { m: PermissionModeDef } & ModeControlP
 }
 
 // ── Round 1: the three controls that already exist ───────────────────────────
-// Verbatim in behaviour and copy from VariantC.tsx's `?mc=1|2|3` scaffold, so
+// Verbatim in behaviour and copy from the old VariantC candidate's `?mc=1|2|3` scaffold (a file that no longer exists), so
 // the lineage starts from something real rather than from a blank page. The one
 // change is the prop names — `value`/`onChange` instead of `mode`/`onChange` —
 // because a control that owns a value is what the next round is arguing about.

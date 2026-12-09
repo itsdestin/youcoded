@@ -769,8 +769,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   );
 }
 
-// WHY SectionLabel, not the old spaced-caps eyebrow (labels batch, guide: no
-// spaced capitals — decisions H-3/L-1…L-4).
+// SectionLabel: the design guide's section heading.
 function RailGroup({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="pb-2">

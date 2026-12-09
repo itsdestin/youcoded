@@ -1320,7 +1320,7 @@ export interface AttentionApi {
 
 /**
  * What the desktop answers when the settings screen asks about the Linux/KDE
- * buddy helper (docs/active/design/2026-09-04-linux-buddy-helper/ §4).
+ * buddy helper (docs/archive/design/2026-09-04-linux-buddy-helper/ §4).
  *
  * THREE facts, not two, and the first one is the one that keeps a working buddy
  * working. `needed` says "this app cannot move its own windows here" — true only
@@ -1366,7 +1366,7 @@ export interface BuddyShowResult {
 }
 
 export interface BuddyApi {
-  // The Linux/KDE helper (docs/active/design/2026-09-04-linux-buddy-helper/).
+  // The Linux/KDE helper (docs/archive/design/2026-09-04-linux-buddy-helper/).
   // These had no backend while the popup was being designed; the real one landed
   // 2026-09-04 (kwin-helper.ts + three channels on preload, remote-shim and the
   // workbench mock), so they are no longer MOCK_ONLY.
@@ -1437,7 +1437,7 @@ export interface BuddyApi {
 
 // Marketplace redesign Phase 1 — per-entry component inventory for the
 // "What's inside" peek on cards and detail overlays. Extracted at sync time
-// by scripts/extract-components.js; `null` on the entry signals extraction
+// by wecoded-marketplace/scripts/extract-components.js; `null` on the entry signals extraction
 // failure and the UI should hide the peek.
 export interface SkillComponents {
   skills: string[];

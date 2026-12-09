@@ -2,7 +2,7 @@
 // into a SpecialistDefinition plus plain-English warnings. Two formats are
 // supported: YouCoded's own personal format (~/.youcoded/specialists/*.md)
 // and Claude Code's `.claude/agents/*.md` dialect, mapped onto the smaller
-// native tool set (spec §3.2). Task 3 wraps these in a catalog that actually
+// native tool set. Task 3 wraps these in a catalog that actually
 // reads the three folders from disk — this module never touches the
 // filesystem, so every rule here is a unit test, not an integration test.
 import * as path from 'path';

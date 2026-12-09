@@ -6,7 +6,7 @@
 //
 // NOTE: checkImport() is a UX PRE-FLIGHT, not an authoritative gate. It runs
 // before the move to give a friendly refusal, but the world can change between
-// the check and the move (TOCTOU). The move path (Task 4) must independently
+// the check and the move (TOCTOU). The move path must independently
 // tolerate the source having vanished, the destination name having been claimed,
 // or a session having opened in the folder — it cannot assume checkImport's
 // answer still holds when it runs.

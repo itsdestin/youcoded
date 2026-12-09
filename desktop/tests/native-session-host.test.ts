@@ -1455,7 +1455,7 @@ describe('NativeSessionHost', () => {
     // for two DIFFERENT local bindings with two DIFFERENT slot counts and
     // proves each session's resolved cap is its own — never the other's,
     // never zeroed by the other landing in between.
-    // 2026-09-16 (docs/roadmap/local-models.md): the engine is asked for a
+    // 2026-09-16 (docs/archive/design/2026-10-05-roadmap-triage/ledger/local-models.md): the engine is asked for a
     // model's slot count at create/resume/swap, BEFORE the model is loaded —
     // and engine-manager's status-first read deliberately never loads one, so
     // the answer is "unknown" and the cap falls to the one-helper floor. The

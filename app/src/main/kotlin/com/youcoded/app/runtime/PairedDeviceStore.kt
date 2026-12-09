@@ -10,8 +10,8 @@ import org.json.JSONArray
  * The computers this phone has paired with, kept in encrypted preferences as a
  * JSON array of `{ name, host, port, password }`.
  *
- * WHY its own object: SessionService writes the list (the bridge's
- * android:*-paired-device channels), and WebViewHost now reads it too. The
+ * WHY its own object: HostJsBridge writes the list (the bridge's
+ * android:*-paired-device channels), and AppWebView now reads it too. The
  * Android app downloads a `/download/<token>` link only when it comes from a
  * computer the phone paired with (T8 review, finding 1: "any http(s) host" let
  * a link in the chat, or a previewed HTML page, save a stranger's file into
@@ -25,7 +25,7 @@ object PairedDeviceStore {
 
     /**
      * Built once and kept. WHY (T8 re-review, finding 4): rebuilding it means a
-     * keystore call and a key decryption, and WebViewHost asks from the main
+     * keystore call and a key decryption, and AppWebView asks from the main
      * thread for every download-shaped link; two threads building it at once is
      * also a known EncryptedSharedPreferences hazard, hence the lock.
      */
@@ -33,7 +33,7 @@ object PairedDeviceStore {
 
     /**
      * The encrypted store, or the legacy plain one when the keystore is
-     * unavailable — exactly the fallback SessionService has always used. Only a
+     * unavailable — the fallback this app has always used. Only a
      * successfully built encrypted store is kept, so a transient keystore failure
      * is retried next time rather than remembered.
      */
@@ -69,7 +69,7 @@ object PairedDeviceStore {
     /**
      * The list that counts: the encrypted one whenever it exists — even when it
      * is empty — and the old unencrypted one only before any encrypted list was
-     * written, which is exactly when SessionService would migrate it. WHY
+     * written, which is exactly when the app would migrate it. WHY
      * (T8 re-review, finding 3): Remove edits only the encrypted list, so reading
      * the old list as well kept a removed computer trusted for good.
      */

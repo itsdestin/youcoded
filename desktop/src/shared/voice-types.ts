@@ -1,12 +1,12 @@
 // Voice prompting — the contract every surface of `window.claude.voice` agrees on
 // (desktop preload, remote-shim, Android SessionService, and the workbench fake).
 //
-// Decided on the 2026-09-05 questions deck (docs/active/design/2026-09-05-voice-prompting/):
+// Decided on the 2026-09-05 questions deck (docs/archive/design/2026-09-05-voice-prompting/):
 // words appear while you talk (Q-2), the mic is tap-to-start with a silence
 // stop (Q-3), the text waits in the box (Q-4), the first tap offers the one-time
 // download (Q-5), Android uses the phone's own recogniser (Q-6). The engine is
 // Parakeet TDT 0.6B v3 through sherpa-onnx (Destin, after the bench:
-// docs/active/investigations/2026-09-05-local-speech-engines.md).
+// docs/archive/investigations/2026-09-05-local-speech-engines.md).
 
 /** Whether the mic can listen right now, and if not, what stands in the way. */
 export type VoiceReadiness =

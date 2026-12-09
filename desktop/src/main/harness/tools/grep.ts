@@ -243,7 +243,7 @@ export const GrepTool = defineTool({
   // between Grep's `path` and Glob's `path` purely from that absence, since
   // verification showed both mean the identical thing (the search-root
   // directory) in code. `path` here uses the SAME wording as Glob's for that
-  // reason. `-A`/`-B`/`-C` (item 4) are named to match Claude Code's own
+  // reason. `-A`/`-B`/`-C` are named to match Claude Code's own
   // parameter shape exactly, not a synthesized `context` field, since our
   // tool surface is explicitly meant to mirror CC's.
   inputSchema: z.object({
@@ -270,7 +270,7 @@ export const GrepTool = defineTool({
   // timeoutMs: see SEARCH_TIMEOUT_MS (registry.ts) — the 2026-08-26 4-hour hang
   // in a Google Drive mount; on expiry rg is SIGKILLed via the derived signal.
   caps: { maxChars: 30_000, maxLines: 250, timeoutMs: SEARCH_TIMEOUT_MS },
-  // Static fallback for composeNotice's no-bounds branch (Task 19): this is the
+  // Static fallback for composeNotice's no-bounds branch: this is the
   // MEASURED common case, not a rare edge — a one-file, 400-match, content-mode
   // search never sets `bounds` (nothing was dropped at the FILE/match level),
   // but `maxLines: 250` above still caps the pipeline's LINE count while

@@ -4,7 +4,7 @@
  * Mounted at the app root (so ThemeScreen's favourites star can read it), but
  * it fetches NOTHING until the first consumer calls useMarketplace() — the
  * marketplace screen, the library, the appearance screen or the / drawer.
- * That first demand loads skills/index.json, themes/index.json, the featured
+ * That first demand loads the skills and themes registry indexes (index.json), the featured
  * curation and the packages map; install/uninstall/update work for any
  * content type. WHY (2026-09-16 audit W16): the chat screen used to pay for
  * seven marketplace calls at every launch for screens that were not open.

@@ -576,8 +576,7 @@ function tagText(body: string, tag: string): string | undefined {
   return v || undefined;
 }
 
-/** "/name args" from a slash-command line, or null when the line is not one. Mirrored in
- *  TranscriptWatcher.kt. */
+/** "/name args" from a slash-command line, or null when the line is not one. */
 function slashCommandText(raw: string): string | null {
   const name = /<command-name>([\s\S]*?)<\/command-name>/.exec(raw)?.[1]?.replace(ANSI_RE, '').trim();
   if (!name) return null;
@@ -745,7 +744,7 @@ export class TranscriptWatcher extends EventEmitter {
       this.stopWatching(desktopSessionId);
     }
 
-    // Prefer CC's own transcript_path from the hook payload (spec §5.0): no
+    // Prefer CC's own transcript_path from the hook payload: no
     // character class to get wrong, no cap branch, no drift when CC changes its
     // encoding. The slug mirror below is the FALLBACK only (hook payload absent),
     // and the subagents dir always rides the transcript's parent.

@@ -1,5 +1,5 @@
 // The six document-comment tools' exact description text — design
-// docs/active/specs/2026-09-26-doc-comments-build-design.md §5's table,
+// docs/archive/specs/2026-09-26-doc-comments-build-design.md §5's table,
 // §5.1's R4-mandated `AddComment` wording ("sparingly... never to narrate").
 //
 // WHY this is its own shared file (unlike send-user-link.ts's one-line

@@ -1,5 +1,5 @@
 // HarnessSession's accepted-history bookkeeping (cache Stage 4, architecture doc
-// docs/active/plans/2026-09-09-cache-stage4-architecture.md → "Capture").
+// docs/archive/plans/2026-09-09-cache-stage4-architecture.md → "Capture").
 //
 // These drive a REAL HarnessSession over scripted models, because the thing
 // under test is not the bookkeeping class (accepted-history-capture.test.ts pins

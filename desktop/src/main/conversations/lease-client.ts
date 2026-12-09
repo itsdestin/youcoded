@@ -1,4 +1,4 @@
-// Lease client (Plan 2b, Task 6). Owns the per-held-session heartbeat renew
+// Lease client. Owns the per-held-session heartbeat renew
 // timers, the acquire/release/query/takeover operations, and a best-effort
 // lease-FILE fallback so a device can still answer "who holds this session?"
 // while the SyncHub is transiently disconnected.
@@ -514,7 +514,7 @@ export function createLeaseClient(opts: LeaseClientOpts): LeaseClient {
 
     async takeover(sessionId, transferNonce) {
       // Thin passthrough: the DO relays this as a takeover-request to the current
-      // holder, who answers by releasing. The requester (Task 9) then polls query.
+      // holder, who answers by releasing. The requester then polls query.
       try { return await opts.hubRequest('takeover', sessionId, opts.deviceId, transferNonce); }
       catch { return null; }
     },

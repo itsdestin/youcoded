@@ -268,20 +268,15 @@ jobs:
           }
           if ($failed) { Write-Error 'A Windows file is not validly signed.'; exit 1 }
 
-      # WHY: electron-builder SILENTLY skips macOS signing when it cannot sign, and a
-      # Dependabot bump did exactly that on 2026-07-23 - six weeks of unopenable Mac
-      # builds with every check green. The script (shared with the other mac workflow,
-      # so betas and releases are held to one standard) explains the rest.
+      # WHY: electron-builder silently skips macOS signing when it cannot sign (reason in
+      # desktop-release.yml, same step; the script is shared by both workflows).
       - name: Verify the macOS bundle is signed
         if: matrix.name == 'macos'
         shell: bash
         run: bash scripts/verify-mac-signature.sh
 
-      # WHY (final review, 2026-09-30): nothing else ever runs the Office converter INSIDE the
-      # packaged app — the copy electron-builder re-signed, and for the Intel dmg one from a
-      # different bundle than this runner's. This checks each app's x2t and dylibs are for its
-      # dmg's CPU, then opens, saves and exports a docx as PDF with them through the app's own
-      # x2t code (dist/main/office/x2t.js). The Intel copy runs under Rosetta when the runner has it.
+      # WHY: the packaged Office converter is only exercised here (reason in desktop-release.yml,
+      # same step).
       - name: Run the packaged Office converter
         if: matrix.name == 'macos'
         shell: bash

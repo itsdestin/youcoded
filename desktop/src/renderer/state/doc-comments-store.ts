@@ -156,7 +156,7 @@ function fromPersisted(p: PersistedComment): DocComment {
     resolvedBy: resolution?.by ?? null,
     resolvedAt: resolution?.at ?? null,
     status: p.status,
-    // T14 fix (docs/active/specs/2026-09-26-doc-comments-build-design.md
+    // T14 fix (docs/archive/specs/2026-09-26-doc-comments-build-design.md
     // §2.2/§2.3): this used to be threaded through ONLY for a still-pending
     // local draft (see the field's own comment below) — a comment that had
     // already round-tripped through the server lost its prefix/suffix/
@@ -1146,7 +1146,7 @@ function removeComment(id: string): void {
 }
 
 /** Edit a comment's own note text. E-2 (Destin's decisions,
- *  docs/active/design/2026-09-24-doc-comments/doc-comments.edit-delete.
+ *  docs/archive/design/2026-09-24-doc-comments/doc-comments.edit-delete.
  *  questions.answers.json): anyone's comment can be edited, not only its
  *  author's — no `by` argument, unlike resolve/reopen. Same optimistic-
  *  update / rollback / inline-error shape as every other mutation here. */
@@ -1295,7 +1295,7 @@ export interface DocCommentsApi {
   resolveComment: typeof resolveComment;
   reopenComment: typeof reopenComment;
   removeComment: typeof removeComment;
-  /** Edit/delete build (E-1..E-6, docs/active/design/2026-09-24-doc-comments/
+  /** Edit/delete build (E-1..E-6, docs/archive/design/2026-09-24-doc-comments/
    *  doc-comments.edit-delete.questions.answers.json). */
   editComment: typeof editComment;
   editReply: typeof editReply;

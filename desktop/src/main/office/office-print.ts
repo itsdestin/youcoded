@@ -1,4 +1,4 @@
-// Print (finish plan Task 3): the operating system's print dialog for a PDF of the document, and
+// Print: the operating system's print dialog for a PDF of the document, and
 // the "Save as PDF" offer when that dialog can't be shown. Kept out of office-ipc.ts (as
 // office-dialogs.ts is) so that file stays free of electron and its tests drive it with fakes.
 import { BrowserWindow, dialog, type WebContents } from 'electron';

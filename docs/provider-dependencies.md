@@ -232,7 +232,7 @@ Guards: `cloud-context.test.ts`, `chatgpt-oauth.test.ts`, and
 - **DuckDuckGo HTML fallback** — `https://html.duckduckgo.com/html/?q=`. Scrape,
   not an API: `202` = rate-limited → honest error, SINGLE attempt, never retried
   (Apr–May 2025 breakage waves; see youcoded-dev
-  docs/active/investigations/2026-07-15-web-search-backends.md). OBSERVED
+  docs/archive/investigations/2026-07-15-web-search-backends.md). OBSERVED
   (2026-07-16): returned `200` (not rate-limited) with 10 results. Parses
   `result__a` anchors (+ `result__snippet` blocks). Hrefs are **indirect
   redirects, not direct**: `//duckduckgo.com/l/?uddg=<url-encoded target>&amp;rut=<hash>`
@@ -260,5 +260,5 @@ Guards: `cloud-context.test.ts`, `chatgpt-oauth.test.ts`, and
   a gap `@ai-sdk/openai-compatible` itself can't close) and for the
   non-vision pixel strip, neither of which #12621 addresses. Re-check on
   merge. Design: youcoded-dev
-  `docs/active/specs/2026-08-11-native-image-handling.md`. Consumer:
+  `docs/archive/specs/2026-08-11-native-image-handling.md`. Consumer:
   `src/main/harness/wire-adapter.ts`. (harness/wire-adapter)

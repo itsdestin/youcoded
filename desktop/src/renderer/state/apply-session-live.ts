@@ -1,6 +1,6 @@
 import type { SessionLive } from '../../shared/session-live-types';
 import { routeSessionLive, type TranscriptBatcher } from './transcript-batch';
-import { CLAUDE_ALIASES } from '../../shared/model-ids';
+import { claudeAliasForModelId } from '../../shared/model-ids';
 import { setScreenInputBlock } from './screen-input-store';
 import { setNativeStartup } from './native-startup-store';
 
@@ -28,7 +28,7 @@ export function applySessionLive(live: SessionLive, deps: SessionLiveDeps): void
   routeSessionLive(live, { batcher: deps.batcher, contextTokens: deps.contextTokens });
   if (live.kind !== 'model') return;
   const native = deps.isNative(live.sessionId);
-  const alias = native ? live.model : CLAUDE_ALIASES.find((m) => live.model.includes(m.replace(/\[.*\]/, '')));
+  const alias = native ? live.model : claudeAliasForModelId(live.model); // WHY shared helper: it lowercases the id, this copy did not
   if (!alias) return;
   if (!native) deps.setChipModel(live.sessionId, alias);
   deps.setSessionModel(live.sessionId, alias);

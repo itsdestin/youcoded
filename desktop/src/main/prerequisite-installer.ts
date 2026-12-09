@@ -1139,7 +1139,7 @@ export async function installGhUserLocal(): Promise<{ success: boolean; error?: 
  * Bootstrap shape (verified 2026-04-28):
  * - https://claude.ai/install.ps1 → bootstrap.ps1 → downloads claude-<v>-<plat>.exe
  *   from downloads.claude.ai → runs `claude install` to wire up PATH (HKCU).
- * - https://claude.ai/install.sh → bootstrap.sh → same shape for POSIX.
+ * - https://claude.ai/install.sh → its POSIX bootstrap script → same shape for POSIX.
  * Both bootstraps are non-interactive, require no admin/sudo, and exit 0 on
  * success / 1 on failure with a descriptive message on stderr.
  */

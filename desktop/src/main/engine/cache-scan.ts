@@ -64,7 +64,7 @@ export interface LocalDownload {
 
 /** A download is usable only when every declared part is published. A stray
  *  .partial or manifest alongside a full set does NOT demote it — publication
- *  is an atomic rename, so the file count is the authority (spec §3.2). */
+ *  is an atomic rename, so the file count is the authority. */
 export function isComplete(d: LocalDownload): boolean {
   return d.partsPresent >= d.partsDeclared;
 }

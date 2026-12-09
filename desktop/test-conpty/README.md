@@ -2,7 +2,7 @@
 
 This directory contains harnesses that drive the real `claude` binary through `node-pty` and observe its behavior end-to-end. They exist because Claude Code's TUI is an opaque black box — its paste classification, render scheduling, echo behavior, and other observable contracts have no public spec, so the only way to know what they do is to run the binary and watch.
 
-The original use case was the chat → CC submit reliability investigation in April 2026 (see `docs/superpowers/investigations/2026-04-24-chat-to-pty-submit-reliability.md`). The same techniques transfer directly to any future question about CC's PTY input/output behavior, Ink internals, JSONL flush timing, or any place YouCoded couples to CC through the byte-stream layer.
+The original use case was the chat → CC submit reliability investigation in April 2026 (see `docs/archive/investigations/2026-04-24-chat-to-pty-submit-reliability.md`). The same techniques transfer directly to any future question about CC's PTY input/output behavior, Ink internals, JSONL flush timing, or any place YouCoded couples to CC through the byte-stream layer.
 
 This README is the "how to write more of these" guide. Read it before adding a new probe — most of the surprises listed below cost real time the first time around.
 
@@ -15,9 +15,14 @@ This README is the "how to write more of these" guide. Read it before adding a n
 | `test-worker-submit.mjs` | End-to-end test of the actual `pty-worker.js` (forked the same way `session-manager.ts` does in production). Verifies all three submit paths in `case 'input'` against real CC. |
 | `harness.mjs` + `child.mjs` | Bracketed-paste viability probe on Windows ConPTY. Empirical disproof of the marker-based-submit path. Kept for reference; only re-run if someone proposes resurrecting bracketed paste. |
 | `snapshots/` | Versioned JSON snapshots from `cc-snapshot.mjs`. Diff to detect drift on each CC bump. |
-| `multiline-*.log`, `worker-*.log` | Per-scenario stdout traces from past runs. Inspectable evidence; safe to delete. |
 | `fake-anthropic.mjs` | A stand-in Messages API that streams SCRIPTED replies (text, thinking, tool calls, errors). Point `claude` at it with `ANTHROPIC_BASE_URL` + `ANTHROPIC_AUTH_TOKEN` to drive busy TUI states — streaming, permission menus, AskUserQuestion, plan approval — for free and identically every run. |
 | `capture-popup-corpus.mjs` + `popup-scenarios.mjs` | Records ~100 situations (classic and fullscreen renderer, with YouCoded's status line) WITH ground truth: is a Claude Code pop-up holding the keyboard, or is the message box live? Output: `tests/fixtures/popup-corpus/`, scored by `tests/popup-detector-bench.test.ts`. Re-run after a Claude Code update; `--with-auth` adds a few real Sonnet turns. |
+
+Also here (each file's header comment says what it does and how to run it):
+
+- **Run by CI as drift checks** (`.github/workflows/cc-*-drift.yml`): `check-startup-drift.mjs` (with `capture-startup-dialogs.mjs`, `startup-scenarios.mjs`, `startup-dialog-shape.mjs`), `check-popup-drift.mjs` (with `capture-popup-corpus.mjs`), `check-send-drift.mjs`. Shared helpers: `cc-capture-lib.mjs`.
+- **Offline measurement probes** (fake API, no account): `probe-composer-fill.mjs`, `probe-composer-long.mjs`, `probe-queue-attachment-wording.mjs`, `probe-queue-long-message.mjs`, `probe-terminal-widths.mjs` (replayed by `check-terminal-widths.mjs`), `capture-plan-menu.mjs`.
+- **Smoke tests against the real CLI**: `test-claude-control-bridge.mjs`, `test-claude-queue-transport.mjs`, `test-attention-states.mjs`, `test-attention-false-match.mjs`, `test-spinner-fullcapture.mjs`.
 
 ## The testing model
 
@@ -270,4 +275,4 @@ The real-CC harness is reserved for "what does CC actually do?" — and answerin
 
 - `youcoded/docs/cc-dependencies.md` — the inventory of every CC coupling, with break symptoms and verification-tooling pointers. Add an entry there if your probe captures a new coupling.
 - `youcoded-dev/docs/PITFALLS.md` "PTY Writes" — current invariants for chat send. Update if a probe contradicts the documented behavior.
-- `docs/superpowers/investigations/2026-04-24-chat-to-pty-submit-reliability.md` — the original investigation that led to all this tooling. Phase 10 of that doc is the empirical follow-up that pinned the paste threshold.
+- `docs/archive/investigations/2026-04-24-chat-to-pty-submit-reliability.md` — the original investigation that led to all this tooling. Phase 10 of that doc is the empirical follow-up that pinned the paste threshold.

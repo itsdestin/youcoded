@@ -1,6 +1,6 @@
 // What a page says it wants to reach, and what the app recorded about it.
 //
-// Design: youcoded-dev/docs/active/specs/2026-09-20-youcoded-pages-phase2-technical-design.md
+// Design: youcoded-dev/docs/archive/specs/2026-09-20-youcoded-pages-phase2-technical-design.md
 //
 // TWO RULES DECIDE EVERYTHING HERE, both from Destin's Phase 2 questions decks:
 //
@@ -300,7 +300,7 @@ export function parseConnections(raw: unknown): PageConnection[] {
       }
       // Computer programs (Pages scope §9). The file is a bare name inside the
       // page's own folder — no folders, no "..", nothing hidden — so the card's
-      // "Run work-items.mjs" names the only thing that can run.
+      // "Run <file name>" names the only thing that can run.
       case 'program': {
         const file = cleanProgramFile(o.file);
         if (file && !out.some((x) => x.kind === 'program' && x.file === file)) c = { id, kind: 'program', file };

@@ -602,7 +602,7 @@ export function checkMemoryForLoad(input: MemoryCheckInputs): MemoryVerdict {
   return { verdict: 'ok', headline: '', detail: '' };
 }
 
-/** Pre-download disk guard (spec §4.3). Returns null when OK, else a
+/** Pre-download disk guard. Returns null when OK, else a
  *  plain-language refusal. 5% margin covers the in-flight .partial file.
  *  `alreadyOnDiskBytes` is what a resume has already fetched — charging the
  *  FULL size against a resume tells the user "not enough space" for something

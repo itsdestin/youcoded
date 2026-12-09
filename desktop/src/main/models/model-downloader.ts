@@ -1,4 +1,4 @@
-// GGUF downloader (spec §4.4): fetches quant file sets from HF resolve URLs
+// GGUF downloader: fetches quant file sets from HF resolve URLs
 // into the llama.cpp cache dir. Contracts:
 //   - files land FLAT under cacheDir with their BASENAME (subfolder paths in
 //     the repo are collapsed) — that is what Plan B's cache-scan/router

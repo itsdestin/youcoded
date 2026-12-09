@@ -1,6 +1,6 @@
 // Extension-based "does this path's comments live inside the file itself"
 // decision — split out of doc-comments-dispatch.ts (T3 follow-up, design
-// docs/active/specs/2026-09-26-doc-comments-build-design.md §1.5's new
+// docs/archive/specs/2026-09-26-doc-comments-build-design.md §1.5's new
 // per-document watcher) so `doc-comments-store.ts` can reuse the EXACT same
 // function `doc-comments-dispatch.ts`'s LIST/ADD/etc. already use, without
 // doc-comments-store.ts importing doc-comments-dispatch.ts — that would be a

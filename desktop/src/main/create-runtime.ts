@@ -160,7 +160,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   const liveNameForTitleCheck = (desktopId: string): string | undefined =>
     sessionState.provisionalResumeTitles.forTitleCheck(desktopId, sessionManager.getSession(desktopId)?.name);
 
-  // --- Native runtime stack (Phase 1 Plan A, Task 9) ---
+  // --- Native runtime stack ---
   // NativeHome is the single writer for ~/.youcoded/; SecretsStore keeps API
   // keys in Electron's safeStorage-encrypted userData (NOT in the syncable home
   // dir). ProviderRegistry.init() seeds the built-in providers under the file
@@ -237,7 +237,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     // "Check for new models" also asks the ChatGPT plan for its current list.
     ...(chatgptForUi ? { refreshChatgpt: () => chatgptForUi.refreshModels() } : {}),
   });
-  // WebSearch stack (Phase 2 Plan B): keys live in SecretsStore, the ref map in
+  // WebSearch stack: keys live in SecretsStore, the ref map in
   // ~/.youcoded/search-providers.json (via NativeHome). SearchChain caches the
   // patchable backend chain under userData — the SAME cache-dir convention as
   // ModelCatalog/CuratedCatalog (both take userDataDir). The
@@ -276,7 +276,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
   // line — the normal case for almost every install.
   const mcpRegistry = new McpRegistry(nativeHome, secretsStore);
   const mcpManager = new McpManager({ registry: mcpRegistry, connectionFactory: createConnection });
-  // Task 4 (plan 1c) — the real per-cwd specialist catalog: reads personal
+  // Task 4 — the real per-cwd specialist catalog: reads personal
   // (~/.youcoded/specialists/), Claude-Code user-level (~/.claude/agents/),
   // and each project's own .claude/agents/, merged with the four built-ins.
   // ONE instance for the app's whole life, shared by every project folder —
@@ -301,7 +301,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
     // Pass the per-turn opts (e.g. serialToolCalls for small local models) straight through.
     (binding, opts) => providerRegistry.languageModel(binding, opts),
     // Context-window sizing AND the engine's real parallel-slot count, from
-    // ONE closure. Fix pass 2 (Task 13): the first fix threaded contextLength
+    // ONE closure. Fix pass 2: the first fix threaded contextLength
     // and totalSlots through two SEPARATE closures that shared one /props
     // reading via a module-scoped `lastLocalSlotReading` variable — correct
     // only if native-session-host.ts always awaited them back-to-back for the
@@ -331,7 +331,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       if (p?.type === 'openai-compatible' && p.baseUrl) return { contextLength, totalSlots: null, maxOutputTokens, onThisComputer: isLocalEndpoint(p.baseUrl) };
       return { contextLength, totalSlots: null, maxOutputTokens };
     },
-    // Provider TYPE resolver (Task 5): the host picks a CapabilityProfile from
+    // Provider TYPE resolver: the host picks a CapabilityProfile from
     // this. Unknown provider → null, so the host falls back to a cloud-safe
     // default. ProviderType and ProfileProviderType are the same union today.
     async (binding) => {
@@ -395,7 +395,7 @@ export function createRuntime(deps: CreateRuntimeDeps): NativeRuntime {
       const hit = models.find((m) => m.providerId === binding.providerId && m.id === binding.modelId);
       return hit?.supportsVision ?? null;
     },
-    // Price resolver (Task 11, spec §5): reads the SAME catalog the model
+    // Price resolver: reads the SAME catalog the model
     // picker shows, so the price the user sees when choosing a model is the
     // price the session-cost chip charges. Short-circuits local-engine before
     // touching the catalog — a model running on this machine costs nothing to

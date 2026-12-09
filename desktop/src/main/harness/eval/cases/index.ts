@@ -13,7 +13,7 @@ import type { EvalCase } from '../case-types';
 // unrepresentable.
 const ALL: EvalCase[] = [
   HARNESS_BATTERY,
-  // The four CLAUDE.md-guidance cases (test-engine/eval-plans/claude-md-guidance.json).
+  // The four CLAUDE.md-guidance cases (config-investigation, options-proposal, port-bump, code-explanation; the eval-plan file that once listed them was deleted 2026-12-09).
   CONFIG_INVESTIGATION,
   OPTIONS_PROPOSAL,
   PORT_BUMP,

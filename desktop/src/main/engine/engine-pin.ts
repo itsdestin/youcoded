@@ -1,4 +1,4 @@
-// The ONE place the llama.cpp engine version is pinned (spec §3.1). Bumping
+// The ONE place the llama.cpp engine version is pinned. Bumping
 // ENGINE_VERSION is a PR that MUST re-run the test-engine/ probes and re-verify
 // docs/engine-dependencies.md — the same discipline as a Claude Code bump.
 // Regenerate the tables: node scripts/generate-engine-pin.mjs <tag> --binary <path>

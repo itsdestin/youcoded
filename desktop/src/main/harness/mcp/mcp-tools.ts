@@ -1,6 +1,6 @@
 // MCP tool adapter (spec: native MCP phase 1, Task 5). Turns the tools a
-// ReadyServer (Task 4) hands back into ordinary NativeTools — the driver
-// (Task 9), permission UI, and ToolCard renderer never know a tool came from
+// ReadyServer hands back into ordinary NativeTools — the driver
+//, permission UI, and ToolCard renderer never know a tool came from
 // an MCP server rather than being built into the app. Task 6 attaches the
 // result to a session within estimateToolSchemaTokens' budget.
 import { z } from 'zod';

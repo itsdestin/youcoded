@@ -1,5 +1,5 @@
 // The SHARED working rules every native session gets, regardless of preset
-// (spec: docs/active/investigations/2026-09-04-native-prompt-vs-competitors.md,
+// (spec: docs/archive/investigations/2026-09-04-native-prompt-vs-competitors.md,
 // Destin's workbench draft 2026-09-04). Sits AFTER the preset body and the
 // project instructions in prompt-assembly.ts, so a project's own rules are read
 // before these and the preset personality comes first.

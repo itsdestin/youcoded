@@ -34,7 +34,7 @@ import type { SpaceSyncEvent } from '../sync-spaces/types';
 
 const ACTIVITY_DEBOUNCE_MS = 5_000;
 const RECONCILE_INTERVAL_MS = 30 * 60_000; // slow tick; the startup scan is the load-bearing one
-// Bug 2 Part 2 (Plan 2b): session-exit fires BEFORE the PTY worker actually dies,
+// Bug 2 Part 2: session-exit fires BEFORE the PTY worker actually dies,
 // so CC may still be flushing its final turn to the local transcript. Before the
 // targeted materialize copies a peer's version over the local file, wait for the
 // local file to stop growing — two equal-size stats this far apart = CC done.
@@ -106,7 +106,7 @@ let nativeHomeRootOpt: string | undefined;
 let device = '';
 let unsubscribe: (() => void) | null = null;
 let reconcileTimer: NodeJS.Timeout | null = null;
-// Fix: the slug repair (spec §6) must not race the sweeps — see the WHY at the
+// Fix: the slug repair must not race the sweeps — see the WHY at the
 // pauseSweeps export. While paused, any trigger (startup kick, the 30-min tick,
 // a Personal 'synced' event) records a pending request instead of running.
 // pauseDepth is a COUNTER, not a flag (review fix, MINOR): a second pauser
@@ -722,7 +722,7 @@ async function materializeSweepBody(): Promise<void> {
     const src = containedTranscriptPath(s.root(), rec.transcriptRef);
     if (!src) { console.warn('[conversations] refused transcriptRef escaping space root', rec.id); continue; }
     // Review fix 1: NEVER materialize over a LIVE session's transcript.
-    // For CLAUDE, without leases (Plan 2b) a same-conversation-on-two-devices
+    // For CLAUDE, without leases a same-conversation-on-two-devices
     // pull would replace the JSONL Claude Code is actively appending to —
     // Windows EPERM containment is unreliable (libuv opens with
     // FILE_SHARE_DELETE), and on POSIX the rename always succeeds: CC keeps
@@ -759,7 +759,7 @@ async function materializeSweepBody(): Promise<void> {
   }
 }
 
-// Bug 2 Part 2 (Plan 2b Task 7): called from the session-exit IPC handler when a
+// Bug 2 Part 2: called from the session-exit IPC handler when a
 // CLAUDE session ends. Releases the per-session materialize guard `sessions` sets
 // (so the record stops being skipped by materializeSweep) AND applies any peer
 // version immediately — no app restart needed, which was the Bug-2 symptom. The
@@ -952,7 +952,7 @@ export async function importConfirmedHandoff(context: TransferContext, pinActive
   });
 }
 
-// Holder-side takeover step 4-5 (Plan 2b Task 8): after the holder interrupts,
+// Holder-side takeover step 4-5: after the holder interrupts,
 // wait for CC to finish flushing the interrupted turn, then push the local
 // transcript into the space so the REQUESTER pulls the FINAL turn. mirrorIn
 // (local->space) is grow-only and never touches CC's open local file, so pushing

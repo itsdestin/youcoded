@@ -1,5 +1,5 @@
-// Shared contracts for the native tool framework (spec §2.3). Every native tool
-// implements NativeTool<A>; the driver (Task 9) owns validation + permission
+// Shared contracts for the native tool framework. Every native tool
+// implements NativeTool<A>; the driver owns validation + permission
 // gating, and defineTool() (registry.ts) wraps execute with truncation + errors.
 import type { z } from 'zod';
 import type { StructuredPatchHunk, SpecialistRunView } from '../../../shared/types';
@@ -26,19 +26,19 @@ export interface SpecialistSpawnOpts {
   prompt: string;
   workDir: string;
   parentToolCallId: string;
-  // Task 1 (plan 1b) — the reservation this spawn is spending. spawnSpecialist
+  // Task 1 — the reservation this spawn is spending. spawnSpecialist
   // binds it to the real childId once createChild mints one (see
   // NativeSessionHost.bindReservation); the tool is what releases it, in its
   // own `finally`, once the spawn settles either way.
   token: SpecialistReservation;
-  // Task 4 (plan 1b) — the Task tool's own per-call `description` argument
+  // Task 4 — the Task tool's own per-call `description` argument
   // (a short label, e.g. "Find the auth bug"), threaded through so the ledger
   // record's `description` is the parent's real brief rather than the
   // specialist's static registered blurb — which is all spawnSpecialist could
   // fall back to before this field existed, and is useless in a background
   // completion's preamble ("the task you delegated (\"...\")").
   description: string;
-  // Task 5 (plan 1c) — the model this run actually launched on, computed by
+  // Task 5 — the model this run actually launched on, computed by
   // tools/task.ts from the SAME resolution that produced `binding` above
   // (absent here means "no binding was wired at all" — a bare test
   // construction, never a real session; see task.ts's own WHY). Threaded
@@ -47,7 +47,7 @@ export interface SpecialistSpawnOpts {
   model?: SpecialistRunView['model'];
 }
 
-/** Task 1 (plan 1b) — the receipt reserveSpecialist() hands back. Opaque to the
+/** Task 1 — the receipt reserveSpecialist() hands back. Opaque to the
  *  tool beyond passing it to spawn() and release(): `childId` starts unset and
  *  is filled in by bindReservation() once the child exists, so a reservation
  *  that never reaches spawn (an early refusal) still releases cleanly. */
@@ -96,7 +96,7 @@ export type SpecialistResumeOutcome =
   | { status: 'definition-changed'; agentType: string };
 
 // Runtime services injected into tools that need process-level collaborators
-// (spec §3.2). WebSearch reads services.search — the chain-walking SearchService.
+//. WebSearch reads services.search — the chain-walking SearchService.
 // Structural (not the concrete class) so tests inject fakes and the tool never
 // imports the service implementation.
 export interface ToolServices {
@@ -119,7 +119,7 @@ export interface ToolServices {
    *  be attached (e.g. a specialist child); present whenever profile.canDelegate
    *  gates the tool on (harness-session.ts's syncTaskTool). */
   specialists?: {
-    /** Task 1 (plan 1b) — reserve one of this parent's concurrent-specialist
+    /** Task 1 — reserve one of this parent's concurrent-specialist
      *  slots (the parent's resolved CapabilityProfile.maxConcurrentSpecialists
      *  ceiling, per-parent — see the Task 13 paragraph below; NOT the flat
      *  HOSTED_MAX_CONCURRENT_SPECIALISTS constant, which only the cloud/hosted
@@ -244,7 +244,7 @@ export interface ToolContext {
    *  automatic tier should match and supplies the binding only for an explicit
    *  `model: "parent"` request. The real driver always wires it. */
   binding?: ModelBinding;
-  /** The Task-tool call's own toolCallId (Task 6/7), when the driver knows
+  /** The Task-tool call's own toolCallId, when the driver knows
    *  one — used as createChild's parentToolCallId so the host can later stamp
    *  the child's display events with the launch card they belong under.
    *  Absent for every non-driver test construction (harness-tools-core.test.ts
@@ -252,7 +252,7 @@ export interface ToolContext {
   toolCallId?: string;
   /** read-before-edit registry: canonical path → content fingerprint
    *  (tools/file-fingerprint.ts) at last Read/Write/Edit. Was an mtime until
-   *  2026-09-16 — see that file for why bytes, not clocks. RESETS on resume (spec §2.5). */
+   *  2026-09-16 — see that file for why bytes, not clocks. RESETS on resume. */
   readRegistry: Map<string, string>;
   /** G-11 (2026-08-26 tools investigation) — re-read dedupe. Key is
    *  `${canonical}|${offset}|${limit}`; a second Read of the SAME slice with an
@@ -375,7 +375,7 @@ export interface NativeTool<A = any> {
   name: string;
   description: string;
   /** Compact one-line description used for SIMPLIFIED tool presentation on small
-   *  local models (spec §4.2). When the resolved profile is 'simplified',
+   *  local models. When the resolved profile is 'simplified',
    *  buildAiTools() hands the model this instead of the full `description` to keep
    *  the tool schema small enough for a weak model to follow. Tools without one
    *  fall back to `description`. */

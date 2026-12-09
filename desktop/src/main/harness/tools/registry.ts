@@ -1,4 +1,4 @@
-// defineTool(): the ONE pipeline every tool runs through (spec §2.3) —
+// defineTool(): the ONE pipeline every tool runs through —
 // validation and permission gating happen in the DRIVER (it owns pause/resume);
 // this wrapper owns execution + uniform truncation + actionable errors.
 import { truncateOutput, composeNotice, type TruncateOpts } from './truncate';
@@ -70,7 +70,7 @@ export function defineTool<A>(
       );
       return { ...raw, text: framed + notice };
     } catch (err: any) {
-      // Abort is only surfaced here when the tool THREW — the driver (Task 9)
+      // Abort is only surfaced here when the tool THREW — the driver
       // owns interrupt semantics (it aborts the signal and stops the turn);
       // this branch just labels an in-flight throw as a cancellation, not a bug.
       if (ctx.signal.aborted) return { text: 'Canceled: the user interrupted this operation.', isError: true };
