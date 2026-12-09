@@ -300,6 +300,22 @@ describe('gitSnapshot — precomputed and async', () => {
   });
 });
 
+describe('gitSnapshot — repository with no commits yet', () => {
+  // WHY: a fresh `git init` used to be reported to the model as "not a repository".
+  it('names the branch for a fresh repo, in both readers', async () => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-git-empty-'));
+    try {
+      execFileSync('git', ['-C', repo, 'init', '-q', '-b', 'main']);
+      fs.writeFileSync(path.join(repo, 'a.txt'), 'x');
+      const line = await gitSnapshotAsync(repo);
+      expect(line).toBe('Git branch: main (1 uncommitted change(s))');
+      expect(assembleSystemPrompt({ presetBody: PRESET, cwd: repo, appVersion: '1' })).toContain(line);
+    } finally {
+      fs.rmSync(repo, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('CODER_DEFAULT_BODY', () => {
   it('is a non-empty original coder-shaped body', () => {
     expect(CODER_DEFAULT_BODY.length).toBeGreaterThan(100);
