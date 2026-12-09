@@ -355,6 +355,17 @@ describe('save', () => {
     expect(sendToWindows).toHaveBeenCalledWith(IPC.ARTIFACTS_CHANGED, { projectRoot: root, artifactId: 'doc.md', kind: 'edit', by: 'user' });
   });
 
+  it('keeps the original file permissions (executable bit, private mode) when saving', async () => {
+    const f = path.join(root, 'run.sh');
+    fs.writeFileSync(f, 'old');
+    fs.chmodSync(f, 0o755);
+    expect((await save({ artifactId: 'run.sh', content: 'new' })).ok).toBe(true);
+    expect(fs.statSync(f).mode & 0o777).toBe(0o755);
+    fs.chmodSync(f, 0o600);
+    await save({ artifactId: 'run.sh', content: 'newer' });
+    expect(fs.statSync(f).mode & 0o777).toBe(0o600);
+  });
+
   it('returns the authorizer refusal untouched and writes nothing', async () => {
     fs.writeFileSync(path.join(root, 'doc.md'), 'old');
     m.authorizeArtifactWrite.mockResolvedValueOnce({ ok: false, error: 'conflict' });

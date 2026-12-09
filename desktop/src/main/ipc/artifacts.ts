@@ -414,7 +414,11 @@ export const artifactsChannels: MainChannelDef[] = [
       await sweepStaleTmp(path.dirname(realPath), path.basename(realPath));
       const tmpPath = `${realPath}.${process.pid}.${Date.now()}.tmp`;
       try {
+        // WHY: a fresh temp file gets default permissions, so without this a saved script lost its
+        // executable bit and a private (0600) file became world-readable. Copy the original's mode first.
+        const origMode = await fs.promises.stat(realPath).then((s) => s.mode & 0o7777).catch(() => null); // benign: no original file yet, keep default mode
         await fs.promises.writeFile(tmpPath, newContent, 'utf8');
+        if (origMode !== null) await fs.promises.chmod(tmpPath, origMode);
         await fs.promises.rename(tmpPath, realPath);
       } catch (e) {
         try { await fs.promises.unlink(tmpPath); } catch { /* already gone */ }
