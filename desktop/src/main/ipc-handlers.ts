@@ -13,7 +13,7 @@ import https from 'https';
 import { execFile } from 'child_process';
 import { SessionManager } from './session-manager';
 import { wireDocCommentsSessionLifecycle } from './doc-comments/session-lifecycle';
-import { shouldReconcileNativePage, snapshotResumeBoundary } from './transcript-page-source';
+import { shouldReconcileNativePage, snapshotResumeBoundary, chooseTranscriptPath } from './transcript-page-source';
 import { SAFE_ID_RE } from './session-browser';
 import { HookRelay } from './hook-relay';
 import { IPC, type TranscriptEvent, type TranscriptPageRequest, type TranscriptPageResult, type HookEvent, type SpecialistsEvent, type ShellEvent } from '../shared/types';
@@ -2108,7 +2108,11 @@ export function registerIpcHandlers(
         const payloadCwd = typeof event.payload?.cwd === 'string' ? event.payload.cwd : undefined;
         const ccCwd = payloadCwd || sessionInfo.cwd;
         const ccTranscriptPath = typeof event.payload?.transcript_path === 'string' ? event.payload.transcript_path : undefined;
-        transcriptWatcher.startWatching(desktopId, claudeId, ccCwd, ccTranscriptPath);
+        // WHY: paths only (no chat text). Lets a wrong-file watch (resume in another folder) be seen in desktop.log.
+        if (hookEventName === 'SessionStart') log('INFO', 'TranscriptWatch', 'session start reported transcript path', { desktopId, claudeId, source, ccCwd, ccTranscriptPath });
+        // WHY: see chooseTranscriptPath (resume in a folder other than the chat's own). Only a RESUME has a file it was started on.
+        const startedOn = source === 'resume' ? pageSources.get(desktopId)?.jsonlPath : undefined;
+        transcriptWatcher.startWatching(desktopId, claudeId, ccCwd, chooseTranscriptPath(ccTranscriptPath, startedOn));
         // Take the AUTHORITATIVE path for paged history from the watcher we
         // just started, so scroll-back keeps working after this session's
         // process exits (session-exit stops the watcher; the conversation stays

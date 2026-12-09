@@ -74,6 +74,17 @@ export function snapshotResumeBoundary(cwd: string, claudeSessionId: string): { 
   } catch { return null; }
 }
 
+/** Which transcript file to tail once Claude Code's SessionStart hook has reported its own path.
+ * WHY: a chat resumed in a different folder than the one it was written in (the project does not exist on this device, so the session falls back to
+ * the home folder) is reported by Claude Code under the HOME folder's name, yet Claude Code keeps appending to the file it found at resume (the one we
+ * started the session on). Tailing the reported, never-created file showed no reply and left the thinking indicator on for ever. So: a reported file
+ * that exists wins; otherwise the file the session was started on (when it exists); otherwise the reported path (a brand-new session creates it). */
+export function chooseTranscriptPath(reported: string | undefined, startedOn: string | null | undefined): string | undefined {
+  if (reported && fs.existsSync(reported)) return reported;
+  if (startedOn && fs.existsSync(startedOn)) return startedOn;
+  return reported;
+}
+
 export class TranscriptPageSources {
   private readonly bySession = new Map<string, RememberedPageSource>();
 
