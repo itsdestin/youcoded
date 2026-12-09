@@ -2310,8 +2310,17 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       // read a Claude Code session's totals; the In:/Out:/Cached: chips do.
       // Widening the set cannot disturb the mint branch, which additionally
       // requires abnormalStop.
-      const alreadyCounted = session.seenUuids.has(action.uuid);
-      seenUuids = alreadyCounted ? seenUuids : markSeen(session, action.uuid);
+      // WHY: a Claude Code line holding the reply text AND the end-of-turn stop
+      // reason emits assistant-text and turn-complete with the SAME uuid. The
+      // text event already marks that uuid seen, so checking the bare uuid made
+      // this event look like a replay and dropped the turn's tokens. Counting
+      // gets its own key so only a real second delivery of turn-complete skips.
+      const usageKey = `usage:${action.uuid}`;
+      const alreadyCounted = session.seenUuids.has(usageKey);
+      if (!alreadyCounted) {
+        markSeen(session, action.uuid);
+        seenUuids = markSeen(session, usageKey);
+      }
       if (targetTurnId) {
         const turn = assistantTurns.get(targetTurnId);
         if (turn) {
