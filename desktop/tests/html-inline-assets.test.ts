@@ -46,6 +46,12 @@ describe('inlineLocalAssets', () => {
     expect(out).toContain('/abs/only.js');              // absolute untouched
   });
 
+  it('escapes a closing script tag inside an inlined script', async () => {
+    readBinary.mockResolvedValue({ ok: true, base64: b64("document.write('<script src=x></script>')") });
+    const out = await inlineLocalAssets('<html><head><script src="g.js"></script></head><body></body></html>', '/p/index.html');
+    expect(out.match(/<\/script>/gi)?.length).toBe(1);
+  });
+
   it('turns relative images into data URIs', async () => {
     readBinary.mockResolvedValue({ ok: true, base64: btoa('PNG!') });
     const out = await inlineLocalAssets('<img src="pic.png">', '/p/index.html');

@@ -109,7 +109,9 @@ export async function inlineLocalAssets(html: string, htmlAbsPath: string): Prom
       jobs.push(fetchBytes(resolveRelativeRef(htmlAbsPath, ref)).then((bytes) => {
         if (!bytes) return;
         script.removeAttribute('src');
-        script.textContent = decodeText(bytes);
+        // WHY: script text is serialized raw; a literal "</script" inside the JS would end
+        // the inline script early. "<\/script" means the same thing inside JS strings/regexes.
+        script.textContent = decodeText(bytes).replace(/<\/(script)/gi, '<\\/$1');
       }));
     }
     // <img src> / <source src|srcset(single)> / <link rel=icon> → data: URIs
