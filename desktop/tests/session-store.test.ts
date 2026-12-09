@@ -401,6 +401,9 @@ describe('SessionStore', () => {
     append.mockRestore();
     expect((store as any).references.has('s-1')).toBe(false);
     expect((store as any).failed.has('s-1')).toBe(false);
+    // The destroyed session's unsaved part must not linger and break quit-time flushAll.
+    expect((store as any).open.has('s-1')).toBe(false);
+    await expect(store.flushAll()).resolves.toBeUndefined();
   });
 
   it('dispose flushes the in-flight part and clears the open buffer', async () => {

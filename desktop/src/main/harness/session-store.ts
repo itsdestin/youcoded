@@ -368,6 +368,11 @@ export class SessionStore {
       // and failure flags have no remaining reader. Resume hydrates from disk.
       this.references.delete(sessionId);
       this.failed.delete(sessionId);
+      // WHY: flush() puts a part back after a failed write so a later flush can
+      // retry. A destroyed session has no later flush, so a failed final write
+      // must not leave its part in the map (it would make quit-time flushAll
+      // throw and skip other sessions' parts).
+      this.open.delete(sessionId);
     }
   }
 
