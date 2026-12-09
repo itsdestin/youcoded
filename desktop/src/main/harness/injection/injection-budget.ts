@@ -95,8 +95,17 @@ interface Section { heading: string; body: string[] }
 function parseSections(text: string): { preamble: string[]; sections: Section[] } {
   const preamble: string[] = [];
   const sections: Section[] = [];
+  // WHY: a '# comment' inside a ``` code block (shell, Python, YAML) is not a
+  // heading. Tracking fences keeps such blocks whole inside their section instead
+  // of splitting them into fake sections with unbalanced fences.
+  let fence: string | null = null;
   for (const line of text.split('\n')) {
-    if (HEADING_LINE.test(line)) sections.push({ heading: line, body: [] });
+    const marker = /^\s*(```|~~~)/.exec(line)?.[1];
+    if (marker) {
+      if (fence === null) fence = marker;
+      else if (fence === marker) fence = null;
+    }
+    if (fence === null && !marker && HEADING_LINE.test(line)) sections.push({ heading: line, body: [] });
     else if (sections.length === 0) preamble.push(line);
     else sections[sections.length - 1].body.push(line);
   }
