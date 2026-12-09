@@ -2011,13 +2011,15 @@ export class HarnessSession extends EventEmitter {
     const replacement = [markAppGenerated({ role: 'user', content: `[Earlier conversation summary]\n${summary}` } as ModelMessage), ...keep];
     const estimateBefore = this.rewriteBaseline();
     const contextUsedBefore = this._contextUsedTokens;
+    // WHY: claim every billed summary request so far (retries and earlier failed summaries too), not just this one.
+    const summaryUsage = this.takeSummaryUsage();
     const committed = await this.commitSummaryCandidate({
       summary, autoCompaction: true, retainedFromUuid: this.retainedTurnStart(cut),
       contextUsedAfter: this.previewReprojectedContext(estimateBefore, replacement),
       ...(contextUsedBefore === null ? {} : { contextUsedBefore }),
-      ...(generated.usage ? { usage: this.priceSummaryUsage(generated.usage) } : {}),
+      ...(summaryUsage ? { usage: this.priceSummaryUsage(summaryUsage) } : {}),
     }, cut, sourceRevision);
-    if (!committed) { this.failedCompactionRevision = this.capture.revision; return false; }
+    if (!committed) { this.restoreSummaryUsage(summaryUsage); this.failedCompactionRevision = this.capture.revision; return false; }
     // Every bail-out above returns before the first history mutation.
     // WHY servedSkills too: a skill body in the retired span is now only in
     // the summary, so the repeat guard must not call it "already loaded".
@@ -2086,6 +2088,24 @@ export class HarnessSession extends EventEmitter {
       maxTokens: this.maxOutputTokens, estimatedInput: used }) };
   }
 
+  /** WHY: summary requests are billed even when their answer is thrown away (junk, retried, or
+   *  too big to fit). Their usage waits here until a summary is actually committed, and then
+   *  rides that compact-summary event, the only place a summary's spend is reported. */
+  private unreportedSummaryUsage: StepUsage | null = null;
+  private addSummaryUsage(u: StepUsage | undefined): void {
+    if (!u) return;
+    const p = this.unreportedSummaryUsage;
+    this.unreportedSummaryUsage = p ? {
+      inputTokens: p.inputTokens + u.inputTokens, outputTokens: p.outputTokens + u.outputTokens,
+      cacheReadTokens: p.cacheReadTokens + u.cacheReadTokens, cacheCreationTokens: p.cacheCreationTokens + u.cacheCreationTokens,
+    } : { ...u };
+  }
+  private takeSummaryUsage(): StepUsage | undefined {
+    const u = this.unreportedSummaryUsage; this.unreportedSummaryUsage = null; return u ?? undefined;
+  }
+  /** A commit that fell through must not lose the bill it claimed. */
+  private restoreSummaryUsage(u: StepUsage | undefined): void { this.addSummaryUsage(u); }
+
   /** Ask for a summary; a junk answer (empty, tool-call markup, implausibly short — isJunkSummary) is
    *  asked for ONCE more with a plain-prose reminder. Returns '' when both are junk, so the caller
    *  keeps history untouched (fault 2). A thrown request counts as junk. */
@@ -2101,6 +2121,7 @@ export class HarnessSession extends EventEmitter {
       if (this.interrupted || this.abort?.signal.aborted || this.summaryInputCannotFit) break;   // retrying cannot help these
       let generated: { text: string; usage?: StepUsage; threw?: boolean } = { text: '' };
       try { generated = await this.generateSummary(model, span, aiTools, focus, attempt > 0); threw = generated.threw === true; } catch { threw = true; }
+      this.addSummaryUsage(generated.usage);   // WHY: bill is owed even if this answer is junk
       if (!isJunkSummary(generated.text, spanChars)) return generated;
     }
     return { text: '', threw };
@@ -2384,13 +2405,14 @@ export class HarnessSession extends EventEmitter {
       // images this summary just removed.
       const estimateBeforeSummary = this.rewriteBaseline();
       const replacement = [markAppGenerated({ role: 'user', content: `[Earlier conversation summary]\n${summary}` } as ModelMessage), ...keep];
+      const summaryUsage = this.takeSummaryUsage();   // WHY: same as maybeCompact
       const committed = await this.commitSummaryCandidate({
         summary, retainedFromUuid: this.retainedTurnStart(cut),
         contextUsedAfter: this.previewReprojectedContext(estimateBeforeSummary, replacement),
         ...(contextUsedBefore === null ? {} : { contextUsedBefore }),
-        ...(generated.usage ? { usage: this.priceSummaryUsage(generated.usage) } : {}),
+        ...(summaryUsage ? { usage: this.priceSummaryUsage(summaryUsage) } : {}),
       }, cut, sourceRevision);
-      if (!committed) return { ok: false, reason: 'summary-failed' };
+      if (!committed) { this.restoreSummaryUsage(summaryUsage); return { ok: false, reason: 'summary-failed' }; }
       this.shownImages.clear();
       this.servedReads.clear(); this.servedSkills.clear(); // same reason as maybeCompact
       this.history = replacement;
