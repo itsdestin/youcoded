@@ -347,8 +347,19 @@ export async function gitDiscard(projectRoot: string, relPath: string): Promise<
     // Staged-new (or unborn HEAD): there is no committed copy to restore, and
     // `checkout HEAD` would fail with a pathspec error. Unstage with
     // rm --cached (works before the first commit too), then trash.
+    // WHY: a staged rename shows only under its new path. The path-limited status
+    // above can't pair it with the old file (the old path is outside the filter),
+    // so look at the whole repo to find the old path and bring that file back too.
+    const full = await execGit(loc.repoRoot, ['status', '--porcelain=v2', '-z', '--untracked-files=no']);
+    const origPath = full.code === 0
+      ? parsePorcelainV2(full.stdout).files.find((f) => f.path === loc.rel)?.origPath
+      : undefined;
     const rm = await execGit(loc.repoRoot, ['rm', '--cached', '--force', '--', loc.rel]);
     if (rm.code !== 0) return { ok: false, error: errText(rm) };
+    if (origPath) {
+      const back = await execGit(loc.repoRoot, ['checkout', 'HEAD', '--', origPath]);
+      if (back.code !== 0) return { ok: false, error: errText(back) };
+    }
     return trash();
   }
   // Tracked with a HEAD copy: restore BOTH index and worktree copy to HEAD.

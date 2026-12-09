@@ -254,6 +254,14 @@ describe.skipIf(!hasGit())('git-service (integration, real git)', () => {
     expect(sh(root, ['status', '--porcelain']).trim()).toBe('?? staged-new.txt');
   });
 
+  it('discard of a staged rename restores the old file and trashes the new one', async () => {
+    sh(root, ['mv', 'a.txt', 'moved.txt']);
+    expect((await gitDiscard(root, 'moved.txt')).ok).toBe(true);
+    expect(shell.trashItem).toHaveBeenCalledWith(path.join(root, 'moved.txt'));
+    expect(await fs.promises.readFile(path.join(root, 'a.txt'), 'utf8')).toBe('one\ntwo\n');
+    expect(sh(root, ['status', '--porcelain']).trim()).toBe('?? moved.txt');
+  });
+
   it('fileStatus sees an untracked file inside an untracked directory', async () => {
     await fs.promises.mkdir(path.join(root, 'newdir'));
     await fs.promises.writeFile(path.join(root, 'newdir', 'inner.txt'), 'a\nb\n');
@@ -569,7 +577,7 @@ describe('file names Git has to quote', () => {
       const raw = await execGit(root, ['status', '--porcelain=v2', '-z', '--branch']);
       expect(raw.stdout.endsWith('\0')).toBe(true);
       expect(parsePorcelainV2(raw.stdout).files).toEqual([
-        { path: dest, kind: 'renamed', staged: true, unstaged: false, untracked: false },
+        { path: dest, kind: 'renamed', staged: true, unstaged: false, untracked: false, origPath: name },
       ]);
       const num = await execGit(root, ['diff', '--cached', '--numstat', '-z']);
       expect([...parseNumstat(num.stdout)]).toEqual([[dest, { added: 0, removed: 0, binary: false }]]);
