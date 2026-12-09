@@ -156,3 +156,38 @@ describe('SkillConfigStore theme favorites', () => {
     expect(favs).not.toContain('light');
   });
 });
+
+// A failed read or a corrupt file must never destroy the user's saved config.
+describe('SkillConfigStore load failures', () => {
+  const configPath = () => path.join(tmpHome, '.claude', 'youcoded-skills.json');
+  const mine = { version: 2, favorites: ['mine'], chips: [], overrides: {}, privateSkills: [], packages: {}, themeFavorites: ['light'], themeFavoritesOffered: ['youcoded', 'youcoded-night', 'light', 'dark', 'midnight', 'creme'] };
+
+  it('a transient read error leaves the real file untouched', async () => {
+    fs.mkdirSync(path.dirname(configPath()), { recursive: true });
+    fs.writeFileSync(configPath(), JSON.stringify(mine));
+    const realRead = fs.readFileSync;
+    const spy = vi.spyOn(fs, 'readFileSync').mockImplementation(((p: any, ...a: any[]) => {
+      if (String(p) === configPath()) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+      return (realRead as any)(p, ...a);
+    }) as any);
+    const { SkillConfigStore } = await import('../src/main/skill-config-store');
+    const store = new SkillConfigStore();
+    store.setFavorite('x', true);
+    spy.mockRestore();
+    expect(JSON.parse(fs.readFileSync(configPath(), 'utf8'))).toEqual(mine);
+    expect(store.getFavorites()).toEqual(['mine']); // retried and recovered
+  });
+
+  it('keeps every backup of a corrupt file under its own name', async () => {
+    fs.mkdirSync(path.dirname(configPath()), { recursive: true });
+    const { SkillConfigStore } = await import('../src/main/skill-config-store');
+    fs.writeFileSync(configPath(), '{broken one');
+    new SkillConfigStore().load();
+    await new Promise(r => setTimeout(r, 5));
+    fs.writeFileSync(configPath(), '{broken two');
+    new SkillConfigStore().load();
+    const baks = fs.readdirSync(path.dirname(configPath())).filter(f => f.endsWith('.bak'));
+    expect(baks.length).toBe(2);
+    expect(baks.map(f => fs.readFileSync(path.join(path.dirname(configPath()), f), 'utf8')).sort()).toEqual(['{broken one', '{broken two']);
+  });
+});
