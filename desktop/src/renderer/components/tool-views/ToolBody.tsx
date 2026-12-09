@@ -153,9 +153,11 @@ function ToolFilePreview({ fp, sessionId, chips }: { fp: string; sessionId?: str
   // when ITS session's file list changes, not when any session writes a file.
   const sessionArts = useArtifactSelectorOptional((s) => s.sessionArtifacts?.[sessionId ?? '']);
   const artifactDispatch = useArtifactDispatchOptional();
+  // WHY: the session folder lets the matcher reject same-named files elsewhere.
+  const cwd = useArtifactSelectorOptional((s) => (sessionId ? s.sessionCwd?.[sessionId] : undefined));
   const artifact = useMemo(
-    () => matchSessionArtifact(sessionArts ?? [], fp),
-    [sessionArts, fp],
+    () => matchSessionArtifact(sessionArts ?? [], fp, cwd),
+    [sessionArts, fp, cwd],
   );
 
   if (!artifact) {
