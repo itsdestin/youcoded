@@ -3,6 +3,7 @@
 // (the WebSearchView + collapsed header read input.query / a text response).
 import { z } from 'zod';
 import { defineTool } from './registry';
+import { sliceHead } from './truncate';
 import { SearchUnavailableError } from '../search/search-service';
 
 const inputSchema = z.object({ query: z.string().min(1).describe('The search query') }).strict(); // .strict(): an unknown parameter is an error the model can fix, never silently dropped (ledger D-2)
@@ -42,7 +43,7 @@ export const WebSearchTool = defineTool<z.infer<typeof inputSchema>>({
       // the same type-support table three times. Deep results are the point; 25k of
       // one page is not.
       const SNIPPET_CHARS = 500;
-      const trim = (s: string) => (s.length > SNIPPET_CHARS ? `${s.slice(0, SNIPPET_CHARS)}…` : s);
+      const trim = (s: string) => (s.length > SNIPPET_CHARS ? `${sliceHead(s, SNIPPET_CHARS)}…` : s);
       // Dedup by normalized URL — backends routinely return the same page twice
       // under a trailing-slash or scheme variant. Only the scheme+host are
       // lowercased; hostnames are case-insensitive but paths often aren't
