@@ -33,6 +33,11 @@ function Done({ children }: { children: React.ReactNode }) {
 }
 
 // ── A. Publish popup: three steps ───────────────────────────────────────────
+// The two line drawings the Add a page rows use, shared by every large nav row of this file.
+const ADD_PATHS = {
+  link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
+  store: 'M4 9l1-5h14l1 5M4 9v10h16V9M4 9h16',
+};
 export type PublishR2State = 'summary' | 'who' | 'done-public' | 'done-private';
 type Who = 'public' | 'private';
 
@@ -99,42 +104,64 @@ export function PublishPopupR2({ state, onClose, screen }: { state: PublishR2Sta
   );
 }
 
-// ── B. Sharing in Page settings: one fold-out row, three states ─────────────
+// ── B. Sharing in Page settings: one large row, and a page of large rows behind it ──
 export type SettingsR2Mode = 'none' | 'link' | 'public';
 
-export function SettingsSharingR2({ mode, open }: { mode: SettingsR2Mode; open: boolean }) {
+const G_LINK = ADD_PATHS.link;
+const G_STORE = ADD_PATHS.store;
+const G_SAVE = 'M12 4v12M7 11l5 5 5-5M5 20h14';
+const G_PUBLISH = 'M12 16V4M7 9l5-5 5 5M5 20h14';
+
+/** The one row in Page settings (Destin round 4: "i think we can base this more on the other sharing/add page menus"): the SAME large
+ *  nav row as the Add a page popup and "Who can get this?", in a card under the label "Sharing". Pressing it opens the Sharing page
+ *  (SharingPageR2) inside this popup; when the page is not shared there is no page, it goes straight to the Share popup. */
+export function SettingsSharingR2({ mode, onOpen }: { mode: SettingsR2Mode; onOpen: () => void }) {
   // WHY scrolled into view: the section sits above Automations and Delete page (same as round 1).
   const top = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => { top.current?.scrollIntoView({ block: 'center' }); }, []);
-  // WHY shared setting rows, not a hand-made link box and pill buttons (Destin round 3: "button styling and overall layout is
-  // terrible ... inconsistent with existing/similar menus elsewhere"): each thing is one SettingRow — title, grey hint under it,
-  // its small button at the right on the same line — exactly as the Automations card below and Settings → Backup & sync draw them.
-  const row = (title: string, description: string, control: React.ReactNode, link = false) => (
-    // WHY a truncating span for a link hint: the hint stays one line with an ellipsis, in the row's own hint colour.
-    <SettingRow key={title} variant="item" title={title} description={link ? <span className="block truncate">{description}</span> : description} control={control} />
-  );
-  const rows = mode === 'link' ? <>
-    {row('Link', SHARE_SAMPLE.link, <Button variant="secondary" size="sm">Copy link</Button>, true)}
-    {row('Save as a file', 'Version 3', <Button variant="secondary" size="sm">Save</Button>)}
-    {row('Share in the marketplace', 'Replaces the private link', <Button variant="secondary" size="sm">Make public</Button>)}
-    {row('Stop sharing', 'The link stops working for everyone', <Button variant="danger-outline" size="sm">Stop sharing</Button>)}
-  </> : <>
-    {row('Public link', PUBLIC_LINK, <Button variant="secondary" size="sm">Copy link</Button>, true)}
-    {row('Marketplace listing', `${SHARE_SAMPLE.installs} installs`, <Button variant="secondary" size="sm">View</Button>)}
-    {row('Publish changes', 'Your page changed since version 4', <Button size="sm">Publish</Button>)}
-    {row('Remove from marketplace', 'Copies people already added stay theirs', <Button variant="danger-outline" size="sm">Remove</Button>)}
-  </>;
+  const [share, setShare] = useState(false);
+  const title = mode === 'none' ? 'Not shared' : mode === 'link' ? 'Shared with a link' : 'Public in the marketplace';
+  const hint = mode === 'none' ? 'Only on this computer' : mode === 'link'
+    ? <span className="block truncate">{SHARE_SAMPLE.link}</span> : `${SHARE_SAMPLE.installs} installs`;
   return (
     <div ref={top}>
       <section className="flex flex-col gap-2" data-share-settings={`r2-${mode}`}>
         <SectionLabel>Sharing</SectionLabel>
-        {mode === 'none'
-          // WHY no fold when not shared: a fold that opens onto one button is the blank row he saw. One row, its button at the right.
-          ? <div className={`${CARD_LEVEL_1} p-3`}>{row('Not shared', 'Only on this computer', <Button size="sm">Share</Button>)}</div>
-          : <FoldRow title={mode === 'link' ? 'Shared with a link' : 'Public in the marketplace'} defaultOpen={open}>
-              <div className="flex flex-col gap-2">{rows}</div>
-            </FoldRow>}
+        <div className={`${CARD_LEVEL_1} p-3`}>
+          <SettingRow variant="nav" icon={<NavTile d={mode === 'public' ? G_STORE : G_LINK} />} title={title} description={hint}
+            onClick={mode === 'none' ? () => setShare(true) : onOpen} />
+        </div>
       </section>
+      {share && <PublishPopupR2 state="summary" onClose={() => setShare(false)} screen="pages/library/settings/share" />}
+    </div>
+  );
+}
+
+/** The page behind that row (a page inside the popup: the Dialog's back arrow, title "Sharing"): one large nav row per thing you can do. */
+export function SharingPageR2({ mode }: { mode: Exclude<SettingsR2Mode, 'none'> }) {
+  const row = (d: string, title: string, hint: string) => <SettingRow key={title} variant="nav" icon={<NavTile d={d} />} title={title} description={hint} onClick={() => {}} />;
+  return (
+    <div className="flex flex-col gap-2" data-share-settings={`r2-${mode}-page`}>
+      {mode === 'link' ? <>
+        {row(G_LINK, 'Copy link', SHARE_SAMPLE.link)}
+        {row(G_SAVE, 'Save as a file', 'Version 3. A file won’t update itself.')}
+        {row(G_STORE, 'Share in the marketplace', 'Replaces the private link')}
+      </> : <>
+        {row(G_LINK, 'Copy link', PUBLIC_LINK)}
+        {row(G_STORE, 'View in the marketplace', `${SHARE_SAMPLE.installs} installs`)}
+        {row(G_PUBLISH, 'Publish changes', 'Your page changed since version 4')}
+      </>}
+    </div>
+  );
+}
+
+/** The destructive action: the app has no red setting row, so it sits where the guide puts a page's delete (far left, red outlined, on
+ *  the popup's pinned bottom line), with what it does in grey beside it. */
+export function SharingFooterR2({ mode }: { mode: Exclude<SettingsR2Mode, 'none'> }) {
+  return (
+    <div className="flex items-center gap-3">
+      <Button variant="danger-outline" className="shrink-0">{mode === 'link' ? 'Stop sharing' : 'Remove from marketplace'}</Button>
+      <span className="text-3xs text-fg-muted">{mode === 'link' ? 'The link stops working for everyone' : 'Copies people already added stay theirs'}</span>
     </div>
   );
 }
@@ -278,8 +305,8 @@ const glyph = (d: string) => (
 );
 const ADD_ENTRIES = [
   { id: 'create', title: 'Create a page', line: 'Describe it and the assistant builds it', d: 'M12 5v14M5 12h14' },
-  { id: 'browse', title: 'Browse the marketplace', line: 'Pages other people made', d: 'M4 9l1-5h14l1 5M4 9v10h16V9M4 9h16' },
-  { id: 'private', title: 'Import a shared page', line: 'From a link or a file someone sent', d: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1' },
+  { id: 'browse', title: 'Browse the marketplace', line: 'Pages other people made', d: ADD_PATHS.store },
+  { id: 'private', title: 'Import a shared page', line: 'From a link or a file someone sent', d: ADD_PATHS.link },
 ];
 
 export type AddStep = 'menu' | 'paste' | 'confirm';
