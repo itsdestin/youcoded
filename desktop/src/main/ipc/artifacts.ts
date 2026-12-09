@@ -40,6 +40,7 @@ import { noteProjectActive } from '../artifacts/sidecar-cleanup';
 import {
   listSessionFiles, listProjectFiles, listAllFiles, listFolder, readArtifactText, readArtifactBytes,
   searchArtifactContent, checkArtifactExistence, resolveArtifactPath, judgeRecordLocation, isKnownRoot,
+  isWithinRoot,
 } from '../artifacts/read-service';
 import { defineChannel, type MainChannelCtx, type MainChannelDef } from './channel-def';
 import { refuseUnknownRoot, refuseUnknownProject, refuseUnlessRecorded } from './file-gates';
@@ -394,7 +395,7 @@ export const artifactsChannels: MainChannelDef[] = [
         // before touching the filesystem.
         const resolved = path.resolve(projectRoot, artifactId);
         const root = path.resolve(projectRoot);
-        if (resolved !== root && !resolved.startsWith(root + path.sep)) {
+        if (!isWithinRoot(resolved, root)) {
           return { ok: false as const, error: 'artifact-not-found' };
         }
         fullPath = resolved;

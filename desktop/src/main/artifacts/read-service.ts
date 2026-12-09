@@ -34,6 +34,16 @@ import { trackedArtifacts } from './visible-artifacts';
 import { invalidateSidecarIdCache } from './project-watcher';
 import { searchProjectContent } from './content-search';
 import { listFolderPage } from './folder-listing';
+
+/**
+ * String-level "is this path the root or inside it" check (both already resolved).
+ * WHY: a drive root ("/" or "C:\\") already ends in the separator, so appending
+ * another one made the prefix unmatchable and every file in such a project was
+ * refused as not found.
+ */
+export function isWithinRoot(resolved: string, root: string, sep: string = path.sep): boolean {
+  return resolved === root || resolved.startsWith(root.endsWith(sep) ? root : root + sep);
+}
 import type { FolderPage, FolderSort } from '../../shared/artifacts/folder-page';
 import { readFolders } from '../saved-folders';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
@@ -470,7 +480,7 @@ export async function readArtifactText(
     // guard) so this can't be used to read arbitrary files.
     const resolved = path.resolve(projectRoot, artifactId);
     const root = path.resolve(projectRoot);
-    if (resolved !== root && !resolved.startsWith(root + path.sep)) {
+    if (!isWithinRoot(resolved, root)) {
       return { ok: false, error: 'artifact-not-found' };
     }
     fullPath = resolved;
