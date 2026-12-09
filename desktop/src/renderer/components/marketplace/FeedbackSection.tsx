@@ -84,7 +84,7 @@ export function thumbsLabel(up?: number, down?: number): string | null {
   return d === 0 ? `${people(u)} found this helpful` : `${u} of ${people(total)} found this helpful`;
 }
 
-export type FeedbackPart = 'all' | 'votes' | 'comments';
+type FeedbackPart = 'all' | 'votes' | 'comments';
 
 type FeedbackProps = {
   pluginId: string;
