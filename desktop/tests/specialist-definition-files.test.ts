@@ -453,7 +453,7 @@ describe('non-ASCII names get a usable id', () => {
     expect(b.value.definition.id).not.toBe(a.value.definition.id);
   });
   it('claude code agent with a non-ASCII name gets a non-empty id', () => {
-    const r = loadClaudeCodeDefinition('/x/a.md', '---\nname: 代码审查\ndescription: d\n---\nBody.');
+    const r = loadClaudeCodeDefinition('/x/a.md', '---\nname: 代码审查\ndescription: d\n---\nBody.', 'user');
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.value.definition.id).not.toBe('');
