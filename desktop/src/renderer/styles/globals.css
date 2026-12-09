@@ -1939,6 +1939,54 @@ pre.yc-code code {
   }
 }
 
+/* ── Phone pages: one motion for the menu and the places it opens ───────────────────────────────────────────────
+   WHY (Destin, 2026-12-09: Settings "feels glitchy and the animation doesn't feel uniquely tuned for the mobile
+   experience. it feels like it just links into the desktop settings slide"; "that page coming in needs to feel more
+   polished"). Before this, the menu entered with the desktop dropdown's 120 ms fade, whose `fill-mode: both` kept
+   holding `transform: none` after it ended, so the inline slide the places set never played: the menu sat still for
+   220 ms, then vanished, while Settings slid in from the LEFT under it like the desktop drawer.
+   Now the menu lives to the left of everything: it slides in from the left edge (☰, Back) and out to the left (a chat,
+   a place, ✕). A place pushed from it (Settings, Projects, a page) slides in from the right at the same speed and
+   curve, so the two edges travel together like one strip of pages; Back reverses it. The curve is the quick-start,
+   long-settle one phone systems use for page pushes. `backwards` on the way in leaves no transform behind once it
+   ends (the panel's glass needs none), `forwards` on the way out holds it off-screen until it unmounts. */
+/* The speed and curve are the motion tokens --phone-page-ms / --phone-page-ease (:root, beside --dur-switch). */
+@keyframes phone-menu-in { from { transform: translateX(-100%); } to { transform: none; } }
+@keyframes phone-menu-out { from { transform: none; } to { transform: translateX(-100%); } }
+@keyframes phone-page-in { from { transform: translateX(100%); } to { transform: none; } }
+/* Settings pushed from the menu: it comes in from the right and leaves to the right (Back), never the desktop
+   drawer's left-hand slide. Its transition, not a keyframe, because the panel stays mounted while closed. The class is
+   set only in the phone layout (usePhoneLayout: an unfolded phone is wider than 640px and keeps it). */
+.phone-page-shell {
+  transition-duration: var(--phone-page-ms) !important;
+  transition-timing-function: var(--phone-page-ease) !important;
+}
+/* A screen opened from the menu (Projects, Pages, a pinned page) arrives from the right while the menu leaves. The
+   attribute is set by the phone menu for one push only (phone-screen-menu.tsx), so screens opened any other way, and
+   every screen on a computer, appear as before. */
+html[data-phone-push] .screen-view:not(.invisible),
+html[data-phone-push] .phone-page {
+  animation: phone-page-in var(--phone-page-ms) var(--phone-page-ease) backwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .session-menu, .screen-view, .phone-page { animation-duration: 1ms !important; }
+  .phone-page-shell { transition-duration: 1ms !important; }
+}
+
+/* The phone bar's ☰ + name button (HeaderBar). It rests in an inset box like the files and terminal buttons, so per
+   the hover/press ladder (motion.css) it hovers to `edge` and presses one step past it. The press also shrinks it a
+   touch, quickly, so a finger feels the tap land; it springs back on release. Reduced motion keeps the colour only. */
+.phone-name-button {
+  transition: background-color var(--dur-hover) var(--ease-reveal), transform 120ms var(--ease-out);
+}
+@media (hover: hover) {
+  .phone-name-button:hover { background-color: var(--edge); }
+}
+.phone-name-button:active { background-color: var(--press-on-inset); transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) {
+  .phone-name-button:active { transform: none; }
+}
+
 /* Round 4 (Destin: "lights can probably fade away in expanded view"): the
    list itself shows every session's status while it is open. */
 .session-name-stack:has([data-menu-open]) .session-lights { opacity: 0; }
@@ -2195,6 +2243,9 @@ pre.yc-code code {
   --dur-hover: 180ms;
   --dur-reveal: 260ms;
   --dur-switch: 380ms;
+  /* A phone page push (the menu and the places it opens): globals.css → "Phone pages". */
+  --phone-page-ms: 300ms;
+  --phone-page-ease: cubic-bezier(0.32, 0.72, 0, 1);
   /* Bottom chrome height INCLUDING the soft keyboard. The chrome-glass cutout
      polygon is anchored to the bottom of the layout viewport, which does not
      shrink when the keyboard opens (interactive-widget=resizes-visual) — so a

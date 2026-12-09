@@ -5,7 +5,29 @@
 // WHY a separate file: SessionStrip.tsx is already very long; these are pieces it only places.
 // (The rejected shapes — sheet, side drawer, hub, the plain dropdown — were deleted at the build;
 // the hub's reference copy is in youcoded-dev docs/active/prototypes/2026-11-05-phone-hub/.)
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+
+/** How long the menu's slide out runs; matches --phone-page-ms in globals.css. */
+const MENU_OUT_MS = 300;
+
+/** True while the phone menu is sliding out after `open` turned false, so it stays drawn for its exit.
+ *  WHY: the menu used to vanish the moment it closed (opening a chat, the ✕, a place), so nothing ever showed it
+ *  leaving. State adjusted during render (React's "store the previous value" pattern), not an effect, so there is
+ *  no frame in which the menu is gone before its slide starts. A reopen mid-slide simply slides it back in. */
+export function usePhoneMenuLeaving(open: boolean, phone: boolean): boolean {
+  const [prevOpen, setPrevOpen] = useState(open);
+  const [leaving, setLeaving] = useState(false);
+  if (prevOpen !== open) {
+    setPrevOpen(open);
+    setLeaving(!open && phone);
+  }
+  useEffect(() => {
+    if (!leaving) return;
+    const t = window.setTimeout(() => setLeaving(false), MENU_OUT_MS);
+    return () => window.clearTimeout(t);
+  }, [leaving]);
+  return leaving;
+}
 import { Tooltip } from '../ui';
 import { STATUS_LABEL, type SessionStatusColor } from '../StatusDot';
 
@@ -13,13 +35,27 @@ import { STATUS_LABEL, type SessionStatusColor } from '../StatusDot';
  *  panel keeps its literal class list, which tests/float-chrome-pops.test.ts and the float chrome's
  *  `.session-menu` styling read. WHY --kb-offset: it follows ANY on-screen keyboard (the menu's own
  *  search box included), so the panel's bottom stays above it (hooks/useVisualViewport.ts). */
-export function phoneMenuStyle(): React.CSSProperties {
+export function phoneMenuStyle(leaving = false, covered = false): React.CSSProperties {
   const avail = 'calc(100vh - var(--kb-offset, 0px))';
   return {
     top: 0, left: 0, right: 0, bottom: 'var(--kb-offset, 0px)', width: 'auto',
     borderWidth: 0, borderRadius: 0,
     '--session-menu-available-height': avail,
-    animation: 'dropdown-in 120ms var(--ease-out) both',
+    // WHY a side slide, not the desktop dropdown's fade (globals.css → "Phone pages"): the menu is the page to the left
+    // of every other one. The shadow only shows on its moving right edge; fully open, that edge is off-screen.
+    animation: leaving
+      ? 'phone-menu-out var(--phone-page-ms) var(--phone-page-ease) forwards'
+      : 'phone-menu-in var(--phone-page-ms) var(--phone-page-ease) backwards',
+    boxShadow: '8px 0 24px rgb(0 0 0 / 0.22)',
+    // Leaving: a tap on it must not land on a card that is sliding away.
+    ...(leaving ? { pointerEvents: 'none' } : {}),
+    // WHY step down while a popup is over it (Destin, 2026-12-09: "the session details popup (and closing it) is bugged
+    // out ... the close animation is just flickery/jittery"): the popups (Session details, Rename, the close question)
+    // sit at the popup layer, far below this menu's z-9000. The menu used to close for them and be rebuilt from scratch
+    // when they closed: it faded in again, re-fetched the past chats, popped the cards back in, and lost the search
+    // and the scroll position. Now it stays, just below the popup layer's scrim (60), which blurs it like any popup's
+    // background, and comes back up untouched when the popup closes.
+    ...(covered ? { zIndex: 55 } : {}),
   } as React.CSSProperties;
 }
 

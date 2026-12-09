@@ -17,7 +17,9 @@ import SettingsExplainer, { InfoIconButton, type ExplainerSection } from './Sett
 import { useTheme } from '../state/theme-context';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { Scrim } from './overlays/Overlay';
-import { useEscClose } from '../hooks/use-esc-close';
+import { useEscClose, useDismissTop } from '../hooks/use-esc-close';
+import { usePhoneLayout } from '../hooks/use-phone-layout';
+import { DialogBackButton } from './ui/Dialog';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import AboutPopup from './AboutPopup';
 import { HelpPopup } from './HelpPopup';
@@ -270,6 +272,10 @@ function ShortcutsPopup({ open, onClose }: { open: boolean; onClose: () => void 
 
 function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSession, activeSessionCwd, onOpenThemeMarketplace, onPublishTheme, onOpenClaudePreferences, syncAutoOpen, onSyncAutoOpenHandled, providersAutoOpen, onProvidersAutoOpenHandled, specialistsAutoOpen, onSpecialistsAutoOpenHandled, onShowMeAround }: Props) {
   useEscClose(open, onClose);
+  // Phone layout: Settings is a page pushed from the full-screen menu, not the desktop drawer (render below).
+  const phone = usePhoneLayout();
+  // The phone's ‹ is a Back press, so the menu Settings was opened from slides back in (useBackReturn).
+  const goBack = useDismissTop();
   // Slide polish: track animation window so CSS can reduce backdrop-filter cost
   // and suppress scrollbar-thumb while the 300ms transform is running. Also
   // keeps the Scrim mounted during the close animation so it can fade out
@@ -320,8 +326,12 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
         // min(380px, 88vw), so on a phone they rendered WIDER than the drawer
         // that launched them and straddled it, visually detached from the row
         // that was tapped. Full-width makes the drawer the widest surface again.
-        className={`fixed top-0 left-0 h-full w-80 max-sm:w-full z-50 transform transition-transform duration-300 ease-out overlay-no-drag ${
-          open ? 'translate-x-0' : '-translate-x-full'
+        // WHY phone-page-shell and the right-hand side on a phone (Destin, 2026-12-09: Settings "feels like it just
+        // links into the desktop settings slide"): there it is a page pushed from the menu, so it comes in from the
+        // right as the menu leaves to the left, on the same curve and speed (globals.css → "Phone pages"), and Back
+        // sends it out to the right as the menu returns. A computer keeps the left-hand drawer.
+        className={`fixed top-0 left-0 h-full z-50 transform transition-transform duration-300 ease-out overlay-no-drag ${
+          phone ? `w-full phone-page-shell ${open ? 'translate-x-0' : 'translate-x-full'}` : `w-80 max-sm:w-full ${open ? 'translate-x-0' : '-translate-x-full'}`
         }`}
         style={{ WebkitAppRegion: 'no-drag', willChange: 'transform' } as React.CSSProperties}
         onTransitionEnd={(e) => {
@@ -351,12 +361,19 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
               tranche 2 (change 76). It also gains a focus ring and an accessible
               name — the old one announced as just "✕". */}
           <div className="settings-drawer-header shrink-0 flex items-center justify-between px-4 py-3">
-            <h2 className="text-base font-medium text-fg">Settings</h2>
-            <CloseButton
+            {/* Phone: a back arrow before the title, the way a pushed page says "this goes back" (it returns to the
+                menu, which a ✕ never said). The header itself stays (Change 50 above). */}
+            {phone ? (
+              <div className="flex items-center gap-1 -ml-2 min-w-0">
+                <DialogBackButton page onClick={goBack} />
+                <h2 className="text-lg font-semibold text-fg">Settings</h2>
+              </div>
+            ) : <h2 className="text-base font-medium text-fg">Settings</h2>}
+            {!phone && <CloseButton
               onClick={onClose}
               label="Close settings"
               style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-            />
+            />}
           </div>
           <ScreenMark name="settings" />
 

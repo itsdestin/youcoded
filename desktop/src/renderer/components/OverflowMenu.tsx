@@ -18,8 +18,6 @@ import { ScreenMenuPlaces, type PlaceTile } from './header/phone-screen-menu';
 import { useArtifactSelector, useArtifactDispatch } from '../state/ArtifactContext';
 import { GamepadIcon, GlobeIcon } from './Icons';
 import { useArtifactCount } from '../hooks/useArtifactCount';
-import { Tooltip } from './ui';
-import { FOCUS_RING } from './ui/Button';
 
 interface Props {
   activeSessionId: string | null;
@@ -69,23 +67,21 @@ export function ScreenMenuFooter(props: Props) {
  *  settings … button"). No badge here: Settings' dot sits on its tile in the menu, the games
  *  challenge on the Games tile, the Browser's on its own top-right button. */
 export interface MenuGlyph { w: number; h: number; stroke: number; tone: 'muted' | 'name' }
-export function ScreenMenuButton({ onOpen, glyph }: { onOpen: () => void; glyph: MenuGlyph }) {
+export function ScreenMenuGlyph({ glyph }: { glyph: MenuGlyph }) {
   // WHY its own drawing of the ☰ (Destin, 2026-12-09, on the phone bar: "i want the text to better look like
   // its part of/similar to the 3-line menu ... slightly reduce gap between 3-line and text, then make text and
   // 3-liine look more aligned/balanced"): the bars are drawn at an exact height and stroke in screen pixels, so
-  // they can match the name's letters, and the button has no padding of its own: the bar's row sets the gap.
-  // coarse-hit keeps the 44px touch target; the whole ☰ + name button around it opens the menu too.
+  // they can match the name's letters.
+  // WHY a drawing, not its own button (Destin, 2026-12-09: the ☰ and name "still doesn't feel polished or like a proper
+  // button"): the ☰, the name and the dots are ONE button (HeaderBar), so one press lights the whole thing; a second
+  // button inside it pressed on its own and was a button inside a button.
   const { w, h, stroke } = glyph;
   const y = [stroke / 2, h / 2, h - stroke / 2];
   return (
-    <Tooltip text="Menu">
-      <button type="button" onClick={onOpen} aria-label="Open menu" aria-haspopup="menu" aria-expanded={false}
-        className={`coarse-hit relative flex rounded-sm transition-colors shrink-0 ${FOCUS_RING} ${glyph.tone === 'name' ? 'text-fg-2' : 'text-fg-muted'} hover:text-fg`}>
-        <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} fill="none" stroke="currentColor" strokeWidth={stroke} strokeLinecap="round" aria-hidden>
-          {y.map((yy) => <path key={yy} d={`M${stroke / 2} ${yy}H${w - stroke / 2}`} />)}
-        </svg>
-      </button>
-    </Tooltip>
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} fill="none" stroke="currentColor" strokeWidth={stroke} strokeLinecap="round" aria-hidden
+      className={glyph.tone === 'name' ? 'text-fg-2' : 'text-fg-muted'}>
+      {y.map((yy) => <path key={yy} d={`M${stroke / 2} ${yy}H${w - stroke / 2}`} />)}
+    </svg>
   );
 }
 

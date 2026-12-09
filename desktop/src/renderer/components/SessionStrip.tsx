@@ -6,7 +6,7 @@ import { SessionStatusColor, STATUS_LABEL } from './StatusDot';
 import { Button, CloseButton, SectionLabel, Toggle, Tooltip } from './ui';
 import { CARD_LEVEL_1 } from './ui/cardLevels';
 import { ScreenMenuPrevious, ScreenMenuTop, useScreenMenuQuery, matchesScreenQuery } from './header/phone-screen-menu';
-import { phoneMenuStyle } from './header/phone-session-menu';
+import { phoneMenuStyle, usePhoneMenuLeaving } from './header/phone-session-menu';
 import { usePhoneLayout } from '../hooks/use-phone-layout';
 import { openPastChat, usePastChatContinued, isPastTabId } from '../state/past-chat-reader';
 import { getCapabilities, isAndroid } from '../platform';
@@ -22,7 +22,7 @@ import { pillSurfaceClass } from './header/control-states';
 import { ProviderIcon } from './ProviderIcon';
 import { nextSlotId, clampFloatLeft, layoutRects, reorderIndices, neighbourOffsets, mapToSettled, DRAG_TUNE, type PillRect } from './header/drag-order';
 import { useOneShotWindow } from '../hooks/use-one-shot-window';
-import { useEscClose, useBackReturn } from '../hooks/use-esc-close';
+import { useEscClose, useEscCovered } from '../hooks/use-esc-close';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { useArtifactDispatch } from '../state/ArtifactContext';
 import { useTheme } from '../state/theme-context';
@@ -450,6 +450,8 @@ export default function SessionStrip({
   // WHY (phone layout, built 2026-12-06): in the phone layout this list IS the full-screen menu that the
   // ☰ + name button opens (header/phone-screen-menu.tsx); everywhere else it is today's dropdown.
   const phone = usePhoneLayout();
+  // The phone menu stays drawn while it slides out (header/phone-session-menu.tsx).
+  const menuLeaving = usePhoneMenuLeaving(menuOpen, phone);
   // A past chat continued from the reader closes the menu that was waiting under it.
   const continuedCount = usePastChatContinued();
   useEffect(() => { if (continuedCount) setMenuOpen(false); }, [continuedCount]);
@@ -892,30 +894,28 @@ export default function SessionStrip({
   showNewFormRef.current = showNewForm;
   const phoneRef = useRef(phone);
   phoneRef.current = phone;
-  useEscClose(menuOpen, useCallback(() => {
+  const menuIsTop = useEscClose(menuOpen, useCallback(() => {
     if (phoneRef.current && showNewFormRef.current) { setShowNewForm(false); return; }
     setMenuOpen(false); setShowNewForm(false);
   }, []));
+  // A popup opened from the phone menu (Session details, the close question) draws over it (phoneMenuStyle).
+  const menuCovered = useEscCovered(menuOpen && phone, menuIsTop);
   // The phone cards' buttons (header/phone-session-card.tsx). One stable object whose handlers read the
   // latest props through a ref, so the memoised cards never redraw for a new closure (renderer-lists).
   const [phoneDetails, setPhoneDetails] = useState<{ id: string; name: string } | null>(null);
   const cardLatest = useRef({ sessions, onSelectSession, onCloseSession });
   cardLatest.current = { sessions, onSelectSession, onCloseSession };
   const nameOf = (id: string) => cardLatest.current.sessions.find((x) => x.id === id)?.name ?? 'Untitled session';
-  const backReturn = useBackReturn();
-  const backReturnRef = useRef(backReturn);
-  backReturnRef.current = backReturn;
   const activeCardActions = useMemo<PhoneCardActions>(() => ({
     open: (id) => { (cardLatest.current.onSelectSession as (id: string, src?: string) => void)(id, 'menu'); setMenuOpen(false); },
-    // Session details is a popup, drawn under this full-screen menu, so the menu steps aside and comes
-    // back when the popup closes — the way Back from any place returns to the menu.
-    details: (id) => { setMenuOpen(false); setPhoneDetails({ id, name: nameOf(id) }); },
-    // WHY the menu comes back afterwards (outside UX tester U5, 2026-12-07: closing a chat "dropped me into
-    // the chat, so closing several chats means reopening the menu each time"): the close question sits under the
-    // full-screen menu, which steps aside for it and returns when it closes, however it closes.
-    close: (id) => { setMenuOpen(false); backReturnRef.current(() => setMenuOpen(true), { always: true }); cardLatest.current.onCloseSession(id, nameOf(id)); },
+    // WHY the menu stays open under these (Destin, 2026-12-09: Session details "and closing it is bugged out ...
+    // flickery/jittery"): the menu used to close for the popup and be rebuilt when it closed. It now steps below the
+    // popup while it is up (menuCovered → phoneMenuStyle) and is simply there again afterwards, scroll and search kept.
+    details: (id) => setPhoneDetails({ id, name: nameOf(id) }),
+    // Closing several chats in a row stays in the menu (outside UX tester U5, 2026-12-07).
+    close: (id) => cardLatest.current.onCloseSession(id, nameOf(id)),
   }), []); // eslint-disable-line react-hooks/exhaustive-deps
-  const pastCardDetails = useCallback((id: string, name: string) => { setMenuOpen(false); setPhoneDetails({ id, name }); }, []);
+  const pastCardDetails = useCallback((id: string, name: string) => setPhoneDetails({ id, name }), []);
   // Stable, so the phone menu's head does not re-run its open/close effect on every render.
   const closeMenuList = useCallback(() => setMenuOpen(false), []);
   const reopenMenuList = useCallback(() => setMenuOpen(true), []);
@@ -2334,7 +2334,7 @@ export default function SessionStrip({
             </React.Fragment>
           );
         })}
-        {phoneDetails && <PhoneSessionDetails id={phoneDetails.id} name={phoneDetails.name} onClose={() => { setPhoneDetails(null); setMenuOpen(true); }} />}
+        {phoneDetails && <PhoneSessionDetails id={phoneDetails.id} name={phoneDetails.name} onClose={() => setPhoneDetails(null)} />}
         {renameId && <SessionRenameDialog id={renameId} name={sessions.find((s) => s.id === renameId)?.name ?? 'Untitled session'} onClose={() => setRenameId(null)} />}
         {skipPermissionsDialog}
         {smallModelDialog}
@@ -2375,7 +2375,7 @@ export default function SessionStrip({
       </div>
 
       {/* ── Dropdown menu (portal — escapes overflow-hidden + backdrop-filter) ── */}
-      {menuOpen && createPortal(
+      {(menuOpen || menuLeaving) && createPortal(
         <>
         <div
           ref={dropdownRef}
@@ -2383,7 +2383,7 @@ export default function SessionStrip({
           // side; 24rem fits both, 88vw keeps it inside a phone. session-menu: class
           // hook only, for the 'float' chrome style's matching surface (float-chrome.css).
           className="session-menu glass-overlay overlay-no-drag fixed flex flex-col w-[min(24rem,88vw)] bg-panel border border-edge rounded-lg shadow-lg z-[9000] overflow-hidden"
-          style={phone ? phoneMenuStyle() : (() => {
+          style={phone ? phoneMenuStyle(menuLeaving, menuCovered) : (() => {
             const triggerRect = triggerBtnRef.current?.getBoundingClientRect();
             const pillRect = pillBarRef.current?.getBoundingClientRect();
             const pillCenter = pillRect
@@ -2720,7 +2720,7 @@ export default function SessionStrip({
                   </div>
                 );
               }))}
-              {phone && <ScreenMenuPrevious openIds={new Set(sessions.flatMap((x) => [x.id, x.name]))} onDetails={pastCardDetails} onAllChats={() => { setMenuOpen(false); onOpenResumeBrowser(); }} onOpen={openPastChat /* read first; the menu stays open under it (past-chat-reader.ts) */} />}
+              {phone && <ScreenMenuPrevious openIds={new Set(sessions.flatMap((x) => [x.id, x.name]))} onDetails={pastCardDetails} onOpen={openPastChat /* read first; the menu stays open under it (past-chat-reader.ts) */} />}
             </div>
           )}
 

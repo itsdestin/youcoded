@@ -9,7 +9,7 @@ import { getCapabilities, isAndroid, isRemoteMode } from '../platform';
 import { fingerSized } from '../device';   // device.ts: touch screen or narrow window
 // Artifact drawer trigger — reads session artifact count for the badge.
 import { useArtifactSelector, useArtifactDispatch } from '../state/ArtifactContext';
-import { ScreenMenuButton, type MenuGlyph, ScreenMenuFooter } from './OverflowMenu';
+import { ScreenMenuGlyph, type MenuGlyph, ScreenMenuFooter } from './OverflowMenu';
 import { usePhoneLayout } from '../hooks/use-phone-layout';
 import { SessionLights } from './header/phone-session-menu';
 import { isPastTabId } from '../state/past-chat-reader';
@@ -29,8 +29,6 @@ import { PagesButton, PinnedPageButtons } from './pages/PagesButton';
 // like one more letter. glyph: width, height and bar thickness in px; shift: px down from the middle of the name's
 // line, so the ☰'s bottom bar sits on the letters' baseline (measured in the practice app's phone pictures).
 const PHONE_LOOK: { glyph: MenuGlyph; shift: number } = { glyph: { w: 11, h: 7.5, stroke: 1.5, tone: 'name' }, shift: 0.5 };
-// The whole button's lift, so the name's line keeps its place on the bar (it was 4px for the 12-07 layout).
-const PHONE_MENU_LIFT = -4;
 // 7px from the ☰ to the name: "slightly reduce" from about 11px.
 const PHONE_GLYPH_GAP = 7;
 // The dots' lift under the name. Destin picked the closest of three on 2026-12-08 ("tight"): 6px was "too close",
@@ -638,10 +636,19 @@ export default React.memo(function HeaderBar({
       // (Destin on U-3: "they still stay under the name, to the right of the 3-line button. but they
       // align with the left side of name now"). The contains() check: the menu is a portal whose
       // clicks still bubble here through React, so its close button would reopen it otherwise.
-      <div onClick={(e) => { if (e.currentTarget.contains(e.target as Node)) stripApi.current?.openList(); }} className="session-name-stack group isolate relative cursor-pointer grid grid-cols-[auto_minmax(0,1fr)] items-center gap-y-px min-w-0 max-w-full pl-2.5 pr-2 py-1" style={{ marginTop: PHONE_MENU_LIFT, columnGap: PHONE_GLYPH_GAP }}>
-      <span aria-hidden className="absolute inset-x-0 inset-y-1 -z-10 rounded-lg pointer-events-none transition-colors group-hover:bg-inset" />
+      // WHY one real control in a filled box (Destin, 2026-12-09: "the top name/dot/3-line menu/button thing still doesn't
+      // feel polished or like a proper button/ui element ... the top session menu button needs to feel interactive"):
+      // at rest it was bare text with a hover tint a finger never sees, so on a phone nothing said "tap me" and nothing
+      // answered a tap. It now sits in the same filled, rounded box as the files and terminal buttons at the right of
+      // this bar (bg-inset rounded-md), dims and shrinks a touch while pressed (globals.css .phone-name-button), takes a
+      // 44px tap height (coarse-hit), and is one focusable button for the keyboard and screen readers.
+      <div role="button" tabIndex={0} aria-label="Open menu" aria-haspopup="menu"
+        onClick={(e) => { if (e.currentTarget.contains(e.target as Node)) stripApi.current?.openList(); }}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); stripApi.current?.openList(); } }}
+        className={`session-name-stack phone-name-button coarse-hit isolate relative cursor-pointer grid grid-cols-[auto_minmax(0,1fr)] items-center gap-y-px min-w-0 max-w-full pl-2.5 pr-3 py-1 rounded-md bg-inset ${FOCUS_RING}`}
+        style={{ columnGap: PHONE_GLYPH_GAP }}>
       {/* Row 1: the ☰ and the name on one line, the ☰ standing on the letters' line (PHONE_LOOK). */}
-      <span className="row-start-1 col-start-1 flex" style={{ transform: `translateY(${PHONE_LOOK.shift}px)` }}><ScreenMenuButton glyph={PHONE_LOOK.glyph} onOpen={() => stripApi.current?.openList()} /></span>
+      <span className="row-start-1 col-start-1 flex" style={{ transform: `translateY(${PHONE_LOOK.shift}px)` }}><ScreenMenuGlyph glyph={PHONE_LOOK.glyph} /></span>
       <span className="row-start-1 col-start-2 min-w-0 flex">{sessionStrip}</span>
       {/* Row 2: the lights under the name, starting at its first letter. ml-px: the current chat's ring pulls 1px
           left (-mx-px); this puts its edge on the name's first letter. */}

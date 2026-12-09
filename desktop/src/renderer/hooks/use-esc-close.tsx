@@ -224,6 +224,24 @@ export function usePopupOpen(): () => boolean {
   return useCallback(() => !!store?.hasPopup(), [store]);
 }
 
+/**
+ * True while something has joined the Escape stack ABOVE an open overlay: a popup opened from it. `isTop` is the
+ * function that overlay's own useEscClose returned. WHY (Destin, 2026-12-09, the phone menu's Session details "and
+ * closing it is bugged out"): the full-screen phone menu sits at z-9000, above every popup layer, so it used to close
+ * for a popup and be rebuilt when the popup closed. With this it can stay and step below the popup instead.
+ * Subscribed, so the overlay redraws only when the stack changes, never per frame.
+ */
+export function useEscCovered(open: boolean, isTop: () => boolean): boolean {
+  const store = useContext(EscStoreContext);
+  return useSyncExternalStore(
+    useCallback((l) => (store ? store.subscribe(l) : () => {}), [store]),
+    // `top()` first: before the overlay's own entry lands (its layout effect) the stack may be empty, and an empty
+    // stack is never "covered".
+    () => open && !!store?.top() && !isTop(),
+    () => false,
+  );
+}
+
 export function useEscStackEmpty(): boolean {
   const store = useContext(EscStoreContext);
   // Without a provider there's no stack, so treat it as empty. Matches the

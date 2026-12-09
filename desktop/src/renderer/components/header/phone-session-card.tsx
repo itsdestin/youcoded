@@ -57,18 +57,19 @@ export interface PhoneCardActions {
 }
 
 
-const ICON_BTN = 'coarse-hit shrink-0 flex items-center justify-center w-7 h-7 rounded-sm text-fg-muted hover:text-fg hover:bg-inset focus:outline-none focus-visible:ring-2 focus-visible:ring-accent';
+// 32px squares (2026-12-09, Destin: buttons "still feel a bit too small for mobile"); coarse-hit still adds the 44px target.
+const ICON_BTN = 'coarse-hit shrink-0 flex items-center justify-center w-8 h-8 rounded-sm text-fg-muted hover:text-fg hover:bg-inset focus:outline-none focus-visible:ring-2 focus-visible:ring-accent';
 
 function CloseIcon() {
   return (
-    <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5} aria-hidden>
+    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5} aria-hidden>
       <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
     </svg>
   );
 }
 function FolderIcon() {
   return (
-    <svg className="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
+    <svg className="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
       <path strokeLinecap="round" strokeLinejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
     </svg>
   );
@@ -80,17 +81,19 @@ function FolderIcon() {
 // WHY no rename on the name itself (Destin, 2026-12-09, after trying it: "nevermind. go back. no rename button here.
 // forgot this is touch surface. just the details button."): on a phone the whole card opens the chat.
 function Name({ name }: { name: string }) {
-  return <span className="min-w-0 text-fg font-medium text-sm leading-snug truncate">{name}</span>;
+  // 16px name, 13px details line (2026-12-09, Destin: text "still feel[s] a bit too small for mobile"; 12-07: "make
+  // text a smidge bigger in session tab"): the phone chat apps' list sizes, one step up from the computer's 14/12.
+  return <span className="min-w-0 text-fg font-medium text-base leading-snug truncate">{name}</span>;
 }
 
 function Meta({ m, withTime = true }: { m: PhoneCardModel; withTime?: boolean }) {
   return (
-    <span className="flex items-center gap-1.5 min-w-0 text-xs text-fg-muted">
+    <span className="flex items-center gap-1.5 min-w-0 text-sm-tight text-fg-muted">
       <span className="flex items-center gap-1 min-w-0"><FolderIcon /><span className="truncate">{m.folder}</span></span>
       {m.model && <>
         <span className="shrink-0">·</span>
         <span className="flex items-center gap-1 min-w-0">
-          {m.modelIcon && <span className="shrink-0 flex" style={{ color: m.modelColor }}><ProviderIcon icon={m.modelIcon} size={11} /></span>}
+          {m.modelIcon && <span className="shrink-0 flex" style={{ color: m.modelColor }}><ProviderIcon icon={m.modelIcon} size={12} /></span>}
           <span className="truncate">{m.model}</span>
         </span>
       </>}
@@ -105,7 +108,7 @@ function Meta({ m, withTime = true }: { m: PhoneCardModel; withTime?: boolean })
 // so its point aims back into the card, drawn smaller to leave the pencil room.
 function DetailsGlyph() {
   return (
-    <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <svg className="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       <g transform="translate(17,0) scale(-0.7,0.7)" strokeWidth={2.85}><path d="M3 12.5V4.5A1.5 1.5 0 014.5 3h8l8.5 8.5a1.5 1.5 0 010 2.1l-6.9 6.9a1.5 1.5 0 01-2.1 0L3 12.5z" /><circle cx="7.75" cy="7.75" r="1.25" /></g>
       <path d="M13.5 21.5l.8-3.3 5.4-5.4a1.6 1.6 0 012.3 2.3l-5.4 5.4z" />
     </svg>
@@ -137,10 +140,10 @@ function CloseButtonFor({ m, a }: { m: PhoneCardModel; a: PhoneCardActions }) {
 function CardA({ m, a }: { m: PhoneCardModel; a: PhoneCardActions }) {
   return (
     <div className={`${SESSION_CARD_SURFACE} relative ${m.current ? '!border-accent/60' : ''}`}>
-      <button type="button" onClick={() => a.open(m.id)} className="coarse-roomy w-full text-left px-3 py-2.5 flex flex-col gap-1">
+      <button type="button" onClick={() => a.open(m.id)} className="coarse-roomy w-full text-left px-3 py-3 flex flex-col gap-1 transition-colors active:bg-edge rounded-lg">
         {/* Only the name's line makes room for the corner buttons; the lines under it use the full width. */}
-        <span className={`flex items-start gap-1.5 min-w-0 ${a.close ? 'mr-14' : 'mr-7'}`}>
-          {m.pinned && <PinIcon className="w-3 h-3 mt-1 shrink-0 text-fg-2" />}
+        <span className={`flex items-start gap-1.5 min-w-0 ${a.close ? 'mr-16' : 'mr-8'}`}>
+          {m.pinned && <PinIcon className="w-3.5 h-3.5 mt-1 shrink-0 text-fg-2" />}
           <Name name={m.name} />
         </span>
         <span className="flex items-center gap-2 min-w-0">

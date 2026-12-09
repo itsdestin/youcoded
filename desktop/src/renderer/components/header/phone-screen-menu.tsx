@@ -7,7 +7,7 @@
 // WHY its own file: SessionStrip.tsx is already very long, so the strip only PLACES
 // these pieces (the top, the past chats and the search filter); everything else is here.
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Button, CloseButton, SectionLabel, TextInput, Toggle } from '../ui';
+import { Button, CloseButton, SearchFilterPill, SectionLabel, Select, Toggle } from '../ui';
 import type { TagRecord } from '../../../shared/tags';
 import type { PortableModelRef } from '../../../shared/types';
 import { useTagRegistry } from '../../hooks/useTagRegistry';
@@ -15,7 +15,7 @@ import { resolveModelBrand } from '../provider-brand';
 import { PhoneSessionCard, PhoneCardGroup, type PhoneCardActions, type PhoneCardModel } from './phone-session-card';
 import { CARD_LEVEL_1 } from '../ui/cardLevels';
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
-import { useBackReturn } from '../../hooks/use-esc-close';
+import { useBackReturn, useEscClose } from '../../hooks/use-esc-close';
 import { ThemeWordmark } from '../brand/theme-wordmark';
 import { formatRelativeTime } from '../../utils/format-time';
 
@@ -30,6 +30,59 @@ function subscribe(l: () => void) { listeners.add(l); return () => { listeners.d
 export function useScreenMenuQuery(): string {
   return useSyncExternalStore(subscribe, () => query, () => '');
 }
+
+// ── The past chats' filters ────────────────────────────────────────────────
+// WHY in the search box (Destin, 2026-12-09: "the filters and show complete toggle in the session page should
+// probably be inside the search chats bar in the same way the desktop resume browser has them. and no 'all filters'
+// button in that page"): Resume on a phone docks its filters in the search box's sliders button; the menu now does the
+// same, instead of a Show complete switch and an "All filters" button that left for the Resume page. Same tiny store as
+// the query: the box (which opens the panel) and the past-chat list (which applies it) are the only readers.
+interface MenuFilters { showComplete: boolean; project: string; tag: string; oldestFirst: boolean }
+const NO_FILTERS: MenuFilters = { showComplete: false, project: '', tag: '', oldestFirst: false };
+let filters = NO_FILTERS;
+function setFilters(f: MenuFilters) { filters = f; listeners.forEach((l) => l()); }
+function useMenuFilters(): MenuFilters { return useSyncExternalStore(subscribe, () => filters, () => NO_FILTERS); }
+/** What the panel can offer, published by the past-chat list once it has its rows. */
+interface Facets { projects: { path: string; name: string }[]; tagIds: string[] }
+const NO_FACETS: Facets = { projects: [], tagIds: [] };
+let facets = NO_FACETS;
+function setFacets(f: Facets) { facets = f; listeners.forEach((l) => l()); }
+function useFacets(): Facets { return useSyncExternalStore(subscribe, () => facets, () => NO_FACETS); }
+/** Each filter away from the default list counts once, as Resume's badge does. */
+const activeFilterCount = (f: MenuFilters) => +f.showComplete + +!!f.project + +!!f.tag + +f.oldestFirst;
+
+/** The filter panel: opens upward from the search box, inside the menu. Every choice is a dropdown, as Destin asked of
+ *  Resume's (deck round 2, S-9: "project/tags should be dropdowns"), except Show complete, the same switch as Resume's. */
+function MenuFilterPanel({ onClose }: { onClose: () => void }) {
+  useEscClose(true, onClose);
+  const f = useMenuFilters();
+  const { projects, tagIds } = useFacets();
+  const registry = useTagRegistry();
+  const set = (patch: Partial<MenuFilters>) => setFilters({ ...f, ...patch });
+  const row = 'flex items-center justify-between gap-3 min-h-9';
+  return (
+    <>
+      {/* A tap anywhere else closes it, as outside any popover. */}
+      <div aria-hidden className="fixed inset-0" onClick={onClose} />
+      <div role="dialog" aria-label="Filters" className="layer-surface absolute left-0 right-0 bottom-full mb-2 p-3 flex flex-col gap-2">
+        <div className="flex items-center justify-between min-h-7">
+          <span className="text-base font-semibold text-fg">Filters</span>
+          {activeFilterCount(f) > 0 && <Button variant="ghost" size="sm" onClick={() => setFilters(NO_FILTERS)}>Clear</Button>}
+        </div>
+        <label className={`${row} text-sm text-fg-2`}>Show complete<Toggle checked={f.showComplete} onChange={(v) => set({ showComplete: v })} aria-label="Show complete" /></label>
+        {projects.length > 1 && <div className={`${row} text-sm text-fg-2`}>Project
+          <Select escapeHost className="w-44" aria-label="Project" value={f.project} onChange={(v) => set({ project: v })}
+            options={[{ value: '', label: 'All projects' }, ...projects.map((p) => ({ value: p.path, label: p.name }))]} /></div>}
+        {tagIds.length > 0 && <div className={`${row} text-sm text-fg-2`}>Tag
+          <Select escapeHost className="w-44" aria-label="Tag" value={f.tag} onChange={(v) => set({ tag: v })}
+            options={[{ value: '', label: 'All tags' }, ...tagIds.map((id) => ({ value: id, label: registry.byId.get(id)?.label ?? id }))]} /></div>}
+        <div className={`${row} text-sm text-fg-2`}>Order
+          <Select escapeHost className="w-44" aria-label="Order" value={f.oldestFirst ? 'old' : 'new'} onChange={(v) => set({ oldestFirst: v === 'old' })}
+            options={[{ value: 'new', label: 'Most recent' }, { value: 'old', label: 'Oldest first' }]} /></div>
+      </div>
+    </>
+  );
+}
 /** True when a chat's name matches what is typed (case ignored; empty matches all). */
 export function matchesScreenQuery(name: string, q: string): boolean {
   return !q || name.toLowerCase().includes(q.trim().toLowerCase());
@@ -39,48 +92,32 @@ export function matchesScreenQuery(name: string, q: string): boolean {
 // D-2 round 5 (Destin: replace "Chats" with "Youcoded"): the menu is the app's home, so it is named for it.
 // It is never retitled (see leaveMenuTo).
 let closeMenu: (() => void) | null = null;
-let menuBox: HTMLElement | null = null;
 // WHY kept after the menu unmounts: Back from a place reopens the menu (useBackReturn), and by then
 // the menu, and its close function above, are gone.
 let reopenMenu: (() => void) | null = null;
 /** Back from a past chat's tab returns to the menu it was opened from (App). */
 export function reopenPhoneMenu(): void { reopenMenu?.(); }
 let forgetReturn: (() => void) | null = null;
-// WHY a full slide, no fade, no retitle (Destin, 2026-12-07: "the settings/pages/etc buttons and fade between
-// pages is very odd", then on the deck: "i wanted them to stay as i designed them already. the problem is the
-// animation/experience after clicking each of them"). Retitling the menu to "Settings" while the chat list was
-// still on screen named the wrong screen, and the fade showed both screens at once. Now the place opens under
-// the menu and the menu slides all the way off to the left, like the side menu of the phone chat apps; Back
-// slides it in again from the left over the place.
-const SLIDE_MS = 220;
-const SLIDE_EASE = 'cubic-bezier(0.2, 0, 0, 1)';
-let returning = false;
+let pushTimer: number | undefined;
+// WHY a push, no fade, no retitle (Destin, 2026-12-07: "the settings/pages/etc buttons and fade between pages is very
+// odd"; 2026-12-09: Settings "feels like it just links into the desktop settings slide"). The place opens, then the
+// menu closes: the menu slides out to the left while the place slides in from the right at the same speed, so the two
+// move as one strip of pages (globals.css → "Phone pages"). Settings moves itself (its panel's phone transition); a
+// screen (Projects, Pages, a pinned page) moves for the one push this attribute marks. Back slides the menu back in
+// from the left as the place leaves to the right.
 function leaveMenuTo(open: () => void, backReturn: (reopen: () => void) => () => void) {
-  // A tap during the motion must not open a second place.
-  if (menuBox) menuBox.style.pointerEvents = 'none';
-  forgetReturn = backReturn(() => { returning = true; reopenMenu?.(); });
+  forgetReturn = backReturn(() => reopenMenu?.());
+  const root = document.documentElement;
+  root.setAttribute('data-phone-push', '');
+  window.clearTimeout(pushTimer);
+  pushTimer = window.setTimeout(() => root.removeAttribute('data-phone-push'), 400);
   open();
-  if (!menuBox) { closeMenu?.(); return; }
-  menuBox.style.transition = `transform ${SLIDE_MS}ms ${SLIDE_EASE}`;
-  menuBox.style.transform = 'translateX(-100%)';
-  window.setTimeout(() => closeMenu?.(), SLIDE_MS);
-}
-/** Coming back from a place: the menu slides in from the left, where it left to. */
-function slideBackIn(box: HTMLElement | null) {
-  if (!returning) return;
-  returning = false;
-  if (!box) return;
-  box.style.transition = 'none';
-  box.style.transform = 'translateX(-100%)';
-  requestAnimationFrame(() => requestAnimationFrame(() => {
-    box.style.transition = `transform ${SLIDE_MS}ms ${SLIDE_EASE}`;
-    box.style.transform = '';
-  }));
+  closeMenu?.();
 }
 
-/** Height of the floating search + New session block (8px + two 30px controls + a 6px gap). The
+/** Height of the floating search + New session block (8px + two 36px controls + a 6px gap). The
  *  list ends in a spacer of this height (ScreenMenuPrevious) so its last row can scroll clear. */
-const ACTIONS_H = 74;
+const ACTIONS_H = 86;
 
 /** The menu's head is the shared popup header itself (Dialog.tsx's `dialog-header` classes at phone
  *  size, so Dialog.css draws the same tapered line under it): the Title heading at left, the ✕ at
@@ -88,20 +125,20 @@ const ACTIONS_H = 74;
  *  Search and New session no longer sit under it: they float over the foot of the list (below). */
 export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { onClose: () => void; onReopen: () => void; onNew?: () => void; formOpen?: boolean }) {
   const q = useScreenMenuQuery();
-  const ref = useRef<HTMLDivElement>(null);
+  const activeFilters = activeFilterCount(useMenuFilters());
+  const [filterOpen, setFilterOpen] = useState(false);
+  useEffect(() => { if (formOpen) setFilterOpen(false); }, [formOpen]);
   useEffect(() => {
     closeMenu = onClose;
     reopenMenu = onReopen;
     // The menu is open again (by Back or the ☰): the way back from the last place is spent.
     forgetReturn?.(); forgetReturn = null;
-    menuBox = ref.current?.closest('.session-menu') as HTMLElement | null;
-    slideBackIn(menuBox);
-    // A fresh search each time the menu opens.
-    return () => { setQuery(''); closeMenu = null; menuBox = null; };
+    // A fresh search, and the default list, each time the menu opens.
+    return () => { setQuery(''); setFilters(NO_FILTERS); closeMenu = null; };
   }, [onClose, onReopen]);
   return (
     <>
-      <div ref={ref} className="dialog-header flex items-center justify-between gap-2 shrink-0 min-h-12 px-3 py-2" style={{ order: -2 }}>
+      <div className="dialog-header flex items-center justify-between gap-2 shrink-0 min-h-12 px-3 py-2" style={{ order: -2 }}>
         {/* WHY the logo, not a heading (Destin, 2026-12-07: "\"youcoded\" at the top should be in brand
             styling … theme-derived gradient, kinda like the different color variants on our site"). */}
         {/* text-2xl (Destin on the deck, 2026-12-07: "youcoded in the top looks disproportionately smalle compared to
@@ -123,9 +160,16 @@ export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { 
       {/* WHY hidden while the form is open (Destin, 2026-12-07: "when i have pressed new session and
           the new session menu is open, the button and search should not be visible"): they act on the
           list, which the form has replaced, and they floated over the form's own fields. */}
+      {/* 2026-12-09 (Destin: buttons "still feel a bit too small for mobile"): both are 36px, up from 30px, the
+          height the app's other phone fields use; still one size, as he asked on round 6. The box is the shared search
+          pill with its filters docked inside (MenuFilterPanel). */}
       {!formOpen && <div className="relative z-10 shrink-0 px-4 pt-2 flex flex-col gap-1.5" style={{ order: 1, marginTop: -ACTIONS_H, height: ACTIONS_H }}>
-        <TextInput type="search" value={q} onChange={(e) => setQuery(e.target.value)} placeholder="Search chats" aria-label="Search chats" className="phone-menu-frost w-full h-7.5 py-0" />
-        <Button variant="primary" size="md" className="w-full h-7.5" onClick={onNew}>+ New session</Button>
+        <SearchFilterPill value={q} onChange={setQuery} placeholder="Search chats" inputAriaLabel="Search chats"
+          className="phone-menu-frost w-full" activeFilters={activeFilters} filterOpen={filterOpen}
+          onToggleFilter={() => setFilterOpen((o) => !o)} filterLabel="Filters">
+          {filterOpen && <MenuFilterPanel onClose={() => setFilterOpen(false)} />}
+        </SearchFilterPill>
+        <Button variant="primary" size="md" className="w-full h-9 text-sm" onClick={onNew}>+ New session</Button>
       </div>}
     </>
   );
@@ -168,7 +212,8 @@ export function ScreenMenuPlaces({ tiles }: { tiles: PlaceTile[] }) {
               {t.dot && <span className={`absolute -top-0.5 -right-1 w-2 h-2 rounded-full ${t.dot}`} />}
             </span>
             {/* D-2 round 5 ("shrinking text and wrapping to two lines when name is too long. cant move icon"). */}
-            <span className={`max-w-full text-center break-words ${t.label.length > 9 ? 'text-3xs leading-tight line-clamp-2' : 'text-2xs truncate'}`}>{t.label}</span>
+            {/* One step up (12px, two-line names 11px; 2026-12-09, Destin: text "still feel[s] a bit too small for mobile"). */}
+            <span className={`max-w-full text-center break-words ${t.label.length > 9 ? 'text-2xs leading-tight line-clamp-2' : 'text-xs truncate'}`}>{t.label}</span>
           </button>
         ))}
       </div>
@@ -199,14 +244,14 @@ function dayLabel(ms: number, now: number): string {
  *  out open chats).
  *  WHY useChunkedReveal (code review F6, 2026-12-07; renderer-lists rule): someone with 1,600 past chats
  *  must not get 1,600 rows built when the menu opens. 50 are drawn, more as the list nears its end. */
-export function ScreenMenuPrevious({ openIds, onOpen, onDetails, onAllChats }: {
+export function ScreenMenuPrevious({ openIds, onOpen, onDetails }: {
   openIds: ReadonlySet<string>; onOpen: (row: PastRow) => void;
-  onDetails?: (id: string, name: string) => void; onAllChats?: () => void;
+  onDetails?: (id: string, name: string) => void;
 }) {
   const [rows, setRows] = useState<PastRow[] | null>(null);
-  // WHY hidden by default (walkthrough W-2, Destin: "what about the hidden complete session rows and the
+  // WHY complete chats hidden by default (walkthrough W-2, Destin: "what about the hidden complete session rows and the
   // \"show complete\" options"): as in Resume, a chat marked complete leaves the list until Show complete is on.
-  const [showComplete, setShowComplete] = useState(false);
+  const f = useMenuFilters();
   const q = useScreenMenuQuery();
   const registry = useTagRegistry();
   useEffect(() => {
@@ -219,13 +264,27 @@ export function ScreenMenuPrevious({ openIds, onOpen, onDetails, onAllChats }: {
     // Once per opening: the menu remounts this on every open.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const matching = useMemo(
-    () => (rows ?? []).filter((x) => (showComplete || !x.flags?.complete) && matchesScreenQuery(x.name, q)),
-    [rows, q, showComplete],
-  );
+  // The panel offers only projects and tags these chats actually have.
+  useEffect(() => {
+    if (!rows) return;
+    const projects = new Map<string, string>();
+    const tags = new Set<string>();
+    for (const r of rows) {
+      if (r.projectPath) projects.set(r.projectPath, r.projectPath.replace(/\\/g, '/').split('/').pop() || r.projectPath);
+      for (const t of r.tags ?? []) tags.add(t);
+    }
+    setFacets({ projects: [...projects].map(([path, name]) => ({ path, name })).sort((a, b) => a.name.localeCompare(b.name)), tagIds: [...tags] });
+  }, [rows]);
+  const matching = useMemo(() => {
+    const out = (rows ?? []).filter((x) => (f.showComplete || !x.flags?.complete)
+      && (!f.project || x.projectPath === f.project)
+      && (!f.tag || !!x.tags?.includes(f.tag))
+      && matchesScreenQuery(x.name, q));
+    return f.oldestFirst ? out.reverse() : out;
+  }, [rows, q, f]);
   // Root null = the viewport: the observer still sees the session list's own scroller clip the sentinel.
   const root = useRef<HTMLElement | null>(null);
-  const { visible, hasMore, sentinelRef } = useChunkedReveal(matching, { resetKey: `${q}|${showComplete}`, rootRef: root });
+  const { visible, hasMore, sentinelRef } = useChunkedReveal(matching, { resetKey: `${q}|${f.showComplete}|${f.project}|${f.tag}|${f.oldestFirst}`, rootRef: root });
   const groups = useMemo(() => {
     const now = Date.now();
     const out: { label: string; rows: PastRow[] }[] = [];
@@ -249,18 +308,12 @@ export function ScreenMenuPrevious({ openIds, onOpen, onDetails, onAllChats }: {
   if (!rows) return spacer;
   return (
     <div className="pt-1">
-      {/* Show complete and every other Resume filter (projects, tags, oldest first) are one tap away:
-          Show complete here, the rest on Resume itself, which already fits a phone (2026-11-01). */}
-      <div className="mx-3 mt-2 flex items-center gap-2">
-        <SectionLabel className="flex-1 min-w-0">Previous sessions</SectionLabel>
-        {/* The same words and switch as Resume's corner, so the two read as one control. */}
-        <label className="shrink-0 flex items-center gap-1.5 text-xs text-fg-muted">Show complete<Toggle checked={showComplete} onChange={setShowComplete} aria-label="Show complete" /></label>
-        {onAllChats && <Button variant="secondary" size="sm" onClick={onAllChats}>All filters</Button>}
-      </div>
-      {matching.length === 0 && <p className="mx-3 my-2 text-xs text-fg-muted">{q ? 'No past chats match.' : 'No past chats yet.'}</p>}
+      {/* Its filters live in the search box (MenuFilterPanel). */}
+      <SectionLabel className="mx-3 mt-2">Previous sessions</SectionLabel>
+      {matching.length === 0 && <p className="mx-3 my-2 text-sm-tight text-fg-muted">{q || activeFilterCount(f) > 0 ? 'No past chats match.' : 'No past chats yet.'}</p>}
       {groups.map((g) => (
         <div key={g.label}>
-          <div className="mx-3 mt-2 mb-0.5 text-xs text-fg-muted">{g.label}</div>
+          <div className="mx-3 mt-2.5 mb-1 text-sm-tight text-fg-muted">{g.label}</div>
           <PhoneCardGroup>
             {g.rows.map((r) => <PastChatCard key={r.sessionId} row={r} tagsById={registry.byId} actions={actions} />)}
           </PhoneCardGroup>

@@ -89,6 +89,7 @@
    effects keeps. The frost itself (a translucent fill plus the popups' blur) is added by the theme engine's
    glass sheet (theme-engine.ts), so Reduced effects can take it away. The doubled class outranks the
    float style's own `.session-menu .bg-inset` rule. */
-.session-menu .phone-menu-frost.phone-menu-frost {
+/* 2026-12-09: the box is now the shared search pill (filters docked inside), whose filled box is its .bg-inset child. */
+.session-menu .phone-menu-frost.phone-menu-frost > .bg-inset {
   background-color: var(--panel) !important;
 }
