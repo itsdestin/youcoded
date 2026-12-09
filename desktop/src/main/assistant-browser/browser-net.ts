@@ -93,7 +93,11 @@ export function hostPortKey(raw: string): string {
 /** Only http(s) may be opened. Returns the normalised URL or throws a plain message. */
 export function normaliseAddress(input: string): string {
   let s = input.trim();
-  if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) s = `https://${s}`;
+  // WHY: "localhost:3000" and "example.com:8080" look like "scheme:" but the digits
+  // after the colon make them a host and port. Treat those as scheme-less so https://
+  // is added instead of the address being refused as a non-web scheme.
+  const hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(s) && !/^[^/?#:]+:\d+(?:[/?#]|$)/.test(s);
+  if (!hasScheme) s = `https://${s}`;
   let u: URL;
   try { u = new URL(s); } catch { throw new Error(`"${input}" isn't a web address.`); }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') {

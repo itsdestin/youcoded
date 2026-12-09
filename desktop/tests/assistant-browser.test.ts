@@ -381,6 +381,14 @@ describe('where the Browser may go', () => {
     expect(() => normaliseAddress('file:///etc/passwd')).toThrow(/Only http and https/);
     expect(() => normaliseAddress('javascript:alert(1)')).toThrow(/Only http and https/);
   });
+
+  // WHY: host:port addresses were mistaken for "scheme:" and refused.
+  it('accepts host:port addresses without a scheme', () => {
+    expect(normaliseAddress('localhost:3000')).toBe('https://localhost:3000/');
+    expect(normaliseAddress('example.com:8080/x')).toBe('https://example.com:8080/x');
+    expect(normaliseAddress('http://localhost:3000')).toBe('http://localhost:3000/');
+    expect(() => normaliseAddress('file:///etc/passwd')).toThrow(/Only http and https/);
+  });
 });
 
 describe('final steps ask every time', () => {
