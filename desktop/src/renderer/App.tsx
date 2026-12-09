@@ -397,6 +397,11 @@ function AppInner() {
   // rebinds the pending tab. Hold matching announcements until the wait ends so
   // the strip never shows the same conversation twice; release them afterwards.
   const deferredCreatedRef = useRef(new Map<string, any>());
+  // WHY (review fix): same idea for the "New session" install tab. While its real session is being created the computer announces it
+  // before the tab is rebound, so the strip briefly showed the new session as a SECOND tab. Announcements for that folder are held
+  // until the create answers; the tab then takes the session over (or, if the tab was closed, the session is torn down).
+  const installCreatingRef = useRef<{ cwd: string } | null>(null);
+  const deferredInstallRef = useRef(new Map<string, any>());
   if (!pendingRef.current) {
     pendingRef.current = new PendingHandoff(window.claude.session.handoff,
       (result, tab) => {
@@ -418,12 +423,14 @@ function AppInner() {
   // (state/install-on-start.ts) owns the tab's life; these hooks are how it reaches this screen. Filled in below, once the
   // session list's own helpers exist.
   type InstallStart = { cwd: string; model: string; rest: unknown[] };
-  const installHooksRef = useRef<{ open: (t: InstallTab) => void; close: (id: string) => void; start: (tabId: string, a: InstallStart) => Promise<void> }>({ open: () => {}, close: () => {}, start: async () => {} });
-  const installOnStartRef = useRef<ReturnType<typeof createInstallOnStart<InstallStart>> | null>(null);
+  const installHooksRef = useRef<{ open: (t: InstallTab) => void; close: (id: string) => void; create: (a: InstallStart) => Promise<any>; admit: (tabId: string, info: any, a: InstallStart) => void; discard: (info: any) => void }>({ open: () => {}, close: () => {}, create: async () => null, admit: () => {}, discard: () => {} });
+  const installOnStartRef = useRef<ReturnType<typeof createInstallOnStart<InstallStart, any>> | null>(null);
   if (!installOnStartRef.current) {
-    const c = createInstallOnStart<InstallStart>({
+    const c = createInstallOnStart<InstallStart, any>({
       install: async () => (window as any).claude?.claudeCode?.install?.(),
-      startSession: (tabId, a) => installHooksRef.current.start(tabId, a),
+      createSession: (a) => installHooksRef.current.create(a),
+      admit: (tabId, info, a) => installHooksRef.current.admit(tabId, info, a),
+      discard: (info) => installHooksRef.current.discard(info),
       onOpen: (t) => installHooksRef.current.open(t),
       onClose: (id) => installHooksRef.current.close(id),
     });
@@ -1277,6 +1284,8 @@ function AppInner() {
       // Exact conversation match only: another conversation opened meanwhile must appear at once.
       if (waiting?.phase === 'waiting' && (info.resumeSessionId ?? info.id) === waiting.conversationId)
         deferredCreatedRef.current.set(info.id, info);
+      else if (installCreatingRef.current && info.cwd === installCreatingRef.current.cwd)
+        deferredInstallRef.current.set(info.id, info);
       else {
         // WHY here, not inside the updater below: updaters run at the next
         // render and must be pure, so a dispatch in there landed AFTER a
@@ -2511,6 +2520,9 @@ function AppInner() {
       if (!sessionId) return;
       setDrawerOpen(false);
       setDrawerFilter(undefined);
+      // WHY (review fix): a pending tab (handoff or "New session" install) has no Claude process behind its id. Picking a command there
+      // would wipe what the person had drafted and send it nowhere, so the drawer just closes and the draft stays.
+      if (String(sessionId).startsWith('pending-handoff:')) return;
       inputBarRef.current?.clear();
 
       if (entry.source === 'youcoded') {
@@ -2657,7 +2669,9 @@ function AppInner() {
     setSessionModels((prev) => new Map(prev).set(info.id, matchModelAlias(info.model)));
     if (info.provider === 'native') setInitializedSessions((prev) => new Set(prev).add(info.id));
     dispatch({ type: 'SESSION_INIT', sessionId: info.id });
-    void loadFirstPage(info.id, info.provider === 'claude' && pendingTab ? {
+    // WHY the tabId check (review fix): an install tab is admitted through here too; the waiting HANDOFF tab (if one is open) belongs to a
+    // different conversation, and its history must not be preloaded into this session.
+    void loadFirstPage(info.id, info.provider === 'claude' && pendingTab && pendingTab.tabId === tabId ? {
       claudeSessionId: pendingTab.conversationId, projectSlug: pendingTab.projectSlug,
     } : undefined);
     // WHY: only the admitted non-reused writer may move. Carry the unsent
@@ -2691,7 +2705,7 @@ function AppInner() {
     setStartingSession(true);
     setStartFailed(null);
     setInstallFailed(false);
-    startArgsRef.current = [cwd, dangerous, sessionModel, provider, launchInNewWindow, binding, preset];
+    startArgsRef.current = [cwd, dangerous, sessionModel, provider, launchInNewWindow, binding, preset, initialInput]; // WHY initialInput (review fix): Try again re-sends these arguments, and a prefilled prompt was being lost
     // Install on Start (D-3, see installingClaude above). Only a DEFINITE "not-installed" installs: an
     // unanswered or unknown status counts as available everywhere else in the app (availability.ts), and
     // a surprise download on a guess would be worse than the start failing with its own reason.
@@ -2739,6 +2753,9 @@ function AppInner() {
           // WHY put the form back as it was: pressing Start closed it and reset its model to the saved default (right for a
           // session that started). The failure notice lives INSIDE the form, so reopen it with the choices that were tried.
           // (Applied before the failure is raised, because picking a model clears an install notice.)
+          // WHY this order is safe (review): applyWelcomeModelChoice clears an install notice only when installFailed is true in ITS closure.
+          // This closure was made before setInstallFailed(true) below, so it normally sees false and clears nothing; and even if it saw a stale
+          // true, the clear happens first and the notice is raised after, so the failure message always ends up shown.
           const tried = startArgsRef.current as any[] | null;
           if (tried) { setWelcomeCwd(tried[0]); setWelcomeDangerous(!!tried[1]); if (tried[2]) applyWelcomeModelChoice({ runtime: 'claude', alias: tried[2] }); }
           setInstallFailed(true); setStartFailed(error);
@@ -2811,6 +2828,14 @@ function AppInner() {
   // R6-2: a phone's instant Close and mode chip; the computer's own window takes the old direct paths.
   // Install on Start tab (redesign 2026-12-09): how the controller reaches the session list. Reassigned every render so it always sees
   // the current helpers.
+  // Shows the announcements held while an install tab's session was being created, except the session that tab itself is about to take.
+  const releaseInstallHeld = (exceptId?: string) => {
+    const held = [...deferredInstallRef.current.values()].filter((i) => i.id !== exceptId);
+    deferredInstallRef.current.clear();
+    if (held.length === 0) return;
+    setSessions((prev) => [...prev, ...held.filter((info) => !prev.some((x) => x.id === info.id))]);
+    for (const info of held) dispatch({ type: 'SESSION_INIT', sessionId: info.id });
+  };
   installHooksRef.current = {
     open: (t) => {
       // WHY an ordinary-looking session entry: the tab must read as a normal empty "New session" chat (own chips and status bar),
@@ -2824,18 +2849,31 @@ function AppInner() {
       setSessionId(t.tabId);
     },
     close: (id) => removeSessionLocally(id),
-    start: async (tabId, a) => {
-      const [cwd, dangerous, sessionModel, provider, launchInNewWindow, binding, preset, initialInput] = a.rest as any[];
-      // Throws on failure: the controller turns that into the tab's "Couldn't start the session" state.
-      const info: any = await (window.claude.session.create as any)(buildSessionCreateArgs({
-        name: 'New Session', cwd, runtime: provider === 'native' ? 'native' : 'claude', model: a.model, skipPermissions: dangerous, binding, preset, initialInput,
-      }));
-      if (!info?.id) throw new Error('');
-      // Same hand-over a moved chat uses: the tab becomes the real session in place and the unsent draft goes with it.
+    create: async (a) => {
+      const [cwd, dangerous, sessionModel, provider, , binding, preset, initialInput] = a.rest as any[];
+      installCreatingRef.current = { cwd };
+      try {
+        // Throws on failure: the controller turns that into the tab's "Couldn't start the session" state.
+        const info: any = await (window.claude.session.create as any)(buildSessionCreateArgs({
+          name: 'New Session', cwd, runtime: provider === 'native' ? 'native' : 'claude', model: a.model, skipPermissions: dangerous, binding, preset, initialInput,
+        }));
+        if (!info?.id) throw new Error('');
+        return info;
+      } catch (e) {
+        releaseInstallHeld(); // no session of ours is coming: show anything held
+        throw e;
+      } finally { installCreatingRef.current = null; }
+    },
+    // Same hand-over a moved chat uses: the tab becomes the real session in place and the unsent draft goes with it.
+    admit: (tabId, info, a) => {
+      const launchInNewWindow = (a.rest as any[])[4];
+      releaseInstallHeld(info.id);
       pendingAdmitRef.current(tabId, info, false);
       if (info.harnessId) setSessions((prev) => prev.map((x) => (x.id === info.id ? { ...x, harnessId: info.harnessId } : x)));
       if (launchInNewWindow) (window as any).claude?.detach?.openDetached?.({ sessionId: info.id });
     },
+    // The tab was closed while the session was being made: end that session, as the handoff tab does for an orphaned one.
+    discard: (info) => { releaseInstallHeld(info.id); void window.claude.session.destroy(info.id); },
   };
   const refillQuiet = useCallback((sid: string) => firstPages.refill(sid, { fresh: false }), [firstPages]);
   const { stripSessions, modePending, closeNow, cycleNativeNow, cycleClaudeNow } = usePhoneSessionActions({
@@ -3084,7 +3122,7 @@ function AppInner() {
       if (!sessionId) return;
       // A shell session is terminal-only. The header hides its toggle, but Ctrl+`
       // still lands here, so refuse rather than trust the callers.
-      if (sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'shell' || pendingRef.current?.active?.tabId === sessionId) return;
+      if (sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'shell' || pendingRef.current?.active?.tabId === sessionId || String(sessionId).startsWith('pending-handoff:')) return; // WHY the prefix (review fix): the install tab has no terminal to show, so the toggle must do nothing there
       setViewModes((prev) => new Map(prev).set(sessionId, mode));
       // Batch 2 (§5): no broadcast. This screen's switch is this screen's own —
       // the Android-only `switch-view` broadcast moved the desktop and every
@@ -3133,7 +3171,8 @@ function AppInner() {
       const forward = shouldForwardEscToPty({
         defaultPrevented: e.defaultPrevented,
         viewMode: s.viewMode,
-        hasActiveSession: !!s.activeSessionId,
+        // WHY (review fix): Escape on a pending tab would send an interrupt to an id with no process behind it.
+        hasActiveSession: !!s.activeSessionId && !s.activeSessionId.startsWith('pending-handoff:'),
       });
       if (!forward) return;
       // Native sessions have no PTY — interrupt the in-process harness stream
@@ -3303,6 +3342,8 @@ function AppInner() {
     // the guard that makes pty-input-gate's "exactly once, at creation, and
     // never again" true.
     if (sessionsRef.current.find((x) => x.id === sessionId)?.provider === 'shell') return;
+    // WHY (review fix): a pending tab (handoff or install) has no process to cycle; Shift+Tab would be typed into nothing.
+    if (String(sessionId).startsWith('pending-handoff:')) return;
     // An unreported Claude Code pop-up has the keyboard (review F5): Shift+Tab
     // would go to it, and the optimistic chip would show a mode never applied.
     // Hook-reported cards keep today's behaviour, so only the screen verdict.

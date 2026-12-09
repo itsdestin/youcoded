@@ -6,7 +6,8 @@
 //   begin  -> tab appears (installing) and the install runs
 //   ok     -> the caller starts the real session; the tab is then handed over (finish) and disappears from here
 //   failed -> the tab stays, now showing why, with Try again / Close tab
-//   close  -> the tab is gone; the install may still finish in the background, but NO session is started for it
+//   close  -> the tab is gone; the install may still finish in the background, but NO session is started for it (and one already
+//             being created is torn down)
 // The tab is renderer-only (like state/pending-handoff.ts): the computer never hears of it until the real session exists.
 import { useSyncExternalStore } from 'react';
 
@@ -27,18 +28,22 @@ export interface InstallTab {
   cwd: string;
 }
 
-export interface InstallOnStartDeps<Args> {
+export interface InstallOnStartDeps<Args, Created = unknown> {
   install: () => Promise<{ success: boolean; error?: string } | undefined>;
-  /** Install worked and the tab is still open: start the real session. Throwing marks the tab failed (step 'start'). The caller
-   *  rebinds the tab to the new session, then the controller is told finish via the returned promise resolving. */
-  startSession: (tabId: string, args: Args) => Promise<void>;
+  /** Install worked and the tab is still open: ask the computer for the real session. Throwing marks the tab failed (step 'start'). */
+  createSession: (args: Args) => Promise<Created>;
+  /** The session exists and the tab is still open: rebind the tab to it (the unsent draft goes with it). */
+  admit: (tabId: string, created: Created, args: Args) => void;
+  /** WHY (review fix): the tab was closed while the computer was still creating the session. That session was never wanted, so it is
+   *  torn down instead of appearing as a tab the person had just closed. */
+  discard: (created: Created) => void;
   /** The tab appeared / went (the caller adds or removes the tab in its session list). */
   onOpen: (tab: InstallTab) => void;
   onClose: (tabId: string) => void;
   newId?: () => string;
 }
 
-export function createInstallOnStart<Args extends { cwd: string }>(deps: InstallOnStartDeps<Args>) {
+export function createInstallOnStart<Args extends { cwd: string }, Created = unknown>(deps: InstallOnStartDeps<Args, Created>) {
   let tab: InstallTab | null = null;
   let args: Args | null = null;
   // WHY a run counter: closing the tab (or a retry) must make the older install's late answer do nothing.
@@ -60,8 +65,11 @@ export function createInstallOnStart<Args extends { cwd: string }>(deps: Install
     if (myRun !== run || !tab || tab.tabId !== myTab.tabId) return;
     if (error !== null) { set({ ...tab, phase: 'failed', error, failedStep: 'install' }); return; }
     try {
-      await deps.startSession(myTab.tabId, myArgs);
-      if (myRun === run && tab?.tabId === myTab.tabId) set(null); // handed over to the real session
+      const created = await deps.createSession(myArgs);
+      // Closed (or retried) while the session was being created: undo it, admit nothing.
+      if (myRun !== run || !tab || tab.tabId !== myTab.tabId) { deps.discard(created); return; }
+      deps.admit(myTab.tabId, created, myArgs);
+      set(null); // handed over to the real session
     } catch (e) {
       if (myRun === run && tab?.tabId === myTab.tabId) set({ ...tab, phase: 'failed', error: e instanceof Error ? e.message : '', failedStep: 'start' });
     }

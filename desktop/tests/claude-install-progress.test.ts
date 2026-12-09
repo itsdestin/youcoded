@@ -4,7 +4,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { findInstallDownload, watchClaudeInstall } from '../src/main/claude-install-watcher';
+import { findInstallDownload, watchClaudeInstall, createSharedInstall } from '../src/main/claude-install-watcher';
 import { installDetail, installPercent } from '../src/renderer/state/claude-install-progress';
 import { createInstallOnStart, isInstallTabId } from '../src/renderer/state/install-on-start';
 import type { ClaudeInstallProgress } from '../src/shared/claude-install-types';
@@ -33,9 +33,9 @@ describe('reading the download folder', () => {
 });
 
 describe('watching an install', () => {
-  async function run(setup: (d: string) => void, fetchSize: () => Promise<number | null>, afterSetup?: (d: string) => void) {
+  async function run(setup: (d: string) => void, fetchSize: () => Promise<number | null>, afterSetup?: (d: string) => void, retryMs?: number) {
     const d = tmp(); const frames: ClaudeInstallProgress[] = [];
-    const stop = watchClaudeInstall({ dir: d, intervalMs: 5, emit: (p) => frames.push(p), fetchSize });
+    const stop = watchClaudeInstall({ dir: d, intervalMs: 5, emit: (p) => frames.push(p), fetchSize, retryMs });
     setup(d);
     await vi.waitFor(() => expect(frames.some((f) => f.receivedBytes != null)).toBe(true));
     afterSetup?.(d);
@@ -78,12 +78,56 @@ describe('watching an install', () => {
     const pcts = frames.filter((f) => f.receivedBytes != null).map((f) => installPercent(f));
     expect(Math.min(...(pcts as number[]))).toBe(100);
   });
+  it('a file left by an earlier attempt is not reported as progress, but the same file rewritten by this attempt is', async () => {
+    const d = tmp(); const frames: ClaudeInstallProgress[] = [];
+    const old = path.join(d, 'claude-2.1.339-linux-x64');
+    fs.writeFileSync(old, Buffer.alloc(77));
+    const longAgo = new Date(Date.now() - 3_600_000); fs.utimesSync(old, longAgo, longAgo);
+    const stop = watchClaudeInstall({ dir: d, intervalMs: 5, emit: (p) => frames.push(p), fetchSize: async () => 100 });
+    await sleep(60); // settle: several ticks pass and the leftover must stay unreported
+    expect(frames.some((f) => f.receivedBytes != null)).toBe(false);
+    fs.writeFileSync(path.join(d, 'claude-2.1.340-linux-x64'), Buffer.alloc(30));
+    await vi.waitFor(() => expect(frames.some((f) => f.receivedBytes === 30)).toBe(true));
+    stop();
+  });
+  it('a manifest read that fails is asked again later and the total then appears; a good read is asked only once', async () => {
+    let calls = 0;
+    const frames = await run((d) => fs.writeFileSync(path.join(d, 'claude-2.1.340-linux-x64'), Buffer.alloc(40)),
+      async () => (++calls === 1 ? null : 100), undefined, 20);
+    await sleep(0);
+    expect(frames.some((f) => f.receivedBytes === 40 && f.totalBytes === 100)).toBe(true);
+    const after = calls; expect(after).toBe(2);
+  });
+  it('a manifest that never loads is retried only a few times, not forever', async () => {
+    let calls = 0;
+    await run((d) => fs.writeFileSync(path.join(d, 'claude-2.1.340-linux-x64'), Buffer.alloc(40)), async () => { calls++; return null; }, undefined, 1);
+    expect(calls).toBeGreaterThan(1); expect(calls).toBeLessThanOrEqual(5);
+  });
   it('stop is safe to call twice and stops reporting', async () => {
     const d = tmp(); const frames: ClaudeInstallProgress[] = [];
     const stop = watchClaudeInstall({ dir: d, intervalMs: 5, emit: (p) => frames.push(p), fetchSize: async () => 1 });
     stop(); stop(); const n = frames.length;
     fs.writeFileSync(path.join(d, 'claude-2.1.340-linux-x64'), 'x'); await sleep(30); // settle: a NEGATIVE check, nothing more is reported
     expect(frames.length).toBe(n);
+  });
+});
+
+describe('several callers asking to install at once', () => {
+  it('share one install and one answer; a later call, after it ended, starts a new one', async () => {
+    let started = 0; let finish!: (v: string) => void;
+    const install = createSharedInstall<void, string>(() => { started++; return new Promise<string>((r) => { finish = r; }); });
+    const a = install(); const b = install();
+    expect(started).toBe(1);
+    finish('done');
+    expect(await a).toBe('done'); expect(await b).toBe('done');
+    const c = install(); expect(started).toBe(2);
+    finish('again'); expect(await c).toBe('again');
+  });
+  it('a failed install also frees the slot for the next try', async () => {
+    let started = 0;
+    const install = createSharedInstall<void, string>(async () => { started++; throw new Error('x'); });
+    await expect(install()).rejects.toThrow(); await expect(install()).rejects.toThrow();
+    expect(started).toBe(2);
   });
 });
 
@@ -100,14 +144,19 @@ describe('the words and the bar', () => {
 
 describe('the "New session" tab that waits for the install', () => {
   type A = { cwd: string };
-  function setup(install: () => Promise<{ success: boolean; error?: string }>, startSession: (id: string) => Promise<void> = async () => {}) {
+  // `created` mimics the computer's session list: a session exists from the moment it is created until it is discarded.
+  function setup(install: () => Promise<{ success: boolean; error?: string }>, createSession: (id: string) => Promise<void> = async () => {}) {
     const opened: string[] = []; const closed: string[] = []; const started: string[] = [];
+    const alive = new Set<string>(); let n = 0;
     const installFn = vi.fn(install);
-    const c = createInstallOnStart<A>({
-      install: installFn, startSession: async (id) => { started.push(id); await startSession(id); },
+    const c = createInstallOnStart<A, string>({
+      install: installFn,
+      createSession: async () => { const id = `s${++n}`; alive.add(id); await createSession(id); return id; },
+      admit: (tabId, id) => { started.push(tabId); void id; },
+      discard: (id) => { alive.delete(id); },
       onOpen: (t) => opened.push(t.tabId), onClose: (id) => closed.push(id),
     });
-    return { c, opened, closed, started, installFn };
+    return { c, opened, closed, started, installFn, alive };
   }
   const deferred = () => { let res!: (v: any) => void; const p = new Promise<any>((r) => { res = r; }); return { p, res }; };
 
@@ -146,6 +195,21 @@ describe('the "New session" tab that waits for the install', () => {
     expect(c.close(tabId)).toBe(true); expect(closed).toEqual([tabId]);
     d.res({ success: true }); await sleep(5);
     expect(started).toEqual([]);
+  });
+  it('closing the tab while the session is being created leaves no session behind and admits nothing', async () => {
+    const created = deferred(); const { c, started, alive } = setup(async () => ({ success: true }), () => created.p);
+    const { tabId } = c.begin({ cwd: '/x' });
+    await vi.waitFor(() => expect(alive.size).toBe(1)); // the computer has made the session; its answer is still on the way
+    c.close(tabId);
+    created.res(undefined);
+    await vi.waitFor(() => expect(alive.size).toBe(0));
+    expect(started).toEqual([]);
+  });
+  it('a session that finishes creating while its tab is open is kept and the tab is handed over', async () => {
+    const { c, started, alive } = setup(async () => ({ success: true }));
+    const { tabId } = c.begin({ cwd: '/x' });
+    await vi.waitFor(() => expect(c.tab).toBeNull());
+    expect(started).toEqual([tabId]); expect(alive.size).toBe(1);
   });
   it('a second press while installing starts no second install and no second tab, and says which tab to focus', () => {
     const d = deferred(); const { c, opened, installFn } = setup(() => d.p);

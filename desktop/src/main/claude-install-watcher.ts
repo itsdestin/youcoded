@@ -24,7 +24,11 @@ interface InstallFile { version: string; platform: string; compressed: boolean; 
 
 /** The newest-looking download in `dir`, or null. Pure reading; a missing folder or a vanished file is just "nothing". */
 // WHY async fs (performance rule 1): this runs on a timer in the main process, which must never block on a *Sync call.
-export async function findInstallDownload(dir: string): Promise<InstallFile | null> {
+// WHY `notBefore` (review fix): a file left in the folder by an earlier attempt must not be shown as this attempt's progress. The
+// watcher passes the moment it began (minus a small allowance for file-clock rounding); a file last written before that is a leftover and
+// is skipped, while a re-download of the same name rewrites the file and so counts again. (Judged by time, not by a list of what was
+// there, because a list would need a second folder read that could race with the installer's first bytes.)
+export async function findInstallDownload(dir: string, notBefore?: number): Promise<InstallFile | null> {
   let names: string[];
   try { names = await fs.promises.readdir(dir); } catch { return null; /* benign: no folder yet just means no download seen yet */ }
   let best: (InstallFile & { mtime: number }) | null = null;
@@ -34,6 +38,7 @@ export async function findInstallDownload(dir: string): Promise<InstallFile | nu
     try {
       const st = await fs.promises.stat(path.join(dir, name));
       if (!st.isFile()) continue;
+      if (notBefore != null && st.mtimeMs < notBefore) continue; // not written since the watcher began: a leftover, not this install
       // A leftover from an older attempt must not win over the one growing now: take the most recently written.
       if (!best || st.mtimeMs >= best.mtime) best = { version: m[1], platform: m[2], compressed: (m[3] ?? '').toLowerCase() === '.zst', size: st.size, mtime: st.mtimeMs };
     } catch { /* benign: gone between listing and reading, so skip it */ }
@@ -62,7 +67,10 @@ interface InstallWatcherOptions {
   intervalMs?: number;
   /** Test seams. */
   fetchSize?: (version: string, platform: string, compressed: boolean) => Promise<number | null>;
+  /** How long to wait before asking the manifest again after a failed read (default 10 s). */
+  retryMs?: number;
 }
+const MAX_MANIFEST_TRIES = 4;
 
 /**
  * Starts watching. Emits a running frame at once (an unmoving bar, no numbers), then a frame whenever what is visible changes.
@@ -73,13 +81,20 @@ export function watchClaudeInstall(opts: InstallWatcherOptions): () => void {
   const fetchSize = opts.fetchSize ?? ((v, p, c) => fetchExpectedSize(v, p, c));
   let stopped = false;
   let last: ClaudeInstallProgress = { running: true, receivedBytes: null, totalBytes: null };
-  // Which file the total belongs to, so each new file/version reads its manifest once and only once.
-  const totals = new Map<string, Promise<number | null>>();
+  // Which file the total belongs to. WHY (review fix): only a SUCCESSFUL read is kept for good; one network hiccup used to hide the
+  // total (a sweeping bar instead of "84 of 212 MB") for the rest of the install. A failure is retried, but no more than every
+  // retryMs and only a few times, so an offline machine is not hammered.
+  const retryMs = opts.retryMs ?? 10_000;
+  const totals = new Map<string, { value: Promise<number | null>; ok: boolean; settled: boolean; at: number; tries: number }>();
   const totalFor = (f: InstallFile): Promise<number | null> => {
     const key = `${f.version}|${f.platform}|${f.compressed}`;
-    let p = totals.get(key);
-    if (!p) { p = fetchSize(f.version, f.platform, f.compressed).catch(() => null /* benign: no total just makes the bar sweep */); totals.set(key, p); }
-    return p;
+    const cur = totals.get(key);
+    if (cur && (cur.ok || !cur.settled || cur.tries >= MAX_MANIFEST_TRIES || Date.now() - cur.at < retryMs)) return cur.value;
+    const entry = { value: null as unknown as Promise<number | null>, ok: false, settled: false, at: Date.now(), tries: (cur?.tries ?? 0) + 1 };
+    entry.value = fetchSize(f.version, f.platform, f.compressed).catch(() => null /* benign: no total just makes the bar sweep */)
+      .then((v) => { entry.ok = v != null; entry.settled = true; entry.at = Date.now(); return v; });
+    totals.set(key, entry);
+    return entry.value;
   };
   // WHY: macOS/Linux download the small .zst, then unpack it into the big plain file. Counting the unpacked file would make the bar
   // jump backwards (to ~40%) just before finishing. Once the .zst has fully arrived, hold at its full size and ignore the unpack.
@@ -92,13 +107,14 @@ export function watchClaudeInstall(opts: InstallWatcherOptions): () => void {
   };
   // Direct, not push(): push() skips a frame equal to the last one, and this opening frame must reach the screens.
   try { opts.emit({ ...last }); } catch { /* benign: a listener's problem is never the install's */ }
+  const notBefore = Date.now() - 2000;
   let ticking = false;
   const tick = async () => {
     if (stopped || ticking) return;
     ticking = true;
     try {
       if (zstComplete) { push({ running: true, receivedBytes: zstComplete.received, totalBytes: zstComplete.total }); return; }
-      const file = await findInstallDownload(dir);
+      const file = await findInstallDownload(dir, notBefore);
       if (!file) return;
       const total = await totalFor(file);
       if (stopped) return;
@@ -117,5 +133,19 @@ export function watchClaudeInstall(opts: InstallWatcherOptions): () => void {
     clearInterval(timer);
     stopped = true;
     try { opts.emit({ running: false, receivedBytes: null, totalBytes: null }); } catch { /* benign: the closing frame is best effort */ }
+  };
+}
+
+/**
+ * WHY (review fix): the welcome screen, the "New session" tab, the Settings card and a paired phone can all press install. Each used to
+ * start its own installer and its own watcher, so two installers wrote the same file and each caller's closing frame wiped the other's
+ * numbers. Callers now share ONE in-flight run: a second caller gets the same answer when it ends. Once it ends, the next call starts fresh.
+ */
+export function createSharedInstall<A, T>(run: (arg: A) => Promise<T>): (arg: A) => Promise<T> {
+  let inFlight: Promise<T> | null = null;
+  return (arg) => {
+    // The first caller's argument runs the install; later callers just join it.
+    if (!inFlight) inFlight = run(arg).finally(() => { inFlight = null; });
+    return inFlight;
   };
 }
