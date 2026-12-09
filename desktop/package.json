@@ -73,7 +73,7 @@
     "ulid": "^3.0.2",
     "unist-util-visit-parents": "^6.0.2",
     "which": "^7.0.0",
-    "ws": "^8.21.3",
+    "ws": "^8.23.0",
     "zod": "^4.5.4"
   },
   "devDependencies": {
