@@ -1,0 +1,39 @@
+// A pasted-image folder that is not the usual one (usual name taken by someone else) must be reused and swept.
+import { describe, it, expect, vi } from 'vitest';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+vi.mock('electron', () => ({
+  clipboard: { read: async () => [{ types: ['image/png'], getType: async () => new Blob([png]) }] },
+  dialog: {}, shell: {},
+  nativeImage: { createFromBuffer: () => ({ isEmpty: () => false, toPNG: () => png }) },
+}));
+
+describe('clipboard:save-image fallback folder', () => {
+  it('reuses the fresh folder and sweeps it', async () => {
+    // Use a private scratch temp area so the real one is never touched.
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'paste-sweep-test-'));
+    const prevTmp = process.env.TMPDIR;
+    process.env.TMPDIR = scratch;
+    vi.resetModules();
+    const { shellChannels, cleanupClipboardTemp } = await import('../src/main/ipc/shell');
+    const usual = path.join(os.tmpdir(), 'claude-desktop-attachments');
+    // Squat the usual name with a plain file so it can never be a private folder.
+    fs.writeFileSync(usual, 'x');
+    vi.spyOn(globalThis, 'setInterval').mockReturnValue(0 as any);
+    try {
+      const h: any = shellChannels.find((c: any) => c.name === 'clipboard:save-image')!;
+      const a = await h.handler();
+      const b = await h.handler();
+      expect(path.dirname(a)).toBe(path.dirname(b));
+      expect(path.dirname(a)).not.toBe(usual);
+      const old = new Date(Date.now() - 2 * 3600_000);
+      fs.utimesSync(a, old, old);
+      await cleanupClipboardTemp();
+      expect(fs.existsSync(a)).toBe(false);
+      fs.rmSync(path.dirname(a), { recursive: true, force: true });
+    } finally { process.env.TMPDIR = prevTmp; fs.rmSync(scratch, { recursive: true, force: true }); }
+  });
+});
