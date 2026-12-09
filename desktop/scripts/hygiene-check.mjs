@@ -161,6 +161,9 @@ export function makeResolver({ appRoot = APP_ROOT, workspace = findWorkspace(app
       }
       // 3b. a bare file name (no directory) that exists nowhere in the app is only dead if no sibling repo has it either.
       if (!clean.includes('/') && anySiblingHasBase(clean)) return 'ok';
+      // WHY (first CI run, 2026-12-09): the app's own CI has no sibling repo beside it, so a bare name
+      // like relay-room.ts (the marketplace Worker's) cannot be answered there; skip it, never fail it.
+      if (!clean.includes('/') && !anySibling()) return 'skipped';
       // 3c. a path written relative to a sibling repo's root (worker/src/x.ts inside wecoded-marketplace, mascots/README.md inside wecoded-themes).
       if (clean.includes('/') && !clean.includes('..') && !appFolderNames.has(clean.split('/')[0])) {
         if (siblingHas(clean)) return 'ok';

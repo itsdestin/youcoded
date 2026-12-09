@@ -1,6 +1,7 @@
 {
   "_about": "Deliberate exceptions to scripts/hygiene-check.mjs. Every entry needs a token and a reason; an entry with no reason is itself a failure. Keep it short: a real dead address gets fixed, not listed here.",
   "refs": [
+    { "token": "src/index.ts", "reason": "a file inside the harness test fixture repo (fixture-workspace.ts builds it in a temp folder), not an app path" },
     { "token": "src/a.ts", "reason": "made-up example path in a comment explaining how paths are matched" },
     { "token": "./src/a.ts", "reason": "made-up example path (relative form) in a comment" },
     { "token": "desktop/src/x.ts", "reason": "made-up example path in the file-path matcher's comments" },
