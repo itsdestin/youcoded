@@ -54,6 +54,8 @@ export interface PhoneCardModel {
 export interface PhoneCardActions {
   open: (id: string) => void;
   details: (id: string) => void;
+  /** The name's own rename button (both open and previous chats). */
+  rename: (id: string) => void;
   close?: (id: string) => void;
 }
 
@@ -77,10 +79,7 @@ function FolderIcon() {
 
 // WHY two lines at most, and no tags line (Destin on the deck, 2026-12-07, N-3: "i want to explore limiting each row
 // to no more than two lines (hide tag chips line)"): every card is the name, then where and on what it runs. A long
-// name ends in "…" on its one line; tags and the note stay one tap away, in Session details.
-function Name({ name }: { name: string }) {
-  return <span className="min-w-0 text-fg font-medium text-sm leading-snug truncate">{name}</span>;
-}
+// name ends in "…" on its one line (RenameName); tags and the note stay one tap away, in Session details.
 
 function Meta({ m, withTime = true }: { m: PhoneCardModel; withTime?: boolean }) {
   return (
@@ -110,26 +109,23 @@ function DetailsGlyph() {
   const tag = (d = 'M3 12.5V4.5A1.5 1.5 0 014.5 3h8l8.5 8.5a1.5 1.5 0 010 2.1l-6.9 6.9a1.5 1.5 0 01-2.1 0L3 12.5z') => (
     <g transform="translate(24,0) scale(-1,1)"><path d={d} /><circle cx="7.75" cy="7.75" r="1.25" /></g>
   );
+  // 2026-12-09, after six icons: "more like b" (the tag with a pencil). Four versions of the tag and pencil.
+  const smallTag = (t: string, w: number) => (
+    <g transform={t} strokeWidth={w}><path d="M3 12.5V4.5A1.5 1.5 0 014.5 3h8l8.5 8.5a1.5 1.5 0 010 2.1l-6.9 6.9a1.5 1.5 0 01-2.1 0L3 12.5z" /><circle cx="7.75" cy="7.75" r="1.25" /></g>
+  );
   switch (PHONE_DETAILS_ICON) {
     case 'tagpen':
-      return svg(<>
-        <g transform="translate(17,0) scale(-0.7,0.7)" strokeWidth={2.85}><path d="M3 12.5V4.5A1.5 1.5 0 014.5 3h8l8.5 8.5a1.5 1.5 0 010 2.1l-6.9 6.9a1.5 1.5 0 01-2.1 0L3 12.5z" /><circle cx="7.75" cy="7.75" r="1.25" /></g>
-        <path d="M13.5 21.5l.8-3.3 5.4-5.4a1.6 1.6 0 012.3 2.3l-5.4 5.4z" />
-      </>);
-    case 'tags':
-      return svg(<>
-        <g transform="translate(24,0) scale(-1,1)"><path d="M3 11V4.2A1.2 1.2 0 014.2 3h6.6l7 7a1.2 1.2 0 010 1.7l-5.6 5.6a1.2 1.2 0 01-1.7 0L3 11z" /><circle cx="6.8" cy="6.8" r="1" /></g>
-        <path d="M21 15.5l-6.2 6.2a1.2 1.2 0 01-1.7 0L6 14.6" />
-      </>);
-    case 'tagnote':
-      return svg(<>
-        <path d="M12 9h7a1.5 1.5 0 011.5 1.5v9A1.5 1.5 0 0119 21h-8.5A1.5 1.5 0 019 19.5V15" /><path d="M13 14h4M12.5 17.5h4.5" />
-        <g transform="translate(14,0) scale(-0.6,0.6)" strokeWidth={3.3}><path d="M3 12.5V4.5A1.5 1.5 0 014.5 3h8l8.5 8.5a1.5 1.5 0 010 2.1l-6.9 6.9a1.5 1.5 0 01-2.1 0L3 12.5z" /><circle cx="7.75" cy="7.75" r="1.25" /></g>
-      </>);
-    case 'card':
-      return svg(<><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M7 10h7M7 14h10" /></>);
-    case 'sliders':
-      return svg(<><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" /><circle cx="16" cy="6" r="2" /><circle cx="10" cy="12" r="2" /><circle cx="18" cy="18" r="2" /></>);
+      // A smaller tag up and left, the pencil below and right of it, apart.
+      return svg(<>{smallTag('translate(17,0) scale(-0.7,0.7)', 2.85)}<path d="M13.5 21.5l.8-3.3 5.4-5.4a1.6 1.6 0 012.3 2.3l-5.4 5.4z" /></>);
+    case 'pentag':
+      // The pencil leads, long across the box, a small tag hung at its top.
+      return svg(<>{smallTag('translate(12,0) scale(-0.5,0.5)', 4)}<path d="M5 21l1.1-4.2L17.6 5.3a2 2 0 012.9 2.9L9 19.7z" /></>);
+    case 'tagpenin':
+      // The full tag, with the pencil drawn inside its body.
+      return svg(<>{tag()}<path d="M9.5 15.5l.4-1.6 3.4-3.4a.9.9 0 011.3 1.3l-3.4 3.4z" strokeWidth={1.6} /></>);
+    case 'tagpenover':
+      // The full tag, the pencil laid over its lower corner.
+      return svg(<>{smallTag('translate(21,0) scale(-0.85,0.85)', 2.35)}<path d="M12.5 22l.9-3.4 6-6a1.7 1.7 0 012.4 2.4l-6 6z" /></>);
     default:
       return svg(tag());
   }
@@ -156,25 +152,48 @@ function CloseButtonFor({ m, a }: { m: PhoneCardModel; a: PhoneCardActions }) {
   );
 }
 
-/** A card per chat: name, then where and on what it runs; Details and ✕ in the top-right corner. */
+/** The name, as a rename button: the session drawer's file name and Resume's card title do the same. A dotted
+ *  underline and a pencil come in on hover; on a touch screen (no hover) the pencil always shows (touch-reveal).
+ *  WHY (Destin, 2026-12-09: "reintroduce the hover-over-name rename feature used elsewhere with the existing icons
+ *  and such"). */
+function RenameName({ m, a }: { m: PhoneCardModel; a: PhoneCardActions }) {
+  return (
+    <button type="button" aria-label={`Rename ${m.name}`} aria-haspopup="dialog"
+      className="group/name relative z-10 flex items-center gap-1.5 min-w-0 -ml-1 px-1 rounded-md cursor-text hover:bg-well transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+      onPointerDown={(e) => e.stopPropagation()} onClick={(e) => { e.stopPropagation(); a.rename(m.id); }}>
+      <span className="min-w-0 text-fg font-medium text-sm leading-snug truncate decoration-dotted underline-offset-[3px] group-hover/name:underline group-hover/name:decoration-fg-muted">{m.name}</span>
+      <span className="text-fg-muted shrink-0 opacity-0 group-hover/name:opacity-100 touch-reveal">
+        <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+        </svg>
+      </span>
+    </button>
+  );
+}
+
+/** A card per chat: name, then where and on what it runs; details and ✕ in the top-right corner. The open button
+ *  fills the card behind its content, so the name can be a button of its own (a button cannot hold another). */
 function CardA({ m, a }: { m: PhoneCardModel; a: PhoneCardActions }) {
   return (
     <div className={`${SESSION_CARD_SURFACE} relative ${m.current ? '!border-accent/60' : ''}`}>
-      <button type="button" onClick={() => a.open(m.id)} className="coarse-roomy w-full text-left px-3 py-2.5 flex flex-col gap-1">
+      <button type="button" aria-label={`Open ${m.name}`} onClick={() => a.open(m.id)} className="coarse-roomy absolute inset-0 rounded-[inherit] focus:outline-none focus-visible:ring-2 focus-visible:ring-accent" />
+      <div className="relative pointer-events-none px-3 py-2.5 flex flex-col gap-1">
         {/* Only the name's line makes room for the corner buttons; the lines under it use the full width. */}
-        <span className={`flex items-start gap-1.5 min-w-0 ${a.close ? 'mr-14' : 'mr-7'}`}>
-          {m.pinned && <PinIcon className="w-3 h-3 mt-1 shrink-0 text-fg-2" />}
-          <Name name={m.name} />
+        <span className={`flex items-center gap-1.5 min-w-0 ${a.close ? 'mr-14' : 'mr-7'}`}>
+          {m.pinned && <PinIcon className="w-3 h-3 shrink-0 text-fg-2" />}
+          <span className="pointer-events-auto min-w-0 flex"><RenameName m={m} a={a} /></span>
         </span>
         <span className="flex items-center gap-2 min-w-0">
           <span className="flex-1 min-w-0"><Meta m={m} /></span>
           {m.status?.pill}
         </span>
-      </button>
-      {/* The buttons own the card's top-right corner, as on the Resume card; the name never runs under them. */}
+      </div>
+      {/* The buttons own the card's top-right corner, as on the Resume card; the name never runs under them.
+          WHY -ml-1.5 on ✕ (Destin, 2026-12-09: "fix the spacing between the x and this icon"): two 28px buttons
+          side by side left 13px of air between the two marks, wider than the marks themselves; now about 7px. */}
       <span className="absolute top-1.5 right-1.5 flex items-center">
         <DetailsButton m={m} a={a} />
-        <CloseButtonFor m={m} a={a} />
+        {a.close && <span className="-ml-1.5 flex"><CloseButtonFor m={m} a={a} /></span>}
       </span>
     </div>
   );

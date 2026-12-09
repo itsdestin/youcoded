@@ -21,21 +21,14 @@ import { Tooltip } from './ui';
 import { ON_INSET_CONTROL, HEADER_ICON_BUTTON } from './header/control-states';
 import { FOCUS_RING } from './ui/Button';
 import { PagesButton, PinnedPageButtons } from './pages/PagesButton';
-import { PHONE_BAR } from './header/phone-menu-options';
 
-// Phone bar, the ☰ + name button. 2026-12-09 (Destin, after five alignments: "i want the text to better look like
-// its part of/similar to the 3-line menu, then the dots below. slightly reduce gap between 3-line and text, then
-// make text and 3-liine look more aligned/balanced"): the ☰ and the name share one line, the dots sit under the
-// name, and the ☰ is drawn to match the letters (phone-menu-options.ts PHONE_BAR holds the four looks on the deck).
-// glyph: the ☰'s width, height and bar thickness in px; shift: px to move it from the middle of the name's line
-// to the middle of the letters it matches, measured in the practice app's phone pictures.
-const PHONE_BAR_LOOK: Record<typeof PHONE_BAR, { glyph: MenuGlyph; shift: number }> = {
-  letters: { glyph: { w: 14, h: 10, stroke: 1.5, tone: 'name' }, shift: -1 },
-  heavy: { glyph: { w: 14, h: 10, stroke: 2, tone: 'name' }, shift: -1 },
-  smalls: { glyph: { w: 11, h: 7.5, stroke: 1.5, tone: 'name' }, shift: 0.5 },
-  today: { glyph: { w: 12, h: 9.33, stroke: 1.33, tone: 'muted' }, shift: -1 },
-};
-const PHONE_LOOK = PHONE_BAR_LOOK[PHONE_BAR];
+// Phone bar, the ☰ + name button. 2026-12-09 (Destin: "i want the text to better look like its part of/similar to
+// the 3-line menu, then the dots below. slightly reduce gap between 3-line and text, then make text and 3-liine look
+// more aligned/balanced"; of four drawn looks he picked "smalls"): the ☰ and the name share one line, the dots sit
+// under the name, and the ☰ is drawn in the name's colour as tall as its small letters, standing on the same line
+// like one more letter. glyph: width, height and bar thickness in px; shift: px down from the middle of the name's
+// line, so the ☰'s bottom bar sits on the letters' baseline (measured in the practice app's phone pictures).
+const PHONE_LOOK: { glyph: MenuGlyph; shift: number } = { glyph: { w: 11, h: 7.5, stroke: 1.5, tone: 'name' }, shift: 0.5 };
 // The whole button's lift, so the name's line keeps its place on the bar (it was 4px for the 12-07 layout).
 const PHONE_MENU_LIFT = -4;
 // 7px from the ☰ to the name: "slightly reduce" from about 11px.
@@ -647,7 +640,7 @@ export default React.memo(function HeaderBar({
       // clicks still bubble here through React, so its close button would reopen it otherwise.
       <div onClick={(e) => { if (e.currentTarget.contains(e.target as Node)) stripApi.current?.openList(); }} className="session-name-stack group isolate relative cursor-pointer grid grid-cols-[auto_minmax(0,1fr)] items-center gap-y-px min-w-0 max-w-full pl-2.5 pr-2 py-1" style={{ marginTop: PHONE_MENU_LIFT, columnGap: PHONE_GLYPH_GAP }}>
       <span aria-hidden className="absolute inset-x-0 inset-y-1 -z-10 rounded-lg pointer-events-none transition-colors group-hover:bg-inset" />
-      {/* Row 1: the ☰ and the name on one line, the ☰ centred on the letters it matches (PHONE_BAR_LOOK). */}
+      {/* Row 1: the ☰ and the name on one line, the ☰ standing on the letters' line (PHONE_LOOK). */}
       <span className="row-start-1 col-start-1 flex" style={{ transform: `translateY(${PHONE_LOOK.shift}px)` }}><ScreenMenuButton glyph={PHONE_LOOK.glyph} onOpen={() => stripApi.current?.openList()} /></span>
       <span className="row-start-1 col-start-2 min-w-0 flex">{sessionStrip}</span>
       {/* Row 2: the lights under the name, starting at its first letter. ml-px: the current chat's ring pulls 1px
