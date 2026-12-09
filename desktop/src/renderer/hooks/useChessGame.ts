@@ -149,6 +149,9 @@ export function useChessGame(
             if (data.username === username) break;
             const current = playRef.current;
             if (!current) break;
+            // WHY: the room only relays, so a modified opponent could send a move that is legal for OUR colour
+            // while it is our turn and have our board play it for us. Only the opponent's own turn accepts one.
+            if (turnSeatOf(current) === (seatRef.current ?? 0)) break;
             const move = readWireMove(data.move);
             if (!move) break;
             // THE WIRE IS NOT TRUSTED. An illegal move is ignored outright —
