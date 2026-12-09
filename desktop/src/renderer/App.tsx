@@ -2650,6 +2650,7 @@ function AppInner() {
     return () => setGlobalShortcutsBlocked(false);
   }, [artifactState.pageViewOpen, artifactState.pagesViewOpen, settingsOpen, pageCreate]);
 
+  const installingRef = useRef(false);
   const createSession = useCallback(async (cwd: string, dangerous: boolean, sessionModel?: string, provider?: 'claude' | 'native', launchInNewWindow?: boolean, binding?: { providerId: string; modelId: string }, preset?: string, initialInput?: string) => {
     const epoch = sessionEpochRef.current;
     // Use the explicitly chosen model; fall back to the current session's model.
@@ -2673,9 +2674,17 @@ function AppInner() {
     // a surprise download on a guess would be worse than the start failing with its own reason.
     if (provider !== 'native') {
       let missing = false;
-      try { missing = (await (window as any).claude?.claudeCode?.status?.({ refresh: true }))?.state === 'not-installed'; } catch { /* benign: a status that cannot be read counts as available, as everywhere else (availability.ts); the start below then reports its own failure */ }
+      // WHY the remembered answer first (review, 2026-12-08): asking afresh on every start made each new session
+      // wait for a re-check of Claude Code (a round trip to the computer from a phone). Only a remembered
+      // "not installed" is asked again, so an install done elsewhere a moment ago is not repeated.
+      const cc = (window as any).claude?.claudeCode;
+      try { missing = (await cc?.status?.())?.state === 'not-installed' && (await cc?.status?.({ refresh: true }))?.state === 'not-installed'; } catch { /* benign: a status that cannot be read counts as available, as everywhere else (availability.ts); the start below then reports its own failure */ }
       if (epoch !== sessionEpochRef.current) return;
+      // WHY one install at a time (review, 2026-12-08): with a chat open the start form is not what hides the button,
+      // so a second press during a slow install started a second installer and then a second session.
+      if (missing && installingRef.current) { setStartingSession(false); return; }
       if (missing) {
+        installingRef.current = true;
         // With a chat already open the welcome screen (and its notice) is not showing, so say it there too.
         const inChat = sessionsRef.current.length > 0;
         setInstallingClaude(true);
@@ -2686,12 +2695,14 @@ function AppInner() {
           // The installer's own sentence is shown as-is; with none, nothing is guessed (error-message-standards.md).
           if (!r || r.success === false) error = r?.error ?? '';
         } catch (e) { error = e instanceof Error ? e.message : ''; }
+        installingRef.current = false;
         if (epoch !== sessionEpochRef.current) return;
         setInstallingClaude(false);
         if (error !== null) {
           setStartingSession(false);
-          setInstallFailed(true);
-          setStartFailed(error);
+          // WHY the red box only on the welcome screen (review, 2026-12-08): told by a notice in the chat, the person
+          // met the same failure again as a box when they later closed every chat.
+          if (!inChat) { setInstallFailed(true); setStartFailed(error); }
           if (inChat) setToast({ message: error ? `Couldn't install Claude Code: ${error}` : "Couldn't install Claude Code.", durationMs: 8000 });
           return;
         }
