@@ -325,4 +325,16 @@ describe('importFile', () => {
       expect(fs.readdirSync(root).filter((f) => f.endsWith('.part'))).toEqual([]);
     });
   });
+
+  it('imports a file whose name is near the filesystem name limit', async () => {
+    // WHY: the temp copy used to embed the full name and overflowed 255 bytes.
+    const name = 'a'.repeat(230) + '.pdf';
+    const s = src(name);
+    const r = await importFile({
+      projectRoot: root, sourcePath: s, destDir: root,
+      mode: 'copy', onCollision: 'skip',
+    });
+    expect(r).toMatchObject({ ok: true });
+    expect(fs.existsSync(path.join(root, name))).toBe(true);
+  });
 });
