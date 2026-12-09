@@ -242,7 +242,8 @@ describe.skipIf(!posix)('ShellRegistry (POSIX processes)', () => {
     const child = spawnDetached('/bin/bash', ['-c', 'echo live'], { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'] });
     const run = reg.adopt({ toolUseId: 'tu-cr', command: 'x', cwd: dir, child, startedAt: Date.now(), seedLog: 'head\r', recent: 'head\r', logPath: null, logStream: null, captureEnv: false });
     await run.exited;
-    expect(fs.readFileSync(run.logPath, 'utf8')).toBe('head\nlive\n');
+    // The log stream finishes writing after the process exits; under load that comes later, so wait on the file.
+    await vi.waitFor(() => expect(fs.readFileSync(run.logPath, 'utf8')).toBe('head\nlive\n'));
   });
 
   it("an adopted run's seeded head is ANSI-stripped like everything that follows it", async () => {

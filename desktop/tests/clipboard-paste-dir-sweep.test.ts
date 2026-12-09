@@ -15,8 +15,9 @@ describe('clipboard:save-image fallback folder', () => {
   it('reuses the fresh folder and sweeps it', async () => {
     // Use a private scratch temp area so the real one is never touched.
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'paste-sweep-test-'));
-    const prevTmp = process.env.TMPDIR;
-    process.env.TMPDIR = scratch;
+    // WHY: spy on os.tmpdir itself, not TMPDIR — Windows reads TEMP/TMP, so an env override would leave the real
+    // temp folder in play there.
+    vi.spyOn(os, 'tmpdir').mockReturnValue(scratch);
     vi.resetModules();
     const { shellChannels, cleanupClipboardTemp } = await import('../src/main/ipc/shell');
     const usual = path.join(os.tmpdir(), 'claude-desktop-attachments');
@@ -34,6 +35,6 @@ describe('clipboard:save-image fallback folder', () => {
       await cleanupClipboardTemp();
       expect(fs.existsSync(a)).toBe(false);
       fs.rmSync(path.dirname(a), { recursive: true, force: true });
-    } finally { process.env.TMPDIR = prevTmp; fs.rmSync(scratch, { recursive: true, force: true }); }
+    } finally { vi.restoreAllMocks(); fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5 }); }
   });
 });

@@ -813,7 +813,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     document.addEventListener('mouseup', onUp, true);
     document.addEventListener('contextmenu', disarm, true);
     document.addEventListener('mousedown', onNextPress, true);
-    document.addEventListener('touchstart', onNextTouch, true);
+    // WHY passive: this listener never cancels the touch, and a passive one cannot make a scroll wait for it.
+    document.addEventListener('touchstart', onNextTouch, { capture: true, passive: true });
     document.addEventListener('keydown', disarm, true);
   };
   useEffect(() => {

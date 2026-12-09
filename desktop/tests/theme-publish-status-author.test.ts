@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, afterAll } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -24,6 +24,7 @@ describe('publish status PR lookup author', () => {
     fs.writeFileSync(path.join(tmp, 'my-theme', 'manifest.json'), JSON.stringify({ slug: 'my-theme', author: 'Jane Doe' }));
   });
   afterEach(() => { getClient.mockReset(); });
+  afterAll(() => { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }); });
 
   function make() {
     const p: any = new ThemeMarketplaceProvider();

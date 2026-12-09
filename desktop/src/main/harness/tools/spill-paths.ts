@@ -97,7 +97,7 @@ export function sweepOldSpillFilesOnce(): void {
  *  it (reads are bounded), so past this the file is just a disk-filler. */
 export const SPILL_MAX_BYTES = 64 * 1024 * 1024;
 /** Most output allowed to sit queued in memory waiting for a slow disk. */
-export const SPILL_MAX_PENDING_BYTES = 8 * 1024 * 1024;
+const SPILL_MAX_PENDING_BYTES = 8 * 1024 * 1024;
 export const SPILL_CAP_MARKER = '\n[log size limit reached; later output is not saved to this file]\n';
 const cappedStreams = new WeakSet<fs.WriteStream>();
 
