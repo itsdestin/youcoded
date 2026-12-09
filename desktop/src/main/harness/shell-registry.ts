@@ -484,6 +484,11 @@ export class ShellRegistry extends EventEmitter {
         if (stamp && run.status === 'running') { run.procStart = stamp; this.persist(run, true); }
       });
     }
+    // WHY: decode as a stream so a multi-byte character (accent, CJK, emoji) cut by a
+    // pipe chunk boundary stays whole, instead of becoming two replacement marks in the
+    // log, tail and notice. Optional call: already-decoded handed-off streams and test doubles.
+    spec.child.stdout?.setEncoding?.('utf8');
+    spec.child.stderr?.setEncoding?.('utf8');
     spec.child.stdout?.on('data', (d) => this.ingest(run, String(d), true));
     spec.child.stderr?.on('data', (d) => this.ingest(run, String(d), true));
     spec.child.on('error', (err) => {

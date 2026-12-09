@@ -103,6 +103,17 @@ describe.skipIf(!posix)('ShellRegistry (POSIX processes)', () => {
     expect(reg.list().map((x) => x.shellId)).toEqual([r.run.shellId]);
   });
 
+  it('start: a multi-byte character split across two output chunks stays intact', async () => {
+    // WHY: euro sign is 3 bytes (e2 82 ac); the shell emits the first byte, pauses so it
+    // arrives as its own chunk, then the rest. Per-chunk decoding gave replacement marks.
+    const r = reg.start(startSpec("printf '\\xe2'; sleep 0.3; printf '\\x82\\xac\\n'", dir));
+    if (!r.ok) throw new Error('start failed');
+    await r.run.exited;
+    await reg.read(r.run.shellId);   // flushes the log
+    expect(fs.readFileSync(r.run.logPath, 'utf8')).toBe('\u20ac\n');
+    expect(reg.tailText(r.run, 5)).toBe('\u20ac');
+  });
+
   it('a registered log stream error leaves the in-memory tail available and settles once', async () => {
     const exits: any[] = [];
     reg.on('exit', (r) => exits.push(r));
