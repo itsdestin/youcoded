@@ -14,6 +14,7 @@
 // words they remember into a search box, not a regex surface. It needs a
 // ripgrep binary (the phone's bundled runtime ships one in app/runtime/pins.env).
 import { spawn } from 'child_process';
+import { StringDecoder } from 'string_decoder';
 import { SENSITIVE_SEGMENTS, SENSITIVE_BASENAMES, SENSITIVE_SUBPATHS } from '../../shared/artifacts/editable-path-policy';
 import { resolveRgPath } from '../harness/tools/grep';
 import { PHONE_DENY_SEARCH_GLOBS } from '../harness/tools/credential-paths';
@@ -122,6 +123,9 @@ export function searchProjectContent(projectRoot: string, query: string, opts?: 
     let truncated = false;
     let bytes = 0;
     let buffer = '';
+    // WHY: a pipe chunk can end mid-character; the decoder holds the partial bytes until the rest arrives
+    // instead of turning each half into U+FFFD (which corrupted non-English paths and snippets).
+    const decoder = new StringDecoder('utf8');
     let settled = false;
 
     const finish = (error?: string) => {
@@ -138,7 +142,7 @@ export function searchProjectContent(projectRoot: string, query: string, opts?: 
 
     child.stdout.on('data', (d: Buffer) => {
       bytes += d.length;
-      buffer += d.toString('utf8');
+      buffer += decoder.write(d);
       let nl: number;
       while ((nl = buffer.indexOf('\n')) !== -1) {
         const hit = parseRgJsonLine(buffer.slice(0, nl));
