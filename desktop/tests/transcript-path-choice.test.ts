@@ -15,8 +15,14 @@ describe('which transcript file is tailed after a session starts', () => {
     expect(chooseTranscriptPath(reported, started)).toBe(reported);
   });
   it('falls back to the file the chat was started on when the reported file was never created (resume in another folder)', () => {
-    const started = make('started.jsonl');
-    expect(chooseTranscriptPath(path.join(dir, 'home-slug', 'x.jsonl'), started)).toBe(started);
+    const started = make('abc-123.jsonl');
+    expect(chooseTranscriptPath(path.join(dir, 'home-slug', 'abc-123.jsonl'), started, 'abc-123')).toBe(started);
+  });
+  it('keeps the reported path when the resume got a NEW conversation id (the old file would never show the replies)', () => {
+    const started = make('old-id.jsonl');
+    const reported = path.join(dir, 'home-slug', 'new-id.jsonl');
+    expect(chooseTranscriptPath(reported, started, 'new-id')).toBe(reported);
+    expect(chooseTranscriptPath(reported, started)).toBe(reported);
   });
   it('keeps the reported path for a brand-new chat whose file does not exist yet', () => {
     const reported = path.join(dir, 'new.jsonl');

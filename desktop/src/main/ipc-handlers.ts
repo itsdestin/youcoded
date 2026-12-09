@@ -2112,7 +2112,7 @@ export function registerIpcHandlers(
         if (hookEventName === 'SessionStart') log('INFO', 'TranscriptWatch', 'session start reported transcript path', { desktopId, claudeId, source, ccCwd, ccTranscriptPath });
         // WHY: see chooseTranscriptPath (resume in a folder other than the chat's own). Only a RESUME has a file it was started on.
         const startedOn = source === 'resume' ? pageSources.get(desktopId)?.jsonlPath : undefined;
-        transcriptWatcher.startWatching(desktopId, claudeId, ccCwd, chooseTranscriptPath(ccTranscriptPath, startedOn));
+        transcriptWatcher.startWatching(desktopId, claudeId, ccCwd, chooseTranscriptPath(ccTranscriptPath, startedOn, claudeId));
         // Take the AUTHORITATIVE path for paged history from the watcher we
         // just started, so scroll-back keeps working after this session's
         // process exits (session-exit stops the watcher; the conversation stays
