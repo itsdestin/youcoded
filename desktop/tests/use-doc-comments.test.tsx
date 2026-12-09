@@ -258,6 +258,24 @@ describe('useDocComments — mutations, id minting, refusal + inline error (F4/F
     expect(result.current.comments[0].text).toBe('hello');
   });
 
+  it('a second commit while the first add is still in flight does not send a second add', async () => {
+    vi.useFakeTimers();
+    const { ipc } = installIpc();
+    let release!: () => void;
+    ipc.add.mockImplementationOnce((_p: string, _s: unknown, _t: string, _a: string, _r?: string, id?: string) =>
+      new Promise((resolve) => { release = () => resolve({ ok: true, id }); }) as any);
+    const { result } = renderHook(() => useDocComments('dbl.md', '/proj'));
+    let id = '';
+    act(() => { id = result.current.addComment('q', 'dbl.md'); });
+    act(() => { result.current.setCommentText(id, 'hello'); });
+    act(() => { result.current.commitDraft(id); });
+    act(() => { result.current.commitDraft(id); }); // click-away / unmount while add is in flight
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(ipc.add).toHaveBeenCalledTimes(1);
+    await act(async () => { release(); await vi.advanceTimersByTimeAsync(0); });
+    expect(ipc.add).toHaveBeenCalledTimes(1);
+  });
+
   it('still reconciles onto a DIFFERENT server-minted id (the docx/xlsx safety net)', async () => {
     vi.useFakeTimers();
     const { ipc } = installIpc();

@@ -767,6 +767,11 @@ function nextLocalSuffix(): string {
  *  text — see `commitDraft`'s own WHY for why that window now lasts the
  *  WHOLE time a draft is being composed, not just its first keystroke. */
 const pendingLocalIds = new Set<string>();
+// WHY: ids whose docComments:add is currently in flight. pendingLocalIds only
+// clears after the reply, so a second commit (click-away, viewer closing)
+// during that window re-sent the add, got 'duplicate-id' from main, and showed
+// a false error on a comment that was actually saved.
+const addsInFlight = new Set<string>();
 
 /** Data-loss bug fix (Destin, 2026-09-28 — "comment text gets changed/
  *  truncated/erased after saving"): `setCommentText` used to re-arm a 400ms
@@ -907,6 +912,7 @@ export function addComment(
 function persistNewComment(id: string): void {
   const comment = findComment(id);
   if (!comment || !comment.text.trim()) return;
+  if (addsInFlight.has(id)) return; // WHY: first add already on its way (see addsInFlight)
   const ipc = getIpc();
   if (!ipc) return; // no bridge (unit test / no preload) — stays local-only
   const path = comment.path;
@@ -917,7 +923,9 @@ function persistNewComment(id: string): void {
     prefix: comment.selectorPrefix, suffix: comment.selectorSuffix, occurrence: comment.selectorOccurrence,
   });
   const sentText = comment.text;
+  addsInFlight.add(id);
   void callMutation(() => ipc.add(path, selector, comment.text, comment.author, projectRoot, id)).then((res) => {
+    addsInFlight.delete(id);
     if (res.ok) {
       pendingLocalIds.delete(id);
       // 2026-09-27: a docx/xlsx target may have STRIPPED XML-illegal control
@@ -1360,6 +1368,7 @@ export function useDocComments(path: string, projectRoot?: string): DocCommentsA
  *  relying on every case picking a never-before-used path. */
 export function __resetDocCommentsStoreForTest(): void {
   pendingLocalIds.clear();
+  addsInFlight.clear();
   commentKeyIndex.clear();
   keySnapCache.clear();
   keyGeneration.clear();
