@@ -1152,9 +1152,12 @@ function replaceCommentParagraphText(commentsDoc: Document, commentEl: Element, 
   }
   // WHY: the read path joins paragraphs with a newline, so write one
   // paragraph per line to keep an edited multi-paragraph comment's structure.
-  text.split('\n').forEach((line, i) => {
+  const lines = text.split('\n');
+  lines.forEach((line, i) => {
     const pEl = commentsDoc.createElement('w:p');
-    if (paraId && i === 0) {
+    // WHY: the id goes on the LAST new paragraph, because that is the one the
+    // read side looks at; on the first, a multi-line edit lost its replies/resolved link.
+    if (paraId && i === lines.length - 1) {
       ensureW14NamespaceDeclared(commentsDoc);
       pEl.setAttribute('w14:paraId', paraId);
     }
