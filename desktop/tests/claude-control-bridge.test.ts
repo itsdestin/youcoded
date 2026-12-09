@@ -59,6 +59,18 @@ describe('ClaudeControlBridge', () => {
     expect(await bridge.executeQueueClear('app-session', 'current-clear')).toEqual(await first);
     expect(await bridge.executeQueueClear('app-session', 'obsolete')).toMatchObject({ status: 'rejected' });
   });
+  it('keeps the helper\'s error reason out of the result, and accepts it only as a separate short text field', async () => {
+    await hello()
+    const first = bridge.execute('app-session', { kind: 'command', command: 'compact' })
+    const op = await take(); await claim(op)
+    expect((await finish(op, { status: 'unknown', message: 'Control operation may have executed; its receipt is unknown', why: 'Error: boom' })).status).toBe(200)
+    expect(await first).toEqual({ status: 'unknown', message: 'Control operation may have executed; its receipt is unknown' })
+    const second = bridge.execute('app-session', { kind: 'command', command: 'compact' })
+    const op2 = await take(); await claim(op2)
+    expect((await finish(op2, { status: 'unknown', message: 'm', why: 'x'.repeat(301) })).status).toBe(400)
+    expect((await finish(op2, { status: 'unknown', message: 'm', other: 'no' })).status).toBe(400)
+    void second
+  })
   it('announces the actual addressed Stop identity, never an accepted idle no-op', async () => {
     await hello();
     const targeted = vi.fn();

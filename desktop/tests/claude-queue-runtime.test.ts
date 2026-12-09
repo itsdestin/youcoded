@@ -10,12 +10,12 @@ import type { QueueInputBlock } from '../src/main/session-screens';
 const roots: string[] = [];
 function deferred() { let resolve!: () => void; const promise=new Promise<void>(r=>{resolve=r;});return {promise,resolve}; }
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true, maxRetries: 5 }); });
-async function fixture(opts: { inputBlock?: (id: string) => QueueInputBlock | null; working?: () => boolean; boxDraft?: () => string | null } = {}) {
+async function fixture(opts: { inputBlock?: (id: string) => QueueInputBlock | null; working?: () => boolean; boxDraft?: () => string | null; clearConfirmMs?: number; clearSettleMs?: number } = {}) {
  const root = await mkdtemp(join(tmpdir(), 'queue-runtime-')); roots.push(root);
  const bridge = Object.assign(new EventEmitter(), { attachQueueTransport: vi.fn(), setQueueInitializer: vi.fn(), isReady: ():boolean => true, executeQueueClear: vi.fn(async () => ({ status: 'accepted', requestId: 'clear', claudeSessionId: 'new-conversation' })) });
- const manager = { getSession: () => ({ id: 's', cwd: root, provider: 'claude' }), sendInput: vi.fn(() => true), queueWorkerCommand: vi.fn(async (_id: string, command: {type:string}) => ({ status: command.type==='queue-acquire'?'owned':['queue-release','queue-abandon'].includes(command.type)?'released':'revoked' })) };
+ const manager = { getSession: () => ({ id: 's', cwd: root, provider: 'claude' }), sendInput: vi.fn((_id: string, _text: string) => true), queueWorkerCommand: vi.fn(async (_id: string, command: {type:string}) => ({ status: command.type==='queue-acquire'?'owned':['queue-release','queue-abandon'].includes(command.type)?'released':'revoked' })) };
  const publish = vi.fn(); const noteSend = vi.fn(); let safe = false;
- const runtime = new ClaudeQueueRuntime({ userDataRoot: () => root, bridge: bridge as any, manager: manager as any, inputSafe: () => safe, ...(opts.inputBlock ? { inputBlock: opts.inputBlock } : {}), working: opts.working ?? (() => false), boxDraft: opts.boxDraft ?? (() => ''), publish, noteSend });
+ const runtime = new ClaudeQueueRuntime({ userDataRoot: () => root, bridge: bridge as any, manager: manager as any, inputSafe: () => safe, ...(opts.inputBlock ? { inputBlock: opts.inputBlock } : {}), working: opts.working ?? (() => false), boxDraft: opts.boxDraft ?? (() => ''), ...(opts.clearConfirmMs ? { clearConfirmMs: opts.clearConfirmMs } : {}), ...(opts.clearSettleMs ? { clearSettleMs: opts.clearSettleMs } : {}), publish, noteSend });
  bridge.emit('native-ready', 's', 'inc'); bridge.emit('state', 's', { claudeSessionId: 'conversation', turnId: null });
  await vi.waitFor(async () => expect((await runtime.action('s', { kind: 'identity' })).status).toBe('identity'));
  return { root, bridge, manager, runtime, publish, noteSend, safe: () => { safe = true; } };
@@ -221,7 +221,7 @@ describe('instance-owned Claude queue runtime', () => {
   const order:string[]=[]; f.noteSend.mockImplementation(()=>{order.push('send');});
   f.bridge.executeQueueClear.mockImplementation(async()=>({status:'rejected',message:STOPPED}) as any);
   let confirm!:()=>void; const typedAt=new Promise<void>(r=>{confirm=r;});
-  f.manager.sendInput.mockImplementation(((_id:string,text:string)=>{ if(text==='/clear\r'){order.push('typed');void typedAt.then(()=>f.runtime.identityChanged('s','clear','new-conversation'));} return true; }) as any);
+  f.manager.sendInput.mockImplementation((_id:string,text:string)=>{ if(text==='/clear\r'){order.push('typed');void typedAt.then(()=>f.runtime.identityChanged('s','clear','new-conversation'));} return true; });
   const clearing=f.runtime.action('s',{kind:'clear'});
   await vi.waitFor(()=>expect(order).toEqual(['typed']));
   const sending=f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId:'pear',originalText:'pear',attachments:[],displayContent:'pear'}});
@@ -231,6 +231,34 @@ describe('instance-owned Claude queue runtime', () => {
   expect(await clearing).toMatchObject({status:'done'}); expect(await sending).toMatchObject({status:'queued'});
   expect(order).toEqual(['typed','send']); expect(f.manager.sendInput.mock.calls.filter(c=>c[1]==='/clear\r')).toHaveLength(1);
   expect(f.bridge.executeQueueClear).toHaveBeenCalledTimes(1);
+  await f.runtime.close();
+ });
+ it('a second /clear asked while the first is typing joins it: one /clear is typed, both get the same outcome', async () => {
+  const f=await fixture(); f.safe();
+  f.bridge.executeQueueClear.mockImplementation(async()=>({status:'rejected',message:STOPPED}) as any);
+  let confirm!:()=>void; const typedAt=new Promise<void>(r=>{confirm=r;});
+  f.manager.sendInput.mockImplementation((_id:string,text:string)=>{ if(text==='/clear\r')void typedAt.then(()=>f.runtime.identityChanged('s','clear','new-conversation')); return true; });
+  const first=f.runtime.action('s',{kind:'clear'});
+  await vi.waitFor(()=>expect(f.manager.sendInput.mock.calls.filter(c=>c[1]==='/clear\r')).toHaveLength(1));
+  const second=f.runtime.action('s',{kind:'clear'});
+  for(let i=0;i<5;i++)await f.runtime.action('s',{kind:'identity'});
+  confirm();
+  expect(await first).toMatchObject({status:'done'}); expect(await second).toMatchObject({status:'done'});
+  expect(f.manager.sendInput.mock.calls.filter(c=>c[1]==='/clear\r')).toHaveLength(1); expect(f.bridge.executeQueueClear).toHaveBeenCalledTimes(1);
+  await f.runtime.close();
+ });
+ it('lifts the hold on later messages when proof of a typed /clear arrives after the clear gave up waiting', async () => {
+  const f=await fixture({clearConfirmMs:30,clearSettleMs:30}); f.safe(); const identity=await f.runtime.action('s',{kind:'identity'}); if(identity.status!=='identity')throw Error('identity');
+  f.bridge.executeQueueClear.mockImplementation(async()=>({status:'rejected',message:STOPPED}) as any);
+  expect(await f.runtime.action('s',{kind:'clear'})).toMatchObject({status:'unknown'}); // typed, no proof in time
+  const mk=(sendId:string)=>({sendEpoch:identity.identity.sendEpoch,sendId,originalText:sendId,attachments:[],displayContent:sendId});
+  const held=await f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:mk('held')}); if(held.status!=='queued')throw Error('enqueue');
+  const read=async()=>JSON.parse(await readFile(join(f.root,'claude-queues',identity.identity.queueId+'.json'),'utf8'));
+  expect((await read()).items.find((i:any)=>i.sendId==='held').pauseBypass).toBeUndefined();
+  // The clear really happened after all: the new conversation id arrives late.
+  await f.runtime.identityChanged('s','clear','new-conversation');
+  const next=await f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:mk('next')}); if(next.status!=='queued')throw Error('enqueue');
+  expect((await read()).items.find((i:any)=>i.sendId==='next').pauseBypass).toBe(true); // no longer held: the chat did clear
   await f.runtime.close();
  });
  it('does not type the /clear when the terminal is not at its message box, or the box is not empty, and says it was not confirmed', async () => {

@@ -61,7 +61,7 @@ export interface SessionOps {
   queueAction?: import('../../shared/conversation-queue-channel-types').ConversationQueueBridge['action'];
   // WHY createSession too (2026-09-30 one-core R3-6): engine:run-in-terminal opens its plain-shell session through
   // the same manager, for a window and for a phone.
-  sessionManager: Pick<SessionManager, 'listSessions' | 'sendInput' | 'resizeSession' | 'getSession' | 'createSession' | 'control' | 'isControlReady'>;
+  sessionManager: Pick<SessionManager, 'listSessions' | 'sendInput' | 'resizeSession' | 'getSession' | 'createSession' | 'control' | 'isControlReady' | 'claudeBridgeForQueues'>;
   /** desktop session id -> conversation id (session-state.ts): the ONE copy. */
   sessionIdMap: Map<string, string>;
   nativeHost: NativeSessionHost;
@@ -352,10 +352,16 @@ const sessionEntries: MainChannelDef[] = [
       catch { result = { status: 'unknown', message: 'Claude did not confirm this action. Check the conversation before trying again.' }; }
       recordClaudeControlResult(records, sessionId, request, result, newPending === true);
       // WHY (live: Stop, then /compact): Claude Code refuses helper commands until the person types something. The refusal is
-      // definite, so at an idle, empty message box the answer becomes "unavailable" and the screen types the person's own
-      // command, exactly as its existing fallback does; anywhere else the loud refusal stands. (/clear does the same in the queue.)
+      // definite, so at an idle, empty message box the host types the person's own command right here (the same write, and the same
+      // notes, as a typed line from the screen); anywhere else the loud refusal stands. (/clear does the same in the queue.)
       const s = o.screens;
-      const answer = await answerAfterStoppedRefusal(request, result, s && records ? { waitMessageBox: (id, d) => s.waitForQueueInputSafe(id, d), boxDraft: id => s.boxDraft(id), working: id => records.facts(id)?.working === true } : undefined, sessionId);
+      const bridge = o.sessionManager.claudeBridgeForQueues?.();
+      const typeLine = (line: string): boolean => {
+        if (!o.sessionManager.sendInput(sessionId, line)) return false;
+        o.liveFacts?.noteInput(sessionId, line); s?.noteInput(sessionId, line);
+        return true;
+      };
+      const answer = await answerAfterStoppedRefusal(request, result, s && records && bridge ? { waitMessageBox: (id, d) => s.waitForQueueInputSafe(id, d), boxDraft: id => s.boxDraft(id), working: id => records.facts(id)?.working === true, turnActive: id => bridge.turnActive(id) } : undefined, sessionId, typeLine);
       // WHY the live-facts side hears the ANSWER, not the raw refusal: the refusal alone ended the pending compaction as failed
       // ("Compaction may have failed" drawn above the real "Conversation compacted"). Typed instead, it stays pending under the
       // typed line, which ends it by its own summary, or once as failed if no proof ever comes.

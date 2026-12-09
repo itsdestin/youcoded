@@ -114,7 +114,9 @@ async function perform($, op) {
     }
   } catch (error) {
     // WHY the reason travels (live fault: /clear after an interrupt answered "unknown" with no way to tell why): Claude Code's own
-    // error name and message, cut short. It is the program's wording, never chat text, and it goes only to the host's log.
+    // error name and message, cut short, in its OWN field ("why") that the host writes to its main log and never forwards: the
+    // result's message, which reaches screens and paired devices, stays the fixed sentence. Never for send-text, whose error could
+    // quote the person's words.
     let why = '';
     try { why = String((error && error.name) || 'Error') + ': ' + String((error && error.message) || error); } catch (_) { why = 'Error'; }
     why = why.replace(/[\r\n\t]+/g, ' ').slice(0, 200);
@@ -122,9 +124,10 @@ async function perform($, op) {
     // refusal the host may answer by typing the command for the person. Every other exception stays "unknown".
     const stoppedRefusal = invoked && why.includes(${JSON.stringify(CLAUDE_STOPPED_REFUSAL)});
     // WHY: an exception after invocation may be "effect then throw". Never invite an automatic resend.
-    result = stoppedRefusal ? { status: 'rejected', message: 'Claude Code refused: ' + ${JSON.stringify(CLAUDE_STOPPED_REFUSAL)} } : { status: invoked ? 'unknown' : 'rejected', message: (invoked
+    result = stoppedRefusal ? { status: 'rejected', message: 'Claude Code refused: ' + ${JSON.stringify(CLAUDE_STOPPED_REFUSAL)} } : { status: invoked ? 'unknown' : 'rejected', message: invoked
       ? 'Control operation may have executed; its receipt is unknown'
-      : 'Control operation was refused before invocation') + ' (' + why + ')' };
+      : 'Control operation was refused before invocation' };
+    if (!stoppedRefusal && op.request.kind !== 'send-text') result.why = why;
   }
   try { await post($, 'result', { requestId: op.requestId, result }); } catch (_) {}
   scheduleObservation($);
