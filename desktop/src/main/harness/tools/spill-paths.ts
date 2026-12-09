@@ -92,3 +92,37 @@ export function sweepOldSpillFilesOnce(): void {
     /* best-effort — retried on the next process launch */
   });
 }
+
+/** Largest a spill/log file may grow. The model only ever sees a small slice of
+ *  it (reads are bounded), so past this the file is just a disk-filler. */
+export const SPILL_MAX_BYTES = 64 * 1024 * 1024;
+/** Most output allowed to sit queued in memory waiting for a slow disk. */
+export const SPILL_MAX_PENDING_BYTES = 8 * 1024 * 1024;
+export const SPILL_CAP_MARKER = '\n[log size limit reached; later output is not saved to this file]\n';
+const cappedStreams = new WeakSet<fs.WriteStream>();
+
+/** True once writeSpillCapped has stopped feeding this stream. */
+export function isSpillCapped(stream: fs.WriteStream): boolean {
+  return cappedStreams.has(stream);
+}
+
+/** Write to a spill file unless it is full or the disk is falling behind.
+ *  WHY: a noisy command (a looping dev server, `yes`) otherwise grows the file
+ *  without bound and, when the disk is slower than the command, piles unwritten
+ *  output up in memory. On the first refusal one marker line is written and the
+ *  stream is never written again, so the file never has a silent hole in the
+ *  middle. `cb` fires for accepted writes (data or marker), never for 'dropped'. */
+export function writeSpillCapped(
+  stream: fs.WriteStream, text: string, cb?: () => void,
+  maxBytes = SPILL_MAX_BYTES, maxPending = SPILL_MAX_PENDING_BYTES,
+): 'written' | 'marker' | 'dropped' {
+  if (cappedStreams.has(stream)) return 'dropped';
+  const len = Buffer.byteLength(text);
+  if (stream.bytesWritten + stream.writableLength + len > maxBytes || stream.writableLength > maxPending) {
+    cappedStreams.add(stream);
+    stream.write(SPILL_CAP_MARKER, cb);
+    return 'marker';
+  }
+  stream.write(text, cb);
+  return 'written';
+}
