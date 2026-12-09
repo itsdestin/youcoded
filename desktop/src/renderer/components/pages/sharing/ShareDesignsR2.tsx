@@ -154,7 +154,7 @@ function OpenRow({ icon, title, hint, open, children }: { icon?: React.ReactNode
   const [o, setO] = useState(!!open);
   return (
     <div className={`${CARD_LEVEL_2} stepped-hover has-[>button:hover]:bg-inset`} data-share-open-row={o ? 'open' : 'closed'}>
-      <SettingRow variant="item" header icon={icon} title={title} description={hint} onClick={() => setO(!o)} expanded={o} className="px-3 py-2" />
+      <SettingRow variant="item" header icon={icon} title={title} description={hint} onClick={() => setO(!o)} expanded={o} />
       {o && <div className="px-3 pt-1 pb-3 flex flex-col gap-2.5">{children}</div>}
     </div>
   );
