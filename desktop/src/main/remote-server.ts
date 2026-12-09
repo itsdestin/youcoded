@@ -594,6 +594,9 @@ export class RemoteServer {
 
   /** @param forRollback internal use: unwinding a start that failed, where the caller sets
    *  the real reason on the next line. Every other caller is a user switching it off. */
+  /** Waits for the paired-device list's background save; quit calls this so a pair or unpair made just before quitting is on disk. */
+  flushPairedDevices(): Promise<void> { return this.devices.flush(); }
+
   stop(forRollback = false): void {
     this.clearTailscaleWait();
     this.running = false;
