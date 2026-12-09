@@ -133,10 +133,37 @@ describe('standalone Claude control mod', () => {
       await vi.waitFor(() => expect(h.results.find(r => r.requestId === 'settle')).toBeTruthy())
       expect(h.results.find(r => r.requestId === 'settle').result.status).toBe('accepted'); expect(box).toBe('')
     })
+    it.each([
+      ['the helper\'s own shape: the message with a list of text blocks', { type: 'user', content: [{ type: 'text', text: 'Reply with just the word: plum' }] }],
+      ['a message whose content is a plain string', { type: 'user', content: 'Reply with just the word: plum' }],
+    ])('reads %s, with attachment and bookkeeping rows written after it', async (_n, message) => {
+      const h = harness([op('settle', { kind: 'settle-stop' })])
+      let box = 'Reply with just the word: plum'
+      ;(h.$.prompt as any).read = vi.fn(async () => ({ text: box }))
+      ;(h.$.prompt as any).fill = vi.fn(async (a: any) => { box = a.text; return { isFilled: true } })
+      await h.event('session.append', { door: 'prompt', uuid: 'u1', origin: { kind: 'human' }, message })
+      for (const type of ['attachment', 'attachment', 'last-prompt', 'mode', 'api-request']) await h.event('session.append', { door: 'attachment', uuid: 'x-' + type, message: { type, content: [{ type: 'attachment-data' }] } })
+      await h.start()
+      await vi.waitFor(() => expect(h.results.find(r => r.requestId === 'settle')).toBeTruthy())
+      expect(h.results.find(r => r.requestId === 'settle').result.status).toBe('accepted'); expect(box).toBe('')
+    })
+    it('a helper agent\'s or meta user row never replaces the last human message', async () => {
+      const h = harness([op('settle', { kind: 'settle-stop' })])
+      let box = 'my real message'
+      ;(h.$.prompt as any).read = vi.fn(async () => ({ text: box }))
+      ;(h.$.prompt as any).fill = vi.fn(async (a: any) => { box = a.text; return { isFilled: true } })
+      await h.event('session.append', { door: 'prompt', uuid: 'u1', message: { type: 'user', content: 'my real message' } })
+      await h.event('session.append', { door: 'prompt', uuid: 'u2', agentId: 'sub-1', message: { type: 'user', content: 'briefing for a helper' } })
+      await h.event('session.append', { door: 'prompt', uuid: 'u3', message: { type: 'user', isMeta: true, content: 'a note that is not the person\'s' } })
+      await h.event('session.append', { door: 'prompt', uuid: 'u4', message: { type: 'user', content: [{ type: 'tool_result', tool_use_id: 't' }] } })
+      await h.start()
+      await vi.waitFor(() => expect(h.results.find(r => r.requestId === 'settle')).toBeTruthy())
+      expect(h.results.find(r => r.requestId === 'settle').result.status).toBe('accepted'); expect(box).toBe('')
+    })
     it('names why it declined, without any chat text', async () => {
       const a = await stoppedEarly({ reply: true }); expect(a.result.message).toBe('Nothing to settle: the last message has a reply')
-      const b = await stoppedEarly({ box: 'other words here' }); expect(b.result.message).toBe('Nothing to settle: the message box holds something else')
-      const c = await stoppedEarly({ sent: [{ type: 'image' }] }); expect(c.result.message).toBe('Nothing to settle: the last message is not plain text')
+      const b = await stoppedEarly({ box: 'other words here' }); expect(b.result.message).toMatch(/^Nothing to settle: the message box holds something else \(box \d+ characters, message \d+\)$/)
+      const c = await stoppedEarly({ sent: [{ type: 'image' }] }); expect(c.result.message).toBe('Nothing to settle: the last message is not plain text (list of 1 (image))')
       expect(JSON.stringify([a.result, b.result, c.result])).not.toContain('Quillon')
     })
     it('touches nothing when the box holds anything else (the person may have typed there)', async () => {

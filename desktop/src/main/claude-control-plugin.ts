@@ -25,6 +25,7 @@ let openingUserUuid = null;
 let lastUserSeen = false;
 let lastUserText = null;
 let lastUserReplied = false;
+let lastUserShape = '';
 let observation = 0;
 let observationPending = false;
 let observationRetries = 0;
@@ -109,13 +110,13 @@ async function perform($, op) {
         } else if (lastUserReplied) {
           result = { status: 'rejected', message: 'Nothing to settle: the last message has a reply' };
         } else if (typeof lastUserText !== 'string' || lastUserText === '') {
-          result = { status: 'rejected', message: 'Nothing to settle: the last message is not plain text' };
+          result = { status: 'rejected', message: 'Nothing to settle: the last message is not plain text (' + lastUserShape + ')' };
         } else {
           const box = await $.prompt.read();
           if (typeof box.text !== 'string') {
             result = { status: 'rejected', message: 'Nothing to settle: the message box cannot be read' };
           } else if (box.text !== lastUserText) {
-            result = { status: 'rejected', message: 'Nothing to settle: the message box holds something else' };
+            result = { status: 'rejected', message: 'Nothing to settle: the message box holds something else (box ' + box.text.length + ' characters, message ' + lastUserText.length + ')' };
           } else {
             invoked = true;
             const cleared = await $.prompt.fill({ text: '', mode: 'replace' });
@@ -215,17 +216,38 @@ function onStart($, e, next) {
   $.clock.after(0, () => start($));
   return next(e);
 }
-// The text of a user row when it is plain text only (a string, or text blocks); null for anything else (images, files, ...).
-function plainPromptText(row) {
-  const content = row && row.message ? row.message.content : null;
+// The text of a user message when it is plain text only (a string, or ONLY text blocks); null for anything else (images, files, ...).
+// WHY it reads e.message.content first (live, 2026-12-09): the helper's event hands over the MESSAGE itself, with its content as a list
+// of blocks (as the queue code below reads it), not the file's row with a message inside; the nested shape is kept as a fallback.
+function promptContent(message) {
+  if (!message) return undefined;
+  return message.content !== undefined ? message.content : (message.message ? message.message.content : undefined);
+}
+// A tool's answer is carried as a user message too; it is never the person's own words.
+function isToolAnswer(message) {
+  const content = promptContent(message);
+  return Array.isArray(content) && content.some(b => b && b.type === 'tool_result');
+}
+function plainPromptText(message) {
+  const content = promptContent(message);
   if (typeof content === 'string') return content;
   if (Array.isArray(content) && content.length > 0 && content.every(b => b && b.type === 'text' && typeof b.text === 'string')) return content.map(b => b.text).join('');
   return null;
 }
+// What the content looked like, as types and lengths only, never words: for the host log when the text is refused.
+function promptShape(message) {
+  const content = promptContent(message);
+  if (typeof content === 'string') return 'string of ' + content.length;
+  if (Array.isArray(content)) return 'list of ' + content.length + ' (' + content.map(b => (b && typeof b.type === 'string' ? b.type : typeof b) + (b && typeof b.text === 'string' ? ':' + b.text.length : '')).join(',') + ')';
+  return content === undefined ? 'no content' : typeof content;
+}
 function onAppend($, e, next) {
   // WHY: the opening prompt is appended before turn.start; its pinned uuid is the file row's identity.
   // Consume it once, never infer identity from text or reuse it for a continuation or a child turn.
-  if (e.agentId === undefined && e.door === 'prompt' && e.message.type === 'user' && !e.message.isMeta) { openingUserUuid = e.uuid; lastUserSeen = true; lastUserText = plainPromptText(e.message); lastUserReplied = false; }
+  if (e.agentId === undefined && e.door === 'prompt' && e.message.type === 'user' && !e.message.isMeta) {
+    openingUserUuid = e.uuid;
+    if (!isToolAnswer(e.message)) { lastUserSeen = true; lastUserText = plainPromptText(e.message); lastUserShape = promptShape(e.message); lastUserReplied = false; }
+  }
   // WHY: any assistant row after the last user row means it was answered, so a prompt left in the box is not an "early Stop" leftover.
   if (e.agentId === undefined && e.message.type === 'assistant') lastUserReplied = true;
   return onQueueAppend($, e, next);
