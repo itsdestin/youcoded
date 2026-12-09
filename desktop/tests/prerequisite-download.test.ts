@@ -1,0 +1,62 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { EventEmitter } from 'events';
+import { PassThrough } from 'stream';
+import https from 'https';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+
+vi.mock('../src/main/logger', () => ({ log: vi.fn() }));
+import { downloadFile } from '../src/main/prerequisite-installer';
+
+function fakeRes(status: number, headers: Record<string, string> = {}) {
+  const res: any = new PassThrough();
+  res.statusCode = status;
+  res.headers = headers;
+  return res;
+}
+function mockGet(handler: (url: string, cb: (res: any) => void, req: any) => void) {
+  return vi.spyOn(https, 'get').mockImplementation(((url: any, _o: any, cb: any) => {
+    const req: any = new EventEmitter();
+    req.destroy = (e?: Error) => { if (e) req.emit('error', e); };
+    setImmediate(() => handler(String(url), cb, req));
+    return req;
+  }) as any);
+}
+const dest = () => path.join(os.tmpdir(), `dl-test-${Date.now()}-${Math.random()}`);
+
+afterEach(() => vi.restoreAllMocks());
+
+describe('downloadFile', () => {
+  it('rejects (no crash) when the response errors mid-body', async () => {
+    mockGet((_u, cb) => { const r = fakeRes(200); cb(r); r.write('abc'); setImmediate(() => r.destroy(new Error('ECONNRESET'))); });
+    const d = dest();
+    await expect(downloadFile('https://x.test/a', d)).rejects.toThrow('ECONNRESET');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fs.existsSync(d)).toBe(false);
+  });
+
+  it('rejects when the socket times out', async () => {
+    mockGet((_u, _cb, req) => req.emit('timeout'));
+    await expect(downloadFile('https://x.test/a', dest())).rejects.toThrow(/stalled/);
+  });
+
+  it('resolves relative redirects and 307', async () => {
+    const urls: string[] = [];
+    mockGet((u, cb) => {
+      urls.push(u);
+      if (urls.length === 1) cb(fakeRes(307, { location: '/b' }));
+      else { const r = fakeRes(200); cb(r); r.end('ok'); }
+    });
+    const d = dest();
+    await downloadFile('https://x.test/a', d);
+    expect(urls).toEqual(['https://x.test/a', 'https://x.test/b']);
+    expect(fs.readFileSync(d, 'utf8')).toBe('ok');
+    fs.unlinkSync(d);
+  });
+
+  it('gives up on redirect loops', async () => {
+    mockGet((_u, cb) => cb(fakeRes(302, { location: '/a' })));
+    await expect(downloadFile('https://x.test/a', dest())).rejects.toThrow(/redirects/);
+  });
+});
