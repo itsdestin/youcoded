@@ -51,7 +51,10 @@ function isRelativeRef(ref: string | null): ref is string {
 export function resolveRelativeRef(htmlAbsPath: string, ref: string): string {
   const fwd = htmlAbsPath.replace(/\\/g, '/');
   const baseDir = fwd.slice(0, fwd.lastIndexOf('/') + 1);
-  const clean = ref.split(/[?#]/)[0]; // strip query/fragment for the disk path
+  let clean = ref.split(/[?#]/)[0]; // strip query/fragment for the disk path
+  // WHY: HTML writes spaces/non-ASCII names percent-encoded (hero%20image.png) but the
+  // file on disk has the real name; a browser decodes before loading, so we must too.
+  try { clean = decodeURIComponent(clean); } catch { /* malformed escape: keep literal */ }
   const parts = (baseDir + clean).split('/');
   const out: string[] = [];
   for (const p of parts) {
