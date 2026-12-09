@@ -34,6 +34,8 @@ export type DetailSection = {
   node: React.ReactNode;
   /** Short facts rather than reading: sits in the right-hand column. */
   side?: boolean;
+  /** With `balanceColumns`: this card, not the column's last one, takes the spare height (a preview scales to fill it). */
+  grow?: boolean;
 };
 
 /** True inside the narrow right-hand column: buttons there stack full width, as in any
@@ -82,7 +84,7 @@ export function DetailPage({
     ...(identitySide ? [<NarrowColumn.Provider key="identity" value>{identity}</NarrowColumn.Provider>] : []),
     ...side.map((s) => <LabelledCard key={s.id} section={s} />),
   ];
-  const mainItems = main.map((s, i) => <LabelledCard key={s.id} section={s} grow={balanceColumns && i === main.length - 1} />);
+  const mainItems = main.map((s, i) => <LabelledCard key={s.id} section={s} grow={balanceColumns && (main.some((m) => m.grow) ? !!s.grow : i === main.length - 1)} />);
   if (balanceColumns) {
     // The side column's last card is the last of the side sections (the identity, when beside, comes first).
     const last = side.length - 1;

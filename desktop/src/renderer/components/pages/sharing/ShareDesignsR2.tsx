@@ -129,15 +129,16 @@ export function SettingsSharingR2({ mode, open }: { mode: SettingsR2Mode; open: 
 
 // ── C. Listing details ──────────────────────────────────────────────────────
 /** A small drawn picture of the Money page, standing in for the page's real preview image. */
-function PagePreview({ compact }: { compact?: boolean }) {
+/** `fill`: stretches to the height its column gives it; the rows spread and the chart grows, like a picture scaled to cover. */
+function PagePreview({ compact, fill }: { compact?: boolean; fill?: boolean }) {
   const bars = [38, 62, 45, 80, 55, 70, 30];
   return (
-    <div className={`${CARD_LEVEL_2} p-3 flex flex-col gap-3 select-none`} role="img" aria-label="Preview of the Money page" data-share-preview>
+    <div className={`${CARD_LEVEL_2} p-3 flex flex-col gap-3 select-none ${fill ? 'flex-1' : ''}`} role="img" aria-label="Preview of the Money page" data-share-preview>
       <div className="flex items-center gap-2 text-xs font-medium text-fg"><PageGlyph icon={SHARE_SAMPLE.icon} className="w-4 h-4 text-fg-2" />Money<span className="text-fg-muted font-normal">· this week</span></div>
-      <div className={`grid gap-3 ${compact ? 'grid-cols-1' : 'grid-cols-2'}`}>
-        <div className="flex flex-col gap-1.5">
+      <div className={`grid gap-3 ${compact ? 'grid-cols-1' : 'grid-cols-2'} ${fill ? 'flex-1' : ''}`}>
+        <div className={`flex flex-col gap-1.5 ${fill ? 'justify-between' : ''}`}>
           {[['Rent', '$1,450', 'Fri'], ['Electric', '$92', 'Sat'], ['Phone', '$45', 'Mon'], ['Water', '$38', 'Wed']].map(([a, b, c]) => (
-            <div key={a} className="flex items-center gap-2 rounded-md bg-panel border border-edge-dim px-2.5 py-1.5 text-xs text-fg-2"><span className="flex-1">{a}</span><span className="text-fg-muted">{c}</span><span className="text-fg">{b}</span></div>
+            <div key={a} className={`flex items-center gap-2 rounded-md bg-panel border border-edge-dim px-2.5 py-1.5 text-xs text-fg-2 ${fill ? 'flex-1' : ''}`}><span className="flex-1">{a}</span><span className="text-fg-muted">{c}</span><span className="text-fg">{b}</span></div>
           ))}
         </div>
         {!compact && <div className="flex items-end gap-1.5 h-full min-h-24 rounded-md bg-panel border border-edge-dim px-3 pb-2 pt-3">
@@ -190,7 +191,7 @@ function NeedsRows() {
 }
 
 const WHAT_IT_DOES = (
-  <div className="flex-1 flex flex-col justify-between gap-2">
+  <div className="space-y-2">
     <p className="text-sm text-fg-2">Track bills and spending in one calm page. It shows what is due this week, what you spent, and what is left. Add a bill by typing it in or dropping in a photo, and it can remind you each morning before anything is due.</p>
     <ForkedFrom />
   </div>
@@ -246,7 +247,7 @@ function CompactListingCard({ plugin }: { plugin: boolean }) {
 export type ListingR2 = 'c1' | 'c2' | 'c3';
 
 export function ListingDetailsR2({ variant, open, onClose, screen }: { variant: ListingR2; open: boolean; onClose: () => void; screen: string }) {
-  const preview = { id: 'preview', label: '', node: <PagePreview /> };
+  const preview = { id: 'preview', label: '', node: <PagePreview fill /> , grow: true };
   const does = { id: 'does', label: 'What it does', node: WHAT_IT_DOES };
   const can = (side: boolean) => ({ id: 'can', label: 'What this can do', node: <CanDoRows open={open ? 'runs' : undefined} />, side });
   const needs = (side: boolean) => ({ id: 'needs', label: 'Needs', node: <NeedsRows />, side });
