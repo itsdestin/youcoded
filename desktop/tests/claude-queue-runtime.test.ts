@@ -242,6 +242,14 @@ describe('instance-owned Claude queue runtime', () => {
    expect((f.bridge as any).settleStop).toHaveBeenCalledTimes(1);
    await f.runtime.close();
   });
+  it('also acts when the helper reports no turn at all but the chat still shows working (second turn stopped before any reply)', async () => {
+   const told = vi.fn(); const f=await fixture({settleStopMs:20,stoppedBeforeReply:told,working:()=>true});
+   (f.bridge as any).turnActive=()=>false; (f.bridge as any).turnUserUuid=()=>'user-2'; (f.bridge as any).settleStop=vi.fn(async()=>({status:'accepted',requestId:'r'}));
+   await f.runtime.action('s',{kind:'stop'});
+   await vi.waitFor(()=>expect(told).toHaveBeenCalledExactlyOnceWith('s','user-2'));
+   expect((f.bridge as any).settleStop).toHaveBeenCalledTimes(1);
+   await f.runtime.close();
+  });
   it('asks again (three tries at most) when the helper says there is nothing it can safely settle, and never tells the chat', async () => {
    const told = vi.fn(); const f=await fixture({settleStopMs:10,stoppedBeforeReply:told});
    (f.bridge as any).turnActive=()=>true; (f.bridge as any).turnUserUuid=()=>'user-1'; (f.bridge as any).settleStop=vi.fn(async()=>({status:'rejected',message:'Nothing to settle'}));

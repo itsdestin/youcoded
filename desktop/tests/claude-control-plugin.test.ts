@@ -118,6 +118,27 @@ describe('standalone Claude control mod', () => {
       // The helper no longer reports that turn running.
       await vi.waitFor(() => expect(h.$.http.fetch.mock.calls.some(([u, i]: any) => String(u).endsWith('/state') && JSON.parse(i.body).state.turnId === null)).toBe(true))
     })
+    it('works for the SECOND turn of a chat, after a first turn that was answered, and when the helper never saw a turn start', async () => {
+      const h = harness([op('settle', { kind: 'settle-stop' })])
+      let box = 'Reply with just the word: plum'
+      ;(h.$.prompt as any).read = vi.fn(async () => ({ text: box }))
+      ;(h.$.prompt as any).fill = vi.fn(async (a: any) => { box = a.text; return { isFilled: true } })
+      await h.event('session.append', { door: 'prompt', uuid: 'u1', message: { type: 'user', message: { content: 'Reply with just the word: pear' } } })
+      await h.event('turn.start', { turnId: 't1' })
+      await h.event('session.append', { message: { type: 'assistant', message: { content: [{ type: 'text', text: 'pear' }] } } })
+      await h.event('turn.complete', { turnId: 't1' })
+      // Second turn: its user row is written, then nothing (no turn.start reaches the helper at all).
+      await h.event('session.append', { door: 'prompt', uuid: 'u2', message: { type: 'user', message: { content: 'Reply with just the word: plum' } } })
+      await h.start()
+      await vi.waitFor(() => expect(h.results.find(r => r.requestId === 'settle')).toBeTruthy())
+      expect(h.results.find(r => r.requestId === 'settle').result.status).toBe('accepted'); expect(box).toBe('')
+    })
+    it('names why it declined, without any chat text', async () => {
+      const a = await stoppedEarly({ reply: true }); expect(a.result.message).toBe('Nothing to settle: the last message has a reply')
+      const b = await stoppedEarly({ box: 'other words here' }); expect(b.result.message).toBe('Nothing to settle: the message box holds something else')
+      const c = await stoppedEarly({ sent: [{ type: 'image' }] }); expect(c.result.message).toBe('Nothing to settle: the last message is not plain text')
+      expect(JSON.stringify([a.result, b.result, c.result])).not.toContain('Quillon')
+    })
     it('touches nothing when the box holds anything else (the person may have typed there)', async () => {
       const { fills, result, box } = await stoppedEarly({ box: SENT + ' plus my own words' })
       expect(result.status).toBe('rejected'); expect(fills).toEqual([]); expect(box()).toContain('my own words')

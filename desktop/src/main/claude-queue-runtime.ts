@@ -26,6 +26,8 @@ interface Options {
  /** Test knobs: how long a typed /clear and an unconfirmed one wait for proof (defaults 10 s and 5 s). */
  /** A Stop pressed before any reply ended the turn without a trace: the chat is told it stopped (see settleStop). */
  stoppedBeforeReply?(sessionId: string, userUuid: string): void;
+ /** The opening user row the record holds for the turn it shows as running. */
+ turnUserUuid?(sessionId: string): string | null | undefined;
  settleStopMs?: number;
  clearConfirmMs?: number;
  clearSettleMs?: number;
@@ -257,7 +259,7 @@ export class ClaudeQueueRuntime {
    this.options.manager.sendInput(id,'\x1b');
    // WHY: remember the interrupt so a /clear typed right after it waits for Claude Code to finish handling it (see 'clear').
    // Whatever the helper's last turn report said: it can lag the Stop (live re-test: it said "no turn" with the reply still streaming).
-   if (b) { b.stoppedAt = Date.now(); this.settleStop(id); }
+   if (b) { b.stoppedAt = Date.now(); log('INFO', 'ClaudeQueue', 'Stop noted', { sessionId: id }); this.settleStop(id); }
    if(b)void b.ready.then(async()=>{const s=await this.get();const revoke=s.transport.revoke(id).catch(()=>{});if(b.queueId)await s.queue.stop(b.queueId,b.incarnation);await revoke;}).catch(()=>{});
    return {status:'done'};
   }
@@ -389,9 +391,15 @@ export class ClaudeQueueRuntime {
  private settleStop(id: string, tries = 3): void {
   const timer = setTimeout(() => { void (async () => {
    const bridge = this.options.bridge;
-   if (this.closed || !bridge.turnActive?.(id)) return;
-   const userUuid = bridge.turnUserUuid?.(id);
+   // WHY both: the helper's turn flag can be off while the chat still shows working (live: second turn stopped before any reply), so the
+   // chat's own state counts too. Every step leaves one log line (ids and words only, no chat text).
+   const turnReported = !!bridge.turnActive?.(id); const working = this.options.working(id);
+   log('INFO', 'ClaudeQueue', 'Stop check', { sessionId: id, turnReported, working, triesLeft: tries });
+   if (this.closed || (!turnReported && !working)) return;
+   const userUuid = this.options.turnUserUuid?.(id) ?? bridge.turnUserUuid?.(id);
+   log('INFO', 'ClaudeQueue', 'Settle-stop sent to the helper', { sessionId: id });
    const answer = await bridge.settleStop(id).catch(() => undefined);
+   log('INFO', 'ClaudeQueue', 'Settle-stop answered', { sessionId: id, status: answer?.status ?? 'no-answer', ...(answer && answer.status !== 'accepted' && answer.status !== 'unavailable' ? { reason: answer.message } : {}) });
    if (answer?.status === 'accepted') {
     log('INFO', 'ClaudeQueue', 'Stopped before any reply: message box cleared and chat told it stopped', { sessionId: id, known: !!userUuid });
     if (userUuid) this.options.stoppedBeforeReply?.(id, userUuid);
