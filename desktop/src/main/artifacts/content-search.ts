@@ -168,7 +168,9 @@ export function searchProjectContent(projectRoot: string, query: string, opts?: 
       // Exit 1 = no matches (not an error); null = we killed it (caps/timeout).
       const tail = parseRgJsonLine(buffer);
       if (tail && hits.length < MAX_HITS) hits.push(tail);
-      if (code !== null && code !== 0 && code !== 1) finish(`ripgrep exited with code ${code}`);
+      // WHY: ripgrep exits 2 when it hit ANY error (e.g. one folder it may not open) even though it found
+      // matches; keep those matches instead of throwing them all away. Only fail when nothing was found.
+      if (code !== null && code !== 0 && code !== 1 && hits.length === 0) finish(`ripgrep exited with code ${code}`);
       else finish();
     });
   });
