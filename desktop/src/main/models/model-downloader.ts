@@ -176,7 +176,8 @@ export class ModelDownloader {
           onProgress({ ...base, state, receivedBytes: doneBytes + received, currentPart: i + 1 });
 
         const received = await this.downloadFile(
-          hfResolveUrl(repo, filePath), partialPath, entry.abort.signal, emit
+          hfResolveUrl(repo, filePath), partialPath, entry.abort.signal, emit,
+          quant.files.length === 1 ? quant.totalSizeBytes : undefined
         );
 
         const expected = quant.sha256ByFile[filePath];
@@ -216,7 +217,7 @@ export class ModelDownloader {
           const emit = (received: number, state: DownloadProgress['state'] = 'downloading') =>
             onProgress({ ...base, state, receivedBytes: doneBytes + received, currentPart: parts });
           const received = await this.downloadFile(
-            hfResolveUrl(repo, vision.path), partialPath, entry.abort.signal, emit
+            hfResolveUrl(repo, vision.path), partialPath, entry.abort.signal, emit, vision.size
           );
           if (vision.sha256) {
             emit(received, 'verifying');
@@ -257,7 +258,8 @@ export class ModelDownloader {
   /** One file → .partial with Range resume. Returns total bytes of the file. */
   private async downloadFile(
     url: string, partialPath: string, signal: AbortSignal,
-    emit: (receivedInFile: number) => void
+    emit: (receivedInFile: number) => void,
+    expectedBytes?: number
   ): Promise<number> {
     let start = 0;
     start = (await statSize(partialPath)) ?? 0; // absent = a fresh file
@@ -265,6 +267,13 @@ export class ModelDownloader {
       signal,
       headers: start > 0 ? { Range: `bytes=${start}-` } : undefined,
     });
+    if (res.status === 416) {
+      // WHY: a .partial that is already the whole file (the app quit during the
+      // final checksum pass) makes the server answer 416. Throwing it away would
+      // re-download tens of GB; keep it and let the checksum decide instead.
+      const total = Number(/\/(\d+)\s*$/.exec(res.headers.get('content-range') ?? '')?.[1] ?? expectedBytes);
+      if (start > 0 && total === start) return start;
+    }
     if (res.status === 416) { await fs.promises.rm(partialPath, { force: true }); return this.downloadFile(url, partialPath, signal, emit); }
     if (!res.ok && res.status !== 206) throw new Error(`Hugging Face responded with HTTP ${res.status}.`);
     if (start > 0 && res.status !== 206) { await fs.promises.rm(partialPath, { force: true }); start = 0; } // Range ignored → restart
