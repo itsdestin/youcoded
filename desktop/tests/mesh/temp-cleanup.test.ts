@@ -11,12 +11,23 @@ const ROOT = fileURLToPath(new URL('../..', import.meta.url));
 // Measured on the slowest of the two on a quiet 32-core machine: 25 s for the child run; the budget is ten times that for a loaded one.
 const CHILD_BUDGET_MS = 250_000;
 
-/** Run `vitest run <file> [-t filter]` with TMPDIR pointing at `tmpDir`; resolves with the exit code. */
-function runChild(file: string, tmpDir: string, filter?: string): Promise<number | null> {
+/** Run `vitest run <file> [-t filter]` with TMPDIR pointing at `tmpDir`; resolves with the exit code.
+ *  WHY the own deadline and the output tail (03:06 full-suite run: this case hit its 250 s limit on a machine at load 88, and nothing said whether the child was slow or stuck;
+ *  alone the child takes ~15 s): when the child outlives `deadlineMs` its whole process group is killed (no orphan keeps running after the test is reported failed) and
+ *  the failure carries the last of the child's own output, so "slow" and "stuck" can be told apart from the report alone. */
+function runChild(file: string, tmpDir: string, filter?: string, deadlineMs = CHILD_BUDGET_MS - 10_000): Promise<number | null> {
   return new Promise((resolve, reject) => {
     const args = [path.join(ROOT, 'node_modules', 'vitest', 'vitest.mjs'), 'run', file, ...(filter ? ['-t', filter] : [])];
-    const p = spawn(process.execPath, args, { cwd: ROOT, env: { ...process.env, TMPDIR: tmpDir, TEMP: tmpDir, TMP: tmpDir }, stdio: 'ignore' });
-    p.on('error', reject); p.on('close', resolve);
+    const p = spawn(process.execPath, args, { cwd: ROOT, env: { ...process.env, TMPDIR: tmpDir, TEMP: tmpDir, TMP: tmpDir }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    let tail = '';
+    const keep = (b: Buffer): void => { tail = (tail + b.toString()).slice(-3000); };
+    p.stdout?.on('data', keep); p.stderr?.on('data', keep);
+    const timer = setTimeout(() => {
+      try { process.kill(-p.pid!, 'SIGKILL'); } catch { /* benign: the child group already ended on its own between the deadline and the kill */ }
+      reject(new Error(`the child vitest run of ${file} was still going after ${deadlineMs} ms and was killed; the last of its output:\n${tail}`));
+    }, deadlineMs);
+    p.on('error', (e) => { clearTimeout(timer); reject(e); });
+    p.on('close', (code) => { clearTimeout(timer); resolve(code); });
   });
 }
 /** What a run left in its temp folder (node's own compile cache is not a test's folder). */
