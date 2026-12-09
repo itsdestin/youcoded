@@ -26,3 +26,24 @@ describe('Auto-Title reminder contract', () => {
     expect(block).toContain('CURRENT_TOPIC');
   });
 });
+
+// WHY: a HOME with a space (Windows Git Bash, /c/Users/John Smith) broke the injected
+// `echo "X" > <path>` command because the path was unquoted, so titles never saved.
+describe('Auto-Title reminder with a space in HOME', () => {
+  it('quotes the topic file path in the injected command', async () => {
+    const { execFileSync } = await import('child_process');
+    const fs = await import('fs');
+    const os = await import('os');
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'at home '));
+    try {
+      const out = execFileSync('bash', [desktopCopy], {
+        input: JSON.stringify({ session_id: 'abc' }),
+        env: { ...process.env, HOME: home, YOUCODED_NAMING_MODE_FILE: '' },
+      }).toString();
+      const msg: string = JSON.parse(out).hookSpecificOutput.additionalContext;
+      expect(msg).toContain(`> "${home}/.claude/topics/topic-abc"`);
+    } finally {
+      fs.rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
