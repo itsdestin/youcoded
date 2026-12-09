@@ -154,6 +154,9 @@ function pruneDeadPluginHooks(settings: Settings, pluginRoots: string[]): number
     const entries = settings.hooks[event];
     if (!entries) continue;
     for (const entry of entries) {
+      // WHY: settings.json is hand-editable; an entry with no hooks array must be skipped
+      // (and kept as-is) instead of throwing, which would abort the whole launch chore cycle.
+      if (!Array.isArray(entry?.hooks)) continue;
       entry.hooks = entry.hooks.filter((h) => {
         const scriptPath = extractScriptPath(h.command);
         if (!scriptPath) return true;
@@ -169,7 +172,7 @@ function pruneDeadPluginHooks(settings: Settings, pluginRoots: string[]): number
       });
     }
     // Drop matcher entries that have no hooks left
-    settings.hooks[event] = entries.filter((e) => e.hooks.length > 0);
+    settings.hooks[event] = entries.filter((e) => !Array.isArray(e?.hooks) || e.hooks.length > 0);
     if (settings.hooks[event].length === 0) delete settings.hooks[event];
   }
   return pruned;
@@ -230,6 +233,8 @@ function findMatchingEntry(
     // Matcher must also align — a hook tied to Write|Edit is different from
     // a hook tied to Bash|Agent even if the script name is the same
     if ((entry.matcher ?? '') !== (spec.matcher ?? '')) continue;
+    // WHY: skip malformed hand-edited entries that lack a hooks array rather than throwing.
+    if (!Array.isArray(entry?.hooks)) continue;
     for (let j = 0; j < entry.hooks.length; j++) {
       const h = entry.hooks[j];
       if (extractScriptBasename(h.command) === targetBasename) {
@@ -335,13 +340,16 @@ export function removePluginHooksInto(settings: Settings, pluginDir: string, man
     const entries = settings.hooks[event];
     if (!Array.isArray(entries)) continue;
     for (const entry of entries) {
+      // WHY: settings.json is hand-editable; an entry with no hooks array must be skipped
+      // (and kept as-is) instead of throwing, which would abort the whole launch chore cycle.
+      if (!Array.isArray(entry?.hooks)) continue;
       entry.hooks = entry.hooks.filter((h) => {
         const ours = declared.has(h.command) || ownerRootOf(h.command, [pluginDir]) !== null;
         if (ours) removed++;
         return !ours;
       });
     }
-    settings.hooks[event] = entries.filter((e) => e.hooks.length > 0);
+    settings.hooks[event] = entries.filter((e) => !Array.isArray(e?.hooks) || e.hooks.length > 0);
     if (settings.hooks[event].length === 0) delete settings.hooks[event];
   }
   return removed;
