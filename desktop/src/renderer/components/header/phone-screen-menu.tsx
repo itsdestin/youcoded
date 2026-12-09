@@ -12,6 +12,8 @@ import type { TagRecord } from '../../../shared/tags';
 import type { PortableModelRef } from '../../../shared/types';
 import { useTagRegistry } from '../../hooks/useTagRegistry';
 import { resolveModelBrand } from '../provider-brand';
+import { sessionRuntimeLabel } from './session-runtime-label';
+import { claudeAliasForModelId } from '../../../shared/model-ids';
 import { PhoneSessionCard, PhoneCardGroup, type PhoneCardActions, type PhoneCardModel } from './phone-session-card';
 import { CARD_LEVEL_1 } from '../ui/cardLevels';
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
@@ -229,16 +231,7 @@ interface PastRow {
   lastUsedModel?: PortableModelRef;
 }
 
-// Day headings, like the phone apps: Today, Yesterday, then the date.
-function dayLabel(ms: number, now: number): string {
-  const day = (t: number) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
-  const diff = Math.round((day(now) - day(ms)) / 86_400_000);
-  if (diff === 0) return 'Today';
-  if (diff === 1) return 'Yesterday';
-  return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: new Date(ms).getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric' });
-}
-
-/** Every past chat not open now, newest first, grouped by day, filtered by the search box.
+/** Every past chat not open now, newest first, filtered by the search box.
  *  Drawn INSIDE the session list's scroller so open and past chats scroll as one list.
  *  Fetched once per opening from the list the Resume page reads (session.browse, which already leaves
  *  out open chats).
@@ -285,16 +278,6 @@ export function ScreenMenuPrevious({ openIds, onOpen, onDetails }: {
   // Root null = the viewport: the observer still sees the session list's own scroller clip the sentinel.
   const root = useRef<HTMLElement | null>(null);
   const { visible, hasMore, sentinelRef } = useChunkedReveal(matching, { resetKey: `${q}|${f.showComplete}|${f.project}|${f.tag}|${f.oldestFirst}`, rootRef: root });
-  const groups = useMemo(() => {
-    const now = Date.now();
-    const out: { label: string; rows: PastRow[] }[] = [];
-    for (const r of visible) {
-      const label = dayLabel(r.lastModified, now);
-      if (out.length === 0 || out[out.length - 1].label !== label) out.push({ label, rows: [] });
-      out[out.length - 1].rows.push(r);
-    }
-    return out;
-  }, [visible]);
   // One stable actions object for every memoised card; the handlers read the latest props through a ref.
   const latest = useRef({ rows, onOpen, onDetails });
   latest.current = { rows, onOpen, onDetails };
@@ -311,14 +294,13 @@ export function ScreenMenuPrevious({ openIds, onOpen, onDetails }: {
       {/* Its filters live in the search box (MenuFilterPanel). */}
       <SectionLabel className="mx-3 mt-2">Previous sessions</SectionLabel>
       {matching.length === 0 && <p className="mx-3 my-2 text-sm-tight text-fg-muted">{q || activeFilterCount(f) > 0 ? 'No past chats match.' : 'No past chats yet.'}</p>}
-      {groups.map((g) => (
-        <div key={g.label}>
-          <div className="mx-3 mt-2.5 mb-1 text-sm-tight text-fg-muted">{g.label}</div>
-          <PhoneCardGroup>
-            {g.rows.map((r) => <PastChatCard key={r.sessionId} row={r} tagsById={registry.byId} actions={actions} />)}
-          </PhoneCardGroup>
-        </div>
-      ))}
+      {/* WHY no day headings (Destin, 2026-12-09: "we should also remove the today/date labels in previous sessions.
+          each resume card has its own x days ago, which is sufficient"). One group, newest first. */}
+      {visible.length > 0 && (
+        <PhoneCardGroup>
+          {visible.map((r) => <PastChatCard key={r.sessionId} row={r} tagsById={registry.byId} actions={actions} />)}
+        </PhoneCardGroup>
+      )}
       {hasMore && <div ref={sentinelRef} data-past-chats-sentinel className="h-px" aria-hidden />}
       {spacer}
     </div>
@@ -327,13 +309,22 @@ export function ScreenMenuPrevious({ openIds, onOpen, onDetails }: {
 
 /** One past chat, as the same card an open chat uses. Memoised with stable props (renderer-lists rule):
  *  a chunk arriving redraws only new cards. */
+function shortModelName(id: string | undefined): string | undefined {
+  if (!id) return undefined;
+  const rt = sessionRuntimeLabel({ provider: claudeAliasForModelId(id) ? 'claude' : 'native', model: id });
+  return rt.model ?? id.replace(/-\d{8}$/, '');
+}
+
 const PastChatCard = React.memo(function PastChatCard({ row: r, tagsById, actions }: { row: PastRow; tagsById: ReadonlyMap<string, TagRecord>; actions: PhoneCardActions }) {
   const brand = r.lastUsedModel ? resolveModelBrand(r.lastUsedModel.modelId, r.lastUsedModel.providerType) : null;
   const model: PhoneCardModel = {
     id: r.sessionId,
     name: r.name,
     folder: r.projectPath.replace(/\\/g, '/').split('/').pop() ?? '',
-    model: r.lastUsedModel?.modelId.replace(/-\d{8}$/, ''),
+    // WHY the short name (Destin, 2026-12-09: "active sessions show shortened model names, while resume browser sessions
+    // show a full stub. we should just use the shortened names where possible"): the same helper the open chats' cards
+    // use ("Sonnet", "DeepSeek R1"). The raw id stays only for a model it has no short name for.
+    model: shortModelName(r.lastUsedModel?.modelId),
     modelIcon: brand?.icon,
     modelColor: brand?.color,
     lastModified: r.lastModified,

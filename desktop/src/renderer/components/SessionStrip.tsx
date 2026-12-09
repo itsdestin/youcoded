@@ -6,7 +6,7 @@ import { SessionStatusColor, STATUS_LABEL } from './StatusDot';
 import { Button, CloseButton, SectionLabel, Toggle, Tooltip } from './ui';
 import { CARD_LEVEL_1 } from './ui/cardLevels';
 import { ScreenMenuPrevious, ScreenMenuTop, useScreenMenuQuery, matchesScreenQuery } from './header/phone-screen-menu';
-import { phoneMenuStyle, usePhoneMenuLeaving } from './header/phone-session-menu';
+import { phoneMenuStyle, usePhoneMenuLeaving, usePhoneMenuSwipe } from './header/phone-session-menu';
 import { usePhoneLayout } from '../hooks/use-phone-layout';
 import { openPastChat, usePastChatContinued, isPastTabId } from '../state/past-chat-reader';
 import { getCapabilities, isAndroid } from '../platform';
@@ -687,6 +687,12 @@ export default function SessionStrip({
   useEffect(() => {
     if (!menuOpen) return;
     const handler = (e: MouseEvent) => {
+      // WHY (Destin, 2026-12-09: "x on session details should go back to the sessions menu. currently closes it fully"):
+      // a popup opened from the menu (Session details, Rename, the close question) is portaled outside the menu's box,
+      // so a tap on its ✕ or its backdrop counted as "outside" and closed the menu under it. While a popup is on top
+      // of the menu, a tap belongs to that popup; closing it leaves the menu as it was.
+      // Phone only: the desktop dropdown's own pickers keep their old outside-click behaviour.
+      if (phoneRef.current && !menuIsTop()) return;
       const target = e.target as Node;
       // Lights bar (round 4): the whole name stack is the list's button, so a press anywhere on it is not "outside".
       const inTrigger = menuRef.current?.contains(target) || (target instanceof Element && !!target.closest('.session-name-stack'));
@@ -919,6 +925,7 @@ export default function SessionStrip({
   // Stable, so the phone menu's head does not re-run its open/close effect on every render.
   const closeMenuList = useCallback(() => setMenuOpen(false), []);
   const reopenMenuList = useCallback(() => setMenuOpen(true), []);
+  const menuSwipe = usePhoneMenuSwipe(phone && menuOpen, closeMenuList);
 
   const handleCreate = useCallback(() => {
     // Native runtime carries a provider/model binding; a missing binding is
@@ -2379,6 +2386,7 @@ export default function SessionStrip({
         <>
         <div
           ref={dropdownRef}
+          {...menuSwipe}
           // P-8 (2026-08-28): w-72 was too narrow for a name and its project side by
           // side; 24rem fits both, 88vw keeps it inside a phone. session-menu: class
           // hook only, for the 'float' chrome style's matching surface (float-chrome.css).

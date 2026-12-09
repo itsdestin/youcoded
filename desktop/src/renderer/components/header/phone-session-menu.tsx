@@ -5,7 +5,7 @@
 // WHY a separate file: SessionStrip.tsx is already very long; these are pieces it only places.
 // (The rejected shapes — sheet, side drawer, hub, the plain dropdown — were deleted at the build;
 // the hub's reference copy is in youcoded-dev docs/active/prototypes/2026-11-05-phone-hub/.)
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 
 /** How long the menu's slide out runs; matches --phone-page-ms in globals.css. */
 const MENU_OUT_MS = 300;
@@ -28,6 +28,69 @@ export function usePhoneMenuLeaving(open: boolean, phone: boolean): boolean {
   }, [leaving]);
   return leaving;
 }
+/** Swipe the phone menu closed: it follows a finger dragged left, and a release past a third of the screen (or a
+ *  flick) finishes the slide out from where the finger left it; anything less springs back.
+ *  WHY (Destin, 2026-12-09: "i should be able to slide the session menu closed, kinda in reverse to the slide open
+ *  animation"). The drag writes the panel's transform straight to the element (no React render per move, performance
+ *  rule 6); the finishing slide is the ordinary leaving animation, started from --menu-drag-x (globals.css
+ *  phone-menu-out) so it does not jump back to the start. A swipe that began on a sideways scroller (the place tiles)
+ *  stays that scroller's; a mostly vertical move stays the list's scroll. The click that ends a swipe is swallowed so
+ *  the card under the finger does not open. */
+export function usePhoneMenuSwipe(enabled: boolean, onClose: () => void) {
+  const g = useRef<{ id: number; x0: number; y0: number; on: boolean; dx: number; vx: number; t: number; el: HTMLElement } | null>(null);
+  const swallow = useRef(false);
+  const close = useRef(onClose);
+  close.current = onClose;
+  const onPointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    if (!enabled || e.pointerType === 'mouse' || !e.isPrimary) return;
+    // The app's sideways scrollers all carry scroll-mask-x (the one scroll fade), so that class finds them.
+    if ((e.target as Element).closest?.('.scroll-mask-x')) return;
+    g.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, dx: 0, vx: 0, t: e.timeStamp, el: e.currentTarget };
+  }, [enabled]);
+  const onPointerMove = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    const s = g.current;
+    if (!s || e.pointerId !== s.id) return;
+    const dx = e.clientX - s.x0, dy = e.clientY - s.y0;
+    if (!s.on) {
+      // Decide once, after 10px: sideways-left claims the gesture, anything else gives it up for good.
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (dx > -10 || Math.abs(dy) >= Math.abs(dx)) { g.current = null; return; }
+      s.on = true;
+      s.x0 = e.clientX; // start following from here, so the panel does not jump by the 10px dead zone
+      try { s.el.setPointerCapture(e.pointerId); } catch { /* benign: throws only when the pointer already ended; the swipe still follows the moves it gets */ }
+      s.el.style.transition = 'none';
+    }
+    const next = Math.min(0, e.clientX - s.x0);
+    const dt = Math.max(1, e.timeStamp - s.t);
+    s.vx = (next - s.dx) / dt;
+    s.dx = next; s.t = e.timeStamp;
+    s.el.style.transform = `translateX(${next}px)`;
+  }, []);
+  const end = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    const s = g.current;
+    if (!s || e.pointerId !== s.id) return;
+    g.current = null;
+    if (!s.on) return;
+    swallow.current = true;
+    window.setTimeout(() => { swallow.current = false; }, 0);
+    const el = s.el;
+    const past = e.type === 'pointerup' && (s.dx < -el.offsetWidth / 3 || s.vx < -0.5);
+    if (past) {
+      el.style.setProperty('--menu-drag-x', `${s.dx}px`);
+      close.current();
+      return;
+    }
+    el.style.transition = 'transform var(--phone-page-ms) var(--phone-page-ease)';
+    el.style.transform = '';
+    const done = () => { el.style.transition = ''; el.removeEventListener('transitionend', done); };
+    el.addEventListener('transitionend', done);
+  }, []);
+  const onClickCapture = useCallback((e: React.MouseEvent) => {
+    if (swallow.current) { e.preventDefault(); e.stopPropagation(); swallow.current = false; }
+  }, []);
+  return enabled ? { onPointerDown, onPointerMove, onPointerUp: end, onPointerCancel: end, onClickCapture } : {};
+}
+
 import { Tooltip } from '../ui';
 import { STATUS_LABEL, type SessionStatusColor } from '../StatusDot';
 
@@ -47,6 +110,10 @@ export function phoneMenuStyle(leaving = false, covered = false): React.CSSPrope
       ? 'phone-menu-out var(--phone-page-ms) var(--phone-page-ease) forwards'
       : 'phone-menu-in var(--phone-page-ms) var(--phone-page-ease) backwards',
     boxShadow: '8px 0 24px rgb(0 0 0 / 0.22)',
+    // WHY pan-y: a sideways finger on the menu is the swipe that closes it (usePhoneMenuSwipe), so the browser must not
+    // claim it. Vertical scrolling is untouched, and the place tiles' own sideways scroller still scrolls (a scroller's
+    // touch-action is not narrowed by its ancestors').
+    touchAction: 'pan-y',
     // Leaving: a tap on it must not land on a card that is sliding away.
     ...(leaving ? { pointerEvents: 'none' } : {}),
     // WHY step down while a popup is over it (Destin, 2026-12-09: "the session details popup (and closing it) is bugged

@@ -1952,7 +1952,8 @@ pre.yc-code code {
    ends (the panel's glass needs none), `forwards` on the way out holds it off-screen until it unmounts. */
 /* The speed and curve are the motion tokens --phone-page-ms / --phone-page-ease (:root, beside --dur-switch). */
 @keyframes phone-menu-in { from { transform: translateX(-100%); } to { transform: none; } }
-@keyframes phone-menu-out { from { transform: none; } to { transform: translateX(-100%); } }
+/* --menu-drag-x: where a swipe let go (usePhoneMenuSwipe), so the slide out continues from the finger. */
+@keyframes phone-menu-out { from { transform: translateX(var(--menu-drag-x, 0px)); } to { transform: translateX(-100%); } }
 @keyframes phone-page-in { from { transform: translateX(100%); } to { transform: none; } }
 /* Settings pushed from the menu: it comes in from the right and leaves to the right (Back), never the desktop
    drawer's left-hand slide. Its transition, not a keyframe, because the panel stays mounted while closed. The class is
