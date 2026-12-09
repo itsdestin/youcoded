@@ -125,6 +125,40 @@ describe('compaction operation correlation', () => {
     expect(h.records.isCompacting(S)).toBe(true);
     expect(h.lives().filter(e => e.kind === 'compact-end')).toEqual([]);
   });
+  describe('a /compact the helper was refused after Stop, then typed as the person\'s own line', () => {
+    // The ipc handler tells the live facts the ANSWER ("unavailable"), not the raw refusal; the typed line then arrives as input.
+    function refusedThenTyped() {
+      const callbacks: Array<() => void> = []; let now = 0;
+      const h = host({ now: () => now, setTimer: (fn: () => void) => { callbacks.push(fn); return callbacks.length; }, clearTimer: vi.fn() });
+      const request = { kind: 'command', command: 'compact' } as const;
+      h.live.directCommandStarted(S, request);
+      h.live.directCommandFinished(S, request, { status: 'unavailable' });
+      h.live.noteInput(S, '/compact\r');
+      return { h, callbacks, advance: (ms: number) => { now += ms; } };
+    }
+    it('proven: no "may have failed" marker is drawn, and the summary ends it', () => {
+      const { h } = refusedThenTyped();
+      expect(h.lives().filter(e => e.kind === 'compact-end')).toEqual([]);
+      expect(h.records.isCompacting(S)).toBe(true);
+      const id = (h.lives().filter(e => e.kind === 'compact-start') as any[])[0].id;
+      h.records.note(S, 'transcript:event', { sessionId: S, type: 'compact-summary', uuid: 'summary', timestamp: 2, data: { operationId: id } });
+      expect(h.records.isCompacting(S)).toBe(false);
+      expect(h.lives().filter(e => e.kind === 'compact-end')).toEqual([]);
+      expect(h.lives().filter(e => e.kind === 'compact-start')).toHaveLength(1);
+    });
+    it('never proven: exactly one "failed" ending, from the existing watchdog', () => {
+      const { h, callbacks, advance } = refusedThenTyped();
+      advance(COMPACT_IDLE_LIMIT_MS * 2); callbacks.forEach(fn => fn());
+      expect(h.lives().filter(e => e.kind === 'compact-end' && e.outcome === 'failed')).toHaveLength(1);
+    });
+    it('the raw refusal would have drawn the false marker at once (what the live run showed)', () => {
+      const h = host({ setTimer: vi.fn(), clearTimer: vi.fn() });
+      const request = { kind: 'command', command: 'compact' } as const;
+      h.live.directCommandStarted(S, request);
+      h.live.directCommandFinished(S, request, { status: 'rejected', message: 'Claude Code refused: the session was stopped and nobody has sent input since' });
+      expect(h.lives().filter(e => e.kind === 'compact-end' && e.outcome === 'failed')).toHaveLength(1);
+    });
+  });
   it('correlates direct-command refusals to their own request object', () => {
     const h = host({ setTimer: vi.fn(), clearTimer: vi.fn() });
     const old = { kind: 'command', command: 'compact' } as const;

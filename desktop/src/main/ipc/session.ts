@@ -351,12 +351,16 @@ const sessionEntries: MainChannelDef[] = [
       try { result = await o.sessionManager.control(sessionId, request); }
       catch { result = { status: 'unknown', message: 'Claude did not confirm this action. Check the conversation before trying again.' }; }
       recordClaudeControlResult(records, sessionId, request, result, newPending === true);
-      o.liveFacts?.directCommandFinished(sessionId, request, result);
-      // WHY (live: Stop, then change model or compact): Claude Code refuses helper commands until the person types something. The
-      // refusal is definite, so at an idle, empty message box the answer becomes "unavailable" and the screen types the person's own
+      // WHY (live: Stop, then /compact): Claude Code refuses helper commands until the person types something. The refusal is
+      // definite, so at an idle, empty message box the answer becomes "unavailable" and the screen types the person's own
       // command, exactly as its existing fallback does; anywhere else the loud refusal stands. (/clear does the same in the queue.)
       const s = o.screens;
-      return answerAfterStoppedRefusal(request, result, s && records ? { waitMessageBox: (id, d) => s.waitForQueueInputSafe(id, d), boxDraft: id => s.boxDraft(id), working: id => records.facts(id)?.working === true } : undefined, sessionId);
+      const answer = await answerAfterStoppedRefusal(request, result, s && records ? { waitMessageBox: (id, d) => s.waitForQueueInputSafe(id, d), boxDraft: id => s.boxDraft(id), working: id => records.facts(id)?.working === true } : undefined, sessionId);
+      // WHY the live-facts side hears the ANSWER, not the raw refusal: the refusal alone ended the pending compaction as failed
+      // ("Compaction may have failed" drawn above the real "Conversation compacted"). Typed instead, it stays pending under the
+      // typed line, which ends it by its own summary, or once as failed if no proof ever comes.
+      o.liveFacts?.directCommandFinished(sessionId, request, answer);
+      return answer;
     },
   }),
 
