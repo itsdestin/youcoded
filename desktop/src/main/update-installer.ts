@@ -192,7 +192,7 @@ export function createUpdateInstaller(options: UpdateInstallerOptions) {
     if (job.stallTimer) clearTimeout(job.stallTimer);
     job.stallTimer = setTimeout(() => {
       if (active?.jobId !== job.jobId) return;
-      try { job.req?.destroy(); } catch { /* ignore */ }
+      try { job.req?.destroy(); } catch { /* benign: a request that cannot be torn down is already dead; the job is rejected below */ }
       cleanupActive(job, true);
       job.deferred.reject(new UpdateInstallError('network-failed', 'download stalled: no data received'));
     }, stallTimeoutMs);

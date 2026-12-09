@@ -816,6 +816,7 @@ export class AcceptedHistoryStore {
       await this.hooks.beforeRename?.();
       await fs.promises.rename(temp, file);
     } catch (err) {
+      // benign: cleanup is best effort; the original error is still thrown just below.
       await fs.promises.rm(temp, { force: true }).catch(() => undefined);
       throw err;
     }

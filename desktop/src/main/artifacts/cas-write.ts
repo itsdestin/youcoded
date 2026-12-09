@@ -95,7 +95,7 @@ async function acquireLock(lock: string, maxWaitMs: number = LOCK_MAX_WAIT_MS): 
             try {
               const g = await fs.stat(guard);
               if (Date.now() - g.mtimeMs > LOCK_STALE_MS) await fs.rm(guard, { recursive: true, force: true });
-            } catch { /* guard vanished */ }
+            } catch { /* benign: the guard vanished on its own, so there is nothing left to clear */ }
           }
           if (haveGuard) {
             try {
@@ -103,7 +103,7 @@ async function acquireLock(lock: string, maxWaitMs: number = LOCK_MAX_WAIT_MS): 
               if (Date.now() - again.mtimeMs > LOCK_STALE_MS) {
                 await fs.rm(lock, { recursive: true, force: true });
               }
-            } catch { /* lock already gone */ }
+            } catch { /* benign: the stale lock is already gone, which is the outcome we wanted */ }
             finally {
               await fs.rm(guard, { recursive: true, force: true });
             }
