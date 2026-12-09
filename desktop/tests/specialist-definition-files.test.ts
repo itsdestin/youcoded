@@ -441,3 +441,21 @@ describe('STARTER_FILE_CONTENTS', () => {
     expect(STARTER_FILE_CONTENTS).toMatch(/^tools:/m);
   });
 });
+
+describe('non-ASCII names get a usable id', () => {
+  it('personal file with no ASCII letters gets a non-empty, distinct id', () => {
+    const raw = '---\ndescription: Reviews code.\n---\nDo the thing.';
+    const a = loadPersonalDefinition('/x/代码审查.md', raw);
+    const b = loadPersonalDefinition('/x/名前.md', raw);
+    expect(a.ok && b.ok).toBe(true);
+    if (!a.ok || !b.ok) return;
+    expect(a.value.definition.id).toMatch(/^[a-z0-9-]+$/);
+    expect(b.value.definition.id).not.toBe(a.value.definition.id);
+  });
+  it('claude code agent with a non-ASCII name gets a non-empty id', () => {
+    const r = loadClaudeCodeDefinition('/x/a.md', '---\nname: 代码审查\ndescription: d\n---\nBody.');
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.definition.id).not.toBe('');
+  });
+});
