@@ -45,4 +45,12 @@ describe('GameOverlay rematch button', () => {
     setup([{ type: 'REMATCH_REQUESTED' }]);
     expect((screen.getByText('Rematch requested').closest('button') as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it('opponent left after asking: button is disabled and does not start a rematch', () => {
+    const requestRematch = setup([{ type: 'OPPONENT_REMATCH_REQUESTED' }, { type: 'OPPONENT_DISCONNECTED' }]);
+    const btn = screen.getByText('Rematch').closest('button') as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    fireEvent.click(btn);
+    expect(requestRematch).not.toHaveBeenCalled();
+  });
 });
