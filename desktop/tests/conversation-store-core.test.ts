@@ -352,6 +352,19 @@ describe('isConflictCopyName / extractConflictBase', () => {
 });
 
 describe('foldConflictCopies', () => {
+  // A real saved model must survive healing when the newest copy has none,
+  // and the pick must not depend on the order copies are listed.
+  it('keeps the latest-active real lastUsedModel regardless of copy order', () => {
+    const model = (id: string) => ({ modelId: id, providerType: 'openrouter', providerLabel: 'OpenRouter' });
+    const canonical = rec({ lastActive: '2026-07-01T00:00:00.000Z', lastUsedModel: undefined });
+    const a = rec({ lastActive: '2026-07-02T00:00:00.000Z', lastUsedModel: model('x') });
+    const b = rec({ lastActive: '2026-07-03T00:00:00.000Z', lastUsedModel: model('y') });
+    const c = rec({ lastActive: '2026-07-04T00:00:00.000Z', lastUsedModel: undefined });
+    for (const order of [[a, b, c], [c, a, b], [b, c, a], [c, b, a]]) {
+      expect(foldConflictCopies(canonical, order).lastUsedModel?.modelId).toBe('y');
+    }
+  });
+
   // Contract 8: folding is order-independent. lastActive/device/flags/createdAt
   // converge via the pairwise merge's total-order picks (timestamp primary,
   // JSON-content tiebreak); title converges via the fold's SET-BASED pick over

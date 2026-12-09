@@ -282,9 +282,18 @@ export function foldConflictCopies(
     titled.length > 0
       ? titled.reduce((x, y) => laterOf(x, y, ts(x.lastActive), ts(y.lastActive))).title
       : folded.title;
+  // WHY: a real saved model must survive healing even if the newest copy has
+  // none. Picked over the original inputs (latest-active record that has a
+  // model) so the result never depends on the order copies are listed.
+  const modeled = inputs.filter((r) => r.lastUsedModel);
+  const lastUsedModel =
+    modeled.length > 0
+      ? modeled.reduce((x, y) => laterOf(x, y, ts(x.lastActive), ts(y.lastActive))).lastUsedModel
+      : base.lastUsedModel;
   return {
     ...base,
     title,
+    lastUsedModel,
     flags: folded.flags,
     createdAt: folded.createdAt,
     note: folded.note,
