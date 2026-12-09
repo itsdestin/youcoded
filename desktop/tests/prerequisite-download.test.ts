@@ -32,8 +32,8 @@ describe('downloadFile', () => {
     mockGet((_u, cb) => { const r = fakeRes(200); cb(r); r.write('abc'); setImmediate(() => r.destroy(new Error('ECONNRESET'))); });
     const d = dest();
     await expect(downloadFile('https://x.test/a', d)).rejects.toThrow('ECONNRESET');
-    await new Promise((r) => setTimeout(r, 20));
-    expect(fs.existsSync(d)).toBe(false);
+    // WHY waitFor: the partial file is removed asynchronously after the rejection; wait for that signal, not a guessed delay.
+    await vi.waitFor(() => expect(fs.existsSync(d)).toBe(false));
   });
 
   it('rejects when the socket times out', async () => {
