@@ -89,7 +89,8 @@ const R2: readonly ScreenEntry[] = [
   ...['c1', 'c2', 'c3'].map((v) => ({ ...sh(`pages/library/share#r2-listing-${v}-tall`, `r2-listing-${v}`), viewport: { width: 1440, height: 1500 } })),
   // D. Add a page: the button, D1 popup, D2 menu, the paste/drop box, the confirm popup
   ...both('pages/library#r2-add-button', 'r2-add', 'button'),
-  ...both('pages/library#r2-add-d2', 'r2-add', 'd2'),
+  // WHY open: ['Add a page']: the menu is opened by clicking the button, as a person would (an always-open menu fails shoot's Escape check).
+  ...both('pages/library#r2-add-d2', 'r2-add', 'd2').map((e) => ({ ...e, open: ['Add a page'] })),
   ...both('pages/library/share#r2-add-d1', 'r2-add', 'd1'),
   ...both('pages/library/share#r2-add-paste', 'r2-add', 'paste'),
   ...both('pages/library/share#r2-add-confirm', 'r2-add', 'confirm'),

@@ -54,7 +54,7 @@ export function SharingLibraryInline() {
 export function SharingAddButton({ fallback, onMake }: { fallback: React.ReactNode; onMake?: () => void }) {
   const s = workbenchPagesSharing();
   if (s?.design !== 'r2-add') return <>{fallback}</>;
-  return s.state === 'd2' ? <AddButtonMenu open /> : <Button variant="primary" size="sm" onClick={onMake} className="shrink-0">Add a page</Button>;
+  return s.state === 'd2' ? <AddButtonMenu open={false} /> : <Button variant="primary" size="sm" onClick={onMake} className="shrink-0">Add a page</Button>;
 }
 
 /** Update, round 2: the dot on the page's row in the side list. */

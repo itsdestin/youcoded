@@ -10,6 +10,7 @@ import React, { useState } from 'react';
 import {
   Button, CARD_LEVEL_1, CARD_LEVEL_2, Callout, ConsentRow, Dialog, FoldRow, Menu, MenuItem, SectionLabel, SettingRow, TextInput,
 } from '../../ui';
+import { Scrim } from '../../overlays/Overlay';
 import { RadioGroup } from '../../ui/Radio';
 import { DetailPage, DetailIdentity, DetailActions } from '../../marketplace/DetailPage';
 import { Chip } from '../../ui';
@@ -358,14 +359,15 @@ export function UpdateBannerR2({ state }: { state: UpdateR2State }) {
         </div>
         {sheet && (
           // WHY drawn by hand: the app has no bottom sheet yet (its popups are centred cards), so this is the one new part.
-          <div className="absolute inset-0 z-30 flex items-end bg-black/45" data-share-update-sheet>
+          // (the dimming itself is the app's own Scrim)
+          <Scrim layer={2} className="flex items-end" >
             <div className="layer-surface w-full rounded-t-2xl p-4 pb-5 flex flex-col gap-3">
               <div className="mx-auto w-9 h-1 rounded-full bg-edge" aria-hidden="true" />
               <div className="text-sm font-medium text-fg">A new version is available</div>
               {changed ? <ChangedChoices stacked /> : <Button className="w-full">Update</Button>}
               <Button variant="ghost" className="w-full" onClick={() => setSheet(false)}>Later</Button>
             </div>
-          </div>
+          </Scrim>
         )}
       </>
     );
