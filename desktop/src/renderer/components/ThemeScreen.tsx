@@ -144,7 +144,9 @@ export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpen
     const ro = new ResizeObserver(update);
     ro.observe(row);
     return () => ro.disconnect();
-  }, []);
+    // WHY showInfo: the info page replaces the whole tree, so coming back makes a NEW button
+    // row; re-attaching on that switch keeps the observer on the row actually showing.
+  }, [showInfo]);
 
   useLayoutEffect(() => {
     const box = favBoxRef.current;
