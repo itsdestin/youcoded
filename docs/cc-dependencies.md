@@ -276,7 +276,8 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 ### "No response requested." resume placeholder
 - **Files:** `desktop/src/main/transcript-watcher.ts` (`CC_RESUME_PLACEHOLDER_TEXT`, read as a `user-interrupt`)
 - **Depends on:** when a resumed chat's last turn got no reply (a crash, a restart, ESC), CC writes a `<synthetic>` assistant line, `stop_reason: "stop_sequence"`, zero tokens, no `isApiErrorMessage`, whose only text is exactly `No response requested.` before the next prompt. The TEXT is matched because the shape alone is not unique: 2 of 96 non-error `<synthetic>` lines on 2026-11-23 were real-looking replies.
-- **Break symptom:** if CC rewords it, the old look returns — a "No response requested." bubble with "Response stopped at a configured stop sequence." — and the cut-off reply loses its "Interrupted." notice. Nothing else breaks.
+- **Also depends on:** after a background helper's report with nothing to tell the user, CC records the same exact text on a line tagged with the REAL model (`end_turn`, a few output tokens). CC's terminal hides that text whoever wrote it, so the chat drops the text and keeps only the turn-complete (no `user-interrupt`). 2026-12-09: 29 of 32 in one helper-heavy chat; across 99 chats on this computer, none drawn after the fix.
+- **Break symptom:** if CC rewords it, the old look returns — a "No response requested." bubble with "Response stopped at a configured stop sequence." — and the cut-off reply loses its "Interrupted." notice; chats with background helpers fill with "No response requested." bubbles again. Nothing else breaks.
 
 ### CLI invocation flags
 - **Files:** `desktop/src/main/session-manager.ts`, `desktop/src/main/pty-worker.js` (shared by desktop and Android)
