@@ -3808,9 +3808,16 @@ export class HarnessSession extends EventEmitter {
     // interrupt() always ends the turn (covers thrown-AbortError AND stream-hang).
     const iterator = (result.fullStream as AsyncIterable<any>)[Symbol.asyncIterator]();
     const abortSignal = this.abort!.signal;
+    // WHY: keep a handle on the listener so the finally below can remove it. The
+    // turn's abort signal is shared by every step, so without removal each step
+    // (and each stall retry) left one more listener behind until the turn ended.
+    let onAbort: (() => void) | undefined;
     const abortPromise = new Promise<'aborted'>((resolve) => {
       if (abortSignal.aborted) resolve('aborted');
-      else abortSignal.addEventListener('abort', () => resolve('aborted'), { once: true });
+      else {
+        onAbort = () => resolve('aborted');
+        abortSignal.addEventListener('abort', onAbort, { once: true });
+      }
     });
 
     // Inactivity watchdog, raced alongside each chunk read. Stage 1 (silence for
@@ -4167,6 +4174,8 @@ export class HarnessSession extends EventEmitter {
     } finally {
       // Always release the watchdog timers — on done/throw/return alike.
       clearTimeout(stageTimer);
+      // WHY: this step is over, so its abort listener must not outlive it (see onAbort).
+      if (onAbort) abortSignal.removeEventListener('abort', onAbort);
       // Stop late progress callbacks from re-arming a watchdog for a step that
       // has already ended (the tee outlives the iterator on an interrupt).
       this.rearmStallWatchdog = null;
