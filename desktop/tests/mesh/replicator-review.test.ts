@@ -462,13 +462,16 @@ describe('F7 status never says in-sync when it cannot know', () => {
 
 describe('F8 a store call that never answers ends in a named state', () => {
   it('a version whose store call hangs is reported stuck(store-call-blocked), and other versions keep working', async () => {
-    w = await repWorld(['A'], { discoveryMs: 600_000, stepLimitMs: 300 } as never); const world = w; const V = wireId('f8a'); const U = wireId('f8b');
+    w = await repWorld(['A'], { discoveryMs: 600_000 }); const world = w; const V = wireId('f8a'); const U = wireId('f8b');
     await world.create('A', V); await world.create('A', U); await world.settle();
+    // WHY the ceiling is made tiny only after the setup, not when the world is built: the setup steps (create, append, the restarts) are ordinary steps, and on a busy machine they outlast a tiny ceiling and are refused as `store-call-blocked` before the test has begun (a full-suite run failed exactly so). Only the held step may meet the tiny ceiling.
+    await world.devs.A.rep.idle(); world.setStepLimit(300);
     const lv = (await world.localOf('A', V)) as Buffer;
     const orig = world.devs.A.store.head.bind(world.devs.A.store);
     (world.devs.A.store as unknown as { head: unknown }).head = (id: Buffer, ...r: unknown[]) => (id.equals(lv) ? new Promise(() => undefined) : (orig as (...x: unknown[]) => Promise<unknown>)(id, ...r));
     void world.append('A', V, lineSet(1)).catch(() => undefined);
     await vi.waitFor(async () => expect(await st(world, 'A', V)).toBe('stuck(store-call-blocked)'));
+    world.setStepLimit(undefined); // (the hung step has been given up; the steps below are ordinary ones and get the normal ceiling)
     await world.append('A', U, lineSet(2)); // another version is not held up
     expect((await headOf(world, 'A', U)).lines).toBe(2);
     // and the SAME version's queue moved on: once the store answers again, the next step on it runs (it would wait behind the hung one forever without the ceiling)

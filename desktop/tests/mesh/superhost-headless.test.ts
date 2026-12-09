@@ -112,7 +112,11 @@ describe('pairing a box with no screen', () => {
     const s = new MeshService({ userData: tmp(`sh-${name}-`), sealer: insecureTestSealer({ testMode: true }), testMode: true, relayUrl: relay.url, deviceName: name, platform: 'linux', log: () => undefined, relayBaseDelayMs: 20, genTakeoverMs: 150, headsEveryMs: 1000, ...(keeper ? { keeper: true, replicator: true } : {}) });
     await s.start(); live.push(s); return s;
   };
-  const until = async (cond: () => boolean, what: string, ms = 8000): Promise<void> => { const t0 = performance.now(); while (!cond()) { if (performance.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 15)); } };
+  const until = async (cond: () => boolean, what: string, ms = 60_000): Promise<void> => { const t0 = performance.now(); while (!cond()) { if (performance.now() - t0 > ms) throw new Error(`timed out waiting for ${what}`); await new Promise((r) => setTimeout(r, 15)); } };
+  // WHY an effectively endless give-up time: the box counts its give-up time in the polls it was ASKED to sleep (500 ms each, 6 minutes in all), but this test's typist sleeps only 20 ms per poll to keep the test fast, so the
+  // real time the box would wait was about 14 seconds. On a busy machine the screen device's prompt took longer than that, the box gave up ("Timed out waiting for approval") and the test saw 'failed'. The wait the
+  // test cares about is bounded by `until` and the test's own timeout instead, which do not depend on how fast the machine is.
+  const patient = { giveUpMs: Number.MAX_SAFE_INTEGER };
   /** A person at a terminal: types the given lines; sleeping is real but short. */
   const typist = (lines: string[], out: string[]): PairIo => ({ readLine: async () => lines.shift() ?? null, print: (l) => out.push(l), sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 20))) });
 
@@ -122,7 +126,7 @@ describe('pairing a box with no screen', () => {
     await screen.createSet(); await until(() => screen.status().relay === 'ready', 'screen on relay');
     const { code } = await screen.openPairingViaRelay();
     const out: string[] = [];
-    const paired = pairWithoutScreen(serviceTarget(box), typist(['not a code', code], out));
+    const paired = pairWithoutScreen(serviceTarget(box), typist(['not a code', code], out), patient);
     await until(() => !!screen.pairingPrompt(), 'the screen device asks "Add this device?"');
     const shown = screen.pairingPrompt()!;
     await until(() => out.some((l) => l.startsWith('Matching number:')), 'the box shows its number');
@@ -142,7 +146,7 @@ describe('pairing a box with no screen', () => {
     await screen.createSet(); await until(() => screen.status().relay === 'ready', 'screen on relay');
     const { code } = await screen.openPairingViaRelay();
     const out: string[] = [];
-    const r = pairWithoutScreen(serviceTarget(box), typist([code], out));
+    const r = pairWithoutScreen(serviceTarget(box), typist([code], out), patient);
     await until(() => !!screen.pairingPrompt(), 'prompt');
     await screen.hostPairingDecide(screen.pairingPrompt()!.conn, false);
     expect(await r).toBe('failed');
@@ -163,7 +167,7 @@ describe('pairing a box with no screen', () => {
     expect((await t.join('short')).error).toBe('invalid-code');
     const { code } = await screen.openPairingViaRelay();
     const out: string[] = [];
-    const r = pairWithoutScreen(t, typist([code], out));
+    const r = pairWithoutScreen(t, typist([code], out), patient);
     await until(() => !!screen.pairingPrompt(), 'prompt');
     await screen.hostPairingDecide(screen.pairingPrompt()!.conn, true);
     expect(await r).toBe('paired');
