@@ -370,6 +370,9 @@ async function playCustomFile(filePath: string, volume: number) {
     gain.connect(ctx.destination);
     source.start();
     wake(ctx);
+    // WHY register a deadline at start: a stock chime starting mid-file asks for sleep after 1.5 s; without a deadline
+    // covering this file's full length that request would suspend the shared context and freeze the file part-way.
+    sleepSoon(buffer.duration * 1000 + 300);
     // WHY sleep after the file ends, not close: the context is shared with the stock chimes (see sharedContext).
     source.onended = () => sleepSoon(300);
   } catch (e) {
