@@ -46,7 +46,8 @@ function stringLiteralAt(src: string, i: number): { value: string; templated: bo
   let templated = false;
   for (let j = i + 1; j < src.length; j++) {
     const c = src[j];
-    if (c === '\\') { out += src[j + 1] ?? ''; j++; continue; }
+    // WHY: \n and \t are a line break and a tab, not the letters n and t (a real run's task read "echo oknAfter").
+    if (c === '\\') { const e = src[j + 1] ?? ''; out += e === 'n' ? '\n' : e === 't' ? '\t' : e; j++; continue; }
     if (c === q) return { value: out, templated, end: j };
     if (q === '`' && c === '$' && src[j + 1] === '{') {
       // Skip the ${…} expression (nesting counted); it is unknowable before the run.

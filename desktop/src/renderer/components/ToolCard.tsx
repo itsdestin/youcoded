@@ -1413,10 +1413,13 @@ export default React.memo(function ToolCard({ tool, sessionId, inGroup = false, 
   // A helper's ask is the ONE thing that still force-opens a card, and it
   // applies to a chatsearch card too: its buttons are useless behind a
   // collapsed header (Specialists 1c).
-  const [expanded, setExpanded] = useState(() => getInitialExpanded() || hasNestedAsk(tool));
+  // WHY: a workflow waiting for the user's OK also opens (approved design, deck cc-workflows-messaging C-7):
+  // its steps are what the user is agreeing to, and a folded card showed only Yes/No.
+  const workflowAsk = tool.toolName === 'Workflow' && tool.status === 'awaiting-approval';
+  const [expanded, setExpanded] = useState(() => getInitialExpanded() || hasNestedAsk(tool) || workflowAsk);
   // Opens once per ask; the user can still collapse it afterwards.
   const nestedAsk = hasNestedAsk(tool);
-  useEffect(() => { if (nestedAsk) setExpanded(true); }, [nestedAsk]);
+  useEffect(() => { if (nestedAsk || workflowAsk) setExpanded(true); }, [nestedAsk, workflowAsk]);
   useExpandAllToggle(() => setExpanded(true), () => setExpanded(false));
   const dispatch = useChatDispatch();
   const chatStore = useChatStore();

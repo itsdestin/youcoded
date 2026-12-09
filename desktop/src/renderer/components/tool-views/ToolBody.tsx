@@ -1271,8 +1271,10 @@ function WorkflowView({ tool, sessionId }: { tool: ToolCallState; sessionId?: st
           </AgentSection>
         )
         // Claude Code's own words for how it ended, when it gave any; a stop it reported no words for says so plainly.
-        : bg?.summary ? <div className="text-xs text-fg-muted">{bg.summary}</div>
+        // WHY stopped first: Claude Code's own summary for a stop reads 'Task "X" was stopped by the user';
+        // the approved card says what happened to the helpers' work instead.
         : run.state === 'stopped' ? <div className="text-xs text-fg-muted">Stopped. Helpers that had finished kept their results.</div>
+        : bg?.summary ? <div className="text-xs text-fg-muted">{bg.summary}</div>
         : null)}
       {/* After the end, the steps stay one click away (only when this screen saw them run). */}
       {!running && progress && run.steps.length > 0 && (

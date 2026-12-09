@@ -32,6 +32,11 @@ await agent('Check', { label: \`audit #\${id}\` })`);
     ]);
   });
 
+  it('reads \\n in a task as a break (shown as a space), not the letter n', () => {
+    const plan = parseWorkflowScript(String.raw`await agent('echo ok\nAfter it finishes, reply', { label: 'a' })`);
+    expect(plan.steps[0].helpers[0].task).toBe('echo ok After it finishes, reply');
+  });
+
   it('tolerates nothing to read', () => {
     expect(parseWorkflowScript(undefined).steps).toEqual([]);
     expect(parseWorkflowScript('not a script').steps).toEqual([]);

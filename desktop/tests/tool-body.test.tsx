@@ -8,6 +8,7 @@ import React from 'react';
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import ToolBody from '../src/renderer/components/tool-views/ToolBody';
+import ToolCard from '../src/renderer/components/ToolCard';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import type { ToolCallState } from '../src/shared/types';
 import { installFiringIntersectionObserver } from './helpers/firing-intersection-observer';
@@ -114,8 +115,17 @@ describe('a Claude Code Workflow card', () => {
     expect(c.textContent).toContain('1. Check');
   });
 
+  // The steps are what the user is agreeing to: the whole card arrives open, not as a folded Yes/No.
+  it('the card waiting for your OK arrives open, with its steps showing', () => {
+    (window as any).claude = { on: {} };
+    const { container } = render(<ChatProvider><ToolCard tool={{ ...wf(), status: 'awaiting-approval' } as ToolCallState} sessionId="s1" /></ChatProvider>);
+    expect(container.textContent).toContain('1. Check');
+  });
+
   it('a stopped workflow with no result says how it ended', () => {
-    const c = renderBody(wf({ taskId: 'w0jp1p0s1', status: 'stopped', summary: 'Dynamic workflow "Two quick checks" was stopped' }));
-    expect(c.textContent).toContain('was stopped');
+    // Real summary (Claude Code 2.1.340): 'Task "<description>" was stopped by the user'.
+    const c = renderBody(wf({ taskId: 'w0jp1p0s1', status: 'stopped', summary: 'Task "Two quick checks" was stopped by the user' }));
+    expect(c.textContent).toContain('Stopped. Helpers that had finished kept their results.');
+    expect(c.textContent).not.toContain('Task "Two quick checks"');
   });
 });

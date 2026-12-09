@@ -66,6 +66,13 @@ export function latestActionOf(tail: string): WorkflowHelperProgress['lastAction
     if (!Array.isArray(content)) continue;
     for (let j = content.length - 1; j >= 0; j--) {
       const b = content[j];
+      // WHY: SubagentHandback (Claude Code 2.1.340) is how a workflow helper hands its answer back. Its name
+      // means nothing to a user, so show the answer's first line instead, as the helper's last words.
+      if (b?.type === 'tool_use' && b.name === 'SubagentHandback') {
+        const first = typeof b.input?.message === 'string' ? b.input.message.split('\n').find((l: string) => l.trim()) : undefined;
+        if (first) return { text: first.trim().slice(0, FIELD_MAX) };
+        continue;
+      }
       // StructuredOutput is how a helper hands back its answer: not an action worth naming.
       if (b?.type === 'tool_use' && typeof b.name === 'string' && b.name !== 'StructuredOutput') {
         const input: Record<string, string> = {};

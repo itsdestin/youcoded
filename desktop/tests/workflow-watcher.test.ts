@@ -99,4 +99,12 @@ describe("reading Claude Code's words", () => {
     ].join('\n');
     expect(latestActionOf(tail)).toEqual({ text: 'All done here.' });
   });
+  // Seen on Claude Code 2.1.340 (2026-12-09): a workflow helper ends with a SubagentHandback call carrying its
+  // answer. The card showed the bare tool name "SubagentHandback" under every finished helper.
+  it("shows the answer a helper hands back, never the hand-back's name", () => {
+    const tail = JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', name: 'SubagentHandback', input: { message: '\nfinished\n\nNote: extra detail.' } }] } });
+    expect(latestActionOf(tail)).toEqual({ text: 'finished' });
+    const empty = JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', name: 'SubagentHandback', input: {} }] } });
+    expect(latestActionOf(empty)).toBeUndefined();
+  });
 });
