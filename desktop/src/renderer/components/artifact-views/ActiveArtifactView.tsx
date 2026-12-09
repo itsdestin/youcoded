@@ -583,7 +583,9 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
     if (res && res.error === 'conflict') {
       // Disk moved under the token — surface the conflict UI instead of
       // silently clobbering whatever was written (spec §12.9).
-      const disk = await (window.claude as any).artifacts.get(projectRoot, artifact.id);
+      // WHY: a failed re-read must land in the 'could not be re-read' banner below, not reject handleSave (Keep mine never catches it).
+      let disk: any = null;
+      try { disk = await (window.claude as any).artifacts.get(projectRoot, artifact.id); } catch { disk = null; } // benign: null falls through to the visible 'could not be re-read' message
       if (disk && disk.ok && !disk.orphan) {
         if (typeof disk.mtimeMs === 'number') mtimeRef.current = disk.mtimeMs;
         setConflict({ disk: disk.content ?? '' });
@@ -630,7 +632,9 @@ export const ActiveArtifactView = forwardRef<ActiveArtifactHandle, ActiveArtifac
       return;
     }
     if (res && res.error === 'conflict') {
-      const again = await (window.claude as any).artifacts.get(projectRoot, artifact.id);
+      // WHY: if this re-read fails, still show the 'checkbox wasn't saved' message below instead of rejecting silently.
+      let again: any = null;
+      try { again = await (window.claude as any).artifacts.get(projectRoot, artifact.id); } catch { again = null; } // benign: the message below is still shown
       if (again && again.ok && !again.orphan) { if (onDiskRead) onDiskRead(again); else onContentChange(again.content ?? ''); }
       setSaveError('This file changed while you had it open, so the checkbox wasn\'t saved. It now shows the latest version.');
       return;
