@@ -9,7 +9,7 @@
 // setup prompt (or, while the session is still starting, any Claude Code dialog) becomes a card after a short debounce, if no permission ask owns the menu;
 // a menu that leaves is dismissed after a debounce; a different menu replaces the card; an answered, navigated card whose identical dialog is still up a
 // second later gets a fresh one (Claude Code asked the same question again).
-import { parseInkSelect, menuToButtons, type ParsedMenu } from './ink-select-parser';
+import { parseInkSelect, menuToButtons, HELD_MESSAGE_TITLE, type ParsedMenu } from './ink-select-parser';
 import { cardTitleFor, cardDescriptionFor, PROMPT_DEBOUNCE_MS, GENERIC_CARD_DEBOUNCE_MS, POST_PERMISSION_COOLDOWN_MS, DISMISS_DEBOUNCE_MS, REISSUE_MS } from './prompt-card-rules';
 import { readInputFocus } from './cc-input-focus';
 import type { PromptCardButton } from './session-live-types';
@@ -39,6 +39,10 @@ export interface PromptCardReaderDeps {
   now(): number;
   setTimer(fn: () => void, ms: number): unknown;
   clearTimer(handle: unknown): void;
+  /** Your title for a Claude Code session code, for the held-message card (main/peer-sessions.ts). Absent: codes stay. */
+  peerTitle?(code: string): string | undefined;
+  /** Refresh what peerTitle answers; called when a held-message dialog is first seen, so the debounce covers the read. */
+  warmPeerTitles?(): void;
 }
 
 export class PromptCardReader {
@@ -135,6 +139,7 @@ export class PromptCardReader {
   }
 
   private scheduleShow(menu: ParsedMenu, title: string, promptId: string = menu.id, generic = false): void {
+    if (title === HELD_MESSAGE_TITLE) this.deps.warmPeerTitles?.();
     // Debounce: give the hook system time to deliver a PermissionRequest (the permission card handles that one instead). A generic card waits longer.
     this.pendingShow = this.deps.setTimer(() => {
       this.pendingShow = null;
@@ -158,7 +163,7 @@ export class PromptCardReader {
       this.deps.show({
         promptId, title,
         // The held-message dialog's raw text is rewritten into who sent it and what it says (prompt-card-rules).
-        ...(cardDescriptionFor(menu, title) !== undefined ? { description: cardDescriptionFor(menu, title) } : {}),
+        ...(cardDescriptionFor(menu, title, this.deps.peerTitle) !== undefined ? { description: cardDescriptionFor(menu, title, this.deps.peerTitle) } : {}),
         buttons: buttons.map((b) => ({
           label: b.label, input: b.input,
           ...(b.submitInput !== undefined ? { submitInput: b.submitInput } : {}),

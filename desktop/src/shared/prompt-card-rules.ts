@@ -93,7 +93,7 @@ export function cardTitleFor(menu: ParsedMenu, starting: boolean, screen: string
  * dialog's own lines: the sender's name ("peer claims name: X", which can wrap onto the next line) and the "│ " body
  * rows Claude Code shows, ending with its "…[N lines, M chars total …]" note when it shortened the message.
  */
-export function cardDescriptionFor(menu: ParsedMenu, title: string): string | undefined {
+export function cardDescriptionFor(menu: ParsedMenu, title: string, peerTitle?: (code: string) => string | undefined): string | undefined {
   if (title !== HELD_MESSAGE_TITLE || !menu.promptLines) return menu.description;
   const flat = menu.promptLines.map((l) => l.trim()).join(' ').replace(/\s+/g, ' ');
   const name = /peer claims name:\s*([^)]+?)\s*\)/.exec(flat)?.[1];
@@ -105,7 +105,8 @@ export function cardDescriptionFor(menu: ParsedMenu, title: string): string | un
     if (/^…\[\d+ lines?, [\d,]+ chars total/.test(m[1].trim())) { shortened = true; continue; }
     body.push(m[1].trimEnd());
   }
-  const who = name ? `Your session "${name}"` : 'Another of your sessions';
+  // Your title for the sender when it is open in YouCoded (deck cc-workflows-messaging A-7); else Claude Code's code.
+  const who = name ? `Your session "${peerTitle?.(name) ?? name}"` : 'Another of your sessions';
   const parts = [
     `${who} sent Claude a message. Claude Code held it because the two sessions use different permission settings.`,
   ];

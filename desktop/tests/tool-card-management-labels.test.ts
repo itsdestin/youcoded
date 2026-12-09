@@ -58,6 +58,18 @@ describe('Claude Code helper and background-task cards', () => {
     expect(buildToolGroupHeadline([sent, card('Read', { file_path: '/a.ts' })])).not.toContain('sub-agent');
   });
 
+  it('a message to another session uses your title for it, and says what became of it once Claude Code reports back', () => {
+    const sent = card('SendMessage', { to: 'youcoded-dev-eb', summary: 'Is the store work pushed?' },
+      { response: '{"success":true,"message":"… → youcoded-dev-eb; in that session\'s inbox, not yet read by its Claude","msg_id":"a1f910bd-da5f-4eb6-b075-207a4af23e6c"}' });
+    expect(friendlyToolDisplay(sent, { peer: { title: 'Mesh build' } }).label).toBe('Sent a message to "Mesh build"');
+    expect(friendlyToolDisplay(sent, { peer: { title: 'Mesh build' } }).detail).toContain('Is the store work pushed?');
+    expect(friendlyToolDisplay(sent, { peer: { title: 'Mesh build', delivery: 'held' } }).detail).toBe('· waiting for your OK in that session');
+    expect(friendlyToolDisplay(sent, { peer: { delivery: 'declined' } }).detail).toBe('· declined in that session');
+    // An untitled socket address still reads "another session", never the path.
+    const byAddress = card('SendMessage', { to: 'uds:/run/user/1000/cc-socks/5198.sock', message: 'hi' }, { response: '{"success":true,"message":"in that session\'s inbox"}' });
+    expect(friendlyToolDisplay(byAddress, { peer: { delivery: 'delivered' } }).label).toBe('Sent a message to another session');
+  });
+
   it('a named helper is still a helper: only Claude Code\'s own result marks a session', () => {
     const named = card('SendMessage', { to: 'researcher', message: 'also check X' }, { response: '{"success":true,"message":"Message queued for delivery to researcher at its next tool round."}' });
     expect(friendlyToolDisplay(named).label).toBe('Sent a note to a helper');

@@ -1,6 +1,7 @@
 import type { ToolCallState } from '../../shared/types';
 import { asString } from '../utils/tool-input';
-import { sessionMessageDesign, workflowApproveDesign } from './tool-views/WorkflowDesigns';
+import { workflowApproveDesign } from './tool-views/WorkflowDesigns';
+import { PEER_DELIVERY_WORDS, type PeerDeliveryState } from '../../shared/peer-delivery';
 
 /**
  * Card wording for calls that MANAGE a helper or a background task rather than doing work
@@ -34,6 +35,8 @@ export function managementDisplay(
   tool: Pick<ToolCallState, 'toolName' | 'input' | 'status' | 'response' | 'ccBackground'>,
   active: boolean,
   targetLabel: string | undefined,
+  /** For a message to another session: your title for it, and what became of the message (hooks/usePeerMessage.ts). */
+  peer?: { title?: string; delivery?: PeerDeliveryState },
 ): { label: string; detail: string } {
   const { toolName, input } = tool;
   switch (toolName) {
@@ -42,16 +45,16 @@ export function managementDisplay(
       const to = asString(input.to) || asString(input.recipient);
       const toSession = !targetLabel && isSessionMessage(tool);
       if (toSession) {
-        // Workbench design candidate only: your title for the session, and what became of the message.
-        const design = sessionMessageDesign(to);
-        if (design) {
-          const n = `"${truncate(design.name, 50)}"`;
-          return { label: active ? `Messaging ${n}` : `Sent a message to ${n}`, detail: design.state ? `· ${design.state}` : (note ? `· ${truncate(note, 80)}` : '') };
-        }
-        const name = /^uds:/.test(to) ? 'another session' : `the session "${truncate(to.replace(/\s*\[[0-9a-f]+\]$/, ''), 50)}"`;
+        // Your title when the session is open in YouCoded (deck A-7); else Claude Code's code. A bare socket address
+        // means nothing to a person, so an untitled one is just "another session".
+        const name = peer?.title ? `"${truncate(peer.title, 50)}"`
+          : /^uds:/.test(to) ? 'another session' : `the session "${truncate(to.replace(/\s*\[[0-9a-f]+\]$/, ''), 50)}"`;
+        // What became of it (deck A-8, C-8) replaces the note once Claude Code reports back: it is the news.
+        const detail = peer?.delivery && !active && tool.status !== 'failed' ? `· ${PEER_DELIVERY_WORDS[peer.delivery]}`
+          : note ? `· ${truncate(note.replace(/\n/g, ' '), 80)}` : '';
         return {
           label: active ? `Messaging ${name}` : tool.status === 'failed' ? `Couldn't message ${name}` : `Sent a message to ${name}`,
-          detail: note ? `· ${truncate(note.replace(/\n/g, ' '), 80)}` : '',
+          detail,
         };
       }
       const who = targetLabel ? `"${truncate(targetLabel, 50)}"` : 'a helper';

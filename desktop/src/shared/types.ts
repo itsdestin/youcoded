@@ -260,7 +260,10 @@ export type TranscriptEventType =
   // <task-notification>. The launching card's tool result is only "launched",
   // so this is the ONLY signal the work is over (2026-09-24). Carries
   // `data.backgroundTask`, and `data.toolUseId` when Claude Code names the call.
-  | 'background-task';
+  | 'background-task'
+  // Claude Code only: what became of a message Claude sent to another of your sessions — parsed from the hidden
+  // "[Cross-session delivery notice]" line (shared/peer-delivery.ts). Carries `data.msgId` and `data.state`.
+  | 'peer-delivery';
 
 /** A Claude Code background task's end state, as its <task-notification> says.
  *  Claude Code writes 'completed' | 'failed' | 'killed' | 'stopped'; 'killed'

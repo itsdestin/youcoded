@@ -45,6 +45,7 @@ import type { SessionManager } from '../session-manager';
 import type { NativeSessionHost } from '../harness/native-session-host';
 import type { WindowRegistry } from '../window-registry';
 import type { WelcomeBackStore } from '../welcome-back-store';
+import { loadPeerTitles } from '../peer-sessions';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { noteMilestone } from '../analytics-service';
 
@@ -596,6 +597,11 @@ const sessionEntries: MainChannelDef[] = [
   defineChannel({ name: IPC.SESSION_NAMING_GET, kind: 'handle', handler: () => ops().naming.get() as any }),
   defineChannel({ name: IPC.SESSION_NAMING_SET, kind: 'handle', handler: ({ value }) => ops().naming.set(value) as any }),
   defineChannel({ name: IPC.SESSION_NAMING_TITLE, kind: 'handle', handler: ({ sessionId, fallback }) => ops().naming.title(String(sessionId ?? ''), String(fallback ?? '')) as any }),
+  // Your titles for Claude Code's session codes (deck cc-workflows-messaging A-7): read-only, so a phone may ask too.
+  defineChannel({
+    name: IPC.SESSION_PEER_TITLES, kind: 'handle',
+    handler: () => { const o = ops(); return loadPeerTitles(o.sessionManager.listSessions(), o.sessionIdMap); },
+  }),
   defineChannel({ name: IPC.SESSION_NAMING_RENAME, kind: 'handle', handler: ({ sessionId, title }) => ops().naming.rename(String(sessionId ?? ''), String(title ?? '')) as any }),
 
   // ── Welcome back (the computer's own screen) ─────────────────────────────────

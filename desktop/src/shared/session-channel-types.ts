@@ -59,6 +59,7 @@ export interface SessionChannelTypes {
   'session-naming:get': { request: void; response: SessionNamingPreference };
   'session-naming:set': { request: { value: unknown }; response: SessionWriteResult };
   'session-naming:title': { request: { sessionId: string; fallback: string }; response: { title: string; manual: boolean } };
+  'session:peer-titles': { request: void; response: Record<string, string> };
   'session-naming:rename': { request: { sessionId: string; title: string }; response: { ok: true; name: string } | { ok: false; error: string } };
   // Welcome back: the conversations open at the last shutdown (the computer's own screen).
   // Each row also says whether that session ran with Skip permissions on.

@@ -68,6 +68,8 @@ export interface SessionScreensDeps {
   clearRepeat?(handle: unknown): void;
   /** The terminal factory; the real one is @xterm/headless. */
   createTerminal?(cols: number, rows: number): ScreenTerminal;
+  /** Your titles for Claude Code session codes, for the held-message card (main/peer-sessions.ts createPeerTitleCache). */
+  peerTitles?: { get(code: string): string | undefined; warm(): void };
 }
 
 interface PerSession {
@@ -256,6 +258,7 @@ export class SessionScreens {
       now: this.now,
       setTimer: (fn, ms) => this.setTimer(fn, ms),
       clearTimer: (h) => this.clearTimer(h),
+      ...(this.deps.peerTitles ? { peerTitle: (code: string) => this.deps.peerTitles!.get(code), warmPeerTitles: () => this.deps.peerTitles!.warm() } : {}),
     });
   }
 

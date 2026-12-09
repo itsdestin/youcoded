@@ -12,7 +12,7 @@ import {
   LOCAL_MODELS_INFO,
 } from '../ModelProvidersPopup';
 import SkipPermissionsSection, { type PermissionOverrides } from './SkipPermissionsSection';
-import { SessionMessagesSettingDesign } from '../tool-views/WorkflowDesigns';
+import SessionMessagesSection from './SessionMessagesSection';
 import FolderSwitcher from '../FolderSwitcher';
 import SessionNaming from './SessionNaming';
 import SavedContextSettings from './SavedContextSettings';
@@ -403,8 +403,8 @@ export const PAGES: PageDef[] = [
     render: (ctx) => (
       <div className="space-y-4">
         <SkipPermissionsSection defaults={ctx.defaults} onDefaultsChange={ctx.onDefaultsChange} />
-        {/* Workbench-only design candidate (WorkflowDesigns.tsx); null in the app. */}
-        <SessionMessagesSettingDesign />
+        {/* Messages from your other Claude Code sessions (deck cc-workflows-messaging A-9). */}
+        <SessionMessagesSection />
         <PermissionsSection />
       </div>
     ),

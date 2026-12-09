@@ -198,6 +198,7 @@
   "session:list",
   "session:menu-lock",
   "session:open",
+  "session:peer-titles",
   "session:resize",
   "session:send-outcomes",
   "session:set-flag",

@@ -1,3 +1,4 @@
+import { parsePeerDeliveryNotice } from '../shared/peer-delivery';
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
@@ -156,7 +157,13 @@ export function parseTranscriptLine(
     // Skip system-injected content (skills, CLAUDE.md, system reminders).
     // These have isMeta: true and should never appear in the chat timeline.
     if (parsed.isMeta) {
-      return [];
+      // The one hidden line that changes something on screen: Claude Code's notice of what became of a message
+      // Claude sent to another session (deck cc-workflows-messaging A-8). It stays out of the chat; only the
+      // sender's card changes, matched by msg_id (shared/peer-delivery.ts).
+      const metaText = typeof content === 'string' ? content : extractTextFromBlocks(content);
+      const notice = parsePeerDeliveryNotice(metaText);
+      if (notice) events.push({ type: 'peer-delivery', sessionId, uuid, timestamp, data: notice });
+      return events;
     }
 
     // Tool results are wrapped in user messages and also carry a promptId,
