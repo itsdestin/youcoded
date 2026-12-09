@@ -88,9 +88,14 @@ export default function LikeButton({ themeId, initialLiked = false, initialCount
 
   // Sync external count updates (stats-context loading late) into local state.
   // Skip while a like is in flight so we don't clobber the optimistic +/-1 delta.
+  // WHY a ref and not `inFlight` in the deps: with it in the deps, the effect re-ran when the
+  // request finished and reset the count to the (never-updated) prop, wiping the +1/-1.
+  // Now it only runs when the prop itself changes.
+  const inFlightRef = useRef(false);
+  inFlightRef.current = inFlight;
   useEffect(() => {
-    if (!inFlight) setCount(initialCount);
-  }, [initialCount, inFlight]);
+    if (!inFlightRef.current) setCount(initialCount);
+  }, [initialCount]);
 
   // The page's "N likes" chip follows this count, optimistic step included (round 4, M3-1).
   // A ref keeps the effect from re-running when the caller passes a fresh callback.
