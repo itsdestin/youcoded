@@ -112,12 +112,11 @@ class HostJsBridge(
                         // without limit; each file then succeeds or fails on its own, and every file left out is
                         // named on screen (one bad file used to drop the whole pick, silently).
                         AttachmentStore.sweep(java.io.File(context.filesDir, "tmp/attachments"))
-                        val paths = JSONArray()
-                        val refused = mutableListOf<String>()
-                        for (uri in uris) {
-                            try { paths.put(copyForBackend(uri)) }
-                            catch (e: AttachmentStore.Refused) { refused += e.message ?: "A file could not be attached." }
-                        }
+                        // WHY: copyAll turns any provider failure into a refusal, so the app never crashes
+                        // here and the reply below is always sent.
+                        val result = AttachmentStore.copyAll(uris) { copyForBackend(it) }
+                        val paths = JSONArray(result.paths)
+                        val refused = result.refused
                         if (refused.isNotEmpty()) main.post {
                             android.widget.Toast.makeText(context, refused.joinToString("\n"), android.widget.Toast.LENGTH_LONG).show()
                         }
@@ -193,9 +192,13 @@ class HostJsBridge(
      */
     private fun copyForBackend(uri: android.net.Uri): String {
         val resolver = context.contentResolver
-        val displayName = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-            if (it.moveToFirst()) it.getString(0) else null
-        } ?: uri.lastPathSegment ?: "attachment"
+        // WHY runCatching: the lookup throws when the file's app withdrew access; falling back to the link's own name
+        // lets the existing "could not open/copy <name>" sentences below name the file instead of crashing.
+        val displayName = runCatching {
+            resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst()) it.getString(0) else null
+            }
+        }.getOrNull() ?: uri.lastPathSegment ?: "attachment"
         // Keep the name readable but safe: no folders or unsafe characters, but accented and non-Latin letters stay
         // (Destin, 2026-11-17). Rules and tests live in AttachmentStore.safeName.
         val name = AttachmentStore.safeName(displayName)
