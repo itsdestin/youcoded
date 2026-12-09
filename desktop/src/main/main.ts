@@ -110,7 +110,7 @@ import { createWelcomeBackStore, type WelcomeBackStore } from './welcome-back-st
 // Welcome back (design §4, plan T3): the in-app quit warning's request/answer
 // state machine. Extracted so it can be unit-tested without a BrowserWindow —
 // see close-request-manager.ts's header WHY.
-import { createCloseRequestManager, applyCloseAnswer, UPDATE_REQUEST_KEY } from './close-request-manager';
+import { createCloseRequestManager, createUpdatePromptTracker, applyCloseAnswer, UPDATE_REQUEST_KEY } from './close-request-manager';
 import { randomUUID } from 'crypto';
 import { createAuthStore } from './marketplace-auth-store';
 import { registerMarketplaceApiHandlers } from './marketplace-api-handlers';
@@ -257,6 +257,7 @@ let welcomeBackStore: WelcomeBackStore | undefined;
 const closeRequests = createCloseRequestManager({
   genId: () => randomUUID(),
 });
+const updatePromptTracker = createUpdatePromptTracker(closeRequests);
 // Plan 2b Task 8: the conversation-lease client + this install's device identity.
 // Constructed inside createWindow (before registerIpcHandlers) but referenced
 // again in the app-ready sync block, so they live at module scope. The holder
@@ -915,7 +916,7 @@ function createAppWindow(opts?: { x?: number; y?: number; width?: number; height
   const forgetPage = () => {
     // WHY: page-specific work dies on reload, but session ownership must survive.
     closeRequests.dropFor(wid);
-    if (win === mainWindow) closeRequests.dropFor(UPDATE_REQUEST_KEY); // its Restart-to-update prompt died with the page
+    updatePromptTracker.forget(wid); // its Restart-to-update prompt, if this window was showing it, died with the page
     pendingAcquire.suspend(wid);
     nativeRuntime?.fills.forget(`w${wid}`);
     cancelWindowHandoffs(wid);
@@ -926,6 +927,8 @@ function createAppWindow(opts?: { x?: number; y?: number; width?: number; height
     if (details?.isMainFrame && !details.isSameDocument) forgetPage();
   });
   win.webContents.on('render-process-gone', forgetPage);
+  // WHY: a window closed with the update question open must not leave it pending forever.
+  win.on('closed', () => updatePromptTracker.forget(wid));
   // The close: the last window's unsaved files, then the sessions prompt (window-close-gate.ts).
   const closeGate = createCloseGate({
     buddy: !!opts?.buddy,
@@ -1305,6 +1308,7 @@ function bindWindowPlumbing() {
       // WHY pickLiveWindow: window 1 may be closed while another stays open; the dead reference hid the prompt.
       const win = pickLiveWindow(null, mainWindow);
       if (!win || !canDeliverToRenderer(win.webContents)) return { close: false };
+      updatePromptTracker.shownIn(win.webContents.id);
       return closeRequests.request(UPDATE_REQUEST_KEY, count, (push) => sendToRenderer(win.webContents, IPC.WINDOW_CLOSE_REQUEST, [push]), { reason: 'update' });
     },
     shuttingDown: () => !!shuttingDown,
