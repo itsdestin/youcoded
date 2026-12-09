@@ -114,6 +114,17 @@ describe.skipIf(!posix)('ShellRegistry (POSIX processes)', () => {
     expect(reg.tailText(r.run, 5)).toBe('\u20ac');
   });
 
+  it('start: a colour code or CRLF split across two output chunks is cleaned whole', async () => {
+    // WHY: ESC[3 then 1m, and \r then \n, arrive as separate chunks. Per-chunk cleaning
+    // left "[3"/"1m" junk and doubled the line break.
+    const r = reg.start(startSpec("printf 'a\\033[3'; sleep 0.3; printf '1mred\\033[0m\\r'; sleep 0.3; printf '\\nb\\n'", dir));
+    if (!r.ok) throw new Error('start failed');
+    await r.run.exited;
+    await reg.read(r.run.shellId);   // flushes the log
+    expect(fs.readFileSync(r.run.logPath, 'utf8')).toBe('ared\nb\n');
+    expect(reg.tailText(r.run, 5)).toBe('ared\nb');
+  });
+
   it('a registered log stream error leaves the in-memory tail available and settles once', async () => {
     const exits: any[] = [];
     reg.on('exit', (r) => exits.push(r));
