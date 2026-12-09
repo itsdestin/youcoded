@@ -361,6 +361,16 @@ describe('Edit', () => {
     expect(r.text).toMatch(/read .* first/i);
   });
 
+  it('refuses to edit a non-UTF-8 file and leaves its bytes untouched', async () => {
+    const p = path.join(dir, 'latin1.txt');
+    const bytes = Buffer.concat([Buffer.from('caf'), Buffer.from([0xe9]), Buffer.from('\nhello\n')]);
+    fs.writeFileSync(p, bytes);
+    await ReadTool.execute({ file_path: 'latin1.txt' }, ctx);
+    const r = await EditTool.execute({ file_path: 'latin1.txt', old_string: 'hello', new_string: 'bye' }, ctx);
+    expect(r.isError).toBe(true);
+    expect(fs.readFileSync(p).equals(bytes)).toBe(true);
+  });
+
   // 2026-09-16: the gate compares CONTENTS, not modification times (closing
   // docs/archive/investigations/2026-09-01-write-edit-mtime-staleness.md). The
   // two cases below are the two ways the old mtime check lied.
