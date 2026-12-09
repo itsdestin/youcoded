@@ -37,8 +37,12 @@ const SEND_NOW_WAITING: Record<QueueInputBlock | 'none', string | undefined> = {
 const BOUND_SENDS = 16;
 /** `seenConversationId`: the conversation the helper last reported, kept even when linking it failed, so the link can be retried. */
 interface Binding { incarnation: string; conversationId?: string; seenConversationId?: string; queueId?: string; ready: Promise<void>; clearId?: string; transitioning?: boolean;
- /** Stop was pressed while a turn was running and Claude Code has not yet reported that turn over. */
- interrupted?: boolean;
+ /** When Stop was last pressed in this chat. A /clear soon after it waits for Claude Code to finish handling the interrupt. */
+ stoppedAt?: number;
+ /** A /clear the person asked for could not be confirmed: messages sent after it stay Paused for them to decide. */
+ clearUnsure?: boolean;
+ /** Wakes the Clear that is waiting to learn whether its unconfirmed attempt happened ('same' = the conversation did not change). */
+ clearSettled?: (how: 'same' | 'changed') => void;
  /** A Clear whose answer was never confirmed: the next report of the conversation's identity settles it. */
  unconfirmedClear?: string;
  /** Settles when the Clear being run for this chat is over (answered or failed). */
@@ -76,8 +80,6 @@ export class ClaudeQueueRuntime {
    const b = this.bindings.get(id); if (!b || !state.claudeSessionId || this.closed) return;
    const identity = state.claudeSessionId;
    b.seenConversationId = identity;
-   // WHY: the aborted turn is over once Claude Code says no turn is running; a /clear after that needs no waiting.
-   if (!this.options.bridge.turnActive?.(id)) b.interrupted = false;
    b.ready = b.ready.then(async () => {
     // WHY (live fault, /clear right after Stop): a Clear that was never confirmed left the queue frozen for good, so every
     // later message sat as "Paused". The helper reports the conversation's identity right after each command, so that report
@@ -88,8 +90,9 @@ export class ClaudeQueueRuntime {
      const { queue, transport } = await this.get();
      await queue.rebindAfterClear(b.queueId, b.unconfirmedClear, { provider: 'claude', conversationId: identity }, b.incarnation);
      transport.rebind(id, { queueId: b.queueId, incarnation: b.incarnation, alias: { provider: 'claude', conversationId: identity }, cwd: this.options.manager.getSession(id)?.cwd ?? '' });
-     b.transitioning = false; b.clearId = undefined; b.unconfirmedClear = undefined; return;
+     b.transitioning = false; b.clearId = undefined; b.unconfirmedClear = undefined; b.clearSettled?.('same'); return;
     }
+    if (b.unconfirmedClear && b.queueId && b.conversationId !== identity) b.clearSettled?.('changed');
     if (b.queueId && b.conversationId !== identity) {
      // Receipt of a different ID alone is NOT a Clear authorization. Freeze; the
      // authoritative lifecycle hook/our executing Clear resolves the replacement.
@@ -235,7 +238,8 @@ export class ClaudeQueueRuntime {
    // WHY: deliberate cancellation must not wait for bridge health, binding IO or cleanup replies.
    this.options.manager.sendInput(id,'\x1b');
    // WHY: remember the interrupt so a /clear typed right after it waits for Claude Code to finish handling it (see 'clear').
-   if (b && this.options.bridge.turnActive?.(id)) b.interrupted = true;
+   // Whatever the helper's last turn report said: it can lag the Stop (live re-test: it said "no turn" with the reply still streaming).
+   if (b) b.stoppedAt = Date.now();
    if(b)void b.ready.then(async()=>{const s=await this.get();const revoke=s.transport.revoke(id).catch(()=>{});if(b.queueId)await s.queue.stop(b.queueId,b.incarnation);await revoke;}).catch(()=>{});
    return {status:'done'};
   }
@@ -267,7 +271,7 @@ export class ClaudeQueueRuntime {
    }
    if (action.kind === 'enqueue') {
     if (action.queueId !== root || b.transitioning) throw Error('Conversation identity changed. Review the message before sending again.');
-    const result = await queue.enqueue(root, action.payload,p=>retainQueueAttachments(this.options.userDataRoot(),root,p.attachments), !this.options.working(id) && this.options.inputSafe(id) && !queue.hasWriteBarrier(root)); this.options.noteSend(id,action.payload.sendId); transport.requestIdle(id);
+    const result = await queue.enqueue(root, action.payload,p=>retainQueueAttachments(this.options.userDataRoot(),root,p.attachments), !this.options.working(id) && this.options.inputSafe(id) && !queue.hasWriteBarrier(root) && !b.clearUnsure, b.clearUnsure); this.options.noteSend(id,action.payload.sendId); transport.requestIdle(id);
     return { status: 'queued', identity, itemId: result.item.queueItemId, sendId: action.payload.sendId };
    }
    if (action.kind === 'dismiss') {
@@ -284,6 +288,7 @@ export class ClaudeQueueRuntime {
    if (action.kind === 'ack') { await queue.ackCheckout(root, action.token); return { status: 'done' }; }
    if (action.kind === 'cancel') { await queue.cancelCheckout(root, action.token); return { status: 'done' }; }
    if (action.kind === 'send-now') {
+    b.clearUnsure = false; // the person decided
     const selected=queue.snapshot(root).items.find(i=>i.queueItemId===action.itemId);
     if(selected?.status==='uncertain'&&selected.attempt){const confirmed=await transport.reconcile(id,selected.attempt.attemptId);if(confirmed){this.issues.delete(id);this.publish(id,queue.snapshot(root));}return confirmed?{status:'done'}:{status:'unknown',message:'Delivery remains unconfirmed after restart. Review the original conversation '+selected.attempt.alias.conversationId+'. The saved message has not been resent.'};}
     this.issues.delete(id);
@@ -303,16 +308,28 @@ export class ClaudeQueueRuntime {
     // then never showed. The Clear is now one tracked step from the moment it is asked for; sends wait behind it (top of try).
     const run = (async (): Promise<ConversationQueueReply> => {
      // WHY (live fault): Claude Code refuses a /clear while it is still winding down an interrupted reply, so it was never
-     // cleared. Wait (bounded) until that is over. Only after a Stop: a /clear mid-reply works and must not wait.
-     log('INFO', 'ClaudeQueue', 'Clear asked for', { sessionId: id, afterStop: !!b.interrupted });
-     if (b.interrupted) { const how = await this.waitTurnOver(id); b.interrupted = false; log(how === 'expired' ? 'WARN' : 'INFO', 'ClaudeQueue', how === 'expired' ? 'Clear hold expired; trying anyway' : 'Clear hold ended', { sessionId: id, how }); }
-     const c = await queue.freezeForClear(root,b.incarnation); b.clearId = c.clearId;
-     await transport.revokeAndWait(id); await queue.beginClear(root,c.clearId);
-     const result = await this.options.bridge.executeQueueClear(id,c.clearId);
-     log('INFO', 'ClaudeQueue', 'Clear answered', { sessionId: id, status: result.status });
-     // WHY: not confirmed. Do not leave the queue frozen: the helper's next identity report settles it (see onState).
-     if (result.status !== 'accepted' || !result.claudeSessionId) { b.unconfirmedClear = c.clearId; return { status: 'unknown', message: 'Clear was not confirmed. Queued messages remain paused.' }; }
-     await this.identityChanged(id,'clear',result.claudeSessionId); return { status: 'done' };
+     // cleared. After a recent Stop, wait (bounded) until the chat is verifiably idle at its prompt. Without a Stop a /clear
+     // mid-reply works and must not wait.
+     const afterStop = b.stoppedAt !== undefined && Date.now() - b.stoppedAt < 30000;
+     log('INFO', 'ClaudeQueue', 'Clear asked for', { sessionId: id, afterStop });
+     for (let attempt = 1; ; attempt++) {
+      if (afterStop || attempt > 1) { const how = await this.waitTurnOver(id); log(how === 'expired' ? 'WARN' : 'INFO', 'ClaudeQueue', how === 'expired' ? 'Clear hold expired; trying anyway' : 'Clear hold ended', { sessionId: id, attempt }); }
+      b.stoppedAt = undefined;
+      const c = await queue.freezeForClear(root,b.incarnation); b.clearId = c.clearId;
+      await transport.revokeAndWait(id); await queue.beginClear(root,c.clearId);
+      const result = await this.options.bridge.executeQueueClear(id,c.clearId);
+      log('INFO', 'ClaudeQueue', 'Clear answered', { sessionId: id, status: result.status, attempt });
+      if (result.status === 'accepted' && result.claudeSessionId) { await this.identityChanged(id,'clear',result.claudeSessionId); b.clearUnsure = false; return { status: 'done' }; }
+      // WHY: not confirmed. Do not leave the queue frozen: the helper's next identity report settles it (see onState), and says
+      // whether anything changed. Unchanged means nothing happened, so ask again (twice at most); changed means it did happen late.
+      const settled = new Promise<'same' | 'changed' | 'none'>(resolve => { b.clearSettled = resolve; setTimeout(() => resolve('none'), 5000).unref?.(); });
+      b.unconfirmedClear = c.clearId;
+      const how = await settled; b.clearSettled = undefined;
+      if (how === 'same' && attempt < 3) continue;
+      // WHY: whatever the person types next was typed expecting a cleared chat; it stays Paused for them to decide.
+      b.clearUnsure = how !== 'changed';
+      return { status: 'unknown', message: 'Clear was not confirmed. Queued messages remain paused.' };
+     }
     })();
     const tracked = run.then(() => undefined, () => undefined).finally(() => { if (b.clearing === tracked) b.clearing = undefined; });
     b.clearing = tracked;
@@ -322,17 +339,17 @@ export class ClaudeQueueRuntime {
   } catch (error) { this.note(id, 'Queue action refused', error); return { status: 'rejected', message: error instanceof Error ? error.message : 'Queue action could not be confirmed.' }; }
  }
  /**
-  * Waits (bounded) until the interrupted reply is finished with. WHY two signals: Claude Code's own turn report is the exact
-  * one, but it may never arrive after an Esc interrupt; the app's reading of the chat (not working, and the terminal back at
-  * its message box) also says the interrupt has been handled. Checked on every turn report and on a short repeat.
+  * Waits (bounded) until the chat is verifiably idle: Claude Code reports no turn, the app reads the chat as not working, and
+  * the terminal is back at its message box. All three, because each alone has been seen to lag a Stop. Checked on every turn
+  * report and on a short repeat.
   */
- private waitTurnOver(id: string, limitMs = 20000): Promise<'over' | 'idle' | 'expired'> {
+ private waitTurnOver(id: string, limitMs = 20000): Promise<'idle' | 'expired'> {
   const bridge = this.options.bridge;
-  const verdict = (): 'over' | 'idle' | null => !bridge.turnActive?.(id) ? 'over' : (!this.options.working(id) && this.options.inputSafe(id) ? 'idle' : null);
+  const verdict = (): 'idle' | null => !bridge.turnActive?.(id) && !this.options.working(id) && this.options.inputSafe(id) ? 'idle' : null;
   return new Promise(resolve => {
    const first = verdict(); if (first) { resolve(first); return; }
    log('INFO', 'ClaudeQueue', 'Clear held until the interrupted reply is over', { sessionId: id });
-   const finish = (how: 'over' | 'idle' | 'expired') => { clearTimeout(timer); clearInterval(poll); bridge.off('state', check); resolve(how); };
+   const finish = (how: 'idle' | 'expired') => { clearTimeout(timer); clearInterval(poll); bridge.off('state', check); resolve(how); };
    const check = () => { const v = verdict(); if (v) finish(v); };
    const timer = setTimeout(() => finish('expired'), limitMs); const poll = setInterval(check, 250); bridge.on('state', check);
   });
