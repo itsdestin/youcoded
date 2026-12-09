@@ -431,7 +431,7 @@
     {"file": "prerequisite-installer.ts", "fn": "installNode", "call": "fs.mkdirSync", "count": 1},
     {"file": "prerequisite-installer.ts", "fn": "isMuslLinux", "call": "fs.readdirSync", "count": 1},
     {"file": "prerequisite-installer.ts", "fn": "persistPathToShellProfiles", "call": "fs.appendFileSync", "count": 1},
-    {"file": "prerequisite-installer.ts", "fn": "persistPathToShellProfiles", "call": "fs.existsSync", "count": 1},
+    {"file": "prerequisite-installer.ts", "fn": "persistPathToShellProfiles", "call": "fs.existsSync", "count": 4},
     {"file": "prerequisite-installer.ts", "fn": "persistPathToShellProfiles", "call": "fs.mkdirSync", "count": 1},
     {"file": "prerequisite-installer.ts", "fn": "persistPathToShellProfiles", "call": "fs.readFileSync", "count": 1},
     {"file": "prerequisite-installer.ts", "fn": "refreshPath", "call": "execSync", "count": 2},

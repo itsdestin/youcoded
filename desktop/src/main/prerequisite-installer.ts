@@ -322,7 +322,7 @@ function prependToProcessPath(dir: string): void {
  * interactive shells (and PTY sessions the app spawns) see the new bin dir.
  * Best-effort — failures on any single file are logged, not fatal.
  */
-function persistPathToShellProfiles(dir: string): void {
+export function persistPathToShellProfiles(dir: string): void {
   if (process.platform === 'win32') return;
   const home = os.homedir();
   const bashLine = `export PATH="${dir}:$PATH"`;
@@ -337,11 +337,21 @@ function persistPathToShellProfiles(dir: string): void {
   const usesFish =
     (process.env.SHELL ?? '').endsWith('/fish') || fs.existsSync(fishConfig);
 
-  const targets: Array<{ file: string; line: string }> = [
-    { file: path.join(home, '.zshrc'), line: bashLine },
-    { file: path.join(home, '.bash_profile'), line: bashLine },
-    { file: path.join(home, '.bashrc'), line: bashLine },
-  ];
+  // WHY: creating ~/.bash_profile (or ~/.bash_login) when absent makes login
+  // bash stop reading ~/.profile, silently dropping the user's own PATH,
+  // aliases and ~/.bashrc. So bash files are only appended to when they exist;
+  // if no file login bash reads exists, we create ~/.profile instead (bash
+  // reads it, and it shadows nothing). ~/.zshrc shadows nothing, so it is still
+  // created for zsh users (macOS default, or $SHELL is zsh) — zsh never reads
+  // ~/.profile.
+  const h = (n: string) => path.join(home, n);
+  const usesZsh = process.platform === 'darwin' || (process.env.SHELL ?? '').endsWith('/zsh');
+  const bashLoginFile = ['.bash_profile', '.bash_login', '.profile'].map(h).find((f) => fs.existsSync(f));
+  const targets: Array<{ file: string; line: string }> = [];
+  if (usesZsh || fs.existsSync(h('.zshrc'))) targets.push({ file: h('.zshrc'), line: bashLine });
+  // The one file login bash actually reads (created as ~/.profile if none).
+  targets.push({ file: bashLoginFile ?? h('.profile'), line: bashLine });
+  if (fs.existsSync(h('.bashrc'))) targets.push({ file: h('.bashrc'), line: bashLine });
   if (usesFish) {
     targets.push({ file: fishConfig, line: `set -gx PATH "${dir}" $PATH` });
   }
