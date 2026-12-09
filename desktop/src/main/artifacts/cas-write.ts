@@ -81,8 +81,34 @@ async function acquireLock(lock: string, maxWaitMs: number = LOCK_MAX_WAIT_MS): 
       try {
         const stat = await fs.stat(lock);
         if (Date.now() - stat.mtimeMs > LOCK_STALE_MS) {
-          await fs.rm(lock, { recursive: true, force: true });
-          continue;
+          // WHY: two waiters can both see the same stale lock. Without a guard, the slower one
+          // deletes the FRESH lock the faster one just made, and both writers run at once (one
+          // record silently lost). Only one waiter at a time may break a lock (guard dir), and
+          // it re-checks the lock is STILL stale right before deleting it.
+          const guard = lock + '.break';
+          let haveGuard = false;
+          try {
+            await fs.mkdir(guard);
+            haveGuard = true;
+          } catch {
+            // Another waiter is breaking it (or crashed mid-break: clear an old guard).
+            try {
+              const g = await fs.stat(guard);
+              if (Date.now() - g.mtimeMs > LOCK_STALE_MS) await fs.rm(guard, { recursive: true, force: true });
+            } catch { /* guard vanished */ }
+          }
+          if (haveGuard) {
+            try {
+              const again = await fs.stat(lock);
+              if (Date.now() - again.mtimeMs > LOCK_STALE_MS) {
+                await fs.rm(lock, { recursive: true, force: true });
+              }
+            } catch { /* lock already gone */ }
+            finally {
+              await fs.rm(guard, { recursive: true, force: true });
+            }
+            continue;
+          }
         }
       } catch {
         // Ignore stat errors (lock may have just been released)
