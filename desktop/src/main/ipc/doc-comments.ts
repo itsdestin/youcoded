@@ -75,6 +75,13 @@ async function mutate(
 /** The windows whose destroy hook is already armed (one hook per window, however many files it watches). */
 const watchedSenders = new Set<number>();
 
+// WHY: unwatch used to re-resolve (and re-authorize) the target. Once the file was deleted/untracked, or its project root
+// forgotten, that failed and the watch ref was never released (watcher leaked toward the 32-document cap). So each watch
+// remembers the exact target it registered, per subscriber + path, and unwatch releases that — no re-authorizing.
+import type { CommentsWatchTarget } from '../doc-comments/doc-comments-store';
+const watchedTargets = new Map<string, CommentsWatchTarget[]>();
+const watchMemoKey = (id: number, filePath: string, projectRoot: string | undefined) => `${id}\0${filePath}\0${projectRoot ?? ''}`;
+
 export const docCommentsChannels: MainChannelDef[] = [
   defineChannel({
     name: DOC_COMMENTS_IPC.LIST, kind: 'handle',
@@ -120,7 +127,12 @@ export const docCommentsChannels: MainChannelDef[] = [
       if (gated) return gated;
       const target = await resolveWatchTarget({ path: filePath, projectRoot });
       if (!target.ok) return target;
-      if (ctx.remote) return watchComments(target.target, ctx.remote.docCommentsSubscriberId());
+      if (ctx.remote) {
+        const rid = ctx.remote.docCommentsSubscriberId();
+        const k = watchMemoKey(rid, filePath, projectRoot);
+        watchedTargets.set(k, [...(watchedTargets.get(k) ?? []), target.target]);
+        return watchComments(target.target, rid);
+      }
       const sender = ctx.sender;
       if (!sender) return { ok: false as const, error: 'no-window' };
       if (!watchedSenders.has(sender.id)) {
@@ -128,8 +140,11 @@ export const docCommentsChannels: MainChannelDef[] = [
         sender.once?.('destroyed', () => {
           watchedSenders.delete(sender.id);
           dropDocCommentsSubscriber(sender.id);
+          for (const k of [...watchedTargets.keys()]) if (k.startsWith(`${sender.id}\0`)) watchedTargets.delete(k);
         });
       }
+      const wk = watchMemoKey(sender.id, filePath, projectRoot);
+      watchedTargets.set(wk, [...(watchedTargets.get(wk) ?? []), target.target]);
       return watchComments(target.target, sender.id);
     },
   }),
@@ -139,6 +154,18 @@ export const docCommentsChannels: MainChannelDef[] = [
       const filePath = reqStr(p?.path);
       if (filePath === null) return missingField('path');
       const projectRoot = optStr(p?.projectRoot);
+      // Release what this subscriber actually registered first, before any gate that could now refuse.
+      const uid = ctx.remote ? ctx.remote.currentDocCommentsId() : ctx.sender?.id;
+      if (uid !== undefined) {
+        const mk = watchMemoKey(uid, filePath, projectRoot);
+        const list = watchedTargets.get(mk);
+        if (list?.length) {
+          const t = list.pop()!;
+          if (list.length === 0) watchedTargets.delete(mk);
+          unwatchComments(t, uid);
+          return { ok: true as const };
+        }
+      }
       const gated = await refuseUnknownProjectRoot(projectRoot, sessionRoots(ctx));
       if (gated) return gated;
       const target = await resolveWatchTarget({ path: filePath, projectRoot });
