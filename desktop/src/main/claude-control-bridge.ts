@@ -84,11 +84,23 @@ export class ClaudeControlBridge extends EventEmitter {
       // Resolve the private journal only at first CLI preparation, after profile selection,
       // and finish restore before advertising queue capability in the native handshake.
       await this.queueInitializer?.()
+      // WHY: a rejected promise must not stay cached, or one transient failure (e.g. antivirus
+      // briefly locking the new folder) would disable the bridge for every later session.
       this.deployment ??= this.deploy()
-      const directory = await this.deployment
+      const deploying = this.deployment
+      let directory: string
+      try { directory = await deploying } catch (err) {
+        if (this.deployment === deploying) this.deployment = undefined
+        throw err
+      }
       if (this.closed || session.closed) return null
       this.listening ??= this.listen()
-      const url = await this.listening
+      const opening = this.listening
+      let url: string
+      try { url = await opening } catch (err) {
+        if (this.listening === opening) this.listening = undefined
+        throw err
+      }
       if (this.closed || session.closed) return null
       this.secrets.set(session.secret, session)
       return { args: ['--plugin-dir', directory], env: { YOUCODED_CC_CONTROL_URL: url, YOUCODED_CC_CONTROL_TOKEN: session.secret } }
