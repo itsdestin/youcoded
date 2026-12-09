@@ -117,6 +117,9 @@ export function platformMatches(
   }
   const declared = entry.platform;
   if (!declared || declared === 'all') return true;
+  // WHY: a non-string `platform` (e.g. 5) would throw in normalizePlatform and take down the
+  // whole scan; treat it as "no match" so only that entry is skipped.
+  if (typeof declared !== 'string') return false;
   return normalizePlatform(declared) === current;
 }
 
@@ -136,12 +139,19 @@ export function expandTokens(s: string, pluginRoot: string): string {
   return s.replace(PLUGIN_ROOT_TOKENS, () => pluginRoot);
 }
 
+// WHY: manifests come from third-party plugins; `servers` may be an object or string. Always
+// return an array of object entries so one bad manifest cannot throw in the scan or in uninstall.
+export function parseManifestEntries(data: any): McpManifestEntry[] {
+  const raw = Array.isArray(data) ? data : data?.servers;
+  return Array.isArray(raw) ? raw.filter((e) => e && typeof e === 'object') : [];
+}
+
 function readManifest(pluginDir: string): { entries: McpManifestEntry[]; pluginRoot: string } | null {
   const p = path.join(pluginDir, 'mcp-manifest.json');
   if (!fs.existsSync(p)) return null;
   try {
     const data = JSON.parse(fs.readFileSync(p, 'utf8'));
-    const entries: McpManifestEntry[] = Array.isArray(data) ? data : (data.servers ?? []);
+    const entries = parseManifestEntries(data);
     return { entries, pluginRoot: pluginDir };
   } catch {
     return null;
@@ -242,12 +252,14 @@ function buildServerConfig(
   const rawCommand = isWindows && entry.command_windows
     ? entry.command_windows
     : entry.command;
-  if (!rawCommand) return null;
+  // WHY: a non-string command would throw in expand(); skip such an entry instead.
+  if (!rawCommand || typeof rawCommand !== 'string') return null;
   const config: Record<string, unknown> = {
     type: 'stdio',
     command: expand(rawCommand, pluginRoot),
   };
-  if (entry.args) config.args = entry.args.map(a => expand(a, pluginRoot));
+  // WHY: `args` as a string would throw on .map; ignore non-array args and non-string items.
+  if (Array.isArray(entry.args)) config.args = entry.args.filter((a): a is string => typeof a === 'string').map(a => expand(a, pluginRoot));
   if (entry.env) config.env = entry.env;
   return config;
 }
@@ -283,7 +295,7 @@ export function applyManifestEntries(
   let skippedManual = 0;
   for (const { entries, pluginRoot } of manifests) {
     for (const entry of entries) {
-      if (!entry || !entry.name) continue;
+      if (!entry || typeof entry.name !== 'string' || !entry.name) continue;
       if (!platformMatches(entry, platform)) { skippedPlatform++; continue; }
       if (!entry.auto) { skippedManual++; continue; }
       const config = buildServerConfig(entry, pluginRoot, isWindows);
@@ -472,8 +484,9 @@ export function removeManifestEntries(
   manifest: { entries: McpManifestEntry[]; pluginRoot: string },
 ): string[] {
   const removed: string[] = [];
-  for (const entry of manifest.entries) {
-    if (!entry || !entry.name || !(entry.name in servers)) continue;
+  // WHY: guard here too so any caller passing a non-array cannot throw during uninstall.
+  for (const entry of Array.isArray(manifest.entries) ? manifest.entries : []) {
+    if (!entry || typeof entry.name !== 'string' || !entry.name || !(entry.name in servers)) continue;
     const existing = servers[entry.name];
     const candidates = [false, true].flatMap((isWindows) => [
       buildServerConfig(entry, manifest.pluginRoot, isWindows),
@@ -495,7 +508,7 @@ export function removePluginMcpServers(pluginDir: string): Promise<string[]> {
     let entries: McpManifestEntry[];
     try {
       const data = JSON.parse(await fs.promises.readFile(path.join(pluginDir, 'mcp-manifest.json'), 'utf8'));
-      entries = Array.isArray(data) ? data : (data.servers ?? []);
+      entries = parseManifestEntries(data);
     } catch { return []; }
     // WHY read-modify-write under the file lock: Claude Code writes this same file constantly;
     // reading, then writing later from that stale copy, silently dropped its newer changes.
