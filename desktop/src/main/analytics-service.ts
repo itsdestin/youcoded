@@ -250,16 +250,26 @@ async function flushMilestones(): Promise<void> {
       const hash = cachedHash;
       if (!hash) return;
       const team = await isTeamDevice();
-      for (const milestone of owed) {
-        const ok = await postEvent("/app/milestone", {
-          deviceIdHash: hash,
-          appVersion: app.getVersion(),
-          platform: platformKind,
-          os: platformKind === "android" ? "" : mapOs(process.platform),
-          milestone,
-          ...(team ? { team: true } : {}),
-        });
-        if (ok) known[milestone] = true;
+      // WHY a loop: a step noted while this send is running (noteMilestone gets
+      // back this same promise) is not in `owed`; without picking it up here it
+      // would wait for the next daily check. `tried` keeps a failing send from
+      // looping forever; it is retried on the next daily run as before.
+      const tried = new Set<string>();
+      let batch = owed;
+      while (batch.length > 0) {
+        for (const milestone of batch) {
+          tried.add(milestone);
+          const ok = await postEvent("/app/milestone", {
+            deviceIdHash: hash,
+            appVersion: app.getVersion(),
+            platform: platformKind,
+            os: platformKind === "android" ? "" : mapOs(process.platform),
+            milestone,
+            ...(team ? { team: true } : {}),
+          });
+          if (ok) known[milestone] = true;
+        }
+        batch = Object.keys(known).filter((k) => known![k] === false && !tried.has(k));
       }
       // WHY re-read after the network: the owner may have switched analytics off,
       // or the daily check-in may have saved its date, while these were sending.
