@@ -515,7 +515,13 @@ export const BashTool = defineTool({
   moreHint: 'Read the saved full-output file; if you must re-run, redirect to a file and print the exit code (cmd > out.txt 2>&1; echo exit=$?)',
   permissionSubject: (a) => a.command,
   async execute(args, ctx) {
-    const timeout = Math.min(args.timeout ?? DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS);
+    // WHY: a model that passes 0 (meaning "no timeout") or a negative number
+    // would get a timer that fires at once, handing the command to the
+    // background or killing it. Non-positive values use the default instead.
+    const timeout = Math.min(
+      args.timeout !== undefined && args.timeout > 0 ? args.timeout : DEFAULT_TIMEOUT_MS,
+      MAX_TIMEOUT_MS,
+    );
     // A tracked dir can be deleted out from under us (rm -rf, worktree remove);
     // falling back to the root beats spawning into ENOENT.
     const tracked = ctx.shellCwd;
