@@ -594,6 +594,25 @@ describe('EngineSupervisor', () => {
       .toBe(1_500_000_000);
   });
 
+  it('stop() while the engine is still preparing to start means no engine is ever spawned', async () => {
+    mockSpawn.mockReturnValue(makeFakeChild());
+    let releasePrep!: () => void;
+    sup = makeSupervisor(healthAfter(0), {
+      beforeSpawn: () => new Promise<void>((r) => { releasePrep = r; }),
+    });
+    const ensureP = sup.ensureRunning();
+    ensureP.catch(() => {});
+    await Promise.resolve();
+    expect(sup.status()).toBe('starting');
+
+    const stopP = sup.stop();
+    releasePrep();
+    await stopP;
+    await expect(ensureP).rejects.toThrow();
+    expect(mockSpawn).not.toHaveBeenCalled();
+    expect(sup.status()).toBe('stopped');
+  });
+
   it('ensureRunning during an in-flight stop WAITS for it, then respawns (no URL to the dying server)', async () => {
     const first = makeFakeChild();
     const second = makeFakeChild();
