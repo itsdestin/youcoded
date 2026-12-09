@@ -1148,7 +1148,10 @@ export class SyncService extends EventEmitter {
         if (totalErrors === 0) this.writeBackupMeta();
 
         // Update global debounce marker AFTER sync (critical ordering)
-        this.debounceTouch(this.syncMarkerPath);
+        // WHY: only stamp the marker when a Drive/iCloud backup actually succeeded. It used to be
+        // stamped even when every backup failed, so the "Extra backups are stale" warning (which
+        // reads this marker's age) could never appear while the app kept running.
+        if (snapshotOutcomes.some(ok => ok)) this.debounceTouch(this.syncMarkerPath);
 
         this.emit('push-complete', { errors: totalErrors });
         return { success: totalErrors === 0, errors: totalErrors, backends: pushedIds };
