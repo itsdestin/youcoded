@@ -10,12 +10,12 @@ import type { QueueInputBlock } from '../src/main/session-screens';
 const roots: string[] = [];
 function deferred() { let resolve!: () => void; const promise=new Promise<void>(r=>{resolve=r;});return {promise,resolve}; }
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true, maxRetries: 5 }); });
-async function fixture(opts: { inputBlock?: (id: string) => QueueInputBlock | null; working?: () => boolean } = {}) {
+async function fixture(opts: { inputBlock?: (id: string) => QueueInputBlock | null; working?: () => boolean; pause?: (ms: number) => Promise<void> } = {}) {
  const root = await mkdtemp(join(tmpdir(), 'queue-runtime-')); roots.push(root);
  const bridge = Object.assign(new EventEmitter(), { attachQueueTransport: vi.fn(), setQueueInitializer: vi.fn(), isReady: ():boolean => true, executeQueueClear: vi.fn(async () => ({ status: 'accepted', requestId: 'clear', claudeSessionId: 'new-conversation' })) });
  const manager = { getSession: () => ({ id: 's', cwd: root, provider: 'claude' }), sendInput: vi.fn(() => true), queueWorkerCommand: vi.fn(async (_id: string, command: {type:string}) => ({ status: command.type==='queue-acquire'?'owned':['queue-release','queue-abandon'].includes(command.type)?'released':'revoked' })) };
  const publish = vi.fn(); const noteSend = vi.fn(); let safe = false;
- const runtime = new ClaudeQueueRuntime({ userDataRoot: () => root, bridge: bridge as any, manager: manager as any, inputSafe: () => safe, ...(opts.inputBlock ? { inputBlock: opts.inputBlock } : {}), working: opts.working ?? (() => false), publish, noteSend });
+ const runtime = new ClaudeQueueRuntime({ userDataRoot: () => root, bridge: bridge as any, manager: manager as any, inputSafe: () => safe, ...(opts.inputBlock ? { inputBlock: opts.inputBlock } : {}), working: opts.working ?? (() => false), ...(opts.pause ? { pause: opts.pause } : {}), publish, noteSend });
  bridge.emit('native-ready', 's', 'inc'); bridge.emit('state', 's', { claudeSessionId: 'conversation', turnId: null });
  await vi.waitFor(async () => expect((await runtime.action('s', { kind: 'identity' })).status).toBe('identity'));
  return { root, bridge, manager, runtime, publish, noteSend, safe: () => { safe = true; } };
@@ -216,7 +216,7 @@ describe('instance-owned Claude queue runtime', () => {
   await f.runtime.close();
  });
  it('asks again when a Clear is refused and nothing changed, and reports success if the second try works', async () => {
-  const f=await fixture(); f.safe(); let calls=0;
+  const f=await fixture({pause:async()=>{}}); f.safe(); let calls=0;
   f.bridge.executeQueueClear.mockImplementation(async()=>{
    if(++calls===1){setImmediate(()=>f.bridge.emit('state','s',{claudeSessionId:'conversation',turnId:null}));return {status:'unknown',message:'x'} as any;}
    f.bridge.emit('state','s',{claudeSessionId:'new-conversation'});await f.runtime.identityChanged('s','clear','new-conversation');return {status:'accepted',requestId:'clear',claudeSessionId:'new-conversation'};
@@ -224,8 +224,19 @@ describe('instance-owned Claude queue runtime', () => {
   expect(await f.runtime.action('s',{kind:'clear'})).toMatchObject({status:'done'}); expect(calls).toBe(2);
   await f.runtime.close();
  });
+ it('really waits between tries of a refused Clear instead of asking again at once', async () => {
+  const waits:number[]=[]; let release!:()=>void; const gate=new Promise<void>(r=>{release=r;});
+  const f=await fixture({pause:async(ms)=>{waits.push(ms);await gate;}}); f.safe(); let calls=0;
+  f.bridge.executeQueueClear.mockImplementation(async()=>{calls++;setImmediate(()=>f.bridge.emit('state','s',{claudeSessionId:'conversation',turnId:null}));return {status:'unknown',message:'x (Error: boom)'} as any;});
+  const clearing=f.runtime.action('s',{kind:'clear'});
+  await vi.waitFor(()=>expect(waits.length).toBe(1));
+  // Parked in the pause: the second try has NOT gone out, and the wait is a real, non-trivial length.
+  expect(calls).toBe(1); expect(waits[0]).toBeGreaterThanOrEqual(1000);
+  release(); await clearing; expect(calls).toBe(3);
+  await f.runtime.close();
+ });
  it('after a Clear that never worked, ends the freeze but keeps a later message Paused for the person to decide', async () => {
-  const f=await fixture(); f.safe(); const identity=await f.runtime.action('s',{kind:'identity'}); if(identity.status!=='identity')throw Error('identity');
+  const f=await fixture({pause:async()=>{}}); f.safe(); const identity=await f.runtime.action('s',{kind:'identity'}); if(identity.status!=='identity')throw Error('identity');
   f.bridge.executeQueueClear.mockImplementation(async()=>{setImmediate(()=>f.bridge.emit('state','s',{claudeSessionId:'conversation',turnId:null}));return {status:'unknown',message:'x'} as any;});
   expect(await f.runtime.action('s',{kind:'clear'})).toMatchObject({status:'unknown'}); expect(f.bridge.executeQueueClear).toHaveBeenCalledTimes(3);
   const payload={sendEpoch:identity.identity.sendEpoch,sendId:'after',originalText:'later',attachments:[],displayContent:'later'};
