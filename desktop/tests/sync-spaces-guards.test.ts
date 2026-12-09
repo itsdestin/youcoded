@@ -127,3 +127,13 @@ describe('findCaseCollisions', () => {
     expect(findCaseCollisions(['a.ts', 'b.ts'])).toEqual([]);
   });
 });
+
+describe('isIgnoredPath folder-only patterns', () => {
+  it('ignores a folder named build but not a file named build', async () => {
+    const { isIgnoredPath } = await import('../src/main/sync-spaces/guards');
+    expect(isIgnoredPath('build')).toBe(true);
+    expect(isIgnoredPath('build', false)).toBe(false);
+    expect(isIgnoredPath('deploy/target', false)).toBe(false);
+    expect(isIgnoredPath('build/out.js', false)).toBe(true);
+  });
+});
