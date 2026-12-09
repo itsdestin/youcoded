@@ -9,7 +9,7 @@ import path from 'path';
  * to ~/.claude/plugins/youcoded-core/ via prerequisite-installer.cloneToolkit()
  * and relied on the HookReconciler to register its hooks into settings.json.
  *
- * Post-deprecation, the one surviving hook (write-guard.sh) ships bundled
+ * Post-deprecation, the surviving hooks ship bundled
  * inside the app. Users who upgraded from a prior version still have the
  * legacy clone on disk with its stale hook entries pointing at it. This
  * module removes that directory on app launch. The subsequent reconcileHooks()
