@@ -22,6 +22,9 @@ let started = false;
 let turnId = null;
 let turnUserUuid = null;
 let openingUserUuid = null;
+let openingText = null;
+let turnText = null;
+let turnReplied = false;
 let observation = 0;
 let observationPending = false;
 let observationRetries = 0;
@@ -96,6 +99,25 @@ async function perform($, op) {
       } else if (op.request.kind === 'command' && ['model', 'clear', 'compact'].includes(op.request.command)) {
         invoked = true;
         answer = await $.command.run({ command: op.request.command, args: op.request.args || '' });
+      } else if (op.request.kind === 'settle-stop') {
+        // WHY (live: Stop pressed before any reply): Claude Code writes nothing, ends no turn, and puts the sent prompt back in its message
+        // box, so the chat waits for ever and the queue waits for an empty box. Clear the box ONLY when this turn has had no reply and the
+        // box holds exactly the text that opened it (read from Claude Code itself); any doubt, and nothing is touched.
+        if (turnId === null || turnReplied || typeof turnText !== 'string' || turnText === '') {
+          result = { status: 'rejected', message: 'Nothing to settle' };
+        } else {
+          const box = await $.prompt.read();
+          if (box.text !== turnText) {
+            result = { status: 'rejected', message: 'The message box does not hold the stopped message' };
+          } else {
+            invoked = true;
+            const cleared = await $.prompt.fill({ text: '', mode: 'replace' });
+            if (!cleared.isFilled || (await $.prompt.read()).text !== '') throw new Error('Message box was not cleared');
+            queueGeneration++; turnId = null; turnUserUuid = null; openingUserUuid = null; turnText = null;
+            scheduleObservation($);
+            if (queueEnabled) $.clock.after(0, () => queueOffer($, 'idle'));
+          }
+        }
       } else if (op.request.kind === 'stop') {
         invoked = true;
         answer = await $.turn.abort({ turnId: op.turnId });
@@ -186,16 +208,25 @@ function onStart($, e, next) {
   $.clock.after(0, () => start($));
   return next(e);
 }
+// The text of a user row when it is plain text only (a string, or text blocks); null for anything else (images, files, ...).
+function plainPromptText(row) {
+  const content = row && row.message ? row.message.content : null;
+  if (typeof content === 'string') return content;
+  if (Array.isArray(content) && content.length > 0 && content.every(b => b && b.type === 'text' && typeof b.text === 'string')) return content.map(b => b.text).join('');
+  return null;
+}
 function onAppend($, e, next) {
   // WHY: the opening prompt is appended before turn.start; its pinned uuid is the file row's identity.
   // Consume it once, never infer identity from text or reuse it for a continuation or a child turn.
-  if (e.agentId === undefined && e.door === 'prompt' && e.message.type === 'user' && !e.message.isMeta) openingUserUuid = e.uuid;
+  if (e.agentId === undefined && e.door === 'prompt' && e.message.type === 'user' && !e.message.isMeta) { openingUserUuid = e.uuid; openingText = plainPromptText(e.message); }
+  // WHY: any assistant row means the turn did start answering, so a prompt left in the box is not an "early Stop" leftover.
+  if (e.agentId === undefined && e.message.type === 'assistant') turnReplied = true;
   return onQueueAppend($, e, next);
 }
 function onTurnStart($, e, next) {
   if (e.agentId === undefined) {
     queueGeneration++;
-    turnId = e.turnId; turnUserUuid = openingUserUuid; openingUserUuid = null; scheduleObservation($);
+    turnId = e.turnId; turnUserUuid = openingUserUuid; openingUserUuid = null; turnText = openingText; openingText = null; turnReplied = false; scheduleObservation($);
   }
   return next(e);
 }

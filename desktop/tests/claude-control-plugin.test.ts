@@ -98,6 +98,39 @@ describe('standalone Claude control mod', () => {
     await vi.waitFor(() => expect(h.results.find(r => r.requestId === 'clear')).toBeTruthy())
     expect(h.results.find(r => r.requestId === 'clear').result).toEqual({ status: 'rejected', message: 'Claude Code refused: the session was stopped and nobody has sent input since' })
   })
+  describe('settling a Stop pressed before any reply', () => {
+    const SENT = 'Write a 3000 word story about a ferry pilot named Quillon, slowly.'
+    async function stoppedEarly(opts: { box?: string; reply?: boolean; sent?: unknown } = {}) {
+      const h = harness([op('settle', { kind: 'settle-stop' })])
+      const fills: any[] = []; let box = opts.box ?? SENT
+      ;(h.$.prompt as any).read = vi.fn(async () => ({ text: box }))
+      ;(h.$.prompt as any).fill = vi.fn(async (a: any) => { fills.push(a); box = a.text; return { isFilled: true } })
+      await h.event('session.append', { door: 'prompt', uuid: 'user-1', message: { type: 'user', message: { content: opts.sent ?? SENT } } })
+      await h.event('turn.start', { turnId: 'turn-1' })
+      if (opts.reply) await h.event('session.append', { message: { type: 'assistant', message: { content: [{ type: 'text', text: 'Once' }] } } })
+      await h.start()
+      await vi.waitFor(() => expect(h.results.find(r => r.requestId === 'settle')).toBeTruthy())
+      return { h, fills, result: h.results.find(r => r.requestId === 'settle').result, box: () => box }
+    }
+    it('clears the box when the turn had no reply and the box holds exactly the message that opened it', async () => {
+      const { fills, result, box, h } = await stoppedEarly()
+      expect(result.status).toBe('accepted'); expect(fills).toEqual([{ text: '', mode: 'replace' }]); expect(box()).toBe('')
+      // The helper no longer reports that turn running.
+      await vi.waitFor(() => expect(h.$.http.fetch.mock.calls.some(([u, i]: any) => String(u).endsWith('/state') && JSON.parse(i.body).state.turnId === null)).toBe(true))
+    })
+    it('touches nothing when the box holds anything else (the person may have typed there)', async () => {
+      const { fills, result, box } = await stoppedEarly({ box: SENT + ' plus my own words' })
+      expect(result.status).toBe('rejected'); expect(fills).toEqual([]); expect(box()).toContain('my own words')
+    })
+    it('touches nothing when the turn had begun to reply', async () => {
+      const { fills, result } = await stoppedEarly({ reply: true })
+      expect(result.status).toBe('rejected'); expect(fills).toEqual([])
+    })
+    it('touches nothing when the opening message was not plain text (attachments, images)', async () => {
+      const { fills, result } = await stoppedEarly({ sent: [{ type: 'image' }], box: '[Image #1]' })
+      expect(result.status).toBe('rejected'); expect(fills).toEqual([])
+    })
+  })
   it('keeps controls alive when session.end gives any other reason and Claude Code carries on', async () => {
     // It used to switch the helper off for good, so every later send in the chat said "Queue identity is not ready".
     const h = harness([op('end', { kind: 'command', command: 'compact' }), op('after', { kind: 'send-text', text: 'still here', sendId: 'after' })])

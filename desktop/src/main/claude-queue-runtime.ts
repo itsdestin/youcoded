@@ -24,6 +24,9 @@ interface Options {
  /** What is typed in Claude Code's message box right now ('' = empty, null = unknown). */
  boxDraft?(sessionId: string): string | null;
  /** Test knobs: how long a typed /clear and an unconfirmed one wait for proof (defaults 10 s and 5 s). */
+ /** A Stop pressed before any reply ended the turn without a trace: the chat is told it stopped (see settleStop). */
+ stoppedBeforeReply?(sessionId: string, userUuid: string): void;
+ settleStopMs?: number;
  clearConfirmMs?: number;
  clearSettleMs?: number;
  publish(sessionId: string, body: SessionLiveBody): void;
@@ -254,7 +257,7 @@ export class ClaudeQueueRuntime {
    this.options.manager.sendInput(id,'\x1b');
    // WHY: remember the interrupt so a /clear typed right after it waits for Claude Code to finish handling it (see 'clear').
    // Whatever the helper's last turn report said: it can lag the Stop (live re-test: it said "no turn" with the reply still streaming).
-   if (b) b.stoppedAt = Date.now();
+   if (b) { b.stoppedAt = Date.now(); this.settleStop(id); }
    if(b)void b.ready.then(async()=>{const s=await this.get();const revoke=s.transport.revoke(id).catch(()=>{});if(b.queueId)await s.queue.stop(b.queueId,b.incarnation);await revoke;}).catch(()=>{});
    return {status:'done'};
   }
@@ -375,6 +378,28 @@ export class ClaudeQueueRuntime {
   const ok = await proof; b.typedClearDone = undefined;
   log(ok ? 'INFO' : 'WARN', 'ClaudeQueue', ok ? 'Typed Clear confirmed' : 'Typed Clear not confirmed in time', { sessionId: id });
   return ok;
+ }
+ /**
+  * WHY (live: Stop pressed before Claude Code produced anything): Claude Code writes no interrupt line and ends no turn; it puts the
+  * sent prompt back in its message box. The chat then waited for ever and the queue waited for an empty box. A normal Stop is over
+  * within a second or two, so a turn STILL reported running a few seconds after Stop is asked to settle: the helper clears the box only
+  * when this turn has had no reply and the box holds exactly the text that opened it (claude-control-plugin 'settle-stop'), then the
+  * chat is told it stopped exactly as a confirmed direct Stop is (stop-confirmed). Any doubt, and nothing is touched.
+  */
+ private settleStop(id: string, tries = 3): void {
+  const timer = setTimeout(() => { void (async () => {
+   const bridge = this.options.bridge;
+   if (this.closed || !bridge.turnActive?.(id)) return;
+   const userUuid = bridge.turnUserUuid?.(id);
+   const answer = await bridge.settleStop(id).catch(() => undefined);
+   if (answer?.status === 'accepted') {
+    log('INFO', 'ClaudeQueue', 'Stopped before any reply: message box cleared and chat told it stopped', { sessionId: id, known: !!userUuid });
+    if (userUuid) this.options.stoppedBeforeReply?.(id, userUuid);
+    return;
+   }
+   if (tries > 1) this.settleStop(id, tries - 1);
+  })(); }, this.options.settleStopMs ?? 3000);
+  timer.unref?.();
  }
  /**
   * Waits (bounded) until the chat is verifiably idle: Claude Code reports no turn, the app reads the chat as not working, and

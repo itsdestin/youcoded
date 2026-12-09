@@ -10,12 +10,12 @@ import type { QueueInputBlock } from '../src/main/session-screens';
 const roots: string[] = [];
 function deferred() { let resolve!: () => void; const promise=new Promise<void>(r=>{resolve=r;});return {promise,resolve}; }
 afterEach(async () => { for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true, maxRetries: 5 }); });
-async function fixture(opts: { inputBlock?: (id: string) => QueueInputBlock | null; working?: () => boolean; boxDraft?: () => string | null; clearConfirmMs?: number; clearSettleMs?: number } = {}) {
+async function fixture(opts: { inputBlock?: (id: string) => QueueInputBlock | null; working?: () => boolean; boxDraft?: () => string | null; clearConfirmMs?: number; clearSettleMs?: number; settleStopMs?: number; stoppedBeforeReply?: (id: string, uuid: string) => void } = {}) {
  const root = await mkdtemp(join(tmpdir(), 'queue-runtime-')); roots.push(root);
  const bridge = Object.assign(new EventEmitter(), { attachQueueTransport: vi.fn(), setQueueInitializer: vi.fn(), isReady: ():boolean => true, executeQueueClear: vi.fn(async () => ({ status: 'accepted', requestId: 'clear', claudeSessionId: 'new-conversation' })) });
  const manager = { getSession: () => ({ id: 's', cwd: root, provider: 'claude' }), sendInput: vi.fn((_id: string, _text: string) => true), queueWorkerCommand: vi.fn(async (_id: string, command: {type:string}) => ({ status: command.type==='queue-acquire'?'owned':['queue-release','queue-abandon'].includes(command.type)?'released':'revoked' })) };
  const publish = vi.fn(); const noteSend = vi.fn(); let safe = false;
- const runtime = new ClaudeQueueRuntime({ userDataRoot: () => root, bridge: bridge as any, manager: manager as any, inputSafe: () => safe, ...(opts.inputBlock ? { inputBlock: opts.inputBlock } : {}), working: opts.working ?? (() => false), boxDraft: opts.boxDraft ?? (() => ''), ...(opts.clearConfirmMs ? { clearConfirmMs: opts.clearConfirmMs } : {}), ...(opts.clearSettleMs ? { clearSettleMs: opts.clearSettleMs } : {}), publish, noteSend });
+ const runtime = new ClaudeQueueRuntime({ userDataRoot: () => root, bridge: bridge as any, manager: manager as any, inputSafe: () => safe, ...(opts.inputBlock ? { inputBlock: opts.inputBlock } : {}), working: opts.working ?? (() => false), boxDraft: opts.boxDraft ?? (() => ''), ...(opts.settleStopMs ? { settleStopMs: opts.settleStopMs } : {}), ...(opts.stoppedBeforeReply ? { stoppedBeforeReply: opts.stoppedBeforeReply } : {}), ...(opts.clearConfirmMs ? { clearConfirmMs: opts.clearConfirmMs } : {}), ...(opts.clearSettleMs ? { clearSettleMs: opts.clearSettleMs } : {}), publish, noteSend });
  bridge.emit('native-ready', 's', 'inc'); bridge.emit('state', 's', { claudeSessionId: 'conversation', turnId: null });
  await vi.waitFor(async () => expect((await runtime.action('s', { kind: 'identity' })).status).toBe('identity'));
  return { root, bridge, manager, runtime, publish, noteSend, safe: () => { safe = true; } };
@@ -232,6 +232,35 @@ describe('instance-owned Claude queue runtime', () => {
   expect(order).toEqual(['typed','send']); expect(f.manager.sendInput.mock.calls.filter(c=>c[1]==='/clear\r')).toHaveLength(1);
   expect(f.bridge.executeQueueClear).toHaveBeenCalledTimes(1);
   await f.runtime.close();
+ });
+ describe('a Stop pressed before any reply', () => {
+  it('asks the helper to settle a turn still reported running after Stop, then tells the chat it stopped', async () => {
+   const told = vi.fn(); const f=await fixture({settleStopMs:20,stoppedBeforeReply:told});
+   (f.bridge as any).turnActive=()=>true; (f.bridge as any).turnUserUuid=()=>'user-1'; (f.bridge as any).settleStop=vi.fn(async()=>({status:'accepted',requestId:'r'}));
+   await f.runtime.action('s',{kind:'stop'});
+   await vi.waitFor(()=>expect(told).toHaveBeenCalledExactlyOnceWith('s','user-1'));
+   expect((f.bridge as any).settleStop).toHaveBeenCalledTimes(1);
+   await f.runtime.close();
+  });
+  it('asks again (three tries at most) when the helper says there is nothing it can safely settle, and never tells the chat', async () => {
+   const told = vi.fn(); const f=await fixture({settleStopMs:10,stoppedBeforeReply:told});
+   (f.bridge as any).turnActive=()=>true; (f.bridge as any).turnUserUuid=()=>'user-1'; (f.bridge as any).settleStop=vi.fn(async()=>({status:'rejected',message:'Nothing to settle'}));
+   await f.runtime.action('s',{kind:'stop'});
+   await vi.waitFor(()=>expect((f.bridge as any).settleStop).toHaveBeenCalledTimes(3));
+   expect(told).not.toHaveBeenCalled();
+   await f.runtime.close();
+  });
+  it('does nothing when the turn ended by itself, as after an ordinary Stop', async () => {
+   const told = vi.fn(); const f=await fixture({settleStopMs:10,stoppedBeforeReply:told});
+   (f.bridge as any).turnActive=()=>false; (f.bridge as any).settleStop=vi.fn(async()=>({status:'accepted',requestId:'r'}));
+   vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});
+   try {
+    await f.runtime.action('s',{kind:'stop'});
+    await vi.advanceTimersByTimeAsync(60); // the check window has passed on the fake clock
+   } finally { vi.useRealTimers(); }
+   expect((f.bridge as any).settleStop).not.toHaveBeenCalled(); expect(told).not.toHaveBeenCalled();
+   await f.runtime.close();
+  });
  });
  it('a second /clear asked while the first is typing joins it: one /clear is typed, both get the same outcome', async () => {
   const f=await fixture(); f.safe();

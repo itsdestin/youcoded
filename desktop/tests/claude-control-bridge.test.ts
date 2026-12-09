@@ -71,6 +71,14 @@ describe('ClaudeControlBridge', () => {
     expect((await finish(op2, { status: 'unknown', message: 'm', other: 'no' })).status).toBe(400)
     void second
   })
+  it('sends the helper a settle-stop request only from the host, never from an outside request', async () => {
+    await hello()
+    expect(await bridge.execute('app-session', { kind: 'settle-stop' } as any)).toMatchObject({ status: 'rejected' })
+    const pending = bridge.settleStop('app-session')
+    const op = await take(); expect(op.request).toEqual({ kind: 'settle-stop' }); await claim(op)
+    await finish(op, { status: 'accepted' })
+    expect(await pending).toMatchObject({ status: 'accepted' })
+  })
   it('announces the actual addressed Stop identity, never an accepted idle no-op', async () => {
     await hello();
     const targeted = vi.fn();

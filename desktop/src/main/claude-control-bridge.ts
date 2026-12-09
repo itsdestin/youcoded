@@ -37,6 +37,12 @@ interface Session {
 interface Options { maxPending?: number; maxSendIds?: number; operationTimeoutMs?: number; leaseMs?: number; pollMs?: number }
 const rejected = (message: string): ClaudeControlResult => ({ status: 'rejected', message })
 const unknown = (message: string): ClaudeControlResult => ({ status: 'unknown', message })
+/**
+ * Host-only request (never accepted from a screen or phone: isClaudeControlRequest does not know it, so every outside door refuses it).
+ * Asks the helper to settle a Stop pressed before any reply (claude-control-plugin 'settle-stop').
+ */
+const SETTLE_STOP = Object.freeze({ kind: 'settle-stop' }) as unknown as ClaudeControlRequest
+
 const requiredCapabilities = ['send-text', 'stop', 'model', 'clear', 'compact']
 function object(value: unknown): value is Record<string, unknown> { return !!value && typeof value === 'object' && !Array.isArray(value) }
 function bounded(value: unknown): value is string { return typeof value === 'string' && value.length > 0 && value.length <= 256 && !/[\x00-\x1f]/.test(value) }
@@ -164,6 +170,8 @@ export class ClaudeControlBridge extends EventEmitter {
   }
 
   /** True while Claude Code's last report says a turn is running (a Stop's Esc may still be being handled). */
+  /** The opening prompt row of the turn the helper last reported running (null/undefined when none). */
+  turnUserUuid(sessionId: string): string | null | undefined { return this.sessions.get(sessionId)?.state.turnUserUuid }
   turnActive(sessionId: string): boolean { return !!this.sessions.get(sessionId)?.state.turnId }
 
   executeQueueClear(sessionId: string, clearId: string): Promise<ClaudeControlResult> {
@@ -177,8 +185,10 @@ export class ClaudeControlBridge extends EventEmitter {
     return promise
   }
 
+  settleStop(sessionId: string): Promise<ClaudeControlResult> { return this.execute(sessionId, SETTLE_STOP) }
+
   async execute(sessionId: string, request: ClaudeControlRequest, queueClearId?: string): Promise<ClaudeControlResult> {
-    if (!bounded(sessionId) || !isClaudeControlRequest(request)) return rejected('Invalid control request')
+    if (!bounded(sessionId) || (request !== SETTLE_STOP && !isClaudeControlRequest(request))) return rejected('Invalid control request')
     const s = this.getSession(sessionId)
     if (this.queueTransport && !this.queueTransport.canControl(sessionId)
       && !(request.kind === 'command' && request.command === 'clear' && queueClearId && this.queueTransport.canExecuteClear(sessionId, queueClearId))) return rejected('A queued delivery or composer quarantine must be resolved before this action')
