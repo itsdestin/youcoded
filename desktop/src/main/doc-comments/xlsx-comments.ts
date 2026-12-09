@@ -279,8 +279,12 @@ function basenameOfPart(p: string): string {
  *  lives in, normalizing `..`/`.` segments — the general form of what OOXML
  *  relationship resolution always does, used for both workbook.xml.rels
  *  (base `xl`) and a worksheet's own rels (base `xl/worksheets`). */
-function resolveRelTarget(baseDir: string, target: string): string {
-  const segments = [...baseDir.split('/'), ...target.split('/')].filter((s) => s.length > 0);
+export function resolveRelTarget(baseDir: string, target: string): string {
+  // WHY: a leading '/' means package-root-relative in OOXML (openpyxl/SheetJS write
+  // these). Without this the base dir was prepended, giving 'xl/xl/worksheets/...'
+  // and the workbook's comments silently vanished.
+  const base = target.startsWith('/') ? [] : baseDir.split('/');
+  const segments = [...base, ...target.split('/')].filter((s) => s.length > 0);
   const out: string[] = [];
   for (const seg of segments) {
     if (seg === '.') continue;
