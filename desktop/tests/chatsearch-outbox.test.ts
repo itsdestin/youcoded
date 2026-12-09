@@ -185,6 +185,13 @@ describe('applyOutboxRequest', () => {
     expect(rc.createdTags).toEqual([{ id: 'tag_brandnew', label: 'brandnew' }]);
     expect(tagsChanged).toBe(1);
   });
+  it('refused remove label does not leave a freshly created add tag behind', async () => {
+    const r = await applyOutboxRequest(req([{ op: 'tag', targets: [{ provider: 'claude', id: 'c1' }], add: ['newlabel'], remove: ['typo'], create: true }]) as any, deps);
+    expect(r.results[0].status).toBe('refused');
+    expect(created).toHaveLength(0);
+    expect(r.createdTags ?? []).toHaveLength(0);
+    expect(tagsChanged).toBe(0);
+  });
   it('add without create never broadcasts tags-changed', async () => {
     records.set('c1', { note: '', flags: { 'tag:tag_1': { value: false } } });
     const rc = await applyOutboxRequest(req([{ op: 'tag', targets: T, add: ['sync'], remove: [] }]) as any, deps);

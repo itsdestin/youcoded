@@ -119,8 +119,13 @@ export async function applyOutboxRequest(req: OutboxRequest, deps: ApplyDeps): P
       // WHY resolve before touching any target: an unknown label refuses the
       // whole op — partial application across 22 conversations is worse than none.
       const adds = []; const removes = []; let refused: string | null = null;
-      for (const l of op.add) { const r = await resolve(l, op.create); if (!r) { refused = l; break; } adds.push(r); }
+      // WHY look up (never create) while validating: a tag made for 'add' and then
+      // left behind when a 'remove' label turns out unknown would be a stray empty
+      // tag. Missing add labels are only created once every label has checked out.
+      const toCreate: string[] = [];
+      for (const l of op.add) { const r = await resolve(l, false); if (r) { adds.push(r); continue; } if (!op.create) { refused = l; break; } toCreate.push(l); }
       if (!refused) for (const l of op.remove) { const r = await resolve(l, false); if (!r) { refused = l; break; } removes.push(r); }
+      if (!refused) for (const l of toCreate) { const r = await resolve(l, true); if (r) adds.push(r); }
       if (refused) {
         const existing = all.map((x) => x.label).sort().join(', ') || '(none)';
         for (const t of op.targets) results.push({ ...t, op: 'tag', status: 'refused', error: `unknown tag "${refused}" — existing tags: ${existing}` });
