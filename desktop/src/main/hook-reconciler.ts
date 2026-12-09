@@ -260,10 +260,15 @@ export function reconcileHooksInto(settings: Settings): ReconcileHooksResult {
   const ownershipRoots = [...listInstalledPluginDirs(), ...ownedLegacyRoots()];
   for (const { manifest, pluginDir } of manifests) {
     for (const [event, specs] of Object.entries(manifest.hooks)) {
+      // WHY: one plugin's malformed hooks file (event not a list) must not throw out of the
+      // single settings write and stop the other launch chores from running.
+      if (!Array.isArray(specs)) continue;
       settings.hooks[event] = settings.hooks[event] || [];
       const list = settings.hooks[event];
 
       for (const spec of specs) {
+        // WHY: same reason - skip a hook entry that has no usable command instead of throwing.
+        if (typeof spec?.command !== 'string') continue;
         const match = findMatchingEntry(list, spec, { pluginDir, roots: ownershipRoots });
 
         if (match) {
