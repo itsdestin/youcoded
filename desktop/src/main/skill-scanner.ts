@@ -289,7 +289,9 @@ function readSkillMeta(skillMdPath: string): { name?: string; description?: stri
 // (">") instead of the text, which is worse than the generic fallback it was
 // meant to replace, so walk the following indented lines and join them.
 function readFrontmatterDescription(body: string): string | undefined {
-  const lines = body.split('\n');
+  // WHY: files saved with Windows line endings leave a trailing \r on every line, and `.` does not match \r, so the
+  // description was dropped. The header cut-off also leaves a bare \r on the last line, so drop every \r first.
+  const lines = body.replace(/\r/g, '').split('\n');
   const idx = lines.findIndex((l) => /^description:\s*/.test(l));
   if (idx === -1) return undefined;
   const inline = /^description:\s*(.*)$/.exec(lines[idx])?.[1]?.trim() ?? '';
