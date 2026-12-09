@@ -228,12 +228,14 @@ describe('appendLocal after a failure that left the lines durable', () => {
     expect((await headOf(world, 'A', V)).lines).toBe(4);
   });
   it('a store step that gave up (store-call-blocked) is cleared and shows the true count once the store answers', async () => {
-    w = await repWorld(['A'], { discoveryMs: 600_000, stepLimitMs: 150 }); const world = w; const V = wireId('r2-late');
+    w = await repWorld(['A'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r2-late');
     await world.create('A', V); await world.append('A', V, lineSet(3));
+    // WHY the ceiling is made tiny only after the setup, not when the world is built: the setup steps (create, append, the restarts) are ordinary steps, and on a busy machine they outlast a tiny ceiling and are refused as `store-call-blocked` before the test has begun (a full-suite run failed exactly so). Only the held step may meet the tiny ceiling.
+    await world.devs.A.rep.idle(); world.setStepLimit(150);
     const real = world.devs.A.store.head.bind(world.devs.A.store); const holds: Array<() => void> = []; const h3 = await real(await world.local('A', V)); // (an append is a step that is given up at the ceiling; a repair step is waited for, review 4)
     world.devs.A.store.head = (async (id: Buffer) => { await new Promise<void>((r) => { holds.push(r); }); return real(id); }) as typeof world.devs.A.store.head;
     await expect(world.devs.A.rep.appendLocal(V, lineSet(1, 'x', 3), { lines: 3, hash: h3.hash })).rejects.toThrow(/store-call-blocked/);
-    expect(await st(world, 'A', V)).toBe('stuck(store-call-blocked)');
+    expect(await st(world, 'A', V)).toBe('stuck(store-call-blocked)'); world.setStepLimit(undefined);
     world.devs.A.store.head = real; for (const r of holds) r();
     await vi.waitFor(async () => expect(await st(world, 'A', V)).not.toMatch(/^stuck/));
     expect((await world.devs.A.rep.status(V)).lines).toBe(4); // the append that was given up at the ceiling finished once the store answered: the true count

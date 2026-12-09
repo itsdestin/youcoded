@@ -85,7 +85,7 @@ describe('F1: the second version is never appended onto other content', () => {
 
 describe('F2: a long move keeps the chat\'s queue and refuses appends by name', () => {
   it('with the step ceiling at 100 ms and slow reads, a line sent while the move runs is refused (never lost), and one move runs', async () => {
-    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, stepLimitMs: 100 }); const world = w; const V = wireId('r4-f2');
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r4-f2');
     await world.create('A', V); await world.settle();
     // B holds a history of A's; A (cut off) signs another; they meet, and the move at A reads slowly
     const { SignedHeads } = await import('../../src/main/mesh/replicator/signed-heads'); const { realFs } = await import('../../src/main/mesh/store/fsio');
@@ -95,6 +95,8 @@ describe('F2: a long move keeps the chat\'s queue and refuses appends by name', 
     await new SignedHeads(realFs, nodePath.join(world.dirs.B, 'replicator')).add(V, { lines: 5, hash: ch, sig: signWith(world.ids.A, headMessage(V, 5, ch)), spanBytes: 100 });
     world.devs.B.carrier.setOnline(false); await dev.rep.start(); await world.elapse(8_000, 1_000, true);
     await world.append('A', V, lineSet(5, 'xx'));
+    // WHY the ceiling is made tiny only after the setup, not when the world is built: the setup steps (create, append, the restarts) are ordinary steps, and on a busy machine they outlast a tiny ceiling and are refused as `store-call-blocked` before the test has begun (a full-suite run failed exactly so). Only the held step may meet the tiny ceiling.
+    await world.devs.A.rep.idle(); world.setStepLimit(100);
     const store = world.devs.A.store; const realRead = store.read.bind(store);
     // WHY a latch instead of a fixed 400 ms per read (a full verify run failed `writer-self-fork` 2 instead of 1 on a loaded machine that was going to sleep): with a timed read the move could finish before the test had sent the second
     // conflicting batch, which then (correctly) started a second move. Now the move cannot finish until the test has sent that batch and the batch has reached A, however long the machine takes; any real delay only holds it longer.
@@ -109,7 +111,7 @@ describe('F2: a long move keeps the chat\'s queue and refuses appends by name', 
     // the step ceiling (100 ms of real time) has fired on the held move, and the second batch has had time to arrive and queue behind it (the latch holds the move meanwhile, so waiting longer than needed is harmless)
     await vi.waitFor(() => expect(world.devs.A.rep.counters()['store-call-blocked'] ?? 0).toBeGreaterThanOrEqual(1), { timeout: 60_000, interval: 25 });
     await vi.waitFor(() => expect(world.hub.inflight).toBe(0), { timeout: 60_000, interval: 5 }); await new Promise((r) => setTimeout(r, 200));
-    release();
+    release(); world.setStepLimit(undefined); // (the held step has been given up; every later step gets the normal ceiling again)
     await world.elapse(200_000, 10_000, true); store.read = realRead; // (reads stay slow while the second batch waits behind the move)
     expect(refused).toBeGreaterThanOrEqual(1);
     // WHY the message: if a second move ever starts, the counters and the moves A recorded show which batch started it
@@ -735,7 +737,7 @@ describe('directed self-fork cases the random schedules reach only rarely', () =
   }, 600_000);
 
   it('a second rollback arriving while the first move is mid-way (killed, journal on disk) puts back the old profile: a clean new move, no splice', async () => {
-    w = await repWorld(['A', 'B'], { discoveryMs: 600_000, stepLimitMs: 100 }); const world = w; const V = wireId('r4-midway');
+    w = await repWorld(['A', 'B'], { discoveryMs: 600_000 }); const world = w; const V = wireId('r4-midway');
     await world.create('A', V); await world.settle();
     const bk = nodePath.join(world.dirs.A, '..', 'bk-r4-midway'); snap(world, 'A', bk);
     const { SignedHeads } = await import('../../src/main/mesh/replicator/signed-heads'); const { realFs } = await import('../../src/main/mesh/store/fsio');
@@ -745,12 +747,14 @@ describe('directed self-fork cases the random schedules reach only rarely', () =
     await new SignedHeads(realFs, nodePath.join(world.dirs.B, 'replicator')).add(V, { lines: 5, hash: hy, sig: signWith(world.ids.A, headMessage(V, 5, hy)), spanBytes: 100 });
     world.devs.B.carrier.setOnline(false); await dev.rep.start(); await world.elapse(8_000, 1_000, true);
     await world.append('A', V, lineSet(5, 'xx'));
+    // WHY the ceiling is made tiny only after the setup, not when the world is built: the setup steps (create, append, the restarts) are ordinary steps, and on a busy machine they outlast a tiny ceiling and are refused as `store-call-blocked` before the test has begun (a full-suite run failed exactly so). Only the held step may meet the tiny ceiling.
+    await world.devs.A.rep.idle(); world.setStepLimit(100);
     const store = world.devs.A.store; const realRead = store.read.bind(store);
     store.read = (async (...a: Parameters<typeof realRead>) => { await new Promise((r) => setTimeout(r, 300)); return realRead(...a); }) as typeof realRead;
     world.devs.B.carrier.setOnline(true);
     await vi.waitFor(async () => { await world.elapse(2_000, 1_000, true); expect(fs.existsSync(nodePath.join(world.dirs.A, 'replicator', 'selffork', V.toString('hex')))).toBe(true); }, { timeout: 60_000, interval: 25 });
     // killed mid-move: the note is on disk, the move unfinished
-    world.devs.A.rep.stop(); world.devs.A.link.stop(); store.read = realRead; await store.close().catch(() => undefined /* benign (test): the slow read in flight may still hold it */);
+    world.devs.A.rep.stop(); world.devs.A.link.stop(); store.read = realRead; world.setStepLimit(undefined); await store.close().catch(() => undefined /* benign (test): the slow read in flight may still hold it */);
     restore(world, 'A', bk); world.devs.B.carrier.setOnline(false);        // the second rollback, to the same backup, before the move resumed
     await world.restart('A'); await world.elapse(8_000, 1_000, true);
     expect((await world.append('A', V, lineSet(5, 'zz'))).result).toBe('saved');
