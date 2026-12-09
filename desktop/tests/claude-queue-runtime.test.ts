@@ -181,6 +181,24 @@ describe('instance-owned Claude queue runtime', () => {
   expect(await clearing).toMatchObject({status:'done'}); expect(activeWhenSent).toBe(false);
   await f.runtime.close();
  });
+ it('delivers a message sent while a /clear is held AFTER the clear, never ahead of it', async () => {
+  const f=await fixture(); const identity=await f.runtime.action('s',{kind:'identity'}); if(identity.status!=='identity')throw Error('identity');
+  let active=true; (f.bridge as any).turnActive=()=>active; const order:string[]=[];
+  f.bridge.executeQueueClear.mockImplementation(async()=>{order.push('clear');f.bridge.emit('state','s',{claudeSessionId:'new-conversation'});await f.runtime.identityChanged('s','clear','new-conversation');return {status:'accepted',requestId:'clear',claudeSessionId:'new-conversation'};});
+  f.noteSend.mockImplementation(()=>{order.push('send');});
+  await f.runtime.action('s',{kind:'stop'});
+  const listening=f.bridge.listenerCount('state');
+  const clearing=f.runtime.action('s',{kind:'clear'});
+  await vi.waitFor(()=>expect(f.bridge.listenerCount('state')).toBe(listening+1));
+  const sending=f.runtime.action('s',{kind:'enqueue',queueId:identity.identity.queueId,payload:{sendEpoch:identity.identity.sendEpoch,sendId:'pear',originalText:'pear',attachments:[],displayContent:'pear'}});
+  // The message is not accepted while the clear is pending (it cannot jump ahead into the old conversation).
+  for(let i=0;i<5;i++)await f.runtime.action('s',{kind:'identity'});
+  expect(order).toEqual([]);
+  active=false; f.bridge.emit('state','s',{claudeSessionId:'conversation',turnId:null});
+  expect(await clearing).toMatchObject({status:'done'}); expect(await sending).toMatchObject({status:'queued'});
+  expect(order).toEqual(['clear','send']);
+  await f.runtime.close();
+ });
  it('does not hold a Clear sent mid-reply when no Stop came first', async () => {
   const f=await fixture(); (f.bridge as any).turnActive=()=>true;
   expect(await f.runtime.action('s',{kind:'clear'})).toMatchObject({status:'done'}); expect(f.bridge.executeQueueClear).toHaveBeenCalledTimes(1);
