@@ -119,6 +119,10 @@ jobs:
         run: npm run typecheck
       - name: Dead-code check (knip)
         run: npm run knip
+      # WHY (hygiene audit 2026-12-09): comments and docs that point at files that no longer
+      # exist. Linux only: a dead pointer is the same on every OS.
+      - name: Stale notes check
+        run: npm run hygiene
       - name: Lint (oxlint)
         run: npm run lint
       - name: Design lint (oxlint, ratchet)

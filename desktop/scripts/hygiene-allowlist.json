@@ -1,0 +1,37 @@
+{
+  "_about": "Deliberate exceptions to scripts/hygiene-check.mjs. Every entry needs a token and a reason; an entry with no reason is itself a failure. Keep it short: a real dead address gets fixed, not listed here.",
+  "refs": [
+    { "token": "src/a.ts", "reason": "made-up example path in a comment explaining how paths are matched" },
+    { "token": "./src/a.ts", "reason": "made-up example path (relative form) in a comment" },
+    { "token": "desktop/src/x.ts", "reason": "made-up example path in the file-path matcher's comments" },
+    { "token": "youcoded/desktop/src/x.ts", "reason": "made-up example path in the file-path matcher's comments" },
+    { "token": "scripts/x.mjs", "reason": "made-up example command target in the bash-grant comments" },
+    { "token": "x.mjs", "reason": "made-up example file name in a glob comment" },
+    { "token": "foo.ts", "reason": "made-up example file name" },
+    { "token": "file.ts", "reason": "made-up example file name" },
+    { "token": "b.ts", "reason": "made-up example file name" },
+    { "token": "b.kt", "reason": "made-up example file name in the glob tool's comments" },
+    { "token": "a/b/c.ts", "reason": "made-up example path" },
+    { "token": "a/b.min.js", "reason": "made-up example of a minified file the detector must ignore" },
+    { "token": "docs.old/file.md", "reason": "made-up example path" },
+    { "token": "build.py", "reason": "made-up example script name" },
+    { "token": "notes/pristine.md", "reason": "path inside the harness-eval fixture workspace, not a repo file" },
+    { "token": "notes/tacos.md", "reason": "made-up example of a user's file" },
+    { "token": "docs/notes.md", "reason": "made-up example of a user's file" },
+    { "token": "docs/x.md", "reason": "made-up example of a user's file" },
+    { "token": "docs/live.md", "reason": "made-up example of a user's file" },
+    { "token": "proj/notes.md", "reason": "made-up example of a user's file" },
+    { "token": "proj/proj/notes.md", "reason": "made-up example of a user's file" },
+    { "token": "Projects/cookinonlowheat/recipe.md", "reason": "example of a user's file in a path-resolution comment" },
+    { "token": "../../../linked/file.md", "reason": "made-up example of a symlinked user file" }
+  ],
+  "links": [
+    { "token": "src/a.ts", "reason": "made-up example path in native-runtime.md" },
+    { "token": "src/deep/nested.ts", "reason": "made-up example path in native-runtime.md" },
+    { "token": "docs/audits/YYYY-MM-DD.md", "reason": "a filename pattern, not a file" },
+    { "token": "docs/plans/", "file": "CLAUDE.md", "reason": "named on purpose as a folder that must NOT exist in this repo (lifecycle docs live in the workspace)" },
+    { "token": "docs/specs/", "file": "CLAUDE.md", "reason": "named on purpose as a folder that must NOT exist in this repo (lifecycle docs live in the workspace)" },
+    { "token": "memory/MEMORY.md", "reason": "a file Claude Code creates on the user's machine, not in the repo" }
+  ],
+  "hooks": []
+}
