@@ -212,8 +212,16 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
     if (!openGame) {
       const g = GAMES.find((x) => x.id === state.challengeGame);
       setOpenGame(g ?? GAMES.find((x) => x.id === 'connect-four') ?? null);
+    } else if (openGame.kind === 'versus' && state.screen === 'lobby') {
+      // WHY: a challenge for the OTHER versus game, arriving while one game's
+      // lobby is open, used to show its Accept button in the wrong lobby and
+      // Accept joined the wrong game's room. Move to the lobby of the game it is
+      // for. Only from an idle lobby (never mid-setup or mid-match), and only
+      // here behind the once-per-challenge guard, so Back still reaches the picker.
+      const g = GAMES.find((x) => x.id === state.challengeGame);
+      if (g && g.kind === 'versus' && g.id !== openGame.id) setOpenGame(g);
     }
-  }, [state.challengeFrom, state.challengeGame, openGame]);
+  }, [state.challengeFrom, state.challengeGame, state.screen, openGame]);
 
   const inPlay = state.screen === 'playing' || state.screen === 'game-over';
 
