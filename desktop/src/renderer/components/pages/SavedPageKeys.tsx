@@ -17,7 +17,9 @@ export function SavedPageKeys() {
   const [confirming, setConfirming] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
-    void bridge()?.savedKeys?.().then((k) => { if (live) setKeys(k); });
+    // WHY the catch: an older or disconnected computer rejects this call; the
+    // section just stays hidden, as it already does for "nothing saved".
+    void bridge()?.savedKeys?.().then((k) => { if (live) setKeys(k); }).catch(() => { /* benign: section stays hidden */ });
     return () => { live = false; };
   }, []);
   // Nothing saved (or a host without page connections): the section stays away
@@ -30,9 +32,14 @@ export function SavedPageKeys() {
   // would take the wrong one.
   const rowId = (k: SavedPageKey) => `${k.service}|${k.address}`;
   const remove = async (k: SavedPageKey) => {
-    const next = await bridge()?.deleteSavedKey?.(k.service, k.address);
-    if (next) setKeys(next);
-    setConfirming(null);
+    // WHY try/finally: if the delete fails (connection drop), still close the
+    // confirmation and leave the list as it was instead of leaving it stuck open.
+    try {
+      const next = await bridge()?.deleteSavedKey?.(k.service, k.address);
+      if (next) setKeys(next);
+    } catch { /* benign: list stays as it was */ } finally {
+      setConfirming(null);
+    }
   };
 
   return (
