@@ -193,6 +193,35 @@ describe('createUpdateInstaller download engine', () => {
     expect(r1.filePath).toBe(r2.filePath);
   });
 
+  it('fails a download that goes silent mid-way instead of hanging forever', async () => {
+    const url = 'https://github.com/itsdestin/youcoded/releases/download/v1/YouCoded.exe';
+    // One chunk, then silence: no 'end', no 'error' (a half-open connection).
+    const stalledGet = ((_url: string, cb: (res: any) => void) => {
+      const req = new EventEmitter() as any;
+      req.destroy = vi.fn();
+      setImmediate(() => {
+        const res = new EventEmitter() as any;
+        res.statusCode = 200;
+        res.headers = { 'content-length': '1000' };
+        res.resume = () => {};
+        cb(res);
+        setImmediate(() => res.emit('data', Buffer.alloc(100)));
+      });
+      return req;
+    }) as any;
+    const installer = createUpdateInstaller({
+      cacheDir: tmpDir,
+      httpsGet: stalledGet,
+      platform: 'win32',
+      onProgress: () => {},
+      stallTimeoutMs: 50,
+    });
+    await expect(installer.startDownload(url)).rejects.toMatchObject({ code: 'network-failed' });
+    // The slot is freed so a later download can start.
+    expect(installer.getActiveJobId()).toBeNull();
+    expect(fs.existsSync(path.join(tmpDir, 'YouCoded.exe.partial'))).toBe(false);
+  });
+
   it('cancelDownload removes the .partial file and rejects the in-flight promise', async () => {
     const url = 'https://github.com/itsdestin/youcoded/releases/download/v1/YouCoded.exe';
     // Never resolves — emits one chunk of data then stalls; cancelled before 'end'.
