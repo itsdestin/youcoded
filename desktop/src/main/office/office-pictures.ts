@@ -191,6 +191,10 @@ export async function downloadToMedia(
     return refuse('download-to-media', ctl.signal.aborted ? 'timed out' : 'request failed');
   } finally {
     clearTimeout(timer);
+    // WHY: a refused answer (bad status, not a picture, too big) returns without reading its
+    // body, and with the timer stopped nothing would ever end that request, so the server's
+    // bytes kept piling up in memory. Aborting here stops it. After a finished download it does nothing.
+    ctl.abort();
   }
 }
 
