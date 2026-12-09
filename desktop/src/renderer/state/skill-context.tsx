@@ -92,12 +92,17 @@ export function SkillProvider({ children }: { children: ReactNode }) {
       const toSeed = curated.filter(id => !seeded.includes(id));
       if (toSeed.length > 0) {
         const favSet = new Set(currentFavs);
+        // WHY: only ids that really ended up favorited count as seeded. A one-off write
+        // failure used to mark the id seeded anyway, so it was never retried.
+        const done: string[] = [];
         for (const id of toSeed) {
           if (!favSet.has(id)) {
-            try { await window.claude.skills.setFavorite(id, true); favSet.add(id); } catch {}
+            try { await window.claude.skills.setFavorite(id, true); favSet.add(id); done.push(id); } catch { /* benign: id stays unseeded, so the next load retries it */ }
+          } else {
+            done.push(id);
           }
         }
-        localStorage.setItem(SEEDED_KEY, JSON.stringify([...new Set([...seeded, ...toSeed])]));
+        localStorage.setItem(SEEDED_KEY, JSON.stringify([...new Set([...seeded, ...done])]));
         setFavorites(Array.from(favSet));
       } else {
         setFavorites(currentFavs);

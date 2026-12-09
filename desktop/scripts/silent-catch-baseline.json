@@ -1668,7 +1668,7 @@
     "useDropEndedSessionsOnReconnect": 1
   },
   "renderer/state/skill-context.tsx": {
-    "SkillProvider": 3
+    "SkillProvider": 2
   },
   "renderer/state/switch-marks.ts": {
     "emit": 1
