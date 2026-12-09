@@ -190,7 +190,7 @@ function NeedsRows() {
 }
 
 const WHAT_IT_DOES = (
-  <div className="space-y-2">
+  <div className="flex-1 flex flex-col justify-between gap-2">
     <p className="text-sm text-fg-2">Track bills and spending in one calm page. It shows what is due this week, what you spent, and what is left. Add a bill by typing it in or dropping in a photo, and it can remind you each morning before anything is due.</p>
     <ForkedFrom />
   </div>
@@ -283,7 +283,7 @@ export function ListingDetailsR2({ variant, open, onClose, screen }: { variant: 
         </div>) };
     sections = [does, inside, can(true), needs(true), changed(true)];
   }
-  return <DetailPage title={variant === 'c3' ? 'Plugin details' : 'Page details'} screen={screen} onClose={onClose} identity={listingIdentity(variant === 'c3')} sections={sections} />;
+  return <DetailPage title={variant === 'c3' ? 'Plugin details' : 'Page details'} screen={screen} onClose={onClose} identity={listingIdentity(variant === 'c3')} sections={sections} balanceColumns />;
 }
 
 // ── D. Add a page ───────────────────────────────────────────────────────────
