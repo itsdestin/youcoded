@@ -953,8 +953,7 @@
     "detectTailscale": 4
   },
   "main/remote-devices.ts": {
-    "load": 1,
-    "save": 1
+    "load": 1
   },
   "main/remote-download.ts": {
     "openedPathOf": 1,
