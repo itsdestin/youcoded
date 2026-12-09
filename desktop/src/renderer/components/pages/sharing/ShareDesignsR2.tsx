@@ -12,7 +12,7 @@ import {
 } from '../../ui';
 import { Scrim } from '../../overlays/Overlay';
 import { RadioGroup } from '../../ui/Radio';
-import { DetailPage, DetailIdentity, DetailActions } from '../../marketplace/DetailPage';
+import { DetailPage, DetailActions } from '../../marketplace/DetailPage';
 import { Chip } from '../../ui';
 import { CapabilityIcon } from '../../marketplace/type-icons';
 import { useNarrowViewport } from '../../../hooks/use-narrow-viewport';
@@ -206,15 +206,40 @@ function WhatChanged() {
   );
 }
 
-/** The top card both designs share: name, one "Not reviewed", the risk in one line, one big Install, a quieter Create your own. */
+/** The top card both designs share, drawn compact (Destin, round 3: the old card was ~310px with its right half and the
+ *  band beside the buttons empty — "dead space"). One header block: icon, name with the chips on the SAME line, the
+ *  description and "Runs a program" right under, and the buttons at the top right centred on the header. On a phone the
+ *  chips wrap under the name and the buttons stack full width below.
+ *  WHY a local card instead of DetailIdentity: its layouts all give the buttons a row of their own or push chips under the
+ *  name; changing it would change the real marketplace pages. */
 function listingIdentity(plugin = false) {
+  return <CompactListingCard plugin={plugin} />;
+}
+
+function CompactListingCard({ plugin }: { plugin: boolean }) {
+  const phone = useNarrowViewport();
+  const name = <div className="text-lg font-semibold text-fg leading-tight min-w-0 break-words">{plugin ? 'Money plan' : SHARE_SAMPLE.name}</div>;
+  const chips = plugin ? <><Chip>Plugin</Chip><NotReviewedChip /><CountChip n={SHARE_SAMPLE.installs} word="install" /></> : <ListingChips />;
+  const buttons = (
+    <DetailActions>{!plugin && <Button variant="secondary" size="lg">Create your own</Button>}<Button size="lg">Install</Button></DetailActions>
+  );
   return (
-    <DetailIdentity icon={<PageTile />} name={plugin ? 'Money plan' : SHARE_SAMPLE.name}
-      chips={plugin ? <><Chip>Plugin</Chip><NotReviewedChip /><CountChip n={SHARE_SAMPLE.installs} word="install" /></> : <ListingChips />}
-      description={SHARE_SAMPLE.description}
-      actions={<DetailActions>{!plugin && <Button variant="secondary" size="lg">Create your own</Button>}<Button size="lg">Install</Button></DetailActions>}>
-      <div className="flex items-center gap-2 text-xs text-fg-2">{icon('shell')}Runs a program</div>
-    </DetailIdentity>
+    <div className={`${CARD_LEVEL_1} p-4 flex flex-col gap-3`} data-detail-identity>
+      <div className="flex items-center gap-3">
+        <PageTile />
+        <div className="min-w-0 flex-1 flex flex-col gap-1">
+          {phone ? (
+            <>{name}<div className="flex flex-wrap items-center gap-2">{chips}</div></>
+          ) : (
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">{name}{chips}</div>
+          )}
+          <p className="text-sm text-fg-2">{SHARE_SAMPLE.description}</p>
+          <div className="flex items-center gap-2 text-xs text-fg-2">{icon('shell')}Runs a program</div>
+        </div>
+        {!phone && <div className="shrink-0">{buttons}</div>}
+      </div>
+      {phone && buttons}
+    </div>
   );
 }
 
@@ -268,7 +293,7 @@ const glyph = (d: string) => (
 const ADD_ENTRIES = [
   { id: 'create', title: 'Create a page', line: 'Describe it and the assistant builds it', d: 'M12 5v14M5 12h14' },
   { id: 'browse', title: 'Browse the marketplace', line: 'Pages other people made', d: 'M4 9l1-5h14l1 5M4 9v10h16V9M4 9h16' },
-  { id: 'private', title: 'Add a private page', line: 'From a link or a file someone sent', d: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1' },
+  { id: 'private', title: 'Import a shared page', line: 'From a link or a file someone sent', d: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1' },
 ];
 
 export type AddStep = 'menu' | 'paste' | 'confirm';
@@ -306,7 +331,7 @@ export function AddButtonMenu({ open: startOpen, onPrivate }: { open: boolean; o
 /** The one box for a pasted link or a dropped file, with Open a file… below it. */
 export function AddPaste({ onClose, onContinue, screen }: { onClose: () => void; onContinue?: () => void; screen: string }) {
   return (
-    <Dialog open onClose={onClose} size="panel" screen={screen} title="Add a private page"
+    <Dialog open onClose={onClose} size="panel" screen={screen} title="Import a shared page"
       footer={<div className="flex flex-col gap-2 [&>*]:w-full"><Button onClick={onContinue}>Continue</Button><Button variant="secondary">Open a file…</Button><Button variant="secondary" onClick={onClose}>Cancel</Button></div>}>
       <div className="flex flex-col gap-2">
         <div className="rounded-lg border-2 border-dashed border-edge p-4 flex flex-col gap-3 items-stretch" data-share-dropbox>

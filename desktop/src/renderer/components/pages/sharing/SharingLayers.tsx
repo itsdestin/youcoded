@@ -57,6 +57,21 @@ export function SharingAddButton({ fallback, onMake }: { fallback: React.ReactNo
   return s.state === 'd2' ? <AddButtonMenu open={false} /> : <Button variant="primary" size="sm" onClick={onMake} className="shrink-0">Add a page</Button>;
 }
 
+/** Round 3: the side list's own button. In an r2 design it reads "Add a page" and opens the same popup as the Manage pages
+ *  button (Destin: both buttons must say and do the same thing); otherwise the caller's real "Create a page" button.
+ *  WHY a hook with the real button passed in: the workbench switch is the only thing that changes it, so the real app is untouched. */
+export function SharingRailAddButton({ fallback, glyph }: { fallback: React.ReactNode; glyph: React.ReactNode }) {
+  const s = workbenchPagesSharing();
+  const [open, setOpen] = useState(false);
+  if (!s || !s.design.startsWith('r2-')) return <>{fallback}</>;
+  return (
+    <>
+      <Button variant="primary" onClick={() => setOpen(true)} className="w-full justify-center rounded-full">{glyph}Add a page</Button>
+      {open && <AddPopupD1 step="menu" onClose={() => setOpen(false)} screen={LIBRARY_SCREEN} />}
+    </>
+  );
+}
+
 /** Update, round 2: the dot on the page's row in the side list. */
 export function SharingRailDot({ pageId }: { pageId: string }) {
   const s = workbenchPagesSharing();
