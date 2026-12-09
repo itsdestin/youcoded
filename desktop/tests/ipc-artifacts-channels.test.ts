@@ -246,6 +246,23 @@ describe('watch / unwatch', () => {
     expect(once).toHaveBeenCalledTimes(2);
   });
 
+  it('handler: a page reload or renderer crash releases the old page\'s watch counts (same window id)', async () => {
+    const h = chan(IPC.ARTIFACTS_WATCH_PROJECT).handler;
+    const on = vi.fn();
+    const sender = { id: 9202, once: vi.fn(), on };
+    await h({ projectRoot: '/p' }, desktopCtx({ sender }));
+    const handlers = Object.fromEntries(on.mock.calls.map(([ev, fn]) => [ev, fn]));
+    // Embedded frame or same-page hash change: keep the counts.
+    handlers['did-start-navigation']({ isMainFrame: false, isSameDocument: false });
+    handlers['did-start-navigation']({ isMainFrame: true, isSameDocument: true });
+    expect(m.dropSubscriber).not.toHaveBeenCalled();
+    handlers['did-start-navigation']({ isMainFrame: true, isSameDocument: false });
+    expect(m.dropSubscriber).toHaveBeenCalledWith(9202);
+    m.dropSubscriber.mockClear();
+    handlers['render-process-gone']();
+    expect(m.dropSubscriber).toHaveBeenCalledWith(9202);
+  });
+
   it('unwatch: a phone with no watcher yet is a no-op ok; with one it unwatches and forgets the root', async () => {
     const h = chan(IPC.ARTIFACTS_UNWATCH_PROJECT).handler;
     const watchedRoots = new Set(['/p']);
