@@ -108,6 +108,23 @@ describe('desktop width', () => {
     document.body.removeEventListener('click', behind);
   });
 
+  it('a press outside that makes no click (right-click) does not eat the next real click', async () => {
+    render(<ResumeBrowser open onClose={() => {}} onResume={() => {}} />);
+    await screen.findByText('Alpha');
+    fireEvent.click(chip('Tags'));
+    await screen.findAllByRole('option');
+    const behind = vi.fn();
+    document.body.addEventListener('click', behind);
+    fireEvent.mouseDown(document.body, { button: 2 });
+    fireEvent.contextMenu(document.body);
+    fireEvent.mouseUp(document.body, { button: 2 });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
+    fireEvent.click(document.body);
+    expect(behind).toHaveBeenCalledTimes(1);
+    document.body.removeEventListener('click', behind);
+  });
+
   it('one pick names the chip; two show a count', async () => {
     render(<ResumeBrowser open onClose={() => {}} onResume={() => {}} />);
     await screen.findByText('Alpha');

@@ -783,6 +783,26 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     document.addEventListener('click', swallow, true);
     return () => document.removeEventListener('click', swallow, true);
   }, []);
+  // WHY: a press that closes a menu may never produce a click (right-click,
+  // drag off and release, scroll-bar press, touch scroll). Without a reset the
+  // flag stayed armed and ate the user's next real click. A click, when there
+  // is one, arrives right after the release, so the flag is cleared just after
+  // mouseup or contextmenu; a timer covers touch presses that never release as
+  // a mouse.
+  const armSwallow = () => {
+    swallowNextClick.current = true;
+    const disarm = () => {
+      document.removeEventListener('mouseup', onUp, true);
+      document.removeEventListener('contextmenu', disarmNow, true);
+      clearTimeout(timer);
+      swallowNextClick.current = false;
+    };
+    const disarmNow = () => disarm();
+    const onUp = () => { setTimeout(disarm, 0); };
+    const timer = setTimeout(disarm, 1000);
+    document.addEventListener('mouseup', onUp, true);
+    document.addEventListener('contextmenu', disarmNow, true);
+  };
   useEffect(() => {
     if (!openPill) return;
     const handler = (e: Event) => {
@@ -791,7 +811,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       if (projectsDropdownRef.current?.contains(target)) return;
       if (tagsDropdownRef.current?.contains(target)) return;
       // Inside the phone panel the panel itself stays; the click is still spent.
-      swallowNextClick.current = true;
+      armSwallow();
       setOpenPill(null);
     };
     document.addEventListener('mousedown', handler);
@@ -811,7 +831,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       if (filtersPopoverRef.current?.contains(target)) return;
       if (projectsDropdownRef.current?.contains(target)) return;
       if (tagsDropdownRef.current?.contains(target)) return;
-      swallowNextClick.current = true;
+      armSwallow();
       setFiltersOpen(false);
       setOpenPill(null);
     };
