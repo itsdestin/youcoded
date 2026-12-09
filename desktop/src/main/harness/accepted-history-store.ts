@@ -808,9 +808,17 @@ export class AcceptedHistoryStore {
     await fs.promises.mkdir(this.dir, { recursive: true, mode: DIRECTORY_MODE });
     await fs.promises.chmod(this.dir, DIRECTORY_MODE);
     const temp = `${file}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
-    await fs.promises.writeFile(temp, text, { encoding: 'utf8', mode: FILE_MODE });
-    await this.hooks.beforeRename?.();
-    await fs.promises.rename(temp, file);
+    // WHY: if the write or rename fails (disk full, file locked by antivirus), the
+    // temp copy used to stay behind forever (up to 16 MiB each turn). Delete it on
+    // failure, then still report the original error to the caller.
+    try {
+      await fs.promises.writeFile(temp, text, { encoding: 'utf8', mode: FILE_MODE });
+      await this.hooks.beforeRename?.();
+      await fs.promises.rename(temp, file);
+    } catch (err) {
+      await fs.promises.rm(temp, { force: true }).catch(() => undefined);
+      throw err;
+    }
     await fs.promises.chmod(file, FILE_MODE);
   }
 }
