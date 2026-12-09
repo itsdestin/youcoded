@@ -353,7 +353,17 @@ async function handleNewRequest(entry: Entry, absPath: string): Promise<void> {
       await fs.unlink(claimedPath).catch(() => { /* already gone */ });
       return;
     }
-    const resultPath = path.join(entry.pendingDir, `${req.id}.result.json`);
+    // WHY: the body is untrusted. `null` or a non-string id would throw out of
+    // this async function (unhandled rejection), and an id like "../../x"
+    // would make the refusal/result get written outside .pending. The real
+    // sender always uses its own request id as the file name, so an id that
+    // differs from the file name is not a genuine request: drop it quietly,
+    // same as malformed JSON.
+    if (!req || typeof req !== 'object' || typeof req.id !== 'string' || req.id !== id) {
+      await fs.unlink(claimedPath).catch(() => { /* already gone */ });
+      return;
+    }
+    const resultPath = path.join(entry.pendingDir, `${id}.result.json`);
     let result: PendingMutationResult;
     const owner = tokenOwner(entry, req);
     if (owner === null) {
