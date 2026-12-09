@@ -121,15 +121,18 @@ export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpen
   useScrollFade(favBoxRef);
   const userScrolledFavs = useRef(false);
 
-  // The strip at the box's bottom that Browse / Build sit in, MEASURED. WHY (2026-12-09,
-  // "in themes like Golden Sunbreak the cards can be seen behind Browse marketplace —
-  // they're supposed to begin fading above the buttons"): it used to be a fixed 40px
-  // (8px padding + a 32px button), but the buttons are 34px (their 1px border) and grow
-  // with the theme's font, so the cards' fade ran on behind the see-through Browse button.
-  // Measured, the fade always ends at the strip's top — 8px above the buttons, the same
-  // gap as between cards — whatever the font. 50 = today's 8 + 34 + 8, for the first frame.
+  // The strip at the box's bottom that Browse / Build sit in, MEASURED. WHY (2026-12-09):
+  // on a phone the button text wraps to two lines, the buttons grow, and the fixed 40px
+  // reserve left the cards' fade running on behind the see-through Browse button ("the
+  // issue is primarily on mobile when the text wraps to two lines"). The desktop look is
+  // kept exactly as approved (Destin: "the before was better"): with one-line buttons the
+  // strip is 50px and the reserve 40px / the bottom padding 48px, as before; when the
+  // buttons grow, both grow by the same amount. 50 = the one-line strip, for the first frame.
+  const ONE_LINE_STRIP = 50;
   const buttonRowRef = useRef<HTMLDivElement>(null);
-  const [buttonZone, setButtonZone] = useState(50);
+  const [buttonZone, setButtonZone] = useState(ONE_LINE_STRIP);
+  // How much taller the buttons are than one line of text (0 on desktop).
+  const grow = Math.max(0, buttonZone - ONE_LINE_STRIP);
   useLayoutEffect(() => {
     const row = buttonRowRef.current;
     if (!row) return;
@@ -148,9 +151,9 @@ export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpen
     const card = box?.querySelector<HTMLElement>('[data-active-theme]');
     if (!box || !card || userScrolledFavs.current) return;
     const top = card.offsetTop; // the box is `relative`, so this is measured from its top
-    // A card under the buttons' strip is not "in view".
-    if (top + card.offsetHeight > box.scrollTop + box.clientHeight - buttonZone) box.scrollTop = top - 8;
-  }, [gridThemes, buttonZone]);
+    // 48 (+ any growth) = the button zone at the box's bottom: a card under the buttons is not "in view".
+    if (top + card.offsetHeight > box.scrollTop + box.clientHeight - (48 + grow)) box.scrollTop = top - 8;
+  }, [gridThemes, grow]);
   const markFavsTouched = () => { userScrolledFavs.current = true; };
 
   if (showInfo) {
@@ -180,9 +183,10 @@ export default function ThemeScreen({ onClose, onSendInput, onRunCommand, onOpen
             ref={favBoxRef}
             onWheel={markFavsTouched} onPointerDown={markFavsTouched} onTouchStart={markFavsTouched}
             className="scroll-mask overflow-y-auto scrollbar-none max-h-64 overscroll-contain p-2"
-            // The fade ends at the strip's top, and the last card stops there too: 8px above
-            // the buttons, the same gap as between cards (review-4 AR4-1). See buttonZone.
-            style={{ ['--scroll-mask-under' as string]: `${buttonZone}px`, paddingBottom: buttonZone }}
+            // 40 = the buttons' top edge (8px padding + a 32px button); 48 leaves the last card
+            // 8px above them — the same gap as between cards (review-4 AR4-1). Both grow with
+            // the buttons when their text wraps (see buttonZone).
+            style={{ ['--scroll-mask-under' as string]: `${40 + grow}px`, paddingBottom: 48 + grow }}
             aria-label="Favorited themes"
           >
           <div className="grid grid-cols-2 gap-2" data-guide-anchor="theme-grid">
