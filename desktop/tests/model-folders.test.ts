@@ -84,7 +84,9 @@ describe('scanning an added folder', () => {
 
   it('a leftover EMPTY mount point (under a mount folder, same device as its parent) is not "connected"; elsewhere an empty folder is just 0 models', async () => {
     const mounts = path.join(root, 'media'); fs.mkdirSync(path.join(mounts, 'USB'), { recursive: true });
-    const asMountFolder = new RegExp(`^${mounts.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
+    // WHY forward slashes (Windows CI, 2026-12-09): the app compares the folder with its slashes turned forward, so a
+    // pattern built from a Windows path (back-slashes) never matched and the folder read as connected.
+    const asMountFolder = new RegExp(`^${mounts.replace(/\\/g, '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
     await expect(scanModelFolder(path.join(mounts, 'USB'), SCAN_LIMITS, asMountFolder)).rejects.toThrow(/empty mount point/);
     put('media/USB/Real-Q4_K_M.gguf');           // a drive with something on it is connected
     expect((await scanModelFolder(path.join(mounts, 'USB'), SCAN_LIMITS, asMountFolder)).models).toHaveLength(1);
@@ -159,7 +161,9 @@ describe('an unchanged folder is not read again (round 2, a/b)', () => {
 });
 
 describe('a scan that cannot read part of a folder says so (F2)', () => {
-  it('an unreadable sub-folder marks the scan unreliable instead of quietly shrinking', async () => {
+  // WHY not on Windows (Windows CI, 2026-12-09): chmod cannot lock a folder there, so the folder stays readable and
+  // there is nothing unreadable to report.
+  it.skipIf(process.platform === 'win32')('an unreadable sub-folder marks the scan unreliable instead of quietly shrinking', async () => {
     put('ok/Fine-Q4_K_M.gguf'); put('locked/Hidden-Q4_K_M.gguf');
     fs.chmodSync(path.join(root, 'locked'), 0o000);
     try {

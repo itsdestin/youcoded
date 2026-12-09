@@ -39,7 +39,9 @@ function startupRequires(file: string): string[] {
     fileName: file.endsWith('.tsx') ? 'virtual.tsx' : 'virtual.ts', // a virtual name: the real path makes tsc try to write over the source
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
-  const sf = ts.createSourceFile(file, js, ts.ScriptTarget.ES2022, true);
+  // WHY forward slashes (Windows CI, 2026-12-09): TypeScript stops with "Debug Failure. Expected D:/… === D:\\…" when a
+  // .json file's name reaches it with Windows back-slashes; the name is only a label here.
+  const sf = ts.createSourceFile(file.replace(/\\/g, '/'), js, ts.ScriptTarget.ES2022, true);
   const out: string[] = [];
   const visit = (n: ts.Node) => {
     if (ts.isFunctionLike(n) || ts.isClassLike(n)) return;
