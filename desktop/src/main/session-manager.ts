@@ -208,7 +208,7 @@ const EXIT_SETTLE_MS = 500;
 /** The events the app's relay listens to (same list as scripts/install-hooks.js FIRE_AND_FORGET_EVENTS; a test pins that they match). PermissionRequest is left out: a chat with no tools never asks. */
 export const TALK_ONLY_RELAY_EVENTS = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Stop', 'UserPromptSubmit', 'SessionStart', 'SessionEnd', 'Notification', 'SubagentStart', 'SubagentStop'] as const;
 /** Write (or refresh) the settings file holding ONLY the app's relay hooks, for a talk-only start. Null (logged) when the relay script is not installed. */
-export function talkOnlySettingsFile(): string | null {
+function talkOnlySettingsFile(): string | null {
   const relay = path.join(os.homedir(), '.claude', 'youcoded-hooks', 'relay.js');
   if (!fs.existsSync(relay)) { log('WARN', 'SessionManager', 'talk-only chat starts without the app\'s hook relay (not installed)', {}); return null; }
   const command = `node ${JSON.stringify(relay)}`;
