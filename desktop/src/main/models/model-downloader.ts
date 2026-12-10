@@ -18,12 +18,12 @@
 //     download-manifest.ts for why a finished model still needs it.
 import * as fs from 'fs';
 import * as path from 'path';
-import * as crypto from 'crypto';
 import { ulid } from 'ulid';
 import { hfResolveUrl } from './hf-client';
 import { writeManifestAsync, readManifestAsync, markManifestCompleteAsync, isManifestComplete, downloadDirFor } from './download-manifest';
 import type { DownloadProgress, QuantOption } from '../../shared/model-manager-types';
 import type { OpenWrite } from '../download-stream';
+import { sha256Hex } from '../file-digest';
 
 const PROGRESS_INTERVAL_MS = 250;
 
@@ -188,7 +188,7 @@ export class ModelDownloader {
         const expected = quant.sha256ByFile[filePath];
         if (expected) {
           emit(received, 'verifying');
-          const actual = await sha256File(partialPath);
+          const actual = await sha256Hex(partialPath);
           if (actual !== expected) {
             await fs.promises.rm(partialPath, { force: true });
             throw new Error(`${fileName} failed its integrity check — the download was corrupted. Please try again.`);
@@ -226,7 +226,7 @@ export class ModelDownloader {
           );
           if (vision.sha256) {
             emit(received, 'verifying');
-            const actual = await sha256File(partialPath);
+            const actual = await sha256Hex(partialPath);
             if (actual !== vision.sha256) {
               await fs.promises.rm(partialPath, { force: true });
               throw new Error(`${fileName} failed its integrity check — the download was corrupted. Please try again.`);
@@ -343,12 +343,3 @@ function refuseCollision(firstFile: string, existing: 'flat' | 'folder'): string
     + `If its row offers "Add vision", that adds the vision file on its own and keeps the model you have.`;
 }
 
-function sha256File(file: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    fs.createReadStream(file)
-      .on('data', (c) => hash.update(c))
-      .on('error', reject)
-      .on('end', () => resolve(hash.digest('hex')));
-  });
-}

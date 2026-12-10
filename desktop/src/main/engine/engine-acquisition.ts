@@ -5,13 +5,13 @@
 // written INSIDE it last, and only then is it renamed into place.
 import * as fs from 'fs';
 import * as path from 'path';
-import * as crypto from 'crypto';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import type { EngineAsset } from './engine-pin';
 import { ENGINE_VERSION, assetUrl } from './engine-pin';
 import type { EngineBackend, EngineInstallProgress } from '../../shared/engine-types';
 import type { OpenWrite } from '../download-stream';
+import { sha256Hex } from '../file-digest';
 
 const execFileAsync = promisify(execFile);
 // Progress events throttled so a fast download doesn't flood IPC.
@@ -373,7 +373,7 @@ export class EngineAcquisition {
       });
 
       onProgress({ kind: 'verify' });
-      const hash = await sha256File(archivePath);
+      const hash = await sha256Hex(archivePath);
       if (hash !== asset.sha256) {
         fs.rmSync(archivePath, { force: true });
         throw new Error('The downloaded engine failed its integrity check — please try installing again.');
@@ -391,7 +391,7 @@ export class EngineAcquisition {
           { offsetBytes: already, plannedTotal: planned.totalBytes, expectedBytes: planned.parts[1].bytes },
         );
         onProgress({ kind: 'verify' });
-        const runtimeHash = await sha256File(runtimePath);
+        const runtimeHash = await sha256Hex(runtimePath);
         if (runtimeHash !== asset.runtime.sha256) {
           // ONLY the corrupt one goes. The engine archive beside it passed its
           // own checksum moments ago, and now that download() skips a file that
@@ -722,13 +722,3 @@ async function listDevices(
   };
 }
 
-/** Streaming SHA-256 — engine archives are tens of MB; never buffer whole. */
-function sha256File(file: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash('sha256');
-    fs.createReadStream(file)
-      .on('data', (chunk) => hash.update(chunk))
-      .on('error', reject)
-      .on('end', () => resolve(hash.digest('hex')));
-  });
-}

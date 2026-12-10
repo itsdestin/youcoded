@@ -43,11 +43,11 @@
 //     512-byte headers — see `untarGz` at the bottom of this file.
 import * as fs from 'fs';
 import * as path from 'path';
-import * as crypto from 'crypto';
 import * as zlib from 'zlib';
 import * as electron from 'electron';
 import type { DigestPin, VoiceArchive } from './voice-pin';
 import type { OpenWrite } from '../download-stream';
+import { fileDigest } from '../file-digest';
 import {
   SHERPA_VERSION, VOICE_MODEL_FILES, VOICE_MODEL_BYTES, VOICE_MODEL_ID,
   MODEL_REQUIRED_REL_PATHS, VOICE_WRAPPERS, MODEL_DIR_NAME,
@@ -383,17 +383,6 @@ export class VoiceAssets {
 // ---------------------------------------------------------------------------
 // Verification
 // ---------------------------------------------------------------------------
-
-/** Streaming digest — these archives are up to 487 MB; never buffer whole. */
-function fileDigest(file: string, pin: DigestPin): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const hash = crypto.createHash(pin.algo);
-    fs.createReadStream(file)
-      .on('data', (chunk) => hash.update(chunk))
-      .on('error', reject)
-      .on('end', () => resolve(hash.digest(pin.encoding)));
-  });
-}
 
 /** True when the file on disk already matches the pin. Used to reuse a part-file
  *  that is already complete instead of re-downloading half a gigabyte. */
