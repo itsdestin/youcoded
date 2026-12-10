@@ -645,8 +645,13 @@ export function registerIpcHandlers(
     let afterStart: (() => Promise<void>) | undefined;
     if (opts.resumeSessionId && !opts.talkOnly && !opts.meshStart && !opts.contextNote && opts.provider !== 'shell' && opts.cwd) {
       const here = await fs.promises.stat(opts.cwd).then((st) => st.isDirectory(), () => false /* benign: no such folder = the project is not here */);
-      const t = await activeMeshUi()?.startPlanFor(opts.provider === 'native' ? 'native' : 'claude-code', opts.resumeSessionId, here);
+      // WHY a throw fails THIS start only, loudly and logged (reviewer round 5): the question is asked on every resume of a chat the Mesh knows; a broken answer must never take every resume down, and never quietly start the chat in the home folder.
+      let t: Awaited<ReturnType<NonNullable<ReturnType<typeof activeMeshUi>>['startPlanFor']>> | undefined;
+      try { t = await activeMeshUi()?.startPlanFor(opts.provider === 'native' ? 'native' : 'claude-code', opts.resumeSessionId, here); }
+      catch (cause) { log('ERROR', 'IPC', 'could not check how this chat should start on this device; this start was refused', { error: String(cause) }); throw new Error('mesh-start-check-failed'); }
       checkWindow();
+      // WHY a Mesh chat whose project is missing but is not talk-only is REFUSED here (never the home folder with every tool): the person's screens answer the same `project-missing` with the "Continue on this device" offer
+      if (t && 'refuse' in t) throw new Error('project-missing');
       if (t && t.talkOnly) opts = { ...opts, cwd: await talkOnlyScratchDir(t.chatId), meshStart: true, talkOnly: { transcriptCwd: opts.cwd }, contextNote: t.note };
       else if (t) { opts = { ...opts, contextNote: t.note }; afterStart = t.after; }
     }
@@ -667,7 +672,8 @@ export function registerIpcHandlers(
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
     const info = sessionManager.createSession(opts);
     // WHY after the session exists: the control log must never say "files are back" for a chat that did not start. A failed write is loud (the note would be sent again at the next start, which is the safe direction).
-    if (afterStart) void afterStart().catch((e) => log('ERROR', 'IPC', 'could not write the talk-only entry after the chat started', { error: String(e) }));
+    // WHY the entry waits for the session to have really started (reviewer round 5): a Claude Code chat's first SessionStart report (a native chat: its resume succeeding) is the proof; a start that dies first leaves the log unchanged, so the next start sends the note again.
+    if (afterStart && info.provider !== 'native') startAfter.set(info.id, afterStart);
     if (resumeBoundary) { resumePageBoundaries.set(info.id, resumeBoundary); pageSources.rememberResumed(info.id, resumeBoundary.jsonlPath); } // WHY: see TranscriptPageSources.rememberResumed (a chat started by a move has no screen to say where its history is)
     // WHY: a holder takeover can arrive during the FIRST native await or before
     // CC emits SessionStart. Register the resumed identity synchronously now.
@@ -776,6 +782,7 @@ export function registerIpcHandlers(
             didResume = await nativeHost.resume(opts.resumeSessionId, resolvedCwd, opts.binding, opts.talkOnly || opts.contextNote ? { talkOnly: !!opts.talkOnly, note: opts.contextNote } : undefined);
             // Existence is not readability; false means no harness was started.
             if (!didResume) throw new Error('This conversation could not be resumed — its saved data could not be read.');
+            if (afterStart) void afterStart().catch((e) => log('ERROR', 'IPC', 'could not write the talk-only entry after the chat started', { error: String(e) }));
           } else {
             const resumed = await nativeHost.resume(opts.resumeSessionId, info.cwd, opts.binding);
             didResume = resumed;
@@ -1114,6 +1121,7 @@ export function registerIpcHandlers(
   // Forward session exit events — exitCode is piped through to the renderer
   // so the reducer can distinguish clean shutdowns from 'session-died' cases.
   sessionManager.on('session-exit', (sessionId: string, exitCode: number) => {
+    startAfter.delete(sessionId);
     void claudeQueues?.forget(sessionId).catch(error => log('WARN','ClaudeQueue','Queue close failed',{error:String(error)}));
     sendForSession(sessionId, IPC.SESSION_DESTROYED, [sessionId, exitCode]);
     runtime.records.drop(sessionId); // the session is over: its record goes with it (one-core R5-1)
@@ -1359,6 +1367,8 @@ export function registerIpcHandlers(
   const nativeExited = new Set<string>();
   const admittedResumes = new Set<string>();
   const awaitingFirstResumeHook = new Set<string>();
+  /** Control-log writes that wait for a Claude Code session's first SessionStart report (see startSession). */
+  const startAfter = new Map<string, () => Promise<void>>();
   // Welcome back (design §2): desktop ids the store has already been told to
   // `track()`, so the first-user-message hook (below) fires the store write
   // exactly ONCE per session instead of on every subsequent message — the
@@ -2073,6 +2083,9 @@ export function registerIpcHandlers(
       const current = sessionIdMap.get(desktopId);
       const hookEventName = event.payload?.hook_event_name as string | undefined;
       const source = event.payload?.source as string | undefined;
+      if (hookEventName === 'SessionStart') { const after = startAfter.get(desktopId); if (after) { startAfter.delete(desktopId); void after().catch((e) => log('ERROR', 'IPC', 'could not write the talk-only entry after the chat started', { error: String(e) })); } }
+      // WHY (reviewer round 5, talk-only backstop): a talk-only chat must stay on its own conversation id; a new one means rows would land under the scratch folder and reach no other device. End it (loudly), never remap it.
+      if (hookEventName === 'SessionStart' && current && current !== claudeId && sessionManager.isTalkOnly(desktopId)) { sessionManager.endTalkOnlyDiverged(desktopId); return; }
       // A resumed CC identity is registered before spawn. Its matching first
       // SessionStart still must install transcript watchers, but not reacquire.
       const firstAdmittedStart = awaitingFirstResumeHook.has(desktopId) && current === claudeId

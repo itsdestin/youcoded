@@ -60,7 +60,7 @@ describe('a talk-only chat cannot start a new Claude Code conversation (reviewer
   };
   const sentInput = () => mockWorker.send.mock.calls.map((c) => c[0]).filter((m) => m.type === 'input').map((m) => m.data);
   it('the line check knows the commands that make a new conversation id, and only those', () => {
-    for (const l of ['/clear', '  /CLEAR ', '/reset', '/new', '/resume', '/resume abc', '/continue']) expect(SessionManager.isTalkOnlyBlockedLine(l)).toBe(true);
+    for (const l of ['/clear', '  /CLEAR ', '/reset', '/new', '/resume', '/resume abc', '/continue', '/branch', '/fork x']) expect(SessionManager.isTalkOnlyBlockedLine(l)).toBe(true);
     for (const l of ['/compact', '/model sonnet', 'clear', 'please /clear', '/clearance', '']) expect(SessionManager.isTalkOnlyBlockedLine(l)).toBe(false);
   });
   it('a typed /clear or /resume in a talk-only chat is wiped from the line instead of Entered; other lines pass', () => {
@@ -111,5 +111,21 @@ describe('the app\'s own relay stays on for a talk-only chat (live run: the chat
   it('an ordinary start gets no settings file from this path', () => {
     manager.createSession({ name: 'p', cwd: tmpDir, skipPermissions: false, provider: 'claude', resumeSessionId: ID });
     expect(argsOfLast()).not.toContain('--settings');
+  });
+});
+
+describe('the backstop: a talk-only chat that gets a NEW conversation id is ended, loudly (reviewer round 5)', () => {
+  it('ends the session with the crash exit code (the app\'s own "session ended" notice) and removes it', () => {
+    const info = manager.createSession({ name: 'p', cwd: tmpDir, skipPermissions: false, provider: 'claude', resumeSessionId: ID, meshStart: true, talkOnly: { transcriptCwd: '/gone/p' } });
+    expect(manager.isTalkOnly(info.id)).toBe(true);
+    const exits: Array<[string, number]> = []; manager.on('session-exit', (i: string, c: number) => exits.push([i, c]));
+    manager.endTalkOnlyDiverged(info.id);
+    expect(exits).toEqual([[info.id, 1]]);
+    expect(manager.hasSession(info.id)).toBe(false);
+  });
+  it('does nothing to an ordinary chat', () => {
+    const info = manager.createSession({ name: 'p', cwd: tmpDir, skipPermissions: false, provider: 'claude', resumeSessionId: ID });
+    manager.endTalkOnlyDiverged(info.id);
+    expect(manager.hasSession(info.id)).toBe(true);
   });
 });

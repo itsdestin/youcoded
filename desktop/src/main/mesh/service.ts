@@ -1228,9 +1228,10 @@ export class MeshService {
    * WHY ONE decision for every start that does not come through the Mesh's own start (round 4: the window's "Continue here" and the Resume list start the chat themselves and carried no note): from the control log,
    * a chat that is talk-only gets the talk-only start while its project is missing here, and the "files are back" note ONCE (then `talk-only off`, written by `after`) when the project is here. Null: nothing special.
    */
-  async windowStartPlan(chat: string, projectHere: boolean): Promise<{ talkOnly: true; note: string } | { talkOnly: false; note: string; after: () => Promise<void> } | null> {
+  async windowStartPlan(chat: string, projectHere: boolean): Promise<{ talkOnly: true; note: string } | { talkOnly: false; note: string; after: () => Promise<void> } | { refuse: true } | null> {
     const row = (await this.chats()).find((r) => r.chatId === chat);
-    if (!row?.logicalVersions?.some((v) => v.main && v.talkOnly)) return null;
+    if (!row) return null;   // a chat the Mesh does not know: an ordinary start, nothing changes
+    if (!row.logicalVersions?.some((v) => v.main && v.talkOnly)) return projectHere ? null : { refuse: true };   // WHY: never the home folder with every tool (reviewer round 5); the screens offer "Continue on this device"
     return projectHere ? { talkOnly: false, note: FILES_BACK_NOTE, after: () => this.writeTalkOnly(chat, false) } : { talkOnly: true, note: talkOnlyNote(null) };
   }
   private async talkOnlyOn(chat: string): Promise<boolean> { const d = await this.hostChange.decision(chat); return d.versions[d.main]?.talkOnly === true; }

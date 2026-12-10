@@ -254,10 +254,11 @@ export class MeshDevicesUi {
    * The app's own resume (the Resume list, and the window's "Continue here") asks how a chat should START on this device (see MeshService.windowStartPlan): talk-only while its project is not here, the "files are back" note once when it is.
    * Null for every other chat, and when the Mesh is off (then nothing changes from today).
    */
-  async startPlanFor(kind: 'claude-code' | 'native', conversationId: string, projectHere: boolean): Promise<{ chatId: string; talkOnly: boolean; note: string; after?: () => Promise<void> } | null> {
+  async startPlanFor(kind: 'claude-code' | 'native', conversationId: string, projectHere: boolean): Promise<{ chatId: string; talkOnly: boolean; note: string; after?: () => Promise<void> } | { refuse: true } | null> {
     if (!this.#svc.inSet()) return null;
     const chatId = `${kind}:${conversationId}`;
     const p = await this.#svc.windowStartPlan(chatId, projectHere);
+    if (p && 'refuse' in p) return p;
     return p ? { chatId, ...p } : null;
   }
   /**

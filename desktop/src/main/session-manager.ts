@@ -825,8 +825,8 @@ export class SessionManager extends EventEmitter {
     return true;
   }
 
-  /** A typed line that starts a different Claude Code conversation (a new id): /clear (also /reset, /new) and /resume (also /continue). Used only for talk-only chats. */
-  static isTalkOnlyBlockedLine(line: string): boolean { return /^\s*\/(clear|reset|new|resume|continue)(\s|$)/i.test(line); }
+  /** A typed line that starts a different Claude Code conversation (a new id): /clear (also /reset, /new), /resume (also /continue) and /branch (also /fork). This is only the FIRST line of defence (a paste, Ctrl-U or arrow edits can get past a line check); endTalkOnlyDiverged is the backstop. Used only for talk-only chats. */
+  static isTalkOnlyBlockedLine(line: string): boolean { return /^\s*\/(clear|reset|new|resume|continue|branch|fork)(\s|$)/i.test(line); }
 
   /** Only explicit chat controls use this route; arbitrary terminal bytes remain raw. */
   async control(id: string, request: ClaudeControlRequest): Promise<ClaudeControlResult> {
@@ -839,6 +839,24 @@ export class SessionManager extends EventEmitter {
     if (!session.controlsAttached || !this.controlOptions.claudeControls) return { status: 'unavailable' };
     try { return await this.controlOptions.claudeControls.execute(id, request); }
     catch { return { status: 'unknown', message: 'Claude did not confirm this action. Check the conversation before trying again.' }; }
+  }
+
+  /** True for a talk-only Claude Code session. */
+  isTalkOnly(id: string): boolean { return !!this.sessions.get(id)?.talkOnly; }
+
+  /**
+   * BACKSTOP (reviewer round 5): Claude Code reported a NEW conversation id for a talk-only chat (a /clear, /resume or /branch that got past the typed-line check). Its rows would be filed under the scratch folder and never reach another
+   * device, so the session is ended the way a crashed one is (exit code 1 → the app's own "session ended" notice), never left running.
+   */
+  endTalkOnlyDiverged(id: string): void {
+    const session = this.sessions.get(id);
+    if (!session?.talkOnly) return;
+    log('WARN', 'SessionManager', 'ended a talk-only chat: Claude Code started a new conversation id', { sessionId: id });
+    session.info.status = 'destroyed';
+    this.emit('session-exit', id, 1);
+    this.cleanup.closeSession(id);
+    this.sessions.delete(id); this.ptySizes.delete(id); this.inputBlocked.delete(id);
+    try { session.worker?.send({ type: 'kill' }); session.worker?.disconnect(); } catch (cause) { log('WARN', 'SessionManager', 'talk-only worker already gone', { error: String(cause) }); }
   }
 
   /** True when this chat is a talk-only chat (the queue refuses /clear and a typed /clear or /resume for it, like control() and sendInput()). */

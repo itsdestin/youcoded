@@ -416,8 +416,11 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
   describe('a start the window makes of a talk-only chat', () => {
     const GONE = '/definitely/not/a/folder/talk-only-project-y';
     afterEach(() => setActiveMeshUi(null));
+    // the talk-only start needs the app's relay script installed (else it refuses); stage a fake one, but only ever inside a temp home
+    const stageRelay = () => { expect(os.homedir().startsWith(os.tmpdir())).toBe(true); const d = path.join(os.homedir(), '.claude', 'youcoded-hooks'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'relay.js'), '// test'); };
     const plan = (p: unknown) => { const f = vi.fn(async () => p); setActiveMeshUi({ startPlanFor: f } as never); return f; };
     it('project missing: becomes the talk-only start (scratch folder, project path kept for the transcript, the note)', async () => {
+      stageRelay();
       const f = plan({ chatId: 'claude-code:ord-1', talkOnly: true, note: 'TALK' });
       const { createSession } = await runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-1', cwd: GONE, name: 'x', skipPermissions: false });
       expect(f).toHaveBeenCalledWith('claude-code', 'ord-1', false);
@@ -432,7 +435,18 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
       expect(f).toHaveBeenCalledWith('claude-code', 'ord-5', true);
       const o = createSession.mock.calls.at(-1)![0] as Record<string, unknown>;
       expect(o).toMatchObject({ cwd: '/tmp', contextNote: 'BACK' }); expect(o).not.toHaveProperty('talkOnly');
-      expect(after).toHaveBeenCalledTimes(1);
+      expect(after).not.toHaveBeenCalled();   // WHY not yet: written only once Claude Code's first SessionStart arrives (a start that dies first must not consume the note)
+    });
+    it('a Mesh chat whose project is missing but is not talk-only is refused as project-missing (never the home folder with tools)', async () => {
+      plan({ refuse: true });
+      await expect(runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-6', cwd: GONE, name: 'x', skipPermissions: false })).rejects.toThrow('project-missing');
+    });
+    it('a broken check fails that one start loudly and the next start is not affected', async () => {
+      setActiveMeshUi({ startPlanFor: vi.fn(async () => { throw new Error('boom'); }) } as never);
+      await expect(runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-7', cwd: GONE, name: 'x', skipPermissions: false })).rejects.toThrow('mesh-start-check-failed');
+      plan(null);
+      const r = await runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-8', cwd: GONE, name: 'x', skipPermissions: false });
+      expect(r.createSession.mock.calls.at(-1)![0]).toMatchObject({ cwd: GONE });
     });
     it('a chat that is not talk-only, and a Mesh that is off, are unchanged (no note)', async () => {
       plan(null);

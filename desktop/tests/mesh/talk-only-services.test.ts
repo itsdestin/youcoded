@@ -153,7 +153,9 @@ describe('talk-only through two real services', () => {
     const mainTalk = async () => (await B.svc.chats()).find((r) => r.chatId === CHAT)?.logicalVersions.find((v) => v.main)?.talkOnly;
     await B.svc.takeOver(CHAT, { reason: 'chip', knowing: true });
     await W.until(() => B.svc.hostStatus(CHAT)?.outcome === 'placed', 'B placed the chat', 30_000);
-    expect(await B.svc.windowStartPlan(CHAT, false)).toBeNull();                       // not talk-only yet: an ordinary chat, nothing special
+    expect(await B.svc.windowStartPlan(CHAT, false)).toEqual({ refuse: true });         // a Mesh chat, not talk-only, project missing: refused (never the home folder with every tool)
+    expect(await B.svc.windowStartPlan(CHAT, true)).toBeNull();                         // project here: an ordinary start
+    expect(await B.svc.windowStartPlan('claude-code:not-a-mesh-chat', false)).toBeNull(); // a chat the Mesh does not know: unchanged
     state.live = null; state.next = 'B'; expect(await B.svc.startChatHere(CHAT, { talkOnly: true, filesOn: 'A' })).toBe(true);
     expect(await mainTalk()).toBe(true);
     const talk = await B.svc.windowStartPlan(CHAT, false);                             // restarted by the window while the project is still missing
