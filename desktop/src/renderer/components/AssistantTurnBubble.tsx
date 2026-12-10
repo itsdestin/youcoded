@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { READ_ALOUD_VARIANT, ReadAloudChip, useIsReading, chipRoom } from './read-aloud/ReadAloudPreview';
+import { READ_ALOUD_VARIANT, ReadAloudChip, useIsReading } from './read-aloud/ReadAloudPreview';
 import { AssistantTurn, abnormalStopReason } from '../state/chat-types';
 import { ToolCallState, ToolGroupState, SessionProvider } from '../../shared/types';
 import { assistantName } from '../utils/assistant-name';
@@ -809,7 +809,7 @@ function ReadAloudShellOn({ bubbleKey, className, children }: { bubbleKey: strin
   // wallpaper themes (see ReadAloudChip). The wrapper takes over the 85% width cap so the bubble sizes as before.
   return (
     <div className="relative flex min-w-0 max-w-[85%]">
-      <div className={className.replace('max-w-[85%]', 'max-w-full') + (reading ? ' ring-2 ring-accent' : '')} style={reading ? chipRoom() : undefined} data-read-key={bubbleKey}>
+      <div className={className.replace('max-w-[85%]', 'max-w-full') + (reading ? ' ring-2 ring-accent' : '')} data-read-key={bubbleKey}>
         {children}
       </div>
       <ReadAloudChip bubbleKey={bubbleKey} />

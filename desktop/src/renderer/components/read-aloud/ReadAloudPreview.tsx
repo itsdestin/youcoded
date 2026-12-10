@@ -1,7 +1,7 @@
 // Read aloud, practice preview (card #267). WHY this file exists before the feature does: Destin could not
 // picture the ways of showing a message being read ("confused about the controls, i think i need to see this"),
 // and design pictures must come from the real app (deck rule, 2026-11-23). So the design is drawn INSIDE the real
-// chat, switched on only by the workbench's `?readAloud=center|third|below` (workbench-mode.ts). Outside the workbench and the
+// chat, switched on only by the workbench's `?readAloud=h22|h20|h18` (workbench-mode.ts). Outside the workbench and the
 // photo-only build the switch is null, nothing here mounts, and no message carries a Read aloud item. Nothing
 // speaks: playing is a timer. He picked the outline (2026-12-02; the box under the message and the floating strip
 // were dropped); once its final look is approved this becomes the real component and the practice store goes.
@@ -63,10 +63,10 @@ const PlayGlyph = ({ size }: { size: number }) => <G size={size}><path d="M7 5v1
 const StopGlyph = ({ size }: { size: number }) => <G size={size}><rect x="6" y="6" width="12" height="12" rx="2" /></G>;
 
 /** The chip's round buttons: PanelIconButton is 28px, taller than the whole chip. */
-function ChipButton({ title, onClick, children }: { title: string; onClick: () => void; children: React.ReactNode }) {
+function ChipButton({ title, onClick, children, size }: { title: string; onClick: () => void; children: React.ReactNode; size: number }) {
   return (
     <Tooltip text={title}>
-      <button type="button" aria-label={title} onClick={onClick} className="inline-flex h-5 w-5 items-center justify-center rounded-full text-fg-dim hover:text-fg hover:bg-well">{children}</button>
+      <button type="button" aria-label={title} onClick={onClick} style={{ width: size, height: size }} className="inline-flex items-center justify-center rounded-full text-fg-dim hover:text-fg hover:bg-well">{children}</button>
     </Tooltip>
   );
 }
@@ -80,31 +80,27 @@ function ChipButton({ title, onClick, children }: { title: string; onClick: () =
 // look. Outside the bubble it takes the very same glass rule the reply does.
 
 // The chip stays where Destin settled it — across the reply's top outline, at the right (2026-12-08: "i've already said
-// it stays in the top right. this is refinement, not rebuilding"). What is being refined is how it SITS on that line:
-// how deep the outline cuts across it. Three depths of the same polished chip (right-10, 24px, even insides):
-//   center — the outline runs through its middle (-13px): half above the reply, half inside.
-//   third  — the outline runs through its upper third (-8px): the chip he saw last, the polish of 2026-12-08.
-//   below  — the chip rests just under the outline (0): its top edge on the line, nothing above the reply; the reply
-//            makes room at its top (chipRoom) so it never sits on the text.
-const DEPTH: Record<ReadAloudVariant, string> = { center: '-13px', third: '-8px', below: '0px' };
+// it stays in the top right. this is refinement, not rebuilding"). Its depth is settled too: the outline runs through
+// its upper third (2026-12-08, picked "b" of three depths). What is being refined now is its height ("more like b with
+// tighter pill spacing vertically"): three heights of the same chip, less room above and below "Reading" each time.
+// The depth stays a third of the height, so the outline crosses it at the same place in all three.
+//   h22 — 22px tall (2px shorter than he saw), buttons 18px
+//   h20 — 20px tall, buttons 16px
+//   h18 — 18px tall, buttons 14px: the word and glyphs nearly touch the yellow line
+const SIZE: Record<ReadAloudVariant, { h: number; btn: number }> = { h22: { h: 22, btn: 18 }, h20: { h: 20, btn: 16 }, h18: { h: 18, btn: 14 } };
 
 /** The chip, for the reply being read. Drawn BESIDE the bubble (see above), positioned over its top-right. */
 export function ReadAloudChip({ bubbleKey }: { bubbleKey: string }) {
   const r = useReading();
   if (!r || r.key !== bubbleKey || !READ_ALOUD_VARIANT) return null;
+  const { h, btn } = SIZE[READ_ALOUD_VARIANT];
   return (
-    <div style={{ top: DEPTH[READ_ALOUD_VARIANT] }} className="absolute right-10 flex h-6 items-center rounded-full border-2 border-accent bg-inset pl-2.5 pr-1 text-xs leading-none text-fg-2 select-none">
+    <div style={{ top: `-${Math.round(h / 3)}px`, height: `${h}px` }} className="absolute right-10 flex items-center rounded-full border-2 border-accent bg-inset pl-2.5 pr-1 text-xs leading-none text-fg-2 select-none">
       <span className="inline-flex items-center gap-1.5 pr-1.5"><span className="inline-flex text-accent"><SpeakGlyph size={12} /></span>Reading</span>
-      <ChipButton title={r.playing ? 'Pause' : 'Play'} onClick={readAloud.toggle}>{r.playing ? <PauseGlyph size={12} /> : <PlayGlyph size={12} />}</ChipButton>
-      <ChipButton title="Stop" onClick={readAloud.stop}><StopGlyph size={12} /></ChipButton>
+      <ChipButton size={btn} title={r.playing ? 'Pause' : 'Play'} onClick={readAloud.toggle}>{r.playing ? <PauseGlyph size={12} /> : <PlayGlyph size={12} />}</ChipButton>
+      <ChipButton size={btn} title="Stop" onClick={readAloud.stop}><StopGlyph size={12} /></ChipButton>
     </div>
   );
-}
-
-/** Room the reading reply makes for the chip: only `below` reaches down into the reply's first line. Inline on the
- *  bubble because the "pill" bubble style's padding (globals.css) beats a pt- class. */
-export function chipRoom(): React.CSSProperties | undefined {
-  return READ_ALOUD_VARIANT === 'below' ? { paddingTop: '2.5rem' } : undefined;
 }
 
 /** True while this bubble is being read — the bubble rings itself in the accent colour. */
@@ -113,7 +109,7 @@ export function useIsReading(bubbleKey: string): boolean {
   return !!r && r.key === bubbleKey;
 }
 
-/** The photo: `?readAloud=center|third|below&readAloudDemo=1` starts the newest long reply part-way through, frozen, so the
+/** The photo: `?readAloud=h22|h20|h18&readAloudDemo=1` starts the newest long reply part-way through, frozen, so the
  *  picture shows a reading in progress. Without it nothing reads until you choose Read aloud. Mounted only when the
  *  switch is on. */
 export function ReadAloudDemo() {
