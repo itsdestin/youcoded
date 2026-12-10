@@ -1986,14 +1986,18 @@ html[data-phone-tab] .screen-view { animation: none !important; }
 html[data-phone-tab] .phone-page-shell { transition: none !important; }
 /* The tab bar's rise (PhoneTabBar): the tabs slide up and the row of Games and pinned pages under them comes into view.
    The bar clips everything below its own bottom edge (so the hidden row never shows) but nothing above its top (so the
-   raised tabs do). Raised or being dragged, the lifting box takes the panel colour, so the screen under it does not show
-   through the tiles' gaps. --more-h: the hidden row's height, measured in PhoneTabBar. */
-.phone-tab-bar { clip-path: inset(-100vh 0 0 0); }
+   raised tabs do). --more-h: the hidden row's height, measured in PhoneTabBar.
+   WHY one solid surface, down or up (Destin, 2026-12-10: "the colors shift when i slide it up"): the bar used to be
+   see-through while down and switch to the panel colour the moment it started rising. It is now always the panel
+   colour, so the tabs and the row under them move as one unchanging piece. */
+/* The bar, the lifting box and the row it reveals all take the panel colour, so no part of it is see-through. */
+.phone-tab-bar { clip-path: inset(-100vh 0 0 0); background-color: var(--panel); }
+.phone-tab-more-row { background-color: var(--panel); }
 .phone-tab-lift {
+  background-color: var(--panel);
   transition: transform var(--phone-page-ms) var(--phone-page-ease);
 }
 .phone-tab-lift.is-open { transform: translateY(calc(-1 * var(--more-h, 0px))); }
-.phone-tab-lift.is-open, .phone-tab-lift.is-lifting { background-color: var(--panel); }
 @media (prefers-reduced-motion: reduce) {
   .session-menu, .screen-view { animation-duration: 1ms !important; }
   .phone-page-shell, .phone-tab-lift { transition-duration: 1ms !important; }

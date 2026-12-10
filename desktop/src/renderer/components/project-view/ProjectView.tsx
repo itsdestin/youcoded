@@ -412,10 +412,11 @@ export function ProjectView(props: ProjectViewProps) {
     convCache.current.clear();
     ctxCache.current.clear();
     let cancelled = false;
-    // Re-arm the loaded flag per open: the component never unmounts, so a
-    // stale `true` from the last open would let the empty card render off the
-    // previous list for a beat before this open's answer arrives.
-    setIndexLoaded(false);
+    // WHY the loaded flag is NOT re-armed per open any more (Destin, 2026-12-10: "there is still a flicker when
+    // switching to the project page"): the component never unmounts, so its first frame on a reopen is the last
+    // visit's list, which is almost always this visit's too. Clearing the flag here (after that frame) blanked the
+    // pane for a beat and then redrew it. The last list now stays until this open's answer replaces it; only a list
+    // that changed from none to some in between shows the empty card for that beat.
     setIndexFailed(false);
     // Phase 1: fast list (sidecar-only counts) so the list/switcher appears
     // instantly and a project is selected without waiting on disk scans.
@@ -919,7 +920,11 @@ export function ProjectView(props: ProjectViewProps) {
               three tabs with "0" badges over nothing is a dashboard for nothing.
               Gated on indexLoaded so it never flashes while the index is still
               answering; the header above (title + back) is untouched. */}
-          {indexLoaded && projects.length === 0 ? (
+          {/* WHY nothing until the list answers (Destin, 2026-12-10, screen recording: "there is still a flicker when
+              switching to the project page"): before the list arrived, the body drew the no-project layout ("Select a
+              project to view its artifacts." over a Files row) for a frame, then swapped to the card. The pane is now
+              simply empty for that beat; a failed read still shows its error below. */}
+          {!indexLoaded && !indexFailed ? null : indexLoaded && projects.length === 0 ? (
             <ProjectsEmptyCard onAdd={handleAddProject} />
           ) : (
           <>

@@ -248,7 +248,6 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
       try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* benign: throws only when the pointer already ended; the drag still follows the moves it gets */ }
       el.style.transition = 'none';
       el.style.willChange = 'transform';
-      el.classList.add('is-lifting');
     }
     const next = Math.max(-s.h, Math.min(0, s.base + e.clientY - s.y0));
     const dt = Math.max(1, e.timeStamp - s.t);
@@ -267,7 +266,6 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
     if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; }
     const shouldOpen = e.type === 'pointerup' && (s.vy < -0.4 || (s.vy <= 0.4 && s.y < -s.h / 2));
     el.style.transition = ''; el.style.transform = ''; el.style.willChange = '';
-    el.classList.remove('is-lifting');
     setOpen(shouldOpen);
   }, []);
   const onClickCapture = useCallback((e: React.MouseEvent) => {
@@ -297,7 +295,7 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
         {/* The hidden row, just under the tabs and below the bar's edge until the bar rises. pt-3 matches the bar's own
             pb-3, so not a sliver of it shows while down, and raised it ends the same 12px above the bottom. */}
         <div ref={moreRow} inert={!open} aria-hidden={!open || undefined} role="group" aria-label="Games and pinned pages"
-          className="absolute inset-x-0 top-full px-4 pt-3 grid grid-cols-4 gap-2">
+          className="phone-tab-more-row absolute inset-x-0 top-full px-4 pt-3 grid grid-cols-4 gap-2">
           {more.map((t) => <Tile key={t.key} t={t} onTap={tap(t)} />)}
         </div>
       </div>
