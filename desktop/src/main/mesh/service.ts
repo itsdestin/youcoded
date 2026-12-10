@@ -1187,10 +1187,10 @@ export class MeshService {
           const row = (await this.chats()).find((r) => r.chatId === chat);
           if (!row || row.deleted) return 'chat-not-found';
           // WHY a missing project folder refuses by name: the chat would be taken over by a device that cannot run it where it was working.
-          if (row.project && !(await (this.o.projectIsHere ?? ((x: string) => fs.promises.stat(x).then((st) => st.isDirectory(), () => false /* benign: not there = missing */)))(row.project))) return 'project-missing';
+          if (row.project && !(await (this.o.projectIsHere ?? ((x: string) => this.projectIsHereFor(x)))(row.project))) return 'project-missing';
           // WHY the app is asked BEFORE anything is written (Destin: "if the target cannot start it ... the move is refused before commit and the chat stays where it is"): sign-in and model are only known to the app.
           // MERGE NOTE: `canStart` (move-bridge.ts, answered in main/mesh-move-host.ts) is the model check of this branch; a later merge with the running device's model list (parity-b) should make it ask that list.
-          const refusal = await moveHost()?.canStart({ chat, cwd: row.project, runtime: row.runtime, model: picked ?? row.model, provider: prov });
+          const refusal = await moveHost()?.canStart({ chat, cwd: await this.localProjectFolder(row.project), runtime: row.runtime, model: picked ?? row.model, provider: prov });
           return refusal ?? null;
         },
         notes: async () => [],
@@ -1236,7 +1236,7 @@ export class MeshService {
     const row = (await this.chats()).find((r) => r.chatId === chat);
     if (!row || row.deleted) return 'chat-not-found';
     const app = moveHost(); if (!app) return 'cannot-start';
-    return (await app.canStart({ chat, cwd: row.project, runtime: row.runtime, model: (await this.#modelChoices.get(chat)) ?? row.model, provider: await this.#providers.get(chat), talkOnly: true })) ?? null;
+    return (await app.canStart({ chat, cwd: await this.localProjectFolder(row.project), runtime: row.runtime, model: (await this.#modelChoices.get(chat)) ?? row.model, provider: await this.#providers.get(chat), talkOnly: true })) ?? null;
   }
   /** Does the control log say the chat's running version is talk-only right now? Read fresh. Throws when the log cannot be read. */
   /**
@@ -1283,7 +1283,7 @@ export class MeshService {
   private startChatHereUnchecked(chat: string): Promise<boolean> {
     return ensureRunning({
       app: () => moveHost(),
-      factsOf: async (c) => { const row = (await this.chats()).find((r) => r.chatId === c); return row ? { cwd: row.project, runtime: row.runtime, model: (await this.#modelChoices.get(c)) ?? row.model, provider: await this.#providers.get(c) } : null; },
+      factsOf: async (c) => { const row = (await this.chats()).find((r) => r.chatId === c); return row ? { cwd: await this.localProjectFolder(row.project), runtime: row.runtime, model: (await this.#modelChoices.get(c)) ?? row.model, provider: await this.#providers.get(c) } : null; },
       // WHY a chat this device handed away is not "mine" even while its own log copy still says so: the session would come back right after the hand-over
       stillMine: async (c) => { if (this.#handOver?.handedTo(c)) return false; try { const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
       // WHY (talk-only engine) the project folder decides how the chat starts, here and nowhere else:
@@ -1291,7 +1291,7 @@ export class MeshService {
       //  - project missing and asked (or the log already says talk-only, e.g. after a restart): talk-only, note naming the device;
       //  - project missing and nobody asked: refuse.
       talk: async (c, f) => {
-        const here = f.cwd ? await (this.o.projectIsHere ?? ((x: string) => fs.promises.stat(x).then((st) => st.isDirectory(), () => false /* benign: no such folder = the project is not here */)))(f.cwd) : false;
+        const here = f.cwd ? await (this.o.projectIsHere ?? ((x: string) => this.projectIsHereFor(x)))(f.cwd) : false;
         let on = false;
         try { on = await this.talkOnlyOn(c); } catch { return { refuse: true }; /* benign: an unreadable log is "not known": no start on a guess */ }
         if (here) return on ? { talkOnly: false, note: FILES_BACK_NOTE, after: () => this.writeTalkOnly(c, false) } : { talkOnly: false };
@@ -1356,7 +1356,7 @@ export class MeshService {
     });
     this.#fetchClient = new FetchClient({ link, log: this.o.log });
     this.#fetcher = new ProjectFetcher({
-      client: this.#fetchClient, ids, home: os.homedir(), selfHex, journal: path.join(this.dir, 'files', 'fetch-jobs.json'),
+      client: this.#fetchClient, ids, home: os.homedir(), selfHex, folderIsHere: (x) => (this.o.projectIsHere ? this.o.projectIsHere(x) : projectFolderIsHere(x)), journal: path.join(this.dir, 'files', 'fetch-jobs.json'),
       emit: (e) => { for (const cb of this.#fetchListeners) cb(e); },
       log: this.o.log,
       port: {
@@ -1408,8 +1408,11 @@ export class MeshService {
     const id = await ids.idFor(folder);
     return this.registerProject({ id: `project:${id}`, kind: 'project', root: path.resolve(folder) }, id);
   }
+  /** The project object of a folder this device shares (to drive a round with `pump()`), or null. */
+  sharedProject(folder: string): MeshProject | null { return this.#sharedProjects.get(path.resolve(folder))?.project ?? null; }
   /** The folder on THIS device a chat's recorded folder means (the copy of a project goes to this device's own place for it, which can be another path). The recorded folder itself when nothing was copied. */
-  async localProjectFolder(recorded: string): Promise<string> { return this.#projectIds ? this.#projectIds.resolve(recorded) : recorded; }
+  // WHY the alias applies on every start of a chat here: after a copy to another path the chat still records the other device's path, and a start there would find no folder
+  async localProjectFolder<T extends string | null>(recorded: T): Promise<T | string> { return this.#projectIds && recorded ? this.#projectIds.resolve(recorded) : recorded; }
   /** Is the folder this chat's project lives in whole and on this device? (a copy still being made is NOT here) */
   async projectIsHereFor(recorded: string): Promise<boolean> { return projectFolderIsHere(await this.localProjectFolder(recorded)); }
 

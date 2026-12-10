@@ -1,0 +1,66 @@
+// "Copy this chat's project to this device" through the REAL services (two devices, in-memory relay, real git): A shares a folder, B holds the chat but not the folder, B asks, the project
+// arrives over the live lane, is published by one rename, and continuous two-way sync is switched on for it (an edit on either side reaches the other).
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+vi.setConfig({ testTimeout: 240_000 });
+import { cc } from '../../src/main/mesh/store/fixtures';
+import { ccProjectSlug } from '../../src/main/slug-encoding';
+import type { FetchEvent } from '../../src/main/mesh/files/fetcher';
+import { serviceWorld } from './service-world';
+import { tmp } from './helpers';
+
+let W: ReturnType<typeof serviceWorld>;
+afterEach(async () => { await W?.stopAll(); });
+const SESSION = '3b1f0c52-6a7d-4e2c-9d11-5f0a8e7c2b64'; const CHAT = `claude-code:${SESSION}`;
+
+async function setup() {
+  W = serviceWorld(['A', 'B'], { files: true });
+  // WHY the seam on B: the two devices share one disk, so "the folder is not here" is told by B's own seam
+  const A = await W.boot('A'); const B = await W.boot('B', { projectIsHere: async (p) => !p.startsWith(folderA) && fs.existsSync(p) });
+  await A.svc.createSet(); await W.pair('A', 'B');
+  await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
+  const aFile = path.join(A.claudeDir, ccProjectSlug(folderA), `${SESSION}.jsonl`); fs.mkdirSync(path.dirname(aFile), { recursive: true });
+  fs.writeFileSync(aFile, Buffer.concat([cc.user('q', { sessionId: SESSION, cwd: folderA }), cc.block('c1', 'end_turn', 'text', { sessionId: SESSION }), cc.turnDuration()]));
+  await A.svc.chatFeedPoke();
+  await W.until(async () => !!(await B.svc.chats()).find((x) => x.chatId === CHAT), 'B lists the chat', 20_000);
+  const online = [B.svc.status().deviceId]; (A.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => online;
+  const onA = [A.svc.status().deviceId]; (B.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => onA;
+  return { A, B };
+}
+/** Let the world run (its relay and clock) while a call that waits for the other device is in flight. */
+async function settle<T>(p: Promise<T>, what: string): Promise<T> { let done = false; let v!: T; void p.then((x) => { v = x; done = true; }); await W.until(() => done, what, 120_000); return v; }
+const folderA = path.join(tmp('fetch-svc-'), 'proj');
+
+describe('copy a chat\'s project through two real services', () => {
+  it('B asks, the project arrives, sync is on for it, and edits go both ways', async () => {
+    fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'from A\n'); fs.writeFileSync(path.join(folderA, '.env'), 'SECRET=1');
+    const { A, B } = await setup();
+    const pa = await A.svc.shareFolder(folderA);
+    expect(A.svc.projectShared(folderA)).toBe(true);
+    const events: FetchEvent[] = []; B.svc.onFetchEvent((e) => events.push(e));
+    const facts = await settle(B.svc.fetchProjectFacts(CHAT), 'the answer to the confirmation');
+    expect(facts.ok).toBe(true); if (!facts.ok) return;
+    expect(facts.facts.files).toBe(1); expect(facts.facts.stays.map((s) => s.path)).toEqual(['.env']);
+    const dest = facts.facts.destination; expect(dest.startsWith(os.homedir())).toBe(true);
+    const started = await settle(B.svc.fetchProject(CHAT), 'the start'); expect(started.ok).toBe(true);
+    await W.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the copy ends', 120_000);
+    expect(events.find((e) => e.type === 'failed')).toBeUndefined();
+    expect(fs.readFileSync(path.join(dest, 'a.txt'), 'utf8')).toBe('from A\n'); expect(fs.existsSync(path.join(dest, '.env'))).toBe(false);
+    expect(B.svc.projectShared(dest)).toBe(true);                                           // sync is on for it on this device
+    expect(await B.svc.localProjectFolder(folderA)).toBe(dest);                             // and the chat's recorded folder means this place
+    fs.writeFileSync(path.join(folderA, 'later.txt'), 'edit on A\n');
+    const pb = B.svc.sharedProject(dest)!; expect(pb).not.toBeNull();
+    await W.until(async () => { await pa.pump(); await pb.pump(); return fs.existsSync(path.join(dest, 'later.txt')); }, 'a later edit on A reaches B', 120_000, 500);
+    fs.writeFileSync(path.join(dest, 'back.txt'), 'edit on B\n');
+    await W.until(async () => { await pb.pump(); await pa.pump(); return fs.existsSync(path.join(folderA, 'back.txt')); }, 'an edit on B reaches A (two-way, no divergence)', 120_000, 500);
+  });
+
+  it('is unavailable (holder-offline) while the only device that has the project is off', async () => {
+    fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'x');
+    const { A, B } = await setup(); await A.svc.shareFolder(folderA);
+    (B.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [];
+    expect(await settle(B.svc.fetchProject(CHAT), 'the refusal')).toEqual({ ok: false, failure: { reason: 'holder-offline' } });
+  });
+});

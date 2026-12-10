@@ -27,7 +27,9 @@ function fake(o: { placedAs?: string; devices?: string[]; online?: string[]; cha
     inSet: () => o.inSet ?? true, removedHere: () => o.removed ?? false,
     roster: { activeDevices: () => devices.map((d) => ({ deviceId: id(d), name: d === SELF ? 'Laptop' : 'Phone' })) },
     devicesOnline: async () => o.online ?? [PHONE], status: () => ({ deviceId: SELF }),
-    chats: async () => o.chats ?? [row()], watchChat, placedSessionOf: () => o.placedAs ?? null,
+    chats: async () => o.chats ?? [row()], watchChat,
+    // the real service answers these from the project registry; with nothing copied it is the plain folder check
+    projectIsHereFor: async (x: string) => (await import('fs')).promises.stat(x).then((st) => st.isDirectory(), () => false), localProjectFolder: async (x: string) => x, placedSessionOf: () => o.placedAs ?? null,
     startChatHere: startChatHere, talkOnlyPreflight: preflight, moveChatTo, holdForContinue: async () => ({ refused: null, notes: [], held: null }), releaseContinue: () => {}, takeOver: o.takeOver ?? (async () => 'entry'), hostStatus: () => o.hostStatus ?? { outcome: 'placed' },
   };
   return { ui: new MeshDevicesUi(svc as never), watchChat, startChatHere, preflight, moveChatTo };

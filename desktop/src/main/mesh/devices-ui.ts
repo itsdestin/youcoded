@@ -281,7 +281,8 @@ export class MeshDevicesUi {
     // WHY the project is looked at BEFORE anything moves (talk-only engine): a chat whose project folder is not on this device used to be taken over and then resumed in the home folder without a word.
     // Now it is refused by name, unless the caller asked for "talk here; files stay there" (or the chat already runs that way here). Nothing has changed yet when this refuses.
     const before = (await this.chatFacts())?.find((c) => c.chatId === chatId);
-    const projectMissing = !!before?.cwd && !(await fs.promises.stat(before.cwd).then((st) => st.isDirectory(), () => false /* benign: no such folder = the project is not here */));
+    // WHY projectIsHereFor and not a plain stat: a project copied here lives at this device's own place for it (the chat still records the other device's path), and a copy still being made is not here
+    const projectMissing = !!before?.cwd && !(await svc.projectIsHereFor(before.cwd));
     if (projectMissing && req.talkOnly !== true && before?.talkOnly !== true) return fail('project-missing');
     // WHY every other refusal is asked now too (model here, signed in, scratch folder): after the takeover the chat is this device's, and a refusal then would leave it running nowhere
     if (projectMissing && req.talkOnly === true) { const why = await svc.talkOnlyPreflight(chatId); if (why) return fail(why); }
@@ -327,7 +328,9 @@ export class MeshDevicesUi {
     // WHY the target rides along: the chat view's strip knows only a version, yet the window must resume the chat here (same call the Resume list makes), so the engine says the folder, runtime and last model from the chat's own facts.
     const f = (await this.chatFacts())?.find((c) => c.chatId === chatId);
     const native = f?.runtime === 'native';
-    const resume = f?.cwd ? { projectSlug: native ? nativeStoreSlug(f.cwd) : ccProjectSlug(f.cwd), projectPath: f.cwd, provider: native ? 'native' as const : 'claude' as const, model: f.model } : undefined;
+    // WHY the local folder: a project that was copied here is resumed at this device's own place for it
+    const cwd = f?.cwd ? await svc.localProjectFolder(f.cwd) : null;
+    const resume = f && cwd ? { projectSlug: native ? nativeStoreSlug(cwd) : ccProjectSlug(cwd), projectPath: cwd, provider: native ? 'native' as const : 'claude' as const, model: f.model } : undefined;
     return { ok: true, sessionId, ...(resume ? { resume } : {}) };
   }
 
