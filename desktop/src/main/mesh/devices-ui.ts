@@ -251,15 +251,14 @@ export class MeshDevicesUi {
     return chat ? this.openChat(chat, windowId) : { ok: false, reason: 'no-such-chat' };
   }
   /**
-   * WHY (reviewer item 1): the app's ordinary resume asks "does this chat's control log say talk-only?" for a chat whose project folder is not here, so that it starts the same no-tools way the Mesh's own start does.
-   * Null for every chat that is not talk-only (and when the Mesh is off or the log cannot be read: then nothing changes from today).
+   * The app's own resume (the Resume list, and the window's "Continue here") asks how a chat should START on this device (see MeshService.windowStartPlan): talk-only while its project is not here, the "files are back" note once when it is.
+   * Null for every other chat, and when the Mesh is off (then nothing changes from today).
    */
-  async talkOnlyChatFor(kind: 'claude-code' | 'native', conversationId: string): Promise<{ chatId: string; device: string | null } | null> {
+  async startPlanFor(kind: 'claude-code' | 'native', conversationId: string, projectHere: boolean): Promise<{ chatId: string; talkOnly: boolean; note: string; after?: () => Promise<void> } | null> {
     if (!this.#svc.inSet()) return null;
     const chatId = `${kind}:${conversationId}`;
-    const f = (await this.chatFacts())?.find((c) => c.chatId === chatId);
-    // WHY no device name: the device a chat RUNS on is not necessarily where its files are; the note then says "another of the person's devices"
-    return f?.talkOnly ? { chatId, device: null } : null;
+    const p = await this.#svc.windowStartPlan(chatId, projectHere);
+    return p ? { chatId, ...p } : null;
   }
   /**
    * "Continue here" (the Resume popup's main button, chats-3 O-1; the chat view's strip, watching deck W-6..W-9): make this device the chat's device and answer

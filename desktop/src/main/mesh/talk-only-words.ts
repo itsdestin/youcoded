@@ -25,8 +25,9 @@ export function safeDeviceName(device: string | null | undefined): string | null
 export function talkOnlyNote(rawDevice: string | null): string {
   const device = safeDeviceName(rawDevice);
   const where = device ? `on ${device}` : 'on another of the person\'s devices';
-  return `This chat's project files are ${where}, not on this device. You cannot read, search, create, change or run anything here. `
-    + 'You still have the whole conversation, so you can answer, explain and plan. If something needs the files, say plainly that the files are on the other device and that the work can continue there.';
+  return `This chat's project files are ${where}, not on this device. The folder this session is running in is an empty placeholder, not the project; never describe it as the project or as where the files are. `
+    + 'You cannot read, search, create, change or run anything here. '
+    + 'You still have the whole conversation, so you can answer, explain and plan. If the person asks about the files, say plainly that they are on the other device and that the work can continue there.';
 }
 
 /** The first start after talk-only ended: this device (or the one the chat moved back to) has the project again. */

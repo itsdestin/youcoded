@@ -133,13 +133,15 @@ describe('Continue here when the chat\'s project folder is not on this device (t
     expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true })).toEqual({ ok: false, failure: { reason: 'signed-out' } });
     expect(t.moveChatTo).toHaveBeenCalledWith(PHONE, 'claude-code:c1');
   });
-  it('talkOnlyChatFor names a chat whose log says talk-only (no device named), and nothing for any other chat or an unknown one', async () => {
-    const on = fake({ chats: [row({ logicalVersions: [{ main: true, talkOnly: true }] as never })] });
-    expect(await on.ui.talkOnlyChatFor('claude-code', 'c1')).toEqual({ chatId: 'claude-code:c1', device: null });
-    const off = fake({ chats: [row()] });
-    expect(await off.ui.talkOnlyChatFor('claude-code', 'c1')).toBeNull();
-    expect(await off.ui.talkOnlyChatFor('claude-code', 'nope')).toBeNull();
-    expect(await off.ui.talkOnlyChatFor('native', 'c1')).toBeNull();
+  it('startPlanFor passes the engine\'s plan on with the chat id, and says nothing for a chat the engine has no plan for', async () => {
+    const t = fake({ chats: [row()] });
+    const plan = { talkOnly: true, note: 'N' };
+    const svc = { inSet: () => true, windowStartPlan: vi.fn(async (c: string) => (c === 'claude-code:c1' ? plan : null)) };
+    const ui = new MeshDevicesUi(svc as never);
+    expect(await ui.startPlanFor('claude-code', 'c1', false)).toEqual({ chatId: 'claude-code:c1', talkOnly: true, note: 'N' });
+    expect(await ui.startPlanFor('claude-code', 'nope', false)).toBeNull();
+    expect(svc.windowStartPlan).toHaveBeenCalledWith('claude-code:c1', false);
+    expect(await new MeshDevicesUi({ inSet: () => false } as never).startPlanFor('claude-code', 'c1', false)).toBeNull();
   });
   it('a hand-back that does not happen is not hidden: the answer claims no place for the chat (the general reason), never "that device"', async () => {
     const t = fake({ chats: [row({ project: GONE })] });

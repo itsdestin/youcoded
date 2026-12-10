@@ -639,13 +639,15 @@ export function registerIpcHandlers(
     await adminCapabilityReady();
     checkWindow();
     let opts = resolveNoFolderCwd(rawOpts, app.getPath('userData'));
-    // WHY (reviewer item 1, talk-only): an ORDINARY resume (the Resume list's own row) of a chat whose control log says "talk-only" must not fall to $HOME with every tool on when the
-    // project folder is not on this device. Any such start becomes the talk-only start (scratch folder, no tools, the note), exactly as the Mesh's own start. Chats that are not talk-only
-    // (and every start whose folder exists) are untouched: the lookup runs only for a resume whose folder is missing.
-    if (opts.resumeSessionId && !opts.talkOnly && !opts.meshStart && opts.provider !== 'shell' && opts.cwd && !(await fs.promises.stat(opts.cwd).then(() => true, () => false /* benign: no such folder = the project is not here */))) {
-      const t = await activeMeshUi()?.talkOnlyChatFor(opts.provider === 'native' ? 'native' : 'claude-code', opts.resumeSessionId);
+    // WHY (reviewer item 1 and round 4, talk-only): every start the window makes itself (the Resume list, and "Continue here" which hands the window a resume target) is decided here from the chat's control log, in ONE place:
+    // talk-only while the project folder is not on this device (never $HOME with tools), and the "files are back" note, once, when it is. Chats that are not talk-only, and a mesh that is off, are untouched.
+    let afterStart: (() => Promise<void>) | undefined;
+    if (opts.resumeSessionId && !opts.talkOnly && !opts.meshStart && !opts.contextNote && opts.provider !== 'shell' && opts.cwd) {
+      const here = await fs.promises.stat(opts.cwd).then((st) => st.isDirectory(), () => false /* benign: no such folder = the project is not here */);
+      const t = await activeMeshUi()?.startPlanFor(opts.provider === 'native' ? 'native' : 'claude-code', opts.resumeSessionId, here);
       checkWindow();
-      if (t) opts = { ...opts, cwd: await talkOnlyScratchDir(t.chatId), meshStart: true, talkOnly: { transcriptCwd: opts.cwd }, contextNote: talkOnlyNote(t.device) };
+      if (t && t.talkOnly) opts = { ...opts, cwd: await talkOnlyScratchDir(t.chatId), meshStart: true, talkOnly: { transcriptCwd: opts.cwd }, contextNote: t.note };
+      else if (t) { opts = { ...opts, contextNote: t.note }; afterStart = t.after; }
     }
     // WHY (2026-10-02): setup no longer installs Node for everyone, and Claude
     // Code and Terminal sessions run through it (the PTY worker). Usually the
@@ -663,6 +665,8 @@ export function registerIpcHandlers(
       ? (opts.talkOnly ? (opts.talkOnly.transcriptCwd ? snapshotResumeBoundary(opts.talkOnly.transcriptCwd, opts.resumeSessionId) : null) : snapshotResumeBoundary(opts.cwd, opts.resumeSessionId)) : null;
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
     const info = sessionManager.createSession(opts);
+    // WHY after the session exists: the control log must never say "files are back" for a chat that did not start. A failed write is loud (the note would be sent again at the next start, which is the safe direction).
+    if (afterStart) void afterStart().catch((e) => log('ERROR', 'IPC', 'could not write the talk-only entry after the chat started', { error: String(e) }));
     if (resumeBoundary) { resumePageBoundaries.set(info.id, resumeBoundary); pageSources.rememberResumed(info.id, resumeBoundary.jsonlPath); } // WHY: see TranscriptPageSources.rememberResumed (a chat started by a move has no screen to say where its history is)
     // WHY: a holder takeover can arrive during the FIRST native await or before
     // CC emits SessionStart. Register the resumed identity synchronously now.

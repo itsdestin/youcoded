@@ -147,4 +147,26 @@ describe('talk-only through two real services', () => {
     expect(starts.map(kind)).toEqual(['talk', 'talk', 'talk', 'back', 'plain', 'talk', 'talk', 'back', 'plain']);
     for (const s of starts.filter((x) => x.talkOnly)) expect(s.note).toContain('You cannot read, search, create');
   });
+  it('the start the WINDOW makes itself (Resume list, Continue here) is decided from the same log: talk-only note while the project is missing, the "files are back" note exactly once per return', async () => {
+    const has = { v: false };
+    const { B, state } = await setup({ bHasProject: has });
+    const mainTalk = async () => (await B.svc.chats()).find((r) => r.chatId === CHAT)?.logicalVersions.find((v) => v.main)?.talkOnly;
+    await B.svc.takeOver(CHAT, { reason: 'chip', knowing: true });
+    await W.until(() => B.svc.hostStatus(CHAT)?.outcome === 'placed', 'B placed the chat', 30_000);
+    expect(await B.svc.windowStartPlan(CHAT, false)).toBeNull();                       // not talk-only yet: an ordinary chat, nothing special
+    state.live = null; state.next = 'B'; expect(await B.svc.startChatHere(CHAT, { talkOnly: true, filesOn: 'A' })).toBe(true);
+    expect(await mainTalk()).toBe(true);
+    const talk = await B.svc.windowStartPlan(CHAT, false);                             // restarted by the window while the project is still missing
+    expect(talk).toMatchObject({ talkOnly: true }); expect((talk as { note: string }).note).toContain('empty placeholder');
+    for (let round = 0; round < 2; round++) {
+      has.v = true;
+      const back = await B.svc.windowStartPlan(CHAT, true);
+      expect(back).toMatchObject({ talkOnly: false, note: FILES_BACK_NOTE });
+      await (back as { after: () => Promise<void> }).after();
+      expect(await mainTalk()).toBe(false);
+      expect(await B.svc.windowStartPlan(CHAT, true)).toBeNull();                      // once per return: the next start carries no note
+      has.v = false;
+      if (round === 0) { state.live = null; state.next = 'B'; expect(await B.svc.startChatHere(CHAT, { talkOnly: true, filesOn: 'A' })).toBe(true); expect(await mainTalk()).toBe(true); }
+    }
+  });
 });

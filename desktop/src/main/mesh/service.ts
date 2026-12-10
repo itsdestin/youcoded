@@ -1224,6 +1224,15 @@ export class MeshService {
     return (await app.canStart({ chat, cwd: row.project, runtime: row.runtime, model: (await this.#modelChoices.get(chat)) ?? row.model, provider: await this.#providers.get(chat), talkOnly: true })) ?? null;
   }
   /** Does the control log say the chat's running version is talk-only right now? Read fresh. Throws when the log cannot be read. */
+  /**
+   * WHY ONE decision for every start that does not come through the Mesh's own start (round 4: the window's "Continue here" and the Resume list start the chat themselves and carried no note): from the control log,
+   * a chat that is talk-only gets the talk-only start while its project is missing here, and the "files are back" note ONCE (then `talk-only off`, written by `after`) when the project is here. Null: nothing special.
+   */
+  async windowStartPlan(chat: string, projectHere: boolean): Promise<{ talkOnly: true; note: string } | { talkOnly: false; note: string; after: () => Promise<void> } | null> {
+    const row = (await this.chats()).find((r) => r.chatId === chat);
+    if (!row?.logicalVersions?.some((v) => v.main && v.talkOnly)) return null;
+    return projectHere ? { talkOnly: false, note: FILES_BACK_NOTE, after: () => this.writeTalkOnly(chat, false) } : { talkOnly: true, note: talkOnlyNote(null) };
+  }
   private async talkOnlyOn(chat: string): Promise<boolean> { const d = await this.hostChange.decision(chat); return d.versions[d.main]?.talkOnly === true; }
   /** Write `talk-only on/off` for the chat's running version (named by its stableId, design 5.4 rule 13). */
   private async writeTalkOnly(chat: string, on: boolean): Promise<void> {

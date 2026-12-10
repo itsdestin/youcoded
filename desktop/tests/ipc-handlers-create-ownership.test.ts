@@ -412,26 +412,32 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
     });
   });
 
-  // Reviewer item 1: an ORDINARY resume (the Resume list's own row) of a chat whose control log says talk-only, with the project folder missing, must not run in the home folder with tools.
-  describe('an ordinary Claude Code resume of a talk-only chat whose project is not here', () => {
+  // Reviewer item 1 + round 4: every start the WINDOW makes itself (Resume list, "Continue here") is decided from the control log in one place.
+  describe('a start the window makes of a talk-only chat', () => {
     const GONE = '/definitely/not/a/folder/talk-only-project-y';
     afterEach(() => setActiveMeshUi(null));
-    it('becomes the talk-only start: scratch folder, no tools mark, the project path kept for the transcript, the note', async () => {
-      setActiveMeshUi({ talkOnlyChatFor: vi.fn(async () => ({ chatId: 'claude-code:ord-1', device: null })) } as never);
+    const plan = (p: unknown) => { const f = vi.fn(async () => p); setActiveMeshUi({ startPlanFor: f } as never); return f; };
+    it('project missing: becomes the talk-only start (scratch folder, project path kept for the transcript, the note)', async () => {
+      const f = plan({ chatId: 'claude-code:ord-1', talkOnly: true, note: 'TALK' });
       const { createSession } = await runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-1', cwd: GONE, name: 'x', skipPermissions: false });
+      expect(f).toHaveBeenCalledWith('claude-code', 'ord-1', false);
       const o = createSession.mock.calls.at(-1)![0] as Record<string, unknown>;
-      expect(o).toMatchObject({ meshStart: true, talkOnly: { transcriptCwd: GONE }, resumeSessionId: 'ord-1' });
-      expect(String(o.cwd)).toContain(path.join('talk-only', ''));
-      expect(o.cwd).not.toBe(GONE); expect(o.cwd).not.toBe(os.homedir());
-      expect(typeof o.contextNote).toBe('string');
+      expect(o).toMatchObject({ meshStart: true, talkOnly: { transcriptCwd: GONE }, resumeSessionId: 'ord-1', contextNote: 'TALK' });
+      expect(String(o.cwd)).toContain(path.join('talk-only', 'shared')); expect(o.cwd).not.toBe(os.homedir());
     });
-    it('a chat that is not talk-only, a folder that exists and a Mesh that is off are all unchanged', async () => {
-      setActiveMeshUi({ talkOnlyChatFor: vi.fn(async () => null) } as never);
+    it('project here: the "files are back" note rides the start, in the real folder, and the entry is written once, after it', async () => {
+      const after = vi.fn(async () => {});
+      const f = plan({ chatId: 'claude-code:ord-5', talkOnly: false, note: 'BACK', after });
+      const { createSession } = await runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-5', cwd: '/tmp', name: 'x', skipPermissions: false });
+      expect(f).toHaveBeenCalledWith('claude-code', 'ord-5', true);
+      const o = createSession.mock.calls.at(-1)![0] as Record<string, unknown>;
+      expect(o).toMatchObject({ cwd: '/tmp', contextNote: 'BACK' }); expect(o).not.toHaveProperty('talkOnly');
+      expect(after).toHaveBeenCalledTimes(1);
+    });
+    it('a chat that is not talk-only, and a Mesh that is off, are unchanged (no note)', async () => {
+      plan(null);
       let r = await runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-2', cwd: GONE, name: 'x', skipPermissions: false });
-      expect(r.createSession.mock.calls.at(-1)![0]).toMatchObject({ cwd: GONE }); expect(r.createSession.mock.calls.at(-1)![0]).not.toHaveProperty('talkOnly');
-      const ask = vi.fn(async () => ({ chatId: 'claude-code:ord-3', device: null })); setActiveMeshUi({ talkOnlyChatFor: ask } as never);
-      r = await runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-3', cwd: '/tmp', name: 'x', skipPermissions: false });
-      expect(ask).not.toHaveBeenCalled(); expect(r.createSession.mock.calls.at(-1)![0]).toMatchObject({ cwd: '/tmp' });
+      expect(r.createSession.mock.calls.at(-1)![0]).toMatchObject({ cwd: GONE }); expect(r.createSession.mock.calls.at(-1)![0]).not.toHaveProperty('contextNote');
       setActiveMeshUi(null);
       r = await runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-4', cwd: GONE, name: 'x', skipPermissions: false });
       expect(r.createSession.mock.calls.at(-1)![0]).toMatchObject({ cwd: GONE });

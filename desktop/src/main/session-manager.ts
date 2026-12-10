@@ -413,7 +413,10 @@ export class SessionManager extends EventEmitter {
         const hooks = talkOnlySettingsFile();
         if (hooks) args.push('--settings', hooks);
       }
-      if (opts.contextNote) args.push('--append-system-prompt', opts.contextNote);
+      // WHY `--system-prompt-snapshot off` with the note (live run, round 4; probed on 2.1.341, temp HOME): by default Claude Code records the assistant's instructions on a conversation's FIRST request and reuses that
+      // record on every resume, ignoring a different `--append-system-prompt` (resumed with a new note: the note never appeared; with `off`: it did). Without this the "files are elsewhere" and "files are back" notes never
+      // reached the model. `off` only affects the starts that carry a note; an ordinary resume keeps the recorded instructions.
+      if (opts.contextNote) args.push('--system-prompt-snapshot', 'off', '--append-system-prompt', opts.contextNote);
       // Short name: a socket path is capped near 108 characters, and the phone's app folder is already ~50 of them.
       if (this.controlOptions.claudeMessagingSocketDir) {
         args.push('--messaging-socket-path', path.join(this.controlOptions.claudeMessagingSocketDir, `ccmsg-${id.slice(0, 8)}.sock`));
