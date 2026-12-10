@@ -44,7 +44,8 @@ export function bindAppearance(store: ThemeFavorites): void { favorites = store;
 let appearanceQueue: Promise<unknown> = Promise.resolve();
 function updateAppearanceFile<T>(job: () => Promise<T>): Promise<T> {
   const next = appearanceQueue.then(job, job);
-  appearanceQueue = next.catch(() => {});
+  // The caller still receives this job's own failure through `next`.
+  appearanceQueue = next.catch(() => {}); // benign: only the queue's copy is swallowed, so one failed save cannot block later saves
   return next;
 }
 

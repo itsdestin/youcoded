@@ -237,7 +237,7 @@
     {"file": "harness/image-support.ts", "fn": "readImageFromDisk", "call": "fs.statSync", "count": 1},
     {"file": "harness/prompt-assembly.ts", "fn": "findProjectInstructions", "call": "fs.existsSync", "count": 2},
     {"file": "harness/prompt-assembly.ts", "fn": "findProjectInstructions", "call": "fs.readFileSync", "count": 1},
-    {"file": "harness/prompt-assembly.ts", "fn": "gitSnapshot", "call": "execFileSync", "count": 2},
+    {"file": "harness/prompt-assembly.ts", "fn": "gitSnapshot.run", "call": "execFileSync", "count": 1},
     {"file": "harness/search/search-chain.ts", "fn": "SearchChain.readCache", "call": "fs.readFileSync", "count": 1},
     {"file": "harness/search/search-chain.ts", "fn": "SearchChain.resolve", "call": "fs.mkdirSync", "count": 1},
     {"file": "harness/search/search-chain.ts", "fn": "SearchChain.resolve", "call": "fs.writeFileSync", "count": 1},
