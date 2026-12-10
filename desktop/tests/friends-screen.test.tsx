@@ -354,9 +354,11 @@ describe('Friends panel — rows and the handle', () => {
 // Final review F4: each not-connected state says only what is true — never a number of people online,
 // and never a line that reads as a choice when it was a failure.
 describe('Friends panel — incognito', () => {
-  const twoFriends = () => (window as any).claude.social = makeSocial({
-    listFriends: vi.fn().mockResolvedValue(ok([friend({ id: 'github:1', display_name: 'Alice' }), friend({ id: 'github:2', display_name: 'Bo' })])),
-  });
+  const twoFriends = () => {
+    (window as any).claude.social = makeSocial({
+      listFriends: vi.fn().mockResolvedValue(ok([friend({ id: 'github:1', display_name: 'Alice' }), friend({ id: 'github:2', display_name: 'Bo' })])),
+    });
+  };
 
   it('connected hidden: shows the real online count out of the friend count', async () => {
     h.state.onlineUsers = [{ id: 'github:1', name: 'Alice', handle: 'alice', status: 'idle' }];

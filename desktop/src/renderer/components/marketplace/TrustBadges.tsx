@@ -59,7 +59,7 @@ export function sourceExplainer(origin: CatalogMeta['origin']): string {
   return `Listed because ${name} carries it in their catalogue. That is where it came from — it is not a check of who published it, or of what the code does.`;
 }
 
-export const SCAN_LABEL: Record<ScanStatus, string> = {
+const SCAN_LABEL: Record<ScanStatus, string> = {
   checked: 'Likely safe',
   caution: 'Caution',
   unchecked: 'Not checked',

@@ -32,7 +32,7 @@ export const FIELD_SURFACE = 'bg-inset border border-edge-card rounded-lg';
 export const FIELD_TEXT = 'text-fg placeholder:text-fg-muted';
 
 /** Focus is a border color change, never a ring — the ring belongs to buttons. */
-export const FIELD =
+const FIELD =
   `${FIELD_SURFACE} ${FIELD_TEXT} ` +
   'focus:outline-none focus:border-accent ' +
   // Disabled fields already exist (EngineCard's context-length input, InputBar's
