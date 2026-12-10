@@ -199,6 +199,14 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         partyError: 'That room is full. Try a different code.',
       };
 
+    case 'ROOM_ENDED': {
+      // WHY only on a room screen: a late close from a room the player already left (Cancel, Back) must not
+      // pop a notice onto the lobby. The screen itself stays, so Back/Try again still know what to clean up.
+      const inRoom = state.screen === 'waiting' || state.screen === 'joining'
+        || state.screen === 'playing' || state.screen === 'game-over';
+      return inRoom ? { ...state, roomEnded: action.message } : state;
+    }
+
     case 'TOGGLE_PANEL':
       return { ...state, panelOpen: !state.panelOpen };
 
@@ -224,6 +232,7 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
         opponentWantsRematch: false,
         opponentDisconnected: false,
         partyError: null,
+        roomEnded: null,
       };
 
     case 'CHALLENGE_RECEIVED':

@@ -367,7 +367,20 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
           </div>
         )}
 
-        {openGame?.id === 'chess' && (
+        {/* WHY a notice in place of the game: the server ended the room (idle, time limit, another device...).
+            Same ErrorState as the lobby's connection error. Try again goes to this game's lobby to start a new
+            one; Back to games goes to the picker. A normal win/loss never sets roomEnded. */}
+        {openGame?.kind === 'versus' && state.roomEnded && (
+          <div className="flex-1 flex flex-col justify-center px-4 py-8">
+            <ErrorState
+              message={state.roomEnded}
+              moreActions={[{ label: 'Back to games', onClick: leave }]}
+              onRetry={() => { activeConnection.leaveGame(); dispatch({ type: 'RETURN_TO_LOBBY' }); }}
+            />
+          </div>
+        )}
+
+        {openGame?.id === 'chess' && !state.roomEnded && (
           inPlay ? (
             <div className="relative flex flex-col flex-1 min-h-0">
               <ChessBoard connection={chessConnection} treatment={chessTreatment()} />
@@ -385,7 +398,7 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
           )
         )}
 
-        {openGame?.id === 'connect-four' && (
+        {openGame?.id === 'connect-four' && !state.roomEnded && (
           inPlay ? (
             <div className="relative flex flex-col flex-1 min-h-0">
               <ConnectFourBoard connection={connection} />

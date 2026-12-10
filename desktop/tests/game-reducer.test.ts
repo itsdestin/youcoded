@@ -325,3 +325,19 @@ describe('rematch flags', () => {
     expect(next.opponentWantsRematch).toBe(false);
   });
 });
+
+describe('gameReducer — server ended the room', () => {
+  it('records the reason on a room screen and keeps the screen, so Back can clean up', () => {
+    for (const screen of ['waiting', 'joining', 'playing', 'game-over'] as const) {
+      const next = gameReducer({ ...createInitialGameState(), screen }, { type: 'ROOM_ENDED', message: 'why' });
+      expect(next.roomEnded).toBe('why');
+      expect(next.screen).toBe(screen);
+    }
+  });
+
+  it('ignores a late close once the player is back in the lobby, and leaving clears it', () => {
+    expect(gameReducer({ ...createInitialGameState(), screen: 'lobby' }, { type: 'ROOM_ENDED', message: 'why' }).roomEnded).toBeNull();
+    const ended = gameReducer({ ...createInitialGameState(), screen: 'playing' }, { type: 'ROOM_ENDED', message: 'why' });
+    expect(gameReducer(ended, { type: 'RETURN_TO_LOBBY' }).roomEnded).toBeNull();
+  });
+});

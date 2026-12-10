@@ -105,6 +105,14 @@ export function useChessGame(
       party: 'chess',
       room: code,
       username,
+      // WHY: the server ended the room (idle, time limit, another device...) or no pass could be had. Without
+      // this the screen sat on Joining/Waiting, or let the player keep moving on a board nobody receives.
+      // The dead connection is dropped and our presence goes back to idle; the screen shows the reason.
+      onEnded: (message) => {
+        clientRef.current = null;
+        dispatch({ type: 'ROOM_ENDED', message });
+        lobbyStatusUpdate('idle');
+      },
       onMessage: (data) => {
         switch (data.type) {
           case 'player-joined': {
