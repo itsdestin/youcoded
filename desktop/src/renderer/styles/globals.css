@@ -1939,6 +1939,13 @@ pre.yc-code code {
   }
 }
 
+/* ── Phone places (design round 2026-12-10, practice app only for now) ─────────────────────────────────────────
+   The bar of places pinned to a screen's foot (PhonePlaceBar floating, from ScreenBand) would cover the screen's last
+   rows, so the screen leaves room for it: the bar is one row of icon-and-word tabs plus the phone's gesture area. */
+.screen-view:has(.phone-place-bar--floating) { padding-bottom: calc(3.25rem + env(safe-area-inset-bottom)); }
+/* Design d: the place's main button floats above the bar, so the screen leaves room for it too. */
+body:has(.phone-place-primary) .screen-view { padding-bottom: calc(7rem + env(safe-area-inset-bottom)); }
+
 /* ── Phone pages: one motion for the menu and the places it opens ───────────────────────────────────────────────
    WHY (Destin, 2026-12-09: Settings "feels glitchy and the animation doesn't feel uniquely tuned for the mobile
    experience. it feels like it just links into the desktop settings slide"; "that page coming in needs to feel more

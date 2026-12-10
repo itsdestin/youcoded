@@ -11,6 +11,7 @@ import { claimFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat,
 import { holdHistoryUntilPage } from './state/session-fill';
 import { reopenPhoneMenu, openPhoneMenuSoon } from './components/header/phone-screen-menu';
 import { usePhoneLayout } from './hooks/use-phone-layout';
+import { usePlaceNav, PhonePlaceBar } from './components/header/phone-place-nav';
 import { announceSwitch, announceNoSession, noteSwitchIntent } from './state/switch-marks';
 import { getUnseenFailureIds, markChatClosed, markChatsOpen, markFailureSeen, noticeViewerFor, setNoticeViewer, subscribeUnseenFailures } from './state/chat-notice-store';
 import { raiseNotice, raiseCommandNotHere, OPEN_MARKETPLACE_EVENT } from './state/raise-notice';
@@ -3425,6 +3426,7 @@ function AppInner() {
   // only by a send; deck Q-5). After a close it is the chat used before the one just closed (deck Q-6), so that one is
   // skipped. No past chats at all keeps the first-time screen; a failed question keeps today's screen as the fallback.
   const phoneLayout = usePhoneLayout();
+  const placeNav = usePlaceNav();
   phoneLayoutRef.current = phoneLayout;
   // 'none': nothing to open (no past chats, only the one just closed, or the question failed), so the page shows.
   const [phoneLastChat, setPhoneLastChat] = useState<'idle' | 'asking' | 'opened' | 'none'>('idle');
@@ -3749,11 +3751,16 @@ function AppInner() {
   // view), so this single element is never mounted twice. The live connection
   // lives in App's usePartyGame hook, so re-placing GamePanel on a view toggle
   // is a cheap view remount, not a reconnect.
-  const activeGamePane = gameState.panelOpen ? (
+  // Phone places design round (practice app only for now): on a phone Games is its own full screen, like Projects and
+  // Pages, instead of a pane over the chat (Destin, 2026-12-10: "games should probably be a fullscreen tab like
+  // projects/pages/settings on mobile"). The same element, placed in a full-screen layer below instead of ChatView.
+  const gamesFull = placeNav !== 'today';
+  const gameElement = gameState.panelOpen ? (
     <ErrorBoundary name="Game">
       <GamePanel load connection={gameConnection} chessConnection={chessConnection} incognito={lobby.incognito} onToggleIncognito={lobby.toggleIncognito} />
     </ErrorBoundary>
   ) : null;
+  const activeGamePane = gamesFull ? null : gameElement;
   // Browser panel when open, else the games pane — one element, placed by ChatView or TerminalRightSlot.
   const sidePaneOpen = browserPaneOpen || gameState.panelOpen;
   const activeSidePane = browserPaneOpen && sessionId ? (
@@ -3778,6 +3785,12 @@ function AppInner() {
           (copy/paste, Ask about this, file-pill actions). Opens only over
           surfaces it owns; leaves the terminal and other chrome untouched. */}
       <ContextMenuHost />
+      {gamesFull && gameElement && (
+        <div className="screen-view fixed inset-0 bg-panel z-40 flex flex-col">
+          <div className="flex-1 min-h-0">{gameElement}</div>
+          {placeNav !== 'a' && <PhonePlaceBar variant={placeNav} onOpenSettings={toggleSettings} settingsDot={settingsDangerBadge || settingsBadge} />}
+        </div>
+      )}
       {/* Main area — relative so bottom-float chrome can position against it.
           When a Phase-2 full-screen destination is active, hide the chat
           chrome entirely. Unmounting via `hidden` is cleaner than z-index

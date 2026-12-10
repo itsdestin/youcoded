@@ -9,6 +9,7 @@
 // what the server said to what a screen renders, so those states can be tested
 // without mounting anything. This file only decides which screen is showing.
 
+import { usePlaceNav, PhonePlaceTop } from '../header/phone-place-nav';
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useGameState, useGameDispatch } from '../../state/game-context';
 import { useAccount } from '../../state/account-context';
@@ -395,6 +396,10 @@ function chessTreatment(): PieceTreatment {
 
 
 function ArcadeHeader({ title, onBack, onClose }: { title: string; onBack?: () => void; onClose: () => void }) {
+  // Phone places design round: on a phone Games is a full screen, so its header is Settings' (‹ and the title): ‹ goes
+  // back to the games list from a game, else leaves Games, as the phone's back-swipe does. No ✕ (a screen, not a pane).
+  const placeNav = usePlaceNav();
+  if (placeNav !== 'today') return <PhonePlaceTop title={title} back={placeNav !== 'c' || !!onBack} onBack={onBack ?? onClose} />;
   return (
     // WHY dialog-header, not border-b (quick-fix batch, LB-16: "not the fulll
     // horizontal lines"): the popups' short tapered divider (ui/Dialog.css).

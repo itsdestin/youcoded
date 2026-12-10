@@ -16,6 +16,7 @@ import { CaptionButtons, MacTrafficLights, ProjectsButton, SettingsGearButton, s
 import { PagesButton, PinnedPageButtons } from './pages/PagesButton';
 import { ON_INSET_CONTROL } from './header/control-states';
 import { useWallpaperHeaderInk } from '../hooks/use-wallpaper-header-ink';
+import { usePlaceNav, PhonePlaceTop, PhonePlaceBar } from './header/phone-place-nav';
 
 export interface ScreenBandProps {
   settingsOpen: boolean;
@@ -43,6 +44,17 @@ export function ScreenBand({ settingsOpen, onToggleSettings, settingsBadge, sett
   // as the chat header. The chat's bottom controls are hidden under a screen and
   // belong to the chat header's own instance, so this one leaves them alone.
   useWallpaperHeaderInk(headerRef, { inkBottom: false });
+  // Phone places design round (practice app only for now; 'today' everywhere else): Settings' top, and in three of
+  // the four designs a bar of places at the screen's foot.
+  const placeNav = usePlaceNav();
+  if (placeNav !== 'today') {
+    return (
+      <>
+        <PhonePlaceTop title={title} icon={icon} back={placeNav !== 'c'} extra={extra} />
+        {placeNav !== 'a' && <PhonePlaceBar variant={placeNav} onOpenSettings={onToggleSettings} settingsDot={settingsDangerBadge || settingsBadge} floating />}
+      </>
+    );
+  }
   return (
     <div
       ref={headerRef}

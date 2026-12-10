@@ -204,3 +204,18 @@ export function workbenchNetworkOffline(): boolean {
 }
 
 
+
+/** Phone places design round (youcoded-dev docs/active/design/2026-12-10-phone-places): `?placeNav=a|b|c|d` draws one
+ *  of the four candidate ways to get around Projects, Pages, pinned pages and Games on a phone. `today` (the default,
+ *  and every non-workbench document) is the shipped squeezed band.
+ *    a  Settings' top (‹ and the title), no bottom bar
+ *    b  a, plus a bar of places along the bottom
+ *    c  the bottom bar with the chat as its first tab, a title-only top
+ *    d  b, plus the place's main button lifted to the bottom (Projects: New conversation) */
+export type PlaceNav = 'today' | 'a' | 'b' | 'c' | 'd';
+const PLACE_NAVS: ReadonlyArray<PlaceNav> = ['today', 'a', 'b', 'c', 'd'];
+export function workbenchPlaceNav(): PlaceNav {
+  if (!isWorkbenchMode()) return 'today';
+  const raw = new URLSearchParams(location.search).get('placeNav') ?? 'today';
+  return (PLACE_NAVS as readonly string[]).includes(raw) ? (raw as PlaceNav) : 'today';
+}
