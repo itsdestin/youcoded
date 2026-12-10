@@ -89,6 +89,7 @@ describe('a call that takes arguments sends them as one object, on the computer 
   it.each(['arcade.status', 'chatgpt.status', 'chatgpt.signIn', 'chatgpt.cancelSignIn', 'chatgpt.signOut'])(
     '%s sends nothing but the channel, never a stray positional argument (phone)', (call) => {
       const sent = onPhone(call, 'unexpected');
+      expect(sent, 'the call must still send its message').toBeDefined();
       expect(sent?.payload).toBeUndefined();
     });
 

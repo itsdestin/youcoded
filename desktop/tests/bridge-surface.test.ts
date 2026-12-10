@@ -81,6 +81,22 @@ const PHONE_HOUSEKEEPING: Record<string, string> = {
   'ui:action': 'relayed between screens by the remote server itself; not a feature channel',
 };
 
+// Calls that ask the app something on the computer and send nothing on the phone. Most are things a phone has no
+// part in (extra windows, the buddy, first-run setup, app updates, zoom); a few may be real gaps. Unexamined; may only shrink.
+const PHONE_SILENT: Record<string, string> = Object.fromEntries([
+  'attention.getSummary', 'attention.report', 'browser.ackFrame', 'browser.input', 'browser.viewSize', 'buddy.dismiss',
+  'buddy.dragEnded', 'buddy.getStatus', 'buddy.getViewedSession', 'buddy.helperStatus', 'buddy.hide', 'buddy.installHelper',
+  'buddy.mascotHit', 'buddy.moveMascot', 'buddy.openMain', 'buddy.removeHelper', 'buddy.setSession', 'buddy.show',
+  'buddy.toggleChat', 'buddy.toggleChatSize', 'detach.claimPending', 'detach.detachStart', 'detach.dragAdopt',
+  'detach.dragDropped', 'detach.dragEnded', 'detach.dragStarted', 'detach.dropResolve', 'detach.focusAndSwitch',
+  'detach.getDirectory', 'detach.openDetached', 'dialog.saveClipboardImage', 'firstRun.cancelAuth', 'firstRun.connectLocalApp',
+  'firstRun.getState', 'firstRun.localDownload', 'firstRun.localSetup', 'firstRun.resumeLocalDownload', 'firstRun.retry',
+  'firstRun.skip', 'firstRun.startAuth', 'firstRun.submitApiKey', 'remote.rehydrate', 'session.ackOutput',
+  'session.noteSelected', 'session.requestRepaint', 'session.sendOutcomes', 'shell.openChangelog', 'shell.openPath',
+  'shell.pictureAction', 'shell.showItemInFolder', 'update.cancel', 'update.download', 'update.getCachedDownload',
+  'update.launch', 'update.restartToUpdate', 'voiceVocabulary.get', 'voiceVocabulary.save', 'zoom.get', 'zoom.reset',
+  'zoom.zoomIn', 'zoom.zoomOut',
+].map((p) => [p, UNEXAMINED]));
 const DIFFERENT_CHANNEL: Record<string, string> = {
   'remote.broadcastAction': 'a window asks the app to relay (ui:action:broadcast); a phone sends the relayed message itself (ui:action)',
 };
@@ -96,10 +112,12 @@ const PHONE_NOT_PUSHED: Record<string, string> = Object.fromEntries([
 
 describe('window.claude — the computer and the phone are handed the same calls', () => {
   it('builds both for real (so an empty comparison cannot pass by accident)', () => {
-    expect(paths(preload.api).length).toBeGreaterThan(300);
-    expect(shimPaths.length).toBeGreaterThan(300);
+    // Measured when written: 566 computer calls, 545 phone calls, 487 and 400 of them reaching a channel when tried.
+    // The floors sit just under, so a trial that quietly stops reaching calls fails here, not nowhere.
+    expect(paths(preload.api).length).toBeGreaterThan(540);
+    expect(shimPaths.length).toBeGreaterThan(520);
     // Most calls reach a channel when tried; if this drops, the trial calls stopped working and the channel check is hollow.
-    expect(preload.used.size).toBeGreaterThan(300);
+    expect(preload.used.size).toBeGreaterThan(465);
   });
 
   it('every call the computer has, the phone has (or it is a named computer-only call)', () => {
@@ -127,7 +145,7 @@ describe('window.claude — the computer and the phone are handed the same calls
   });
 
   it('every message a phone call sends is a real channel', () => {
-    expect(shimUsed.size).toBeGreaterThan(300);
+    expect(shimUsed.size).toBeGreaterThan(380);
     const contract = new Set<string>(Object.values(IPC));
     const unknown: string[] = [];
     for (const [call, types] of shimUsed) for (const t of types) if (!contract.has(t) && !(t in PHONE_HOUSEKEEPING)) unknown.push(`${call} -> ${t}`);
@@ -136,12 +154,21 @@ describe('window.claude — the computer and the phone are handed the same calls
 
   it('a call both sides have uses the same channel on both', () => {
     const differ: string[] = [];
+    const silent: string[] = [];
+    const speaksNow: string[] = [];
     for (const [call, channels] of preload.used) {
       const phone = shimUsed.get(call);
-      if (!phone) continue; // the phone call sent nothing when tried (it needs a connection or an argument)
-      if (![...channels].some((c) => phone.has(c)) && !(call in DIFFERENT_CHANNEL)) differ.push(`${call}: computer ${[...channels]} / phone ${[...phone]}`);
+      if (!shimPaths.includes(call)) continue; // a call only the computer has: named above
+      // WHY a silent phone call must be named: a real call swapped for a do-nothing one is exactly the
+      // "button works on the computer, nothing happens on the phone" break this file exists for.
+      if (!phone) { if (!(call in PHONE_SILENT)) silent.push(call); continue; }
+      if (call in PHONE_SILENT) speaksNow.push(call);
+      const same = phone.size === channels.size && [...channels].every((c) => phone.has(c));
+      if (!same && !(call in DIFFERENT_CHANNEL)) differ.push(`${call}: computer ${[...channels]} / phone ${[...phone]}`);
     }
     expect(differ).toEqual([]);
+    expect(silent, 'the computer call asks the app something; the phone call sends nothing').toEqual([]);
+    expect(speaksNow, 'these now send on the phone: delete them from PHONE_SILENT').toEqual([]);
   });
 
   it('an event the computer listens for reaches the same listener on the phone', () => {
