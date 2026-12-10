@@ -6,6 +6,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import { readStripped } from './helpers/guard-scope';
 import { wireDocCommentsPush } from '../src/main/doc-comments/ipc-handlers';
 import { registerDesktopChannels } from '../src/main/ipc/channel-table';
 import { DOC_COMMENTS_IPC } from '../src/main/doc-comments/ipc-channels';
@@ -426,5 +427,13 @@ describe('registerDocCommentsHandlers', () => {
     // settle (negative assertion): no change push may reach the destroyed renderer.
     await new Promise((r) => setTimeout(r, 1200));
     expect(deps.sent.some((s) => s.channel === DOC_COMMENTS_IPC.CHANGED)).toBe(false);
+  });
+});
+
+// WHY source-read: registerIpcHandlers needs a full Electron mock to run; this is the one call that makes the comments
+// pane update live, and no other test would notice it gone.
+describe('registerIpcHandlers starts the document-comments change push (source-read)', () => {
+  it('calls wireDocCommentsPush', () => {
+    expect(readStripped(path.join(__dirname, '..', 'src', 'main', 'ipc-handlers.ts'))).toMatch(/wireDocCommentsPush\(\{/);
   });
 });

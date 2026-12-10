@@ -7,6 +7,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { IPC } from '../src/shared/backend-contract';
 import { CHANNEL_TABLE, findChannel, serveRemoteChannel } from '../src/main/ipc/channel-table';
 import { bindSessionOps } from '../src/main/ipc/session';
+import { readStripped } from './helpers/guard-scope';
+import path from 'node:path';
 
 const FAMILY = /^(models|engine|provider|search|chatgpt|openrouter|claude-code|endpoints):/;
 // Pushes are never entries.
@@ -239,5 +241,20 @@ describe('engine:run-in-terminal', () => {
       await out;
       expect(createSession).not.toHaveBeenCalled();
     } finally { vi.useRealTimers(); }
+  });
+});
+
+// WHY source-read: these pushes are sent from inside registerIpcHandlers, which needs a full Electron and runtime to
+// run. Both halves must be there for one push: sent to every window AND broadcast to every phone; the phone half alone
+// missing is a progress bar that moves on the computer and freezes on the phone.
+describe('engine and download progress reach every window and every phone (source-read)', () => {
+  const handlers = readStripped(path.join(__dirname, '..', 'src', 'main', 'ipc-handlers.ts'));
+  it.each([
+    ['engine:install-progress', 'ENGINE_INSTALL_PROGRESS'],
+    ['engine:status-changed', 'ENGINE_STATUS_CHANGED'],
+    ['models:download-progress', 'MODELS_DOWNLOAD_PROGRESS'],
+  ])('%s is sent to the windows and broadcast to the phones', (channel, konst) => {
+    expect(handlers).toContain(`send(IPC.${konst},`);
+    expect(handlers).toContain(`remoteServer?.broadcast({ type: '${channel}'`);
   });
 });

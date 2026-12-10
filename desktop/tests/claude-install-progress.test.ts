@@ -5,9 +5,21 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { findInstallDownload, watchClaudeInstall, createSharedInstall } from '../src/main/claude-install-watcher';
+import { findChannel } from '../src/main/ipc/channel-table';
+import { installClaude } from '../src/main/prerequisite-installer';
 import { installDetail, installPercent } from '../src/renderer/state/claude-install-progress';
 import { createInstallOnStart, isInstallTabId } from '../src/renderer/state/install-on-start';
 import type { ClaudeInstallProgress } from '../src/shared/claude-install-types';
+
+// WHY mocked: the install handler runs the real installer (a download). The watcher keeps its real behaviour except in the
+// two tests that need to see it stopped.
+vi.mock('../src/main/prerequisite-installer', async (orig) => ({
+  ...(await orig<typeof import('../src/main/prerequisite-installer')>()), installClaude: vi.fn(), nodeRefusal: vi.fn(async () => null),
+}));
+vi.mock('../src/main/claude-install-watcher', async (orig) => {
+  const actual = await orig<typeof import('../src/main/claude-install-watcher')>();
+  return { ...actual, watchClaudeInstall: vi.fn(actual.watchClaudeInstall) };
+});
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'cc-dl-'));
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -233,5 +245,36 @@ describe('the "New session" tab that waits for the install', () => {
     const a = c.begin({ cwd: '/x' }); await sleep(5);
     const b = c.begin({ cwd: '/x' });
     expect(b.started).toBe(true); expect(b.tabId).not.toBe(a.tabId); expect(closed).toEqual([a.tabId]);
+  });
+});
+
+describe('the install handler reports progress to everyone and always stops its watcher', () => {
+  const installEntry = () => findChannel('claude-code:install')!;
+  /** The install handler with its watcher replaced by one that records what it was asked to report and whether it was stopped. */
+  function rig() {
+    const stop = vi.fn();
+    let emit: (p: ClaudeInstallProgress) => void = () => {};
+    vi.mocked(watchClaudeInstall).mockImplementation(((opts: any) => { emit = opts.emit; return stop; }) as any);
+    const ctx: any = { door: 'desktop', runtime: null, broadcast: vi.fn() };
+    return { stop, ctx, emit: (p: ClaudeInstallProgress) => emit(p) };
+  }
+  afterEach(() => { vi.mocked(installClaude).mockReset(); });
+
+  it('a failing install still stops the watcher, and the failure reaches the caller', async () => {
+    const { stop, ctx } = rig();
+    vi.mocked(installClaude).mockRejectedValue(new Error('network down'));
+    await expect(installEntry().handler({}, ctx)).rejects.toThrow('network down');
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  it('a successful install stops the watcher too, and what it reports is broadcast on the progress channel', async () => {
+    const { stop, ctx, emit } = rig();
+    vi.mocked(installClaude).mockImplementation(async () => {
+      emit({ phase: 'downloading', receivedBytes: 1, totalBytes: 2 } as any);
+      return { success: true };
+    });
+    await expect(installEntry().handler({}, ctx)).resolves.toEqual({ success: true });
+    expect(ctx.broadcast).toHaveBeenCalledWith('claude-code:install-progress', expect.objectContaining({ phase: 'downloading' }));
+    expect(stop).toHaveBeenCalledTimes(1);
   });
 });

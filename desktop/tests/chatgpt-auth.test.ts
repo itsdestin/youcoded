@@ -5,6 +5,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
 import * as http from 'http';
+import { readStripped } from './helpers/guard-scope';
 import * as net from 'net';
 import { safeStorage } from 'electron';
 import { SecretsStore } from '../src/main/providers/secrets-store';
@@ -1425,5 +1426,21 @@ describe('ChatGptAuth: models()', () => {
     expect(await auth.models()).toEqual(cachedRows);
     expect(auth.status()).toMatchObject({ state: 'signed-in' });
     expect(h.logs.some((l) => l.level === 'warn' && /manifest refused/.test(l.message))).toBe(true);
+  });
+});
+
+// WHY source-read: main.ts boots Electron and cannot run in a unit test. ChatGptAuth's own gate is tested above;
+// what only main.ts decides is that the kill switch reaches that gate and the late sign-in path.
+describe('YOUCODED_CHATGPT=0 reaches the places main.ts builds (source-read)', () => {
+  const main = readStripped(path.join(__dirname, '..', 'src', 'main', 'main.ts'));
+
+  it('the background usage poll is gated on the switch', () => {
+    // A rejected token refresh deletes the saved sign-in, so an ungated poll would sign the user OUT when the feature is turned off.
+    expect(main).toMatch(/const chatgptEnabled = process\.env\.YOUCODED_CHATGPT !== '0'/);
+    expect(main).toMatch(/pollUsage:\s*chatgptEnabled/);
+  });
+
+  it('the late sign-in path hands the wizard no ChatGPT account when the switch is off', () => {
+    expect(main).toMatch(/chatgptAuth: chatgptEnabled \? chatgptAuth : null/);
   });
 });

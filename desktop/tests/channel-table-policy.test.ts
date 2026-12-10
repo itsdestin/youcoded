@@ -34,6 +34,8 @@ import { bindWindow } from '../src/main/ipc/window';
 import { bindUi } from '../src/main/ipc/ui';
 import { bindAppearance } from '../src/main/ipc/appearance';
 import { bindBuddy } from '../src/main/ipc/buddy';
+import { shell } from 'electron';
+import { hasFeatureName } from '../src/renderer/remote-unsupported';
 
 const NEW_FAMILY = /^(docComments|theme|appearance|favorites|game|arcade|zoom|platform|commands|ui|system|terminal|app|performance|attention|shell|dialog|clipboard|window|detach|buddy|integrations|remote|voice|social):|^(session:(detach|drag|drop|replay)|transcript:replay)/;
 const NEW_NAMES = ['ui:action', 'remote:attention-changed'];
@@ -338,5 +340,66 @@ describe('the buddy keeps its consent gate', () => {
     h.remove.mockResolvedValueOnce({ ok: false, error: 'nope' }); h.refresh.mockClear();
     expect(await findChannel('buddy:remove-helper')!.handler(undefined, desktopCtx())).toEqual({ ok: false, error: 'nope' });
     expect(h.refresh).not.toHaveBeenCalled();
+  });
+});
+
+// WHY here: these are the policy of single table entries that no family-wide test names.
+describe('shell:open-external only ever opens web links', () => {
+  const open = (url: unknown) => findChannel('shell:open-external')!.handler({ url }, desktopCtx());
+  beforeEach(() => { vi.mocked(shell.openExternal).mockClear(); });
+
+  it.each([
+    'file:///etc/passwd', 'javascript:alert(1)', 'intent://scan/#Intent;scheme=zxing;end', 'mailto:someone@example.com',
+    'ftp://example.com/x', '//example.com/x', 'example.com', '',
+  ])('refuses %j: nothing reaches the operating system', async (url) => {
+    await open(url);
+    expect(shell.openExternal).not.toHaveBeenCalled();
+  });
+
+  it('refuses a missing or non-text address', async () => {
+    for (const url of [undefined, null, 42, { href: 'https://example.com' }]) await open(url);
+    expect(shell.openExternal).not.toHaveBeenCalled();
+  });
+
+  it.each(['http://localhost:5173/', 'https://example.com/a?b=1'])('opens %s, and only that address', async (url) => {
+    await open(url);
+    expect(vi.mocked(shell.openExternal).mock.calls).toEqual([[url]]);
+  });
+});
+
+describe('the assistant\'s Browser is never driven or watched from a phone', () => {
+  const browser = CHANNEL_TABLE.filter((d) => d.name.startsWith('browser:'));
+
+  it('every browser channel is computer-only except answering its question card', () => {
+    // Non-vacuity: a rename of the family or a table that stopped loading it would otherwise leave nothing to check.
+    expect(browser.length).toBeGreaterThanOrEqual(20);
+    const open = browser.filter((d) => !d.desktopOnly && d.remoteAllowed !== false).map((d) => d.name);
+    expect(open).toEqual(['browser:answer']);
+  });
+});
+
+describe('a refused feature has a plain name a phone user can read', () => {
+  // WHY a shrink-only list: these namespaces are refused to a phone but have no plain-language name in
+  // renderer/remote-unsupported.ts, so a refusal toast would show the raw channel id. Found when this test was
+  // written, not yet examined; give one a name and delete its entry here, never add one.
+  const UNNAMED = ['account', 'analytics', 'app', 'appearance', 'attention', 'browser', 'buddy', 'chatgpt', 'claude-code', 'clipboard',
+    'detach', 'first-run', 'git', 'network', 'openrouter', 'pages', 'performance', 'remote', 'session', 'shell', 'system', 'ui',
+    'update', 'voice', 'window'];
+  const refused = CHANNEL_TABLE.filter((d) => d.desktopOnly || d.remoteAllowed === false);
+  const prefixOf = (name: string) => name.split(':')[0];
+
+  it('every refused namespace is named, or is on the named list of ones that are not yet', () => {
+    const missing = [...new Set(refused.filter((d) => !hasFeatureName(d.name)).map((d) => prefixOf(d.name)))].filter((p) => !UNNAMED.includes(p));
+    expect(missing).toEqual([]);
+  });
+
+  it('the developer-tools namespace in particular reads as a name, not a channel id', () => {
+    expect(refused.some((d) => d.name.startsWith('dev:'))).toBe(true);
+    for (const d of refused.filter((e) => e.name.startsWith('dev:'))) expect(hasFeatureName(d.name), d.name).toBe(true);
+  });
+
+  it('the unnamed list is honest: each entry is still refused and still unnamed', () => {
+    const stale = UNNAMED.filter((p) => !refused.some((d) => prefixOf(d.name) === p && !hasFeatureName(d.name)));
+    expect(stale).toEqual([]);
   });
 });

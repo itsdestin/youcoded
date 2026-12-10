@@ -320,6 +320,17 @@ describe('channels', () => {
       expect(shim().native.supported).toBe(true);
     });
 
+    // The cards gate on `supported === true`; without it every workbench shot comes back cardless for a tooling reason.
+    it('the sign-in cards are on: openrouter.supported and chatgpt.supported are true', () => {
+      expect([shim().openrouter.supported, shim().chatgpt.supported]).toEqual([true, true]);
+    });
+
+    // Without an answer every review screenshot greys out its Claude models (the menu reads Claude Code's own sign-in).
+    it('claudeCode.status answers with a known sign-in state', async () => {
+      const status = await shim().claudeCode.status();
+      expect(['signed-in', 'signed-out', 'not-installed', 'unknown']).toContain(status.state);
+    });
+
     // preload.ts names this `delete`, not `remove`. The contract test catches a
     // wrong name; this one catches a wrong behaviour.
     it('tags.delete removes the tag', async () => {

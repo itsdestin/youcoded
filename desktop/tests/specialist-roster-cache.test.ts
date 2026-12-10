@@ -39,7 +39,7 @@ describe('roster cache states', () => {
 
   // The exact shape SessionService.kt (Android) and an un-upgraded remote
   // peer answer with — RESOLVES (never rejects), `ok: false`, and this exact
-  // error string. tests/ipc-channels.test.ts pins the Kotlin side; this pins
+  // error string. The retired Kotlin service answered this way; this pins
   // that the renderer reads it as 'unavailable', not 'failed'.
   it('reads the not-implemented-on-mobile shape as unavailable, not failed', async () => {
     mockList(async () => ({ ok: false, error: NOT_IMPLEMENTED_ON_MOBILE }));

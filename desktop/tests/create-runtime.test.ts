@@ -233,3 +233,27 @@ describe('createRuntime with a temp folder and a fake platform', () => {
     expect(heard).toEqual([['desktop-1', 'Hello there']]);
   });
 });
+
+describe('YOUCODED_CHATGPT=0 turns the ChatGPT account off for both doors', () => {
+  it('a runtime built with the switch off holds no ChatGPT account, and with it unset holds the one it was given', async () => {
+    const { createRuntime } = await import('../src/main/create-runtime');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yc-runtime-switch-'));
+    const account: any = { models: async () => [], refreshModels: async () => {}, status: () => ({ state: 'signed-out' }), usageForStatus: () => null };
+    const platform = { openExternal: async () => {}, secretStorage: { isEncryptionAvailable: () => true, encryptString: (s: string) => Buffer.from(s), decryptString: (b: Buffer) => b.toString() }, resolveAskpassPaths: async () => null };
+    const build = () => createRuntime({ userDataDir: dir, appVersion: '0.0.0-test', platform, chatgptAuth: account, sessionManager: { getSession: () => undefined } } as any);
+    const runtimes: Array<Awaited<ReturnType<typeof build>>> = [];
+    try {
+      vi.stubEnv('YOUCODED_CHATGPT', '0');
+      const off = await build(); runtimes.push(off);
+      vi.unstubAllEnvs();
+      const on = await build(); runtimes.push(on);
+      expect(off.chatgptAuth).toBeNull();
+      expect(on.chatgptAuth).toBe(account);
+    } finally {
+      vi.unstubAllEnvs();
+      for (const r of runtimes) await r.cleanup();
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    }
+  }, 60_000);
+});
+

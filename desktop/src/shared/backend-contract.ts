@@ -440,7 +440,7 @@ export const IPC = {
   //
   // Deliberately three surfaces, not five: buddy has NO Android (SessionService.kt)
   // or remote-server presence today, and adding one would turn this feature into
-  // a platform-parity sweep (design §4). ipc-channels.test.ts's `buddy:*` block
+  // a platform-parity sweep (design §4). bridge-surface.test.ts's `buddy:*` block
   // records that omission so it does not read as an oversight.
   BUDDY_HELPER_STATUS: 'buddy:helper-status',
   BUDDY_INSTALL_HELPER: 'buddy:install-helper',

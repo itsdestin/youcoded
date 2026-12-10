@@ -197,7 +197,7 @@ describe("MarketplaceApiClient", () => {
 
 // The Worker moved from its workers.dev address to a custom domain on 2026-09-03 so
 // Cloudflare's cache and rate limiter apply. Every desktop caller (renderer client,
-// analytics, presence + sync-hub sockets) hard-codes the host, and ipc-channels.test.ts
+// analytics, presence + sync-hub sockets) hard-codes the host, and the channel-parity tests
 // only checks that Kotlin matches THIS constant — so this is the one place the actual
 // value is pinned. A drift back to the old host would silently still work (it keeps
 // answering) while bypassing the cache, which is why it gets a test and not a comment.

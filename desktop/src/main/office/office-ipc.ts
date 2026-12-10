@@ -32,7 +32,7 @@ import { answerBy, blankName, createBlank, describeFile, isOfficeKind, kindFor, 
 type Sessions = ReturnType<typeof createSessions>;
 
 // Byte-identical to the strings in preload.ts (and remote-shim.ts, SessionService.kt);
-// tests/ipc-channels.test.ts pins all four.
+// tests/bridge-surface.test.ts pins all four.
 const CHANNELS = [
   'office:status',
   'office:create',

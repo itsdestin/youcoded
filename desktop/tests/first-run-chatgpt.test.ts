@@ -727,6 +727,16 @@ describe('ModelProvidersPopup — the Claude Code card reads the live sign-in', 
     };
   }
 
+  it('never reads the setup wizard\'s notes to decide who is signed in', async () => {
+    // Main answers the wizard with a bare {currentStep:'COMPLETE'} after the first launch; the card once read that as "not set up".
+    stubSettings({ state: 'signed-in', email: 'destin@example.com', plan: 'max', apiKey: false });
+    let reads = 0;
+    Object.defineProperty((window as any).claude, 'firstRun', { get() { reads++; return { getState: async () => ({ currentStep: 'COMPLETE' }) }; } });
+    render(React.createElement(ClaudeCodeBlock, { onCloseParent: vi.fn() }));
+    expect(await screen.findByText('Signed in as destin@example.com')).toBeTruthy();
+    expect(reads).toBe(0);
+  });
+
   it('names the account and its plan, the way the ChatGPT card does', async () => {
     stubSettings({ state: 'signed-in', email: 'destin@example.com', plan: 'max', apiKey: false });
     render(React.createElement(ClaudeCodeBlock, { onCloseParent: vi.fn() }));

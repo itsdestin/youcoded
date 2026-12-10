@@ -4,15 +4,12 @@
 // checks the two things a user would feel if they drifted:
 //   1. a button that works on the computer and does nothing on the phone (a call one side lacks);
 //   2. a call the page can make that nothing answers (a channel with no handler).
-// WHY built, not read as text: the per-feature blocks in ipc-channels.test.ts searched the source for
+// WHY built, not read as text: the old per-feature source scans (the retired ipc-channels test) searched the source for
 // channel names, so they passed while a call was wired to the wrong place and broke on any tidy-up.
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
-import vm from 'node:vm';
-import ts from 'typescript';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { CHANNEL_TABLE } from '../src/main/ipc/channel-table';
 import { IPC } from '../src/shared/backend-contract';
+import { buildPreload, paths } from './helpers/bridge-build';
 
 // The phone bridge is handed its "an event arrived" function through this one call; keeping it lets the test
 // push an event in exactly as the socket would.
@@ -21,51 +18,6 @@ vi.mock('../src/renderer/android-local-bridge', async (orig) => ({
   ...(await orig<typeof import('../src/renderer/android-local-bridge')>()),
   setAndroidHostEventSink: (sink: (type: string, payload: unknown) => void) => { pushToPhone = sink; },
 }));
-
-/** The object preload hands the page, plus every channel it used while each call was tried once. */
-function buildPreload() {
-  const js = ts.transpileModule(readFileSync(path.join(__dirname, '..', 'src', 'main', 'preload.ts'), 'utf8'),
-    { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
-  const used = new Map<string, Set<string>>(); // call path -> channels it asks on
-  const listens = new Map<string, Set<string>>(); // call path -> pushed channels it listens to
-  let current = '';
-  const note = (ch: unknown) => { if (typeof ch === 'string' && current) (used.get(current) ?? used.set(current, new Set()).get(current)!).add(ch); };
-  const ipcRenderer = {
-    invoke: (ch: string) => { note(ch); return Promise.resolve(undefined); },
-    send: (ch: string) => { note(ch); },
-    sendSync: (ch: string) => { note(ch); return undefined; },
-    // Listening is not asking: a pushed channel has no handler to find, so it is kept apart.
-    on: (ch: string) => { if (current) (listens.get(current) ?? listens.set(current, new Set()).get(current)!).add(ch); }, once: () => {},
-    removeListener: () => {}, removeAllListeners: () => {}, off: () => {},
-  };
-  const exposed: Record<string, any> = {};
-  const sandbox: any = {
-    exports: {}, console, URLSearchParams, Date, Promise, setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
-    process: { env: {}, platform: 'linux', argv: [] },
-    location: { search: '', href: 'file:///app/index.html', protocol: 'file:' },
-    performance: { timeOrigin: 0, now: () => 0, getEntriesByType: () => [], getEntriesByName: () => [], mark: () => {} },
-    document: { visibilityState: 'visible', hasFocus: () => true, documentElement: { dataset: {}, style: { setProperty() {} } }, querySelector: () => null, getElementsByTagName: () => ({ length: 0 }), addEventListener() {} },
-    window: { devicePixelRatio: 1, addEventListener() {}, removeEventListener() {} },
-    require: () => ({ contextBridge: { exposeInMainWorld: (name: string, api: any) => { exposed[name] = api; } }, ipcRenderer, webFrame: { setZoomFactor() {}, getZoomFactor: () => 1 }, webUtils: { getPathForFile: () => '' } }),
-  };
-  sandbox.globalThis = sandbox;
-  vm.runInNewContext(js, sandbox);
-  const api = exposed.claude;
-  for (const p of paths(api)) {
-    current = p;
-    const fn = p.split('.').reduce((o, k) => o?.[k], api);
-    // Each call is tried once with a callback-shaped argument, which satisfies both "call" and "listen" shapes.
-    try { const r = fn(() => {}, () => {}, () => {}); if (r && typeof r.catch === 'function') r.catch(() => {}); } catch { /* an argument check; the channel was already noted or is checked by its own test */ }
-  }
-  current = '';
-  return { api, used, listens };
-}
-
-/** Dotted paths of every function on the object. */
-function paths(o: any, prefix = ''): string[] {
-  if (!o || typeof o !== 'object') return [];
-  return Object.keys(o).flatMap((k) => typeof o[k] === 'function' ? [prefix + k] : paths(o[k], `${prefix}${k}.`)).sort();
-}
 
 let preload: ReturnType<typeof buildPreload>;
 let shimPaths: string[];
