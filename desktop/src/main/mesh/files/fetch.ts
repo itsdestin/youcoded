@@ -13,6 +13,7 @@ import fs from 'fs';
 import path from 'path';
 import { createHash, randomBytes } from 'crypto';
 import type { CborValue } from '../crypto/cbor';
+import { writeFileDurable } from '../fs-durable';
 import type { MeshProject } from './project';
 import { findStays, freeBytesNear } from './fetch-place';
 import {
@@ -46,11 +47,32 @@ export interface HolderOptions {
   home: string;
   /** How long a prepared copy waits with nobody asking for pieces before it is removed. */
   idleMs?: number;
+  /** How long a prepared copy is kept for the same device to continue (default 12 hours). */
+  retainMs?: number;
+  now?: () => number;
   /** Test seam: the room free near a path. Default: the real, async statfs. */
   freeBytes?: (near: string) => Promise<number>;
   log?: (event: string, fields?: Record<string, string | number>) => void;
 }
-interface Transfer { sender: string; project: MeshProject; file: string; total: number; sha: Buffer; timer: ReturnType<typeof setTimeout> | null; ctl: AbortController }
+interface Transfer { sender: string; project: MeshProject; file: string; total: number; sha: Buffer; tip: string; count: number; timer: ReturnType<typeof setTimeout> | null; ctl: AbortController }
+
+// WHY a prepared copy is KEPT for a while after the other device stops asking for pieces (instead of deleted at once): "turn off the phone half way" must continue, and the pieces already received only
+// fit the SAME file. A fresh cut of the same history is not guaranteed to be byte-identical, so the file itself is kept (one per project, with a small index beside it) and handed out again
+// when the same device asks again for the same head. The receiver verifies the whole file's SHA-256 at the end either way, so a wrong guess here can only waste time, never publish a wrong copy.
+const KEPT_INDEX = 'fetch-kept.json';
+interface Kept { id: string; tip: string; count: number; total: number; sha: string; sender: string; at: number }
+async function readKept(dir: string): Promise<Kept | null> {
+  let raw: string;
+  try { raw = await fs.promises.readFile(path.join(dir, KEPT_INDEX), 'utf8'); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null; throw e; }
+  try {
+    const k = JSON.parse(raw) as Kept;
+    return typeof k.id === 'string' && /^[A-Za-z0-9]+$/.test(k.id) && typeof k.tip === 'string' && typeof k.sha === 'string' && typeof k.sender === 'string' && Number.isSafeInteger(k.total) && Number.isSafeInteger(k.at) && Number.isSafeInteger(k.count) ? k : null;
+  } catch { /* benign: an unreadable index means nothing is kept; the leftovers are swept */ return null; }
+}
+async function dropKept(dir: string, k: Kept | null): Promise<void> {
+  if (k) await fs.promises.rm(path.join(dir, `fetch-${k.id}.bundle`), { force: true });
+  await fs.promises.rm(path.join(dir, KEPT_INDEX), { force: true });
+}
 
 export class FetchHolder {
   readonly #o: HolderOptions;
@@ -116,6 +138,8 @@ export class FetchHolder {
     const held = this.#o.port.projectById(b.project);
     const named = await this.#o.port.projectOfChat(b.chat);
     if (!held || typeof named === 'string' || named.id !== b.project) return refuse('not-shared');
+    // WHY the SAME device asking again takes over its own earlier transfer (it was cut and the asker came back before the idle drop): that transfer is kept, not refused as busy
+    for (const [ok2, t] of [...this.#transfers]) if (t.project === held.project && t.sender === sender) await this.drop(ok2, true);
     // WHY one copy per project at a time: each is a whole copy of the history on this disk
     if ([...this.#transfers.values()].some((t) => t.project === held.project) || this.#running.size >= 4) return refuse('busy');
     this.#running.set(k, ctl);
@@ -128,6 +152,23 @@ export class FetchHolder {
       if (!offer.head) return refuse('no-project');
       if (offer.issues.length) return refuse('unsafe-files');
       if (offer.secretsInHistory.length) return refuse('secret-in-history');
+      // a copy kept for this very device and this very head is handed out again, byte for byte (checked against its recorded SHA-256 first)
+      const kept = await readKept(held.project.outDir);
+      if (kept && kept.sender === sender && kept.tip === offer.head) {
+        const keptFile = path.join(held.project.outDir, `fetch-${kept.id}.bundle`);
+        const same = await fs.promises.stat(keptFile).then((s) => s.size === kept.total, () => false /* benign: the file is gone, so nothing is reused */)
+          && (await sha256OfFile(keptFile, ctl.signal)).toString('hex') === kept.sha;
+        if (same) {
+          await fs.promises.rm(path.join(held.project.outDir, KEPT_INDEX), { force: true });
+          const sha = Buffer.from(kept.sha, 'hex');
+          // the file keeps its old name; this transfer is keyed by the NEW request id
+          const t: Transfer = { sender, project: held.project, file: keptFile, total: kept.total, sha, tip: kept.tip, count: kept.count, timer: null, ctl };
+          this.#transfers.set(k, t); this.touch(k);
+          this.remember(sender, b.id, KIND_FETCH_HEAD, headBody({ id: b.id, ok: true, total: kept.total, sha, tip: kept.tip, count: kept.count }));
+          return;
+        }
+      }
+      if (kept) await dropKept(held.project.outDir, kept);      // another device, another head, or damaged: it is of no use any more
       // WHY the room is checked before the bundle is written: the bundle is about as large as the history, and a disk that fills up under the owner's own work is worse than a refusal with numbers
       const need = Math.ceil(offer.historyBytes * 1.1) + 1_000_000; const free = await (this.#o.freeBytes ?? freeBytesNear)(held.project.outDir);
       if (free < need) return refuse('no-room', { need, free });
@@ -135,7 +176,7 @@ export class FetchHolder {
       const total = (await fs.promises.stat(file)).size;
       if (total === 0 || total > FETCH_MAX_BYTES) { await fs.promises.rm(file, { force: true }); return refuse('too-large'); }
       const sha = await sha256OfFile(file, ctl.signal);
-      const t: Transfer = { sender, project: held.project, file, total, sha, timer: null, ctl };
+      const t: Transfer = { sender, project: held.project, file, total, sha, tip: cut.tip, count: cut.count, timer: null, ctl };
       this.#transfers.set(k, t); this.touch(k);
       this.remember(sender, b.id, KIND_FETCH_HEAD, headBody({ id: b.id, ok: true, total, sha, tip: cut.tip, count: cut.count }));
     } catch (e) {
@@ -147,18 +188,31 @@ export class FetchHolder {
   /** Leftover copies from a crash of this device: none of them can still be wanted (no transfer of this process uses them). */
   private async sweepLeftovers(dir: string): Promise<void> {
     const mine = new Set([...this.#transfers.values()].map((t) => t.file));
+    const kept = await readKept(dir);
+    // WHY expired or unreadable kept copies go here: the index is the only thing that makes a leftover file wanted
+    if (kept && (this.now() - kept.at < (this.#o.retainMs ?? 12 * 3600_000))) mine.add(path.join(dir, `fetch-${kept.id}.bundle`)); else if (kept) await dropKept(dir, kept);
     for (const n of await fs.promises.readdir(dir)) if (/^fetch-[A-Za-z0-9]+\.bundle$/.test(n) && !mine.has(path.join(dir, n))) await fs.promises.rm(path.join(dir, n), { force: true });
   }
   private touch(k: string): void {
     const t = this.#transfers.get(k); if (!t) return;
     if (t.timer) clearTimeout(t.timer);
-    t.timer = setTimeout(() => { void this.drop(k); }, this.#o.idleMs ?? 90_000);
+    // WHY the idle drop KEEPS the file: the asker may be a phone that went to sleep; it continues from where it stopped when it is back
+    t.timer = setTimeout(() => { void this.drop(k, true).catch((e) => this.#o.log?.('fetch-drop-failed', { err: String((e as Error).message).slice(0, 80) })); }, this.#o.idleMs ?? 90_000);
     t.timer.unref?.();
   }
-  private async drop(k: string): Promise<void> {
+  private now(): number { return (this.#o.now ?? Date.now)(); }
+  /** Stop serving a transfer. `keep`: the file stays for the same device to continue (idle, shutdown); otherwise (the asker finished or gave up on purpose) it is removed. */
+  private async drop(k: string, keep = false): Promise<void> {
     const t = this.#transfers.get(k); if (!t) return;
     this.#transfers.delete(k); if (t.timer) clearTimeout(t.timer);
-    await fs.promises.rm(t.file, { force: true });
+    const dir = path.dirname(t.file);
+    if (!keep) { await fs.promises.rm(t.file, { force: true }); const kp = await readKept(dir); if (kp && t.file.endsWith(`fetch-${kp.id}.bundle`)) await dropKept(dir, kp); return; }
+    // one kept copy per project: an older one is replaced
+    const old = await readKept(dir);
+    if (old && !t.file.endsWith(`fetch-${old.id}.bundle`)) await dropKept(dir, old);
+    const id = /^fetch-([A-Za-z0-9]+)\.bundle$/.exec(path.basename(t.file))?.[1];
+    if (!id) { await fs.promises.rm(t.file, { force: true }); return; }
+    await writeFileDurable(path.join(dir, KEPT_INDEX), Buffer.from(JSON.stringify({ id, tip: t.tip, count: t.count, total: t.total, sha: t.sha.toString('hex'), sender: t.sender, at: this.now() } satisfies Kept)));
   }
 
   private async get(sender: string, g: { id: string; index: number }): Promise<void> {
@@ -183,7 +237,8 @@ export class FetchHolder {
   /** This device is stopping: nothing is left on disk. */
   async shutdown(): Promise<void> {
     for (const c of this.#running.values()) c.abort();
-    for (const k of [...this.#transfers.keys()]) await this.drop(k);
+    // WHY kept, not removed: this device is stopping, and whoever was downloading continues from the same file when it is back (it expires on its own)
+    for (const k of [...this.#transfers.keys()]) await this.drop(k, true);
   }
 }
 
@@ -216,6 +271,8 @@ export interface ClientOptions {
   pieceWaitMs?: number; pieceTries?: number; window?: number;
   log?: (event: string, fields?: Record<string, string | number>) => void;
 }
+/** Pieces already on disk from an earlier try at the SAME file (same SHA-256), and where to record the ones that arrive. */
+export interface ResumeState { have: Set<number>; save(have: ReadonlySet<number>): Promise<void> }
 export type DownloadResult = { ok: true } | { ok: false; reason: 'cut' | 'cancelled' | 'verify-failed' | 'disk'; };
 
 export class FetchClient {
@@ -275,37 +332,50 @@ export class FetchClient {
   }
 
   /** Pull every piece of the prepared copy into `dest` (a new file), check it against the holder's SHA-256, and say `end`. `onProgress` gets the real bytes received so far. On any failure `dest` is removed. */
-  async download(to: string, id: string, head: HeadBody, dest: string, onProgress: (done: number, total: number) => void, signal?: AbortSignal): Promise<DownloadResult> {
+  async download(to: string, id: string, head: HeadBody, dest: string, onProgress: (done: number, total: number) => void, signal?: AbortSignal, resume?: ResumeState): Promise<DownloadResult> {
     const total = head.total!; const parts = Math.max(1, Math.ceil(total / FETCH_CHUNK_BYTES));
     const key = `${to}:${id}`; const wait = this.#o.pieceWaitMs ?? 8000; const tries = this.#o.pieceTries ?? 5; const win = this.#o.window ?? 6;
-    const got = new Set<number>(); const asked = new Map<number, { at: number; n: number }>();
-    let done = 0; let failed: DownloadResult | null = null; let writes: Promise<void> = Promise.resolve();
-    const fh = await fs.promises.open(dest, 'wx', 0o600);
+    const got = new Set<number>(resume?.have ?? []); const asked = new Map<number, { at: number; n: number }>();
+    const sizeOf = (i: number): number => (i === parts - 1 ? total - i * FETCH_CHUNK_BYTES : FETCH_CHUNK_BYTES);
+    let done = 0; for (const i of got) done += sizeOf(i);
+    let failed: DownloadResult | null = null; let writes: Promise<void> = Promise.resolve();
+    // WHY r+ when continuing: the pieces already in the file are kept; a new file is created exclusively (never over something else)
+    const fh = await fs.promises.open(dest, resume ? 'r+' : 'wx', 0o600);
+    // pieces whose bytes are certainly on disk (written, then synced): only these are ever recorded as received
+    const stored = new Set<number>(got); let lastSave = Date.now();
     const fail = (r: DownloadResult): void => { failed ??= r; };
     this.#chunks.set(key, (index, bytes) => {
       const want = index === parts - 1 ? total - index * FETCH_CHUNK_BYTES : FETCH_CHUNK_BYTES;
       // WHY exact sizes: a piece of the wrong size would shift everything after it; it is dropped and asked for again like a lost one
       if (index >= parts || got.has(index) || bytes.length !== want) return;
       got.add(index); done += bytes.length;
-      writes = writes.then(() => fh.write(bytes, 0, bytes.length, index * FETCH_CHUNK_BYTES).then(() => undefined)).catch((e) => { this.#o.log?.('fetch-write-failed', { code: String((e as { code?: string }).code ?? 'error') }); fail({ ok: false, reason: 'disk' }); });
+      writes = writes.then(() => fh.write(bytes, 0, bytes.length, index * FETCH_CHUNK_BYTES).then(() => { stored.add(index); })).catch((e) => { this.#o.log?.('fetch-write-failed', { code: String((e as { code?: string }).code ?? 'error') }); fail({ ok: false, reason: 'disk' }); });
       onProgress(done, total);
     });
     try {
-      onProgress(0, total);
+      onProgress(done, total);
       let next = 0;
       while (got.size < parts && !failed) {
         if (signal?.aborted) { fail({ ok: false, reason: 'cancelled' }); break; }
         // keep `win` pieces in flight: ask for new ones, and again for any that waited too long
         const now = Date.now(); let inFlight = 0;
         for (const [i, a] of asked) { if (got.has(i)) continue; inFlight++; if (now - a.at > wait) { if (a.n >= tries) { fail({ ok: false, reason: 'cut' }); break; } a.n++; a.at = now; if (!this.send(to, KIND_FETCH_GET, getBody({ id, index: i }))) a.at = now - wait + 500; } }
-        while (!failed && inFlight < win && next < parts) { asked.set(next, { at: now, n: 1 }); this.send(to, KIND_FETCH_GET, getBody({ id, index: next })); next++; inFlight++; }
+        while (!failed && inFlight < win && next < parts) { if (got.has(next)) { next++; continue; } asked.set(next, { at: now, n: 1 }); this.send(to, KIND_FETCH_GET, getBody({ id, index: next })); next++; inFlight++; }
         await sleep(10, signal);
+        // every two seconds what is certainly on disk is recorded, so a crash of this app loses at most a couple of seconds of pieces
+        if (resume && Date.now() - lastSave > 2000) { lastSave = Date.now(); await writes; await fh.sync(); await resume.save(new Set(stored)); }
       }
       await writes;
-      if (!failed) await fh.sync();
-    } finally { this.#chunks.delete(key); await fh.close(); this.send(to, KIND_FETCH_END, endBody({ id })); }
-    // WHY the file goes on every failure: a half-downloaded copy is never kept (nothing resumes it)
-    if (failed) { await fs.promises.rm(dest, { force: true }); return failed; }
+      await fh.sync();
+      if (resume) await resume.save(new Set(stored));
+    } finally {
+      this.#chunks.delete(key); await fh.close();
+      // WHY no `end` after a cut or a suspend: the holder then keeps the prepared file, which is what lets the next try continue; a finished or stopped copy says `end` so the holder deletes it
+      const f2 = failed as DownloadResult | null; const keepsHolderFile = (f2 !== null && !f2.ok && f2.reason === 'cut') || signal?.reason === 'suspend';
+      if (!keepsHolderFile) this.send(to, KIND_FETCH_END, endBody({ id }));
+    }
+    // WHY a cut or cancelled download keeps its file (the caller decides): pieces already received are what the next try continues from; any other failure removes it
+    if (failed) { const r = failed as { ok: false; reason: string }; if (r.reason !== 'cut' && r.reason !== 'cancelled') await fs.promises.rm(dest, { force: true }); return r as DownloadResult; }
     const same = (await sha256OfFile(dest)).equals(head.sha!);
     if (!same) { await fs.promises.rm(dest, { force: true }); return { ok: false, reason: 'verify-failed' }; }
     return { ok: true };
