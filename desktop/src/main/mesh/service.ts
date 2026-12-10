@@ -1354,6 +1354,7 @@ export class MeshService {
           return this.#sharedProjects.get(path.resolve(await ids.resolve(row.project))) ?? 'not-shared';
         },
         projectById: (id) => [...this.#sharedProjects.values()].find((h) => h.id === id) ?? null,
+        allProjects: () => [...this.#sharedProjects.values()],
       },
     });
     this.#fetchClient = new FetchClient({ link, log: this.o.log });
@@ -1387,11 +1388,14 @@ export class MeshService {
     this.bg('clean up a project copy that a crash cut short, and register the shared folders again', this.restoreSharedFolders(ids));
   }
   private async restoreSharedFolders(ids: ProjectIds): Promise<void> {
-    await this.#fetcher?.sweep();
+    // WHY wrapped: a failed sweep (an unreadable list, a disk error) must never skip registering the shared folders below
+    try { await this.#fetcher?.sweep(); } catch (cause) { reportFailure({ what: 'clean up or continue project copies after a restart', cause, where: 'mesh.service' }); }
     for (const [id, folder] of await ids.all()) {
       if (this.#sharedProjects.has(path.resolve(folder)) || !(await projectFolderIsHere(folder))) continue;
       await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id).catch((cause) => reportFailure({ what: 'share a project folder again after a restart (it stays shared; the next start tries again)', cause, where: 'mesh.service' }));
     }
+    // WHY after the folders are registered: kept copies are looked for in the shared projects; expired ones go now, the rest get their expiry timer
+    await this.#fetchHolder?.sweepHeld([...this.#sharedProjects.values()]);
   }
   /** Turn project sharing on for one folder of THIS device (a project this device chose to hold; nothing is downloaded otherwise). Returns the project to drive rounds with `pump()`. Throws when project files are not running. */
   async registerProject(space: SyncSpace, projectId: string): Promise<MeshProject> {

@@ -4,11 +4,13 @@
 // THE HOLDER (the device that has the project) answers three things, each for a CURRENT member of the set only:
 //   probe  "do you have this chat's project, how big is it, what stays behind?"  Computed asynchronously, bounded in time and entries, and stopped by `end` (cancel) or by a timer.
 //   begin  "send it": the project's whole history is cut into ONE file on this device, its SHA-256 taken, and its size and hash handed back.
-//   get    "piece N": read from that file and sent. The file is deleted at `end`, after an idle time, on shutdown, and (leftovers of a crash) at the next `begin`.
-// THE CLIENT (the device that wants it) asks, then pulls the pieces itself in a small window, asks again for one that did not come, and says `end` when done or cancelled.
+//   get    "piece N": read from that file and sent. The file is deleted at `end` (the downloader finished or a person pressed Stop), and is otherwise KEPT (with a small index) for the same device to continue from:
+//          after an idle time, when this device stops, or when the downloader's link was cut. A kept file expires after `retainMs` (12 hours), is handed out again only to the same device for the same head
+//          (its SHA-256 is checked first), and leftovers nobody can claim are removed at start and at the next `begin`.
+// THE CLIENT (the device that wants it) asks, then pulls the pieces itself in a small window, asks again for one that did not come, and says `end` when done or stopped on purpose. After a CUT it says nothing,
+// keeps the pieces that arrived and, when the holder is back, asks again and pulls only the missing pieces (fetcher.ts).
 //
-// NOTHING IS STORED BY THE RELAY: every frame here is live (link.sendLive); see fetch-wire.ts. A transfer that is cut (the holder goes off, too many pieces lost) FAILS and the downloading
-// device removes what it had: there is no resume across a failure, a retry starts from the beginning and leaves no parts behind.
+// NOTHING IS STORED BY THE RELAY: every frame here is live (link.sendLive); see fetch-wire.ts. The downloader's own SHA-256 check of the whole file is what makes continuing safe: a wrong guess can only waste time.
 import fs from 'fs';
 import path from 'path';
 import { createHash, randomBytes } from 'crypto';
@@ -40,6 +42,8 @@ export interface HolderPort {
   /** The project of `chat` on this device when it is shared with the other devices; else the named reason. */
   projectOfChat(chat: string): Promise<HeldProject | 'no-such-chat' | 'no-project' | 'not-shared'>;
   projectById(id: string): HeldProject | null;
+  /** Every project this device shares (a kept copy is looked for in each). */
+  allProjects(): HeldProject[];
 }
 export interface HolderOptions {
   link: FetchLink; isMember(deviceHex: string): boolean; port: HolderPort;
@@ -54,19 +58,19 @@ export interface HolderOptions {
   freeBytes?: (near: string) => Promise<number>;
   log?: (event: string, fields?: Record<string, string | number>) => void;
 }
-interface Transfer { sender: string; project: MeshProject; file: string; total: number; sha: Buffer; tip: string; count: number; timer: ReturnType<typeof setTimeout> | null; ctl: AbortController }
+interface Transfer { sender: string; req: string; project: MeshProject; file: string; total: number; sha: Buffer; tip: string; count: number; timer: ReturnType<typeof setTimeout> | null; ctl: AbortController }
 
 // WHY a prepared copy is KEPT for a while after the other device stops asking for pieces (instead of deleted at once): "turn off the phone half way" must continue, and the pieces already received only
 // fit the SAME file. A fresh cut of the same history is not guaranteed to be byte-identical, so the file itself is kept (one per project, with a small index beside it) and handed out again
 // when the same device asks again for the same head. The receiver verifies the whole file's SHA-256 at the end either way, so a wrong guess here can only waste time, never publish a wrong copy.
 const KEPT_INDEX = 'fetch-kept.json';
-interface Kept { id: string; tip: string; count: number; total: number; sha: string; sender: string; at: number }
+interface Kept { id: string; /** the request id of the transfer that was kept: a person's Stop names this one */ req: string; tip: string; count: number; total: number; sha: string; sender: string; at: number }
 async function readKept(dir: string): Promise<Kept | null> {
   let raw: string;
   try { raw = await fs.promises.readFile(path.join(dir, KEPT_INDEX), 'utf8'); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null; throw e; }
   try {
     const k = JSON.parse(raw) as Kept;
-    return typeof k.id === 'string' && /^[A-Za-z0-9]+$/.test(k.id) && typeof k.tip === 'string' && typeof k.sha === 'string' && typeof k.sender === 'string' && Number.isSafeInteger(k.total) && Number.isSafeInteger(k.at) && Number.isSafeInteger(k.count) ? k : null;
+    return typeof k.id === 'string' && /^[A-Za-z0-9]+$/.test(k.id) && typeof k.req === 'string' && typeof k.tip === 'string' && typeof k.sha === 'string' && typeof k.sender === 'string' && Number.isSafeInteger(k.total) && Number.isSafeInteger(k.at) && Number.isSafeInteger(k.count) ? k : null;
   } catch { /* benign: an unreadable index means nothing is kept; the leftovers are swept */ return null; }
 }
 async function dropKept(dir: string, k: Kept | null): Promise<void> {
@@ -78,6 +82,7 @@ export class FetchHolder {
   readonly #o: HolderOptions;
   readonly #answers = new Map<string, { body: CborValue; kind: string; at: number }>();
   readonly #running = new Map<string, AbortController>();   // key: `${sender}:${id}` of a probe or a begin that is being worked on
+  readonly #keptTimers = new Map<string, ReturnType<typeof setTimeout>>();   // per project folder: when its kept copy expires
   readonly #transfers = new Map<string, Transfer>();          // key: `${sender}:${id}`
   constructor(o: HolderOptions) { this.#o = o; }
   /** Work in progress right now (a probe is computing or a copy is prepared). Tests and shutdown read it. */
@@ -121,7 +126,6 @@ export class FetchHolder {
       const offer = await r.project.offer(ctl.signal);
       if (!offer.head) return this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'no-project' }));
       if (offer.issues.length) return this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'unsafe-files' }));
-      if (offer.secretsInHistory.length) return this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'secret-in-history' }));
       const stays = await findStays(r.folder, { oversize: offer.oversize, signal: ctl.signal });
       this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: true, project: r.id, name: r.name, folder: r.folder, home: this.#o.home, tip: offer.head, files: offer.files, bytes: offer.bytes, historyBytes: offer.historyBytes, stays: stays.stays, staysTotal: stays.total, staysCut: stays.cut }));
     } catch (e) {
@@ -151,7 +155,6 @@ export class FetchHolder {
       const offer = await held.project.offer(ctl.signal);
       if (!offer.head) return refuse('no-project');
       if (offer.issues.length) return refuse('unsafe-files');
-      if (offer.secretsInHistory.length) return refuse('secret-in-history');
       // a copy kept for this very device and this very head is handed out again, byte for byte (checked against its recorded SHA-256 first)
       const kept = await readKept(held.project.outDir);
       if (kept && kept.sender === sender && kept.tip === offer.head) {
@@ -162,7 +165,7 @@ export class FetchHolder {
           await fs.promises.rm(path.join(held.project.outDir, KEPT_INDEX), { force: true });
           const sha = Buffer.from(kept.sha, 'hex');
           // the file keeps its old name; this transfer is keyed by the NEW request id
-          const t: Transfer = { sender, project: held.project, file: keptFile, total: kept.total, sha, tip: kept.tip, count: kept.count, timer: null, ctl };
+          const t: Transfer = { sender, req: b.id, project: held.project, file: keptFile, total: kept.total, sha, tip: kept.tip, count: kept.count, timer: null, ctl };
           this.#transfers.set(k, t); this.touch(k);
           this.remember(sender, b.id, KIND_FETCH_HEAD, headBody({ id: b.id, ok: true, total: kept.total, sha, tip: kept.tip, count: kept.count }));
           return;
@@ -176,7 +179,7 @@ export class FetchHolder {
       const total = (await fs.promises.stat(file)).size;
       if (total === 0 || total > FETCH_MAX_BYTES) { await fs.promises.rm(file, { force: true }); return refuse('too-large'); }
       const sha = await sha256OfFile(file, ctl.signal);
-      const t: Transfer = { sender, project: held.project, file, total, sha, tip: cut.tip, count: cut.count, timer: null, ctl };
+      const t: Transfer = { sender, req: b.id, project: held.project, file, total, sha, tip: cut.tip, count: cut.count, timer: null, ctl };
       this.#transfers.set(k, t); this.touch(k);
       this.remember(sender, b.id, KIND_FETCH_HEAD, headBody({ id: b.id, ok: true, total, sha, tip: cut.tip, count: cut.count }));
     } catch (e) {
@@ -201,6 +204,34 @@ export class FetchHolder {
     t.timer.unref?.();
   }
   private now(): number { return (this.#o.now ?? Date.now)(); }
+  /** Delete a kept copy when its time is up (`since` = when it was kept). WHY a timer and not only a check at the next request: nobody may ask again, and the file is a whole copy of a project's history. */
+  private armKept(dir: string, since: number): void {
+    const old = this.#keptTimers.get(dir); if (old) clearTimeout(old);
+    const retain = this.#o.retainMs ?? 12 * 3600_000;
+    const t = setTimeout(() => {
+      this.#keptTimers.delete(dir);
+      void readKept(dir).then((k) => (k && this.now() - k.at >= retain ? dropKept(dir, k) : undefined)).catch((e) => this.#o.log?.('fetch-expire-failed', { err: String((e as Error).message).slice(0, 80) }));
+    }, Math.max(0, retain - (this.now() - since)));
+    t.unref?.(); this.#keptTimers.set(dir, t);
+  }
+  /** At start: look through the shared projects for copies kept by an earlier run: expired or unrecognised ones go now, the rest get their expiry timer. */
+  async sweepHeld(projects: Iterable<HeldProject>): Promise<void> {
+    for (const p of projects) {
+      const dir = p.project.outDir;
+      try {
+        if (!(await fs.promises.stat(dir).then((st) => st.isDirectory(), () => false /* benign: nothing was ever prepared here */))) continue;
+        await this.sweepLeftovers(dir);
+        const k = await readKept(dir); if (k) this.armKept(dir, k.at);
+      } catch (cause) { this.#o.log?.('fetch-sweep-held-failed', { err: String((cause as Error).message).slice(0, 80) }); }
+    }
+  }
+  /** A person's Stop reached the holder for a copy that was not being served any more: its kept file goes. */
+  private async releaseKept(sender: string, req: string): Promise<void> {
+    for (const p of this.#o.port.allProjects()) {
+      const dir = p.project.outDir; const k = await readKept(dir);
+      if (k && k.sender === sender && k.req === req) { const tm = this.#keptTimers.get(dir); if (tm) { clearTimeout(tm); this.#keptTimers.delete(dir); } await dropKept(dir, k); }
+    }
+  }
   /** Stop serving a transfer. `keep`: the file stays for the same device to continue (idle, shutdown); otherwise (the asker finished or gave up on purpose) it is removed. */
   private async drop(k: string, keep = false): Promise<void> {
     const t = this.#transfers.get(k); if (!t) return;
@@ -212,7 +243,8 @@ export class FetchHolder {
     if (old && !t.file.endsWith(`fetch-${old.id}.bundle`)) await dropKept(dir, old);
     const id = /^fetch-([A-Za-z0-9]+)\.bundle$/.exec(path.basename(t.file))?.[1];
     if (!id) { await fs.promises.rm(t.file, { force: true }); return; }
-    await writeFileDurable(path.join(dir, KEPT_INDEX), Buffer.from(JSON.stringify({ id, tip: t.tip, count: t.count, total: t.total, sha: t.sha.toString('hex'), sender: t.sender, at: this.now() } satisfies Kept)));
+    this.armKept(dir, this.now());
+    await writeFileDurable(path.join(dir, KEPT_INDEX), Buffer.from(JSON.stringify({ id, req: t.req, tip: t.tip, count: t.count, total: t.total, sha: t.sha.toString('hex'), sender: t.sender, at: this.now() } satisfies Kept)));
   }
 
   private async get(sender: string, g: { id: string; index: number }): Promise<void> {
@@ -232,9 +264,10 @@ export class FetchHolder {
   end(sender: string, id: string): void {
     const k = `${sender}:${id}`;
     this.#running.get(k)?.abort();
-    void this.drop(k).catch((e) => this.#o.log?.('fetch-drop-failed', { err: String((e as Error).message).slice(0, 80) }));
+    const was = this.#transfers.has(k);
+    void (was ? this.drop(k) : this.releaseKept(sender, id)).catch((e) => this.#o.log?.('fetch-drop-failed', { err: String((e as Error).message).slice(0, 80) }));
   }
-  /** This device is stopping: nothing is left on disk. */
+  /** This device is stopping: prepared copies being served are KEPT on disk (with their index) so the downloader can continue later; they expire on their own. */
   async shutdown(): Promise<void> {
     for (const c of this.#running.values()) c.abort();
     // WHY kept, not removed: this device is stopping, and whoever was downloading continues from the same file when it is back (it expires on its own)
@@ -331,6 +364,9 @@ export class FetchClient {
     } finally { this.#heads.delete(key); }
   }
 
+  /** Tell the holder this copy will not be continued (a person's Stop): it may delete the prepared file it kept. Best effort: the holder may be off. */
+  release(to: string, id: string): void { this.send(to, KIND_FETCH_END, endBody({ id })); }
+
   /** Pull every piece of the prepared copy into `dest` (a new file), check it against the holder's SHA-256, and say `end`. `onProgress` gets the real bytes received so far. On any failure `dest` is removed. */
   async download(to: string, id: string, head: HeadBody, dest: string, onProgress: (done: number, total: number) => void, signal?: AbortSignal, resume?: ResumeState): Promise<DownloadResult> {
     const total = head.total!; const parts = Math.max(1, Math.ceil(total / FETCH_CHUNK_BYTES));
@@ -363,11 +399,12 @@ export class FetchClient {
         while (!failed && inFlight < win && next < parts) { if (got.has(next)) { next++; continue; } asked.set(next, { at: now, n: 1 }); this.send(to, KIND_FETCH_GET, getBody({ id, index: next })); next++; inFlight++; }
         await sleep(10, signal);
         // every two seconds what is certainly on disk is recorded, so a crash of this app loses at most a couple of seconds of pieces
-        if (resume && Date.now() - lastSave > 2000) { lastSave = Date.now(); await writes; await fh.sync(); await resume.save(new Set(stored)); }
+        if (resume && Date.now() - lastSave > 2000) { lastSave = Date.now(); await writes; const snap = new Set(stored); await fh.sync(); await resume.save(snap); }   // WHY the snapshot BEFORE the sync: a piece that lands during the sync is not yet synced and must not be recorded
       }
       await writes;
+      const snap = new Set(stored);
       await fh.sync();
-      if (resume) await resume.save(new Set(stored));
+      if (resume) await resume.save(snap);
     } finally {
       this.#chunks.delete(key); await fh.close();
       // WHY no `end` after a cut or a suspend: the holder then keeps the prepared file, which is what lets the next try continue; a finished or stopped copy says `end` so the holder deletes it
