@@ -17,7 +17,7 @@ import { claudeAliasForModelId } from '../../../shared/model-ids';
 import { PhoneSessionCard, PhoneCardGroup, type PhoneCardActions, type PhoneCardModel } from './phone-session-card';
 import { CARD_LEVEL_1 } from '../ui/cardLevels';
 import { useChunkedReveal } from '../../hooks/use-chunked-reveal';
-import { useBackReturn, useEscClose } from '../../hooks/use-esc-close';
+import { useEscClose } from '../../hooks/use-esc-close';
 import { ThemeWordmark } from '../brand/theme-wordmark';
 import { formatRelativeTime } from '../../utils/format-time';
 
@@ -92,9 +92,9 @@ export function matchesScreenQuery(name: string, q: string): boolean {
 
 // ── Leaving the menu for a place ───────────────────────────────────────────
 // D-2 round 5 (Destin: replace "Chats" with "Youcoded"): the menu is the app's home, so it is named for it.
-// It is never retitled (see leaveMenuTo).
+// It is never retitled.
 let closeMenu: (() => void) | null = null;
-// WHY kept after the menu unmounts: Back from a place reopens the menu (useBackReturn), and by then
+// WHY kept after the menu unmounts: Back from a past chat reopens the menu (reopenPhoneMenu), and by then
 // the menu, and its close function above, are gone.
 let reopenMenu: (() => void) | null = null;
 /** Back from a past chat's tab returns to the menu it was opened from (App). */
@@ -113,23 +113,9 @@ export function registerPhoneMenuOpener(open: () => void): () => void {
 export function reopenPhoneMenu(): void { (reopenMenu ?? openMenuDirect)?.(); }
 /** Open the menu now if it is on screen, else as soon as it mounts. */
 export function openPhoneMenuSoon(): void { if (openMenuDirect) openMenuDirect(); else openWhenMounted = true; }
-let forgetReturn: (() => void) | null = null;
-let pushTimer: number | undefined;
-// WHY a push, no fade, no retitle (Destin, 2026-12-07: "the settings/pages/etc buttons and fade between pages is very
-// odd"; 2026-12-09: Settings "feels like it just links into the desktop settings slide"). The place opens, then the
-// menu closes: the menu slides out to the left while the place slides in from the right at the same speed, so the two
-// move as one strip of pages (globals.css → "Phone pages"). Settings moves itself (its panel's phone transition); a
-// screen (Projects, Pages, a pinned page) moves for the one push this attribute marks. Back slides the menu back in
-// from the left as the place leaves to the right.
-function leaveMenuTo(open: () => void, backReturn: (reopen: () => void) => () => void) {
-  forgetReturn = backReturn(() => reopenMenu?.());
-  const root = document.documentElement;
-  root.setAttribute('data-phone-push', '');
-  window.clearTimeout(pushTimer);
-  pushTimer = window.setTimeout(() => root.removeAttribute('data-phone-push'), 400);
-  open();
-  closeMenu?.();
-}
+/** Close the menu (a tab switch away from Sessions, phone-tabs.ts). The switch marks the page first, so it goes at once
+ *  rather than sliding out over the screen that replaced it (usePhoneMenuLeaving). */
+export function closePhoneMenuNow(): void { closeMenu?.(); }
 
 /** Height of the floating search + New session block (8px + two 36px controls + a 6px gap). The
  *  list ends in a spacer of this height (ScreenMenuPrevious) so its last row can scroll clear. */
@@ -147,8 +133,6 @@ export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { 
   useEffect(() => {
     closeMenu = onClose;
     reopenMenu = onReopen;
-    // The menu is open again (by Back or the ☰): the way back from the last place is spent.
-    forgetReturn?.(); forgetReturn = null;
     // A fresh search, and the default list, each time the menu opens.
     return () => { setQuery(''); setFilters(NO_FILTERS); closeMenu = null; };
   }, [onClose, onReopen]);
@@ -191,52 +175,119 @@ export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { 
   );
 }
 
-export interface PlaceTile { key: string; label: string; icon: React.ReactNode; dot?: string | null; onOpen: () => void }
+export interface PlaceTile { key: string; label: string; icon: React.ReactNode; dot?: string | null; onOpen: () => void; current?: boolean }
 
-/** D-2 (Destin: "settings appear as a normal icon next to projects/pages/etc. and keep pinnable
- *  pages in the list as their own icons"): one row of boxed tiles at the foot of the menu —
- *  Projects, Pages, Games, each pinned page, then Settings. It scrolls sideways under the app's
- *  edge fade when it does not fit (design guide: a row never wraps at phone width). The tapered
- *  line above it is drawn by the session list (SessionStrip), as popups draw theirs. */
-export function ScreenMenuPlaces({ tiles }: { tiles: PlaceTile[] }) {
-  const backReturn = useBackReturn();
-  const row = useRef<HTMLDivElement>(null);
-  // Settings is the LAST tile (Destin: "setting should be at the righthand side"); with several
-  // pinned pages it starts off-screen, so when it carries a warning the row opens scrolled to
-  // its end and the dot is in view. Once per opening: it never moves under the reader's thumb.
-  // WHY exactly the round-6 tiles again (Destin, 2026-12-07: "i didnt ask you to change these buttons"):
-  // the shared-width dock and the Settings box that the deck options tried are gone.
-  const lastDot = !!tiles[tiles.length - 1]?.dot;
-  useEffect(() => { if (lastDot && row.current) row.current.scrollLeft = row.current.scrollWidth; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+/** One tile: the app's first-level card (D-2 round 5: "match our usual card styling"), a quarter of the row (Destin,
+ *  2026-12-09: "sized so 4 of them always fit perfectly to the devices screen width side-by-side"). */
+function Tile({ t, onTap }: { t: PlaceTile; onTap: () => void }) {
   return (
-    // D-2 round 5: the tapered line sits here, above the tiles, 8px either side.
-    <div className="shrink-0 pt-2 pb-3 flex flex-col gap-2" style={{ order: 1 }}>
+    <button
+      type="button"
+      onClick={onTap}
+      aria-current={t.current ? 'page' : undefined}
+      // justify-start: the icon keeps its place whether the name takes one line or two. The tab this screen IS rests in
+      // the hover colour, so the bar says where you are (tabs bars do; the head's title says it too).
+      className={`${CARD_LEVEL_1} coarse-roomy relative min-w-0 flex flex-col items-center justify-start gap-1 px-1 py-2.5 transition-colors ${t.current ? 'bg-inset text-fg' : 'text-fg-2 hover:text-fg hover:bg-inset'}`}
+    >
+      {/* The warning dot sits on the icon itself (D-2: "the red status dot should be on the gear icon itself"). */}
+      <span className="relative shrink-0 [&_svg]:w-5 [&_svg]:h-5">
+        {t.icon}
+        {t.dot && <span className={`absolute -top-0.5 -right-1 w-2 h-2 rounded-full ${t.dot}`} />}
+      </span>
+      {/* D-2 round 5 ("shrinking text and wrapping to two lines when name is too long. cant move icon"); 12px, two-line
+          names 11px (2026-12-09, Destin: text "still feel[s] a bit too small for mobile"). */}
+      <span className={`max-w-full text-center break-words ${t.label.length > 9 ? 'text-2xs leading-tight line-clamp-2' : 'text-xs truncate'}`}>{t.label}</span>
+    </button>
+  );
+}
+
+/** How far (px) a finger must travel up or down before the bar takes it as a drawer swipe, not a tap. */
+const SWIPE_SLOP = 10;
+/** The room (px) above the drawer for its shadow (pt-10); shut, it hides that much further down (globals.css). */
+const DRAWER_SHADOW_ROOM = 40;
+
+/** The phone's tab bar (ScreenMenuFooter builds the tiles): four tabs, a handle above them, and a drawer with Games and
+ *  the pinned pages that a swipe up (or a tap on the handle) raises from behind the bar. It follows the finger and
+ *  settles open or shut on release (past half, or a flick); a swipe down, a tap outside, Back or Escape lowers it.
+ *  The drawer floats over the screen above the bar, so the screen's own layout never moves. */
+export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: PlaceTile[]; moreDot?: string | null }) {
+  const [open, setOpen] = useState(false);
+  useEscClose(open, () => setOpen(false));
+  const sheet = useRef<HTMLDivElement>(null);
+  const g = useRef<{ id: number; y0: number; on: boolean; base: number; h: number; dy: number; vy: number; t: number; raf: number } | null>(null);
+  const swallow = useRef(false);
+  const openRef = useRef(open);
+  openRef.current = open;
+  // A drag writes the drawer's transform straight to it, once per frame (performance rule 6: no React render per move);
+  // on release the class takes over again and its transition finishes the move.
+  const onPointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    if (!e.isPrimary || !sheet.current) return;
+    const h = (sheet.current.offsetHeight || 1) + DRAWER_SHADOW_ROOM;
+    g.current = { id: e.pointerId, y0: e.clientY, on: false, base: openRef.current ? 0 : h, h, dy: 0, vy: 0, t: e.timeStamp, raf: 0 };
+  }, []);
+  const onPointerMove = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    const s = g.current; const el = sheet.current;
+    if (!s || !el || e.pointerId !== s.id) return;
+    const dy = e.clientY - s.y0;
+    if (!s.on) {
+      if (Math.abs(dy) < SWIPE_SLOP) return;
+      s.on = true; s.y0 = e.clientY;
+      try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* benign: throws only when the pointer already ended; the drag still follows the moves it gets */ }
+      el.style.transition = 'none';
+      el.style.willChange = 'transform';
+    }
+    const next = Math.min(s.h, Math.max(0, s.base + e.clientY - s.y0));
+    const dt = Math.max(1, e.timeStamp - s.t);
+    s.vy = (next - (s.base + s.dy)) / dt;
+    s.dy = next - s.base; s.t = e.timeStamp;
+    if (!s.raf) s.raf = requestAnimationFrame(() => { s.raf = 0; el.style.transform = `translateY(${s.base + s.dy}px)`; });
+  }, []);
+  const onPointerEnd = useCallback((e: React.PointerEvent<HTMLElement>) => {
+    const s = g.current; const el = sheet.current;
+    if (!s || !el || e.pointerId !== s.id) return;
+    g.current = null;
+    if (!s.on) return;
+    // The tap that ends a swipe must not also press the tile under the finger.
+    swallow.current = true;
+    window.setTimeout(() => { swallow.current = false; }, 0);
+    if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; }
+    const at = s.base + s.dy;
+    const shouldOpen = e.type === 'pointerup' && (s.vy < -0.4 || (s.vy <= 0.4 && at < s.h / 2));
+    el.style.transition = ''; el.style.transform = ''; el.style.willChange = '';
+    setOpen(shouldOpen);
+  }, []);
+  const onClickCapture = useCallback((e: React.MouseEvent) => {
+    if (swallow.current) { e.preventDefault(); e.stopPropagation(); swallow.current = false; }
+  }, []);
+  const drag = { onPointerDown, onPointerMove, onPointerUp: onPointerEnd, onPointerCancel: onPointerEnd, onClickCapture };
+  const tap = (t: PlaceTile) => () => { setOpen(false); if (!t.current || t.key.startsWith('page:')) t.onOpen(); };
+  return (
+    // order 1: after the menu's list and its floating search (also order 1, earlier in the page). z-20: the drawer
+    // rises over that search block. touch-action none: nothing here scrolls, and a vertical finger is the drawer's.
+    <div className="phone-tab-bar relative z-20 shrink-0 pt-2 pb-3 flex flex-col" style={{ order: 1, touchAction: 'none' }} {...drag}>
+      {/* D-2 round 5: the tapered line above the tiles, 16px in from either side. */}
       <div className="tapered-rule" />
-      <div ref={row} role="group" aria-label="Places" className="scroll-mask-x scroll-mask--chips flex gap-2 overflow-x-auto px-4 scroll-px-4 snap-x snap-mandatory scrollbar-none">
-        {tiles.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            onClick={() => leaveMenuTo(t.onOpen, backReturn)}
-            // WHY a quarter of the row (Destin, 2026-12-09: "should be sized so 4 of them always fit perfectly to the devices
-            // screen width side-by-side"): a fixed 72px tile left a different gap or a half tile at every phone width. Each
-            // tile is now a quarter of the row less its share of the three 8px gaps (gap-2); more than four still scroll,
-            // snapping to whole tiles (snap-start) so a stop never leaves a sliver of one at the edge.
-            style={{ width: 'calc((100% - 1.5rem) / 4)' }}
-            // CARD_LEVEL_1: the app's first-level card (D-2 round 5: "match our usual card styling").
-            // justify-start: the icon keeps its place whether the name takes one line or two.
-            className={`${CARD_LEVEL_1} coarse-roomy relative shrink-0 snap-start flex flex-col items-center justify-start gap-1 px-1 py-2.5 text-fg-2 hover:text-fg hover:bg-inset transition-colors`}
-          >
-            {/* The warning dot sits on the icon itself (D-2: "the red status dot should be on the gear icon itself"). */}
-            <span className="relative shrink-0 [&_svg]:w-5 [&_svg]:h-5">
-              {t.icon}
-              {t.dot && <span className={`absolute -top-0.5 -right-1 w-2 h-2 rounded-full ${t.dot}`} />}
-            </span>
-            {/* D-2 round 5 ("shrinking text and wrapping to two lines when name is too long. cant move icon"). */}
-            {/* One step up (12px, two-line names 11px; 2026-12-09, Destin: text "still feel[s] a bit too small for mobile"). */}
-            <span className={`max-w-full text-center break-words ${t.label.length > 9 ? 'text-2xs leading-tight line-clamp-2' : 'text-xs truncate'}`}>{t.label}</span>
-          </button>
-        ))}
+      {/* The app's scrim behind the raised drawer, so what is under it (the menu's New session, a screen) reads as set
+          back; a tap on it lowers the drawer, as outside any popover. Always drawn and faded (opacity only, performance
+          rule 6). The handle and tabs are positioned after it, so they stay bright and pressable. */}
+      <div aria-hidden className="layer-scrim transition-opacity duration-200" style={{ opacity: open ? 1 : 0, pointerEvents: open ? 'auto' : 'none' }} onClick={() => setOpen(false)} />
+      {/* The drawer, clipped at the bar's top edge so it rises from behind the bar. pt-10: room for its shadow. It is the
+          app's pop-up surface (layer-surface), floating 8px in, so it reads the same over the menu's glass and over a
+          screen; 8px margin + 8px padding puts its tiles exactly over the tabs (px-4). */}
+      <div className="absolute inset-x-0 bottom-full overflow-hidden pt-10 pointer-events-none">
+        <div ref={sheet} inert={!open} aria-hidden={!open || undefined} role="group" aria-label="Games and pinned pages"
+          className={`phone-tab-more${open ? ' is-open' : ''} layer-surface pointer-events-auto mx-2 mb-2 p-2 grid grid-cols-4 gap-2`}>
+          {more.map((t) => <Tile key={t.key} t={t} onTap={tap(t)} />)}
+        </div>
+      </div>
+      {/* The handle: the drawer's grip, and a button for those who tap. A challenge shows on it while the drawer is shut. */}
+      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label={open ? 'Hide games and pinned pages' : 'Show games and pinned pages'}
+        className="relative self-stretch h-5 flex items-center justify-center">
+        <span className="block w-9 h-1 rounded-full bg-edge" />
+        {moreDot && !open && <span className={`absolute top-1 left-1/2 ml-6 w-2 h-2 rounded-full ${moreDot}`} />}
+      </button>
+      <div role="group" aria-label="Places" className="relative grid grid-cols-4 gap-2 px-4">
+        {tabs.map((t) => <Tile key={t.key} t={t} onTap={tap(t)} />)}
       </div>
     </div>
   );

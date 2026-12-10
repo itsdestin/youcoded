@@ -6,6 +6,7 @@
 // (The rejected shapes — sheet, side drawer, hub, the plain dropdown — were deleted at the build;
 // the hub's reference copy is in youcoded-dev docs/active/prototypes/2026-11-05-phone-hub/.)
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { isPhoneTabSwitch } from './phone-tabs';
 
 /** How long the menu's slide out runs; matches --phone-page-ms in globals.css. */
 const MENU_OUT_MS = 300;
@@ -19,7 +20,8 @@ export function usePhoneMenuLeaving(open: boolean, phone: boolean): boolean {
   const [leaving, setLeaving] = useState(false);
   if (prevOpen !== open) {
     setPrevOpen(open);
-    setLeaving(!open && phone);
+    // A tab switch (phone-tabs.ts) swaps screens in place: the menu goes at once, not sliding out over its replacement.
+    setLeaving(!open && phone && !isPhoneTabSwitch());
   }
   useEffect(() => {
     if (!leaving) return;

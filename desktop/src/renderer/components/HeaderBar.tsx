@@ -448,7 +448,7 @@ export default React.memo(function HeaderBar({
       windowDirectory={windowDirectory}
       myWindowId={myWindowId}
       menuApiRef={stripApi}
-      drawerFooter={narrow ? <ScreenMenuFooter {...overflowProps} /> : undefined}
+      drawerFooter={narrow ? <ScreenMenuFooter {...overflowProps} current="sessions" /> : undefined}
     />
   );
 

@@ -87,6 +87,8 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/sessions', 'menu'),
   // The phone app's full-screen menu.
   { ...chat('chat/sessions#menu-tiles', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, newIn: 'after' as const },
+  // The phone's tab bar with its drawer raised: Games and the pinned pages (components/header/phone-tabs.ts).
+  { ...chat('chat/sessions#menu-drawer', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, open: ['Show games and pinned pages'], newIn: 'after' as const, escapeStepsBack: 'Back or Escape lowers the tab bar\'s drawer first; the menu stays' },
   // The phone menu scrolled down to Previous sessions, so open and past chats' cards are both seen (Destin on N-3,
   // 2026-12-07: a picture of open chats alone "is also a bad review surface").
   { ...chat('chat/sessions#menu-previous', 'menu', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' }, open: [{ do: 'scroll', dir: 'down', times: 5 }], newIn: 'after' as const },

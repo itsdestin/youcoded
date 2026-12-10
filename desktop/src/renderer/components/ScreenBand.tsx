@@ -49,7 +49,7 @@ export function ScreenBand({ settingsOpen, onToggleSettings, settingsBadge, sett
     return (
       <>
         <PhonePlaceTop title={title} onClose={onBack} extra={extra} />
-        <PhonePlaceFoot onOpenSettings={onToggleSettings} settingsBadge={settingsBadge} settingsDangerBadge={settingsDangerBadge} floating />
+        <PhonePlaceFoot current={active} settingsBadge={settingsBadge} settingsDangerBadge={settingsDangerBadge} floating />
       </>
     );
   }

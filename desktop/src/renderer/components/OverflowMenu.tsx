@@ -2,7 +2,7 @@
 //
 // Why this exists: on a phone the header can't fit the settings cog, Projects, Pages, the gamepad and
 // pinned pages beside the chat's name. They used to collapse into a small ||| dropdown; in the phone
-// layout they are tiles at the foot of the full-screen menu instead (ScreenMenuFooter), and Session
+// layout they are the phone's tab bar and its pull-up drawer instead (ScreenMenuFooter), and Session
 // files and Browser sit on the bar itself. Never hide one of these without another way in: Games was
 // once `hidden sm:block` with no other caller, so a challenge could not be answered on a phone
 // (narrow-viewport rule). OverflowMenu.test.tsx pins every place.
@@ -14,9 +14,13 @@ import { guardDirtyEditor } from './artifact-views/dirty-editor-guard';
 import { PageGlyph, PagesIcon } from './pages/page-icons';
 import { usePages } from './pages/use-pages';
 import { MAX_PINNED_PAGES } from '../../shared/pages-types';
-import { ScreenMenuPlaces, type PlaceTile } from './header/phone-screen-menu';
+import { PhoneTabBar, type PlaceTile } from './header/phone-screen-menu';
+import { goPhone, type PhoneDest } from './header/phone-tabs';
 import { useArtifactSelector, useArtifactDispatch } from '../state/ArtifactContext';
-import { GamepadIcon, GlobeIcon } from './Icons';
+import { ChatIcon, GamepadIcon, GlobeIcon } from './Icons';
+
+/** The four tabs of the phone's bar. */
+export type PhoneTab = 'sessions' | 'projects' | 'pages' | 'settings';
 import { useArtifactCount } from '../hooks/useArtifactCount';
 
 interface Props {
@@ -32,34 +36,37 @@ interface Props {
 }
 
 
-/** The full-screen phone menu (2026-11-28, built 2026-12-06; header/phone-screen-menu.tsx): one row
- *  of place tiles at the menu's foot. D-2, Destin picked tiles and asked for "settings [to]
- *  appear as a normal icon next to projects/pages/etc. and keep pinnable pages in the list as
- *  their own icons". Session files and Browser are NOT here: in this version they sit at top
- *  right (his note on U-8). Settings' warning dot rides on its own tile (D-1: "the backup/other
- *  error status dot should go on the specific settings … button"). */
-export function ScreenMenuFooter(props: Props) {
+/** The phone's tab bar (phone-tabs.ts; 2026-12-10, Destin: "the main 4 options would be sessions projects pages settings,
+ *  then make the whole thing a drawer of sorts that i can swipe upwards to access games and my pinned pages"). The same
+ *  tiles as before (D-2: "match our usual card styling"), four across, on every phone screen: the ☰ menu (Sessions),
+ *  Projects, Pages, Settings and Games. Session files and Browser are NOT here: they sit on the chat's bar (U-8).
+ *  Badges move with their tiles (narrow-viewport rule): Settings' warning on its tab, the challenge on Games, and a
+ *  challenge also on the drawer's handle while the drawer is shut. `current` lights the tab this screen is. */
+export function ScreenMenuFooter(props: Props & { current?: PhoneTab | null }) {
   const { rows } = useOverflowRows(props, (fn) => fn);
-  const dispatch = useArtifactDispatch();
   const { pages } = usePages();
   const pick = (k: string) => rows.find((r) => r.key === k)!;
-  const tiles: PlaceTile[] = [
-    ...['projects', 'pages', 'games'].map((k) => {
-      const r = pick(k);
-      // "Games — challenge!" keeps its word on the dot; the tile shows one word.
-      return { key: r.key, label: r.label.split(' — ')[0], icon: r.icon, dot: r.dot, onOpen: r.onClick };
-    }),
+  const tile = (k: string, dest: PhoneDest): PlaceTile => {
+    const r = pick(k);
+    // "Games — challenge!" keeps its word on the dot; the tile shows one word.
+    return { key: r.key, label: r.label.split(' — ')[0], icon: r.icon, dot: r.dot, onOpen: () => goPhone(dest), current: props.current === k };
+  };
+  const tabs: PlaceTile[] = [
+    { key: 'sessions', label: 'Sessions', icon: <ChatIcon />, onOpen: () => goPhone('sessions'), current: props.current === 'sessions' },
+    tile('projects', 'projects'),
+    tile('pages', 'pages'),
+    tile('settings', 'settings'),
+  ];
+  const games = tile('games', 'games');
+  const more: PlaceTile[] = [
+    { ...games, current: props.gamePanelOpen },
     // Pinned pages open focused, as their wide-header buttons do (PinnedPageButtons).
     ...pages.filter((p) => p.pinned).slice(0, MAX_PINNED_PAGES).map((p) => ({
       key: `page:${p.id}`, label: p.name, icon: <PageGlyph icon={p.icon} customIcon={p.customIcon} />,
-      onOpen: () => dispatch({ type: 'PAGE_OPENED', pageId: p.id, focus: true }),
+      onOpen: () => goPhone({ page: p.id }),
     })),
-    // Settings last, at the row's right-hand end (Destin, D-2 round 3: "setting should be at the
-    // righthand side"). Pinned pages can push it off-screen, so ScreenMenuPlaces opens the row
-    // scrolled to the end when the last tile carries a warning dot.
-    (({ key, label, icon, dot, onClick }) => ({ key, label, icon, dot, onOpen: onClick }))(pick('settings')),
   ];
-  return <ScreenMenuPlaces tiles={tiles} />;
+  return <PhoneTabBar tabs={tabs} more={more} moreDot={props.challengePending ? games.dot : null} />;
 }
 
 /** The ☰ inside the phone bar's name button (D-1, Destin: "remove the separate

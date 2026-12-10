@@ -10,7 +10,8 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMe
 import { applyCloseChoices } from './state/close-prompt-writes';
 import { claimFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, type PastChat, type HeldMessage } from './state/past-chat-reader';
 import { holdHistoryUntilPage } from './state/session-fill';
-import { reopenPhoneMenu, openPhoneMenuSoon } from './components/header/phone-screen-menu';
+import { reopenPhoneMenu, openPhoneMenuSoon, closePhoneMenuNow } from './components/header/phone-screen-menu';
+import { registerPhoneNav } from './components/header/phone-tabs';
 import { usePhoneLayout } from './hooks/use-phone-layout';
 import { PhonePlaceFoot } from './components/header/phone-place-nav';
 import { announceSwitch, announceNoSession, noteSwitchIntent } from './state/switch-marks';
@@ -3443,6 +3444,22 @@ function AppInner() {
   // changed the hook count between renders (React error 310).
   const placeOpen = artifactState.projectViewOpen || artifactState.pageViewOpen;
   useEffect(() => { if (phoneLayout && placeOpen && gameState.panelOpen) gameDispatch({ type: 'TOGGLE_PANEL' }); }, [phoneLayout, placeOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The phone's tab bar (components/header/phone-tabs.ts): close every other screen and open the chosen one in the same
+  // render, so no frame shows the chat between them. Registered above the first-run returns (hooks must not move).
+  const gamesOpenRef = useRef(gameState.panelOpen);
+  gamesOpenRef.current = gameState.panelOpen;
+  useEffect(() => registerPhoneNav((d) => {
+    if (d !== 'sessions') closePhoneMenuNow();
+    if (d !== 'settings') { setSettingsOpen(false); setSyncAutoOpen(false); setProvidersAutoOpen(false); setSpecialistsAutoOpen(false); }
+    if (d !== 'games' && gamesOpenRef.current) gameDispatch({ type: 'TOGGLE_PANEL' });
+    if (d === 'sessions' || d === 'settings' || d === 'games') { dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); }
+    if (d === 'sessions') openPhoneMenuSoon();
+    else if (d === 'settings') setSettingsOpen(true);
+    else if (d === 'games') { if (!gamesOpenRef.current) gameDispatch({ type: 'TOGGLE_PANEL' }); }
+    else if (d === 'projects') dispatchArtifact({ type: 'PROJECT_VIEW_OPENED' });
+    else if (d === 'pages') dispatchArtifact({ type: 'PAGE_VIEW_OPENED' });
+    else dispatchArtifact({ type: 'PAGE_OPENED', pageId: d.page, focus: true });
+  }), [dispatchArtifact, gameDispatch]);
   phoneLayoutRef.current = phoneLayout;
   // 'none': nothing to open (no past chats, only the one just closed, or the question failed), so the page shows.
   const [phoneLastChat, setPhoneLastChat] = useState<'idle' | 'asking' | 'opened' | 'none'>('idle');
@@ -3804,7 +3821,7 @@ function AppInner() {
       {gamesFull && gameElement && (
         <div className="screen-view fixed inset-0 bg-panel z-40 flex flex-col">
           <div className="flex-1 min-h-0">{gameElement}</div>
-          <PhonePlaceFoot onOpenSettings={toggleSettings} settingsBadge={settingsBadge} settingsDangerBadge={settingsDangerBadge} />
+          <PhonePlaceFoot current={null} settingsBadge={settingsBadge} settingsDangerBadge={settingsDangerBadge} />
         </div>
       )}
       {/* Main area — relative so bottom-float chrome can position against it.

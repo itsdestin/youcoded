@@ -3,14 +3,14 @@
 // Pins the reachability guarantee the phone layout's places exist to provide. The bug it replaces:
 // the gamepad button was `hidden sm:block` and TOGGLE_PANEL had exactly ONE caller in the entire
 // renderer, so below 640px Games was unreachable — an incoming challenge could never be answered on
-// a phone. Any future change that drops a tile from the phone menu without adding another entry
-// point for it should fail here. (Rewritten 2026-12-06: the small ||| dropdown these tests used to
-// open was replaced by tiles at the foot of the full-screen phone menu; Session files and Browser
-// moved onto the phone bar itself.)
+// a phone. Any future change that drops a tile from the phone's tab bar without adding another entry
+// point for it should fail here. (Rewritten 2026-12-06 for the menu's tiles, and 2026-12-10 for the tab bar: four
+// tabs, with Games and the pinned pages in the drawer above them.)
 import React from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, within } from '@testing-library/react';
 import { ScreenMenuFooter } from './OverflowMenu';
+import { registerPhoneNav, type PhoneDest } from './header/phone-tabs';
 import { ArtifactContext } from '../state/ArtifactContext';
 
 function renderTiles(props: Partial<React.ComponentProps<typeof ScreenMenuFooter>> = {}, dispatch = vi.fn()) {
@@ -33,59 +33,59 @@ function renderTiles(props: Partial<React.ComponentProps<typeof ScreenMenuFooter
 }
 
 const tile = (name: RegExp) => screen.getByRole('button', { name });
-// A tile retitles the menu, then opens its place one frame later (phone-screen-menu.tsx leaveMenuTo).
-function tap(name: RegExp) {
-  fireEvent.click(tile(name));
-  act(() => { vi.runAllTimers(); });
-}
+const openDrawer = () => fireEvent.click(screen.getByRole('button', { name: /Show games and pinned pages/ }));
+// Every tile goes through the tab navigator (header/phone-tabs.ts); a fake one records where it was sent.
+let sent: PhoneDest[] = [];
+let unregister: () => void = () => {};
 
-describe('phone menu places (ScreenMenuFooter)', () => {
+describe('phone tab bar (ScreenMenuFooter)', () => {
   beforeEach(() => {
     cleanup();
     vi.useFakeTimers({ toFake: ['setTimeout', 'requestAnimationFrame'] });
+    sent = [];
+    unregister = registerPhoneNav((d) => { sent.push(d); });
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => { unregister(); vi.runAllTimers(); vi.useRealTimers(); });
 
-  it('offers every app-level place, Settings last', () => {
+  it('offers the four tabs in order, Settings last', () => {
     renderTiles();
-    const names = screen.getAllByRole('button').map((b) => b.textContent ?? '');
-    expect(names.some((l) => l.includes('Projects'))).toBe(true);
-    expect(names.some((l) => l.includes('Pages'))).toBe(true);
-    // The reachability regression this file guards.
-    expect(names.some((l) => l.includes('Games'))).toBe(true);
-    expect(names[names.length - 1]).toContain('Settings');
+    const tabs = within(screen.getByRole('group', { name: 'Places' })).getAllByRole('button').map((b) => b.textContent ?? '');
+    expect(tabs).toEqual(['Sessions', 'Projects', 'Pages', 'Settings']);
   });
 
-  it('reaches the game panel — the toggle that had no other caller on a phone', () => {
-    const onToggleGamePanel = vi.fn();
-    renderTiles({ onToggleGamePanel });
-    tap(/Games/);
-    expect(onToggleGamePanel).toHaveBeenCalledTimes(1);
+  it('reaches the game panel from the drawer — the toggle that had no other way in on a phone', () => {
+    renderTiles();
+    // Shut, the drawer's tiles are out of reach (inert); the handle raises it.
+    expect(screen.queryByRole('button', { name: /Games/ })).toBeNull();
+    openDrawer();
+    fireEvent.click(tile(/Games/));
+    expect(sent).toEqual(['games']);
   });
 
-  it('opens the project view via PROJECT_VIEW_OPENED', () => {
-    const dispatch = vi.fn();
-    renderTiles({}, dispatch);
-    tap(/Projects/);
-    expect(dispatch).toHaveBeenCalledWith({ type: 'PROJECT_VIEW_OPENED' });
+  it('sends each tab to its screen', () => {
+    renderTiles();
+    for (const name of ['Sessions', 'Projects', 'Pages', 'Settings']) fireEvent.click(tile(new RegExp(name)));
+    expect(sent).toEqual(['sessions', 'projects', 'pages', 'settings']);
   });
 
-  it('opens Settings', () => {
-    const onToggleSettings = vi.fn();
-    renderTiles({ onToggleSettings });
-    tap(/Settings/);
-    expect(onToggleSettings).toHaveBeenCalledTimes(1);
+  it('does nothing when the tab this screen already is is tapped', () => {
+    renderTiles({ current: 'projects' });
+    expect(tile(/Projects/).getAttribute('aria-current')).toBe('page');
+    fireEvent.click(tile(/Projects/));
+    expect(sent).toEqual([]);
   });
 
   // A collapsed control's badge moves with it (narrow-viewport rule): the wide header's gear and
   // gamepad each carried their own signal, so their tiles must too.
-  it('puts a danger badge on the Settings tile', () => {
+  it('puts a danger badge on the Settings tab', () => {
     renderTiles({ settingsDangerBadge: true });
     expect(tile(/Settings/).querySelector('.bg-red-500')).toBeTruthy();
   });
 
-  it('puts a pending challenge on the Games tile', () => {
+  it('shows a pending challenge on the handle while the drawer is shut, and on the Games tile', () => {
     renderTiles({ challengePending: true });
+    expect(screen.getByRole('button', { name: /Show games and pinned pages/ }).querySelector('.bg-orange-400')).toBeTruthy();
+    openDrawer();
     expect(tile(/Games/).querySelector('.bg-orange-400')).toBeTruthy();
   });
 });

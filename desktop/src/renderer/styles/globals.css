@@ -1967,7 +1967,6 @@ pre.yc-code code {
 @keyframes phone-menu-in { from { transform: translateX(-100%); } to { transform: none; } }
 /* --menu-drag-x: where a swipe let go (usePhoneMenuSwipe), so the slide out continues from the finger. */
 @keyframes phone-menu-out { from { transform: translateX(var(--menu-drag-x, 0px)); } to { transform: translateX(-100%); } }
-@keyframes phone-page-in { from { transform: translateX(100%); } to { transform: none; } }
 /* Settings pushed from the menu: it comes in from the right and leaves to the right (Back), never the desktop
    drawer's left-hand slide. Its transition, not a keyframe, because the panel stays mounted while closed. The class is
    set only in the phone layout (usePhoneLayout: an unfolded phone is wider than 640px and keeps it). */
@@ -1975,16 +1974,23 @@ pre.yc-code code {
   transition-duration: var(--phone-page-ms) !important;
   transition-timing-function: var(--phone-page-ease) !important;
 }
-/* A screen opened from the menu (Projects, Pages, a pinned page) arrives from the right while the menu leaves. The
-   attribute is set by the phone menu for one push only (phone-screen-menu.tsx), so screens opened any other way, and
-   every screen on a computer, appear as before. */
-html[data-phone-push] .screen-view:not(.invisible),
-html[data-phone-push] .phone-page {
-  animation: phone-page-in var(--phone-page-ms) var(--phone-page-ease) backwards;
+/* A tab switch (the phone's tab bar, components/header/phone-tabs.ts) swaps screens in place, with no slide (Destin,
+   2026-12-10: the bottom buttons made "the whole screen like flicker/reset breifly before the new page slides in").
+   The attribute is set only for the moment of the switch, so ☰ from the chat and ✕ back to it still slide. */
+html[data-phone-tab] .session-menu,
+html[data-phone-tab] .screen-view { animation: none !important; }
+html[data-phone-tab] .phone-page-shell { transition: none !important; }
+/* The tab bar's drawer (Games and pinned pages): it rises from behind the bar at the pages' speed and curve. */
+/* Shut, it sits its own height plus the 40px shadow room below the clip, so not even its shadow shows over the bar
+   (DRAWER_SHADOW_ROOM in phone-screen-menu.tsx follows this number). */
+.phone-tab-more {
+  transform: translateY(calc(100% + 40px));
+  transition: transform var(--phone-page-ms) var(--phone-page-ease);
 }
+.phone-tab-more.is-open { transform: none; }
 @media (prefers-reduced-motion: reduce) {
-  .session-menu, .screen-view, .phone-page { animation-duration: 1ms !important; }
-  .phone-page-shell { transition-duration: 1ms !important; }
+  .session-menu, .screen-view { animation-duration: 1ms !important; }
+  .phone-page-shell, .phone-tab-more { transition-duration: 1ms !important; }
 }
 
 /* The phone bar's ☰ + name button (HeaderBar). It rests in an inset box like the files and terminal buttons, so per
