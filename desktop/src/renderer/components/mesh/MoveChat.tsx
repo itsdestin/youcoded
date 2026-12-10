@@ -69,13 +69,15 @@ export interface FollowMoveDeps {
   onDone: () => void;
 }
 // WHY not exported: only followMove below uses it; knip counts a dormant export as dead code.
+const NOT_YET = new Set(['runs-here', 'no-such-chat', 'host-offline', 'not-hosted', 'gone', 'closed']);
 async function openAfterMove(d: Pick<FollowMoveDeps, 'openChat' | 'tries' | 'gapMs'>, chatId: string): Promise<boolean> {
   for (let i = 0; i < (d.tries ?? OPEN_TRIES); i++) {
     let r: { ok: true } | { ok: false; reason: string };
     try { r = await d.openChat(chatId); } catch { return false; }
     if (r.ok) return true;
-    // the engine's list still names the old device for a moment: ask again (these two words mean "not there yet")
-    if (r.reason !== 'runs-here' && r.reason !== 'no-such-chat') return false;
+    // the engine's list still names the old device for a moment: ask again (these words mean "not there yet").
+    // WHY the other three (live bug: after Move to another device this window was left EMPTY, because the old chat was already ended): the new device may still be starting the chat, so it answers 'host-offline' / 'not-hosted' / 'gone' for a few seconds; giving up on the first of those lost the person's only view.
+    if (!NOT_YET.has(r.reason)) return false;
     await new Promise((res) => setTimeout(res, d.gapMs ?? OPEN_GAP_MS));
   }
   return false;
@@ -102,8 +104,8 @@ type Step =
   | { kind: 'failed'; failure: MeshFailure; again: 'move' | 'open'; chatId?: string };
 
 /** How many times the window asks "is the chat on the other device yet?" before it says so: the other device's claim reaches this one a moment after its answer. */
-const OPEN_TRIES = 6;
-const OPEN_GAP_MS = 800;
+const OPEN_TRIES = 12;
+const OPEN_GAP_MS = 1500;
 
 export interface MoveDialogProps {
   sessionId: string;

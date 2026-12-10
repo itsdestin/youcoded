@@ -35,6 +35,14 @@ describe('following a move', () => {
     expect(d.openChat).toHaveBeenCalledTimes(3);
     expect(d.destroyOld).toHaveBeenCalledTimes(1);
   });
+  it('keeps asking while the new device is still starting the chat (it answers host-offline or not-hosted first), then opens', async () => {
+    let n = 0;
+    const d = deps({ openChat: vi.fn(async () => (++n === 1 ? { ok: false as const, reason: 'host-offline' } : n === 2 ? { ok: false as const, reason: 'not-hosted' } : { ok: true as const })) });
+    await followMove(d);
+    expect(d.openChat).toHaveBeenCalledTimes(3);
+    expect(d.destroyOld).toHaveBeenCalledTimes(1);
+    expect(d.onOpenFailed).not.toHaveBeenCalled();
+  });
   it('keeps the old copy and says so when the chat will not open, with or without the popup', async () => {
     const gone = deps({ openChat: vi.fn(async () => ({ ok: false as const, reason: 'device-offline' })) });
     await followMove(gone);

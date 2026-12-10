@@ -11,6 +11,7 @@ import { activeMeshUi, setMeshPushSink } from '../mesh/active';
 import { OFF_STATE, type MeshDevicesUi } from '../mesh/devices-ui';
 import fs from 'fs';
 import path from 'path';
+import { log } from '../logger';
 import { defineChannel, type MainChannelDef } from './channel-def';
 import { remoteChats } from '../mesh-remote-chats';
 import { MAX_UPLOAD_BYTES } from '../upload-store';
@@ -42,7 +43,12 @@ export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_NOTICES_ACK, kind: 'handle', remoteAllowed: false, handler: ({ keys }) => live((ui) => ui.ackNotices(keys), OFF) }),
   // The Resume list's chats from every paired device (owner decks "Chats"). `remoteAllowed:false` like the rest: a visiting browser is refused, and the Android app's own page is the backend's owner.
   defineChannel({ name: IPC.MESH_CHATS, kind: 'handle', remoteAllowed: false, handler: async () => (await live((ui) => ui.chatFacts(), null)) ?? [] }),
-  defineChannel({ name: IPC.MESH_OPEN_CHAT, kind: 'handle', remoteAllowed: false, handler: ({ chatId }, ctx) => live((ui) => ui.openChat(String(chatId ?? ''), ctx.sender?.id), { ok: false as const, reason: 'off' }) }),
+  defineChannel({ name: IPC.MESH_OPEN_CHAT, kind: 'handle', remoteAllowed: false, handler: ({ chatId }, ctx) => live(async (ui) => {
+    const r = await ui.openChat(String(chatId ?? ''), ctx.sender?.id);
+    // WHY an INFO line (live bug: a window was left empty after a move and nothing said why): the named result, no chat words
+    log('INFO', 'Mesh', `open chat on another device: ${r.ok ? 'ok' : `refused (${r.reason})`}`);
+    return r;
+  }, { ok: false as const, reason: 'off' }) }),
   // Destin, watching deck W-13, 2026-12-07: full parity. A file, picture or drop for a chat another device RUNS is uploaded to that device first (chunked, checked, capped at the phone's 25 MB), and the path ON THAT DEVICE comes back for the message to name.
   // remoteAllowed:false like the rest: it reads a file of THIS computer by path, so only this computer's own windows may ask.
   // Destin, watching deck W-13, 2026-12-07: full parity. A read of something only the device RUNNING a watched chat knows (the plan menu on its screen, the models it can use). Window-only, like the upload.
