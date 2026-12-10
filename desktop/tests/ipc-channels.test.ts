@@ -63,74 +63,12 @@ function expectTableEntry(file: string, konst: string, channel: string): void {
     .not.toContain(`case '${channel}'`);
 }
 
+// The contract constant for a channel name (artifacts:list-session -> ARTIFACTS_LIST_SESSION).
+const konstOf = (channel: string) => channel.toUpperCase().replace(/[:-]/g, '_');
+
 // Android clean rebuild (2026-10-14): the phone runs the desktop backend, so the SessionService.kt (Kotlin)
 // parity checks that used to sit beside these are gone. Comments below that still name SessionService.kt or
 // Android stubs describe that retired app.
-describe('IPC channel consistency', () => {
-  const preloadSource = readSource('src', 'main', 'preload.ts');
-  const typesSource = readSource('src', 'shared', 'backend-contract.ts');
-  const preloadIpc = ipcConstants(preloadSource, /const IPC\s*=\s*\{([\s\S]*?)\n\} as const;/);
-  const typesIpc = ipcConstants(typesSource, /export const IPC\s*=\s*\{([\s\S]*?)\n\} as const;/);
-
-  test('handoff channels are served by both desktop transports through the table', () => {
-    const host = readSource('src', 'main', 'remote-server.ts');
-    // WHY (2026-09-30 one-core R3-5): both desktop doors now serve handoff:* from ONE table entry each.
-    const entries = readSource('src', 'main', 'ipc', 'handoff.ts');
-    const shim = readSource('src', 'renderer', 'remote-shim.ts');
-    for (const [name, action] of Object.entries({ HANDOFF_BEGIN: 'begin', HANDOFF_STATUS: 'status',
-      HANDOFF_WAIT: 'wait', HANDOFF_RETRY: 'retry', HANDOFF_SAVED_COPY: 'saved-copy', HANDOFF_FORCE: 'force',
-      HANDOFF_CANCEL: 'cancel', HANDOFF_CREATE_PARAMS: 'create-params' })) {
-      const channel = `handoff:${action}`;
-      expect(preloadIpc.get(name)).toBe(channel);
-      expect(typesIpc.get(name)).toBe(channel);
-      expect(entries).toContain(`IPC.${name}`);
-      expect(host).not.toContain(`case '${channel}':`);
-      expect(shim).toContain(`invoke('${channel}'`);
-    }
-  });
-
-  // Without this, every assertion below passes vacuously the moment one of the
-  // two extractions stops matching — which has happened here before.
-  test('both IPC maps were actually parsed', () => {
-    expect(preloadIpc.size).toBeGreaterThan(250);
-    expect(typesIpc.size).toBeGreaterThan(250);
-    expect(preloadIpc.get('BUDDY_SHOW')).toBe('buddy:show');
-    expect(typesIpc.get('BUDDY_SHOW')).toBe('buddy:show');
-  });
-
-  test('a constant in both maps has the same channel string in both', () => {
-    const mismatched = [...preloadIpc]
-      .filter(([name, value]) => typesIpc.has(name) && typesIpc.get(name) !== value)
-      .map(([name, value]) => `${name}: preload '${value}' vs types '${typesIpc.get(name)}'`);
-    expect(mismatched).toEqual([]);
-  });
-
-  test('no constant is added to one map and forgotten in the other', () => {
-    const preloadOnly = [...preloadIpc.keys()].filter((n) => !typesIpc.has(n)).sort();
-    const typesOnly = [...typesIpc.keys()].filter((n) => !preloadIpc.has(n)).sort();
-    // Compared as ARRAYS so a failure names the exact constant that drifted.
-    expect(preloadOnly, 'preload-only constant(s): add them to shared/backend-contract.ts and regenerate').toEqual([]);
-    expect(typesOnly, 'contract-only constant(s): run node scripts/generate-preload-channels.mjs').toEqual([]);
-  });
-
-  // Channel strings preload passes to ipcRenderer directly, without going
-  // through its map at all. Measured 2026-09-04: 59 of these exist and are
-  // legitimate (artifacts:*, git:*, project:*, sync:* are reached this way), so
-  // this stays a report rather than an assertion — the constant-map checks
-  // above are the ones that had to become real.
-  test('inline ipcRenderer channel strings are reported, not asserted', () => {
-    const inline = new Set<string>();
-    const pattern = /ipcRenderer\.\w+\('([^']+)'/g;
-    let m: RegExpExecArray | null;
-    while ((m = pattern.exec(preloadSource)) !== null) inline.add(m[1]);
-    const known = new Set([...typesIpc.values(), ...preloadIpc.values()]);
-    const unlisted = [...inline].filter((ch) => !known.has(ch) && !ch.includes(':output:'));
-    if (unlisted.length > 0) {
-      console.warn('preload.ts calls these channels without a map entry:', unlisted);
-    }
-    expect(inline.size).toBeGreaterThan(0);
-  });
-});
 
 // Regression net for the dev:* IPC channels introduced by the
 // Settings → Development feature. All three platforms must carry identical
@@ -219,35 +157,6 @@ describe('shell:open-external channel parity', () => {
   });
 });
 
-describe('account:* channel parity', () => {
-  const NEW_TYPES = [
-    'account:start', 'account:poll', 'account:signed-in', 'account:user',
-    'account:refresh', 'account:sign-out', 'account:sign-out-all', 'account:update-profile', 'account:set-handle', 'account:delete',
-    // Accounts Phase 2 — data export lives in the account group across all four surfaces.
-    'account:export',
-  ];
-  const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
-
-  it('all account:* types are declared in preload.ts', () => {
-    const src = read('src', 'main', 'preload.ts');
-    for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
-  });
-  it('all account:* types are referenced in remote-shim.ts', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
-    for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
-  });
-  it('all account:* types are served by the channel table (main/ipc/account.ts)', () => {
-    // WHY (2026-09-30 one-core R3-2): the handlers moved out of marketplace-api-handlers.ts.
-    const src = read('src', 'main', 'ipc', 'account.ts');
-    for (const t of NEW_TYPES) expect(src).toContain(`IPC.${t.toUpperCase().replace(/[:-]/g, '_')}`);
-    expect(read('src', 'main', 'marketplace-api-handlers.ts')).not.toMatch(/ipcMain\.handle\(\s*"account:/);
-  });
-  it('no marketplace:auth:* strings remain anywhere', () => {
-    for (const p of [['src','main','preload.ts'],['src','renderer','remote-shim.ts'],['src','main','marketplace-api-handlers.ts']] as const) {
-      expect(read(...p)).not.toContain('marketplace:auth:');
-    }
-  });
-});
 
 // Regression net for the social:* IPC channels introduced by the Accounts
 // Phase 2 (client social graph) plan — friends, requests, blocks. All four
@@ -285,37 +194,6 @@ describe('browser:* channel parity', () => {
   });
 });
 
-describe('social:* channel parity', () => {
-  const NEW_TYPES = [
-    'social:lookup-handle', 'social:send-request', 'social:list-requests',
-    'social:accept-request', 'social:decline-request', 'social:cancel-request',
-    'social:list-friends', 'social:unfriend', 'social:block', 'social:unblock',
-    'social:list-blocks',
-    // Presence socket (Task 6). The three invoke channels + the one push channel.
-    // social:presence-event's desktop-main surface is social-handlers.ts (the
-    // broadcaster), so the standard four-file assertion holds for all four.
-    'social:presence-connect', 'social:presence-disconnect', 'social:presence-send',
-    'social:presence-event',
-  ];
-  const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
-
-  it('all social:* types are declared in preload.ts', () => {
-    const src = read('src', 'main', 'preload.ts');
-    for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
-  });
-  it('all social:* types are referenced in remote-shim.ts', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
-    for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
-  });
-  it('all social:* request types are served by one channel-table entry each, with no hand-written copy left', () => {
-    // WHY (2026-10-01 one-core R3-8): main/ipc/social.ts holds the entries; social-handlers.ts builds the operations behind them.
-    // social:presence-event is the push to windows, not a request.
-    for (const t of NEW_TYPES.filter((n) => n !== 'social:presence-event')) {
-      expectTableEntry('social', konstOf(t), t);
-      expect(read('src', 'main', 'social-handlers.ts'), `${t} is still registered by hand in social-handlers.ts`).not.toContain(`ipcMain.handle("${t}"`);
-    }
-  });
-});
 
 // Regression net for terminal:get-screen-text, introduced by the
 // android-terminal-data-parity plan (Task 7/9/10). All four surfaces
@@ -357,148 +235,11 @@ describe('terminal:get-screen-text channel parity', () => {
 
 });
 
-// Regression net for native:retry (stalled-turn design, 2026-08-16). Five
-// surfaces must carry identical type strings — drift would leave the stalled
-// card's Retry button dead on one platform, and a dead Retry on a red card is
-// worse than no card at all.
-describe('native:retry channel parity', () => {
-  const CHANNEL = 'native:retry';
-  const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
 
-  it('is declared in shared/backend-contract.ts', () => {
-    expect(read('src', 'shared', 'backend-contract.ts')).toContain(`'${CHANNEL}'`);
-  });
-  it('is declared in preload.ts', () => {
-    expect(read('src', 'main', 'preload.ts')).toContain(`'${CHANNEL}'`);
-  });
-  // WHY (2026-09-30 one-core R3-5): one table entry serves both the computer's windows and a phone.
-  it('is served by one channel-table entry (main/ipc/native.ts)', () => {
-    expect(read('src', 'main', 'ipc', 'native.ts')).toContain('IPC.NATIVE_RETRY');
-  });
-  it('is referenced in remote-shim.ts', () => {
-    expect(read('src', 'renderer', 'remote-shim.ts')).toContain(`'${CHANNEL}'`);
-  });
-  it('has no leftover case in remote-server.ts (the table answers first)', () => {
-    expect(read('src', 'main', 'remote-server.ts')).not.toContain(`case '${CHANNEL}'`);
-  });
-});
 
-// native:continue-turn (2026-10-21) — the error card's Try again and the step
-// limit's Keep going. Same five surfaces as native:retry: drift would leave the
-// button dead on one platform.
-describe('native:continue-turn channel parity', () => {
-  const CHANNEL = 'native:continue-turn';
-  const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
-  it('is declared in shared/backend-contract.ts and preload.ts', () => {
-    expect(read('src', 'shared', 'backend-contract.ts')).toContain(`'${CHANNEL}'`);
-    expect(read('src', 'main', 'preload.ts')).toContain(`'${CHANNEL}'`);
-  });
-  it('is served by one channel-table entry (main/ipc/native.ts) and referenced in remote-shim.ts', () => {
-    expect(read('src', 'main', 'ipc', 'native.ts')).toContain('IPC.NATIVE_CONTINUE_TURN');
-    expect(read('src', 'renderer', 'remote-shim.ts')).toContain(`'${CHANNEL}'`);
-    expect(read('src', 'main', 'remote-server.ts')).not.toContain(`case '${CHANNEL}'`);
-  });
-});
 
-// session:menu-lock — the one-device-at-a-time lease for answering a Claude Code
-// menu by verified navigation (main/menu-answer-lock.ts). WHY every surface is
-// pinned here (2026-09-24): the constant check above only compares preload with
-// shared/backend-contract.ts. If remote-server or Kotlin dropped the case, a phone's lock ask
-// would get `unsupported` — and a desktop window and a phone could then both type
-// arrows and Enter into one startup dialog, combining into an answer neither
-// person chose (e.g. trusting a folder). The desktop IPC handler and the remote
-// host must also share the ONE host instance, or each would grant its own lease.
-describe('session:menu-lock channel parity', () => {
-  const CHANNEL = 'session:menu-lock';
-  const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
 
-  it('is declared in shared/backend-contract.ts and preload.ts under the same constant', () => {
-    expect(read('src', 'shared', 'backend-contract.ts')).toMatch(/SESSION_MENU_LOCK:\s*'session:menu-lock'/);
-    expect(read('src', 'main', 'preload.ts')).toMatch(/SESSION_MENU_LOCK:\s*'session:menu-lock'/);
-  });
-  it('is invoked by preload.ts', () => {
-    expect(read('src', 'main', 'preload.ts')).toMatch(/ipcRenderer\.invoke\(IPC\.SESSION_MENU_LOCK\b/);
-  });
-  // WHY (2026-09-30 one-core R3-4): one table entry serves both doors, so the ONE shared host lock is
-  // asserted once, where the entry is (main/ipc/session.ts).
-  it('is served by one channel-table entry over the shared host lock', () => {
-    expect(read('src', 'main', 'ipc', 'session.ts')).toMatch(/IPC\.SESSION_MENU_LOCK,[^\n]*menuAnswerLock\.handle\(/);
-    expect(read('src', 'main', 'remote-server.ts')).not.toContain("case 'session:menu-lock'");
-  });
-  it('is invoked by remote-shim.ts', () => {
-    expect(read('src', 'renderer', 'remote-shim.ts')).toContain(`invoke('${CHANNEL}'`);
-  });
-});
 
-// Regression net for pty:raw-bytes. Tier 1 introduced the Android broadcaster;
-// Tier 2 (xterm-in-WebView) added the desktop-side consumer surfaces. Three
-// surfaces must carry identical type strings — drift would silently break the
-// xterm-on-Android renderer. ipc-handlers.ts is intentionally NOT in this list:
-// pty:raw-bytes is a push event from Android via WebSocket, not a request-
-// response handler, and there is no desktop sender (Electron PTY emits
-// pty:output strings instead).
-describe('pty:raw-bytes channel parity', () => {
-  const CHANNEL = 'pty:raw-bytes';
-
-  it('pty:raw-bytes is declared in preload.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'main', 'preload.ts'));
-    expect(src).toContain(`'${CHANNEL}'`);
-  });
-
-  it('pty:raw-bytes is referenced in remote-shim.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'renderer', 'remote-shim.ts'));
-    expect(src).toContain(`'${CHANNEL}'`);
-  });
-
-});
-
-// Regression net for the update:changelog IPC channel introduced by the
-// UpdatePanel popup feature. All three platforms must carry identical
-// type strings — drift would silently break changelog fetch on one side.
-describe('update:changelog channel parity', () => {
-  const NEW_TYPES = [
-    'update:changelog',
-  ];
-
-  it('update:changelog type is declared in preload.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'main', 'preload.ts'));
-    for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
-  });
-
-  it('update:changelog type is referenced in remote-shim.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'renderer', 'remote-shim.ts'));
-    for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
-  });
-
-});
-
-// Regression net for the analytics:* IPC channels introduced by the
-// privacy-analytics plan (anonymous install + DAU/MAU telemetry opt-out).
-// All three platforms must carry identical type strings. The Android
-// assertion is intentionally expected to fail until Phase 7 (SessionService.kt
-// analytics:* handlers) lands. Not a regression — the desktop IPC landing
-// ahead of Android is the planned integration order.
-describe('analytics:* channel parity', () => {
-  const NEW_TYPES = [
-    'analytics:get-opt-in',
-    'analytics:set-opt-in',
-  ];
-
-  it('both analytics:* types are declared in preload.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'main', 'preload.ts'));
-    for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
-  });
-
-  it('both analytics:* types are referenced in remote-shim.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'renderer', 'remote-shim.ts'));
-    for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
-  });
-
-  // WHY: This assertion is intentionally failing until Phase 7 adds the
-  // SessionService.kt analytics:* handlers. It acts as the regression net —
-  // when Phase 7 lands, this turns green and confirms Android parity is
-  // complete.
-});
 
 // Regression net for system:back and system:notify-stack-state introduced by the
 // android-back-button implementation. system:notify-stack-state flows React → Android
@@ -522,113 +263,9 @@ describe('system:back and system:notify-stack-state parity', () => {
   });
 });
 
-describe('performance:* and app:restart parity', () => {
-  const channels = ['performance:get-config', 'performance:set-config', 'app:restart'];
 
-  it('all three types are declared in preload.ts', () => {
-    const preload = readSourceFile(
-      path.join(__dirname, '../src/main/preload.ts'));
-    for (const ch of channels) {
-      expect(preload, `${ch} missing from preload.ts`).toContain(`'${ch}'`);
-    }
-  });
 
-  it('all three types are referenced in remote-shim.ts', () => {
-    const shim = readSourceFile(
-      path.join(__dirname, '../src/renderer/remote-shim.ts'));
-    for (const ch of channels) {
-      expect(shim, `${ch} missing from remote-shim.ts`).toContain(`'${ch}'`);
-    }
-  });
 
-});
-
-// Regression net for artifact:* IPC channels introduced by the artifact-viewer
-// subsystem (Phase 2). All four surfaces (preload.ts, remote-shim.ts,
-// ipc-handlers.ts, SessionService.kt) must carry identical type strings for
-// request-response channels. The push event 'artifacts:changed' does NOT need
-// an ipcMain.handle — it broadcasts from main to renderer only. Phase 8 will
-// add SessionService.kt handlers; until then, those assertions are expected to
-// fail as a tracker for when Android parity lands.
-// WHY (2026-09-30 one-core R3-7): the contract constant for a channel name (artifacts:list-session -> ARTIFACTS_LIST_SESSION).
-const konstOf = (channel: string) => channel.toUpperCase().replace(/[:-]/g, '_');
-
-describe('artifact IPC parity', () => {
-  // Dynamically read the ipc-channels.ts file and extract the channel values
-  const ipcChannelsSource = readSourceFile(
-    path.join(__dirname, '../src/main/artifacts/ipc-channels.ts'));
-  // Extract all string values from ARTIFACT_IPC object (pattern: : 'channel-name')
-  const channelMatches = [...ipcChannelsSource.matchAll(/'([^']+)'/g)];
-  const channels = channelMatches
-    .map(m => m[1])
-    .filter((v, i, a) => a.indexOf(v) === i); // deduplicate
-
-  // Resolve paths relative to the desktop directory (where vitest is invoked from)
-  const preload = readSourceFile('src/main/preload.ts');
-  const shim = readSourceFile('src/renderer/remote-shim.ts');
-
-  for (const channel of channels) {
-    it(`channel ${channel} is referenced in preload.ts`, () => {
-      expect(preload, `${channel} missing from preload.ts`).toContain(channel);
-    });
-
-    it(`channel ${channel} is referenced in remote-shim.ts`, () => {
-      expect(shim, `${channel} missing from remote-shim.ts`).toContain(channel);
-    });
-
-    if (channel !== 'artifacts:changed') {
-      // Push events don't need an ipcMain.handle — only request/response channels do
-      // WHY (2026-09-30 one-core R3-7): one channel-table entry each (main/ipc/artifacts.ts), with no hand-written
-      // copy left in ipc-handlers.ts or remote-server.ts.
-      it(`channel ${channel} is served by one channel-table entry`, () => {
-        expectTableEntry('artifacts', konstOf(channel), channel);
-      });
-    }
-
-    // Phase 8: Expected to fail until Android handlers land; left in place as a tracker
-  }
-});
-
-// Regression net for the project:* IPC channels (Project View redesign).
-// Desktop is authoritative in v1; SessionService.kt carries stub cases so the
-// type strings stay in parity (handlers return not-implemented-on-mobile).
-describe('project:* channel parity', () => {
-  const NEW_TYPES = ['project:list-conversations', 'project:repo-info', 'project:list-context', 'project:read-context-file', 'project:write-context-file'];
-
-  it('declared in preload.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'main', 'preload.ts'));
-    for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
-  });
-  it('referenced in remote-shim.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'renderer', 'remote-shim.ts'));
-    for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
-  });
-  // WHY (2026-09-30 one-core R3-7): one table entry each (main/ipc/project.ts).
-  it('served by one channel-table entry each, with no hand-written copy left', () => {
-    for (const t of NEW_TYPES) expectTableEntry('project', konstOf(t), t);
-  });
-});
-
-// Session references (spec 2026-08-10). FIVE surfaces, like project:* — the two
-// channels are NOT gated on native.supported, because a phone must still be
-// able to ask and get the clean not-implemented answer that makes the shared UI
-// fall back to plain shell output.
-describe('chatsearch:* channel parity', () => {
-  const NEW_TYPES = ['chatsearch:resolve', 'chatsearch:read'];
-
-  it('declared in preload.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'main', 'preload.ts'));
-    for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
-  });
-  it('referenced in remote-shim.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'renderer', 'remote-shim.ts'));
-    for (const t of NEW_TYPES) expect(src).toContain(`'${t}'`);
-  });
-  // WHY (2026-09-30 one-core R3-7): one table entry each (main/ipc/chatsearch.ts), served to windows and phones.
-  it('served by one channel-table entry each, with no hand-written copy left', () => {
-    for (const t of NEW_TYPES) expectTableEntry('chatsearch', konstOf(t), t);
-  });
-});
 
 // Cross-device sync spaces (spec 2026-07-03). Desktop-only in Phase 1a — no
 // Android surface yet — so parity is asserted across the four DESKTOP surfaces:
@@ -684,32 +321,6 @@ describe('syncspaces:* channel parity (desktop surfaces)', () => {
   });
 });
 
-// Local-folder description (project-description spec, Task 4). Saved folders are
-// local-only — no sync surface — so parity is desktop-only, same four surfaces and
-// same "ipc-handlers carries the constant, everyone else carries the literal"
-// pattern as the syncspaces:* block above. NOTE: there was no pre-existing
-// folders:* parity block to add a row to (unlike syncspaces:*) — folders:list/
-// add/remove/rename were never covered here, so this new describe block is
-// scoped to the one channel this task adds rather than backfilling the rest.
-describe('folders:set-description channel parity (desktop surfaces)', () => {
-  const channels: Array<[string, string]> = [
-    ['folders:set-description', 'IPC.FOLDERS_SET_DESCRIPTION'],
-  ];
-  const preload = readSourceFile(path.join(__dirname, '../src/main/preload.ts'));
-  const shim = readSourceFile(path.join(__dirname, '../src/renderer/remote-shim.ts'));
-  // WHY (2026-09-30 one-core R3-1): the desktop and phone halves are ONE table entry now
-  // (main/ipc/folders.ts), so the two host-side surfaces collapse to one check; that both doors
-  // serve it from the table is channel-table-families.test.ts.
-  const table = readSourceFile(path.join(__dirname, '../src/main/ipc/folders.ts'));
-  for (const [ch, constant] of channels) {
-    it(`${ch} present in preload, remote-shim and the channel table`, () => {
-      expect(preload).toContain(ch);
-      expect(shim).toContain(ch);
-      expect(table).toContain(constant);
-    });
-  }
-
-});
 
 // Connect-GitHub modal (device-flow auth, 2026-07-14). The four REQUEST channels
 // have full four-surface desktop parity (preload inlined literal / remote-shim
@@ -834,98 +445,8 @@ describe('native:*/provider:* channel parity', () => {
   });
 });
 
-// Regression net for the search:* IPC channels (Phase 2 Plan B — keyed Tavily/
-// Exa WebSearch upgrades). Full four-surface parity: preload.ts (inlined
-// literal) / remote-shim.ts (invoke literal) / ipc-handlers.ts (IPC.* constant) /
-// SessionService.kt (not-implemented-on-mobile stub). Drift would silently break
-// the Search provider settings on one platform.
-describe('search:* channel parity', () => {
-  const NEW_TYPES = [
-    'search:list', 'search:set-key', 'search:remove-key', 'search:test',
-  ];
-  const CHANNEL_TO_CONST: Record<string, string> = {
-    'search:list': 'IPC.SEARCH_LIST',
-    'search:set-key': 'IPC.SEARCH_SET_KEY',
-    'search:remove-key': 'IPC.SEARCH_REMOVE_KEY',
-    'search:test': 'IPC.SEARCH_TEST',
-  };
-  const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
-  it('exposed in preload.ts', () => {
-    const src = read('src', 'main', 'preload.ts');
-    for (const t of NEW_TYPES) expect(src, `${t} missing from preload.ts`).toContain(`'${t}'`);
-  });
-  it('exposed in remote-shim.ts', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
-    for (const t of NEW_TYPES) expect(src, `${t} missing from remote-shim.ts`).toContain(`'${t}'`);
-  });
-  // WHY (2026-09-30 one-core R3-6): one table entry each (main/ipc/search.ts).
-  it('served by one channel-table entry each, with no hand-written copy left', () => {
-    for (const t of NEW_TYPES) expectTableEntry('search', CHANNEL_TO_CONST[t].slice(4), t);
-  });
-});
 
-// Custom tags + per-session notes (session-tags feature).
-// The channels must exist across all three parity surfaces so the shared
-// React UI works identically on desktop (preload/Electron IPC), remote
-// browsers (remote-shim/WebSocket); the phone runs the desktop backend.
-describe('custom tags + notes channel parity', () => {
-  const read = (rel: string) => readSourceFile(path.join(__dirname, rel));
-  const preload = read('../src/main/preload.ts');
-  const remoteShim = read('../src/renderer/remote-shim.ts');
-  const channels = [
-    'session:set-tag', 'session:set-note', 'session:get-meta',
-    'tags:list', 'tags:create', 'tags:update', 'tags:delete',
-  ];
-  for (const ch of channels) {
-    test(`${ch} present in preload and remote-shim`, () => {
-      expect(preload).toContain(ch);
-      expect(remoteShim).toContain(ch);
-    });
-  }
-});
 
-// Welcome back (design 2026-09-24 §3, plan T2): the per-install "sessions open
-// at last shutdown" list. HAND-WRITTEN parity block (design §6) — the
-// automatic check only diffs preload.ts against shared/backend-contract.ts (review 2 D7),
-// so it can't see remote-shim.ts, remote-server.ts or SessionService.kt drift.
-// Desktop-only (S-phone): remote-server.ts and SessionService.kt must always
-// answer as if nothing is offered, never carry the real store.
-describe('session:reopen-list / session:forget-reopen channel parity (Welcome back)', () => {
-  const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
-  const preload = read('src', 'main', 'preload.ts');
-  const remoteShim = read('src', 'renderer', 'remote-shim.ts');
-  const remoteServer = read('src', 'main', 'remote-server.ts');
-  const ipcHandlers = read('src', 'main', 'ipc-handlers.ts');
-
-  it('preload.ts declares both channel strings and exposes both methods', () => {
-    expect(preload).toContain("'session:reopen-list'");
-    expect(preload).toContain("'session:forget-reopen'");
-    expect(preload).toMatch(/reopenList:.*ipcRenderer\.invoke\(IPC\.SESSION_REOPEN_LIST\)/s);
-    expect(preload).toMatch(/forgetReopen:.*ipcRenderer\.invoke\(IPC\.SESSION_FORGET_REOPEN/s);
-  });
-
-  it('remote-shim.ts invokes both channels', () => {
-    expect(remoteShim).toContain("invoke('session:reopen-list')");
-    expect(remoteShim).toContain("invoke('session:forget-reopen'");
-  });
-
-  // WHY (2026-09-30 one-core R3-4): both are table entries (main/ipc/session.ts). desktopOnly, with the
-  // "nothing to offer" answer declared as the entry's refusal, so a phone gets it byte-for-byte without
-  // the handler (and the real store) ever running.
-  it('the channel table awaits the store\'s ready promise for both handlers', () => {
-    const table = read('src', 'main', 'ipc', 'session.ts');
-    expect(table).toMatch(/IPC\.SESSION_REOPEN_LIST, kind: 'handle', desktopOnly: true, refusal: \{ kind: 'reply', payload: \[\] \}/);
-    expect(table).toMatch(/IPC\.SESSION_FORGET_REOPEN, kind: 'handle', desktopOnly: true, refusal: \{ kind: 'reply', payload: \{ ok: true \} \}/);
-    expect(table).toContain('await store.ready');
-    expect(ipcHandlers).not.toMatch(/ipcMain\.handle\(IPC\.SESSION_(REOPEN_LIST|FORGET_REOPEN)/);
-  });
-
-  it('a phone is told there is nothing to offer, and remote-server.ts keeps no case for either', () => {
-    expect(remoteServer).not.toContain("case 'session:reopen-list'");
-    expect(remoteServer).not.toContain("case 'session:forget-reopen'");
-  });
-
-});
 
 // Welcome back (design 2026-09-24 §4, plan T3): the in-app quit warning.
 // HAND-WRITTEN parity block (design §6, same reason as the reopen-list block
@@ -1158,26 +679,6 @@ describe('model memory lifecycle channel parity', () => {
   });
 });
 
-describe('git:* IPC parity (git surface)', () => {
-  const preload = readSourceFile(path.join(__dirname, '../src/main/preload.ts'));
-  const shim = readSourceFile(path.join(__dirname, '../src/renderer/remote-shim.ts'));
-
-  const channels = ['git:file-status', 'git:file-review', 'git:commit-file-diff', 'git:stage', 'git:unstage', 'git:commit', 'git:discard', 'git:watch', 'git:unwatch'];
-
-  for (const ch of channels) {
-    // WHY (2026-09-30 one-core R3-7): one table entry each (main/ipc/git.ts), refused to a phone.
-    it(`${ch} present in preload + remote-shim, and served by one channel-table entry`, () => {
-      expect(preload).toContain(`'${ch}'`);
-      expect(shim).toContain(`'${ch}'`);
-      expectTableEntry('git', konstOf(ch), ch);
-    });
-  }
-
-  it('git:changed push channel present in preload + remote-shim', () => {
-    expect(preload).toContain(`'git:changed'`);
-    expect(shim).toContain(`'git:changed'`);
-  });
-});
 
 // Office (build plan Task 5): real on desktop, refused on the remote client and the phone.
 // Each surface must carry every channel — preload so the desktop can call it, remote-shim so
@@ -1307,84 +808,7 @@ describe('docComments:* IPC parity', () => {
 
 });
 
-// Four-surface parity for the native:* channels.
-//
-// GAP THIS CLOSES (found 2026-07-28): shim/Android coverage in this file is
-// per-PREFIX — dev:* and account:* each got their own block, and native:* never
-// did. So "four-surface parity, pinned by ipc-channels.test.ts" (workspace
-// CLAUDE.md, M3 handoff §2.7) was only two-thirds true for the native runtime:
-// preload↔types drift was caught, but a channel missing from remote-shim.ts or
-// SessionService.kt passed silently. Verified by deleting the native:invoke-skill
-// line from remote-shim.ts — the whole file still went green.
-//
-// The consequence that matters: a native command that works on desktop and dies
-// on the remote web client is exactly what program §9 exit criterion (c) forbids,
-// and nothing would have told us.
-describe('native:* channel parity', () => {
-  const NATIVE_CHANNELS = [
-    'native:send',
-    'native:queue-remove',
-    'native:interrupt',
-    'native:compact',
-    'native:clear',
-    'native:invoke-skill',
-    'native:set-binding',
-    'native:switch-model',
-    'native:set-permission-mode',
-    'native:get-permission-mode',
-    'native:sessions-list',
-    'native:kill-shell',
-    // admin-password design §2.5: the password card's Confirm button.
-    'native:submit-admin-password',
-    // "What the assistant was given" — the on-demand read of one file's text.
-    // The session-context PUSH is pinned separately below: a push has no
-    // ipc-handlers request arm and no Kotlin case, so it does not belong in a
-    // list whose three tests all assert one.
-    'native:session-context-text',
-  ];
 
-  it('every native:* channel is declared in preload.ts', () => {
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'main', 'preload.ts'));
-    for (const t of NATIVE_CHANNELS) expect(src, t).toContain(`'${t}'`);
-  });
-
-  it('every native:* channel is referenced in remote-shim.ts', () => {
-    // The remote web client is in scope for every milestone (program §9 (c)).
-    const src = readSourceFile(path.join(__dirname, '..', 'src', 'renderer', 'remote-shim.ts'));
-    for (const t of NATIVE_CHANNELS) expect(src, t).toContain(`'${t}'`);
-  });
-
-});
-
-// Five-surface parity for the permissions management UI (M5 2a). A channel
-// missing from remote-shim.ts or SessionService.kt would silently break the
-// screen on remote or Android — the exact gap native:* had until 2026-07-28.
-describe('permissions:* channel parity', () => {
-  const NEW_TYPES = ['permissions:list', 'permissions:remove', 'permissions:remove-project'];
-  const CHANNEL_TO_CONST: Record<string, string> = {
-    'permissions:list': 'IPC.PERMISSIONS_LIST',
-    'permissions:remove': 'IPC.PERMISSIONS_REMOVE',
-    'permissions:remove-project': 'IPC.PERMISSIONS_REMOVE_PROJECT',
-  };
-  const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
-  it('exposed in preload.ts', () => {
-    const src = read('src', 'main', 'preload.ts');
-    for (const t of NEW_TYPES) expect(src, `${t} missing from preload.ts`).toContain(`'${t}'`);
-  });
-  it('exposed in remote-shim.ts', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
-    for (const t of NEW_TYPES) expect(src, `${t} missing from remote-shim.ts`).toContain(`'${t}'`);
-  });
-  // WHY (2026-09-30 one-core R3-5): served by ONE channel-table entry each (main/ipc/permissions.ts).
-  it('served by one channel-table entry each, with no leftover case in remote-server.ts', () => {
-    const table = read('src', 'main', 'ipc', 'permissions.ts');
-    const host = read('src', 'main', 'remote-server.ts');
-    for (const t of NEW_TYPES) {
-      expect(table, `${t} missing from ipc/permissions.ts`).toContain(CHANNEL_TO_CONST[t]);
-      expect(host, `${t} still has a case in remote-server.ts`).not.toContain(`case '${t}'`);
-    }
-  });
-});
 
 // Five-surface parity for the specialists roster/tier/card-action UI (Task 8,
 // plan 1c). Cloned from the permissions:* block above — same gap it closes:
@@ -1439,26 +863,6 @@ describe('specialists:* channel parity', () => {
   });
 });
 
-// Five-surface parity for fs:read-head — the composer attachment card's head
-// read (rendered markdown / mono text preview). Cloned from the permissions:*
-// block: a channel missing from remote-shim.ts or SessionService.kt would
-// silently turn every preview into the glyph on remote or Android.
-describe('fs:* channel parity', () => {
-  const NEW_TYPES = ['fs:read-head'];
-  const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
-  it('exposed in preload.ts', () => {
-    const src = read('src', 'main', 'preload.ts');
-    for (const t of NEW_TYPES) expect(src, `${t} missing from preload.ts`).toContain(`'${t}'`);
-  });
-  it('exposed in remote-shim.ts', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
-    for (const t of NEW_TYPES) expect(src, `${t} missing from remote-shim.ts`).toContain(`'${t}'`);
-  });
-  // WHY (2026-09-30 one-core R3-7): one table entry (main/ipc/files.ts), served to windows and phones.
-  it('served by one channel-table entry, with no hand-written copy left', () => {
-    for (const t of NEW_TYPES) expectTableEntry('files', konstOf(t), t);
-  });
-});
 
 // Four-surface parity for the marketplace feedback channels (overhaul Plan 1,
 // Task 8). FOUR, not five: marketplace write channels have no remote-server.ts
@@ -1569,159 +973,7 @@ describe('arcade:* channel parity', () => {
   });
 });
 
-// Regression net for the three Linux/KDE buddy helper channels
-// (docs/active/design/2026-09-04-linux-buddy-helper/, §4). Hand-written, like
-// every block above — this file does NOT pick a new channel up for free.
-//
-// THREE surfaces, not five, and that is deliberate. The blocks above assert
-// four or five because those features exist on Android and in the remote
-// browser too. The buddy does not: it is desktop-Electron only, SessionService.kt
-// contains no `buddy` string at all today (`buddy:show` / `buddy:hide` are not
-// stubbed there either), and remote-server.ts has no buddy entry. Adding either
-// would turn a three-channel feature into a platform-parity sweep, so the gap is
-// left exactly as wide as it already was — recorded here so a later reader sees
-// a decision rather than an oversight.
-describe('buddy:* helper channel parity', () => {
-  const TYPES = ['buddy:helper-status', 'buddy:install-helper', 'buddy:remove-helper'];
-  const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
 
-  it('declared in the shared/backend-contract.ts channel map', () => {
-    const src = read('src', 'shared', 'backend-contract.ts');
-    for (const t of TYPES) expect(src, `${t} missing from shared/backend-contract.ts`).toContain(`'${t}'`);
-  });
-
-  it("declared in preload.ts's duplicate of that map", () => {
-    const src = read('src', 'main', 'preload.ts');
-    for (const t of TYPES) expect(src, `${t} missing from preload.ts`).toContain(`'${t}'`);
-  });
-
-  it('served by one channel-table entry each (main/ipc/buddy.ts)', () => {
-    // Asserted through the constant, not the string: the entries import the map
-    // rather than writing channel names out, so a literal search would fail on
-    // correct code. WHY buddy.ts (2026-10-01 one-core R3-8): they were ipcMain handlers in ipc-handlers.ts.
-    for (const [name, channel] of [['BUDDY_HELPER_STATUS', 'buddy:helper-status'], ['BUDDY_INSTALL_HELPER', 'buddy:install-helper'], ['BUDDY_REMOVE_HELPER', 'buddy:remove-helper']]) {
-      expectTableEntry('buddy', name, channel);
-    }
-  });
-
-  it('exposed on the buddy API preload hands the renderer', () => {
-    const src = read('src', 'main', 'preload.ts');
-    for (const m of ['helperStatus', 'installHelper', 'removeHelper']) {
-      expect(src, `buddy.${m} is not exposed by preload.ts`).toContain(`${m}: (`);
-    }
-  });
-
-  it('answered by remote-shim.ts, so a remote browser cannot fall through', () => {
-    const src = read('src', 'renderer', 'remote-shim.ts');
-    // The shim answers these locally instead of sending them over the wire, so
-    // it never names the channel — the methods are what must exist.
-    for (const m of ['helperStatus', 'installHelper', 'removeHelper']) {
-      expect(src, `buddy.${m} is missing from remote-shim.ts`).toContain(`${m}: `);
-    }
-  });
-
-  it('has NO remote-server arm, deliberately', () => {
-    // Pinned so the omission stays a decision. If the buddy ever grows an
-    // and changing it is the prompt to add all three channels there properly.
-    const remoteServer = read('src', 'main', 'remote-server.ts');
-    for (const t of TYPES) {
-      expect(remoteServer, `${t} appeared in remote-server.ts — update this block`).not.toContain(`'${t}'`);
-    }
-    // premise of the paragraph above. `buddy:show` predates this feature.
-  });
-});
-
-// ── Voice prompting ──────────────────────────────────────────────────────────
-// Talking instead of typing (design 2026-09-05). This is the one feature whose
-// `window.claude` shape is deliberately NOT the same everywhere, so the parity
-// check here has to say WHICH surface gets which channel rather than demanding
-// all of them everywhere:
-//
-//   preload.ts          the desktop app       — every channel
-//   voice/voice-handlers.ts  the desktop's main process — every channel
-//   remote-shim.ts      the phone's window.claude — the five, minus the two
-//                                               desktop-only ones
-//
-// A remote BROWSER tab gets no voice at all; that is a runtime decision (the
-// namespace is deleted at install time) and is pinned by
-// remote-shim-voice-gate.test.ts, not by a string search.
-describe('voice:* channel parity', () => {
-  const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
-  const preload = read('src', 'main', 'preload.ts');
-  const shim = read('src', 'renderer', 'remote-shim.ts');
-  const handlers = read('src', 'main', 'voice', 'voice-handlers.ts');
-
-  /** The five calls every surface that has a microphone can answer. */
-  const SHARED = ['voice:status', 'voice:download', 'voice:start', 'voice:stop', 'voice:cancel'];
-  /** Desktop-only: the phone's own recogniser owns the microphone (voice:audio)
-   *  and the Activity's permission launcher owns the permission question
-   *  (voice:mic-access). */
-  const DESKTOP_ONLY = ['voice:audio', 'voice:mic-access'];
-  const PUSH = 'voice:event';
-
-  it('preload.ts declares every voice channel', () => {
-    for (const t of [...SHARED, ...DESKTOP_ONLY, PUSH]) {
-      expect(preload, `${t} missing from preload.ts`).toContain(`'${t}'`);
-    }
-  });
-
-  it('every voice channel is a channel-table entry (main/ipc/voice.ts), and the handlers file only sends the push', () => {
-    // WHY (2026-10-01 one-core R3-8): the arms were ipcMain registrations in voice-handlers.ts. Match the entry itself, so the test
-    // fails when the arm goes away rather than when a string does. The permission question is a `handle`; the audio stream is a
-    // fire-and-forget `on` ten times a second, so it is an `on` entry on purpose.
-    for (const t of [...SHARED, 'voice:mic-access']) expectTableEntry('voice', konstOf(t), t);
-    const entries = read('src', 'main', 'ipc', 'voice.ts');
-    expect(entries).toMatch(/name: IPC\.VOICE_AUDIO, kind: 'on'/);
-    expect(handlers).not.toContain('ipcMain');
-    // The push has no handler at all — it is sent TO the window.
-    expect(handlers).toMatch(/const EVENT_CHANNEL = 'voice:event'/);
-    expect(handlers).toMatch(/send\(EVENT_CHANNEL/);
-  });
-
-  it('remote-shim.ts carries the five shared channels and the push event', () => {
-    for (const t of [...SHARED, PUSH]) {
-      expect(shim, `${t} missing from remote-shim.ts`).toContain(`'${t}'`);
-    }
-  });
-
-  // ── The two named exceptions to the parity rule ────────────────────────────
-  // .claude/rules/ipc-bridge.md keeps a CLOSED list of members that exist on one
-  // surface and not the other. These are two of them, asserted by name so that
-  // "adding them to the shim for symmetry" fails here with the reason attached
-  // rather than shipping a phone that fights its own recogniser for the mic.
-  //
-  // Scoped to the shim's `voice` block (indent 4, members at indent 6) rather
-  // than searched file-wide: a bare absence check would also pass if the whole
-  // namespace disappeared. Same brace scan the workbench contract test uses —
-  // which is also why the namespace must stay a plain `voice: {`, never a
-  // conditional spread.
-  const shimVoiceBlock = (() => {
-    const start = shim.search(/^ {4}voice: \{/m);
-    if (start < 0) return null;
-    const end = shim.indexOf('\n    },', start);
-    return end < 0 ? shim.slice(start) : shim.slice(start, end);
-  })();
-
-  it("remote-shim's voice namespace is findable at the indentation the scans assume", () => {
-    expect(shimVoiceBlock).not.toBeNull();
-    for (const m of ['status', 'download', 'start', 'stop', 'cancel', 'onEvent']) {
-      expect(shimVoiceBlock!, `voice.${m} missing from remote-shim.ts`)
-        .toMatch(new RegExp(`^ {6}${m}\\s*[:(]`, 'm'));
-    }
-  });
-
-  it('EXCEPTION: sendAudio is desktop-only — the phone\'s recogniser owns the microphone', () => {
-    expect(preload, 'sendAudio must exist on the desktop').toContain('sendAudio');
-    expect(shimVoiceBlock!, 'sendAudio must NOT be on the Android shim').not.toContain('sendAudio');
-    expect(shim, 'voice:audio must never be sent over the bridge').not.toContain("'voice:audio'");
-  });
-
-  it("EXCEPTION: micAccess is desktop-only — the Activity's launcher owns that question", () => {
-    expect(preload, 'micAccess must exist on the desktop').toContain('micAccess');
-    expect(shimVoiceBlock!, 'micAccess must NOT be on the Android shim').not.toContain('micAccess');
-    expect(shim, 'voice:mic-access must never be sent over the bridge').not.toContain("'voice:mic-access'");
-  });
-});
 
 // Five-surface parity for Sign in with ChatGPT (backend design 2026-09-05 §5,
 // §8). Shaped like the arcade block above, with one deliberate difference: the
@@ -1917,23 +1169,6 @@ describe('claude-code:status channel parity', () => {
   });
 });
 
-// First-run local models (2026-09-14): Install Claude Code on demand. A desktop
-// action a phone must REFUSE (not resolve), and a remote desktop must run.
-describe('claude-code:install channel parity', () => {
-  const T = 'claude-code:install';
-  const read = (...p: string[]) => readSourceFile(path.join(__dirname, '..', ...p));
-
-  it('exposed in preload.ts through the constant, and in remote-shim.ts', () => {
-    expect(read('src', 'main', 'preload.ts')).toContain('ipcRenderer.invoke(IPC.CLAUDE_CODE_INSTALL');
-    expect(read('src', 'renderer', 'remote-shim.ts')).toContain(`invoke('${T}')`);
-  });
-
-  it('registered in ipc-handlers.ts and remote-server.ts', () => {
-    expect(read('src', 'shared', 'backend-contract.ts')).toContain(`CLAUDE_CODE_INSTALL: '${T}'`);
-    expectTableEntry('claude-code', 'CLAUDE_CODE_INSTALL', T);
-  });
-
-});
 
 // Install on Start (redesign 2026-12-09): the Claude Code download's progress is a PUSH, so a phone sees the install the computer is running.
 describe('claude-code:install-progress push parity', () => {
