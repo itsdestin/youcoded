@@ -41,7 +41,8 @@ export function usePhoneSessionActions<S extends { id: string }>(a: {
 
   const closeNow = useCallback((id: string, name?: string) => closeSession({
     id, name,
-    destroy: () => window.claude.session.destroy(id),
+    // WHY userClose: this is the person's own close, the only kind that closes the chat on their other devices too.
+    destroy: () => window.claude.session.destroy(id, { userClose: true }),
     list: () => window.claude.session.list(),
     leave: () => {
       // WHY: move off a conversation being closed to where the computer's own "closed" notice would go; undo puts the selection back unless the person chose another.

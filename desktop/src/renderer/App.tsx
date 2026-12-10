@@ -105,6 +105,7 @@ import CommandDrawer from './components/CommandDrawer';
 import { TerminalScrollButtons } from './components/TerminalToolbar';
 import { InitializingCover } from './components/InitializingCover';
 import { useExpiredSignIns } from './hooks/useExpiredSignIns';
+import { cancelPending as cancelPendingMove } from './components/mesh/pending-move';
 import { promptShowMeansStarted, composerDisabled, usePendingPromptActive, startedIds, announcedAsStarted, startedFromSummaries } from './state/startup-dialog-store';
 import MovedGate from './components/MovedGate';
 import { readBuddyStyle } from './components/BuddyStyleRow';
@@ -1322,6 +1323,8 @@ function AppInner() {
 
     const destroyedHandler = window.claude.on.sessionDestroyed((id: string, exitCode: number = 0, focusSessionId?: string | null) => {
       forgetNativeStartup(id);
+      // WHY (Mesh move that waits for a reply to end): a tab that is gone (closed here or on another device) must not still be moved or continued by a timer that was set before it closed, or the chat the person just closed comes back.
+      cancelPendingMove(id);
       // Plan 2b Moved Gate: this session was TAKEN OVER, not closed. Keep its pill
       // (so clicking it hits the gate), skip the "session died" banner
       // (SESSION_PROCESS_EXITED), and DON'T wipe chat state (SESSION_REMOVE) — the
@@ -2925,7 +2928,7 @@ function AppInner() {
 
   // Mesh "Continue here" from a watched chat's strip (WatchChat.tsx). WHY its own event and not youcoded:resume-session: the strip must be told whether the local chat
   // started, and must close the watched copy only after it did. A failed resume leaves the watched copy as the person's only view of the chat; session:destroy on a
-  // watched id just closes the watch (ipc/session.ts). The resume itself is the same handleResumeSession call the Resume list makes.
+  // watched id just closes the watch (ipc/session.ts), and WITHOUT userClose it tells no other device anything (this is "Continue here", not the person closing the chat). The resume itself is the same handleResumeSession call the Resume list makes.
   useEffect(() => {
     const onResumeHere = (e: Event) => {
       const d = (e as CustomEvent).detail as {

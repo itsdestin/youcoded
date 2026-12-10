@@ -1139,8 +1139,9 @@ contextBridge.exposeInMainWorld('claude', {
         try { ipcRenderer.emit(p.type, {}, p.payload); } catch (e) { console.error('[preload] replayed push failed:', p.type, e); }
       }
     },
-    destroy: (sessionId: string) =>
-      ipcRenderer.invoke(IPC.SESSION_DESTROY, { sessionId }),
+    // `userClose` = the person's own close (tab X, dropdown, phone): only that one tells the person's other devices. Every other caller is a plain local teardown.
+    destroy: (sessionId: string, opts?: { userClose?: boolean }) =>
+      ipcRenderer.invoke(IPC.SESSION_DESTROY, { sessionId, ...(opts?.userClose ? { userClose: true } : {}) }),
     list: () => ipcRenderer.invoke(IPC.SESSION_LIST),
     // The desktop talks over IPC, so there is no connection to be down. Present on both
     // bridges so the composer can ask without knowing which one it has.

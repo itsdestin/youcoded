@@ -26,7 +26,7 @@ interface SessionNamingPreference {
 export interface SessionChannelTypes {
   // Lifecycle. A phone may create (except a plain terminal), destroy and list — as before.
   'session:create': { request: CreateSessionOpts; response: SessionCreateResult };
-  'session:destroy': { request: { sessionId: string }; response: boolean };
+  'session:destroy': { request: { sessionId: string; userClose?: boolean }; response: boolean };
   'session:list': { request: void; response: SessionInfo[] };
   'session:selected': { request: { sessionId: string | null }; response: void };
   'session:switch': { request: { sessionId: string }; response: { ok: true } };

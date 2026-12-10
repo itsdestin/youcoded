@@ -157,7 +157,7 @@ export interface MeshChatFact {
   /** The id of THIS device's own file for the chat when that differs from `sessionId` (the chat was taken over onto this device and its transcript placed beside an older file under a fresh name). The Resume list shows ONE row for the chat, on that file. */
   placedAs?: string;
   /** Pin and complete as the chat's own record says (it may run on another device, whose list is the one that holds them). Absent = never set. */
-  flags?: { priority?: boolean; complete?: boolean; closed?: boolean };
+  flags?: { priority?: boolean; complete?: boolean };
   /** Set by the Resume list's merge: false when this device has no transcript file for the chat, so there is nothing to read in the list's preview. Absent in the raw facts. */
   transcriptHere?: boolean;
 }

@@ -2307,7 +2307,7 @@ export function installShim(): void {
         const handler = addListener('session:refill', (p: { sessionId?: unknown }) => { if (typeof p?.sessionId === 'string') cb(p.sessionId); });
         return () => removeListener('session:refill', handler);
       },
-      destroy: (sessionId: string) => invoke('session:destroy', { sessionId }),
+      destroy: (sessionId: string, opts?: { userClose?: boolean }) => invoke('session:destroy', { sessionId, ...(opts?.userClose ? { userClose: true } : {}) }),
       list: () => takeEarlyList() ?? invoke('session:list'),
       // includeOpen: also list the chats open right now, marked `open` (a page's chat list; the Resume list leaves them out).
       browse: (opts?: { includeOpen?: boolean }) => invoke('session:browse', opts?.includeOpen ? { includeOpen: true } : undefined),

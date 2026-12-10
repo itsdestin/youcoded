@@ -876,6 +876,10 @@ export function registerIpcHandlers(
     checkWindow();
     return info;
   };
+  // Which OPEN of a session this is: a token minted the first time it is asked for and kept until the session ends. A restart, a resume or a move makes a NEW session, so a new token. Destin: closing a chat on one
+  // device closes it everywhere; the close names the open it saw, so it can only ever end that one.
+  const instances = new Map<string, string>();
+  const instanceOf = (sessionId: string): string => { let t = instances.get(sessionId); if (!t) { t = randomUUID(); instances.set(sessionId, t); } return t; };
   const createSession = async (event: { sender: { id: number; isDestroyed?: () => boolean } } | null, opts: Parameters<SessionManager['createSession']>[0]) => {
     if (!opts.resumeSessionId) return startSession(event, opts);
     let started = false;
@@ -884,9 +888,6 @@ export function registerIpcHandlers(
       return startSession(event, opts);
     }, !!leaseWiring && leasesEnabled());
     if (result.status === 'lease-denied') return result;
-    // WHY (Destin: closing a chat closes it on every device): a chat that is opened again is no longer "closed". Without this the old closed mark would close it again on the next device that heard it.
-    // Both a person's Resume and a chat another device opens here start through this function, so it is the one place. No Mesh, or a chat it does not list, does nothing.
-    if (started) { const ui = activeMeshUi(); if (ui) void ui.chatOpened(`${opts.provider === 'native' ? 'native' : 'claude-code'}:${opts.resumeSessionId}`).catch((cause) => reportFailure({ what: 'tell the other devices this chat is open again', cause, where: 'mesh.chat-closed' })); }
     // WHY: a duplicate open belongs to its original window, even if the
     // second request came from a different window. Ask that owner to select it.
     // WHY the ownerless fallback (combined branch: master's reuse vs bugfix-chatfiles'
@@ -916,6 +917,7 @@ export function registerIpcHandlers(
     // WHY: admission is keyed by CONVERSATION id; a Claude session's desktop id
     // differs. Capture it before teardown can drop the mapping.
     const conversationId = sessionIdMap.get(sessionId) ?? sessionId;
+    instances.delete(sessionId);   // the open is over: a later session with this id (a native chat keeps its id) is a new open
     // Idempotent + no-op for non-native ids: flushes/tears down the native
     // HarnessSession if this id is live, otherwise returns immediately.
     await nativeHost.destroy(sessionId);
@@ -1329,7 +1331,7 @@ export function registerIpcHandlers(
   const trackWelcomeBack = (desktopId: string, conversationId: string, provider: WelcomeBackProvider, skipPermissions = false) => {
     if (!welcomeBackStore || welcomeBackTracked.has(desktopId)) return;
     welcomeBackTracked.add(desktopId);
-    welcomeBackStore.track(desktopId, conversationId, provider, skipPermissions);
+    welcomeBackStore.track(desktopId, conversationId, provider, skipPermissions, instanceOf(desktopId));
   };
   const untrackWelcomeBack = (desktopId: string) => {
     welcomeBackTracked.delete(desktopId);
@@ -2155,6 +2157,7 @@ export function registerIpcHandlers(
   // Stop watching when a session is destroyed
   sessionManager.on('session-exit', (sessionId: string) => {
     if (nativeStarting.has(sessionId)) nativeExited.add(sessionId);
+    instances.delete(sessionId);   // the open ended (an exit with no close button behind it): its token goes with it
     teardownSessionWatchers(sessionId);
     // WHY: exit also occurs without SESSION_DESTROY. Coordinate the native
     // append-chain drain with lease release; a failed stop must retain the hold.
@@ -2522,7 +2525,8 @@ export function registerIpcHandlers(
     cwdOf: (id) => sessionManager.getSession(id)?.cwd,
     runtime: () => runtime,
     destroySession,
-    forgetWelcomeBack: (id) => welcomeBackStore?.forget([id]),
+    instanceOf,
+    forgetWelcomeBack: (instance) => welcomeBackStore?.forgetInstance(instance),
     broadcast: (channel, payload) => { remoteServer?.broadcast({ type: channel, payload }); broadcastToAllWindows(channel, payload); },
   }));
   // "Run it there": the Mesh asks whether a reply is running, ends a session that moved away, and starts one that moved here (mesh/move-bridge.ts). Only functions; nothing runs until the mesh asks.
@@ -2545,11 +2549,11 @@ export function registerIpcHandlers(
       log: (line) => log('WARN', 'Mesh', line),
       // A chat that moved to another device while this window watched it: show it again where it runs now (mesh-remote-chats.ts repoint).
       // WHY absence means deleted: the Resume list leaves deleted chats out (chat-facts.ts), so a watched chat missing from a list that exists was deleted; `complete` is the chat's own flag. No list (mesh off, one device) = not known.
-      chatEnded: async (sessionId) => { const facts = await activeMeshUi()?.chatFacts(); if (!facts) return null; const f = facts.find((c) => c.sessionId === sessionId || c.placedAs === sessionId); return !f ? 'deleted' : f.flags?.closed ? 'closed' : f.flags?.complete ? 'complete' : null; },
+      chatEnded: async (sessionId) => { const facts = await activeMeshUi()?.chatFacts(); if (!facts) return null; const f = facts.find((c) => c.sessionId === sessionId || c.placedAs === sessionId); return !f ? 'deleted' : f.flags?.complete ? 'complete' : null; },
       reopen: async (version, windowId) => { const ui = activeMeshUi(); if (!ui) return { ok: false, reason: 'not-available' }; const r = await ui.reopenVersion(version, windowId); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
     });
     bindRemoteChats(remote);
-    bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id), closeChat: (chat) => remote.closeChat(chat) });
+    bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id), closeChat: (chat, instances) => remote.closeChat(chat, instances) });
   }
   registerDesktopChannels(ipcMain, () => runtime, (channel, payload) => {
     // Every screen: the phones, then this computer's own windows (the same pair tagsChanged fires).

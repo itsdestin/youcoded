@@ -177,6 +177,8 @@ export type RemovalOutcome = 'done' | 'pending';
 
 export interface InboxItem { from: string; counter: number; text: string }
 /** One thing that happened to the set that this device did not do itself (see MeshService.deviceNotices). `key` is what acknowledging names; `by` is the signer's device id. */
+/** The control-log flag that says an open of a chat was closed by the person: `closed:<open token>`. */
+const CLOSED_PREFIX = 'closed:';
 export interface DeviceNotice { key: string; kind: 'added' | 'removed' | 'removed-here'; device: string; name: string; by: string; byName: string }
 export interface MeshStatus {
   deviceId: string;
@@ -383,8 +385,6 @@ export class MeshService {
   /** Project folders of THIS device registered for project-file sharing (the only fact the app has about whether a project's files travel). */
   readonly #sharedFolders = new Set<string>();
   #removedSeen = 0;
-  /** Per chat: did the last control change this device looked at say the person had CLOSED it? An arrival of "closed" is acted on once, when it turns true (not at every later change). */
-  #closedSeen = new Map<string, boolean>();
   /** Super-host path: the relay-side carrier before any wrapping, the wrapper (when used) and the offers. */
   #base: Carrier | null = null;
   #pathCarrier: PathCarrier | null = null;
@@ -506,7 +506,7 @@ export class MeshService {
     this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
     this.#watching = null; this.#unsubPublish = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#confirmed = null; this.#hostChange = null; this.#files = null; this.#mover = null; this.#handOver = null; this.#initiated.clear(); this.#metaRev.clear(); this.#providerNoted.clear(); this.#sharedFolders.clear();
     this.#hostMeeting = null; this.#joinMeeting = null;
-    this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#closedSeen.clear(); this.#hostEntries.clear();
+    this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear();
     this.#settled.clear(); this.#waiters.clear(); this.#queueingEntry = 0; this.#draining = false; this.#drainAgain = false; this.#retryAttempt = 0; this.#rosterGaps = 0;
     this.roster.flagged.clear();
     this.keys.forget();
@@ -825,22 +825,17 @@ export class MeshService {
     this.noteHostRow(chat, mv && typeof mv.host === 'string' && mv.host !== 'pending' ? mv.host : null, mv?.hostEntry ?? null);
     await hc.duties(chat);
     await this.placeIfHost(chat);
-    // The person closed this chat on some device (a signed `closed` flag from a paired device; nothing else can write one): close it here too. WHY only when it turns true: a later change to the chat's title or
-    // pin must not close a chat that was opened again; opening again writes `closed` off (noteChatOpened). A device that was off sees the mark on its first look after it is back, which is the same turn.
-    const closed = dec.control.flags.closed === true;
-    const wasClosed = this.#closedSeen.get(chat) === true; this.#closedSeen.set(chat, closed);
-    if (closed && !wasClosed) {
-      await meshHost()?.closeChat?.(chat);
-      meshWatcher()?.closeChat?.(chat);
+    // The person closed this chat on some device: a signed `closed:<open>` flag from a paired device (nothing else can write one) names WHICH OPEN of the chat was closed. WHY the open is named: a device ends only the open
+    // that was closed, so a chat started again since (a resume, a move, "Continue here"), or a close that arrives late, can never end a newer session. It is checked on every change and on start, so a device that was off
+    // applies it when it is back, with the same rule. Nothing to remember between looks: a mark that matches nothing running does nothing.
+    const opens = Object.entries(dec.control.flags).filter(([n, on]) => on && n.startsWith(CLOSED_PREFIX)).map(([n]) => n.slice(CLOSED_PREFIX.length));
+    if (opens.length > 0) {
+      await meshHost()?.closeChat?.(chat, opens);
+      meshWatcher()?.closeChat?.(chat, opens);
     }
   }
-  /** The person CLOSED this chat here (the chat's own close button, or the tab of a chat another device runs): every device closes it. A deliberate close only; quitting, sleeping, a crash or a move never call this. */
-  async userClosedChat(chat: string): Promise<void> { await this.flagChat(chat, 'closed', true); }
-  /** A chat that was closed is open again here (resumed, or started for another device): take the closed mark off, so it is not closed again. Nothing to do when it was not closed. */
-  async noteChatOpened(chat: string): Promise<void> {
-    const dec = await this.#hostChange?.decision(chat);
-    if (dec?.control.flags.closed === true) await this.flagChat(chat, 'closed', false);
-  }
+  /** The person CLOSED this chat here (the chat's own close button, or the tab of a chat another device runs): `open` is the open they closed. Every device then ends that open. A deliberate close only; quitting, sleeping, a crash or a move never call this. */
+  async userClosedChat(chat: string, open: string): Promise<void> { await this.flagChat(chat, `${CLOSED_PREFIX}${open}`, true); }
   /** "Continue in a new chat" (owner deck 17, R-1): for a chat that refuses new lines because newer lines of its own are missing. Starts a NEW chat holding every line this device still has; the old chat stays listed, frozen
    *  and readable (see `continuedChats()`); lines that arrive later still land in the old chat. Refuses by name when the chat is not in that state. Safe to ask again. */
   async continueInNewChat(chat: string): Promise<NewChatResult> {

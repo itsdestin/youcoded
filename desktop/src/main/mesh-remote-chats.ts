@@ -56,7 +56,7 @@ export interface RemoteChatsDeps {
   /** The chat this version belongs to has moved to another device: show it again, in that window, on the device that runs it now (a fresh watched chat). Absent = the window keeps its "no longer open there" strip. */
   reopen?(version: string, windowId: number): Promise<{ ok: true } | { ok: false; reason: string }>;
   /** Did the person end this chat on some device ('complete': marked complete; 'deleted': deleted)? null = no, or not known. Ended chats close in every window (Destin, questions-4 Q-6). */
-  chatEnded?(sessionId: string): Promise<'complete' | 'deleted' | 'closed' | null>;
+  chatEnded?(sessionId: string): Promise<'complete' | 'deleted' | null>;
   /** Test seam: how often and how long apart a re-point asks (the new device's claim may reach this device a moment after the old one stops). */
   repointTries?: number; repointWaitMs?: number;
   /** After the quick tries: how many slower tries, and how long apart (a test shortens both). */
@@ -305,7 +305,7 @@ export class RemoteChats {
   /** Close the window's tab when the person ended this chat. A lookup that fails or cannot tell leaves the tab alone (a loud strip is better than a wrongly closed tab). */
   private async closeIfEnded(e: Entry): Promise<boolean> {
     if (!this.#d.chatEnded || this.#by.get(e.sessionId) !== e) return false;
-    let ended: 'complete' | 'deleted' | 'closed' | null;
+    let ended: 'complete' | 'deleted' | null;
     try { ended = await this.#d.chatEnded(e.sessionId); } catch (err) { this.#d.log?.(`watch end check failed (${err instanceof Error ? err.message : 'error'})`); return false; }
     if (!ended || this.#by.get(e.sessionId) !== e) return false;
     this.#d.log?.(`watch closed: the chat was ${ended}`);
@@ -507,13 +507,16 @@ if (r.state === 'sent') {
   }
   /** The version a watched chat shows (the Mesh knows chats by version), or null when this id is not a watched chat. */
   versionOf(sessionId: string): string | null { return this.#by.get(sessionId)?.version ?? null; }
+  /** Which open of the chat on the running device this tab shows (the snapshot names it), or null when not known. */
+  instanceOf(sessionId: string): string | null { return this.#by.get(sessionId)?.latest?.hostInstance ?? null; }
   /**
-   * The person closed this chat on another device: close this window's tab of it, exactly as a tab closed by hand does (SESSION_DESTROYED). WHY matched by the chat's session id: the Mesh names chats `runtime:id`
-   * and a watched tab carries the id of the session that runs the chat. No tab for it = nothing happens.
+   * The person closed this chat on another device: close this window's tab of it, exactly as a tab closed by hand does (SESSION_DESTROYED), but ONLY when the tab shows one of the named opens. WHY: a tab that
+   * shows a newer open (the chat was started again since) is not the thing that was closed. The Mesh names chats `runtime:id` and a watched tab carries the id of the session that runs the chat.
    */
-  closeChat(chatId: string): void {
+  closeChat(chatId: string, instances: readonly string[]): void {
     const id = chatId.slice(chatId.indexOf(':') + 1);
-    if (this.#by.has(id)) { this.#d.log?.('watch closed: the person closed the chat on another device'); this.close(id); }
+    const shown = this.instanceOf(id);
+    if (shown && instances.includes(shown)) { this.#d.log?.('watch closed: the person closed the chat on another device'); this.close(id); }
   }
   closeAll(): void { for (const id of [...this.#by.keys()]) this.close(id); }
 

@@ -108,7 +108,8 @@ export function BuddyChat({ tools = 'summary', shown = true, opened = 0 }: { too
     }));
     if (info?.id) select(info.id);
   }, [select]);
-  const closeSession = useCallback((id: string) => { void window.claude.session.destroy(id); }, []);
+  // the buddy's tab X is the person's own close, so it travels to the other devices
+  const closeSession = useCallback((id: string) => { void window.claude.session.destroy(id, { userClose: true }); }, []);
   // Resuming happens in the main window's Resume browser — the buddy has no room for it.
   const openResume = useCallback(() => { void window.claude.buddy?.openMain?.(); }, []);
 

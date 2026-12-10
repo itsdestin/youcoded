@@ -158,19 +158,23 @@ function withMeshChats(rows: Promise<PastSession[]>): Promise<PastSession[]> {
 }
 
 /**
- * The chat's own close (session:destroy), from a window, a phone or a paired device. Destin: "closing a conversation should move it out of active sessions on every device".
- * WHY the Mesh is told HERE and not in the teardown: this is the one path that means "the person closed it". The same teardown also runs when a chat is moved to another device, and quitting, sleeping or a crash never
- * come through here at all, so none of those can close the chat anywhere else. A chat that only another device runs is closed THERE too (the signed `closed` mark reaches its device, which runs its own teardown).
- * A failed note is logged, never a failed close: the tab closes either way.
+ * The chat's close (session:destroy), from a window, a phone or a paired device. Destin: "closing a conversation should move it out of active sessions on every device".
+ * WHY it travels ONLY with `userClose`: session:destroy is also how the app ends a chat's old copy for a MOVE and for "Continue here", and how a start that was abandoned is cleaned up. Those are plain local
+ * teardowns and must never tell another device anything (they would kill the chat that just started elsewhere). Only the person's own close actions (tab X, the session dropdown, the buddy's X, a phone's close) pass
+ * `userClose: true`. Quitting, sleeping, a crash or a restart never come through here at all.
+ * WHY the mark names the OPEN it closes (`instance`): a device ends a chat only if its running open is the one named, so a close can never end a newer open, however late it arrives.
+ * A failed note is logged, never a failed close: the tab closes either way. A close whose open is not known travels nowhere (when in doubt, leave the chat open).
  */
-async function closeSession(sessionId: string): Promise<boolean> {
-  const ui = activeMeshUi(); const w = remoteChats();
-  // WHY read before the teardown: the chat id of a live session is only known while it lives.
-  const watchedVersion = w?.owns(sessionId) ? w.versionOf(sessionId) : null;
-  const chat = watchedVersion ? ui?.chatOfVersion(watchedVersion) ?? null : meshHost()?.chatIdForSession(sessionId) ?? null;
+async function closeSession(sessionId: string, userClose: boolean): Promise<boolean> {
+  const ui = userClose ? activeMeshUi() : null; const w = remoteChats();
+  // WHY read before the teardown: the chat id and open of a live session are only known while it lives.
+  const watched = w?.owns(sessionId) ?? false;
+  const watchedVersion = watched ? w!.versionOf(sessionId) : null;
+  const chat = !ui ? null : watchedVersion ? ui.chatOfVersion(watchedVersion) : meshHost()?.chatIdForSession(sessionId) ?? null;
+  const instance = !ui ? null : watched ? w!.instanceOf(sessionId) : meshHost()?.instanceOf?.(sessionId) ?? null;
   let closed: boolean;
-  if (w?.owns(sessionId)) { w.close(sessionId); closed = true; } else closed = await ops().destroySession(sessionId);
-  if (closed && ui && chat) await ui.userClosedChat(chat).catch((cause) => reportFailure({ what: 'tell the other devices this chat was closed', cause, where: 'mesh.chat-closed' }));
+  if (watched) { w!.close(sessionId); closed = true; } else closed = await ops().destroySession(sessionId);
+  if (closed && ui && chat && instance) await ui.userClosedChat(chat, instance).catch((cause) => reportFailure({ what: 'tell the other devices this chat was closed', cause, where: 'mesh.chat-closed' }));
   return closed;
 }
 
@@ -310,7 +314,7 @@ const sessionEntries: MainChannelDef[] = [
     // A phone's failed start answers the request instead of leaving it to time out.
     remoteOnError: (error) => ({ ok: false, error: error instanceof Error ? error.message : 'Could not open this conversation.' }),
   }),
-  defineChannel({ name: IPC.SESSION_DESTROY, kind: 'handle', handler: ({ sessionId }) => closeSession(sessionId) }),
+  defineChannel({ name: IPC.SESSION_DESTROY, kind: 'handle', handler: ({ sessionId, userClose }) => closeSession(sessionId, userClose === true) }),
   defineChannel({
     name: IPC.SESSION_LIST, kind: 'handle',
     // Stamp each native session with the TYPE of the provider it is bound to: two providers can list the

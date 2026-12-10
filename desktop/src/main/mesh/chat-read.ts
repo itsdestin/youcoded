@@ -61,7 +61,7 @@ export interface ChatRow {
   /** The most lines this device holds of any copy of the chat (counted even while checking, so nothing a device holds is absent from the list). */
   lines: number;
   /** Pin ("priority") and "complete" as the control log says (the same answer on every device). WHY: the Resume list on a device that does not run the chat must sort and hide it like the device that does; a flag never set is absent. */
-  flags: { priority?: boolean; complete?: boolean; closed?: boolean };
+  flags: { priority?: boolean; complete?: boolean };
   /** The chat's main version is deleted (it stays listed so "Recently deleted" and restore can show it). */
   deleted: boolean;
   /** The chat's versions as the host-change rules see them (the main one and "Two versions"). `stableId` is what delete and restore name. */
@@ -159,7 +159,7 @@ export async function listChats(d: ChatReadDeps): Promise<ChatRow[]> {
       state: checking ? 'checking' : 'ok',
       lines: list.reduce((m, x) => Math.max(m, x.v.lines), 0),
       deleted: !!mv?.deleted,
-      flags: { ...(dec && 'priority' in dec.control.flags ? { priority: !!dec.control.flags.priority } : {}), ...(dec && 'complete' in dec.control.flags ? { complete: !!dec.control.flags.complete } : {}), ...(dec && 'closed' in dec.control.flags ? { closed: !!dec.control.flags.closed } : {}) },
+      flags: { ...(dec && 'priority' in dec.control.flags ? { priority: !!dec.control.flags.priority } : {}), ...(dec && 'complete' in dec.control.flags ? { complete: !!dec.control.flags.complete } : {}) },
       logicalVersions: dec ? Object.values(dec.versions).map((v) => ({
         id: v.id, stableId: v.stableId ?? null, main: v.id === dec.main, host: v.host === 'pending' ? null : v.host, hostName: typeof v.host === 'string' && v.host !== 'pending' ? names.get(v.host) ?? null : null,
         tail: v.tail === true, deliberate: v.deliberate, deleted: v.deleted, talkOnly: v.talkOnly, pending: v.pending,

@@ -28,6 +28,8 @@ interface WelcomeBackEntry {
   // so a session Destin ran with it on came back asking for approvals (Destin,
   // 2026-10-23). Written only when true, so older files read back as "off".
   skipPermissions?: true;
+  // WHY (Mesh: a chat closed on another device while this one was off): the token of the OPEN this entry came from, so "that open was closed" removes exactly it and never a newer open of the same chat.
+  instance?: string;
 }
 
 interface WelcomeBackState {
@@ -53,6 +55,7 @@ function asEntry(value: unknown): WelcomeBackEntry | null {
     conversationId: e.conversationId,
     provider: e.provider as WelcomeBackProvider,
     ...(e.skipPermissions === true ? { skipPermissions: true as const } : {}),
+    ...(typeof e.instance === 'string' && e.instance ? { instance: e.instance } : {}),
   };
 }
 
@@ -98,8 +101,8 @@ function dedupeByConversationId(entries: WelcomeBackEntry[]): WelcomeBackEntry[]
 // assigned `state` wholesale). Each is idempotent-shaped (a set or a filter,
 // never an increment), so replaying one that ALSO ran against the pre-load
 // placeholder state is harmless — only the replayed result survives anyway.
-function applyTrack(s: WelcomeBackState, desktopId: string, conversationId: string, provider: WelcomeBackProvider, skipPermissions: boolean): void {
-  s.open[desktopId] = { conversationId, provider, ...(skipPermissions ? { skipPermissions: true as const } : {}) };
+function applyTrack(s: WelcomeBackState, desktopId: string, conversationId: string, provider: WelcomeBackProvider, skipPermissions: boolean, instance?: string): void {
+  s.open[desktopId] = { conversationId, provider, ...(skipPermissions ? { skipPermissions: true as const } : {}), ...(instance ? { instance } : {}) };
 }
 function applyRemap(s: WelcomeBackState, desktopId: string, conversationId: string): void {
   const existing = s.open[desktopId];
@@ -108,6 +111,10 @@ function applyRemap(s: WelcomeBackState, desktopId: string, conversationId: stri
 }
 function applyUntrack(s: WelcomeBackState, desktopId: string): void {
   delete s.open[desktopId];
+}
+function applyForgetInstance(s: WelcomeBackState, instance: string): void {
+  s.offer = s.offer.filter((entry) => entry.instance !== instance);
+  for (const [id, entry] of Object.entries(s.open)) if (entry.instance === instance) delete s.open[id];
 }
 function applyForget(s: WelcomeBackState, ids: string[]): void {
   if (!ids.length) return;
@@ -135,7 +142,7 @@ export interface WelcomeBackStore {
   startup(): Promise<void>;
   /** A desktop session started resuming, or sent its first user message.
    *  `skipPermissions`: it was started with Skip permissions on. */
-  track(desktopId: string, conversationId: string, provider: WelcomeBackProvider, skipPermissions?: boolean): void;
+  track(desktopId: string, conversationId: string, provider: WelcomeBackProvider, skipPermissions?: boolean, instance?: string): void;
   /** The conversation id backing an already-tracked desktop session changed
    *  (`/clear` rotation, in-session `/resume`, a SessionStart remap). A no-op
    *  if `desktopId` isn't tracked — remap fires for every mapping change,
@@ -149,6 +156,8 @@ export interface WelcomeBackStore {
   offerIds(): string[];
   /** The same offer, each with whether it ran with Skip permissions on. */
   offerEntries(): ReopenEntry[];
+  /** The person closed this open of a chat on another device: drop the entries that came from it (this run's strip and the offer). */
+  forgetInstance(instance: string): void;
   /** Removes these conversation ids from `offer` (the screen was answered or left). */
   forget(ids: string[]): void;
   /** Resolves once every write queued so far has landed on disk. */
@@ -243,9 +252,9 @@ export function createWelcomeBackStore(filePath: string, fs: WelcomeBackFs): Wel
       await enqueueWrite();
     },
 
-    track(desktopId, conversationId, provider, skipPermissions = false): void {
-      if (!loaded) { pendingOps.push((s) => applyTrack(s, desktopId, conversationId, provider, skipPermissions)); return; }
-      applyTrack(state, desktopId, conversationId, provider, skipPermissions);
+    track(desktopId, conversationId, provider, skipPermissions = false, instance?: string): void {
+      if (!loaded) { pendingOps.push((s) => applyTrack(s, desktopId, conversationId, provider, skipPermissions, instance)); return; }
+      applyTrack(state, desktopId, conversationId, provider, skipPermissions, instance);
       // Fire-and-forget: the returned promise is `tail`-chained and self-caught
       // (see enqueueWrite), so an unawaited call here can never surface as an
       // unhandled rejection — `void` only satisfies the no-floating-promises lint.
@@ -274,6 +283,13 @@ export function createWelcomeBackStore(filePath: string, fs: WelcomeBackFs): Wel
 
     offerEntries(): ReopenEntry[] {
       return state.offer.map((entry) => ({ id: entry.conversationId, skipPermissions: entry.skipPermissions === true }));
+    },
+
+    forgetInstance(instance): void {
+      if (!instance) return;
+      if (!loaded) { pendingOps.push((s) => applyForgetInstance(s, instance)); return; }
+      applyForgetInstance(state, instance);
+      void enqueueWrite();
     },
 
     forget(ids): void {

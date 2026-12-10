@@ -1,5 +1,7 @@
-// Closing a chat (the session dropdown / tab X) on ANY device closes it on every device (Destin, after the built-screens review: "simply entering the session dropdown and closing a
-// conversation should move it out of active sessions on every device"). Quitting, sleeping, a crash or a move must NOT do this.
+// Closing a chat (the session dropdown / tab X) on ANY device closes THAT OPEN of it on every device (Destin: "simply entering the session dropdown and closing a conversation should move it out of active
+// sessions on every device"). Only the person's own close travels, and the mark names the open it closed. Quitting, sleeping, a crash, a move and "Continue here" never travel.
+import fs from 'node:fs';
+import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AudienceFills } from '../../src/main/audience-fill';
 import { RemoteChats, bindRemoteChats } from '../../src/main/mesh-remote-chats';
@@ -7,114 +9,169 @@ import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';
 import { setActiveMeshUi } from '../../src/main/mesh/active';
 import { makeMeshHostApp } from '../../src/main/mesh-host-app';
 import { makeMoveHost } from '../../src/main/mesh-move-host';
+import { createWelcomeBackStore } from '../../src/main/welcome-back-store';
+import { cancelPending, startPending } from '../../src/renderer/components/mesh/pending-move';
 import { IPC } from '../../src/shared/backend-contract';
 import { settle, watchWorld } from './watch-world';
 
-afterEach(async () => { bindRemoteChats(null); bindMeshHost(null); setActiveMeshUi(null); (await import('../../src/main/ipc/session')).bindSessionOps(null); });
+afterEach(async () => { bindRemoteChats(null); bindMeshHost(null); setActiveMeshUi(null); (await import('../../src/main/ipc/session')).bindSessionOps(null); vi.useRealTimers(); });
 
-async function closeVia(sessionId: string): Promise<boolean> {
+/** The same call a window makes: the person's own close says `userClose`; every other caller sends the bare id. */
+async function closeAs(sessionId: string, userClose: boolean): Promise<boolean> {
   const { findChannel } = await import('../../src/main/ipc/channel-table');
-  return (findChannel(IPC.SESSION_DESTROY)!.handler as (p: unknown, c: unknown) => Promise<boolean>)({ sessionId }, { door: 'desktop' });
+  return (findChannel(IPC.SESSION_DESTROY)!.handler as (p: unknown, c: unknown) => Promise<boolean>)({ sessionId, ...(userClose ? { userClose: true } : {}) }, { door: 'desktop' });
 }
-const fakeUi = () => ({ closed: [] as string[], chatOfVersion: (v: string) => (v === 'chat-1' ? 'claude-code:c1' : null), userClosedChat: async function (this: { closed: string[] }, c: string) { this.closed.push(c); } });
+const fakeUi = () => ({ closed: [] as string[], chatOfVersion: (v: string) => (v === 'chat-1' ? 'claude-code:c1' : null), userClosedChat: async function (this: { closed: string[] }, c: string, open: string) { this.closed.push(`${c}@${open}`); } });
+async function watching(instance: string | null) {
+  const w = await watchWorld(['host', 'watcher']); const host = w.devs.host; const watcher = w.devs.watcher;
+  host.chat.hosted.set('chat-1', 'claim-1');
+  const baseOpen = host.chat.open.bind(host.chat);
+  host.chat.open = async (v: string) => { const o = await baseOpen(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: 'host-session-1', ...(instance ? { hostInstance: instance } : {}) } }; };
+  const sent: Array<{ channel: string }> = [];
+  const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel) => { sent.push({ channel }); }, isLocalSession: () => false, defaultWindowId: () => 7 });
+  bindRemoteChats(rc);
+  const showing = rc.show(watcher.watching.client.watch(host.hex, 'chat-1'), {}); await settle(); await showing;
+  return { rc, sent };
+}
 
-describe('1. closed on the device the chat runs on', () => {
-  it('writes the closed mark for that chat AFTER running the app\'s own teardown, so every other device hears it', async () => {
+describe('only the person\'s own close travels (the default is: it does not)', () => {
+  it('a close with userClose runs the app\'s teardown, then writes a mark naming the OPEN it closed', async () => {
     const ui = fakeUi(); setActiveMeshUi(ui as never);
-    bindMeshHost({ chatIdForSession: (id: string) => (id === 's1' ? 'claude-code:c1' : null) } as never);
+    bindMeshHost({ chatIdForSession: (id: string) => (id === 's1' ? 'claude-code:c1' : null), instanceOf: () => 'open-A' } as never);
     const order: string[] = [];
     (await import('../../src/main/ipc/session')).bindSessionOps({ destroySession: async () => { order.push('teardown'); return true; } } as never);
-    expect(await closeVia('s1')).toBe(true);
+    expect(await closeAs('s1', true)).toBe(true);
     expect(order).toEqual(['teardown']);
-    expect(ui.closed).toEqual(['claude-code:c1']);
+    expect(ui.closed).toEqual(['claude-code:c1@open-A']);
   });
-  it('a session the Mesh does not know (a plain terminal) writes nothing', async () => {
+  it('a close WITHOUT userClose (what a move, "Continue here", an abandoned start send) tears down locally and writes nothing', async () => {
     const ui = fakeUi(); setActiveMeshUi(ui as never);
-    bindMeshHost({ chatIdForSession: () => null } as never);
-    (await import('../../src/main/ipc/session')).bindSessionOps({ destroySession: async () => true } as never);
-    await closeVia('term');
+    bindMeshHost({ chatIdForSession: () => 'claude-code:c1', instanceOf: () => 'open-A' } as never);
+    const order: string[] = [];
+    (await import('../../src/main/ipc/session')).bindSessionOps({ destroySession: async () => { order.push('teardown'); return true; } } as never);
+    expect(await closeAs('s1', false)).toBe(true);
+    expect(order).toEqual(['teardown']);
     expect(ui.closed).toEqual([]);
   });
-});
-
-describe('2. closed on a device that only watches the chat', () => {
-  it('closes the tab and writes the closed mark for the chat the watched version belongs to (the device running it then closes it too)', async () => {
-    const w = await watchWorld(['host', 'watcher']); const host = w.devs.host; const watcher = w.devs.watcher;
-    host.chat.hosted.set('chat-1', 'claim-1');
-    const baseOpen = host.chat.open.bind(host.chat);
-    host.chat.open = async (v: string) => { const o = await baseOpen(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: 'host-session-1' } }; };
-    const sent: Array<{ channel: string }> = [];
-    const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel) => { sent.push({ channel }); }, isLocalSession: () => false, defaultWindowId: () => 7 });
-    bindRemoteChats(rc);
-    const showing = rc.show(watcher.watching.client.watch(host.hex, 'chat-1'), {}); await settle(); await showing;
+  it('a chat whose open is not known travels nowhere (when in doubt the chat is left open elsewhere)', async () => {
     const ui = fakeUi(); setActiveMeshUi(ui as never);
-    (await import('../../src/main/ipc/session')).bindSessionOps({ destroySession: async () => { throw new Error('a watching tab must not run the local teardown'); } } as never);
-    expect(await closeVia('host-session-1')).toBe(true);
-    expect(rc.owns('host-session-1')).toBe(false);
-    expect(ui.closed).toEqual(['claude-code:c1']);
+    bindMeshHost({ chatIdForSession: () => 'claude-code:c1', instanceOf: () => null } as never);
+    (await import('../../src/main/ipc/session')).bindSessionOps({ destroySession: async () => true } as never);
+    await closeAs('s1', true);
+    expect(ui.closed).toEqual([]);
   });
-  it('another device\'s "closed" closes this device\'s tab the normal way, and a chat with no tab here is left alone', async () => {
-    const w = await watchWorld(['host', 'watcher']); const host = w.devs.host; const watcher = w.devs.watcher;
-    host.chat.hosted.set('chat-1', 'claim-1');
-    const baseOpen = host.chat.open.bind(host.chat);
-    host.chat.open = async (v: string) => { const o = await baseOpen(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: 'host-session-1' } }; };
-    const sent: Array<{ channel: string }> = [];
-    const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel) => { sent.push({ channel }); }, isLocalSession: () => false, defaultWindowId: () => 7 });
-    const showing = rc.show(watcher.watching.client.watch(host.hex, 'chat-1'), {}); await settle(); await showing;
-    rc.closeChat('claude-code:other'); expect(rc.owns('host-session-1')).toBe(true);
-    rc.closeChat('claude-code:host-session-1');
-    expect(rc.owns('host-session-1')).toBe(false);
-    expect(sent.some((s) => s.channel === IPC.SESSION_DESTROYED)).toBe(true);
-  });
-});
-
-describe('the device the chat runs on, told that it was closed elsewhere', () => {
-  it('runs the same teardown the chat\'s own X runs, and forgets the chat for Welcome back', async () => {
-    const destroyed: string[] = []; const forgot: string[] = [];
-    const app = makeMeshHostApp({ isLive: () => true, providerOf: () => undefined, claudeIdOf: () => 'c1', claudePairs: () => [['desk-1', 'c1']], runtime: () => null, broadcast: () => undefined,
-      destroySession: async (id) => { destroyed.push(id); return true; }, forgetWelcomeBack: (id) => { forgot.push(id); } });
-    await app.closeChat!('claude-code:c1');
-    expect(destroyed).toEqual(['desk-1']);
-    expect(forgot).toEqual(['c1']);
-  });
-  it('4. a device that was OFF (no live session now) only forgets the chat for Welcome back, so it is not offered as open when the device is back', async () => {
-    const destroyed: string[] = []; const forgot: string[] = [];
-    const app = makeMeshHostApp({ isLive: () => false, providerOf: () => undefined, claudeIdOf: () => undefined, claudePairs: () => [], runtime: () => null, broadcast: () => undefined,
-      destroySession: async (id) => { destroyed.push(id); return true; }, forgetWelcomeBack: (id) => { forgot.push(id); } });
-    await app.closeChat!('claude-code:c1');
-    expect(destroyed).toEqual([]);
-    expect(forgot).toEqual(['c1']);
-  });
-});
-
-describe('3. only a deliberate close travels', () => {
-  it('a chat MOVED to another device ends its session without writing the closed mark (move uses the teardown directly, not the close button\'s path)', async () => {
+  it('a MOVE ends the old session without a mark (the move teardown never goes through the close path)', async () => {
     const ui = fakeUi(); setActiveMeshUi(ui as never);
-    bindMeshHost({ sessionIdForChat: () => 's1', chatIdForSession: () => 'claude-code:c1' } as never);
+    bindMeshHost({ sessionIdForChat: () => 's1', chatIdForSession: () => 'claude-code:c1', instanceOf: () => 'open-A' } as never);
     const destroyed: string[] = [];
     const host = makeMoveHost({ busy: () => ({ reply: false, waiting: false }), destroySession: async (id: string) => { destroyed.push(id); return true; }, ownerOf: () => 1, createSession: vi.fn(), providerOf: () => null, modelsFor: vi.fn(), claudeSignIn: async () => 'signed-in' } as never);
     await host.endSession('claude-code:c1');
     expect(destroyed).toEqual(['s1']);
     expect(ui.closed).toEqual([]);
   });
-  it('a device that went away (quit, asleep, crashed) leaves the tab with its strip: no lookup says "closed", so nothing closes it', async () => {
-    const w = await watchWorld(['host', 'watcher']); const host = w.devs.host; const watcher = w.devs.watcher;
-    host.chat.hosted.set('chat-1', 'claim-1');
-    const baseOpen = host.chat.open.bind(host.chat);
-    host.chat.open = async (v: string) => { const o = await baseOpen(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: 'host-session-1' } }; };
-    const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: () => undefined, isLocalSession: () => false, defaultWindowId: () => 7, chatEnded: async () => null, reopen: async () => ({ ok: false, reason: 'device-offline' }), repointTries: 1, repointWaitMs: 1, repointSlowTries: 0 });
-    bindRemoteChats(rc);
-    const proxy = watcher.watching.client.watch(host.hex, 'chat-1');
-    const showing = rc.show(proxy, {}); await settle(); await showing;
-    (proxy as any).set('gone'); for (let i = 0; i < 3; i++) await settle();
-    expect(rc.owns('host-session-1')).toBe(true);
+  it('every caller of session.destroy in the app is known: only the person\'s own close actions pass userClose (a new caller fails here and must choose)', () => {
+    const root = path.join(__dirname, '../../src/renderer');
+    const hits: string[] = [];
+    const walk = (dir: string): void => { for (const e of fs.readdirSync(dir, { withFileTypes: true })) { const f = path.join(dir, e.name); if (e.isDirectory()) walk(f); else if (/\.tsx?$/.test(e.name) && !/\.test\./.test(e.name) && !f.includes('/dev/')) { fs.readFileSync(f, 'utf8').split('\n').forEach((l, i) => { if (/claude\.session\.destroy\(/.test(l) && !/^\s*\/\//.test(l)) hits.push(`${path.relative(root, f)}:${l.includes('userClose: true') ? 'travels' : 'local'}`); }); } } };
+    walk(root);
+    expect(hits.sort()).toEqual([
+      'App.tsx:local',                              // an abandoned start (pending tab) and "Continue here" closing the watched copy
+      'components/buddy/BuddyChat.tsx:travels',     // the buddy's X is the person's own close
+      'components/mesh/MoveChat.tsx:local',         // a move closing the old copy
+      'hooks/usePhoneSessionActions.ts:travels',    // the session dropdown / tab X / close prompt / a phone
+    ].sort().concat([]).flatMap((x) => (x === 'App.tsx:local' ? ['App.tsx:local', 'App.tsx:local'] : [x])).sort());
   });
-  it('the service acts on a "closed" mark only when it turns true, and a chat opened again takes the mark off (source pin)', async () => {
-    const fs = await import('node:fs'); const path = await import('node:path');
+});
+
+describe('closed on a device that only watches the chat', () => {
+  it('closes the tab and writes the mark naming the open that tab showed', async () => {
+    const { rc } = await watching('open-A');
+    const ui = fakeUi(); setActiveMeshUi(ui as never);
+    (await import('../../src/main/ipc/session')).bindSessionOps({ destroySession: async () => { throw new Error('a watching tab must not run the local teardown'); } } as never);
+    expect(await closeAs('host-session-1', true)).toBe(true);
+    expect(rc.owns('host-session-1')).toBe(false);
+    expect(ui.closed).toEqual(['claude-code:c1@open-A']);
+  });
+  it('a watched tab whose open is not known writes nothing', async () => {
+    await watching(null);
+    const ui = fakeUi(); setActiveMeshUi(ui as never);
+    (await import('../../src/main/ipc/session')).bindSessionOps({ destroySession: async () => true } as never);
+    await closeAs('host-session-1', true);
+    expect(ui.closed).toEqual([]);
+  });
+  it('a mark naming the open this tab shows closes it the normal way; a mark for an OLDER open (or another chat) leaves it alone', async () => {
+    const { rc, sent } = await watching('open-B');
+    rc.closeChat('claude-code:host-session-1', ['open-A']);     // A closed an earlier open; this tab shows the newer one
+    rc.closeChat('claude-code:other', ['open-B']);
+    expect(rc.owns('host-session-1')).toBe(true);
+    rc.closeChat('claude-code:host-session-1', ['open-A', 'open-B']);
+    expect(rc.owns('host-session-1')).toBe(false);
+    expect(sent.some((s) => s.channel === IPC.SESSION_DESTROYED)).toBe(true);
+  });
+});
+
+describe('the device the chat runs on, told that an open was closed elsewhere', () => {
+  const app = (live: boolean, openNow: string | null, destroyed: string[], forgot: string[]) => makeMeshHostApp({
+    isLive: () => live, providerOf: () => undefined, claudeIdOf: () => 'c1', claudePairs: () => [['desk-1', 'c1']], runtime: () => null, broadcast: () => undefined,
+    instanceOf: () => openNow, destroySession: async (id: string) => { destroyed.push(id); return true; }, forgetWelcomeBack: (i: string) => { forgot.push(i); },
+  });
+  it('ends the session when it is the open named, with the app\'s own teardown, and drops that open from Welcome back', async () => {
+    const destroyed: string[] = []; const forgot: string[] = [];
+    await app(true, 'open-A', destroyed, forgot).closeChat!('claude-code:c1', ['open-A']);
+    expect(destroyed).toEqual(['desk-1']); expect(forgot).toEqual(['open-A']);
+  });
+  it('A closes, B reopens before the mark arrives: B\'s newer session survives (and a mark that arrives days late changes nothing either)', async () => {
+    const destroyed: string[] = []; const forgot: string[] = [];
+    await app(true, 'open-B', destroyed, forgot).closeChat!('claude-code:c1', ['open-A']);
+    expect(destroyed).toEqual([]);
+  });
+  it('concurrent close and reopen: with both marks around, only the open that was closed ends', async () => {
+    const destroyed: string[] = []; const forgot: string[] = [];
+    await app(true, 'open-B', destroyed, forgot).closeChat!('claude-code:c1', ['open-A', 'open-C']);
+    expect(destroyed).toEqual([]);
+  });
+  it('a device that was OFF (no live session) only drops that open from Welcome back', async () => {
+    const destroyed: string[] = []; const forgot: string[] = [];
+    await app(false, null, destroyed, forgot).closeChat!('claude-code:c1', ['open-A']);
+    expect(destroyed).toEqual([]); expect(forgot).toEqual(['open-A']);
+  });
+});
+
+describe('Welcome back after a close elsewhere', () => {
+  const memFs = () => { const files = new Map<string, string>(); return { files, readFile: async (p: string) => { const v = files.get(p); if (v === undefined) throw new Error('ENOENT'); return v; }, writeFile: async (p: string, d: string) => { files.set(p, d); }, rename: async (a: string, b: string) => { files.set(b, files.get(a)!); files.delete(a); } }; };
+  it('the closed open is not offered when the device is back, but a newer open of the same chat is', async () => {
+    const fsx = memFs(); const st = createWelcomeBackStore('/wb.json', fsx);
+    await st.ready;
+    st.track('d1', 'conv-1', 'claude', false, 'open-A');
+    await st.startup();                                   // the app quit: its strip became the offer
+    st.forgetInstance('open-A');                          // the chat was closed on another device while this one was off
+    expect(st.offerIds()).toEqual([]);
+    await st.flush();
+    const st2 = createWelcomeBackStore('/wb.json', fsx); await st2.ready;
+    st2.track('d2', 'conv-1', 'claude', false, 'open-B'); await st2.startup();
+    st2.forgetInstance('open-A');                         // a late mark for the older open
+    expect(st2.offerIds()).toEqual(['conv-1']);
+  });
+});
+
+describe('a pending move does not outlive the tab', () => {
+  it('a move waiting for a reply never runs once the tab is closed (the destroyed event cancels it)', () => {
+    vi.useFakeTimers();
+    const attempt = vi.fn(async () => 'retry' as const);
+    startPending('s1', attempt, 50);
+    cancelPending('s1');
+    vi.advanceTimersByTime(500);
+    expect(attempt).not.toHaveBeenCalled();
+    const app = fs.readFileSync(path.join(__dirname, '../../src/renderer/App.tsx'), 'utf8');
+    expect(app).toMatch(/forgetNativeStartup\(id\);\s*\n[^\n]*\n\s*cancelPendingMove\(id\);/);
+  });
+});
+
+describe('the service acts on marks by open (source pin)', () => {
+  it('reads every `closed:<open>` mark on each change and on start, and hands the opens to the app; nothing is remembered between looks, and reopening writes nothing', () => {
     const src = fs.readFileSync(path.join(__dirname, '../../src/main/mesh/service.ts'), 'utf8');
-    expect(src).toMatch(/if \(closed && !wasClosed\) \{\s*await meshHost\(\)\?\.closeChat\?\.\(chat\);\s*meshWatcher\(\)\?\.closeChat\?\.\(chat\);/);
-    expect(src).toMatch(/flags\.closed === true\) await this\.flagChat\(chat, 'closed', false\)/);
-    const ih = fs.readFileSync(path.join(__dirname, '../../src/main/ipc-handlers.ts'), 'utf8');
-    expect(ih).toMatch(/if \(started\) \{ const ui = activeMeshUi\(\); if \(ui\) void ui\.chatOpened\(/);
+    expect(src).toMatch(/n\.startsWith\(CLOSED_PREFIX\)/);
+    expect(src).toMatch(/meshHost\(\)\?\.closeChat\?\.\(chat, opens\);\s*meshWatcher\(\)\?\.closeChat\?\.\(chat, opens\);/);
+    expect(src).not.toMatch(/closedSeen|noteChatOpened/);
   });
 });
