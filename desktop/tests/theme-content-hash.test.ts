@@ -79,4 +79,21 @@ describe('computeThemeContentHash', () => {
     const h2 = await computeThemeContentHash(tmp);
     expect(h1).toBe(h2);
   });
+
+  // Regression: nested manifest values (colours, fonts) used to be ignored by the hash.
+  it('changes when a nested manifest value changes', async () => {
+    await fs.promises.writeFile(path.join(tmp, 'manifest.json'), JSON.stringify({ name: 'N', tokens: { canvas: '#fff' } }));
+    const h1 = await computeThemeContentHash(tmp);
+    await fs.promises.writeFile(path.join(tmp, 'manifest.json'), JSON.stringify({ name: 'N', tokens: { canvas: '#000' } }));
+    const h2 = await computeThemeContentHash(tmp);
+    expect(h1).not.toBe(h2);
+  });
+
+  it('ignores key order at every depth', async () => {
+    await fs.promises.writeFile(path.join(tmp, 'manifest.json'), '{"name":"N","tokens":{"a":"1","b":"2"}}');
+    const h1 = await computeThemeContentHash(tmp);
+    await fs.promises.writeFile(path.join(tmp, 'manifest.json'), '{"tokens":{"b":"2","a":"1"},"name":"N"}');
+    const h2 = await computeThemeContentHash(tmp);
+    expect(h1).toBe(h2);
+  });
 });

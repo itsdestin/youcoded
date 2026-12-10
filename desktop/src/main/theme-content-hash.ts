@@ -22,7 +22,11 @@ export async function computeThemeContentHash(themeDir: string): Promise<string>
   delete manifest.source;
   delete manifest.basePath;
   hash.update('manifest:');
-  hash.update(JSON.stringify(manifest, Object.keys(manifest).sort()));
+  // WHY: the old code passed a key list to JSON.stringify, and that list also
+  // filters every NESTED object, so edits to colours, fonts and other nested
+  // values never changed the hash (a published theme never showed "Publish
+  // update"). Canonical JSON with recursively sorted keys counts every value.
+  hash.update(canonicalJson(manifest));
 
   // Assets — recursive walk, sorted paths
   const assetsDir = path.join(themeDir, 'assets');
@@ -48,4 +52,19 @@ async function walk(dir: string): Promise<string[]> {
     else out.push(full);
   }
   return out;
+}
+
+/** JSON text with object keys sorted at every depth, so equal content hashes equally. */
+function canonicalJson(value: unknown): string {
+  return JSON.stringify(sortKeys(value));
+}
+
+function sortKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortKeys);
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const k of Object.keys(value as object).sort()) out[k] = sortKeys((value as Record<string, unknown>)[k]);
+    return out;
+  }
+  return value;
 }
