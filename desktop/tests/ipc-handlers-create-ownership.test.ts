@@ -41,6 +41,8 @@ const rec = vi.hoisted(() => ({
   // Every send that reached a renderer: which window, which channel, and what
   // rode with it (the payload matters for the session-context block below).
   sends: [] as Array<{ window: string; channel: string; payload?: any }>,
+  // What the native host was asked to resume (talk-only engine tests)
+  resumes: [] as Array<{ id: string; cwd: string; talk: unknown }>,
 }));
 
 // Mock electron before importing ipc-handlers, which transitively imports
@@ -110,7 +112,7 @@ vi.mock('../src/main/harness/native-session-host', () => {
   class NativeSessionHostStub {
     constructor(..._args: any[]) { void _args; /* ctor deps unused by this test */ }
 
-    async resume(_id: string, _cwd: string, _binding?: any) { return true; }
+    async resume(_id: string, _cwd: string, _binding?: any, _talk?: unknown) { rec.resumes.push({ id: _id, cwd: _cwd, talk: _talk }); return true; }
 
     async create(_opts: any) { /* no-op */ }
 
@@ -174,6 +176,10 @@ import { registerIpcHandlers } from '../src/main/ipc-handlers';
 import { registerWithRuntime } from './helpers/register-ipc';
 import { IPC } from '../src/shared/types';
 import { NativeHome } from '../src/main/native-home';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { nativeStoreSlug } from '../src/main/slug-encoding';
 
 /**
  * Build the mock world and run one `session:create` call.
@@ -374,6 +380,35 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
     });
 
     assertAssignBeforeCreated(order, sends, 'native resume');
+  });
+
+  // Talk-only engine: what the Mesh's own native start hands the host. The transcript is looked up under the chat's PROJECT path (not the scratch folder the session runs in), the host is told talk-only and the note,
+  // and the window-facing session keeps the scratch folder. A start whose transcript is not there refuses and asks the host for nothing.
+  describe('a native chat started by the Mesh', () => {
+    const GONE = '/definitely/not/a/folder/talk-only-project-x';
+    const place = (cwd: string, id: string) => {
+      const file = path.join(os.homedir(), '.youcoded', 'sessions', nativeStoreSlug(cwd), `${id}.jsonl`);
+      fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, '{"v":1}\n');
+      return file;
+    };
+    it('talk-only: the host resumes under the project path with talkOnly + the note; the session keeps the scratch folder', async () => {
+      rec.resumes.length = 0;
+      const file = place(GONE, 'mesh-talk-1');
+      try {
+        const { result } = await runSessionCreate({ provider: 'native', resumeSessionId: 'mesh-talk-1', cwd: '/tmp', name: 'x', skipPermissions: false, meshStart: true, talkOnly: { transcriptCwd: GONE }, contextNote: 'NOTE' });
+        expect(rec.resumes).toEqual([{ id: 'mesh-talk-1', cwd: GONE, talk: { talkOnly: true, note: 'NOTE' } }]);
+        expect(result.cwd).toBe('/tmp');
+      } finally { fs.rmSync(file, { force: true }); }
+    });
+    it('"files are back": the host resumes in the real folder with the note only (tools kept)', async () => {
+      rec.resumes.length = 0;
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mesh-back-'));
+      const file = place(dir, 'mesh-back-1');
+      try {
+        await runSessionCreate({ provider: 'native', resumeSessionId: 'mesh-back-1', cwd: dir, name: 'x', skipPermissions: false, meshStart: true, contextNote: 'BACK' });
+        expect(rec.resumes).toEqual([{ id: 'mesh-back-1', cwd: dir, talk: { talkOnly: false, note: 'BACK' } }]);
+      } finally { fs.rmSync(file, { force: true }); fs.rmSync(dir, { recursive: true, force: true }); }
+    });
   });
 
   it('claude-code create: assigns ownership before forwarding SESSION_CREATED (control — this path has no intervening await)', async () => {

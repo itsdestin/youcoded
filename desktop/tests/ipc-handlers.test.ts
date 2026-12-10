@@ -1090,6 +1090,33 @@ describe('session:create native resume refusals', () => {
       } finally { fs.rmSync(file, { force: true }); }
     });
 
+    // Talk-only engine: a chat the Mesh starts has ONE way to resume (the transcript it placed under the chat's own project path); the record lookup and the
+    // "start a fresh session under the same id" fallbacks are unreachable, so a chat can never fork into an empty copy.
+    describe('a native chat started by the Mesh (meshStart / talkOnly)', () => {
+      const GONE = '/definitely/not/a/folder/talk-only-project';
+      const header = (cwd: string) => ({ v: 1, sessionId: RESUME_ID, harnessId: 'assistant', binding: { providerId: 'openrouter', modelId: 'm' }, cwd, createdAt: 1 });
+      const place = (cwd: string) => {
+        const folder = path.join(tmpHome, '.youcoded', 'sessions', nativeStoreSlug(cwd));
+        fs.mkdirSync(folder, { recursive: true });
+        const file = path.join(folder, `${RESUME_ID}.jsonl`);
+        fs.writeFileSync(file, JSON.stringify(header(cwd)) + '\n');
+        return { folder, file };
+      };
+      const start = (handler: any, extra: Record<string, unknown>) => handler('session:create')({ sender: { id: 1 } }, { provider: 'native', resumeSessionId: RESUME_ID, name: 'Resuming…', skipPermissions: false, binding: { providerId: 'openrouter', modelId: 'm' }, ...extra });
+
+      it('refuses when the transcript is not where the Mesh placed it, and never starts a fresh session under the same id (even with a model binding and a local record)', async () => {
+        const destroySession = vi.fn(() => true);
+        const { handler } = setup({ createSession: vi.fn(() => ({ id: RESUME_ID, cwd: tmpHome, status: 'active', provider: 'native' })), destroySession });
+        await getConversationStore()!.upsert({ provider: 'native', id: RESUME_ID, projectName: path.basename(tmpHome), originalPath: tmpHome });
+        const ordinary = path.join(tmpHome, '.youcoded', 'sessions', nativeStoreSlug(tmpHome), `${RESUME_ID}.jsonl`);
+        expect(fs.existsSync(ordinary)).toBe(false);
+        await expect(start(handler, { cwd: tmpHome, meshStart: true })).rejects.toThrow("saved data is not on this device yet");
+        await expect(start(handler, { cwd: tmpHome, talkOnly: { transcriptCwd: null } })).rejects.toThrow("saved data is not on this device yet");
+        expect(fs.existsSync(ordinary)).toBe(false);          // nothing was created: no empty chat under the chat's id
+        expect(destroySession).toHaveBeenCalledWith(RESUME_ID);
+      });
+    });
+
     // 2026-09-27: the fallback branch (no usable cwd, no record) used to call
     // create() whenever a binding was given — appending a SECOND header to a file
     // that exists but gave no readable header, and starting with no memory.

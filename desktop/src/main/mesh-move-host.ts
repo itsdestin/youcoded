@@ -44,6 +44,8 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
     },
     async canStart(a) {
       // WHY a talk-only start skips this: it is the one start that is MEANT to run without the project folder (in a scratch folder, no tools).
+      // WHY a talk-only check includes the scratch folder: it must be creatable BEFORE the chat is taken over, or the start would fail afterwards.
+      if (a.talkOnly) { try { if (!d.talkOnlyDir) return 'cannot-start'; await d.talkOnlyDir(a.chat); } catch { return 'cannot-start'; /* benign: no scratch folder = this device cannot start it; named, nothing changed */ } }
       if (!a.talkOnly && a.cwd) { try { if (!(await fs.promises.stat(a.cwd)).isDirectory()) return 'project-missing'; } catch { return 'project-missing'; /* benign: not there = missing */ } }
       // WHY one model check for every kind of chat: the target's OWN list (host-models.ts) decides, so a move is refused `model-missing` exactly when the model picker of a watching device would not offer the chat's model.
       // An assistant ("native") chat is started on the SAME provider and model it ran on, when this device has that pair: the person asked for this by tapping Move and confirming, and the resume-time picker's rule

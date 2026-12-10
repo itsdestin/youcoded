@@ -272,6 +272,8 @@ export class MeshDevicesUi {
     const before = (await this.chatFacts())?.find((c) => c.chatId === chatId);
     const projectMissing = !!before?.cwd && !(await fs.promises.stat(before.cwd).then((st) => st.isDirectory(), () => false /* benign: no such folder = the project is not here */));
     if (projectMissing && req.talkOnly !== true && before?.talkOnly !== true) return fail('project-missing');
+    // WHY every other refusal is asked now too (model here, signed in, scratch folder): after the takeover the chat is this device's, and a refusal then would leave it running nowhere
+    if (projectMissing && req.talkOnly === true) { const why = await svc.talkOnlyPreflight(chatId); if (why) return fail(why); }
     // WHY the device is named now: after the takeover the chat's device is this one, and the assistant's note says where the files are
     const filesOn = before?.isThisDevice ? null : (before?.deviceName ?? null);
     // WHY the device the chat runs on is asked first (Destin, move follow-ups): a reply being written there must not be cut. An OFF device cannot answer, so the existing "device is off" flow is unchanged.
@@ -297,7 +299,13 @@ export class MeshDevicesUi {
     const sessionId = st && 'beside' in st && st.beside ? st.beside.sessionId : idPart;
     // WHY the engine starts a talk-only chat itself and answers `started`: the window's own resume would look for the missing folder. The start refuses (false) for anything the device cannot run (model, sign-in).
     if (projectMissing) {
-      if (!(await svc.startChatHere(chatId, { talkOnly: true, filesOn }))) return fail('cannot-start');
+      if (!(await svc.startChatHere(chatId, { talkOnly: true, filesOn }))) {
+        // WHY the chat goes BACK (design: nothing lost, never a chat that runs nowhere): the checks above passed, so this is rare (the program would not start). The device it came from is asked to take it again,
+        // the same "run it there" move; that device still holds every line. If it is off, the chat stays here and can be started again.
+        const why = (await svc.talkOnlyPreflight(chatId)) ?? 'cannot-start';
+        if (before && !before.isThisDevice && before.deviceOnline) await svc.moveChatTo(before.device, chatId);
+        return fail(why);
+      }
       return { ok: true, sessionId, started: true };
     }
     // WHY the target rides along: the chat view's strip knows only a version, yet the window must resume the chat here (same call the Resume list makes), so the engine says the folder, runtime and last model from the chat's own facts.

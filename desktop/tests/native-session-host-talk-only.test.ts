@@ -1,6 +1,6 @@
 // Talk-only start of an assistant ("native") chat (Mesh, design 5.4): the chat's project is on another device. The session keeps the whole conversation, attaches NO tool (not even after a model swap),
 // reads nothing from the missing folder, carries the note in its instructions only, and writes new lines into the chat's own file under the project's storage name.
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'fs'; import * as os from 'os'; import * as path from 'path';
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
 import type { LanguageModelV4StreamPart } from '@ai-sdk/provider';
@@ -68,5 +68,20 @@ describe('a talk-only assistant chat', () => {
     expect(session.profileSnapshot.supportsTools).toBe(true);
     expect(session.opts.systemPrompt).toContain('NOTE: back');
     await host.destroyAll();
+  });
+  it('starts none of the person\'s tool servers for a talk-only chat, and still starts them for an ordinary resume', async () => {
+    const first = new NativeSessionHost(new SessionStore(new NativeHome(root)), factory, NO_CONTEXT, async () => null, async () => null);
+    await first.create({ sessionId: 's-3', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
+    await first.destroyAll();
+    const acquire = vi.fn(async () => ({ servers: [], unavailableServers: [], release: async () => undefined }));
+    const mk = () => { const h = new NativeSessionHost(new SessionStore(new NativeHome(root)), factory, NO_CONTEXT, async () => null, async () => null); (h as any).mcpManager = { destroyAll: async () => undefined, acquire }; return h; };   // WHY assigned: the pool is a late constructor argument
+    const talk = mk();
+    expect(await talk.resume('s-3', root, undefined, { talkOnly: true })).toBe(true);
+    await talk.destroyAll();
+    expect(acquire).not.toHaveBeenCalled();
+    const plain = mk();
+    expect(await plain.resume('s-3', root)).toBe(true);
+    await plain.destroyAll();
+    expect(acquire).toHaveBeenCalled();   // proof the counter can tell: the ordinary resume does connect them
   });
 });

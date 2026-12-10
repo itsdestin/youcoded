@@ -1172,7 +1172,7 @@ export class MeshService {
           const row = (await this.chats()).find((r) => r.chatId === chat);
           if (!row || row.deleted) return 'chat-not-found';
           // WHY a missing project folder refuses by name: the chat would be taken over by a device that cannot run it where it was working.
-          if (row.project) { try { if (!(await fs.promises.stat(row.project)).isDirectory()) return 'project-missing'; } catch { return 'project-missing'; /* benign: not there = missing */ } }
+          if (row.project && !(await (this.o.projectIsHere ?? ((x: string) => fs.promises.stat(x).then((st) => st.isDirectory(), () => false /* benign: not there = missing */)))(row.project))) return 'project-missing';
           // WHY the app is asked BEFORE anything is written (Destin: "if the target cannot start it ... the move is refused before commit and the chat stays where it is"): sign-in and model are only known to the app.
           // MERGE NOTE: `canStart` (move-bridge.ts, answered in main/mesh-move-host.ts) is the model check of this branch; a later merge with the running device's model list (parity-b) should make it ask that list.
           const refusal = await moveHost()?.canStart({ chat, cwd: row.project, runtime: row.runtime, model: picked ?? row.model, provider: prov });
@@ -1213,6 +1213,16 @@ export class MeshService {
   }
   /** Chats this device was ASKED to start without their project ("Talk here; files stay there"), with the name of the device the files are on (null: not known). Only for the length of one start. */
   readonly #talkAsked = new Map<string, string | null>();
+  /**
+   * Everything that could refuse a talk-only start, asked BEFORE the chat is taken over (model here, signed in, scratch folder creatable): null = this device can start it; else the app's own named reason.
+   * WHY before: after the takeover the chat is this device's; a refusal then would leave it running nowhere.
+   */
+  async talkOnlyPreflight(chat: string): Promise<'chat-not-found' | 'model-missing' | 'signed-out' | 'cannot-start' | 'project-missing' | null> {
+    const row = (await this.chats()).find((r) => r.chatId === chat);
+    if (!row || row.deleted) return 'chat-not-found';
+    const app = moveHost(); if (!app) return 'cannot-start';
+    return (await app.canStart({ chat, cwd: row.project, runtime: row.runtime, model: (await this.#modelChoices.get(chat)) ?? row.model, provider: await this.#providers.get(chat), talkOnly: true })) ?? null;
+  }
   /** Does the control log say the chat's running version is talk-only right now? Read fresh. Throws when the log cannot be read. */
   private async talkOnlyOn(chat: string): Promise<boolean> { const d = await this.hostChange.decision(chat); return d.versions[d.main]?.talkOnly === true; }
   /** Write `talk-only on/off` for the chat's running version (named by its stableId, design 5.4 rule 13). */

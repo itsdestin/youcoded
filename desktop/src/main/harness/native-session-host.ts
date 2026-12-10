@@ -3254,9 +3254,10 @@ export class NativeSessionHost extends EventEmitter {
   private starts = new SessionStartRegistry<SessionToolsStartup>(tools => {
     if (tools.isAttached) tools.cancel(); else void tools.dispose();
   });
-  private beginStartup(sessionId: string): SessionStartTicket<SessionToolsStartup> {
+  private beginStartup(sessionId: string, noToolServers = false): SessionStartTicket<SessionToolsStartup> {
     const tools = new SessionToolsStartup({
-      acquire: retry => timeSessionSetup('native-mcp', async () => retry ? this.mcpManager?.acquire(sessionId, { retryFailed: true }) : this.mcpManager?.acquire(sessionId)),
+      // WHY (talk-only engine): a chat without its project can use no tool, so none of the person's tool servers is started for it (no process, no connection); the lease is simply "none".
+      acquire: noToolServers ? async () => undefined : retry => timeSessionSetup('native-mcp', async () => retry ? this.mcpManager?.acquire(sessionId, { retryFailed: true }) : this.mcpManager?.acquire(sessionId)),
       changed: state => this.emit('startup-state', { sessionId, state }),
       reportError: error => log('WARN', 'NativeSessionHost', 'session tool initialization failed', { sessionId, errorType: error instanceof Error ? error.name : 'unknown' }),
     });
@@ -4179,7 +4180,7 @@ export class NativeSessionHost extends EventEmitter {
   /** `talk`: set by the Mesh's start only. `talkOnly` = the chat's project is on another device: NO tools at all for this run (the assistant can only talk), and `cwd` is the key the chat's file is
    *  stored under, not a folder that exists here. `note` = text added to the assistant's instructions for this start (mesh/talk-only-words.ts); nothing is written into the chat. */
   async resume(sessionId: string, cwd: string, bindingOverride?: ModelBinding, talk?: { talkOnly: boolean; note?: string }): Promise<boolean> {
-    const start = this.beginStartup(sessionId);
+    const start = this.beginStartup(sessionId, talk?.talkOnly === true);
     try { return await this.resumeInner(sessionId, cwd, bindingOverride, start, talk); }
     finally { this.finishStartup(start); }
   }

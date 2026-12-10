@@ -10,6 +10,7 @@ import { bindMoveHost, type MoveHostApp } from '../../src/main/mesh/move-bridge'
 import { setActiveMeshUi } from '../../src/main/mesh/active';
 import { ccProjectSlug } from '../../src/main/slug-encoding';
 import { FILES_BACK_NOTE } from '../../src/main/mesh/talk-only-words';
+import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { serviceWorld } from './service-world';
 
 let W: ReturnType<typeof serviceWorld>;
@@ -19,10 +20,10 @@ const SESSION = '3b1f0c52-6a7d-4e2c-9d11-5f0a8e7c2b64';
 const CHAT = `claude-code:${SESSION}`;
 const PROJECT = '/synthetic/talk-project';   // WHY a path no device has: the world shares one disk, so "has the project" is told by each service's own seam (projectIsHere)
 
-async function setup() {
+async function setup(o: { failTalk?: boolean; bHasProject?: { v: boolean } } = {}) {
   W = serviceWorld(['A', 'B']);
   // WHY the seam: A "has" the project, B does not (the test world's devices share one real disk)
-  const A = await W.boot('A', { projectIsHere: async () => true }); const B = await W.boot('B', { projectIsHere: async () => false });
+  const A = await W.boot('A', { projectIsHere: async () => true }); const B = await W.boot('B', { projectIsHere: async () => o.bHasProject?.v ?? false });
   await A.svc.createSet(); await W.pair('A', 'B');
   await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
   const slug = ccProjectSlug(PROJECT);
@@ -34,7 +35,7 @@ async function setup() {
   (A.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [B.svc.status().deviceId];
 
   // The app stand-in (shared by both services; calls are told apart by order, which the test drives step by step)
-  const state = { live: 'A' as 'A' | 'B' | null };
+  const state = { live: 'A' as 'A' | 'B' | null, next: 'B' as 'A' | 'B' };   // `next`: who the next start is for (the test says; the stand-in is shared)
   const starts: Array<{ talkOnly?: boolean; note?: string; cwd: string | null; sessionId: string }> = []; const ends: string[] = [];
   bindMeshHost({
     sessionIdForChat: (c: string) => (c === CHAT && state.live ? 'app-1' : null), chatIdForSession: (s: string) => (s === 'app-1' && state.live ? CHAT : null),
@@ -44,7 +45,7 @@ async function setup() {
     hasSession: (c) => c === CHAT && state.live !== null, replyRunning: () => false, messageWaiting: () => false, providerOf: () => null,
     endSession: async (c) => { if (c === CHAT && state.live) { ends.push(state.live); state.live = null; } return { windowId: 7 }; },
     canStart: async () => null,
-    startSession: async (a) => { starts.push({ talkOnly: a.talkOnly, note: a.note, cwd: a.cwd, sessionId: a.sessionId }); state.live = starts.length === 1 ? 'B' : 'A'; return true; },
+    startSession: async (a) => { starts.push({ talkOnly: a.talkOnly, note: a.note, cwd: a.cwd, sessionId: a.sessionId }); if (o.failTalk && a.talkOnly) return false; state.live = state.next; return true; },
   };
   bindMoveHost(app);
   return { A, B, aFile, bFile, state, starts, ends };
@@ -68,6 +69,7 @@ describe('talk-only through two real services', () => {
     expect(await mainTalk(B.svc)).toBe(false);
 
     // asked: it starts talk-only, with a note naming the device the files are on, and the control log says so
+    state.next = 'B';
     expect(await B.svc.startChatHere(CHAT, { talkOnly: true, filesOn: 'A' })).toBe(true);
     expect(starts).toHaveLength(1);
     expect(starts[0]).toMatchObject({ talkOnly: true, cwd: PROJECT, sessionId: SESSION });
@@ -84,6 +86,7 @@ describe('talk-only through two real services', () => {
     await W.until(() => ends.length === 2, 'B ended its talk-only session', 40_000);
     expect(state.live).toBeNull();
     await W.until(() => A.svc.hostStatus(CHAT)?.outcome === 'placed' || A.svc.hostStatus(CHAT)?.outcome === 'already-placed', 'A placed the transcript again', 40_000);
+    state.next = 'A';
     expect(await A.svc.startChatHere(CHAT)).toBe(true);
     expect(starts).toHaveLength(2);
     expect(starts[1].talkOnly).toBeUndefined();
@@ -103,5 +106,45 @@ describe('talk-only through two real services', () => {
     expect((await A.svc.chats()).filter((r) => r.chatId === CHAT)).toHaveLength(1);
     expect((await A.svc.chats()).find((r) => r.chatId === CHAT)?.logicalVersions.filter((v) => !v.deleted && v.main)).toHaveLength(1);
     expect(A.svc.placedSessionOf(CHAT)).toBe(st.beside!.sessionId);
+  });
+
+  it('a talk-only start that fails after the takeover hands the chat back: it runs on the device it came from, with nothing lost, and the person is told the real reason', async () => {
+    const { A, B, aFile, starts, state } = await setup({ failTalk: true });
+    // WHY patched: the world has no relay presence list (the move needs to know B sees A on)
+    (B.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [A.svc.status().deviceId];
+    const before = fs.readFileSync(aFile, 'utf8');
+    const ui = new MeshDevicesUi(B.svc);
+    state.next = 'A';
+    const r = await ui.continueHere({ chatId: CHAT, talkOnly: true });
+    expect(r).toMatchObject({ ok: false });            // a named failure, not a half state
+    expect(starts[0]).toMatchObject({ talkOnly: true });   // B did try
+    // the chat is A's again and A runs it (an ordinary start, no talk-only mark)
+    await W.until(async () => { const row = (await A.svc.chats()).find((x) => x.chatId === CHAT); return !!row && starts.length >= 2; }, 'the chat runs on A again ' + JSON.stringify({ n: starts.length, live: state.live }), 90_000);
+    expect(starts.at(-1)!.talkOnly).toBeUndefined();
+    expect((await A.svc.chats()).find((x) => x.chatId === CHAT)?.logicalVersions.find((v) => v.main)?.talkOnly).toBe(false);
+    expect(fs.readFileSync(aFile, 'utf8')).toBe(before);   // A's own file is exactly as it was
+  });
+
+  it('the talk-only note is added at every start while the log says talk-only, and the "files are back" note exactly once per return (talk -> back -> talk -> back)', async () => {
+    // WHY one device whose project comes and goes (the seam is switchable): the choice at a start depends only on where the project stands and what the control log says
+    const has = { v: false };
+    const { A, B, starts, state } = await setup({ bHasProject: has });
+    const kind = (s: { talkOnly?: boolean; note?: string }) => (s.talkOnly ? 'talk' : s.note === FILES_BACK_NOTE ? 'back' : s.note ? 'other' : 'plain');
+    const mainTalk = async () => (await B.svc.chats()).find((r) => r.chatId === CHAT)?.logicalVersions.find((v) => v.main)?.talkOnly;
+    const restart = async (ask?: boolean) => { state.live = null; state.next = 'B'; expect(await B.svc.startChatHere(CHAT, ask ? { talkOnly: true, filesOn: 'A' } : undefined)).toBe(true); };
+    await B.svc.takeOver(CHAT, { reason: 'chip', knowing: true });
+    await W.until(() => B.svc.hostStatus(CHAT)?.outcome === 'placed', 'B placed the chat', 30_000);
+    void A;
+    await restart(true);  expect(await mainTalk()).toBe(true);        // asked: talk-only, `on` written
+    await restart();                                                  // restarted, not asked: the log says talk-only, so it stays talk-only, with the note
+    await restart();                                                  // and again
+    has.v = true; await restart(); expect(await mainTalk()).toBe(false);   // the project is here now: ONE "files are back", `off` written
+    await restart();                                                  // restarted again: no second note
+    has.v = false; await restart(true); expect(await mainTalk()).toBe(true);   // talk-only again
+    await restart();
+    has.v = true; await restart(); expect(await mainTalk()).toBe(false);   // back again: the note is sent again, once
+    await restart();
+    expect(starts.map(kind)).toEqual(['talk', 'talk', 'talk', 'back', 'plain', 'talk', 'talk', 'back', 'plain']);
+    for (const s of starts.filter((x) => x.talkOnly)) expect(s.note).toContain('You cannot read, search, create');
   });
 });

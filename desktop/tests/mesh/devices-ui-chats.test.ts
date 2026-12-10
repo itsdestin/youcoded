@@ -22,14 +22,15 @@ function fake(o: { placedAs?: string; devices?: string[]; online?: string[]; cha
   const devices = o.devices ?? [SELF, PHONE];
   const watchChat = vi.fn(() => ({ proxy: true }));
   const startChatHere = vi.fn(async () => true);
+  const preflight = vi.fn(async (): Promise<string | null> => null); const moveChatTo = vi.fn(async () => ({ ok: true }));
   const svc = {
     inSet: () => o.inSet ?? true, removedHere: () => o.removed ?? false,
     roster: { activeDevices: () => devices.map((d) => ({ deviceId: id(d), name: d === SELF ? 'Laptop' : 'Phone' })) },
     devicesOnline: async () => o.online ?? [PHONE], status: () => ({ deviceId: SELF }),
     chats: async () => o.chats ?? [row()], watchChat, placedSessionOf: () => o.placedAs ?? null,
-    startChatHere: startChatHere, holdForContinue: async () => ({ refused: null, notes: [], held: null }), releaseContinue: () => {}, takeOver: o.takeOver ?? (async () => 'entry'), hostStatus: () => o.hostStatus ?? { outcome: 'placed' },
+    startChatHere: startChatHere, talkOnlyPreflight: preflight, moveChatTo, holdForContinue: async () => ({ refused: null, notes: [], held: null }), releaseContinue: () => {}, takeOver: o.takeOver ?? (async () => 'entry'), hostStatus: () => o.hostStatus ?? { outcome: 'placed' },
   };
-  return { ui: new MeshDevicesUi(svc as never), watchChat, startChatHere };
+  return { ui: new MeshDevicesUi(svc as never), watchChat, startChatHere, preflight, moveChatTo };
 }
 afterEach(() => { bindMeshWatcher(null); setActiveMeshUi(null); });
 
@@ -118,10 +119,25 @@ describe('Continue here when the chat\'s project folder is not on this device (t
     expect(takeOver).toHaveBeenCalled();
     expect(t.startChatHere).toHaveBeenCalledWith('claude-code:c1', { talkOnly: true, filesOn: 'Phone' });
   });
-  it('says cannot-start when the device cannot run it (model, sign-in)', async () => {
+  it('every check that can refuse runs BEFORE the takeover: a device without the model answers the real reason and the chat is not taken over', async () => {
+    const takeOver = vi.fn(async () => 'entry');
+    const t = fake({ chats: [row({ project: GONE })], takeOver });
+    t.preflight.mockResolvedValueOnce('model-missing');
+    expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true })).toEqual({ ok: false, failure: { reason: 'model-missing' } });
+    expect(takeOver).not.toHaveBeenCalled(); expect(t.startChatHere).not.toHaveBeenCalled(); expect(t.moveChatTo).not.toHaveBeenCalled();
+  });
+  it('a start that still fails after the takeover hands the chat back to the device it came from, and says the real reason', async () => {
     const t = fake({ chats: [row({ project: GONE })] });
     t.startChatHere.mockResolvedValueOnce(false);
+    t.preflight.mockResolvedValueOnce(null).mockResolvedValueOnce('signed-out');
+    expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true })).toEqual({ ok: false, failure: { reason: 'signed-out' } });
+    expect(t.moveChatTo).toHaveBeenCalledWith(PHONE, 'claude-code:c1');
+  });
+  it('with the other device off the chat is not handed back (it stays here, startable again)', async () => {
+    const t = fake({ chats: [row({ project: GONE })], online: [] });
+    t.startChatHere.mockResolvedValueOnce(false);
     expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true })).toEqual({ ok: false, failure: { reason: 'cannot-start' } });
+    expect(t.moveChatTo).not.toHaveBeenCalled();
   });
   it('a chat with no project at all is not a missing project', async () => {
     expect(await fake({ chats: [row({ project: null })] }).ui.continueHere({ chatId: 'claude-code:c1' })).toMatchObject({ ok: true, sessionId: 'c1' });
