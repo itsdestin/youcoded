@@ -30,6 +30,7 @@
 // (meeting-client.ts). The older openPairing() / joinStart() / hostPairingMessage() / joinMessage() surface stays as the DIRECT
 // test carrier (unit tests and the rig's hostile-pipe case move the bytes themselves).
 // ROSTER CHANGES AT THE RELAY are signed statements (putAtRelay), not plain add/remove messages.
+import os from 'os';
 import path from 'path';
 import { toHex, utf8 } from './crypto/bytes';
 import { meetingIdFor, signRosterStatement } from './crypto/relay-auth';
@@ -88,8 +89,12 @@ import { ensureDir, readFileIfExists, syncDir, writeFileDurable } from './fs-dur
 import { generateIdentity, signWith, verifySig } from './crypto/identity';
 import { GROUP_ROSTER, GROUP_TEST_NOTE, KIND_NOTE, KIND_ROSTER, noteBody, parseNoteBody, rosterBody } from './wire';
 import { reportFailure } from '../report-failure';
-import { MeshFilesTransport } from './files';
-import type { MeshProject } from './files';
+import { MeshFilesTransport, MeshProject } from './files';
+import { FetchClient, FetchHolder, type HeldProject } from './files/fetch';
+import { FETCH_KINDS, GROUP_FETCH } from './files/fetch-wire';
+import { ProjectFetcher, type FetchEvent, type FetchFacts, type FetchFailure } from './files/fetcher';
+import { ProjectIds } from './files/project-ids';
+import { projectFolderIsHere } from './project-here';
 import type { SyncSpace } from '../sync-spaces/types';
 import { startWatching, GROUP_WATCH } from './watch';
 import type { SessionProxy } from './watch/proxy';
@@ -382,6 +387,14 @@ export class MeshService {
   #continued = new Map<string, { newChat: string; stage: 'begun' | 'placed' }>();
   /** Project files carrier (mesh/files); null unless the fence allows it. */
   #files: MeshFilesTransport | null = null;
+  /** "Copy this chat's project to this device" (files/fetch.ts, files/fetcher.ts): the folder-to-id registry, the answering side, the asking side and the job. All null unless project files run. */
+  #projectIds: ProjectIds | null = null;
+  #fetchHolder: FetchHolder | null = null;
+  #fetcher: ProjectFetcher | null = null;
+  #fetchClient: FetchClient | null = null;
+  #fetchListeners = new Set<(e: FetchEvent) => void>();
+  /** Folders of this device that are shared, with their project: what the answering side serves from. */
+  readonly #sharedProjects = new Map<string, HeldProject>();
   /** "Run it there" (move-chat.ts): asks another device to take a chat over, and serves the same request from them. Null while watching is not running. */
   #mover: ChatMover | null = null;
   /** What this device does when a chat it ran has moved to another device (move-follow.ts). */
@@ -490,6 +503,8 @@ export class MeshService {
     // the feed stops first: a copy of a chat file in flight finishes before the store closes
     this.#unregAliases?.(); this.#unregAliases = null; this.#unsubPublish?.(); this.#unsubStatus?.(); this.#unsubMeta?.(); this.#watching?.stop(); this.#handOver?.close();
     await this.#feed?.stop().catch((cause) => reportFailure({ what: 'stop copying chat files when the mesh stops', cause, where: 'mesh.service' }));
+    // WHY before the store closes: a copy in progress is cancelled (and its half removed) and a prepared copy for another device is deleted, so nothing of them is left on disk
+    this.#fetcher?.cancelAll(); await this.#fetcher?.idle().catch((cause) => reportFailure({ what: 'finish cancelling a project copy when the mesh stops', cause, where: 'mesh.service' })); await this.#fetchHolder?.shutdown().catch((cause) => reportFailure({ what: 'remove a prepared project copy when the mesh stops', cause, where: 'mesh.service' }));
     this.#rep?.stop();
     await this.#repStore?.close().catch((cause) => reportFailure({ what: 'close the chat store when the mesh stops', cause, where: 'mesh.service' }));
     this.#link?.stop();
@@ -516,7 +531,7 @@ export class MeshService {
     this.#stopped = true;
     await this.shutdownLive();
     this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
-    this.#watching = null; this.#unsubPublish = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#confirmed = null; this.#hostChange = null; this.#files = null; this.#mover = null; this.#handOver = null; this.#initiated.clear(); this.#adopted.clear(); this.#leaving.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear(); this.#sharedFolders.clear();
+    this.#watching = null; this.#unsubPublish = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#confirmed = null; this.#hostChange = null; this.#files = null; this.#projectIds = null; this.#fetchHolder = null; this.#fetchClient = null; this.#fetcher = null; this.#sharedProjects.clear(); this.#mover = null; this.#handOver = null; this.#initiated.clear(); this.#adopted.clear(); this.#leaving.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear(); this.#sharedFolders.clear();
     this.#hostMeeting = null; this.#joinMeeting = null;
     this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear();
     this.#settled.clear(); this.#waiters.clear(); this.#queueingEntry = 0; this.#draining = false; this.#drainAgain = false; this.#retryAttempt = 0; this.#rosterGaps = 0;
@@ -1323,6 +1338,56 @@ export class MeshService {
       onEvent: (e) => this.o.log(`files-${e.type}`),
       log: (m) => this.o.log('files', { note: m.slice(0, 80) }),
     });
+    // "copy this chat's project": its live group is followed, and the three parts are built here (they only do something when a frame or a call reaches them)
+    link.follow(GROUP_FETCH);
+    const ids = new ProjectIds(path.join(this.dir, 'files', 'project-ids.json')); this.#projectIds = ids;
+    const isMember = (h: string): boolean => this.isMember(h);
+    this.#fetchHolder = new FetchHolder({
+      link, isMember, home: os.homedir(), log: this.o.log,
+      port: {
+        projectOfChat: async (chat) => {
+          const row = (await this.chats()).find((r) => r.chatId === chat);
+          if (!row || row.deleted) return 'no-such-chat';
+          if (!row.project) return 'no-project';
+          return this.#sharedProjects.get(path.resolve(await ids.resolve(row.project))) ?? 'not-shared';
+        },
+        projectById: (id) => [...this.#sharedProjects.values()].find((h) => h.id === id) ?? null,
+      },
+    });
+    this.#fetchClient = new FetchClient({ link, log: this.o.log });
+    this.#fetcher = new ProjectFetcher({
+      client: this.#fetchClient, ids, home: os.homedir(), selfHex, journal: path.join(this.dir, 'files', 'fetch-jobs.json'),
+      emit: (e) => { for (const cb of this.#fetchListeners) cb(e); },
+      log: this.o.log,
+      port: {
+        chatFolder: async (chat) => { const row = (await this.chats()).find((r) => r.chatId === chat); return !row || row.deleted ? 'no-such-chat' : (row.project || null); },
+        holders: async (chat) => {
+          const online = new Set(await this.devicesOnline());
+          let host: string | null = null;
+          try { const d = await this.hostChange.decision(chat); const h = d.versions[d.main]?.host; host = typeof h === 'string' ? h : null; } catch { /* benign: the host is only used to ask it first */ }
+          const others = this.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => h !== selfHex);
+          const on = others.filter((h) => online.has(h)).sort((a, b) => (a === host ? -1 : b === host ? 1 : 0));
+          return { online: on, offlineCount: others.length - on.length };
+        },
+        isOnline: async (h) => (await this.devicesOnline()).includes(h),
+        nameOf: (h) => this.roster.activeDevices().find((d) => toHex(d.deviceId) === h)?.name ?? null,
+        tempProject: (root, projectId) => new MeshProject({
+          space: { id: `project:${projectId}`, kind: 'project', root }, projectId, deviceName: this.o.deviceName, selfId: selfHex, group: `project:${projectId}`, peers: () => [], now: () => this.now(), log: (m) => this.o.log('files', { note: m.slice(0, 80) }),
+          // a copy being unpacked has no link: nothing is sent from it
+          link: { sendLive: () => false, sendDurable: () => Promise.reject(new Error('a project being copied here has no link')) },
+        }),
+        registerSync: async (folder, projectId) => { await this.registerProject({ id: `project:${projectId}`, kind: 'project', root: path.resolve(folder) }, projectId); },
+      },
+    });
+    // WHY after the window is up and not here in line (performance rule 14): a copy cut short by a crash is cleaned up, and every folder this device shares is registered again
+    this.bg('clean up a project copy that a crash cut short, and register the shared folders again', this.restoreSharedFolders(ids));
+  }
+  private async restoreSharedFolders(ids: ProjectIds): Promise<void> {
+    await this.#fetcher?.sweep();
+    for (const [id, folder] of await ids.all()) {
+      if (this.#sharedProjects.has(path.resolve(folder)) || !(await projectFolderIsHere(folder))) continue;
+      await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id).catch((cause) => reportFailure({ what: 'share a project folder again after a restart (it stays shared; the next start tries again)', cause, where: 'mesh.service' }));
+    }
   }
   /** Turn project sharing on for one folder of THIS device (a project this device chose to hold; nothing is downloaded otherwise). Returns the project to drive rounds with `pump()`. Throws when project files are not running. */
   async registerProject(space: SyncSpace, projectId: string): Promise<MeshProject> {
@@ -1332,9 +1397,35 @@ export class MeshService {
     const p = files.register(space, { projectId });
     link.follow(`project:${projectId}`);
     await files.init(space);
+    // WHY remembered by folder: the answering side finds a chat's project from the folder the chat records (fetch.ts HolderPort)
+    this.#sharedProjects.set(path.resolve(space.root), { id: projectId, project: p, folder: path.resolve(space.root), name: path.basename(space.root) });
     await p.hello();
     return p;
   }
+  /** Share a folder of THIS device with the other devices: it keeps one project id for good (project-ids.ts) and is registered again at every start. Returns the project. */
+  async shareFolder(folder: string): Promise<MeshProject> {
+    const ids = this.#projectIds; if (!ids) throw new Error('project files are not running (needs test mode, the replicator flag, YOUCODED_MESH_FILES=1 and a set)');
+    const id = await ids.idFor(folder);
+    return this.registerProject({ id: `project:${id}`, kind: 'project', root: path.resolve(folder) }, id);
+  }
+  /** The folder on THIS device a chat's recorded folder means (the copy of a project goes to this device's own place for it, which can be another path). The recorded folder itself when nothing was copied. */
+  async localProjectFolder(recorded: string): Promise<string> { return this.#projectIds ? this.#projectIds.resolve(recorded) : recorded; }
+  /** Is the folder this chat's project lives in whole and on this device? (a copy still being made is NOT here) */
+  async projectIsHereFor(recorded: string): Promise<boolean> { return projectFolderIsHere(await this.localProjectFolder(recorded)); }
+
+  // ---- "copy this chat's project to this device" (engine only; the screens come later)
+  /** What a copy of this chat's project would do, or why it cannot be done. Changes nothing. */
+  async fetchProjectFacts(chat: string): Promise<{ ok: true; facts: FetchFacts } | { ok: false; failure: FetchFailure }> {
+    const f = this.#fetcher; if (!f) return { ok: false, failure: { reason: 'off' } };
+    return f.facts(chat);
+  }
+  /** Turn on sync for the chat's project on this device and fetch it first. Returns a job id now; progress, done and failed arrive through `onFetchEvent`. */
+  async fetchProject(chat: string): Promise<{ ok: true; job: string } | { ok: false; failure: FetchFailure }> {
+    const f = this.#fetcher; if (!f) return { ok: false, failure: { reason: 'off' } };
+    return f.start(chat);
+  }
+  cancelFetch(job: string): boolean { return this.#fetcher?.cancel(job) ?? false; }
+  onFetchEvent(cb: (e: FetchEvent) => void): () => void { this.#fetchListeners.add(cb); return () => { this.#fetchListeners.delete(cb); }; }
   /** Watch a chat that runs on another device: the proxy fills itself from the host and then streams. Stops at this proxy (no screen yet). Throws when watching is not running. */
   watchChat(hostDeviceHex: string, version: string): SessionProxy {
     if (!this.#watching) throw new Error('watching is not running (needs test mode, the replicator flag and a set)');
@@ -1466,6 +1557,8 @@ export class MeshService {
     if (f.group === GROUP_WATCH) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#watching?.onFrame(f); return; }
     // project-files frames (`files.*`): the carrier of the project this device holds; ignored when project files are not running
     if (MeshFilesTransport.handles(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#files?.handleFrame(f); return; }
+    // "copy this chat's project" frames (`fetch.*`, live): the answering side and the asking side; ignored when project files are not running
+    if (f.group === GROUP_FETCH && FETCH_KINDS.has(f.header.kind)) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#fetchHolder?.onFrame(f); this.#fetchClient?.onFrame(f); return; }
     // storage-mode frames: who is a "keep everything" device right now (storage-policy.ts)
     if (f.group === GROUP_STORAGE) { if (!this.roster.signKeyFor(f.header.from)) throw new FrameReject('signer-removed'); await this.#policy?.onFrame(f); return; }
     // control-log frames (`ctl.`) belong to the control log; with it not running they are ignored like any unknown kind

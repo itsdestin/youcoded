@@ -4,16 +4,25 @@
 // call on every render (performance.md rule 1), so main answers it while it builds the list: one async `stat` per DISTINCT folder (never per row), the answers cached for a short while, and the rows carry the result
 // (`missingProject`), the same flag the conversation-store rows already carry.
 import fs from 'fs';
+import path from 'path';
 import type { PastSession } from '../../shared/types';
 
 const TTL_MS = 30_000;
 const BATCH = 24;
 const cache = new Map<string, { here: boolean; at: number }>();
 
+/** Is this project folder on this device AND whole? A folder with the in-progress marker is a copy still being made (or one that failed): it is NOT here.
+ *  WHY the marker: the copy normally lives in a sibling temp folder and only takes its real name at the end (fetcher.ts), so this is the second lock on the same door. */
+export async function projectFolderIsHere(dir: string): Promise<boolean> {
+  const isDir = await fs.promises.stat(dir).then((st) => st.isDirectory(), () => false /* benign: no such folder = the project is not here */);
+  if (!isDir) return false;
+  return fs.promises.lstat(path.join(dir, '.youcoded', 'fetch-in-progress')).then(() => false, () => true /* benign: no marker = a whole folder */);
+}
+
 async function isHere(dir: string, now: number): Promise<boolean> {
   const hit = cache.get(dir);
   if (hit && now - hit.at < TTL_MS) return hit.here;
-  const here = await fs.promises.stat(dir).then((st) => st.isDirectory(), () => false /* benign: no such folder = the project is not here */);
+  const here = await projectFolderIsHere(dir);
   cache.set(dir, { here, at: now });
   return here;
 }

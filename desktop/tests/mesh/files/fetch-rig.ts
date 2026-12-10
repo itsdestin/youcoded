@@ -20,10 +20,10 @@ export interface Rig {
   chats: Map<string, HeldProject | 'no-such-chat' | 'no-project' | 'not-shared'>;
 }
 
-export async function rig(o: { maxFileBytes?: number; holderOpts?: Partial<ConstructorParameters<typeof FetchHolder>[0]>; clientOpts?: Partial<ConstructorParameters<typeof FetchClient>[0]> } = {}): Promise<Rig> {
+export async function rig(o: { homeA?: (base: string) => string; maxFileBytes?: number; extraA?: Record<string, unknown>; holderOpts?: Partial<ConstructorParameters<typeof FetchHolder>[0]>; clientOpts?: Partial<ConstructorParameters<typeof FetchClient>[0]> } = {}): Promise<Rig> {
   const world = new FilesWorld(['A', 'B'], { maxFileBytes: o.maxFileBytes });
-  const a = await world.device('A');
-  const homeA = tmp('homeA-'); const homeB = tmp('homeB-');
+  const a = await world.device('A', o.extraA as never);
+  const homeA = o.homeA ? o.homeA(path.dirname(path.dirname(a.root))) : tmp('homeA-'); const homeB = tmp('homeB-');
   const r = { world, drop: [], sent: [], members: new Set([A_HEX, B_HEX]), chats: new Map(), folderA: a.root, homeA, homeB } as unknown as Rig;
   r.chats.set(CHAT, { id: 'p1', project: a.project, folder: a.root, name: path.basename(a.root) });
   const deliver = (from: string, to: string, kind: string, body: CborValue): boolean => {
@@ -42,3 +42,26 @@ export async function rig(o: { maxFileBytes?: number; holderOpts?: Partial<Const
   fs.mkdirSync(path.join(a.root), { recursive: true });
   return r;
 }
+
+// ---- the downloading device ---------------------------------------------------------------------------------------------------
+import { MeshProject } from '../../../src/main/mesh/files/project';
+import { ProjectFetcher, type FetchEvent, type FetcherPort } from '../../../src/main/mesh/files/fetcher';
+import { ProjectIds } from '../../../src/main/mesh/files/project-ids';
+
+export interface JobRig extends Rig { fetcher: ProjectFetcher; ids: ProjectIds; events: FetchEvent[]; registered: Array<{ folder: string; project: string }>; journal: string; port: FetcherPort; free: { n: number | null } }
+export async function jobRig(o: Parameters<typeof rig>[0] = {}, over: Partial<FetcherPort> = {}): Promise<JobRig> {
+  const r = (await rig(o)) as JobRig;
+  const state = tmp('stateB-'); r.journal = path.join(state, 'fetch-jobs.json'); r.ids = new ProjectIds(path.join(state, 'ids.json'));
+  r.events = []; r.registered = []; r.free = { n: null };
+  r.port = {
+    chatFolder: async () => r.folderA,
+    holders: async () => ({ online: [A_HEX], offlineCount: 0 }),
+    isOnline: async () => true, nameOf: () => 'Desktop',
+    tempProject: (root, projectId) => new MeshProject({ space: { id: `project:${projectId}`, kind: 'project', root }, projectId, deviceName: 'B', selfId: B_HEX, group: 'x', peers: () => [], link: { sendLive: () => false, sendDurable: () => Promise.reject(new Error('no link')) } }),
+    registerSync: async (folder, project) => { r.registered.push({ folder, project }); },
+    ...over,
+  };
+  r.fetcher = new ProjectFetcher({ port: r.port, client: r.client, ids: r.ids, home: r.homeB, selfHex: B_HEX, journal: r.journal, emit: (e) => r.events.push(e), freeBytes: async () => r.free.n ?? 1e12, folderIsHere: async (p) => p !== r.folderA && (await import('../../../src/main/mesh/project-here')).projectFolderIsHere(p) });
+  return r;
+}
+export async function until(f: () => boolean, ms = 8000): Promise<void> { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timed out waiting'); await new Promise((res) => setTimeout(res, 10)); } }

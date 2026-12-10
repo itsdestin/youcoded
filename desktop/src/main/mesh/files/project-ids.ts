@@ -13,6 +13,8 @@ const ID = /^[A-Za-z0-9_.:-]{1,64}$/;
 
 export class ProjectIds {
   private map: Map<string, string> | null = null;
+  /** The folder a chat recorded (it names the folder as it is on the device the chat was made on) -> the folder this device keeps the same project in. */
+  private aliases: Map<string, string> = new Map();
   private chain: Promise<unknown> = Promise.resolve();
   constructor(private readonly file: string, private readonly mint: () => string = () => randomBytes(16).toString('hex')) {}
 
@@ -28,14 +30,15 @@ export class ProjectIds {
     const m = new Map<string, string>();
     if (b) {
       // WHY loud: a file this app cannot read must not be replaced by a fresh one (every folder would get a NEW id and stop matching the other devices)
-      const j = JSON.parse(b.toString('utf8')) as { version?: number; projects?: Record<string, string> };
+      const j = JSON.parse(b.toString('utf8')) as { version?: number; projects?: Record<string, string>; aliases?: Record<string, string> };
       if (j.version !== VERSION || typeof j.projects !== 'object' || j.projects === null) throw new Error('the project list of this device is not in a form this version understands');
       for (const [id, folder] of Object.entries(j.projects)) if (ID.test(id) && typeof folder === 'string') m.set(id, folder);
+      this.aliases = new Map(Object.entries(j.aliases ?? {}).filter(([k, v]) => typeof k === 'string' && typeof v === 'string'));
     }
     return (this.map = m);
   }
-  private async save(m: Map<string, string>): Promise<void> {
-    await writeFileDurable(this.file, Buffer.from(JSON.stringify({ version: VERSION, projects: Object.fromEntries(m) })));
+  private async save(m: Map<string, string>, aliases: Map<string, string> = this.aliases): Promise<void> {
+    await writeFileDurable(this.file, Buffer.from(JSON.stringify({ version: VERSION, projects: Object.fromEntries(m), aliases: Object.fromEntries(aliases) })));
   }
 
   /** The id of `folder`: the one it has, or a new one that is remembered before it is returned. */
@@ -64,8 +67,22 @@ export class ProjectIds {
       await this.save(next); this.map = next;
     });
   }
+  /** Remember that a chat which names `recorded` (a folder as it is on another device) means `local` on this device. WHY: the chat's own record cannot change (it is the same chat everywhere), and the copy
+   *  goes to the same place relative to THIS device's home, which is another path when the user name or the system differs. */
+  alias(recorded: string, local: string): Promise<void> {
+    return this.serial(async () => {
+      const m = await this.load(); const next = new Map(this.aliases);
+      if (path.resolve(recorded) === path.resolve(local)) return;
+      next.set(recorded, path.resolve(local));
+      await this.save(m, next); this.aliases = next;
+    });
+  }
+  /** The folder a chat's recorded folder means on THIS device (itself when it has no alias). */
+  resolve(recorded: string): Promise<string> { return this.serial(async () => { await this.load(); return this.aliases.get(recorded) ?? recorded; }); }
   /** The folder this device keeps `id` in, or null. */
   async folderOf(id: string): Promise<string | null> { return this.serial(async () => (await this.load()).get(id) ?? null); }
+  /** Every id and its folder. */
+  all(): Promise<Array<[string, string]>> { return this.serial(async () => [...(await this.load())]); }
   /** The id a folder has, or null (never mints). */
   async lookup(folder: string): Promise<string | null> {
     const f = path.resolve(folder);
