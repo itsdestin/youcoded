@@ -162,7 +162,10 @@ describe('EngineManager — on a temp home', () => {
     userData = path.join(root, 'userData');
     home = new NativeHome(root);
   });
-  afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+  // WHY maxRetries: a background write the manager started (drive scans, status
+  // files) can land after the test ends; a bare rmSync then throws ENOTEMPTY into
+  // a passing test under load (test-suite-hygiene → teardown retries).
+  afterEach(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 }));
 
   /** Plant a fake usable install so status()/hook tests need no download. */
   function plantInstall(backend = 'cpu') {
@@ -1864,7 +1867,8 @@ describe('launch auto-update', () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
-    fs.rmSync(root, { recursive: true, force: true });
+    // WHY maxRetries: same late-write teardown race as the suite above.
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 25 });
   });
 
   /** Plant a usable install of an arbitrary version — the point of these tests is
