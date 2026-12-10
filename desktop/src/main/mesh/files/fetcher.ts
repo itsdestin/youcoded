@@ -22,7 +22,7 @@ import { writeFileDurable, readFileIfExists, ensureDir } from '../fs-durable';
 import { reportFailure } from '../../report-failure';
 import type { MeshProject } from './project';
 import type { FetchClient } from './fetch';
-import { FETCH_MAX_BYTES, type InfoBody, type Stay } from './fetch-wire';
+import { FETCH_CHUNK_BYTES, FETCH_MAX_BYTES, type InfoBody, type Stay } from './fetch-wire';
 import { bytesNeeded, destinationFor, destinationState, freeBytesNear, overlapsProject } from './fetch-place';
 import type { ProjectIds } from './project-ids';
 import { projectFolderIsHere } from '../project-here';
@@ -30,13 +30,14 @@ import { projectFolderIsHere } from '../project-here';
 const IN_PROGRESS_MARKER = path.join('.youcoded', 'fetch-in-progress');
 const TEMP_NAME = /^\..+\.yc-copying-[a-f0-9]{16}$/;
 
-export type FetchPhase = 'preparing' | 'downloading' | 'checking' | 'placing';
+/** `waiting`: the copy was cut (the other device went off, the link dropped, this device slept); what arrived is kept and the copy continues by itself when the other device is back. */
+export type FetchPhase = 'preparing' | 'downloading' | 'checking' | 'placing' | 'waiting';
 type FetchReason =
   | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'inside-another-project' | 'holder-no-space' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
   | 'cut' | 'verify-failed' | 'refused-unsafe' | 'cancelled' | 'unsafe-files' | 'secret-in-history' | 'no-project' | 'not-shared' | 'error';
 export interface FetchFailure { reason: FetchReason; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
 export type FetchEvent =
-  | { type: 'progress'; job: string; phase: FetchPhase; bytesDone: number; bytesTotal: number }
+  | { type: 'progress'; job: string; phase: FetchPhase; bytesDone: number; bytesTotal: number; /** with `waiting`: the other device's name */ holderName?: string | null }
   | { type: 'done'; job: string; folder: string; /** continuous sync was switched on for it */ syncing: boolean; /** files that execute and were NOT applied (they wait for the person's yes) */ held: string[] }
   | { type: 'failed'; job: string; failure: FetchFailure };
 
@@ -68,11 +69,25 @@ export interface FetcherOptions {
   emit(e: FetchEvent): void;
   /** Test seam: the room free near a path. Default: the real, async statfs. */
   freeBytes?: (near: string) => Promise<number>;
+  /** How often a cut copy looks for its other device again (default 5 s), and how old a waiting copy may get before it is given up and removed (default 7 days). Test seams: `now`. */
+  retryMs?: number; maxAgeMs?: number; now?: () => number;
   /** Is this project folder whole and on this device? Default: a folder that exists and has no in-progress marker. (A test seam: in a test both devices share one disk.) */
   folderIsHere?: (folder: string) => Promise<boolean>;
   log?: (event: string, fields?: Record<string, string | number>) => void;
 }
-interface JournalEntry { job: string; temp: string; dest: string; project: string; /** the folder the chat records (for the alias) */ source: string; /** set only AFTER the rename succeeded: the one sign that `dest` is the finished copy and not someone's own folder */ renamed?: true }
+interface JournalEntry { job: string; temp: string; dest: string; project: string; /** the folder the chat records (for the alias) */ source: string; /** to continue after a restart: the chat, the device that holds the project, the files' size, when the first try began, and the folders made for the copy (removed again if it is given up) */ chat?: string; holder?: string; bytes?: number; at?: number; madeParent?: string | null; /** set only AFTER the rename succeeded: the one sign that `dest` is the finished copy and not someone's own folder */ renamed?: true }
+const PARTIAL_STATE = path.join('.youcoded', 'fetch-partial.json');
+/** What a cut copy remembers about the file it was pulling: which file (head, size, SHA-256) and which pieces are on disk. */
+interface PartialState { version: 1; project: string; tip: string; total: number; sha: string; parts: number; have: string }
+const encodeHave = (got: ReadonlySet<number>, parts: number): string => { const b = Buffer.alloc(Math.ceil(parts / 8)); for (const i of got) if (i >= 0 && i < parts) b[i >> 3] |= 1 << (i & 7); return b.toString('base64'); };
+const decodeHave = (s: string, parts: number): Set<number> => { const b = Buffer.from(s, 'base64'); const out = new Set<number>(); for (let i = 0; i < parts && (i >> 3) < b.length; i++) if (b[i >> 3] & (1 << (i & 7))) out.add(i); return out; };
+async function readPartial(file: string): Promise<PartialState | null> {
+  const raw = await readFileIfExists(file); if (!raw) return null;
+  try {
+    const s = JSON.parse(raw.toString('utf8')) as PartialState;
+    return s.version === 1 && typeof s.project === 'string' && typeof s.tip === 'string' && typeof s.sha === 'string' && typeof s.have === 'string' && Number.isSafeInteger(s.total) && Number.isSafeInteger(s.parts) ? s : null;
+  } catch { /* benign: an unreadable note about a partial file means the file is not trusted (it is started again) */ return null; }
+}
 interface Job { job: string; chat: string; ctl: AbortController; done: Promise<void> }
 
 export class ProjectFetcher {
@@ -143,58 +158,103 @@ export class ProjectFetcher {
   }
   /** Stop a copy in progress. It is cleaned up completely before `failed(cancelled)` is told. */
   cancel(job: string): boolean { const j = this.#jobs.get(job); if (!j) return false; j.ctl.abort(); return true; }
-  /** Cancel every copy in progress (this device is stopping). */
-  cancelAll(): void { for (const j of this.#jobs.values()) j.ctl.abort(); }
+  /** This device is stopping: copies in progress stop but KEEP what arrived (they continue at the next launch). Only `cancel` (a person's Stop) removes a copy. */
+  suspendAll(): void { for (const j of this.#jobs.values()) j.ctl.abort('suspend'); }
+  private now(): number { return (this.#o.now ?? Date.now)(); }
   /** Resolves when every copy has ended (tests, shutdown). */
   async idle(): Promise<void> { await Promise.all([...this.#jobs.values()].map((j) => j.done)); }
 
-  private async run(job: string, chat: string, f: FetchFacts, ctl: AbortController): Promise<void> {
-    const dest = f.destination; const parent = path.dirname(dest);
+  /**
+   * The job. `resumed`: this is a copy that an earlier run of the app left (its temp folder and journal entry exist); `startedAt` is when the FIRST attempt began (a copy that waited more than a week
+   * is given up on). A cut (holder off, link cut, this device asleep) is NOT a failure: the pieces that arrived are kept and the job waits for the holder (`progress` phase `waiting`), then continues.
+   */
+  private async run(job: string, chat: string, f0: FetchFacts, ctl: AbortController, o: { resumed?: boolean; startedAt?: number; madeParent?: string | null } = {}): Promise<void> {
+    const f = { ...f0 }; const dest = f.destination; const parent = path.dirname(dest);
     const temp = path.join(parent, `.${path.basename(dest)}.yc-copying-${job}`);
-    let madeParent: string | null = null; let published = false;
+    const startedAt = o.startedAt ?? this.now();
+    let madeParent: string | null = o.madeParent ?? null; let published = false;
     const emit = (e: FetchEvent): void => { try { this.#o.emit(e); } catch (cause) { reportFailure({ what: 'tell the window how copying a project is going', cause, where: 'mesh.fetch' }); } };
     const failWith = (x: FetchFailure): void => emit({ type: 'failed', job, failure: x });
     let result: FetchFailure | { held: string[]; syncing: boolean } | null = null;
+    const file = path.join(temp, '.youcoded', 'mesh-files', `fetch-${job}.bundle`);
+    const stateFile = path.join(temp, PARTIAL_STATE);
     try {
-      madeParent = await firstMissingAncestor(parent);
-      await fs.promises.mkdir(parent, { recursive: true });
-      await this.writeJournal((j) => [...j, { job, temp, dest, project: f.project, source: f.sourceFolder }]);   // WHY before the folder exists: a crash after this line is cleaned up; a crash before leaves nothing
-      await fs.promises.mkdir(temp, { mode: 0o700 });
-      await fs.promises.mkdir(path.join(temp, '.youcoded'), { recursive: true });
-      await fs.promises.writeFile(path.join(temp, IN_PROGRESS_MARKER), job);
+      if (!o.resumed) {
+        madeParent = await firstMissingAncestor(parent);
+        await fs.promises.mkdir(parent, { recursive: true });
+        // WHY before the folder exists: a crash after this line is cleaned up (or continued); a crash before leaves nothing
+        await this.writeJournal((j) => [...j, { job, temp, dest, project: f.project, source: f.sourceFolder, chat, holder: f.holder, bytes: f.bytes, at: startedAt, madeParent }]);
+        await fs.promises.mkdir(temp, { mode: 0o700 });
+        await fs.promises.mkdir(path.join(temp, '.youcoded'), { recursive: true });
+        await fs.promises.writeFile(path.join(temp, IN_PROGRESS_MARKER), job);
+      } else {
+        await fs.promises.mkdir(path.join(temp, '.youcoded', 'mesh-files'), { recursive: true });
+        await fs.promises.writeFile(path.join(temp, IN_PROGRESS_MARKER), job);
+      }
       const project = this.#o.port.tempProject(temp, f.project);
       await project.init();
-      // 4a. the holder prepares
-      this.progress(job, 'preparing', 0, 0, emit);
-      const began = await this.#o.client.begin(f.holder, f.project, chat, ctl.signal);
-      if (!began.ok) { result = this.fromBegin(began.reason, began.need, began.free); throw new Stop(); }
-      const total = began.head.total!;
-      // the exact size is known now: the room is checked again (the download, its unpacked history and the files)
-      const need = Math.ceil((2 * total + f.bytes) * 1.05); const free = await (this.#o.freeBytes ?? freeBytesNear)(temp);
-      if (free < need) { result = { reason: 'not-enough-space', needBytes: need, freeBytes: free }; throw new Stop(); }
-      // 4b. download
-      const file = path.join(temp, '.youcoded', 'mesh-files', `fetch-${job}.bundle`);
-      await ensureDir(path.dirname(file));
-      // WHY a trailing timer: at most four updates a second, but the LAST number seen is always sent (a stall right after a burst must still show how far it got)
-      let last = 0; let pending: ReturnType<typeof setTimeout> | null = null; let latest = { done: 0, tot: total };
-      const flush = (): void => { pending = null; last = Date.now(); this.progress(job, 'downloading', latest.done, latest.tot, emit); };
-      const dl = await this.#o.client.download(f.holder, began.id, began.head, file, (done, tot) => {
-        latest = { done, tot };
-        if (done === tot || Date.now() - last > 250) { if (pending) { clearTimeout(pending); pending = null; } flush(); }
-        else if (!pending) pending = setTimeout(flush, 250);
-      }, ctl.signal);
-      if (pending) clearTimeout(pending);
-      if (!dl.ok) { result = dl.reason === 'cancelled' ? { reason: 'cancelled' } : dl.reason === 'verify-failed' ? { reason: 'verify-failed' } : dl.reason === 'disk' ? { reason: 'cannot-write' } : { reason: (await this.#o.port.isOnline(f.holder)) ? 'cut' : 'holder-offline' }; throw new Stop(); }
+      let total = 0; let began: Extract<Awaited<ReturnType<FetchClient['begin']>>, { ok: true }> | null = null;
+      let freshRetry = false;
+      // 4a + 4b. the holder prepares, this device pulls; a cut waits and tries again, continuing from what arrived
+      for (;;) {
+        this.progress(job, 'preparing', 0, 0, emit);
+        const b = await this.#o.client.begin(f.holder, f.project, chat, ctl.signal);
+        if (!b.ok) {
+          if (b.reason === 'cancelled') { result = { reason: 'cancelled' }; throw new Stop(); }
+          if (b.reason === 'offline' || b.reason === 'no-answer') { if (await this.waitForHolder(job, chat, f, ctl, startedAt, 0, 0, emit)) continue; result = ctl.signal.aborted ? { reason: 'cancelled' } : { reason: 'holder-offline' }; throw new Stop(); }
+          result = this.fromBegin(b.reason, b.need, b.free); throw new Stop();
+        }
+        began = b; total = b.head.total!;
+        // pieces from an earlier try count only for the SAME file: same head, same size, same SHA-256. Anything else (the holder's project moved on, a different cut) is discarded quietly.
+        const sha = b.head.sha!.toString('hex'); let have = new Set<number>(); const parts = Math.max(1, Math.ceil(total / FETCH_CHUNK_BYTES));
+        const st = await readPartial(stateFile);
+        if (st && st.project === f.project && st.tip === b.head.tip && st.total === total && st.sha === sha && st.parts === parts) {
+          const size = await fs.promises.stat(file).then((s) => s.size, () => -1 /* benign: no file = nothing to continue */);
+          // WHY a size check: a file shorter than a recorded piece's end lost it (a truncated disk write); only pieces entirely inside the file are trusted
+          if (size >= 0) have = new Set([...decodeHave(st.have, parts)].filter((i) => Math.min(total, (i + 1) * FETCH_CHUNK_BYTES) <= size));
+        }
+        if (have.size === 0) { await fs.promises.rm(file, { force: true }); }
+        await ensureDir(path.dirname(file));
+        // the room: what is already on disk counts (the partial file is part of the room this copy takes)
+        let haveBytes = 0; for (const i of have) haveBytes += Math.min(FETCH_CHUNK_BYTES, total - i * FETCH_CHUNK_BYTES);
+        const need = Math.ceil((2 * total + f.bytes) * 1.05); const free = await (this.#o.freeBytes ?? freeBytesNear)(temp);
+        if (free + haveBytes < need) { result = { reason: 'not-enough-space', needBytes: need, freeBytes: free }; throw new Stop(); }
+        if (have.size === 0 && !(await fs.promises.stat(file).then(() => true, () => false /* benign: nothing there yet */))) await fs.promises.writeFile(file, Buffer.alloc(0), { flag: 'wx', mode: 0o600 });
+        const save = async (got: ReadonlySet<number>): Promise<void> => { await writeFileDurable(stateFile, Buffer.from(JSON.stringify({ version: 1, project: f.project, tip: b.head.tip!, total, sha, parts, have: encodeHave(got, parts) } satisfies PartialState))); };
+        await save(have);
+        // WHY a trailing timer: at most four updates a second, but the LAST number seen is always sent (a stall right after a burst must still show how far it got)
+        let last = 0; let pending: ReturnType<typeof setTimeout> | null = null; let latest = { done: haveBytes, tot: total };
+        const flush = (): void => { pending = null; last = Date.now(); this.progress(job, 'downloading', latest.done, latest.tot, emit); };
+        const dl = await this.#o.client.download(f.holder, b.id, b.head, file, (done, tot) => {
+          latest = { done, tot };
+          if (done === tot || Date.now() - last > 250) { if (pending) { clearTimeout(pending); pending = null; } flush(); }
+          else if (!pending) pending = setTimeout(flush, 250);
+        }, ctl.signal, { have, save });
+        if (pending) clearTimeout(pending);
+        if (dl.ok) break;
+        if (dl.reason === 'cancelled') { result = { reason: 'cancelled' }; throw new Stop(); }
+        if (dl.reason === 'disk') { result = { reason: 'cannot-write' }; throw new Stop(); }
+        if (dl.reason === 'verify-failed') {
+          // WHY one quiet fresh start: a continued file that does not match may hold a damaged piece from an earlier try; it is never trusted, and a second mismatch (a whole fresh download) is a real failure
+          await fs.promises.rm(stateFile, { force: true });
+          if (have.size > 0 && !freshRetry) { freshRetry = true; continue; }
+          result = { reason: 'verify-failed' }; throw new Stop();
+        }
+        // a cut: keep what arrived and wait for the holder to be reachable again
+        if (await this.waitForHolder(job, chat, f, ctl, startedAt, latest.done, total, emit)) continue;
+        result = ctl.signal.aborted ? { reason: 'cancelled' } : { reason: 'holder-offline' }; throw new Stop();
+      }
       // 4c. check and unpack through the carrier's own checks
       this.progress(job, 'checking', total, total, emit);
       if (ctl.signal.aborted) { result = { reason: 'cancelled' }; throw new Stop(); }
-      const adopted = await project.adoptWholeBundle(f.holder, file, began.head.tip!);
+      const adopted = await project.adoptWholeBundle(f.holder, file, began!.head.tip!);
       if (adopted.refused) { result = { reason: 'refused-unsafe' }; throw new Stop(); }
-      if (adopted.head !== began.head.tip || adopted.dirty.length > 0) { result = { reason: 'verify-failed' }; throw new Stop(); }
+      if (adopted.head !== began!.head.tip || adopted.dirty.length > 0) { result = { reason: 'verify-failed' }; throw new Stop(); }
       // 5. visible, all at once
       this.progress(job, 'placing', total, total, emit);
       if (ctl.signal.aborted) { result = { reason: 'cancelled' }; throw new Stop(); }   // the last moment a cancel is honoured: after the rename the project is whole and stays
       await fs.promises.rm(path.join(temp, IN_PROGRESS_MARKER), { force: true });
+      await fs.promises.rm(stateFile, { force: true });
       const st = await destinationState(dest);
       if (st === 'exists') { result = { reason: 'destination-exists' }; throw new Stop(); }
       // WHY rmdir and not rm -r: it removes the folder only if it is still EMPTY; anything that appeared in it meanwhile makes it fail and nothing of the person's is touched
@@ -202,7 +262,6 @@ export class ProjectFetcher {
       try { await fs.promises.rename(temp, dest); }
       catch (e) { const c = (e as NodeJS.ErrnoException).code; result = { reason: c === 'ENOTEMPTY' || c === 'EEXIST' ? 'destination-exists' : 'cannot-write' }; throw new Stop(); }
       published = true;
-      // WHY recorded now and not before: only an entry carrying this may be resumed by the crash sweep (a folder at `dest` without it might be the person's own)
       // 6. keep the id and switch on continuous sync (the files are already here and complete whatever happens next)
       let syncing = true;
       try { await this.writeJournal((j) => j.map((x) => (x.job === job ? { ...x, renamed: true as const } : x))); await this.#o.ids.adopt(f.project, dest); await this.#o.ids.alias(f.sourceFolder, dest); await this.#o.port.registerSync(dest, f.project); }
@@ -215,18 +274,38 @@ export class ProjectFetcher {
         if (result.reason === 'error') reportFailure({ what: 'copy a project from another device', cause: e, where: 'mesh.fetch' });
       }
     }
+    // WHY a suspend (this device is stopping) keeps everything: the copy continues at the next launch; only a person's Stop or a real failure removes it
+    if (!published && ctl.signal.aborted && ctl.signal.reason === 'suspend') return;
     if (published) {
       await this.writeJournal((j) => j.filter((x) => x.job !== job));
       const r = result as { held: string[]; syncing: boolean };
       emit({ type: 'done', job, folder: dest, syncing: r.syncing, held: r.held });
       return;
     }
-    // failure or cancel: remove everything this copy made, THEN say so
+    // failure or cancel: remove everything this copy made (the partial included), THEN say so
     let clean = true;
     try { await fs.promises.rm(temp, { recursive: true, force: true }); if (madeParent) await removeEmptyChain(parent, madeParent); }
     catch (cause) { clean = false; reportFailure({ what: 'remove a half-copied project (it is removed at the next start)', cause, where: 'mesh.fetch' }); }
     if (clean) await this.writeJournal((j) => j.filter((x) => x.job !== job));
     failWith(result as FetchFailure);
+  }
+
+  /**
+   * The copy was cut: say `waiting` (with the holder's name) and poll until a device that holds the project is on again. true = go on; false = stopped (cancelled / suspended) or given up (too old).
+   * WHY polling and not an event: the link has no "device came back" signal for this, and a poll every few seconds costs nothing while waiting.
+   */
+  private async waitForHolder(job: string, chat: string, f: FetchFacts, ctl: AbortController, startedAt: number, done: number, total: number, emit: (e: FetchEvent) => void): Promise<boolean> {
+    const every = this.#o.retryMs ?? 5000; const maxAge = this.#o.maxAgeMs ?? 7 * 24 * 3600_000;
+    emit({ type: 'progress', job, phase: 'waiting', bytesDone: done, bytesTotal: total, holderName: this.#o.port.nameOf(f.holder) });
+    for (;;) {
+      if (ctl.signal.aborted) return false;
+      if (this.now() - startedAt > maxAge) return false;
+      await new Promise<void>((res) => { const t = setTimeout(res, every); ctl.signal.addEventListener('abort', () => { clearTimeout(t); res(); }, { once: true }); });
+      if (ctl.signal.aborted) return false;
+      let on: { online: string[]; offlineCount: number };
+      try { on = await this.#o.port.holders(chat); } catch (cause) { reportFailure({ what: 'look for the device that has a project being copied', cause, where: 'mesh.fetch' }); continue; }
+      if (on.online.includes(f.holder)) return true;
+    }
   }
 
   private progress(job: string, phase: FetchPhase, done: number, total: number, emit: (e: FetchEvent) => void): void {
@@ -257,17 +336,26 @@ export class ProjectFetcher {
     return j.jobs;
   }
   /**
-   * After a crash or a kill: a copy that never finished is removed. A copy that was published (the rename happened) but whose sync was not switched on yet is switched on now.
-   * Run once, in the background, AFTER the window is up (performance rule 14). Only a folder the journal names AND whose name has the temp shape is ever removed.
+   * After a crash, a kill or a restart: a copy that was cut and has a usable partial (its note about the file it was pulling, not older than a week, with its chat and device known) CONTINUES by itself;
+   * anything else that never finished is removed. A copy that was published (the rename happened) but whose sync was not switched on yet is switched on now. A folder at a destination is only ever
+   * treated as the finished copy when the journal says the rename happened (never merely because something is there).
+   * Run once, in the background, AFTER the window is up (performance rule 14). Only a folder the journal names AND whose name has the temp shape is ever removed or continued.
    */
-  async sweep(): Promise<{ removed: number; resumedSync: number }> {
-    let removed = 0; let resumedSync = 0;
+  async sweep(): Promise<{ removed: number; resumedSync: number; resumed: number }> {
+    let removed = 0; let resumedSync = 0; let resumed = 0;
     for (const e of await this.readJournal()) {
       try {
+        if (this.#jobs.has(e.job)) continue;                                  // alive in this process
         const tempExists = await fs.promises.lstat(e.temp).then(() => true, () => false);
         if (tempExists) {
           if (!TEMP_NAME.test(path.basename(e.temp))) { this.#o.log?.('fetch-sweep-skipped', { why: 'name' }); continue; }
+          const note = e.renamed ? null : await readPartial(path.join(e.temp, PARTIAL_STATE));
+          if (note && e.chat && e.holder && typeof e.bytes === 'number' && typeof e.at === 'number' && this.now() - e.at <= (this.#o.maxAgeMs ?? 7 * 24 * 3600_000)) {
+            this.resumeJob(e as JournalEntry & { chat: string; holder: string; bytes: number; at: number }); resumed++;
+            continue;                                                         // stays in the journal until it finishes
+          }
           await fs.promises.rm(e.temp, { recursive: true, force: true }); removed++;
+          if (e.madeParent) await removeEmptyChain(path.dirname(e.temp), e.madeParent);
         } else if (e.renamed === true && await isDir(e.dest)) {
           // published, and the app stopped before sync was switched on: do it now (nothing else about the folder is touched)
           await this.#o.ids.adopt(e.project, e.dest); await this.#o.ids.alias(e.source, e.dest); await this.#o.port.registerSync(e.dest, e.project); resumedSync++;
@@ -275,7 +363,16 @@ export class ProjectFetcher {
         await this.writeJournal((j) => j.filter((x) => x.job !== e.job));
       } catch (cause) { reportFailure({ what: 'finish cleaning up a project copy that was cut short', cause, where: 'mesh.fetch' }); }
     }
-    return { removed, resumedSync };
+    return { removed, resumedSync, resumed };
+  }
+
+  /** Continue a copy left by an earlier run of the app (same job id and temp folder; it waits for the other device if it is not on yet). */
+  private resumeJob(e: JournalEntry & { chat: string; holder: string; bytes: number; at: number }): void {
+    const ctl = new AbortController();
+    const facts: FetchFacts = { holder: e.holder, holderName: this.#o.port.nameOf(e.holder), project: e.project, name: path.basename(e.dest), destination: e.dest, sourceFolder: e.source, tip: '', files: 0, bytes: e.bytes, historyBytes: 0, stays: [], staysTotal: 0, staysCut: false, needBytes: 0, freeBytes: 0, enough: true };
+    const entry: Job = { job: e.job, chat: e.chat, ctl, done: Promise.resolve() };
+    this.#jobs.set(e.job, entry);
+    entry.done = this.run(e.job, e.chat, facts, ctl, { resumed: true, startedAt: e.at, madeParent: e.madeParent ?? null }).finally(() => { this.#jobs.delete(e.job); });
   }
 }
 

@@ -114,17 +114,6 @@ describe('an unfinished copy is never "here"', () => {
     expect((await markMissingProjects([{ projectPath: theirs } as never], Date.now, (d) => r.ids.resolve(d)))[0].missingProject).toBeUndefined();
   });
 
-  it('a transfer that is cut fails as cut, removes its parts, and a new attempt starts clean and succeeds', async () => {
-    const r = await jobRig({ clientOpts: { pieceWaitMs: 150, pieceTries: 2 } }); fs.writeFileSync(path.join(r.folderA, 'big.bin'), noise(1_500_000));
-    let cutting = true; r.drop.push((k) => cutting && k === 'fetch.chunk');
-    await r.fetcher.start(CHAT); await r.fetcher.idle();
-    expect(last(r.events, 'failed')).toMatchObject({ failure: { reason: 'cut' } });
-    expect(fs.existsSync(path.join(r.homeB, 'YouCoded Projects'))).toBe(false);
-    cutting = false; r.events.length = 0;
-    await r.fetcher.start(CHAT); await r.fetcher.idle();
-    expect(last(r.events, 'done')).toBeTruthy();
-  }, 30000);
-
   it('a crash mid-copy is cleaned at the next launch: the half folder goes, only a copy the journal says was RENAMED gets its sync, nothing else is touched', async () => {
     const r = await jobRig(); const parent = path.join(r.homeB, 'X'); fs.mkdirSync(parent, { recursive: true });
     const temp = path.join(parent, '.p.yc-copying-0123456789abcdef'); fs.mkdirSync(path.join(temp, '.youcoded'), { recursive: true }); fs.writeFileSync(path.join(temp, 'half.txt'), 'x');
@@ -139,7 +128,7 @@ describe('an unfinished copy is never "here"', () => {
       { job: 'c', temp: innocent, dest: path.join(parent, 'z'), project: 'p3', source: '/src/z' },     // not shaped like a temp folder: never removed
     ] }));
     const res = await r.fetcher.sweep();
-    expect(res).toEqual({ removed: 1, resumedSync: 1 });
+    expect(res).toEqual({ removed: 1, resumedSync: 1, resumed: 0 });
     expect(fs.existsSync(temp)).toBe(false); expect(fs.existsSync(innocent)).toBe(true); expect(fs.readFileSync(path.join(published, 'keep.txt'), 'utf8')).toBe('keep');
     expect(fs.readFileSync(path.join(mine, 'own.txt'), 'utf8')).toBe('own');
     expect(r.registered).toEqual([{ folder: published, project: 'p2' }]);

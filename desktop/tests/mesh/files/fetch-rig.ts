@@ -48,8 +48,8 @@ import { MeshProject } from '../../../src/main/mesh/files/project';
 import { ProjectFetcher, type FetchEvent, type FetcherPort } from '../../../src/main/mesh/files/fetcher';
 import { ProjectIds } from '../../../src/main/mesh/files/project-ids';
 
-export interface JobRig extends Rig { fetcher: ProjectFetcher; ids: ProjectIds; events: FetchEvent[]; registered: Array<{ folder: string; project: string }>; /** folders this device already syncs as projects */ synced: string[]; journal: string; port: FetcherPort; free: { n: number | null } }
-export async function jobRig(o: Parameters<typeof rig>[0] = {}, over: Partial<FetcherPort> = {}): Promise<JobRig> {
+export interface JobRig extends Rig { fetcher: ProjectFetcher; ids: ProjectIds; events: FetchEvent[]; registered: Array<{ folder: string; project: string }>; newFetcher: () => ProjectFetcher; /** folders this device already syncs as projects */ synced: string[]; journal: string; port: FetcherPort; free: { n: number | null } }
+export async function jobRig(o: Parameters<typeof rig>[0] = {}, over: Partial<FetcherPort> = {}, fo: Partial<ConstructorParameters<typeof ProjectFetcher>[0]> = {}): Promise<JobRig> {
   const r = (await rig(o)) as JobRig;
   const state = tmp('stateB-'); r.journal = path.join(state, 'fetch-jobs.json'); r.ids = new ProjectIds(path.join(state, 'ids.json'));
   r.events = []; r.registered = []; r.synced = []; r.free = { n: null };
@@ -62,7 +62,9 @@ export async function jobRig(o: Parameters<typeof rig>[0] = {}, over: Partial<Fe
     registerSync: async (folder, project) => { r.registered.push({ folder, project }); },
     ...over,
   };
-  r.fetcher = new ProjectFetcher({ port: r.port, client: r.client, ids: r.ids, home: r.homeB, selfHex: B_HEX, journal: r.journal, emit: (e) => r.events.push(e), freeBytes: async () => r.free.n ?? 1e12, folderIsHere: async (p) => p !== r.folderA && (await import('../../../src/main/mesh/project-here')).projectFolderIsHere(p) });
+  // a second fetcher on the same journal and disk is "the app after a restart" (resume tests)
+  r.newFetcher = () => new ProjectFetcher({ port: r.port, client: r.client, ids: r.ids, home: r.homeB, selfHex: B_HEX, journal: r.journal, emit: (e) => r.events.push(e), freeBytes: async () => r.free.n ?? 1e12, folderIsHere: async (p) => p !== r.folderA && (await import('../../../src/main/mesh/project-here')).projectFolderIsHere(p), retryMs: 50, ...fo });
+  r.fetcher = r.newFetcher();
   return r;
 }
 export async function until(f: () => boolean, ms = 8000): Promise<void> { const t = Date.now(); while (!f()) { if (Date.now() - t > ms) throw new Error('timed out waiting'); await new Promise((res) => setTimeout(res, 10)); } }
