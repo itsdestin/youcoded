@@ -1,0 +1,170 @@
+// @vitest-environment jsdom
+// The page talks to the app through ONE object, window.claude, built twice: by preload.ts for the
+// computer's windows and by remote-shim.ts for phones and browsers. This test BUILDS both for real and
+// checks the two things a user would feel if they drifted:
+//   1. a button that works on the computer and does nothing on the phone (a call one side lacks);
+//   2. a call the page can make that nothing answers (a channel with no handler).
+// WHY built, not read as text: the per-feature blocks in ipc-channels.test.ts searched the source for
+// channel names, so they passed while a call was wired to the wrong place and broke on any tidy-up.
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import ts from 'typescript';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { CHANNEL_TABLE } from '../src/main/ipc/channel-table';
+import { IPC } from '../src/shared/backend-contract';
+
+/** The object preload hands the page, plus every channel it used while each call was tried once. */
+function buildPreload() {
+  const js = ts.transpileModule(readFileSync(path.join(__dirname, '..', 'src', 'main', 'preload.ts'), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  const used = new Map<string, Set<string>>(); // call path -> channels
+  let current = '';
+  const note = (ch: unknown) => { if (typeof ch === 'string' && current) (used.get(current) ?? used.set(current, new Set()).get(current)!).add(ch); };
+  const ipcRenderer = {
+    invoke: (ch: string) => { note(ch); return Promise.resolve(undefined); },
+    send: (ch: string) => { note(ch); },
+    sendSync: (ch: string) => { note(ch); return undefined; },
+    // Listening is not asking: a pushed channel has no handler to find, so it is not noted.
+    on: () => {}, once: () => {},
+    removeListener: () => {}, removeAllListeners: () => {}, off: () => {},
+  };
+  const exposed: Record<string, any> = {};
+  const sandbox: any = {
+    exports: {}, console, URLSearchParams, Date, Promise, setTimeout: () => 0, clearTimeout: () => {}, setInterval: () => 0, clearInterval: () => {},
+    process: { env: {}, platform: 'linux', argv: [] },
+    location: { search: '', href: 'file:///app/index.html', protocol: 'file:' },
+    performance: { timeOrigin: 0, now: () => 0, getEntriesByType: () => [], getEntriesByName: () => [], mark: () => {} },
+    document: { visibilityState: 'visible', hasFocus: () => true, documentElement: { dataset: {}, style: { setProperty() {} } }, querySelector: () => null, getElementsByTagName: () => ({ length: 0 }), addEventListener() {} },
+    window: { devicePixelRatio: 1, addEventListener() {}, removeEventListener() {} },
+    require: () => ({ contextBridge: { exposeInMainWorld: (name: string, api: any) => { exposed[name] = api; } }, ipcRenderer, webFrame: { setZoomFactor() {}, getZoomFactor: () => 1 }, webUtils: { getPathForFile: () => '' } }),
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(js, sandbox);
+  const api = exposed.claude;
+  for (const p of paths(api)) {
+    current = p;
+    const fn = p.split('.').reduce((o, k) => o?.[k], api);
+    // Each call is tried once with a callback-shaped argument, which satisfies both "call" and "listen" shapes.
+    try { const r = fn(() => {}, () => {}, () => {}); if (r && typeof r.catch === 'function') r.catch(() => {}); } catch { /* an argument check; the channel was already noted or is checked by its own test */ }
+  }
+  current = '';
+  return { api, used };
+}
+
+/** Dotted paths of every function on the object. */
+function paths(o: any, prefix = ''): string[] {
+  if (!o || typeof o !== 'object') return [];
+  return Object.keys(o).flatMap((k) => typeof o[k] === 'function' ? [prefix + k] : paths(o[k], `${prefix}${k}.`)).sort();
+}
+
+let preload: ReturnType<typeof buildPreload>;
+let shimPaths: string[];
+const shimUsed = new Map<string, Set<string>>(); // phone call path -> message types it sent
+
+beforeAll(async () => {
+  preload = buildPreload();
+  vi.stubGlobal('WebSocket', class { static OPEN = 1; readyState = 0; send() {} close() {} addEventListener() {} });
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem() {}, removeItem() {} });
+  const shim = await import('../src/renderer/remote-shim');
+  shim.installShim();
+  shimPaths = paths((window as any).claude);
+  // Try each phone call once and note what it would send. WHY through JSON.stringify: every outgoing message is
+  // serialised in one place before it is sent or queued, and nothing is connected here, so this is the one point
+  // that sees them all. Fake timers keep the per-request timeouts from outliving the test.
+  vi.useFakeTimers();
+  const real = JSON.stringify;
+  let current = '';
+  const spy = vi.spyOn(JSON, 'stringify').mockImplementation(((v: any, ...rest: any[]) => {
+    if (current && v && typeof v === 'object' && typeof v.type === 'string') (shimUsed.get(current) ?? shimUsed.set(current, new Set()).get(current)!).add(v.type);
+    return (real as any)(v, ...rest);
+  }) as typeof JSON.stringify);
+  for (const p of shimPaths) {
+    current = p;
+    const fn = p.split('.').reduce((o: any, k) => o?.[k], (window as any).claude);
+    try { const r = fn(() => {}, () => {}, () => {}); if (r && typeof r.catch === 'function') r.catch(() => {}); } catch { /* an argument check */ }
+  }
+  current = '';
+  spy.mockRestore();
+  vi.clearAllTimers();
+  vi.useRealTimers();
+});
+
+// Calls only one side has ON PURPOSE. Each needs a reason a user would accept; the list may only shrink
+// (the last test fails on an entry that is no longer true).
+// WHY these start out unexplained: they are the differences that existed the day this test first built both
+// objects. Nothing checked them before. Each is either a real gap on the phone or a call that only makes
+// sense with a window; work through them and delete entries, never add one without its reason.
+const UNEXAMINED = 'difference found when this test was written; not yet examined';
+const COMPUTER_ONLY: Record<string, string> = Object.fromEntries([
+  'buddy.captureDesktop', 'buddy.onAttachFile', 'detach.detachLive', 'detach.dragWindowMove', 'dialog.pathForFile',
+  'fireRemoteAttentionChanged', 'office.commentsAnswer', 'office.commentsChanged', 'office.dismissPrompt', 'office.journalDone',
+  'office.onCommentsRequest', 'office.onJournalRequest', 'office.onUnsavedPrompt', 'office.proceedClose', 'office.setOtherUnsaved',
+  'remote.authTailscale', 'remote.installTailscale', 'voice.cancel', 'voice.download', 'voice.micAccess', 'voice.onEvent',
+  'voice.sendAudio', 'voice.start', 'voice.status', 'voice.stop',
+].map((p) => [p, UNEXAMINED]));
+const PHONE_ONLY: Record<string, string> = Object.fromEntries([
+  'on.promptComplete', 'on.promptDismiss', 'on.promptShow', 'remote.focus', 'session.reportInputBlocked',
+].map((p) => [p, UNEXAMINED]));
+// Channels the page may call that are answered outside the channel table (see channel-table-complete.test.ts
+// for the same named exceptions on the registering side).
+const ANSWERED_ELSEWHERE: Record<string, string> = {
+  'remote:rehydrate': 'connection housekeeping: ipc-handlers.ts answers a computer window "not remote" by hand',
+};
+
+// Messages the phone sends that are about the connection itself, not a feature.
+const PHONE_HOUSEKEEPING: Record<string, string> = {
+  'ui:action': 'relayed between screens by the remote server itself; not a feature channel',
+};
+
+describe('window.claude — the computer and the phone are handed the same calls', () => {
+  it('builds both for real (so an empty comparison cannot pass by accident)', () => {
+    expect(paths(preload.api).length).toBeGreaterThan(300);
+    expect(shimPaths.length).toBeGreaterThan(300);
+    // Most calls reach a channel when tried; if this drops, the trial calls stopped working and the channel check is hollow.
+    expect(preload.used.size).toBeGreaterThan(300);
+  });
+
+  it('every call the computer has, the phone has (or it is a named computer-only call)', () => {
+    const missing = paths(preload.api).filter((p) => !shimPaths.includes(p) && !p.startsWith('window.') && !(p in COMPUTER_ONLY));
+    expect(missing).toEqual([]);
+  });
+
+  it('every call the phone has, the computer has (or it is a named phone-only call)', () => {
+    const have = paths(preload.api);
+    const missing = shimPaths.filter((p) => !have.includes(p) && !p.startsWith('android.') && !(p in PHONE_ONLY));
+    expect(missing).toEqual([]);
+  });
+
+  it('every channel a computer call uses is a real channel that something answers', () => {
+    const contract = new Set<string>(Object.values(IPC));
+    const answered = new Set<string>(CHANNEL_TABLE.map((c) => c.name));
+    const unknown: string[] = [];
+    const unanswered: string[] = [];
+    for (const [call, channels] of preload.used) for (const ch of channels) {
+      if (!contract.has(ch)) unknown.push(`${call} -> ${ch}`);
+      else if (!answered.has(ch) && !(ch in ANSWERED_ELSEWHERE)) unanswered.push(`${call} -> ${ch}`);
+    }
+    expect(unknown, 'a call uses a channel the contract does not list').toEqual([]);
+    expect(unanswered, 'a call uses a channel with no table entry').toEqual([]);
+  });
+
+  it('every message a phone call sends is a real channel', () => {
+    expect(shimUsed.size).toBeGreaterThan(300);
+    const contract = new Set<string>(Object.values(IPC));
+    const unknown: string[] = [];
+    for (const [call, types] of shimUsed) for (const t of types) if (!contract.has(t) && !(t in PHONE_HOUSEKEEPING)) unknown.push(`${call} -> ${t}`);
+    expect(unknown).toEqual([]);
+  });
+
+  it('the exception lists are honest: each entry is still true', () => {
+    const have = paths(preload.api);
+    expect(Object.keys(COMPUTER_ONLY).filter((p) => !have.includes(p) || shimPaths.includes(p))).toEqual([]);
+    expect(Object.keys(PHONE_ONLY).filter((p) => !shimPaths.includes(p) || have.includes(p))).toEqual([]);
+    const usedChannels = new Set([...preload.used.values()].flatMap((s) => [...s]));
+    const answered = new Set<string>(CHANNEL_TABLE.map((c) => c.name));
+    const phoneTypes = new Set([...shimUsed.values()].flatMap((s) => [...s]));
+    expect(Object.keys(PHONE_HOUSEKEEPING).filter((t) => !phoneTypes.has(t))).toEqual([]);
+    expect(Object.keys(ANSWERED_ELSEWHERE).filter((ch) => !usedChannels.has(ch) || answered.has(ch))).toEqual([]);
+  });
+});
