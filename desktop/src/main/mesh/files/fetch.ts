@@ -73,9 +73,15 @@ async function readKept(dir: string): Promise<Kept | null> {
     return typeof k.id === 'string' && /^[A-Za-z0-9]+$/.test(k.id) && typeof k.req === 'string' && typeof k.tip === 'string' && typeof k.sha === 'string' && typeof k.sender === 'string' && Number.isSafeInteger(k.total) && Number.isSafeInteger(k.at) && Number.isSafeInteger(k.count) ? k : null;
   } catch { /* benign: an unreadable index means nothing is kept; the leftovers are swept */ return null; }
 }
+/** Remove `p` only when it is an ordinary file (never a link, never a folder): a name that looks like ours but is not our file is left exactly as it is. */
+async function removeIfPlainFile(p: string): Promise<boolean> {
+  const st = await fs.promises.lstat(p).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return null; throw e; });
+  if (!st || !st.isFile()) return false;
+  await fs.promises.unlink(p); return true;
+}
 async function dropKept(dir: string, k: Kept | null): Promise<void> {
-  if (k) await fs.promises.rm(path.join(dir, `fetch-${k.id}.bundle`), { force: true });
-  await fs.promises.rm(path.join(dir, KEPT_INDEX), { force: true });
+  if (k) await removeIfPlainFile(path.join(dir, `fetch-${k.id}.bundle`));
+  await removeIfPlainFile(path.join(dir, KEPT_INDEX));
 }
 
 export class FetchHolder {
@@ -194,7 +200,8 @@ export class FetchHolder {
     const kept = await readKept(dir);
     // WHY expired or unreadable kept copies go here: the index is the only thing that makes a leftover file wanted
     if (kept && (this.now() - kept.at < (this.#o.retainMs ?? 12 * 3600_000))) mine.add(path.join(dir, `fetch-${kept.id}.bundle`)); else if (kept) await dropKept(dir, kept);
-    for (const n of await fs.promises.readdir(dir)) if (/^fetch-[A-Za-z0-9]+\.bundle$/.test(n) && !mine.has(path.join(dir, n))) await fs.promises.rm(path.join(dir, n), { force: true });
+    // WHY plain files only: this folder is ours, but a link or a folder that happens to be named like a prepared copy is never touched
+    for (const n of await fs.promises.readdir(dir)) if (/^fetch-[A-Za-z0-9]+\.bundle$/.test(n) && !mine.has(path.join(dir, n))) await removeIfPlainFile(path.join(dir, n));
   }
   private touch(k: string): void {
     const t = this.#transfers.get(k); if (!t) return;
@@ -210,7 +217,8 @@ export class FetchHolder {
     const retain = this.#o.retainMs ?? 12 * 3600_000;
     const t = setTimeout(() => {
       this.#keptTimers.delete(dir);
-      void readKept(dir).then((k) => (k && this.now() - k.at >= retain ? dropKept(dir, k) : undefined)).catch((e) => this.#o.log?.('fetch-expire-failed', { err: String((e as Error).message).slice(0, 80) }));
+      // WHY re-armed when not yet due: the index and the timer are stamped separately by different callers; a timer that fires a moment early must try again for the time that is left, never give up
+      void readKept(dir).then((k) => { if (!k) return; if (this.now() - k.at >= retain) return dropKept(dir, k); this.armKept(dir, k.at); }).catch((e) => this.#o.log?.('fetch-expire-failed', { err: String((e as Error).message).slice(0, 80) }));
     }, Math.max(0, retain - (this.now() - since)));
     t.unref?.(); this.#keptTimers.set(dir, t);
   }
@@ -237,14 +245,16 @@ export class FetchHolder {
     const t = this.#transfers.get(k); if (!t) return;
     this.#transfers.delete(k); if (t.timer) clearTimeout(t.timer);
     const dir = path.dirname(t.file);
-    if (!keep) { await fs.promises.rm(t.file, { force: true }); const kp = await readKept(dir); if (kp && t.file.endsWith(`fetch-${kp.id}.bundle`)) await dropKept(dir, kp); return; }
+    if (!keep) { await removeIfPlainFile(t.file); const kp = await readKept(dir); if (kp && t.file.endsWith(`fetch-${kp.id}.bundle`)) await dropKept(dir, kp); return; }
     // one kept copy per project: an older one is replaced
     const old = await readKept(dir);
     if (old && !t.file.endsWith(`fetch-${old.id}.bundle`)) await dropKept(dir, old);
     const id = /^fetch-([A-Za-z0-9]+)\.bundle$/.exec(path.basename(t.file))?.[1];
     if (!id) { await fs.promises.rm(t.file, { force: true }); return; }
-    this.armKept(dir, this.now());
-    await writeFileDurable(path.join(dir, KEPT_INDEX), Buffer.from(JSON.stringify({ id, req: t.req, tip: t.tip, count: t.count, total: t.total, sha: t.sha.toString('hex'), sender: t.sender, at: this.now() } satisfies Kept)));
+    // WHY one stamp for both: the timer and the index must agree on when the copy was kept
+    const at = this.now();
+    this.armKept(dir, at);
+    await writeFileDurable(path.join(dir, KEPT_INDEX), Buffer.from(JSON.stringify({ id, req: t.req, tip: t.tip, count: t.count, total: t.total, sha: t.sha.toString('hex'), sender: t.sender, at } satisfies Kept)));
   }
 
   private async get(sender: string, g: { id: string; index: number }): Promise<void> {

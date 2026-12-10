@@ -31,6 +31,7 @@ const SHA1 = /^[0-9a-f]{40}$/;
 const text = (v: unknown, what: string, re: RegExp, max: number): string => { const s = asText(v, what, max); if (!re.test(s)) throw new RangeError(what); return s; };
 
 /** Why a device that is asked says no. Letters and dashes only. */
+// WHY 'secret-in-history' is still listed: this device no longer refuses for it (a copy behaves like continuous sync), but an OLDER holder still sends it and the answer must parse
 const HOLDER_REFUSALS = ['no-such-chat', 'no-project', 'not-shared', 'unsafe-files', 'secret-in-history', 'busy', 'too-large', 'no-room', 'error'] as const;
 export type HolderRefusal = (typeof HOLDER_REFUSALS)[number];
 const refusal = (v: unknown): HolderRefusal => { const s = asText(v, 'reason', 32); if (!(HOLDER_REFUSALS as readonly string[]).includes(s)) throw new RangeError('reason'); return s as HolderRefusal; };
