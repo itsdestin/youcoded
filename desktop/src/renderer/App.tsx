@@ -1,6 +1,7 @@
 // Registers window.__terminalRegistry so main-process executeJavaScript
 // can call getScreenText for the attention classifier's ~1s buffer reads.
 // Must run before any TerminalView mounts (which call registerTerminal).
+import { OPEN_TERMINAL_VIEW_EVENT } from './utils/open-terminal-view';
 import { withoutSession, pendingModelAfterClose } from './state/closed-session-state';
 import { useModelModes } from './hooks/useModelModes';
 import { guardDirtyEditor } from './components/artifact-views/dirty-editor-guard';
@@ -787,6 +788,16 @@ function AppInner() {
     chatStateMapRef.current = chatStore.getState();
     return chatStore.subscribeAll(() => { chatStateMapRef.current = chatStore.getState(); });
   }, [chatStore]);
+
+  // A card deep in the chat asks for its session's terminal view (utils/open-terminal-view.ts — why an event).
+  useEffect(() => {
+    const open = (e: Event) => {
+      const sid = (e as CustomEvent<{ sessionId?: string }>).detail?.sessionId;
+      if (typeof sid === 'string' && sid) setViewModes((prev) => new Map(prev).set(sid, 'terminal'));
+    };
+    window.addEventListener(OPEN_TERMINAL_VIEW_EVENT, open);
+    return () => window.removeEventListener(OPEN_TERMINAL_VIEW_EVENT, open);
+  }, []);
 
   // Refused sends and their toast (pending cards, then the live screen).
   const { showBlockedSend, notifyIfPtyBlocked } = useBlockedSend({ chatState: chatStateMapRef,

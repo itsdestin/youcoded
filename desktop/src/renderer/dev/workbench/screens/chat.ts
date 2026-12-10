@@ -31,6 +31,19 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat#remote-reconnecting-wide', 'view'), session: 'wb-1', params: { connection: 'remote', conversation: 'reconnecting' } },
   // Card #213 (phone retest, 2026-11-02): Claude Code's Trust this folder card next to a permission card, on a phone, for the
   // compact prompt-card review.
+  // Claude Code's cross-session messages and workflows (2026-12-04): the held-message card, and a message to another
+  // session beside a finished workflow's card. Both are new cards, so 'after' only.
+  { ...chat('chat#held-message-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-held-message-cc' }, newIn: 'after' as const },
+  { ...chat('chat#messages-workflow-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-messages-workflow-cc' } },
+  { ...chat('chat#messages-workflow-cc-open', 'view'), session: 'wb-1', params: { seed: 'bubbles-messages-workflow-cc' }, open: ['Looked up your other sessions and messaged another session (+1 more)', 'Ran a workflow · release-checks'], newIn: 'after' as const },
+  // A running Claude Code workflow (deck cc-workflows-messaging A-4, A-5): its chat card's steps list with Stop, the Workflow chip
+  // and its popup, the approval card, and the same on a phone.
+  { ...chat('chat#wf-run', 'view'), session: 'wb-1', params: { seed: 'bubbles-workflow-running-cc' }, open: ['Running a sub-agent and running a workflow', 'Running a workflow · release-checks'], newIn: 'after' as const },
+  { ...chat('chat/workflow', 'dialog'), session: 'wb-1', params: { seed: 'bubbles-workflow-running-cc' }, newIn: 'after' as const },
+  { ...chat('chat#wf-approve', 'view'), session: 'wb-1', params: { seed: 'bubbles-workflow-approve-cc' }, newIn: 'after' as const }, // opens by itself (C-7): a click would fold it
+  { ...chat('chat#wf-run-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-workflow-running-cc', platform: 'android' }, open: ['Running a sub-agent and running a workflow', 'Running a workflow · release-checks'], newIn: 'after' as const },
+  { ...chat('chat#session-messages-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-session-messages-cc' }, open: ['Sent 3 messages to other sessions'], newIn: 'after' as const },
+  { ...chat('chat#held-message-titled-cc', 'view'), session: 'wb-1', params: { seed: 'bubbles-held-message-titled-cc' }, newIn: 'after' as const },
   { ...chat('chat#trust-phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { seed: 'bubbles-trust-cc', platform: 'android' } },
   { ...chat('chat#phone', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
   // The Browser's approval card on a phone (card #205): the card the computer publishes, drawn like every other approval card.

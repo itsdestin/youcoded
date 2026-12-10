@@ -2292,6 +2292,8 @@ export function installShim(): void {
         ptyEarly.delete(sessionId);
         return invoke('session:unwatch', { sessionId });
       },
+      peerTitles: () => invoke('session:peer-titles') as Promise<Record<string, string>>,
+      stopWorkflow: (sessionId: string, name?: string) => invoke('session:workflow-stop', { sessionId, name }),
       // Hand a list of pushes (an open's `before` / `after`) to the same listeners a live push reaches.
       play: (pushes: Array<{ type: string; payload: unknown }>) => playPushes(pushes),
       // The host asks a PHONE to fill again by closing its connection (the reconnect fills everything), so this never fires here.

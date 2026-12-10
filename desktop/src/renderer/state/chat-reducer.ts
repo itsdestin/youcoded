@@ -28,6 +28,8 @@ import { answerStep, reannounced, reconcileAnswers } from './permission-answer';
 import { updatePendingSendEntry } from './pending-send-entry';
 import { interruptedAssistantTurns } from './interrupted-turn';
 import { applyBrowserAsk } from './browser-ask-fact';
+import { applyPeerDelivery } from './peer-delivery-fact';
+import { applyWorkflowProgress } from './workflow-progress-fact';
 import { touchTurnTime } from './turn-time';
 
 // Fix: message ids are used as React keys. A hydrated remote client restarts
@@ -950,6 +952,10 @@ function spinnerWithNoTurn(session: SessionChatState): Partial<SessionChatState>
 export function chatReducer(state: ChatState, action: ChatAction): ChatState {
   const browserAsk = applyBrowserAsk(state, action); // browser-ask-fact.ts (card #205)
   if (browserAsk) return browserAsk;
+  const delivery = applyPeerDelivery(state, action); // peer-delivery-fact.ts (deck cc-workflows-messaging A-8)
+  if (delivery) return delivery;
+  const workflow = applyWorkflowProgress(state, action); // workflow-progress-fact.ts (deck cc-workflows-messaging A-4)
+  if (workflow) return workflow;
   let next = chatReducerCases(state, action);
   const id = (action as { sessionId?: string }).sessionId;
   if (next === state || !id) return next;
@@ -3307,6 +3313,8 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
         assistantTurns: new Map([...viewOnly.assistantTurns, ...session.assistantTurns]),
         seenUuids: new Set([...session.seenUuids, ...viewOnly.seenUuids]),
         ccBackgroundOutcomes: { ...viewOnly.ccBackgroundOutcomes, ...session.ccBackgroundOutcomes },
+        // A page's delivery notices (deck cc-workflows-messaging A-8); a live one wins for the same message.
+        ...(viewOnly.peerDeliveries ? { peerDeliveries: { ...viewOnly.peerDeliveries, ...session.peerDeliveries } } : {}),
         // Older page first, so the list reads oldest launch first; a live entry wins for the same id.
         backgroundCommands: { ...viewOnly.backgroundCommands, ...session.backgroundCommands },
         // Fold in what this page counted. session-totals' contract was "rebuilt

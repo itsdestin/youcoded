@@ -524,6 +524,12 @@ export interface SessionChatState {
   backgroundCommands: import('./background-commands').BackgroundCommands;
   /** The Browser's open approval card for this conversation (host's `session:live browser-ask`); a phone draws its card from this. Absent = none. */
   browserAsk?: import('../../shared/browser-types').BrowserPrompt | null;
+  /** What became of each message Claude sent to another session, by SendMessage's `msg_id` (state/peer-delivery-fact.ts).
+   *  A map, not a field on the card: a newer history page's notice can arrive before the older page holding the card. Absent = none. */
+  peerDeliveries?: Record<string, import('../../shared/peer-delivery').PeerDeliveryState>;
+  /** Each workflow's latest progress, by its Workflow call's id (host's `session:live workflow`). Live only: a finished
+   *  workflow's card reads its result from ccBackground. Absent = none seen. */
+  workflowRuns?: Record<string, import('../../shared/workflow-plan').WorkflowProgress>;
 }
 
 export function createSessionChatState(): SessionChatState {
@@ -666,6 +672,10 @@ export type ChatAction =
       sessionId: string;
       queueId: string;
     }
+  /** The host's `session:live workflow`: a running workflow's progress (state/workflow-progress-fact.ts). */
+  | { type: 'WORKFLOW_PROGRESS'; sessionId: string; toolUseId: string; progress: import('../../shared/workflow-plan').WorkflowProgress }
+  /** Claude Code's notice of what became of a message Claude sent to another session (state/peer-delivery-fact.ts). */
+  | { type: 'PEER_DELIVERY'; sessionId: string; msgId: string; state: import('../../shared/peer-delivery').PeerDeliveryState }
   /** The host's `session:live browser-ask`: the Browser's card for this conversation, or null once it closes. */
   | { type: 'BROWSER_ASK_CHANGED'; sessionId: string; prompt: import('../../shared/browser-types').BrowserPrompt | null }
   | {
@@ -1312,6 +1322,8 @@ export interface SerializedSessionChatState {
   ccBackgroundOutcomes?: Record<string, import('../../shared/types').CcBackgroundRun>;
   backgroundCommands?: import('./background-commands').BackgroundCommands;
   browserAsk?: import("../../shared/browser-types").BrowserPrompt | null;
+  peerDeliveries?: Record<string, import('../../shared/peer-delivery').PeerDeliveryState>;
+  workflowRuns?: Record<string, import('../../shared/workflow-plan').WorkflowProgress>;
 }
 
 export interface SerializedChatState {
@@ -1359,6 +1371,8 @@ export function serializeChatState(state: ChatState): SerializedChatState {
         ccBackgroundOutcomes: s.ccBackgroundOutcomes,
         backgroundCommands: s.backgroundCommands,
         browserAsk: s.browserAsk ?? null,
+        ...(s.peerDeliveries ? { peerDeliveries: s.peerDeliveries } : {}),
+        ...(s.workflowRuns ? { workflowRuns: s.workflowRuns } : {}),
       },
     ]);
   }
@@ -1431,6 +1445,8 @@ export function deserializeChatState(s: SerializedChatState): ChatState {
       ccBackgroundOutcomes: ser.ccBackgroundOutcomes ?? {},
       // Older hosts predate the command list — start empty.
       backgroundCommands: ser.backgroundCommands ?? {},
+      ...(ser.peerDeliveries ? { peerDeliveries: ser.peerDeliveries } : {}),
+      ...(ser.workflowRuns ? { workflowRuns: ser.workflowRuns } : {}),
     });
   }
   return result;
