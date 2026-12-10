@@ -29,7 +29,7 @@ export interface HandOverDeps {
   initiated(chat: string): boolean;
   /** The move is done: the chat no longer runs here (its per-chat facts on this device go). */
   moved?(chat: string): Promise<void>;
-  log?: (event: string) => void;
+  log?: (event: string, fields?: Record<string, string | number>) => void;
   /** Timer for the retry of an end that failed (the service's clock; tests pass a fake). */
   setTimeout?(fn: () => void, ms: number): { cancel(): void };
   /** Does the control log, read fresh, name THIS device as the chat's host now? Throws when it cannot be read. */
@@ -42,6 +42,9 @@ const handedFile = (d: HandOverDeps, chat: string): string => path.join(d.dir, `
 /** How long to wait before trying again to end a session that would not end: 1 s, doubling, never more than 10 s (the hold on messages is renewed at every try, and it lasts 30 s). */
 const RETRY_FIRST_MS = 1000; const RETRY_MAX_MS = 10_000;
 const file = (d: HandOverDeps, chat: string): string => path.join(d.dir, `${createHash('sha256').update(chat).digest('hex').slice(0, 40)}.json`);
+
+/** The first 8 characters of the conversation id: enough to match the other device's log, nothing of the chat itself. */
+const shortChat = (chat: string): string => chat.slice(chat.indexOf(':') + 1, chat.indexOf(':') + 9);
 
 export class HandOver {
   readonly #d: HandOverDeps;
@@ -100,13 +103,17 @@ export class HandOver {
       }
       // a start that is still running is waited for: it ends itself if the log no longer names this device, and if not, it is ended here
       await startInFlight(chat)?.then(() => undefined, () => undefined /* benign: a failed start leaves no session; the check below sees that */);
+      // WHY these INFO lines (live bug: the losing device logged nothing, so a stale tab could not be traced): ids cut short, never chat words
+      this.#d.log?.('handover-asked', { chat: shortChat(chat), to: to.slice(0, 8), hasSession: app?.hasSession(chat) ? 'yes' : 'no' });
       if (app?.hasSession(chat)) {
         let windowId: number | null;
-        try { ({ windowId } = await app.endSession(chat)); }
+        try { ({ windowId } = await app.endSession(chat)); this.#d.log?.('handover-session-ended', { chat: shortChat(chat), window: windowId ?? -1 }); }
         catch { this.#d.log?.('handover-end-failed'); return false; /* WHY the hold stays: the old session still runs, and a chat must never keep taking messages on the device it left. The note stays too; a retry (and the next start) ends it. */ }
         // a window that cannot reach the other device now still has the chat (its copy is simply closed); the person opens it from the list. The note is deleted either way: the session HAS ended.
         // The window that made the move opens the other device's copy itself.
-        if (!this.#d.initiated(chat) && !(await this.#d.openWatch(chat, windowId))) this.#d.log?.('handover-open-failed');
+        if (this.#d.initiated(chat)) this.#d.log?.('handover-watch-left-to-window', { chat: shortChat(chat) });
+        else if (await this.#d.openWatch(chat, windowId)) this.#d.log?.('handover-watch-opened', { chat: shortChat(chat), to: to.slice(0, 8) });
+        else this.#d.log?.('handover-open-failed');
       }
       await fs.promises.rm(file(this.#d, chat), { force: true });
       await this.#d.moved?.(chat);
@@ -173,6 +180,7 @@ export interface StartDeps {
   /** How long one start may take before it is given up (default 60 s). A test shortens it. */
   limitMs?: number;
   setTimeout?(fn: () => void, ms: number): { cancel(): void };
+  log?: (event: string, fields?: Record<string, string | number>) => void;
 }
 const START_LIMIT_MS = 60_000;
 /** WHY the entry is the REAL start (not a time-limited copy): a start that outlives its limit is still running, and a second open must join it, never begin another (two sessions writing one chat). Each caller applies its own limit. */
@@ -203,6 +211,7 @@ export function ensureRunning(d: StartDeps, chat: string): Promise<boolean> {
     // WHY the SAME checks a move makes (project, sign-in, provider and model): a chat opened by another device must never start on something the target would have refused it for
     if (await app.canStart({ chat, ...f })) return false;
     const ok = await app.startSession({ chat, ...f, sessionId: d.sessionIdOf(chat) });
+    d.log?.('session-started-here', { chat: shortChat(chat), ok: ok ? 'yes' : 'no' });   // WHY: the other device's watch can start a chat here on demand; the log must say so
     if (ok && !(await d.stillMine(chat))) { await app.endSession(chat); return false; }
     return ok;
   })().finally(() => { if (inflight.get(chat) === p) inflight.delete(chat); });

@@ -8,6 +8,10 @@ import { cc } from '../../src/main/mesh/store/fixtures';
 import { AudienceFills } from '../../src/main/audience-fill';
 import { RemoteChats, bindRemoteChats } from '../../src/main/mesh-remote-chats';
 import { bindMeshHost, bindMeshWatcher } from '../../src/main/mesh/watch/app-bridge';
+import { createPublish } from '../../src/main/publish';
+import { SessionRecords } from '../../src/main/session-record';
+import { openSession } from '../../src/main/session-open';
+import { notifyPublish } from '../../src/main/mesh/watch/app-bridge';
 import { bindMoveHost } from '../../src/main/mesh/move-bridge';
 import { setActiveMeshUi } from '../../src/main/mesh/active';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
@@ -28,7 +32,7 @@ async function setup() {
   const dir = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, `${SESSION}.jsonl`), Buffer.concat([cc.user('quince', { sessionId: SESSION, cwd: os.tmpdir() })  /* WHY a real folder: the target refuses a move whose project folder is not on it */, cc.block('c1', 'end_turn', 'text', { sessionId: SESSION })]));
   await A.svc.chatFeedPoke();
-  await W.until(async () => { const r = (await B.svc.chats()).find((x) => x.chatId === CHAT); return !!r && r.hostDeviceName === 'A'; }, 'B lists the chat', 5_000);
+  await W.until(async () => { const r = (await B.svc.chats()).find((x) => x.chatId === CHAT); return !!r && r.hostDeviceName === 'A' && r.lines === 2; }, 'B holds the whole chat', 10_000);
   // A's app: one live session of the chat; ending it is what the hand-over must do
   // WHY two flags: the app stand-in is shared by both services; `live` is A's session, `bLive` is the one B's window starts after the chat is B's
   let live = true; let bLive = false; const ended: string[] = [];
@@ -72,5 +76,46 @@ describe('the device a chat leaves, whoever started the move', () => {
     await W.until(() => ended.length === 1, 'A ended its own session', 20_000);
     await W.elapse(3_000, 500);
     expect(shown.length).toBe(0);
+  }, 180_000);
+});
+
+// THE LIVE SHAPE (two real paired copies, 2026-12-10): A runs the chat and B watches it; B "Continue here" resumes the SAME Claude conversation under a NEW desktop session id; A's tab becomes a watch of B.
+// Rows B then writes must appear in A's tab.
+describe('after B pulls the chat by resuming the same conversation under a new session id', () => {
+  it('what B\'s session streams afterwards reaches A\'s watch', async () => {
+    W = serviceWorld(['A', 'B']);
+    const A = await W.boot('A'); const B = await W.boot('B');
+    await A.svc.createSet(); await W.pair('A', 'B');
+    await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
+    const dir = path.join(A.claudeDir, '-synthetic-project'); fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${SESSION}.jsonl`), Buffer.concat([cc.user('quince', { sessionId: SESSION, cwd: os.tmpdir() }), cc.block('c1', 'end_turn', 'text', { sessionId: SESSION }), cc.turnDuration()]));
+    await A.svc.chatFeedPoke();
+    await W.until(async () => { const r = (await B.svc.chats()).find((x) => x.chatId === CHAT); return !!r && r.hostDeviceName === 'A'; }, 'B lists the chat', 5_000);
+    // the shared app stand-in: A's session 'asess' first; after the pull B's window resumes the same conversation as 'bsess' (a new desktop id, the same chat)
+    const records = new SessionRecords(); records.open('asess');
+    const publish = createPublish({ records, toWindows: () => undefined, toSockets: () => undefined, toMesh: (sid, seq, push) => notifyPublish(sid, seq, push) });
+    let aLive = true; let bLive = false;
+    const liveId = (): string | null => (bLive ? 'bsess' : aLive ? 'asess' : null);
+    bindMeshHost({
+      sessionIdForChat: (c: string) => (c === CHAT ? liveId() : null), chatIdForSession: (s: string) => (s === liveId() ? CHAT : null), instanceOf: () => null,
+      open: (sid: string) => openSession({ records, knows: () => true, page: async () => ({ events: [], hasMore: false, cursor: null } as never), native: () => null }, { sessionId: sid }, { remote: true }),
+      call: async () => ({ status: 'accepted' }), closeChat: async () => undefined,
+    } as never);
+    bindMoveHost({ hasSession: (c) => c === CHAT && aLive, replyRunning: () => false, messageWaiting: () => false, providerOf: () => null, endSession: async () => { aLive = false; return { windowId: 7 }; }, canStart: async () => null, startSession: async () => true });
+    (A.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [B.svc.status().deviceId];
+    const proxies: Array<{ state: string; subscribe(l: { onPush?(x: { type: string; payload: unknown }): void }): () => void }> = []; const got: Array<{ type: string; payload: unknown }> = [];
+    const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: () => undefined, isLocalSession: () => false, defaultWindowId: () => 7, chatOfVersion: (v) => A.svc.chatOfVersion(v) });
+    bindRemoteChats(rc);
+    bindMeshWatcher({ show: async (p, o) => { proxies.push(p as never); (p as never as typeof proxies[0]).subscribe({ onPush: (x) => got.push(x) }); const r = await rc.show(p, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => rc.close(id), closeChat: (c, i) => rc.closeChat(c, i) });
+    setActiveMeshUi(new MeshDevicesUi(A.svc));
+    // B pulls, then B's window resumes the conversation under its new id and the session starts streaming
+    records.open('bsess'); bLive = true;
+    await B.svc.takeOver(CHAT, { reason: 'chip', knowing: true });
+    await B.svc.chatFeedPoke();
+
+    await W.until(() => proxies.length >= 1, 'A opened a watch of the chat on B', 30_000);
+    await W.until(() => proxies[0].state === 'live', 'A\'s watch is live', 40_000);
+    for (let i = 1; i <= 3; i++) publish('bsess', 'transcript:event', { type: 'assistant-text', seq: i, text: `rambutan ${i}` });
+    await W.until(() => got.length >= 3, 'B\'s new rows reach A\'s tab', 10_000);
   }, 180_000);
 });

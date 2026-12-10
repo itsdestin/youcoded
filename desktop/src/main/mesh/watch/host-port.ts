@@ -82,6 +82,8 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
     },
     async open(version) {
       const s = sessionOf(version);
+      // WHY an INFO line either way (live bug: a stale tab on the other device could not be traced): which session answered, and whether this device knew the chat at all. Ids cut short, no chat words.
+      d.log?.(`serving watch: version ${version.slice(0, 8)}, chat known ${d.chatOfVersion(version) ? 'yes' : 'no'}, session ${s ? s.sessionId.slice(0, 8) : 'none'}`);
       if (!s) return { ok: false, gone: true };
       // the peer is not known to `open` (the snapshot is the same for every watcher); the app serves it as a remote reader that holds no socket audience
       const reply = (await s.app.open(s.sessionId, { door: 'remote', peer: true, deviceId: '', name: '', audienceId: 0 })) as { ok?: boolean; gone?: boolean };

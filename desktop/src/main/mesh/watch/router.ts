@@ -133,6 +133,8 @@ export class SessionRouter {
     const l = this.#status.get(version); if (!l) return null;
     try { const v = JSON.parse(l.held ?? l.json); return v && typeof v === 'object' && !Array.isArray(v) ? v : null; } catch { return null; }
   }
+  /** Every version that has at least one device watching it. */
+  watchedVersions(): string[] { return [...this.#watchers].filter(([, set]) => set.size > 0).map(([v]) => v); }
   watchersOf(version: string): string[] { return [...(this.#watchers.get(version) ?? [])]; }
   /** The host stopped hosting this chat, or a device was removed: those watchers are dropped (and told, when the chat moved). */
   dropDevice(deviceHex: string): void { for (const set of this.#watchers.values()) set.delete(deviceHex); for (const [k, u] of this.#uploads) if (u.from === deviceHex) this.dropUpload(k); }

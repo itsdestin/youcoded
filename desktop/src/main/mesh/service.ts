@@ -1028,6 +1028,7 @@ export class MeshService {
   /** Make THIS device the chat's host ("Continue here" when the host is offline, the chip when it is on). Returns the takeover entry's id; throws by name: no-such-chat, checking, already-host, and (design 2.7) chat-body-on-no-device-that-is-on. The lines must be on this device first: If this device let them go and no device that holds them is reachable it refuses by name (design 2.7); a device never hosts a chat it cannot read. */
   async takeOver(chat: string, o?: { reason?: 'chip' | 'host-offline' | 'host-removed' | 'no-connection'; knowing?: boolean }): Promise<string> {
     const entry = await this.takeOverEntry(chat, o);
+    this.o.log('takeover-written', { chat: chat.slice(chat.indexOf(':') + 1, chat.indexOf(':') + 9) });   // (INFO, ids cut short, no chat words)
     // WHY: this device took the chat BACK on purpose, so "I handed it away" no longer holds
     await this.#handOver?.forgetHanded(chat);
     // WHY here and not only from the control-change callback: "Continue here" is done when the chat is resumable, so the caller gets the answer after the file is placed (a kill before it is finished again at the next start)
@@ -1064,7 +1065,7 @@ export class MeshService {
       hostEntryOfChat: (c) => this.#hostEntries.get(c) ?? null,
       // Destin, watching deck W-13: full parity. A watcher follows a /clear to the chat's new conversation by its version id.
       versionOfChat: (c) => this.#feed?.versionOf(c) ?? null,
-      log: (m) => this.o.log('clear-follow', { note: m.slice(0, 120) }),
+      log: (m) => this.o.log('watch-host', { note: m.slice(0, 120) }),   // (follow-after-clear notes and the serving-watch line)
     });
     // WHY the port is wrapped (Destin, move follow-ups): a chat that is this device's by the control log but has no live session here (it was just moved here, or its session ended) must START when another of the person's
     // devices opens it or types into it, instead of answering "no longer has this chat open". The start is the app's own resume in the background (move-follow.ts ensureRunning); one at a time per chat. watch/** is untouched.
@@ -1082,26 +1083,37 @@ export class MeshService {
       if (seq === null) return;
       const chat = meshHost()?.chatIdForSession(sessionId); if (!chat) return;
       this.noteProvider(chat);
-      const v = this.#feed?.versionOf(chat); if (v) this.#watching?.router.publish(v, seq, push);
+      for (const v of this.watchVersionsOf(chat)) this.#watching?.router.publish(v, seq, push);
     });
     // Destin, watching deck W-13: full parity. The numbers the status bar draws for a chat (context %, branch, session stats) and this device's plan windows, forwarded for chats someone is watching.
     this.#unsubStatus = onHostStatus((data) => {
       const router = this.#watching?.router; const host = meshHost(); if (!router || !host) return;
       const ids = new Set([...Object.keys(data.contextMap ?? {}), ...Object.keys(data.gitBranchMap ?? {}), ...Object.keys(data.sessionStatsMap ?? {})]);
       for (const id of ids) {
-        const chat = host.chatIdForSession(id); const v = chat ? this.#feed?.versionOf(chat) : null;
-        if (!v || router.watchersOf(v).length === 0) continue;
-        router.pushStatus(v, { metaRev: this.#metaRev.get(v) ?? 0, contextPercent: data.contextMap?.[id] ?? null, gitBranch: data.gitBranchMap?.[id] ?? null, sessionStats: data.sessionStatsMap?.[id] ?? null, usage: data.usage ?? null, chatgptUsage: data.chatgptUsage ?? null });
+        const chat = host.chatIdForSession(id);
+        for (const v of chat ? this.watchVersionsOf(chat) : []) router.pushStatus(v, { metaRev: this.#metaRev.get(v) ?? 0, contextPercent: data.contextMap?.[id] ?? null, gitBranch: data.gitBranchMap?.[id] ?? null, sessionStats: data.sessionStatsMap?.[id] ?? null, usage: data.usage ?? null, chatgptUsage: data.chatgptUsage ?? null });
       }
     });
     // WHY (Mesh live check): pin, complete and tags changed on this device must reach a device watching the chat. The change is a counter inside the status push (the watcher reads the values again when it moves).
     this.#unsubMeta = onHostMeta((conversationId) => {
       const router = this.#watching?.router; if (!router) return;
-      const chat = `claude-code:${conversationId}`; const v = this.#feed?.versionOf(chat);
-      if (!v || router.watchersOf(v).length === 0) return;
-      const rev = (this.#metaRev.get(v) ?? 0) + 1; this.#metaRev.set(v, rev);
-      router.pushStatus(v, { ...(router.lastStatus(v) ?? {}), metaRev: rev });
+      const chat = `claude-code:${conversationId}`;
+      for (const v of this.watchVersionsOf(chat)) {
+        if (router.watchersOf(v).length === 0) continue;
+        const rev = (this.#metaRev.get(v) ?? 0) + 1; this.#metaRev.set(v, rev);
+        router.pushStatus(v, { ...(router.lastStatus(v) ?? {}), metaRev: rev });
+      }
     });
+  }
+  /**
+   * WHY (live bug, "Continue here" left the other device's tab frozen): a watcher asks for the chat under the version IT knew. After a takeover the host writes the chat into a NEW child version,
+   * so the feed's current version is not the one the watcher joined, and live events published under the feed's version reached nobody (the snapshot was served, the stream never came).
+   * Events now go to every version of this chat that has a watcher, plus the feed's current one.
+   */
+  private watchVersionsOf(chat: string): string[] {
+    const out = new Set<string>(); const cur = this.#feed?.versionOf(chat); if (cur) out.add(cur);
+    for (const v of this.#watching?.router.watchedVersions() ?? []) if (this.chatOfVersion(v) === chat) out.add(v);
+    return [...out];
   }
   /** Counts how often a watched chat's pin / complete / tags / note changed on this device. It rides the status push; a watcher that sees it change reads the values again. */
   readonly #metaRev = new Map<string, number>();
@@ -1159,7 +1171,7 @@ export class MeshService {
       initiated: (chat) => this.#initiated.has(chat), setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms),
       hostIsHere: async (chat) => { const d = await this.hostChange.decision(chat); return d.versions[d.main]?.host === toHex(this.id.deviceId); },
       // WHY the record goes when the chat moves away: it describes a chat THIS device runs; a leftover would hand a stale provider to a later move back
-      moved: async (chat) => { this.#providerNoted.delete(chat); await this.#providers.clear(chat); await this.#modelChoices.clear(chat); }, log: (e) => this.o.log(e, {}),
+      moved: async (chat) => { this.#providerNoted.delete(chat); await this.#providers.clear(chat); await this.#modelChoices.clear(chat); }, log: (e, f) => this.o.log(e, f ?? {}),
       // the window that showed the chat now watches it on its new device: the same open-to-watch path the menu uses
       openWatch: async (chat, windowId) => {
         for (let i = 0; i < 6; i++) {
@@ -1195,6 +1207,7 @@ export class MeshService {
       // WHY a chat this device handed away is not "mine" even while its own log copy still says so: the session would come back right after the hand-over
       stillMine: async (c) => { if (this.#handOver?.handedTo(c)) return false; try { const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
       // WHY the fresh id when the transcript was placed BESIDE an older file: that is the file the app resumes (become-host.ts `beside`)
+      log: (e, f) => this.o.log(e, f ?? {}),
       sessionIdOf: (c) => { const st = this.hostStatus(c); return st && 'beside' in st && st.beside ? st.beside.sessionId : c.slice(c.indexOf(':') + 1); },
     }, chat);
   }
