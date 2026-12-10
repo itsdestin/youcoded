@@ -106,7 +106,14 @@ say({ totalS: secs(t0), relayErrors, relayWhy, done: true });
  *  `run=` is typed for the person once the shell is up (the test starts Claude Code so nobody has to type it). */
 async function terminal(vm) {
   const size = { cols: Number(q.get('cols') || 80), rows: Number(q.get('rows') || 24) };
-  const sh = await vm.spawn(undefined, [], { ...size, term: 'xterm-256color', env: { COLORTERM: 'truecolor', LANG: 'C.UTF-8' } });
+  // WHY: the box's Linux ships only BusyBox's small shell, and Claude Code refuses to run any command without bash
+  // or zsh (on the phone, build 18: every command failed with "no shell"). Install bash once (plus git and curl,
+  // which Claude Code reaches for constantly); with the lasting disk the install is kept, so later starts skip it.
+  const tools = await vm.exec('sh', ['-c', 'command -v bash git curl >/dev/null 2>&1 && echo had || { sudo apk add --no-cache bash git curl >/dev/null 2>&1; command -v bash git curl >/dev/null 2>&1 && echo added || echo failed; }'], { timeout: 180000 })
+    .then((r) => (r.stdout || '').trim() || 'failed', (e) => 'threw: ' + String(e && e.message || e));
+  say({ tools, toolsS: secs(t0) });
+  // SHELL names bash because Claude Code picks its command shell from it.
+  const sh = await vm.spawn(undefined, [], { ...size, term: 'xterm-256color', env: { COLORTERM: 'truecolor', LANG: 'C.UTF-8', SHELL: '/bin/bash' } });
   say({ shellStartedS: secs(t0) });
   self.onmessage = (e) => {
     const m = e.data || {};

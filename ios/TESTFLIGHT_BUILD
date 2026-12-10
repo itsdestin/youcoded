@@ -1,3 +1,3 @@
 # Changing the line below and pushing it to session/89-iphone-app asks GitHub to build the iPhone app,
 # sign it and upload it to TestFlight (see .github/workflows/ios-testflight.yml). Nothing reads its value.
-request: 18 (2026-12-10, test terminal: key row at the top, clear of the iOS keyboard toolbar)
+request: 19 (2026-12-10, test terminal: the box installs bash, git and curl so Claude Code can run commands)
