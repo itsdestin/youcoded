@@ -7,11 +7,22 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { IPC } from '../../shared/backend-contract';
+import { atomicWrite } from '../atomic-write';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
 const DEFAULT_MODES = { fast: false, effort: 'auto' };
 // Resolved per call (not at load): the home folder is a test's to redirect.
 const modesPath = () => path.join(os.homedir(), '.claude', 'youcoded-model-modes.json');
+
+// WHY: the fast-mode toggle and the effort picker each save without waiting, so two saves can overlap. Each reads the
+// file, merges and writes; side by side they both read the OLD file and the later write erased the earlier change. The
+// read-merge-write now runs one at a time, and the write is temp-file-and-rename so a reader never sees half a file.
+let modesQueue: Promise<unknown> = Promise.resolve();
+function updateModesFile<T>(job: () => Promise<T>): Promise<T> {
+  const next = modesQueue.then(job, job);
+  modesQueue = next.catch(() => {}); // benign: only the queue's copy is swallowed; the caller still gets its own failure
+  return next;
+}
 
 export const modesChannels: MainChannelDef[] = [
   defineChannel({
@@ -23,16 +34,16 @@ export const modesChannels: MainChannelDef[] = [
   defineChannel({
     name: IPC.MODES_SET, kind: 'handle',
     handler: async (payload) => {
-      try {
+      return updateModesFile(async () => { try {
         let current = { ...DEFAULT_MODES };
         try { current = { ...current, ...JSON.parse(await fs.promises.readFile(modesPath(), 'utf-8')) }; } catch { /* no file yet */ }
         const merged = { ...current, ...payload };
         await fs.promises.mkdir(path.dirname(modesPath()), { recursive: true });
-        await fs.promises.writeFile(modesPath(), JSON.stringify(merged));
+        await atomicWrite(modesPath(), JSON.stringify(merged));
         return merged;
       } catch {
         return null;
-      }
+      } });
     },
   }),
 ];

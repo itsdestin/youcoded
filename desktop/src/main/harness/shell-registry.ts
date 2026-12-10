@@ -12,7 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { randomBytes } from 'crypto';
 import type { ShellRunView, ShellStopReason } from '../../shared/types';
-import { spillDirFor, sweepOldSpillFilesOnce } from './tools/spill-paths';
+import { spillDirFor, sweepOldSpillFilesOnce, writeSpillCapped, isSpillCapped } from './tools/spill-paths';
 import { ENV_SENTINEL, normalizeNewlines, stripAnsi, stripSentinelLines } from './tools/shell-text';
 import { RunningCalls } from './askpass/running-calls';
 import { forgetOnCallExit } from './askpass/admin-forget';
@@ -105,6 +105,12 @@ export interface ShellRun {
   exited: Promise<void>;
   // internals
   resolveExited: () => void;
+  /** Total lines ever pushed to `tail` (counts lines the ring has since dropped). */
+  lineSeq: number;
+  /** lineSeq at the moment the log file hit its size cap (-1 = not capped). */
+  capSeq: number;
+  /** lineSeq up to which BashOutput has already handed out ring lines. */
+  ringReadSeq: number;
   logPending: number;
   logWaiters: Array<() => void>;
   logDone: Promise<void> | null;
@@ -447,7 +453,7 @@ export class ShellRegistry extends EventEmitter {
       // bare delivery (RunningCalls.hasGranted), which says nothing about
       // whether sudo actually took it.
       admin: this.acceptedToolCallIds.has(spec.toolUseId),
-      reported: false, exited, resolveExited, logPending: 0, logWaiters: [], logDone: null, changeTimer: null,
+      reported: false, exited, resolveExited, lineSeq: 0, capSeq: -1, ringReadSeq: 0, logPending: 0, logWaiters: [], logDone: null, changeTimer: null,
       longRunTimers: [],
     };
     // admin-password design §2.3: registered here for BOTH start() (a fresh
@@ -521,10 +527,15 @@ export class ShellRegistry extends EventEmitter {
   private writeLog(run: ShellRun, text: string): void {
     if (run.logDone || run.logStream.destroyed) return;
     run.logPending += 1;
-    run.logStream.write(text, () => {
+    // WHY capped: an endless command must not fill the disk or queue unwritten
+    // output in memory. Once capped the file stops; BashOutput then reads new
+    // output from the in-memory ring instead (see readOnce).
+    const r = writeSpillCapped(run.logStream, text, () => {
       run.logPending -= 1;
       if (run.logPending === 0) { const w = run.logWaiters.splice(0); for (const fn of w) fn(); }
     });
+    if (r === 'dropped') run.logPending -= 1; // nothing was queued, so nothing to wait for
+    else if (r === 'marker') run.capSeq = run.lineSeq;
   }
 
   /** Resolves once every write issued so far is on disk — what makes a
@@ -543,7 +554,7 @@ export class ShellRegistry extends EventEmitter {
     // A single line with no newline in sight (minified JSON, a base64 blob)
     // would otherwise sit in memory unbounded — flush it as a line instead.
     if (run.partial.length > MAX_PARTIAL_CHARS) { lines.push(run.partial); run.partial = ''; }
-    for (const line of lines) run.tail.push(line);
+    for (const line of lines) { run.tail.push(line); run.lineSeq++; }
     if (run.tail.length > RING_LINES) run.tail.splice(0, run.tail.length - RING_LINES);
     if (live) this.scheduleChange(run);
   }
@@ -569,7 +580,8 @@ export class ShellRegistry extends EventEmitter {
       if (code !== null) run.exitCode = code;
       else if (signal) run.signal = signal;
     }
-    if (run.partial) { run.tail.push(run.partial); run.partial = ''; if (run.tail.length > RING_LINES) run.tail.shift(); }
+    // WHY: lineSeq counts every line ever pushed so the capped-log fallback can tell new ring lines from old.
+    if (run.partial) { run.tail.push(run.partial); run.lineSeq++; run.partial = ''; if (run.tail.length > RING_LINES) run.tail.shift(); }
     const logClosed = new Promise<void>((res) => {
       if (run.logStream.destroyed) return res();
       run.logStream.end(() => res());
@@ -799,6 +811,19 @@ export class ShellRegistry extends EventEmitter {
       if (fh !== undefined) { try { await fh.close(); } catch { /* already closed */ } }
     }
     run.lastReadBytes = size;
+    // WHY: once the log file is full it stops growing, so the file read above
+    // sees nothing new. Serve what the process printed since from the ring
+    // (most recent RING_LINES) so a long-running command does not look silent.
+    if (isSpillCapped(run.logStream)) {
+      const from = Math.max(run.capSeq, run.ringReadSeq);
+      const have = run.tail.length;
+      const newCount = run.lineSeq - from;
+      if (newCount > 0) {
+        if (newCount > have) truncated = true;
+        text += run.tail.slice(have - Math.min(newCount, have)).join('\n') + '\n';
+      }
+      run.ringReadSeq = run.lineSeq;
+    }
     return { run, text: stripSentinelLines(text), truncated };
   }
 

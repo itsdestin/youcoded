@@ -74,3 +74,11 @@ describe('the defaults each kind of install gets', () => {
     expect(guessThemeDefault(null)).toBe('youcoded');
   });
 });
+
+describe('overlapping appearance saves', () => {
+  it('saves fired together all land, and no temp files are left behind', async () => {
+    await Promise.all([set({ theme: 'creme' }), set({ fontSize: 14 }), set({ reducedEffects: true })]);
+    expect(JSON.parse(fs.readFileSync(file(), 'utf8'))).toEqual({ theme: 'creme', fontSize: 14, reducedEffects: true });
+    expect(fs.readdirSync(path.dirname(file())).filter((f) => f.includes('.tmp.'))).toEqual([]);
+  });
+});

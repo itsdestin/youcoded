@@ -797,7 +797,8 @@ describe('update service installing', () => {
       fs.writeFileSync(path.join(cacheDir, 'YouCoded-1.0.0.exe'), 'x');
       const s = await load(); await s.fetchLatestRelease();
       await vi.waitFor(() => expect(fs.existsSync(path.join(cacheDir, 'attempt.json'))).toBe(false));
-      expect(fs.existsSync(path.join(cacheDir, 'YouCoded-1.0.0.exe'))).toBe(false);
+      // WHY waitFor: the leftover installer is deleted just after the record; on a busy machine that second step can lag.
+      await vi.waitFor(() => expect(fs.existsSync(path.join(cacheDir, 'YouCoded-1.0.0.exe'))).toBe(false));
     });
     it('still older: counts one failure, keeps the download, and does not count it again on the launch after', async () => {
       setup('win32'); fs.mkdirSync(cacheDir, { recursive: true });

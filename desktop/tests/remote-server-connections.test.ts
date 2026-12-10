@@ -102,6 +102,14 @@ describe('RemoteServer — pairing', () => {
     return ws;
   }
 
+  // A malformed frame from a not-yet-signed-in peer makes the socket emit 'error'; unhandled, that crashes the app.
+  it('a socket error before sign-in does not throw', async () => {
+    const { server } = await makeServer();
+    const ws = new FakeSocket();
+    (server as any).handleConnection(ws, { socket: { remoteAddress: '127.0.0.1' } });
+    expect(() => ws.emit('error', new Error('Max payload size exceeded'))).not.toThrow();
+  });
+
   // Security audit RA-1: repeated wrong passwords lock that address out of PASSWORD sign-in only.
   describe('password lockout', () => {
     async function attempt(server: unknown, auth: Record<string, unknown>) {

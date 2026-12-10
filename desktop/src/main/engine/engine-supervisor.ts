@@ -461,6 +461,9 @@ export class EngineSupervisor extends EventEmitter {
   private lastActivity = Date.now();
   private idleTimer: NodeJS.Timeout | null = null;
   private intentionalShutdown = false;
+  // WHY: stop() can arrive while a start is still preparing (child not spawned yet).
+  // Without this note the start would carry on and spawn an engine nobody wants.
+  private stopRequestedDuringStart = false;
   private modelPollTimer: NodeJS.Timeout | null = null; // per-model /models state poll
   private modelPollDelayMs = 0; // the cadence the pending timer was armed with (see nudgeModelPoll)
   private lastModelSig = '';                             // last emitted (id→state) signature
@@ -592,6 +595,7 @@ export class EngineSupervisor extends EventEmitter {
       ));
     }
     if (!this.startPromise) {
+      this.stopRequestedDuringStart = false;
       this.startPromise = this.start().finally(() => { this.startPromise = null; });
     }
     return this.startPromise;
@@ -624,6 +628,8 @@ export class EngineSupervisor extends EventEmitter {
     try {
       return await this.attemptStart({});
     } catch (err) {
+      // WHY: a stop during startup is not a bad-preset failure; never retry into a new spawn.
+      if (this.stopRequestedDuringStart) throw err;
       const output = this.lastStartupOutput;
       const rejected = rejectedPresetModel(output);
       if (rejected !== null && this.presetSections.has(rejected)) {
@@ -698,6 +704,14 @@ export class EngineSupervisor extends EventEmitter {
     // deliberately runs without it.
     const presetPath = attempt.withoutPreset ? null : this.preparePreset(cfg, attempt.omitModelId);
     this.presetActive = presetPath !== null;
+
+    // WHY: a stop that arrived while we were preparing (folder refresh, port reaper)
+    // must win — spawning now would leave an engine running after quit/swap.
+    if (this.stopRequestedDuringStart) {
+      this.state = 'stopped';
+      this.emit('status-changed');
+      throw new Error('The local engine was stopped while it was starting.');
+    }
 
     const speed = cfg.speed ?? {};
     const child = spawn(
@@ -978,6 +992,12 @@ export class EngineSupervisor extends EventEmitter {
     const lastModels = this.lastPolledModels;
     this.stopModelPoll();
     this.emitAllUnloaded(lastModels);
+    if (!this.child && this.startPromise) {
+      // WHY: a start is mid-preparation with no child yet. Tell it to stand down and
+      // wait for it, so "stop() resolved" really means no engine will appear later.
+      this.stopRequestedDuringStart = true;
+      try { await this.startPromise; } catch { /* benign: the start was told to stop, its error is expected */ }
+    }
     if (!this.child) {
       if (this.state !== 'error') this.state = 'stopped';
       return;

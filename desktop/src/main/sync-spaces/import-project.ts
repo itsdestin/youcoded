@@ -99,7 +99,7 @@ export async function countFilesBounded(root: string, limit: number): Promise<nu
         if (isIgnoredPath(childRel)) continue;
         if (!(await walk(path.join(dir, e.name), childRel, depth + 1))) return false;
       } else if (e.isFile()) {
-        if (isIgnoredPath(childRel)) continue;
+        if (isIgnoredPath(childRel, false)) continue;
         count++;
         if (count > limit) return false;
       }

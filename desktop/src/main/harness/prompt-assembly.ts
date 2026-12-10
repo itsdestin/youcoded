@@ -48,14 +48,37 @@ function gitLine(branch: string, dirty: string): string {
   return `Git branch: ${branch}${dirty ? ` (${dirty.split('\n').length} uncommitted change(s))` : ' (clean)'}`;
 }
 
+// WHY: the old catch-all turned EVERY git failure into "not a repository", so a
+// fresh `git init` (no commits yet), a slow huge repo, or a huge change list made
+// the model think git was missing. Now only git's own "not a repository" failure
+// (exit 128 from the is-inside-work-tree probe) says that; other failures say
+// the state is unknown instead of claiming there is no git.
+const NOT_A_REPO = 'Git: not a repository';
+const GIT_UNKNOWN = 'Git: repository present (status could not be read)';
+// 64 MB: status on a tree with tens of thousands of changes overflows the 1 MB default.
+// WHY: git not installed (spawn ENOENT) means there is no usable repository
+// either; saying "repository present" would invite the model to run git commands
+// that cannot work. Exit 128 and a missing git binary both mean "no git here".
+function probeSaysNoRepo(e: unknown): boolean {
+  const { status, code } = e as { status?: unknown; code?: unknown };
+  return status === 128 || code === 128 || code === 'ENOENT';
+}
+const GIT_MAX_BUFFER = 64 * 1024 * 1024;
+
 function gitSnapshot(cwd: string): string {
+  // stdio ignores stderr so a non-git cwd doesn't spam the main-process log
+  // with `fatal: not a repository`.
+  const run = (args: string[]) => execFileSync('git', ['-C', cwd, ...args], { timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  try { run(['rev-parse', '--is-inside-work-tree']); }
+  catch (e) { return probeSaysNoRepo(e) ? NOT_A_REPO : GIT_UNKNOWN; }
   try {
-    // stdio ignores stderr so a non-git cwd doesn't spam the main-process log
-    // with `fatal: not a repository`; stdout is still captured, catch still fires.
-    const branch = execFileSync('git', ['-C', cwd, 'rev-parse', '--abbrev-ref', 'HEAD'], { timeout: GIT_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
-    const dirty = execFileSync('git', ['-C', cwd, 'status', '--porcelain'], { timeout: GIT_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+    // WHY symbolic-ref fallback: a repo with no commits has no HEAD to resolve,
+    // but it still has a branch name.
+    let branch: string;
+    try { branch = run(['rev-parse', '--abbrev-ref', 'HEAD']); } catch { branch = run(['symbolic-ref', '--short', 'HEAD']); }
+    const dirty = run(['status', '--porcelain']);
     return gitLine(branch, dirty);
-  } catch { return 'Git: not a repository'; }
+  } catch { return GIT_UNKNOWN; }
 }
 
 const execFileP = promisify(execFile);
@@ -72,12 +95,16 @@ const execFileP = promisify(execFile);
  * Kept separate from findProjectInstructions' walk, which is a few stats.
  */
 export async function gitSnapshotAsync(cwd: string): Promise<string> {
+  const run = async (args: string[]) => (await execFileP('git', ['-C', cwd, ...args], { timeout: GIT_TIMEOUT_MS, maxBuffer: GIT_MAX_BUFFER, windowsHide: true })).stdout.trim();
+  // WHY: see NOT_A_REPO above — only git's exit 128 means "no repository".
+  try { await run(['rev-parse', '--is-inside-work-tree']); }
+  catch (e) { return probeSaysNoRepo(e) ? NOT_A_REPO : GIT_UNKNOWN; }
   try {
-    const run = async (args: string[]) => (await execFileP('git', ['-C', cwd, ...args], { timeout: GIT_TIMEOUT_MS, windowsHide: true })).stdout.trim();
-    const branch = await run(['rev-parse', '--abbrev-ref', 'HEAD']);
+    let branch: string;
+    try { branch = await run(['rev-parse', '--abbrev-ref', 'HEAD']); } catch { branch = await run(['symbolic-ref', '--short', 'HEAD']); }
     const dirty = await run(['status', '--porcelain']);
     return gitLine(branch, dirty);
-  } catch { return 'Git: not a repository'; }
+  } catch { return GIT_UNKNOWN; }
 }
 
 /** The root instruction file this cwd resolves to, if any: its absolute path and

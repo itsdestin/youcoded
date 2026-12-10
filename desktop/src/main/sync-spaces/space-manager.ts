@@ -174,12 +174,20 @@ export class SpaceManager {
         this.cache = disk;
         this.loadedAt = Date.now();
       }
-    }).finally(() => { this.refreshing = false; });
+    }, () => { /* WHY: read failed transiently — keep the cache we have */ })
+      .finally(() => { this.refreshing = false; });
   }
 
   private async readDisk(): Promise<SpacesState> {
     let raw: string;
-    try { raw = await fs.promises.readFile(this.stateFile, 'utf8'); } catch { return defaults(); }
+    try { raw = await fs.promises.readFile(this.stateFile, 'utf8'); } catch (e) {
+      // WHY: only a missing file means "brand-new install". A transient failure
+      // (EBUSY/EACCES/EMFILE/EIO) must not look like an empty file, or the flush
+      // would write defaults over the real state and sync would turn itself off.
+      // Throwing makes runFlush retry from pending and maybeRefresh keep its cache.
+      if ((e as NodeJS.ErrnoException)?.code === 'ENOENT') return defaults();
+      throw e;
+    }
     return parseState(raw);
   }
 

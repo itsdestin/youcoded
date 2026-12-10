@@ -12,7 +12,7 @@ import * as which from 'which';
 import { z } from 'zod';
 import { defineTool } from './registry';
 import { workspaceRootMissHint } from './guards';
-import { spillDirFor, sweepOldSpillFilesOnce } from './spill-paths';
+import { spillDirFor, sweepOldSpillFilesOnce, writeSpillCapped } from './spill-paths';
 import { takeHeadLines, takeTailLines } from './truncate';
 import type { ToolResultPayload } from './types';
 import { spawnDetached, killTree, formatElapsed, MAX_EXPLICIT_RUNNING } from '../shell-registry';
@@ -750,11 +750,12 @@ export const BashTool = defineTool({
             // memory, so start the spill now rather than at finish(), by which
             // point the un-retained middle is already gone.
             if (!spillStream && !spillError) startSpill();
-            spillStream?.write(stripAnsi(s.slice(room)));
+            // WHY capped: a command that runs to its timeout must not fill the disk.
+            if (spillStream) writeSpillCapped(spillStream, stripAnsi(s.slice(room)));
           }
         } else {
           if (!spillStream && !spillError) startSpill();
-          spillStream?.write(stripAnsi(s));
+          if (spillStream) writeSpillCapped(spillStream, stripAnsi(s));
         }
         tailBuf = (tailBuf + s).slice(-TAIL_RETAIN_CHARS);
         if (probe) probeTail = (probeTail + s).slice(-4096);

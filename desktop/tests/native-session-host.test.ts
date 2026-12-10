@@ -289,6 +289,17 @@ describe('NativeSessionHost', () => {
     expect(captured?.persisted()).toBe(false);
   });
 
+  it('a failed stream disposal still removes the live entry and releases the model', async () => {
+    const store = new SessionStore(new NativeHome(root));
+    vi.spyOn(store, 'dispose').mockRejectedValueOnce(new Error('dispose failed'));
+    host = new NativeSessionHost(store, factory, NO_CONTEXT, async () => null, async () => null);
+    await host.create({ sessionId: 's-1', cwd: root, binding: { providerId: 'openrouter', modelId: 'm' } });
+    const release = vi.spyOn(host as any, 'releaseModel');
+    await expect(host.destroy('s-1')).rejects.toThrow('dispose failed');
+    expect((host as any).live.has('s-1')).toBe(false);
+    expect(release).toHaveBeenCalled();
+  });
+
   it.each(['live', 'completed'])('a %s child append failure rejects parent handoff without wedging parent appends', async (phase) => {
     const store = new SessionStore(new NativeHome(root));
     const append = store.append.bind(store);

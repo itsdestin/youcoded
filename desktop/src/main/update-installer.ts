@@ -110,6 +110,10 @@ const PROGRESS_THROTTLE_MS = 250;
 const PROGRESS_PERCENT_STEP = 5;
 const MAX_REDIRECTS = 5;
 
+// WHY: a connection that goes silent (wifi drop, VPN switch, sleep/resume) never fires 'end' or
+// 'error', so without a deadline the download would hang forever and block all later updates.
+const DEFAULT_STALL_TIMEOUT_MS = 60_000;
+
 type HttpsGet = (url: string, cb: (res: any) => void) => any;
 
 export interface UpdateInstallerOptions {
@@ -119,6 +123,8 @@ export interface UpdateInstallerOptions {
   platform?: NodeJS.Platform;
   // Fired as bytes arrive; already throttled — consumers do not need to debounce.
   onProgress: (ev: UpdateProgressEvent) => void;
+  /** Fail the download if no data arrives for this long. Tests shorten it. */
+  stallTimeoutMs?: number;
 }
 
 interface ActiveJob {
@@ -130,6 +136,7 @@ interface ActiveJob {
   bytesTotal: number;
   lastEmitTime: number;
   lastEmitPercent: number;
+  stallTimer?: ReturnType<typeof setTimeout>; // fires when no bytes arrive for too long
   req: any; // the underlying request handle (destroyed on cancel)
   writeStream: fs.WriteStream;
   deferred: { resolve: (r: UpdateDownloadResult) => void; reject: (e: Error) => void };
@@ -145,6 +152,7 @@ export function createUpdateInstaller(options: UpdateInstallerOptions) {
   const { cacheDir, platform = process.platform, onProgress } = options;
   // Allow injecting a fake httpsGet for tests; production uses the real one.
   const httpsGet: HttpsGet = options.httpsGet ?? (https.get.bind(https) as HttpsGet);
+  const stallTimeoutMs = options.stallTimeoutMs ?? DEFAULT_STALL_TIMEOUT_MS;
   let active: ActiveJob | null = null;
 
   // Emit a progress event only when a time or percent threshold has been crossed.
@@ -170,11 +178,24 @@ export function createUpdateInstaller(options: UpdateInstallerOptions) {
   // Tear down a job: close the write stream, optionally delete the .partial,
   // and clear the active slot.
   function cleanupActive(job: ActiveJob, unlinkPartial: boolean) {
+    if (job.stallTimer) { clearTimeout(job.stallTimer); job.stallTimer = undefined; }
     try { job.writeStream.destroy(); } catch { /* ignore */ }
     if (unlinkPartial) {
       try { fs.unlinkSync(job.partialPath); } catch { /* ignore */ }
     }
     if (active?.jobId === job.jobId) active = null;
+  }
+
+  // WHY: (re)start the silence countdown; any progress resets it. If it ever runs out, give up
+  // with the normal network-failed error so the existing "Try again" flow takes over.
+  function armStallTimer(job: ActiveJob) {
+    if (job.stallTimer) clearTimeout(job.stallTimer);
+    job.stallTimer = setTimeout(() => {
+      if (active?.jobId !== job.jobId) return;
+      try { job.req?.destroy(); } catch { /* benign: a request that cannot be torn down is already dead; the job is rejected below */ }
+      cleanupActive(job, true);
+      job.deferred.reject(new UpdateInstallError('network-failed', 'download stalled: no data received'));
+    }, stallTimeoutMs);
   }
 
   // Follows up to MAX_REDIRECTS hops, re-validating each URL.
@@ -265,6 +286,7 @@ export function createUpdateInstaller(options: UpdateInstallerOptions) {
         deferred: { resolve, reject },
       };
       active = job;
+      armStallTimer(job);
 
       writeStream.on('error', (err) => {
         // ENOSPC → disk-full; anything else → network-failed (conservative).
@@ -274,6 +296,8 @@ export function createUpdateInstaller(options: UpdateInstallerOptions) {
       });
 
       followRequest(rawUrl, 0, (err, res) => {
+        if (active?.jobId !== job.jobId) return; // already stalled/cancelled
+        if (res) armStallTimer(job); // got headers (or a redirect target answered): restart the clock
         if (err || !res) {
           cleanupActive(job, true);
           // Preserve UpdateInstallError codes (e.g. url-rejected from a redirect
@@ -289,11 +313,13 @@ export function createUpdateInstaller(options: UpdateInstallerOptions) {
 
         res.on('data', (chunk: Buffer) => {
           job.bytesReceived += chunk.length;
+          armStallTimer(job);
           writeStream.write(chunk);
           emitProgress(job);
         });
 
         res.on('end', () => {
+          if (job.stallTimer) { clearTimeout(job.stallTimer); job.stallTimer = undefined; }
           writeStream.end(() => {
             // Guard: if cancelDownload fired while we were flushing, the .partial
             // has already been deleted and the deferred already rejected.
@@ -414,7 +440,11 @@ function buildVersionRegex(expectedVersion: string): RegExp {
   // Must be preceded by `-` or `_` (or string start) and followed by `.`, `-`,
   // `_`, or end-of-string. Prevents `1.2.3` matching `1.2.30` or `2.0` matching
   // `1.2.0`.
-  return new RegExp(`(?:^|[_-])${escaped}(?=[_.\\-]|$)`);
+  // WHY the extra (?!-tag.N) guard: without it, looking for 1.3.0 also matched a
+  // leftover 'YouCoded-Installer-1.3.0-beta.77.exe' (a pre-release of that version),
+  // which is not in the signed manifest and got treated as the cached download.
+  // '-arm64'/'-x64' still pass because they are not followed by '.<digit>'.
+  return new RegExp(`(?:^|[_-])${escaped}(?=[_.\\-]|$)(?!-[A-Za-z][\\w]*\\.\\d)`);
 }
 
 // WHY async (#183 T2): it now runs on the background download path and on every popup open.

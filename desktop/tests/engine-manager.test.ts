@@ -510,6 +510,19 @@ describe('EngineManager — on a temp home', () => {
       }]);
     });
 
+    it('deleteModel(): refuses ids that are not plain file names (never wipes the models folder or its parent)', async () => {
+      plantInstall();
+      const cacheDir = path.join(root, 'cache'); fs.mkdirSync(cacheDir, { recursive: true });
+      fs.writeFileSync(path.join(cacheDir, 'keep.gguf'), Buffer.alloc(1));
+      await home.mutateJson('config.json', () => ({ v: 1, engine: { cacheDir } }));
+      const mgr = new EngineManager(home, userData, 9999);
+      for (const bad of ['', '.', '..', '../cache', '../x', 'a/b', 'a\\b']) {
+        await expect(mgr.deleteModel(bad)).rejects.toThrow(/Invalid model id/);
+      }
+      expect(fs.readdirSync(cacheDir)).toEqual(['keep.gguf']);
+      expect(fs.existsSync(root)).toBe(true);
+    });
+
     it('deleteModel(): removes every part + partials', async () => {
       plantInstall();
       const cacheDir = path.join(root, 'cache'); fs.mkdirSync(cacheDir, { recursive: true });
@@ -1278,6 +1291,29 @@ describe('EngineManager — on a temp home', () => {
       await expect(mgr.setBackend('rocm')).resolves.toBeUndefined();
       expect(router.calls).toEqual([]);
       expect(readEngineConfig(home).backend).toBe('rocm');
+    });
+
+    it('refuses a second install or switch while a switch is running, and frees the lock afterwards', async () => {
+      plantInstall('vulkan');
+      const mgr = new EngineManager(home, userData, 9999);
+      let release!: () => void;
+      const gate = new Promise<void>((r) => { release = r; });
+      const installSpy = vi.spyOn((mgr as any).acquisition, 'install').mockImplementation(async () => {
+        await gate;
+        throw new Error('download failed');
+      });
+      const first = mgr.setBackend('rocm');
+      // setBackend writes config before it downloads; wait until it is mid-download.
+      await vi.waitFor(() => expect(installSpy).toHaveBeenCalledTimes(1));
+      // WHY: two installs share scratch files and would clobber each other.
+      expect(await refusalOf(mgr.setBackend('rocm'))).toBe('An engine install is already running.');
+      expect(await refusalOf(mgr.install())).toBe('An engine install is already running.');
+      expect(installSpy).toHaveBeenCalledTimes(1);
+      release();
+      expect(await refusalOf(first)).toBe('download failed');
+      // Lock released even though the switch failed.
+      installSpy.mockRejectedValue(new Error('again'));
+      expect(await refusalOf(mgr.setBackend('rocm'))).toBe('again');
     });
 
     it('and the faster-engine row says the check is still to come while the cache is empty', async () => {

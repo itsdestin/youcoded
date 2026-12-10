@@ -22,7 +22,11 @@ export async function execGit(cwd: string, args: string[]): Promise<GitExecResul
     // or GIT_INDEX_FILE would have every git call below silently retarget at
     // whatever repo/index those point to, instead of `cwd`. Strip them so this
     // runner always operates on the repo it was actually asked about.
-    const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
+    // WHY: every path we pass is one real filename, never a pattern. Without
+    // GIT_LITERAL_PATHSPECS, a file whose name has square brackets (like a
+    // Next.js `[id]` page) is read as a pattern that also matches other files, so Discard/Stage/Unstage would silently hit that other
+    // file and lose its edits.
+    const env: NodeJS.ProcessEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_LITERAL_PATHSPECS: '1' };
     delete env.GIT_DIR;
     delete env.GIT_WORK_TREE;
     delete env.GIT_INDEX_FILE;

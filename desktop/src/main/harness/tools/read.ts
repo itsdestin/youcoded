@@ -2,6 +2,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { z } from 'zod';
 import { defineTool } from './registry';
+import { sliceHead } from './truncate';
 import { canonicalize, resolveP, shellCwdMissHint, lunaPathRefused } from './guards';
 import { deliverableImageMediaType, UNDELIVERABLE_IMAGE_EXTENSIONS, MAX_ATTACHMENT_BYTES } from '../image-support';
 import { readPdfAsToolResult } from '../pdf-text';
@@ -280,7 +281,7 @@ export const ReadTool = defineTool({
     let charCapped = false;
     for (let i = 0; i < slice.length; i++) {
       const l = slice[i];
-      const line = `${String(offset + i).padStart(6)}\t${l.length > MAX_LINE ? l.slice(0, MAX_LINE) + '…[line truncated]' : l}`;
+      const line = `${String(offset + i).padStart(6)}\t${l.length > MAX_LINE ? sliceHead(l, MAX_LINE) + '…[line truncated]' : l}`;
       const cost = line.length + (i > 0 ? 1 : 0); // +1 for the '\n' joining it on
       if (i > 0 && chars + cost > MAX_CHARS) { charCapped = true; break; }
       numberedLines.push(line);

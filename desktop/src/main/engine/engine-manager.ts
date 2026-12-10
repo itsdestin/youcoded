@@ -2053,6 +2053,20 @@ export class EngineManager extends EventEmitter {
    *  load a whole model". Writing the CURRENT backend down BEFORE the download
    *  closes all three at once. */
   async setBackend(backend: EngineBackend): Promise<void> {
+    // WHY: install() and the launch auto-update already refuse to overlap; a
+    // backend switch did not, so a second window, a phone, or auto-update could
+    // start a download into the same scratch files and ruin both installs. The
+    // flag is taken before any await so two near-simultaneous calls cannot both pass.
+    if (this.installing) throw new Error('An engine install is already running.');
+    this.installing = true;
+    try {
+      await this.setBackendUnguarded(backend);
+    } finally {
+      this.installing = false;
+    }
+  }
+
+  private async setBackendUnguarded(backend: EngineBackend): Promise<void> {
     const asset = pickAsset(process.platform, process.arch, backend);
     if (!asset) {
       throw new Error(`That backend is not available for this platform (${process.platform}/${process.arch}).`);
@@ -2449,6 +2463,12 @@ export class EngineManager extends EventEmitter {
       // answering "done" for a delete that did nothing.
       const away = this.externalHolderOf(id);
       if (away) throw new Error(`${away.name} isn't connected. Plug it in to delete ${id} from it.`);
+    }
+    // WHY: the id arrives unchecked from IPC (paired phones and remote web too). An empty id points at the
+    // whole models folder and '..' at its parent, and the folder branch below deletes recursively — so only a
+    // plain file name is accepted. Real model ids are plain names and behave exactly as before.
+    if (!id || id === '.' || id === '..' || id !== path.basename(id) || id.includes('\\') || id.includes('\0')) {
+      throw new Error(`Invalid model id: ${JSON.stringify(id)}`);
     }
     if (this.supervisor?.status() === 'running') {
       try {

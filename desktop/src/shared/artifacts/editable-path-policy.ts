@@ -52,7 +52,10 @@ const DENIED_SEGMENTS = new Set(['.git', '.youcoded']);
 const CONFIRM_SEGMENTS = new Set(['.claude']);
 
 function splitCanonical(canonicalPath: string): { parts: string[]; base: string } {
-  const parts = canonicalPath.split('/');
+  // WHY lowercase here: on Windows/macOS `.GIT/hooks` or `.SSH/id_rsa` is the
+  // very same folder as `.git` / `.ssh`, and realpath keeps the caller's
+  // capitals, so exact matching let those spellings slip past the guards.
+  const parts = canonicalPath.toLowerCase().split('/');
   return { parts, base: parts[parts.length - 1] ?? '' };
 }
 
@@ -66,7 +69,7 @@ export function editTier(canonicalPath: string): EditTier {
   if (parts.some((seg) => DENIED_SEGMENTS.has(seg))) return 'denied';
   if (parts.some((seg) => SENSITIVE_SEGMENTS.has(seg))) return 'denied';
   if (SENSITIVE_BASENAMES.has(base)) return 'denied';
-  if (SENSITIVE_SUBPATHS.some((sub) => canonicalPath.includes(sub))) return 'denied';
+  if (SENSITIVE_SUBPATHS.some((sub) => canonicalPath.toLowerCase().includes(sub))) return 'denied';
   if (parts.some((seg) => CONFIRM_SEGMENTS.has(seg))) return 'needs-confirm';
   if (isDotenvBasename(base)) return 'needs-confirm';
   return 'free';
@@ -82,7 +85,7 @@ export function protectedReadPath(canonicalPath: string): boolean {
   const { parts, base } = splitCanonical(canonicalPath);
   if (parts.some((seg) => SENSITIVE_SEGMENTS.has(seg))) return true;
   if (SENSITIVE_BASENAMES.has(base)) return true;
-  return SENSITIVE_SUBPATHS.some((sub) => canonicalPath.includes(sub));
+  return SENSITIVE_SUBPATHS.some((sub) => canonicalPath.toLowerCase().includes(sub));
 }
 
 /**
