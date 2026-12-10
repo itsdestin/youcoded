@@ -54,7 +54,18 @@ With the box's disk kept in the page's private storage (OPFS), a second start fi
 (0.2 s instead of a download), and its 300 MB no longer sits in the box's memory (2 MB "shared" against 305).
 Opening the disk takes under 0.2 s.
 
+## Signed in and answering on the phone (2026-12-10, builds 17 and 18)
+
+In the test terminal (stage 5) Destin signed in to his Claude account from Claude Code's own sign-in screen (link
+opened in the phone's browser, code pasted back) and Claude Code answered "hi" in 2 s. The connection survived the
+trip to the browser and back. After installing build 18 over 17 the sign-in was still there: the box's OPFS disk
+survives an app update. Box memory with one idle signed-in session, by `free`: 59 MB used, 205 MB file cache, of
+1280. No relay errors. Box start 0.3 s to a shell.
+
+Found on the way: iOS lays its keyboard toolbar over the bottom of the page (the key row moved to the top in 18);
+three-finger tap pastes into the terminal.
+
 ## Not measured yet
 
-A signed-in Claude Code answering (needs Destin's go-ahead), working sessions side by side, saving and reopening a
+Working sessions side by side, a long task (memory, heat, battery), leaving the app mid-task, saving and reopening a
 running box, the box's disk in OPFS, sharing the phone's Documents folder, the lasting disk on the phone.
