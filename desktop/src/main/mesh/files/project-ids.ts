@@ -1,0 +1,74 @@
+// A stable id for each project folder this device shares (design 5.7 "Project id": minted once, stored in the registry record, the same on every device).
+//
+// WHY a file of its own and not the project's name or path: two devices keep the same project in different places, a folder can be renamed or moved, and the name is the person's.
+// The id is what the devices call the project when they talk (the link group `project:<id>`), so it must never change for a folder and must be the SAME id on the device that copies the
+// project later (that device `adopt`s the sender's id).
+// One small file in the mesh's own state folder: { version, projects: { "<id>": "<absolute folder>" } }. Written durably (fsync + rename), one write at a time.
+import { randomBytes } from 'crypto';
+import path from 'path';
+import { readFileIfExists, writeFileDurable } from '../fs-durable';
+
+const VERSION = 1;
+const ID = /^[A-Za-z0-9_.:-]{1,64}$/;
+
+export class ProjectIds {
+  private map: Map<string, string> | null = null;
+  private chain: Promise<unknown> = Promise.resolve();
+  constructor(private readonly file: string, private readonly mint: () => string = () => randomBytes(16).toString('hex')) {}
+
+  private serial<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.chain.then(fn, fn);
+    // benign: the failure reaches the caller through `run`; this copy only keeps the queue moving
+    this.chain = run.catch(() => {});
+    return run;
+  }
+  private async load(): Promise<Map<string, string>> {
+    if (this.map) return this.map;
+    const b = await readFileIfExists(this.file);
+    const m = new Map<string, string>();
+    if (b) {
+      // WHY loud: a file this app cannot read must not be replaced by a fresh one (every folder would get a NEW id and stop matching the other devices)
+      const j = JSON.parse(b.toString('utf8')) as { version?: number; projects?: Record<string, string> };
+      if (j.version !== VERSION || typeof j.projects !== 'object' || j.projects === null) throw new Error('the project list of this device is not in a form this version understands');
+      for (const [id, folder] of Object.entries(j.projects)) if (ID.test(id) && typeof folder === 'string') m.set(id, folder);
+    }
+    return (this.map = m);
+  }
+  private async save(m: Map<string, string>): Promise<void> {
+    await writeFileDurable(this.file, Buffer.from(JSON.stringify({ version: VERSION, projects: Object.fromEntries(m) })));
+  }
+
+  /** The id of `folder`: the one it has, or a new one that is remembered before it is returned. */
+  idFor(folder: string): Promise<string> {
+    const f = path.resolve(folder);
+    return this.serial(async () => {
+      const m = await this.load();
+      for (const [id, p] of m) if (p === f) return id;
+      const id = this.mint();
+      if (!ID.test(id) || m.has(id)) throw new Error('a new project id could not be made');
+      const next = new Map(m); next.set(id, f);
+      await this.save(next); this.map = next;   // memory follows the disk only after the disk has it
+      return id;
+    });
+  }
+  /** This device keeps `id` at `folder` (a project copied here from another device keeps that device's id). Refuses an id that already lives at a different folder. */
+  adopt(id: string, folder: string): Promise<void> {
+    const f = path.resolve(folder);
+    return this.serial(async () => {
+      if (!ID.test(id)) throw new Error('not a project id');
+      const m = await this.load();
+      const have = m.get(id);
+      if (have === f) return;
+      if (have) throw new Error('this device already keeps that project somewhere else');
+      const next = new Map(m); next.set(id, f);
+      await this.save(next); this.map = next;
+    });
+  }
+  /** The folder this device keeps `id` in, or null. */
+  async folderOf(id: string): Promise<string | null> { return this.serial(async () => (await this.load()).get(id) ?? null); }
+  /** The id a folder has, or null (never mints). */
+  async lookup(folder: string): Promise<string | null> {
+    const f = path.resolve(folder);
+    return this.serial(async () => { for (const [id, p] of await this.load()) if (p === f) return id; return null; });
+  }
+}

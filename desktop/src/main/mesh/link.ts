@@ -20,7 +20,7 @@
 //   files.bundle-chunk      project-file bundles: the sender's tip is repeated live; a device that is told a tip it still does not hold after 30 s sends files.want and the sender re-sends (files/project.ts); a
 //                           restart re-sends from scratch
 //   note                    test mode stand-in; nothing heals it (never sent in a real run)
-//   LIVE ONLY (no outbox, repeated by their senders, nothing to heal): rep.sum rep.heads rep.intro rep.want rep.ack rep.nak, ctl.sum ctl.have, files.tip files.want, reg-ask reg-answer
+//   LIVE ONLY (no outbox, repeated by their senders, nothing to heal): fetch.* (files/fetch.ts), rep.sum rep.heads rep.intro rep.want rep.ack rep.nak, ctl.sum ctl.have, files.tip files.want, reg-ask reg-answer
 //
 // RECEIVING. A carrier "ring" (live doorbell) or a (re)connect makes the link fetch each followed group after its
 // cursor. Every frame goes through FrameReceiver.open, which authenticates, decrypts and verifies the signature.
@@ -820,6 +820,15 @@ export const KIND_HEALS: Record<string, { durable: boolean; heal: string }> = {
   'storage.proof': { durable: false, heal: 'live, asked again by the next sweep of the device that wants the proof' },
   'reg-ask': { durable: false, heal: 'live, repeated by its sender' },
   'reg-answer': { durable: false, heal: 'live, repeated by its sender' },
+  // files/fetch.ts ("copy this chat's project to this device"): the downloading device asks, repeats the SAME request id when no answer comes, asks again for any piece that did not arrive, and a failed copy is removed and
+  // can simply be started again. Live on purpose: a whole project must never sit in the relay's hold (design 2.8, 5.7).
+  'fetch.probe': { durable: false, heal: 'live, the asker repeats it with the same id' },
+  'fetch.info': { durable: false, heal: 'live, repeated from memory when the same id is asked again' },
+  'fetch.begin': { durable: false, heal: 'live, the asker repeats it with the same id' },
+  'fetch.head': { durable: false, heal: 'live, repeated from memory when the same id is asked again' },
+  'fetch.get': { durable: false, heal: 'live, the downloader asks again for a piece that did not come' },
+  'fetch.chunk': { durable: false, heal: 'live, sent again when the downloader asks for the piece again' },
+  'fetch.end': { durable: false, heal: 'live, the holder also removes a copy nobody asks for within 90 s' },
   // move-chat.ts: the asker repeats the SAME request id when no answer comes, then checks the control log; the person can also press again
   'move.ask': { durable: false, heal: 'live, the asker repeats it with the same id, then checks the control log' },
   'move.answer': { durable: false, heal: 'live, repeated by the target when the same request id is asked again' },

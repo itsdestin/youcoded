@@ -99,6 +99,8 @@ const RESEND_EVERY_MS = 20_000;
 const SHA = /^[0-9a-f]{40}$/;
 
 interface SendPlan { sent: number; /** waits for the other devices to take what was started; resolves to the number of failed sends */ finish(): Promise<number> }
+/** What `offer` reports about a project (names and numbers; never contents). `dropped` = in the history but never written to another device's folder (secrets, hidden duplicates); `oversize` = left out for size. */
+export interface ProjectOffer { head: string | null; count: number; files: number; bytes: number; historyBytes: number; dropped: string[]; oversize: string[]; issues: Issue[]; secretsInHistory: string[] }
 export interface PumpResult { committed?: string; oversize: string[]; updated: boolean; copies: string[]; sent: number; sendFailures: number; head: string | null }
 
 export class MeshProject {
@@ -189,6 +191,9 @@ export class MeshProject {
     this.loaded = true;
   }
   private async saveState(): Promise<void> { await writeFileDurable(path.join(this.meshDir, 'state.json'), Buffer.from(JSON.stringify(this.state))); }
+
+  /** Where a copy for another device is cut: inside this project's own hidden folder (same disk, never in the user's tree). */
+  get outDir(): string { return path.join(this.meshDir, 'out'); }
 
   async head(): Promise<string | null> {
     const r = await this.sgit.run(['rev-parse', '-q', '--verify', 'refs/heads/main'], { ok: true });
@@ -773,6 +778,70 @@ export class MeshProject {
         this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, false), to });
       })() };
     } finally { await fs.promises.rm(file, { force: true }); }
+  }
+
+  // ---- copying the whole project to a device that has none ("copy this chat's project to this device") --------------------------------
+
+  /** What would travel if another device asked for this project now, and what stays behind. Runs in the project's queue (so it sees one consistent head), asks git
+   *  only through async calls, and stops early when `signal` fires. WHY the snapshot first: files edited a moment ago must be in the copy, and the list of files that were
+   *  left out for size (`oversize`) only exists after staging. */
+  offer(signal?: AbortSignal): Promise<ProjectOffer> {
+    return this.serial(async () => {
+      await this.loadState();
+      const snap = await this.snapshot();
+      const head = await this.head();
+      if (!head) return { head: null, count: 0, files: 0, bytes: 0, historyBytes: 0, dropped: [], oversize: snap.oversize, issues: [], secretsInHistory: [] };
+      const entries = parseLsTree((await this.sgit.run(['ls-tree', '-r', '-l', '-z', head], { signal })).out);
+      const scan = scanTree(entries, { maxFileBytes: this.o.maxFileBytes, foldsNames: this.o.foldsNames });
+      const hidden = hiddenCopies(new Map(entries.map((e) => [e.path, e.oid] as const)));
+      const dropped = new Set([...scan.dropped, ...hidden]);
+      const travelling = entries.filter((e) => !dropped.has(e.path));
+      return {
+        head, count: await this.hist.count(head), files: travelling.length, bytes: travelling.reduce((n, e) => n + (e.size ?? 0), 0),
+        historyBytes: await this.inner.gitDirSizeBytes(this.o.space), dropped: [...dropped], oversize: snap.oversize, issues: scan.issues.slice(0, 20),
+        secretsInHistory: await this.secretPathsInHistory(signal),
+      };
+    });
+  }
+
+  /** Every path that ever held a secret in this project's history (names only). WHY: a secret that was committed before the list grew is inside every bundle of the whole history. */
+  private async secretPathsInHistory(signal?: AbortSignal): Promise<string[]> {
+    const r = await this.sgit.run(['log', '--name-only', '--pretty=format:', '-z', '--diff-filter=AM', 'refs/heads/main'], { ok: true, signal });
+    if (r.code !== 0) return [];   // no history at all
+    return [...new Set(r.out.split('\0').filter(Boolean))].filter((p) => neverSyncRule(p) !== null).slice(0, 50);
+  }
+
+  /** Write one bundle of the WHOLE history (what a device with nothing needs) to `file`. Returns the head it holds and how many commits. The same snapshot-then-cut a normal send does. */
+  cutWholeBundle(file: string, signal?: AbortSignal): Promise<{ tip: string; count: number }> {
+    return this.serial(async () => {
+      await this.loadState();
+      await this.snapshot();
+      const head = await this.head(); if (!head) throw new Error('this project has no history to copy yet');
+      await this.sgit.run(['update-ref', `refs/tips/${this.o.selfId}`, head]);
+      await this.sgit.run(['bundle', 'create', '--quiet', file, `refs/tips/${this.o.selfId}`], { signal, timeoutMs: 6 * 60 * 60 * 1000 });
+      return { tip: head, count: await this.hist.count(head) };
+    });
+  }
+
+  /** The other half: a whole bundle that was downloaded from `sender` is brought in through the SAME checks an arriving update gets (the carrier repository, the whole-tree scan, the
+   *  refusals, secrets kept out of the folder) and written into this folder. `file` is removed. Returns what was brought in and what was refused or held; never throws for a refusal. */
+  adoptWholeBundle(sender: string, file: string, tip: string): Promise<{ head: string | null; held: string[]; refused: string | null; dirty: string[] }> {
+    return this.serial(async () => {
+      await this.loadState(); await this.checkMr();
+      const seen: FilesEvent[] = [];
+      const prev = this.o.onEvent; (this.o as { onEvent?: (e: FilesEvent) => void }).onEvent = (e) => { seen.push(e); prev?.(e); };
+      try {
+        const ok = await this.importBundle(sender, file, tip);
+        if (!ok) { const r = seen.find((e) => e.type === 'bundle-rejected'); return { head: null, held: [], refused: r && 'why' in r ? r.why : 'the copy could not be read', dirty: [] }; }
+        await this.integrateLocked();
+      } finally { (this.o as { onEvent?: (e: FilesEvent) => void }).onEvent = prev; }
+      const head = await this.head();
+      const refused = seen.find((e) => e.type === 'refused' || e.type === 'diverged' || e.type === 'blocked');
+      const held = seen.flatMap((e) => (e.type === 'held' ? e.paths : []));
+      // WHY a check of the folder against the history: "copied" must mean the files on disk ARE what the history says (git compares each file's bytes with the stored version)
+      const dirty = head ? (await this.sgit.run(['status', '--porcelain', '-z', '--untracked-files=no'], { workTree: this.root })).out.split('\0').filter(Boolean).map((l) => l.slice(3)) : [];
+      return { head, held, refused: refused ? (refused.type === 'refused' ? `unsafe: ${refused.issues[0]?.code ?? ''}` : refused.type) : null, dirty };
+    });
   }
 
   // ---- the loop --------------------------------------------------------------------------------------------------------------

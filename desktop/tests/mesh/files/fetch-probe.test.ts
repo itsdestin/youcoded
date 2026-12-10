@@ -1,0 +1,100 @@
+// Item 1 of "copy this chat's project": a stable project id, and device A asking device B "do you have this chat's project, how big, what stays behind".
+import fs from 'fs';
+import path from 'path';
+import { execFileSync } from 'child_process';
+import { describe, expect, it } from 'vitest';
+import { ProjectIds } from '../../../src/main/mesh/files/project-ids';
+import { CarrierGit } from '../../../src/main/mesh/files/git-run';
+import { findStays } from '../../../src/main/mesh/files/fetch-place';
+import { tmp } from '../helpers';
+import { A_HEX, B_HEX, CHAT, rig } from './fetch-rig';
+
+describe('a stable project id', () => {
+  it('a folder keeps its id across restarts, and another folder gets another one', async () => {
+    const file = path.join(tmp(), 'ids.json'); const mk = () => new ProjectIds(file);
+    const a1 = await mk().idFor('/x/one'); const a2 = await mk().idFor('/x/one'); const b = await mk().idFor('/x/two');
+    expect(a1).toBe(a2); expect(b).not.toBe(a1); expect(a1).toMatch(/^[0-9a-f]{32}$/);
+  });
+  it('a project copied here keeps the id of the device it came from, and one id never lives at two folders', async () => {
+    const ids = new ProjectIds(path.join(tmp(), 'ids.json'));
+    await ids.adopt('abc123', '/home/me/thesis'); await ids.adopt('abc123', '/home/me/thesis');
+    expect(await ids.folderOf('abc123')).toBe('/home/me/thesis'); expect(await ids.idFor('/home/me/thesis')).toBe('abc123');
+    await expect(ids.adopt('abc123', '/elsewhere')).rejects.toThrow(/somewhere else/);
+  });
+  it('a file it cannot read is a loud failure, never replaced by a fresh list (every folder would get a new id)', async () => {
+    const file = path.join(tmp(), 'ids.json'); fs.writeFileSync(file, '{"version":99}');
+    await expect(new ProjectIds(file).idFor('/x')).rejects.toThrow(/understands/);
+    expect(fs.readFileSync(file, 'utf8')).toBe('{"version":99}');
+  });
+});
+
+describe('the probe: what would travel and what stays behind', () => {
+  it('counts what travels and names what stays behind, with the reason', async () => {
+    const r = await rig({ maxFileBytes: 200 });
+    r.world.write('A', 'a.txt', 'hello'); r.world.write('A', 'sub/b.txt', 'world!');
+    r.world.write('A', '.env', 'KEY=1'); r.world.write('A', '.npmrc', 'x'); r.world.write('A', 'node_modules/p/i.js', 'js'); r.world.write('A', 'big.bin', 'z'.repeat(500));
+    const res = await r.client.ask(A_HEX, CHAT);
+    expect(res.ok).toBe(true); if (!res.ok) return;
+    expect(res.info.files).toBe(2); expect(res.info.bytes).toBe(11);
+    expect(res.info.project).toBe('p1'); expect(res.info.home).toBe(r.homeA); expect(res.info.folder).toBe(r.folderA);
+    const stays = Object.fromEntries(res.info.stays!.map((s) => [s.path, s.why]));
+    expect(stays).toEqual({ '.env': 'never-sync', '.npmrc': 'never-sync', 'node_modules': 'generated', 'big.bin': 'over-cap' });
+    expect(res.info.staysTotal).toBe(4); expect(res.info.staysCut).toBe(false);
+    expect(res.info.historyBytes).toBeGreaterThan(0);
+  });
+  it('names its reasons: no such chat, project not shared, nothing to copy yet', async () => {
+    const r = await rig();
+    expect(await r.client.ask(A_HEX, 'native:other')).toEqual({ ok: false, reason: 'no-such-chat' });
+    r.chats.set('native:unshared', 'not-shared');
+    expect(await r.client.ask(A_HEX, 'native:unshared')).toEqual({ ok: false, reason: 'not-shared' });
+    expect(await r.client.ask(A_HEX, CHAT)).toEqual({ ok: false, reason: 'no-project' });   // an empty project has no history
+  });
+  it('refuses to describe a project whose history ever held a secret (it would travel inside the history)', async () => {
+    const r = await rig(); const root = r.folderA;
+    r.world.write('A', 'a.txt', 'x'); await r.world.devs.get('A')!.project.pump();
+    fs.writeFileSync(path.join(root, '.npmrc'), 'token');
+    const g = (args: string[]) => execFileSync('git', args, { env: { PATH: process.env.PATH!, HOME: process.env.HOME!, GIT_DIR: path.join(root, '.youcoded', 'sync.git'), GIT_WORK_TREE: root, GIT_CONFIG_GLOBAL: '/dev/null' } });
+    g(['add', '-f', '.npmrc']); g(['commit', '-q', '-m', 'old']);
+    expect(await r.client.ask(A_HEX, CHAT)).toEqual({ ok: false, reason: 'secret-in-history' });
+  });
+  it('only a current member of the set is served; a stranger gets nothing', async () => {
+    const r = await rig(); r.world.write('A', 'a.txt', 'x'); r.members.delete(B_HEX);
+    expect(await r.client.ask(A_HEX, CHAT)).toEqual({ ok: false, reason: 'no-answer' });
+  });
+  it('a lost question is asked again with the same id and a lost answer is repeated from memory, not worked out twice', async () => {
+    const r = await rig(); r.world.write('A', 'a.txt', 'x');
+    let lost = 0; r.drop.push((k) => { if (k === 'fetch.info' && lost++ === 0) return true; return false; });
+    const res = await r.client.ask(A_HEX, CHAT);
+    expect(res.ok).toBe(true);
+    expect(r.sent.filter((s) => s.kind === 'fetch.probe').length).toBe(2);
+  });
+  it('a device that is off is reported as offline, and nothing is left running on the holder', async () => {
+    const r = await rig(); r.drop.push(() => false);
+    const off = new (await import('../../../src/main/mesh/files/fetch')).FetchClient({ link: { sendLive: () => false } });
+    expect(await off.ask(A_HEX, CHAT)).toEqual({ ok: false, reason: 'offline' });
+    expect(r.holder.active()).toBe(0);
+  });
+});
+
+describe('bounded and cancellable', () => {
+  it('the search for what stays behind stops at once when told to, and stops by itself past its time or size budget', async () => {
+    const root = tmp(); for (let i = 0; i < 30; i++) fs.writeFileSync(path.join(root, `f${i}.txt`), 'x');
+    const ctl = new AbortController(); ctl.abort();
+    await expect(findStays(root, { oversize: [], signal: ctl.signal })).rejects.toThrow(/stopped/);
+    const cut = await findStays(root, { oversize: [], maxVisited: 5 });
+    expect(cut.cut).toBe(true);
+  });
+  it('a git call is killed when its signal fires (it ends as stopped, never as a success)', async () => {
+    const root = tmp(); const g = new CarrierGit({ gitDir: path.join(root, 'x.git'), cwd: root }); const ctl = new AbortController(); ctl.abort();
+    const res = await g.run(['--version'], { ok: true, signal: ctl.signal });
+    expect(res.code).toBe(124);
+  });
+  it('an end frame cancels the request: no answer comes and nothing stays running', async () => {
+    const r = await rig(); r.world.write('A', 'a.txt', 'x');
+    const ctl = new AbortController();
+    const p = r.client.ask(A_HEX, CHAT, ctl.signal); ctl.abort();
+    expect(await p).toEqual({ ok: false, reason: 'cancelled' });
+    await new Promise((res) => setTimeout(res, 300));
+    expect(r.holder.active()).toBe(0);
+  });
+});
