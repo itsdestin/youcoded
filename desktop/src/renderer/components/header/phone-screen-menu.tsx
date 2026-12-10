@@ -214,7 +214,7 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
   const [open, setOpen] = useState(false);
   useEscClose(open, () => setOpen(false));
   const sheet = useRef<HTMLDivElement>(null);
-  const g = useRef<{ id: number; y0: number; on: boolean; base: number; h: number; dy: number; vy: number; t: number; raf: number } | null>(null);
+  const g = useRef<{ id: number; x0: number; y0: number; on: boolean; base: number; h: number; dy: number; vy: number; t: number; raf: number } | null>(null);
   const swallow = useRef(false);
   const openRef = useRef(open);
   openRef.current = open;
@@ -223,14 +223,16 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
   const onPointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {
     if (!e.isPrimary || !sheet.current) return;
     const h = (sheet.current.offsetHeight || 1) + DRAWER_SHADOW_ROOM;
-    g.current = { id: e.pointerId, y0: e.clientY, on: false, base: openRef.current ? 0 : h, h, dy: 0, vy: 0, t: e.timeStamp, raf: 0 };
+    g.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, base: openRef.current ? 0 : h, h, dy: 0, vy: 0, t: e.timeStamp, raf: 0 };
   }, []);
   const onPointerMove = useCallback((e: React.PointerEvent<HTMLElement>) => {
     const s = g.current; const el = sheet.current;
     if (!s || !el || e.pointerId !== s.id) return;
     const dy = e.clientY - s.y0;
     if (!s.on) {
-      if (Math.abs(dy) < SWIPE_SLOP) return;
+      if (Math.abs(dy) < SWIPE_SLOP && Math.abs(e.clientX - s.x0) < SWIPE_SLOP) return;
+      // Mostly sideways is not the drawer's: in the menu that is the swipe that closes it (usePhoneMenuSwipe).
+      if (Math.abs(e.clientX - s.x0) >= Math.abs(dy)) { g.current = null; return; }
       s.on = true; s.y0 = e.clientY;
       try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* benign: throws only when the pointer already ended; the drag still follows the moves it gets */ }
       el.style.transition = 'none';
@@ -264,7 +266,7 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
   return (
     // order 1: after the menu's list and its floating search (also order 1, earlier in the page). z-20: the drawer
     // rises over that search block. touch-action none: nothing here scrolls, and a vertical finger is the drawer's.
-    <div className="phone-tab-bar relative z-20 shrink-0 pt-2 pb-3 flex flex-col" style={{ order: 1, touchAction: 'none' }} {...drag}>
+    <div className="relative z-20 shrink-0 pt-2 pb-3 flex flex-col" style={{ order: 1, touchAction: 'none' }} {...drag}>
       {/* D-2 round 5: the tapered line above the tiles, 16px in from either side. */}
       <div className="tapered-rule" />
       {/* The app's scrim behind the raised drawer, so what is under it (the menu's New session, a screen) reads as set

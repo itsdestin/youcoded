@@ -282,6 +282,16 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
   const [animating, setAnimating] = useState(false);
   const [hasOpened, setHasOpened] = useState(open);
   const outerScrollRef = useScrollFade<HTMLDivElement>();
+  // The phone's tab bar is drawn only while Settings is open or sliding out (hidden means idle, performance rule 2:
+  // the panel stays mounted closed). Set during render on open, so it is there in the first open frame; dropped once
+  // the 300ms slide out is over.
+  const [footOn, setFootOn] = useState(open);
+  if (open && !footOn) setFootOn(true);
+  useEffect(() => {
+    if (open) return;
+    const t = setTimeout(() => setFootOn(false), 350);
+    return () => clearTimeout(t);
+  }, [open]);
   useEffect(() => {
     if (open) setHasOpened(true);
     setAnimating(true);
@@ -400,7 +410,7 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
           </div>
           {/* Phone: the tab bar at the foot, as under Projects, Pages and Games (Destin, 2026-12-10: "the bottom nav should
               still be visible at the bottom of settings, as it is for the other pages"). */}
-          {phone && <PhonePlaceFoot current="settings" />}
+          {phone && footOn && <PhonePlaceFoot current="settings" />}
         </div>
       </div>
     </>
