@@ -508,6 +508,9 @@ export function __clearTranscriptMetaCacheForTests() {
  * (the pre-Task-5 shape, which meant a native session's tags/note/flags never
  * showed up in the Resume Browser even after Task 4 started persisting them).
  */
+/** The slug Claude Code files a chat under when it ran in the talk-only scratch folder (<userData>/talk-only/shared): never a project the person made, so no list may show it as one. */
+export const isTalkOnlyScratchSlug = (slug: string): boolean => /-talk-only-shared$/.test(slug);
+
 export async function listPastSessions(
   activeSessionIds?: Set<string>,
   nativeEntries?: (NativeSessionListEntry & { provider: 'native' })[],
@@ -645,9 +648,13 @@ export async function listPastSessions(
   const deduped = new Map<string, PastSession>();
   for (const s of allSessions) {
     const existing = deduped.get(s.sessionId);
-    if (!existing || s.projectSlug.length > existing.projectSlug.length) {
-      deduped.set(s.sessionId, s);
-    }
+    // WHY the scratch file never beats a real one (live run 2026-12-10): a chat continued without its project once left a copy of its transcript under the talk-only scratch folder's slug
+    // ("...-talk-only-shared"), which is LONGER than the real slug, so the length rule below picked it and the chat showed twice (once as "shared"). A real project's file always wins; the scratch copy stays only when it is the only one.
+    const better = !existing
+      || (isTalkOnlyScratchSlug(existing.projectSlug) !== isTalkOnlyScratchSlug(s.projectSlug)
+        ? isTalkOnlyScratchSlug(existing.projectSlug)
+        : s.projectSlug.length > existing.projectSlug.length);
+    if (better) deduped.set(s.sessionId, s);
   }
 
   // Task 5: fold native rows into the SAME index, BEFORE the store-union pass
@@ -764,6 +771,11 @@ export async function listPastSessions(
           // slug convention, deliberately diverging from ccProjectSlug — see
           // harness/session-store.ts).
           const storeLocal = await resolveLocal(rec);
+          // WHY (same live run): a row whose only file is the scratch copy must still name the REAL project, never "shared": the Mesh's / store's record knows it. Not on this device = marked missing (shown "(Not Available)").
+          if (isTalkOnlyScratchSlug(legacy.projectSlug)) {
+            legacy.projectPath = storeLocal ?? rec.originalPath ?? legacy.projectPath;
+            if (!storeLocal) legacy.missingProject = true;
+          }
           if (isNative) {
             if (storeLocal && await exists(nativeJsonlPath(storeLocal, rec.id))) {
               legacy.projectPath = storeLocal;

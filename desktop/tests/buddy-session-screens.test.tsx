@@ -91,7 +91,8 @@ describe('the buddy floater empty screen', () => {
     render(<BuddyWelcome onSessionCreated={vi.fn()} />);
     fireEvent.click(screen.getByRole('button', { name: /Resume Session/i }));
     // WHY the mark, not a sentence (owner deck mesh-sync-talk-only-offer, 2026-12-10): a chat whose project is not on this device is marked by " (Not Available)" after the project's name, the only mark
-    await screen.findByText('a (Not Available)');
+    await screen.findByText('(Not Available)', { exact: false });
+    expect(screen.getByText('a')).toBeInTheDocument();
     expect(screen.getByText(/Hasn't synced to this device yet/i)).toBeInTheDocument();
     // Blocked rows are inert — never a row that opens onto a Resume button that
     // could not work.

@@ -1,4 +1,4 @@
-import { withAvailability } from '../../utils/project-availability';
+import { ProjectName } from '../ProjectName';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, ErrorState, FieldError, SectionLabel } from '../ui';
 import ModelPicker, { type ModelChoice } from '../model/ModelPicker';
@@ -259,7 +259,7 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
                       grey line — the two states are genuinely different. */}
                   {s.notSyncedYet
                     ? `Hasn't synced to this device yet`
-                    : withAvailability(basename(s.projectPath), s.missingProject)}
+                    : <ProjectName name={basename(s.projectPath)} missing={s.missingProject} />}
                 </div>
                 {expanded && !blocked && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '4px 8px 8px' }}>

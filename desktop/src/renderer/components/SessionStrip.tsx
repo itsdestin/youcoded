@@ -1,4 +1,4 @@
-import { withAvailability } from '../utils/project-availability';
+import { ProjectName } from './ProjectName';
 import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { markPointerSwitch } from '../hooks/use-focus-composer-after-switch';
@@ -125,7 +125,7 @@ const FLOW_GAP_PX = PILL_GAP;
 
 
 /** The project folder's name on a session card; a chat running without its project names that project and says "(Not Available)" (owner deck mesh-sync-talk-only-offer: the only mark). */
-const projectLabel = (s: { cwd: string; projectNotHere?: string }): string => withAvailability((s.projectNotHere ?? s.cwd).replace(/\\/g, '/').split('/').pop() ?? '', !!s.projectNotHere);
+const ProjectLabel = ({ s }: { s: { cwd: string; projectNotHere?: string } }) => <ProjectName name={(s.projectNotHere ?? s.cwd).replace(/\\/g, '/').split('/').pop() ?? ''} missing={!!s.projectNotHere} />;
 
 interface SessionEntry {
   id: string;
@@ -2555,7 +2555,7 @@ export default function SessionStrip({
                         <span className="flex items-center gap-2 min-w-0">
                           <span className="flex-1 min-w-0 flex items-center gap-1 text-3xs text-fg-muted">
                             <FolderMark className="w-3 h-3 shrink-0 text-fg-faint" />
-                            <span className="truncate">{projectLabel(s)}</span>
+                            <ProjectLabel s={s} />
                           </span>
                           {/* What runs this session, and on what — "Claude Code ·
                               Sonnet", "YouCoded Coder · DeepSeek R1" — with the
@@ -2694,7 +2694,7 @@ export default function SessionStrip({
                               <span className="flex items-center gap-2 min-w-0">
                                 <span className="flex-1 min-w-0 flex items-center gap-1 text-3xs text-fg-muted">
                                   <FolderMark className="w-3 h-3 shrink-0 text-fg-faint" />
-                                  <span className="truncate">{projectLabel(s)}</span>
+                                  <ProjectLabel s={s} />
                                 </span>
                                 {(() => {
                                   const rt = sessionRuntimeLabel(s);

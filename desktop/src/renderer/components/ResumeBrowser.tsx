@@ -37,7 +37,7 @@ import { ScreenMark, useScreenOpen } from '../shoot-mode';
 import { prefersTouchInput } from '../utils/touch-input';
 import { Tooltip } from './ui';
 import { TalkOnlyOfferFlow, type OfferTarget } from './mesh/TalkOnlyOffer';
-import { withAvailability } from '../utils/project-availability';
+import { ProjectName } from './ProjectName';
 import { DeviceChip, DownloadLine, MeshPromptDialog, continueFailure, resumeRoute, meshOpenStep, type MeshPrompt } from './MeshChatBits';
 import { reportFailure } from '../utils/report-failure';
 
@@ -196,7 +196,7 @@ const ICON_GUTTER = 'pr-14';
 // Rows carry no `key` here on purpose — renderSessionRow already returns an
 // element keyed by sessionId, so a second copy would be dead data.
 type ListItem =
-  | { kind: 'header'; key: string; label: string; first: boolean }
+  | { kind: 'header'; key: string; label: string; missing?: boolean; first: boolean }
   | { kind: 'row'; session: PastSession; showPath: boolean };
 
 // FlagName is imported from resume-browser-filters.ts (single source of truth),
@@ -980,7 +980,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
           kind: 'header',
           key: `header:${projectPath}`,
           // WHY the mark on the header (owner deck mesh-sync-talk-only-offer): every chat of a group shares the project, so one mark here says it for the group
-          label: withAvailability(projectPath.replace(/\\/g, '/').split('/').pop() || projectPath, rows[0]?.missingProject),
+          label: projectPath.replace(/\\/g, '/').split('/').pop() || projectPath,
+          missing: !!rows[0]?.missingProject,
           first: out.length === 0,
         });
         // No project label on the row: the header directly above names it.
@@ -2025,7 +2026,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
                         {/* WHY SectionLabel, not the old spaced-caps eyebrow
                             (labels batch, guide: no spaced capitals). */}
                         <SectionLabel>
-                          {item.label}
+                          {item.missing ? <ProjectName name={item.label} missing /> : item.label}
                         </SectionLabel>
                       </div>
                     ) : (

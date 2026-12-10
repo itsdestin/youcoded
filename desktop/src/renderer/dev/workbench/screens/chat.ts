@@ -109,6 +109,9 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/handoff', 'view'), session: 'wb-1', newIn: 'after' as const },
   { ...chat('chat/handoff#note', 'view'), session: 'wb-1', params: { handoffNote: '1' }, newIn: 'after' as const },
   { ...chat('chat/resume#stress', 'dialog'), scenario: 'stress' },
+  // chats whose project is not on this device: "(Not Available)" after the name, the name shortening first (computer and phone width)
+  { ...chat('chat/resume#stress-not-available', 'dialog'), scenario: 'stress', params: { notAvailable: '1' } },
+  { ...chat('chat/resume#stress-not-available-phone', 'dialog'), scenario: 'stress', params: { notAvailable: '1' }, viewport: { width: 390, height: 844 }, mark: 'chat/resume' },
   chat('chat/open-tasks', 'dialog'),
   chat('chat/tags', 'dialog'),
   // Session details with Mark complete turned on (close-session-3), and its note being written.

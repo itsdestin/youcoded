@@ -75,7 +75,12 @@ describe('the "(Not Available)" mark', () => {
   const past = (over: Record<string, unknown>) => ({ sessionId: 's', name: 'n', projectSlug: '', projectPath: '/home/x/MyProject', lastModified: Date.now(), size: 1, ...over }) as never;
   it('a Resume / Conversations card names the project with the mark when its folder is not here', () => {
     render(<SessionCardMeta session={past({ missingProject: true })} showProject />);
-    expect(screen.getByText('MyProject (Not Available)')).toBeInTheDocument();
+    // the name and the mark are two spans so a narrow row shortens the NAME and never the mark
+    expect(screen.getByText('MyProject')).toBeInTheDocument();
+    expect(screen.getByText('(Not Available)', { exact: false }).textContent?.trim()).toBe('(Not Available)');
+    expect(screen.getByText('MyProject').parentElement?.textContent).toBe('MyProject\u00A0(Not Available)');
+    expect(screen.getByText('MyProject').className).toContain('truncate');          // the name gives way
+    expect(screen.getByText('(Not Available)', { exact: false }).className).toMatch(/shrink-0.*whitespace-nowrap|whitespace-nowrap.*shrink-0/);  // the mark never does
   });
   it('a card whose project is here has no mark', () => {
     render(<SessionCardMeta session={past({})} showProject />);
