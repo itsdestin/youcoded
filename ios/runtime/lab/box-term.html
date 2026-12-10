@@ -1,0 +1,104 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
+<title>YouCoded lab terminal</title>
+<!-- lab/box-term.html — stage 5 of the lab (LabRunner.swift): a bare terminal into the Linux box, with Claude Code
+     started in it, so Destin can sign in on his own phone and get a first real answer (card #89, 2026-12-10).
+     A MEASURING TOOL, not a design: it is shown only when the request file over USB says "term", and nothing in the
+     app leads to it. What a person should eventually see is the app's own chat and terminal, fed by this box. -->
+<link rel="stylesheet" href="xterm/xterm.css">
+<style>
+  html, body { margin: 0; height: 100%; background: #000; color: #ddd; font: 13px -apple-system, system-ui, sans-serif; overscroll-behavior: none; }
+  #wrap { position: fixed; inset: 0; display: flex; flex-direction: column; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+  #bar, #keys { display: flex; gap: 6px; padding: 6px; align-items: center; flex: none; overflow-x: auto; }
+  #status { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #9a9a9a; }
+  button { background: #222; color: #eee; border: 1px solid #444; border-radius: 6px; padding: 7px 10px; font: inherit; flex: none; touch-action: manipulation; }
+  #term { flex: 1; min-height: 0; padding: 0 4px; }
+  #link { display: none; padding: 6px; gap: 6px; align-items: center; background: #10233a; }
+  #link span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+</style>
+<div id="wrap">
+  <div id="bar"><span id="status">Starting the box…</span><button id="stats">Memory</button><button id="close">Close</button></div>
+  <div id="link"><span id="linkText"></span><button id="openLink">Open link</button></div>
+  <div id="term"></div>
+  <div id="keys">
+    <button data-k="esc">Esc</button><button data-k="tab">Tab</button><button data-k="ctrlc">Ctrl-C</button>
+    <button data-k="up">↑</button><button data-k="down">↓</button><button data-k="left">←</button><button data-k="right">→</button>
+    <button data-k="enter">Enter</button><button id="paste">Paste</button>
+  </div>
+</div>
+<script src="xterm/xterm.js"></script>
+<script src="xterm/addon-fit.js"></script>
+<script>
+const stage = 5;
+const host = (o) => { const line = JSON.stringify(o); try { window.webkit.messageHandlers.lab.postMessage(line); } catch { console.log('LAB ' + line); } };
+const say = (o) => host(Object.assign({ stage }, o));
+window.onerror = (m, s, l) => say({ pageError: String(m), at: `${s}:${l}` });
+window.onunhandledrejection = (e) => say({ pageRejection: String(e.reason && e.reason.message || e.reason) });
+const $ = (id) => document.getElementById(id);
+const status = (t) => { $('status').textContent = t; };
+
+const term = new Terminal({ fontSize: 12, cursorBlink: true, scrollback: 5000, allowProposedApi: true, theme: { background: '#000000' } });
+const fit = new FitAddon.FitAddon();
+term.loadAddon(fit);
+term.open($('term'));
+fit.fit();
+
+const q = new URLSearchParams(location.search);
+q.set('term', '1'); q.set('disk', '1'); q.set('cols', term.cols); q.set('rows', term.rows);
+if (!q.has('run')) q.set('run', 'claude');
+const t0 = Date.now();
+const w = new Worker('box-worker.mjs?' + q.toString(), { type: 'module' });
+w.onerror = (e) => { status('The box failed to start'); say({ workerError: String(e.message || e), at: `${e.filename}:${e.lineno}` }); };
+
+// WHY the link bar: signing in to Claude prints a long web address to open in the browser. On a phone it cannot be
+// tapped or copied out of a terminal reliably, so the page watches what is printed, shows the last address it saw
+// and offers one button; the app opens it in the phone's browser.
+let lastLink = ''; let linkTimer;
+let rawTail = ''; const rawDecoder = new TextDecoder();
+// Reads the terminal's own lines rather than the raw output: a long address is broken over several lines, by the
+// terminal or by the program, and the pieces are joined when a line is full to the edge and the next starts at once.
+const findLink = () => {
+  const b = term.buffer.active; const lines = [];
+  for (let i = Math.max(0, b.length - 200); i < b.length; i++) lines.push(b.getLine(i).translateToString(true));
+  let link = '';
+  for (let i = 0; i < lines.length; i++) {
+    const at = lines[i].lastIndexOf('https://');
+    if (at < 0) continue;
+    let text = lines[i].slice(at).split(/[\s"'<>]/)[0]; let j = i;
+    while (lines[j].length >= term.cols - 1 && j + 1 < lines.length && /^[^\s"'<>]/.test(lines[j + 1])) { j++; text += lines[j].split(/[\s"'<>]/)[0]; }
+    link = text.replace(/[).,;:]+$/, '');
+  }
+  // A program may also name the address outright, as a hidden "this text is a link" code: that one is exact.
+  const named = [...rawTail.matchAll(/\x1b\]8;[^;]*;(https:\/\/[^\x07\x1b]+)/g)].pop();
+  if (named) link = named[1];
+  if (!link || link === lastLink || link.length < 12) return;
+  lastLink = link; $('linkText').textContent = link; $('link').style.display = 'flex'; fitSoon();
+};
+const watchLinks = () => { clearTimeout(linkTimer); linkTimer = setTimeout(findLink, 400); };
+w.onmessage = (e) => {
+  const m = e.data;
+  if (m.out) { term.write(m.out); rawTail = (rawTail + rawDecoder.decode(m.out, { stream: true })).slice(-20000); watchLinks(); return; }
+  if (m.shellStartedS != null) status('Box running');
+  if (m.stats) status(m.stats.replace(/\n/g, ' · '));
+  if (m.shellEnded) status('The shell ended. Close to finish.');
+  if (m.threw) status('The box failed: ' + m.threw.slice(0, 80));
+  say(m);
+};
+term.onData((d) => w.postMessage({ in: d }));
+const sendSize = () => { fit.fit(); w.postMessage({ size: [term.cols, term.rows] }); };
+let fitTimer; const fitSoon = () => { clearTimeout(fitTimer); fitTimer = setTimeout(sendSize, 80); };
+addEventListener('resize', fitSoon);
+if (window.visualViewport) visualViewport.addEventListener('resize', () => { $('wrap').style.height = visualViewport.height + 'px'; $('wrap').style.bottom = 'auto'; fitSoon(); });
+
+// Keys a phone keyboard does not have.
+const KEYS = { esc: '\x1b', tab: '\t', ctrlc: '\x03', up: '\x1b[A', down: '\x1b[B', left: '\x1b[D', right: '\x1b[C', enter: '\r' };
+for (const b of document.querySelectorAll('#keys button[data-k]')) b.onclick = () => { w.postMessage({ in: KEYS[b.dataset.k] }); term.focus(); };
+$('openLink').onclick = () => host({ stage, host: 'open', url: lastLink });
+$('paste').onclick = () => host({ stage, host: 'paste' });
+$('stats').onclick = () => w.postMessage({ stats: true });
+$('close').onclick = () => { say({ closedAfterS: Math.round((Date.now() - t0) / 1000) }); say({ done: true }); };
+// The app answers "paste" by calling this with the clipboard's text.
+window.labPaste = (text) => { if (typeof text === 'string' && text) w.postMessage({ in: text }); term.focus(); };
+say({ started: true, cols: term.cols, rows: term.rows, isolated: self.crossOriginIsolated === true });
+</script>

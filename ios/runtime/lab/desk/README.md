@@ -14,6 +14,7 @@ These are throwaway measuring scripts, kept so the numbers can be re-run. They e
 | `server.mjs` | In Chromium: stands in for the app and runs the phone's own `../box.html` and `../box-worker.mjs` unchanged (same isolation headers, byte ranges, name lookups and relay wire format as `LabRunner.swift` / `LabRelay.swift`) |
 | `../box.html`, `../box-worker.mjs` | On the phone, lab stage 4 (request file containing `box`): the Linux box in a worker of a hidden page, Claude Code installed and started in it |
 | `../probe.html`, `../probe-worker.js` | On the phone (LabRunner.swift): what the web engine offers |
+| `../box-term.html` | On the phone, lab stage 5 (request file containing `term`): a bare full-screen terminal into the box with Claude Code started in it, a lasting disk, and buttons for the keys a phone lacks, paste, and opening the sign-in link. On the desk: `PAGE=box-term.html STEPS='text to wait for>>>keys to type|||…' SHOT=file.png` |
 | `iphone15promax-ios26.7.3.jsonl`, `iphone15promax-ios27.2.1.jsonl` | The phone probe's raw findings, before and after the system update |
 
 ## Numbers (2026-12-07, this laptop unless said)

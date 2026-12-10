@@ -1,3 +1,3 @@
 # Changing the line below and pushing it to session/89-iphone-app asks GitHub to build the iPhone app,
 # sign it and upload it to TestFlight (see .github/workflows/ios-testflight.yml). Nothing reads its value.
-request: 16 (2026-12-08, hidden test: the Linux box and Claude Code inside the app, iOS 27)
+request: 17 (2026-12-10, test terminal into the box: sign in to Claude Code on the phone)

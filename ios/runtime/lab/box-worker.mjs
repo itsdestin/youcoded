@@ -16,6 +16,8 @@ const port = q.get('relay'); const token = q.get('token');
 const t0 = performance.now();
 const secs = (t) => Math.round((performance.now() - t) / 100) / 10;
 let relayErrors = 0;
+// The first few reasons a connection ended badly, with where it was going: build 16 counted three and could not say why.
+const relayWhy = [];
 
 const relay = {
   connect(addr, ev) {
@@ -23,7 +25,7 @@ const relay = {
     ws.binaryType = 'arraybuffer';
     let open = false, closed = false, paused = false;
     const early = []; const held = [];
-    const close = (err) => { if (closed) return; closed = true; if (err) relayErrors++; ev.onClose(err); };
+    const close = (err) => { if (closed) return; closed = true; if (err) { relayErrors++; if (relayWhy.length < 5) relayWhy.push(`${addr.host}:${addr.port} ${err.message}`); } ev.onClose(err); };
     // "ack" tells the app one piece reached the box, so it reads the next from the internet (LabRelay.swift: WHY "ack").
     const deliver = (d) => { ev.onData(d); if (ws.readyState === 1) ws.send('ack'); };
     ws.onopen = () => ws.send(`open ${token} ${addr.host} ${addr.port}`);
@@ -75,6 +77,8 @@ try {
   }
   const vm = await createKernel({ kernel, distro: new URL('distro/alpine', self.location.href).href, net: relay, disks, memoryMiB: Number(q.get('mem') || 1280) });
   say({ kernelCreatedS: secs(t0) });
+  if (q.get('term')) { await terminal(vm); }
+  else {
   const run = async (label, cmd) => {
     const t = performance.now();
     try {
@@ -93,5 +97,33 @@ try {
   await run('claude -p hi again', 'claude -p hi < /dev/null');
   await run('memory at end', memory);
   await run('disk', 'df -h / /data 2>&1 | tail -n 2; sync');
+  }
 } catch (e) { say({ threw: String(e && e.stack || e).slice(0, 600) }); }
-say({ totalS: secs(t0), done: true });
+say({ totalS: secs(t0), relayErrors, relayWhy, done: true });
+
+/** Stage 5 (`term=1`, box-term.html): a login shell in the box on a terminal the page draws. The page sends what is
+ *  typed ({in}) and the terminal's size ({size}); this sends what the box prints ({out}). Returns when the shell ends.
+ *  `run=` is typed for the person once the shell is up (the test starts Claude Code so nobody has to type it). */
+async function terminal(vm) {
+  const size = { cols: Number(q.get('cols') || 80), rows: Number(q.get('rows') || 24) };
+  const sh = await vm.spawn(undefined, [], { ...size, term: 'xterm-256color', env: { COLORTERM: 'truecolor', LANG: 'C.UTF-8' } });
+  say({ shellStartedS: secs(t0) });
+  self.onmessage = (e) => {
+    const m = e.data || {};
+    if (typeof m.in === 'string') sh.write(m.in).catch(() => { /* benign: the shell has ended; `ended` below reports it */ });
+    else if (m.size) sh.resize(m.size[0], m.size[1]);
+    else if (m.stats) vm.exec('sh', ['-c', "free -m | awk 'NR==2{print $3\" used, \"$5\" shared, \"$6\" cache, \"$7\" available\"}'; df -h /data 2>/dev/null | tail -n 1"], { timeout: 20000 })
+      .then((r) => say({ stats: (r.stdout || '').trim(), relayErrors, relayWhy }), (e2) => say({ statsFailed: String(e2 && e2.message || e2) }));
+  };
+  if (q.get('run')) await sh.write(q.get('run') + '\n');
+  const reader = sh.output.getReader();
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    if (value && value.length) self.postMessage({ out: value });
+  }
+  const how = await sh.ended.catch((e) => ({ failed: String(e && e.message || e) }));
+  say({ shellEnded: how });
+  // Everything written so far reaches the disk before the page goes away.
+  await vm.exec('sync', [], { timeout: 20000 }).catch(() => { /* benign: the box is already going down */ });
+}

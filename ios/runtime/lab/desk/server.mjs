@@ -10,8 +10,9 @@ const require = createRequire(path.join(here, '../../../../desktop/'));
 const { WebSocketServer } = require('ws'); const { chromium } = require('playwright-core');
 const [uk, distro, query = ''] = process.argv.slice(2);
 const TOKEN = 'desk'; const WINDOW = 16;
-const files = (u) => (u === '/box.html' || u === '/box-worker.mjs') ? path.join(here, '..', u.slice(1)) : u.startsWith('/uk/') ? path.join(uk, u.slice(4)) : u === '/distro/alpine' ? distro : null;
-const types = { '.html': 'text/html', '.mjs': 'text/javascript', '.wasm': 'application/wasm' };
+const XTERM = { '/xterm/xterm.js': '@xterm/xterm/lib/xterm.js', '/xterm/xterm.css': '@xterm/xterm/css/xterm.css', '/xterm/addon-fit.js': '@xterm/addon-fit/lib/addon-fit.js' };
+const files = (u) => (u === '/box.html' || u === '/box-term.html' || u === '/box-worker.mjs') ? path.join(here, '..', u.slice(1)) : XTERM[u] ? path.join(here, '../../../../desktop/node_modules', XTERM[u]) : u.startsWith('/uk/') ? path.join(uk, u.slice(4)) : u === '/distro/alpine' ? distro : null;
+const types = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
 const iso = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' };
 const srv = http.createServer(async (q, r) => {
   const u = new URL(q.url, 'http://x');
@@ -49,7 +50,25 @@ const p = await b.newPage(); let done; const fin = new Promise((r) => (done = r)
 p.on('console', (m) => { const t = m.text(); if (t.startsWith('LAB ')) { console.log(t.slice(4, 900)); if (t.includes('"done":true')) done(); } else console.log('[console]', t.slice(0, 240)); });
 p.on('pageerror', (e) => console.log('[pageerror]', String(e).slice(0, 300)));
 p.on('crash', () => { console.log('PAGE CRASHED'); done(); });
-await p.goto(`http://127.0.0.1:${port}/box.html?relay=${port}&token=${TOKEN}&${query}`);
+// PAGE=box-term.html is the terminal screen (stage 5), at a phone's size. It has no end of its own, so the desk run
+// waits for TYPE_AFTER (text on the terminal), types TYPE, waits WAIT_S, prints the terminal and saves SHOT.
+const termMode = process.env.PAGE === 'box-term.html';
+if (termMode) await p.setViewportSize({ width: 430, height: 800 });
+await p.goto(`http://127.0.0.1:${port}/${process.env.PAGE || 'box.html'}?relay=${port}&token=${TOKEN}&${query}`);
+if (termMode) {
+  const screen = () => p.evaluate(() => { let s = ''; const b = term.buffer.active; for (let i = 0; i < b.length; i++) s += b.getLine(i).translateToString(true) + '\n'; return s.replace(/\n+$/, ''); });
+  const until = async (text, ms) => { const end = Date.now() + ms; while (Date.now() < end) { if ((await screen()).includes(text)) return true; await new Promise((r) => setTimeout(r, 1000)); } return false; };
+  for (const step of (process.env.STEPS || '').split('|||').filter(Boolean)) {
+    const [wait, type] = step.split('>>>');
+    console.log(`[step] wait for "${wait}": ${await until(wait, 240000)}`);
+    if (type) { await p.evaluate((t) => w.postMessage({ in: t }), type.replace(/\\r/g, '\r')); }
+  }
+  await new Promise((r) => setTimeout(r, Number(process.env.WAIT_S || 5) * 1000));
+  console.log('--- terminal\n' + await screen() + '\n--- link bar: ' + await p.evaluate(() => document.getElementById('linkText').textContent));
+  if (process.env.SHOT) await p.screenshot({ path: process.env.SHOT });
+  if (process.env.RAW) (await import('node:fs')).writeFileSync(process.env.RAW, await p.evaluate(() => rawTail));
+  done();
+}
 await Promise.race([fin, new Promise((r) => setTimeout(r, 1200000))]);
 // RUNS=2 loads the page a second time in the same browser: what a second start of the app finds on the box's disk.
 for (let i = 1; i < Number(process.env.RUNS || 1); i++) { console.log('--- again'); const again = new Promise((r) => (done = r)); await p.reload(); await Promise.race([again, new Promise((r) => setTimeout(r, 1200000))]); }

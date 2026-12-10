@@ -19,6 +19,13 @@ final class LabRunner: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
     /// (runtime/lab/box.html). Asked for on its own, by the word "box" in the request file, because stages 1-3 fill
     /// memory until iOS ends the page and need not be repeated every time. "mem=<MB>" in the file sets the box's memory.
     private static let boxStage = 4
+    /// Stage 5 (2026-12-10): a bare terminal into that box, filling the screen, with Claude Code started in it
+    /// (runtime/lab/box-term.html), so Destin can sign in on his own phone and get a first real answer. Asked for by
+    /// the word "term". A measuring tool, not a design: nothing in the app leads to it.
+    /// WHY its request file is kept: signing in means leaving for the browser, and iOS may end the app meanwhile;
+    /// the terminal must come back at the next launch. It is taken away over USB when the test is over.
+    private static let termStage = 5
+    private var termOnly = false
     private var boxOnly = false
     private var boxQuery = ""
     private var relay: LabRelay?
@@ -38,8 +45,9 @@ final class LabRunner: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
         guard webView == nil, FileManager.default.fileExists(atPath: request.path) else { return }
         try? FileManager.default.removeItem(at: output)
         let asked = (try? String(contentsOf: request, encoding: .utf8)) ?? ""
-        boxOnly = asked.contains("box")
-        stage = boxOnly ? Self.boxStage : 0
+        termOnly = asked.contains("term")
+        boxOnly = termOnly || asked.contains("box")
+        stage = termOnly ? Self.termStage : boxOnly ? Self.boxStage : 0
         let memory = asked.split(whereSeparator: { $0 == " " || $0 == "\n" }).first(where: { $0.hasPrefix("mem=") }).map { String($0) } ?? "mem=1280"
         // WHY kept awake: the box stage takes minutes (it downloads Claude Code), and a phone that locks itself
         // pauses the page. Put back when the run ends.
@@ -55,7 +63,20 @@ final class LabRunner: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
         view.alpha = 0.01
         view.isUserInteractionEnabled = false
         view.navigationDelegate = self
-        host.insertSubview(view, at: 0)
+        if termOnly {
+            // The one stage a person looks at: over the whole app, taking touches and the keyboard.
+            view.frame = host.bounds
+            view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.alpha = 1
+            view.isOpaque = true
+            view.backgroundColor = .black
+            view.scrollView.isScrollEnabled = false
+            view.scrollView.contentInsetAdjustmentBehavior = .never
+            view.isUserInteractionEnabled = true
+            host.addSubview(view)
+        } else {
+            host.insertSubview(view, at: 0)
+        }
         webView = view
         guard boxOnly else { load(); return }
         let relay = LabRelay()
@@ -71,12 +92,14 @@ final class LabRunner: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
     }
 
     private func load() {
-        let page = stage == Self.boxStage ? "box.html?\(boxQuery)" : "probe.html?stage=\(stage)"
+        let page = stage == Self.termStage ? "box-term.html?\(boxQuery)" : stage == Self.boxStage ? "box.html?\(boxQuery)" : "probe.html?stage=\(stage)"
         guard let webView, let url = URL(string: "\(Self.scheme)://lab/\(page)") else { return }
         write(["stage": stage, "loading": true])
         webView.load(URLRequest(url: url))
         // A stage that neither finishes nor is ended by iOS must not hold up the ones after it.
         watchdog?.invalidate()
+        // The terminal ends when its Close button is pressed, however long that takes.
+        guard !termOnly else { return }
         watchdog = Timer.scheduledTimer(withTimeInterval: stage == Self.boxStage ? 1500 : 300, repeats: false) { [weak self] _ in
             guard let self else { return }
             self.write(["stage": self.stage, "timedOut": true])
@@ -102,7 +125,7 @@ final class LabRunner: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
 
     private func end() {
         write(["labFinished": ISO8601DateFormatter().string(from: Date())])
-        try? FileManager.default.removeItem(at: request)
+        if !termOnly { try? FileManager.default.removeItem(at: request) }
         webView?.removeFromSuperview()
         webView = nil
         liveTasks.removeAll()
@@ -128,6 +151,19 @@ final class LabRunner: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let line = message.body as? String else { return }
+        // The terminal's two requests of the phone. Neither is written to the log: the address is a one-time sign-in
+        // link and the clipboard is the person's own.
+        if line.contains("\"host\":"), let object = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any],
+           let ask = object["host"] as? String {
+            if ask == "open", let text = object["url"] as? String, let url = URL(string: text), url.scheme == "https" {
+                UIApplication.shared.open(url)
+            } else if ask == "paste", let text = UIPasteboard.general.string,
+                      let json = try? JSONSerialization.data(withJSONObject: [text]), let list = String(data: json, encoding: .utf8) {
+                // Handed over as a JSON list so that no character of the text can be read as code.
+                webView?.evaluateJavaScript("window.labPaste((\(list))[0])", completionHandler: nil)
+            }
+            return
+        }
         append(Data(line.utf8))
         if line.contains("\"done\":true") { next() }
     }
@@ -147,7 +183,7 @@ final class LabRunner: NSObject, WKScriptMessageHandler, WKNavigationDelegate, W
     // MARK: Serving the lab's files
 
     private static let types = ["html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8",
-                                "mjs": "text/javascript; charset=utf-8", "wasm": "application/wasm", "json": "application/json"]
+                                "mjs": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8", "wasm": "application/wasm", "json": "application/json"]
     private static let isolation = [
         "Cache-Control": "no-store",
         "Cross-Origin-Opener-Policy": "same-origin",

@@ -64,7 +64,10 @@ cp "$HERE/runtime/lab/probe.html" "$HERE/runtime/lab/probe-worker.js" "$BUILD/Re
 # which is not in the npm package and is downloaded by checksum like Node (runtime/pins.env).
 # WHY only these files: the page needs the web build and the kernel; the rest of the package is its Node and graphics halves.
 # NOTE the kernel is GPL-2.0 (Linux): fine for a test build on Destin's phone, a decision to make before any release.
-cp "$HERE/runtime/lab/box.html" "$HERE/runtime/lab/box-worker.mjs" "$BUILD/Resources/web/lab/"
+cp "$HERE/runtime/lab/box.html" "$HERE/runtime/lab/box-term.html" "$HERE/runtime/lab/box-worker.mjs" "$BUILD/Resources/web/lab/"
+# The test terminal (box-term.html) draws with the same terminal component the app's page already ships.
+mkdir -p "$BUILD/Resources/web/lab/xterm"
+cp "$DESKTOP/node_modules/@xterm/xterm/lib/xterm.js" "$DESKTOP/node_modules/@xterm/xterm/css/xterm.css" "$DESKTOP/node_modules/@xterm/addon-fit/lib/addon-fit.js" "$BUILD/Resources/web/lab/xterm/"
 UNKERNEL="$HERE/runtime/node_modules/unkernel"
 [ -f "$UNKERNEL/dist/unkernel.wasm" ] || (cd "$HERE/runtime" && npm ci --ignore-scripts --no-audit --no-fund)
 mkdir -p "$BUILD/Resources/web/lab/uk/_chunks" "$BUILD/Resources/web/lab/distro"
