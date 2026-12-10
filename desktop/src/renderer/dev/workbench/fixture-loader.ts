@@ -311,6 +311,11 @@ export function loadFixture(
         const session = state.get(sessionId);
         const tool = session?.toolCalls.get(parsed.tool_use_id);
         if (tool) blocks.push({ kind: 'tool', tool });
+      } else if (parsed.type === 'peer_delivery') {
+        // What became of a message to another session, as Claude Code's hidden delivery notice reports it (shared/peer-delivery.ts).
+        const action: ChatAction = { type: 'PEER_DELIVERY', sessionId, msgId: parsed.msgId, state: parsed.state };
+        state = chatReducer(state, action);
+        actions.push(action);
       } else if (parsed.type === 'workflow_progress') {
         // A running workflow's progress, as the computer publishes it (session:live `workflow`, main/workflow-watcher.ts).
         // `ago` times (seconds before now) keep a running helper's clock ticking from a believable start.
