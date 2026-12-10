@@ -830,12 +830,13 @@ export class MeshService {
     // applies it when it is back, with the same rule. Nothing to remember between looks: a mark that matches nothing running does nothing.
     const opens = Object.entries(dec.control.flags).filter(([n, on]) => on && n.startsWith(CLOSED_PREFIX)).map(([n]) => n.slice(CLOSED_PREFIX.length));
     if (opens.length > 0) {
+      this.o.log('close-mark-seen', { chat: chat.slice(-8), opens: opens.length });
       await meshHost()?.closeChat?.(chat, opens);
       meshWatcher()?.closeChat?.(chat, opens);
     }
   }
   /** The person CLOSED this chat here (the chat's own close button, or the tab of a chat another device runs): `open` is the open they closed. Every device then ends that open. A deliberate close only; quitting, sleeping, a crash or a move never call this. */
-  async userClosedChat(chat: string, open: string): Promise<void> { await this.flagChat(chat, `${CLOSED_PREFIX}${open}`, true); }
+  async userClosedChat(chat: string, open: string): Promise<void> { await this.flagChat(chat, `${CLOSED_PREFIX}${open}`, true); this.o.log('close-mark-written', { chat: chat.slice(-8), open: open.slice(0, 8) }); }
   /** "Continue in a new chat" (owner deck 17, R-1): for a chat that refuses new lines because newer lines of its own are missing. Starts a NEW chat holding every line this device still has; the old chat stays listed, frozen
    *  and readable (see `continuedChats()`); lines that arrive later still land in the old chat. Refuses by name when the chat is not in that state. Safe to ask again. */
   async continueInNewChat(chat: string): Promise<NewChatResult> {

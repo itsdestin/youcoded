@@ -2526,6 +2526,7 @@ export function registerIpcHandlers(
     runtime: () => runtime,
     destroySession,
     instanceOf,
+    info: (line) => log('INFO', 'Mesh', line),
     forgetWelcomeBack: (instance) => welcomeBackStore?.forgetInstance(instance),
     broadcast: (channel, payload) => { remoteServer?.broadcast({ type: channel, payload }); broadcastToAllWindows(channel, payload); },
   }));
@@ -2549,7 +2550,10 @@ export function registerIpcHandlers(
       log: (line) => log('WARN', 'Mesh', line),
       // A chat that moved to another device while this window watched it: show it again where it runs now (mesh-remote-chats.ts repoint).
       // WHY absence means deleted: the Resume list leaves deleted chats out (chat-facts.ts), so a watched chat missing from a list that exists was deleted; `complete` is the chat's own flag. No list (mesh off, one device) = not known.
-      chatEnded: async (sessionId) => { const facts = await activeMeshUi()?.chatFacts(); if (!facts) return null; const f = facts.find((c) => c.sessionId === sessionId || c.placedAs === sessionId); return !f ? 'deleted' : f.flags?.complete ? 'complete' : null; },
+      // WHY by the chat the VERSION belongs to (not the tab's session id, which is the running device's own and differs from the chat's id for a Claude Code chat): an unknown chat is "not known", never "deleted".
+      chatEnded: async (_sessionId, version) => { const ui = activeMeshUi(); const chat = ui?.chatOfVersion(version); if (!ui || !chat) return null; const facts = await ui.chatFacts(); if (!facts) return null; const f = facts.find((c) => c.chatId === chat); return !f ? 'deleted' : f.flags?.complete ? 'complete' : null; },
+      chatOfVersion: (version) => activeMeshUi()?.chatOfVersion(version) ?? null,
+      info: (line) => log('INFO', 'Mesh', line),
       reopen: async (version, windowId) => { const ui = activeMeshUi(); if (!ui) return { ok: false, reason: 'not-available' }; const r = await ui.reopenVersion(version, windowId); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
     });
     bindRemoteChats(remote);

@@ -53,6 +53,7 @@ import { watchedCall, watchFailureText } from './watched';
 import { meshHost, notifyHostMeta } from '../mesh/watch/app-bridge';
 import { activeMeshUi } from '../mesh/active';
 import { reportFailure } from '../report-failure';
+import { log } from '../logger';
 import { answerAfterStoppedRefusal } from '../claude-stopped-refusal';
 
 /** What registerIpcHandlers hands over: the shared maps and objects, and the few bodies that lean on
@@ -174,6 +175,8 @@ async function closeSession(sessionId: string, userClose: boolean): Promise<bool
   const instance = !ui ? null : watched ? w!.instanceOf(sessionId) : meshHost()?.instanceOf?.(sessionId) ?? null;
   let closed: boolean;
   if (watched) { w!.close(sessionId); closed = true; } else closed = await ops().destroySession(sessionId);
+  // WHY a line for every decision (a close that never reached the other device left no trace): ids are cut short, no chat text.
+  log('INFO', 'Mesh', `close requested: travels=${userClose && !!ui}, chat known=${!!chat}, open known=${!!instance}, closed here=${closed}`);
   if (closed && ui && chat && instance) await ui.userClosedChat(chat, instance).catch((cause) => reportFailure({ what: 'tell the other devices this chat was closed', cause, where: 'mesh.chat-closed' }));
   return closed;
 }

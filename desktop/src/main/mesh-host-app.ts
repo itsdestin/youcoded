@@ -27,6 +27,8 @@ export interface MeshHostAppDeps {
   destroySession?(sessionId: string): Promise<boolean>;
   /** Which open of a live session this is (a token minted when it started), or null. */
   instanceOf?(sessionId: string): string | null;
+  /** A line for the app log at INFO (ids and words only). */
+  info?(line: string): void;
   /** Drop one open (by its token) from the Welcome back offer, the screen that lists chats to reopen after a restart. */
   forgetWelcomeBack?(instance: string): void;
   broadcast(channel: string, payload: unknown): void;
@@ -66,7 +68,8 @@ export function makeMeshHostApp(d: MeshHostAppDeps): MeshHostApp {
     async closeChat(chatId, instances) {
       const live = this.sessionIdForChat(chatId);
       const liveOpen = live ? d.instanceOf?.(live) ?? null : null;
-      if (live && liveOpen && instances.includes(liveOpen)) await d.destroySession?.(live);
+      if (live && liveOpen && instances.includes(liveOpen)) { d.info?.(`close: ending the session here (open ${liveOpen.slice(0, 8)} was closed on another device)`); await d.destroySession?.(live); }
+      else d.info?.(live ? 'close: left the session running (it is a different open than the one closed)' : 'close: no session running here');
       for (const i of instances) d.forgetWelcomeBack?.(i);
     },
     // Destin, watching deck W-13, 2026-12-07: full parity. A message from another device may name files only in the upload folder or this chat's own project (symlinks resolved by the host port).

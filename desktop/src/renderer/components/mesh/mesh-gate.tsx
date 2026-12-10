@@ -23,13 +23,27 @@ const Chip = lazy(() => import('./WatchChat').then((m) => ({ default: m.DeviceCh
 const Strip = lazy(() => import('./WatchChat').then((m) => ({ default: m.WatchStrip })));
 const Offer = lazy(() => import('./DevicesFlow').then((m) => ({ default: m.MeshStaleOffer })));
 
+/** How long after the page loaded a "the Mesh is off" answer may still be wrong, and how soon to ask again. WHY: the Mesh starts a little after the window does, so a window that asked in its first moments could be told "off"
+ *  and then never ask again, leaving the device chip missing for the whole run. A person with the Mesh really off pays one tiny question at each of these moments, and only in the first minute. */
+const RETRY_AT_MS = [4_000, 12_000, 30_000, 60_000];
 function useOn(wanted: boolean): boolean {
   const [on, setOn] = useState(false);
   useEffect(() => {
-    if (!wanted) return;
+    if (!wanted) return undefined;
     let live = true;
-    void meshIsOn().then((v) => { if (live) setOn(v); });
-    return () => { live = false; };
+    const timers: Array<ReturnType<typeof setTimeout>> = [];
+    const ask = (step: number): void => {
+      void meshIsOn().then((v) => {
+        if (!live) return;
+        if (v) { setOn(true); return; }
+        if (step < RETRY_AT_MS.length) {
+          asked = null; // forget the "off" so the next look really asks
+          timers.push(setTimeout(() => ask(step + 1), RETRY_AT_MS[step] - (step > 0 ? RETRY_AT_MS[step - 1] : 0)));
+        }
+      });
+    };
+    ask(0);
+    return () => { live = false; for (const t of timers) clearTimeout(t); };
   }, [wanted]);
   return on;
 }

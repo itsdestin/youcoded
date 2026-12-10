@@ -56,7 +56,11 @@ export interface RemoteChatsDeps {
   /** The chat this version belongs to has moved to another device: show it again, in that window, on the device that runs it now (a fresh watched chat). Absent = the window keeps its "no longer open there" strip. */
   reopen?(version: string, windowId: number): Promise<{ ok: true } | { ok: false; reason: string }>;
   /** Did the person end this chat on some device ('complete': marked complete; 'deleted': deleted)? null = no, or not known. Ended chats close in every window (Destin, questions-4 Q-6). */
-  chatEnded?(sessionId: string): Promise<'complete' | 'deleted' | null>;
+  chatEnded?(sessionId: string, version: string): Promise<'complete' | 'deleted' | null>;
+  /** The chat (`runtime:id`) a watched version belongs to, or null. WHY: a watched tab is filed under the RUNNING device's session id, which is not the chat's own id for a Claude Code chat, so "which tab shows this chat" has to go through the version. */
+  chatOfVersion?(version: string): string | null;
+  /** A line for the app log at INFO (ids and words only, never chat text): why a close was acted on or ignored. */
+  info?(line: string): void;
   /** Test seam: how often and how long apart a re-point asks (the new device's claim may reach this device a moment after the old one stops). */
   repointTries?: number; repointWaitMs?: number;
   /** After the quick tries: how many slower tries, and how long apart (a test shortens both). */
@@ -306,7 +310,7 @@ export class RemoteChats {
   private async closeIfEnded(e: Entry): Promise<boolean> {
     if (!this.#d.chatEnded || this.#by.get(e.sessionId) !== e) return false;
     let ended: 'complete' | 'deleted' | null;
-    try { ended = await this.#d.chatEnded(e.sessionId); } catch (err) { this.#d.log?.(`watch end check failed (${err instanceof Error ? err.message : 'error'})`); return false; }
+    try { ended = await this.#d.chatEnded(e.sessionId, e.version); } catch (err) { this.#d.log?.(`watch end check failed (${err instanceof Error ? err.message : 'error'})`); return false; }
     if (!ended || this.#by.get(e.sessionId) !== e) return false;
     this.#d.log?.(`watch closed: the chat was ${ended}`);
     this.close(e.sessionId);
@@ -515,8 +519,16 @@ if (r.state === 'sent') {
    */
   closeChat(chatId: string, instances: readonly string[]): void {
     const id = chatId.slice(chatId.indexOf(':') + 1);
-    const shown = this.instanceOf(id);
-    if (shown && instances.includes(shown)) { this.#d.log?.('watch closed: the person closed the chat on another device'); this.close(id); }
+    let tabs = 0;
+    for (const e of [...this.#by.values()]) {
+      // WHY through the version first: the tab's own id is the running device's session id, which for a Claude Code chat is not the chat's id. The id match stays for assistant chats, whose two are the same.
+      if (this.#d.chatOfVersion?.(e.version) !== chatId && e.sessionId !== id) continue;
+      tabs++;
+      const shown = e.latest?.hostInstance ?? null;
+      if (shown && instances.includes(shown)) { this.#d.info?.(`close: closed the tab (the person closed this open on another device; open ${shown.slice(0, 8)})`); this.close(e.sessionId); }
+      else this.#d.info?.(`close: left the tab open (${shown ? 'it shows a different open than the one closed' : 'its open is not known'})`);
+    }
+    if (tabs === 0) this.#d.info?.('close: no tab for this chat here');
   }
   closeAll(): void { for (const id of [...this.#by.keys()]) this.close(id); }
 
