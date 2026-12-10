@@ -52,6 +52,9 @@ const WIZARD_ESCAPE = 'the add-a-backup wizard returns to Backup & sync';
 
 export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings', 'drawer'),
+  // Phone places design round (2026-12-10): Settings' head after the ☰ menu page's, before and after, on a phone.
+  { ...settings('settings#phone', 'drawer', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
+  { ...settings('settings#place-e', 'drawer', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', placeNav: 'e' } },
   // Waiting-notice T5: "Build new theme with Claude" with no chat open opens the new-chat window (folder, model) with the theme builder waiting.
   { ...settings('settings/theme-new-chat', 'dialog'), newIn: 'after' as const },
   settings('settings/account', 'dialog'),

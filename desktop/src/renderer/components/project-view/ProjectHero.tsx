@@ -12,7 +12,7 @@
 // The project name is a clickable switcher trigger (opens <ProjectSwitcher>,
 // Task 2.3) and MUST NOT truncate — it wraps. The ONE accent use in this card is
 // the New conversation primary button.
-import { usePlaceNav } from '../header/phone-place-nav';
+import { usePlaceNav, PLACE_FOOT_MAIN_ID } from '../header/phone-place-nav';
 import { announceFailed } from '../../utils/announce';
 import React, { useEffect, useState } from 'react';
 import type { CentralIndexProject } from '../../../shared/artifacts/types';
@@ -249,6 +249,9 @@ export function ProjectHero({
   // every action visible — collapsing there would cost a click for no gain.
   const narrow = useNarrowViewport();
   const placeNav = usePlaceNav();
+  // The foot's slot exists once ScreenBand has drawn the foot; read it after the first paint.
+  const [footSlot, setFootSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => { setFootSlot(placeNav === 'today' ? null : document.getElementById(PLACE_FOOT_MAIN_ID)); }, [placeNav]);
   const menu = useAnchoredMenu<HTMLButtonElement>(MENU_WIDTH, 'right');
   // The sync pill's own popover. Left-aligned (the pill sits at the LEFT of the
   // actions row, unlike the cog) and wider than the cog menu because it carries
@@ -633,17 +636,10 @@ export function ProjectHero({
             repo-slug link in the path/repo row above, at every width.
             The ONE accent use in this hero. `sm:ml-auto` keeps it hard right
             even when the actions cluster above is absent. */}
-        {/* WHY portalled in design d: the card is a containing block for fixed children, so a fixed button stayed
-            inside the card instead of resting above the screen's bottom bar. */}
-        {placeNav === 'd' ? createPortal(<Button
-          size="lg"
-          // Phone places design d: the place's main button floats just above the bottom bar, in thumb reach
-          // (globals.css → "Phone places" leaves room for both).
-          className="phone-place-primary fixed inset-x-4 z-[41] bottom-[calc(3.75rem+env(safe-area-inset-bottom))]"
-          onClick={() => onNewConversation(project.path)}
-        >
-          New conversation
-        </Button>, document.body) : (<Button
+        {/* Phone places design round: on a phone the place's main button sits in the foot, at the menu's New session size
+            (PhonePlaceFoot's slot), the way the menu keeps New session at its foot. */}
+        {footSlot ? createPortal(<Button variant="primary" size="md" className="w-full h-9 text-sm" onClick={() => onNewConversation(project.path)}>New conversation</Button>, footSlot) : (
+        <Button
           size="lg"
           className="w-full sm:w-auto sm:shrink-0 sm:ml-auto"
           onClick={() => onNewConversation(project.path)}

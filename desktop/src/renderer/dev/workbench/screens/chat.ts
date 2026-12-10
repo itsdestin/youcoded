@@ -319,11 +319,10 @@ export const CHAT: readonly ScreenEntry[] = [
   // Opened (it starts folded) so its rows compare with round 1's always-open card.
   { ...chat('chat/games#requests', 'pane', 'games'), params: { signedIn: '1', friends: 'requests', friendsOpen: '1' } },
   { ...chat('chat/games#phone', 'pane', 'games', 'narrow'), viewport: { width: 390, height: 844 }, params: { signedIn: '1', friends: 'many' } },
-  // Phone places design round (2026-12-10): Games as a full screen on a phone, in each candidate design (placeNav).
-  { ...chat('chat/games#place-a', 'pane', 'games', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', placeNav: 'a' } },
-  { ...chat('chat/games#place-b', 'pane', 'games', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', placeNav: 'b' } },
-  { ...chat('chat/games#place-c', 'pane', 'games', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', placeNav: 'c' } },
-  { ...chat('chat/games#place-d', 'pane', 'games', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', placeNav: 'd' } , sameAs: { name: 'chat/games#place-b', why: 'Design d differs from b only on Projects (its New conversation button moves to the bottom).' } },
+  // Phone places design round (2026-12-10): Games as a full screen on a phone, in each candidate design (styled after the ☰ menu page) (placeNav).
+  { ...chat('chat/games#place-e', 'pane', 'games', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', placeNav: 'e' } },
+  { ...chat('chat/games#place-f', 'pane', 'games', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', placeNav: 'f' } },
+  { ...chat('chat/games#place-g', 'pane', 'games', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', placeNav: 'g' } },
   { ...chat('chat/games#signed-out-phone', 'pane', 'games', 'narrow'), viewport: { width: 390, height: 844 } },
   { ...chat('chat/games#small', 'pane', 'games'), viewport: { width: 640, height: 480 }, params: { signedIn: '1', friends: 'many' } },
   { ...chat('chat/games/chess/lobby#friends', 'pane', 'games'), params: { signedIn: '1', autoplay: '0', friends: 'many' } },

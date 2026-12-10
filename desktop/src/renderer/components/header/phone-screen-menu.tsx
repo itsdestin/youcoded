@@ -191,7 +191,9 @@ export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { 
   );
 }
 
-export interface PlaceTile { key: string; label: string; icon: React.ReactNode; dot?: string | null; onOpen: () => void }
+/** active: the place on screen behind the tiles (the phone places' foot reuses this row); lit, as the header's place
+ *  buttons are lit for the screen you are in. */
+export interface PlaceTile { key: string; label: string; icon: React.ReactNode; dot?: string | null; active?: boolean; onOpen: () => void }
 
 /** D-2 (Destin: "settings appear as a normal icon next to projects/pages/etc. and keep pinnable
  *  pages in the list as their own icons"): one row of boxed tiles at the foot of the menu —
@@ -207,7 +209,14 @@ export function ScreenMenuPlaces({ tiles }: { tiles: PlaceTile[] }) {
   // WHY exactly the round-6 tiles again (Destin, 2026-12-07: "i didnt ask you to change these buttons"):
   // the shared-width dock and the Settings box that the deck options tried are gone.
   const lastDot = !!tiles[tiles.length - 1]?.dot;
-  useEffect(() => { if (lastDot && row.current) row.current.scrollLeft = row.current.scrollWidth; }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // Under a place (the phone places' foot reuses this row) the lit tile of the place on screen comes into view first:
+  // with the warning rule alone the row opened at its end and the place you are in was scrolled out of sight.
+  const activeIdx = tiles.findIndex((t) => t.active);
+  useEffect(() => {
+    const el = row.current; if (!el) return;
+    if (activeIdx >= 0) { const tile = el.children[activeIdx] as HTMLElement | undefined; if (tile) el.scrollLeft = Math.max(0, tile.offsetLeft - el.offsetLeft - 16); }
+    else if (lastDot) el.scrollLeft = el.scrollWidth;
+  }, [activeIdx]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     // D-2 round 5: the tapered line sits here, above the tiles, 8px either side.
     <div className="shrink-0 pt-2 pb-3 flex flex-col gap-2" style={{ order: 1 }}>
@@ -218,6 +227,7 @@ export function ScreenMenuPlaces({ tiles }: { tiles: PlaceTile[] }) {
             key={t.key}
             type="button"
             onClick={() => leaveMenuTo(t.onOpen, backReturn)}
+            aria-current={t.active ? 'page' : undefined}
             // WHY a quarter of the row (Destin, 2026-12-09: "should be sized so 4 of them always fit perfectly to the devices
             // screen width side-by-side"): a fixed 72px tile left a different gap or a half tile at every phone width. Each
             // tile is now a quarter of the row less its share of the three 8px gaps (gap-2); more than four still scroll,
@@ -225,7 +235,7 @@ export function ScreenMenuPlaces({ tiles }: { tiles: PlaceTile[] }) {
             style={{ width: 'calc((100% - 1.5rem) / 4)' }}
             // CARD_LEVEL_1: the app's first-level card (D-2 round 5: "match our usual card styling").
             // justify-start: the icon keeps its place whether the name takes one line or two.
-            className={`${CARD_LEVEL_1} coarse-roomy relative shrink-0 snap-start flex flex-col items-center justify-start gap-1 px-1 py-2.5 text-fg-2 hover:text-fg hover:bg-inset transition-colors`}
+            className={`${CARD_LEVEL_1} coarse-roomy relative shrink-0 snap-start flex flex-col items-center justify-start gap-1 px-1 py-2.5 ${t.active ? 'text-accent ring-1 ring-accent' : 'text-fg-2 hover:text-fg'} hover:bg-inset transition-colors`}
           >
             {/* The warning dot sits on the icon itself (D-2: "the red status dot should be on the gear icon itself"). */}
             <span className="relative shrink-0 [&_svg]:w-5 [&_svg]:h-5">

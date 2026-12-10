@@ -9,11 +9,10 @@ const PHONE = { width: 390, height: 844 };
 
 export const PAGES: readonly ScreenEntry[] = [
   pg('pages', 'view'),
-  // Phone places design round (2026-12-10): the four candidate ways around Pages on a phone (placeNav, workbench-mode.ts).
-  { ...pg('pages#place-a', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', placeNav: 'a' } },
-  { ...pg('pages#place-b', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', placeNav: 'b' } },
-  { ...pg('pages#place-c', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', placeNav: 'c' } },
-  { ...pg('pages#place-d', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', placeNav: 'd' } , sameAs: { name: 'pages#place-b', why: 'Design d differs from b only on Projects (its New conversation button moves to the bottom).' } },
+  // Phone places design round (2026-12-10): the candidate ways around Pages on a phone (placeNav, workbench-mode.ts).
+  { ...pg('pages#place-e', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', placeNav: 'e' } },
+  { ...pg('pages#place-f', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', placeNav: 'f' } },
+  { ...pg('pages#place-g', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', placeNav: 'g' } },
   // The list couldn't be read: the full-screen error (gt-r1#B-3).
   { ...pg('pages/library#load-failed', 'view', 'error-state'), params: { fail: 'pages.list' } },
   { ...pg('pages#empty', 'view', 'empty-state'), scenario: 'empty' },

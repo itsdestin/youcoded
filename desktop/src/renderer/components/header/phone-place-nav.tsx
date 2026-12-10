@@ -1,14 +1,16 @@
-// Phone places design round (2026-12-10, youcoded-dev docs/active/design/2026-12-10-phone-places): the candidate ways
-// to get around Projects, Pages, pinned pages and Games on a phone. Practice app only until Destin picks one
+// Phone places design round (2026-12-10, youcoded-dev docs/active/design/2026-12-10-phone-places): Projects, Pages,
+// pinned pages and Games on a phone, styled after the ☰ menu page (Destin, 2026-12-10: "styled after the youcoded/session
+// menu page with similar buttons and top header spacing/margins/font size/etc."). Practice app only until he picks one
 // (workbenchPlaceNav: every real build reads 'today', so nothing here draws outside the workbench yet).
 //
-// Reused, not new: the top is Settings' phone header (DialogBackButton page + the title, Destin 2026-12-10: "the back
-// arrow at the top + back-swipe gesture is fine as-is"); ‹ is a Back press (useDismissTop), so it does exactly what the
-// phone's back-swipe does. The bottom bar's places and order are the menu's tiles (ScreenMenuFooter).
-import React from 'react';
+// Reused, not new: the head is the menu's (`dialog-header`, min-h-12 px-3 py-2, the shared ✕ or Settings' ‹); the foot
+// is the menu's (its full-width 36px buttons, then ScreenMenuPlaces, the same tile row, with the place you are in lit).
+// ‹ is a Back press (useDismissTop), exactly what the phone's back-swipe does.
+import React, { useEffect, useRef } from 'react';
 import { usePhoneLayout } from '../../hooks/use-phone-layout';
 import { useDismissTop } from '../../hooks/use-esc-close';
 import { DialogBackButton } from '../ui/Dialog';
+import { CloseButton } from '../ui/CloseButton';
 import { workbenchPlaceNav, type PlaceNav } from '../../workbench-mode';
 import { useArtifactDispatch, useArtifactSelector } from '../../state/ArtifactContext';
 import { useGameDispatch, useGameState } from '../../state/game-context';
@@ -16,7 +18,8 @@ import { usePages } from '../pages/use-pages';
 import { PageGlyph, PagesIcon } from '../pages/page-icons';
 import { MAX_PINNED_PAGES } from '../../../shared/pages-types';
 import { ProjectsIcon } from '../screen-icons';
-import { ChatIcon, GamepadIcon } from '../Icons';
+import { GamepadIcon } from '../Icons';
+import { ScreenMenuPlaces, type PlaceTile } from './phone-screen-menu';
 
 /** Which design the phone draws ('today' on a computer, and in every real build for now). */
 export function usePlaceNav(): PlaceNav {
@@ -24,76 +27,74 @@ export function usePlaceNav(): PlaceNav {
   return phone ? workbenchPlaceNav() : 'today';
 }
 
-/** Settings' phone header for a place: ‹ and the title (designs a, b, d), or the title alone (c). */
-export function PhonePlaceTop({ title, icon, back = true, extra, onBack }: { title: React.ReactNode; icon?: React.ReactNode; back?: boolean; extra?: React.ReactNode; onBack?: () => void }) {
+/** The menu's head for a place: the title where the menu has its logo, and the ✕ at right (e, g) — or Settings' ‹
+ *  before the title (f). onBack: a screen with steps of its own (Games: a game, then the list) goes back one step. */
+export function PhonePlaceTop({ title, variant, onClose, onBack, extra }: { title: React.ReactNode; variant: PlaceNav; onClose: () => void; onBack?: () => void; extra?: React.ReactNode }) {
   const dismissTop = useDismissTop();
-  // onBack: a screen with steps of its own (Games: a game, then the list) goes back one step before it leaves.
-  const goBack = onBack ?? dismissTop;
+  const back = variant === 'f' || !!onBack;
   return (
-    <div className="shrink-0 flex items-center justify-between gap-2 px-4 py-3 select-none">
-      <div className={`flex items-center gap-1.5 min-w-0 ${back ? '-ml-2' : ''}`}>
-        {back && <DialogBackButton page onClick={goBack} />}
-        {!back && icon && <span className="shrink-0 text-fg-muted flex">{icon}</span>}
-        <h2 className="text-lg font-semibold text-fg truncate">{title}</h2>
+    <div className="dialog-header flex items-center justify-between gap-2 shrink-0 min-h-12 px-3 py-2 select-none">
+      <div className={`flex items-center gap-1 min-w-0 ${back ? '-ml-1.5' : ''}`}>
+        {back && <DialogBackButton page onClick={onBack ?? dismissTop} />}
+        {/* text-xl: a capitalised title at the menu logo's height (the logo is 24px lowercase, whose small letters
+            stand as tall as 20px capitals). */}
+        <h2 className="text-xl font-semibold text-fg truncate">{title}</h2>
       </div>
-      {extra}
+      <div className="flex items-center gap-1.5 shrink-0">
+        {extra}
+        {variant !== 'f' && <CloseButton onClick={onClose} label="Back to chat" />}
+      </div>
     </div>
   );
 }
 
 const GearIcon = () => (
-  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+  <svg fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
   </svg>
 );
 
-interface Tab { key: string; label: string; icon: React.ReactNode; active: boolean; dot?: boolean; go: () => void }
+/** Where a place's main button goes in the foot (ProjectHero portals New conversation here). */
+export const PLACE_FOOT_MAIN_ID = 'phone-place-foot-main';
 
-/** The bar of places along the bottom (designs b, c, d). One tap moves from any place to any other; the lit tab says
- *  where you are. More than five scroll sideways, snapping to whole tabs, like the menu's tile row. */
-export function PhonePlaceBar({ variant, onOpenSettings, settingsDot, floating = false }: { variant: PlaceNav; onOpenSettings: () => void; settingsDot?: boolean; floating?: boolean }) {
+/** The menu's foot for a place: a slot for the place's main button (the menu's New session size), then the menu's tile
+ *  row with this place lit (e, f; g has no tiles). `floating` pins it to the screen's foot when the host column cannot
+ *  take it as a last child (ScreenBand is at the top of Projects and Pages); it then tells the screen its height. */
+export function PhonePlaceFoot({ variant, onOpenSettings, settingsDot, floating = false }: { variant: PlaceNav; onOpenSettings: () => void; settingsDot?: string | null; floating?: boolean }) {
   const dispatch = useArtifactDispatch();
   const game = useGameState();
   const gameDispatch = useGameDispatch();
   const { pages } = usePages();
   const where = useArtifactSelector((s) => s.projectViewOpen ? 'projects' : s.pageViewOpen ? (s.pageFocus && s.openPageId ? `page:${s.openPageId}` : 'pages') : null);
   const here = game.panelOpen ? 'games' : where;
-  // Leaving games for another place closes the games screen first; leaving a place for games closes the place.
   const closeGames = () => { if (game.panelOpen) gameDispatch({ type: 'TOGGLE_PANEL' }); };
   const leavePlaces = () => { dispatch({ type: 'PROJECT_VIEW_CLOSED' }); dispatch({ type: 'PAGE_VIEW_CLOSED' }); };
-  const tabs: Tab[] = [
-    ...(variant === 'c' ? [{ key: 'chat', label: 'Chat', icon: <ChatIcon className="w-5 h-5" />, active: false, go: () => { closeGames(); leavePlaces(); } }] : []),
-    { key: 'projects', label: 'Projects', icon: <ProjectsIcon className="w-5 h-5" />, active: here === 'projects', go: () => { closeGames(); dispatch({ type: 'PROJECT_VIEW_OPENED' }); } },
-    { key: 'pages', label: 'Pages', icon: <PagesIcon className="w-5 h-5" />, active: here === 'pages', go: () => { closeGames(); dispatch({ type: 'PAGE_VIEW_OPENED' }); } },
-    { key: 'games', label: 'Games', icon: <GamepadIcon className="w-5 h-5" />, active: here === 'games', go: () => { leavePlaces(); if (!game.panelOpen) gameDispatch({ type: 'TOGGLE_PANEL' }); } },
+  const tiles: PlaceTile[] = [
+    { key: 'projects', label: 'Projects', icon: <ProjectsIcon />, active: here === 'projects', onOpen: () => { closeGames(); dispatch({ type: 'PROJECT_VIEW_OPENED' }); } },
+    { key: 'pages', label: 'Pages', icon: <PagesIcon />, active: here === 'pages', onOpen: () => { closeGames(); dispatch({ type: 'PAGE_VIEW_OPENED' }); } },
+    { key: 'games', label: 'Games', icon: <GamepadIcon />, active: here === 'games', onOpen: () => { leavePlaces(); if (!game.panelOpen) gameDispatch({ type: 'TOGGLE_PANEL' }); } },
     ...pages.filter((p) => p.pinned).slice(0, MAX_PINNED_PAGES).map((p) => ({
-      key: `page:${p.id}`, label: p.name, icon: <span className="w-5 h-5 flex items-center justify-center"><PageGlyph icon={p.icon} customIcon={p.customIcon} className="w-5 h-5" /></span>,
-      active: here === `page:${p.id}`, go: () => { closeGames(); dispatch({ type: 'PAGE_OPENED', pageId: p.id, focus: true }); },
+      key: `page:${p.id}`, label: p.name, icon: <PageGlyph icon={p.icon} customIcon={p.customIcon} />,
+      active: here === `page:${p.id}`, onOpen: () => { closeGames(); dispatch({ type: 'PAGE_OPENED', pageId: p.id, focus: true }); },
     })),
-    { key: 'settings', label: 'Settings', icon: <GearIcon />, active: false, dot: settingsDot, go: onOpenSettings },
+    { key: 'settings', label: 'Settings', icon: <GearIcon />, dot: settingsDot ?? null, onOpen: onOpenSettings },
   ];
+  // WHY measured: the foot's height depends on whether the place has a main button, so the screen's room for it is
+  // read from the foot itself (one write per resize, not per frame — performance rule 6).
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = ref.current; if (!floating || !el) return;
+    const root = document.documentElement;
+    const ro = new ResizeObserver(() => root.style.setProperty('--place-foot-h', `${el.offsetHeight}px`));
+    ro.observe(el);
+    return () => { ro.disconnect(); root.style.removeProperty('--place-foot-h'); };
+  }, [floating]);
   return (
-    // floating: pinned to the screen's foot when the host is a column the bar cannot join (ScreenBand sits at the top of
-    // Projects and Pages); globals.css → "Phone places" pads that screen so nothing hides under it.
-    <nav aria-label="Places" className={`phone-place-bar ${floating ? 'phone-place-bar--floating fixed inset-x-0 bottom-0 z-[41]' : ''} shrink-0 border-t border-edge-dim bg-panel pb-[env(safe-area-inset-bottom)]`}>
-      <div className="flex overflow-x-auto snap-x snap-mandatory scrollbar-none px-1">
-        {tabs.map((t) => (
-          <button
-            key={t.key}
-            type="button"
-            onClick={t.go}
-            aria-current={t.active ? 'page' : undefined}
-            // WHY a fifth of the row each: five tabs fit any phone exactly; the sixth onward scroll into view.
-            style={{ flex: '0 0 20%' }}
-            className={`snap-start relative flex flex-col items-center justify-center gap-0.5 py-2 min-w-0 ${t.active ? 'text-accent' : 'text-fg-muted'}`}
-          >
-            {t.icon}
-            {t.dot && <span aria-hidden="true" className="absolute top-1.5 right-[calc(50%-14px)] w-2 h-2 rounded-full bg-red-500" />}
-            <span className={`text-2xs leading-tight max-w-full truncate px-1 ${t.active ? 'font-semibold' : ''}`}>{t.label}</span>
-          </button>
-        ))}
-      </div>
-    </nav>
+    <div ref={ref} className={`phone-place-foot shrink-0 flex flex-col bg-panel pb-[env(safe-area-inset-bottom)] ${floating ? 'phone-place-foot--floating fixed inset-x-0 bottom-0 z-[41]' : ''}`}>
+      {/* Empty unless the place puts its main button here; then the menu's spacing for its foot buttons. */}
+      <div id={PLACE_FOOT_MAIN_ID} className="px-4 pt-2 flex flex-col gap-1.5 empty:hidden" />
+      {variant !== 'g' ? <ScreenMenuPlaces tiles={tiles} /> : <div className="h-3" />}
+    </div>
   );
 }

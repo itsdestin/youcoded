@@ -205,15 +205,15 @@ export function workbenchNetworkOffline(): boolean {
 
 
 
-/** Phone places design round (youcoded-dev docs/active/design/2026-12-10-phone-places): `?placeNav=a|b|c|d` draws one
- *  of the four candidate ways to get around Projects, Pages, pinned pages and Games on a phone. `today` (the default,
- *  and every non-workbench document) is the shipped squeezed band.
- *    a  Settings' top (‹ and the title), no bottom bar
- *    b  a, plus a bar of places along the bottom
- *    c  the bottom bar with the chat as its first tab, a title-only top
- *    d  b, plus the place's main button lifted to the bottom (Projects: New conversation) */
-export type PlaceNav = 'today' | 'a' | 'b' | 'c' | 'd';
-const PLACE_NAVS: ReadonlyArray<PlaceNav> = ['today', 'a', 'b', 'c', 'd'];
+/** Phone places design round (youcoded-dev docs/active/design/2026-12-10-phone-places): `?placeNav=e|f|g` draws one
+ *  of the candidate ways to style Projects, Pages, pinned pages and Games on a phone, all after the ☰ menu page (Destin,
+ *  2026-12-10: "styled after the youcoded/session menu page with similar buttons and top header spacing/margins/font
+ *  size"). `today` (the default, and every non-workbench document) is the shipped squeezed band.
+ *    e  the menu's header (title, ✕ at right), the place's main button at the foot, the menu's tile row under it
+ *    f  e with ‹ before the title instead of the ✕
+ *    g  e without the tile row */
+export type PlaceNav = 'today' | 'e' | 'f' | 'g';
+const PLACE_NAVS: ReadonlyArray<PlaceNav> = ['today', 'e', 'f', 'g'];
 export function workbenchPlaceNav(): PlaceNav {
   if (!isWorkbenchMode()) return 'today';
   const raw = new URLSearchParams(location.search).get('placeNav') ?? 'today';

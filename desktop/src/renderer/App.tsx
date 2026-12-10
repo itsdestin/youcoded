@@ -11,7 +11,7 @@ import { claimFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat,
 import { holdHistoryUntilPage } from './state/session-fill';
 import { reopenPhoneMenu, openPhoneMenuSoon } from './components/header/phone-screen-menu';
 import { usePhoneLayout } from './hooks/use-phone-layout';
-import { usePlaceNav, PhonePlaceBar } from './components/header/phone-place-nav';
+import { usePlaceNav, PhonePlaceFoot } from './components/header/phone-place-nav';
 import { announceSwitch, announceNoSession, noteSwitchIntent } from './state/switch-marks';
 import { getUnseenFailureIds, markChatClosed, markChatsOpen, markFailureSeen, noticeViewerFor, setNoticeViewer, subscribeUnseenFailures } from './state/chat-notice-store';
 import { raiseNotice, raiseCommandNotHere, OPEN_MARKETPLACE_EVENT } from './state/raise-notice';
@@ -3788,7 +3788,7 @@ function AppInner() {
       {gamesFull && gameElement && (
         <div className="screen-view fixed inset-0 bg-panel z-40 flex flex-col">
           <div className="flex-1 min-h-0">{gameElement}</div>
-          {placeNav !== 'a' && <PhonePlaceBar variant={placeNav} onOpenSettings={toggleSettings} settingsDot={settingsDangerBadge || settingsBadge} />}
+          <PhonePlaceFoot variant={placeNav} onOpenSettings={toggleSettings} settingsDot={settingsDangerBadge ? 'bg-red-500' : settingsBadge ? 'bg-blue-500' : null} />
         </div>
       )}
       {/* Main area — relative so bottom-float chrome can position against it.
