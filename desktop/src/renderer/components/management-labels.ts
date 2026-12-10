@@ -110,7 +110,9 @@ export function managementDisplay(
 
     case 'Workflow': {
       // The workflow's own name: `name`, or the one its script's meta block gives (the card's own reader, one parse per script).
-      const name = asString(input.name) || workflowPlanOf(asString(input.script)).name || '';
+      const script = asString(input.script);
+      // Fallback: a script with no `export const meta` block still names itself somewhere (the label's earlier reading).
+      const name = asString(input.name) || workflowPlanOf(script).name || /name:\s*['"]([^'"]+)['"]/.exec(script)?.[1] || '';
       // While it waits for your OK it has not started (deck cc-workflows-messaging W-2 approval card).
       if (tool.status === 'awaiting-approval') return { label: 'Wants to run a workflow', detail: name ? `· ${name}` : '' };
       return { label: active ? 'Running a workflow' : 'Ran a workflow', detail: name ? `· ${name}` : '' };

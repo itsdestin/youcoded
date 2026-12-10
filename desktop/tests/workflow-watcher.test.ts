@@ -66,7 +66,8 @@ describe('WorkflowWatcher', () => {
     w.track('tu-1', runDir);
     await tick();
     journal({ type: 'result', key: 'k1', agentId: 'a1', result: {} });
-    // Its answer lands just after the result line: still read.
+    await tick(); // the result is seen before the helper's answer reaches its own file
+    // Its answer lands just after: still read.
     helperLine('a1', { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', name: 'SubagentHandback', input: { message: 'All good' } }] } });
     await tick();
     await tick(); // settle: unchanged since the last read

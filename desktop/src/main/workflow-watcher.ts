@@ -27,7 +27,7 @@ const ACTION_FIELDS = ['description', 'command', 'file_path', 'path', 'pattern',
 const FIELD_MAX = 160;
 
 /** A helper as reported, plus how much of its transcript was read and whether it is finished AND read for the last time. */
-type HelperState = WorkflowHelperProgress & { size: number; settled?: boolean };
+type HelperState = WorkflowHelperProgress & { size: number; finishedRead?: boolean; settled?: boolean };
 interface Run {
   toolUseId: string;
   runId: string;
@@ -250,8 +250,10 @@ export class WorkflowWatcher {
     }
     if (h.state !== 'working' && h.endedAt !== undefined) h.endedAt = Math.min(h.endedAt, st.mtimeMs || h.endedAt);
     if (st.size === h.size) {
-      // Finished, and its file has stopped growing since the last read: no later read can change anything.
-      if (h.state !== 'working') h.settled = true;
+      // Finished, and its file did not grow across a whole tick after the finish was seen: no later read can change
+      // anything. WHY the extra tick (review, 2026-12-09): the journal's result line may land before the helper's last
+      // transcript line (its answer), so the first unchanged read after "done" is not yet proof.
+      if (h.state !== 'working') { if (h.finishedRead) h.settled = true; else h.finishedRead = true; }
       return;
     }
     h.size = st.size;

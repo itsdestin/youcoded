@@ -94,6 +94,8 @@ describe('Claude Code helper and background-task cards', () => {
     expect(friendlyToolDisplay(card('ScheduleWakeup', { delaySeconds: 180, reason: 'waiting on CI' })).label).toBe('Checking back in 3 min');
     expect(friendlyToolDisplay(card('ScheduleWakeup', { stop: true })).label).toBe('Cancelled its check-back');
     expect(friendlyToolDisplay(card('Workflow', { script: "export const meta = {\n  name: 'deep-research'," })).detail).toBe('· deep-research');
+    // A script without an exported meta block still shows its name.
+    expect(friendlyToolDisplay(card('Workflow', { script: "const meta = { name: 'quick-check' }" })).detail).toBe('· quick-check');
   });
 
   it('native BashOutput / KillShell name the command', () => {
