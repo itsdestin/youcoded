@@ -115,6 +115,8 @@ async function readOutcome(provider: SignInProvider, api: any): Promise<'done' |
     // WHY no `refresh` (review F6): main's own sign-in loop already re-reads every 2 s; asking for a fresh
     // read here too ran a second `claude auth status` process loop for the whole wait.
     const s = await api.claudeCode.status();
+    // WHY: the login process ended with an error — stop waiting and show it (was a 10-minute spinner).
+    if (typeof s?.signInFailed === 'string') return { failed: s.signInFailed };
     return s?.state === 'signed-in' && s.expired !== true ? 'done' : null;
   }
   if (provider === 'chatgpt') {
