@@ -183,6 +183,10 @@ interface ManagedSession {
   ptyReady?: boolean;
   controlPreparing?: boolean;
   controlsAttached?: boolean;
+  /** WHY (reviewer item 2): a talk-only chat refuses /clear and /resume (Claude Code would take a new conversation id and file it under the scratch folder, where no other device ever sees it). */
+  talkOnly?: boolean;
+  /** The line being typed straight into the terminal of a talk-only chat (see sendInput). */
+  typedLine?: string;
   pendingResize?: { cols: number; rows: number };
   // Native sessions have NO PTY worker — their turn loop lives in a
   // HarnessSession owned by NativeSessionHost (ipc-handlers wires it up after
@@ -382,7 +386,12 @@ export class SessionManager extends EventEmitter {
       // WHY (talk-only engine): no built-in tool at all (no file reading or writing, no commands, no web), and no MCP server except the ones this app
       // attaches below. `--strict-mcp-config` makes Claude Code ignore the person's own MCP servers (any of which could read files or run commands).
       // The note rides the assistant's instructions: nothing in the chat's own file is touched.
-      if (opts.talkOnly) args.push('--tools', '', '--strict-mcp-config');
+      // WHY `--restricted` too (reviewer item 6, probed on Claude Code 2.1.341 with a temp home): with only `--tools "" --strict-mcp-config`, the person's OWN hooks (a SessionStart and a
+      // UserPromptSubmit shell command) still ran on this device. `--restricted` makes Claude Code ignore the user, project and local settings files (their hooks, plugins and custom
+      // commands) and start no plugin language servers; it keeps the servers named by `--mcp-config` (the app's own SendUserLink) and hooks passed with `--settings`.
+      // What this costs: the app's own hook relay lives in the user settings file, so for a talk-only chat it does not run. Chat text comes from the transcript file, not from hooks;
+      // only permission asks and Claude Code's own session-start report ride the relay, and a chat with no tools has no permission asks (docs/cc-dependencies.md).
+      if (opts.talkOnly) args.push('--tools', '', '--strict-mcp-config', '--restricted');
       if (opts.contextNote) args.push('--append-system-prompt', opts.contextNote);
       // Short name: a socket path is capped near 108 characters, and the phone's app folder is already ~50 of them.
       if (this.controlOptions.claudeMessagingSocketDir) {
@@ -521,7 +530,7 @@ export class SessionManager extends EventEmitter {
 
     const preparingControls = !isShell && !!this.controlOptions.claudeControls;
     const gate = this.launchGate; // see setLaunchGate
-    const session: ManagedSession = { info, worker, ...(preparingControls ? { ptyReady: false, controlPreparing: true } : gate ? { ptyReady: false } : {}), ...(opts.resumeSessionId ? { resumedConversation: opts.resumeSessionId } : {}) };
+    const session: ManagedSession = { info, worker, ...(preparingControls ? { ptyReady: false, controlPreparing: true } : gate ? { ptyReady: false } : {}), ...(opts.resumeSessionId ? { resumedConversation: opts.resumeSessionId } : {}), ...(opts.talkOnly ? { talkOnly: true } : {}) };
     this.sessions.set(id, session);
     // WHY: session-created observers immediately construct the host's screen
     // reader. Publish the same geometry we send to the worker BEFORE that event;
@@ -805,15 +814,26 @@ export class SessionManager extends EventEmitter {
     return true;
   }
 
+  /** A typed line that starts a different Claude Code conversation (a new id): /clear (also /reset, /new) and /resume (also /continue). Used only for talk-only chats. */
+  static isTalkOnlyBlockedLine(line: string): boolean { return /^\s*\/(clear|reset|new|resume|continue)(\s|$)/i.test(line); }
+
   /** Only explicit chat controls use this route; arbitrary terminal bytes remain raw. */
   async control(id: string, request: ClaudeControlRequest): Promise<ClaudeControlResult> {
     const session = this.sessions.get(id);
     if (!session || this.handoffStopping.has(id)) return { status: 'rejected', message: 'This conversation is not running.' };
     if (session.info.provider !== 'claude') return { status: 'unavailable' };
+    // WHY rejected, not unavailable (reviewer item 2): "unavailable" tells the screen to type the line into the terminal itself, which is the very thing refused. The screen's existing "did not go through" notice answers a rejection.
+    if (session.talkOnly && (request.kind === 'command' ? request.command === 'clear' : request.kind === 'send-text' && SessionManager.isTalkOnlyBlockedLine(request.text))) return { status: 'rejected', message: 'This command is not available in this chat.' };
     if (session.controlPreparing || session.ptyReady === false) return { status: 'rejected', message: 'This conversation is still starting. Try again when it is ready.' };
     if (!session.controlsAttached || !this.controlOptions.claudeControls) return { status: 'unavailable' };
     try { return await this.controlOptions.claudeControls.execute(id, request); }
     catch { return { status: 'unknown', message: 'Claude did not confirm this action. Check the conversation before trying again.' }; }
+  }
+
+  /** True when this chat is a talk-only chat (the queue refuses /clear and a typed /clear or /resume for it, like control() and sendInput()). */
+  talkOnlyBlocks(id: string, text?: string): boolean {
+    const s = this.sessions.get(id);
+    return !!s?.talkOnly && (text === undefined || SessionManager.isTalkOnlyBlockedLine(text));
   }
 
   isControlReady(id: string): boolean {
@@ -848,7 +868,20 @@ export class SessionManager extends EventEmitter {
   sendInput(id: string, text: string): boolean {
     const session = this.sessions.get(id);
     if (!session || !session.worker || session.ptyReady === false || this.handoffStopping.has(id)) return false; // no receipt before PTY spawn
-    try { session.worker.send({ type: 'input', data: text }); } catch { return false; }
+    let data = text;
+    if (session.talkOnly) {
+      // WHY (reviewer item 2): the same two commands typed straight into the terminal. Keep the line being typed; when Enter arrives on a blocked line, wipe the line (Ctrl-U) instead of sending Enter.
+      const parts = text.split('\r');
+      for (let i = 0; i < parts.length; i++) {
+        let line = session.typedLine ?? '';
+        for (const ch of parts[i]) { if (ch === '\x7f') line = line.slice(0, -1); else if (ch >= ' ') line += ch; }
+        if (i < parts.length - 1) { // an Enter ended this line
+          session.typedLine = '';
+          if (SessionManager.isTalkOnlyBlockedLine(line)) { data = '\x15'; break; }
+        } else session.typedLine = line.slice(-200);
+      }
+    }
+    try { session.worker.send({ type: 'input', data }); } catch { return false; }
     return true;
   }
 

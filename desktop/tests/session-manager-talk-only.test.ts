@@ -23,6 +23,7 @@ describe('a talk-only start of a Claude Code chat', () => {
     // `--tools ""`: an EMPTY list of built-in tools (no file read or write, no commands, no web)
     expect(a[a.indexOf('--tools') + 1]).toBe('');
     expect(a).toContain('--strict-mcp-config');            // the person's own tool servers are ignored
+    expect(a).toContain('--restricted');                   // and the person's own hooks, plugins and custom commands (probed: they ran without this)
     expect(a[a.indexOf('--resume') + 1]).toBe(ID);          // the SAME conversation id (never a new conversation)
     expect(a[a.indexOf('--append-system-prompt') + 1]).toBe('NOTE-TEXT');
     // exactly one app tool server stays (SendUserLink: shows the person a link); the document-comment, page and browser servers are not attached
@@ -33,7 +34,7 @@ describe('a talk-only start of a Claude Code chat', () => {
   it('an ordinary start has none of those flags, and a note alone (files are back) adds only the instructions', () => {
     manager.createSession({ name: 'p', cwd: tmpDir, skipPermissions: false, provider: 'claude', resumeSessionId: ID });
     const plain = argsOfLast();
-    for (const f of ['--tools', '--strict-mcp-config', '--append-system-prompt']) expect(plain).not.toContain(f);
+    for (const f of ['--tools', '--strict-mcp-config', '--restricted', '--append-system-prompt']) expect(plain).not.toContain(f);
     manager.createSession({ name: 'p', cwd: tmpDir, skipPermissions: false, provider: 'claude', resumeSessionId: ID, meshStart: true, contextNote: 'BACK' });
     const back = argsOfLast();
     expect(back[back.indexOf('--append-system-prompt') + 1]).toBe('BACK');
@@ -45,5 +46,37 @@ describe('a talk-only start of a Claude Code chat', () => {
     expect(() => manager.createSession({ name: 'p', cwd: gone, skipPermissions: false, provider: 'claude', resumeSessionId: ID, talkOnly: { transcriptCwd: null } })).toThrow('mesh-start-folder-missing');
     expect(mockWorker.send).not.toHaveBeenCalled();
     expect(manager.listSessions()).toHaveLength(0);
+  });
+});
+
+describe('a talk-only chat cannot start a new Claude Code conversation (reviewer item 2)', () => {
+  const start = (talk: boolean) => {
+    const info = manager.createSession({ name: 'p', cwd: tmpDir, skipPermissions: false, provider: 'claude', resumeSessionId: ID, ...(talk ? { meshStart: true, talkOnly: { transcriptCwd: '/gone/p' } } : {}) });
+    mockWorker.send.mockClear();
+    return info.id;
+  };
+  const sentInput = () => mockWorker.send.mock.calls.map((c) => c[0]).filter((m) => m.type === 'input').map((m) => m.data);
+  it('the line check knows the commands that make a new conversation id, and only those', () => {
+    for (const l of ['/clear', '  /CLEAR ', '/reset', '/new', '/resume', '/resume abc', '/continue']) expect(SessionManager.isTalkOnlyBlockedLine(l)).toBe(true);
+    for (const l of ['/compact', '/model sonnet', 'clear', 'please /clear', '/clearance', '']) expect(SessionManager.isTalkOnlyBlockedLine(l)).toBe(false);
+  });
+  it('a typed /clear or /resume in a talk-only chat is wiped from the line instead of Entered; other lines pass', () => {
+    const id = start(true);
+    manager.sendInput(id, '/cle'); manager.sendInput(id, 'ar'); manager.sendInput(id, '\r');
+    manager.sendInput(id, '/resume\r');
+    manager.sendInput(id, 'hello\r');
+    expect(sentInput()).toEqual(['/cle', 'ar', '\x15', '\x15', 'hello\r']);
+  });
+  it('the app\'s command and queue routes refuse it as a rejection (so the screen\'s own "did not go through" notice answers)', async () => {
+    const id = start(true);
+    expect(await manager.control(id, { kind: 'command', command: 'clear' } as never)).toMatchObject({ status: 'rejected' });
+    expect(await manager.control(id, { kind: 'send-text', text: '/clear', sendId: 'a' } as never)).toMatchObject({ status: 'rejected' });
+    expect(manager.talkOnlyBlocks(id, '/clear')).toBe(true); expect(manager.talkOnlyBlocks(id, 'hi')).toBe(false);
+  });
+  it('an ordinary chat is untouched', () => {
+    const id = start(false);
+    manager.sendInput(id, '/clear\r');
+    expect(sentInput()).toEqual(['/clear\r']);
+    expect(manager.talkOnlyBlocks(id, '/clear')).toBe(false);
   });
 });

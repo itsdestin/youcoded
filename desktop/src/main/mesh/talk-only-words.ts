@@ -9,8 +9,21 @@
 // shared and copied between devices; a line added there would have to be carried, ordered and de-duplicated by the sync. The instructions are
 // rebuilt at every start, so the right note is simply the one for how this start is going.
 
+/**
+ * WHY (reviewer item 3): a device name is typed by the person and travels on Claude Code's command line (`--append-system-prompt <note>`). On Windows the
+ * program can be an npm `.cmd` shim, which cmd.exe re-reads, and there `& | < > ^ % "` and line breaks are command syntax, not text. We cannot prove the
+ * quoting layers safe for every name, so the name is cut down to letters, digits, spaces and `. _ -` (nothing cmd.exe or a shell treats specially), at most
+ * 60 characters. A name that is empty afterwards is treated as unknown. The fixed sentences below use only letters, spaces and `, . ' ;` (a test pins it).
+ */
+export function safeDeviceName(device: string | null | undefined): string | null {
+  if (!device) return null;
+  const clean = device.replace(/[^\p{L}\p{N} ._-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 60).trim();
+  return clean || null;
+}
+
 /** Talk-only start: the project's files are on another device. `device` is that device's name, or null when it is not known. */
-export function talkOnlyNote(device: string | null): string {
+export function talkOnlyNote(rawDevice: string | null): string {
+  const device = safeDeviceName(rawDevice);
   const where = device ? `on ${device}` : 'on another of the person\'s devices';
   return `This chat's project files are ${where}, not on this device. You cannot read, search, create, change or run anything here. `
     + 'You still have the whole conversation, so you can answer, explain and plan. If something needs the files, say plainly that the files are on the other device and that the work can continue there.';

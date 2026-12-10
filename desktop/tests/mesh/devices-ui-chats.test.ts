@@ -133,6 +133,21 @@ describe('Continue here when the chat\'s project folder is not on this device (t
     expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true })).toEqual({ ok: false, failure: { reason: 'signed-out' } });
     expect(t.moveChatTo).toHaveBeenCalledWith(PHONE, 'claude-code:c1');
   });
+  it('talkOnlyChatFor names a chat whose log says talk-only (no device named), and nothing for any other chat or an unknown one', async () => {
+    const on = fake({ chats: [row({ logicalVersions: [{ main: true, talkOnly: true }] as never })] });
+    expect(await on.ui.talkOnlyChatFor('claude-code', 'c1')).toEqual({ chatId: 'claude-code:c1', device: null });
+    const off = fake({ chats: [row()] });
+    expect(await off.ui.talkOnlyChatFor('claude-code', 'c1')).toBeNull();
+    expect(await off.ui.talkOnlyChatFor('claude-code', 'nope')).toBeNull();
+    expect(await off.ui.talkOnlyChatFor('native', 'c1')).toBeNull();
+  });
+  it('a hand-back that does not happen is not hidden: the answer claims no place for the chat (the general reason), never "that device"', async () => {
+    const t = fake({ chats: [row({ project: GONE })] });
+    t.startChatHere.mockResolvedValueOnce(false);
+    t.preflight.mockResolvedValueOnce(null).mockResolvedValueOnce('signed-out');
+    t.moveChatTo.mockResolvedValueOnce({ ok: false, reason: 'no-answer' } as never);
+    expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true })).toEqual({ ok: false, failure: { reason: 'error' } });
+  });
   it('with the other device off the chat is not handed back (it stays here, startable again)', async () => {
     const t = fake({ chats: [row({ project: GONE })], online: [] });
     t.startChatHere.mockResolvedValueOnce(false);

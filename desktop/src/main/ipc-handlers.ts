@@ -46,6 +46,7 @@ import { bindMeshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, noti
 import { RemoteChats, bindRemoteChats } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
 import { activeMeshUi } from './mesh/active';
+import { talkOnlyNote } from './mesh/talk-only-words';
 import { reportFailure } from './report-failure';
 import { makeMoveHost } from './mesh-move-host';
 import { claudeModels, nativeModels } from './host-models';
@@ -618,6 +619,8 @@ export function registerIpcHandlers(
   const leasesEnabled = () => leaseWiring?.syncEnabled?.() ?? isSyncSpacesEnabled();
   // Session CRUD. The same operation serves Electron and the remote socket;
   // admission happens before createSession can spawn a writer on either path.
+  // WHY under the app's own data folder, one folder per chat: a talk-only chat needs a real folder to run in that holds nothing of the person's (never $HOME). The name is a hash, never chat words.
+  const talkOnlyScratchDir = async (chat: string): Promise<string> => { const dir = path.join(app.getPath('userData'), 'talk-only', createHash('sha256').update(chat).digest('hex').slice(0, 32)); await fs.promises.mkdir(dir, { recursive: true }); return dir; };
   const startSession = async (event: { sender: { id: number; isDestroyed?: () => boolean } } | null, rawOpts: Parameters<SessionManager['createSession']>[0], attemptCheck?: () => void) => {
     // "No folder" (shared/no-folder.ts): the renderer's sentinel becomes the
     // app-owned empty folder here, before the session manager or the native
@@ -634,6 +637,14 @@ export function registerIpcHandlers(
     await adminCapabilityReady();
     checkWindow();
     let opts = resolveNoFolderCwd(rawOpts, app.getPath('userData'));
+    // WHY (reviewer item 1, talk-only): an ORDINARY resume (the Resume list's own row) of a chat whose control log says "talk-only" must not fall to $HOME with every tool on when the
+    // project folder is not on this device. Any such start becomes the talk-only start (scratch folder, no tools, the note), exactly as the Mesh's own start. Chats that are not talk-only
+    // (and every start whose folder exists) are untouched: the lookup runs only for a resume whose folder is missing.
+    if (opts.resumeSessionId && !opts.talkOnly && !opts.meshStart && opts.provider !== 'shell' && opts.cwd && !(await fs.promises.stat(opts.cwd).then(() => true, () => false /* benign: no such folder = the project is not here */))) {
+      const t = await activeMeshUi()?.talkOnlyChatFor(opts.provider === 'native' ? 'native' : 'claude-code', opts.resumeSessionId);
+      checkWindow();
+      if (t) opts = { ...opts, cwd: await talkOnlyScratchDir(t.chatId), meshStart: true, talkOnly: { transcriptCwd: opts.cwd }, contextNote: talkOnlyNote(t.device) };
+    }
     // WHY (2026-10-02): setup no longer installs Node for everyone, and Claude
     // Code and Terminal sessions run through it (the PTY worker). Usually the
     // Claude sign-in already installed it; this is the safety net for anyone
@@ -2557,7 +2568,7 @@ export function registerIpcHandlers(
     ownerOf: (id) => windowRegistry?.getOwner(id) ?? null,
     createSession: (opts) => createSession(null, opts),
     // WHY under the app's own data folder, one folder per chat: a talk-only chat needs a real folder to run in that holds nothing of the person's (never $HOME). The name is a hash, never chat words.
-    talkOnlyDir: async (chat) => { const dir = path.join(app.getPath('userData'), 'talk-only', createHash('sha256').update(chat).digest('hex').slice(0, 32)); await fs.promises.mkdir(dir, { recursive: true }); return dir; },
+    talkOnlyDir: talkOnlyScratchDir,
     claudeSignIn: async () => (await claudeAccount.status().catch(() => ({ state: 'unknown' as const }))).state,
     providerOf: (id) => runtime?.nativeHost.providerForSession(id) ?? null,
     modelsFor: (rt) => rt === 'native' ? nativeModels(runtime) : Promise.resolve(claudeModels()),

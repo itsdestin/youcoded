@@ -1,5 +1,5 @@
 import {
-  describe, it, expect, vi,
+  describe, it, expect, vi, afterEach,
 } from 'vitest';
 
 // ---------------------------------------------------------------------------
@@ -180,6 +180,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { nativeStoreSlug } from '../src/main/slug-encoding';
+import { setActiveMeshUi } from '../src/main/mesh/active';
 
 /**
  * Build the mock world and run one `session:create` call.
@@ -408,6 +409,32 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
         await runSessionCreate({ provider: 'native', resumeSessionId: 'mesh-back-1', cwd: dir, name: 'x', skipPermissions: false, meshStart: true, contextNote: 'BACK' });
         expect(rec.resumes).toEqual([{ id: 'mesh-back-1', cwd: dir, talk: { talkOnly: false, note: 'BACK' } }]);
       } finally { fs.rmSync(file, { force: true }); fs.rmSync(dir, { recursive: true, force: true }); }
+    });
+  });
+
+  // Reviewer item 1: an ORDINARY resume (the Resume list's own row) of a chat whose control log says talk-only, with the project folder missing, must not run in the home folder with tools.
+  describe('an ordinary Claude Code resume of a talk-only chat whose project is not here', () => {
+    const GONE = '/definitely/not/a/folder/talk-only-project-y';
+    afterEach(() => setActiveMeshUi(null));
+    it('becomes the talk-only start: scratch folder, no tools mark, the project path kept for the transcript, the note', async () => {
+      setActiveMeshUi({ talkOnlyChatFor: vi.fn(async () => ({ chatId: 'claude-code:ord-1', device: null })) } as never);
+      const { createSession } = await runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-1', cwd: GONE, name: 'x', skipPermissions: false });
+      const o = createSession.mock.calls.at(-1)![0] as Record<string, unknown>;
+      expect(o).toMatchObject({ meshStart: true, talkOnly: { transcriptCwd: GONE }, resumeSessionId: 'ord-1' });
+      expect(String(o.cwd)).toContain(path.join('talk-only', ''));
+      expect(o.cwd).not.toBe(GONE); expect(o.cwd).not.toBe(os.homedir());
+      expect(typeof o.contextNote).toBe('string');
+    });
+    it('a chat that is not talk-only, a folder that exists and a Mesh that is off are all unchanged', async () => {
+      setActiveMeshUi({ talkOnlyChatFor: vi.fn(async () => null) } as never);
+      let r = await runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-2', cwd: GONE, name: 'x', skipPermissions: false });
+      expect(r.createSession.mock.calls.at(-1)![0]).toMatchObject({ cwd: GONE }); expect(r.createSession.mock.calls.at(-1)![0]).not.toHaveProperty('talkOnly');
+      const ask = vi.fn(async () => ({ chatId: 'claude-code:ord-3', device: null })); setActiveMeshUi({ talkOnlyChatFor: ask } as never);
+      r = await runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-3', cwd: '/tmp', name: 'x', skipPermissions: false });
+      expect(ask).not.toHaveBeenCalled(); expect(r.createSession.mock.calls.at(-1)![0]).toMatchObject({ cwd: '/tmp' });
+      setActiveMeshUi(null);
+      r = await runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-4', cwd: GONE, name: 'x', skipPermissions: false });
+      expect(r.createSession.mock.calls.at(-1)![0]).toMatchObject({ cwd: GONE });
     });
   });
 

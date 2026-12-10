@@ -62,7 +62,7 @@ export interface SessionOps {
   queueAction?: import('../../shared/conversation-queue-channel-types').ConversationQueueBridge['action'];
   // WHY createSession too (2026-09-30 one-core R3-6): engine:run-in-terminal opens its plain-shell session through
   // the same manager, for a window and for a phone.
-  sessionManager: Pick<SessionManager, 'listSessions' | 'sendInput' | 'resizeSession' | 'getSession' | 'createSession' | 'control' | 'isControlReady' | 'claudeBridgeForQueues'>;
+  sessionManager: Pick<SessionManager, 'listSessions' | 'sendInput' | 'resizeSession' | 'getSession' | 'createSession' | 'control' | 'isControlReady' | 'claudeBridgeForQueues'> & Partial<Pick<SessionManager, 'talkOnlyBlocks'>>;
   /** desktop session id -> conversation id (session-state.ts): the ONE copy. */
   sessionIdMap: Map<string, string>;
   nativeHost: NativeSessionHost;

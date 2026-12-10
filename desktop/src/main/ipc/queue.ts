@@ -22,6 +22,9 @@ export const queueChannels = [defineChannel({ name: IPC.SESSION_QUEUE_ACTION, ki
  // A chat being moved to another device takes no NEW message (mesh/move-chat.ts hold); retryable, the text stays in the box. WHY clear, send-now and remove too: each changes what the old session does next (send-now would start a reply) while the move is deciding.
  if (action.kind === 'enqueue' || action.kind === 'clear' || action.kind === 'send-now' || action.kind === 'remove') { const held = meshMoveHold(sessionId); if (held) return { status: 'rejected', message: `Moving this chat to ${held}. Try again in a moment.`, retryable: true, heldFor: held }; }
  const ops = await sessionOpsWhenReady(ctx);
+ // WHY (reviewer item 2): a talk-only chat has no way to start a new Claude Code conversation (/clear, or a queued /clear or /resume line). Rejected, so the screen's own "did not go through" notice answers.
+ const typed = action.kind === 'enqueue' ? action.payload.originalText : action.kind === 'clear' ? '/clear' : null;
+ if (typed !== null && ops.sessionManager.talkOnlyBlocks?.(sessionId, typed)) return { status: 'rejected', message: 'This command is not available in this chat.' };
  if (ops.sessionManager.getSession(sessionId)?.provider === 'native') {
   // WHY delegate unchanged: the native host already owns its FIFO and interruption semantics.
   if (action.kind === 'remove' || action.kind === 'send-now') {

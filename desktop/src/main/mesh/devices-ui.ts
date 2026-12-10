@@ -251,6 +251,17 @@ export class MeshDevicesUi {
     return chat ? this.openChat(chat, windowId) : { ok: false, reason: 'no-such-chat' };
   }
   /**
+   * WHY (reviewer item 1): the app's ordinary resume asks "does this chat's control log say talk-only?" for a chat whose project folder is not here, so that it starts the same no-tools way the Mesh's own start does.
+   * Null for every chat that is not talk-only (and when the Mesh is off or the log cannot be read: then nothing changes from today).
+   */
+  async talkOnlyChatFor(kind: 'claude-code' | 'native', conversationId: string): Promise<{ chatId: string; device: string | null } | null> {
+    if (!this.#svc.inSet()) return null;
+    const chatId = `${kind}:${conversationId}`;
+    const f = (await this.chatFacts())?.find((c) => c.chatId === chatId);
+    // WHY no device name: the device a chat RUNS on is not necessarily where its files are; the note then says "another of the person's devices"
+    return f?.talkOnly ? { chatId, device: null } : null;
+  }
+  /**
    * "Continue here" (the Resume popup's main button, chats-3 O-1; the chat view's strip, watching deck W-6..W-9): make this device the chat's device and answer
    * the id to resume it under. ONE method for both callers: the list names the chat, the strip names the version it is watching.
    * Safe to repeat: a chat that is already this device's answers ok. The engine's named refusals become named reasons (never a guessed cause, error-message-standards).
@@ -303,7 +314,12 @@ export class MeshDevicesUi {
         // WHY the chat goes BACK (design: nothing lost, never a chat that runs nowhere): the checks above passed, so this is rare (the program would not start). The device it came from is asked to take it again,
         // the same "run it there" move; that device still holds every line. If it is off, the chat stays here and can be started again.
         const why = (await svc.talkOnlyPreflight(chatId)) ?? 'cannot-start';
-        if (before && !before.isThisDevice && before.deviceOnline) await svc.moveChatTo(before.device, chatId);
+        if (before && !before.isThisDevice && before.deviceOnline) {
+          // WHY the answer is read (reviewer item 4): if the hand-back did not happen the chat now stays on this device with nothing running, so naming "that device" (as the start's own reason does) would be untrue. `error` is the one existing
+          // reason that claims no place: the screen then shows its general, non-committal notice. The chat is still listed here, so it can be started again.
+          const back = await svc.moveChatTo(before.device, chatId);
+          if (!back.ok) return fail('error');
+        }
         return fail(why);
       }
       return { ok: true, sessionId, started: true };

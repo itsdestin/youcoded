@@ -1297,7 +1297,8 @@ export class MeshService {
     if (!check) this.#initiated.add(chat);
     // WHY the mark is dropped at once when the move did not happen: a late hand-over (a slow target committing after all) must then open the other device's copy itself; it stays 60 s only after a move that worked
     let moved = false;
-    try { const r = await this.#mover.move(deviceHex, chat, check, check ? { tries: 1, waitMs: 4000 } : (model ? { model } : {})); moved = r.ok; return r; }
+    // WHY the result is logged (reviewer item 4): the hand-back after a failed talk-only start used to ignore it, and a failed hand-back leaves the chat here with nothing running; the log now says which it was.
+    try { const r = await this.#mover.move(deviceHex, chat, check, check ? { tries: 1, waitMs: 4000 } : (model ? { model } : {})); moved = r.ok; if (!check) this.o.log('move-result', { ok: r.ok, ...(r.ok ? {} : { reason: r.reason }) }); return r; }
     finally { if (!check) { if (moved) this.#clock.setTimeout(() => { this.#initiated.delete(chat); }, 60_000); else this.#initiated.delete(chat); } }
   }
   /** Is this project folder of this device shared with the other devices (project files)? Only a folder that was registered is. */

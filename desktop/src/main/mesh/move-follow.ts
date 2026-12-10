@@ -193,6 +193,8 @@ export interface StartDeps {
 const START_LIMIT_MS = 60_000;
 /** WHY the entry is the REAL start (not a time-limited copy): a start that outlives its limit is still running, and a second open must join it, never begin another (two sessions writing one chat). Each caller applies its own limit. */
 const inflight = new Map<string, Promise<boolean>>();
+/** Starts that ended by refusing for a missing project (see the re-run in ensureRunning). A weak set: nothing to clean up. */
+const refusedMissing = new WeakSet<Promise<boolean>>();
 const limited = (p: Promise<boolean>, ms: number, setT: StartDeps['setTimeout']): Promise<boolean> => {
   const set = setT ?? ((fn: () => void, n: number) => { const t = setTimeout(fn, n); t.unref?.(); return { cancel: () => clearTimeout(t) }; });
   return new Promise<boolean>((resolve, reject) => {
@@ -203,21 +205,27 @@ const limited = (p: Promise<boolean>, ms: number, setT: StartDeps['setTimeout'])
 /** A start of this chat that is running right now (undefined: none). The hand-over waits for it, but never longer than the limit. */
 const startInFlight = (chat: string): Promise<boolean> | undefined => { const p = inflight.get(chat); return p ? limited(p, START_LIMIT_MS, undefined) : undefined; };
 /** Make sure the chat runs here: nothing to do when a session exists; otherwise start it in the background. One start per chat at a time. */
-export function ensureRunning(d: StartDeps, chat: string): Promise<boolean> {
+export function ensureRunning(d: StartDeps, chat: string, retried = false): Promise<boolean> {
   const app = d.app();
   if (!app) return Promise.resolve(false);
   if (app.hasSession(chat)) return Promise.resolve(true);
   const hit = inflight.get(chat);
   // WHY a time limit per caller: a start that never settles (facts that never arrive) would otherwise wedge every later open and send of the chat. A caller past its limit is told "failed"; the start itself goes on, and
   // if it finishes LATER the check below ends the session it made when the chat is no longer this device's.
-  if (hit) return limited(hit, d.limitMs ?? START_LIMIT_MS, d.setTimeout);
+  if (hit) {
+    // WHY one re-run after a project-missing refusal (reviewer item 5): a plain start (an on-demand open) that began first is refused because nobody had asked for talk-only yet; a talk-only start that JOINED it would take that refusal as its own answer and
+    // then needlessly hand the chat back. The `talk` hook is asked again, once: it now sees the ask and starts the chat talk-only (or refuses again, and the answer stands).
+    const joined = limited(hit, d.limitMs ?? START_LIMIT_MS, d.setTimeout);
+    return retried ? joined : joined.then((ok) => (!ok && refusedMissing.has(hit) ? ensureRunning(d, chat, true) : ok));
+  }
+  let refused = false;
   const p = (async (): Promise<boolean> => {
     const f = await d.factsOf(chat);
     if (!f) return false;
     // WHY the log is looked at again after the facts and after the start (H2): a move can be learned, or a second move can win, while this start is under way; a session that comes up for a chat that now runs elsewhere is ended at once
     if (!(await d.stillMine(chat))) return false;
     const plan = d.talk ? await d.talk(chat, f) : { talkOnly: false };
-    if ('refuse' in plan) { d.log?.('session-start-refused-project-missing', { chat: shortChat(chat) }); return false; }
+    if ('refuse' in plan) { refused = true; d.log?.('session-start-refused-project-missing', { chat: shortChat(chat) }); return false; }
     const how = { ...(plan.talkOnly ? { talkOnly: true } : {}), ...(plan.note ? { note: plan.note } : {}) };
     // WHY the SAME checks a move makes (project, sign-in, provider and model): a chat opened by another device must never start on something the target would have refused it for
     if (await app.canStart({ chat, ...f, ...how })) return false;
@@ -228,7 +236,7 @@ export function ensureRunning(d: StartDeps, chat: string): Promise<boolean> {
     if (ok && plan.after) { try { await plan.after(); } catch (e) { d.log?.('talk-only-entry-failed'); await app.endSession(chat); throw e; } }
     if (ok) d.afterStart?.(chat);
     return ok;
-  })().finally(() => { if (inflight.get(chat) === p) inflight.delete(chat); });
+  })().finally(() => { if (refused) refusedMissing.add(p); if (inflight.get(chat) === p) inflight.delete(chat); });
   inflight.set(chat, p);
   return limited(p, d.limitMs ?? START_LIMIT_MS, d.setTimeout);
 }

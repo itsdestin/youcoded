@@ -8,6 +8,7 @@ import { makeMoveHost, type MoveHostDeps } from '../../src/main/mesh-move-host';
 import { claudeModels } from '../../src/main/host-models';
 import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';
 import { ensureRunning } from '../../src/main/mesh/move-follow';
+import { safeDeviceName, talkOnlyNote, FILES_BACK_NOTE } from '../../src/main/mesh/talk-only-words';
 import type { MoveHostApp } from '../../src/main/mesh/move-bridge';
 
 afterEach(() => bindMeshHost(null));
@@ -78,6 +79,45 @@ describe('the engine\'s choice at every start (ensureRunning)', () => {
     const { app } = fakeApp(); const ended = vi.spyOn(app, 'endSession');
     await expect(ensureRunning(deps(app, async () => ({ talkOnly: true, after: async () => { throw new Error('log down'); } }), 'claude-code:x3'), 'claude-code:x3')).rejects.toThrow('log down');
     expect(ended).toHaveBeenCalled();
+  });
+});
+
+describe('a talk-only start that joins a plain start already under way (reviewer item 5)', () => {
+  it('is not handed the plain start\'s refusal: the hook is asked again once and the chat starts talk-only', async () => {
+    const started: unknown[] = []; let release: () => void = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    const app = { hasSession: () => false, canStart: async () => null, startSession: async (a: unknown) => { started.push(a); return true; }, endSession: async () => ({ windowId: null }) } as unknown as MoveHostApp;
+    let calls = 0;   // the first look (the plain start, nobody asked yet) refuses; a later look (the person has asked) starts talk-only
+    const d = { app: () => app, factsOf: async () => { await gate; return { cwd: GONE, runtime: 'claude-code', model: null, provider: null }; }, stillMine: async () => true, sessionIdOf: () => 'r1',
+      talk: async () => (calls++ === 0 ? { refuse: true as const } : { talkOnly: true, note: 'N' }) };
+    const plain = ensureRunning(d as never, 'claude-code:r1');          // an on-demand open: nobody has asked for talk-only yet
+    const talk = ensureRunning(d as never, 'claude-code:r1');           // joins the start in flight
+    release();
+    expect(await plain).toBe(false);
+    expect(await talk).toBe(true);
+    expect(started).toHaveLength(1); expect(started[0]).toMatchObject({ talkOnly: true });
+  });
+  it('a refusal that stands (nobody asked) is still a refusal, with no endless re-run', async () => {
+    const app = { hasSession: () => false, canStart: async () => null, startSession: async () => true, endSession: async () => ({ windowId: null }) } as unknown as MoveHostApp;
+    let calls = 0;
+    const d = { app: () => app, factsOf: async () => ({ cwd: GONE, runtime: 'claude-code', model: null, provider: null }), stillMine: async () => true, sessionIdOf: () => 'r2', talk: async () => { calls++; return { refuse: true as const }; } };
+    const a = ensureRunning(d as never, 'claude-code:r2'); const b = ensureRunning(d as never, 'claude-code:r2');
+    expect(await a).toBe(false); expect(await b).toBe(false);
+    expect(calls).toBeLessThanOrEqual(2);
+  });
+});
+
+describe('what reaches the command line (reviewer item 3)', () => {
+  const HOSTILE = 'Dad\'s "PC" & calc | del *.* > x < y ^ %PATH% `id` $(id);\r\nrm -rf / ' + 'x'.repeat(200);
+  it('a device name is cut to letters, digits, spaces and . _ - and at most 60 characters', () => {
+    const n = safeDeviceName(HOSTILE);
+    expect(n).not.toBeNull(); expect(n!.length).toBeLessThanOrEqual(60);
+    expect(n).toMatch(/^[\p{L}\p{N} ._-]+$/u);
+    expect(safeDeviceName('Destin\'s Laptop')).toBe('Destin s Laptop');
+    expect(safeDeviceName('&|<>^%"\r\n')).toBeNull(); expect(safeDeviceName('   ')).toBeNull(); expect(safeDeviceName(null)).toBeNull();
+  });
+  it('the whole note, for any name, holds nothing cmd.exe or a shell reads as syntax (so a .cmd shim cannot be made to run anything)', () => {
+    for (const note of [talkOnlyNote(HOSTILE), talkOnlyNote(null), talkOnlyNote('Laptop'), FILES_BACK_NOTE]) expect(note).not.toMatch(/[&|<>^%"`$\\\r\n!(){}\[\]*?~#]/);
   });
 });
 
