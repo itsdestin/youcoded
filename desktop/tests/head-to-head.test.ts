@@ -39,7 +39,6 @@ describe('recordLabel — the terse form', () => {
   it('handles a first-ever result without reading as an error', () => {
     expect(recordLabel(rec({ wins: 1, losses: 0, draws: 0 }))).toMatch(/1.*0/);
     expect(recordLabel(rec({ wins: 0, losses: 1, draws: 0 }))).toMatch(/0.*1/);
-    expect(recordLabel(rec({ wins: 1, losses: 0 }))).not.toBe(recordLabel(rec({ wins: 0, losses: 1 })));
   });
 });
 

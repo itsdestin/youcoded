@@ -91,7 +91,11 @@ describe('SettingsPanel — remote access panel', () => {
 
     expect(screen.getByText(/public list of issued certificates/)).toBeTruthy();
     // Irreversible-change consent: the screen must say the switch cannot be undone.
-    expect(screen.getAllByText(/undone/i).length).toBeGreaterThan(0);
+    // Scoped to the switch's own surroundings (a few levels up), not anywhere on the settings screen.
+    let near: HTMLElement | null = screen.getByRole('switch', { name: 'Browser encryption' });
+    let found = false;
+    for (let i = 0; i < 4 && near && !found; i++) { near = near.parentElement; found = /undone/i.test(near?.textContent ?? ''); }
+    expect(found).toBe(true);
 
     fireEvent.click(screen.getByRole('switch', { name: 'Browser encryption' }));
     expect(action).toHaveBeenCalledWith({ type: 'advanced' });

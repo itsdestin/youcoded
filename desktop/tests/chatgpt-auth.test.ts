@@ -1436,11 +1436,11 @@ describe('YOUCODED_CHATGPT=0 reaches the places main.ts builds (source-read)', (
 
   it('the background usage poll is gated on the switch', () => {
     // A rejected token refresh deletes the saved sign-in, so an ungated poll would sign the user OUT when the feature is turned off.
-    expect(main).toMatch(/const chatgptEnabled = process\.env\.YOUCODED_CHATGPT !== '0'/);
+    expect(main).toMatch(/const chatgptEnabled\s*=\s*process\.env\.YOUCODED_CHATGPT\s*!==\s*'0'/);
     expect(main).toMatch(/pollUsage:\s*chatgptEnabled/);
   });
 
   it('the late sign-in path hands the wizard no ChatGPT account when the switch is off', () => {
-    expect(main).toMatch(/chatgptAuth: chatgptEnabled \? chatgptAuth : null/);
+    expect(main).toMatch(/chatgptAuth:\s*chatgptEnabled\s*\?\s*chatgptAuth\s*:\s*null/);
   });
 });

@@ -175,6 +175,7 @@ describe('what the renderer shows', () => {
 
   test('plan labels read as names, not codes', () => {
     expect(claudePlanLabel('max')).toMatch(/max/i);
+    expect(claudePlanLabel('max')).not.toBe('max'); // not the raw code
     expect(claudePlanLabel('pro')).toMatch(/pro/i);
     // A plan Anthropic renames still reads as a name.
     expect(claudePlanLabel('team_premium')).toMatch(/team_premium/i);

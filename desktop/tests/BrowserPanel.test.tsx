@@ -451,17 +451,23 @@ describe('the right slot holds one pane at a time', () => {
 
 describe('browser tool cards', () => {
   it('say what the browser did: tense differs once done, and the website shows without its path', () => {
-    const done = browserToolDisplay('BrowserNavigate', { url: 'github.com/x' }, false).label;
-    const going = browserToolDisplay('BrowserNavigate', { url: 'https://github.com' }, true).label;
+    // Same tool, same input: only the in-progress flag flips, so a difference can only come from tense handling.
+    const input = { url: 'https://github.com/x' };
+    const done = browserToolDisplay('BrowserNavigate', input, false).label;
+    const going = browserToolDisplay('BrowserNavigate', input, true).label;
     expect(done).not.toBe(going);
     expect(done).toContain('github.com');
     expect(done).not.toContain('/x');
     expect(going).toContain('github.com');
     // The zoom label depends on the input (a zoom value vs a plain navigation), and on done vs in progress.
     const zoomRunning = browserToolDisplay('BrowserZoom', { zoom: 50 }, true).label;
-    const zoomDone = browserToolDisplay('BrowserNavigate', { zoom: 50 }, false).label;
+    const zoomDone = browserToolDisplay('BrowserZoom', { zoom: 50 }, false).label;
     expect(zoomRunning).not.toBe(zoomDone);
-    expect(browserToolDisplay('BrowserHistory', { direction: 'back' }, false).label.trim()).not.toBe('');
+    // Back and forward must read differently (and say which way).
+    const back = browserToolDisplay('BrowserHistory', { direction: 'back' }, false).label;
+    const forward = browserToolDisplay('BrowserHistory', { direction: 'forward' }, false).label;
+    expect(back).not.toBe(forward);
+    expect(back).toContain('back');
     expect(browserToolDisplay('BrowserAct', { action: 'click', element: 'Sign in' }, false).label).toContain('Sign in');
   });
 

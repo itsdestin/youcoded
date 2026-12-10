@@ -126,8 +126,8 @@ describe('EngineCard — the live hardware fact line', () => {
     // A fully-cached prompt has no reading work to time. The card must not
     // print "0 read", and must not drop the write rate it does have.
     const text = await line(running({ lastReply: { generatePerSecond: 37.821109441135555 } }));
-    expect(text).toContain('last reply 38 write per second');
-    expect(text).not.toContain('read');
+    expect(text).toMatch(/\b38\b/); // the write rate it does have
+    expect(text).not.toMatch(/\bread\b/); // no reading rate (whole word, so 'ready' cannot trip it)
     expect(text).not.toContain('NaN');
   });
 

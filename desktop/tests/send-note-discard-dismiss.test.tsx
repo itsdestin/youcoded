@@ -37,10 +37,13 @@ describe('the buttons on the note', () => {
     const notSent = render(<UserMessage message={msg} sessionId={S} showTimestamps={false} sendNote="not-sent" onSendAgain={() => {}} onDiscard={() => {}} />);
     expect(screen.getByRole('button', { name: /discard/i })).toBeTruthy();
     expect(screen.getByRole('button', { name: /send again/i })).toBeTruthy();
-    const notSentHtml = notSent.container.querySelector('[role="status"]')!.outerHTML;
+    // Compare the note's own text, not its HTML: the two renders pass different buttons, which alone would change the HTML.
+    const notSentHtml = notSent.container.querySelector('[role="status"]')!.textContent;
     cleanup();
     const unsure = render(<UserMessage message={msg} sessionId={S} showTimestamps={false} sendNote="unsure" onSendAgain={() => {}} onDismiss={() => {}} />);
-    expect(unsure.container.querySelector('[role="status"]')!.outerHTML).not.toBe(notSentHtml);
+    const unsureText = unsure.container.querySelector('[role="status"]')!.textContent!;
+    const strip = (t: string | null) => (t ?? '').replace(/Discard|Send again|Dismiss/gi, '');
+    expect(strip(unsureText)).not.toBe(strip(notSentHtml));
   });
 });
 

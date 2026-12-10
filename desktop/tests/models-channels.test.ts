@@ -254,7 +254,8 @@ describe('engine and download progress reach every window and every phone (sourc
     ['engine:status-changed', 'ENGINE_STATUS_CHANGED'],
     ['models:download-progress', 'MODELS_DOWNLOAD_PROGRESS'],
   ])('%s is sent to the windows and broadcast to the phones', (channel, konst) => {
-    expect(handlers).toContain(`send(IPC.${konst},`);
-    expect(handlers).toContain(`remoteServer?.broadcast({ type: '${channel}'`);
+    // \s* so a reformat (line breaks, spacing) is not a failure.
+    expect(handlers).toMatch(new RegExp(`send\\(IPC\\.${konst},`));
+    expect(handlers).toMatch(new RegExp(`remoteServer\\?\\.broadcast\\(\\{\\s*type:\\s*'${channel}'`));
   });
 });

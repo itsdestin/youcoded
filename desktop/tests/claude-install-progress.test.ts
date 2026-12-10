@@ -258,7 +258,12 @@ describe('the install handler reports progress to everyone and always stops its 
     const ctx: any = { door: 'desktop', runtime: null, broadcast: vi.fn() };
     return { stop, ctx, emit: (p: ClaudeInstallProgress) => emit(p) };
   }
-  afterEach(() => { vi.mocked(installClaude).mockReset(); });
+  // WHY: also hand watchClaudeInstall back its real behaviour so a later or reordered test never gets this recording fake.
+  afterEach(async () => {
+    vi.mocked(installClaude).mockReset();
+    const real = await vi.importActual<typeof import('../src/main/claude-install-watcher')>('../src/main/claude-install-watcher');
+    vi.mocked(watchClaudeInstall).mockImplementation(real.watchClaudeInstall);
+  });
 
   it('a failing install still stops the watcher, and the failure reaches the caller', async () => {
     const { stop, ctx } = rig();

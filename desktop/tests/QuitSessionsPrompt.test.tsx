@@ -13,7 +13,9 @@ describe('QuitSessionsPrompt', () => {
     expect(screen.getByText(/\b3\b/)).toBeInTheDocument();
     cleanup();
     render(<QuitSessionsPrompt count={1} onCancel={() => {}} onConfirm={() => {}} />);
-    expect(screen.getByText(/\b1 active session\b(?!s)/)).toBeInTheDocument();
+    const one = screen.getByText(/\b1\b/);
+    expect(one).toBeInTheDocument();
+    expect(one.textContent).not.toMatch(/sessions/); // singular: the plural form is not used for exactly one
   });
 
   it('"Resume on Next Launch?" starts OFF (design Q-default)', () => {

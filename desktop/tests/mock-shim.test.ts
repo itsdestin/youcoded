@@ -328,7 +328,7 @@ describe('channels', () => {
     // Without an answer every review screenshot greys out its Claude models (the menu reads Claude Code's own sign-in).
     it('claudeCode.status answers with a known sign-in state', async () => {
       const status = await shim().claudeCode.status();
-      expect(['signed-in', 'signed-out', 'not-installed', 'unknown']).toContain(status.state);
+      expect(status.state).toBe('signed-in'); // not 'unknown': that is the greyed-out state this guards against
     });
 
     // preload.ts names this `delete`, not `remove`. The contract test catches a

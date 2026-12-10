@@ -122,7 +122,9 @@ describe('FeedbackSection', () => {
     expect(thumbsLabel(1, 0)).toMatch(/\b1\b/);
     expect(thumbsLabel(2, 1)).toMatch(/\b2\b.*\b3\b/);
     expect(thumbsLabel(4, 0)).toMatch(/\b4\b/);
-    expect(thumbsLabel(1, 0)).not.toBe(thumbsLabel(4, 0)); // singular vs plural
+    // Singular vs plural: with the number blanked out, the wording itself must still differ.
+    const blank = (s: string | null) => s!.replace(/\d+/g, 'N');
+    expect(blank(thumbsLabel(1, 0))).not.toBe(blank(thumbsLabel(4, 0)));
     // At or above the threshold the approved G-19 markup renders instead, so the
     // helper deliberately says nothing rather than competing with it.
     expect(thumbsLabel(9, 1)).toBeNull();

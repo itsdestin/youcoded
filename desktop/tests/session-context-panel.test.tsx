@@ -136,7 +136,8 @@ describe('a Claude Code chat never claims what it cannot know', () => {
     const text = panelText(cc);
     expect(text).toContain('Claude Code');
     expect(text).not.toMatch(/NaN|undefined|null|\b0 tokens/);
-    expect(text).not.toBe(panelText(nativeEmpty));
+    // The engine is named only where it is the engine: a native chat must not claim it.
+    expect(panelText(nativeEmpty)).not.toContain('Claude Code');
   });
 
   it('does not present an unknown tool set as an empty one, while a native chat with no tools still says so', () => {
@@ -175,7 +176,8 @@ describe('what the panel flags and counts', () => {
         { path: '/workspace/repo/CLAUDE.md', truncated: false },
       ],
     });
-    expect(panelText(chain(false))).toMatch(/\b2\b/);
+    // The count sits on the Project rules label itself, not just anywhere on the popup.
+    expect(panelText(chain(false), 'Project context')).toMatch(/Project rules\s*2(?!\d)/);
     // A shortened file is flagged on Overview and on the Project tab, unlike a whole one.
     expect(panelText(chain(true))).not.toBe(panelText(chain(false)));
     expect(panelText(chain(true), 'Project context')).not.toBe(panelText(chain(false), 'Project context'));
@@ -183,9 +185,10 @@ describe('what the panel flags and counts', () => {
 
   it('a native chat with nothing of its own still says something on the Project and Global tabs', () => {
     const empty: Partial<SessionContext> = { assembledBy: 'youcoded', skills: [], tools: ['Read'], contextWindowTokens: 8000 };
-    for (const tab of ['Project context', 'Global context']) {
-      expect(panelText(empty, tab)).not.toBe(panelText(mixed, tab));
-    }
+    // Each empty tab says what is missing (the fact), rather than showing a blank group.
+    expect(panelText(empty, 'Project context')).toMatch(/no rules file/i);
+    expect(panelText(empty, 'Project context')).toMatch(/no skills/i);
+    expect(panelText(empty, 'Global context')).toMatch(/no skills/i);
   });
 });
 

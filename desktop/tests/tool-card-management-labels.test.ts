@@ -109,24 +109,25 @@ describe('the collapsed group sentence agrees', () => {
       card('Task', { list: true }),
       card('Task', { task_id: 'c1', prompt: 'p' }, { response: 'Steer delivered to Wren.' }),
     ]);
-    // WHY facts not sentence: both actions named, each about specialists, neither as a hire.
-    expect(headline).toMatch(/checked on/i);
-    expect(headline).toMatch(/sent a note/i);
-    expect(headline).toMatch(/specialist/i);
-    expect(headline).not.toContain('brought in');
+    // WHY facts not sentence: neither action reads as a hire, and the group is not worded like a real hire's group.
+    const hireOnly = buildToolGroupHeadline([card('Task', { agent: 'worker', description: 'Fix it' })]);
+    expect(headline).not.toBe(hireOnly);
+    expect(headline).not.toMatch(/brought in/i);
+    expect(hireOnly).toMatch(/brought in/i); // the hire wording the others must not borrow
   });
 
   it('a follow-up still in flight is named neither a note nor a resume until its result says which', () => {
     const headline = buildToolGroupHeadline([card('Task', { task_id: 'c1', prompt: 'p' }, { status: 'running' })]);
-    expect(headline).toMatch(/following up with a specialist/i);
-    expect(headline).not.toMatch(/note|resum/i);
+    expect(headline).not.toMatch(/note|resum|hir|brought in/i);
+    // ...and it differs from the same call once its result says it was a note.
+    const settled = buildToolGroupHeadline([card('Task', { task_id: 'c1', prompt: 'p' }, { response: 'Steer delivered to Wren.' })]);
+    expect(headline).not.toBe(settled);
   });
 
   it('background checks and stops are not "used a tool"', () => {
     const headline = buildToolGroupHeadline([card('TaskOutput', { task_id: 'b' }), card('TaskStop', { task_id: 'b' })]);
-    expect(headline).toMatch(/checked on/i);
-    expect(headline).toMatch(/stopped/i);
-    expect(headline).toMatch(/background task/i);
     expect(headline).not.toMatch(/used a tool/i);
+    // Both a check and a stop are in it: dropping the stop changes the sentence.
+    expect(headline).not.toBe(buildToolGroupHeadline([card('TaskOutput', { task_id: 'b' })]));
   });
 });

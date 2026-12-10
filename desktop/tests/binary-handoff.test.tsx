@@ -16,9 +16,10 @@ afterEach(() => { cleanup(); delete (window as any).claude; });
 
 describe('handoff copy', () => {
   it('names the format taken from the extension, not a generic refusal', () => {
-    render(<BinaryFallback path="clip.mp4" absolutePath="/root/clip.mp4"
+    const { container } = render(<BinaryFallback path="clip.mp4" absolutePath="/root/clip.mp4"
                            content={null} isEditable={false} contentInfo={null} />);
-    expect(screen.getAllByText(/\.mp4/).length).toBeGreaterThan(0);
+    // The first paragraph is the explanation; the file name is a separate paragraph, so the name alone cannot satisfy this.
+    expect(container.querySelector('p')!.textContent).toContain('.mp4');
   });
 
   it('states size only when size is the true reason, rounded to one decimal', () => {

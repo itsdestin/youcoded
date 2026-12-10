@@ -388,6 +388,9 @@ describe('a refused feature has a plain name a phone user can read', () => {
   const refused = CHANNEL_TABLE.filter((d) => d.desktopOnly || d.remoteAllowed === false);
   const prefixOf = (name: string) => name.split(':')[0];
 
+  // WHY: shrink-only ratchet: the count is pinned so adding a name to UNNAMED needs a deliberate edit here too.
+  it('the not-yet-named list has not grown', () => { expect(UNNAMED.length).toBeLessThanOrEqual(25); });
+
   it('every refused namespace is named, or is on the named list of ones that are not yet', () => {
     const missing = [...new Set(refused.filter((d) => !hasFeatureName(d.name)).map((d) => prefixOf(d.name)))].filter((p) => !UNNAMED.includes(p));
     expect(missing).toEqual([]);

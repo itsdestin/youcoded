@@ -147,7 +147,9 @@ describe('staleNote — says WHEN, never why', () => {
     const fourMin = staleNote(now - 4 * 60_000, now)!;
     const oneHr = staleNote(now - 60 * 60_000, now)!;
     const fiveHr = staleNote(now - 5 * 60 * 60_000, now)!;
-    expect(new Set([just, oneMin, fourMin, oneHr, fiveHr]).size).toBe(5);
+    // Digits stripped, so the phrases themselves (not just the numbers) must differ per scale and for singular vs plural.
+    const words = (t: string) => t.replace(/\d+/g, '#');
+    expect(new Set([just, oneMin, fourMin, oneHr, fiveHr].map(words)).size).toBe(5);
     expect(fourMin).toMatch(/\b4\b/);
     expect(fiveHr).toMatch(/\b5\b/);
     expect(oneMin).toMatch(/\b1\b/);

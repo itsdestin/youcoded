@@ -96,6 +96,9 @@ describe('BareHeaderBar (welcome screen frame)', () => {
     const danger = container.innerHTML;
     // WHY kept: danger must take priority over the plain badge, so the three states all look different.
     expect(new Set([none, info, danger]).size).toBe(3);
+    // Priority: the danger state still shows ONE badge dot (it replaces the plain one, not stacks on it).
+    const dots = (html: string) => (new DOMParser().parseFromString(html, 'text/html').querySelectorAll('span.rounded-full').length);
+    expect([dots(none), dots(info), dots(danger)]).toEqual([0, 1, 1]);
   });
 
   it('on a narrow viewport still shows gear + Projects directly (no session-scoped ||| menu)', () => {
