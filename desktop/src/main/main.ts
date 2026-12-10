@@ -99,7 +99,7 @@ import { runSlugRepair } from './conversations/slug-repair';
 import { startChatsearchIndex, stopChatsearchIndex } from './chatsearch-index/index-service';
 import { startOutboxDrain, stopOutboxDrain, type OutboxBroadcast } from './chatsearch-index/outbox-drain';
 import { stopProjectWatchers } from './artifacts/project-watcher';
-// One-time cleanup of the legacy sync-service's slug-symlink aggregation (Plan 2c).
+// One-time cleanup of the legacy sync-service's slug-symlink aggregation.
 import { sweepProjectSymlinks } from './conversations/symlink-sweep';
 import { startTagRegistry } from './conversations/tag-registry-service';
 // Welcome back (design 2026-09-24 §1): the per-install "sessions open at last
@@ -227,7 +227,7 @@ let mainWindow: BrowserWindow | null = null;
 // Module-level ref so createAppWindow's 'closed' handler can reach the buddy
 // manager (defined later inside the ready-handler closure). Assigned once
 // during setup; `createAppWindow` uses it to hide the buddy when the last main
-// window closes (spec §7.6).
+// window closes.
 //
 // WHY a concrete class, not an interface (2026-09-16): the `BuddyManager`
 // interface existed so a second, one-window "overlay" implementation could be
@@ -339,7 +339,7 @@ startPluginOffSwitch(skillProvider, () => sessionManager.broadcastReloadPlugins(
 void (async () => {
   await skillProvider.repairPackageVersions();
   // Fire-and-forget: install bundled plugins if missing. Silent retry on
-  // every launch. See docs/superpowers/specs/2026-04-20-bundled-default-plugins-design.md.
+  // every launch. See docs/archive/specs/2026-04-20-bundled-default-plugins-design.md.
   void skillProvider.ensureBundledPluginsInstalled();
 })();
 
@@ -566,7 +566,7 @@ function recomputeAndBroadcastAttention(): void {
   for (const win of BrowserWindow.getAllWindows()) {
     if (!win.isDestroyed()) win.webContents.send(IPC.SESSION_ATTENTION_SUMMARY, summary);
   }
-  // Dock/peek activity signal: attention pops a peeking buddy out (spec §6.2).
+  // Dock/peek activity signal: attention pops a peeking buddy out.
   buddyManagerRef?.setAttentionNeeded(anyNeedsAttention);
   // A reply that finishes while the buddy chat is showing it was seen as it arrived.
   tellOwnerSeenInBuddy(summary);
@@ -953,7 +953,7 @@ function createAppWindow(opts?: { x?: number; y?: number; width?: number; height
       });
     },
     // The gate passes the sessions owned when the person confirmed AND still owned now: one
-    // dragged away meanwhile (review T3) or started later (fix round 8) is never ended.
+    // dragged away meanwhile (review T3) or started later is never ended.
     apply: (answer, ids) => applyCloseAnswer(answer, ids, {
       untrack: (sid) => welcomeBackStore?.untrack(sid),
       destroySession: (sid) => sessionManager.destroySession(sid),
@@ -1046,7 +1046,9 @@ function createWindow(firstRunManager?: FirstRunManager): OutboxBroadcast {
     delay: (ms) => new Promise((r) => setTimeout(r, ms)),
   });
 
-  // Sign in with ChatGPT (backend design 2026-09-05 §1, §6). The kill switch, read once:
+  // Sign in with ChatGPT (backend design 2026-09-05 §1, §6). The kill switch
+  // (read here for the account object; also read in create-runtime.ts, headless-boot.ts, preload.ts
+  // and remote-server.ts — corrected 2026-12 hygiene, it was never "read once"):
   // YOUCODED_CHATGPT=0 turns the whole feature off. Built HERE, after the dev-profile userData
   // override near the top of this file and never beside `remoteServer` (built before that override:
   // an instance there would read/write the BUILT app's native-secrets.json and chatgpt-account.json
@@ -1604,10 +1606,10 @@ void app.whenReady().then(async () => {
   // Accounts Phase 2 — social graph (friends/requests/blocks) IPC. Shares the
   // same token-bound auth store; handlers live in a sibling module to keep the
   // account file focused on auth + marketplace writes. windowRegistry +
-  // remoteServer let the presence relay (Task 6) reach every local window and
+  // remoteServer let the presence relay reach every local window and
   // any connected remote browser.
   startSocial(marketplaceAuthStore, windowRegistry, remoteServer);
-  // Games arcade scores (spec §6.1). Same token-bound store; its own module for
+  // Games arcade scores. Same token-bound store; its own module for
   // the same reason social has one — the account file stays about auth.
   initArcadeOps(marketplaceAuthStore);
   // Voice typing (design 2026-09-05). WITHOUT THIS LINE the six `voice:*`
@@ -1835,7 +1837,7 @@ void app.whenReady().then(async () => {
   // sync. Wire the remote broadcaster first so engine events fired during the
   // initial reconcile still reach any already-connected remote clients.
   setSyncSpacesRemoteBroadcaster((e) => remoteServer.broadcast({ type: 'syncspaces:event', payload: e }));
-  // SyncHub (Plan 1b) reads the marketplace token to auth its WebSocket. Reuse
+  // SyncHub reads the marketplace token to auth its WebSocket. Reuse
   // the same auth store the social/marketplace handlers own; getToken() is read
   // lazily per-connect so sign-in/out mid-session is picked up without a restart.
   // Must be set before startSyncSpaces so a sync enabled at boot can connect.
@@ -1879,7 +1881,7 @@ void app.whenReady().then(async () => {
     machineIdentity?.id ?? null,
   ).catch(e => log('ERROR', 'Main', 'SyncSpaces start failed', { error: String(e) }));
 
-  // Device registry (spec §10a, Plan 2b): stamp this MACHINE's record (friendly
+  // Device registry: stamp this MACHINE's record (friendly
   // name + lastSeen) on launch so the "Your devices" list is never empty. No-op
   // when sync is off (no personal root yet).
   //
@@ -1920,11 +1922,11 @@ void app.whenReady().then(async () => {
   // repair is the longest thing a launch does (logs: 16-24 s every launch).
   perfMark('bg:conversation-store:start');
   startConversationStore({ pauseSweeps: true })
-    .then(() => { perfMark('bg:slug-repair:start'); return runSlugRepair(); })   // idempotent; runs with the sweeps quiesced (spec §6)
+    .then(() => { perfMark('bg:slug-repair:start'); return runSlugRepair(); })   // idempotent; runs with the sweeps quiesced
     .catch(e => log('ERROR', 'Main', 'ConversationStore start / slug repair failed', { error: String(e) }))
     .finally(() => { perfMark('bg:slug-repair:done'); resumeSweeps(); });
 
-  // One-time symlink sweep (Plan 2c): the legacy SyncService.aggregateConversations()/
+  // One-time symlink sweep: the legacy SyncService.aggregateConversations()/
   // rewriteProjectSlugs() (deleted this release) left ~hundreds of symlinks/junctions
   // in ~/.claude/projects/. Deleting the creators does NOT remove links already on
   // disk — this sweep does. lstat-only, removes ONLY symlinks/junctions, never real
@@ -2023,10 +2025,11 @@ async function runShutdown(): Promise<void> {
   // an unflushed write just means that one session's offer is a run stale,
   // not lost (the desktop-lifecycle `open` entry it came from is harmless).
   await Promise.race([
-    Promise.all([welcomeBackStore?.flush(), hitchRecorder?.stop(), flushDebouncedJsonWrites()]),
+    // WHY remoteServer: the paired-phone list now saves in the background; quit waits for it like the other stores.
+    Promise.all([welcomeBackStore?.flush(), hitchRecorder?.stop(), flushDebouncedJsonWrites(), remoteServer.flushPairedDevices()]),
     new Promise<void>((r) => setTimeout(r, 1_000)),
   ]).catch(() => {});
-  // Office: a save mid-translation finishes (≤5 s), then the temp base goes; unsaved edits stay in their recovery journals (Task 8). Awaited last.
+  // Office: a save mid-translation finishes (≤5 s), then the temp base goes; unsaved edits stay in their recovery journals. Awaited last.
   const officeQuit = shutdownStep('Office', quitOfficeSessions);
   const browserStopped = shutdownStep('browser', stopBrowserSupport);
   // Capture the engine-stop promise: cleanup() starts llama-server teardown and we

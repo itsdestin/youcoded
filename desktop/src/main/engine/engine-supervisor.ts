@@ -31,7 +31,7 @@ import type { EngineModel, EngineModelState, EngineRunState } from '../../shared
 import type { ModelSettings } from '../../shared/model-manager-types';
 import { scanGgufCache, scanGgufCacheAsync } from './cache-scan';
 import { isFollowerPart } from '../../shared/gguf-split';
-import { renderPresetFile, writePresetFile } from './model-presets';
+import { renderPresetFile, writePresetFile, type ExternalPresetModel } from './model-presets';
 import { openEngineLog, type EngineLog } from './engine-log';
 import { slotField } from './slot-pins';
 
@@ -50,13 +50,20 @@ export interface EngineSpawnConfig {
   /** `engine.models` — the per-model sections of the preset file. Keyed by model
    *  id, which is a FILENAME, so it is only ever read with an own-property check. */
   models?: Readonly<Record<string, Partial<ModelSettings>>> | null;
+  /** Models in folders the user added (card #333) - connected ones only, deduped, read from the owner's
+   *  in-memory index so this never touches a drive. Each becomes a preset section with its absolute path. */
+  externalModels?: readonly ExternalPresetModel[];
 }
 
 export interface EngineSupervisorOpts {
   binaryPath: string;
   port: number;
   /** Read fresh at every spawn — see the header. */
-  readConfig: () => EngineSpawnConfig;
+  readConfig: (forSpawn?: boolean) => EngineSpawnConfig;
+  /** Told right after models.ini was REALLY written for a spawn, with the external sections it carries. WHY (final
+   *  review): the owner used to note "the file is current" while merely reading config for a poll, so a drive
+   *  plugged in later was never written into the file and its model failed to load. Only a write may say so. */
+  onPresetWritten?: (externalModels: readonly ExternalPresetModel[]) => void;
   /** Absolute path of the per-model settings file (`~/.youcoded/engine/models.ini`). */
   presetPath: string;
   /** Awaited before each spawn reads its config — lets the owner refresh what
@@ -67,7 +74,7 @@ export interface EngineSupervisorOpts {
   fetchImpl?: typeof fetch;  // test override
   readyDeadlineMs?: number;  // default 30_000 — first Vulkan init can be slow
   readyPollMs?: number;      // default 250
-  idleMs?: number;           // default 25 min (spec §3.2); raised 10→25 min 2026-09-07
+  idleMs?: number;           // default 25 min; raised 10→25 min 2026-09-07
   idleCheckMs?: number;      // default 60s
   modelPollMs?: number;      // /models state poll cadence when idle; default MODEL_POLL_IDLE_MS
   modelPollLoadingMs?: number; // faster cadence while a model is loading; default MODEL_POLL_LOADING_MS
@@ -93,6 +100,9 @@ export interface EngineSupervisorOpts {
    *  scanGgufCacheAsync. WHY: that scan is real async I/O now, which fake-timer
    *  cadence tests cannot step through deterministically. */
   scanCacheImpl?: (cacheDir: string) => Promise<EngineModel[]>;
+  /** Complete models in folders the user added (card #333), from the owner's in-memory index - NEVER a
+   *  drive read, because listModels runs on the 10 s model poll. Unioned in beside the cache scan. */
+  externalModels?: () => readonly EngineModel[];
 }
 
 /** The two async reads the loading progress bar needs from /proc. */
@@ -197,7 +207,7 @@ const MODELS_MAX = 2;
 // line). One constant, two writers — a second copy would let the command line
 // and the preset disagree about when a model sleeps.
 export const SLEEP_IDLE_SECONDS = 900;
-// Crash strike-out (spec §3.2): 3 crashes within 5 minutes → error state,
+// Crash strike-out: 3 crashes within 5 minutes → error state,
 // stop retrying until the user acts (EngineCard's Restart button).
 const STRIKE_LIMIT = 3;
 const STRIKE_WINDOW_MS = 5 * 60_000;
@@ -432,6 +442,9 @@ async function defaultExeForPid(pid: number): Promise<string | null> {
   }
 }
 
+/** How much engine output is kept for explaining a failed load. */
+const RECENT_OUTPUT_MAX = 64 * 1024;
+
 export class EngineSupervisor extends EventEmitter {
   /** WHY a password (2026-10-30 security audit F1): the engine listens on a fixed, well-known local port, and without a
    *  password any web page open in a browser, or any other program, could talk to the user's model (use their GPU, read what
@@ -448,6 +461,9 @@ export class EngineSupervisor extends EventEmitter {
   private lastActivity = Date.now();
   private idleTimer: NodeJS.Timeout | null = null;
   private intentionalShutdown = false;
+  // WHY: stop() can arrive while a start is still preparing (child not spawned yet).
+  // Without this note the start would carry on and spawn an engine nobody wants.
+  private stopRequestedDuringStart = false;
   private modelPollTimer: NodeJS.Timeout | null = null; // per-model /models state poll
   private modelPollDelayMs = 0; // the cadence the pending timer was armed with (see nudgeModelPoll)
   private lastModelSig = '';                             // last emitted (id→state) signature
@@ -512,7 +528,7 @@ export class EngineSupervisor extends EventEmitter {
   /** Config as it is on disk RIGHT NOW. Never cached: the whole point of
    *  readConfig is that a settings change is picked up without rebuilding this
    *  object (design §B). */
-  private config(): EngineSpawnConfig { return this.opts.readConfig(); }
+  private config(forSpawn = false): EngineSpawnConfig { return this.opts.readConfig(forSpawn); }
 
   private cacheDir(): string { return this.config().cacheDir; }
 
@@ -579,6 +595,7 @@ export class EngineSupervisor extends EventEmitter {
       ));
     }
     if (!this.startPromise) {
+      this.stopRequestedDuringStart = false;
       this.startPromise = this.start().finally(() => { this.startPromise = null; });
     }
     return this.startPromise;
@@ -611,6 +628,8 @@ export class EngineSupervisor extends EventEmitter {
     try {
       return await this.attemptStart({});
     } catch (err) {
+      // WHY: a stop during startup is not a bad-preset failure; never retry into a new spawn.
+      if (this.stopRequestedDuringStart) throw err;
       const output = this.lastStartupOutput;
       const rejected = rejectedPresetModel(output);
       if (rejected !== null && this.presetSections.has(rejected)) {
@@ -647,7 +666,7 @@ export class EngineSupervisor extends EventEmitter {
     // WHY before config(): the preset written below needs to know which models
     // can use MTP, and that is read from each model file's header (async).
     try { await this.opts.beforeSpawn?.(); } catch { /* spawn with what is known */ }
-    const cfg = this.config();
+    const cfg = this.config(true);   // the one read that needs the external sections: it writes models.ini below
     const fetchImpl = this.authedFetch;
     const readyDeadlineMs = this.opts.readyDeadlineMs ?? 30_000;
     const readyPollMs = this.opts.readyPollMs ?? 250;
@@ -685,6 +704,14 @@ export class EngineSupervisor extends EventEmitter {
     // deliberately runs without it.
     const presetPath = attempt.withoutPreset ? null : this.preparePreset(cfg, attempt.omitModelId);
     this.presetActive = presetPath !== null;
+
+    // WHY: a stop that arrived while we were preparing (folder refresh, port reaper)
+    // must win — spawning now would leave an engine running after quit/swap.
+    if (this.stopRequestedDuringStart) {
+      this.state = 'stopped';
+      this.emit('status-changed');
+      throw new Error('The local engine was stopped while it was starting.');
+    }
 
     const speed = cfg.speed ?? {};
     const child = spawn(
@@ -761,8 +788,14 @@ export class EngineSupervisor extends EventEmitter {
     const MAX_OUTPUT_TAIL = 4000;
     let outputTail = '';
     this.engineLog?.begin(child.spawnargs ?? []);
+    this.recentOutput = '';
     const collect = (buf: Buffer) => {
-      outputTail = (outputTail + buf.toString('utf8')).slice(-MAX_OUTPUT_TAIL);
+      const text = buf.toString('utf8');
+      outputTail = (outputTail + text).slice(-MAX_OUTPUT_TAIL);
+      // WHY a longer, per-run tail (card #333 round 3): a model that fails to LOAD writes the reason into the
+      // engine's output a moment before the router answers 500 "failed to load" with no reason at all. Keeping
+      // the recent output lets the app quote the engine's own sentence instead of guessing.
+      this.recentOutput = (this.recentOutput + text).slice(-RECENT_OUTPUT_MAX);
       this.engineLog?.write(buf);
     };
     child.stdout?.on('data', collect);
@@ -851,8 +884,12 @@ export class EngineSupervisor extends EventEmitter {
         settings: cfg.models ?? null,
         mtpModelIds: new Set(cfg.mtpModelIds ?? []),
         speculative: cfg.speed?.speculative !== false,
+        // WHY filtered by omitModelId too: the retry-without-the-bad-section path drops ONE id, and an
+        // external model's section can be the one the engine refused.
+        externalModels: (cfg.externalModels ?? []).filter((m) => m.id !== omitModelId),
       });
       write(filePath, contents);
+      this.opts.onPresetWritten?.((cfg.externalModels ?? []).filter((m) => m.id !== omitModelId));
       // Read back before betting the engine's startup on it. Deliberately NOT a
       // byte-for-byte comparison: the other instance sharing ~/.youcoded may
       // have rewritten the file between our rename and this read, and its copy
@@ -955,6 +992,12 @@ export class EngineSupervisor extends EventEmitter {
     const lastModels = this.lastPolledModels;
     this.stopModelPoll();
     this.emitAllUnloaded(lastModels);
+    if (!this.child && this.startPromise) {
+      // WHY: a start is mid-preparation with no child yet. Tell it to stand down and
+      // wait for it, so "stop() resolved" really means no engine will appear later.
+      this.stopRequestedDuringStart = true;
+      try { await this.startPromise; } catch { /* benign: the start was told to stop, its error is expected */ }
+    }
     if (!this.child) {
       if (this.state !== 'error') this.state = 'stopped';
       return;
@@ -1139,7 +1182,14 @@ export class EngineSupervisor extends EventEmitter {
     // WHY the async scan: this runs on the model poll (every 10 s, every 400 ms
     // while a model loads); the sync scan stat'ed the cache folder on the main
     // thread each time. Same scan, same result — see scanLocalDownloadsAsync.
-    const scan = this.opts.scanCacheImpl ?? scanGgufCacheAsync;
+    const scanOwn = this.opts.scanCacheImpl ?? scanGgufCacheAsync;
+    // WHY merged here: an added folder's models are not in the app's cache dir, so the plain scan never
+    // finds them. The index is in memory, so this adds no I/O to the poll. The app's own ids win a clash.
+    const scan = async (dir: string): Promise<EngineModel[]> => {
+      const own = await scanOwn(dir);
+      const ownIds = new Set(own.map((m) => m.id));
+      return [...own, ...(this.opts.externalModels?.() ?? []).filter((m) => !ownIds.has(m.id))];
+    };
     if (this.state !== 'running') return await scan(this.cacheDir());
     try {
       const res = await this.authedFetch(`${this.rootUrl()}/models`, { method: 'GET' });
@@ -1522,6 +1572,10 @@ export class EngineSupervisor extends EventEmitter {
     } catch { /* best-effort */ }
     this.nudgeModelPoll();
   }
+
+  /** The engine's recent output (bounded), for reading why a model failed to load - see load-failure.ts. */
+  loadFailureOutput(): string { return this.recentOutput; }
+  private recentOutput = '';
 
   /** Force a model resident (the [Reload Model] button AND eager load-on-open).
    *  Fires the warm-up completion WITHOUT awaiting it so the caller returns

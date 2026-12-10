@@ -412,7 +412,7 @@ describe('pricingFor', () => {
     expect(modelCatalogGetSpy).not.toHaveBeenCalled();
   });
 
-  // 2026-09-16 (docs/roadmap/local-models.md): the price lookup only ever
+  // 2026-09-16 (docs/archive/design/2026-10-05-roadmap-triage/ledger/local-models.md): the price lookup only ever
   // reads the binding's own provider's rows, so handing the catalog the whole
   // registry built and threw away every other provider's list on every hosted
   // create/resume/swap — the same waste the vision closure already avoids.

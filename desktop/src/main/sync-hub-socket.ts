@@ -1,4 +1,4 @@
-// SyncHub client (spec §6, Plan 1b). Shares the reconnect/backoff/ping/supersede
+// SyncHub client. Shares the reconnect/backoff/ping/supersede
 // engine with presence-socket.ts (see reconnecting-ws.ts) — a node `ws` client
 // held by the Electron MAIN process, so a Worker deploy or network blip never
 // silently ends cross-device signalling for the rest of the app session.
@@ -18,7 +18,7 @@ import {
   type ReconnectingWebSocketCtor,
 } from './reconnecting-ws';
 
-// WHY: Moved to its own domain so Cloudflare's cache and rate limiter apply; the old workers.dev address still answers for older app versions.
+// WHY own domain, not workers.dev: see renderer/state/marketplace-api-client.ts.
 const SYNC_HUB_URL = 'wss://api.youcoded.ai/sync/hub';
 
 // Structural socket surface + injectable constructor. Named exports so the
@@ -111,7 +111,7 @@ export function createSyncHubSocket(opts: SyncHubSocketOpts): SyncHubSocket {
       try {
         const msg = JSON.parse(String(data));
         if (msg && msg.type === 'hello') {
-          // Seed the per-device recency map FIRST (Task 2): the DO ships the
+          // Seed the per-device recency map FIRST: the DO ships the
           // durable lastSyncByDevice snapshot in hello so a reconnecting device
           // starts with every peer's last-sync, not just what arrives live after.
           // Old workers omit it — then no sync-map is emitted (backward compat).

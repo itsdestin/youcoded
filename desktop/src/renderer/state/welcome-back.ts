@@ -1,4 +1,4 @@
-// Welcome back (design: docs/active/design/2026-09-24-welcome-back/ in the
+// Welcome back (design: docs/archive/design/2026-09-24-welcome-back/ in the
 // workspace). On a cold start, the conversations that were open in the strip
 // when YouCoded last closed are offered back on one screen.
 //

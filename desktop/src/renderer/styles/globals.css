@@ -697,10 +697,11 @@ html {
   opacity: 0;
 }
 
-/* Android terminal mode: hide React wallpaper + pattern so the native
-   TerminalView (rendered below the transparent WebView in ChatScreen.kt)
-   shows through. On desktop, xterm draws on top of these layers, so they
-   stay visible in both modes. */
+/* Android terminal mode: hide React wallpaper + pattern while the phone is in
+   terminal view. (This was written so a native TerminalView below the
+   transparent WebView would show through; that Kotlin screen no longer exists.)
+   On desktop, xterm draws on top of these layers, so they stay visible in both
+   modes. */
 html[data-platform="android"][data-view-mode="terminal"] #theme-bg,
 html[data-platform="android"][data-view-mode="terminal"] #theme-pattern,
 /* Buddy windows (mascot + chat) should not render the theme background

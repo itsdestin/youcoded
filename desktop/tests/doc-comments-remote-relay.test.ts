@@ -404,3 +404,24 @@ describe('docComments over remote access', () => {
     });
   });
 });
+
+// A phone's socket closing must also clear the main-process watch bookkeeping, not just the watcher refcount.
+describe('docComments:watch bookkeeping on phone socket close', () => {
+  it('forgets the phone watch keys when its socket closes', async () => {
+    const root = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'ycd-doc-comments-close-'));
+    await fs.promises.writeFile(path.join(root, 'a.md'), 'x');
+    const { RemoteServer } = await import('../src/main/remote-server');
+    const { __watchedTargetKeyCountForTest } = await import('../src/main/ipc/doc-comments');
+    const server: any = new RemoteServer(mockSessionManager([root]), mockHookRelay(), mockRemoteConfig());
+    const sent: any[] = [];
+    const ws: any = Object.assign(new EventEmitter(), { readyState: 1, send: (raw: string) => sent.push(JSON.parse(raw)) });
+    const client = { id: 'phone-close', ws };
+    await server.handleMessage(client, JSON.stringify({ type: 'docComments:watch', id: 'w1', payload: { path: 'a.md', projectRoot: root } }));
+    expect(sent[0].payload.ok).toBe(true);
+    expect(__watchedTargetKeyCountForTest()).toBeGreaterThan(0);
+    ws.emit('close');
+    // Ids restart per server, so earlier tests' stale keys may share this id; all must be gone either way.
+    expect(__watchedTargetKeyCountForTest()).toBe(0);
+    __resetDocCommentsWatcherForTest();
+  });
+});

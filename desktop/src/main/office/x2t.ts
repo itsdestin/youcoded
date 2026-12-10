@@ -3,7 +3,7 @@ import { createReadStream, promises as fsp } from 'node:fs';
 import path from 'node:path';
 
 // x2t format codes (OnlyOffice AVS_OFFICESTUDIO_FILE_*). The three kinds Office opens and saves,
-// the editor's own internal form (bin), and what Save As / Export writes (finish plan Task 2).
+// the editor's own internal form (bin), and what Save As / Export writes.
 export const FORMAT = {
   bin: 8192, docx: 65, xlsx: 257, pptx: 129,
   odt: 67, rtf: 68, txt: 69, odp: 131, ods: 259, csv: 260, pdf: 513,
@@ -37,7 +37,7 @@ export function formatFor(filePath: string): number | null {
   return null;
 }
 
-// Every converter process still running, so quit can stop them (fix round 2). WHY: when quit
+// Every converter process still running, so quit can stop them. WHY: when quit
 // stops waiting for a save, an x2t left running would keep writing into a folder that is being
 // removed, and outlive the app.
 const running = new Set<ChildProcess>();
@@ -220,15 +220,15 @@ function applyNetworkEnv(env: NodeJS.ProcessEnv): void {
 }
 
 /** Run the bundled x2t once with `args`, rejecting with an X2tError whose code says why.
- *  WHY one helper (Task 2 fix round 1): the translation and the PDF font list are both x2t runs,
+ *  WHY one helper: the translation and the PDF font list are both x2t runs,
  *  and both must report a timeout as 'timeout' (the only code callers call "took too long"), be
  *  stoppable, and be killed at quit. */
 async function runX2t(bin: string, args: string[], signal?: AbortSignal, cwd?: string): Promise<void> {
   // WHY the library path: x2t loads its shared libraries from its own folder. On macOS the
-  // libraries are found through x2t's own @executable_path rpath (Task 9), and DYLD_ is a
+  // libraries are found through x2t's own @executable_path rpath, and DYLD_ is a
   // harmless backup (a signed app's hardened runtime ignores it). Windows needs neither: it
   // looks for a program's DLLs in the program's own folder first.
-  // Each variable is set only on the platform that reads it (fix round 1).
+  // Each variable is set only on the platform that reads it.
   const env: NodeJS.ProcessEnv = { ...process.env };
   if (process.platform === 'linux') env.LD_LIBRARY_PATH = bin;
   if (process.platform === 'darwin') env.DYLD_LIBRARY_PATH = bin;
@@ -239,12 +239,12 @@ async function runX2t(bin: string, args: string[], signal?: AbortSignal, cwd?: s
     // WHY SIGKILL on timeout: a wedged converter may ignore SIGTERM and linger holding the
     // file. WHY a large maxBuffer: x2t can be chatty on stdout for a big document, and hitting
     // the default 1 MB limit would kill a translation that was working.
-    // WHY `signal` (Task 5 fix round 2): execFile kills the child with killSignal when it
+    // WHY `signal`: execFile kills the child with killSignal when it
     // aborts, so one document's translation can be stopped without touching the others'.
     // WHY cwd defaults to bin but a job may pass its own: running x2t with its working directory
     // inside the contained job folder keeps even a relative path x2t resolves against cwd inside.
     const opts = { cwd: cwd ?? bin, env, timeout: X2T_TIMEOUT_MS, killSignal: 'SIGKILL' as const, maxBuffer: 64 * 1024 * 1024, signal };
-    // WHY the .exe spelled out (Task 9): the Windows bundle's converter is x2t.exe; naming it
+    // WHY the .exe spelled out: the Windows bundle's converter is x2t.exe; naming it
     // exactly does not lean on Windows guessing the extension.
     const exe = path.join(bin, process.platform === 'win32' ? 'x2t.exe' : 'x2t');
     // WHY `unshare -rn` when supported: it runs x2t in an empty network namespace, so a web-address
@@ -256,7 +256,7 @@ async function runX2t(bin: string, args: string[], signal?: AbortSignal, cwd?: s
       running.delete(child);
       if (!err) return resolve();
       const e = err as NodeJS.ErrnoException & { signal?: string | null; killed?: boolean };
-      // WHY three distinct codes (fix round 2): callers tell the user "took too long" ONLY for
+      // WHY three distinct codes: callers tell the user "took too long" ONLY for
       // a real timeout. Node reports an output overflow with its own code, and our own kill
       // at quit also arrives as killed+SIGKILL, so each is told apart before the timeout test.
       let code: string | number;
@@ -282,7 +282,7 @@ export async function convert(
   root: string, from: string, to: string, formatTo: number, tempBase: string,
   /** Aborting it kills this translation (a closed document whose close stopped waiting). */
   signal?: AbortSignal,
-  /** What Save As / Export adds (finish plan Task 2): the font list a PDF needs (pdfFontData),
+  /** What Save As / Export adds: the font list a PDF needs (pdfFontData),
    *  and the editor's export choices, already checked by exportParams(). */
   extra: { allFontsPath?: string; params?: ExportParams } = {},
 ): Promise<void> {
@@ -292,7 +292,7 @@ export async function convert(
   // step had used (it leaves xlsx_unpacked/ behind) made x2t merge the old drawing parts in, and
   // a workbook's 5 charts came back on two sheets. A clean dir gives the right file.
   //
-  // WHY no mkdir of tempBase (fix round 1): at quit, cleanup removes the instance temp base;
+  // WHY no mkdir of tempBase: at quit, cleanup removes the instance temp base;
   // recreating it here would leave a folder behind after quit. A missing base makes mkdtemp
   // reject, which is the right answer for a translation asked for that late.
   const job = await fsp.mkdtemp(path.join(tempBase, 'job-'));
@@ -373,9 +373,9 @@ export async function convert(
   }
 }
 
-// ── Font data for PDF (finish plan Task 2) ──
+// ── Font data for PDF ──
 // WHY: a PDF is drawn by x2t's renderer, which reads each font file named in its font list. The
-// bundled list (converter/AllFonts.js) names bare file names, fine for docx/xlsx/pptx but not for
+// bundled list (AllFonts.js in the converter bundle) names bare file names, fine for docx/xlsx/pptx but not for
 // drawing: measured 2026-09-29, a PDF made with it had every character as glyph 0 — blank pages.
 // x2t makes a list of real font files itself (`-create-allfonts`, what Euro-Office's own app runs
 // at first start); it takes about half a second, so it is made once per run, on the first PDF,
@@ -406,7 +406,7 @@ async function makeFontData(root: string, tempBase: string): Promise<string> {
   return list;
 }
 
-// ── The editor's export choices (Task 2 fix round 1) ──
+// ── The editor's export choices ──
 // WHY here, checked: they come from the editor frame (bridge.js's save options), so only
 // well-formed values of the kinds x2t was measured to honour (2026-09-29) reach its task file.
 export interface ExportParams {
@@ -419,7 +419,7 @@ export interface ExportParams {
   csvDelimiterChar?: string;
   /** Spreadsheet PDF: the print range the editor's PDF dialog chose, as sdkjs's own native print
    *  reads it (m_sJsonParams → asc_nativePrint; measured: page range and orientation honoured).
-   *  Print (Task 3): also a document's or presentation's page list (printParams). */
+   *  Print: also a document's or presentation's page list (printParams). */
   json?: string;
 }
 const MAX_ENCODING_INDEX = 52; // c_oAscEncodings runs 0..52 (52: EUC-JP)
@@ -466,7 +466,7 @@ export function exportParams(formatTo: number, sourceExt: string, text: unknown,
   return out;
 }
 
-// ── What to print (finish plan Task 3) ──
+// ── What to print ──
 // A page list as the editor's print panel writes it ("2-3", "1,4,6-8"). WHY capped: it comes from
 // the editor frame, and only this shape reaches x2t.
 const PAGE_LIST = /^[1-9][0-9]{0,5}(-[1-9][0-9]{0,5})?(,[1-9][0-9]{0,5}(-[1-9][0-9]{0,5})?){0,99}$/;

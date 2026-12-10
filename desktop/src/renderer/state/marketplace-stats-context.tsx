@@ -59,13 +59,12 @@ let cachedStats: { fetchedAt: number; value: StatsResponse } | null = null;
 
 // ── Provider ──────────────────────────────────────────────────────────────────
 
+// WHY (2026-12 hygiene): the onNetworkResult prop and the WorkerHealthProvider it fed were removed;
+// the "Marketplace unreachable" red dot they were meant to drive was never drawn anywhere.
 export function MarketplaceStatsProvider({
   children,
-  onNetworkResult,
 }: {
   children: React.ReactNode;
-  /** Optional callback fired after each /stats fetch attempt. Used by WorkerHealthProvider. */
-  onNetworkResult?: (ok: boolean) => void;
 }) {
   const [loading, setLoading] = useState(
     // If we have a fresh cache entry, we can start idle; otherwise show loading.
@@ -119,8 +118,6 @@ export function MarketplaceStatsProvider({
       setPlugins(stats.plugins);
       setThemes(stats.themes);
       setError(null);
-      // Report success to the worker health indicator (if wired)
-      onNetworkResult?.(true);
     } catch (err) {
       // Log once and fall back to empty aggregates — never block the UI.
       console.warn(
@@ -130,12 +127,10 @@ export function MarketplaceStatsProvider({
       if (cancelledRef.current) return;
       // Totals already on screen stay (they are real); the failure is reported through `error`.
       setError(err instanceof Error && err.message ? err.message : 'the community totals did not answer');
-      // Report failure to the worker health indicator (if wired)
-      onNetworkResult?.(false);
     } finally {
       if (!cancelledRef.current) setLoading(false);
     }
-  }, [onNetworkResult]);
+  }, []);
 
   // Fetch (or serve from cache if fresh) on the first consumer, not on mount.
   const demanded = useRef(false);

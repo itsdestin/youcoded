@@ -88,7 +88,7 @@ describe('native context chip — how FULL the window is', () => {
   });
 });
 
-// M4 Task 1 (plan: docs/active/plans/2026-08-10-m4-reliability-tranche.md).
+// M4 Task 1 (plan: docs/archive/plans/2026-08-10-m4-reliability-tranche.md).
 // The In/Out and Speed chips got a `?? nativeChips` fallback on 2026-07-28; the
 // two cache chips beside them did not, so they rendered '--' forever in native
 // sessions while the harness shipped the numbers on every turn-complete.

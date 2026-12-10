@@ -1,4 +1,4 @@
-// Engine acquisition (spec §3.1): download the pinned llama.cpp release asset,
+// Engine acquisition: download the pinned llama.cpp release asset,
 // SHA-256-verify against engine-pin.ts, unpack into userData/engine/
 // <version>-<backend>/. The invariant: NEVER leave a half-unpacked dir marked
 // usable — unpack goes into a `.unpacking` sibling, the `.complete` marker is

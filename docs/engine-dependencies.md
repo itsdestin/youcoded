@@ -48,7 +48,7 @@ gates on the `/models` status and sends the model-less `/props` otherwise, never
    Linux `.tar.gz` nest under `llama-<tag>/` (the generator templates the tag in;
    confirm it still holds).
 3. **Re-check the ROCm target list.** `gfxTargets` on the two ROCm rows is read
-   out of upstream's `.github/workflows/release.yml` at the tag (`gpu_targets:`
+   out of upstream llama.cpp's release workflow (`release.yml`) at the tag (`gpu_targets:`
    in the `ubuntu-24-rocm` and `windows-rocm` matrices) and the two platforms do
    NOT share a list. Upstream edits these between builds; a chip that drops off
    still gets offered ROCm and then dies with no kernel image at the first
@@ -238,7 +238,7 @@ no usable preset file:
       measurable; not used. The "Speculative decoding" switch off removes MTP too; a
       user's own `spec-*` extra option wins over ours.
     - History: found 2026-07-14 (+25% on the 35B without `--spec-default`), lost when
-      `knowledge-debt.md` was deleted on 2026-07-15 before it reached the roadmap.
+      the old notes file was deleted on 2026-07-15.
   - **`--cache-type-k q8_0`** — 8-bit KEY cache. `llama-bench` at 16,384 tokens of
     depth: generation 11.4 → 16.2 tok/s, prompt 281 → 452 tok/s, half the K memory.
   - **V cache is deliberately left f16.** `-ctv q8_0` measured a further prompt-speed
@@ -461,7 +461,7 @@ context window.
   Windows needs no such check.
 - **`gfxTargets` — the AMD chips each ROCm build was COMPILED for — is per-row, and
   the two rows are NOT the same list.** Read out of upstream's
-  `.github/workflows/release.yml` at the tag (`gpu_targets:` in the `ubuntu-24-rocm`
+  llama.cpp's release workflow (`release.yml`) at the tag (`gpu_targets:` in the `ubuntu-24-rocm`
   and `windows-rocm` matrices). At b10665: Windows has 20 targets including
   `gfx1103`/`gfx1153`; Linux has 22 including the four CDNA parts
   (`gfx908`/`gfx90a`/`gfx942`/`gfx950`) that Windows lacks. **`backendOptions()` checks
@@ -971,3 +971,15 @@ Re-run all three (`probe-parallel.mjs <base> <model> 1,2,4,8`, `probe-prefix-fan
 ## The engine's password (2026-10-30 security audit)
 
 The supervisor starts every engine with a fresh random password in the `LLAMA_API_KEY` environment variable (llama-server's own spelling of `--api-key`; environment, not the command line, because other users of the computer can read argv). Measured on b10665 in router mode: with the key set, `/models`, `/props`, `/models/load`, `/models/unload` and `/v1/chat/completions` all answer 401 without `Authorization: Bearer <key>`, only `/health` is open, and the router passes the key on to the model children it spawns (a routed chat completed). So **every request to the engine must go through `EngineSupervisor.authedFetch`** (or `trackedFetch`, which uses it); `EngineManager.engineFetch()` does that for the manager. The port stays fixed (9920 / 9970 dev) on purpose: the stale-engine reaper finds an orphan from a crashed run by that port, and an orphan can no longer be adopted because its password is unknown. `api-key` / `api-key-file` stay reserved in `model-presets.ts`.
+
+## External model folders (card 333)
+
+Models in folders the user adds (an external drive) are served by one `models.ini` section each: `[id]` +
+`model = <absolute path>` (+ `mmproj = <absolute path>`), written only through `model-presets.ts`.
+Probed on b10665 (`test-engine/probe-external-models.mjs`, an extra probe, not a bump gate; re-run it on a bump):
+- A path with spaces, any depth, is listed and reaches the model child as `--model`.
+- A path that does not exist (drive unplugged) does NOT stop the engine from starting; the row just cannot load.
+- `mmproj = <path>` becomes `--mmproj` and the model reports image input; a missing `mmproj` path is not fatal either.
+- llama.cpp cuts a preset value at `#` or `;` without an error, and a line break breaks the file, so such paths are never written (`isWritablePresetPath`) and the model is not listed.
+- Router id = the section name, so an external model's id is its FILENAME minus `.gguf` (the app's own vision models are named by folder).
+

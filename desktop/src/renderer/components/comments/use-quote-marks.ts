@@ -8,7 +8,7 @@
 // double-wrap risk to guard against.
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { setCommentStatus, anchorSignature, type DocComment } from '../../state/doc-comments-store';
-// T14 (docs/active/specs/2026-09-26-doc-comments-build-design.md §2.2/§2.3):
+// T14 (docs/archive/specs/2026-09-26-doc-comments-build-design.md §2.2/§2.3):
 // the real anchoring algorithm, shared with the main process and the MCP
 // script — swapped in below for the mockup's own `findQuote` search
 // (`findQuote` itself stays, exported, for use-ref-source-highlight.ts's

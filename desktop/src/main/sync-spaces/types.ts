@@ -1,6 +1,6 @@
 // desktop/src/main/sync-spaces/types.ts
 // The sync-space model from spec §4/§5. The SyncTransport seam is the
-// compatibility boundary for the future YouCoded Cloud transport (spec §16).
+// compatibility boundary for the future YouCoded Cloud transport.
 
 export type SpaceKind = 'project' | 'personal';
 
@@ -14,7 +14,7 @@ export interface PushResult {
   pushed: boolean;          // false when nothing changed or no remote configured
   // Did this push (or its recovery pull) actually reach the remote — a git
   // exit 0 against origin, not merely "the call returned"? Offline is silent
-  // by design (spec §13), so without this a failed push and a successful
+  // by design, so without this a failed push and a successful
   // no-op push look identical to the engine, and "Last synced just now" kept
   // ticking on a device that had been offline for days (2026-07-30 review).
   // Optional: a transport that does not track it is read as contact (the
@@ -117,12 +117,12 @@ export type SpaceSyncEvent = (
   // uncoded errors simply omit it.
   | { type: 'error'; spaceId: string; message: string; errorCode?: string }
   // Informational notice — NOT an error. Used for the large-history warning
-  // (spec §7). Carries a REAL space id (unlike the 'hub'/'projects' sentinels),
+  //. Carries a REAL space id (unlike the 'hub'/'projects' sentinels),
   // but MUST NOT drive the red "sync isn't working" dot: sync still works
   // normally. sync-dot-state.ts's latestEventFor skips it for that reason;
   // SyncPanel renders it in non-alarming (muted, not red) styling.
   | { type: 'notice'; spaceId: string; message: string }
-  // SyncHub (Plan 1b) connection status. spaceId is the literal 'hub' (never a
+  // SyncHub connection status. spaceId is the literal 'hub' (never a
   // real space id) so every consumer's per-space event scan / sync-dot
   // derivation ignores it naturally while keeping the field shape uniform.
   | { type: 'hub-status'; spaceId: 'hub'; status: 'connected' | 'disconnected' }

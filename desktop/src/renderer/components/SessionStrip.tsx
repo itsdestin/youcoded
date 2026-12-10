@@ -2434,8 +2434,7 @@ export default function SessionStrip({
           {/* Android only ever has one window, so the "in this window" scoping label is meaningless there */}
           {sessions.length > 0 && (!isAndroid() || phone) && (
             <>
-              {/* WHY SectionLabel, not the old spaced-caps eyebrow (labels
-                  batch, guide: no spaced capitals — decisions H-3/L-1…L-4).
+              {/* SectionLabel: the design guide's section heading.
                   Margin, not padding (px-3 pt-1.5) — SectionLabel owns only
                   margin/layout (design lint no-restyle), and margin keeps
                   this a flat sibling of the list below (SessionStrip.test.tsx
@@ -2464,7 +2463,7 @@ export default function SessionStrip({
               // touching that fragile, heavily-reviewed code path. Background stays
               // inline (not a class) so this div's className keeps matching the
               // literal string
-              // scripts/ast-grep/rules/shortcuts-dialog-keeps-scroll-body-session-menu-height.yml
+              // scripts/ast-grep/rules/shortcuts-dialog-keeps-scroll-body.yml
               // pins (retired tests/menu-row-reachability.test.ts, Plan B 2026-09-16).
               style={{
                 // WHY 316px (quick-fix batch, 2026-09-29; ui-quick-fixes#QF-1: "reduce

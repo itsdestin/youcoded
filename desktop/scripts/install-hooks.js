@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // The app's OWN Claude Code hooks (relay, permission relay, auto-title,
-// write-guard, statusline): where their scripts are staged and what their
+// statusline): where their scripts are staged and what their
 // settings.json entries look like.
 //
 // WHY this file exports functions instead of running on require (2026-09-16
@@ -70,12 +70,9 @@ function stageHookScripts({ stamp, srcDir = HOOK_SRC_DIR, stableDir = stableHook
       fs.cpSync(path.join(srcDir, file), path.join(stableDir, file), { recursive: true });
       if (file.endsWith('.sh')) fs.chmodSync(path.join(stableDir, file), 0o755);
     }
-    // Legal: usage-fetch.js (read the Claude.ai OAuth token, called Anthropic's
-    // usage API) is no longer bundled — Anthropic's Claude Code terms forbid
-    // third-party apps from using that token. The copy loop above only adds and
-    // overwrites, so remove the copy earlier app versions staged here; nothing
-    // runs it any more, but no token-reading code should be left on disk.
-    // Mirrors Bootstrap.kt on Android.
+    // usage-fetch.js is no longer bundled (legal reason: tests/statusline-rate-limits.test.ts).
+    // The copy loop above only adds and overwrites, so remove the copy earlier
+    // app versions staged here; no token-reading code should be left on disk.
     try { fs.rmSync(path.join(stableDir, 'usage-fetch.js'), { force: true }); } catch { /* best effort */ }
     // Trust the stable dir only if the critical script actually landed; stamp
     // it only then, so a half-failed copy is retried next launch.
@@ -186,26 +183,21 @@ function applyAppHooks(settings, hookDir, srcDir = HOOK_SRC_DIR) {
     hooks: [{ type: 'command', command: `bash ${JSON.stringify(activeTitlePath)}`, timeout: 10 }],
   }, stats);
 
-  // --- Write-guard hook ---
-  // PreToolUse on Write|Edit matchers. Blocks concurrent writes to tracked
-  // files when another active Claude session last modified them. Absorbed
-  // from youcoded-core as part of toolkit deprecation (2026-04).
-  const rawWriteGuardPath = path.join(srcDir, 'write-guard.sh');
-  const unpackedWriteGuardPath = rawWriteGuardPath.replace(`app.asar${path.sep}`, `app.asar.unpacked${path.sep}`);
-  const activeWriteGuardPath = fs.existsSync(unpackedWriteGuardPath) ? unpackedWriteGuardPath : rawWriteGuardPath;
-
-  if (!settings.hooks['PreToolUse']) {
-    settings.hooks['PreToolUse'] = [];
+  // --- Write-guard hook (retired) ---
+  // WHY: write-guard.sh was deleted from the app, so a registration left in
+  // settings.json would point at a missing script and fail on every Write/Edit.
+  // Strip any earlier registration instead of re-adding it.
+  // WHY per hook, not per group: a user's own hook may share the matcher group;
+  // only write-guard's entry goes, and a group is dropped only once it is empty.
+  // Non-array / null shapes are left alone rather than throwing mid-install.
+  if (Array.isArray(settings.hooks['PreToolUse'])) {
+    const isWriteGuard = (h) => typeof h?.command === 'string' && h.command.includes('write-guard.sh');
+    settings.hooks['PreToolUse'] = settings.hooks['PreToolUse'].flatMap((matcher) => {
+      if (!matcher || !Array.isArray(matcher.hooks) || !matcher.hooks.some(isWriteGuard)) return [matcher];
+      const kept = matcher.hooks.filter((h) => !isWriteGuard(h));
+      return kept.length ? [{ ...matcher, hooks: kept }] : [];
+    });
   }
-
-  const existingWriteGuardIdx = settings.hooks['PreToolUse'].findIndex((matcher) =>
-    matcher.hooks?.some((h) => h.command?.includes('write-guard.sh'))
-  );
-
-  upsert(settings.hooks['PreToolUse'], existingWriteGuardIdx, {
-    matcher: 'Write|Edit',
-    hooks: [{ type: 'command', command: `bash ${JSON.stringify(activeWriteGuardPath)}`, timeout: 10 }],
-  }, stats);
 
   // --- Remove done-sound.sh (app handles completion sounds natively) ---
   if (settings.hooks['Stop']) {

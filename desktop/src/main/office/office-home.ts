@@ -1,4 +1,4 @@
-// The Office start screen's backend (Task 8): the focused project's Office files, a new blank
+// The Office start screen's backend: the focused project's Office files, a new blank
 // file from the add-on's templates, and the system file picker.
 //
 // WHY no electron import at the top: office-ipc.ts imports this file, and its tests drive the
@@ -46,7 +46,7 @@ const MAX_DIRS = 2000;
  *  (Word's "~$name.docx", LibreOffice's ".~lock.name#"). */
 const isLockOrHidden = (name: string) => name.startsWith('.') || name.startsWith('~$');
 
-/** WHY a deadline too (fix round 1): the caps bound the work, but not a slow drive — one folder
+/** WHY a deadline too: the caps bound the work, but not a slow drive — one folder
  *  on a sleeping network mount can take many seconds to answer. The start screen asks for the
  *  project list separately from Recent, and the walk gives back whatever it found by then. */
 const WALK_DEADLINE_MS = 1500;
@@ -85,7 +85,7 @@ export async function projectFiles(root: string, opts: WalkOptions = {}): Promis
 }
 
 /** What a walk has found once it ends, or at the deadline, whichever comes first. WHY separate
- *  from the walk (fix round 2): the walk may go on past the deadline (a hung network folder), and
+ *  from the walk: the walk may go on past the deadline (a hung network folder), and
  *  main keeps that one walk for later requests instead of starting another beside it. */
 export async function answerBy(walk: ProjectWalk, deadlineMs = WALK_DEADLINE_MS): Promise<OfficeFile[]> {
   let timer: ReturnType<typeof setTimeout> | undefined;

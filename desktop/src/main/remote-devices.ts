@@ -1,6 +1,6 @@
 import fs from 'fs';
 import { DEVICE_EXPIRY_DAYS } from '../shared/remote-close-codes';
-import path from 'path';
+import { atomicWrite } from './atomic-write';
 import crypto from 'crypto';
 import { remoteDeviceStorePath } from './remote-paths';
 
@@ -92,11 +92,34 @@ export class RemoteDeviceStore {
     if (migrated) this.save();
   }
 
+  // WHY a background queue (was: sync writeFileSync + empty catch): a plain write truncates the file first, so a crash
+  // mid-write left a half file that load() read as "no devices" (every phone had to re-pair), and a failed write was
+  // swallowed so an unpair looked done but came back after a restart. The in-memory map stays the source of truth
+  // (so every caller keeps its sync answer and the main thread never blocks); each write is a whole-file atomic
+  // temp+rename of the latest map, one at a time. A failed write is logged and the next change rewrites the whole map.
+  private dirty = false;
+  private writing: Promise<void> = Promise.resolve();
+
   private save(): void {
+    this.dirty = true;
+    this.writing = this.writing.then(() => this.writeOut());
+  }
+
+  private async writeOut(): Promise<void> {
+    if (!this.dirty) return; // an earlier queued write already saved the latest map
+    this.dirty = false;
     try {
-      fs.mkdirSync(path.dirname(this.storePath), { recursive: true });
-      fs.writeFileSync(this.storePath, JSON.stringify([...this.devices.values()], null, 0), { mode: 0o600 });
-    } catch { /* best effort, same as the store it replaces */ }
+      await atomicWrite(this.storePath, JSON.stringify([...this.devices.values()], null, 0), { mode: 0o600 });
+    } catch (err) {
+      this.dirty = true; // still unsaved: the next change (or flush) tries again with the full map
+      console.error('[remote-devices] could not save the paired-device list:', err);
+    }
+  }
+
+  /** Resolves once every change made so far has been written (or has failed and been logged). */
+  flush(): Promise<void> {
+    if (this.dirty) this.writing = this.writing.then(() => this.writeOut());
+    return this.writing;
   }
 
   /** Issue a credential after the password was verified. Returned once and never again. */

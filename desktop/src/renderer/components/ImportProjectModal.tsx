@@ -145,7 +145,7 @@ export default function ImportProjectModal({ sourcePath, defaultName, onClose, o
               className="w-full"
               autoFocus
             />
-            {/* WHY FieldError (guide: no red/coloured body text for messages);
+            {/* FieldError: the design guide's error line;
                 it already carries role="alert" itself. */}
             {error && <FieldError as="div" className="mt-1.5">{error}</FieldError>}
           </div>

@@ -2,7 +2,7 @@
 
 Real desktop-writer output (`docx-comments.ts`/`xlsx-comments.ts`), one `.docx`/`.xlsx` per
 case plus a `.json` recipe recording the exact operation/arguments used — see
-`docs/active/specs/2026-09-26-doc-comments-build-design.md` §3.3/§4.3/§9.3/§8 T17/T21, and
+`docs/archive/specs/2026-09-26-doc-comments-build-design.md` §3.3/§4.3/§9.3/§8 T17/T21, and
 §"Edit and delete" for the edit/delete cases added 2026-09-28. `manifest.json` in this
 directory is the machine-checkable index (case name → format/fixture/path/ops); this file
 explains what each case is for and how the set fits together.
@@ -25,10 +25,10 @@ GUID are the only fields excluded from any comparison against these goldens).
 - `desktop/tests/doc-comments-write-golden-staleness.test.ts` — replays every recipe here
   against a FRESH copy of the same original fixture with desktop's CURRENT writer, and fails
   loudly if the result no longer matches the committed golden (drift self-check).
-- `app/src/test/kotlin/com/youcoded/app/doccomments/DocxCommentsCrossPlatformParityTest.kt` /
-  `XlsxCommentsCrossPlatformParityTest.kt` — replay the SAME recipe with the Kotlin writer
-  against a fresh copy of the same original fixture, then compare against the committed golden
-  (copied verbatim into `app/src/test/resources/doc-comments/write-golden/`).
+- The Kotlin parity tests that once replayed the SAME recipes with Android's own writer (and
+  held a verbatim copy of these goldens under the Android test resources) were deleted
+  2026-10-14, when Android started running this same desktop backend. The staleness test above
+  is now the only consumer.
 
 ## Case groups
 

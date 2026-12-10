@@ -1,5 +1,5 @@
 // How many tokens ONE specialist's report may occupy in the parent's context
-// (spec §3, plan 1a Task 7).
+//.
 //
 // WHY this is headroom-aware rather than a flat per-specialist number: a static
 // cap is sized against an EMPTY parent, and a parent is almost never empty when

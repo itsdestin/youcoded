@@ -123,6 +123,9 @@ export function routeSessionLive(live: SessionLive, deps: { batcher: Pick<Transc
     case 'browser-ask':
       deps.batcher.push({ type: 'BROWSER_ASK_CHANGED', sessionId, prompt: live.prompt });
       return;
+    case 'workflow':
+      deps.batcher.push({ type: 'WORKFLOW_PROGRESS', sessionId, toolUseId: live.toolUseId, progress: live.progress });
+      return;
     case 'native-startup':
     case 'input-block':
       // Not conversation state: the send gates read it from state/screen-input-store.ts, written by applySessionLive.

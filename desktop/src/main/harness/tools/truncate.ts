@@ -1,4 +1,4 @@
-// ONE truncation policy for every tool (spec §2.3): head+tail preservation and
+// ONE truncation policy for every tool: head+tail preservation and
 // an explicit notice telling the model HOW to get more — never silent cuts.
 //
 // WHY the advice string left this file (2026-08-06): it was hardcoded to
@@ -27,6 +27,27 @@ export interface TruncateResult {
   totalChars: number;
 }
 
+// WHY: cutting by UTF-16 code units can land between the two halves of an emoji
+// (or any character outside the basic plane), leaving a broken lone half that is
+// stored in history and re-sent every turn; strict providers reject it with a 400.
+// These helpers move the cut one unit so a pair is never split.
+export function sliceHead(s: string, n: number): string {
+  let end = Math.min(n, s.length);
+  if (end > 0 && end < s.length) {
+    const a = s.charCodeAt(end - 1), b = s.charCodeAt(end);
+    if (a >= 0xd800 && a <= 0xdbff && b >= 0xdc00 && b <= 0xdfff) end--;
+  }
+  return s.slice(0, end);
+}
+export function sliceTail(s: string, n: number): string {
+  let start = Math.max(0, s.length - n);
+  if (start > 0 && start < s.length) {
+    const a = s.charCodeAt(start - 1), b = s.charCodeAt(start);
+    if (a >= 0xd800 && a <= 0xdbff && b >= 0xdc00 && b <= 0xdfff) start++;
+  }
+  return s.slice(start);
+}
+
 export function truncateOutput(text: string, opts: TruncateOpts): TruncateResult {
   let out = text;
   let truncated = false;
@@ -43,10 +64,10 @@ export function truncateOutput(text: string, opts: TruncateOpts): TruncateResult
     }
   }
   if (out.length > opts.maxChars) {
-    const head = out.slice(0, Math.ceil(opts.maxChars * 0.8));
+    const head = sliceHead(out, Math.ceil(opts.maxChars * 0.8));
     // Same slice(-0) guard as the line path: an empty tail when maxChars<=4.
     const tailN = Math.floor(opts.maxChars * 0.2);
-    const tail = tailN > 0 ? out.slice(-tailN) : '';
+    const tail = tailN > 0 ? sliceTail(out, tailN) : '';
     out = `${head}\n[...]\n${tail}`;
     truncated = true;
   }
@@ -104,7 +125,7 @@ export function takeHeadLines(text: string, maxChars: number, maxLines: number):
     // The very first line alone is bigger than the entire budget — the one
     // case where "never cut mid-line" and "show something" conflict. Fall
     // back to a plain char slice of just that line rather than an empty head.
-    const slice = lines[0].slice(0, maxChars);
+    const slice = sliceHead(lines[0], maxChars);
     return { text: slice, lines: 0, chars: slice.length };
   }
   return { text: lines.slice(0, count).join('\n'), lines: count, chars };
@@ -126,7 +147,7 @@ export function takeTailLines(text: string, maxChars: number, maxLines: number):
   }
   if (count === 0 && maxChars > 0) {
     const last = lines[lines.length - 1];
-    const slice = last.slice(Math.max(0, last.length - maxChars));
+    const slice = sliceTail(last, maxChars);
     return { text: slice, lines: 0, chars: slice.length };
   }
   return { text: lines.slice(lines.length - count).join('\n'), lines: count, chars };

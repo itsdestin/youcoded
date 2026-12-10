@@ -216,7 +216,7 @@ const SubagentToolRow = memo(function SubagentToolRow({
 }) {
   const tool = segmentToToolState(segment);
   // Same natural-language title derivation the main ChatView uses for its
-  // ToolCards, so subagent rows read like "Reading config.ts" rather than
+  // ToolCards, so subagent rows read like "Reading <file name>" rather than
   // "READ /path/to/config.ts".
   const { label, detail } = friendlyToolDisplay(tool);
   // needsUserAnswer, not a bare requestId check — a nested password ask

@@ -1,5 +1,5 @@
 // The Browser end to end against a REAL Chromium-family browser on this
-// machine (spec docs/active/specs/2026-10-13-assistant-browser-design.md).
+// machine (spec docs/archive/specs/2026-10-13-assistant-browser-design.md).
 // Drives the same runBrowserTool both session kinds use, against local fixture
 // pages, and answers the app's ask cards the way the person would.
 //

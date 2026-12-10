@@ -14,6 +14,7 @@ import path from 'path';
 import { screen, type BrowserWindow } from 'electron';
 import { IPC } from '../../shared/backend-contract';
 import { log } from '../logger';
+import { privateTempDirOrFresh } from '../private-temp-dir';
 import { nativeCaptureExclusionAvailable } from '../window-exclude-capture';
 import { defineChannel, type MainChannelDef } from './channel-def';
 
@@ -68,6 +69,24 @@ const helper = (): NonNullable<BuddyDeps['helper']> => { if (!deps.helper) throw
 // Why NOT setContentProtection(true) on Windows: it maps to
 // WDA_MONITOR which paints the window solid black during capture —
 // three black rectangles in the screenshot.
+// WHY: a whole-screen screenshot must not sit in the shared temp folder where other accounts can read it, and it must
+// not linger forever. Captures go in an owner-only folder (like pasted images) and any older than an hour are removed
+// each time a new one is taken.
+const BUDDY_CAPTURE_MAX_AGE_MS = 60 * 60 * 1000;
+const buddyCaptureDir = path.join(os.tmpdir(), 'youcoded-buddy-captures');
+async function sweepOldCaptures(dir: string): Promise<void> {
+  try {
+    const now = Date.now();
+    for (const file of await fs.promises.readdir(dir)) {
+      if (!file.startsWith('youcoded-buddy-capture-')) continue;
+      try {
+        const full = path.join(dir, file);
+        if (now - (await fs.promises.stat(full)).mtimeMs > BUDDY_CAPTURE_MAX_AGE_MS) await fs.promises.unlink(full);
+      } catch { /* benign: file vanished or is busy; the next capture retries */ }
+    }
+  } catch { /* benign: folder unreadable; sweeping is best-effort */ }
+}
+
 async function captureDesktop(): Promise<string | null> {
   const { desktopCapturer } = require('electron') as typeof import('electron');
   // captureWindows() filters to alive, non-destroyed windows, mascot first
@@ -123,8 +142,10 @@ async function captureDesktop(): Promise<string | null> {
     // with <img src={`file://${path}`}> and sends the path as input to
     // the PTY, so a stable on-disk path is exactly what it wants.
     const tmpName = `youcoded-buddy-capture-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.png`;
-    const tmpPath = path.join(os.tmpdir(), tmpName);
-    await fs.promises.writeFile(tmpPath, pngBuffer);
+    const captureDir = await privateTempDirOrFresh(buddyCaptureDir);
+    await sweepOldCaptures(captureDir);
+    const tmpPath = path.join(captureDir, tmpName);
+    await fs.promises.writeFile(tmpPath, pngBuffer, { mode: 0o600 });
 
     // Push to the chat renderer specifically — it's the only window
     // whose InputBar should auto-attach this capture. We resolve via
@@ -194,7 +215,7 @@ export const buddyChannels: MainChannelDef[] = [
   // toggle, whose Settings row went 2026-09-04; the three-window buddy is pinned by the KWin helper, not a saved preference.
   defineChannel({ name: IPC.BUDDY_GET_STATUS, kind: 'handle', desktopOnly: true, handler: () => manager().getStatus() }),
   // Restore + focus the main window, then ask it to switch to the buddy's viewed session so the user lands in the same
-  // conversation (spec §4.2).
+  // conversation.
   defineChannel({
     name: IPC.BUDDY_OPEN_MAIN, kind: 'handle', desktopOnly: true,
     handler: (request) => {

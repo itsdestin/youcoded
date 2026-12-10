@@ -716,6 +716,16 @@ describe('AcceptedHistoryStore', () => {
     expect(await unlinkFailing.restore({ sessionId, transcriptPath: transcript, binding, assemblyDigest })).toEqual({ ok: false, reason: 'ineligible' });
   });
 
+  it('removes its temp file when a publish fails before the rename', async () => {
+    // WHY: a failed write/rename used to leave a full-size .tmp copy behind every turn.
+    let writes = 0;
+    const failing = new AcceptedHistoryStore(path.join(root, 'electron-user-data'), { beforeRename: () => { if (++writes > 1) throw new Error('locked'); } });
+    const rev = await failing.invalidate(sessionId, 'history-mutation');
+    await expect(failing.publish({ ...proposal(), revision: rev })).resolves.toEqual({ ok: false, reason: 'write-failed' });
+    const leftovers = fs.readdirSync(path.dirname(failing.manifestPath(sessionId))).filter(n => n.endsWith('.tmp'));
+    expect(leftovers).toEqual([]);
+  });
+
   it('validates user attachment bytes and removes orphan sidecars when the real transcript disappears', async () => {
     const image = path.join(root, 'image.png');
     fs.writeFileSync(image, Buffer.from('pixels-v1'));

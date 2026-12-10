@@ -426,6 +426,11 @@ export class SessionLiveFacts {
     this.live(sessionId, { kind: 'browser-ask', prompt });
   }
 
+  /** A running workflow's progress changed (main/workflow-watcher.ts reports only changes). One numbered event every screen draws. */
+  workflow(sessionId: string, toolUseId: string, progress: import('../shared/workflow-plan').WorkflowProgress): void {
+    this.live(sessionId, { kind: 'workflow', toolUseId, progress });
+  }
+
   /** The menu a card was drawn for has left the terminal. A card that is not open says nothing new. */
   dismissPrompt(sessionId: string, promptId: string): void {
     if (!this.deps.records.hasPrompt(sessionId, promptId)) return;

@@ -1,5 +1,5 @@
 // Document comments — re-anchoring after edits. T2 of the doc-comments build
-// (docs/active/specs/2026-09-26-doc-comments-build-design.md §2.2): given the
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §2.2): given the
 // current text of a file and a comment's TextQuoteSelector, find where (if
 // anywhere) that quote still lives.
 //

@@ -1,4 +1,4 @@
-// NativeSessionHost (Phase 1 Plan A, Task 9) — the registry of live
+// NativeSessionHost — the registry of live
 // HarnessSessions plus the persistence glue that turns their transcript-event
 // stream into (a) forwarded renderer/remote events and (b) coalesced on-disk
 // records. It is the ONE place the two serialization contracts from earlier
@@ -118,7 +118,7 @@ const SEND_QUEUE_LIMIT = 10;
 /** Resume could not read the saved conversation. No cause named: a lock, EMFILE and a bad disk look alike. */
 export const TRANSCRIPT_UNREADABLE_MESSAGE = "This conversation's saved data couldn't be read just now. Try again in a moment.";
 
-// Specialists (Task 7) — the ONLY child transcript event types that are
+// Specialists — the ONLY child transcript event types that are
 // re-emitted as stamped DISPLAY copies under the parent's session id.
 //
 // WHY exactly these three and nothing else: they are precisely what the
@@ -131,7 +131,7 @@ export const TRANSCRIPT_UNREADABLE_MESSAGE = "This conversation's saved data cou
 // usage to the parent. A stamped `session-error` would render the parent's
 // session as failed when only the child failed. `user-message` would put the
 // child's brief in the parent's timeline as if the user had typed it.
-// Exported (Task 9) so restart-recovery card replay can filter against the
+// Exported so restart-recovery card replay can filter against the
 // exact same set the live path uses, and so tests can assert against it
 // directly rather than duplicating the literal list.
 //
@@ -163,7 +163,7 @@ function isSubagentDisplayEvent(e: TranscriptEvent): e is StampableEvent {
 }
 
 /**
- * Card replay (Task 9) — pure splice function, exported for direct testing.
+ * Card replay — pure splice function, exported for direct testing.
  * For each ledger record, filters its child's own events to the display-safe
  * subset and stamps them EXACTLY the way the live child listener does below
  * (createChild's 'transcript-event' subscription: same sessionId override,
@@ -245,7 +245,7 @@ const EMPTY_REPORT_NUDGE = 'Your final message is your report — reply with you
 // session storage is.
 const SPECIALIST_REPORT_SPILL_SUBDIR = 'specialist-reports';
 
-// Task 1 (plan 1b) — the placeholder value activeWriterChild holds for a
+// Task 1 — the placeholder value activeWriterChild holds for a
 // writer reservation between reserveSpecialist() (which must set the lock
 // SYNCHRONOUSLY, before the real child exists) and bindReservation() (which
 // swaps it for the real childId once createChild mints one, a few awaits
@@ -287,7 +287,7 @@ export interface SpecialistRunError extends Error {
 interface LiveEntry {
   session: HarnessSession;
   cwd: string;
-  // 2026-09-16 (docs/roadmap/local-models.md): a LOCAL model's helper cap is
+  // 2026-09-16 (docs/archive/design/2026-10-05-roadmap-triage/ledger/local-models.md): a LOCAL model's helper cap is
   // read from the engine's slot count, and asking about a model that is not
   // loaded yet would load it — so at create/resume/swap the reading is
   // usually "unknown" and the profile falls to the one-helper floor. The
@@ -353,7 +353,7 @@ interface LiveEntry {
   injectedReports?: Set<string>;
   deliveryDraining?: boolean;
   noticeReceipts?: number;
-  // Specialists (plan 1a): set ONLY on a child minted by createChild. It is the
+  // Specialists: set ONLY on a child minted by createChild. It is the
   // back-pointer that lets destroy() de-register this child from its parent's
   // childrenOf set without re-reading the header off disk (see childrenOf).
   parentSessionId?: string;
@@ -422,7 +422,7 @@ export class NativeSessionHost extends EventEmitter {
   private modelRefs = new Map<string, Set<string>>();
   private onModelReleased?: (modelId: string) => void;
 
-  // One broker for all native sessions (spec §2.4). Its 'hook-event's are
+  // One broker for all native sessions. Its 'hook-event's are
   // re-emitted on this host so ipc-handlers forwards them on the SAME channel
   // as native transcript events (which is the SAME channel CC hook events ride).
   private broker = new PermissionBroker();
@@ -481,7 +481,7 @@ export class NativeSessionHost extends EventEmitter {
   // Disk remains the cross-session record; this is per-run and dropped on destroy.
   private rememberedFor = new Map<string, PermissionRule[]>();
 
-  // Specialists (plan 1a): parent session id → its live specialist children.
+  // Specialists: parent session id → its live specialist children.
   // Maintained by createChild() and by destroy() (which de-registers a child as
   // it tears it down). WHY a map rather than re-reading headers at teardown:
   // destroy()/interrupt()/quiesce() must find a session's children WITHOUT disk
@@ -521,20 +521,20 @@ export class NativeSessionHost extends EventEmitter {
   // concurrency gate. In-memory only: a fresh conversation gets a fresh budget.
   private specialistSpawnCounts = new Map<string, number>();
 
-  // Task 2 (plan 1b) — the durable delegation-ledger sidecar
+  // Task 2 — the durable delegation-ledger sidecar
   // (delegation-ledger.ts). undefined whenever no NativeHome was injected
   // (most existing test constructions, which have no reason to touch disk for
   // this) — every call site below guards on `this.ledger` and no-ops in that
   // case, so recording is best-effort in tests but MANDATORY in production
   // (ipc-handlers.ts always injects the shared nativeHome).
   private ledger?: DelegationLedger;
-  // Task 4 (plan 1b) — the same NativeHome the ledger wraps, held directly too
+  // Task 4 — the same NativeHome the ledger wraps, held directly too
   // for writeSessionArtifact (the oversized-report spill file), which is
   // outside DelegationLedger's own persistence contract (JSON sidecars only).
   // undefined under the identical condition `ledger` is.
   private nativeHome?: NativeHome;
 
-  // Task 4 (plan 1b) — parent session ids with at least one background
+  // Task 4 — parent session ids with at least one background
   // specialist report waiting to be injected. Drained by runTurns' own tail
   // (after its queue-drain loop, before entry.inFlight = false) and by
   // queueDelivery() itself when the parent is already idle. A Set, not a
@@ -834,7 +834,7 @@ export class NativeSessionHost extends EventEmitter {
     const delivered = entry.session.postSteer(text);
     const parentCwd = this.live.get(parentId)?.cwd;
     if (this.ledger && parentCwd) {
-      // Review finding fix (Task 5): the Global Constraints' flat 2,000-char
+      // Review finding fix: the Global Constraints' flat 2,000-char
       // note cap was only checked in steerFromUser (the human's send-a-note
       // box). The model's own task_id steer call reaches this method
       // directly via `from: 'assistant'` with nothing bounding it, and EVERY
@@ -872,7 +872,7 @@ export class NativeSessionHost extends EventEmitter {
     return { status: 'ok', title, description };
   }
 
-  /** Task 5 (plan 1c) — the user-facing "send a note" surface (mid-run steer
+  /** Task 5 — the user-facing "send a note" surface (mid-run steer
    *  from the card, not the model's own task_id steer). Never throws: every
    *  refusal is a plain-English string the renderer shows verbatim, so it
    *  must read as a sentence a non-developer would understand, never a status
@@ -895,7 +895,7 @@ export class NativeSessionHost extends EventEmitter {
     return { ok: true };
   }
 
-  /** Task 5 (plan 1c) — the user-facing "stop this helper" surface, the same
+  /** Task 5 — the user-facing "stop this helper" surface, the same
    *  outcome-to-plain-English mapping as steerFromUser above (see its own
    *  comment for why this never throws). No length/emptiness to validate —
    *  interruptSpecialist itself has no input beyond the child to act on. */
@@ -906,7 +906,7 @@ export class NativeSessionHost extends EventEmitter {
     return { ok: true };
   }
 
-  /** Task 8 (plan 1c) — Settings' two model-tier rows. `delegatedModels` is
+  /** Task 8 — Settings' two model-tier rows. `delegatedModels` is
    *  only wired when this host was built with a real NativeHome (ipc-handlers'
    *  production wiring always does; a bare test construction gets neither
    *  tiers to designate nor a store to read them from) — that case reads as
@@ -1018,7 +1018,7 @@ export class NativeSessionHost extends EventEmitter {
     const header = await this.store.readHeaderAsync(opts.childId, workDir);
     if (!header) throw new Error(`Cannot resume specialist ${opts.childId}: its transcript could not be read.`);
     const agentType = header.agentType ?? record.agentType;
-    // Task 4 (plan 1c) — resolved against the PARENT's own per-cwd roster
+    // Task 4 — resolved against the PARENT's own per-cwd roster
     // (never the bare built-in lookup): the parent's cwd is where its
     // specialists folders live, and ensureFresh(parent.cwd) has already run
     // at least once by the time any session is live (create()/resume() both
@@ -1209,7 +1209,7 @@ export class NativeSessionHost extends EventEmitter {
         delivered: false,
         owner: OWNER,
         missedSteers: [],
-        // Task 5 (plan 1c) — whatever task.ts resolved this run's model to
+        // Task 5 — whatever task.ts resolved this run's model to
         // (or undefined, for a bare test/one-off construction that never
         // wires ctx.binding). Stamped at spawn time so it's on the record
         // from the child's very first ledger row, not backfilled later.
@@ -1252,7 +1252,7 @@ export class NativeSessionHost extends EventEmitter {
       // has finished, `run` is a value this method owns, so a bookkeeping
       // failure below can no longer discard work the child genuinely produced.
       const run = await this.runSpecialist(childId, opts.prompt);
-      // The child's spend is the parent's spend (spec §2). runSpecialist has
+      // The child's spend is the parent's spend. runSpecialist has
       // summed `usage` across the child's turns since plan 1b — until now it
       // was returned and thrown away, which is why a session that delegated all
       // its work reported almost nothing.
@@ -1447,7 +1447,7 @@ export class NativeSessionHost extends EventEmitter {
     attempt(0);
   }
 
-  /** Report one delegated run's spend to the parent that paid for it (spec §2).
+  /** Report one delegated run's spend to the parent that paid for it.
    *
    *  Called from BOTH of runDelegation's exits. It used to be inlined on the
    *  success path only, so a specialist that was STOPPED or hit a provider
@@ -1515,7 +1515,7 @@ export class NativeSessionHost extends EventEmitter {
    *  itself out into runDelegation, shared with the background path below).
    *
    *  The whole foreground delegation flow lives here: createChild mints the
-   *  cold-started child (Task 5), runDelegation delivers `opts.prompt` as its
+   *  cold-started child, runDelegation delivers `opts.prompt` as its
    *  first user turn and returns its last message, and this method wraps that
    *  message with a header + transcript pointer after capping it against the
    *  parent's remaining headroom. The Task tool (tools/task.ts) is what the
@@ -1528,7 +1528,7 @@ export class NativeSessionHost extends EventEmitter {
   // tools/types.ts) is passed straight through to createChild below.
   async spawnSpecialist(parentId: string, opts: SpecialistSpawnOpts): Promise<{ childId: string; report: string }> {
     const { childId, title } = await this.createChild(parentId, opts);
-    // Task 1 (plan 1b): the writer lock (if this reservation asked for one)
+    // Task 1: the writer lock (if this reservation asked for one)
     // was already SET synchronously by reserveSpecialist, before tools/task.ts
     // ever awaited this call — this just swaps the RESERVED_WRITER placeholder
     // for the real childId now that one exists. Ownership of the RELEASE moved
@@ -1813,7 +1813,7 @@ export class NativeSessionHost extends EventEmitter {
     );
   }
 
-  /** G-1 (spec §4.4): a finished run becomes a notice at the next idle
+  /** G-1: a finished run becomes a notice at the next idle
    *  boundary. KillShell's own result is its notice (no second one);
    *  'conversation-closed' and 'app-quit' have no session left to tell. A
    *  user Stop IS reported — the model must learn its server is gone. */
@@ -1881,7 +1881,7 @@ export class NativeSessionHost extends EventEmitter {
    *  (Task 10) so the caller can persist a NEWLY-created truncation-time spill
    *  to the ledger — a failed/missing-specialist body has none to give.
    *
-   *  `cwd` (Task 4, plan 1c): the LIVE parent entry's cwd, passed by the
+   *  `cwd`: the LIVE parent entry's cwd, passed by the
    *  caller rather than re-derived here — resolves rec.agentType against the
    *  parent's OWN per-cwd roster (a project's specialists folders live at
    *  its cwd, not at some default), instead of the bare built-in lookup. */
@@ -1966,14 +1966,14 @@ export class NativeSessionHost extends EventEmitter {
     const parentId = entry.parentSessionId;
     const parentCwd = parentId ? this.live.get(parentId)?.cwd : undefined;
 
-    // ---- Task 7 (plan 1b, spec §3): heartbeat staleness, flags-never-kills --
+    // ---- Task 7: heartbeat staleness, flags-never-kills --
     // Liveness is heartbeat-based, not wall-clock: a slow local model doing a
     // long prefill emits text-less `assistant-thinking` heartbeats that count
     // as activity below (session-store.ts drops them from disk, but the
     // emitter still fires), so it is never flagged. `stale` only ever informs
     // the Task 5 status block and the ledger — nothing here aborts,
     // interrupts, or fails the child; the user's interrupt and the model's own
-    // `interrupt: true` (Task 6) are the only things that ever end a run.
+    // `interrupt: true` are the only things that ever end a run.
     let lastActivityAt = Date.now();
     const openTools = new Set<string>();      // toolUseIds with no tool-result yet
     let isStale = false;                      // mirrors the ledger's `stale` field
@@ -2088,7 +2088,7 @@ export class NativeSessionHost extends EventEmitter {
             autoCompactionCount += 1;
             if (autoCompactionCount === 2 && !steered) {
               steered = true;
-              // Injection is a MESSAGE, never a prompt edit — postSteer (Task 3)
+              // Injection is a MESSAGE, never a prompt edit — postSteer
               // queues this as a <steer> user-role history entry drained at the
               // next turn-loop iteration boundary, same as any other course
               // correction. A false return (no turn in flight) is fine to
@@ -2176,7 +2176,7 @@ export class NativeSessionHost extends EventEmitter {
    *  afford, and point somewhere real for anything that got cut. 1a's footer
    *  named the child's own session id — nothing in this harness can Read a
    *  transcript by session id, so a model told to "read" it hit a dead end.
-   *  Task 10 (plan 1b) fixes that: when the cap truncates the body, the FULL
+   *  Task 10 fixes that: when the cap truncates the body, the FULL
    *  text is spilled to sessions/<slug>/specialist-reports/<childId>.report.md
    *  (NativeHome.writeSessionArtifact, narrowed to this subdirectory — see
    *  SPECIALIST_REPORT_SPILL_SUBDIR's own WHY — by Important 5, final review)
@@ -2334,7 +2334,7 @@ export class NativeSessionHost extends EventEmitter {
   constructor(
     private store: SessionStore,
     private modelFactory: ModelFactory,
-    // Fix pass 2 (Task 13): ONE closure now answers both the context window
+    // Fix pass 2: ONE closure now answers both the context window
     // AND the engine's real parallel-slot count, from ONE call. Before this,
     // contextLengthFor and a separate slotCountFor closure shared one /props
     // reading through a variable scoped at the ipc-handlers.ts wiring site
@@ -2352,7 +2352,7 @@ export class NativeSessionHost extends EventEmitter {
     // (optional, 2026-10-21): the catalog's published per-reply output maximum (providers/output-cap.ts).
     private contextAndSlotsFor: (binding: ModelBinding) => Promise<{ contextLength: number | null; totalSlots: number | null; onThisComputer?: boolean; maxOutputTokens?: number | null }>,
     // Resolves a binding's provider TYPE (local-engine / openrouter / anthropic /
-    // …) so the host can pick the right CapabilityProfile (Task 5). A binding
+    // …) so the host can pick the right CapabilityProfile. A binding
     // whose provider is unknown returns null → resolveContextAndProfile falls back
     // to a cloud-safe default. Positioned right after contextAndSlotsFor because
     // the two are resolved together for every create/resume/swap.
@@ -2380,7 +2380,7 @@ export class NativeSessionHost extends EventEmitter {
     // after contextAndSlotsFor: all three are resolved together for every
     // create/resume/swap.
     private visionSupportFor: (binding: ModelBinding) => Promise<boolean | null>,
-    // Fourth per-binding catalog fact (Task 11), resolved at the same three
+    // Fourth per-binding catalog fact, resolved at the same three
     // moments as its siblings above (create / resume / swap): what the bound
     // model costs. Returns null when the catalog has no published price for it
     // — never a zero, which would tell the user a metered turn was free.
@@ -2390,7 +2390,7 @@ export class NativeSessionHost extends EventEmitter {
     // null is not a guess — it is the honest "we don't know a rate", and the
     // cost chip stays absent rather than showing a made-up number.
     private pricingFor: (binding: ModelBinding) => Promise<ModelPricing | null> = async () => null,
-    // Remembered "Always allow" rules, scoped per project (Task 12). Defaults to
+    // Remembered "Always allow" rules, scoped per project. Defaults to
     // a no-op so the many existing 5-arg test constructions (store, modelFactory,
     // contextAndSlotsFor, providerTypeFor, visionSupportFor — these five have no
     // defaults) still compile; the real wiring (ipc-handlers) injects a
@@ -2400,7 +2400,7 @@ export class NativeSessionHost extends EventEmitter {
     // other injected functions/values above). Feeds the <env> block of the
     // once-per-session assembled system prompt.
     private appVersion: string = '0.0.0-dev',
-    // Runtime services threaded into every session's ToolContext (spec §3.2) —
+    // Runtime services threaded into every session's ToolContext —
     // WebSearch reads toolServices.search. Optional + LAST (of the pre-Task-6c
     // params) so existing 5/6/7-arg test constructions (the 5 required params,
     // optionally followed by permissionStore and/or appVersion) still compile;
@@ -2422,7 +2422,7 @@ export class NativeSessionHost extends EventEmitter {
     // generations of one RESUMED session (same id, different lease) from
     // releasing each other's connections. See McpLease in mcp-manager.ts.
     private mcpManager?: { destroyAll(): Promise<void>; acquire(sessionId: string, opts?: { retryFailed?: boolean }): Promise<McpLease> },
-    // Task 2 (plan 1b) — backs the DelegationLedger this constructor builds
+    // Task 2 — backs the DelegationLedger this constructor builds
     // below. Takes a NativeHome rather than a pre-built DelegationLedger so
     // this file doesn't need to know delegation-ledger.ts's own construction
     // details beyond "give it a home". Optional + LAST, same reasoning as
@@ -2431,7 +2431,7 @@ export class NativeSessionHost extends EventEmitter {
     // recording, not a NativeHome pointed at a real home dir by accident);
     // the real wiring (ipc-handlers.ts) always passes the shared nativeHome.
     nativeHome?: NativeHome,
-    // Task 4 (plan 1c) — the per-cwd specialist catalog: three folders read
+    // Task 4 — the per-cwd specialist catalog: three folders read
     // per project folder (personal, ~/.claude/agents, <cwd>/.claude/agents),
     // merged with the four built-ins into one roster. Optional + LAST, same
     // reasoning as every other trailing param above: the default here has no
@@ -2758,7 +2758,7 @@ export class NativeSessionHost extends EventEmitter {
    *  mid-session mode flip (setPermissionMode) — and any newly-remembered rule —
    *  takes effect on the NEXT gated tool.
    *
-   *  `opts.specialistScope` (Task 11): a child's parentDecide passes its own
+   *  `opts.specialistScope`: a child's parentDecide passes its own
    *  agentType here. A specialist-keyed remembered rule must never widen the
    *  ROOT session's own permissions, and must never apply to a DIFFERENT
    *  specialist type — that is the whole reason rule identity grew a
@@ -2817,12 +2817,12 @@ export class NativeSessionHost extends EventEmitter {
 
   /** Resolve BOTH the clamped context window AND the capability profile for a
    *  binding, together (create/resume/swap all need the pair). The context is the
-   *  engine's real loaded window (Task 4) clamped to a known model's trained
+   *  engine's real loaded window clamped to a known model's trained
    *  ceiling (Task 5's registry clamp); the profile is resolved from the binding's
    *  provider type + model id + that clamped context. An unknown provider type
    *  falls back to 'openrouter' — the cloud-safe default (full posture). */
   private async resolveContextAndProfile(binding: ModelBinding): Promise<{ contextLength: number | null; profile: CapabilityProfile; pricing: ModelPricing | null; free: boolean; slotsUnknown: boolean }> {
-    // Fix pass 2 (Task 13): ONE call gets both the context window and the
+    // Fix pass 2: ONE call gets both the context window and the
     // engine's real slot count — see the contextAndSlotsFor constructor
     // param's comment for why this replaces two separately-injected closures
     // that used to share one /props reading through a variable at the
@@ -2854,7 +2854,7 @@ export class NativeSessionHost extends EventEmitter {
       totalSlots: discoveredSlots,
       onThisComputer,
     });
-    // Task 11 (spec §5): the price this binding runs at, and whether it costs
+    // Task 11: the price this binding runs at, and whether it costs
     // anything at all. Resolved here so create/resume/swap all get it from the
     // one place that already resolves the binding's other catalog facts.
     const pricing = await this.pricingFor(binding);
@@ -2941,7 +2941,7 @@ export class NativeSessionHost extends EventEmitter {
       ...(this.adminPasswordEnvValue ? { adminPasswordEnv: this.adminPasswordEnvValue } : {}),
       ...(this.adminPasswordService ? { adminPasswordService: this.adminPasswordService } : {}),
       tools: CORE_TOOLS,
-      // Task 4 (plan 1c) — this project folder's roster, read live off the
+      // Task 4 — this project folder's roster, read live off the
       // catalog's in-memory state at every roster()/list()/resolve() call
       // (catalog.ts's own contract), never a snapshot frozen here. Callers
       // (create()/resume()) must have already awaited
@@ -2954,7 +2954,7 @@ export class NativeSessionHost extends EventEmitter {
       // Callers await buildTriggerIndex beside the git line (async since B8,
       // 2026-09-24 — the walk used to freeze every window) and pass it in.
       triggers,
-      // Task 10 (plan 1b): the ONE root a ROOT session is allowed to Read
+      // Task 10: the ONE root a ROOT session is allowed to Read
       // without an external_directory ask — this PROJECT's
       // sessions/<slug>/specialist-reports/ subdirectory, the exact place
       // writeSessionArtifact spills an oversized specialist report to (Fix,
@@ -3105,7 +3105,7 @@ export class NativeSessionHost extends EventEmitter {
     });
   }
 
-  /** Task 5 (plan 1b): one line per NON-DELIVERED delegation for `sessionId`
+  /** Task 5: one line per NON-DELIVERED delegation for `sessionId`
    *  (its parent), or null when there's nothing to report. "Zero cost" here
    *  is about the MODEL's context window, not disk I/O: a null return injects
    *  nothing, so a session that never delegates never pays a status line —
@@ -3207,7 +3207,7 @@ export class NativeSessionHost extends EventEmitter {
 
   /** Record ONE remembered "Always allow" under `sessionId`'s in-memory bucket
    *  (synchronously, deduping on the full sameRule identity) and fire-and-forget
-   *  persist it to disk. Shared by two callers (Task 11):
+   *  persist it to disk. Shared by two callers:
    *   - wire()'s 'remember-rule' listener, for a ROOT session's own grant
    *     (`rule.specialist` absent — HarnessSession has no concept of being a
    *     child, it just emits {tool, pattern?, action}).
@@ -3488,7 +3488,7 @@ export class NativeSessionHost extends EventEmitter {
       });
       return;
     }
-    // Ordinary reconstruction (spec §2.5): seed persisted UUIDs after the last
+    // Ordinary reconstruction: seed persisted UUIDs after the last
     // clear so cross-device, legacy and fallback histories become durable again
     // at their next publication.
     session.seedHistory(rebuilt.messages, { restoreMode: 'reconstructed',
@@ -3692,7 +3692,7 @@ export class NativeSessionHost extends EventEmitter {
     // The preset seeds the STARTING mode; an explicit setPermissionMode always
     // wins — modeFor is never overwritten here (plan decision 3).
     this.seedMode(opts.sessionId, preset.defaultMode);
-    // Task 4 (plan 1c) — read this project folder's specialist catalog BEFORE
+    // Task 4 — read this project folder's specialist catalog BEFORE
     // toolWiring() ever calls this.specialistCatalog.roster(cwd) below: that
     // call reads live in-memory state, and roster()'s own contract says it
     // must not be called before ensureFresh() has resolved at least once for
@@ -3745,7 +3745,7 @@ export class NativeSessionHost extends EventEmitter {
    *  consumed yet: this call mints the child IDLE. Task 7's runSpecialist()
    *  delivers the prompt as the child's first user turn and stamps display
    *  copies of its events with parentToolCallId. They sit in the signature now
-   *  so the Task tool (Task 6), which is written against this contract, has one
+   *  so the Task tool, which is written against this contract, has one
    *  call site rather than two.
    *
    *  Returns the child's id; throws (never returns a half-built child) when the
@@ -3850,7 +3850,7 @@ export class NativeSessionHost extends EventEmitter {
     binding: ModelBinding, contextLength: number | null, profile: CapabilityProfile,
     // A specialist can run on a DIFFERENT model from its parent, so it carries
     // its own price — that is the whole reason a free local parent can still
-    // ring up real money through a metered specialist (spec §5).
+    // ring up real money through a metered specialist.
     pricing: ModelPricing | null, free: boolean,
     parentToolCallId: string, preset: ResolvedPreset, parent: LiveEntry,
     // The child's <env> git line and trigger index, awaited by the caller off the main thread (C3, B8).
@@ -3887,7 +3887,7 @@ export class NativeSessionHost extends EventEmitter {
         runningCalls: this.runningCalls,
         ...(this.adminPasswordEnvValue ? { adminPasswordEnv: this.adminPasswordEnvValue } : {}),
         ...(this.adminPasswordService ? { adminPasswordService: this.adminPasswordService } : {}),
-        // COLD START (spec §1): the specialist body replaces the preset body, and
+        // COLD START: the specialist body replaces the preset body, and
         // the <env> block describes the CHILD's work directory. Nothing from the
         // parent's conversation crosses over — the brief in the first user turn
         // is the entire context the child gets.
@@ -3919,7 +3919,7 @@ export class NativeSessionHost extends EventEmitter {
         // definition. Built against the PARENT's id AND the PARENT's cwd, never
         // workDir — buildDecide keys the session's live permission mode by id and
         // remembered "Always allow" rules by cwd, and those grants follow the
-        // project, not a subtree of it. `specialistScope` (Task 11) is this
+        // project, not a subtree of it. `specialistScope` is this
         // child's OWN agentType — see buildDecide's own comment for why a
         // specialist-keyed rule must be scoped to this exact value.
         decide: buildChildDecide({
@@ -3937,7 +3937,7 @@ export class NativeSessionHost extends EventEmitter {
           // that were always true — it isn't on path (2).
           envelopeGranted: true,
         }),
-        // ASKS (plan 1b Task 8): routed through the PARENT's broker under the
+        // ASKS: routed through the PARENT's broker under the
         // PARENT's sessionId — never the child's own (no window owns a raw
         // child id, so an ask emitted under it would never resolve; see
         // child-ask-router.ts). The child waits for the person's answer with
@@ -3961,7 +3961,7 @@ export class NativeSessionHost extends EventEmitter {
           remember: (rule) => this.rememberRule(parentId, parent.cwd, rule),
         }),
         ...(this.toolServices ? { toolServices: this.toolServices } : {}),
-        // BELT-AND-SUSPENDERS (Task 6): syncTaskTool's SECOND, independent
+        // BELT-AND-SUSPENDERS: syncTaskTool's SECOND, independent
         // gate against depth-2 delegation. allowedTools filtering above
         // already keeps 'Task' out of a child's tool set structurally (no
         // SpecialistDefinition lists it) — this flag means a bug in that
@@ -4033,7 +4033,7 @@ export class NativeSessionHost extends EventEmitter {
       // child's own chain, against the child's own transcript — same contract
       // as wire()'s, so a resumed specialist continues its own conversation.
       if (CONTINUATION_BOUNDARY.has(event.type)) this.publishAcceptedHistory(childId, entry, 'turn-boundary');
-      // (2) DISPLAY (Task 7) — a stamped COPY, for what the renderer's
+      // (2) DISPLAY — a stamped COPY, for what the renderer's
       // subagent card consumes and NOTHING else (see isSubagentDisplayEvent /
       // SUBAGENT_DISPLAY_TYPES for what a stamped turn-complete would break,
       // and plan 1c's addition of text-bearing assistant-thinking).
@@ -4048,7 +4048,7 @@ export class NativeSessionHost extends EventEmitter {
   }
 
   /**
-   * Restart recovery (Task 9) — reconcile this parent's delegation ledger
+   * Restart recovery — reconcile this parent's delegation ledger
    * against reality the moment its session becomes live again. Three
    * independent passes, each individually guarded (a bookkeeping failure here
    * must never cost the user their session — the standing rule every other
@@ -4220,7 +4220,7 @@ export class NativeSessionHost extends EventEmitter {
     // WHY the saved choice: without it, "Ask first" on a Coder conversation
     // silently became Auto-edit again after every resume.
     this.seedMode(sessionId, this.modeStore?.get(sessionId) ?? preset.defaultMode);
-    // Task 4 (plan 1c) — same reasoning as create()'s own call: awaited BEFORE
+    // Task 4 — same reasoning as create()'s own call: awaited BEFORE
     // toolWiring() reads this.specialistCatalog.roster(cwd) below, so a
     // resumed session's first turn never ships an empty roster either.
     await timeSessionSetup('native-specialists', () => this.specialistCatalog.ensureFresh(cwd));
@@ -4247,7 +4247,7 @@ export class NativeSessionHost extends EventEmitter {
           ...this.toolWiring(sessionId, cwd, preset, profile, gitSnapshot, triggers, projectInstructionFiles, skillCatalog) },
         this.modelFactory,
       );
-      // Full history rebuild (spec §2.5): rebuildHistory reconstructs the assistant
+      // Full history rebuild: rebuildHistory reconstructs the assistant
       // tool-call + tool-result pairs too (the old eventsToMessages dropped every
       // tool event, so a resumed tool turn lost its tool context). seedHistory
       // already clears readRegistry + todos (the reset-on-resume ruling) — those
@@ -4377,7 +4377,7 @@ export class NativeSessionHost extends EventEmitter {
     return this.live.get(sessionId)?.session.imageLimits ?? IMAGE_LIMITS_DEFAULT;
   }
 
-  /** Cancel/edit a queued-but-not-yet-sent message (Task 11). Sync findIndex +
+  /** Cancel/edit a queued-but-not-yet-sent message. Sync findIndex +
    *  splice — the check-and-remove is atomic against the single-threaded drain
    *  loop, which only ever consumes the FRONT of `queue` via shift() (see
    *  runTurns): once splice() has run here, that entry can never be shifted
@@ -4625,7 +4625,7 @@ export class NativeSessionHost extends EventEmitter {
       // — it never goes through formatSpecialistReport's budget math, so it
       // isn't a "reporter" competing for headroom in the sense this count means.
       // Includes the in-memory fallback lane's own 'completed' entries for
-      // this parent (Task 4 fix-pass 2) — those are just as much competing
+      // this parent — those are just as much competing
       // for the same headroom in this pass as a ledger-backed one is.
       //
       // Fix (Task 4 fix pass 4, Finding 5): `this.ledger.listFor(...)` reads
@@ -4659,7 +4659,7 @@ export class NativeSessionHost extends EventEmitter {
       while (this.pendingDeliveryParents.has(sessionId)) {
         if (this.live.get(sessionId) !== entry || !this.entryReady(entry) || entry.quiescing || entry.holdDeliveries) break;
         const claimVersion = entry.deliveryVersion;
-        // Fix (Task 4 fix pass 3): claimUndelivered itself can throw under the
+        // Fix: claimUndelivered itself can throw under the
         // exact systemic failure (disk full, corrupt sidecar, lock
         // exhaustion) the in-memory fallback lane exists to survive — and it
         // runs at the TOP of every iteration, before the fallback lane below
@@ -4777,13 +4777,13 @@ export class NativeSessionHost extends EventEmitter {
             }
             await trackWrite(entry.handoffChildDrains ??= new Set(), this.ledger.confirmDelivered(entry.cwd, sessionId, rec.childId, rec.runNumber ?? 1)); // only now is it delivered. WHY (card #266): destroyEntry awaits this set, so a quit cannot drop the flag and re-deliver on resume
             // A ledger write CAN still land after all — the in-memory
-            // fallback (Task 4 fix-pass 2) only exists for the window where
+            // fallback only exists for the window where
             // it didn't; clean up any leftover entry for the same run so it
             // can never be double-delivered by the fallback lane below.
             this.clearFallbackForRun(sessionId, rec);
             continue; // more ledger records may remain — try the ledger again before falling to the fallback lane
           } catch (err) {
-            // Fix (Task 4 fix pass 3): releaseClaimSafely (not a bare await)
+            // Fix: releaseClaimSafely (not a bare await)
             // — this catch already fires from a genuine failure (runNotice or
             // confirmDelivered threw); a SECOND throw from the release call
             // itself must not escape and skip the `break` below, which is
@@ -4890,7 +4890,7 @@ export class NativeSessionHost extends EventEmitter {
    *  succeeds: every one of them exits the delivery `while` loop outright: the
    *  fallback lane is only ever reached through the DIFFERENT branch at the
    *  top of that loop (where `rec` came back null), never by falling through
-   *  from here. And runTurns' own outer try/finally (fix pass 3) already
+   *  from here. And runTurns' own outer try/finally already
    *  guarantees `entry.inFlight` clears even if this were a bare, unguarded
    *  `await this.ledger.releaseClaim(...)`. So this helper is not load-bearing
    *  for either of those.
@@ -5118,7 +5118,7 @@ export class NativeSessionHost extends EventEmitter {
     return this.live.get(sessionId)?.session.retryStalledStep() ?? false;
   }
 
-  /** Takeover/teardown quiesce (Task 9). STRONGER than interrupt() and ONLY for
+  /** Takeover/teardown quiesce. STRONGER than interrupt() and ONLY for
    *  takeover/teardown — never the user-facing Stop button (that's interrupt()).
    *
    *  WHY stronger: interrupt() aborts only the CURRENT turn and lets the M1 FIFO
@@ -5160,7 +5160,7 @@ export class NativeSessionHost extends EventEmitter {
     entry.quiescing = true;
     entry.queue.length = 0;                        // (1) no post-flush turn can start
     this.announceQueue(sessionId);                 // (the strip empties on every screen)
-    // (1b) Tear down specialist children before quiescing this session: a
+    // Tear down specialist children before quiescing this session: a
     // running child keeps appending to ITS file and keeps the parent's Task call
     // pending, both of which contradict what quiesce promises the caller (no
     // further work for this session once it resolves). Safe to await here —
@@ -5349,7 +5349,7 @@ export class NativeSessionHost extends EventEmitter {
     }
   }
 
-  /** Task 9 (plan 1c) — every run record for `sessionId`'s (as PARENT) live
+  /** Task 9 — every run record for `sessionId`'s (as PARENT) live
    *  specialist delegations, projected through the SAME toRunView the
    *  ledger's own change listener uses to build the specialists:event push
    *  (see the 'specialists-event' emit in the constructor above). A renderer
@@ -5452,7 +5452,7 @@ export class NativeSessionHost extends EventEmitter {
     // reused/new set of children under this parent id (there isn't one in
     // practice, but nothing here should assume it) starts the pool fresh.
     this.takenNamesOf.delete(sessionId);
-    // Task 2 (plan 1b): captured before the loop below — `sessionId`'s live
+    // Task 2: captured before the loop below — `sessionId`'s live
     // entry is still present here (this is called from destroy()/quiesce()
     // BEFORE either drops the parent's own live entry).
     const parentCwd = this.live.get(sessionId)?.cwd;
@@ -5607,16 +5607,22 @@ export class NativeSessionHost extends EventEmitter {
     // WHY: publication runs on that same chain. Only now can its parsed history
     // be released without a late publisher refilling it; never remove the manifest.
     await this.continuation.acceptedHistory?.releaseSession(sessionId);
+    // WHY: session.destroy() already ran above, so the chat is dead either way. A failed
+    // final flush must not skip the cleanup below (live-map entry, model reference, MCP
+    // lease), or a dead zombie entry and its leases leak. We remember the error, finish
+    // the cleanup, then rethrow at the end.
+    let disposeError: unknown;
+    let disposeFailed = false;
     try { await this.store.dispose(sessionId); } // flush the buffered open part
     catch (error) {
+      disposeFailed = true; disposeError = error;
       // WHY: a completed child is already absent from childrenOf here. Carry
       // its failed teardown into the captured parent generation before rethrow.
       entry.handoffPersistenceFailed = true;
       if (entry.handoffParentEntry) entry.handoffParentEntry.handoffPersistenceFailed = true;
-      throw error;
     }
     this.live.delete(sessionId);
-    // Fix (Task 4 fix pass 3): drop any in-memory fallback reports still
+    // Fix: drop any in-memory fallback reports still
     // queued for this parent. They can only ever be delivered by THIS
     // parent's own runTurns idle boundary (drainDeliveries reads
     // `this.live.get(sessionId)`, which is now gone) — leaving them in the
@@ -5654,14 +5660,15 @@ export class NativeSessionHost extends EventEmitter {
     // (The childApprovedAsks sweep that sat here went away with the map itself:
     // helper asks no longer time out, so there are no late approvals to park.)
     this.releaseModel(sessionId, modelId); // last session gone → unload it (#1)
-    // Release THIS generation's MCP lease (Task 6), LAST — orthogonal to the
+    // Release THIS generation's MCP lease, LAST — orthogonal to the
     // transcript/live-map teardown above (releasing never touches either), so
     // ordering it after doesn't affect that invariant. `entry` was captured at
     // the top of this method, before any await, so a resume() for this same
     // sessionId racing us installs its own LiveEntry with its own lease and
     // this call cannot reach it. No-ops harmlessly when this session never
     // acquired anything (no manager wired, or acquisition failed).
-    await entry.toolStartup?.dispose();
+    try { await entry.toolStartup?.dispose(); }
+    finally { if (disposeFailed) throw disposeError; } // WHY: caller still learns the flush failed
   }
 
   private destroyingAll: Promise<void> | undefined;
@@ -5683,7 +5690,11 @@ export class NativeSessionHost extends EventEmitter {
       // keepShells: the app-quit sweep below kills EVERY registry with the
       // honest reason, including orphans from earlier takeovers that no live
       // session still points at.
-      await this.destroy(id, { keepShells: true });
+      // WHY: destroy() rethrows when a chat's last transcript write fails (disk
+      // full, locked file). One bad chat must not stop the quit sweep, or the
+      // other chats, background commands and MCP server processes are never cleaned up.
+      try { await this.destroy(id, { keepShells: true }); }
+      catch (err) { log('WARN', 'NativeSessionHost', 'destroy on quit failed', { sessionId: id, error: String(err) }); }
     }
     // G-1 (D2): app quit stops every background command with the honest
     // reason. SIGKILL at once: the process is exiting and a deferred
@@ -5709,7 +5720,7 @@ export class NativeSessionHost extends EventEmitter {
     ]);
     this.shellSidecars.clear();
     this.shellRestores.clear();
-    // Fix (Task 4 fix pass 3): belt-and-suspenders sweep on top of the
+    // Fix: belt-and-suspenders sweep on top of the
     // per-session cleanup destroy() now does above. Covers the one case that
     // loop can't: a fallback entry whose parent's destroy() already ran
     // BEFORE spawnSpecialistBackground's async `.then` handler got around to

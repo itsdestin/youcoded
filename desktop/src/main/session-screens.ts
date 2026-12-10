@@ -68,6 +68,8 @@ export interface SessionScreensDeps {
   clearRepeat?(handle: unknown): void;
   /** The terminal factory; the real one is @xterm/headless. */
   createTerminal?(cols: number, rows: number): ScreenTerminal;
+  /** Your titles for Claude Code session codes, for the held-message card (main/peer-sessions.ts createPeerTitleCache). */
+  peerTitles?: { get(code: string): string | undefined; warm(): void };
 }
 
 interface PerSession {
@@ -164,6 +166,12 @@ export class SessionScreens {
     return n;
   }
   hasTerminal(sessionId: string): boolean { return !!this.per.get(sessionId)?.term; }
+
+  /** The session's visible screen as the computer reads it (the workflow Stop driver checks every key against it). */
+  screenText(sessionId: string): string | null {
+    const s = this.per.get(sessionId);
+    return s ? this.readScreen(s) : null;
+  }
   /** Queue automation needs positive parsed ownership; a missing/unknown reading is NEVER safe. */
   queueInputSafe(sessionId: string): boolean { return this.queueInputBlock(sessionId) === null; }
 
@@ -256,6 +264,7 @@ export class SessionScreens {
       now: this.now,
       setTimer: (fn, ms) => this.setTimer(fn, ms),
       clearTimer: (h) => this.clearTimer(h),
+      ...(this.deps.peerTitles ? { peerTitle: (code: string) => this.deps.peerTitles!.get(code), warmPeerTitles: () => this.deps.peerTitles!.warm() } : {}),
     });
   }
 

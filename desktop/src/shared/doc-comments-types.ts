@@ -1,5 +1,5 @@
 // Document comments — shared types. T1 of the doc-comments build
-// (docs/active/specs/2026-09-26-doc-comments-build-design.md §1.1, "Web
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §1.1, "Web
 // Annotation-flavored" record shape). Copied verbatim from the design's own
 // pre-written schema, not re-derived — the design's own §8 task table calls
 // getting this shape wrong "expensive": T4/T8/T9a/T10/T12 all build on it.

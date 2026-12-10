@@ -22,7 +22,7 @@ import type { SyncService } from './sync-service';
 // full-snapshot source — carries it alongside the other sync fields. No cycle:
 // sync-spaces/service.ts does not import sync-state.ts.
 // getSelfLastSyncEpochMs/isSyncSpacesSyncing are the same "this device" evidence
-// buildStatusData() in ipc-handlers.ts reads (Task 7) — getSyncStatus() is the
+// buildStatusData() in ipc-handlers.ts reads — getSyncStatus() is the
 // SyncPanel's OTHER read path (on-mount snapshot vs. the 10s status:data push),
 // and was still reading the legacy marker alone, so the self row showed the
 // stale value until the first push overwrote it (2026-07-30 spec §4 gap).
@@ -35,7 +35,7 @@ import { atomicWrite } from './atomic-write';
 
 // --- SyncService delegation ---
 // When the SyncService is running, forceSync() delegates to it instead
-// of shelling out to sync.sh. This is set by main.ts on startup.
+// of shelling out to the old bash sync hook. This is set by main.ts on startup.
 let syncServiceInstance: SyncService | null = null;
 // "Is anyone looking?" for the service's periodic health check (audit W12). The
 // IPC handlers own that answer (status-push-gate.ts) and register before the
@@ -306,11 +306,12 @@ export function migrateConfigToV2(config: any): BackendInstance[] {
  * Regenerate legacy flat keys from the storage_backends array.
  * Called on every config write. The bash hooks that once read these keys
  * (sync.sh, session-start.sh) no longer exist — sync-service.ts ported them to
- * Node. The remaining consumer is the ANDROID app, which still reads the flat
- * keys (PERSONAL_SYNC_BACKEND, DRIVE_ROOT, PERSONAL_SYNC_REPO, ICLOUD_PATH):
- * app/src/main/kotlin/.../runtime/SessionService.kt (the sync:* handlers) and
- * SyncService.kt. Retire the keys only after an Android release reads
- * storage_backends directly (simplification audit M3). Uses the first
+ * Node. Android no longer has its own sync code (it runs this same backend),
+ * so no Kotlin reads these keys. What still reads them: getSyncConfig() hands
+ * them to the renderer over sync:get-config, sync-service.ts reads
+ * DRIVE_ROOT / ICLOUD_PATH through configGet() as a fallback, and
+ * migrateConfigToV2 upgrades old config files from them. Retire the keys only
+ * after those three readers move to storage_backends. Uses the first
  * instance of each type for the flat key values.
  */
 export function syncLegacyKeys(config: any): void {
@@ -442,7 +443,7 @@ export async function getSyncStatus(): Promise<SyncStatus> {
   );
 
   // Self recency: sync-spaces evidence first, legacy .sync-marker as
-  // fallback/max — same precedence buildStatusData() uses (Task 7). WHY this
+  // fallback/max — same precedence buildStatusData() uses. WHY this
   // isn't `markerText ? parseInt(...) : null` alone: that only ever reflects
   // the LEGACY Drive/iCloud push path, which GitHub-era installs never stamp.
   const lastSyncEpoch = deriveSelfLastSyncEpochSec(getSelfLastSyncEpochMs(), markerText || null);

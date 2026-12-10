@@ -1,5 +1,5 @@
 // Word (.docx) comment READING — T10 of the doc-comments build
-// (docs/active/specs/2026-09-26-doc-comments-build-design.md §3.2, §8 T10).
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §3.2, §8 T10).
 // Parses word/comments.xml + word/commentsExtended.xml (Word 2013+'s
 // resolve/reply-thread part) into PersistedComment-shaped records, run in
 // the Electron MAIN process — not the renderer, and not through mammoth.
@@ -493,7 +493,7 @@ export async function readDocxComments(bytes: Uint8Array | Buffer, path: string)
 
 // =============================================================================
 // Word (.docx) comment WRITING — T11 of the doc-comments build
-// (docs/active/specs/2026-09-26-doc-comments-build-design.md §3.3, §8 T11).
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §3.3, §8 T11).
 // add / reply / resolve / reopen / move, all in the SAME module as the reader
 // above (§3.3: "Same module, mirrored write functions, applied to the loaded
 // JSZip archive in memory") and run in the same Electron MAIN process for the
@@ -710,6 +710,16 @@ function collectAllParaIds(archive: LoadedArchive): Set<string> {
   return set;
 }
 
+/** WHY: Word treats a paragraph/comment id of 0x80000000 or higher (or 0) as
+ *  invalid and may "repair" the file. Random 32-bit values land there half the
+ *  time, so clear the top bit and re-roll zero and 0x7FFFFFFF (durable ids
+ *  must stay strictly under 0x7FFFFFFF). */
+function randomWordId(): string | null {
+  const n = randomBytes(4).readUInt32BE(0) & 0x7fffffff;
+  if (n === 0 || n === 0x7fffffff) return null;
+  return n.toString(16).toUpperCase().padStart(8, '0');
+}
+
 /** An 8-hex-digit value "the way Word itself does" (§3.3, F6) — never
  *  sequential, and re-rolled on the rare collision against every paraId
  *  already in the archive. 100 attempts is generous: a 32-bit space colliding
@@ -717,8 +727,8 @@ function collectAllParaIds(archive: LoadedArchive): Set<string> {
  *  is already vanishingly unlikely. */
 function generateParaId(existing: ReadonlySet<string>): string {
   for (let attempt = 0; attempt < 100; attempt++) {
-    const candidate = randomBytes(4).toString('hex').toUpperCase();
-    if (!existing.has(candidate)) return candidate;
+    const candidate = randomWordId();
+    if (candidate && !existing.has(candidate)) return candidate;
   }
   throw new Error('docx-comments: could not generate a unique paraId');
 }
@@ -752,8 +762,8 @@ function collectAllDurableIds(archive: LoadedArchive): Set<string> {
  *  a future change to one id kind's shape doesn't silently affect the other. */
 function generateDurableId(existing: ReadonlySet<string>): string {
   for (let attempt = 0; attempt < 100; attempt++) {
-    const candidate = randomBytes(4).toString('hex').toUpperCase();
-    if (!existing.has(candidate)) return candidate;
+    const candidate = randomWordId();
+    if (candidate && !existing.has(candidate)) return candidate;
   }
   throw new Error('docx-comments: could not generate a unique durableId');
 }

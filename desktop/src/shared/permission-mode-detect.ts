@@ -10,7 +10,7 @@ import type { PermissionMode } from './types';
  * had scrolled off showed the launch mode. The computer's main process now runs it once per
  * session (main/session-live.ts) and publishes the result through the session's record, so main
  * needs to import it and the renderer no longer does. Real Claude Code 2.1.281 captures
- * (tests/fixtures/plan-menu/) pin it in tests/session-live-mode.test.ts.
+ * (tests/fixtures/plan-menu/) pin it in tests/session-live-facts.test.ts.
  *
  * WHY a prefilter (perf, 2026-09-23): this ran per chunk — lower-casing the whole chunk
  * (a fresh string copy) and then scanning it with up to eight .includes().

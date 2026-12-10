@@ -9,7 +9,7 @@
 // "No longer in the model list"). Dead endpoints therefore drop out of the
 // switcher on their own; this list only decides what is WORTH offering.
 // Renames are the residual risk, tracked for a weekly endpoint-health runner
-// in the workspace roadmap (docs/roadmap/dev-workspace.md) rather than built
+// in the workspace roadmap (docs/archive/design/2026-10-05-roadmap-triage/ledger/dev-workspace.md) rather than built
 // here.
 //
 // WHY the `~` prefix on some ids is real: OpenRouter publishes its

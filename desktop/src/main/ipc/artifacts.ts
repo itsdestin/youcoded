@@ -213,7 +213,7 @@ export const artifactsChannels: MainChannelDef[] = [
     handler: ({ projectRoot, artifactIds }) => checkArtifactExistence(projectRoot, artifactIds),
   }),
 
-  // ── Watching a folder for changes made outside the app (spec §8) ─────────────
+  // ── Watching a folder for changes made outside the app ─────────────
   // Watchers live in main, refcounted per subscriber (project-watcher.ts owns the lifecycle). The events
   // themselves are pushed by ipc-handlers.ts (to the subscribed windows, and to every phone), unchanged.
   defineChannel({
@@ -246,6 +246,15 @@ export const artifactsChannels: MainChannelDef[] = [
           watchedSenders.delete(sender.id);
           dropSubscriber(sender.id);
         });
+        // WHY: a reload or crash recovery keeps the same window id and never fires 'destroyed', yet the old
+        // page's watch counts die with it. Without releasing them here, the new page's counts stack on top
+        // and the folder watcher never reaches zero, so it is never closed. (The new page re-subscribes after
+        // the navigation starts, so releasing now is safe.)
+        const releaseOldPage = () => dropSubscriber(sender.id);
+        sender.on?.('did-start-navigation', (details: { isMainFrame?: boolean; isSameDocument?: boolean }) => {
+          if (details?.isMainFrame && !details.isSameDocument) releaseOldPage();
+        });
+        sender.on?.('render-process-gone', releaseOldPage);
       }
       return watchProject(projectRoot, sender.id);
     },
@@ -356,7 +365,7 @@ export const artifactsChannels: MainChannelDef[] = [
   }),
 
   // baseMtimeMs: optimistic-concurrency token from artifacts:get — the save is rejected ('conflict') when the
-  // file changed underneath (spec §12.9). confirmed: the user clicked through the confirm-tier dialog; main
+  // file changed underneath. confirmed: the user clicked through the confirm-tier dialog; main
   // REQUIRES it for needs-confirm paths so the policy decision cannot be skipped by a caller that never
   // showed the dialog (D5 — mistake-prevention tier).
   // THIS BODY IS THE COMPUTER'S, MOVED UNCHANGED: its path checks are the feature's security boundary.
@@ -376,7 +385,7 @@ export const artifactsChannels: MainChannelDef[] = [
         fullPath = judged.realPath;
       } else if (artifact) {
         // NOTE the tracked branch historically wrote artifact.absolutePath! with NO check at all — the
-        // sidecar-escalation hole (spec §12.1). Everything below now runs on the RESOLVED path for both branches.
+        // sidecar-escalation hole. Everything below now runs on the RESOLVED path for both branches.
         fullPath = artifact.kind === 'internal'
           ? path.join(projectRoot, artifact.path)
           : artifact.absolutePath!;
@@ -404,7 +413,7 @@ export const artifactsChannels: MainChannelDef[] = [
       if (!auth.ok) return auth;
       const realPath = auth.realPath;
 
-      // Suppress the watcher echo of our own write (spec §8.4), then atomic write: .tmp + rename so the
+      // Suppress the watcher echo of our own write, then atomic write: .tmp + rename so the
       // original is never half-written. pid+time-suffixed temp name: two processes (dev + built app) writing
       // the same file must not race the same .tmp — the loser's rename would ENOENT. These tmp files land in
       // the USER'S project tree, so sweep crash orphans for this file first and unlink our own tmp on

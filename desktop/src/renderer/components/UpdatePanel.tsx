@@ -653,7 +653,7 @@ export default function UpdatePanel({ open, onClose, updateStatus }: Props) {
                     Run in terminal
                   </Button>
                 </div>
-                {/* WHY FieldError (guide: no red/coloured body text for messages) */}
+                {/* FieldError: the design guide's error line */}
                 {terminalError && <FieldError as="p" size="2xs" className="mt-1">{terminalError}</FieldError>}
               </div>
             )}

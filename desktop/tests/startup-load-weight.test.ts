@@ -33,17 +33,14 @@ function resolveRelative(from: string, spec: string): string | null {
   return null;
 }
 
-/** Top-level require() specifiers of the compiled file (function bodies and classes are skipped).
- *  WHY cached: both entries share most of their files, and transpiling each one again was most of this file's time. */
+// WHY a cache: both entry files reach mostly the same few hundred files, and compiling each
+// one is the whole cost (~15 s per walk when every walk recompiled). Each file is compiled once.
 const requiresCache = new Map<string, string[]>();
+
+/** Top-level require() specifiers of the compiled file (function bodies and classes are skipped). */
 function startupRequires(file: string): string[] {
-  const hit = requiresCache.get(file);
-  if (hit) return hit;
-  const found = readRequires(file);
-  requiresCache.set(file, found);
-  return found;
-}
-function readRequires(file: string): string[] {
+  const cached = requiresCache.get(file);
+  if (cached) return cached;
   const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
     fileName: file.endsWith('.tsx') ? 'virtual.tsx' : 'virtual.ts', // a virtual name: the real path makes tsc try to write over the source
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true, jsx: ts.JsxEmit.ReactJSX },
@@ -57,6 +54,7 @@ function readRequires(file: string): string[] {
     ts.forEachChild(n, visit);
   };
   visit(sf);
+  requiresCache.set(file, out);
   return out;
 }
 
@@ -80,16 +78,19 @@ function walk(entry: string): { chainTo: Map<string, string[]>; packages: Map<st
 
 const show = (chain: string[]) => chain.map((f) => path.relative(SRC, f)).join(' -> ');
 
-// WHY the walks run once, in beforeAll, under their own budget (test-suite-hygiene: a file's one-time cost is warmed in
-// beforeAll, never inside the first test): walking both entries transpiles a few hundred files. Measured 2026-12-09:
-// 16 s for the whole file on an idle machine, and it passed 30 s per test only when alone; with the machine at load 147
-// on 32 threads the per-test 30 s ran out. Each test now only reads the result.
 const ENTRIES = ['main/headless/headless-boot.ts', 'main/main.ts'];
-const WALK_BUDGET_MS = 120_000;
 const walks = new Map<string, ReturnType<typeof walk>>();
 
+// WHY a named budget: compiling the whole startup graph once is this file's one-time cost
+// (measured 2026-12-09: ~15 s alone on the laptop, 34 s+ with a second full suite running).
+// It is paid here, not inside the first test, so no test's own 30 s limit carries it.
+const WALK_BUDGET_MS = 120_000;
+
 describe('startup does not load features nobody has used yet', () => {
-  beforeAll(() => { for (const e of ENTRIES) walks.set(e, walk(path.join(SRC, e))); }, WALK_BUDGET_MS);
+  beforeAll(() => {
+    for (const entry of ENTRIES) walks.set(entry, walk(path.join(SRC, entry)));
+  }, WALK_BUDGET_MS);
+
   for (const entry of ENTRIES) {
     it(`${entry}: no heavy library or wrapper is loaded at startup`, () => {
       const { chainTo, packages } = walks.get(entry)!;

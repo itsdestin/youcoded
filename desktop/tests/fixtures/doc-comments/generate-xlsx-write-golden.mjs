@@ -1,5 +1,5 @@
 // Cross-platform WRITE parity golden generator for T21 of the doc-comments
-// build (docs/active/specs/2026-09-26-doc-comments-build-design.md §4.3,
+// build (docs/archive/specs/2026-09-26-doc-comments-build-design.md §4.3,
 // §4.3a, §8 T21, §9.3). Xlsx sibling of `generate-docx-write-golden.mjs` (see
 // that file's own header for the full "why run the real TS writer instead of
 // hand-transcribing expected output" reasoning, and its "WHY NOT literal

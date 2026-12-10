@@ -12,7 +12,7 @@
 // already renders these candidates live; what it has no idea about is the review
 // vocabulary (headline, What changed / You'll notice / Risk, Submit). The deck
 // has all of that and no way to show anything live. This route is the join.
-// Spec: youcoded-dev docs/active/specs/2026-08-31-live-review-panes-design.md.
+// Spec: youcoded-dev docs/archive/specs/2026-08-31-live-review-panes-design.md.
 //
 // Dev-only, like the rest of dev/. `child=1` is not optional — without it the
 // workbench renders its toolbar frame instead of this page.

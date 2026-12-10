@@ -24,16 +24,20 @@ const parent = () => getMainWindow() as BrowserWindow;
 const CLIPBOARD_MAX_AGE_MS = 60 * 60 * 1000;
 const clipboardTmpDir = path.join(os.tmpdir(), 'claude-desktop-attachments');
 let clipboardCleanupScheduled = false;
+// WHY: when the usual folder is taken by someone else, pastes go to a fresh folder. Remember it so the hourly
+// sweep cleans it too and later pastes reuse it instead of making a new folder every time.
+let clipboardActiveDir = clipboardTmpDir;
 
-async function cleanupClipboardTemp(): Promise<void> {
+export async function cleanupClipboardTemp(): Promise<void> {
   try {
-    const files = await fs.promises.readdir(clipboardTmpDir);
+    const dir = clipboardActiveDir;
+    const files = await fs.promises.readdir(dir);
     const now = Date.now();
     for (const file of files) {
       if (!file.startsWith('paste-')) continue;
       try {
-        const stat = await fs.promises.stat(path.join(clipboardTmpDir, file));
-        if (now - stat.mtimeMs > CLIPBOARD_MAX_AGE_MS) await fs.promises.unlink(path.join(clipboardTmpDir, file));
+        const stat = await fs.promises.stat(path.join(dir, file));
+        if (now - stat.mtimeMs > CLIPBOARD_MAX_AGE_MS) await fs.promises.unlink(path.join(dir, file));
       } catch { /* a file that vanished is fine */ }
     }
   } catch { /* no folder yet */ }
@@ -106,7 +110,8 @@ export const shellChannels: MainChannelDef[] = [
       const img = nativeImage.createFromBuffer(bytes);
       if (img.isEmpty()) return null;
       // Owner-only folder; if someone else already owns the usual name, a fresh unpredictable one is used.
-      const pasteDir = await privateTempDirOrFresh(clipboardTmpDir);
+      const pasteDir = await privateTempDirOrFresh(clipboardActiveDir);
+      clipboardActiveDir = pasteDir;
       if (!clipboardCleanupScheduled) {
         clipboardCleanupScheduled = true;
         setInterval(cleanupClipboardTemp, 3600_000);

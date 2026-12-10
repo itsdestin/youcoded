@@ -2,7 +2,7 @@
 // as pure data (builtins.ts); file-based custom specialists are a later task —
 // this module's shape (a lookup by id, plus an enumeration for the Task tool's
 // enum) is written so that a future file-based provider can be merged in here
-// without callers (Task 5, Task 6) changing how they call it.
+// without callers changing how they call it.
 import { BUILTIN_SPECIALISTS } from './builtins';
 
 export interface SpecialistDefinition {
@@ -20,8 +20,8 @@ export interface SpecialistDefinition {
   // reads this field yet. delegated-models.ts's resolveRequestedModel (called
   // from tools/task.ts) is the first reader.
   modelPreference?: 'parent' | 'budget' | 'frontier';
-  reportBudgetTokens: number;       // static half of the headroom-aware cap (Task 7)
-  // Task 2 (plan 1c): where this definition came from. Task 4's
+  reportBudgetTokens: number;       // static half of the headroom-aware cap
+  // Task 2: where this definition came from. Task 4's
   // permissionSubject needs it to tell a built-in (stable id, shared grant
   // subject) from a file-defined specialist (grant subject scoped to the
   // file's id, since the file's contents — and thus what it's trusted to do
@@ -62,7 +62,7 @@ export function listSpecialists(): SpecialistDefinition[] {
   return BUILTIN_SPECIALISTS;
 }
 
-// Task 3 (plan 1c): the shape SpecialistCatalog.roster(cwd) returns — a
+// Task 3: the shape SpecialistCatalog.roster(cwd) returns — a
 // lookup-by-id plus an enumeration, same two operations this file already
 // exposes as free functions. BUILTIN_ROSTER wraps them so the catalog (and
 // its callers, Task 4+) never need a special case for "no file-based

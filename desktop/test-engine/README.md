@@ -185,16 +185,16 @@ There is **no resume** — a stopped run re-pays for every finished cell.
 
 **`review-harness.mjs` (the original roster-driven battery runner, kept only because
 it appended each model's free-form prose review to
-`docs/active/investigations/2026-08-01-native-agent-harness-reviews.md`) was retired
+`docs/archive/investigations/2026-08-01-native-agent-harness-reviews.md`) was retired
 2026-09-23.** It still took its key from the environment and leaked it to the models
-it ran (ROADMAP → Bugs). Its prose review is not lost: run the `harness-battery` case
+it ran. Its prose review is not lost: run the `harness-battery` case
 through `harness-eval.mjs` above — same battery, same model prose, captured in that
 run's own `report-<plan>.md` instead of appended to the one long-lived doc. (`review-roster.json`, the model list it used, stays: `harness-eval.mjs` reads it.)
 
 ## conversation-triage.mjs — failure screening over past conversations (2026-08-11)
 
 Two-stage triage for the super-agent roadmap's error-analysis step
-(`docs/active/plans/2026-08-11-super-agent-roadmap.md`, step 1). Ranks stored
+(`docs/archive/plans/2026-08-11-super-agent-roadmap.md`, step 1). Ranks stored
 sessions (native store + Claude transcript lane) by failure signals so the
 human taxonomy pass reads the right sessions first. No build step needed — it
 parses session files directly, no `dist/` import.
@@ -221,3 +221,10 @@ Outputs land in `docs/active/investigations/conversation-triage-runs/<date>/`
 built for **skim-and-veto** review: every entry carries verbatim quotes with
 session basenames so claims can be checked against the source session — same
 falsifiability discipline as the review battery above.
+
+## External model folders (card 333)
+
+- `node probe-external-models.mjs --binary <path>` — not a bump gate, but re-run it on a bump. Needs a small `.gguf` in
+  `test-engine/cache/` (an `mmproj*.gguf` there adds the vision check). Proves a `model =` path with spaces and depth
+  is listed and loaded, and that a missing model or `mmproj` path does not stop the engine from starting.
+

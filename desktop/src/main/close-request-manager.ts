@@ -1,5 +1,5 @@
 // The in-app quit warning's request/answer state machine (design
-// docs/active/specs/2026-09-24-welcome-back-design.md §4, plan T3).
+// docs/archive/specs/2026-09-24-welcome-back-design.md §4, plan T3).
 //
 // WHY its own module, injected id generator, exactly like welcome-back-store.ts's
 // injected fs: main.ts's window 'close' handler lives inside createAppWindow(),

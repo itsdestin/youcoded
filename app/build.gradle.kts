@@ -96,7 +96,7 @@ android {
             applicationIdSuffix = ".dev"
             versionNameSuffix = "-dev"
             resValue("string", "app_name", "YouCoded Dev")
-            // Dev APK uses a different LocalBridgeServer port so it can run
+            // Dev APK uses a different backend bridge port so it can run
             // side-by-side with the released app (which binds 9901). Both apps
             // would otherwise collide on 127.0.0.1:9901 and the dev app's
             // WebView would hang forever on "Connecting...".
@@ -182,12 +182,9 @@ kotlin {
 
 // Auto-bundle the React UI into Android assets before APK packaging.
 //
-// Why: app/src/main/assets/web/ is entirely gitignored (since 2026-09-10 — a
-// tracked index.html from April used to sit there, referencing chunk hashes no
-// build produced and carrying the keyboard-overlay bug the live source had
-// fixed). scripts/build-web-ui.sh regenerates the whole folder before each APK
-// build. Skipping that step ships an APK with no index.html → file:// load
-// fails → blank WebView → black screen. Wiring the script as a preBuild
+// Why: app/src/main/assets/web/ is entirely gitignored (since 2026-09-10). scripts/build-web-ui.sh regenerates the whole folder before each APK
+// build. Skipping that step ships an APK with no index.html → the asset
+// loader has no page to serve → blank WebView → black screen. Wiring the script as a preBuild
 // dependency makes it impossible to forget.
 //
 // Cost: Gradle's input/output tracking skips this task entirely when nothing

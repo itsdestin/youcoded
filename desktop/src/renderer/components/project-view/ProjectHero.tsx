@@ -1,7 +1,7 @@
 // ProjectHero — the top card of the Project View main column (Task 2.2).
 // Replaces the minimal inline hero placeholder from Task 2.1.
 //
-// Layout (matches docs/superpowers/prototypes/2026-06-14-project-view-redesign.html):
+// Layout (matches docs/archive/prototypes/2026-06-14-project-view-redesign.html):
 //   PROJECT eyebrow
 //   <project name button ▾>                        [New conversation]
 //   [folder] path · [octocat] owner/name  (both inline click targets)
@@ -343,8 +343,7 @@ export function ProjectHero({
             and the editor re-wrapped 2 lines into 3. `flex-1` makes the width
             the row's, so read and edit modes occupy the same box. */}
         <div className="flex-1 min-w-0">
-        {/* WHY SectionLabel, not the old spaced-caps eyebrow (labels batch,
-            guide: no spaced capitals — decisions H-3/L-1…L-4). */}
+        {/* SectionLabel: the design guide's section heading. */}
         <SectionLabel className="mb-1.5">
           Project
         </SectionLabel>

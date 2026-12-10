@@ -63,8 +63,7 @@ export default function SystemMarker({ marker }: Props) {
         // summaries. Pre-wrap preserves CC's numbered-list formatting;
         // break-words so long paths/URLs wrap rather than overflow.
         <div className="mt-2 mx-auto max-w-3xl rounded-md border border-edge-dim bg-inset/60 px-4 py-3">
-          {/* WHY: drop the spaced-caps eyebrow (labels batch, guide: no
-              spaced capitals). Kept a plain div, not SectionLabel — this
+          {/* WHY: sentence case, no spaced capitals (design guide). Kept a plain div, not SectionLabel — this
               sits inside its own small inline panel, not a screen/popup/list. */}
           <div className="text-xs font-medium text-fg-muted mb-2">
             Compaction summary

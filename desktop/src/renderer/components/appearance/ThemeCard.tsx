@@ -25,6 +25,8 @@ type Props = {
   /** The theme library's copy of the preview (registry `preview` URL). Used when the
    *  theme has no preview.png of its own on this device. */
   fallbackPreview?: string;
+  /** The theme library has not answered yet, so a missing picture may still arrive. */
+  previewPending?: boolean;
 };
 
 const StarGlyph = ({ filled }: { filled: boolean }) => (
@@ -79,11 +81,16 @@ function CardIcons({ favorite, onToggleFavorite, onShare, name }: {
  *  community card fell through to the colour gradient — only built-ins ever showed a
  *  picture. The registry already carries the preview's URL (the Marketplace cards use
  *  it), so the card borrows it. */
-function Preview({ theme, fallback, className }: { theme: LoadedTheme; fallback?: string; className: string }) {
+function Preview({ theme, fallback, pending, className }: { theme: LoadedTheme; fallback?: string; pending?: boolean; className: string }) {
   const own = themePreviewSrc(theme);
   const sources = [own, fallback].filter((x): x is string => !!x);
   const [attempt, setAttempt] = useState(0);
   const src = sources[attempt];
+  // WHY a plain frame while the library is still answering (2026-12-09, cards "pop in"):
+  // a community theme's own preview.png is missing, so the card used to show its colour
+  // gradient and then swap to the library's picture a second later. Until the library
+  // answers, the frame stays quiet; the gradient is only for a theme that truly has none.
+  if (!src && pending) return <div className={`${className} bg-inset`} aria-hidden="true" />;
   if (!src) {
     return <div className={className} style={{ background: `linear-gradient(135deg, ${theme.tokens.canvas}, ${theme.tokens.accent})` }} aria-hidden="true" />;
   }
@@ -95,7 +102,7 @@ function Preview({ theme, fallback, className }: { theme: LoadedTheme; fallback?
  *  theme cards (final-review#MK-2) so the two read as the same kind of card. */
 export const THEME_PREVIEW_FRAME = 'rounded-md overflow-hidden border border-edge-dim';
 
-export function ThemeCard({ theme, active, favorite, onSelect, onToggleFavorite, onShare, fallbackPreview }: Props) {
+export function ThemeCard({ theme, active, favorite, onSelect, onToggleFavorite, onShare, fallbackPreview, previewPending }: Props) {
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.target !== e.currentTarget) return;
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(); }
@@ -121,7 +128,7 @@ export function ThemeCard({ theme, active, favorite, onSelect, onToggleFavorite,
       {/* The picture takes nearly all of the card: 16:9, the preview's own shape less a
           sliver, so almost the whole window shows rather than its top strip. */}
       <div className={`aspect-video ${THEME_PREVIEW_FRAME}`}>
-        <Preview theme={theme} fallback={fallbackPreview} className="w-full h-full" />
+        <Preview theme={theme} fallback={fallbackPreview} pending={previewPending} className="w-full h-full" />
       </div>
       {/* The slim strip: one small line — name, Active, then the icons. */}
       <div className="flex items-center gap-1 pl-1 h-5">

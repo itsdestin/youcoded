@@ -1,5 +1,5 @@
 // Attaching the six document-comment tools (design
-// docs/active/specs/2026-09-26-doc-comments-build-design.md §5, §9) to a
+// docs/archive/specs/2026-09-26-doc-comments-build-design.md §5, §9) to a
 // CLAUDE CODE session — T9a/T9b of the doc-comments build. Sibling to
 // claude-code-mcp.ts (SendUserLink): its own server file, its own
 // `--mcp-config` entry, deployed alongside it rather than folded into the
@@ -127,7 +127,7 @@ import {
  *  (T9c) is pinned byte-identical to this constant the same way
  *  claude-code-mcp.test.ts already pins LINK_SERVER_JS. */
 export const DOC_COMMENTS_SERVER_JS = String.raw`// YouCoded's document-comments MCP server — the Claude Code half of T9a/T9b
-// (docs/active/specs/2026-09-26-doc-comments-build-design.md §5, §9).
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §5, §9).
 //
 // WHY dependency-free: this file is executed by a PLAIN node process Claude
 // Code spawns — no node_modules beside it on either platform, Termux on

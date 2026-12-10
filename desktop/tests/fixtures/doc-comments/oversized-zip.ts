@@ -1,5 +1,5 @@
 // Test-only helper for pinning implementation-review F2 (the decompression-
-// bomb guard, docs/active/specs/2026-09-26-doc-comments-build-design.md
+// bomb guard, docs/archive/specs/2026-09-26-doc-comments-build-design.md
 // §3.2/§4.3, `desktop/src/main/doc-comments/zip-size-guard.ts`).
 //
 // Builds a REAL, tiny, valid zip archive and then patches one entry's

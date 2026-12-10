@@ -19,7 +19,7 @@ import org.json.JSONObject
 // messages the chat box understands (words-so-far, final text, loudness, error).
 // Nothing here records or uploads audio itself — Android owns the microphone.
 //
-// Design: docs/active/specs/2026-09-05-voice-prompting-technical-design.md → "Android".
+// Design: docs/archive/specs/2026-09-05-voice-prompting-technical-design.md → "Android".
 // The event shapes are the contract in desktop/src/shared/voice-types.ts.
 
 /** The two halves of the words heard so far: solid text, and the grey tail. */
@@ -156,8 +156,8 @@ class MainThreadDeadline : Deadline {
  *
  * **Main thread only.** `SpeechRecognizer` throws if it is touched from any other
  * thread, and bridge messages arrive on the web-socket thread — so every caller
- * hops to `Handler(Looper.getMainLooper())` first, the same hop `SessionService`
- * already makes for the terminal.
+ * hops to `Handler(Looper.getMainLooper())` first, the same hop the app's bridge
+ * code makes for other main-thread work.
  *
  * @param emit receives one finished event object, ready to be pushed to the UI.
  * @param engineFactory builds the speech engine, given this recognizer to call back into.

@@ -1,6 +1,7 @@
 // Registers window.__terminalRegistry so main-process executeJavaScript
 // can call getScreenText for the attention classifier's ~1s buffer reads.
 // Must run before any TerminalView mounts (which call registerTerminal).
+import { OPEN_TERMINAL_VIEW_EVENT } from './utils/open-terminal-view';
 import { withoutSession, pendingModelAfterClose } from './state/closed-session-state';
 import { useModelModes } from './hooks/useModelModes';
 import { guardDirtyEditor } from './components/artifact-views/dirty-editor-guard';
@@ -29,7 +30,7 @@ import { MODELS, type ModelAlias } from './components/StatusBar';
 import { modelChipFor, supportsAliasCycling } from './components/model-chip';
 import FolderSwitcher from './components/FolderSwitcher';
 import { isTypingTarget } from './utils/is-typing-target';
-import { isPlaceholderModelId } from '../shared/model-ids';
+import { isPlaceholderModelId, claudeAliasForModelId } from '../shared/model-ids';
 import { useChatViewHandlers } from './hooks/use-chatview-handlers';
 import { useOpenSessionFromHost } from './hooks/use-open-session-from-host';
 import { useAppScreens } from './shoot-app-screens';
@@ -156,9 +157,8 @@ import { ThemeProvider } from './state/theme-context';
 import { SkillProvider } from './state/skill-context';
 import { AccountProvider } from './state/account-context';
 import HandlePrompt from './components/HandlePrompt';
-import { WorkerHealthProvider } from './state/worker-health-context';
+import { MarketplaceStatsProvider } from './state/marketplace-stats-context';
 import { ThemeBg } from './components/ThemeBg';
-import { StatsWithHealthBridge } from './components/StatsWithHealthBridge';
 import { RootErrorBoundary } from './components/RootErrorBoundary';
 import ThemeEffects from './components/ThemeEffects';
 import { ZoomOverlay } from './components/ZoomOverlay';
@@ -242,7 +242,9 @@ interface StatusDataState {
 // build, a wiring bug upstream, etc.) so the badge can say so honestly instead
 // of silently mislabeling the session as whatever the previous default was.
 function matchModelAlias(modelStr?: string | null): ModelAlias | 'unknown' {
-  return MODELS.find((m) => modelStr?.includes(m.replace(/\[.*\]/, ''))) ?? 'unknown';
+  // WHY shared helper (2026-12 hygiene): this used to re-implement the substring match without
+  // lowercasing, so an id like "Claude-Sonnet-4-6" read as unknown here but matched elsewhere.
+  return (modelStr ? claudeAliasForModelId(modelStr) : null) ?? 'unknown';
 }
 
 // For call sites that need a REAL model to send to CC (new/resumed session
@@ -805,6 +807,16 @@ function AppInner() {
     chatStateMapRef.current = chatStore.getState();
     return chatStore.subscribeAll(() => { chatStateMapRef.current = chatStore.getState(); });
   }, [chatStore]);
+
+  // A card deep in the chat asks for its session's terminal view (utils/open-terminal-view.ts — why an event).
+  useEffect(() => {
+    const open = (e: Event) => {
+      const sid = (e as CustomEvent<{ sessionId?: string }>).detail?.sessionId;
+      if (typeof sid === 'string' && sid) setViewModes((prev) => new Map(prev).set(sid, 'terminal'));
+    };
+    window.addEventListener(OPEN_TERMINAL_VIEW_EVENT, open);
+    return () => window.removeEventListener(OPEN_TERMINAL_VIEW_EVENT, open);
+  }, []);
 
   // Refused sends and their toast (pending cards, then the live screen).
   const { showBlockedSend, notifyIfPtyBlocked } = useBlockedSend({ chatState: chatStateMapRef,
@@ -2363,14 +2375,14 @@ function AppInner() {
       // — see docs/error-message-standards.md. Stay pending and verify against
       // the next REAL turn instead.
       if (isPlaceholderModelId(actualModel)) return;
-      const baseKey = (k: string) => k.replace(/\[.*\]/, '');
-      const matches = actualModel.includes(baseKey(pendingModel));
+      // Shared helper (lowercases the id); same family match the status bar uses.
+      const matches = claudeAliasForModelId(actualModel) === pendingModel;
       if (matches) {
         setPendingModel(null);
         consecutiveFailures.current = 0;
         // Preference already persisted optimistically in cycleModel
       } else {
-        const actual = MODELS.find(m => actualModel.includes(baseKey(m)));
+        const actual = claudeAliasForModelId(actualModel);
         // Revert this session's model and persisted preference to what Claude is actually using
         if (actual) {
           if (sessionId) rememberSessionModel(sessionId, actual);
@@ -3151,7 +3163,7 @@ function AppInner() {
   // ESC-passthrough: forward ESC to the active session's PTY when chat is
   // focused and no overlay consumed the event. Single \x1b byte — Claude Code
   // treats it as an interrupt. See
-  // docs/superpowers/specs/2026-04-21-esc-chat-passthrough-design.md and
+  // docs/archive/specs/2026-04-21-esc-chat-passthrough-design.md and
   // docs/PITFALLS.md -> "PTY Writes". Reactive state is read via a ref so the
   // listener isn't re-registered on every sessionId/viewMode change.
   const escPassthroughStateRef = useRef<{
@@ -4503,7 +4515,7 @@ function AppInner() {
 
       {/* The buddy's tour, then its tips — one bubble at a time, so the tip
           host stays out while the tour is up. Design:
-          docs/active/specs/2026-09-10-first-run-guide-design.md */}
+          docs/archive/specs/2026-09-10-first-run-guide-design.md */}
       {tourOpen ? (
         <GuideTour onOpenScreen={openGuideScreen} onExit={exitTour} onMarketplace={() => { setSettingsOpen(false); openMarketplace('themes'); }} />
       ) : (
@@ -4884,7 +4896,7 @@ function AppInnerProfiler({ children }: { children: React.ReactNode }) {
 }
 
 // ─── R12: the one-time Linux buddy hide ────────────────────────────────────
-// Design §6 of docs/active/design/2026-09-04-linux-buddy-helper/.
+// Design §6 of docs/archive/design/2026-09-04-linux-buddy-helper/.
 //
 // WHAT THE USER SEES: a Linux user who already had the buddy switched on finds it
 // OFF exactly once, the first time they launch the version that adds the KDE
@@ -5027,10 +5039,7 @@ export default function App() {
               right after sign-in (renders nothing when not applicable). Lives here
               so it can consume useAccount() regardless of the active view. */}
           <HandlePrompt />
-          {/* WorkerHealthProvider wraps stats so the stats provider can report
-              network results to the health indicator via the onNetworkResult prop. */}
-          <WorkerHealthProvider>
-            <StatsWithHealthBridge>
+          <MarketplaceStatsProvider>
               <SkillProvider>
                 <GameProvider>
                   <ChatProvider>
@@ -5045,8 +5054,7 @@ export default function App() {
                   </ChatProvider>
                 </GameProvider>
               </SkillProvider>
-            </StatsWithHealthBridge>
-          </WorkerHealthProvider>
+          </MarketplaceStatsProvider>
         </AccountProvider>
       </ThemeProvider>
       </EscCloseProvider>

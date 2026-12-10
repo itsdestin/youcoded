@@ -1,6 +1,6 @@
 // Voice prompting — the mic in the composer, and the small card behind it.
 //
-// Four looks, one button (deck 2026-09-05, docs/active/design/2026-09-05-voice-prompting/):
+// Four looks, one button (deck 2026-09-05, docs/archive/design/2026-09-05-voice-prompting/):
 //   idle       a ghost icon like Attach and Skills — tap to talk
 //   listening  the button fills with accent and breathes a ring (globals.css
 //              `.voice-mic-on`); a four-bar loudness meter and the elapsed time
