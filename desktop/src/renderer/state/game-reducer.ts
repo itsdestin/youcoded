@@ -202,8 +202,10 @@ export function gameReducer(state: GameState, action: GameAction): GameState {
     case 'ROOM_ENDED': {
       // WHY only on a room screen: a late close from a room the player already left (Cancel, Back) must not
       // pop a notice onto the lobby. The screen itself stays, so Back/Try again still know what to clean up.
+      // Not on the result screen either: a finished game left open for 30 minutes gets the idle close, and
+      // swapping the win/lose screen for an error would make a normal ending look like a failure.
       const inRoom = state.screen === 'waiting' || state.screen === 'joining'
-        || state.screen === 'playing' || state.screen === 'game-over';
+        || state.screen === 'playing';
       return inRoom ? { ...state, roomEnded: action.message } : state;
     }
 
