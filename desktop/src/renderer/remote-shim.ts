@@ -3599,6 +3599,10 @@ export function installShim(): void {
       moveChat: (req: { chatId?: string; version?: string; sessionId?: string; to: string }) => invoke('mesh:move-chat', req),
       uploadAttachment: (request: unknown) => invoke('mesh:upload-attachment', request),
       watchCall: (sessionId: string, name: string, payload?: unknown) => invoke('mesh:watch-call', { sessionId, name, payload }),
+      fetchProjectFacts: (req: { chatId: string }) => invoke('mesh:fetch-project-facts', req),
+      fetchProject: (req: { chatId: string }) => invoke('mesh:fetch-project', req),
+      cancelFetchProject: (req: { job: string }) => invoke('mesh:fetch-project-cancel', req),
+      onFetchProjectEvent: (cb: (e: unknown) => void) => { const handler = (p: unknown) => cb(p); addListener('mesh:fetch-project-event', handler); return () => removeListener('mesh:fetch-project-event', handler); },
       onNoticesChanged: (cb: () => void) => { const handler = () => cb(); addListener('mesh:notices-changed', handler); return () => removeListener('mesh:notices-changed', handler); },
     },
     // WebSearch providers (Phase 2 Plan B) — WS transport. Object payloads match

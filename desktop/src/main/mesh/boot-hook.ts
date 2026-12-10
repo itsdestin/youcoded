@@ -23,7 +23,7 @@ export interface MeshBootInput {
    *  never trusts a hard-coded 'android_keystore' (review finding 10). */
   secretStoreBackend?: () => string;
   /** Headless only: tell the phone app's page (no payload) that there may be a notice to ask for. The desktop reaches its windows through the channel table instead (active.ts). */
-  push?: () => void;
+  push?: (channel?: string, payload?: unknown) => void;
 }
 /** Methods are called on the original object (a plain spread would lose `this`). */
 const hostBound = (s: SafeStorageLike): SafeStorageLike => ({ isEncryptionAvailable: () => s.isEncryptionAvailable(), encryptString: (v) => s.encryptString(v), decryptString: (v) => s.decryptString(v) });
@@ -94,6 +94,8 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
     // WHY every roster change pokes the windows (it used to poke only when a NEW notice appeared): a device added or removed by THIS device's own screen makes no notice, so the Settings "Devices" row kept saying
     // "This device only" after a pairing until the app was reopened. A roster change is rare, so one poke each is cheap; the windows just ask for the state again.
     const pokeAll = (): void => { pushToWindows(IPC.MESH_NOTICES_CHANGED); i.push?.(); };
+    // WHY the copy's progress is pushed with its payload (unlike the pokes above): a progress line has nothing to "ask for" afterwards
+    svc.onFetchEvent((e) => { pushToWindows(IPC.MESH_FETCH_PROJECT_EVENT, e); i.push?.(IPC.MESH_FETCH_PROJECT_EVENT, e); });
     // WHY at most one poke a second: a move writes several control entries in a row, and each window re-asks the engine when poked.
     let lastChatsPoke = 0;
     tellChats = () => { const t = Date.now(); if (t - lastChatsPoke < 1000) return; lastChatsPoke = t; pokeAll(); };

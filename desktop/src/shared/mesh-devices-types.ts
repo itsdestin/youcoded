@@ -202,6 +202,32 @@ export interface MeshMoveFacts {
 export type MeshMoveFactsResult = { ok: true; facts: MeshMoveFacts } | { ok: false; failure: MeshFailure };
 export type MeshMoveResult = { ok: true; chatId: string } | { ok: false; failure: MeshFailure };
 
+/**
+ * "Copy this chat's project to this device" (engine only today; the screens come later). Window-only: a visiting browser or phone is refused, like the rest of the Mesh channels.
+ * `fetchProjectFacts` is the confirmation's facts (what is missing, what stays behind and why, the room needed against the room free, where it would go); `fetchProject` turns on sync for the project
+ * here and fetches it first, answering a job id at once; progress, done and failed arrive as `MeshFetchEvent`s. Every failure is a NAMED reason; the ones with numbers carry them.
+ */
+export type MeshFetchReason =
+  | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
+  | 'cut' | 'verify-failed' | 'refused-unsafe' | 'cancelled' | 'unsafe-files' | 'secret-in-history' | 'no-project' | 'not-shared' | 'error';
+export interface MeshFetchFailure { reason: MeshFetchReason; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
+export interface MeshFetchFacts {
+  /** the device that has the project (hex id) and its name */
+  holder: string; holderName: string | null;
+  /** the project's stable id, its name and where it would go on this device (the same place relative to the home folder as on the other device) */
+  project: string; name: string; destination: string;
+  files: number; bytes: number; historyBytes: number;
+  /** what stays behind: never-sync = a secrets file, generated = a generated or huge folder, over-cap = a file over the size limit. `staysTotal` counts all; `staysCut` = the search ended early */
+  stays: Array<{ path: string; why: 'never-sync' | 'generated' | 'over-cap' }>; staysTotal: number; staysCut: boolean;
+  needBytes: number; freeBytes: number; enough: boolean;
+}
+export type MeshFetchFactsResult = { ok: true; facts: MeshFetchFacts } | { ok: false; failure: MeshFetchFailure };
+export type MeshFetchStartResult = { ok: true; job: string } | { ok: false; failure: MeshFetchFailure };
+export type MeshFetchEvent =
+  | { type: 'progress'; job: string; phase: 'preparing' | 'downloading' | 'checking' | 'placing'; bytesDone: number; bytesTotal: number }
+  | { type: 'done'; job: string; folder: string; syncing: boolean; held: string[] }
+  | { type: 'failed'; job: string; failure: MeshFetchFailure };
+
 export interface MeshRemovePreview {
   device: MeshDeviceRow;
   /** Active devices this one added (the "devices it added" list), oldest first. */
@@ -231,6 +257,9 @@ export interface MeshChannelTypes {
   'mesh:move-chat': { request: MeshMoveRequest; response: MeshMoveResult };
   'mesh:upload-attachment': { request: MeshUploadRequest; response: MeshUploadResult };
   'mesh:watch-call': { request: { sessionId: string; name: string; payload?: unknown }; response: MeshWatchCallResult };
+  'mesh:fetch-project-facts': { request: { chatId: string }; response: MeshFetchFactsResult };
+  'mesh:fetch-project': { request: { chatId: string }; response: MeshFetchStartResult };
+  'mesh:fetch-project-cancel': { request: { job: string }; response: { ok: boolean } };
 }
 
 /** window.claude.mesh. Optional on Window['claude']: a host with no Mesh channels (an old phone shim) simply has none and the Devices row never shows. */
@@ -265,6 +294,12 @@ export interface MeshBridge {
   uploadAttachment?(request: MeshUploadRequest): Promise<MeshUploadResult>;
   /** Destin, watching deck W-13: full parity. Ask the device running a watched chat for something only it knows (its plan menu, the models it can use). Optional like the upload. */
   watchCall?(sessionId: string, name: string, payload?: unknown): Promise<MeshWatchCallResult>;
+  /** Copy this chat's project to this device (see MeshFetchReason). Optional like the upload: a host without the Mesh has none. */
+  fetchProjectFacts?(req: { chatId: string }): Promise<MeshFetchFactsResult>;
+  fetchProject?(req: { chatId: string }): Promise<MeshFetchStartResult>;
+  cancelFetchProject?(req: { job: string }): Promise<{ ok: boolean }>;
+  /** Progress, done and failed of the copies this window started. Returns its unsubscribe. */
+  onFetchProjectEvent?(cb: (e: MeshFetchEvent) => void): () => void;
   /** Called when there may be something new to show (a change arrived while the app was open). Returns its unsubscribe. A host that cannot push gives a do-nothing one. */
   onNoticesChanged(cb: () => void): () => void;
 }

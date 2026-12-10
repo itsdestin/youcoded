@@ -37,6 +37,10 @@ export const meshChannels: MainChannelDef[] = [
   // "Laptop was added by Phone" / "removed by": ask what is new, and say what was shown. The push that tells a window to ask (IPC.MESH_NOTICES_CHANGED) has no entry here, like every main -> window event.
   defineChannel({ name: IPC.MESH_NOTICES, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.notices(), []) }),
   defineChannel({ name: IPC.MESH_CONTINUE_HERE, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.continueHere({ chatId: typeof req?.chatId === 'string' ? req.chatId : undefined, version: typeof req?.version === 'string' ? req.version : undefined, ...(req?.talkOnly === true ? { talkOnly: true } : {}) }), OFF) }),
+  // "Copy this chat's project to this device": window-only like the rest (a visiting browser or phone is refused). The progress / done / failed event (IPC.MESH_FETCH_PROJECT_EVENT) has no entry here, like every main -> window event.
+  defineChannel({ name: IPC.MESH_FETCH_PROJECT_FACTS, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.fetchProjectFacts(typeof req?.chatId === 'string' ? req.chatId : ''), OFF) }),
+  defineChannel({ name: IPC.MESH_FETCH_PROJECT, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.fetchProject(typeof req?.chatId === 'string' ? req.chatId : ''), OFF) }),
+  defineChannel({ name: IPC.MESH_FETCH_PROJECT_CANCEL, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.cancelFetchProject(typeof req?.job === 'string' ? req.job : ''), { ok: false }) }),
   // "Run it there" (watching deck 2, T-3..T-5). remoteAllowed:false like the rest: the tap is on this device.
   defineChannel({ name: IPC.MESH_MOVE_FACTS, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.moveFacts(moveReq(req)), OFF) }),
   defineChannel({ name: IPC.MESH_MOVE_CHAT, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.moveChat(moveReq(req)), OFF) }),

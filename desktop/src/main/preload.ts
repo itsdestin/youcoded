@@ -384,6 +384,10 @@ const IPC = {
   MESH_MOVE_CHAT: 'mesh:move-chat',
   MESH_UPLOAD_ATTACHMENT: 'mesh:upload-attachment',
   MESH_WATCH_CALL: 'mesh:watch-call',
+  MESH_FETCH_PROJECT_FACTS: 'mesh:fetch-project-facts',
+  MESH_FETCH_PROJECT: 'mesh:fetch-project',
+  MESH_FETCH_PROJECT_CANCEL: 'mesh:fetch-project-cancel',
+  MESH_FETCH_PROJECT_EVENT: 'mesh:fetch-project-event',
   MESH_NOTICES_CHANGED: 'mesh:notices-changed',
   SEARCH_LIST: 'search:list',
   SEARCH_SET_KEY: 'search:set-key',
@@ -2317,6 +2321,14 @@ contextBridge.exposeInMainWorld('claude', {
     moveChat: (req: { chatId?: string; version?: string; sessionId?: string; to: string }) => ipcRenderer.invoke(IPC.MESH_MOVE_CHAT, req),
     uploadAttachment: (request: unknown) => ipcRenderer.invoke(IPC.MESH_UPLOAD_ATTACHMENT, request),
     watchCall: (sessionId: string, name: string, payload?: unknown) => ipcRenderer.invoke(IPC.MESH_WATCH_CALL, { sessionId, name, payload }),
+    fetchProjectFacts: (req: { chatId: string }) => ipcRenderer.invoke(IPC.MESH_FETCH_PROJECT_FACTS, req),
+    fetchProject: (req: { chatId: string }) => ipcRenderer.invoke(IPC.MESH_FETCH_PROJECT, req),
+    cancelFetchProject: (req: { job: string }) => ipcRenderer.invoke(IPC.MESH_FETCH_PROJECT_CANCEL, req),
+    onFetchProjectEvent: (cb: (e: unknown) => void) => {
+      const listener = (_e: unknown, payload: unknown) => cb(payload);
+      ipcRenderer.on(IPC.MESH_FETCH_PROJECT_EVENT, listener);
+      return () => ipcRenderer.removeListener(IPC.MESH_FETCH_PROJECT_EVENT, listener);
+    },
     // WHY a push that only says "ask": the notice itself is read with notices() (and acknowledged only once shown), so a push that arrives with no window listening loses nothing.
     onNoticesChanged: (cb: () => void) => {
       const listener = () => cb();
