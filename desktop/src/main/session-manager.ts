@@ -205,6 +205,20 @@ export type HandoffStopResult = { status: 'stopped' } | { status: 'unknown' };
 /** How long after a worker's process exits we wait for its channel to close before calling the exit unexpected. */
 const EXIT_SETTLE_MS = 500;
 
+/** The events the app's relay listens to (same list as scripts/install-hooks.js FIRE_AND_FORGET_EVENTS; a test pins that they match). PermissionRequest is left out: a chat with no tools never asks. */
+export const TALK_ONLY_RELAY_EVENTS = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Stop', 'UserPromptSubmit', 'SessionStart', 'SessionEnd', 'Notification', 'SubagentStart', 'SubagentStop'] as const;
+/** Write (or refresh) the settings file holding ONLY the app's relay hooks, for a talk-only start. Null (logged) when the relay script is not installed. */
+export function talkOnlySettingsFile(): string | null {
+  const relay = path.join(os.homedir(), '.claude', 'youcoded-hooks', 'relay.js');
+  if (!fs.existsSync(relay)) { log('WARN', 'SessionManager', 'talk-only chat starts without the app\'s hook relay (not installed)', {}); return null; }
+  const command = `node ${JSON.stringify(relay)}`;
+  const body = { hooks: Object.fromEntries(TALK_ONLY_RELAY_EVENTS.map((e) => [e, [{ hooks: [{ type: 'command', command, timeout: 10 }] }]])) };
+  const file = path.join(app.getPath('userData'), 'talk-only-settings.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(body, null, 2), 'utf8');
+  return file;
+}
+
 export class SessionManager extends EventEmitter {
   private sessions = new Map<string, ManagedSession>();
   private handoffStops = new Map<string, { worker: ChildProcess; promise: Promise<HandoffStopResult>; finish: (result: HandoffStopResult) => void }>();
@@ -391,7 +405,14 @@ export class SessionManager extends EventEmitter {
       // commands) and start no plugin language servers; it keeps the servers named by `--mcp-config` (the app's own SendUserLink) and hooks passed with `--settings`.
       // What this costs: the app's own hook relay lives in the user settings file, so for a talk-only chat it does not run. Chat text comes from the transcript file, not from hooks;
       // only permission asks and Claude Code's own session-start report ride the relay, and a chat with no tools has no permission asks (docs/cc-dependencies.md).
-      if (opts.talkOnly) args.push('--tools', '', '--strict-mcp-config', '--restricted');
+      if (opts.talkOnly) {
+        args.push('--tools', '', '--strict-mcp-config', '--restricted');
+        // WHY the app's own relay is passed back in (live run, round 3): without it the chat view never learns the session started (the SessionStart report names the transcript and
+        // ends "Initializing"), so a talk-only chat stayed unusable. Probed on 2.1.341, temp HOME: with `--restricted`, hooks given through `--settings <file>` DO run (SessionStart and UserPromptSubmit),
+        // while the person's own hooks in their settings file do not. A FILE, not inline JSON: quotes in an argument are unsafe on a Windows `.cmd` shim.
+        const hooks = talkOnlySettingsFile();
+        if (hooks) args.push('--settings', hooks);
+      }
       if (opts.contextNote) args.push('--append-system-prompt', opts.contextNote);
       // Short name: a socket path is capped near 108 characters, and the phone's app folder is already ~50 of them.
       if (this.controlOptions.claudeMessagingSocketDir) {

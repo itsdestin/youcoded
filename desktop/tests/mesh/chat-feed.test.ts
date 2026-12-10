@@ -123,16 +123,20 @@ describe('chat feed: a file that stops being an extension', () => {
 });
 
 describe('chat feed: what is and is not a chat', () => {
-  it('one chat id in two folders: only the first file is copied and the second is named', async () => {
-    const A = await one();
-    const f1 = file(A.claudeDir, ID, '-one'); const f2 = file(A.claudeDir, ID, '-two');
-    write(f1, turnLines(1)); write(f2, [...turnLines(1), ...turnLines(2)]);
-    await A.svc.chatFeedPoke();
-    const r = await rows(A.svc);
-    expect(r.length).toBe(1);
-    expect(r[0].versions.length).toBe(1);
-    expect(W.logs.join('\n')).toContain('chat-in-two-places');
-  }, 120_000);
+  // WHY the larger file, whichever the folder listing names first (reviewer round 3): the shorter, older branch must never be the one copied while the newer rows stay home
+  for (const [name, small, big] of [['the larger file is listed second', '-one', '-two'], ['the larger file is listed first', '-two', '-one']] as const) {
+    it(`one chat id in two folders (${name}): the LARGER file is copied, the other is named, and a copied-from-the-larger chat raises no failure`, async () => {
+      const A = await one();
+      const f1 = file(A.claudeDir, ID, small); const f2 = file(A.claudeDir, ID, big);
+      write(f1, turnLines(1)); write(f2, [...turnLines(1), ...turnLines(2)]);
+      await A.svc.chatFeedPoke();
+      const r = await rows(A.svc);
+      expect(r.length).toBe(1);
+      expect(r[0].versions.length).toBe(1);
+      expect(r[0].versions[0].lines).toBe(6);
+      expect(W.logs.join('\n')).toContain('chat-in-two-places');
+    }, 120_000);
+  }
 
   it('only top-level .jsonl files are chats; subagent folders, other files and links are left alone', async () => {
     const A = await one();

@@ -4,7 +4,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import os from 'os';
 import fs from 'fs';
 import path from 'path';
-import { SessionManager } from '../src/main/session-manager';
+import { SessionManager, TALK_ONLY_RELAY_EVENTS } from '../src/main/session-manager';
+import { createRequire } from 'module';
 
 const tmpDir = os.tmpdir();
 const mockWorker = { send: vi.fn(), on: vi.fn(), off: vi.fn(), disconnect: vi.fn(), kill: vi.fn(), stderr: { on: vi.fn() } };
@@ -78,5 +79,29 @@ describe('a talk-only chat cannot start a new Claude Code conversation (reviewer
     manager.sendInput(id, '/clear\r');
     expect(sentInput()).toEqual(['/clear\r']);
     expect(manager.talkOnlyBlocks(id, '/clear')).toBe(false);
+  });
+});
+
+describe('the app\'s own relay stays on for a talk-only chat (live run: the chat view never became ready without it)', () => {
+  const stage = () => { const dir = path.join(os.homedir(), '.claude', 'youcoded-hooks'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'relay.js'), '// test'); return path.join(dir, 'relay.js'); };
+  it('passes a settings FILE holding only the relay (SessionStart included) and nothing of the person\'s own hooks', () => {
+    const relay = stage();
+    manager.createSession({ name: 'p', cwd: tmpDir, skipPermissions: false, provider: 'claude', resumeSessionId: ID, meshStart: true, talkOnly: { transcriptCwd: '/gone/p' } });
+    const a = argsOfLast();
+    const file = a[a.indexOf('--settings') + 1];
+    expect(a).toContain('--restricted');
+    const body = JSON.parse(fs.readFileSync(file, 'utf8'));
+    expect(Object.keys(body)).toEqual(['hooks']);
+    expect(Object.keys(body.hooks)).toContain('SessionStart');
+    expect(Object.keys(body.hooks)).not.toContain('PermissionRequest');
+    for (const entries of Object.values(body.hooks) as Array<Array<{ hooks: Array<{ command: string }> }>>) for (const e of entries) for (const h of e.hooks) expect(h.command).toBe(`node ${JSON.stringify(relay)}`);
+  });
+  it('the event list is the same one the installer registers for every other chat', () => {
+    const installer = createRequire(import.meta.url)('../scripts/install-hooks.js') as { FIRE_AND_FORGET_EVENTS: string[] };
+    expect([...TALK_ONLY_RELAY_EVENTS]).toEqual(installer.FIRE_AND_FORGET_EVENTS);
+  });
+  it('an ordinary start gets no settings file from this path', () => {
+    manager.createSession({ name: 'p', cwd: tmpDir, skipPermissions: false, provider: 'claude', resumeSessionId: ID });
+    expect(argsOfLast()).not.toContain('--settings');
   });
 });

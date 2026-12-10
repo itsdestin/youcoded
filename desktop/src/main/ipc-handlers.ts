@@ -5,7 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { resolveNoFolderCwd } from './no-folder';
-import { randomUUID, createHash } from 'crypto';
+import { randomUUID } from 'crypto';
 import { readWholeContextFile } from './claude-code-context';
 import { sessionDiscovery } from './session-discovery';
 import { timeSessionSetup } from './session-setup-timing';
@@ -619,8 +619,10 @@ export function registerIpcHandlers(
   const leasesEnabled = () => leaseWiring?.syncEnabled?.() ?? isSyncSpacesEnabled();
   // Session CRUD. The same operation serves Electron and the remote socket;
   // admission happens before createSession can spawn a writer on either path.
-  // WHY under the app's own data folder, one folder per chat: a talk-only chat needs a real folder to run in that holds nothing of the person's (never $HOME). The name is a hash, never chat words.
-  const talkOnlyScratchDir = async (chat: string): Promise<string> => { const dir = path.join(app.getPath('userData'), 'talk-only', createHash('sha256').update(chat).digest('hex').slice(0, 32)); await fs.promises.mkdir(dir, { recursive: true }); return dir; };
+  // WHY ONE shared folder for every talk-only chat (live run, round 3): Claude Code asks "Trust this folder?" for every new folder, and the question is false here (nothing in this folder can be read, changed or run). One folder
+  // means the person is asked at most once, ever. Nothing mixes: a resume goes by conversation id, the transcript stays filed under the chat's own project (probed), this folder holds no conversation, and a chat with no tools
+  // writes no notes into it. The folder is app-owned (under the app's data folder), empty, and named by no chat. `chat` stays in the signature for the callers.
+  const talkOnlyScratchDir = async (_chat: string): Promise<string> => { const dir = path.join(app.getPath('userData'), 'talk-only', 'shared'); await fs.promises.mkdir(dir, { recursive: true }); return dir; };
   const startSession = async (event: { sender: { id: number; isDestroyed?: () => boolean } } | null, rawOpts: Parameters<SessionManager['createSession']>[0], attemptCheck?: () => void) => {
     // "No folder" (shared/no-folder.ts): the renderer's sentinel becomes the
     // app-owned empty folder here, before the session manager or the native

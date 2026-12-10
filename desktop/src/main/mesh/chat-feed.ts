@@ -227,8 +227,19 @@ export class ChatFeed {
       this.#chats.set(chatId, c); this.#byPath.set(file, chatId);
     } else if (c.path !== file) {
       // WHY loud: one chat id found in two folders (it has happened). Only the first file is copied; the second is named, never merged.
-      if (!this.#byPath.has(file)) { this.#byPath.set(file, chatId); this.#o.log?.('chat-in-two-places', { runtime: root.runtime }); reportFailure({ what: 'copy a chat that exists as two files (only the first file is copied)', where: 'mesh.chat-feed' }); }
-      return;
+      if (!this.#byPath.has(file)) {
+        this.#byPath.set(file, chatId);
+        // WHY the LARGER file wins (reviewer round 3): which file the folder listing names first is arbitrary, and the first one used to be copied whatever it held. A chat that forked into two files (a real one: same first 277 lines, then two
+        // different continuations) kept the shorter, older branch on some listing orders and withheld the newer rows from the other devices. Before anything of the chat is copied the bigger file is taken; once copying began the chat stays on its file.
+        const mine = await fsp.stat(c.path).then((x) => x.size, () => -1 /* benign: file gone = the new one is bigger */); const other = st.size;
+        const swapped = other > mine && c.state.lines === 0 && c.version === null;
+        if (swapped) { c.path = file; c.seen = null; }
+        const keptLarger = swapped || mine >= other;
+        this.#o.log?.('chat-in-two-places', { runtime: root.runtime, kept: keptLarger ? 'larger' : 'smaller' });
+        // WHY only a failure when the file NOT copied is the bigger one: otherwise the kept file holds the most rows and the app can do nothing about the other branch, so a warning at every launch only taught people to ignore the log
+        if (!keptLarger) reportFailure({ what: 'copy a chat that exists as two files (only the first file is copied)', where: 'mesh.chat-feed' });
+        if (!swapped) return;
+      } else return;
     }
     c.missing = false;
     const sig = `${st.size}:${st.mtimeMs}:${st.ino}`;
