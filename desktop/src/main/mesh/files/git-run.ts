@@ -40,6 +40,8 @@ export interface RunOpts {
   /** Also set GIT_WORK_TREE (only the calls that touch the user's folder). */
   workTree?: string;
   timeoutMs?: number;
+  /** Stop the call (kill git) when this fires: the call then ends as a stopped one (code 124), never as a success. WHY: a copy of a project that the person cancels must not wait for a long git call. */
+  signal?: AbortSignal;
 }
 
 export class CarrierGitError extends Error {
@@ -104,12 +106,13 @@ export class CarrierGit {
       // WHY the pipes are closed too: a program git started (and that outlived it) can hold them open, and the call must still end
       const stop = (): void => { killed = true; child.kill('SIGKILL'); child.stdout.destroy(); child.stderr.destroy(); };
       const timer = setTimeout(stop, timeout);
+      if (o.signal) { if (o.signal.aborted) stop(); else o.signal.addEventListener('abort', stop, { once: true }); }
       child.stdout.on('data', (d: Buffer) => { size += d.length; if (size > MAX) stop(); else out.push(d); });
       child.stderr.on('data', (d: Buffer) => { if (err.reduce((n, b) => n + b.length, 0) < 64 * 1024) err.push(d); });
       child.on('error', (e) => { clearTimeout(timer); reject(e); });
       child.stdin.on('error', () => { /* git exited before reading its input: its exit code says why */ });
       child.on('close', (code) => {
-        clearTimeout(timer);
+        clearTimeout(timer); o.signal?.removeEventListener('abort', stop);
         const stderr = Buffer.concat(err).toString('utf8') + (killed ? '\n(stopped: over the time or size limit)' : '');
         const r = { code: killed ? 124 : (code ?? 1), out: Buffer.concat(out), err: stderr };
         if (r.code !== 0 && !o.ok) reject(new CarrierGitError(args, r.code, stderr));

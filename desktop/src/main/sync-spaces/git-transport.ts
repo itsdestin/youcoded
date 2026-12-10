@@ -233,9 +233,12 @@ export class GitTransport implements SyncTransport {
   private getAuthToken?: () => Promise<string | null>;
   private log: (m: string) => void;
   private unsafeRepoForTests = false;
+  private readonly isSecret: (rel: string) => boolean;
   private get safeOverrides(): string[] { return this.unsafeRepoForTests ? [] : SAFE_GIT_OVERRIDES; }
 
-  constructor(opts: { deviceName: string; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; log?: (m: string) => void; unsafeRepoForTests?: boolean }) {
+  constructor(opts: { deviceName: string; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean }) {
+    // WHY an injected list: the mesh carrier (mesh/files) keeps a longer secrets list than the GitHub path (design 5.7); the GitHub path passes nothing and behaves exactly as before
+    this.isSecret = opts.isSecret ?? isNeverSyncPath;
     // TEST-ONLY escape hatch: lets a test plant hooks / fault-injection config in the sync repo.
     // Production never sets it; it switches off BOTH the trust check and the safe overrides.
     this.unsafeRepoForTests = opts.unsafeRepoForTests === true;
@@ -1008,7 +1011,7 @@ export class GitTransport implements SyncTransport {
     if (add.code !== 0) return add;
     const staged = await this.git(space, ['diff', '--cached', '--name-only', '-z', '--no-renames']);
     this.assertLocalOk(space, 'diff', staged);
-    const secret = staged.stdout.split('\0').filter((rel) => rel && isNeverSyncPath(rel));
+    const secret = staged.stdout.split('\0').filter((rel) => rel && this.isSecret(rel));
     if (secret.length) {
       const reset = await this.git(space, ['reset', '-q', '--', ...secret]);
       // Not lock-benign: a lost race here would let the secret into the commit.

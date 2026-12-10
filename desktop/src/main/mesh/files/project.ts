@@ -33,7 +33,7 @@ import { reportFailure } from '../../report-failure';
 import { ensureDir, readFileIfExists, writeFileDurable } from '../fs-durable';
 import { CarrierGit, writeHardenedAttributes, installedGitVersion, MIN_GIT_VERSION, versionAtLeast, CarrierGitError } from './git-run';
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
-import { execRule, parseLsTree, scanTree, type Issue, type Scan } from './inbound';
+import { execRule, neverSyncRule, parseLsTree, scanTree, type Issue, type Scan } from './inbound';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
 import { CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_TIP, KIND_WANT, chunkBody, tipBody, wantBody, type ChunkBody, type TipBody, type WantBody } from './wire';
 import type { CborValue } from '../crypto/cbor';
@@ -136,7 +136,8 @@ export class MeshProject {
     this.mgit = new CarrierGit({ gitDir: this.mrDir, cwd: this.root });
     this.hist = new HistoryRepo(this.sgit, defaultTmpDir(this.histDir));
     this.inbox = new Inbox(path.join(this.meshDir, 'in'), { quotaBytes: 2 * (o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES), now: o.now, crash: o.crash });
-    this.inner = o.gitTransport ?? new GitTransport({ deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests });
+    // WHY the longer secrets list (design 5.7): what is staged here is what leaves this device, so the list inbound also applies to the sending side
+    this.inner = o.gitTransport ?? new GitTransport({ deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, isSecret: (rel) => neverSyncRule(rel) !== null });
   }
 
   private log(m: string): void { (this.o.log ?? (() => {}))(`[mesh-files] ${this.o.projectId}: ${m}`); }
