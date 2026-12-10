@@ -15,7 +15,7 @@
 // a leading "›" text toggle, which Destin rejected in round 1). Advanced holds
 // the two speed switches, the context length, the optional engine builds and
 // the folder.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnchorTip, Button, Callout, CARD_LEVEL_1, CARD_LEVEL_2, ErrorState, FieldError, FoldRow, Pill, SettingRow, TextInput, Toggle } from './ui';
 import { BugReportPopup } from './development/BugReportPopup';
 import type { ReportContext } from './development/ReportDesign';
@@ -104,14 +104,28 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
   // (error-message-standards "Every error state offers an action").
   const [error, setError] = useState<{ message: string; retry: () => void } | null>(null);
 
+  // WHY (overnight bug hunt): the first status() call had no failure handler, so one rejected
+  // call (e.g. a phone over remote with a transient socket error) left the card blank forever —
+  // no message, no retry, and an unhandled-rejection log. Now the failure is kept here and drawn
+  // as the app's red notice box with Try again (error-message-standards).
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadAlive = useRef(true);
+  const loadStatus = () => {
+    setLoadError(null);
+    window.claude.engine.status().then(
+      (s: any) => { if (loadAlive.current) setStatus(s); },
+      (e: unknown) => { if (loadAlive.current) setLoadError(plainMessage(e)); },
+    );
+  };
+
   useEffect(() => {
-    // Fetch once, then keep live via the two push subscriptions. `alive` guards
+    // Fetch once, then keep live via the two push subscriptions. `loadAlive` guards
     // the async status() resolve against an unmount before it lands.
-    let alive = true;
-    void window.claude.engine.status().then((s: any) => { if (alive) setStatus(s); });
+    loadAlive.current = true;
+    loadStatus();
     const offP = window.claude.engine.onInstallProgress((p: any) => setProgress(p));
     const offS = window.claude.engine.onStatusChanged((s: any) => setStatus(s));
-    return () => { alive = false; offP(); offS(); };
+    return () => { loadAlive.current = false; offP(); offS(); };
   }, []);
 
   // Context-length knob draft (Plan C, showDetails). Re-syncs whenever the
@@ -227,7 +241,14 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
     catch { /* clipboard blocked — the command is still on screen to select */ }
   };
 
-  if (!status) return null;
+  if (!status) {
+    // The first check failed: show why and let the user re-run it. No message is invented —
+    // the real failure text goes under Details.
+    if (loadError !== null) {
+      return <ErrorState mode="recoverable" variant="inline" message="Couldn't load the engine status." details={loadError} onRetry={loadStatus} />;
+    }
+    return null;
+  }
 
   // A pin bump does NOT upgrade anyone on its own: EngineAcquisition.installed()
   // falls back to whatever complete install it finds, so an existing b-number
