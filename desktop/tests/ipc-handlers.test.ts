@@ -1422,7 +1422,7 @@ describe('native session meta through the real store', () => {
   // Mesh (owner decks "Chats"): the Resume list gains the chats of every paired device only when the Mesh runs; with it off the list is today's, untouched.
   describe('the Resume list with the Mesh', () => {
     const fact = (id: string, over: Record<string, unknown> = {}) => ({ chatId: `claude-code:${id}`, sessionId: id, title: 'Far away', cwd: '/home/x/p', lastUsedMs: 5, model: null, runtime: 'claude-code', device: 'bb', deviceName: 'Phone', isThisDevice: false, deviceOnline: false, contents: 'away', bytesHere: 0, bytesTotal: null, heldOn: 'Phone', ...over });
-    const withMesh = (chatFacts: () => Promise<unknown>) => setActiveMeshUi({ chatFacts } as never);
+    const withMesh = (chatFacts: () => Promise<unknown>) => setActiveMeshUi({ chatFacts, localFolder: async (d: string) => d } as never);
     afterEach(() => setActiveMeshUi(null));
     it('with the Mesh off no row carries a device', async () => {
       const rows = await setup().handler('session:browse')();
