@@ -422,6 +422,7 @@ export default React.memo(function HeaderBar({
   // The REMOTE label lives in the pill row under the message box in the phone layout (StatusBar).
   const remoteInPills = narrow;
   const stripApi = useRef<{ openList: () => void; toggleList: () => void; openNewSession: () => void } | null>(null);
+  const nameTap = useRef<{ x: number; y: number } | null>(null);
   const overflowProps = {
     activeSessionId,
     projectRoot: sessions.find((s) => s.id === activeSessionId)?.cwd,
@@ -644,6 +645,16 @@ export default React.memo(function HeaderBar({
       // 44px tap height (coarse-hit), and is one focusable button for the keyboard and screen readers.
       <div role="button" tabIndex={0} aria-label="Open menu" aria-haspopup="menu"
         onClick={(e) => { if (e.currentTarget.contains(e.target as Node)) stripApi.current?.openList(); }}
+        // WHY open on the finger's lift too (Destin, 2026-12-10, recorded on his phone: "i have to tap twice to open the
+        // menu"): right after the menu was swiped closed, Android's browser delivered the next tap's touch and pointer
+        // events but no click (it spends that tap stopping the swipe's leftover glide), so the first tap did nothing.
+        // A touch that lifts where it landed opens the menu here; the click, when it does come, opens an open menu: no-op.
+        onPointerDown={(e) => { nameTap.current = e.pointerType === 'mouse' ? null : { x: e.clientX, y: e.clientY }; }}
+        onPointerUp={(e) => {
+          const t = nameTap.current; nameTap.current = null;
+          if (t && e.currentTarget.contains(e.target as Node) && Math.abs(e.clientX - t.x) < 10 && Math.abs(e.clientY - t.y) < 10) stripApi.current?.openList();
+        }}
+        onPointerCancel={() => { nameTap.current = null; }}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); stripApi.current?.openList(); } }}
         className={`session-name-stack phone-name-button coarse-hit isolate relative cursor-pointer grid grid-cols-[auto_minmax(0,1fr)] items-center gap-y-px min-w-0 max-w-full pl-2.5 pr-3 py-1 rounded-md bg-inset ${FOCUS_RING}`}
         style={{ columnGap: PHONE_GLYPH_GAP }}>
