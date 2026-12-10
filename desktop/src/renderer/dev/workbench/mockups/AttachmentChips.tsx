@@ -60,7 +60,7 @@ const SAMPLE_IMAGE = 'data:image/svg+xml;utf8,' + encodeURIComponent(
   + '</svg>',
 );
 
-export const SAMPLE_ATTACHMENTS: readonly SampleAttachment[] = [
+const SAMPLE_ATTACHMENTS: readonly SampleAttachment[] = [
   { kind: 'image', name: 'screenshot.png', src: SAMPLE_IMAGE },
   { kind: 'markdown', name: 'README.md',
     head: '# Attachment chips\n\nThree candidate designs\nfor the composer row.\n- wide pill\n- card' },
