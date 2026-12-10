@@ -77,6 +77,8 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
       direct: sw.testMode ? { env: process.env } : undefined,
       // Project files over the mesh: test mode only, and still needs YOUCODED_MESH_FILES=1 (service.ts fence).
       files: sw.testMode ? { env: process.env } : undefined,
+      // WHY here: the mesh code never asks the system for the home folder itself (home-guard test); a project copy is placed relative to it
+      homeFolder: os.homedir(),
       // Super-host role (design 2.5): explicit, default off. The service itself refuses it without the chat store.
       // A device with the Mesh on and nobody paired yet is its own set of one (test mode with the replicator only; the service re-checks both).
       setOfOne: sw.testMode && process.env.YOUCODED_MESH_SET_OF_ONE === '1',

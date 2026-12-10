@@ -30,7 +30,6 @@
 // (meeting-client.ts). The older openPairing() / joinStart() / hostPairingMessage() / joinMessage() surface stays as the DIRECT
 // test carrier (unit tests and the rig's hostile-pipe case move the bytes themselves).
 // ROSTER CHANGES AT THE RELAY are signed statements (putAtRelay), not plain add/remove messages.
-import os from 'os';
 import path from 'path';
 import { toHex, utf8 } from './crypto/bytes';
 import { meetingIdFor, signRosterStatement } from './crypto/relay-auth';
@@ -103,6 +102,8 @@ import { meshHost, meshWatcher, onHostMeta, registerChatAliases, onHostStatus, o
 
 type MeshLog = (event: string, fields?: Record<string, string | number | boolean>) => void;
 export interface MeshServiceOptions {
+  /** This device's home folder (boot-hook.ts passes it: the mesh code itself never asks the system for it, tests/mesh/home-guard.test.ts). Needed by "copy this chat's project" to place a copy; without it that is off. */
+  homeFolder?: string;
   userData: string;
   sealer: SecretSealer;
   testMode: boolean;
@@ -1340,10 +1341,11 @@ export class MeshService {
     });
     // "copy this chat's project": its live group is followed, and the three parts are built here (they only do something when a frame or a call reaches them)
     link.follow(GROUP_FETCH);
+    const home = this.o.homeFolder;
     const ids = new ProjectIds(path.join(this.dir, 'files', 'project-ids.json')); this.#projectIds = ids;
     const isMember = (h: string): boolean => this.isMember(h);
     this.#fetchHolder = new FetchHolder({
-      link, isMember, home: os.homedir(), log: this.o.log,
+      link, isMember, home: home ?? '', log: this.o.log,
       port: {
         projectOfChat: async (chat) => {
           const row = (await this.chats()).find((r) => r.chatId === chat);
@@ -1355,8 +1357,9 @@ export class MeshService {
       },
     });
     this.#fetchClient = new FetchClient({ link, log: this.o.log });
-    this.#fetcher = new ProjectFetcher({
-      client: this.#fetchClient, ids, home: os.homedir(), selfHex, folderIsHere: (x) => (this.o.projectIsHere ? this.o.projectIsHere(x) : projectFolderIsHere(x)), journal: path.join(this.dir, 'files', 'fetch-jobs.json'),
+    // WHY no fetcher without a home folder: a copy cannot be placed "the same place relative to home" without one; every call then answers `off`
+    if (home) this.#fetcher = new ProjectFetcher({
+      client: this.#fetchClient, ids, home, selfHex, folderIsHere: (x) => (this.o.projectIsHere ? this.o.projectIsHere(x) : projectFolderIsHere(x)), journal: path.join(this.dir, 'files', 'fetch-jobs.json'),
       emit: (e) => { for (const cb of this.#fetchListeners) cb(e); },
       log: this.o.log,
       port: {

@@ -110,8 +110,10 @@ export class FetchHolder {
     if (this.repeat(sender, b.id, KIND_FETCH_HEAD)) return;
     const k = `${sender}:${b.id}`; const ctl = new AbortController();
     const refuse = (reason: HolderRefusal): void => this.remember(sender, b.id, KIND_FETCH_HEAD, headBody({ id: b.id, ok: false, reason }));
+    // WHY the chat must name this very project: a request for a project by its id alone would hand any shared project to any paired device that guessed an id; the chat is what the person is continuing
     const held = this.#o.port.projectById(b.project);
-    if (!held) return refuse('not-shared');
+    const named = await this.#o.port.projectOfChat(b.chat);
+    if (!held || typeof named === 'string' || named.id !== b.project) return refuse('not-shared');
     // WHY one copy per project at a time: each is a whole copy of the history on this disk
     if ([...this.#transfers.values()].some((t) => t.project === held.project) || this.#running.size >= 4) return refuse('busy');
     this.#running.set(k, ctl);

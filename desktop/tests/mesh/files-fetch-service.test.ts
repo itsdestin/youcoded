@@ -18,7 +18,7 @@ const SESSION = '3b1f0c52-6a7d-4e2c-9d11-5f0a8e7c2b64'; const CHAT = `claude-cod
 async function setup() {
   W = serviceWorld(['A', 'B'], { files: true });
   // WHY the seam on B: the two devices share one disk, so "the folder is not here" is told by B's own seam
-  const A = await W.boot('A'); const B = await W.boot('B', { projectIsHere: async (p) => !p.startsWith(folderA) && fs.existsSync(p) });
+  const A = await W.boot('A', { homeFolder: os.homedir() }); const B = await W.boot('B', { homeFolder: os.homedir(), projectIsHere: async (p) => !p.startsWith(folderA) && fs.existsSync(p) });
   await A.svc.createSet(); await W.pair('A', 'B');
   await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
   const aFile = path.join(A.claudeDir, ccProjectSlug(folderA), `${SESSION}.jsonl`); fs.mkdirSync(path.dirname(aFile), { recursive: true });

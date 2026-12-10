@@ -76,6 +76,15 @@ describe('the probe: what would travel and what stays behind', () => {
   });
 });
 
+describe('begin', () => {
+  it('serves a project only for the chat that names it', async () => {
+    const r = await rig(); r.world.write('A', 'a.txt', 'x'); r.chats.set('native:other', 'not-shared');
+    const res = await r.client.begin(A_HEX, 'p1', 'native:other');
+    expect(res).toEqual({ ok: false, reason: 'not-shared' });
+    expect(r.holder.active()).toBe(0);
+  });
+});
+
 describe('bounded and cancellable', () => {
   it('the search for what stays behind stops at once when told to, and stops by itself past its time or size budget', async () => {
     const root = tmp(); for (let i = 0; i < 30; i++) fs.writeFileSync(path.join(root, `f${i}.txt`), 'x');
