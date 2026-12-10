@@ -1939,7 +1939,7 @@ pre.yc-code code {
   }
 }
 
-/* ── Phone places (design round 2026-12-10, practice app only for now) ─────────────────────────────────────────
+/* ── Phone places (2026-12-10: places as pages of the ☰ menu on a phone) ─────────────────────────────────────────
    The ☰ menu's foot pinned to a place's foot (PhonePlaceFoot floating, from ScreenBand) would cover the screen's last
    rows, so the screen leaves room for it; the foot measures itself into --place-foot-h. */
 .screen-view:has(.phone-place-foot--floating) { padding-bottom: var(--place-foot-h, 0px); }

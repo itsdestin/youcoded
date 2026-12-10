@@ -19,7 +19,6 @@ import { useScrollFade } from '../hooks/useScrollFade';
 import { Scrim } from './overlays/Overlay';
 import { useEscClose, useDismissTop } from '../hooks/use-esc-close';
 import { usePhoneLayout } from '../hooks/use-phone-layout';
-import { usePlaceNav } from './header/phone-place-nav';
 import { DialogBackButton } from './ui/Dialog';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import AboutPopup from './AboutPopup';
@@ -277,7 +276,6 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
   const phone = usePhoneLayout();
   // The phone's ‹ is a Back press, so the menu Settings was opened from slides back in (useBackReturn).
   const goBack = useDismissTop();
-  const menuHead = usePlaceNav() !== 'today';
   // Slide polish: track animation window so CSS can reduce backdrop-filter cost
   // and suppress scrollbar-thumb while the 300ms transform is running. Also
   // keeps the Scrim mounted during the close animation so it can fade out
@@ -362,16 +360,15 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
               because every other closer in the app went through that component in
               tranche 2 (change 76). It also gains a focus ring and an accessible
               name — the old one announced as just "✕". */}
-          {/* Phone places design round (Destin, 2026-12-10: "update settings page so the header spacing/font size more closely
-              resembles the youcoded tab"): the ☰ menu's head (dialog-header, min-h-12 px-3 py-2) and a title at its height.
-              Practice app only for now (usePlaceNav reads 'today' in every real build). */}
-          <div className={menuHead ? 'settings-drawer-header dialog-header shrink-0 flex items-center justify-between gap-2 min-h-12 px-3 py-2' : 'settings-drawer-header shrink-0 flex items-center justify-between px-4 py-3'}>
+          {/* Phone layout (Destin, 2026-12-10: "update settings page so the header spacing/font size more closely
+              resembles the youcoded tab"): the ☰ menu's head (dialog-header, min-h-12 px-3 py-2) and a title at its height. */}
+          <div className={phone ? 'settings-drawer-header dialog-header shrink-0 flex items-center justify-between gap-2 min-h-12 px-3 py-2' : 'settings-drawer-header shrink-0 flex items-center justify-between px-4 py-3'}>
             {/* Phone: a back arrow before the title, the way a pushed page says "this goes back" (it returns to the
                 menu, which a ✕ never said). The header itself stays (Change 50 above). */}
             {phone ? (
               <div className="flex items-center gap-1 -ml-2 min-w-0">
                 <DialogBackButton page onClick={goBack} />
-                <h2 className={`${menuHead ? 'text-xl' : 'text-lg'} font-semibold text-fg`}>Settings</h2>
+                <h2 className={`${phone ? 'text-xl' : 'text-lg'} font-semibold text-fg`}>Settings</h2>
               </div>
             ) : <h2 className="text-base font-medium text-fg">Settings</h2>}
             {!phone && <CloseButton

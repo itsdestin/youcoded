@@ -5,10 +5,8 @@ const pr = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['pr
 
 export const PROJECTS: readonly ScreenEntry[] = [
   { ...pr('projects/files', 'view'), sameAs: { name: 'projects', why: 'Projects opens on its Files tab' } },
-  // Phone places design round (2026-12-10): the candidate ways around Projects on a phone (placeNav, workbench-mode.ts).
-  { ...pr('projects#place-e', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', placeNav: 'e' } },
-  { ...pr('projects#place-f', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', placeNav: 'f' } },
-  { ...pr('projects#place-g', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', placeNav: 'g' } },
+  // Phone places (2026-12-10): projects on a phone, as a page of the ☰ menu.
+  { ...pr('projects#phone-place', 'view', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
   pr('projects/files/filter', 'popover'),
   // The hero's description being written (close-session-4: the box keeps the card's margins).
   { ...pr('projects/files#description-edit', 'view'), open: [{ do: 'click', target: { role: 'button', labelStarts: '“The desktop and Android app' } }] },

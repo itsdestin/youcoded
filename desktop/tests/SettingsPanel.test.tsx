@@ -24,7 +24,9 @@ describe('SettingsPanel — drawer edges', () => {
   it('uses the selected title and a tapered divider without a full-width border', () => {
     // WHY: the component class and CSS pseudo-element must agree; a CSS-only guard
     // would pass even if the title kept its old font and border classes.
-    expect(panel).toMatch(/settings-drawer-header[^"\n]*\bpx-4\b[^"\n]*\bpy-3\b"/);
+    // The phone keeps the same class with the ☰ menu's head spacing (phone places, 2026-12-10); the computer's is px-4 py-3.
+    expect(panel).toMatch(/'settings-drawer-header dialog-header [^'\n]*\bmin-h-12 px-3 py-2'/);
+    expect(panel).toMatch(/'settings-drawer-header shrink-0 [^'\n]*\bpx-4\b[^'\n]*\bpy-3'/);
     expect(panel).not.toMatch(/settings-drawer-header[^"\n]*\bborder-b\b/);
     expect(panel).toMatch(/<h2 className="text-base font-medium text-fg">Settings<\/h2>/);
     expect(css).toMatch(/\.settings-drawer-header::after\s*\{[^}]*left:\s*16px;[^}]*right:\s*16px;[^}]*linear-gradient\(to right, transparent, var\(--edge-card\) 8%, var\(--edge-card\) 92%, transparent\)/);

@@ -9,7 +9,8 @@
 // what the server said to what a screen renders, so those states can be tested
 // without mounting anything. This file only decides which screen is showing.
 
-import { usePlaceNav, PhonePlaceTop } from '../header/phone-place-nav';
+import { usePhonePlaces, PhonePlaceTop } from '../header/phone-place-nav';
+import { useEscClose } from '../../hooks/use-esc-close';
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useGameState, useGameDispatch } from '../../state/game-context';
 import { useAccount } from '../../state/account-context';
@@ -254,6 +255,11 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
     setPlaying(false);
   };
 
+  // Phone places: Games is a full screen there, so Escape and the phone's back-swipe (both go through this stack) work
+  // as on the other places — inside a game they step back to the list (as ‹ does), on the list they close Games (as ✕).
+  const fullScreen = usePhonePlaces();
+  useEscClose(fullScreen, () => { if (openGame) leave(); else dispatch({ type: 'TOGGLE_PANEL' }); });
+
   return (
     // Fills GamePanel's root, which owns the pane surface and (since §4.3) the
     // resize handle. This layer is routing + chrome only.
@@ -396,10 +402,9 @@ function chessTreatment(): PieceTreatment {
 
 
 function ArcadeHeader({ title, onBack, onClose }: { title: string; onBack?: () => void; onClose: () => void }) {
-  // Phone places design round: on a phone Games is a full screen with the ☰ menu's head, like the other places; in a
+  // Phone places: on a phone Games is a full screen with the ☰ menu's head, like the other places; in a
   // game ‹ goes back to the games list first.
-  const placeNav = usePlaceNav();
-  if (placeNav !== 'today') return <PhonePlaceTop title={title} variant={placeNav} onClose={onClose} onBack={onBack ?? (placeNav === 'f' ? onClose : undefined)} />;
+  if (usePhonePlaces()) return <PhonePlaceTop title={title} onClose={onClose} onBack={onBack} />;
   return (
     // WHY dialog-header, not border-b (quick-fix batch, LB-16: "not the fulll
     // horizontal lines"): the popups' short tapered divider (ui/Dialog.css).

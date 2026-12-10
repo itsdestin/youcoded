@@ -1,4 +1,4 @@
-import { usePlaceNav } from '../header/phone-place-nav';
+import { usePhonePlaces } from '../header/phone-place-nav';
 import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import ArcadeShell from './ArcadeShell';
 import { GameConnection } from '../../state/game-types';
@@ -26,7 +26,7 @@ export default function GamePanel({ connection, chessConnection, incognito, onTo
   const dragState = useRef<{ startX: number; startWidth: number } | null>(null);
   const dragRaf = useRef(0);
   const [dragging, setDragging] = useState(false);
-  const fullScreen = usePlaceNav() !== 'today';
+  const fullScreen = usePhonePlaces();
 
   // Drag-to-resize (spec §4.3), deliberately identical in feel to the artifact
   // drawer's handle (SessionDrawer.tsx) — same 6px hit area, same cursor, same
@@ -82,7 +82,7 @@ export default function GamePanel({ connection, chessConnection, incognito, onTo
       {/* w-1.5 is a 6px hit area hugging the pane's left edge; the visible
           affordance is the hover/drag accent tint. Theme tokens only — no new
           backdrop-filter (react-renderer rule). */}
-      {/* No resize edge when Games is a full screen on a phone (phone places design round): nothing to resize. */}
+      {/* No resize edge when Games is a full screen on a phone (phone places): nothing to resize. */}
       {!fullScreen && (
       <Tooltip text="Drag to resize · double-click to reset">
         <div

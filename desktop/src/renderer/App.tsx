@@ -11,7 +11,7 @@ import { claimFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat,
 import { holdHistoryUntilPage } from './state/session-fill';
 import { reopenPhoneMenu, openPhoneMenuSoon } from './components/header/phone-screen-menu';
 import { usePhoneLayout } from './hooks/use-phone-layout';
-import { usePlaceNav, PhonePlaceFoot } from './components/header/phone-place-nav';
+import { PhonePlaceFoot } from './components/header/phone-place-nav';
 import { announceSwitch, announceNoSession, noteSwitchIntent } from './state/switch-marks';
 import { getUnseenFailureIds, markChatClosed, markChatsOpen, markFailureSeen, noticeViewerFor, setNoticeViewer, subscribeUnseenFailures } from './state/chat-notice-store';
 import { raiseNotice, raiseCommandNotHere, OPEN_MARKETPLACE_EVENT } from './state/raise-notice';
@@ -3426,12 +3426,11 @@ function AppInner() {
   // only by a send; deck Q-5). After a close it is the chat used before the one just closed (deck Q-6), so that one is
   // skipped. No past chats at all keeps the first-time screen; a failed question keeps today's screen as the fallback.
   const phoneLayout = usePhoneLayout();
-  const placeNav = usePlaceNav();
   // A place opened from Games' tile row (or anywhere) replaces the full-screen Games, as places replace each other.
   // WHY here, not beside the Games layer below: that code runs after the first-run early returns, and a hook there
   // changed the hook count between renders (React error 310).
   const placeOpen = artifactState.projectViewOpen || artifactState.pageViewOpen;
-  useEffect(() => { if (placeNav !== 'today' && placeOpen && gameState.panelOpen) gameDispatch({ type: 'TOGGLE_PANEL' }); }, [placeNav, placeOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (phoneLayout && placeOpen && gameState.panelOpen) gameDispatch({ type: 'TOGGLE_PANEL' }); }, [phoneLayout, placeOpen]); // eslint-disable-line react-hooks/exhaustive-deps
   phoneLayoutRef.current = phoneLayout;
   // 'none': nothing to open (no past chats, only the one just closed, or the question failed), so the page shows.
   const [phoneLastChat, setPhoneLastChat] = useState<'idle' | 'asking' | 'opened' | 'none'>('idle');
@@ -3756,10 +3755,10 @@ function AppInner() {
   // view), so this single element is never mounted twice. The live connection
   // lives in App's usePartyGame hook, so re-placing GamePanel on a view toggle
   // is a cheap view remount, not a reconnect.
-  // Phone places design round (practice app only for now): on a phone Games is its own full screen, like Projects and
+  // Phone places: on a phone Games is its own full screen, like Projects and
   // Pages, instead of a pane over the chat (Destin, 2026-12-10: "games should probably be a fullscreen tab like
   // projects/pages/settings on mobile"). The same element, placed in a full-screen layer below instead of ChatView.
-  const gamesFull = placeNav !== 'today';
+  const gamesFull = phoneLayout;
   const gameElement = gameState.panelOpen ? (
     <ErrorBoundary name="Game">
       <GamePanel load connection={gameConnection} chessConnection={chessConnection} incognito={lobby.incognito} onToggleIncognito={lobby.toggleIncognito} />
@@ -3793,7 +3792,7 @@ function AppInner() {
       {gamesFull && gameElement && (
         <div className="screen-view fixed inset-0 bg-panel z-40 flex flex-col">
           <div className="flex-1 min-h-0">{gameElement}</div>
-          <PhonePlaceFoot variant={placeNav} onOpenSettings={toggleSettings} settingsBadge={settingsBadge} settingsDangerBadge={settingsDangerBadge} />
+          <PhonePlaceFoot onOpenSettings={toggleSettings} settingsBadge={settingsBadge} settingsDangerBadge={settingsDangerBadge} />
         </div>
       )}
       {/* Main area — relative so bottom-float chrome can position against it.

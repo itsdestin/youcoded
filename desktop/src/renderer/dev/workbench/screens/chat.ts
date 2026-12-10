@@ -319,15 +319,11 @@ export const CHAT: readonly ScreenEntry[] = [
   // Opened (it starts folded) so its rows compare with round 1's always-open card.
   { ...chat('chat/games#requests', 'pane', 'games'), params: { signedIn: '1', friends: 'requests', friendsOpen: '1' } },
   { ...chat('chat/games#phone', 'pane', 'games', 'narrow'), viewport: { width: 390, height: 844 }, params: { signedIn: '1', friends: 'many' } },
-  // Phone places design round (2026-12-10): Games as a full screen on a phone, in each candidate design (styled after the ☰ menu page) (placeNav).
-  { ...chat('chat/games#place-e', 'pane', 'games', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', placeNav: 'e' } },
-  { ...chat('chat/games#place-f', 'pane', 'games', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', placeNav: 'f' } },
-  { ...chat('chat/games#place-g', 'pane', 'games', 'narrow'), viewport: { width: 390, height: 844 }, params: { platform: 'android', placeNav: 'g' } },
   { ...chat('chat/games#signed-out-phone', 'pane', 'games', 'narrow'), viewport: { width: 390, height: 844 } },
   { ...chat('chat/games#small', 'pane', 'games'), viewport: { width: 640, height: 480 }, params: { signedIn: '1', friends: 'many' } },
   { ...chat('chat/games/chess/lobby#friends', 'pane', 'games'), params: { signedIn: '1', autoplay: '0', friends: 'many' } },
   { ...chat('chat/games/chess/lobby#no-friends', 'pane', 'games'), params: { signedIn: '1', autoplay: '0', friends: 'none' } },
-  { ...chat('chat/games/chess/lobby#phone', 'pane', 'games', 'narrow'), viewport: { width: 390, height: 844 }, params: { signedIn: '1', autoplay: '0', friends: 'many' } },
+  { ...chat('chat/games/chess/lobby#phone', 'pane', 'games', 'narrow'), viewport: { width: 390, height: 844 }, params: { signedIn: '1', autoplay: '0', friends: 'many' }, escapeStepsBack: 'on a phone Games is a full screen; Escape inside a game goes back to the games list, as ‹ does' },
   // Round 2 (deck games-social-2): a friends list long enough to scroll and the three
   // not-connected states.
   { ...chat('chat/games#long', 'pane', 'games'), params: { signedIn: '1', friends: 'lots', friendsOpen: '1' } },
