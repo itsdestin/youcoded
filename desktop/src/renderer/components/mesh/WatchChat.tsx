@@ -93,6 +93,7 @@ export function DeviceChip({ sessionId }: { sessionId: string | null }) {
 
 /** A state that has lasted this long is worth saying; a connection that opens in a blink never flashes a strip (the chat is usable while it opens). */
 const CONNECTING_SHOWS_AFTER_MS = 1500;
+const BUSY_SHOWS_AFTER_MS = 300;
 function useDelayed(on: boolean, ms: number): boolean {
   const [shown, setShown] = useState(false);
   useEffect(() => {
@@ -122,6 +123,8 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   // A chat that came back live (or a different chat) leaves nothing to say; the note about an unsent message goes with it.
   useEffect(() => { if (watch?.state === 'live' && sessionId) clearNotSent(sessionId); }, [watch?.state, sessionId]);
   const connectingShown = useDelayed(watch?.state === 'connecting', CONNECTING_SHOWS_AFTER_MS);
+  // WHY a short wait shows no bar (Destin: a bar for a blink is noise): the takeover is normally quick, so the busy line appears only if it lasts past 300 ms; until then the strip stays as it was with its button off.
+  const busyShown = useDelayed(doing?.kind === 'busy', BUSY_SHOWS_AFTER_MS);
 
   const version = watch?.version;
   const continueHere = useCallback(async () => {
@@ -145,12 +148,12 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
 
   const host = rows?.find((d) => d.id === watch.hostDevice)?.name ?? T.otherDevice;
   const wrap = (node: React.ReactNode) => <div className="px-2 sm:px-3 pb-1.5" data-watch-strip="">{node}</div>;
-  const button = <Button variant="primary" size="sm" className="shrink-0" onClick={() => void continueHere()}>{T.continueHere}</Button>;
+  const button = <Button variant="primary" size="sm" className="shrink-0" disabled={doing?.kind === 'busy'} onClick={() => void continueHere()}>{T.continueHere}</Button>;
 
-  if (doing?.kind === 'busy') return wrap(<StatusStrip tone="busy">{T.continuing}</StatusStrip>);
+  if (doing?.kind === 'busy' && busyShown) return wrap(<StatusStrip tone="busy">{T.continuing}</StatusStrip>);
   if (doing?.kind === 'failed') {
     return wrap(<>
-      <FailureNotice failure={doing.ack.failure} onRetry={() => void continueHere()} onReport={() => setReport(true)} />
+      <FailureNotice failure={doing.ack.failure} deviceName={host} onRetry={() => void continueHere()} onReport={() => setReport(true)} />
       <BugReportPopup open={report} onClose={() => setReport(false)} context={{ surface: 'Chat on another device' }} />
     </>);
   }
@@ -166,7 +169,9 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   }
   if (s === 'host-offline') return wrap(<StatusStrip tone="warn" action={button}>{T.offline(host)}</StatusStrip>);
   if (s === 'update-needed') return wrap(<StatusStrip tone="warn">{T.updateNeeded}</StatusStrip>);
-  if (s === 'not-hosted' || s === 'gone') return wrap(<StatusStrip tone="idle">{T.closed(host)}</StatusStrip>);
+  // WHY the button (Destin: a chat that was NOT marked complete stays, with an offer to run it here): a chat whose device stopped serving it, but was not ended, can be carried on from this device's copy.
+  // A chat that WAS marked complete or deleted never reaches this line: main closes the tab (mesh-remote-chats.ts afterState).
+  if (s === 'not-hosted' || s === 'gone') return wrap(<StatusStrip tone="idle" action={button}>{T.closed(host)}</StatusStrip>);
   if (s === 'connecting' && connectingShown) return wrap(<StatusStrip tone="busy">{T.connecting(host)}</StatusStrip>);
   return null;
 }

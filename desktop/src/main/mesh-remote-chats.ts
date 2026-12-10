@@ -55,6 +55,8 @@ export interface RemoteChatsDeps {
   followFillMs?: number;
   /** The chat this version belongs to has moved to another device: show it again, in that window, on the device that runs it now (a fresh watched chat). Absent = the window keeps its "no longer open there" strip. */
   reopen?(version: string, windowId: number): Promise<{ ok: true } | { ok: false; reason: string }>;
+  /** Did the person end this chat on some device ('complete': marked complete; 'deleted': deleted)? null = no, or not known. Ended chats close in every window (Destin, questions-4 Q-6). */
+  chatEnded?(sessionId: string): Promise<'complete' | 'deleted' | null>;
   /** Test seam: how often and how long apart a re-point asks (the new device's claim may reach this device a moment after the old one stops). */
   repointTries?: number; repointWaitMs?: number;
   /** After the quick tries: how many slower tries, and how long apart (a test shortens both). */
@@ -167,7 +169,7 @@ export class RemoteChats {
     e.off = proxy.subscribe({
       onOpen: (reply) => { if (reply.ok) this.onRefill(e, reply); },
       onPush: (push) => this.onPush(e, push),
-      onState: (s) => { this.sendState(e); if (s === 'not-hosted') void this.repoint(e); },
+      onState: (s) => { this.sendState(e); this.afterState(e, s); },
       onLateConfirm: (callId, result) => this.onLate(e, callId, result),
       onStatus: (s) => this.onStatus(e, s),
     });
@@ -278,7 +280,7 @@ export class RemoteChats {
     e.status = null;
     e.repointFailed = false; e.proxy = next; e.version = next.version; e.latest = reply; e.since = []; e.filled = true;
     this.trackFill(e, reply);
-    e.off = next.subscribe({ onOpen: (r) => { if (r.ok) this.onRefill(e, r); }, onPush: (p) => this.onPush(e, p), onState: (s) => { this.sendState(e); if (s === 'not-hosted') void this.repoint(e); }, onLateConfirm: (id, res) => this.onLate(e, id, res), onStatus: (s) => this.onStatus(e, s) });
+    e.off = next.subscribe({ onOpen: (r) => { if (r.ok) this.onRefill(e, r); }, onPush: (p) => this.onPush(e, p), onState: (s) => { this.sendState(e); this.afterState(e, s); }, onLateConfirm: (id, res) => this.onLate(e, id, res), onStatus: (s) => this.onStatus(e, s) });
     for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_REFILL, [e.sessionId]);
     this.sendState(e);
   }
@@ -288,6 +290,28 @@ export class RemoteChats {
    * the new device's session has its own id, and every event names it. WHY the old one is closed only AFTER the new one opens: a window that cannot reach the new device keeps its "no longer open there" strip
    * instead of losing the tab. WHY nothing of the old one carries over: its numbers (context, branch, usage) belong to the old device, and the new entry starts with none until the new device sends its own.
    */
+  /**
+   * What a watched chat does when its device stops serving it. WHY the chat's fate is asked FIRST (Destin: "if the conversation closed on phone (intentionally), it should be closed in this window too"):
+   * a chat the person marked complete or deleted closes here exactly as a tab closed by hand does (SESSION_DESTROYED); only a chat that was NOT ended keeps its tab, with the strip and "Continue here".
+   * 'not-hosted' = the chat moved to another device: it is re-pointed there silently (repoint). 'gone' = the same device no longer has it open: nothing to re-point to, so the strip stays.
+   */
+  private afterState(e: Entry, s: string): void {
+    if (s !== 'not-hosted' && s !== 'gone') return;
+    void (async () => {
+      if (await this.closeIfEnded(e)) return;
+      if (s === 'not-hosted') await this.repoint(e);
+    })();
+  }
+  /** Close the window's tab when the person ended this chat. A lookup that fails or cannot tell leaves the tab alone (a loud strip is better than a wrongly closed tab). */
+  private async closeIfEnded(e: Entry): Promise<boolean> {
+    if (!this.#d.chatEnded || this.#by.get(e.sessionId) !== e) return false;
+    let ended: 'complete' | 'deleted' | null;
+    try { ended = await this.#d.chatEnded(e.sessionId); } catch (err) { this.#d.log?.(`watch end check failed (${err instanceof Error ? err.message : 'error'})`); return false; }
+    if (!ended || this.#by.get(e.sessionId) !== e) return false;
+    this.#d.log?.(`watch closed: the chat was ${ended}`);
+    this.close(e.sessionId);
+    return true;
+  }
   private async repoint(e: Entry, deadProxy = false): Promise<void> {
     const reopen = this.#d.reopen; const w = [...e.windows][0];
     if (!reopen || w === undefined || e.repointing) return;

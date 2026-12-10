@@ -158,7 +158,7 @@ describe('a chat only on a device that is off', () => {
     await open('far one');
     fireEvent.click(await resumeButton());
     const dlg = await screen.findByRole('dialog', { name: 'Phone is offline' });
-    expect(within(dlg).getByText('This chat is still on Phone. Turn Phone on to open it here.')).toBeInTheDocument();
+    expect(within(dlg).getByText('This chat is stored on Phone, which is offline. It will open when Phone is on.')).toBeInTheDocument();
     expect(within(dlg).queryByRole('button', { name: 'Continue here' })).toBeNull();
     fireEvent.click(within(dlg).getByRole('button', { name: 'OK' }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Phone is offline' })).toBeNull());

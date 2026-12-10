@@ -2538,6 +2538,8 @@ export function registerIpcHandlers(
       watchChat: (host, version) => { const ui = activeMeshUi(); if (!ui) throw new Error('mesh-off'); return ui.watchChat(host, version); },
       log: (line) => log('WARN', 'Mesh', line),
       // A chat that moved to another device while this window watched it: show it again where it runs now (mesh-remote-chats.ts repoint).
+      // WHY absence means deleted: the Resume list leaves deleted chats out (chat-facts.ts), so a watched chat missing from a list that exists was deleted; `complete` is the chat's own flag. No list (mesh off, one device) = not known.
+      chatEnded: async (sessionId) => { const facts = await activeMeshUi()?.chatFacts(); if (!facts) return null; const f = facts.find((c) => c.sessionId === sessionId || c.placedAs === sessionId); return !f ? 'deleted' : f.flags?.complete ? 'complete' : null; },
       reopen: async (version, windowId) => { const ui = activeMeshUi(); if (!ui) return { ok: false, reason: 'not-available' }; const r = await ui.reopenVersion(version, windowId); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
     });
     bindRemoteChats(remote);

@@ -84,14 +84,14 @@ describe('/fast and /effort of a watched chat', () => {
 });
 
 describe('a window watching a chat that moves to another device', () => {
-  async function world(reopen: (version: string, windowId: number) => Promise<{ ok: true } | { ok: false; reason: string }>, more: { repointSlowTries?: number; repointSlowWaitMs?: number } = {}) {
+  async function world(reopen: (version: string, windowId: number) => Promise<{ ok: true } | { ok: false; reason: string }>, more: { repointSlowTries?: number; repointSlowWaitMs?: number } = {}, chatEnded?: (id: string) => Promise<'complete' | 'deleted' | null>) {
     const w = await watchWorld(['host', 'watcher']);
     const host = w.devs.host; const watcher = w.devs.watcher;
     host.chat.hosted.set('chat-1', 'claim-1');
     const baseOpen = host.chat.open.bind(host.chat);
     host.chat.open = async (v: string) => { const o = await baseOpen(v); return { ok: true as const, reply: { ...(o as any).reply, hostSessionId: 'host-session-1' } }; };
     const sent: Array<{ channel: string; args: unknown[] }> = []; const logs: string[] = [];
-    const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel, args) => { sent.push({ channel, args }); }, isLocalSession: () => false, defaultWindowId: () => 7, reopen, repointTries: 3, repointWaitMs: 1, ...more, log: (l) => { logs.push(l); } });
+    const rc = new RemoteChats({ fills: new AudienceFills(), toWindow: (_w, channel, args) => { sent.push({ channel, args }); }, isLocalSession: () => false, defaultWindowId: () => 7, reopen, repointTries: 3, repointWaitMs: 1, ...more, ...(chatEnded ? { chatEnded } : {}), log: (l) => { logs.push(l); } });
     bindRemoteChats(rc);
     const proxy = watcher.watching.client.watch(host.hex, 'chat-1');
     const showing = rc.show(proxy, {}); await settle(); await showing;
@@ -125,6 +125,22 @@ describe('a window watching a chat that moves to another device', () => {
     await vi.waitFor(() => expect(tries).toBe(6), { timeout: 10_000 }); await settle();
     await vi.waitFor(() => expect(x.rc.owns('host-session-1')).toBe(false), { timeout: 10_000 });
     expect(x.rc.owns('host-session-1')).toBe(false);                             // the old entry was replaced once the chat could be opened
+  });
+  // Destin (questions-4 Q-6): a chat the person ended on one device closes in every window; one that was NOT ended keeps its tab.
+  it.each([['complete', 'not-hosted'], ['deleted', 'not-hosted'], ['complete', 'gone'], ['deleted', 'gone']] as const)('a chat that was %s closes the tab (state %s), with no look for it elsewhere', async (ended, why) => {
+    let tries = 0;
+    const x = await world(async () => { tries++; return { ok: true }; }, {}, async () => ended);
+    if (why === 'not-hosted') x.host.watching.router.chatMoved('chat-1'); else (x.proxy as any).set('gone');   // (the state a device that no longer has the chat open reports)
+    for (let i = 0; i < 3; i++) await settle();
+    expect(x.rc.owns('host-session-1')).toBe(false);
+    expect(x.sent.some((s) => s.channel === IPC.SESSION_DESTROYED)).toBe(true);
+    expect(tries).toBe(0);
+  });
+  it('a chat that was NOT ended and went away with its device keeps its tab (strip + Continue here), and is not closed', async () => {
+    const x = await world(async () => ({ ok: false as const, reason: 'device-offline' }), {}, async () => null);
+    x.host.watching.router.chatMoved('chat-1'); for (let i = 0; i < 4; i++) await settle();
+    expect(x.rc.owns('host-session-1')).toBe(true);
+    expect(x.sent.some((s) => s.channel === IPC.SESSION_DESTROYED)).toBe(false);
   });
   it('does not try again for an answer that waiting cannot change (the chat now runs on this device)', async () => {
     let tries = 0;

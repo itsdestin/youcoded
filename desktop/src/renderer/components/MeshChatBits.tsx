@@ -11,7 +11,7 @@
 import { Button, Dialog, FieldError, OneJobCard, OneJobText, ProgressBar } from './ui';
 import BrailleSpinner from './BrailleSpinner';
 import { MonitorIcon } from './mesh/MonitorIcon';
-import { deviceLabel, failureWords } from './mesh/mesh-words';
+import { deviceLabel, failureWords, watchWords } from './mesh/mesh-words';
 import { useEscClose } from '../hooks/use-esc-close';
 import { MB } from '../../shared/format-bytes';
 import type { MeshChatFact, MeshFailure } from '../../shared/mesh-devices-types';
@@ -72,7 +72,8 @@ export function meshOpenStep(r: { ok?: boolean; reason?: string } | null | undef
  * every other named reason uses the Mesh's own sentence (failureWords), so the strip and this popup never say two things for the same refusal.
  */
 function continueFailure(failure: MeshFailure, name: string): string {
-  if (failure.reason === 'chat-unreachable') return `This chat is still on ${name}. Turn ${name} on to open it here.`;
+  // WHY the approved S-12 sentence (Destin: "why is it being on phone a problem? why can i not open my conversation without the phone?"): it says the chat is stored there and when it will open.
+  if (failure.reason === 'chat-unreachable') return watchWords.storedOffline(name);
   const w = failureWords(failure);
   return 'message' in w ? w.message : 'Could not continue this chat here. Try again.';
 }
@@ -101,7 +102,7 @@ export function MeshPromptDialog({ prompt, onContinue, onClose }: { prompt: Mesh
       </>)}>
         <OneJobText>
           {away
-            ? <p>This chat is still on {name}. Turn {name} on to open it here.</p>
+            ? <p>{watchWords.storedOffline(name)}</p>
             : <p>This chat runs on {name}. Continuing here moves it to this device, and anything {name} has not sent yet shows up as a second version.</p>}
         </OneJobText>
         {failure && <FieldError as="p" size="2xs">{failure}</FieldError>}

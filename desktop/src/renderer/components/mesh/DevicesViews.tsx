@@ -22,8 +22,8 @@ function rowStatus(d: MeshDeviceRow, now: number): string {
   return `${status} · ${d.alwaysOn ? `${W.alwaysOn} · ` : ''}${kindLabel(d.platform)}`;
 }
 
-export function FailureNotice({ failure, onRetry, onReport }: { failure: MeshFailure; onRetry?: () => void; onReport: () => void }) {
-  const w = failureWords(failure);
+export function FailureNotice({ failure, onRetry, onReport, deviceName }: { failure: MeshFailure; onRetry?: () => void; onReport: () => void; deviceName?: string }) {
+  const w = failureWords(failure, deviceName);
   if ('message' in w) return onRetry ? <ErrorState message={w.message} onRetry={onRetry} /> : <ErrorState message={w.message} onReportBug={onReport} />;
   // WHY general: the engine reported no cause we can name, so none is claimed.
   return <ErrorState title="Something went wrong" explainer="This step did not finish and no reason came back. Reporting it sends the app's logs along." onReportBug={onReport} onDiagnose={onReport} {...(onRetry ? { onRetry } : {})} />;

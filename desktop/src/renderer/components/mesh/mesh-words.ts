@@ -160,7 +160,10 @@ export const watchWords = {
   closed: (name: string) => `${name} no longer has this chat open.`,
   connecting: (name: string) => `Connecting to ${name}…`,
   continueHere: 'Continue here',
-  continuing: 'Continuing here…',
+  // WHY a loading sentence (Destin, chats#mesh-watch-busy: "'continuing' doesn't sound like a process that requires loading"): the wait is the chat being opened on this device, so it says that. NEW WORDING, needs approval.
+  continuing: 'Opening this chat on this device…',
+  // Approved verbatim (questions-13 S-12), the one sentence for a chat whose contents are only on a device that is off. WHY it says what is wrong and what will fix it, not that the chat "is on" the device.
+  storedOffline: (name: string) => `This chat is stored on ${name}, which is offline. It will open when ${name} is on.`,
   continued: 'Now continuing on this device.',
   otherDevice: 'Another device',
 } as const;
@@ -224,7 +227,7 @@ export function moveLines(m: MoveSituation): string[] {
 }
 
 /** A named reason as words. `message` for a specific, accurate sentence; `general` for the reasons that name no cause the engine knows. */
-export function failureWords(f: MeshFailure): { message: string } | { general: true } {
+export function failureWords(f: MeshFailure, deviceName?: string): { message: string } | { general: true } {
   switch (f.reason) {
     case 'off': return { message: 'Devices is not switched on.' };
     case 'not-in-set': return { message: 'This device is not part of a set of devices yet.' };
@@ -252,7 +255,8 @@ export function failureWords(f: MeshFailure): { message: string } | { general: t
     case 'device-is-on': return { message: 'That device is on now, so it was not removed.' };
     case 'not-stale-now': return { message: 'That device is no longer past 30 days, so nothing was removed.' };
     case 'chat-checking': return { message: 'Your devices are still comparing their copies of this chat. Try again in a moment.' };
-    case 'chat-unreachable': return { message: 'This chat is only on devices that are off right now.' };
+    // WHY the device is named when the caller knows it (Destin: "the copy is poor/confusing"): the approved S-12 sentence says which device and what makes it open; without a name the old generic line stays.
+    case 'chat-unreachable': return { message: deviceName ? watchWords.storedOffline(deviceName) : 'This chat is only on devices that are off right now.' };
     case 'chat-too-big': return { message: 'This chat is too big to bring to this device.' };
     case 'chat-not-found': return { message: 'This device has no copy of this chat to continue.' };
     case 'chat-arriving': return { message: 'The chat is still arriving here. Try again in a moment.' };

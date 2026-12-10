@@ -23,7 +23,7 @@ const both = (name: string, steps: ScreenEntry['open'], preview = true): ScreenE
   T(`chat/resume#${name}-phone`, { viewport: steps ? PHONE : PHONE_LIST, ...(steps ? { open: steps, escapeStepsBack: 'the first Escape closes the opened card and leaves the Resume list open' } : {}) }),
 ];
 
-export const MESH_CHATS: readonly ScreenEntry[] = [
+const LIST: readonly ScreenEntry[] = [
   // the list: a chat here, one on a device that is on, one arriving, one on a device that is off, one only an off device holds, and one with long names
   T('chat/resume#mesh-list', { viewport: DESK }),
   T('chat/resume#mesh-list-phone', { viewport: PHONE_LIST }),
@@ -43,3 +43,5 @@ export const MESH_CHATS: readonly ScreenEntry[] = [
   ...both('mesh-open-away', [AWAY]),
   ...both('mesh-open-arriving', [DOWN]),
 ];
+// WHY the phone entries run as the Android app (`phone=1`, dev/workbench/mesh-mock.ts): a phone's own row reads "This phone", not "This computer" (Destin).
+export const MESH_CHATS: readonly ScreenEntry[] = LIST.map((e) => (/(-phone|#phone)$/.test(e.name) ? { ...e, params: { ...(e.params ?? {}), phone: '1' } } : e));

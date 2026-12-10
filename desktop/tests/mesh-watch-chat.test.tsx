@@ -165,6 +165,8 @@ describe('the strip above the message box', () => {
     watch('not-hosted');
     strip();
     expect(await screen.findByText('Phone no longer has this chat open.')).toBeInTheDocument();
+    // a chat that was not marked complete stays, with the offer to run it on this device (main closes the tab of one that was: mesh/move-integration.test.ts)
+    expect(screen.getByRole('button', { name: 'Continue here' })).toBeInTheDocument();
   });
   it('words never use the engine\'s own vocabulary', async () => {
     for (const st of ['host-offline', 'update-needed', 'not-hosted', 'gone']) {
@@ -222,7 +224,7 @@ describe('the strip above the message box', () => {
       watch('host-offline', 'laptop');
       strip();
       fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
-      expect(await screen.findByText('Continuing here…')).toBeInTheDocument();
+      expect(await screen.findByText('Opening this chat on this device…')).toBeInTheDocument();
       expect(screen.queryByRole('button')).toBeNull();
       await act(async () => { done(placed); });
       expect(await screen.findByText('Now continuing on this device.')).toBeInTheDocument();
@@ -232,7 +234,7 @@ describe('the strip above the message box', () => {
       watch('host-offline', 'laptop');
       strip();
       fireEvent.click(await screen.findByRole('button', { name: 'Continue here' }));
-      expect(await screen.findByText('This chat is only on devices that are off right now.')).toBeInTheDocument();
+      expect(await screen.findByText('This chat is stored on Laptop, which is offline. It will open when Laptop is on.')).toBeInTheDocument();
       // Try again asks again, and a second answer of yes ends well
       continueHere = async (v) => { asked.push(v); return placed; };
       fireEvent.click(screen.getByRole('button', { name: 'Try again' }));

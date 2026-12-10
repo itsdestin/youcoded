@@ -48,7 +48,9 @@ function meshVariant(v: string | null): MeshState {
     case 'join-error': return base([], { inSet: false, ...joining({ stage: 'failed', failure: { reason: 'error' } }) });
     case 'stale': return base([DESKTOP, PHONE, HOME, TABLET], { stale: { id: 'tablet', name: 'Tablet', platform: 'android', days: 34 } });
     // the notice variants show the plain list; their notices come from `noticesFor`
-    case 'notice-added': case 'notice-removed': case 'notice-together': case 'notice-removed-here': return base([DESKTOP, PHONE, LAPTOP, HOME]);
+    case 'notice-added': case 'notice-removed': case 'notice-together': return base([DESKTOP, PHONE, LAPTOP, HOME]);
+    // WHY not in a set (the sample showed NO notice): the app closes "removed from your devices" by itself as soon as this device is in a set again (DeviceNotices.tsx), so a sample that says "in a set" erased its own notice.
+    case 'notice-removed-here': return base([DESKTOP], { inSet: false });
     case 'watch': return base([DESKTOP, PHONE, LAPTOP]);
     case 'watch-phone': return base([PHONE_HERE, DESKTOP_THERE, LAPTOP]);
     default: return { on: false };
@@ -73,6 +75,9 @@ const ADDER: Record<string, string> = { phone: 'desktop', home: 'desktop', lapto
 
 /** `?mesh=flow` plays the engine's side for the saved click paths; `flow-partial` fails the second removal; `flow-pending` answers "saved, not yet confirmed"; a removal is accepted only for what its preview listed (as the engine does). */
 export function createMeshMock(variant: string | null): MeshBridge {
+  // WHY (Destin: the phone pictures read "This computer"): the app says "This phone" only when it runs as the Android app, so the phone samples run as it (`?phone=1`, and every `watch-phone`).
+  // Set before anything draws; the phone samples are separate page loads, so it never leaks into a computer sample.
+  if (variant === 'watch-phone' || new URLSearchParams(location.search).get('phone') === '1') (window as { __PLATFORM__?: string }).__PLATFORM__ = 'android';
   const watchParam = variant === 'watch' || variant === 'watch-phone' ? new URLSearchParams(location.search).get('watch') : null;
   if (watchParam) seedWatch(variant === 'watch-phone', watchParam);
   const flow = !!variant && variant.startsWith('flow');
@@ -155,8 +160,10 @@ export function createMeshMock(variant: string | null): MeshBridge {
 function seedWatch(phoneHere: boolean, scene: string): void {
   if (scene === 'local') return;
   const there = phoneHere ? 'desktop' : 'phone';
-  const hostDevice = scene === 'offline' || scene === 'busy' || scene === 'failed' ? 'laptop' : there;
-  const state = scene === 'live' ? 'live' : scene === 'update' ? 'update-needed' : scene === 'closed' ? 'not-hosted' : scene === 'connecting' ? 'connecting' : 'host-offline';
+  // WHY busy no longer sits on the off Laptop (Destin: a loading bar beside a chip reading "Laptop (offline)" does not fit): the chat is on a device that is on and has stopped serving it, which is what offers Continue here and then waits.
+  // `failed` keeps the off Laptop on purpose: the sentence names the same device the chip does.
+  const hostDevice = scene === 'offline' || scene === 'failed' ? 'laptop' : there;
+  const state = scene === 'live' ? 'live' : scene === 'update' ? 'update-needed' : scene === 'closed' || scene === 'busy' ? 'not-hosted' : scene === 'connecting' ? 'connecting' : 'host-offline';
   applyWatchState({ sessionId: 'wb-1', hostDevice, version: 'aa', state });
   if (scene === 'notsent') noteNotSent('wb-1', 'host-offline');
 }
