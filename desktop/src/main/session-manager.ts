@@ -14,6 +14,7 @@ import { log } from './logger';
 import { SessionCleanup, type CleanupFn } from './session-cleanup';
 import { NEW_SESSION } from '../shared/session-title';
 import { claudeStartMode, userDefaultMode, projectDefaultMode, refreshUserDefaultMode, refreshProjectDefaultMode } from './claude-start-mode';
+import { talkOnlySettingsPath } from './talk-only-settings';
 import { deployClaudeCodeLinkMcp } from './claude-code-mcp';
 import { deployClaudeCodeDocCommentsMcp } from './claude-code-doc-comments-mcp';
 import { browserRelayAttachment } from './assistant-browser/claude-code-browser-mcp';
@@ -204,20 +205,6 @@ export type HandoffStopResult = { status: 'stopped' } | { status: 'unknown' };
 
 /** How long after a worker's process exits we wait for its channel to close before calling the exit unexpected. */
 const EXIT_SETTLE_MS = 500;
-
-/** The events the app's relay listens to (same list as scripts/install-hooks.js FIRE_AND_FORGET_EVENTS; a test pins that they match). PermissionRequest is left out: a chat with no tools never asks. */
-export const TALK_ONLY_RELAY_EVENTS = ['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'Stop', 'UserPromptSubmit', 'SessionStart', 'SessionEnd', 'Notification', 'SubagentStart', 'SubagentStop'] as const;
-/** Write (or refresh) the settings file holding ONLY the app's relay hooks, for a talk-only start. Null (logged) when the relay script is not installed. */
-function talkOnlySettingsFile(): string | null {
-  const relay = path.join(os.homedir(), '.claude', 'youcoded-hooks', 'relay.js');
-  if (!fs.existsSync(relay)) { log('WARN', 'SessionManager', 'talk-only chat starts without the app\'s hook relay (not installed)', {}); return null; }
-  const command = `node ${JSON.stringify(relay)}`;
-  const body = { hooks: Object.fromEntries(TALK_ONLY_RELAY_EVENTS.map((e) => [e, [{ hooks: [{ type: 'command', command, timeout: 10 }] }]])) };
-  const file = path.join(app.getPath('userData'), 'talk-only-settings.json');
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(body, null, 2), 'utf8');
-  return file;
-}
 
 export class SessionManager extends EventEmitter {
   private sessions = new Map<string, ManagedSession>();
@@ -410,8 +397,8 @@ export class SessionManager extends EventEmitter {
         // WHY the app's own relay is passed back in (live run, round 3): without it the chat view never learns the session started (the SessionStart report names the transcript and
         // ends "Initializing"), so a talk-only chat stayed unusable. Probed on 2.1.341, temp HOME: with `--restricted`, hooks given through `--settings <file>` DO run (SessionStart and UserPromptSubmit),
         // while the person's own hooks in their settings file do not. A FILE, not inline JSON: quotes in an argument are unsafe on a Windows `.cmd` shim.
-        const hooks = talkOnlySettingsFile();
-        if (hooks) args.push('--settings', hooks);
+        // (the file itself is written, async, before the start: talk-only-settings.ts)
+        args.push('--settings', talkOnlySettingsPath(app.getPath('userData')));
       }
       // WHY `--system-prompt-snapshot off` with the note (live run, round 4; probed on 2.1.341, temp HOME): by default Claude Code records the assistant's instructions on a conversation's FIRST request and reuses that
       // record on every resume, ignoring a different `--append-system-prompt` (resumed with a new note: the note never appeared; with `off`: it did). Without this the "files are elsewhere" and "files are back" notes never

@@ -4,7 +4,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import os from 'os';
 import fs from 'fs';
 import path from 'path';
-import { SessionManager, TALK_ONLY_RELAY_EVENTS } from '../src/main/session-manager';
+import { SessionManager } from '../src/main/session-manager';
+import { prepareTalkOnlySettings, TALK_ONLY_RELAY_EVENTS } from '../src/main/talk-only-settings';
 import { createRequire } from 'module';
 
 const tmpDir = os.tmpdir();
@@ -84,18 +85,24 @@ describe('a talk-only chat cannot start a new Claude Code conversation (reviewer
 });
 
 describe('the app\'s own relay stays on for a talk-only chat (live run: the chat view never became ready without it)', () => {
-  const stage = () => { const dir = path.join(os.homedir(), '.claude', 'youcoded-hooks'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'relay.js'), '// test'); return path.join(dir, 'relay.js'); };
-  it('passes a settings FILE holding only the relay (SessionStart included) and nothing of the person\'s own hooks', () => {
-    const relay = stage();
+  // WHY an explicit temp home (reviewer round 5): nothing here may depend on what HOME happens to be during the suite
+  const makeHome = () => { const home = fs.mkdtempSync(path.join(os.tmpdir(), 'talk-home-')); expect(home.startsWith(os.tmpdir())).toBe(true); const dir = path.join(home, '.claude', 'youcoded-hooks'); fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'relay.js'), '// test'); return { home, relay: path.join(dir, 'relay.js') }; };
+  it('createSession only names the settings file (no disk work); the file holds only the relay, SessionStart included, and nothing of the person\'s own hooks', async () => {
+    const { home, relay } = makeHome();
+    const file = await prepareTalkOnlySettings(tmpDir, home);
     manager.createSession({ name: 'p', cwd: tmpDir, skipPermissions: false, provider: 'claude', resumeSessionId: ID, meshStart: true, talkOnly: { transcriptCwd: '/gone/p' } });
     const a = argsOfLast();
-    const file = a[a.indexOf('--settings') + 1];
+    expect(a[a.indexOf('--settings') + 1]).toBe(file);
     expect(a).toContain('--restricted');
     const body = JSON.parse(fs.readFileSync(file, 'utf8'));
     expect(Object.keys(body)).toEqual(['hooks']);
     expect(Object.keys(body.hooks)).toContain('SessionStart');
     expect(Object.keys(body.hooks)).not.toContain('PermissionRequest');
     for (const entries of Object.values(body.hooks) as Array<Array<{ hooks: Array<{ command: string }> }>>) for (const e of entries) for (const h of e.hooks) expect(h.command).toBe(`node ${JSON.stringify(relay)}`);
+  });
+  it('a missing relay refuses the start loudly (it never sits on "Initializing")', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'talk-home-empty-'));
+    await expect(prepareTalkOnlySettings(tmpDir, home)).rejects.toThrow('talk-only-relay-missing');
   });
   it('the event list is the same one the installer registers for every other chat', () => {
     const installer = createRequire(import.meta.url)('../scripts/install-hooks.js') as { FIRE_AND_FORGET_EVENTS: string[] };

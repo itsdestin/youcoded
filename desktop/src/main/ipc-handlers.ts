@@ -47,6 +47,7 @@ import { RemoteChats, bindRemoteChats } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
 import { activeMeshUi } from './mesh/active';
 import { talkOnlyNote } from './mesh/talk-only-words';
+import { prepareTalkOnlySettings } from './talk-only-settings';
 import { reportFailure } from './report-failure';
 import { makeMoveHost } from './mesh-move-host';
 import { claudeModels, nativeModels } from './host-models';
@@ -622,7 +623,7 @@ export function registerIpcHandlers(
   // WHY ONE shared folder for every talk-only chat (live run, round 3): Claude Code asks "Trust this folder?" for every new folder, and the question is false here (nothing in this folder can be read, changed or run). One folder
   // means the person is asked at most once, ever. Nothing mixes: a resume goes by conversation id, the transcript stays filed under the chat's own project (probed), this folder holds no conversation, and a chat with no tools
   // writes no notes into it. The folder is app-owned (under the app's data folder), empty, and named by no chat. `chat` stays in the signature for the callers.
-  const talkOnlyScratchDir = async (_chat: string): Promise<string> => { const dir = path.join(app.getPath('userData'), 'talk-only', 'shared'); await fs.promises.mkdir(dir, { recursive: true }); return dir; };
+  const talkOnlyScratchDir = async (_chat: string): Promise<string> => { await prepareTalkOnlySettings(app.getPath('userData')); /* throws talk-only-relay-missing: the start is refused where the person sees it */ const dir = path.join(app.getPath('userData'), 'talk-only', 'shared'); await fs.promises.mkdir(dir, { recursive: true }); return dir; };
   const startSession = async (event: { sender: { id: number; isDestroyed?: () => boolean } } | null, rawOpts: Parameters<SessionManager['createSession']>[0], attemptCheck?: () => void) => {
     // "No folder" (shared/no-folder.ts): the renderer's sentinel becomes the
     // app-owned empty folder here, before the session manager or the native
