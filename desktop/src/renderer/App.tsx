@@ -54,6 +54,7 @@ import { useDropEndedSessionsOnReconnect, withAnnouncedName } from './state/sess
 import {
   remotePlaceHost, remotePlaceStorages, readRemotePlace, writeRemotePlace, choosePlaceOnHydrate, chooseAfterDestroyed,
 } from './state/remote-place'; // (two lines joined to stay inside this file's line budget)
+import { carryDraft, chooseAfterDestroyedHere } from './state/swap-tab';
 import { chooseDesktopPlaceFromList, useSessionListLoaded } from './state/desktop-place';
 import { ArtifactProvider, createArtifactStore } from './state/ArtifactContext';
 import { createArtifactToolUseTracker } from './state/artifact-tool-use-tracker';
@@ -1345,6 +1346,8 @@ function AppInner() {
       // current SessionChatState to decide whether this warrants a 'session-died'
       // banner (in-flight tools OR nonzero exit). SESSION_REMOVE below wipes it.
       dispatch({ type: 'SESSION_PROCESS_EXITED', sessionId: id, exitCode });
+      // WHY (review): a watch tab replaced by this device's own session of the same chat keeps what was typed in it; the main process names that session as the focus
+      if (focusSessionId) carryDraft(inputBarRef.current, id, focusSessionId);
       setSessions((prev) => {
         const remaining = prev.filter((s) => s.id !== id);
         // Auto-switch to another session when closing the active one
@@ -1355,8 +1358,7 @@ function AppInner() {
             if (curr === id) placeDecidedRef.current = true;
             return chooseAfterDestroyed({ destroyedId: id, currentId: curr, remainingIds: remaining.map((s) => s.id), focusSessionId });
           }
-          if (curr !== id) return curr;
-          return remaining.length > 0 ? remaining[remaining.length - 1].id : null;
+          return chooseAfterDestroyedHere({ destroyedId: id, currentId: curr, remainingIds: remaining.map((s) => s.id), focusSessionId });
         });
         return remaining;
       });

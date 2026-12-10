@@ -49,6 +49,20 @@ function createFakeFs(initial?: string) {
   };
 }
 
+describe('forgetInstance', () => {
+  it('rewrites the file only when that open was really in it', async () => {
+    const { fs, calls } = createFakeFs(JSON.stringify({ version: 1, open: {}, offer: [{ conversationId: 'c1', provider: 'claude', instance: 'open-1' }] }));
+    const store = createWelcomeBackStore(FILE, fs);
+    await store.ready;
+    const writes = () => calls.filter((c) => c.startsWith('write:')).length;
+    store.forgetInstance('not-there'); await store.flush();
+    expect(writes()).toBe(0);
+    store.forgetInstance('open-1'); await store.flush();
+    expect(writes()).toBe(1);
+    expect(store.offerIds()).toEqual([]);
+  });
+});
+
 describe('createWelcomeBackStore', () => {
   it('starts empty when no file exists, without throwing', async () => {
     const { fs } = createFakeFs();

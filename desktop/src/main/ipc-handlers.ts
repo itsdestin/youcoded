@@ -880,7 +880,17 @@ export function registerIpcHandlers(
   // device closes it everywhere; the close names the open it saw, so it can only ever end that one.
   const instances = new Map<string, string>();
   const instanceOf = (sessionId: string): string => { let t = instances.get(sessionId); if (!t) { t = randomUUID(); instances.set(sessionId, t); } return t; };
+  // WHY (review): between a window asking to resume a conversation and the session reaching the session manager there are awaits (admission, waiting for an old process to stop). A start the Mesh makes in that gap would launch a
+  // SECOND process on the same conversation. The conversation is registered here, before the first await, on every path (window, phone and Mesh all come through this function), and cleared when the start ends either way.
+  const startingConversations = new Map<string, number>();
   const createSession = async (event: { sender: { id: number; isDestroyed?: () => boolean } } | null, opts: Parameters<SessionManager['createSession']>[0]) => {
+    if (!opts.resumeSessionId) return startSession(event, opts);
+    const conv = opts.resumeSessionId;
+    startingConversations.set(conv, (startingConversations.get(conv) ?? 0) + 1);
+    try { return await createResumed(event, opts); }
+    finally { const n = (startingConversations.get(conv) ?? 1) - 1; if (n <= 0) startingConversations.delete(conv); else startingConversations.set(conv, n); }
+  };
+  const createResumed = async (event: { sender: { id: number; isDestroyed?: () => boolean } } | null, opts: Parameters<SessionManager['createSession']>[0]) => {
     if (!opts.resumeSessionId) return startSession(event, opts);
     let started = false;
     const result = await resumeAdmission.open(opts.resumeSessionId, () => {
@@ -2539,7 +2549,7 @@ export function registerIpcHandlers(
     claudeSignIn: async () => (await claudeAccount.status().catch(() => ({ state: 'unknown' as const }))).state,
     providerOf: (id) => runtime?.nativeHost.providerForSession(id) ?? null,
     modelsFor: (rt) => rt === 'native' ? nativeModels(runtime) : Promise.resolve(claudeModels()),
-    startingFor: (conversationId) => sessionManager.listSessions().some((i) => i.status !== 'destroyed' && i.provider !== 'native' && i.resumeSessionId === conversationId),
+    startingFor: (conversationId) => startingConversations.has(conversationId) || sessionManager.listSessions().some((i) => i.status !== 'destroyed' && i.provider !== 'native' && i.resumeSessionId === conversationId),
   }));
   // A window can show a chat another device runs (mesh-remote-chats.ts). Only functions: nothing happens until the mesh test-control route (or a later screen) opens one.
   if (runtime) {
@@ -2558,7 +2568,7 @@ export function registerIpcHandlers(
       reopen: async (version, windowId) => { const ui = activeMeshUi(); if (!ui) return { ok: false, reason: 'not-available' }; const r = await ui.reopenVersion(version, windowId); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
     });
     bindRemoteChats(remote);
-    bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id), closeWatchesOf: (chat) => remote.closeWatchesOf(chat), closeChat: (chat, instances) => remote.closeChat(chat, instances) });
+    bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id), closeWatchesOf: (chat, focus) => remote.closeWatchesOf(chat, focus), closeChat: (chat, instances) => remote.closeChat(chat, instances) });
   }
   registerDesktopChannels(ipcMain, () => runtime, (channel, payload) => {
     // Every screen: the phones, then this computer's own windows (the same pair tagsChanged fires).

@@ -174,6 +174,12 @@ async function closeSession(sessionId: string, userClose: boolean): Promise<bool
   const chat = !ui ? null : watchedVersion ? ui.chatOfVersion(watchedVersion) : meshHost()?.chatIdForSession(sessionId) ?? null;
   const instance = !ui ? null : watched ? w!.instanceOf(sessionId) : meshHost()?.instanceOf?.(sessionId) ?? null;
   let closed: boolean;
+  // WHY (review): a watch tab whose open is not known would close without telling anyone, and the chat would stay open on the device running it. The running device is asked to close its current open itself.
+  if (watched && ui && chat && !instance) {
+    const r = await w!.call(sessionId, 'mesh:close-chat', {});
+    log('INFO', 'Mesh', `close asked of the device running the chat (open not known here): ${r.ok ? 'done' : `not done (${r.reason})`}`);
+    if (!r.ok) reportFailure({ what: 'close the chat on the device running it (this tab is closed; the chat may still be open there)', cause: r.reason, where: 'mesh.chat-closed' });
+  }
   if (watched) { w!.close(sessionId); closed = true; } else closed = await ops().destroySession(sessionId);
   // WHY a line for every decision (a close that never reached the other device left no trace): ids are cut short, no chat text.
   log('INFO', 'Mesh', `close requested: travels=${userClose && !!ui}, chat known=${!!chat}, open known=${!!instance}, closed here=${closed}`);

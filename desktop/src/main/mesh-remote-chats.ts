@@ -497,17 +497,25 @@ if (r.state === 'sent') {
     if (windowId !== undefined) e.windows.delete(windowId);
     if (windowId === undefined || e.windows.size === 0) this.close(sessionId);
   }
-  close(sessionId: string): void {
+  close(sessionId: string, focusSessionId?: string): void {
     const e = this.#by.get(sessionId);
     if (!e) return;
     this.#by.delete(sessionId);
     e.off();
     e.proxy.close();
-    for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_DESTROYED, [sessionId, 0]);
+    for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_DESTROYED, focusSessionId ? [sessionId, 0, focusSessionId] : [sessionId, 0]);
   }
-  /** This device now runs the chat itself: every watch tab of it goes (one chat, one tab). WHY (live bug: after a chat came back to this device its old watch tab stayed beside the new local one, dead): the local session is the chat now. */
-  closeWatchesOf(chatId: string): void {
-    for (const e of [...this.#by.values()]) if (this.#d.chatOfVersion?.(e.version) === chatId) { this.#d.info?.('closing the watch tab of a chat that now runs here'); this.close(e.sessionId); }
+  /**
+   * This device now runs the chat itself: each watch tab of it is replaced by the local session `focusSessionId` (one chat, one tab). The window gets the close WITH that session named, so it keeps the same chat selected and
+   * carries what was typed in the old tab (renderer/state/swap-tab.ts). A tab with a send still unconfirmed is NOT closed: that message could not be carried, and two tabs is a loud, harmless state while a lost message is not.
+   */
+  closeWatchesOf(chatId: string, focusSessionId?: string): void {
+    for (const e of [...this.#by.values()]) {
+      if (this.#d.chatOfVersion?.(e.version) !== chatId) continue;
+      if (e.unconfirmed.size > 0) { this.#d.info?.('left a watch tab of a chat that now runs here open: a message in it is still waiting to be confirmed'); continue; }
+      this.#d.info?.('replacing the watch tab of a chat that now runs here');
+      this.close(e.sessionId, focusSessionId);
+    }
   }
   /** Watched chats a window should list as its own (session:list). */
   infosFor(windowId: number | undefined): SessionInfo[] {

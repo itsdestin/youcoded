@@ -76,7 +76,7 @@ export interface MeshWatcherApp {
   show(proxy: SessionProxy, o: { windowId?: number; name?: string; cwd?: string; provider?: 'claude' | 'native' }): Promise<{ ok: true; sessionId: string } | { ok: false; reason: string }>;
   close(sessionId: string): void;
   /** This device now runs the chat itself: close this device's watch tabs of it (one chat, one tab). */
-  closeWatchesOf?(chatId: string): void;
+  closeWatchesOf?(chatId: string, focusSessionId?: string): void;
   /** The person closed this chat on another device: close this device's tab of it the normal way, but only if the tab shows one of the named opens. No such tab = nothing happens. */
   closeChat?(chatId: string, instances: readonly string[]): void;
 }

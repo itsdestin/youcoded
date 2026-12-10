@@ -82,4 +82,28 @@ describe('closing a chat travels through the real services', () => {
     await W.until(() => asked.length > 0, 'the mark is seen', 10_000);
     expect(shown.ok && rc.owns(shown.sessionId)).toBe(true);
   }, 120_000);
+
+  it('a watching tab that does not know the open can still close the chat: the running device is asked directly and ends its current open', async () => {
+    const { A, B, version, rc, asked, isLive } = await setup();
+    const proxy = B.svc.watchChat(A.svc.status().deviceId, version);
+    const showing = rc.show(proxy, {}); await W.until(() => proxy.state === 'live', 'live', 10_000); const shown = await showing;
+    const tab = shown.ok ? shown.sessionId : '';
+    const r = await rc.call(tab, 'mesh:close-chat', {});
+    expect(r).toMatchObject({ ok: true });
+    expect(asked).toContainEqual({ chat: CHAT, opens: [OPEN] });
+    expect(isLive()).toBe(false);
+    void A;
+  }, 120_000);
+
+  it('a close mark is acted on once, however many control changes follow', async () => {
+    const { A, B, asked } = await setup();
+    await B.svc.userClosedChat(CHAT, OPEN);
+    await W.until(() => asked.length >= 1, 'A hears the mark', 10_000);
+    await W.elapse(5_000);
+    const first = asked.filter((a) => a.opens.includes(OPEN)).length;   // (the app stand-in is shared, so each of the two services reports once)
+    await B.svc.userClosedChat(CHAT, 'open-token-OTHER-0002');   // an unrelated later change of the same chat's control log
+    await W.until(() => asked.some((a) => a.opens.includes('open-token-OTHER-0002')), 'the new mark is acted on', 10_000);
+    expect(asked.filter((a) => a.opens.includes(OPEN)).length).toBe(first);
+    void A;
+  }, 120_000);
 });

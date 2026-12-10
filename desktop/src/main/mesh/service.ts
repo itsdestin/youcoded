@@ -365,6 +365,12 @@ export class MeshService {
   readonly #boundFile = new Map<string, string>();
   readonly #boundChat = new Map<string, string>();
   #unregAliases: (() => void) | null = null;
+  /** Chats this device has just stopped hosting whose own session has not been ended yet: their placed file still stands for the chat until the hand-over has ended it. */
+  readonly #leaving = new Set<string>();
+  /** Does the control log say the chat runs on THIS device (or is it being handed away right now)? */
+  private runsHere(chat: string): boolean { return !!this.#hostEntries.get(chat) || this.#leaving.has(chat); }
+  /** Close marks (`chat|open`) already acted on in this run. */
+  readonly #marksHandled = new Set<string>();
   /** Local sessions whose chat has already been checked for a leftover watch tab (one look per session, not per event). */
   readonly #adopted = new Set<string>();
   /** The number of finished replies this device has already summarised, per chat (see `summaryIfHost`). */
@@ -507,7 +513,7 @@ export class MeshService {
     this.#stopped = true;
     await this.shutdownLive();
     this.#relay = null; this.#link = null; this.#host = null; this.#core = null; this.#planTimer = null; this.#headsTimer = null; this.#retryTimer = null; this.#direct = null;
-    this.#watching = null; this.#unsubPublish = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#confirmed = null; this.#hostChange = null; this.#files = null; this.#mover = null; this.#handOver = null; this.#initiated.clear(); this.#metaRev.clear(); this.#providerNoted.clear(); this.#sharedFolders.clear();
+    this.#watching = null; this.#unsubPublish = null; this.#unsubStatus = null; this.#unsubMeta = null; this.#rep = null; this.#repStore = null; this.#feed = null; this.#ctl = null; this.#confirmed = null; this.#hostChange = null; this.#files = null; this.#mover = null; this.#handOver = null; this.#initiated.clear(); this.#adopted.clear(); this.#leaving.clear(); this.#marksHandled.clear(); this.#metaRev.clear(); this.#providerNoted.clear(); this.#sharedFolders.clear();
     this.#hostMeeting = null; this.#joinMeeting = null;
     this.#book = new GenBook(); this.#removed = false; this.#removedBy = null; this.#relayRefusesMe = false; this.#removedSeen = 0; this.#hostEntries.clear();
     this.#settled.clear(); this.#waiters.clear(); this.#queueingEntry = 0; this.#draining = false; this.#drainAgain = false; this.#retryAttempt = 0; this.#rosterGaps = 0;
@@ -795,8 +801,10 @@ export class MeshService {
       for (const a of (await loadAliases(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))).sort((x, y) => x.at - y.at)) { this.#boundFile.set(a.chat, a.dest); }   // (the newest takeover's file wins)
       for (const [chat, file] of this.#boundFile) this.#boundChat.set(file, chat);
       this.#unregAliases?.(); this.#unregAliases = registerChatAliases({
-        chatOfConversation: (id) => { for (const [chat, file] of this.#boundFile) if (path.basename(file, '.jsonl') === id && chat !== `claude-code:${id}`) return chat; return null; },
-        conversationOf: (chat) => { const f = this.#boundFile.get(chat); return f ? path.basename(f, '.jsonl') : null; },
+        // WHY only while the control log says the chat runs HERE (review): a placed-beside file of a chat that now runs on another device must not pass for that chat on this one, or its rows, pins and renames would be
+        // sent to the watchers of the real chat as a second, different transcript. The newest placement wins when two chats ever name one file (a Map keeps one file per chat; ties are broken by chat id, so the answer never depends on order).
+        chatOfConversation: (id) => { const hits: string[] = []; for (const [chat, file] of this.#boundFile) if (this.runsHere(chat) && path.basename(file, '.jsonl') === id && chat !== `claude-code:${id}`) hits.push(chat); return hits.sort()[0] ?? null; },
+        conversationOf: (chat) => { const f = this.#boundFile.get(chat); return f && this.runsHere(chat) ? path.basename(f, '.jsonl') : null; },
       });
       this.#continued = await loadContinued(this.o.chatFs ?? realFs, path.join(this.dir, 'new-chat'));
     }
@@ -836,10 +844,13 @@ export class MeshService {
     // that was closed, so a chat started again since (a resume, a move, "Continue here"), or a close that arrives late, can never end a newer session. It is checked on every change and on start, so a device that was off
     // applies it when it is back, with the same rule. Nothing to remember between looks: a mark that matches nothing running does nothing.
     const opens = Object.entries(dec.control.flags).filter(([n, on]) => on && n.startsWith(CLOSED_PREFIX)).map(([n]) => n.slice(CLOSED_PREFIX.length));
-    if (opens.length > 0) {
-      this.o.log('close-mark-seen', { chat: chat.slice(-8), opens: opens.length });
-      await meshHost()?.closeChat?.(chat, opens);
-      meshWatcher()?.closeChat?.(chat, opens);
+    // WHY once per mark (live review: every control change logged and acted again): a mark already handled in this run is skipped; a restart handles it once more, which is the rule above
+    const fresh = opens.filter((o) => !this.#marksHandled.has(`${chat}|${o}`));
+    if (fresh.length > 0) {
+      for (const o of fresh) this.#marksHandled.add(`${chat}|${o}`);
+      this.o.log('close-mark-seen', { chat: chat.slice(-8), opens: fresh.length });
+      await meshHost()?.closeChat?.(chat, fresh);
+      meshWatcher()?.closeChat?.(chat, fresh);
     }
   }
   /** The person CLOSED this chat here (the chat's own close button, or the tab of a chat another device runs): `open` is the open they closed. Every device then ends that open. A deliberate close only; quitting, sleeping, a crash or a move never call this. */
@@ -958,6 +969,9 @@ export class MeshService {
     this.#hostEntries.set(chat, mine);
     // this device stopped being the chat's host: the devices watching it are told ("not hosted") and drop it
     if (host && host !== toHex(this.id.deviceId)) this.bg('forget a hand-over the log now shows', this.#handOver?.forgetHanded(chat) ?? Promise.resolve());
+    // WHY forgotten when the chat leaves (review): a native chat keeps its session id across moves, so the NEXT time it comes back the one-tab check must run again
+    if (mine) this.#leaving.delete(chat); else if (before) this.#leaving.add(chat);
+    if (before && !mine) for (const k of [...this.#adopted]) if (k.endsWith(`|${chat}`)) this.#adopted.delete(k);
     if (before && !mine) { const v = this.#feed?.versionOf(chat); if (v) { this.#watching?.router.chatMoved(v); this.#metaRev.delete(v); /* WHY: the counter only means something while this device runs the chat; a moved chat's would stay for ever */ } if (host) this.bg('end the session of a chat that moved to another device', this.#handOver?.learned(chat, host) ?? Promise.resolve()); }
   }
   private async loadSettings(): Promise<void> {
@@ -1090,7 +1104,7 @@ export class MeshService {
       if (seq === null) return;
       const chat = meshHost()?.chatIdForSession(sessionId); if (!chat) return;
       // WHY (live bug: the chat showed twice after it came back here): a session of this chat now runs HERE, so a watch tab this device still has of it (from when the chat ran elsewhere) is closed, once per session
-      if (!this.#adopted.has(sessionId)) { this.#adopted.add(sessionId); meshWatcher()?.closeWatchesOf?.(chat); }
+      if (!this.#adopted.has(`${sessionId}|${chat}`)) { this.#adopted.add(`${sessionId}|${chat}`); meshWatcher()?.closeWatchesOf?.(chat, sessionId); }
       this.noteProvider(chat);
       for (const v of this.watchVersionsOf(chat)) this.#watching?.router.publish(v, seq, push);
     });
@@ -1180,7 +1194,7 @@ export class MeshService {
       initiated: (chat) => this.#initiated.has(chat), setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms),
       hostIsHere: async (chat) => { const d = await this.hostChange.decision(chat); return d.versions[d.main]?.host === toHex(this.id.deviceId); },
       // WHY the record goes when the chat moves away: it describes a chat THIS device runs; a leftover would hand a stale provider to a later move back
-      moved: async (chat) => { this.#providerNoted.delete(chat); await this.#providers.clear(chat); await this.#modelChoices.clear(chat); }, log: (e, f) => this.o.log(e, f ?? {}),
+      moved: async (chat) => { this.#leaving.delete(chat); this.#providerNoted.delete(chat); await this.#providers.clear(chat); await this.#modelChoices.clear(chat); }, log: (e, f) => this.o.log(e, f ?? {}),
       // the window that showed the chat now watches it on its new device: the same open-to-watch path the menu uses
       openWatch: async (chat, windowId) => {
         for (let i = 0; i < 6; i++) {
@@ -1217,7 +1231,7 @@ export class MeshService {
       stillMine: async (c) => { if (this.#handOver?.handedTo(c)) return false; try { const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
       // WHY the fresh id when the transcript was placed BESIDE an older file: that is the file the app resumes (become-host.ts `beside`)
       log: (e, f) => this.o.log(e, f ?? {}),
-      afterStart: (c) => { meshWatcher()?.closeWatchesOf?.(c); },   // WHY: the chat now runs here; a watch tab of it from when it ran elsewhere would show it twice
+      afterStart: (c) => { meshWatcher()?.closeWatchesOf?.(c, meshHost()?.sessionIdForChat(c) ?? undefined); },   // WHY: the chat now runs here; a watch tab of it from when it ran elsewhere would show it twice
       sessionIdOf: (c) => { const st = this.hostStatus(c); return st && 'beside' in st && st.beside ? st.beside.sessionId : c.slice(c.indexOf(':') + 1); },
     }, chat);
   }

@@ -179,6 +179,8 @@ const PEER_CHANNELS: Readonly<Record<string, (payload: unknown) => PeerVerdict>>
   'prompt:answer': (p) => verdictOf(promptAnswer(p)),
   // ---- model, mode, commands, specialists (Destin, watching deck W-13, 2026-12-07: full parity). Each rebuilt from a closed list; the running device re-checks the choice against ITS OWN lists.
   'models:available': emptyCall,
+  // the person closed the chat's tab on a watching device and that tab does not know which open it shows: the running device closes its CURRENT open of the chat (host-port.ts), the same teardown a close mark ends in
+  'mesh:close-chat': emptyCall,
   // read-only: the chat's tags, pin, complete and note as the RUNNING device holds them (a watcher has no record of its own to read)
   'session:get-meta': emptyCall,
   'native:switch-model': (p) => {
@@ -243,7 +245,9 @@ export const PUT_LIMITS = { maxBytes: 25 * 1024 * 1024, chunkBytes: 192 * 1024, 
   maxHeldBytes: 75 * 1024 * 1024 } as const;
 
 /** The channels a peer may CALL (the keys of the list above), and the one a host answers when a watcher opens a chat. The channel table marks exactly these `peerAllowed` (tests/mesh/peer-channels-parity.test.ts). */
-export const PEER_CALL_CHANNELS: readonly string[] = Object.keys(PEER_CHANNELS);
+// WHY the host-only names are left out: they are answered by the host port itself (host-port.ts), not by a channel of the app's table, so the table has no entry to mark
+const HOST_ONLY_CHANNELS: readonly string[] = ['mesh:close-chat'];
+export const PEER_CALL_CHANNELS: readonly string[] = Object.keys(PEER_CHANNELS).filter((c) => !HOST_ONLY_CHANNELS.includes(c));
 export const PEER_OPEN_CHANNEL = 'session:open';
 
 /** Channels that are raw terminal input or reshape the host: named so a refusal says "never" and a test pins them. */

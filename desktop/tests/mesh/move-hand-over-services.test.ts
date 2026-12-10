@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { cc } from '../../src/main/mesh/store/fixtures';
 import { AudienceFills } from '../../src/main/audience-fill';
 import { RemoteChats, bindRemoteChats } from '../../src/main/mesh-remote-chats';
-import { bindMeshHost, bindMeshWatcher } from '../../src/main/mesh/watch/app-bridge';
+import { bindMeshHost, bindMeshWatcher, meshHost } from '../../src/main/mesh/watch/app-bridge';
 import { createPublish } from '../../src/main/publish';
 import { SessionRecords } from '../../src/main/session-record';
 import { openSession } from '../../src/main/session-open';
@@ -133,8 +133,9 @@ describe('after B pulls the chat by resuming the same conversation under a new s
     (B.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [A.svc.status().deviceId];
     const rcB = new RemoteChats({ fills: new AudienceFills(), toWindow: () => undefined, isLocalSession: () => false, defaultWindowId: () => 7, chatOfVersion: (v) => B.svc.chatOfVersion(v) });
     bindRemoteChats(rcB);
+    const closeCalls: string[] = [];
     const bProxies: Array<{ state: string; subscribe(l: { onPush?(x: { type: string; payload: unknown }): void }): () => void }> = []; const bGot: Array<{ type: string; payload: unknown }> = [];
-    bindMeshWatcher({ show: async (p, o) => { bProxies.push(p as never); (p as never as typeof bProxies[0]).subscribe({ onPush: (x) => bGot.push(x) }); const r = await rcB.show(p, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => rcB.close(id), closeChat: (c, i) => rcB.closeChat(c, i), closeWatchesOf: (c) => rc.closeWatchesOf(c) /* A's window: the chat runs on A again */ });
+    bindMeshWatcher({ show: async (p, o) => { bProxies.push(p as never); (p as never as typeof bProxies[0]).subscribe({ onPush: (x) => bGot.push(x) }); const r = await rcB.show(p, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => rcB.close(id), closeChat: (c, i) => rcB.closeChat(c, i), closeWatchesOf: (c, focus) => { if (c === CHAT) closeCalls.push(focus ?? ''); rc.closeWatchesOf(c, focus); } /* A's window: the chat runs on A again */ });
     expect(rc.owns('bsess')).toBe(true);   // A's old tab: a watch of B's session
     const uiB = new MeshDevicesUi(B.svc); setActiveMeshUi(uiB);
     const moved = await B.svc.moveChatTo(A.svc.status().deviceId, CHAT);
@@ -152,5 +153,32 @@ describe('after B pulls the chat by resuming the same conversation under a new s
     await W.until(() => bGot.length >= 2, 'A\'s new rows reach B\'s tab', 10_000);
     // one chat, one tab: A's old watch tab of it is gone now that the chat runs on A
     expect(rc.owns('bsess')).toBe(false);
+    expect(closeCalls).toContain('asess2');   // (the swap names the local session, so the window keeps the same chat selected)
+
+    // LEAVES AND RETURNS A SECOND TIME with the SAME app session id (a native chat keeps its id across moves; here the stand-in reuses 'asess2'): the one-tab check must run again
+    const before = closeCalls.length;
+    setActiveMeshUi(new MeshDevicesUi(A.svc));
+    leaving = 'asess2';
+    const out = await A.svc.moveChatTo(B.svc.status().deviceId, CHAT);
+    expect(out.ok).toBe(true);
+    records.open('bsess2'); pairs.set('bsess2', SESSION);
+    await W.until(() => !pairs.has('asess2'), 'A ended its session again', 30_000);
+    setActiveMeshUi(uiB); leaving = 'bsess2';
+    const back = await B.svc.moveChatTo(A.svc.status().deviceId, CHAT);
+    expect(back.ok).toBe(true);
+    await W.until(() => !!A.svc.placedSessionOf(CHAT), 'A has the chat placed again', 30_000);
+    pairs.delete('bsess2'); pairs.set('asess2', A.svc.placedSessionOf(CHAT) as string);
+    for (let i = 1; i <= 2; i++) publish('asess2', 'transcript:event', { type: 'assistant-text', seq: 10 + i, text: `again ${i}` });
+    await W.until(() => closeCalls.slice(before).includes('asess2'), 'the one-tab check ran again on the second return, naming the session', 20_000);
+
+    // THE CHAT LEAVES ONCE MORE and the person resumes the placed-beside conversation by hand on A: it must NOT pass for the chat that now runs on B (its rows would reach B's watchers as a second transcript)
+    const placed2 = A.svc.placedSessionOf(CHAT) as string;
+    expect(meshHost()!.chatIdForSession('asess2')).toBe(CHAT);   // while it runs here the alias holds
+    setActiveMeshUi(new MeshDevicesUi(A.svc)); leaving = 'asess2';
+    expect((await A.svc.moveChatTo(B.svc.status().deviceId, CHAT)).ok).toBe(true);
+    await W.until(() => !pairs.has('asess2'), 'A ended its session', 30_000);
+    await W.elapse(5_000);
+    pairs.set('by-hand', placed2);
+    expect(meshHost()!.chatIdForSession('by-hand')).toBe(`claude-code:${placed2}`);
   }, 360_000);
 });

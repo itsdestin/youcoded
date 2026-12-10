@@ -112,9 +112,12 @@ function applyRemap(s: WelcomeBackState, desktopId: string, conversationId: stri
 function applyUntrack(s: WelcomeBackState, desktopId: string): void {
   delete s.open[desktopId];
 }
-function applyForgetInstance(s: WelcomeBackState, instance: string): void {
+function applyForgetInstance(s: WelcomeBackState, instance: string): boolean {
+  const offerBefore = s.offer.length;
   s.offer = s.offer.filter((entry) => entry.instance !== instance);
-  for (const [id, entry] of Object.entries(s.open)) if (entry.instance === instance) delete s.open[id];
+  let changed = s.offer.length !== offerBefore;
+  for (const [id, entry] of Object.entries(s.open)) if (entry.instance === instance) { delete s.open[id]; changed = true; }
+  return changed;
 }
 function applyForget(s: WelcomeBackState, ids: string[]): void {
   if (!ids.length) return;
@@ -288,8 +291,8 @@ export function createWelcomeBackStore(filePath: string, fs: WelcomeBackFs): Wel
     forgetInstance(instance): void {
       if (!instance) return;
       if (!loaded) { pendingOps.push((s) => applyForgetInstance(s, instance)); return; }
-      applyForgetInstance(state, instance);
-      void enqueueWrite();
+      // WHY only on a change: a close mark is looked at on every control change; the file is rewritten only when this open was really in it
+      if (applyForgetInstance(state, instance)) void enqueueWrite();
     },
 
     forget(ids): void {

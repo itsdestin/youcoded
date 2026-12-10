@@ -64,14 +64,21 @@ export interface FollowMoveDeps {
   destroyOld: () => void;
   shown: () => boolean;
   tries?: number; gapMs?: number;
+  /** True once the person closed the move's popup/pill or started a newer move of this chat: the retries stop and nothing more is opened or closed. */
+  cancelled?: () => boolean;
   onMoveFailed: (failure: MeshFailure) => void;
   onOpenFailed: (chatId: string, popupStillShown: boolean) => void;
   onDone: () => void;
 }
 // WHY not exported: only followMove below uses it; knip counts a dormant export as dead code.
+// One live follow per tab: a newer move of the same tab (or the person cancelling the wait) makes an older follow's token stale.
+const followTokens = new Map<string, number>();
+function cancelFollow(key: string): void { followTokens.set(key, (followTokens.get(key) ?? 0) + 1); }
+function newFollow(key: string): () => boolean { cancelFollow(key); const mine = followTokens.get(key); return () => followTokens.get(key) !== mine; }
 const NOT_YET = new Set(['runs-here', 'no-such-chat', 'host-offline', 'not-hosted', 'gone', 'closed']);
-async function openAfterMove(d: Pick<FollowMoveDeps, 'openChat' | 'tries' | 'gapMs'>, chatId: string): Promise<boolean> {
+async function openAfterMove(d: Pick<FollowMoveDeps, 'openChat' | 'tries' | 'gapMs' | 'cancelled'>, chatId: string): Promise<boolean | 'cancelled'> {
   for (let i = 0; i < (d.tries ?? OPEN_TRIES); i++) {
+    if (d.cancelled?.()) return 'cancelled';   // WHY checked before every try (review): up to 18 s of retries must not open a tab the person no longer wants
     let r: { ok: true } | { ok: false; reason: string };
     try { r = await d.openChat(chatId); } catch { return false; }
     if (r.ok) return true;
@@ -80,7 +87,7 @@ async function openAfterMove(d: Pick<FollowMoveDeps, 'openChat' | 'tries' | 'gap
     if (!NOT_YET.has(r.reason)) return false;
     await new Promise((res) => setTimeout(res, d.gapMs ?? OPEN_GAP_MS));
   }
-  return false;
+  return d.cancelled?.() ? 'cancelled' : false;
 }
 export async function followMove(d: FollowMoveDeps, moved?: { chatId: string }): Promise<void> {
   let chatId = moved?.chatId;
@@ -91,7 +98,9 @@ export async function followMove(d: FollowMoveDeps, moved?: { chatId: string }):
     if (!r.ok) { d.onMoveFailed(r.failure); return; }
     chatId = r.chatId;
   }
-  if (!(await openAfterMove(d, chatId))) { d.onOpenFailed(chatId, d.shown()); return; }
+  const opened = await openAfterMove(d, chatId);
+  if (opened === 'cancelled') return;
+  if (!opened) { d.onOpenFailed(chatId, d.shown()); return; }
   // WHY the old copy is closed only after the new one is open: a failed open leaves the person's only view of the chat in place.
   d.destroyOld();
   if (d.shown()) d.onDone();
@@ -197,7 +206,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     setStep({ kind: 'busy' });
     let wait = false;
     const d = deps(model);
-    await followMove({ ...d, onMoveFailed: (f) => { if (isWait(f)) wait = true; else d.onMoveFailed(f); } });
+    await followMove({ ...d, cancelled: newFollow(sessionId), onMoveFailed: (f) => { if (isWait(f)) wait = true; else d.onMoveFailed(f); } });
     if (wait && alive.current) setStep(lastAsk.current);
     return wait ? 'retry' : 'finished';
   }, [deps]);
@@ -217,7 +226,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   const retry = (): void => {
     if (step.kind !== 'failed') return;
     // WHY an open that failed is retried alone: the other device already took the chat over, so asking it to move again would be wrong.
-    if (step.again === 'open' && step.chatId) { setStep({ kind: 'busy' }); void followMove(deps(), { chatId: step.chatId }); return; }
+    if (step.again === 'open' && step.chatId) { setStep({ kind: 'busy' }); void followMove({ ...deps(), cancelled: newFollow(sessionId) }, { chatId: step.chatId }); return; }
     confirm();
   };
 
@@ -232,7 +241,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
       <OneJobCard actions={pending && step.kind !== 'busy' ? (<>
         {/* WHY OK and Cancel (the words the popup already has): OK leaves the move waiting, Cancel drops it; the person reaches this again from the same device menu */}
         <Button variant="primary" onClick={onClose}>{M.ok}</Button>
-        <Button variant="secondary" onClick={() => { cancelPending(sessionId); onClose(); }}>{M.cancel}</Button>
+        <Button variant="secondary" onClick={() => { cancelPending(sessionId); cancelFollow(sessionId); onClose(); }}>{M.cancel}</Button>
       </>) : refuses && !pickModel ? (
         <Button variant="primary" onClick={onClose}>{M.ok}</Button>
       ) : (<>

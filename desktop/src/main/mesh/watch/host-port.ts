@@ -93,6 +93,14 @@ export function makeHostPort(d: HostPortDeps): HostSessionPort {
     async call(peer, version, channel, payload) {
       const s = sessionOf(version);
       if (!s) throw new Error('not-hosted');
+      // WHY (review): a watcher that does not know which OPEN it shows (a stale token) must still be able to close the chat. The running device closes ITS current open of this chat itself, with the app's own teardown; nothing from the peer is trusted but the request.
+      if (channel === 'mesh:close-chat') {
+        const chat = d.chatOfVersion(version); const open = s.app.instanceOf?.(s.sessionId) ?? null;
+        if (!chat || !open || !s.app.closeChat) throw Object.assign(new Error('not-for-peers'), { refusal: 'not-for-peers' });
+        d.log?.(`close asked by a watching device: ending open ${open.slice(0, 8)}`);
+        await s.app.closeChat(chat, [open]);
+        return { ok: true };
+      }
       // the watcher names the CHAT (by version); the app's own handlers want the app's session id, put in here and never taken from the peer
       if (channel === 'session:claude-control') {
         const req = payload as { kind?: string; command?: string; args?: string };

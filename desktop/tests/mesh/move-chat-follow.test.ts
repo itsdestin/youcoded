@@ -43,6 +43,14 @@ describe('following a move', () => {
     expect(d.destroyOld).toHaveBeenCalledTimes(1);
     expect(d.onOpenFailed).not.toHaveBeenCalled();
   });
+  it('stops asking, and opens and closes nothing, once the move was cancelled (popup dropped or a newer move started)', async () => {
+    let stop = false;
+    const d = deps({ cancelled: () => stop, openChat: vi.fn(async () => { stop = true; return { ok: false as const, reason: 'host-offline' }; }) });
+    await followMove(d);
+    expect(d.openChat).toHaveBeenCalledTimes(1);
+    expect(d.destroyOld).not.toHaveBeenCalled();
+    expect(d.onOpenFailed).not.toHaveBeenCalled();
+  });
   it('keeps the old copy and says so when the chat will not open, with or without the popup', async () => {
     const gone = deps({ openChat: vi.fn(async () => ({ ok: false as const, reason: 'device-offline' })) });
     await followMove(gone);
