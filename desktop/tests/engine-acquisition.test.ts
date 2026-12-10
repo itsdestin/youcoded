@@ -211,8 +211,15 @@ describe('EngineAcquisition', () => {
     fs.writeFileSync(path.join(engineRoot, `${asset.assetName}.download`), full.subarray(0, 10));
     const fetchImpl = fetchServing(archivePath);
     const acq = new EngineAcquisition(engineRoot, fetchImpl);
-    const installed = await acq.install(asset, () => {});
+    const events: EngineInstallProgress[] = [];
+    const installed = await acq.install(asset, (p) => events.push(p));
     expect(fs.existsSync(installed.binaryPath)).toBe(true);
+    // WHY: pins the resumed-bytes arithmetic through the shared downloader — the
+    // bar must finish at exactly the full size and never overshoot by
+    // double-counting the 10 bytes already on disk.
+    const downloads = events.filter((e) => e.kind === 'download') as Array<{ receivedBytes: number; totalBytes: number | null }>;
+    expect(downloads.every((d) => d.receivedBytes <= full.length)).toBe(true);
+    expect(downloads[downloads.length - 1]).toMatchObject({ receivedBytes: full.length, totalBytes: full.length });
   });
 
   it('never leaves a half-unpacked dir marked usable when the archive lacks the binary', async () => {
