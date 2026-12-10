@@ -51,5 +51,7 @@ p.on('pageerror', (e) => console.log('[pageerror]', String(e).slice(0, 300)));
 p.on('crash', () => { console.log('PAGE CRASHED'); done(); });
 await p.goto(`http://127.0.0.1:${port}/box.html?relay=${port}&token=${TOKEN}&${query}`);
 await Promise.race([fin, new Promise((r) => setTimeout(r, 1200000))]);
+// RUNS=2 loads the page a second time in the same browser: what a second start of the app finds on the box's disk.
+for (let i = 1; i < Number(process.env.RUNS || 1); i++) { console.log('--- again'); const again = new Promise((r) => (done = r)); await p.reload(); await Promise.race([again, new Promise((r) => setTimeout(r, 1200000))]); }
 console.log(`relay carried ${conns} connections, ${Math.round(bytes / 1048576)} MB in, paused ${stalls} times`);
 await b.close(); process.exit(0);

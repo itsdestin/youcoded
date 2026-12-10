@@ -47,7 +47,13 @@ connections closed with an error during the second start: not looked into yet.
 Freezing a box with Claude Code installed (under Node, `t3`): 0.3 s to save, 0.5 s to reopen, 349 MB saved (mostly
 those in-memory files).
 
+## A lasting disk (2026-12-10, Chromium, `disk=1`)
+
+With the box's disk kept in the page's private storage (OPFS), a second start finds Claude Code already installed
+(0.2 s instead of a download), and its 300 MB no longer sits in the box's memory (2 MB "shared" against 305).
+Opening the disk takes under 0.2 s.
+
 ## Not measured yet
 
 A signed-in Claude Code answering (needs Destin's go-ahead), working sessions side by side, saving and reopening a
-running box, the box's disk in OPFS, sharing the phone's Documents folder, a lasting disk on the phone.
+running box, the box's disk in OPFS, sharing the phone's Documents folder, the lasting disk on the phone.

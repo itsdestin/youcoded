@@ -8,7 +8,7 @@
 //
 // The box's internet: a page cannot open a plain internet connection, so each one is handed to the app over a
 // WebSocket to the phone itself (YouCoded/LabRelay.swift has the wire format). Names are looked up by the app too.
-import { createKernel, checkSupport } from './uk/web.mjs';
+import { createKernel, checkSupport, loadKernelModule, bundledBoot, openDataDisk } from './uk/web.mjs';
 
 const say = (o) => self.postMessage(o);
 const q = new URLSearchParams(self.location.search);
@@ -62,7 +62,18 @@ const relay = {
 try {
   const support = await checkSupport();
   say({ support: support.ok, problems: support.problems, isolated: self.crossOriginIsolated === true });
-  const vm = await createKernel({ distro: new URL('distro/alpine', self.location.href).href, net: relay, memoryMiB: Number(q.get('mem') || 1280) });
+  // WHY a disk (`disk=1`): without one, everything the box installs lives in its memory and is gone when the page
+  // closes, so Claude Code (300 MB) would be downloaded at every start and count against the page's memory. The
+  // disk is kept in the page's private storage on the phone (OPFS), which only a background thread may use.
+  const kernel = await loadKernelModule(new URL('uk/unkernel.wasm', self.location.href));
+  const disks = [];
+  if (q.get('disk')) {
+    const t = performance.now();
+    const disk = await openDataDisk({ template: bundledBoot(kernel).datadisk, backend: 'opfs', size: Number(q.get("diskMB") || 4096) * 1048576 });
+    disks.push(disk);
+    say({ diskOpenedS: secs(t), persistent: disk.persistent === true, notice: disk.notice });
+  }
+  const vm = await createKernel({ kernel, distro: new URL('distro/alpine', self.location.href).href, net: relay, disks, memoryMiB: Number(q.get('mem') || 1280) });
   say({ kernelCreatedS: secs(t0) });
   const run = async (label, cmd) => {
     const t = performance.now();
@@ -81,5 +92,6 @@ try {
   await run('claude -p hi', 'claude -p hi < /dev/null');
   await run('claude -p hi again', 'claude -p hi < /dev/null');
   await run('memory at end', memory);
+  await run('disk', 'df -h / /data 2>&1 | tail -n 2; sync');
 } catch (e) { say({ threw: String(e && e.stack || e).slice(0, 600) }); }
 say({ totalS: secs(t0), done: true });
