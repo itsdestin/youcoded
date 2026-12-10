@@ -1,5 +1,7 @@
 // Watching a chat hosted on another device (design 5.5, 2.1, walk-through "watcher drives a reply"), over real Links and the in-memory relay.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+// WHY a longer test budget: these tests pair and fill over real timers; on a starved machine (load average 400, 2026-12-09) the default 30 s ran out although each passes alone in seconds. A wall-clock budget, not a hang.
+vi.setConfig({ testTimeout: 120_000 });
 import { enc, GROUP_WATCH, K, WATCH_PROTO, parseBody, type ProxyState } from '../../src/main/mesh/watch';
 import { settle, watchWorld } from './watch-world';
 

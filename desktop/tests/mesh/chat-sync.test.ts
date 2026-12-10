@@ -119,7 +119,8 @@ describe('chats copy between two real services', () => {
     // and a new line written right after is readable within 2 s again
     appendTo(file, exchange(n++)); await A.svc.chatFeedPoke();
     await W.until(async () => (await copyOnB(B))?.bytes.length === fs.readFileSync(file).length, 'B holds a fresh exchange', 2_000);
-  }, 600_000);
+    // WHY 1_200_000 (was 600_000): the virtual day costs ~105 s of real CPU, so 600 s is ~6x headroom on a quiet machine, but on a starved one (load average 400, measured 2026-12-09) it got under a quarter of a CPU and timed out. The same test passes alone; this is a wall-clock budget, not a hang.
+  }, 1_200_000);
 
   // WHY (the 03:06 full-suite failure: B logged StoreError on its control and chat frames and then did not catch up): a frame whose handler hits a store error
   // is retried a few times and then GIVEN UP (acknowledged, so the relay will not offer it again). That is only safe if the replicator later asks again. This

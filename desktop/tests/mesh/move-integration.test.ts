@@ -6,6 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+// WHY a longer test budget: these tests pair and fill over real timers; on a starved machine (load average 400, 2026-12-09) the default 30 s ran out although each passes alone in seconds. A wall-clock budget, not a hang.
+vi.setConfig({ testTimeout: 120_000 });
 import { AudienceFills } from '../../src/main/audience-fill';
 import { RemoteChats, bindRemoteChats } from '../../src/main/mesh-remote-chats';
 import { bindMeshHost } from '../../src/main/mesh/watch/app-bridge';

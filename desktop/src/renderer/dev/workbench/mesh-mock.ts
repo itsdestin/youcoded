@@ -77,8 +77,10 @@ const ADDER: Record<string, string> = { phone: 'desktop', home: 'desktop', lapto
 export function createMeshMock(variant: string | null): MeshBridge {
   // WHY (Destin: the phone pictures read "This computer"): the app says "This phone" only when it runs as the Android app, so the phone samples run as it (`?phone=1`, and every `watch-phone`).
   // Set before anything draws; the phone samples are separate page loads, so it never leaks into a computer sample.
-  if (variant === 'watch-phone' || new URLSearchParams(location.search).get('phone') === '1') (window as { __PLATFORM__?: string }).__PLATFORM__ = 'android';
-  const watchParam = variant === 'watch' || variant === 'watch-phone' ? new URLSearchParams(location.search).get('watch') : null;
+  // WHY guarded: the mock is also built by node tests that have no page (no `location`); with no page there are no switches
+  const search = typeof location === 'undefined' ? '' : location.search;
+  if (variant === 'watch-phone' || new URLSearchParams(search).get('phone') === '1') (window as { __PLATFORM__?: string }).__PLATFORM__ = 'android';
+  const watchParam = variant === 'watch' || variant === 'watch-phone' ? new URLSearchParams(search).get('watch') : null;
   if (watchParam) seedWatch(variant === 'watch-phone', watchParam);
   const flow = !!variant && variant.startsWith('flow');
   let s = meshVariant(flow ? 'list' : variant);
