@@ -87,7 +87,7 @@ function PluginBadge({ name, onClick }: PluginBadgeProps) {
 // Fallback tag used when a skill has no marketplace plugin parent (self-
 // authored skills, or bare skills outside any plugin).
 function SourceTag({ skill }: { skill: SkillEntry }) {
-  // WHY pluginName, not source: the 'youcoded-core' source value was retired;
+  // WHY pluginName, not source: the legacy toolkit source value was retired;
   // same shared rule as the scanner's bare-id rule so badge and id agree.
   const label = isFirstPartyPluginName(skill.pluginName)
     ? 'YC'

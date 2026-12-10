@@ -108,8 +108,8 @@ export function scanSkills(): SkillEntry[] {
             const skillId = isFirstPartyPluginName(pluginEntry.name)
               ? e.name
               : `${pluginEntry.name}:${e.name}`;
-            // WHY always 'plugin': the old 'youcoded-core' label belonged to the
-            // archived toolkit; the "YC" badge now keys on pluginName instead.
+            // WHY always 'plugin': the old legacy-toolkit label belonged to the
+            // archived core plugin; the "YC" badge now keys on pluginName instead.
             const source = 'plugin';
             const skillDir = path.join(skillsDir, e.name);
             // WHY: this loop used to pass '' for fallbackDesc, so every plugin
