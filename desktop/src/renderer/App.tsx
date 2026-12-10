@@ -172,7 +172,8 @@ import { BuddyBarApp } from './components/buddy/BuddyBarApp';
 
 // ESC-passthrough: provider owns capture-phase ESC routing for overlays.
 // Mounted at app root so every overlay component is a descendant.
-import { EscCloseProvider, useEscStackEmpty, useDismissTop, useEscClose } from './hooks/use-esc-close';
+import { EscCloseProvider, useEscStackEmpty, useEscStackDepth, useDismissTop, useEscClose } from './hooks/use-esc-close';
+import { useBrowserBackDismiss } from './hooks/use-browser-back';
 // Pure guard for the chat-focused ESC -> PTY forwarding listener below.
 import { shouldForwardEscToPty } from './state/should-forward-esc-to-pty';
 import { NARROW_VIEWPORT_QUERY } from './hooks/use-narrow-viewport';
@@ -1225,6 +1226,9 @@ function AppInner() {
     const unsubscribe = window.claude.system?.onBack?.(handler);
     return unsubscribe;
   }, []);
+  // A phone's web browser on remote access: its own Back (the edge swipe) closes the top screen, menu or popup, as the
+  // phone app's Back does, instead of leaving YouCoded (hooks/use-browser-back.ts).
+  useBrowserBackDismiss(usePhoneLayout() && getPlatform() === 'browser', useEscStackDepth(), dismissTop);
 
   // The host pushes a native session's permission mode whenever it is seeded
   // or changed — from this window, another window or a phone. ALWAYS applied

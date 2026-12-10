@@ -30,6 +30,17 @@ export function usePhoneMenuLeaving(open: boolean, phone: boolean): boolean {
   }, [leaving]);
   return leaving;
 }
+/** True while the menu showing now was opened by a tab switch (phone-tabs.ts), so it appears in place without sliding.
+ *  Read at the moment it opens (state adjusted during render, as usePhoneMenuLeaving), so the first frame is right. */
+export function usePhoneMenuOpenedByTab(open: boolean): boolean {
+  const [prevOpen, setPrevOpen] = useState(open);
+  const [byTab, setByTab] = useState(false);
+  if (prevOpen !== open) {
+    setPrevOpen(open);
+    if (open) setByTab(isPhoneTabSwitch());
+  }
+  return byTab;
+}
 /** Swipe the phone menu closed: it follows a finger dragged left, and a release past a third of the screen (or a
  *  flick) finishes the slide out from where the finger left it; anything less springs back.
  *  WHY (Destin, 2026-12-09: "i should be able to slide the session menu closed, kinda in reverse to the slide open
@@ -110,7 +121,7 @@ import { STATUS_LABEL, type SessionStatusColor } from '../StatusDot';
  *  panel keeps its literal class list, which tests/float-chrome-pops.test.ts and the float chrome's
  *  `.session-menu` styling read. WHY --kb-offset: it follows ANY on-screen keyboard (the menu's own
  *  search box included), so the panel's bottom stays above it (hooks/useVisualViewport.ts). */
-export function phoneMenuStyle(leaving = false, covered = false): React.CSSProperties {
+export function phoneMenuStyle(leaving = false, covered = false, instant = false): React.CSSProperties {
   const avail = 'calc(100vh - var(--kb-offset, 0px))';
   return {
     top: 0, left: 0, right: 0, bottom: 'var(--kb-offset, 0px)', width: 'auto',
@@ -118,9 +129,12 @@ export function phoneMenuStyle(leaving = false, covered = false): React.CSSPrope
     '--session-menu-available-height': avail,
     // WHY a side slide, not the desktop dropdown's fade (globals.css → "Phone pages"): the menu is the page to the left
     // of every other one. The shadow only shows on its moving right edge; fully open, that edge is off-screen.
+    // `instant`: opened by the tab bar's Sessions tab, which swaps screens in place (phone-tabs.ts). WHY no slide at all,
+    // not one paused for the swap (Destin, 2026-12-10: "clicking the "sessions" button still causes a flicker
+    // close/reopen"): the pause lifted after 350ms and the slide-in then played from the start.
     animation: leaving
       ? 'phone-menu-out var(--phone-page-ms) var(--phone-page-ease) forwards'
-      : 'phone-menu-in var(--phone-page-ms) var(--phone-page-ease) backwards',
+      : instant ? 'none' : 'phone-menu-in var(--phone-page-ms) var(--phone-page-ease) backwards',
     boxShadow: '8px 0 24px rgb(0 0 0 / 0.22)',
     // WHY pan-y: a sideways finger on the menu is the swipe that closes it (usePhoneMenuSwipe), so the browser must not
     // claim it. Vertical scrolling is untouched, and the place tiles' own sideways scroller still scrolls (a scroller's

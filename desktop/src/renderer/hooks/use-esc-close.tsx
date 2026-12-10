@@ -253,6 +253,17 @@ export function useEscStackEmpty(): boolean {
   );
 }
 
+/** How many things Escape/Back can close right now (the browser's Back, use-browser-back.ts, holds one history entry
+ *  while this is above zero and re-holds it after each Back that leaves something still open). */
+export function useEscStackDepth(): number {
+  const store = useContext(EscStoreContext);
+  return useSyncExternalStore(
+    useCallback((l) => (store ? store.subscribe(l) : () => {}), [store]),
+    useCallback(() => (store ? store.ids().length : 0), [store]),
+    useCallback(() => 0, []),
+  );
+}
+
 // Imperative dismissal trigger — invokes the top of the stack's
 // onClose. Used by the Android hardware-back bridge so back press doesn't
 // synthesize a keyboard event. ESC keydown listener and this hook share

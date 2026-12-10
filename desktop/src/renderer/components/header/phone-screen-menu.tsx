@@ -201,51 +201,63 @@ function Tile({ t, onTap }: { t: PlaceTile; onTap: () => void }) {
   );
 }
 
-/** How far (px) a finger must travel up or down before the bar takes it as a drawer swipe, not a tap. */
+/** How far (px) a finger must travel up or down before the bar takes it as a swipe, not a tap. */
 const SWIPE_SLOP = 10;
-/** The room (px) above the drawer for its shadow (pt-10); shut, it hides that much further down (globals.css). */
-const DRAWER_SHADOW_ROOM = 40;
 
-/** The phone's tab bar (ScreenMenuFooter builds the tiles): four tabs, a handle above them, and a drawer with Games and
- *  the pinned pages that a swipe up (or a tap on the handle) raises from behind the bar. It follows the finger and
- *  settles open or shut on release (past half, or a flick); a swipe down, a tap outside, Back or Escape lowers it.
- *  The drawer floats over the screen above the bar, so the screen's own layout never moves. */
+/** The phone's tab bar (ScreenMenuFooter builds the tiles): four tabs with a handle above them, and under them a second
+ *  row, Games and the pinned pages, kept out of sight below the screen's edge. A swipe up (or a tap on the handle) slides
+ *  the whole bar up so the tabs rise and that row comes into view beneath them (Destin, 2026-12-10: "the 4 visible cards
+ *  would slide up and reveal the additional buttons/cards below them"). It follows the finger and settles up or down on
+ *  release (past half, or a flick); a swipe down, a tap outside, Back or Escape lowers it. Only the bar moves (a
+ *  transform), over the screen above it, so the screen's own layout never shifts. */
 export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: PlaceTile[]; moreDot?: string | null }) {
   const [open, setOpen] = useState(false);
   useEscClose(open, () => setOpen(false));
-  const sheet = useRef<HTMLDivElement>(null);
-  const g = useRef<{ id: number; x0: number; y0: number; on: boolean; base: number; h: number; dy: number; vy: number; t: number; raf: number } | null>(null);
+  const lift = useRef<HTMLDivElement>(null);
+  const moreRow = useRef<HTMLDivElement>(null);
+  // How far the bar rises: the hidden row's height. Written to the lifting box as --more-h on resize only (performance
+  // rule 6: one write per resize), so the open position (globals.css .phone-tab-lift) follows two-line names.
+  useEffect(() => {
+    const row = moreRow.current, box = lift.current;
+    if (!row || !box) return;
+    const ro = new ResizeObserver(() => box.style.setProperty('--more-h', `${row.offsetHeight}px`));
+    ro.observe(row);
+    return () => ro.disconnect();
+  }, []);
+  const g = useRef<{ id: number; x0: number; y0: number; on: boolean; base: number; h: number; y: number; vy: number; t: number; raf: number } | null>(null);
   const swallow = useRef(false);
   const openRef = useRef(open);
   openRef.current = open;
-  // A drag writes the drawer's transform straight to it, once per frame (performance rule 6: no React render per move);
-  // on release the class takes over again and its transition finishes the move.
+  // A drag writes the bar's transform straight to it, once per frame (performance rule 6: no React render per move); on
+  // release the class takes over again and its transition finishes the move.
   const onPointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {
-    if (!e.isPrimary || !sheet.current) return;
-    const h = (sheet.current.offsetHeight || 1) + DRAWER_SHADOW_ROOM;
-    g.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, base: openRef.current ? 0 : h, h, dy: 0, vy: 0, t: e.timeStamp, raf: 0 };
+    if (!e.isPrimary || !moreRow.current) return;
+    const h = moreRow.current.offsetHeight || 1;
+    const base = openRef.current ? -h : 0;
+    g.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, base, h, y: base, vy: 0, t: e.timeStamp, raf: 0 };
   }, []);
   const onPointerMove = useCallback((e: React.PointerEvent<HTMLElement>) => {
-    const s = g.current; const el = sheet.current;
+    const s = g.current; const el = lift.current;
     if (!s || !el || e.pointerId !== s.id) return;
     const dy = e.clientY - s.y0;
     if (!s.on) {
       if (Math.abs(dy) < SWIPE_SLOP && Math.abs(e.clientX - s.x0) < SWIPE_SLOP) return;
-      // Mostly sideways is not the drawer's: in the menu that is the swipe that closes it (usePhoneMenuSwipe).
+      // Mostly sideways is not the bar's: in the menu that is the swipe that closes it (usePhoneMenuSwipe).
       if (Math.abs(e.clientX - s.x0) >= Math.abs(dy)) { g.current = null; return; }
       s.on = true; s.y0 = e.clientY;
       try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* benign: throws only when the pointer already ended; the drag still follows the moves it gets */ }
       el.style.transition = 'none';
       el.style.willChange = 'transform';
+      el.classList.add('is-lifting');
     }
-    const next = Math.min(s.h, Math.max(0, s.base + e.clientY - s.y0));
+    const next = Math.max(-s.h, Math.min(0, s.base + e.clientY - s.y0));
     const dt = Math.max(1, e.timeStamp - s.t);
-    s.vy = (next - (s.base + s.dy)) / dt;
-    s.dy = next - s.base; s.t = e.timeStamp;
-    if (!s.raf) s.raf = requestAnimationFrame(() => { s.raf = 0; el.style.transform = `translateY(${s.base + s.dy}px)`; });
+    s.vy = (next - s.y) / dt;
+    s.y = next; s.t = e.timeStamp;
+    if (!s.raf) s.raf = requestAnimationFrame(() => { s.raf = 0; el.style.transform = `translateY(${s.y}px)`; });
   }, []);
   const onPointerEnd = useCallback((e: React.PointerEvent<HTMLElement>) => {
-    const s = g.current; const el = sheet.current;
+    const s = g.current; const el = lift.current;
     if (!s || !el || e.pointerId !== s.id) return;
     g.current = null;
     if (!s.on) return;
@@ -253,9 +265,9 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
     swallow.current = true;
     window.setTimeout(() => { swallow.current = false; }, 0);
     if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; }
-    const at = s.base + s.dy;
-    const shouldOpen = e.type === 'pointerup' && (s.vy < -0.4 || (s.vy <= 0.4 && at < s.h / 2));
+    const shouldOpen = e.type === 'pointerup' && (s.vy < -0.4 || (s.vy <= 0.4 && s.y < -s.h / 2));
     el.style.transition = ''; el.style.transform = ''; el.style.willChange = '';
+    el.classList.remove('is-lifting');
     setOpen(shouldOpen);
   }, []);
   const onClickCapture = useCallback((e: React.MouseEvent) => {
@@ -264,32 +276,30 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
   const drag = { onPointerDown, onPointerMove, onPointerUp: onPointerEnd, onPointerCancel: onPointerEnd, onClickCapture };
   const tap = (t: PlaceTile) => () => { setOpen(false); if (!t.current || t.key.startsWith('page:')) t.onOpen(); };
   return (
-    // order 1: after the menu's list and its floating search (also order 1, earlier in the page). z-20: the drawer
-    // rises over that search block. touch-action none: nothing here scrolls, and a vertical finger is the drawer's.
-    <div className="relative z-20 shrink-0 pt-2 pb-3 flex flex-col" style={{ order: 1, touchAction: 'none' }} {...drag}>
-      {/* D-2 round 5: the tapered line above the tiles, 16px in from either side. */}
-      <div className="tapered-rule" />
-      {/* The app's scrim behind the raised drawer, so what is under it (the menu's New session, a screen) reads as set
-          back; a tap on it lowers the drawer, as outside any popover. Always drawn and faded (opacity only, performance
-          rule 6). The handle and tabs are positioned after it, so they stay bright and pressable. */}
-      <div aria-hidden className="layer-scrim transition-opacity duration-200" style={{ opacity: open ? 1 : 0, pointerEvents: open ? 'auto' : 'none' }} onClick={() => setOpen(false)} />
-      {/* The drawer, clipped at the bar's top edge so it rises from behind the bar. pt-10: room for its shadow. It is the
-          app's pop-up surface (layer-surface), floating 8px in, so it reads the same over the menu's glass and over a
-          screen; 8px margin + 8px padding puts its tiles exactly over the tabs (px-4). */}
-      <div className="absolute inset-x-0 bottom-full overflow-hidden pt-10 pointer-events-none">
-        <div ref={sheet} inert={!open} aria-hidden={!open || undefined} role="group" aria-label="Games and pinned pages"
-          className={`phone-tab-more${open ? ' is-open' : ''} layer-surface pointer-events-auto mx-2 mb-2 p-2 grid grid-cols-4 gap-2`}>
+    // order 1: after the menu's list and its floating search (also order 1, earlier in the page). z-20: the raised bar
+    // goes over that search block. touch-action none: nothing here scrolls, and a vertical finger is the bar's.
+    // phone-tab-bar clips what is below its own bottom edge (the hidden row) but not what rises above its top.
+    <div className="phone-tab-bar relative z-20 shrink-0 pb-3" style={{ order: 1, touchAction: 'none' }} {...drag}>
+      {/* A tap anywhere outside lowers the raised bar, as outside any popover. */}
+      {open && <div aria-hidden className="fixed inset-0" onClick={() => setOpen(false)} />}
+      <div ref={lift} className={`phone-tab-lift${open ? ' is-open' : ''} relative pt-2 flex flex-col`}>
+        {/* D-2 round 5: the tapered line above the tiles, 16px in from either side; it rises with them. */}
+        <div className="tapered-rule" />
+        {/* The handle: the grip, and a button for those who tap. A challenge shows on it while the row is hidden. */}
+        <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label={open ? 'Hide games and pinned pages' : 'Show games and pinned pages'}
+          className="relative self-stretch h-5 flex items-center justify-center">
+          <span className="block w-9 h-1 rounded-full bg-edge" />
+          {moreDot && !open && <span className={`absolute top-1 left-1/2 ml-6 w-2 h-2 rounded-full ${moreDot}`} />}
+        </button>
+        <div role="group" aria-label="Places" className="grid grid-cols-4 gap-2 px-4">
+          {tabs.map((t) => <Tile key={t.key} t={t} onTap={tap(t)} />)}
+        </div>
+        {/* The hidden row, just under the tabs and below the bar's edge until the bar rises. pt-3 matches the bar's own
+            pb-3, so not a sliver of it shows while down, and raised it ends the same 12px above the bottom. */}
+        <div ref={moreRow} inert={!open} aria-hidden={!open || undefined} role="group" aria-label="Games and pinned pages"
+          className="absolute inset-x-0 top-full px-4 pt-3 grid grid-cols-4 gap-2">
           {more.map((t) => <Tile key={t.key} t={t} onTap={tap(t)} />)}
         </div>
-      </div>
-      {/* The handle: the drawer's grip, and a button for those who tap. A challenge shows on it while the drawer is shut. */}
-      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-label={open ? 'Hide games and pinned pages' : 'Show games and pinned pages'}
-        className="relative self-stretch h-5 flex items-center justify-center">
-        <span className="block w-9 h-1 rounded-full bg-edge" />
-        {moreDot && !open && <span className={`absolute top-1 left-1/2 ml-6 w-2 h-2 rounded-full ${moreDot}`} />}
-      </button>
-      <div role="group" aria-label="Places" className="relative grid grid-cols-4 gap-2 px-4">
-        {tabs.map((t) => <Tile key={t.key} t={t} onTap={tap(t)} />)}
       </div>
     </div>
   );
