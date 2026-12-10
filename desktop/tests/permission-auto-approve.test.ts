@@ -182,32 +182,21 @@ describe('shouldAutoApproveDocComment', () => {
   // covered above with no mode argument at all — these cases confirm mode
   // still doesn't matter there either).
   describe('with Claude Code\'s live permission_mode', () => {
-    it('auto-approves a Word/Excel target in acceptEdits mode — matches Edit/Write\'s own auto-accept', () => {
-      expect(shouldAutoApproveDocComment(REPLY_TOOL, { path: 'docs/report.docx' }, 'acceptEdits', SERVER_ID)).toBe(true);
-      expect(shouldAutoApproveDocComment(ADD_TOOL, { path: 'reports/q3.xlsx' }, 'acceptEdits', SERVER_ID)).toBe(true);
-      expect(shouldAutoApproveDocComment(MOVE_TOOL, { path: 'docs/report.DOCX' }, 'acceptEdits', SERVER_ID)).toBe(true);
-    });
-
-    it('auto-approves a Word/Excel target in bypassPermissions mode too (defensive — Claude Code normally never fires this hook under bypass at all)', () => {
-      expect(shouldAutoApproveDocComment(RESOLVE_TOOL, { path: 'docs/report.docx' }, 'bypassPermissions', SERVER_ID)).toBe(true);
-    });
-
-    it('never auto-approves a Word/Excel target in plan mode — no execution happens there', () => {
-      expect(shouldAutoApproveDocComment(REPLY_TOOL, { path: 'docs/report.docx' }, 'plan', SERVER_ID)).toBe(false);
-    });
-
-    it('never auto-approves a Word/Excel target in default mode — that is the ordinary "always ask" mode', () => {
-      expect(shouldAutoApproveDocComment(REPLY_TOOL, { path: 'docs/report.docx' }, 'default', SERVER_ID)).toBe(false);
-    });
-
-    it('never auto-approves a Word/Excel target for dontAsk or auto — neither is a documented unconditional file-edit accept', () => {
-      expect(shouldAutoApproveDocComment(REPLY_TOOL, { path: 'docs/report.docx' }, 'dontAsk', SERVER_ID)).toBe(false);
-      expect(shouldAutoApproveDocComment(REPLY_TOOL, { path: 'docs/report.docx' }, 'auto', SERVER_ID)).toBe(false);
-    });
-
-    it('never auto-approves a Word/Excel target for an unrecognized mode string or a missing field — never guessed', () => {
-      expect(shouldAutoApproveDocComment(REPLY_TOOL, { path: 'docs/report.docx' }, 'some-future-mode', SERVER_ID)).toBe(false);
-      expect(shouldAutoApproveDocComment(REPLY_TOOL, { path: 'docs/report.docx' }, undefined, SERVER_ID)).toBe(false);
+    // [label, tool, path, mode, expected]. Defensive rows: Claude Code normally never fires this hook under bypass at all;
+    // dontAsk/auto are not documented unconditional file-edit accepts; an unknown or missing mode is never guessed.
+    it.each([
+      ['acceptEdits matches Edit/Write\'s own auto-accept (reply, .docx)', REPLY_TOOL, 'docs/report.docx', 'acceptEdits', true],
+      ['acceptEdits (add, .xlsx)', ADD_TOOL, 'reports/q3.xlsx', 'acceptEdits', true],
+      ['acceptEdits (move, upper-case .DOCX)', MOVE_TOOL, 'docs/report.DOCX', 'acceptEdits', true],
+      ['bypassPermissions too', RESOLVE_TOOL, 'docs/report.docx', 'bypassPermissions', true],
+      ['plan mode never (no execution happens there)', REPLY_TOOL, 'docs/report.docx', 'plan', false],
+      ['default mode never (the ordinary "always ask" mode)', REPLY_TOOL, 'docs/report.docx', 'default', false],
+      ['dontAsk never', REPLY_TOOL, 'docs/report.docx', 'dontAsk', false],
+      ['auto never', REPLY_TOOL, 'docs/report.docx', 'auto', false],
+      ['an unrecognized mode string never', REPLY_TOOL, 'docs/report.docx', 'some-future-mode', false],
+      ['a missing mode never', REPLY_TOOL, 'docs/report.docx', undefined, false],
+    ] as const)('Word/Excel target: %s', (_label, tool, path, mode, expected) => {
+      expect(shouldAutoApproveDocComment(tool, { path }, mode, SERVER_ID)).toBe(expected);
     });
 
     it('a plain-text target stays auto-approved regardless of mode, including plan', () => {

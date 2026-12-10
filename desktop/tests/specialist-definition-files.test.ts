@@ -10,23 +10,25 @@ import {
 } from '../src/main/harness/specialists/definition-files';
 import { BUILTIN_SPECIALISTS } from '../src/main/harness/specialists/builtins';
 
+// WHY: most cases need a successful load and then read result.value; a failed load fails the case here with the loader's own error.
+function mustLoad<T extends { ok: boolean }>(r: T): Extract<T, { ok: true }> {
+  expect(r.ok, JSON.stringify(r)).toBe(true);
+  return r as Extract<T, { ok: true }>;
+}
+
 // One `it` per row of spec §3.2 (the Claude Code mapping table) plus the
 // personal-format rules above it — every mapping rule earns its own test so a
 // future edit to the table can't silently drop a row without a red test.
 describe('loadPersonalDefinition', () => {
   it('personal: omitted tools → read-only trio + warning', () => {
-    const result = loadPersonalDefinition('/x/foo.md', '---\ndescription: Test specialist.\n---\nDo the thing.');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadPersonalDefinition('/x/foo.md', '---\ndescription: Test specialist.\n---\nDo the thing.'));
     expect(result.value.definition.allowedTools).toEqual(READ_ONLY_DEFAULT_TOOLS);
     expect(result.value.warnings).toContain('no tools listed — read-only by default; add `tools:` to widen');
   });
 
   it('personal: unknown tool stripped with a warning naming it', () => {
     const raw = '---\ndescription: Test.\ntools: [Read, Frobnicate, Sparkle]\n---\nDo the thing.';
-    const result = loadPersonalDefinition('/x/foo.md', raw);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadPersonalDefinition('/x/foo.md', raw));
     expect(result.value.definition.allowedTools).toEqual(['Read']);
     expect(result.value.warnings).toContain(
       '2 tools this file asked for don’t exist here and were removed: Frobnicate, Sparkle',
@@ -35,35 +37,27 @@ describe('loadPersonalDefinition', () => {
 
   it('personal: a single unknown tool is counted as 1, naming the tool', () => {
     const raw = '---\ndescription: Test.\ntools: [Read, Frobnicate]\n---\nDo the thing.';
-    const result = loadPersonalDefinition('/x/foo.md', raw);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadPersonalDefinition('/x/foo.md', raw));
     expect(result.value.warnings.some((w) => /^1 tool\b/.test(w) && w.includes('Frobnicate'))).toBe(true);
   });
 
   it('personal: Task is always stripped', () => {
     const raw = '---\ndescription: Test.\ntools: [Read, Task]\n---\nDo the thing.';
-    const result = loadPersonalDefinition('/x/foo.md', raw);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadPersonalDefinition('/x/foo.md', raw));
     expect(result.value.definition.allowedTools).toEqual(['Read']);
     expect(result.value.warnings).toContain('specialists can’t hire specialists — Task was removed');
   });
 
   it('personal: charter is DERIVED — a file cannot claim read-only while holding Bash', () => {
     const raw = '---\ndescription: Test.\ncharter: read-only\ntools: [Bash]\n---\nDo the thing.';
-    const result = loadPersonalDefinition('/x/foo.md', raw);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadPersonalDefinition('/x/foo.md', raw));
     expect(result.value.definition.charter).toBe('read-write');
     expect(result.value.warnings).toContain('charter is not a setting — it follows the tools');
   });
 
   it('personal: legacy stepCap is ignored without a warning or stepCap', () => {
     const raw = '---\ndescription: Test.\nstepCap: 1\n---\nDo the thing.';
-    const result = loadPersonalDefinition('/x/foo.md', raw);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadPersonalDefinition('/x/foo.md', raw));
     expect(Object.hasOwn(result.value.definition, 'stepCap')).toBe(false);
     expect(result.value.warnings.some((warning) => warning.includes('stepCap'))).toBe(false);
   });
@@ -82,9 +76,7 @@ describe('loadPersonalDefinition', () => {
   });
 
   it('personal: id defaults to the filename stem, slugified', () => {
-    const result = loadPersonalDefinition('/some/dir/Docs Writer.md', '---\ndescription: Test.\n---\nDo the thing.');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadPersonalDefinition('/some/dir/Docs Writer.md', '---\ndescription: Test.\n---\nDo the thing.'));
     expect(result.value.definition.id).toBe('docs-writer');
   });
 
@@ -94,18 +86,14 @@ describe('loadPersonalDefinition', () => {
   // specialist that can't even Read with no warning at all.
   it('personal: a blank tools: line falls back to read-only + warning, not a silent empty list', () => {
     const raw = '---\ndescription: Test.\ntools:\n---\nDo the thing.';
-    const result = loadPersonalDefinition('/x/foo.md', raw);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadPersonalDefinition('/x/foo.md', raw));
     expect(result.value.definition.allowedTools).toEqual(READ_ONLY_DEFAULT_TOOLS);
     expect(result.value.warnings).toContain('no tools listed — read-only by default; add `tools:` to widen');
   });
 
   it('personal: an explicit tools: [] still yields an empty list, no fallback', () => {
     const raw = '---\ndescription: Test.\ntools: []\n---\nDo the thing.';
-    const result = loadPersonalDefinition('/x/foo.md', raw);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadPersonalDefinition('/x/foo.md', raw));
     expect(result.value.definition.allowedTools).toEqual([]);
     expect(result.value.warnings).not.toContain('no tools listed — read-only by default; add `tools:` to widen');
   });
@@ -116,9 +104,7 @@ describe('loadPersonalDefinition', () => {
   // transform in this file.
   it('personal: an explicit id that gets slugified is announced, naming both values', () => {
     const raw = '---\ndescription: Test.\nid: My Cool ID!\n---\nDo the thing.';
-    const result = loadPersonalDefinition('/x/foo.md', raw);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadPersonalDefinition('/x/foo.md', raw));
     expect(result.value.definition.id).toBe('my-cool-id');
     expect(result.value.warnings.some((w) => w.includes('My Cool ID!') && w.includes('my-cool-id'))).toBe(true);
   });
@@ -127,18 +113,14 @@ describe('loadPersonalDefinition', () => {
   // same as an omitted `id:` key — not resolve to a silent `id: ''`.
   it('personal: a blank id: line falls back to the filename stem, not an empty id', () => {
     const raw = '---\ndescription: Test.\nid:\n---\nDo the thing.';
-    const result = loadPersonalDefinition('/some/dir/Docs Writer.md', raw);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadPersonalDefinition('/some/dir/Docs Writer.md', raw));
     expect(result.value.definition.id).toBe('docs-writer');
     expect(result.value.warnings.some((w) => w.startsWith('id:'))).toBe(false);
   });
 
   it('personal: an already-clean explicit id produces no warning', () => {
     const raw = '---\ndescription: Test.\nid: my-clean-id\n---\nDo the thing.';
-    const result = loadPersonalDefinition('/x/foo.md', raw);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadPersonalDefinition('/x/foo.md', raw));
     expect(result.value.definition.id).toBe('my-clean-id');
     expect(result.value.warnings.some((w) => w.startsWith('id:'))).toBe(false);
   });
@@ -147,34 +129,26 @@ describe('loadPersonalDefinition', () => {
 describe('loadClaudeCodeDefinition', () => {
   it('cc: comma-separated tools parse', () => {
     const raw = '---\nname: Docs Writer\ndescription: Test.\ntools: Read, Grep, Bash\n---\nDo the thing.';
-    const result = loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user'));
     expect(result.value.definition.allowedTools).toEqual(['Read', 'Grep', 'Bash']);
   });
 
   it('cc: MultiEdit → Edit warning', () => {
     const raw = '---\nname: Docs Writer\ndescription: Test.\ntools: Read, MultiEdit\n---\nDo the thing.';
-    const result = loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user'));
     expect(result.value.definition.allowedTools).toEqual(['Read']);
     expect(result.value.warnings).toContain('MultiEdit was removed — Edit covers it');
   });
 
   it('cc: a single unavailable tool is counted as 1, naming the tool', () => {
     const raw = '---\nname: Docs Writer\ndescription: Test.\ntools: Read, mcp__foo__bar\n---\nDo the thing.';
-    const result = loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user'));
     expect(result.value.warnings.some((w) => /^1 tool\b/.test(w) && w.includes('mcp__foo__bar'))).toBe(true);
   });
 
   it('cc: mcp__* stripped', () => {
     const raw = '---\nname: Docs Writer\ndescription: Test.\ntools: Read, NotebookEdit, mcp__foo__bar\n---\nDo the thing.';
-    const result = loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user'));
     expect(result.value.definition.allowedTools).toEqual(['Read']);
     expect(result.value.warnings).toContain(
       '2 tools this file asked for aren’t available to helpers here and were removed: NotebookEdit, mcp__foo__bar',
@@ -183,18 +157,14 @@ describe('loadClaudeCodeDefinition', () => {
 
   it('cc: Task/Agent always stripped', () => {
     const raw = '---\nname: Docs Writer\ndescription: Test.\ntools: Read, Task, Agent\n---\nDo the thing.';
-    const result = loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user'));
     expect(result.value.definition.allowedTools).toEqual(['Read']);
     expect(result.value.warnings).toContain('specialists can’t hire specialists — Task was removed');
   });
 
   it('cc: omitted tools → read-only + warning', () => {
     const raw = '---\nname: Docs Writer\ndescription: Test.\n---\nDo the thing.';
-    const result = loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user'));
     expect(result.value.definition.allowedTools).toEqual(READ_ONLY_DEFAULT_TOOLS);
     expect(result.value.warnings).toContain('no tools listed — read-only by default; add `tools:` to widen');
   });
@@ -203,9 +173,7 @@ describe('loadClaudeCodeDefinition', () => {
   // scalar in a CC-style file must not resolve to a silent empty list.
   it('cc: a blank tools: line falls back to read-only + warning, not a silent empty list', () => {
     const raw = '---\nname: Docs Writer\ndescription: Test.\ntools:\n---\nDo the thing.';
-    const result = loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user'));
     expect(result.value.definition.allowedTools).toEqual(READ_ONLY_DEFAULT_TOOLS);
     expect(result.value.warnings).toContain('no tools listed — read-only by default; add `tools:` to widen');
   });
@@ -224,18 +192,14 @@ describe('loadClaudeCodeDefinition', () => {
   // personal loader's, but only the personal format had a regression test.
   it('cc: an explicit tools: [] still yields an empty list, no fallback', () => {
     const raw = '---\nname: Docs Writer\ndescription: Test.\ntools: []\n---\nDo the thing.';
-    const result = loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user'));
     expect(result.value.definition.allowedTools).toEqual([]);
     expect(result.value.warnings).not.toContain('no tools listed — read-only by default; add `tools:` to widen');
   });
 
   it('cc: disallowedTools subtracts after mapping', () => {
     const raw = '---\nname: Docs Writer\ndescription: Test.\ntools: Read, Write, Edit, Bash\ndisallowedTools: Bash\n---\nDo the thing.';
-    const result = loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user'));
     expect(result.value.definition.allowedTools).toEqual(['Read', 'Write', 'Edit']);
   });
 
@@ -267,18 +231,14 @@ describe('loadClaudeCodeDefinition', () => {
 
   it('cc: legacy maxTurns is ignored without a warning or stepCap', () => {
     const raw = '---\nname: Docs Writer\ndescription: Test.\nmaxTurns: 12\n---\nDo the thing.';
-    const result = loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user'));
     expect(Object.hasOwn(result.value.definition, 'stepCap')).toBe(false);
     expect(result.value.warnings.some((warning) => warning.includes('maxTurns'))).toBe(false);
   });
 
   it('cc: permissionMode → warning, never a failure', () => {
     const raw = '---\nname: Docs Writer\ndescription: Test.\npermissionMode: bypassPermissions\n---\nDo the thing.';
-    const result = loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user'));
     expect(result.value.warnings).toContain(
       'permissionMode is ignored — helpers ask through the assistant, and approving the hire is the grant',
     );
@@ -286,17 +246,13 @@ describe('loadClaudeCodeDefinition', () => {
 
   it('cc: hooks/skills → warning, never a failure', () => {
     const raw = '---\nname: Docs Writer\ndescription: Test.\nhooks:\n  pre:\n    command: foo\n---\nDo the thing.';
-    const result = loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user'));
     expect(result.value.warnings).toContain('hooks/skills in this file don’t run for helpers');
   });
 
   it('cc: color/memory ignored silently', () => {
     const raw = '---\nname: Docs Writer\ndescription: Test.\ncolor: blue\nmemory: something\n---\nDo the thing.';
-    const result = loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user'));
     expect(result.value.warnings.some((w) => w.toLowerCase().includes('color') || w.toLowerCase().includes('memory'))).toBe(false);
   });
 
@@ -309,9 +265,7 @@ describe('loadClaudeCodeDefinition', () => {
 
   it('cc: id is the slug of name', () => {
     const raw = '---\nname: Docs Writer\ndescription: Test.\n---\nDo the thing.';
-    const result = loadClaudeCodeDefinition('/agents/some-file-name.md', raw, 'user');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadClaudeCodeDefinition('/agents/some-file-name.md', raw, 'user'));
     expect(result.value.definition.id).toBe('docs-writer');
   });
 });
@@ -328,9 +282,7 @@ describe('both loaders', () => {
   it('both: a 2,000-char description is cut to 300 in the definition, kept whole in fullDescription, and warned', () => {
     const longDescription = 'x'.repeat(2000);
     const raw = `---\ndescription: ${longDescription}\n---\nDo the thing.`;
-    const result = loadPersonalDefinition('/x/foo.md', raw);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadPersonalDefinition('/x/foo.md', raw));
     expect(result.value.definition.description.length).toBe(300);
     expect(result.value.definition.description.endsWith('…')).toBe(true);
     expect(result.value.fullDescription).toBe(longDescription);
@@ -342,9 +294,7 @@ describe('both loaders', () => {
   it('both: a description exactly at the cap is not cut and carries no fullDescription', () => {
     const exact300 = 'x'.repeat(300);
     const raw = `---\ndescription: ${exact300}\n---\nDo the thing.`;
-    const result = loadPersonalDefinition('/x/foo.md', raw);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadPersonalDefinition('/x/foo.md', raw));
     expect(result.value.definition.description).toBe(exact300);
     expect(result.value.fullDescription).toBeUndefined();
   });
@@ -429,9 +379,7 @@ describe('slugifyId', () => {
 
 describe('STARTER_FILE_CONTENTS', () => {
   it('STARTER_FILE_CONTENTS parses as a valid personal definition with zero warnings', () => {
-    const result = loadPersonalDefinition(`/whatever/${STARTER_FILE_NAME}`, STARTER_FILE_CONTENTS);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
+    const result = mustLoad(loadPersonalDefinition(`/whatever/${STARTER_FILE_NAME}`, STARTER_FILE_CONTENTS));
     expect(result.value.warnings).toEqual([]);
   });
 

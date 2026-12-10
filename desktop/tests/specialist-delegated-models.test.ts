@@ -102,32 +102,16 @@ describe('resolveDelegatedBinding — tier resolution', () => {
     });
   });
 
-  it('an unset ChatGPT Plan frontier tier uses Sol', () => {
-    const parent = { providerId: 'chatgpt', modelId: 'gpt-5.6-fable' };
-    const catalog: CatalogModel[] = [
-      { id: 'gpt-5.6-sol', providerId: 'chatgpt', label: 'GPT-5.6 Sol' },
-    ];
-    const r = resolveDelegatedBinding({ requested: 'frontier', parent, designated, catalog });
-    expect(r.binding).toEqual({ providerId: 'chatgpt', modelId: 'gpt-5.6-sol' });
-  });
-
-  it('an unset OpenRouter frontier tier uses Kimi K3', () => {
-    const parent = { providerId: 'openrouter', modelId: 'openai/gpt-5.6-fable' };
-    const catalog: CatalogModel[] = [
-      { id: 'moonshotai/kimi-k3', providerId: 'openrouter', label: 'Kimi K3' },
-    ];
-    const r = resolveDelegatedBinding({ requested: 'frontier', parent, designated, catalog });
-    expect(r.binding).toEqual({ providerId: 'openrouter', modelId: 'moonshotai/kimi-k3' });
+  it.each([
+    ['an unset ChatGPT Plan frontier tier uses Sol', 'frontier', 'chatgpt', 'gpt-5.6-fable', 'gpt-5.6-sol', 'GPT-5.6 Sol'],
+    ['an unset OpenRouter frontier tier uses Kimi K3', 'frontier', 'openrouter', 'openai/gpt-5.6-fable', 'moonshotai/kimi-k3', 'Kimi K3'],
+    ['an unset OpenRouter budget tier uses DeepSeek V4 Flash 0731', 'budget', 'openrouter', 'openai/gpt-5.6-fable', 'deepseek/deepseek-v4-flash-0731', 'DeepSeek V4 Flash 0731'],
+  ] as const)('%s', (_name, requested, providerId, parentModelId, curatedId, label) => {
+    const parent = { providerId, modelId: parentModelId };
+    const catalog: CatalogModel[] = [{ id: curatedId, providerId, label }];
+    const r = resolveDelegatedBinding({ requested, parent, designated, catalog });
+    expect(r.binding).toEqual({ providerId, modelId: curatedId });
     expect(r.automatic).toBe(true);
-  });
-
-  it('an unset OpenRouter budget tier uses DeepSeek V4 Flash 0731', () => {
-    const parent = { providerId: 'openrouter', modelId: 'openai/gpt-5.6-fable' };
-    const catalog: CatalogModel[] = [
-      { id: 'deepseek/deepseek-v4-flash-0731', providerId: 'openrouter', label: 'DeepSeek V4 Flash 0731' },
-    ];
-    const r = resolveDelegatedBinding({ requested: 'budget', parent, designated, catalog });
-    expect(r.binding).toEqual({ providerId: 'openrouter', modelId: 'deepseek/deepseek-v4-flash-0731' });
   });
 
   it('refuses instead of falling back to the parent when the curated model is unavailable', () => {
