@@ -20,7 +20,7 @@ describe('a model switch updates the session the All Sessions menu reads', () =>
   });
   it('every Claude Code switch goes through it: the shared switch, its revert, and the Model & effort pick', () => {
     expect(body('const switchSessionModel = useCallback(')).toContain('rememberSessionModel(sid, target)');
-    expect(body('const actual = MODELS.find(', 600)).toContain('rememberSessionModel(sessionId, actual)');
+    expect(body('const actual = claudeAliasForModelId(actualModel)', 600)).toContain('rememberSessionModel(sessionId, actual)');
     expect(body('onSelectModel={(m) => {', 800)).toContain('rememberSessionModel(sessionId, m)');
   });
 });

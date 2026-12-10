@@ -374,7 +374,7 @@ function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 // `.length`, which counts UTF-16 code units. A 30-character Chinese or emoji
 // message is 90–120 bytes, so it sailed through the "atomic" path at 56
 // characters, crossed the 64-byte paste threshold, and its `\r` arrived as a
-// literal newline instead of a submit. Same fix on Android (PtyBridge.kt).
+// literal newline instead of a submit. Android runs this same worker.
 function byteLen(s) { return Buffer.byteLength(s, 'utf8'); }
 
 async function writeChunked(body) {

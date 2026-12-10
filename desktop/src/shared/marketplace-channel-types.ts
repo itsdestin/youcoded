@@ -42,7 +42,6 @@ export interface MarketplaceChannelTypes {
   'skills:get-featured': { request: void; response: SkillFeatured };
   'skills:get-integration-info': { request: { id: string }; response: SkillIntegrationInfo };
   'skills:install-many': { request: { ids: string[] }; response: SkillInstallManyResult };
-  'skills:apply-output-style': { request: { styleId: string }; response: { ok: boolean } };
   'skills:update': { request: { id: string }; response: SkillUpdateResult };
   // marketplace:* — packages, per-entry config, the file viewer and the signed-in write endpoints.
   'marketplace:get-packages': { request: void; response: MarketplacePackages };
@@ -106,7 +105,6 @@ export interface SkillsBridge {
   getFeatured: () => Promise<C['skills:get-featured']['response']>;
   getIntegrationInfo: (id: string) => Promise<C['skills:get-integration-info']['response']>;
   installMany: (ids: string[]) => Promise<C['skills:install-many']['response']>;
-  applyOutputStyle: (styleId: string) => Promise<{ ok: boolean }>;
   update: (id: string) => Promise<C['skills:update']['response']>;
 }
 

@@ -1,5 +1,5 @@
 // Golden-fixture generator for T18/T21 of the doc-comments build
-// (docs/active/specs/2026-09-26-doc-comments-build-design.md §4.3a, T18,
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §4.3a, T18,
 // T21) — the xlsx sibling of `generate-docx-golden.mjs` (see that file's own
 // header for the full "why run the real TS reader instead of hand-
 // transcribing expected JSON" reasoning and the vite `ssrLoadModule`

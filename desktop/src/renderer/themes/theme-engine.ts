@@ -560,8 +560,7 @@ export function computeOverlayTokens(
 }
 
 /** Implicit opacity fallback when a theme declares blur without opacity.
- *  Preserves translucent feel for themes written before the fields were decoupled.
- *  See GLASSMORPHISM-REFACTOR-PLAN.md § "Implicit opacity fallback". */
+ *  Preserves translucent feel for themes written before the fields were decoupled. */
 const IMPLICIT_GLASS_OPACITY = 0.77;
 
 const LAYOUT_ATTRS = ['data-chrome-style', 'data-input-style', 'data-bubble-style', 'data-header-style', 'data-statusbar-style'] as const;
@@ -856,7 +855,7 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
   //     LITERAL in the rule declaration forces the declaration itself to
   //     change on each apply → Chrome reruns the filter pipeline. Gated on
   //     [data-wallpaper] so solid themes never pay the stacking-context +
-  //     GPU cost for zero visual benefit. See GLASSMORPHISM-BLUR-FIX-PLAN.md.
+  //     GPU cost for zero visual benefit.
   //     Gradient backgrounds also qualify — they composite a real layer behind
   //     the chrome, so blurring it produces a visible effect just like an image.
   const glassCSSId = 'theme-glass';

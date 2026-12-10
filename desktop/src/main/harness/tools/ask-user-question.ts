@@ -1,4 +1,4 @@
-// AskUserQuestion (spec §3.3): CC's exact name + input shape so the existing
+// AskUserQuestion: CC's exact name + input shape so the existing
 // AskUserQuestionCard renders it unchanged. INTERACTIVE — the driver routes it
 // straight to askUser() (the permission-ask rail: pause, cancel-on-interrupt,
 // PermissionExpired on teardown all come free); execute() never runs. NOT wrapped

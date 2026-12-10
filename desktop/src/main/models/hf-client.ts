@@ -1,4 +1,4 @@
-// Hugging Face Hub client (spec §4.2). Every consumed field is recorded in
+// Hugging Face Hub client. Every consumed field is recorded in
 // docs/provider-dependencies.md; parse DEFENSIVELY — rows missing required
 // fields are skipped, absent optional fields become null (never guessed).
 import type { HFSearchHit, QuantOption } from '../../shared/model-manager-types';

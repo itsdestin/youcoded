@@ -60,7 +60,7 @@ export interface Capabilities {
   sessionRecord: boolean;
   /** The Browser (the assistant's own web browser, 2026-10-13): its panel, ask cards and Settings section. Only the
    *  computer's own window — the browser runs there, and its live picture and controls are not sent to phones in this
-   *  release (spec docs/active/specs/2026-10-13-assistant-browser-design.md §3). */
+   *  release (spec docs/archive/specs/2026-10-13-assistant-browser-design.md §3). */
   assistantBrowser: boolean;
 }
 

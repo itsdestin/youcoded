@@ -10,7 +10,7 @@
 import { useState } from 'react';
 
 // localStorage key for the dismiss-forever flag. Kept in sync with the prototype
-// (docs/superpowers/prototypes/2026-06-14-project-view-redesign.html).
+// (docs/archive/prototypes/2026-06-14-project-view-redesign.html).
 const INTRO_DISMISSED_KEY = 'pv-context-intro-dismissed';
 
 // Defensive reads/writes: localStorage exists in the renderer, but wrap in
@@ -54,8 +54,7 @@ export function ContextIntroBanner() {
         <InfoIcon size={18} />
       </span>
       <div className="min-w-0">
-        {/* WHY SectionLabel, not the old spaced-caps eyebrow (labels batch,
-            guide: no spaced capitals — decisions H-3/L-1…L-4). */}
+        {/* SectionLabel: the design guide's section heading. */}
         <SectionLabel className="mb-1">About context</SectionLabel>
         {/* One plain-language paragraph — no jargon, no glyphs. */}
         <p className="text-xs text-fg-2 leading-relaxed">

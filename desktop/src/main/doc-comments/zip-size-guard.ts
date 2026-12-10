@@ -1,5 +1,5 @@
 // Shared decompression-bomb guard for the docx (T10) and xlsx (T12) comment
-// readers (docs/active/specs/2026-09-26-doc-comments-build-design.md §3.2,
+// readers (docs/archive/specs/2026-09-26-doc-comments-build-design.md §3.2,
 // §4.3; implementation-review finding F2 — major).
 //
 // WHY: both readers hand a caller-supplied byte buffer straight to JSZip

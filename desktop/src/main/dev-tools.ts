@@ -1,6 +1,6 @@
 // desktop/src/main/dev-tools.ts
 // Pure logic + IPC handler bodies for the Settings → Development feature.
-// See docs/superpowers/specs/2026-04-21-development-settings-design.md.
+// See docs/archive/specs/2026-04-21-development-settings-design.md.
 
 import type { DevIssueKind, SessionInfo } from '../shared/types';
 import * as fs from 'fs';

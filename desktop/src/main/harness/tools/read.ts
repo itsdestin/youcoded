@@ -97,7 +97,7 @@ export const ReadTool = defineTool({
     pages: z.string().optional().describe('PDF only: page or range to return, e.g. "3" or "1-5" (max 20 per call)'),
   }).strict(), // .strict(): an unknown parameter is an error the model can fix, never silently dropped (ledger D-2)
   caps: { maxChars: 100_000 },
-  // Static fallback for composeNotice's no-bounds branch (Task 19): `bounds`
+  // Static fallback for composeNotice's no-bounds branch: `bounds`
   // below is only set when the requested slice stops before EOF (`more`).
   // A full-length read (offset 1, default limit, file exactly 2000 lines) sets
   // `more: false` — but MAX_LINE (2000 chars/line) means the numbered text can

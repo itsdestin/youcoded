@@ -172,7 +172,7 @@ export const EditTool = defineTool({
 async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): Promise<ToolResultPayload> {
     const abs = resolveP(args.file_path, ctx.cwd);
     const canonical = canonicalize(args.file_path, ctx.cwd);
-    // Read-before-edit gate (spec §2.3): the single rule that prevents blind overwrites.
+    // Read-before-edit gate: the single rule that prevents blind overwrites.
     const readFingerprint = ctx.readRegistry.get(canonical);
     if (readFingerprint === undefined) {
       // Says WHICH tools satisfy the gate and why a shell view doesn't — the

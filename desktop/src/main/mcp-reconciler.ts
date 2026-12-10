@@ -505,7 +505,7 @@ async function reconcileMcpNow(): Promise<ReconcileMcpResult> {
     applyManifestEntries(servers, manifests);
   claudeJson.mcpServers = servers;
 
-  // New path (Task 7): project the YouCoded-owned MCP registry on top. A
+  // New path: project the YouCoded-owned MCP registry on top. A
   // fresh, cheap NativeHome/SecretsStore pair — same construction ipc-
   // handlers.ts already uses for ProviderRegistry; no shared connections to
   // pool here (that's McpManager's job for LIVE sessions), just a read.

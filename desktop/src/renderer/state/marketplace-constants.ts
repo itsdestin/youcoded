@@ -1,9 +1,7 @@
 // marketplace-constants.ts
 // Shared character-limit constants for marketplace text inputs.
-// Centralised here so RatingSubmitModal and ReportReviewButton stay in sync.
+// WHY (2026-12 hygiene): the review-body limit (REVIEW_TEXT_MAX) and its
+// RatingSubmitModal were removed; only the report-reason limit is still used.
 
-/** Maximum characters for a review body (rating textarea). */
-export const REVIEW_TEXT_MAX = 500;
-
-/** Maximum characters for a report reason textarea. */
+/** Maximum characters for a report reason textarea (ReportReviewButton). */
 export const REPORT_REASON_MAX = 300;

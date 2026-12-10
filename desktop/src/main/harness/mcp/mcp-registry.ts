@@ -40,7 +40,7 @@ export function sanitizeServerId(raw: string): string {
 // helper callers SHOULD run on a raw label, but upsert() is the one place that
 // actually persists an id, so it's the backstop that keeps a hand-built or
 // unsanitized id from ever reaching disk and making `mcp__{server}__{tool}`
-// ambiguous to parse later (Task 5).
+// ambiguous to parse later.
 function assertSafeServerId(id: string): void {
   if (!id || id.includes('__')) {
     throw new Error(

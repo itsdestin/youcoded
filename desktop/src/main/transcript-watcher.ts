@@ -312,7 +312,18 @@ export function parseTranscriptLine(
     events.push({ type: 'user-interrupt', sessionId, uuid, timestamp, data: { kind: 'plain' } });
     return events;
   }
-  if (Array.isArray(content)) {
+  // WHY (Destin, 2026-12-09: a chat running background helpers filled with "No response requested."
+  // bubbles that Claude Code's own terminal never shows): the same words also arrive on lines tagged
+  // with the REAL model — 29 of the 32 in that chat, 59 more across this computer — after a helper's
+  // report, when there was nothing to tell the user. Claude Code's terminal hides this text whoever
+  // wrote it, so the chat does too. Unlike the `<synthetic>` case above, nothing was cut off: no
+  // "Interrupted." is added, and the turn-complete below still ends the turn and counts its tokens
+  // (with no text, the reducer draws no row for it). Exact, whole-reply match only: one extra word,
+  // a tool call or an error reply keeps the bubble.
+  const isHiddenCcLabel = !apiError && assistantPlainText(content) === CC_RESUME_PLACEHOLDER_TEXT;
+  if (isHiddenCcLabel) {
+    // Skip the text; fall through to the usage tally and turn-complete.
+  } else if (Array.isArray(content)) {
     for (const block of content) {
       switch (block.type) {
         case 'text': {
@@ -584,8 +595,7 @@ function tagText(body: string, tag: string): string | undefined {
   return v || undefined;
 }
 
-/** "/name args" from a slash-command line, or null when the line is not one. Mirrored in
- *  TranscriptWatcher.kt. */
+/** "/name args" from a slash-command line, or null when the line is not one. */
 function slashCommandText(raw: string): string | null {
   const name = /<command-name>([\s\S]*?)<\/command-name>/.exec(raw)?.[1]?.replace(ANSI_RE, '').trim();
   if (!name) return null;
@@ -755,7 +765,7 @@ export class TranscriptWatcher extends EventEmitter {
       this.stopWatching(desktopSessionId);
     }
 
-    // Prefer CC's own transcript_path from the hook payload (spec §5.0): no
+    // Prefer CC's own transcript_path from the hook payload: no
     // character class to get wrong, no cap branch, no drift when CC changes its
     // encoding. The slug mirror below is the FALLBACK only (hook payload absent),
     // and the subagents dir always rides the transcript's parent.

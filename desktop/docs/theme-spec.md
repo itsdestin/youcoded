@@ -7,15 +7,6 @@ updated: 2026-07-22
 
 # Theme & Appearance System
 
-> **The colour/token half of this spec was deleted on 2026-07-22.** It documented
-> a pre-engine workflow that no longer exists — hand-written `[data-theme]` CSS
-> blocks, a `ThemeName` union, a `DARK_THEMES` array — plus the app's old
-> pre-rename name and localStorage key (the real key is `youcoded-theme`).
-> Following it would have produced a theme the engine never loads.
->
-> The mascot-rig sections below were re-verified against code on the same date
-> and are kept: every file and type they cite still exists.
-
 ## Where the theming system is actually defined
 
 There is no prose spec for the token system, by design — the code is the spec and
@@ -28,7 +19,7 @@ these are its entry points:
 | Manifest shape a theme pack must satisfy | `src/renderer/themes/theme-types.ts` |
 | The user's global Look (layout — which brings its preset message box, `input-style` — glass, bubble shape, roundness) laid over whichever theme is active; absent field = the theme's own. A theme ships ONE set of these; there are no per-theme user tweaks (retired 2026-09-24) | `src/renderer/themes/look-overrides.ts` (UI: `components/appearance/LookSettings.tsx`) |
 | Validation + non-fatal `custom_css` lint | `src/renderer/themes/theme-validator.ts` |
-| Built-in theme values (the four packs) | `src/renderer/themes/builtin/*.json` |
+| Built-in theme values (the built-in packs) | `src/renderer/themes/builtin/*.json` |
 | Anti-FOUC duplicate of those values | the `[data-theme]` blocks in `src/renderer/styles/globals.css` |
 
 **The JSON and the CSS must move together.** They are two sources for the same
@@ -37,7 +28,7 @@ drifted and shipped before. `tests/theme-builtin-sources.test.ts` pins them to
 each other and fails if only one side moves.
 
 **Contrast rules are not defined here either.** The canonical table lives in the
-theme-builder skill (`wecoded-marketplace/.../theme-builder/scripts/contrast-rules.js`)
+theme-builder skill (wecoded-marketplace repo: `wecoded-themes-plugin/skills/theme-builder/scripts/contrast-rules.js`)
 and is vendored into this repo at `scripts/vendor/contrast-rules.js`. Do not edit
 the vendored copy by hand. Audit every theme with:
 
@@ -64,7 +55,7 @@ pick for every theme (Settings → Appearance → Layout; `look-overrides.ts`).
 - **`float` without a wallpaper** still floats every control; they are simply not see-through.
 - The theme builder offers all three (Kit → Chrome & Layout: Classic, Floating,
   Minimalist; plus Minimal, which is `default` with slimmer header/input/status styles).
-  Its mockup mirrors these rules in `theme-preview.css`, guarded by `sync-check.cjs`.
+  Its mockup mirrors these rules in `theme-preview.css`, guarded by `wecoded-marketplace/wecoded-themes-plugin/skills/theme-builder/scripts/sync-check.cjs` (both in the wecoded-marketplace repo, under `wecoded-themes-plugin/skills/theme-builder/`).
 
 ## Adding a theme or a token
 
@@ -83,7 +74,7 @@ Flat variants (`idle`/`shocked`/`welcome`) remain supported as the legacy tier
 (no limb trailing, no blink, no peek hands, no companions).
 
 **The full authoring contract, six approved skins, example rigs, and drop-in
-components live in the wecoded-themes repo: `mascots/README.md`.** Summary:
+components live in the wecoded-themes repo: `wecoded-themes/mascots/README.md`.** Summary:
 
 - `viewBox="-3 -5 30 30"` (24x24 art box + hat/item padding). Group ids:
   `rig-root`, `rig-body` (required), `rig-arm-left/right`, `rig-leg-left/right`,

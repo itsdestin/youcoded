@@ -614,7 +614,7 @@ describe('RemoteServer — readiness', () => {
 });
 
 // Remote access, 2026-09-11 phone pass — the host half of the reliability fixes
-// (docs/active/reviews/2026-09-11-remote-batch-2-3-phone-pass.md, investigation items 5–7):
+// (docs/archive/reviews/2026-09-11-remote-batch-2-3-phone-pass.md, investigation items 5–7):
 //  - the dev log said `client:ready ignored in phase live`: a phone's page took more than 5 s to
 //    start listening, the host's 5 s fallback ran the catch-up into a page that could not hear
 //    it, and the phone showed "may be out of date";

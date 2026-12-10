@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // App.tsx's gate on the Welcome back effect (design §5,
-// docs/active/specs/2026-09-24-welcome-back-design.md in the workspace): the
+// docs/archive/specs/2026-09-24-welcome-back-design.md in the workspace): the
 // screen must ask only once, only when the strip is empty, and only in the
 // ONE window allowed to show it — never in remote mode, never on Android,
 // never in a window that isn't the directory's leader.

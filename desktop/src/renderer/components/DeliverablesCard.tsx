@@ -220,8 +220,7 @@ export function SentFileTile({ path, sessionId, status, error, narrow, tileBg = 
             Sending…
           </div>
         )}
-        {/* WHY FieldError, not text-red-400 (guide: no coloured body text
-            for messages) */}
+        {/* FieldError, not coloured body text (design guide) */}
         {failed && (
           <div className="absolute inset-0 flex items-center justify-center bg-canvas/80">
             <FieldError as="span" size="2xs">Couldn’t send</FieldError>
@@ -295,8 +294,7 @@ export function SentLinkTile({ link, status, error, narrow, compact = false }: {
     >
       <div className={`relative w-full ${narrow ? 'h-16' : 'h-28'} border-b border-edge bg-canvas flex items-center justify-center text-fg-dim`}>
         <LinkGlyph className={narrow ? 'w-7 h-7' : 'w-10 h-10'} />
-        {/* WHY FieldError, not text-red-400 (guide: no coloured body text
-            for messages) */}
+        {/* FieldError, not coloured body text (design guide) */}
         {failed && (
           <div className="absolute inset-0 flex items-center justify-center bg-canvas/80">
             <FieldError as="span" size="2xs">Couldn’t send</FieldError>
@@ -476,8 +474,7 @@ export function DeliverablesCard({ tools, sessionId }: Props) {
           {footCaptions.map((c, i) => (
             <p key={i} className="px-3 pb-2 -mt-0.5 text-2xs text-fg-muted">{c}</p>
           ))}
-          {/* WHY FieldError, not text-red-400 (guide: no coloured body text
-              for messages) */}
+          {/* FieldError, not coloured body text (design guide) */}
           {failures.map((f) => (
             <div key={f.key} className="px-3 pb-2 -mt-0.5">
               <FieldError as="p" size="2xs" className="whitespace-pre-line">{f.text}</FieldError>

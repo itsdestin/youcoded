@@ -68,7 +68,7 @@ function isCoalesced(event: TranscriptEvent): event is CoalescedEvent {
 }
 
 // Resume Browser fallback title length — native sessions have no CC
-// auto-title hook, so the first user message stands in (spec §2.6).
+// auto-title hook, so the first user message stands in.
 const DERIVED_TITLE_MAX = 60;
 
 export interface PersistedEventReference {
@@ -525,7 +525,7 @@ export class SessionStore {
     // session file, hidden from the default list unless asked for. Guard on
     // BOTH fields — a future writer setting only one must not leak a child.
     if (!includeChildren && (header.sessionKind === 'specialist' || header.parentSessionId)) return null;
-    // Title precedence (spec §2.6): explicit header title, else derive from
+    // Title precedence: explicit header title, else derive from
     // the FIRST user-message event — native sessions have no CC auto-title
     // hook, so the opening prompt is the best available label.
     let title = header.title;

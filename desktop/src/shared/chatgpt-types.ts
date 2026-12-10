@@ -1,8 +1,8 @@
 // Sign in with ChatGPT — the account state the renderer shows and the channels
 // it calls. Shared between main and renderer; keep free of Node/Electron imports.
 //
-// Design: docs/active/design/2026-09-04-chatgpt-signin/ (workspace repo) and
-// docs/active/investigations/2026-09-04-chatgpt-subscription-paths.md.
+// Design: docs/archive/design/2026-09-04-chatgpt-signin/ (workspace repo) and
+// docs/archive/investigations/2026-09-04-chatgpt-subscription-paths.md.
 //
 // WHY a state machine rather than a boolean: the sign-in is a browser round-trip
 // the app does not control, so "waiting" is a real, visible state the user sits

@@ -1,4 +1,4 @@
-// browser.ts — the Browser's channels (spec docs/active/specs/2026-10-13-assistant-browser-design.md).
+// browser.ts — the Browser's channels (spec docs/archive/specs/2026-10-13-assistant-browser-design.md).
 //
 // Every entry is desktopOnly: the browser runs on this computer, and its live
 // picture and controls are not sent to phones in this release (a phone's

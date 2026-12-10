@@ -1,11 +1,11 @@
 /**
  * Pose + physics data for rigged mascots (spec §3.3, §5 — youcoded-dev
- * docs/active/specs/2026-07-10-buddy-floater-upgrades-design.md).
+ * docs/archive/specs/2026-07-10-buddy-floater-upgrades-design.md).
  *
  * Poses are DATA acting on named rig parts — themes author parts once, the
  * app defines behaviors centrally. New poses/animations ship in app updates
  * and apply to every existing rig with no re-authoring. Reference behavior:
- * youcoded-dev docs/active/prototypes/2026-07-16-buddy-rig-workbench.html.
+ * youcoded-dev docs/archive/prototypes/2026-07-16-buddy-rig-workbench.html.
  */
 import type { BodyLoop } from './rig-body-loop';
 
@@ -119,7 +119,7 @@ export const POSES: Record<PoseName, PoseDef> = {
   // WAY down and pulled in, so his outline becomes one clean shape with nothing
   // sticking out. The rejected shapes and why are in the compare registry's
   // `buddy-sleep` rounds; the decision is in
-  // docs/active/design/2026-09-04-mascot-restyle/.
+  // docs/archive/design/2026-09-04-mascot-restyle/.
   //
   // The arms are small nubs OUTSIDE the body silhouette (x 1-4 and 20-23,
   // pivoting at y 9), which is why this is a TRANSLATION and not a rotation: a

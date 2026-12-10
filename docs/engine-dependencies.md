@@ -48,7 +48,7 @@ gates on the `/models` status and sends the model-less `/props` otherwise, never
    Linux `.tar.gz` nest under `llama-<tag>/` (the generator templates the tag in;
    confirm it still holds).
 3. **Re-check the ROCm target list.** `gfxTargets` on the two ROCm rows is read
-   out of upstream's `.github/workflows/release.yml` at the tag (`gpu_targets:`
+   out of upstream llama.cpp's release workflow (`release.yml`) at the tag (`gpu_targets:`
    in the `ubuntu-24-rocm` and `windows-rocm` matrices) and the two platforms do
    NOT share a list. Upstream edits these between builds; a chip that drops off
    still gets offered ROCm and then dies with no kernel image at the first
@@ -238,7 +238,7 @@ no usable preset file:
       measurable; not used. The "Speculative decoding" switch off removes MTP too; a
       user's own `spec-*` extra option wins over ours.
     - History: found 2026-07-14 (+25% on the 35B without `--spec-default`), lost when
-      `knowledge-debt.md` was deleted on 2026-07-15 before it reached the roadmap.
+      the old notes file was deleted on 2026-07-15.
   - **`--cache-type-k q8_0`** — 8-bit KEY cache. `llama-bench` at 16,384 tokens of
     depth: generation 11.4 → 16.2 tok/s, prompt 281 → 452 tok/s, half the K memory.
   - **V cache is deliberately left f16.** `-ctv q8_0` measured a further prompt-speed
@@ -461,7 +461,7 @@ context window.
   Windows needs no such check.
 - **`gfxTargets` — the AMD chips each ROCm build was COMPILED for — is per-row, and
   the two rows are NOT the same list.** Read out of upstream's
-  `.github/workflows/release.yml` at the tag (`gpu_targets:` in the `ubuntu-24-rocm`
+  llama.cpp's release workflow (`release.yml`) at the tag (`gpu_targets:` in the `ubuntu-24-rocm`
   and `windows-rocm` matrices). At b10665: Windows has 20 targets including
   `gfx1103`/`gfx1153`; Linux has 22 including the four CDNA parts
   (`gfx908`/`gfx90a`/`gfx942`/`gfx950`) that Windows lacks. **`backendOptions()` checks

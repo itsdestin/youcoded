@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Generates q3-sales-by-rep.xlsx — the REAL workbook T12's pinning tests read
-// (docs/active/specs/2026-09-26-doc-comments-build-design.md §4.2, §8 T12).
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §4.2, §8 T12).
 // Two sheets, same shape as the doc-comments MOCK's own
 // `fixtures/sheets/make-by-rep.mjs` (Q3 + By rep), extended with real legacy
 // cell Notes written by exceljs itself (the same library the real

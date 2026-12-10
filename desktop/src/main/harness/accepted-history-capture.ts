@@ -1,5 +1,5 @@
 // Accepted-history capture (cache Stage 4, architecture doc
-// docs/active/plans/2026-09-09-cache-stage4-architecture.md → "Capture").
+// docs/archive/plans/2026-09-09-cache-stage4-architecture.md → "Capture").
 //
 // Answers ONE question at any moment: which transcript event uuids is the
 // harness's CURRENT `history` accepted from? The durable store turns that list

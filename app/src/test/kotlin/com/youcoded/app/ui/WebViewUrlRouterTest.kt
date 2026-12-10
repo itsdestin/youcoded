@@ -288,7 +288,7 @@ class WebViewUrlRouterTest {
     }
 
     // Remove edits only the encrypted list; the old unencrypted list is read
-    // only when no encrypted list exists yet, exactly when SessionService would
+    // only when no encrypted list exists yet, exactly when the app would
     // migrate it. Reading it always kept a removed computer trusted for good
     // (T8 re-review, finding 3).
     @Test fun `the old unencrypted list counts only until an encrypted one exists`() {

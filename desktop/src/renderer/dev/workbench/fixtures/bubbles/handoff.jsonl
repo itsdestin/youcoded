@@ -7,7 +7,7 @@
 {"type":"assistant_text","partId":"txt-0","text":"\n"}
 {"type":"tool_use","id":"h3","name":"Read","input":{"file_path":"/home/destin/.config/pipewire/pipewire.conf.d/20-raop-discover.conf.disabled"}}
 {"type":"assistant_text","partId":"txt-0","text":"\n"}
-{"type":"tool_result","tool_use_id":"h1","content":"docs/active/handoffs/2026-08-31-landing-redesign-START-HERE.md\ndocs/active/handoffs/2026-09-01-open-work-inventory.md\ndocs/active/handoffs/2026-09-01-roadmap-restructure-handoff.md"}
+{"type":"tool_result","tool_use_id":"h1","content":"docs/archive/handoffs/2026-08-31-landing-redesign-START-HERE.md\ndocs/archive/handoffs/2026-09-01-open-work-inventory.md\ndocs/archive/handoffs/2026-09-01-roadmap-restructure-handoff.md"}
 {"type":"tool_result","tool_use_id":"h2","content":"context.modules = [\n  { name = libpipewire-module-raop-discover }\n]"}
 {"type":"tool_result","tool_use_id":"h3","content":"context.modules = [\n  { name = libpipewire-module-raop-discover }\n]"}
 {"type":"assistant_reasoning","partId":"reasoning-0","text":"I have the config contents and the naming convention (date-prefixed, kebab-case, ends in -handoff.md). Time to write the doc."}

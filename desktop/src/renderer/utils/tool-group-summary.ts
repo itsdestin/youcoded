@@ -7,7 +7,7 @@ import { isSessionMessage } from '../components/management-labels';
 // one bubble). Replaces the raw "N tools (Bash, Write) — all complete" line
 // with a sentence naming what actually happened, per Destin's 2026-09-06
 // tool-group-readability questions deck (Q1-Q5, all picked their recommended
-// option — see docs/active/design/2026-09-06-tool-group-readability/).
+// option — see docs/archive/design/2026-09-06-tool-group-readability/).
 
 interface KindPhrasing {
   /** Everything in this bucket has finished (success or failure) — past tense. */

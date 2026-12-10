@@ -683,8 +683,8 @@ function openAsDownload(url: string, name: string): void {
   const a = document.createElement('a');
   a.href = url;
   // The attribute is honoured same-origin (the phone browser); cross-origin
-  // (the Android app's file:// page) the host's Content-Disposition does the
-  // same job, and WebViewHost.kt routes /download/ to the download manager.
+  // (the Android app's own page) the host's Content-Disposition does the
+  // same job, and the app's WebViewUrlRouter.kt routes /download/ to the download manager.
   a.setAttribute('download', name);
   a.rel = 'noopener';
   a.style.display = 'none';
@@ -2482,7 +2482,6 @@ export function installShim(): void {
       getIntegrationInfo: (id: string) => invoke('skills:get-integration-info', { id }),
       // Decomposition v3 §9.10: shim parity for onboarding helpers
       installMany: (ids: string[]) => invoke('skills:install-many', { ids }),
-      applyOutputStyle: (styleId: string) => invoke('skills:apply-output-style', { styleId }),
       // Phase 3b: update a plugin (re-installs at the same path)
       update: (id: string) => invoke('skills:update', { id }),
     },
@@ -2517,9 +2516,8 @@ export function installShim(): void {
       readComponent: (args: { pluginId: string; kind: 'skill' | 'command' | 'agent'; name: string }) =>
         invoke('marketplace:read-component', args),
     },
-    // YouCoded account (device-code OAuth) — same shape as preload.ts. Android
-    // handlers live in SessionService.kt (Task 4). The shim wraps args in objects
-    // (Kotlin reads with optString); start/poll/updateProfile/setHandle/deleteAccount
+    // YouCoded account (device-code OAuth) — same shape as preload.ts. The
+    // phone runs the same main-process handlers. The shim wraps args in objects; start/poll/updateProfile/setHandle/deleteAccount
     // return ApiResult. signedIn is a pure local read; user may lazily heal via
     // /auth/me; signOut best-effort revokes server-side. No ApiResult wrapper on those.
     account: {
@@ -3405,14 +3403,13 @@ export function installShim(): void {
     },
     // WHY: useAttentionClassifier calls window.claude.terminal.getScreenText
     // every 1s on Electron to read the xterm PTY buffer for attention state
-    // classification. On Android the PTY buffer lives in Kotlin (TerminalView /
-    // ScreenBufferTracker), so we route through the existing WebSocket invoke
-    // helper to the terminal:get-screen-text handler added in SessionService.kt
-    // (Task 7). Response shape is {text: string}; normalize to Promise<string>
+    // classification. A remote or phone page has no xterm of its own, so we route
+    // through the WebSocket invoke helper to the host's terminal:get-screen-text
+    // handler. Response shape is {text: string}; normalize to Promise<string>
     // with a '' fallback for safety.
     terminal: {
-      // tailRows rides along for parity with preload (audit W24); the Kotlin
-      // handler reads the visible screen and ignores it today.
+      // tailRows rides along for parity with preload (audit W24); whether the host
+      // honours it is the host handler's business.
       getScreenText: async (sessionId: string, tailRows?: number): Promise<string> => {
         const response = await invoke('terminal:get-screen-text', { sessionId, tailRows });
         return response?.text ?? '';

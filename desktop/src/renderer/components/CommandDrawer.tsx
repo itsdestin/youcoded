@@ -184,7 +184,7 @@ function CommandDrawer({ open, searchMode, externalFilter: externalFilterProp, f
   // real marketplace displayName when the skill's pluginName resolves to a
   // registry entry; clicking the badge navigates to that plugin's detail
   // page in the marketplace. Skills whose plugin isn't in the registry
-  // (user-authored, youcoded-core non-plugin skills) keep the source tag.
+  // (user-authored, or bare skills outside any plugin) keep the source tag.
   const renderSkillCard = (skill: SkillEntry) => {
     const isFav = skillFavSet.has(skill.id) || (skill.pluginName != null && skillFavSet.has(skill.pluginName));
     const favId = skill.pluginName && skillFavSet.has(skill.pluginName) ? skill.pluginName : skill.id;
@@ -386,8 +386,7 @@ function CommandDrawer({ open, searchMode, externalFilter: externalFilterProp, f
                   section on screen (favorites-only on, or nothing else installed). */}
               {showFavs && (
                 <section className="px-2 pt-2">
-                  {/* WHY SectionLabel, not the old spaced-caps eyebrow (labels
-                      batch, guide: no spaced capitals — decisions H-3/L-1…L-4).
+                  {/* SectionLabel: the design guide's section heading.
                       No px-1 — SectionLabel owns its spacing (design lint
                       no-restyle) and the parent <section> already has px-2. */}
                   <SectionLabel className="mb-1">Favorites</SectionLabel>

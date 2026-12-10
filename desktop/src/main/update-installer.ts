@@ -1,5 +1,5 @@
 // update-installer.ts — In-app download-and-launch lifecycle for YouCoded updates.
-// Spec: docs/superpowers/specs/2026-04-22-in-app-update-installer-design.md
+// Spec: docs/archive/specs/2026-04-22-in-app-update-installer-design.md
 // Shared types: desktop/src/shared/update-install-types.ts
 //
 // Responsibilities (added incrementally across tasks):

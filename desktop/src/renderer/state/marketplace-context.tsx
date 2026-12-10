@@ -4,7 +4,7 @@
  * Mounted at the app root (so ThemeScreen's favourites star can read it), but
  * it fetches NOTHING until the first consumer calls useMarketplace() — the
  * marketplace screen, the library, the appearance screen or the / drawer.
- * That first demand loads skills/index.json, themes/index.json, the featured
+ * That first demand loads the skills and themes registry indexes (index.json), the featured
  * curation and the packages map; install/uninstall/update work for any
  * content type. WHY (2026-09-16 audit W16): the chat screen used to pay for
  * seven marketplace calls at every launch for screens that were not open.
@@ -72,6 +72,8 @@ interface MarketplaceState {
   installedSkills: SkillEntry[];
   favorites: string[];
   themeFavorites: string[];
+  /** The theme list has answered (or failed) at least once since the first demand. */
+  themesListed: boolean;
   installingIds: Set<string>;
   /** Which operation each in-flight key is running, so the footer can name it. */
   installOps: Map<string, InstallOp>;
@@ -205,6 +207,9 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const [featured, setFeatured] = useState<FeaturedData>({ hero: [], rails: [] });
   const [packages, setPackages] = useState<Record<string, PackageInfo>>({});
   const [themeFavorites, setThemeFavoritesState] = useState<string[]>([]);
+  // True once the theme list has answered (or failed) at least once — the theme cards
+  // use it to tell "no library picture yet" from "this theme has none".
+  const [themesListed, setThemesListed] = useState(false);
   const [installingIds, setInstallingIds] = useState<Set<string>>(() => new Set());
   const [installOps, setInstallOps] = useState<Map<string, InstallOp>>(() => new Map());
   const [installError, setInstallError] = useState<Map<string, InstallFailure>>(() => new Map());
@@ -278,13 +283,34 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         feat,
       ] = await Promise.all([
         window.claude.skills.listMarketplace(),
+        // WHY each theme read lands the moment it answers, not with the batch
+        // (2026-12-09, "all of the theme cards pop-in 1-2s after opening the appearance
+        // panel"): the Appearance panel's cards need only the favorites (a local file)
+        // and the theme list (one registry fetch, then cached), but they used to wait
+        // for every call here — the skill marketplace's network fetch included. The
+        // batch below still sets them too, so a stale or failed answer changes nothing.
         claude().theme.marketplace.list()
-          .then((list: unknown) => { if (gen === fetchGeneration.current) setThemesError(null); return list; })
+          .then((list: unknown) => {
+            if (gen === fetchGeneration.current) {
+              setThemesError(null);
+              if (Array.isArray(list)) setThemeEntries(list as ThemeRegistryEntryWithStatus[]);
+              setThemesListed(true);
+            }
+            return list;
+          })
           .catch((err: any) => {
-            if (gen === fetchGeneration.current) setThemesError(err?.message || 'the theme list could not be read');
+            if (gen === fetchGeneration.current) {
+              setThemesError(err?.message || 'the theme list could not be read');
+              setThemesListed(true);
+            }
             return [];
           }),
-        claude().appearance.getFavoriteThemes().catch(() => []),
+        claude().appearance.getFavoriteThemes()
+          .then((favs: unknown) => {
+            if (gen === fetchGeneration.current && Array.isArray(favs)) setThemeFavoritesState(favs as string[]);
+            return favs;
+          })
+          .catch(() => []),
         // WHY the failure is kept (error inventory 2026-09-10, Marketplace row 10): swallowing it as {}
         // made every Update badge vanish, which reads as "everything is up to date". A failed read
         // leaves the packages already known in place and is reported by the Library.
@@ -676,6 +702,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     installedSkills,
     favorites,
     themeFavorites,
+    themesListed,
     installingIds,
     installOps,
     installError,
@@ -700,7 +727,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     ensureLoaded,
   }), [
     skillEntries, themeEntriesWithBuiltins, featured, packages, updateAvailable, installedSkills,
-    favorites, themeFavorites, installingIds, installOps, installError, dismissInstallError, loading, skillsLoading,
+    favorites, themeFavorites, themesListed, installingIds, installOps, installError, dismissInstallError, loading, skillsLoading,
     error, skillsLoadError, themesError, packagesError,
     installSkill, uninstallSkill, installTheme, uninstallTheme, update,
     setFavorite, favoriteTheme, refresh, publishSkill, ensureLoaded,

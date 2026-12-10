@@ -157,7 +157,7 @@ export function ProjectSwitcher({
           <CloseButton label="Close project switcher" onClick={onClose} />
         </div>
 
-        {/* WHY SectionLabel, not the old spaced-caps eyebrow (labels batch, decisions H-3). */}
+        {/* SectionLabel: the design guide's section heading. */}
         <div className="px-2 pt-2">
           <div className="px-2">
             <SectionLabel>Recent</SectionLabel>

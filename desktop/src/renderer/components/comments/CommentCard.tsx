@@ -27,7 +27,7 @@ interface Props {
   onResolve: () => void;
   onReopen: () => void;
   onDelete: () => void;
-  // Edit/delete build (E-1..E-6, docs/active/design/2026-09-24-doc-comments/
+  // Edit/delete build (E-1..E-6, docs/archive/design/2026-09-24-doc-comments/
   // doc-comments.edit-delete.questions.answers.json). Distinct from the
   // existing `onDelete` above, which only ever cancels a still-empty,
   // never-persisted draft (no confirm) — these act on a REAL comment/reply
@@ -40,7 +40,7 @@ interface Props {
   onDeleteReply?: (replyId: string) => void;
 }
 
-// T6 (docs/active/specs/2026-09-26-doc-comments-build-design.md §2.3): once
+// T6 (docs/archive/specs/2026-09-26-doc-comments-build-design.md §2.3): once
 // T14's resolveSelector can't find a comment's saved text/cell anymore, the
 // card still shows (R6: nothing silently lost) but needs to say WHY there's
 // no highlight to click through to. error-message-standards.md: never guess a

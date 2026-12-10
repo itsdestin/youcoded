@@ -1,4 +1,4 @@
-// GGUF filename → quant metadata (spec §4.2). PURE — no fs/network — so the
+// GGUF filename → quant metadata. PURE — no fs/network — so the
 // unsloth fixture tests pin every naming family we claim to support:
 //   standard  …-Q4_K_M.gguf / …-Q8_0.gguf / …-IQ2_XXS.gguf / …-F16.gguf
 //   unsloth   …-UD-Q4_K_XL.gguf (dynamic quants, often in a subfolder)
@@ -109,7 +109,7 @@ export function parseGgufName(fileName: string): ParsedGgufName | null {
   };
 }
 
-/** Plain-language quality/size description per quant family (spec §4.2). */
+/** Plain-language quality/size description per quant family. */
 export function quantDescription(quant: string): string {
   // Case-folded and stripped of a double quant's leading float type, so
   // `f16-q8_0` reads as the Q8_0 it mostly is and `q4_k_m` as Q4_K_M.

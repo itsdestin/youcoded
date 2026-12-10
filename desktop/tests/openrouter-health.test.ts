@@ -1,4 +1,4 @@
-// Connection trust (docs/active/specs/2026-08-31-openrouter-connection-trust-design.md).
+// Connection trust (docs/archive/specs/2026-08-31-openrouter-connection-trust-design.md).
 // Pins the fix for "Settings said Connected while every turn was refused": the
 // OpenRouter Test asks OpenRouter about the KEY (GET /key, which refuses a bad
 // one) instead of the public model list (which answers any key and none), the

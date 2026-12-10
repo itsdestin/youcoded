@@ -1,4 +1,4 @@
-// Holder-side takeover sequence (Plan 2b Task 8). When another device asks to
+// Holder-side takeover sequence. When another device asks to
 // take over a conversation THIS device currently holds, the lease client's
 // onTakeoverRequest fires this handler. It cleanly hands the session off:
 //   1. reverse-map the claude id -> the LIVE desktop session(s) holding it
@@ -206,7 +206,7 @@ export function createHolderTakeover(deps: HolderTakeoverDeps):
       //     - native: quiesce the HarnessSession (clear queue + abort + await the
       //       turn settling). A native session has no PTY, so the ESC byte below
       //       would be a no-op — quiesce is its only real interrupt, and awaiting it
-      //       is what guarantees no append lands past the flush (Task 9).
+      //       is what guarantees no append lands past the flush.
       //     - CC/PTY: a single ESC byte, safe to write directly per PITFALLS
       //       "Keyboard Routing" (single-byte writes reach Ink as a fresh keystroke
       //       regardless of timing).
@@ -286,7 +286,7 @@ export function createHolderTakeover(deps: HolderTakeoverDeps):
     : run(id, from, transferNonce);
 }
 
-// Requester-side takeover flow (Plan 2b Task 9). When the user clicks "resume" on
+// Requester-side takeover flow. When the user clicks "resume" on
 // a conversation another device holds, THIS device asks the holder to hand off,
 // waits for the lease to free, then pulls the peer's final turn. Actual creation
 // admits the writer and acquires the lease. Extracted as an injected-deps factory (same shape as the holder

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds `xlsx-kitchen-sink.xlsx` -- the doc-comments build's permanent
 "everything a whole-workbook-rewrite can corrupt" regression fixture
-(docs/active/specs/2026-09-26-doc-comments-build-design.md §4.3, the T13
+(docs/archive/specs/2026-09-26-doc-comments-build-design.md §4.3, the T13
 xlsx-comments.ts surgical-write rewrite).
 
 WHY LibreOffice via its own UNO scripting API, not exceljs/openpyxl: the

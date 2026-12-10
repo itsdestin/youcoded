@@ -52,8 +52,6 @@ interface Props {
  * same useNativeBinding/usePreset hooks, and the create payload is built by
  * shared/session-create-args.ts. Only the wrapper layout is buddy-specific,
  * because the window is 320px wide.
- *
- * Pinned by tests/buddy-new-session-form.test.tsx.
  */
 export function BuddyNewSessionForm({ onCreated, onCancel, initialInput, initialCwd, onManageProjects, size = 'sm' }: Props) {
   const [cwd, setCwd] = useState('');

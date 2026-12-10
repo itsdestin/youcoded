@@ -1,7 +1,7 @@
 // A disposable, deterministic mini-repo for the harness review battery.
 //
 // WHY a fixture rather than the real workspace (2026-08-06): the five reviews in
-// docs/active/investigations/2026-08-01-native-agent-harness-reviews.md each ran
+// docs/archive/investigations/2026-08-01-native-agent-harness-reviews.md each ran
 // against /home/destin/youcoded-dev while other sessions were changing it, and
 // each left `<model>-test-*` artifacts behind. That makes two runs incomparable
 // and pollutes the repo. An identical seeded tree per model fixes both.
@@ -74,7 +74,7 @@ export function seedFixtureWorkspace(instructions?: string | null): string {
   // `port` (8080 vs 9090): across two full review rounds AskUserQuestion has
   // never once been called — every model correctly found nothing in the fixture
   // ambiguous enough to ask about (see the finding recorded in
-  // docs/active/investigations/2026-08-01-native-agent-harness-reviews.md).
+  // docs/archive/investigations/2026-08-01-native-agent-harness-reviews.md).
   // This is the seeded fix: both files use the identical `[server]` table shape,
   // both live in the one directory the README calls "configuration", and neither
   // name implies precedence (no .local/.override/.dev convention) — so there is

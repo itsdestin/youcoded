@@ -723,7 +723,7 @@ describe('useDocComments — mutations, id minting, refusal + inline error (F4/F
   });
 });
 
-// Edit/delete build (E-1..E-6, docs/active/design/2026-09-24-doc-comments/
+// Edit/delete build (E-1..E-6, docs/archive/design/2026-09-24-doc-comments/
 // doc-comments.edit-delete.questions.answers.json): editComment/editReply/
 // deleteComment/deleteReply — same optimistic-update/rollback/inline-error
 // shape as resolveComment/addReply above, pinned separately here.

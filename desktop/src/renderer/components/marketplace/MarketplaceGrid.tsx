@@ -5,7 +5,7 @@
 //
 // Switching between the two modes structurally (rather than via pure CSS) lets
 // the card itself swap layouts cleanly — pure CSS would require rendering both
-// trees and hiding one. See docs/superpowers/specs/2026-04-26-marketplace-mobile-responsive-design.md.
+// trees and hiding one. See docs/archive/specs/2026-04-26-marketplace-mobile-responsive-design.md.
 
 import React, { isValidElement, cloneElement, Children } from "react";
 import { useNarrowViewport } from "../../hooks/use-narrow-viewport";

@@ -10,7 +10,7 @@ import { wasTrimmed, useSessionContextText } from './session-context-facts';
 // with, and what did not fit.
 //
 // Design decided over five review rounds with Destin (2026-08-17 to 2026-09-10),
-// the answers in docs/active/design/2026-09-09-session-context-panel/. The parts
+// the answers in docs/archive/design/2026-09-09-session-context-panel/. The parts
 // that look arbitrary but are not:
 //
 //  · The title never says "context". The app's OTHER popup called Context means

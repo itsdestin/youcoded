@@ -1,5 +1,5 @@
 // Shared capture logic for T18's xlsx OOXML spike
-// (docs/active/specs/2026-09-26-doc-comments-build-design.md §4.3a, T18).
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §4.3a, T18).
 //
 // WHY this exists as its OWN small module rather than living inline in the
 // generator script: it is imported by BOTH

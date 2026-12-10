@@ -280,8 +280,7 @@ function FilterSheet({
   );
 }
 
-// WHY SectionLabel, not the old spaced-caps eyebrow (labels batch, guide: no
-// spaced capitals — decisions H-3/L-1…L-4).
+// SectionLabel: the design guide's section heading.
 function SheetGroup({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="flex flex-col gap-2">

@@ -1,8 +1,8 @@
 // DelegationLedger — the durable, per-parent record of every specialist
-// delegation (plan 1b Task 2). Plan 1a's foreground flow could get away with
+// delegation. Plan 1a's foreground flow could get away with
 // in-memory-only bookkeeping: the Task tool call blocks until the child
 // reports, so the report never has to survive anything. A BACKGROUND
-// specialist (plan 1b) keeps working after its Task call returns, so its
+// specialist keeps working after its Task call returns, so its
 // eventual report needs somewhere durable that (a) survives an app restart
 // and (b) every later consumer — background delivery, restart recovery, the
 // per-turn status block, card replay (Tasks 4/5/6/7/9) — can read the same
@@ -53,7 +53,7 @@ export interface DelegationRecord {
    *  file when it exceeds the cap. */
   rawReport?: string;
   /** Spill file — written at COMPLETION when the body exceeds the ledger cap
-   *  (Task 4), or at delivery on budget truncation (Task 10). */
+   *  (Task 4), or at delivery on budget truncation. */
   reportPath?: string;
   /** status 'failed' — the real thrown message, never a guessed cause
    *  (error-message-standards.md). */
@@ -62,7 +62,7 @@ export interface DelegationRecord {
    *  comment: a claim is a lease, not a delivery. */
   delivered: boolean;
   /** Durable "we are about to inject this into the parent's conversation"
-   *  marker (fix pass 5) — stamped by markInjectionAttempted() strictly
+   *  marker — stamped by markInjectionAttempted() strictly
    *  BEFORE runNotice() is called, never after. Exists because `claimedBy` +
    *  `delivered: false` alone can't tell apart a claim that never got as far
    *  as calling runNotice() (safe to retry) from one where runNotice()
@@ -82,7 +82,7 @@ export interface DelegationRecord {
   owner: OwnerStamp;
   missedSteers: string[];
   stale?: boolean;
-  /** Mid-run steers sent to this hire, in order (plan 1c). Absent on a 1b
+  /** Mid-run steers sent to this hire, in order. Absent on a 1b
    *  record written before this field existed — every reader treats a
    *  missing array the same as an empty one, never a crash. */
   notes?: SpecialistNote[];
@@ -118,7 +118,7 @@ export interface DelegationRecord {
 // pass loads and re-serializes the whole thing — so one chatty specialist's
 // report must not be allowed to make that file (and every future read/rewrite
 // of it) expensive. The full text always survives elsewhere: the child's own
-// JSONL transcript, and (Task 4) a spill file at reportPath.
+// JSONL transcript, and a spill file at reportPath.
 export const RAW_REPORT_CAP_CHARS = 64_000;
 
 // ROADMAP L264. `missedSteers` was the one unbounded field left in this file.
@@ -206,7 +206,7 @@ export class DelegationLedger {
   // until a later successful locked write; never retry arbitrary attempted reports.
   private unstartedRollbacks = new Map<string, Map<string, { claimId: string | undefined; cancelled: boolean }>>();
   private rejectedSteerTakes = new Map<string, Map<string, { childId: string; steers: string[] }>>();
-  // onChange is constructor-only, no setter (plan 1c) — the ONE place a
+  // onChange is constructor-only, no setter — the ONE place a
   // listener can be wired is at construction, so there is never a window
   // where a write happens with a listener silently unset partway through.
   constructor(private home: NativeHome, private onChange?: LedgerChangeListener) {}
@@ -222,7 +222,7 @@ export class DelegationLedger {
     return cur && Array.isArray((cur as LedgerFile).delegations) ? (cur as LedgerFile) : EMPTY;
   }
 
-  /** THE chokepoint (plan 1c). Every write funnels through here so the change
+  /** THE chokepoint. Every write funnels through here so the change
    *  listener sees each of them — enumerating methods in the host would go stale
    *  the day a twelfth is added. Changed = records whose object identity differs
    *  from before (the map callbacks return the same `d` for untouched records;
@@ -382,7 +382,7 @@ export class DelegationLedger {
    * — a no-op merge, not a clobber, unlike passing `missedSteers: []` through
    * update()'s patch used to be.
    *
-   * `note` (plan 1c): when a live steer can't be delivered and gets parked
+   * `note`: when a live steer can't be delivered and gets parked
    * here instead, its user-facing note lands in the SAME mutateJson call —
    * global house rule "one ledger write per related change" (see the module
    * comment on `update`'s appendSteers fold-in for the identical reasoning:
@@ -403,7 +403,7 @@ export class DelegationLedger {
     });
   }
 
-  /** Live-delivered steer (plan 1c) — the child was reachable, so this is
+  /** Live-delivered steer — the child was reachable, so this is
    *  just a note append, never a parked steer. Sibling to
    *  appendMissedSteers' note branch, which is the SAME shape for the
    *  parked case (see that method's WHY for the one-write rule). */
@@ -547,7 +547,7 @@ export class DelegationLedger {
       //      lease held by a DIFFERENT live owner (case 2 does not apply,
       //      case 3 does not apply) keeps its current meaning: not eligible.
       //
-      // `!d.injectionAttempted` (fix pass 5) gates ALL THREE of the branches
+      // `!d.injectionAttempted` gates ALL THREE of the branches
       // above, not just case 3. The three-case list explains when a LEASE is
       // safe to reclaim; it says nothing about whether the report was ever
       // actually SHOWN, and two disk states that look identical (some
@@ -605,7 +605,7 @@ export class DelegationLedger {
     return claimed;
   }
 
-  /** Stamp the durable "injection attempted" marker (fix pass 5). Callers
+  /** Stamp the durable "injection attempted" marker. Callers
    *  (native-session-host.ts's delivery loop) MUST call this strictly BEFORE
    *  runNotice() — see the field's own comment on DelegationRecord and
    *  claimUndelivered's for why the ordering matters. A plain, unconditional

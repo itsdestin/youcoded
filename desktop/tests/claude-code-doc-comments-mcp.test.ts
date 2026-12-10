@@ -1,5 +1,5 @@
 // claude-code-doc-comments-mcp — T9a/T9b of the doc-comments build
-// (docs/active/specs/2026-09-26-doc-comments-build-design.md §5, §9): the six
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §5, §9): the six
 // document-comment tools attached to a Claude Code session, spoken to over
 // real JSON-RPC exactly as claude-code-mcp.test.ts already does for
 // SendUserLink. Covers: tool definitions/descriptions, plain-text sidecar

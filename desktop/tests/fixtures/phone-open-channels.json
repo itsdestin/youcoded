@@ -211,7 +211,6 @@
   "settings:get",
   "settings:repair-notice",
   "settings:set",
-  "skills:apply-output-style",
   "skills:create-prompt",
   "skills:delete-prompt",
   "skills:get-chips",

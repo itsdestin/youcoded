@@ -73,7 +73,7 @@ export default function SignInPromptModal({ open, onClose, title, message }: Pro
             </p>
           )}
           {/* knowledge-debt #6: surface a failed sign-in instead of silently swallowing it. */}
-          {/* WHY FieldError (guide: no red/coloured body text for messages) */}
+          {/* FieldError: the design guide's error line */}
           {signInError && !signInPending && (
             <FieldError as="p" className="text-center">Sign-in failed: {signInError}. Try again.</FieldError>
           )}
