@@ -14,6 +14,9 @@ describe('own-marketplace resolution', () => {
   it('youcoded entries use the wecoded-marketplace cache', () => {
     expect(repoOf('youcoded')).toBe('wecoded-marketplace');
   });
+  it('the retired youcoded-core value is no longer special-cased', () => {
+    expect(repoOf('youcoded-core')).toBe('claude-plugins-official');
+  });
   it('upstream and unset entries use the Anthropic cache', () => {
     expect(repoOf('anthropic')).toBe('claude-plugins-official');
     expect(repoOf(undefined)).toBe('claude-plugins-official');
