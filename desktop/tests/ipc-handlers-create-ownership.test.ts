@@ -428,6 +428,15 @@ describe('session:create — assignSession must precede the SESSION_CREATED forw
       expect(o).toMatchObject({ meshStart: true, talkOnly: { transcriptCwd: GONE }, resumeSessionId: 'ord-1', contextNote: 'TALK' });
       expect(String(o.cwd)).toContain(path.join('talk-only', 'shared')); expect(o.cwd).not.toBe(os.homedir());
     });
+    it('a talk-only start of a chat with no recorded model passes the model an ordinary new chat gets here (--restricted ignores the settings file); a model the person picked stays', async () => {
+      stageRelay();
+      plan({ chatId: 'claude-code:ord-9', talkOnly: true, note: 'TALK' });
+      const a = await runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-9', cwd: GONE, name: 'x', skipPermissions: false });
+      expect((a.createSession.mock.calls.at(-1)![0] as { model?: string }).model).toBe('sonnet');   // the app's saved default (no defaults file in this temp home = the built-in one)
+      plan({ chatId: 'claude-code:ord-10', talkOnly: true, note: 'TALK' });
+      const b = await runSessionCreate({ provider: 'claude', resumeSessionId: 'ord-10', cwd: GONE, name: 'x', skipPermissions: false, model: 'opus[1m]' });
+      expect((b.createSession.mock.calls.at(-1)![0] as { model?: string }).model).toBe('opus[1m]');
+    });
     it('project here: the "files are back" note rides the start, in the real folder, and the entry is written once, after it', async () => {
       const after = vi.fn(async () => {});
       const f = plan({ chatId: 'claude-code:ord-5', talkOnly: false, note: 'BACK', after });

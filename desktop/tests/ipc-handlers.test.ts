@@ -951,6 +951,7 @@ function setup(sessionManagerOverrides: Record<string, unknown> = {}, welcomeBac
     destroySession: vi.fn(() => true),
     listSessions: vi.fn(() => []),
     getSession: vi.fn(() => undefined),
+    isTalkOnly: vi.fn(() => false),
     sendInput: vi.fn(),
     resizeSession: vi.fn(),
     on: vi.fn(),
@@ -1606,7 +1607,7 @@ describe('Welcome back tracking hooks', () => {
     const hookRelay = { on: vi.fn(), start: vi.fn() };
     const manager: any = {
       createSession: vi.fn(() => ({ id: 'desktop-c3', provider: 'claude', cwd: '/tmp', status: 'active' })),
-      getSession: vi.fn(() => undefined), listSessions: vi.fn(() => []),
+      getSession: vi.fn(() => undefined), isTalkOnly: vi.fn(() => false), listSessions: vi.fn(() => []),
       destroySession: vi.fn(() => true), on: vi.fn(), sendInput: vi.fn(), resizeSession: vi.fn(),
     };
     const store = makeFakeStore();

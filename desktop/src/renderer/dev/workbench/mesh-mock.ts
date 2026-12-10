@@ -130,6 +130,8 @@ export function createMeshMock(variant: string | null): MeshBridge {
     // `?watch=busy` never answers (the standard busy strip stays up); `?watch=failed` answers with a named reason (the standard error box).
     continueHere: async (req) => {
       if (watchParam === 'busy') return new Promise<MeshContinueResult>(() => undefined);
+      // `?project=missing`: the chat's project is not on this device, so a plain "Continue here" is refused as project-missing (the popup shows), and the popup's own button (talkOnly) starts the chat here
+      if (new URLSearchParams(location.search).get('project') === 'missing') return req.talkOnly ? { ok: true, sessionId: 'wb-continued', started: true } : { ok: false, failure: { reason: 'project-missing' } };
       if (watchParam === 'failed') return { ok: false, failure: { reason: 'chat-unreachable' } };
       // from the Resume popup (names the chat): that chat's own id; from the chat view's strip (names a version): the practice chat, resumed here under a practice folder
       if (req.chatId) return meshChatsContinue(meshChatsVariant() ?? '', req.chatId);

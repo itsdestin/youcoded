@@ -183,5 +183,6 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   // A chat that WAS marked complete or deleted never reaches this line: main closes the tab (mesh-remote-chats.ts afterState).
   if (s === 'not-hosted' || s === 'gone') return wrap(<StatusStrip tone="idle" action={button}>{T.closed(host)}</StatusStrip>);
   if (s === 'connecting' && connectingShown) return wrap(<StatusStrip tone="busy">{T.connecting(host)}</StatusStrip>);
-  return null;
+  // WHY the offer is kept even when the strip itself draws nothing: it is open only because the person asked, and it must not vanish with the strip (the state can settle to 'live' while it is up)
+  return offer ? <TalkOnlyOfferFlow target={offer} onClose={closeOffer} onStarted={offerStarted} onFailed={offerFailed} /> : null;
 }
