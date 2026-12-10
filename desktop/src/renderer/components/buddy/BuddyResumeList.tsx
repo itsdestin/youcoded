@@ -1,3 +1,4 @@
+import { withAvailability } from '../../utils/project-availability';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, ErrorState, FieldError, SectionLabel } from '../ui';
 import ModelPicker, { type ModelChoice } from '../model/ModelPicker';
@@ -256,11 +257,9 @@ export function BuddyResumeList({ onResumed, onCancel }: Props) {
                 <div className="text-3xs text-fg-muted" style={{ padding: '0 8px 2px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {/* Say WHY a row can't be picked up rather than leaving a dead
                       grey line — the two states are genuinely different. */}
-                  {s.missingProject
-                    ? `Its project folder isn't on this device`
-                    : s.notSyncedYet
-                      ? `Hasn't synced to this device yet`
-                      : basename(s.projectPath)}
+                  {s.notSyncedYet
+                    ? `Hasn't synced to this device yet`
+                    : withAvailability(basename(s.projectPath), s.missingProject)}
                 </div>
                 {expanded && !blocked && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: '4px 8px 8px' }}>

@@ -134,6 +134,8 @@ export interface SessionInfo {
   createdAt: number;
   /** Which runtime backend this session runs — 'claude' (default), 'native' or 'shell' */
   provider: SessionProvider;
+  /** The chat's real project folder when this session runs without it (the project is on another device). `cwd` is then the app's empty placeholder folder, so screens name THIS folder and add "(Not Available)". Absent otherwise. */
+  projectNotHere?: string;
   /** provider='shell' only: the shell that was actually spawned, already
    *  display-shaped ('fish', 'zsh', 'powershell'). The session strip and the
    *  header label the session with this — a shell session has no model and no

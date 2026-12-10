@@ -169,6 +169,17 @@ export const watchWords = {
 } as const;
 
 /**
+ * The offer shown when "Continue here" / "Move to this device" / Resume meets a chat whose project is not on this device (owner deck mesh-sync-talk-only-offer, 2026-12-10: the "one main button" layout).
+ * NEEDS the owner's wording pass. The owner chose "Continue on this device" for the button and rejected "talk here" / "talk only" wording anywhere the person can see it.
+ */
+export const talkOfferWords = {
+  title: 'Continue here',
+  lead: 'The project for this chat is not on this device.',   // from the owner's drawn sample (the approved sentence says "folder"; the deck says "project")
+  main: 'Continue on this device',
+  cancel: 'Cancel',
+} as const;
+
+/**
  * The confirmation popup for moving a chat to another device (watching deck 2, T-4/T-5: "a confirmation popup that explains consequences of moving, if any").
  * DRAFT wording, everyday words. The lines are built ONLY from facts that are true for this chat at this moment (see `moveLines`); with none, one plain sentence.
  */

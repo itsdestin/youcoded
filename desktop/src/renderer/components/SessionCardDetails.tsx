@@ -14,6 +14,7 @@ import { resolveModelBrand } from './provider-brand';
 import { ProviderIcon } from './ProviderIcon';
 import { Tooltip } from './ui';
 import { formatBytes } from '../../shared/format-bytes';
+import { withAvailability } from '../utils/project-availability';
 
 export function formatRelativeTime(epochMs: number): string {
   const diff = Date.now() - epochMs;
@@ -94,12 +95,12 @@ export function SessionCardTags({ session: s, tagsById, className = '' }: {
 export function SessionCardMeta({ session: s, showProject, device }: { session: PastSession; showProject: boolean; /** Mesh only: the device chip. When given it takes the model's place on the row (owner deck chats C-1: the model shows only in the opened card). */ device?: React.ReactNode }) {
   return (
     <div className="flex items-center gap-1.5 text-3xs text-fg-muted">
-      {s.missingProject || s.notSyncedYet ? (
+      {s.notSyncedYet ? (
         // Plain words, no glyphs (house rule). Resume needs the project folder
         // AND its transcript present on this device — the two notes say which
         // one is missing.
         <span className="truncate flex-1 min-w-0">
-          {s.notSyncedYet ? 'Not synced to this device yet' : 'Project folder not on this device'}
+          Not synced to this device yet
         </span>
       ) : (
         <span className="flex items-center gap-1.5 flex-1 min-w-0 overflow-hidden">
@@ -111,7 +112,7 @@ export function SessionCardMeta({ session: s, showProject, device }: { session: 
                 <svg className="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
                 </svg>
-                <span className="truncate">{s.projectPath.replace(/\\/g, '/').split('/').pop()}</span>
+                <span className="truncate">{withAvailability(s.projectPath.replace(/\\/g, '/').split('/').pop() ?? '', s.missingProject)}</span>
               </span>
             ) : null,
             // Last model this conversation actually RAN on. Rendered only when

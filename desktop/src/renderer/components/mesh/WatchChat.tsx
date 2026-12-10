@@ -14,6 +14,7 @@ import { MonitorIcon } from './MonitorIcon';
 import { FailureNotice } from './DevicesViews';
 import { watchWords as T, moveWords as M, deviceLabel } from './mesh-words';
 import { MoveDialog, resumeHere } from './MoveChat';
+import { TalkOnlyOfferFlow, type OfferTarget } from './TalkOnlyOffer';
 import { requestOpenDevices } from './open-devices';
 import { useScreenOpen } from '../../shoot-mode';
 
@@ -117,6 +118,7 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   const notSent = useNotSent(sessionId);
   const rows = useDevices(watch?.state);
   const [doing, setDoing] = useState<Doing>(null);
+  const [offer, setOffer] = useState<OfferTarget | null>(null);
   const [report, setReport] = useState(false);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -135,6 +137,8 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
     // WHY a thrown call is the engine's plain 'error': no cause is known, so none is named (docs/error-message-standards.md).
     try { ack = await b.continueHere({ version }); } catch { ack = { ok: false, failure: { reason: 'error' } }; }
     if (!alive.current) return;
+    // WHY the offer instead of a failure (owner deck mesh-sync-talk-only-offer): a chat whose project is not on this device can still continue here; the person is asked, and Cancel changes nothing
+    if (!ack.ok && ack.failure.reason === 'project-missing') { setDoing(null); setOffer({ version }); return; }
     if (!ack.ok) { setDoing({ kind: 'failed', ack }); return; }
     if (sessionId) clearNotSent(sessionId);
     // WHY the window switches here (not just a sentence): the chat now runs on this device, so it is resumed locally exactly like a chat picked in Resume, and the watched copy is closed in its place.
@@ -147,7 +151,13 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   }, [version, sessionId]);
 
   const host = rows?.find((d) => d.id === watch.hostDevice)?.name ?? T.otherDevice;
-  const wrap = (node: React.ReactNode) => <div className="px-2 sm:px-3 pb-1.5" data-watch-strip="">{node}</div>;
+  // the engine started the chat here itself: the watched copy is closed in its place (a plain close of the watch; nothing is told to the other devices), and the new chat appears as any started chat does
+  const offerStarted = useCallback(() => { if (sessionId) { clearNotSent(sessionId); void window.claude.session.destroy(sessionId); } setDoing({ kind: 'done' }); }, [sessionId]);
+  const offerFailed = useCallback((failure: Extract<MeshContinueResult, { ok: false }>['failure']) => setDoing({ kind: 'failed', ack: { ok: false, failure } }), []);
+  const closeOffer = useCallback(() => setOffer(null), []);
+  // photo-only: the offer, opened by its name
+  useScreenOpen('chat/talk-offer', () => { if (version) setOffer({ version }); });
+  const wrap = (node: React.ReactNode) => <><div className="px-2 sm:px-3 pb-1.5" data-watch-strip="">{node}</div><TalkOnlyOfferFlow target={offer} onClose={closeOffer} onStarted={offerStarted} onFailed={offerFailed} /></>;
   const button = <Button variant="primary" size="sm" className="shrink-0" disabled={doing?.kind === 'busy'} onClick={() => void continueHere()}>{T.continueHere}</Button>;
 
   if (doing?.kind === 'busy' && busyShown) return wrap(<StatusStrip tone="busy">{T.continuing}</StatusStrip>);

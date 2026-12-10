@@ -36,6 +36,8 @@ import { resolveNativeBinding } from '../state/welcome-back';
 import { ScreenMark, useScreenOpen } from '../shoot-mode';
 import { prefersTouchInput } from '../utils/touch-input';
 import { Tooltip } from './ui';
+import { TalkOnlyOfferFlow, type OfferTarget } from './mesh/TalkOnlyOffer';
+import { withAvailability } from '../utils/project-availability';
 import { DeviceChip, DownloadLine, MeshPromptDialog, continueFailure, resumeRoute, meshOpenStep, type MeshPrompt } from './MeshChatBits';
 import { reportFailure } from '../utils/report-failure';
 
@@ -977,7 +979,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         out.push({
           kind: 'header',
           key: `header:${projectPath}`,
-          label: projectPath.replace(/\\/g, '/').split('/').pop() || projectPath,
+          // WHY the mark on the header (owner deck mesh-sync-talk-only-offer): every chat of a group shares the project, so one mark here says it for the group
+          label: withAvailability(projectPath.replace(/\\/g, '/').split('/').pop() || projectPath, rows[0]?.missingProject),
           first: out.length === 0,
         });
         // No project label on the row: the header directly above names it.
@@ -1249,6 +1252,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   // WHY the same button for every case: a chat whose device is on opens here to watch and type; a chat whose device is off, or that only an off device holds, shows ONE popup first (chats-3 O-1, D-2).
   // MESH-VERSIONS-SEAM: a chat with several versions shows nothing extra on its row or card yet (owner, chats-3 V-1: "need to come back to versions/forking, this is not yet final"); Resume opens the version the engine calls main. The Version box goes here when he decides it.
   const [meshPrompt, setMeshPrompt] = useState<MeshPrompt | null>(null);
+  // The offer for a chat whose project is not on this device (owner deck mesh-sync-talk-only-offer); `row` is the Resume row to mark as launched in Welcome back.
+  const [offer, setOffer] = useState<{ target: OfferTarget; rowId: string } | null>(null);
   const handleMeshResume = async (s: PastSession): Promise<boolean> => {
     const f = s.mesh;
     const route = resumeRoute(f);
@@ -1269,6 +1274,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     if (!p || !s) return;
     setMeshPrompt({ ...p, busy: true, failure: undefined });
     const r = await (window as any).claude.mesh?.continueHere({ chatId: p.fact.chatId });
+    // WHY the offer instead of the dead end: the chat can still continue here without its project
+    if (!r?.ok && r?.failure?.reason === 'project-missing') { setMeshPrompt(null); setOffer({ target: { chatId: p.fact.chatId }, rowId: s.sessionId }); return; }
     if (!r?.ok) { setMeshPrompt({ ...p, busy: false, failure: continueFailure(r?.failure ?? { reason: 'error' }, p.fact.deviceName) }); return; }
     // the chat is this device's now: resume it like any chat here (under the id the engine says; a fresh one when its file was placed beside an older one)
     setMeshPrompt(null);
@@ -1311,6 +1318,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   useScreenOpen('chat/resume/mesh-away', () => { const f = sessions.find((r) => r.mesh?.contents === 'away')?.mesh; if (f) setMeshPrompt({ kind: 'away', fact: f }); });
 
   const handleConfirmResume = async (s: PastSession) => {
+    // a Mesh chat whose project is not on this device: the offer, never a start in the home folder
+    if (s.mesh && s.missingProject) { setOffer({ target: { chatId: s.mesh.chatId }, rowId: s.sessionId }); return; }
     if (s.mesh && await handleMeshResume(s)) return;
     // Close ONLY when it actually launched. A create that never acked returns
     // false — keep the browser open (App has toasted the honest reason) so the
@@ -1364,7 +1373,8 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
     // reading a conversation you cannot resume on this machine is most of why
     // the panel exists. `notSyncedYet` stays inert either way: the transcript
     // itself has not arrived, so there is nothing to show.
-    const canResume = !s.missingProject && !s.notSyncedYet;
+    // WHY a Mesh chat without its project is resumable: pressing Resume shows the offer ("Continue on this device")
+    const canResume = (!s.missingProject || !!s.mesh) && !s.notSyncedYet;
     const inert = previewOn ? !!s.notSyncedYet : !canResume;
     // px-4 matches the search bar and the project group headers above, so the
     // card's outer edge lines up with the rest of the panel.
@@ -1619,7 +1629,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
         {/* Readable but not resumable here. The row's own card carries the same
             sentence; repeating it at the foot is the answer to "so why is there
             no Resume button?", asked at the moment it is asked. */}
-        {s.missingProject ? (
+        {s.missingProject && !s.mesh ? (
           <div className="px-3 py-2.5 text-2xs text-fg-muted">
             Project folder not on this device — you can read this conversation, but it has to be resumed where its folder lives.
           </div>
@@ -2150,6 +2160,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       </div>
       {/* Mesh: the one popup for a chat whose device is off (chats-3 O-1 / D-2). Drawn only when asked, so with the Mesh off nothing of it exists. */}
       <MeshPromptDialog prompt={meshPrompt} onContinue={handleMeshContinue} onClose={() => setMeshPrompt(null)} />
+      <TalkOnlyOfferFlow target={offer?.target ?? null} onClose={() => setOffer(null)}
+        onStarted={() => { const id = offer?.rowId; if (wb && id) setLaunched((prev) => new Set(prev).add(id)); else onClose(); }}
+        onFailed={(f) => reportFailure({ what: 'continue this chat on this device', cause: f.reason, where: 'ResumeBrowser.talkOnlyOffer', show: 'toast' })} />
     </>
   );
 }

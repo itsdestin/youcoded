@@ -68,6 +68,8 @@ export const MESH: readonly ScreenEntry[] = [
   ...moveFrom('failed', { quiet: true, more: { move: 'failed' }, confirm: true }),
   // bringing a chat that runs on another device here
   ...menuScenes(`${MOVE}#here`, { watch: 'live', more: { move: 'both' }, mark: MOVE, steps: [] }),
+  // the offer for a chat whose project is not on this device (owner deck mesh-sync-talk-only-offer): opened by its name from the watch strip, on the computer and on the phone
+  ...menuScenes('chat/talk-offer', { watch: 'offline', mark: 'chat/talk-offer', steps: [] }),
   ...['local', 'live', 'offline', 'notsent', 'update', 'closed', 'busy', 'failed'].flatMap((x) => watchChat(x)),
   ...watchChat('connecting', 2200),
   { name: 'settings/devices', tags: ['settings', 'dialog', 'mesh'], ...params('list'), sameAs: { name: 'settings/devices#list', why: 'the plain name is the list; #list is the same screen kept beside the other states' } },

@@ -1,3 +1,4 @@
+import { withAvailability } from '../utils/project-availability';
 import React, { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { markPointerSwitch } from '../hooks/use-focus-composer-after-switch';
@@ -123,10 +124,15 @@ const VEIL_PX = 1;
 const FLOW_GAP_PX = PILL_GAP;
 
 
+/** The project folder's name on a session card; a chat running without its project names that project and says "(Not Available)" (owner deck mesh-sync-talk-only-offer: the only mark). */
+const projectLabel = (s: { cwd: string; projectNotHere?: string }): string => withAvailability((s.projectNotHere ?? s.cwd).replace(/\\/g, '/').split('/').pop() ?? '', !!s.projectNotHere);
+
 interface SessionEntry {
   id: string;
   name: string;
   cwd: string;
+  /** The chat's real project when this session runs without it (SessionInfo.projectNotHere): named with "(Not Available)" instead of the placeholder folder. */
+  projectNotHere?: string;
   permissionMode: string;
   // Which runtime backend this session runs — 'claude' (default), 'native' or
   // 'shell'. With harnessId and model, drives the "Claude Code · Sonnet" /
@@ -2549,7 +2555,7 @@ export default function SessionStrip({
                         <span className="flex items-center gap-2 min-w-0">
                           <span className="flex-1 min-w-0 flex items-center gap-1 text-3xs text-fg-muted">
                             <FolderMark className="w-3 h-3 shrink-0 text-fg-faint" />
-                            <span className="truncate">{s.cwd.replace(/\\/g, '/').split('/').pop()}</span>
+                            <span className="truncate">{projectLabel(s)}</span>
                           </span>
                           {/* What runs this session, and on what — "Claude Code ·
                               Sonnet", "YouCoded Coder · DeepSeek R1" — with the
@@ -2688,7 +2694,7 @@ export default function SessionStrip({
                               <span className="flex items-center gap-2 min-w-0">
                                 <span className="flex-1 min-w-0 flex items-center gap-1 text-3xs text-fg-muted">
                                   <FolderMark className="w-3 h-3 shrink-0 text-fg-faint" />
-                                  <span className="truncate">{s.cwd.replace(/\\/g, '/').split('/').pop()}</span>
+                                  <span className="truncate">{projectLabel(s)}</span>
                                 </span>
                                 {(() => {
                                   const rt = sessionRuntimeLabel(s);

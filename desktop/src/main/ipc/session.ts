@@ -150,7 +150,9 @@ function withMeshChats(rows: Promise<PastSession[]>): Promise<PastSession[]> {
     try {
       const facts = await ui.chatFacts();
       if (!facts) return list;
-      return (await import('../mesh/browse-rows')).mergeMeshRows(list, facts);
+      const merged = (await import('../mesh/browse-rows')).mergeMeshRows(list, facts);
+      // WHY here, async and cached (owner deck mesh-sync-talk-only-offer): the rows carry whether their project is on this device, so no screen ever asks per row
+      return (await import('../mesh/project-here')).markMissingProjects(merged);
     } catch (cause) {
       reportFailure({ what: 'add the chats of the other devices to the Resume list (it shows this device\'s own)', cause, where: 'mesh.resume-list' });
       return list;

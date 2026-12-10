@@ -339,6 +339,7 @@ export class SessionManager extends EventEmitter {
         // (App.createSession / handleResumeSession), which carries the re-stamped id.
         ...(opts.preset && !opts.resumeSessionId ? { harnessId: opts.preset } : {}),
         ...(opts.initialInput !== undefined ? { initialInput: opts.initialInput } : {}),
+        ...(opts.talkOnly?.transcriptCwd ? { projectNotHere: opts.talkOnly.transcriptCwd } : {}),
       };
       this.sessions.set(nativeId, { info: nativeInfo });
       this.emit('session-created', nativeInfo);
@@ -534,6 +535,7 @@ export class SessionManager extends EventEmitter {
       // it has no model alias and no harness preset to label it with.
       ...(isShell ? { shellName: shellDisplayName(shellCommand) } : {}),
       ...(opts.resumeSessionId ? { resumeSessionId: opts.resumeSessionId } : {}),
+      ...(opts.talkOnly?.transcriptCwd ? { projectNotHere: opts.talkOnly.transcriptCwd } : {}),
       // Until its first hook (markStarted), a Claude Code session is still on
       // its startup dialogs — see SessionInfo.awaitingStart.
       ...(provider === 'claude' ? { awaitingStart: true } : {}),

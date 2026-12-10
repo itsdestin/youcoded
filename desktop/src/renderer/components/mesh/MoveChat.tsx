@@ -25,6 +25,7 @@ import { FailureNotice } from './DevicesViews';
 import ModelPicker from '../model/ModelPicker';
 import { failureWords, moveLines, moveWords as M, MOVE_WAITS_LINE, type MoveSituation } from './mesh-words';
 import { cancelPending, startPending, usePending, type PendingAttempt } from './pending-move';
+import { TalkOnlyOfferFlow, type OfferTarget } from './TalkOnlyOffer';
 
 const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
 
@@ -132,6 +133,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   const running = useRunningFacts(sessionId);
   const [step, setStep] = useState<Step>({ kind: 'checking' });
   const [report, setReport] = useState(false);
+  const [offer, setOffer] = useState<OfferTarget | null>(null);
   // WHY remembered: a try that finds the reply still running puts the popup back exactly as it was asked (same facts, same picker)
   const lastAsk = useRef<Step>({ kind: 'ask', facts: null });
   const alive = useRef(true);
@@ -188,6 +190,8 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
     try { ack = await b.continueHere({ version: watch.version }); } catch { ack = { ok: false, failure: { reason: 'error' } }; }
     if (!ack.ok) {
       if (isWait(ack.failure)) { if (alive.current) setStep(lastAsk.current); return 'retry'; }
+      // WHY the offer instead of the dead end (owner deck mesh-sync-talk-only-offer): a chat whose project is not on this device can still continue here; the popup is replaced by the offer, and Cancel leaves everything as it was
+      if (ack.failure.reason === 'project-missing' && alive.current) { setStep(lastAsk.current); setOffer({ version: watch.version }); return 'finished'; }
       if (alive.current) setStep({ kind: 'failed', failure: ack.failure, again: 'move' });
       else { const w = failureWords(ack.failure); reportFailure({ what: 'bring the chat here (it stays where it was)', cause: 'message' in w ? w.message : undefined, where: 'MoveChat.continueHere', show: 'toast' }); }
       return 'finished';
@@ -236,6 +240,12 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   const pickModel = refuses === 'model-missing' && step.kind === 'ask' && step.facts?.runtime !== 'native';
   const lines = step.kind === 'ask' ? moveLines(situation) : [];
   const main = toHere ? M.here : M.to(target.name);
+  // The offer replaces this popup while it is up; every way out of it (Cancel, done, a refusal) also closes this popup.
+  if (offer) {
+    return <TalkOnlyOfferFlow target={offer} onClose={onClose}
+      onStarted={() => { clearNotSent(sessionId); void window.claude.session.destroy(sessionId); }}
+      onFailed={(failure) => { const w = failureWords(failure); reportFailure({ what: 'bring the chat here (it stays where it was)', cause: 'message' in w ? w.message : undefined, where: 'MoveChat.talkOnlyOffer', show: 'toast' }); }} />;
+  }
   return (
     <Dialog open onClose={onClose} busy={step.kind === 'busy'} size="panel" title={refuses && !pickModel ? M.cannot(target.name) : title} screen="chat/mesh-move-confirm">
       <OneJobCard actions={pending && step.kind !== 'busy' ? (<>
