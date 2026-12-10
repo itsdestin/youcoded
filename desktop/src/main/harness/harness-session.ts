@@ -301,6 +301,8 @@ export interface HarnessSessionOpts {
   /** Resolved capability profile (Task 5): steers the doom-loop window and
    *  whether tools are attached at all. Absent → CLOUD_DEFAULT (full posture). */
   profile?: CapabilityProfile;
+  /** Talk-only (Mesh): the chat's project is on another device. The session NEVER attaches a tool, whatever model is picked later (setBinding re-resolves the profile). */
+  talkOnly?: boolean;
   /** Installed-skill source for the Skill tool (M3 item 1). Injected so tests can
    *  supply a fake instead of scanning the real ~/.claude — and so a machine with
    *  no skills is an expressible state rather than an environment accident.
@@ -1071,8 +1073,11 @@ export class HarnessSession extends EventEmitter {
     this.binding = opts.binding;
     this.toolByName = new Map((opts.tools ?? []).map((t) => [t.name, t]));
     this.retryDelays = opts.retryDelays ?? TEMPORARY_RETRY_DELAYS_MS;
-    this.profile = opts.profile ?? CLOUD_DEFAULT;
+    this.profile = this.noTools(opts.profile ?? CLOUD_DEFAULT);
   }
+
+  /** WHY (Mesh talk-only): every place a profile is taken in goes through here, so a mid-chat model swap cannot hand a talk-only session its tools back. */
+  private noTools(p: CapabilityProfile): CapabilityProfile { return this.opts.talkOnly && p.supportsTools ? { ...p, supportsTools: false } : p; }
 
   /** restoreMode distinguishes rebuilt histories from exact accepted prefixes.
    *  Legacy defaults: no seed reconstructs; a seed preserves an exact prefix. */
@@ -1209,7 +1214,7 @@ export class HarnessSession extends EventEmitter {
     // the strip so the two can never disagree about what happened.
     if (changed) this.seededContinuationBinding = undefined;
     if (contextLength !== undefined) this.opts.contextLength = contextLength;
-    if (profile) this.profile = profile;
+    if (profile) this.profile = this.noTools(profile);
     // WHY: a history that fit the old provider must never reach a stricter one. Card #66 f3: only MARKED here (a sync gate noted shrinkable
     // pictures); the next request's maybeCompact SHRINKS (async, resize worker) inside its own turn — no race with a send, the switch stays instant.
     if (profile) this.imagesRefitPending = true;

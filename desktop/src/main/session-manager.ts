@@ -55,6 +55,14 @@ export interface CreateSessionOpts {
    *  line just sits there and the user presses Enter (or edits it, or clears
    *  it). Written after the PTY's first output; see the flush below. */
   initialCommand?: string;
+  /** Set ONLY by the Mesh's start path (mesh-move-host.ts). The project folder MUST exist: a missing one throws here instead of the silent $HOME
+   *  fallback below, which would resume the chat in the wrong place (or, for a native chat, start a fresh empty one under the same id). */
+  meshStart?: boolean;
+  /** Talk-only (design 5.4): the chat's project is on another device. `cwd` is a scratch folder; `transcriptCwd` is the project path the chat's file is
+   *  filed under (Claude Code finds a conversation by id in every project folder, so the file stays where the mesh placed it and new rows go to it). */
+  talkOnly?: { transcriptCwd: string | null };
+  /** Text added to the assistant's instructions for this one start (talk-only and "files are back" notes; mesh/talk-only-words.ts). Never written into the chat. */
+  contextNote?: string;
 }
 
 /** Which shell a `provider: 'shell'` session spawns.
@@ -289,6 +297,9 @@ export class SessionManager extends EventEmitter {
         resumeSessionId: opts.resumeSessionId, cwd: opts.cwd,
       });
     }
+    // WHY (talk-only engine): a chat the Mesh starts must never run in $HOME. The mesh checks the folder before it asks, so a miss here means it vanished
+    // in between; refuse loudly and let the chat stay where it is.
+    if ((opts.meshStart || opts.talkOnly) && !cwdExists) throw new Error('mesh-start-folder-missing');
     const resolvedCwd = cwdExists ? opts.cwd! : os.homedir();
 
     // Native branch (platform roadmap Phase 1): no PTY worker — the turn loop
@@ -368,6 +379,11 @@ export class SessionManager extends EventEmitter {
       if (opts.model) {
         args.push('--model', opts.model);
       }
+      // WHY (talk-only engine): no built-in tool at all (no file reading or writing, no commands, no web), and no MCP server except the ones this app
+      // attaches below. `--strict-mcp-config` makes Claude Code ignore the person's own MCP servers (any of which could read files or run commands).
+      // The note rides the assistant's instructions: nothing in the chat's own file is touched.
+      if (opts.talkOnly) args.push('--tools', '', '--strict-mcp-config');
+      if (opts.contextNote) args.push('--append-system-prompt', opts.contextNote);
       // Short name: a socket path is capped near 108 characters, and the phone's app folder is already ~50 of them.
       if (this.controlOptions.claudeMessagingSocketDir) {
         args.push('--messaging-socket-path', path.join(this.controlOptions.claudeMessagingSocketDir, `ccmsg-${id.slice(0, 8)}.sock`));
@@ -408,7 +424,9 @@ export class SessionManager extends EventEmitter {
       // main.ts's permission-auto-approve wiring). `resolvedCwd` becomes the
       // ONE trusted project root every tool call on this surface is
       // contained to — never a value the model can influence.
-      try {
+      // WHY the three app tool servers below are skipped for a talk-only chat: they read and write files in the folder (document comments, page data) or
+      // drive a browser; the decided behaviour is no files and no commands on this device. Only SendUserLink (shows the person a link) stays.
+      if (!opts.talkOnly) try {
         const docComments = deployClaudeCodeDocCommentsMcp(app.getPath('userData'), nodePath, resolvedCwd);
         mcpConfigPaths.push(docComments.configPath);
         allowedToolNames.push(...docComments.allowedTools);
@@ -435,7 +453,7 @@ export class SessionManager extends EventEmitter {
       }
       // Page data (finance dashboard): read any page's saved data freely; a change asks with the normal
       // permission card, because UpdatePageData is deliberately left off --allowedTools. Best-effort, like the others.
-      try {
+      if (!opts.talkOnly) try {
         const pages = deployClaudeCodePagesMcp(app.getPath('userData'), nodePath, [personalPagesRoot() ?? '', resolvedCwd ? path.join(resolvedCwd, 'Pages') : '']);
         if (pages) { mcpConfigPaths.push(pages.configPath); allowedToolNames.push(...pages.allowedTools); }
       } catch (err) {
@@ -445,7 +463,7 @@ export class SessionManager extends EventEmitter {
       // (claude-code-browser-mcp.ts, async — no file write here). All seven
       // tools are pre-approved: the Browser asks the person with its own card,
       // the same rules native sessions get. Null until startup finished.
-      const browserRelay = browserRelayAttachment();
+      const browserRelay = opts.talkOnly ? null : browserRelayAttachment();
       if (browserRelay) { mcpConfigPaths.push(browserRelay.configPath); allowedToolNames.push(...browserRelay.allowedTools); }
       if (mcpConfigPaths.length) args.push('--mcp-config', ...mcpConfigPaths);
       if (allowedToolNames.length) args.push('--allowedTools', ...allowedToolNames);

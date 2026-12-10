@@ -17,6 +17,7 @@ import { trackWrite } from './tracked-write';
 import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import * as path from 'path';
+import * as os from 'os';
 import { stampSubagent } from '../../shared/types';
 import type { TranscriptEvent, EventOf, StampableEvent, NativeSendResult, NativeSwitchResult, NativeSwitchFailure, SpecialistsEvent, HookEvent, DelegatedModelsView, SpecialistRunView, ShellEvent, ShellRunView, InjectedMeta, SessionContext, SessionContextText } from '../../shared/types';
 import { readPersistedShells, ShellSidecar } from './shell-sidecar';
@@ -2931,7 +2932,7 @@ export class NativeSessionHost extends EventEmitter {
       : this.skillCatalog ?? createSkillCatalog(undefined, cwd));
   }
 
-  private toolWiring(sessionId: string, cwd: string, preset: ResolvedPreset, profile: CapabilityProfile, gitSnapshot: string, triggers: TriggerIndex, projectInstructionFiles: readonly ProjectInstructionFile[], skillCatalog: SkillCatalog): Pick<HarnessSessionOpts, 'tools' | 'decide' | 'askUser' | 'systemPrompt' | 'promptParts' | 'toolServices' | 'skillCatalog' | 'triggers' | 'internalReadRoots' | 'specialistRoster' | 'shells' | 'runningCalls' | 'adminPasswordEnv' | 'adminPasswordService'> {
+  private toolWiring(sessionId: string, cwd: string, preset: ResolvedPreset, profile: CapabilityProfile, gitSnapshot: string, triggers: TriggerIndex, projectInstructionFiles: readonly ProjectInstructionFile[], skillCatalog: SkillCatalog, contextNote?: string): Pick<HarnessSessionOpts, 'tools' | 'decide' | 'askUser' | 'systemPrompt' | 'promptParts' | 'toolServices' | 'skillCatalog' | 'triggers' | 'internalReadRoots' | 'specialistRoster' | 'shells' | 'runningCalls' | 'adminPasswordEnv' | 'adminPasswordService'> {
     return {
       // G-1: this session's background-command registry, host-owned.
       shells: this.shellsFor(sessionId, cwd),
@@ -3068,7 +3069,9 @@ export class NativeSessionHost extends EventEmitter {
       // model actually got. presetName is label-only and reaches no model.
       ...(() => {
         const promptParts = assembleSystemPromptParts({ presetBody: preset.body, cwd, appVersion: this.appVersion, promptVariant: profile.promptVariant, hasTools: profile.supportsTools, instructionBudgetTokens: profile.injectionBudgetTokens, supportsParallelToolCalls: profile.supportsParallelToolCalls, audience: 'user', presetName: preset.manifest.name, gitSnapshot, projectInstructionFiles });
-        return { promptParts, systemPrompt: promptParts.map((p) => p.text).join('\n\n') };
+        // WHY the note is one more part at the END (talk-only engine): it is part of the instructions only, never of the chat; the panel that shows the prompt shows it too.
+        const parts = contextNote ? [...promptParts, { id: 'steering' as const, label: 'Where this chat runs', text: contextNote }] : promptParts;
+        return { promptParts: parts, systemPrompt: parts.map((p) => p.text).join('\n\n') };
       })(),
     };
   }
@@ -4173,13 +4176,15 @@ export class NativeSessionHost extends EventEmitter {
    *  eager loadModel() the instant resume() resolves, and a later setBinding
    *  would race that read and load the header's (possibly wrong/absent) model
    *  first. */
-  async resume(sessionId: string, cwd: string, bindingOverride?: ModelBinding): Promise<boolean> {
+  /** `talk`: set by the Mesh's start only. `talkOnly` = the chat's project is on another device: NO tools at all for this run (the assistant can only talk), and `cwd` is the key the chat's file is
+   *  stored under, not a folder that exists here. `note` = text added to the assistant's instructions for this start (mesh/talk-only-words.ts); nothing is written into the chat. */
+  async resume(sessionId: string, cwd: string, bindingOverride?: ModelBinding, talk?: { talkOnly: boolean; note?: string }): Promise<boolean> {
     const start = this.beginStartup(sessionId);
-    try { return await this.resumeInner(sessionId, cwd, bindingOverride, start); }
+    try { return await this.resumeInner(sessionId, cwd, bindingOverride, start, talk); }
     finally { this.finishStartup(start); }
   }
 
-  private async resumeInner(sessionId: string, cwd: string, bindingOverride: ModelBinding | undefined, start: SessionStartTicket<SessionToolsStartup>): Promise<boolean> {
+  private async resumeInner(sessionId: string, cwd: string, bindingOverride: ModelBinding | undefined, start: SessionStartTicket<SessionToolsStartup>, talk?: { talkOnly: boolean; note?: string }): Promise<boolean> {
     // SINGLE-WRITER GUARD (2026-07-18): tear down any session already live under
     // this id BEFORE wiring a new one. Without this, resuming an id that is still
     // live leaves the old HarnessSession's transcript-event listener attached —
@@ -4218,7 +4223,10 @@ export class NativeSessionHost extends EventEmitter {
     // the header. Profiling header.binding here would size the context window and
     // tool posture for the wrong model on every overridden resume.
     const binding = bindingOverride ?? header.binding;
-    const { contextLength, profile, pricing, free, slotsUnknown } = await timeSessionSetup('native-profile', () => this.resolveContextAndProfile(binding));
+    const resolved = await timeSessionSetup('native-profile', () => this.resolveContextAndProfile(binding));
+    const { contextLength, pricing, free, slotsUnknown } = resolved;
+    // WHY (talk-only engine): the profile of a talk-only run says "this model has no tools", which is how the session already runs a plain-chat model: no tool is attached, the prompt drops its tool guidance.
+    const profile = talk?.talkOnly ? { ...resolved.profile, supportsTools: false } : resolved.profile;
     this.assertStartup(start);
     // Seed the STARTING mode: the user's saved choice for this conversation,
     // else the preset default (an explicit setPermissionMode always wins).
@@ -4232,9 +4240,13 @@ export class NativeSessionHost extends EventEmitter {
     this.assertStartup(start);
     // The generation's controller owns both current and late MCP leases.
     // The <env> git line + trigger index, off the main thread, before the session is built (C3, B8).
-    const [gitSnapshot, triggers, projectInstructionFiles, skillCatalog] = await Promise.all([gitSnapshotAsync(cwd), buildTriggerIndex(cwd), timeSessionSetup('native-instructions', () => prepareProjectInstructions(cwd, profile.injectionBudgetTokens)), this.prepareSkillCatalog(cwd)]);
+    // WHY a talk-only run reads nothing from the folder (it is not on this device): no git line, no project rules, no project instructions.
+    const [gitSnapshot, triggers, projectInstructionFiles, skillCatalog] = talk?.talkOnly
+      ? ['', { match: () => [] } as TriggerIndex, [] as ProjectInstructionFile[], await this.prepareSkillCatalog(os.tmpdir())]
+      : await Promise.all([gitSnapshotAsync(cwd), buildTriggerIndex(cwd), timeSessionSetup('native-instructions', () => prepareProjectInstructions(cwd, profile.injectionBudgetTokens)), this.prepareSkillCatalog(cwd)]);
     this.assertStartup(start);
-    const mcpServers = start.value.lease?.servers;
+    // WHY no tool servers in a talk-only run: the session lists no tools anyway (above), and handing it none keeps it that way even when the person's tool servers finish connecting later.
+    const mcpServers = talk?.talkOnly ? undefined : start.value.lease?.servers;
     const harness = header.stepGuard === undefined
       ? preset.manifest
       : { ...preset.manifest, limits: { ...preset.manifest.limits, maxSteps: header.stepGuard } };
@@ -4245,11 +4257,12 @@ export class NativeSessionHost extends EventEmitter {
       session = new HarnessSession(
         // `binding` (not header.binding) — same override reason as above.
         { sessionId, cwd, harness, binding, contextLength, profile, pricing, free,
+          ...(talk?.talkOnly ? { talkOnly: true } : {}),
           assertReady: () => { if (!start.value.isReady) throw new Error('This conversation is not ready to send yet.'); },
           commitCompaction: proposal => this.commitCompaction(sessionId, session, proposal),
           takeReadyBusyMessage: () => this.takeReadyBusyMessage(sessionId, session),
           ...(mcpServers ? { mcpServers } : {}),
-          ...this.toolWiring(sessionId, cwd, preset, profile, gitSnapshot, triggers, projectInstructionFiles, skillCatalog) },
+          ...this.toolWiring(sessionId, cwd, preset, profile, gitSnapshot, triggers, projectInstructionFiles, skillCatalog, talk?.note) },
         this.modelFactory,
       );
       // Full history rebuild (spec §2.5): rebuildHistory reconstructs the assistant

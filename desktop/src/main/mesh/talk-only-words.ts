@@ -1,0 +1,21 @@
+// talk-only-words.ts — the ONLY sentences the "talk here, files stay there" engine ever puts in front of the ASSISTANT.
+//
+// *** NEEDS OWNER APPROVAL. *** None of these sentences has been approved by the owner yet. They are drafts. They are read by the assistant
+// (added to its instructions when the chat starts; never written into the chat's own history, never shown to the person), but what the assistant
+// then says to the person is shaped by them, so the owner decides the words. Change them HERE and nowhere else (a test pins that no other file
+// carries them).
+//
+// WHY the notes ride the assistant's instructions and not a line in the chat: nothing already in the chat may be edited, and the chat file is
+// shared and copied between devices; a line added there would have to be carried, ordered and de-duplicated by the sync. The instructions are
+// rebuilt at every start, so the right note is simply the one for how this start is going.
+
+/** Talk-only start: the project's files are on another device. `device` is that device's name, or null when it is not known. */
+export function talkOnlyNote(device: string | null): string {
+  const where = device ? `on ${device}` : 'on another of the person\'s devices';
+  return `This chat's project files are ${where}, not on this device. You cannot read, search, create, change or run anything here. `
+    + 'You still have the whole conversation, so you can answer, explain and plan. If something needs the files, say plainly that the files are on the other device and that the work can continue there.';
+}
+
+/** The first start after talk-only ended: this device (or the one the chat moved back to) has the project again. */
+export const FILES_BACK_NOTE = 'This chat is running on a device that has the project\'s files again. You can read, change and run things normally. '
+  + 'Earlier in this conversation you may have said you could not reach the files; that was true then and is not true now.';

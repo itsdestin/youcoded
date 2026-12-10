@@ -17,11 +17,13 @@ export interface MoveHostDeps {
   /** The window that owns a session (null: none, a phone's, or unknown). */
   ownerOf(sessionId: string): number | null;
   /** The app's own session start with no window attached (what a phone's session:create runs): the session belongs to the primary window as a background tab, no focus taken. */
-  createSession(opts: { name: string; cwd: string; skipPermissions: boolean; provider: 'claude' | 'native'; resumeSessionId: string; model?: string; binding?: ModelBinding }): Promise<unknown>;
+  createSession(opts: { name: string; cwd: string; skipPermissions: boolean; provider: 'claude' | 'native'; resumeSessionId: string; model?: string; binding?: ModelBinding; meshStart: true; talkOnly?: { transcriptCwd: string | null }; contextNote?: string }): Promise<unknown>;
   /** The provider id a live assistant session runs on (null: none or not an assistant chat). */
   providerOf(sessionId: string): string | null;
   /** THIS device's own list of models for that kind of chat: the same function the watching model picker's `models:available` answers from (host-models.ts). */
   modelsFor(runtime: string): Promise<HostModels>;
+  /** The scratch folder a talk-only chat runs in (created if needed), inside the app's own data folder. Never the person's home folder. */
+  talkOnlyDir?(chat: string): Promise<string>;
   /** The account's sign-in state ('signed-in' | 'signed-out' | 'not-installed' | 'unknown'). */
   claudeSignIn(): Promise<string>;
 }
@@ -41,7 +43,8 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       return { windowId };
     },
     async canStart(a) {
-      if (a.cwd) { try { if (!(await fs.promises.stat(a.cwd)).isDirectory()) return 'project-missing'; } catch { return 'project-missing'; /* benign: not there = missing */ } }
+      // WHY a talk-only start skips this: it is the one start that is MEANT to run without the project folder (in a scratch folder, no tools).
+      if (!a.talkOnly && a.cwd) { try { if (!(await fs.promises.stat(a.cwd)).isDirectory()) return 'project-missing'; } catch { return 'project-missing'; /* benign: not there = missing */ } }
       // WHY one model check for every kind of chat: the target's OWN list (host-models.ts) decides, so a move is refused `model-missing` exactly when the model picker of a watching device would not offer the chat's model.
       // An assistant ("native") chat is started on the SAME provider and model it ran on, when this device has that pair: the person asked for this by tapping Move and confirming, and the resume-time picker's rule
       // ("never auto-launch a binding", App.tsx) exists so a chat never starts on a stale or absent model, which this exact-match check against the target's list also prevents.
@@ -55,12 +58,20 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       if (sessionOf(a.chat)) return true;
       // WHY (live bug: a second process on one conversation was possible): this device's own window may have started the chat a moment ago and not yet been registered as its session. Never start a second one beside it.
       if (a.runtime !== 'native' && d.startingFor?.(a.sessionId)) return false;
-      if (!a.cwd) return false;
+      // WHY the folder is checked again HERE (talk-only engine): a start with no project folder is either talk-only (asked for by name) or refused. It never falls back to the home folder, and a native chat never
+      // starts a fresh empty copy of itself under the same id (session-manager.ts meshStart; ipc-handlers.ts).
+      if (!a.talkOnly) {
+        if (!a.cwd) return false;
+        try { if (!(await fs.promises.stat(a.cwd)).isDirectory()) return false; } catch { return false; /* benign: the project folder is gone; the caller leaves the chat this device's and not running */ }
+      }
       const picked = resolveChatModel(await d.modelsFor(a.runtime), a.runtime, a.model, a.provider);
       if (!picked.ok) return false; // the device lost the model between the check and the start: the chat stays this device's and starts when someone opens it
       const native = a.runtime === 'native';
       try {
-        await d.createSession({ name: path.basename(a.cwd), cwd: a.cwd, skipPermissions: false, provider: native ? 'native' : 'claude', resumeSessionId: a.sessionId, ...(picked.alias ? { model: picked.alias } : {}), ...(picked.binding ? { binding: picked.binding } : {}) });
+        // WHY the scratch folder is made inside the try: a failure to make it is a failed start, like any other, never a start in the wrong folder
+        if (a.talkOnly && !d.talkOnlyDir) return false; // no scratch folder to run in: a talk-only start is refused, never run somewhere else
+        const cwd = a.talkOnly ? await d.talkOnlyDir!(a.chat) : a.cwd!;
+        await d.createSession({ name: path.basename(a.cwd ?? cwd) /* WHY the project's name even when talk-only: no new words on the tab; a resumed chat takes its stored title anyway */, cwd, skipPermissions: false, provider: native ? 'native' : 'claude', resumeSessionId: a.sessionId, meshStart: true, ...(a.talkOnly ? { talkOnly: { transcriptCwd: a.cwd } } : {}), ...(a.note ? { contextNote: a.note } : {}), ...(picked.alias ? { model: picked.alias } : {}), ...(picked.binding ? { binding: picked.binding } : {}) });
       } catch { return false; /* benign: the caller logs that the chat did not start and leaves it this device's */ }
       return sessionOf(a.chat) !== null;
     },

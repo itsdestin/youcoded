@@ -34,7 +34,7 @@ describe('MeshDevicesUi.continueHere', () => {
     expect(await ui(async () => { throw new Error('already-host'); }).continueHere({ version: 'ab12' })).toEqual({ ok: true, sessionId: 'abc' });
   });
   it('a chat whose lines are still arriving is the named "chat-arriving"', async () => {
-    const waiting = new MeshDevicesUi({ holdForContinue: async () => ({ refused: null, notes: [], held: null }), releaseContinue: () => {}, takeOver: async () => 'e', chatOfVersion: () => 'claude-code:abc', inSet: () => true, hostStatus: () => ({ outcome: 'waiting' }) } as never);
+    const waiting = new MeshDevicesUi({ holdForContinue: async () => ({ refused: null, notes: [], held: null }), releaseContinue: () => {}, takeOver: async () => 'e', chatOfVersion: () => 'claude-code:abc', inSet: () => true, hostStatus: () => ({ outcome: 'waiting' }), removedHere: () => false, roster: { activeDevices: () => [] } } as never);
     expect(await waiting.continueHere({ version: 'ab12' })).toEqual({ ok: false, failure: { reason: 'chat-arriving' } });
   });
   it('a failure that is not even an Error is plain "error"', async () => {

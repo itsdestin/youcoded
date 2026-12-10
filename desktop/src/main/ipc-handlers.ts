@@ -5,7 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { resolveNoFolderCwd } from './no-folder';
-import { randomUUID } from 'crypto';
+import { randomUUID, createHash } from 'crypto';
 import { readWholeContextFile } from './claude-code-context';
 import { sessionDiscovery } from './session-discovery';
 import { timeSessionSetup } from './session-setup-timing';
@@ -644,8 +644,10 @@ export function registerIpcHandlers(
       checkWindow();
     }
     // Snapshot BEFORE spawn (a fallback page can otherwise include new turns); then a resume naming no model reopens on the conversation's own, for every screen and both doors (resume-model.ts).
+    // WHY the talk-only chat's project path (not its scratch folder): the transcript stays filed under the chat's own project (Claude Code resumes by id from any folder and
+    // appends to that same file), so the page boundary, and the file the watcher follows (chooseTranscriptPath), must name THAT file.
     const resumeBoundary = opts.provider === 'claude' && opts.resumeSessionId
-      ? snapshotResumeBoundary(opts.cwd, opts.resumeSessionId) : null;
+      ? (opts.talkOnly ? (opts.talkOnly.transcriptCwd ? snapshotResumeBoundary(opts.talkOnly.transcriptCwd, opts.resumeSessionId) : null) : snapshotResumeBoundary(opts.cwd, opts.resumeSessionId)) : null;
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
     const info = sessionManager.createSession(opts);
     if (resumeBoundary) { resumePageBoundaries.set(info.id, resumeBoundary); pageSources.rememberResumed(info.id, resumeBoundary.jsonlPath); } // WHY: see TranscriptPageSources.rememberResumed (a chat started by a move has no screen to say where its history is)
@@ -714,7 +716,14 @@ export function registerIpcHandlers(
           // falls back to $HOME when cwd is absent, which can spawn a blank chat.
           let resolvedCwd: string | undefined;
           let refusal: string | undefined;
-          if (opts.cwd && fs.existsSync(opts.cwd) && nativeTranscriptExists(opts.cwd, opts.resumeSessionId)) {
+          if (opts.meshStart || opts.talkOnly) {
+            // WHY a started-by-the-Mesh native chat has exactly ONE way to resume (talk-only engine): the transcript the mesh placed, under the chat's own project path.
+            // The record lookup and the "start a fresh session under the same id" fallbacks below are how a chat could silently fork into an empty copy; they are not reachable from here.
+            // A talk-only chat's store key is the project path although that folder is not on this device: the store names its files by that text, and no tool can use the folder.
+            const key = opts.talkOnly ? opts.talkOnly.transcriptCwd : opts.cwd;
+            if (!key || !nativeTranscriptExists(key, opts.resumeSessionId)) refusal = "This conversation's saved data is not on this device yet.";
+            else resolvedCwd = key;
+          } else if (opts.cwd && fs.existsSync(opts.cwd) && nativeTranscriptExists(opts.cwd, opts.resumeSessionId)) {
             // Happy path: the transcript is exactly where the caller said (same device).
             resolvedCwd = opts.cwd;
           } else {
@@ -744,8 +753,9 @@ export function registerIpcHandlers(
           if (refusal) {
             throw new Error(refusal);
           } else if (resolvedCwd) {
-            info.cwd = resolvedCwd; // fix the SessionInfo so downstream (noteSessionStarted, eager model, renderer) reads the validated cwd
-            didResume = await nativeHost.resume(opts.resumeSessionId, resolvedCwd, opts.binding);
+            // WHY a talk-only chat keeps its scratch folder in the SessionInfo (the window shows a real folder); the host alone is told the store key
+            if (!opts.talkOnly) info.cwd = resolvedCwd; // fix the SessionInfo so downstream (noteSessionStarted, eager model, renderer) reads the validated cwd
+            didResume = await nativeHost.resume(opts.resumeSessionId, resolvedCwd, opts.binding, opts.talkOnly || opts.contextNote ? { talkOnly: !!opts.talkOnly, note: opts.contextNote } : undefined);
             // Existence is not readability; false means no harness was started.
             if (!didResume) throw new Error('This conversation could not be resumed — its saved data could not be read.');
           } else {
@@ -2546,6 +2556,8 @@ export function registerIpcHandlers(
     destroySession,
     ownerOf: (id) => windowRegistry?.getOwner(id) ?? null,
     createSession: (opts) => createSession(null, opts),
+    // WHY under the app's own data folder, one folder per chat: a talk-only chat needs a real folder to run in that holds nothing of the person's (never $HOME). The name is a hash, never chat words.
+    talkOnlyDir: async (chat) => { const dir = path.join(app.getPath('userData'), 'talk-only', createHash('sha256').update(chat).digest('hex').slice(0, 32)); await fs.promises.mkdir(dir, { recursive: true }); return dir; },
     claudeSignIn: async () => (await claudeAccount.status().catch(() => ({ state: 'unknown' as const }))).state,
     providerOf: (id) => runtime?.nativeHost.providerForSession(id) ?? null,
     modelsFor: (rt) => rt === 'native' ? nativeModels(runtime) : Promise.resolve(claudeModels()),

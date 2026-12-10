@@ -6,6 +6,7 @@
 // WHY there is NO device unlock here (owner decision 2026-12-06): the person's tap on this device's own screen is the confirmation. What IS enforced
 // here, in main, is that a yes answers the exact question the person saw (the pairing and its matching number), that a removal names only what
 // the last preview for that device showed, and that every channel refuses a visiting browser (ipc/mesh.ts).
+import fs from 'fs';
 import { toHex } from './crypto/bytes';
 import { deviceIdFor } from './crypto/identity';
 import { INVITE_LIFETIME_MS, type DeviceSummary } from './crypto/pairing';
@@ -266,6 +267,13 @@ export class MeshDevicesUi {
     }
     if (!chatId) return fail('chat-not-found');
     const idPart = chatId.slice(chatId.indexOf(':') + 1);
+    // WHY the project is looked at BEFORE anything moves (talk-only engine): a chat whose project folder is not on this device used to be taken over and then resumed in the home folder without a word.
+    // Now it is refused by name, unless the caller asked for "talk here; files stay there" (or the chat already runs that way here). Nothing has changed yet when this refuses.
+    const before = (await this.chatFacts())?.find((c) => c.chatId === chatId);
+    const projectMissing = !!before?.cwd && !(await fs.promises.stat(before.cwd).then((st) => st.isDirectory(), () => false /* benign: no such folder = the project is not here */));
+    if (projectMissing && req.talkOnly !== true && before?.talkOnly !== true) return fail('project-missing');
+    // WHY the device is named now: after the takeover the chat's device is this one, and the assistant's note says where the files are
+    const filesOn = before?.isThisDevice ? null : (before?.deviceName ?? null);
     // WHY the device the chat runs on is asked first (Destin, move follow-ups): a reply being written there must not be cut. An OFF device cannot answer, so the existing "device is off" flow is unchanged.
     const hold = await svc.holdForContinue(chatId, false);
     // WHY every refusal (not only the two reasons the screen knows): an unreadable control log answers `error`, and carrying on to take over the chat then would skip the check that the device it runs on is not mid-reply
@@ -287,6 +295,11 @@ export class MeshDevicesUi {
     if (st?.outcome === 'waiting') return fail('chat-arriving');
     // WHY the fresh id when the chat was placed BESIDE an older file: the app resumes THAT file (become-host.ts `beside`).
     const sessionId = st && 'beside' in st && st.beside ? st.beside.sessionId : idPart;
+    // WHY the engine starts a talk-only chat itself and answers `started`: the window's own resume would look for the missing folder. The start refuses (false) for anything the device cannot run (model, sign-in).
+    if (projectMissing) {
+      if (!(await svc.startChatHere(chatId, { talkOnly: true, filesOn }))) return fail('cannot-start');
+      return { ok: true, sessionId, started: true };
+    }
     // WHY the target rides along: the chat view's strip knows only a version, yet the window must resume the chat here (same call the Resume list makes), so the engine says the folder, runtime and last model from the chat's own facts.
     const f = (await this.chatFacts())?.find((c) => c.chatId === chatId);
     const native = f?.runtime === 'native';

@@ -2,7 +2,13 @@
 // Only functions. The app binds them once (main/mesh-move-host.ts, from ipc-handlers.ts); the Mesh asks. With nothing bound every answer is the safe one: nothing is running, nothing can be started.
 type StartRefusal = 'project-missing' | 'model-missing' | 'signed-out' | 'cannot-start';
 /** `provider`: the provider id the chat ran on (an assistant chat is started only on that same provider and model; null = not known, which an assistant chat refuses). */
-interface MoveStart { chat: string; cwd: string | null; runtime: string; model: string | null; provider: string | null }
+interface MoveStart {
+  chat: string; cwd: string | null; runtime: string; model: string | null; provider: string | null;
+  /** Talk-only start (the chat's project is not on this device): no folder is needed, the chat runs in a scratch folder with no tools. Never set for an ordinary start. */
+  talkOnly?: boolean;
+  /** Text for the assistant's instructions for this start only (mesh/talk-only-words.ts). Never written into the chat. */
+  note?: string;
+}
 
 export interface MoveHostApp {
   /** Is a live session of this chat open on this device? */

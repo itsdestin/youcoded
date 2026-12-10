@@ -183,6 +183,12 @@ export interface StartDeps {
   log?: (event: string, fields?: Record<string, string | number>) => void;
   /** A session of the chat came up here. */
   afterStart?(chat: string): void;
+  /**
+   * Talk-only (design 5.4), decided per start: how the chat starts on THIS device given where its project stands. `refuse`: the project is not here and nobody asked for talk-only (the chat is NOT started: never the
+   * home folder, never a fresh empty chat). `talkOnly`: start without the project. `note`: text for the assistant's instructions for this start. `after`: the control entry to write once the session is up.
+   * Absent = every start is ordinary (the old behaviour).
+   */
+  talk?(chat: string, f: { cwd: string | null; runtime: string }): Promise<{ refuse: true } | { talkOnly: boolean; note?: string; after?: () => Promise<void> }>;
 }
 const START_LIMIT_MS = 60_000;
 /** WHY the entry is the REAL start (not a time-limited copy): a start that outlives its limit is still running, and a second open must join it, never begin another (two sessions writing one chat). Each caller applies its own limit. */
@@ -210,11 +216,16 @@ export function ensureRunning(d: StartDeps, chat: string): Promise<boolean> {
     if (!f) return false;
     // WHY the log is looked at again after the facts and after the start (H2): a move can be learned, or a second move can win, while this start is under way; a session that comes up for a chat that now runs elsewhere is ended at once
     if (!(await d.stillMine(chat))) return false;
+    const plan = d.talk ? await d.talk(chat, f) : { talkOnly: false };
+    if ('refuse' in plan) { d.log?.('session-start-refused-project-missing', { chat: shortChat(chat) }); return false; }
+    const how = { ...(plan.talkOnly ? { talkOnly: true } : {}), ...(plan.note ? { note: plan.note } : {}) };
     // WHY the SAME checks a move makes (project, sign-in, provider and model): a chat opened by another device must never start on something the target would have refused it for
-    if (await app.canStart({ chat, ...f })) return false;
-    const ok = await app.startSession({ chat, ...f, sessionId: d.sessionIdOf(chat) });
-    d.log?.('session-started-here', { chat: shortChat(chat), ok: ok ? 'yes' : 'no' });   // WHY: the other device's watch can start a chat here on demand; the log must say so
+    if (await app.canStart({ chat, ...f, ...how })) return false;
+    const ok = await app.startSession({ chat, ...f, ...how, sessionId: d.sessionIdOf(chat) });
+    d.log?.('session-started-here', { chat: shortChat(chat), ok: ok ? 'yes' : 'no', ...(plan.talkOnly ? { talkOnly: 'yes' } : {}) });   // WHY: the other device's watch can start a chat here on demand; the log must say so
     if (ok && !(await d.stillMine(chat))) { await app.endSession(chat); return false; }
+    // WHY the control entry comes only after the session is up, and a failed write ends the session again: the log must never say "talk-only" (or "files are back") about a chat that is not running that way
+    if (ok && plan.after) { try { await plan.after(); } catch (e) { d.log?.('talk-only-entry-failed'); await app.endSession(chat); throw e; } }
     if (ok) d.afterStart?.(chat);
     return ok;
   })().finally(() => { if (inflight.get(chat) === p) inflight.delete(chat); });

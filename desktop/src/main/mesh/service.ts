@@ -60,6 +60,7 @@ import { listChats, readChatLines, type ChatRow } from './chat-read';
 import { ConfirmedPairs } from './confirmed-pairs';
 import { ChatMover, GROUP_MOVE, isMoveKind, type MoveHold, type MoveOutcome, type MoveRefusal } from './move-chat';
 import { HandOver, ensureRunning, withOnDemandStart } from './move-follow';
+import { talkOnlyNote, FILES_BACK_NOTE } from './talk-only-words';
 import { ChatProviderRecordDamaged, ChatProviderRecords } from './chat-provider-record';
 import { moveHost } from './move-bridge';
 import { activeMeshUi } from './active';
@@ -142,6 +143,8 @@ export interface MeshServiceOptions {
   storeFs?: import('./store/fsio').Fs;
   /** How often the storage policy looks for old chats to let go (default 6 hours). TEST SEAM: a test that wants to start a pass itself sets it huge. */
   storageSweepEveryMs?: number;
+  /** TEST SEAM: is this project folder on this device? Default: it exists as a folder. (A test world shares ONE disk between its pretend devices, so it names which devices "have" a project.) Never set by the app. */
+  projectIsHere?: (folder: string) => Promise<boolean>;
   /** The app version a watching device announces to a host (the version fallback of design 5.5). */
   appVersion?: string;
   /** Project files over the mesh (mesh/files). Passed ONLY by boot-hook.ts in test mode; it also needs `env.YOUCODED_MESH_FILES === '1'` and the replicator flag, so nothing exists otherwise. */
@@ -1208,8 +1211,27 @@ export class MeshService {
     });
     this.bg('finish the sessions of chats that moved to another device (a kill left a note)', this.#handOver.resume());
   }
-  /** Start the chat as a session here, in the background, when this device is its host and none runs. Used after a move and when another device first opens a chat that has no live session here. */
-  private startChatHere(chat: string): Promise<boolean> {
+  /** Chats this device was ASKED to start without their project ("Talk here; files stay there"), with the name of the device the files are on (null: not known). Only for the length of one start. */
+  readonly #talkAsked = new Map<string, string | null>();
+  /** Does the control log say the chat's running version is talk-only right now? Read fresh. Throws when the log cannot be read. */
+  private async talkOnlyOn(chat: string): Promise<boolean> { const d = await this.hostChange.decision(chat); return d.versions[d.main]?.talkOnly === true; }
+  /** Write `talk-only on/off` for the chat's running version (named by its stableId, design 5.4 rule 13). */
+  private async writeTalkOnly(chat: string, on: boolean): Promise<void> {
+    const ctl = this.#ctl; if (!ctl) throw new Error('the control log is not running');
+    const d = await this.hostChange.decision(chat);
+    await ctl.talkOnly(chat, on, d.versions[d.main]?.stableId ?? null);
+  }
+  /**
+   * Start the chat as a session here, in the background, when this device is its host and none runs. Used after a move and when another device first opens a chat that has no live session here.
+   * `talkOnly: true` = the person chose "Talk here; files stay there": the chat may start although its project is not on this device (scratch folder, no tools, a note to the assistant, `talk-only on` in the control log).
+   * WHY without that flag a missing project is a refusal and not a start: the old behaviour (home folder, or a fresh empty chat under the same id) was a silent wrong answer.
+   * `filesOn` is the name of the device that has the files (for the assistant's note only).
+   */
+  startChatHere(chat: string, o?: { talkOnly?: boolean; filesOn?: string | null }): Promise<boolean> {
+    if (o?.talkOnly) this.#talkAsked.set(chat, o.filesOn ?? null);
+    return this.startChatHereChecked(chat).finally(() => { if (o?.talkOnly) this.#talkAsked.delete(chat); });
+  }
+  private startChatHereChecked(chat: string): Promise<boolean> {
     return this.startChatHereUnchecked(chat).catch((e) => {
       // WHY loud and not a guess: an unreadable provider record means this device cannot know which provider the chat ran on; the chat stays where it is and the log says why
       if (e instanceof ChatProviderRecordDamaged) { this.o.log('chat-provider-record-damaged', {}); return false; }
@@ -1229,6 +1251,19 @@ export class MeshService {
       factsOf: async (c) => { const row = (await this.chats()).find((r) => r.chatId === c); return row ? { cwd: row.project, runtime: row.runtime, model: (await this.#modelChoices.get(c)) ?? row.model, provider: await this.#providers.get(c) } : null; },
       // WHY a chat this device handed away is not "mine" even while its own log copy still says so: the session would come back right after the hand-over
       stillMine: async (c) => { if (this.#handOver?.handedTo(c)) return false; try { const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
+      // WHY (talk-only engine) the project folder decides how the chat starts, here and nowhere else:
+      //  - project here, log says talk-only: the chat is back where its files are: tell the assistant, then `talk-only off`;
+      //  - project missing and asked (or the log already says talk-only, e.g. after a restart): talk-only, note naming the device;
+      //  - project missing and nobody asked: refuse.
+      talk: async (c, f) => {
+        const here = f.cwd ? await (this.o.projectIsHere ?? ((x: string) => fs.promises.stat(x).then((st) => st.isDirectory(), () => false /* benign: no such folder = the project is not here */)))(f.cwd) : false;
+        let on = false;
+        try { on = await this.talkOnlyOn(c); } catch { return { refuse: true }; /* benign: an unreadable log is "not known": no start on a guess */ }
+        if (here) return on ? { talkOnly: false, note: FILES_BACK_NOTE, after: () => this.writeTalkOnly(c, false) } : { talkOnly: false };
+        const asked = this.#talkAsked.has(c);
+        if (!asked && !on) return { refuse: true };
+        return { talkOnly: true, note: talkOnlyNote(this.#talkAsked.get(c) ?? null), ...(on ? {} : { after: () => this.writeTalkOnly(c, true) }) };
+      },
       // WHY the fresh id when the transcript was placed BESIDE an older file: that is the file the app resumes (become-host.ts `beside`)
       log: (e, f) => this.o.log(e, f ?? {}),
       afterStart: (c) => { meshWatcher()?.closeWatchesOf?.(c, meshHost()?.sessionIdForChat(c) ?? undefined); },   // WHY: the chat now runs here; a watch tab of it from when it ran elsewhere would show it twice

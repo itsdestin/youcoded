@@ -317,9 +317,12 @@ const sessionEntries: MainChannelDef[] = [
     // is what that payload alone would carry — a phone-chosen folder and an initialCommand nothing
     // validated. The property that matters — the APP never runs a command for anyone — is enforced by
     // prepareRunInTerminal, not here.
+    // WHY the mesh fields too: `talkOnly`, `meshStart` and `contextNote` change what the assistant may do and are set only by the Mesh's own start; a phone's payload never carries them.
     remoteGuard: (opts) => (opts?.provider === 'shell'
       ? { ok: false, error: 'A terminal session can only be opened from the app itself.' }
-      : undefined),
+      : (opts?.talkOnly !== undefined || opts?.meshStart !== undefined || opts?.contextNote !== undefined)
+        ? { ok: false, error: 'This kind of start can only be made by the app itself.' }
+        : undefined),
     // A phone's failed start answers the request instead of leaving it to time out.
     remoteOnError: (error) => ({ ok: false, error: error instanceof Error ? error.message : 'Could not open this conversation.' }),
   }),

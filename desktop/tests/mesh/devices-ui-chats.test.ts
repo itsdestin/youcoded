@@ -1,30 +1,35 @@
 // The Resume list's three calls on the Devices layer (main/mesh/devices-ui.ts): the chats' facts, opening a chat on a device that is on, and "Continue here".
 // A stand-in service answers only what these calls ask; the engine's own takeover and placement are tested where they live (host-change-service, become-host).
+import os from 'node:os';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MeshDevicesUi } from '../../src/main/mesh/devices-ui';
 import { bindMeshWatcher } from '../../src/main/mesh/watch/app-bridge';
 import { meshChannels } from '../../src/main/ipc/mesh';
 import { setActiveMeshUi } from '../../src/main/mesh/active';
 import type { ChatRow } from '../../src/main/mesh/chat-read';
+import { ccProjectSlug } from '../../src/main/slug-encoding';
 
+// WHY a real folder: Continue here now refuses a chat whose project folder is not on this device (the old tests used a path that exists nowhere)
+const PROJECT = os.tmpdir();
 const SELF = 'aa'.repeat(16); const PHONE = 'bb'.repeat(16);
 const id = (hex: string) => Buffer.from(hex, 'hex');
 const row = (over: Partial<ChatRow> = {}): ChatRow => ({
-  chatId: 'claude-code:c1', runtime: 'claude-code', title: 'Plan', project: '/home/x/p', model: null, lastUsedMs: 1, hostDevice: PHONE, hostDeviceName: 'Phone', behindBy: 0, waiting: 0,
+  chatId: 'claude-code:c1', runtime: 'claude-code', title: 'Plan', project: PROJECT, model: null, lastUsedMs: 1, hostDevice: PHONE, hostDeviceName: 'Phone', behindBy: 0, waiting: 0,
   versions: [{ version: 'v-phone', writer: PHONE, writerName: 'Phone', mine: false, lines: 10, conversationLines: 10, replyEnds: 1, state: 'in-sync', behindBy: 0, waiting: 0, stored: 'here', bytes: 100, heldBy: [PHONE] }],
   state: 'ok', lines: 10, deleted: false, logicalVersions: [], notices: [], ...over,
 } as ChatRow); // (Partial allows `flags: undefined`, which the exact-optional row type refuses)
 function fake(o: { placedAs?: string; devices?: string[]; online?: string[]; chats?: ChatRow[]; takeOver?: () => Promise<string>; hostStatus?: unknown; inSet?: boolean; removed?: boolean } = {}) {
   const devices = o.devices ?? [SELF, PHONE];
   const watchChat = vi.fn(() => ({ proxy: true }));
+  const startChatHere = vi.fn(async () => true);
   const svc = {
     inSet: () => o.inSet ?? true, removedHere: () => o.removed ?? false,
     roster: { activeDevices: () => devices.map((d) => ({ deviceId: id(d), name: d === SELF ? 'Laptop' : 'Phone' })) },
     devicesOnline: async () => o.online ?? [PHONE], status: () => ({ deviceId: SELF }),
     chats: async () => o.chats ?? [row()], watchChat, placedSessionOf: () => o.placedAs ?? null,
-    holdForContinue: async () => ({ refused: null, notes: [], held: null }), releaseContinue: () => {}, takeOver: o.takeOver ?? (async () => 'entry'), hostStatus: () => o.hostStatus ?? { outcome: 'placed' },
+    startChatHere: startChatHere, holdForContinue: async () => ({ refused: null, notes: [], held: null }), releaseContinue: () => {}, takeOver: o.takeOver ?? (async () => 'entry'), hostStatus: () => o.hostStatus ?? { outcome: 'placed' },
   };
-  return { ui: new MeshDevicesUi(svc as never), watchChat };
+  return { ui: new MeshDevicesUi(svc as never), watchChat, startChatHere };
 }
 afterEach(() => { bindMeshWatcher(null); setActiveMeshUi(null); });
 
@@ -67,7 +72,7 @@ describe('opening a chat that runs on a device that is on', () => {
 
 describe('Continue here', () => {
   it('takes the chat over and answers the id to resume it under', async () => {
-    expect(await fake().ui.continueHere({ chatId: 'claude-code:c1' })).toEqual({ ok: true, sessionId: 'c1', resume: { projectSlug: '-home-x-p', projectPath: '/home/x/p', provider: 'claude', model: null } });
+    expect(await fake().ui.continueHere({ chatId: 'claude-code:c1' })).toEqual({ ok: true, sessionId: 'c1', resume: { projectSlug: ccProjectSlug(PROJECT), projectPath: PROJECT, provider: 'claude', model: null } });
   });
   it('answers the fresh id when the transcript was placed beside an older file', async () => {
     const r = await fake({ hostStatus: { outcome: 'placed', beside: { sessionId: 'fresh-id' } } }).ui.continueHere({ chatId: 'claude-code:c1' });
@@ -94,5 +99,31 @@ describe('the channels', () => {
     expect(await (ch('mesh:chats').handler as never as (p: unknown, c: unknown) => Promise<unknown>)({}, {})).toEqual([]);
     expect(await (ch('mesh:open-chat').handler as never as (p: unknown, c: unknown) => Promise<unknown>)({ chatId: 'x' }, {})).toEqual({ ok: false, reason: 'off' });
     expect(await (ch('mesh:continue-here').handler as never as (p: unknown, c: unknown) => Promise<unknown>)({ chatId: 'x' }, {})).toEqual({ ok: false, failure: { reason: 'off' } });
+  });
+});
+
+describe('Continue here when the chat\'s project folder is not on this device (talk-only engine)', () => {
+  const GONE = '/definitely/not/a/folder/on/this/device';
+  it('is refused by name, and nothing is taken over (it used to resume in the home folder without a word)', async () => {
+    const takeOver = vi.fn(async () => 'entry');
+    const t = fake({ chats: [row({ project: GONE })], takeOver });
+    expect(await t.ui.continueHere({ chatId: 'claude-code:c1' })).toEqual({ ok: false, failure: { reason: 'project-missing' } });
+    expect(takeOver).not.toHaveBeenCalled();
+    expect(t.startChatHere).not.toHaveBeenCalled();
+  });
+  it('with talkOnly it takes the chat over, starts it itself in talk-only mode (naming the device the files are on) and says `started`, with no resume target for the window', async () => {
+    const takeOver = vi.fn(async () => 'entry');
+    const t = fake({ chats: [row({ project: GONE })], takeOver });
+    expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true })).toEqual({ ok: true, sessionId: 'c1', started: true });
+    expect(takeOver).toHaveBeenCalled();
+    expect(t.startChatHere).toHaveBeenCalledWith('claude-code:c1', { talkOnly: true, filesOn: 'Phone' });
+  });
+  it('says cannot-start when the device cannot run it (model, sign-in)', async () => {
+    const t = fake({ chats: [row({ project: GONE })] });
+    t.startChatHere.mockResolvedValueOnce(false);
+    expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true })).toEqual({ ok: false, failure: { reason: 'cannot-start' } });
+  });
+  it('a chat with no project at all is not a missing project', async () => {
+    expect(await fake({ chats: [row({ project: null })] }).ui.continueHere({ chatId: 'claude-code:c1' })).toMatchObject({ ok: true, sessionId: 'c1' });
   });
 });

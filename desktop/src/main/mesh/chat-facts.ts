@@ -52,6 +52,8 @@ export function chatFacts(rows: readonly ChatRow[], d: ChatFactsInput): MeshChat
       isThisDevice: isThis, deviceOnline: hostOn,
       contents, bytesHere, bytesTotal,
       ...(Object.keys(r.flags ?? {}).length > 0 ? { flags: r.flags } : {}),
+      // WHY the main version's flag: it is the version the chat runs as (talk-only is per version, decide.ts)
+      ...(r.logicalVersions?.some((v) => v.main && v.talkOnly) ? { talkOnly: true as const } : {}),
       heldOn: contents === 'away' ? (holderName ?? r.hostDeviceName ?? UNKNOWN_NAME) : null,
     });
   }

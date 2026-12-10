@@ -407,6 +407,12 @@ Update this table when you re-run snapshots after a CC version bump. Anything th
 - **Depends on:** Transcript files written at `~/.claude/projects/<encoded-cwd-path>/*.jsonl` with CC's path-encoding scheme; `--resume` appends to the same file. The pre-spawn byte boundary separates interrupted history from a new turn even before SessionStart supplies a watcher.
 - **Break symptom:** Transcript watcher watches the wrong directory and chat stays silent; if the snapshot path changes, unfinished pre-crash tools remain visibly running instead of being labelled interrupted (fail-safe, never mislabel new work).
 
+### Talk-only start (Mesh: a chat whose project is on another device)
+- **Files:** `desktop/src/main/session-manager.ts` (`talkOnly`, `contextNote`, `meshStart`), `desktop/src/main/mesh-move-host.ts`, `desktop/src/main/ipc-handlers.ts` (`resumeBoundary`), `desktop/src/main/transcript-page-source.ts` (`chooseTranscriptPath`).
+- **Depends on:** (1) `claude --resume <id>` finds a conversation by id in ANY project folder and keeps appending to that SAME file, even when the process's folder is a different one (probed 2026-12-09 on 2.1.341 with a temp HOME and an unreachable API address: same id, same file, no second file, no new transcript in the scratch folder's slug; only the assistant-reply rows were not observed because no API answered). (2) `--tools ""` = no built-in tool; `--strict-mcp-config` = only the MCP servers named by `--mcp-config`; `--append-system-prompt <text>` adds to the instructions for that process only.
+- **Break symptom:** if (1) changes, a talk-only chat starts a NEW conversation file under the scratch folder's slug and its new lines never reach the chat; if `--tools ""` stops meaning "none", a chat without its project could read or write files here.
+- **Review trigger:** CC CHANGELOG entries on `--resume` project lookup, `--tools`, `--strict-mcp-config`, `--append-system-prompt`.
+
 ### CC built-in command list
 - **Files:** `desktop/src/main/cc-builtin-commands.ts` (single list shared by desktop and Android)
 - **Depends on:** Claude Code's set of built-in slash commands — names and behaviors baked into the compiled `claude` binary. This shared list is hand-maintained; the SDK init message's `slash_commands` array omits core meta commands so automated discovery is not viable. The file carries a version-anchor comment ("Last verified against Claude Code CLI vX.Y.Z — DATE") at the top.

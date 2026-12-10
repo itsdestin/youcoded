@@ -158,6 +158,8 @@ export interface MeshChatFact {
   placedAs?: string;
   /** Pin and complete as the chat's own record says (it may run on another device, whose list is the one that holds them). Absent = never set. */
   flags?: { priority?: boolean; complete?: boolean };
+  /** True while the chat's running version is talk-only (its project is on another device; the control log says so). Absent otherwise. No screen reads it yet. */
+  talkOnly?: true;
   /** Set by the Resume list's merge: false when this device has no transcript file for the chat, so there is nothing to read in the list's preview. Absent in the raw facts. */
   transcriptHere?: boolean;
 }
@@ -169,10 +171,12 @@ export type MeshOpenChatResult = { ok: true; sessionId: string } | { ok: false; 
  * names the version it is watching (`version`, hex). `sessionId` on success is the id to resume the chat under on this device (a fresh one when its file was
  * placed beside an older one). A failure is always a NAMED reason (MeshFailure).
  */
-export type MeshContinueRequest = { chatId?: string; version?: string };
+export type MeshContinueRequest = { chatId?: string; version?: string;
+  /** "Talk here; files stay there": the chat may continue on this device although its project folder is not here (no files, no commands; the assistant is told). Without it, a missing project is refused as `project-missing`. */
+  talkOnly?: boolean };
 /** Where and how the app resumes a chat that is this device's now: the same four things the Resume list's own rows carry. Absent when the chat names no project folder. */
 export interface MeshResumeTarget { projectSlug: string; projectPath: string; provider: 'claude' | 'native'; model: string | null }
-export type MeshContinueResult = { ok: true; sessionId: string; resume?: MeshResumeTarget } | { ok: false; failure: MeshFailure };
+export type MeshContinueResult = { ok: true; sessionId: string; resume?: MeshResumeTarget; /** The engine already started the chat here (talk-only): the window must NOT resume it again. */ started?: true } | { ok: false; failure: MeshFailure };
 
 /**
  * "Run it there" (watching deck 2, T-3..T-5). `to` is the device id (hex) the chat should run on; the chat is named by `chatId` or by the `version` the window watches.

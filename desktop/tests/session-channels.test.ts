@@ -222,6 +222,14 @@ describe('a phone-side guard is table policy, not a check buried in a handler', 
     expect(guard({ provider: 'claude' }, phoneCtx)).toBeUndefined();
     expect(guard(undefined, phoneCtx)).toBeUndefined();
   });
+
+  it('session:create refuses the Mesh-only start fields from a phone (talk-only, the Mesh start mark, the assistant note)', () => {
+    const guard = findChannel('session:create')!.remoteGuard!;
+    const phoneCtx: any = { door: 'remote', runtime: null, broadcast: () => {} };
+    for (const extra of [{ talkOnly: { transcriptCwd: null } }, { meshStart: true }, { contextNote: 'x' }]) {
+      expect(guard({ provider: 'claude', cwd: '/', ...extra }, phoneCtx)).toEqual({ ok: false, error: 'This kind of start can only be made by the app itself.' });
+    }
+  });
 });
 
 // WHY (2026-09-30 one-core R3-5, review F4): the phone's socket opens before registerIpcHandlers binds the
