@@ -53,6 +53,26 @@ describe('scanSkills', () => {
     expect(skills.every((s: any) => s.source === 'plugin')).toBe(true);
   });
 
+  it('a youcoded-* plugin NOT in the curated registry gets the bare skill id (pins the id rule)', () => {
+    // WHY: the bare-id rule keeps saved favourites like "journaling-assistant"
+    // resolving for first-party youcoded-* plugins. It must survive the
+    // youcoded-core retirement. "zz-uncurated" is deliberately absent from
+    // skill-registry.json so the curated spread (which would override source)
+    // is not in play; the root plugin.json is the manifest the scanner requires.
+    const root = path.join(tmpHome, '.claude', 'plugins', 'youcoded-foo');
+    write(path.join(root, 'plugin.json'), '{"name":"youcoded-foo"}');
+    mkdir(path.join(root, 'skills', 'zz-uncurated'));
+
+    const skills = scanSkills();
+    const skill = skills.find((s: any) => s.id === 'zz-uncurated');
+    expect(skill).toBeDefined();
+    expect(skills.map((s: any) => s.id)).not.toContain('youcoded-foo:zz-uncurated');
+    expect(skill?.pluginName).toBe('youcoded-foo');
+    // Current behaviour: the label for these skills is the legacy value. The
+    // retirement commit changes this to 'plugin' and updates this line.
+    expect(skill?.source).toBe('youcoded-core');
+  });
+
   it('reads a plugin skill\'s real SKILL.md description instead of the generic fallback', () => {
     // Regression test: Pass 1/2 used to pass '' as fallbackDesc unconditionally,
     // so every plugin skill without a curated registry entry showed "Run the X
