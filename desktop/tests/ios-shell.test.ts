@@ -84,6 +84,86 @@ describe('the backend\'s calls to the phone', () => {
   });
 });
 
+describe('Claude Code in the box', () => {
+  // WHY: the box is four parts that only meet on a phone (backend registration, a thread, a hidden page, Swift).
+  // Each name below is written in two of them; a rename on one side would otherwise surface only on a device.
+  it('the app answers the backend\'s request to start the box, and tells it whether this iPhone can', () => {
+    const register = read('ios/runtime/box/register.ts');
+    expect(register).toContain("hostCall('boxStart'");
+    expect(swift('RootViewController.swift')).toContain('case "boxStart":');
+    expect(register).toContain('YOUCODED_BOX');
+    expect(swift('BackendRunner.swift')).toContain('"YOUCODED_BOX"');
+  });
+
+  it('the build produces the session thread the registration starts, with the box in place of the terminal library', () => {
+    const build = read('ios/runtime/build-backend.mjs');
+    expect(build).toContain("out: 'ios-box/pty-thread.js'");
+    expect(read('ios/runtime/box/register.ts')).toContain("__ycPath('dist/ios-box/pty-thread.js')");
+    expect(build).toContain("alias: { 'node-pty': path.join(BOX_DIR, 'node-pty-box.ts') }");
+  });
+
+  it('every file the box\'s page loads is copied beside it, and the app opens that page', () => {
+    const copy = read('ios/build-resources.sh');
+    const worker = read('ios/runtime/box/page/host-worker.mjs');
+    const own = [...worker.matchAll(/from '\.\/([\w-]+\.mjs)'/g)].map((m) => m[1]);
+    expect(own.sort()).toEqual(['box-fs.mjs', 'box-net.mjs']);
+    for (const file of ['host.html', 'host-worker.mjs', ...own]) expect(copy).toContain(`runtime/box/page/${file}"`);
+    expect(read('ios/runtime/box/page/host.html')).toContain("new Worker('host-worker.mjs'");
+    expect(swift('BoxHost.swift')).toContain('"/host.html"');
+    // The page reports to the app under the name the app listens on.
+    expect(read('ios/runtime/box/page/host.html')).toContain('messageHandlers.box.postMessage');
+    expect(swift('BoxHost.swift')).toContain('add(self, name: "box")');
+  });
+
+  it('a hook connection that came out of the box is served by the app\'s hook relay, answer included', async () => {
+    // WHY: on an iPhone the hook scripts cannot reach a socket of the phone, so their connections are handed to the
+    // relay directly (HookRelay.accept, through claude-box.ts's inlet). A permission prompt must still get its answer.
+    const { PassThrough, Duplex } = await import('stream');
+    const { HookRelay } = await import('../src/main/hook-relay');
+    const { setHookInlet, hookInlet } = await import('../src/main/claude-box');
+    const relay = new HookRelay('never-listened-on');
+    setHookInlet((connection) => relay.accept(connection));
+    try {
+      const toRelay = new PassThrough(); const fromRelay = new PassThrough();
+      const connection = Duplex.from({ readable: toRelay, writable: fromRelay });
+      const event = new Promise<any>((ok) => relay.once('hook-event', ok));
+      hookInlet()!(connection);
+      toRelay.write(JSON.stringify({ hook_event_name: 'PermissionRequest', _desktop_session_id: 'box-session', tool_name: 'Bash', tool_input: { command: 'ls' } }) + '\n');
+      const got = await event;
+      expect(got.type).toBe('PermissionRequest');
+      expect(got.sessionId).toBe('box-session');
+      let answer = '';
+      fromRelay.on('data', (d) => { answer += String(d); });
+      expect(relay.respond(got.payload._requestId, { decision: { behavior: 'allow' } })).toBe(true);
+      await new Promise((ok) => fromRelay.once('end', ok));
+      expect(JSON.parse(answer).decision.behavior).toBe('allow');
+    } finally { setHookInlet(null); relay.stop(); }
+  });
+
+  it('Claude Code is offered where programs run, or where a box was plugged in and can run', async () => {
+    const { canRunClaudeCode, claudeBox, setClaudeBox } = await import('../src/main/claude-box');
+    const fake = { available: () => true, ensure: async () => {}, startWorker: () => { throw new Error('unused'); }, runClaude: async () => ({ stdout: '', stderr: '' }) };
+    const before = process.env.YOUCODED_HOST_OS;
+    try {
+      delete process.env.YOUCODED_HOST_OS;
+      setClaudeBox(fake);
+      // A computer never uses a box, even if one were set.
+      expect(canRunClaudeCode()).toBe(true);
+      expect(claudeBox()).toBeNull();
+      process.env.YOUCODED_HOST_OS = 'ios';
+      expect(claudeBox()).toBe(fake);
+      expect(canRunClaudeCode()).toBe(true);
+      setClaudeBox({ ...fake, available: () => false });
+      expect(canRunClaudeCode()).toBe(false);
+      setClaudeBox(null);
+      expect(canRunClaudeCode()).toBe(false);
+    } finally {
+      setClaudeBox(null);
+      if (before === undefined) delete process.env.YOUCODED_HOST_OS; else process.env.YOUCODED_HOST_OS = before;
+    }
+  });
+});
+
 describe('the assistant\'s network commands', () => {
   it('every kind of device netscan listens for is declared to iOS, which otherwise reports nothing for it', () => {
     const source = read('ios/runtime/shell/net-commands.ts');

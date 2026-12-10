@@ -10,6 +10,7 @@
 import WebSocket from 'ws';
 import { StringDecoder } from 'string_decoder';
 import { workerData } from 'worker_threads';
+import { BOX_HOOK_SOCKET, BOX_OPENER } from './node-pty-box-names';
 
 interface Where { port: number; token: string; id: string; home: string }
 type Listener<T> = (v: T) => void;
@@ -29,9 +30,14 @@ export function spawn(file: string, args: string[], o: { cols?: number; rows?: n
   for (const [k, v] of Object.entries(o.env ?? {})) if (typeof v === 'string' && CARRIED.test(k)) env[k] = v;
   // The box's own Claude Code lives on the box's disk (/home/user/.local/bin), while HOME is the shared folder.
   Object.assign(env, {
-    HOME: at.home, SHELL: '/bin/bash', COLORTERM: 'truecolor', LANG: 'C.UTF-8', DISABLE_AUTOUPDATER: '1',
+    // BROWSER: how a page Claude Code wants opened (its sign-in) reaches the phone's browser (register.ts).
+    HOME: at.home, SHELL: '/bin/bash', BROWSER: BOX_OPENER, COLORTERM: 'truecolor', LANG: 'C.UTF-8', DISABLE_AUTOUPDATER: '1',
     PATH: '/home/user/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/lib/kw/bin',
   });
+  // WHY: the app's hook scripts (permission prompts, session start) dial the socket named here. The phone's own
+  // socket is out of the box's reach, so a Claude Code session is pointed at the box-side one that tunnels to the
+  // app (bridge.ts `tunnel`). Only sessions get it, as elsewhere: a plain shell must not report as a session.
+  if (env.CLAUDE_DESKTOP_SESSION_ID) env.CLAUDE_DESKTOP_PIPE = BOX_HOOK_SOCKET; else delete env.CLAUDE_DESKTOP_PIPE;
   const ws = new WebSocket(`ws://127.0.0.1:${at.port}/pty-host?token=${at.token}&id=${encodeURIComponent(at.id)}`);
   const data: Listener<string>[] = []; const exit: Listener<{ exitCode: number; signal?: number }>[] = [];
   const decoder = new StringDecoder('utf8');

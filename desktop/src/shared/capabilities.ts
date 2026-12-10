@@ -68,6 +68,11 @@ export interface Capabilities {
    *  offered. WHY the default is TRUE, unlike every other key here: a host that says nothing is older than the iPhone
    *  app, so it is a computer or an Android phone, and both can. (Backend twin: headless/host-bridge.ts canRunPrograms.) */
   programs: boolean;
+  /** Claude Code can run on this device. True wherever programs can be started, and ALSO on an iPhone whose iOS can
+   *  run "the box" (card #89: the real Claude Code inside a small Linux computer in a hidden page; main/claude-box.ts).
+   *  Everything else that needs a program (git, the terminal, local models) still asks `programs`. Default TRUE for
+   *  the same reason as `programs`. (Backend twin: claude-box.ts canRunClaudeCode.) */
+  claudeCode: boolean;
 }
 
 /** What the computer's own window can do. The preload copies this and overrides `nativeSessions` from the
@@ -90,6 +95,7 @@ export const DESKTOP_WINDOW_CAPABILITIES: Capabilities = {
   sessionRecord: true,
   assistantBrowser: true,
   programs: true,
+  claudeCode: true,
 };
 
 /** What a screen watching a computer over the network can do (a phone's browser, or the Android app paired to a
@@ -120,6 +126,7 @@ export const REMOTE_SCREEN_CAPABILITIES: Capabilities = {
   assistantBrowser: false,
   // TRUE on purpose (see the key's comment): an older host is never an iPhone.
   programs: true,
+  claudeCode: true,
 };
 
 /** What the Android app's own page can do on the phone's own backend (not paired to a computer).
@@ -145,6 +152,7 @@ export const ANDROID_LOCAL_CAPABILITIES: Capabilities = {
   sessionRecord: true,
   assistantBrowser: false,
   programs: true,
+  claudeCode: true,
 };
 
 /** What the iPhone app's own page can do on the phone's own backend (not paired to a computer).
@@ -169,6 +177,8 @@ export const IOS_LOCAL_CAPABILITIES: Capabilities = {
   sessionRecord: true,
   assistantBrowser: false,
   programs: false,
+  // Raised to true in the handshake when this iPhone can run the box (remote-server.ts).
+  claudeCode: false,
 };
 
 const KEYS = Object.keys(REMOTE_SCREEN_CAPABILITIES) as Array<keyof Capabilities>;

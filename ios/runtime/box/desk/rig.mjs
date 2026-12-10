@@ -11,7 +11,7 @@ const here = path.dirname(new URL(import.meta.url).pathname);
 const require = createRequire(path.join(here, '../../'));
 const out = fs.mkdtempSync(path.join(os.tmpdir(), 'box-rig-'));
 const home = process.env.BOX_HOME;
-let bridge;
+let bridge; let tunnelled = ''; let openedUrl = '';
 
 export async function before() {
   if (!home) throw new Error('BOX_HOME is required');
@@ -19,7 +19,11 @@ export async function before() {
   const common = { bundle: true, platform: 'node', target: 'node18', format: 'cjs', nodePaths: [path.join(here, '../../../../desktop/node_modules')], logLevel: 'warning' };
   await build({ ...common, entryPoints: [path.join(here, '../bridge.ts')], outfile: path.join(out, 'bridge.cjs') });
   await build({ ...common, entryPoints: [path.join(here, '../pty-thread.ts')], outfile: path.join(out, 'pty-thread.cjs'), alias: { 'node-pty': path.join(here, '../node-pty-box.ts') } });
-  bridge = await require(path.join(out, 'bridge.cjs')).startBoxBridge({ home, log: (l) => console.log(l) });
+  bridge = await require(path.join(out, 'bridge.cjs')).startBoxBridge({
+    home, log: (l) => console.log(l),
+    // Stands in for the app's hook relay: notes what arrives, and answers a line that asks (a permission prompt does).
+    onTunnel: (name, c) => { c.setEncoding('utf8'); if (name === 'open') { c.on('data', (d) => { openedUrl += d; }); return; } c.on('data', (d) => { tunnelled += d; if (d.includes('"ask"')) { c.write('{"answer":42}\n'); c.end(); } }); },
+  });
   return `bridge=${bridge.port}&btoken=${bridge.token}&home=${encodeURIComponent(home)}&mem=${process.env.MEM || 1024}`;
 }
 
@@ -52,6 +56,25 @@ export async function after() {
   fs.writeFileSync(path.join(home, 'from-host.txt'), 'seen by the box\n');
   const c = await bridge.exec('cat', [path.join(home, 'from-host.txt')]);
   check('box reads a file the app wrote', c.stdout.trim() === 'seen by the box');
+
+  const tun = await bridge.tunnel('/tmp/youcoded-hooks.sock', 'hooks', 5100).then(() => bridge.tunnel('/tmp/youcoded-open.sock', 'open', 5101)).then(() => 'ok', (e) => e.message);
+  check('the box opens the hook socket', tun === 'ok', tun);
+  const dial = (line, wait) => `const net=require('net');const c=net.createConnection('/tmp/youcoded-hooks.sock',()=>{${wait ? `c.write(${JSON.stringify(line + '\n')});c.on('data',d=>process.stdout.write(d));c.on('end',()=>process.exit(0))` : `c.end(${JSON.stringify(line + '\n')},()=>process.exit(0))`}});c.on('error',e=>{console.log('ERR',e.message);process.exit(1)})`;
+  await bridge.exec('node', ['-e', dial('{"event":"fire-and-forget"}', false)]);
+  await wait(1500);
+  check('a hook script\'s message reaches the app', tunnelled.includes('fire-and-forget'), tunnelled.trim().slice(0, 80));
+  const asked = await bridge.exec('node', ['-e', dial('{"ask":true}', true)], { timeoutMs: 20000 }).catch((e) => ({ stdout: '', stderr: e.message }));
+  check('a hook script that waits gets the app\'s answer', asked.stdout.includes('"answer":42'), (asked.stdout || asked.stderr).trim() + ' | app saw: ' + tunnelled.trim().slice(-60));
+
+  // Sign-in: Claude Code must hand its automatic sign-in page to the app, and the port it waits on must be
+  // reachable from outside the box (the phone's browser comes back to it).
+  const lg = session('desk-login');
+  lg.w.postMessage({ type: 'spawn', command: 'claude', args: ['auth', 'login'], cwd: home, cols: 120, rows: 30 });
+  check('sign-in hands its page to the app', await lg.until(() => /redirect_uri=http%3A%2F%2Flocalhost%3A\d+/.test(openedUrl), 60000), openedUrl.slice(0, 60));
+  const port = Number(/localhost%3A(\d+)/.exec(openedUrl)?.[1] || 0);
+  const answer = await bridge.dial(port).then((c) => new Promise((ok) => { let got = ''; c.on('data', (d) => { got += d; }); c.on('close', () => ok(got)); c.write('GET /callback?code=desk&state=wrong HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n'); setTimeout(() => ok(got), 8000); }), (e) => 'dial failed: ' + e.message);
+  check('the port sign-in waits on answers from outside the box', /^HTTP\/1\.1 \d+/.test(answer), answer.split('\r\n')[0]);
+  lg.w.postMessage({ type: 'kill' });
 
   const sh = session('desk-shell');
   sh.w.postMessage({ type: 'spawn', command: 'bash', args: ['--norc'], cwd: home, cols: 100, rows: 30 });

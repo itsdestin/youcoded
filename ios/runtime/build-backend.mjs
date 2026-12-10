@@ -50,6 +50,12 @@ const SHELL_WORKER = { file: path.join(SHELL_DIR, 'worker.ts'), out: 'ios-shell/
 /** The thread a `node` command's script runs on (shell/node-runner.ts). */
 const NODE_RUNNER = { file: path.join(SHELL_DIR, 'node-runner.ts'), out: 'ios-shell/node-runner.js' };
 const SHELL_REGISTER = path.join(SHELL_DIR, 'register.ts');
+/** "The box": the real Claude Code in a small Linux computer inside a hidden page (design: box/bridge.ts). Its
+ *  start-up registration, and the thread that runs the backend's own terminal worker (desktop's pty-worker.js) with
+ *  the box standing in for the terminal library. */
+const BOX_DIR = path.join(HERE, 'box');
+const BOX_REGISTER = path.join(BOX_DIR, 'register.ts');
+const BOX_THREAD = { file: path.join(BOX_DIR, 'pty-thread.ts'), out: 'ios-box/pty-thread.js', alias: { 'node-pty': path.join(BOX_DIR, 'node-pty-box.ts') }, bundleAlso: ['node-pty'] };
 /** Corrects saved paths after iOS moves the app's data folder; must run before the backend reads any (container-move.ts). */
 const CONTAINER_MOVE = path.join(HERE, 'container-move.ts');
 /** Test-only: with YOUCODED_IOS_SHELL_SELFTEST=1 the simulator build also carries a start-up self-test (shell/selftest.ts),
@@ -132,16 +138,17 @@ function lowerPropertyLiterals(file, text) {
   return out;
 }
 
-/** Everything this build produces: [{ file, out, external?, inject? }] — the source file, where its bundle goes under
+/** Everything this build produces: [{ file, out, external?, inject?, alias?, bundleAlso? }] — the source file, where its bundle goes under
  *  <outDir>/dist, extra modules left out of just that bundle, and extra files run first in just that bundle. */
 function targets() {
   return [
     // WHY the registration is injected here and not imported by ios-main.ts: that is desktop source, which must never
     // know about the iPhone-only shell (and its packages).
-    { file: path.join(SRC, MAIN_ENTRY), out: MAIN_ENTRY.replace(/\.ts$/, '.js'), inject: [CONTAINER_MOVE, SHELL_REGISTER, ...(SELFTEST ? [SELFTEST] : [])] },
+    { file: path.join(SRC, MAIN_ENTRY), out: MAIN_ENTRY.replace(/\.ts$/, '.js'), inject: [CONTAINER_MOVE, SHELL_REGISTER, BOX_REGISTER, ...(SELFTEST ? [SELFTEST] : [])] },
     ...WORKER_ENTRIES.map((entry) => ({ file: path.join(SRC, entry), out: entry.replace(/\.ts$/, '.js') })),
     { file: SHELL_WORKER.file, out: SHELL_WORKER.out, external: SHELL_EXTERNAL },
     { file: NODE_RUNNER.file, out: NODE_RUNNER.out },
+    BOX_THREAD,
   ];
 }
 
@@ -167,8 +174,12 @@ async function bundle(target, unicodeTables = {}) {
       'just-bash': path.join(HERE, 'node_modules/just-bash/dist/bundle/index.cjs'),
       // The shell's zip/unzip use the app's own copy (desktop already depends on it); nothing is installed twice.
       jszip: path.join(SRC, '../node_modules/jszip/lib/index.js'),
+      // The box's bridge (ios/runtime/box/) uses the app's own WebSocket package, as the shell does with jszip.
+      ws: path.join(SRC, '../node_modules/ws/index.js'),
+      ...(target.alias ?? {}),
     },
-    external: [...EXTERNAL, ...(target.external ?? [])],
+    // `bundleAlso`: a module left out everywhere else that THIS bundle swaps for its own stand-in (the box's node-pty).
+    external: [...EXTERNAL, ...(target.external ?? [])].filter((name) => !(target.bundleAlso ?? []).includes(name)),
     plugins: [virtualPaths],
     // The fills (ios-compat.ts) run before any module of the bundle: see ios-prelude.ts.
     inject: [path.join(SRC, 'main/headless/ios-prelude.ts'), ...(target.inject ?? [])],

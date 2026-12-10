@@ -1,3 +1,4 @@
+import { claudeBox } from './claude-box';
 import { spawn, execFile, ChildProcess } from 'child_process';
 import type { ClaudeControlBridge } from './claude-control-bridge';
 import type { QueueWorkerCommand } from './claude-queue-transport';
@@ -162,6 +163,9 @@ export function supportsClaudeControlVersion(value: string): boolean {
 
 function detectClaudeMods(): Promise<boolean> {
   if (process.env.YOUCODED_CC_MODS === '0') return Promise.resolve(false);
+  // In the box the control channel (a local web address of this backend) is out of Claude Code's reach, so it is
+  // not attached there and the terminal-controls path is used, as on an older Claude Code.
+  if (claudeBox()) return Promise.resolve(false);
   return new Promise((resolve) => {
     execFile('claude', ['--version'], { timeout: 5000, maxBuffer: 4096, windowsHide: true, encoding: 'utf8' }, (error, stdout) => {
       resolve(!error && supportsClaudeControlVersion(stdout));
@@ -337,6 +341,8 @@ export class SessionManager extends EventEmitter {
     // no session id for hooks to correlate, so nothing watches a transcript for
     // it because there is no transcript).
     const isShell = provider === 'shell';
+    // On an iPhone, Claude Code runs in "the box" (claude-box.ts). Null on every computer and on Android.
+    const box = isShell ? null : claudeBox();
     // The validator cannot be skipped. Every shell session must carry the token
     // prepareRunInTerminal mints, so there is no second way to open one: a
     // remote client's JSON payload cannot contain a Symbol, and a new call site
@@ -369,7 +375,9 @@ export class SessionManager extends EventEmitter {
         args.push('--model', opts.model);
       }
       // Short name: a socket path is capped near 108 characters, and the phone's app folder is already ~50 of them.
-      if (this.controlOptions.claudeMessagingSocketDir) {
+      // WHY not in the box: the socket's folder is the phone's temp folder, which the box cannot see (only the home
+      // folder is shared), and Claude Code would fail to create it.
+      if (this.controlOptions.claudeMessagingSocketDir && !box) {
         args.push('--messaging-socket-path', path.join(this.controlOptions.claudeMessagingSocketDir, `ccmsg-${id.slice(0, 8)}.sock`));
       }
       // Attach this session's app-owned MCP servers. Claude Code's
@@ -447,7 +455,9 @@ export class SessionManager extends EventEmitter {
       // the same rules native sessions get. Null until startup finished.
       const browserRelay = browserRelayAttachment();
       if (browserRelay) { mcpConfigPaths.push(browserRelay.configPath); allowedToolNames.push(...browserRelay.allowedTools); }
-      if (mcpConfigPaths.length) args.push('--mcp-config', ...mcpConfigPaths);
+      // WHY not in the box (yet): each of these helpers is started by Claude Code with this backend's own Node and
+      // talks back to the backend over a local socket; neither exists inside the box until a tunnel is built for them.
+      if (mcpConfigPaths.length && !box) args.push('--mcp-config', ...mcpConfigPaths);
       if (allowedToolNames.length) args.push('--allowedTools', ...allowedToolNames);
       // The docx/xlsx pending-mutation queue's main-process half (T9b) is
       // started/stopped from ipc-handlers.ts's own `doc-comments-mcp-
@@ -472,7 +482,9 @@ export class SessionManager extends EventEmitter {
         log('ERROR', 'SessionManager', 'Unpacked worker not found, using asar path', { path: unpackedPath });
       }
     }
-    const worker = spawn(nodePath, [workerPath], {
+    // A box session's worker is a thread of the app running this same pty-worker.js (ios/runtime/box/); it looks
+    // like the worker program to everything below.
+    const worker = box ? box.startWorker(id) as ChildProcess : spawn(nodePath, [workerPath], {
       stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
       windowsHide: true,
     });

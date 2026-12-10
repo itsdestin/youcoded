@@ -1,4 +1,5 @@
-import { execFile, execSync, spawn, ExecFileOptions } from 'child_process';
+import { claudeBox } from './claude-box';
+import { execFile, execSync, spawn, ExecFileOptions, type ChildProcess } from 'child_process';
 import { promisify } from 'util';
 import os from 'os';
 import path from 'path';
@@ -668,6 +669,14 @@ export async function detectGit(): Promise<DetectionResult> {
 
 /** Detect Claude Code CLI. */
 export async function detectClaude(): Promise<DetectionResult> {
+  // On an iPhone, Claude Code lives in the box, which installs it itself (claude-box.ts): ask it there.
+  const box = claudeBox();
+  if (box) {
+    try {
+      const version = (await box.runClaude(['--version'])).stdout.trim();
+      return { installed: true, version, path: 'claude' };
+    } catch (err) { return { installed: false, error: String(err) }; }
+  }
   // Resolve via PATH first (covers npm/global installs and a propagated PATH).
   // Fall back to the native installer's known absolute path so a brand-new
   // install is recognized even when its bin dir hasn't propagated to this
@@ -695,8 +704,8 @@ export async function detectClaude(): Promise<DetectionResult> {
 /** Detect whether Claude Code is authenticated. */
 export async function detectAuth(): Promise<DetectionResult> {
   try {
-    const claudePath = resolveClaudeCommand();
-    const { stdout } = await runCommand(claudePath, ['auth', 'status']);
+    const box = claudeBox();
+    const { stdout } = box ? await box.runClaude(['auth', 'status']) : await runCommand(resolveClaudeCommand(), ['auth', 'status']);
     // claude auth status prints JSON either way (older CLIs exit 0 when logged out, newer exit 1 — see the catch)
     const parsed = JSON.parse(stdout.trim());
     if (parsed.loggedIn === true) {
@@ -1316,7 +1325,9 @@ export function startOAuthLogin(): OAuthLogin {
   let nodePath = 'node';
   try { if (whichSync) nodePath = whichSync('node'); } catch { /* use bare 'node' */ }
 
-  const worker = spawn(nodePath, [workerPath], {
+  // On an iPhone the sign-in runs in the box, on the same kind of worker a session there uses (claude-box.ts).
+  const box = claudeBox();
+  const worker = box ? box.startWorker(`sign-in-${Date.now()}`) as ChildProcess : spawn(nodePath, [workerPath], {
     stdio: ['pipe', 'pipe', 'pipe', 'ipc'],
     windowsHide: true,
   });

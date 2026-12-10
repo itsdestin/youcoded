@@ -8,6 +8,7 @@
 //
 // Keep it in step with main.ts: a service main.ts starts that a phone should also have belongs here
 // too. Loaded only through headless-main.ts, after `electron` points at electron-headless.ts.
+import { setHookInlet } from '../claude-box';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -100,6 +101,8 @@ export async function bootHeadless(opts: HeadlessOptions): Promise<{ stop: () =>
   const pipeName = hookPipeName();
   sessionManager.setPipeName(pipeName);
   const hookRelay = new HookRelay(pipeName);
+  // An iPhone's Claude Code runs in "the box"; its hook connections come in through the box's bridge (claude-box.ts).
+  setHookInlet((connection) => hookRelay.accept(connection));
   // Same repair as main.ts: re-create a deleted hook socket as each session starts.
   sessionManager.on('session-created', () => { void hookRelay.ensureListening(); });
   sessionManager.setReloadPluginsGate((sessionId) => hookRelay.hasPendingPermission(sessionId));

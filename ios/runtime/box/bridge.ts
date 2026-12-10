@@ -13,7 +13,9 @@
 //         /fs        the shared folder (binary, fs-server.ts)
 //         /pty-host  a terminal thread's end of one session   } joined by `id`, every message passed across untouched
 //         /pty-box   the page's end of the same session       }
-import { WebSocketServer, type WebSocket } from 'ws';
+//         /tunnel    one connection a program in the box made to the app (a hook script's: see `tunnel` below)
+import { WebSocketServer, createWebSocketStream, type WebSocket } from 'ws';
+import type { Duplex } from 'stream';
 import { randomBytes } from 'crypto';
 import type { AddressInfo } from 'net';
 import { serveFs } from './fs-server';
@@ -28,12 +30,18 @@ export interface BoxBridge {
   isUp(): boolean;
   /** Run one command in the box and collect what it printed. */
   exec(file: string, args: string[], opts?: { env?: Record<string, string>; cwd?: string; timeoutMs?: number }): Promise<ExecResult>;
+  /** Have the box listen on a socket file of its own (`boxSocket`); each connection a program in the box makes to
+   *  it arrives at `onTunnel`. WHY: Claude Code's hook scripts report to the app over a local socket, and a socket
+   *  of the phone is out of the box's reach. */
+  tunnel(boxSocket: string, name: string, boxPort: number): Promise<void>;
+  /** Connect to a port a program in the box is listening on (its own 127.0.0.1). */
+  dial(boxPort: number): Promise<Duplex>;
   close(): void;
 }
 
 type Pair = { host?: WebSocket; box?: WebSocket; early: { data: Buffer; binary: boolean }[] };
 
-export async function startBoxBridge(opts: { home: string; log?: (line: string) => void }): Promise<BoxBridge> {
+export async function startBoxBridge(opts: { home: string; log?: (line: string) => void; onTunnel?: (name: string, connection: Duplex) => void }): Promise<BoxBridge> {
   const log = opts.log ?? (() => { /* quiet unless asked */ });
   const token = randomBytes(24).toString('hex');
   const wss = new WebSocketServer({ host: '127.0.0.1', port: 0 });
@@ -45,6 +53,7 @@ export async function startBoxBridge(opts: { home: string; log?: (line: string) 
   const waiting = new Map<number, { ok: (r: ExecResult) => void; no: (e: Error) => void; timer: NodeJS.Timeout }>();
   let nextId = 1;
   const pairs = new Map<string, Pair>();
+  const dials = new Map<string, { ok: (s: Duplex) => void; timer: NodeJS.Timeout }>();
 
   const join = (id: string, side: 'host' | 'box', ws: WebSocket) => {
     const pair = pairs.get(id) ?? { early: [] };
@@ -69,6 +78,19 @@ export async function startBoxBridge(opts: { home: string; log?: (line: string) 
     if (u.pathname === '/fs') return serveFs(ws, opts.home);
     if (u.pathname === '/pty-host') return join(id, 'host', ws);
     if (u.pathname === '/pty-box') return join(id, 'box', ws);
+    if (u.pathname === '/tunnel') {
+      if (!opts.onTunnel) { ws.close(); return; }
+      const stream = createWebSocketStream(ws);
+      stream.on('error', () => { /* benign: the box's side went away mid-message; the relay logs its own end */ });
+      return opts.onTunnel(id, stream);
+    }
+    if (u.pathname === '/dial') {
+      const w = dials.get(id); if (!w) { ws.close(); return; }
+      dials.delete(id); clearTimeout(w.timer);
+      const stream = createWebSocketStream(ws);
+      stream.on('error', () => { /* benign: either end went away; the caller's pipe ends with it */ });
+      return w.ok(stream);
+    }
     if (u.pathname !== '/ctl') { ws.close(); return; }
     ctl = ws;
     ws.on('message', (raw: Buffer) => {
@@ -101,6 +123,20 @@ export async function startBoxBridge(opts: { home: string; log?: (line: string) 
       const timer = setTimeout(() => { waiting.delete(id); no(new Error('the box did not answer in time')); }, timeoutMs + 5_000);
       waiting.set(id, { ok, no, timer });
       ctl.send(JSON.stringify({ op: 'exec', id, file, args, env: o.env, cwd: o.cwd, timeoutMs }));
+    }),
+    dial: (boxPort) => new Promise<Duplex>((ok, no) => {
+      if (!ctl || ctl.readyState !== 1) return no(new Error('the box is not running'));
+      const id = `d${nextId++}`;
+      const timer = setTimeout(() => { dials.delete(id); no(new Error('the box did not answer in time')); }, 15_000);
+      dials.set(id, { ok, timer });
+      ctl.send(JSON.stringify({ op: 'dial', id, port: boxPort }));
+    }),
+    tunnel: (boxSocket, name, boxPort) => new Promise<void>((ok, no) => {
+      if (!ctl || ctl.readyState !== 1) return no(new Error('the box is not running'));
+      const id = nextId++;
+      const timer = setTimeout(() => { waiting.delete(id); no(new Error('the box did not answer in time')); }, 60_000);
+      waiting.set(id, { ok: (r) => (r.code === 0 ? ok() : no(new Error(r.stderr || 'the box could not open the socket'))), no, timer });
+      ctl.send(JSON.stringify({ op: 'tunnel', id, listen: boxSocket, name, port: boxPort }));
     }),
     close: () => { try { ctl?.close(); } catch { /* benign */ } wss.close(); },
   };

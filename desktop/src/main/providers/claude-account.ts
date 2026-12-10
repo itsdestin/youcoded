@@ -1,4 +1,4 @@
-import { canRunPrograms } from '../headless/host-bridge';
+import { canRunClaudeCode, claudeBox } from '../claude-box';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { log } from '../logger';
@@ -49,7 +49,8 @@ interface AuthStatusJson {
 export type AuthStatusRunner = () => Promise<{ stdout: string }>;
 
 const defaultRunner: AuthStatusRunner = () =>
-  execFileAsync(resolveCommand('claude'), ['auth', 'status'], {
+  // On an iPhone the question is put to the Claude Code in the box (claude-box.ts).
+  claudeBox() ? claudeBox()!.runClaude(['auth', 'status'], CLAUDE_STATUS_TIMEOUT_MS) : execFileAsync(resolveCommand('claude'), ['auth', 'status'], {
     timeout: CLAUDE_STATUS_TIMEOUT_MS,
     windowsHide: true,
   }) as Promise<{ stdout: string }>;
@@ -187,9 +188,9 @@ export class ClaudeAccount {
   }
 
   private async probe(): Promise<ClaudeAccountStatus> {
-    // An iPhone cannot run Claude Code at all (headless/host-bridge.ts): say so, rather than "not installed", which
-    // would offer an install that can never work.
-    if (!canRunPrograms()) return { state: 'not-possible' };
+    // An iPhone that cannot run the box cannot run Claude Code at all (claude-box.ts): say so, rather than
+    // "not installed", which would offer an install that can never work.
+    if (!canRunClaudeCode()) return { state: 'not-possible' };
     try {
       const { stdout } = await this.run();
       return statusFromOutput(stdout);

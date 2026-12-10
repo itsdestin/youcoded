@@ -606,6 +606,7 @@ const DESKTOP_WINDOW_CAPABILITIES = {
   sessionRecord: true,
   assistantBrowser: true,
   programs: true,
+  claudeCode: true,
 } as const;
 // <<< GENERATED-CAPABILITIES
 

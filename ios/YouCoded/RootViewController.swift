@@ -190,6 +190,15 @@ final class RootViewController: UIViewController {
             signInSession?.cancel()
             signInSession = nil
             reply(.success(nil))
+        // The backend needs Claude Code: open the hidden page that holds "the box" (BoxHost.swift).
+        case "boxStart":
+            guard let port = params["port"] as? Int, let token = params["token"] as? String, let home = params["home"] as? String else {
+                reply(.failure(HostSocketServer.HostError(message: "The request to start Claude Code was incomplete.")))
+                return
+            }
+            BoxHost.shared.start(in: view, bridgePort: port, bridgeToken: token, home: home) { problem in
+                if let problem { reply(.failure(HostSocketServer.HostError(message: problem))) } else { reply(.success(nil)) }
+            }
         case "keepAwake":
             setKeepAwake((params["on"] as? Bool) ?? false)
             reply(.success(nil))

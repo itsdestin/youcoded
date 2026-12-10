@@ -1,3 +1,4 @@
+import { canRunClaudeCode } from './claude-box';
 import http from 'http';
 // A phone's project watcher is dropped when its socket closes (the file channels themselves are table entries).
 import { dropSubscriber } from './artifacts/project-watcher';
@@ -196,6 +197,8 @@ export function authOkMessage(who: { deviceId: string; secret?: string }, focusS
     capabilities: {
       // The phone app's own page gets its phone's set: an iPhone cannot start programs (shared/capabilities.ts).
       ...(local ? (hostOs() === 'ios' ? IOS_LOCAL_CAPABILITIES : ANDROID_LOCAL_CAPABILITIES) : REMOTE_SCREEN_CAPABILITIES),
+      // An iPhone whose iOS can run the box does have Claude Code (claude-box.ts); every other host already says true.
+      ...(local && hostOs() === 'ios' ? { claudeCode: canRunClaudeCode() } : {}),
       sessionRecord: true,
       nativeSessions: process.env.YOUCODED_NATIVE !== '0',
       // WHY: account visibility belongs to the host, not the transport. The local

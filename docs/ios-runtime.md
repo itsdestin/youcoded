@@ -68,6 +68,31 @@ the same list (`HostJsBridge.types`), pinned against the page and against Androi
   `git` command is the built-in one). GitHub-based sync does not run; the Mesh is the phone's sync.
 - **App updates.** Only Apple updates an iPhone app; `getUpdateStatus()` never reports one there.
 
+## Claude Code in "the box" (iOS 27 and later; first phone build 2026-12-10)
+
+An iPhone app may not start a program, but the phone's own web engine may run one. On iOS 27 the app runs the
+real, unmodified Claude Code inside a small Linux computer in a hidden page ("the box": the `unkernel` package,
+pinned in `ios/runtime/package.json`). Older iPhones keep "Needs a computer". **Design and wire formats:
+`ios/runtime/box/bridge.ts`.** The pieces:
+
+- **One question:** `canRunClaudeCode()` (`desktop/src/main/claude-box.ts`), `capabilities.claudeCode` on the page.
+  `canRunPrograms()` stays false on every iPhone: git, the terminal and local models are still not offered.
+- **Shared home folder:** the box sees the app's home folder (Documents) at the same path, so every reader of
+  Claude Code's files is unchanged (`box/fs-server.ts`, `box/page/box-fs.mjs`). Claude Code itself and installed
+  tools live on the box's own lasting disk (the page's private storage).
+- **Sessions:** the backend's own `pty-worker.js` runs on a thread (`box/pty-thread.ts`) with the box in place of
+  node-pty (`box/node-pty-box.ts`). `box/register.ts` hands the session manager that thread as its "worker".
+- **Hooks and permission prompts:** hook scripts in the box dial a socket there; each connection is carried to
+  `HookRelay.accept` (the phone's own hook socket is out of the box's reach).
+- **Sign-in:** Claude Code's `BROWSER` is a small program that hands the address to the app; while a sign-in is
+  open the phone listens on the port Claude Code waits on and passes the browser's return into the box.
+- **Swift:** `BoxHost.swift` opens the page when the backend asks (`boxStart`) and carries the box's internet
+  (`LabRelay.swift`). `BackendRunner` sets `YOUCODED_BOX=1` on iOS 27+.
+- **Desk test (no phone needed):** `ios/runtime/box/desk/rig.mjs` (header says how to run it), 18 checks.
+- **Not built yet:** the helpers Claude Code starts for the app (links, pages, document comments), the control
+  channel, cross-session messaging, running while the app is in the background, measured memory limits.
+- **Open before any public release:** the Linux inside the box is GPL-2.0 (`ios/build-resources.sh` notes it).
+
 ## When iOS moves the app's data folder
 
 The app's files live under `/var/mobile/Containers/Data/Application/<ID>/`, and iOS may give that folder a new `<ID>` on an

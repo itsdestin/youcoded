@@ -34,8 +34,9 @@ interface Group {
 // claims what a company does with their messages beyond "it goes to them" — the
 // error-message rule's "never invent a cause" applied to promises.
 // WHY `claude` (2026-11-25, iPhone app, card #89): a Claude plan is used through Claude Code, a program, and an iPhone
-// cannot run programs (capabilities.programs). Offering "Log in with Claude" there would end in an install that can
-// never succeed, so the button is left out and one sentence says where a Claude plan does work.
+// cannot start programs. Since 2026-12-10 an iPhone on iOS 27 runs Claude Code in "the box" (capabilities.claudeCode);
+// on an older iPhone, offering "Log in with Claude" would end in an install that can never succeed, so the button is
+// left out there and one sentence says where a Claude plan does work.
 function groups(chatGpt: boolean, claude: boolean): Group[] {
   return [
     {
@@ -214,7 +215,7 @@ export function SignInChoices({ chatGpt, onPick, offline, lastWay }: { chatGpt: 
   // Merged 2026-12-07 (main line + iPhone branch): the main line shows local models on a phone as a "Coming soon"
   // row that cannot be pressed; the iPhone branch drops a group left with no way in at all (the plan row on an
   // iPhone with ChatGPT sign-in switched off). Both hold: the "Coming soon" row stays, an empty pressable row goes.
-  const list = groups(chatGpt, getCapabilities().programs)
+  const list = groups(chatGpt, getCapabilities().claudeCode)
     .map((g): Group => (g.id === 'local' && phone
       ? { ...g, title: 'Free on this phone', badge: 'Coming soon', summary: 'Local models not yet available on mobile', unavailable: true }
       : g))

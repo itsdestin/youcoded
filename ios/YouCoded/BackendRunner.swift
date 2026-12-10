@@ -68,7 +68,7 @@ final class BackendRunner {
             return
         }
 
-        let env: [String: String] = [
+        var env: [String: String] = [
             "HOME": AppPaths.home.path,
             "TMPDIR": AppPaths.tmp.path,
             "YOUCODED_USER_DATA": AppPaths.userData.path,
@@ -84,6 +84,8 @@ final class BackendRunner {
             // Nothing on an iPhone can update a bundled program; the App Store updates the whole app.
             "DISABLE_AUTOUPDATER": "1",
         ]
+        // Whether this iPhone can run Claude Code in "the box" (BoxHost.swift); the backend offers it only then.
+        if BoxHost.supported { env["YOUCODED_BOX"] = "1" }
         for (key, value) in env { setenv(key, value, 1) }
         FileManager.default.changeCurrentDirectoryPath(AppPaths.home.path)
 

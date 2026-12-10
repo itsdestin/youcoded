@@ -65,6 +65,8 @@ cp "$HERE/runtime/lab/probe.html" "$HERE/runtime/lab/probe-worker.js" "$BUILD/Re
 # WHY only these files: the page needs the web build and the kernel; the rest of the package is its Node and graphics halves.
 # NOTE the kernel is GPL-2.0 (Linux): fine for a test build on Destin's phone, a decision to make before any release.
 cp "$HERE/runtime/lab/box.html" "$HERE/runtime/lab/box-term.html" "$HERE/runtime/lab/box-worker.mjs" "$BUILD/Resources/web/lab/"
+# "The box" the app itself uses for Claude Code (runtime/box/page; BoxHost.swift opens host.html from this same folder).
+cp "$HERE/runtime/box/page/host.html" "$HERE/runtime/box/page/host-worker.mjs" "$HERE/runtime/box/page/box-fs.mjs" "$HERE/runtime/box/page/box-net.mjs" "$BUILD/Resources/web/lab/"
 # The test terminal (box-term.html) draws with the same terminal component the app's page already ships.
 mkdir -p "$BUILD/Resources/web/lab/xterm"
 cp "$DESKTOP/node_modules/@xterm/xterm/lib/xterm.js" "$DESKTOP/node_modules/@xterm/xterm/css/xterm.css" "$DESKTOP/node_modules/@xterm/addon-fit/lib/addon-fit.js" "$BUILD/Resources/web/lab/xterm/"
