@@ -20,26 +20,35 @@ const list = (rows: { name: string; running: boolean }[], cursor: number) => [
 ].join('\n');
 
 /** A tiny Claude Code: the box, then /workflows opening a page (one run) or a list (several). */
-function fakeCc(runs: { name: string; running: boolean }[], opts: { draft?: string; ignoreX?: boolean } = {}) {
+function fakeCc(
+  runs: { name: string; running: boolean }[],
+  opts: { draft?: string; ignoreX?: boolean; echoAt?: number; ignoreEsc?: boolean; garbleListAfterMove?: number; garbleSecondReadAfterX?: boolean } = {},
+) {
   let typed = opts.draft ?? '';
   let view: 'box' | 'dialog' = 'box';
   let cursor = 0;
   let t = 0;
   const writes: string[] = [];
+  let movedAt = -1;
+  let readsAfterX = -1;
   const io: WorkflowStopIO = {
-    read: () => (view === 'box' ? idle(typed) : runs.length === 1 ? page(runs[0].name, !runs[0].running) : list(runs, cursor)),
+    // echoAt: Claude Code slow to redraw, so typed text shows only from that time on.
+    read: () => (view === 'box' ? idle(opts.echoAt !== undefined && t < opts.echoAt ? '' : typed)
+      : runs.length === 1 ? (readsAfterX >= 0 && ++readsAfterX === 2 && opts.garbleSecondReadAfterX ? `${RULE}\n  (redrawing)` : page(runs[0].name, !runs[0].running))
+      : opts.garbleListAfterMove !== undefined && movedAt >= 0 && t < movedAt + opts.garbleListAfterMove ? `${RULE}\n  (redrawing)\n  Esc to close` : list(runs, cursor)),
     write: (d) => {
       writes.push(d);
       if (view === 'box') {
         if (d === '\r') { if (typed === '/workflows') { view = 'dialog'; typed = ''; } }
         else if (d === '\u001b') writes.push('INTERRUPTED');
+        else if (/^\u007f+$/.test(d)) typed = typed.slice(0, Math.max(0, typed.length - d.length));
         else typed += d;
         return;
       }
-      if (d === '\u001b') view = 'box';
-      else if (d === '\u001b[B') cursor = Math.min(runs.length - 1, cursor + 1);
+      if (d === '\u001b') { if (!opts.ignoreEsc) view = 'box'; }
+      else if (d === '\u001b[B') { cursor = Math.min(runs.length - 1, cursor + 1); if (movedAt < 0) movedAt = t; }
       else if (d === '\u001b[A') cursor = Math.max(0, cursor - 1);
-      else if (d === 'x' && !opts.ignoreX) runs[runs.length === 1 ? 0 : cursor].running = false;
+      else if (d === 'x' && !opts.ignoreX) { runs[runs.length === 1 ? 0 : cursor].running = false; if (readsAfterX < 0) readsAfterX = 0; }
     },
     sleep: async (ms) => { t += ms; },
     now: () => t,
@@ -97,6 +106,41 @@ describe('stopWorkflow', () => {
     const cc = fakeCc([{ name: 'demo-wf', running: true }], { ignoreX: true });
     expect(await stopWorkflow('demo-wf', cc.io)).toEqual({ ok: false, reason: 'not-taken', typed: true });
     expect(cc.writes).not.toContain('INTERRUPTED');
+  });
+
+  it('takes "/workflows" back out of the message box when Claude Code showed it too late', async () => {
+    const cc = fakeCc([{ name: 'demo-wf', running: true }], { echoAt: 3500 });
+    expect(await stopWorkflow('demo-wf', cc.io)).toEqual({ ok: false, reason: 'not-taken', typed: true });
+    await cc.io.sleep(10_000); // long after the late echo
+    expect(messageBoxText(cc.io.read()!)).toBe('');
+    expect(cc.writes).not.toContain('\r');
+  });
+
+  it('rides out a list caught mid-redraw: stops the right run, then closes the screen', async () => {
+    const cc = fakeCc([{ name: 'demo-wf2', running: true }, { name: 'demo-wf1', running: true }], { garbleListAfterMove: 200 });
+    expect(await stopWorkflow('demo-wf1', cc.io)).toEqual({ ok: true });
+    expect(cc.runs.map((r) => r.running)).toEqual([true, false]);
+    expect(cc.writes[cc.writes.length - 1]).toBe('\u001b');
+  });
+
+  it('closes a run page caught mid-redraw right after x, rather than leaving it open', async () => {
+    // The page reads "stopped" at once, then is mid-redraw just as Esc is due: close must wait for it, not give up.
+    const cc = fakeCc([{ name: 'demo-wf', running: true }], { garbleSecondReadAfterX: true });
+    const res = await stopWorkflow('demo-wf', cc.io);
+    expect(res).toEqual({ ok: true });
+    expect(cc.writes).toEqual(['/workflows', '\r', 'x', '\u001b']);
+  });
+
+  it('a list that never reads again: fails, stops nothing, and presses no Esc blind', async () => {
+    const cc = fakeCc([{ name: 'demo-wf2', running: true }, { name: 'demo-wf1', running: true }], { garbleListAfterMove: 1e9 });
+    expect(await stopWorkflow('demo-wf1', cc.io)).toEqual({ ok: false, reason: 'not-taken', typed: true });
+    expect(cc.runs.every((r) => r.running)).toBe(true);
+    expect(cc.writes).toEqual(['/workflows', '\r', '\u001b[B']);
+  });
+
+  it('does not report success while the workflow screen is still open', async () => {
+    const cc = fakeCc([{ name: 'demo-wf', running: true }], { ignoreEsc: true });
+    expect(await stopWorkflow('demo-wf', cc.io)).toEqual({ ok: false, reason: 'not-taken', typed: true });
   });
 
   it('on a list, refuses without a name', async () => {

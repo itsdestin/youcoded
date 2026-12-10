@@ -31,6 +31,8 @@ export type WorkflowStopResult = { ok: true } | { ok: false; reason: WorkflowSto
 const WORKFLOW_STOP_TIMING = { reactMs: 3000, openMs: 5000, pollMs: 50 };
 
 const ESC = '\u001b';
+const BACKSPACE = '\u007f';
+const COMMAND = '/workflows';
 const DOWN = '\u001b[B';
 const UP = '\u001b[A';
 
@@ -92,12 +94,29 @@ async function waitFor(io: WorkflowStopIO, ms: number, ok: (screen: string) => b
 
 const dialogUp = (s: string) => readRunPage(s) !== null || readRunList(s) !== null;
 
-/** Close the workflow screen, only while it is showing (an Esc anywhere else would interrupt Claude). */
-async function close(io: WorkflowStopIO): Promise<void> {
-  const s = io.read();
-  if (s === null || !dialogUp(s)) return;
+/** Close the workflow screen, only while it is showing (an Esc anywhere else would interrupt Claude). True once it is gone. */
+async function close(io: WorkflowStopIO): Promise<boolean> {
+  // A screen caught mid-redraw reads as neither page nor list: give it a moment to read again before deciding it is gone.
+  if (!(await waitFor(io, WORKFLOW_STOP_TIMING.pollMs * 10, dialogUp))) return true;
   io.write(ESC);
-  await waitFor(io, WORKFLOW_STOP_TIMING.reactMs, (x) => !dialogUp(x));
+  return waitFor(io, WORKFLOW_STOP_TIMING.reactMs, (x) => !dialogUp(x));
+}
+
+/** After a stop that worked: success only if the screen also closed, else the card would say "stopped" over an open screen. */
+async function closeAfterStop(io: WorkflowStopIO, took: boolean): Promise<WorkflowStopResult> {
+  const closed = await close(io);
+  return took && closed ? { ok: true } : { ok: false, reason: 'not-taken', typed: true };
+}
+
+/**
+ * WHY (review of 2026-12-09): when "/workflows" was typed but never sent, it must not stay in the person's message box, where
+ * their next message would go out behind it. Waits a little for a late echo, then erases it, but only when the box holds
+ * exactly the command: text the person typed meanwhile is theirs and is left alone.
+ */
+async function takeBackCommand(io: WorkflowStopIO): Promise<void> {
+  if (!(await waitFor(io, WORKFLOW_STOP_TIMING.reactMs, (s) => messageBoxText(s) === COMMAND))) return;
+  io.write(BACKSPACE.repeat(COMMAND.length));
+  await waitFor(io, WORKFLOW_STOP_TIMING.reactMs, (s) => messageBoxText(s) === '');
 }
 
 /**
@@ -108,12 +127,13 @@ export async function stopWorkflow(name: string | undefined, io: WorkflowStopIO)
   const T = WORKFLOW_STOP_TIMING;
   const start = io.read();
   if (start === null || messageBoxText(start) !== '') return { ok: false, reason: 'busy', typed: false };
-  io.write('/workflows');
-  if (!(await waitFor(io, T.reactMs, (s) => messageBoxText(s)?.startsWith('/workflows') === true))) {
+  io.write(COMMAND);
+  if (!(await waitFor(io, T.reactMs, (s) => messageBoxText(s)?.startsWith(COMMAND) === true))) {
+    await takeBackCommand(io);
     return { ok: false, reason: 'not-taken', typed: true };
   }
   // Only exactly the command: anything else typed in between would go with it.
-  if (messageBoxText(io.read() ?? '') !== '/workflows') return { ok: false, reason: 'not-taken', typed: true };
+  if (messageBoxText(io.read() ?? '') !== COMMAND) { await takeBackCommand(io); return { ok: false, reason: 'not-taken', typed: true }; }
   io.write('\r');
   if (!(await waitFor(io, T.openMs, dialogUp))) return { ok: false, reason: 'not-found', typed: true };
 
@@ -123,11 +143,9 @@ export async function stopWorkflow(name: string | undefined, io: WorkflowStopIO)
     if (!page.stopped) {
       io.write('x');
       const took = await waitFor(io, T.reactMs, (s) => readRunPage(s)?.stopped === true);
-      await close(io);
-      return took ? { ok: true } : { ok: false, reason: 'not-taken', typed: true };
+      return closeAfterStop(io, took);
     }
-    await close(io);
-    return { ok: true }; // already stopped: nothing left to do
+    return closeAfterStop(io, true); // already stopped: nothing left to do but close
   }
 
   const list = readRunList(io.read() ?? '');
@@ -136,7 +154,8 @@ export async function stopWorkflow(name: string | undefined, io: WorkflowStopIO)
   // Move the cursor one row per key, each move seen before the next.
   for (let guard = 0; guard < 40; guard++) {
     const rows = readRunList(io.read() ?? '');
-    if (!rows) return { ok: false, reason: 'not-taken', typed: true };
+    // WHY close: a list that briefly fails to read is still on screen, and the person's next keys would land in it.
+    if (!rows) { await close(io); return { ok: false, reason: 'not-taken', typed: true }; }
     const at = rows.findIndex((r) => r.cursor);
     const target = rows.findIndex((r) => r.name === name && r.running);
     if (target === -1 || at === -1) { await close(io); return { ok: false, reason: 'not-found', typed: true }; }
@@ -146,8 +165,7 @@ export async function stopWorkflow(name: string | undefined, io: WorkflowStopIO)
         const r = readRunList(s)?.find((x) => x.name === name);
         return !!r && !r.running;
       });
-      await close(io);
-      return took ? { ok: true } : { ok: false, reason: 'not-taken', typed: true };
+      return closeAfterStop(io, took);
     }
     io.write(target > at ? DOWN : UP);
     const moved = await waitFor(io, T.reactMs, (s) => {
