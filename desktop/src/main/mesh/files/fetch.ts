@@ -14,7 +14,7 @@ import path from 'path';
 import { createHash, randomBytes } from 'crypto';
 import type { CborValue } from '../crypto/cbor';
 import type { MeshProject } from './project';
-import { findStays } from './fetch-place';
+import { findStays, freeBytesNear } from './fetch-place';
 import {
   FETCH_CHUNK_BYTES, FETCH_MAX_BYTES, KIND_FETCH_BEGIN, KIND_FETCH_CHUNK, KIND_FETCH_END, KIND_FETCH_GET, KIND_FETCH_HEAD, KIND_FETCH_INFO, KIND_FETCH_PROBE, GROUP_FETCH,
   beginBody, chunkBody, endBody, getBody, headBody, infoBody, parseBeginBody, parseChunkBody, parseEndBody, parseGetBody, parseHeadBody, parseInfoBody, parseProbeBody, probeBody,
@@ -46,6 +46,8 @@ export interface HolderOptions {
   home: string;
   /** How long a prepared copy waits with nobody asking for pieces before it is removed. */
   idleMs?: number;
+  /** Test seam: the room free near a path. Default: the real, async statfs. */
+  freeBytes?: (near: string) => Promise<number>;
   log?: (event: string, fields?: Record<string, string | number>) => void;
 }
 interface Transfer { sender: string; project: MeshProject; file: string; total: number; sha: Buffer; timer: ReturnType<typeof setTimeout> | null; ctl: AbortController }
@@ -109,7 +111,7 @@ export class FetchHolder {
   private async begin(sender: string, b: { id: string; project: string; chat: string }): Promise<void> {
     if (this.repeat(sender, b.id, KIND_FETCH_HEAD)) return;
     const k = `${sender}:${b.id}`; const ctl = new AbortController();
-    const refuse = (reason: HolderRefusal): void => this.remember(sender, b.id, KIND_FETCH_HEAD, headBody({ id: b.id, ok: false, reason }));
+    const refuse = (reason: HolderRefusal, nums: { need?: number; free?: number } = {}): void => this.remember(sender, b.id, KIND_FETCH_HEAD, headBody({ id: b.id, ok: false, reason, ...nums }));
     // WHY the chat must name this very project: a request for a project by its id alone would hand any shared project to any paired device that guessed an id; the chat is what the person is continuing
     const held = this.#o.port.projectById(b.project);
     const named = await this.#o.port.projectOfChat(b.chat);
@@ -126,6 +128,9 @@ export class FetchHolder {
       if (!offer.head) return refuse('no-project');
       if (offer.issues.length) return refuse('unsafe-files');
       if (offer.secretsInHistory.length) return refuse('secret-in-history');
+      // WHY the room is checked before the bundle is written: the bundle is about as large as the history, and a disk that fills up under the owner's own work is worse than a refusal with numbers
+      const need = Math.ceil(offer.historyBytes * 1.1) + 1_000_000; const free = await (this.#o.freeBytes ?? freeBytesNear)(held.project.outDir);
+      if (free < need) return refuse('no-room', { need, free });
       const cut = await held.project.cutWholeBundle(file, ctl.signal);
       const total = (await fs.promises.stat(file)).size;
       if (total === 0 || total > FETCH_MAX_BYTES) { await fs.promises.rm(file, { force: true }); return refuse('too-large'); }
@@ -200,7 +205,7 @@ export async function sha256OfFile(file: string, signal?: AbortSignal): Promise<
 // ================================================================== THE CLIENT ===========================================================
 
 export type AskResult = { ok: true; info: InfoBody } | { ok: false; reason: HolderRefusal | 'offline' | 'no-answer' | 'cancelled' };
-export type BeginResult = { ok: true; id: string; head: HeadBody } | { ok: false; reason: HolderRefusal | 'offline' | 'no-answer' | 'cancelled' };
+export type BeginResult = { ok: true; id: string; head: HeadBody } | { ok: false; reason: HolderRefusal | 'offline' | 'no-answer' | 'cancelled'; need?: number; free?: number };
 export interface ClientOptions {
   link: FetchLink;
   /** How long one ask waits for its answer, and how many times it asks (with the SAME id). */
@@ -265,7 +270,7 @@ export class FetchClient {
       if (signal?.aborted) { this.send(to, KIND_FETCH_END, endBody({ id })); return { ok: false, reason: 'cancelled' }; }
       const a = answer as HeadBody | null;
       if (!a) { this.send(to, KIND_FETCH_END, endBody({ id })); return { ok: false, reason: 'no-answer' }; }
-      return a.ok ? { ok: true, id, head: a } : { ok: false, reason: a.reason ?? 'error' };
+      return a.ok ? { ok: true, id, head: a } : { ok: false, reason: a.reason ?? 'error', need: a.need, free: a.free };
     } finally { this.#heads.delete(key); }
   }
 

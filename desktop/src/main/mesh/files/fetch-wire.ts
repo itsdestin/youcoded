@@ -31,7 +31,7 @@ const SHA1 = /^[0-9a-f]{40}$/;
 const text = (v: unknown, what: string, re: RegExp, max: number): string => { const s = asText(v, what, max); if (!re.test(s)) throw new RangeError(what); return s; };
 
 /** Why a device that is asked says no. Letters and dashes only. */
-const HOLDER_REFUSALS = ['no-such-chat', 'no-project', 'not-shared', 'unsafe-files', 'secret-in-history', 'busy', 'too-large', 'error'] as const;
+const HOLDER_REFUSALS = ['no-such-chat', 'no-project', 'not-shared', 'unsafe-files', 'secret-in-history', 'busy', 'too-large', 'no-room', 'error'] as const;
 export type HolderRefusal = (typeof HOLDER_REFUSALS)[number];
 const refusal = (v: unknown): HolderRefusal => { const s = asText(v, 'reason', 32); if (!(HOLDER_REFUSALS as readonly string[]).includes(s)) throw new RangeError('reason'); return s as HolderRefusal; };
 
@@ -86,14 +86,14 @@ export function parseBeginBody(body: unknown): BeginBody {
   return guard(() => { const m = asMap(body, 'begin'); onlyKeys(m, ['id', 'project', 'chat'], 'begin'); return { id: text(m.id, 'id', ID, 64), project: text(m.project, 'project', PROJECT, 64), chat: text(m.chat, 'chat', CHAT, 200) }; }) as BeginBody;
 }
 /** The prepared copy: how many bytes in all, its SHA-256 (the receiver checks the assembled file against it), the head it holds and how many commits. */
-export interface HeadBody { id: string; ok: boolean; reason?: HolderRefusal; total?: number; sha?: Buffer; tip?: string; count?: number }
-export const headBody = (b: HeadBody): CborValue => ({ id: b.id, ok: b.ok, ...(b.reason ? { reason: b.reason } : {}), ...(b.ok ? { total: b.total!, sha: b.sha!, tip: b.tip!, count: b.count! } : {}) });
+export interface HeadBody { id: string; ok: boolean; reason?: HolderRefusal; /** with `no-room`: the bytes the holder needed and had free */ need?: number; free?: number; total?: number; sha?: Buffer; tip?: string; count?: number }
+export const headBody = (b: HeadBody): CborValue => ({ id: b.id, ok: b.ok, ...(b.reason ? { reason: b.reason } : {}), ...(b.need !== undefined ? { need: b.need } : {}), ...(b.free !== undefined ? { free: b.free } : {}), ...(b.ok ? { total: b.total!, sha: b.sha!, tip: b.tip!, count: b.count! } : {}) });
 export function parseHeadBody(body: unknown): HeadBody {
   return guard(() => {
-    const m = asMap(body, 'head'); onlyKeys(m, ['id', 'ok', 'reason', 'total', 'sha', 'tip', 'count'], 'head');
+    const m = asMap(body, 'head'); onlyKeys(m, ['id', 'ok', 'reason', 'need', 'free', 'total', 'sha', 'tip', 'count'], 'head');
     if (typeof m.ok !== 'boolean') throw new RangeError('ok');
     const id = text(m.id, 'id', ID, 64);
-    if (!m.ok) return { id, ok: false, reason: refusal(m.reason) };
+    if (!m.ok) return { id, ok: false, reason: refusal(m.reason), ...(m.need !== undefined ? { need: asUint(m.need, 'need', Number.MAX_SAFE_INTEGER) } : {}), ...(m.free !== undefined ? { free: asUint(m.free, 'free', Number.MAX_SAFE_INTEGER) } : {}) };
     return { id, ok: true, total: asUint(m.total, 'total', FETCH_MAX_BYTES), sha: asBytes(m.sha, 'sha', 32), tip: text(m.tip, 'tip', SHA1, 40), count: asUint(m.count, 'count', 1 << 28) };
   }) as HeadBody;
 }

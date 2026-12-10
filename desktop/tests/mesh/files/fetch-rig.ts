@@ -48,16 +48,17 @@ import { MeshProject } from '../../../src/main/mesh/files/project';
 import { ProjectFetcher, type FetchEvent, type FetcherPort } from '../../../src/main/mesh/files/fetcher';
 import { ProjectIds } from '../../../src/main/mesh/files/project-ids';
 
-export interface JobRig extends Rig { fetcher: ProjectFetcher; ids: ProjectIds; events: FetchEvent[]; registered: Array<{ folder: string; project: string }>; journal: string; port: FetcherPort; free: { n: number | null } }
+export interface JobRig extends Rig { fetcher: ProjectFetcher; ids: ProjectIds; events: FetchEvent[]; registered: Array<{ folder: string; project: string }>; /** folders this device already syncs as projects */ synced: string[]; journal: string; port: FetcherPort; free: { n: number | null } }
 export async function jobRig(o: Parameters<typeof rig>[0] = {}, over: Partial<FetcherPort> = {}): Promise<JobRig> {
   const r = (await rig(o)) as JobRig;
   const state = tmp('stateB-'); r.journal = path.join(state, 'fetch-jobs.json'); r.ids = new ProjectIds(path.join(state, 'ids.json'));
-  r.events = []; r.registered = []; r.free = { n: null };
+  r.events = []; r.registered = []; r.synced = []; r.free = { n: null };
   r.port = {
     chatFolder: async () => r.folderA,
     holders: async () => ({ online: [A_HEX], offlineCount: 0 }),
     isOnline: async () => true, nameOf: () => 'Desktop',
     tempProject: (root, projectId) => new MeshProject({ space: { id: `project:${projectId}`, kind: 'project', root }, projectId, deviceName: 'B', selfId: B_HEX, group: 'x', peers: () => [], link: { sendLive: () => false, sendDurable: () => Promise.reject(new Error('no link')) } }),
+    syncedFolders: () => r.synced,
     registerSync: async (folder, project) => { r.registered.push({ folder, project }); },
     ...over,
   };

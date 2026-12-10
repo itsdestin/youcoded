@@ -13,12 +13,15 @@ const FALLBACK_FOLDER = 'YouCoded Projects';
 
 /** Split a folder path written on any platform into its parts, and say whether it was written Windows style. */
 function parts(p: string): { segs: string[]; win: boolean } {
-  const win = /^[A-Za-z]:[\\/]/.test(p) || p.includes('\\');
+  // WHY not "contains a backslash": on Linux and macOS a backslash is an ordinary letter in a name; only a drive letter or a \\server prefix says the path came from Windows
+  const win = /^[A-Za-z]:[\\/]/.test(p) || p.startsWith('\\\\');
   return { segs: p.split(win ? /[\\/]+/ : /\/+/).filter((s) => s !== ''), win };
 }
 const sameSeg = (a: string, b: string, win: boolean): boolean => (win ? a.toLowerCase() === b.toLowerCase() : a === b);
 const segmentOk = (s: string): boolean => {
   if (validateSyncName(s) !== null) return false;
+  // WHY no dot-prefixed part anywhere: the other device chooses this path, and ~/.ssh, ~/.config/autostart, ~/.local/bin or a tool's plugin folder are places a copied file could act on its own
+  if (s.startsWith('.')) return false;
   const f = foldComponent(s);
   return f !== '.git' && f !== '.youcoded' && f !== '' && !/^git~\d/.test(f);
 };
@@ -33,8 +36,17 @@ export function destinationFor(srcFolder: string, srcHome: string, myHome: strin
   }
   // WHY the last part of the path and not the project's display name: the name is only a label; this is a folder name that already existed on the other device
   const last = f.segs[f.segs.length - 1] ?? name;
-  const safe = segmentOk(last) ? last : segmentOk(name) ? name : 'Project';
+  // WHY dots are stripped here: the final name may not start with a dot either (a hidden folder); what is left is still the person's name for it
+  const plain = (s: string): string => s.replace(/^\.+/, '');
+  const safe = segmentOk(plain(last)) ? plain(last) : segmentOk(plain(name)) ? plain(name) : 'Project';
   return path.join(myHome, FALLBACK_FOLDER, safe);
+}
+
+/** Is `dest` (or the temp folder beside it) inside a folder that is already a synced project here, or does a synced project lie inside `dest`? Pure path arithmetic on resolved paths. */
+export function overlapsProject(dest: string, projects: readonly string[]): boolean {
+  const d = path.resolve(dest); const parent = path.dirname(d);
+  const within = (child: string, root: string): boolean => child === root || child.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
+  return projects.some((p) => { const r = path.resolve(p); return within(d, r) || within(parent, r) || within(r, d); });
 }
 
 export type DestinationState = 'free' | 'empty-folder' | 'exists';

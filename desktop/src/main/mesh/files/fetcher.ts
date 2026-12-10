@@ -23,7 +23,7 @@ import { reportFailure } from '../../report-failure';
 import type { MeshProject } from './project';
 import type { FetchClient } from './fetch';
 import { FETCH_MAX_BYTES, type InfoBody, type Stay } from './fetch-wire';
-import { bytesNeeded, destinationFor, destinationState, freeBytesNear } from './fetch-place';
+import { bytesNeeded, destinationFor, destinationState, freeBytesNear, overlapsProject } from './fetch-place';
 import type { ProjectIds } from './project-ids';
 import { projectFolderIsHere } from '../project-here';
 
@@ -32,7 +32,7 @@ const TEMP_NAME = /^\..+\.yc-copying-[a-f0-9]{16}$/;
 
 export type FetchPhase = 'preparing' | 'downloading' | 'checking' | 'placing';
 type FetchReason =
-  | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
+  | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'inside-another-project' | 'holder-no-space' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
   | 'cut' | 'verify-failed' | 'refused-unsafe' | 'cancelled' | 'unsafe-files' | 'secret-in-history' | 'no-project' | 'not-shared' | 'error';
 export interface FetchFailure { reason: FetchReason; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
 export type FetchEvent =
@@ -58,6 +58,8 @@ export interface FetcherPort {
   tempProject(root: string, projectId: string): MeshProject;
   /** Switch on continuous two-way sync for the finished folder. */
   registerSync(folder: string, projectId: string): Promise<void>;
+  /** The folders this device already syncs as projects (a copy may never land inside one or around one). */
+  syncedFolders(): string[];
 }
 export interface FetcherOptions {
   port: FetcherPort; client: FetchClient; ids: ProjectIds; home: string; selfHex: string;
@@ -70,7 +72,7 @@ export interface FetcherOptions {
   folderIsHere?: (folder: string) => Promise<boolean>;
   log?: (event: string, fields?: Record<string, string | number>) => void;
 }
-interface JournalEntry { job: string; temp: string; dest: string; project: string; /** the folder the chat records (for the alias) */ source: string }
+interface JournalEntry { job: string; temp: string; dest: string; project: string; /** the folder the chat records (for the alias) */ source: string; /** set only AFTER the rename succeeded: the one sign that `dest` is the finished copy and not someone's own folder */ renamed?: true }
 interface Job { job: string; chat: string; ctl: AbortController; done: Promise<void> }
 
 export class ProjectFetcher {
@@ -93,6 +95,8 @@ export class ProjectFetcher {
     if (info.historyBytes! + info.bytes! > FETCH_MAX_BYTES) return fail('too-large', { bytes: info.historyBytes! + info.bytes!, maxBytes: FETCH_MAX_BYTES });
     // WHY the destination is NOT the folder the chat names: the chat names the folder as it is on the other device; this device's copy goes to the same place RELATIVE to its own home
     const destination = destinationFor(info.folder!, info.home!, this.#o.home, info.name!);
+    // WHY before touching the disk: sync over a folder that already belongs to another synced project would mix two projects' histories
+    if (overlapsProject(destination, this.#o.port.syncedFolders())) return fail('inside-another-project');
     let state;
     try { state = await destinationState(destination); } catch (e) { return fail(cannotOrError(e)); }
     if (state === 'exists') return fail('destination-exists');
@@ -163,7 +167,7 @@ export class ProjectFetcher {
       // 4a. the holder prepares
       this.progress(job, 'preparing', 0, 0, emit);
       const began = await this.#o.client.begin(f.holder, f.project, chat, ctl.signal);
-      if (!began.ok) { result = this.fromBegin(began.reason); throw new Stop(); }
+      if (!began.ok) { result = this.fromBegin(began.reason, began.need, began.free); throw new Stop(); }
       const total = began.head.total!;
       // the exact size is known now: the room is checked again (the download, its unpacked history and the files)
       const need = Math.ceil((2 * total + f.bytes) * 1.05); const free = await (this.#o.freeBytes ?? freeBytesNear)(temp);
@@ -198,9 +202,10 @@ export class ProjectFetcher {
       try { await fs.promises.rename(temp, dest); }
       catch (e) { const c = (e as NodeJS.ErrnoException).code; result = { reason: c === 'ENOTEMPTY' || c === 'EEXIST' ? 'destination-exists' : 'cannot-write' }; throw new Stop(); }
       published = true;
+      // WHY recorded now and not before: only an entry carrying this may be resumed by the crash sweep (a folder at `dest` without it might be the person's own)
       // 6. keep the id and switch on continuous sync (the files are already here and complete whatever happens next)
       let syncing = true;
-      try { await this.#o.ids.adopt(f.project, dest); await this.#o.ids.alias(f.sourceFolder, dest); await this.#o.port.registerSync(dest, f.project); }
+      try { await this.writeJournal((j) => j.map((x) => (x.job === job ? { ...x, renamed: true as const } : x))); await this.#o.ids.adopt(f.project, dest); await this.#o.ids.alias(f.sourceFolder, dest); await this.#o.port.registerSync(dest, f.project); }
       catch (cause) { syncing = false; reportFailure({ what: 'switch on sync for a project that was just copied here (the files are here; sync is off for it)', cause, where: 'mesh.fetch' }); }
       result = { held: adopted.held, syncing };
     } catch (e) {
@@ -227,7 +232,8 @@ export class ProjectFetcher {
   private progress(job: string, phase: FetchPhase, done: number, total: number, emit: (e: FetchEvent) => void): void {
     emit({ type: 'progress', job, phase, bytesDone: done, bytesTotal: total });
   }
-  private fromBegin(r: string): FetchFailure {
+  private fromBegin(r: string, need?: number, free?: number): FetchFailure {
+    if (r === 'no-room') return { reason: 'holder-no-space', needBytes: need, freeBytes: free };
     if (r === 'offline' || r === 'no-answer') return { reason: 'holder-offline' };
     if (r === 'cancelled') return { reason: 'cancelled' };
     return { reason: (['unsafe-files', 'secret-in-history', 'too-large', 'busy', 'no-project', 'not-shared'] as string[]).includes(r) ? (r as FetchReason) : 'error' };
@@ -262,7 +268,7 @@ export class ProjectFetcher {
         if (tempExists) {
           if (!TEMP_NAME.test(path.basename(e.temp))) { this.#o.log?.('fetch-sweep-skipped', { why: 'name' }); continue; }
           await fs.promises.rm(e.temp, { recursive: true, force: true }); removed++;
-        } else if (await isDir(e.dest)) {
+        } else if (e.renamed === true && await isDir(e.dest)) {
           // published, and the app stopped before sync was switched on: do it now (nothing else about the folder is touched)
           await this.#o.ids.adopt(e.project, e.dest); await this.#o.ids.alias(e.source, e.dest); await this.#o.port.registerSync(e.dest, e.project); resumedSync++;
         }

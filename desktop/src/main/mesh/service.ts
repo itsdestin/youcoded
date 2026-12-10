@@ -1379,6 +1379,7 @@ export class MeshService {
           // a copy being unpacked has no link: nothing is sent from it
           link: { sendLive: () => false, sendDurable: () => Promise.reject(new Error('a project being copied here has no link')) },
         }),
+        syncedFolders: () => [...this.#sharedProjects.keys()],
         registerSync: async (folder, projectId) => { await this.registerProject({ id: `project:${projectId}`, kind: 'project', root: path.resolve(folder) }, projectId); },
       },
     });
