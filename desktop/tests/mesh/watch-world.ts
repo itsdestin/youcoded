@@ -31,7 +31,8 @@ export class ManualClock implements WatchClock {
     this.t = end;
   }
 }
-export const settle = async (): Promise<void> => { await new Promise((r) => setTimeout(r, 25)); };
+// WHY 60 ms and not 25: these tests wait a fixed beat for frames to cross the fake link; on a machine busy with a full verify run 25 ms was not enough (the watcher was still "connecting"). Nothing here depends on it being short.
+export const settle = async (): Promise<void> => { await new Promise((r) => setTimeout(r, 60)); };
 
 /** The chat as the host's app code would run it. Records what peers did and lets a test script a reply. */
 export class FakeChatHost implements HostSessionPort {
