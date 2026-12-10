@@ -27,14 +27,15 @@ async function isHere(dir: string, now: number): Promise<boolean> {
   return here;
 }
 
-/** The same rows, with `missingProject: true` on every row whose project folder is not on this device. A list where nothing changes comes back as the same array. */
-export async function markMissingProjects(rows: PastSession[], now: () => number = Date.now): Promise<PastSession[]> {
+/** The same rows, with (WHY `resolve`: a chat records the folder as the OTHER device has it; a project copied here lives at this device's own place for it, and that is the folder to look at)
+ *   `missingProject: true` on every row whose project folder is not on this device. A list where nothing changes comes back as the same array. */
+export async function markMissingProjects(rows: PastSession[], now: () => number = Date.now, resolve?: (recorded: string) => Promise<string>): Promise<PastSession[]> {
   const dirs = [...new Set(rows.filter((r) => r.projectPath && !r.missingProject).map((r) => r.projectPath))];
   if (dirs.length === 0) return rows;
   const t = now();
   const missing = new Set<string>();
   for (let i = 0; i < dirs.length; i += BATCH) {
-    await Promise.all(dirs.slice(i, i + BATCH).map(async (d) => { if (!(await isHere(d, t))) missing.add(d); }));
+    await Promise.all(dirs.slice(i, i + BATCH).map(async (d) => { if (!(await isHere(resolve ? await resolve(d) : d, t))) missing.add(d); }));
   }
   if (missing.size === 0) return rows;
   return rows.map((r) => (r.projectPath && !r.missingProject && missing.has(r.projectPath) ? { ...r, missingProject: true } : r));

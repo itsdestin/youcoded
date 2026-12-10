@@ -336,6 +336,8 @@ export class MeshDevicesUi {
 
   // ---------------------------------------------------------------- "copy this chat's project to this device" (engine only; the screens come later)
   /** The confirmation's facts for the chat's project, or a named failure. Reads and asks the other devices; changes nothing here. */
+  /** The folder on THIS device for a project folder a chat records (a project copied here lives at this device's own place; otherwise the same path). */
+  localFolder(recorded: string): Promise<string> { return this.#svc.localProjectFolder(recorded); }
   async fetchProjectFacts(chatId: string): Promise<MeshFetchFactsResult> {
     if (!this.#svc.inSet()) return { ok: false, failure: { reason: 'off' } };
     return this.#svc.fetchProjectFacts(chatId);

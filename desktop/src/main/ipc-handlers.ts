@@ -644,12 +644,15 @@ export function registerIpcHandlers(
     // talk-only while the project folder is not on this device (never $HOME with tools), and the "files are back" note, once, when it is. Chats that are not talk-only, and a mesh that is off, are untouched.
     let afterStart: (() => Promise<void>) | undefined;
     if (opts.resumeSessionId && !opts.talkOnly && !opts.meshStart && !opts.contextNote && opts.provider !== 'shell' && opts.cwd) {
-      const here = await fs.promises.stat(opts.cwd).then((st) => st.isDirectory(), () => false /* benign: no such folder = the project is not here */);
+      // WHY the alias first: the chat records the folder as the other device has it; a project copied to this device lives at this device's own place for it (and the chat resumes THERE)
+      const local = (await activeMeshUi()?.localFolder(opts.cwd)) ?? opts.cwd;
+      const here = await fs.promises.stat(local).then((st) => st.isDirectory(), () => false /* benign: no such folder = the project is not here */);
       // WHY a throw fails THIS start only, loudly and logged (reviewer round 5): the question is asked on every resume of a chat the Mesh knows; a broken answer must never take every resume down, and never quietly start the chat in the home folder.
       let t: Awaited<ReturnType<NonNullable<ReturnType<typeof activeMeshUi>>['startPlanFor']>> | undefined;
       try { t = await activeMeshUi()?.startPlanFor(opts.provider === 'native' ? 'native' : 'claude-code', opts.resumeSessionId, here); }
       catch (cause) { log('ERROR', 'IPC', 'could not check how this chat should start on this device; this start was refused', { error: String(cause) }); throw new Error('mesh-start-check-failed'); }
       checkWindow();
+      if (here && local !== opts.cwd) opts = { ...opts, cwd: local };
       // WHY a Mesh chat whose project is missing but is not talk-only is REFUSED here (never the home folder with every tool): the person's screens answer the same `project-missing` with the "Continue on this device" offer
       if (t && 'refuse' in t) throw new Error('project-missing');
       if (t && t.talkOnly) opts = { ...opts, cwd: await talkOnlyScratchDir(t.chatId), meshStart: true, talkOnly: { transcriptCwd: opts.cwd }, contextNote: t.note };

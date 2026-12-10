@@ -106,6 +106,14 @@ describe('an unfinished copy is never "here"', () => {
     expect((await markMissingProjects([{ projectPath: dir } as never]))[0].missingProject).toBeUndefined();
   });
 
+  it('the Resume list asks about this device\'s own place for the project: a copy at a different home path is no longer "(Not Available)"', async () => {
+    const r = await jobRig(); const theirs = '/home/otherdevice/Docs/Thesis'; const mine = path.join(r.homeB, 'Docs', 'Thesis'); fs.mkdirSync(mine, { recursive: true });
+    resetProjectHereCacheForTests();
+    expect((await markMissingProjects([{ projectPath: theirs } as never]))[0]).toMatchObject({ missingProject: true });      // without the alias the other device's path is not here
+    await r.ids.alias(theirs, mine); resetProjectHereCacheForTests();
+    expect((await markMissingProjects([{ projectPath: theirs } as never], Date.now, (d) => r.ids.resolve(d)))[0].missingProject).toBeUndefined();
+  });
+
   it('a transfer that is cut fails as cut, removes its parts, and a new attempt starts clean and succeeds', async () => {
     const r = await jobRig({ clientOpts: { pieceWaitMs: 150, pieceTries: 2 } }); fs.writeFileSync(path.join(r.folderA, 'big.bin'), noise(1_500_000));
     let cutting = true; r.drop.push((k) => cutting && k === 'fetch.chunk');
@@ -117,21 +125,36 @@ describe('an unfinished copy is never "here"', () => {
     expect(last(r.events, 'done')).toBeTruthy();
   }, 30000);
 
-  it('a crash mid-copy is cleaned at the next launch: the half folder goes, a published-but-unregistered copy gets its sync, nothing else is touched', async () => {
+  it('a crash mid-copy is cleaned at the next launch: the half folder goes, only a copy the journal says was RENAMED gets its sync, nothing else is touched', async () => {
     const r = await jobRig(); const parent = path.join(r.homeB, 'X'); fs.mkdirSync(parent, { recursive: true });
     const temp = path.join(parent, '.p.yc-copying-0123456789abcdef'); fs.mkdirSync(path.join(temp, '.youcoded'), { recursive: true }); fs.writeFileSync(path.join(temp, 'half.txt'), 'x');
     const published = path.join(parent, 'done'); fs.mkdirSync(published); fs.writeFileSync(path.join(published, 'keep.txt'), 'keep');
+    const mine = path.join(parent, 'mine'); fs.mkdirSync(mine); fs.writeFileSync(path.join(mine, 'own.txt'), 'own');   // the person's own folder at a destination whose copy never got as far as its temp folder
     const innocent = path.join(parent, '.innocent'); fs.mkdirSync(innocent);
     fs.writeFileSync(r.journal, JSON.stringify({ version: 1, jobs: [
       { job: 'a', temp, dest: path.join(parent, 'p'), project: 'p1', source: '/src/p' },
-      { job: 'b', temp: path.join(parent, '.gone.yc-copying-fedcba9876543210'), dest: published, project: 'p2', source: '/src/done' },
+      { job: 'b', temp: path.join(parent, '.gone.yc-copying-fedcba9876543210'), dest: published, project: 'p2', source: '/src/done', renamed: true },
+      // WHY this pins the safe behaviour: no `renamed`, temp gone, a folder at dest: it is NOT known to be ours, so sync is never switched on over it
+      { job: 'd', temp: path.join(parent, '.never.yc-copying-00000000000000aa'), dest: mine, project: 'p4', source: '/src/mine' },
       { job: 'c', temp: innocent, dest: path.join(parent, 'z'), project: 'p3', source: '/src/z' },     // not shaped like a temp folder: never removed
     ] }));
     const res = await r.fetcher.sweep();
     expect(res).toEqual({ removed: 1, resumedSync: 1 });
     expect(fs.existsSync(temp)).toBe(false); expect(fs.existsSync(innocent)).toBe(true); expect(fs.readFileSync(path.join(published, 'keep.txt'), 'utf8')).toBe('keep');
+    expect(fs.readFileSync(path.join(mine, 'own.txt'), 'utf8')).toBe('own');
     expect(r.registered).toEqual([{ folder: published, project: 'p2' }]);
+    expect(await r.ids.folderOf('p4')).toBeNull();
+    const left = JSON.parse(fs.readFileSync(r.journal, 'utf8')).jobs.map((j: { job: string }) => j.job);
+    expect(left).toEqual(['c']);                                                     // a, b and d are finished with; c was skipped on purpose and stays listed
   });
+  it('a finished copy is journalled as renamed only after the rename (the journal entry of a live copy has no such mark before)', async () => {
+    const r = await jobRig(); r.world.write('A', 'a.txt', 'x');
+    let seen: unknown = 'unset';
+    r.drop.push((k) => { if (k === 'fetch.get' && seen === 'unset') seen = JSON.parse(fs.readFileSync(r.journal, 'utf8')).jobs[0]; return false; });
+    await r.fetcher.start(CHAT); await r.fetcher.idle();
+    expect(seen).not.toHaveProperty('renamed');                                    // while pieces are still moving the entry carries no mark
+    expect(last(r.events, 'done')).toBeTruthy();
+  }, 30000);
 });
 
 describe('refusals, all named, and nothing written on any of them', () => {
