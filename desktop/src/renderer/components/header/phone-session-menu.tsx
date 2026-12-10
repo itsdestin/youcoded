@@ -37,7 +37,7 @@ export function usePhoneMenuLeaving(open: boolean, phone: boolean): boolean {
  *  stays that scroller's; a mostly vertical move stays the list's scroll. The click that ends a swipe is swallowed so
  *  the card under the finger does not open. */
 export function usePhoneMenuSwipe(enabled: boolean, onClose: () => void) {
-  const g = useRef<{ id: number; x0: number; y0: number; on: boolean; dx: number; vx: number; t: number; el: HTMLElement } | null>(null);
+  const g = useRef<{ id: number; x0: number; y0: number; on: boolean; dx: number; vx: number; t: number; el: HTMLElement; raf: number } | null>(null);
   const swallow = useRef(false);
   const close = useRef(onClose);
   close.current = onClose;
@@ -45,7 +45,7 @@ export function usePhoneMenuSwipe(enabled: boolean, onClose: () => void) {
     if (!enabled || e.pointerType === 'mouse' || !e.isPrimary) return;
     // The app's sideways scrollers all carry scroll-mask-x (the one scroll fade), so that class finds them.
     if ((e.target as Element).closest?.('.scroll-mask-x')) return;
-    g.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, dx: 0, vx: 0, t: e.timeStamp, el: e.currentTarget };
+    g.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, dx: 0, vx: 0, t: e.timeStamp, el: e.currentTarget, raf: 0 };
   }, [enabled]);
   const onPointerMove = useCallback((e: React.PointerEvent<HTMLElement>) => {
     const s = g.current;
@@ -59,12 +59,16 @@ export function usePhoneMenuSwipe(enabled: boolean, onClose: () => void) {
       s.x0 = e.clientX; // start following from here, so the panel does not jump by the 10px dead zone
       try { s.el.setPointerCapture(e.pointerId); } catch { /* benign: throws only when the pointer already ended; the swipe still follows the moves it gets */ }
       s.el.style.transition = 'none';
+      // WHY will-change (Destin, 2026-12-09: "sliding closed feels very laggy"): the panel is a full-screen glass
+      // surface; without its own layer every move repainted it on the page thread. With one, the GPU just moves it.
+      s.el.style.willChange = 'transform';
     }
     const next = Math.min(0, e.clientX - s.x0);
     const dt = Math.max(1, e.timeStamp - s.t);
     s.vx = (next - s.dx) / dt;
     s.dx = next; s.t = e.timeStamp;
-    s.el.style.transform = `translateX(${next}px)`;
+    // One write per frame (performance rule 6): a phone reports moves faster than it draws.
+    if (!s.raf) s.raf = requestAnimationFrame(() => { s.raf = 0; s.el.style.transform = `translateX(${s.dx}px)`; });
   }, []);
   const end = useCallback((e: React.PointerEvent<HTMLElement>) => {
     const s = g.current;
@@ -74,15 +78,21 @@ export function usePhoneMenuSwipe(enabled: boolean, onClose: () => void) {
     swallow.current = true;
     window.setTimeout(() => { swallow.current = false; }, 0);
     const el = s.el;
-    const past = e.type === 'pointerup' && (s.dx < -el.offsetWidth / 3 || s.vx < -0.5);
+    if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; }
+    el.style.transform = `translateX(${s.dx}px)`;
+    const w = el.offsetWidth || 1;
+    const past = e.type === 'pointerup' && (s.dx < -w / 3 || s.vx < -0.5);
     if (past) {
       el.style.setProperty('--menu-drag-x', `${s.dx}px`);
+      // WHY scaled: the rest of the slide takes only its share of the full time, so a long swipe finishes at the
+      // finger's pace instead of crawling the last stretch (floor 120ms so a flick still reads as a slide).
+      el.style.setProperty('--phone-page-ms', `${Math.max(120, Math.round(MENU_OUT_MS * (1 + s.dx / w)))}ms`);
       close.current();
       return;
     }
     el.style.transition = 'transform var(--phone-page-ms) var(--phone-page-ease)';
     el.style.transform = '';
-    const done = () => { el.style.transition = ''; el.removeEventListener('transitionend', done); };
+    const done = () => { el.style.transition = ''; el.style.willChange = ''; el.removeEventListener('transitionend', done); };
     el.addEventListener('transitionend', done);
   }, []);
   const onClickCapture = useCallback((e: React.MouseEvent) => {

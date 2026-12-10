@@ -98,7 +98,21 @@ let closeMenu: (() => void) | null = null;
 // the menu, and its close function above, are gone.
 let reopenMenu: (() => void) | null = null;
 /** Back from a past chat's tab returns to the menu it was opened from (App). */
-export function reopenPhoneMenu(): void { reopenMenu?.(); }
+// WHY a plain opener too: a past chat the phone opened by itself at start (App, open-on-last-chat) never came from the
+// menu, so there is no reopen to call yet; Back there still has to bring the menu up. Set by the session list.
+let openMenuDirect: (() => void) | null = null;
+// WHY a pending ask: closing the last chat takes the whole top bar (and the menu in it) away until the next chat is on
+// screen, so "keep the menu open" (deck Q-6) has to wait for the new bar to mount and open it.
+let openWhenMounted = false;
+/** The session list registers its opener while mounted; a waiting ask opens it at once. Returns the cleanup. */
+export function registerPhoneMenuOpener(open: () => void): () => void {
+  openMenuDirect = open;
+  if (openWhenMounted) { openWhenMounted = false; open(); }
+  return () => { if (openMenuDirect === open) openMenuDirect = null; };
+}
+export function reopenPhoneMenu(): void { (reopenMenu ?? openMenuDirect)?.(); }
+/** Open the menu now if it is on screen, else as soon as it mounts. */
+export function openPhoneMenuSoon(): void { if (openMenuDirect) openMenuDirect(); else openWhenMounted = true; }
 let forgetReturn: (() => void) | null = null;
 let pushTimer: number | undefined;
 // WHY a push, no fade, no retitle (Destin, 2026-12-07: "the settings/pages/etc buttons and fade between pages is very
@@ -198,15 +212,20 @@ export function ScreenMenuPlaces({ tiles }: { tiles: PlaceTile[] }) {
     // D-2 round 5: the tapered line sits here, above the tiles, 8px either side.
     <div className="shrink-0 pt-2 pb-3 flex flex-col gap-2" style={{ order: 1 }}>
       <div className="tapered-rule" />
-      <div ref={row} role="group" aria-label="Places" className="scroll-mask-x scroll-mask--chips flex gap-2 overflow-x-auto px-4 scrollbar-none">
+      <div ref={row} role="group" aria-label="Places" className="scroll-mask-x scroll-mask--chips flex gap-2 overflow-x-auto px-4 scroll-px-4 snap-x snap-mandatory scrollbar-none">
         {tiles.map((t) => (
           <button
             key={t.key}
             type="button"
             onClick={() => leaveMenuTo(t.onOpen, backReturn)}
+            // WHY a quarter of the row (Destin, 2026-12-09: "should be sized so 4 of them always fit perfectly to the devices
+            // screen width side-by-side"): a fixed 72px tile left a different gap or a half tile at every phone width. Each
+            // tile is now a quarter of the row less its share of the three 8px gaps (gap-2); more than four still scroll,
+            // snapping to whole tiles (snap-start) so a stop never leaves a sliver of one at the edge.
+            style={{ width: 'calc((100% - 1.5rem) / 4)' }}
             // CARD_LEVEL_1: the app's first-level card (D-2 round 5: "match our usual card styling").
             // justify-start: the icon keeps its place whether the name takes one line or two.
-            className={`${CARD_LEVEL_1} coarse-roomy relative shrink-0 w-[4.5rem] flex flex-col items-center justify-start gap-1 px-1 py-2.5 text-fg-2 hover:text-fg hover:bg-inset transition-colors`}
+            className={`${CARD_LEVEL_1} coarse-roomy relative shrink-0 snap-start flex flex-col items-center justify-start gap-1 px-1 py-2.5 text-fg-2 hover:text-fg hover:bg-inset transition-colors`}
           >
             {/* The warning dot sits on the icon itself (D-2: "the red status dot should be on the gear icon itself"). */}
             <span className="relative shrink-0 [&_svg]:w-5 [&_svg]:h-5">

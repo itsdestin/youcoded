@@ -10,7 +10,7 @@
 // A require inside a function (a lazy load) or an `await import()` is NOT startup work and is
 // ignored. If this fails after you added an import: load it inside the function that needs it
 // (see harness-session.ts `ai()` or live-comments.ts for the two patterns), do not add it here.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as ts from 'typescript';
@@ -33,8 +33,17 @@ function resolveRelative(from: string, spec: string): string | null {
   return null;
 }
 
-/** Top-level require() specifiers of the compiled file (function bodies and classes are skipped). */
+/** Top-level require() specifiers of the compiled file (function bodies and classes are skipped).
+ *  WHY cached: both entries share most of their files, and transpiling each one again was most of this file's time. */
+const requiresCache = new Map<string, string[]>();
 function startupRequires(file: string): string[] {
+  const hit = requiresCache.get(file);
+  if (hit) return hit;
+  const found = readRequires(file);
+  requiresCache.set(file, found);
+  return found;
+}
+function readRequires(file: string): string[] {
   const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
     fileName: file.endsWith('.tsx') ? 'virtual.tsx' : 'virtual.ts', // a virtual name: the real path makes tsc try to write over the source
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true, jsx: ts.JsxEmit.ReactJSX },
@@ -71,10 +80,19 @@ function walk(entry: string): { chainTo: Map<string, string[]>; packages: Map<st
 
 const show = (chain: string[]) => chain.map((f) => path.relative(SRC, f)).join(' -> ');
 
+// WHY the walks run once, in beforeAll, under their own budget (test-suite-hygiene: a file's one-time cost is warmed in
+// beforeAll, never inside the first test): walking both entries transpiles a few hundred files. Measured 2026-12-09:
+// 16 s for the whole file on an idle machine, and it passed 30 s per test only when alone; with the machine at load 147
+// on 32 threads the per-test 30 s ran out. Each test now only reads the result.
+const ENTRIES = ['main/headless/headless-boot.ts', 'main/main.ts'];
+const WALK_BUDGET_MS = 120_000;
+const walks = new Map<string, ReturnType<typeof walk>>();
+
 describe('startup does not load features nobody has used yet', () => {
-  for (const entry of ['main/headless/headless-boot.ts', 'main/main.ts']) {
+  beforeAll(() => { for (const e of ENTRIES) walks.set(e, walk(path.join(SRC, e))); }, WALK_BUDGET_MS);
+  for (const entry of ENTRIES) {
     it(`${entry}: no heavy library or wrapper is loaded at startup`, () => {
-      const { chainTo, packages } = walk(path.join(SRC, entry));
+      const { chainTo, packages } = walks.get(entry)!;
       const problems: string[] = [];
       for (const [pkg, chain] of packages) {
         const bare = pkg.startsWith('@') ? pkg.split('/').slice(0, 2).join('/') : pkg.split('/')[0];
@@ -89,7 +107,7 @@ describe('startup does not load features nobody has used yet', () => {
   }
 
   it('the walker sees a known static import (so a pass above means something)', () => {
-    const { packages } = walk(path.join(SRC, 'main/headless/headless-boot.ts'));
+    const { packages } = walks.get('main/headless/headless-boot.ts')!;
     expect([...packages.keys()]).toContain('fs');
     expect([...packages.keys()].some((p) => p === 'zod')).toBe(true);
   });

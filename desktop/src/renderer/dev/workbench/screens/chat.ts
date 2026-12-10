@@ -210,9 +210,8 @@ export const CHAT: readonly ScreenEntry[] = [
   // A returning user: past conversations but none open, so Resume session shows beside New session.
   { name: 'welcome#returning', tags: ['view'], scenario: 'returning' },
   { name: 'welcome/new-session', tags: ['view'], scenario: 'empty', sameAs: { name: 'welcome', why: 'a first-ever launch opens the form already' } },
-  // The same start screens as the phone app draws them (phone header, Android look), for the phone start-screen work
-  // (Destin, 2026-12-09: "eliminate/replace the 'no active session' page on mobile").
-  { name: 'welcome#phone', tags: ['view', 'narrow'], scenario: 'returning', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
+  // The first-ever launch as the phone app draws it: the one start screen phones keep (Destin, 2026-12-09: "the only
+  // exception would be the first-ever app launch"). With past chats, a phone opens the newest one instead.
   { name: 'welcome#phone-first', tags: ['view', 'narrow'], scenario: 'empty', viewport: { width: 390, height: 844 }, params: { platform: 'android' } },
   { name: 'projects', tags: ['view', 'projects'] },
   { name: 'marketplace', tags: ['view', 'marketplace'] },

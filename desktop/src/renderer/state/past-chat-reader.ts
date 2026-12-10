@@ -34,7 +34,8 @@ const subscribe = (l: () => void) => { listeners.add(l); return () => { listener
 // Counts openings, so the session list (which owns the phone menu) closes the menu: the tab opens under it.
 let opened = 0;
 /** The menu's "previous chats" row was tapped. */
-export function openPastChat(chat: PastChat): void { asked = chat; opened += 1; emit(); }
+/** keepMenu: the app opened it by itself (the phone's open-on-last-chat), so the menu is left as it is. */
+export function openPastChat(chat: PastChat, opts?: { keepMenu?: boolean }): void { asked = chat; if (!opts?.keepMenu) opened += 1; emit(); }
 /** App has opened (or dropped) the tab for the chat asked for. */
 export function clearPastChatRequest(): void { if (asked) { asked = null; emit(); } }
 export function usePastChatRequest(): PastChat | null {

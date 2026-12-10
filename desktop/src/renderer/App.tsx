@@ -9,7 +9,8 @@ import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMe
 import { applyCloseChoices } from './state/close-prompt-writes';
 import { claimFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, type PastChat, type HeldMessage } from './state/past-chat-reader';
 import { holdHistoryUntilPage } from './state/session-fill';
-import { reopenPhoneMenu } from './components/header/phone-screen-menu';
+import { reopenPhoneMenu, openPhoneMenuSoon } from './components/header/phone-screen-menu';
+import { usePhoneLayout } from './hooks/use-phone-layout';
 import { announceSwitch, announceNoSession, noteSwitchIntent } from './state/switch-marks';
 import { getUnseenFailureIds, markChatClosed, markChatsOpen, markFailureSeen, noticeViewerFor, setNoticeViewer, subscribeUnseenFailures } from './state/chat-notice-store';
 import { raiseNotice, raiseCommandNotHere, OPEN_MARKETPLACE_EVENT } from './state/raise-notice';
@@ -322,6 +323,11 @@ function AppInner() {
   // first Send until the restarted session takes its timeline over (adoptPastTab).
   const [pastTab, setPastTab] = useState<{ tabId: string; chat: PastChat; returnTo: string | null; resuming: boolean; filling: boolean } | null>(null);
   const pastTabRef = useRef(pastTab);
+  // The phone's open-on-last-chat (see phoneLayout below): the chat closed last, skipped when picking the one to show
+  // next, and past chats whose read failed, never retried in a loop.
+  const lastClosedRef = useRef<{ id: string; name?: string } | null>(null);
+  const pastSkipRef = useRef(new Set<string>());
+  const phoneLayoutRef = useRef(false);
   pastTabRef.current = pastTab;
   const adoptPastRef = useRef<(info: any) => void>(() => {});
   // Sessions that took a past tab's timeline over: no "Initializing session..." cover over their history.
@@ -2677,6 +2683,7 @@ function AppInner() {
       setPastTab((t) => (t && t.tabId === tabId ? { ...t, filling: false } : t));
     }).catch((e) => {
       if (pastTabRef.current?.tabId !== tabId) return;
+      pastSkipRef.current.add(chat.sessionId);
       dropPastTabRef.current();
       // The real reason when the read gave one; otherwise no invented cause (error-message-standards).
       raiseResumeNotice(e instanceof Error && e.message ? `Couldn't open this conversation: ${e.message}` : "Couldn't open this conversation.", { tone: 'error', stay: true, retry: () => openPastChat(chat) });
@@ -2711,7 +2718,12 @@ function AppInner() {
     if (t && !t.resuming && sessionId !== t.tabId) dropPastTabRef.current();
   }, [sessionId]);
   // Back on a past chat returns to the menu it was opened from (Destin, 2026-12-07: back steps back).
-  useEscClose(!!pastTab && sessionId === pastTab.tabId && !pastTab.resuming, useCallback(() => { dropPastTabRef.current(); reopenPhoneMenu(); }, []));
+  // On a phone with nothing else open, Back only opens the menu: the past chat IS the screen there (it would come
+  // straight back otherwise, phoneLayout below).
+  useEscClose(!!pastTab && sessionId === pastTab.tabId && !pastTab.resuming, useCallback(() => {
+    if (!(phoneLayoutRef.current && sessionsRef.current.length === 0)) dropPastTabRef.current();
+    reopenPhoneMenu();
+  }, []));
 
   // The past tab's first Send: its bubble is already up (InputBar); restart the chat behind it.
   const sendFromPastTab = useCallback((m: HeldMessage) => {
@@ -3406,20 +3418,50 @@ function AppInner() {
   // synced device may have sessions this device has not pulled yet, so the
   // unknown state errs toward showing the button.
   useOnRemoteReconnect(() => setResumeProbe((n) => n + 1));
+  // WHY the phone opens on the last chat (Destin, 2026-12-09, phone start-screen deck: "i actually just want to always
+  // have the app open with the last-used session in focus. the only way to create a new session or resume would be to
+  // open the menu. the only exception would be the first-ever app launch"): in the phone layout, with no chat open and
+  // no past chat showing, the newest past chat opens the way the menu's Previous sessions opens one (read now, restarted
+  // only by a send; deck Q-5). After a close it is the chat used before the one just closed (deck Q-6), so that one is
+  // skipped. No past chats at all keeps the first-time screen; a failed question keeps today's screen as the fallback.
+  const phoneLayout = usePhoneLayout();
+  phoneLayoutRef.current = phoneLayout;
+  // 'none': nothing to open (no past chats, only the one just closed, or the question failed), so the page shows.
+  const [phoneLastChat, setPhoneLastChat] = useState<'idle' | 'asking' | 'opened' | 'none'>('idle');
   useEffect(() => {
     if (isFirstRun !== false || sessions.length > 0) return;
+    // Wait for the open chats to arrive (a phone browser learns them from the computer), else this would open a past
+    // chat in front of a running one.
+    const opensLast = phoneLayout && !pastTab && sessionListLoaded && !remoteCatchingUp;
+    if (opensLast) setPhoneLastChat('asking');
     let alive = true;
     Promise.resolve()
       .then(() => (window as any).claude?.session?.browse?.() as Promise<unknown[]> | undefined)
       // Anything that is not a list is not an answer either: an older or remote host that
       // replied with an object must not be read as "you have no past conversations".
-      .then((list) => { if (alive) setHasResumable(Array.isArray(list) ? list.length > 0 : null); })
+      .then((list) => {
+        if (!alive) return;
+        setHasResumable(Array.isArray(list) ? list.length > 0 : null);
+        if (opensLast && Array.isArray(list)) {
+          const closed = lastClosedRef.current;
+          const rows = (list as (PastChat & { lastModified?: number })[])
+            .filter((r) => !pastSkipRef.current.has(r.sessionId) && (!closed || (r.sessionId !== closed.id && (!closed.name || r.name !== closed.name))))
+            .sort((x, y) => (y.lastModified ?? 0) - (x.lastModified ?? 0));
+          // Quietly: the menu stays as it is (open after a close from it, deck Q-6; closed at launch).
+          if (rows[0]) openPastChat(rows[0], { keepMenu: true });
+          setPhoneLastChat(rows[0] ? 'opened' : 'none');
+          // After a close (always from the menu on a phone) the menu comes back over the chat that took its place.
+          if (rows[0] && closed) { lastClosedRef.current = null; openPhoneMenuSoon(); }
+        }
+      })
       // A failed question is unknown, never "none" (Destin, 2026-09-11: the phone sometimes
       // opened on "Start your first session"). Unknown keeps the everyday screen AND keeps
       // Resume offered; the reconnect above asks again.
-      .catch(() => { if (alive) setHasResumable(null); });
+      .catch(() => { if (alive) { setHasResumable(null); if (opensLast) setPhoneLastChat('none'); } });
     return () => { alive = false; };
-  }, [isFirstRun, sessions.length, resumeRequested, resumeProbe]);
+  }, [isFirstRun, sessions.length, resumeRequested, resumeProbe, phoneLayout, !!pastTab, sessionListLoaded, remoteCatchingUp]); // eslint-disable-line react-hooks/exhaustive-deps
+  // While the phone is about to open the last chat, the start page stays blank rather than flashing No active session.
+  const phoneOpeningLastChat = phoneLayout && sessions.length === 0 && !pastTab && phoneLastChat !== 'none';
   const firstTimeWelcome = showFirstRunWelcome({ sessionCount: sessions.length, hasResumable, sessionListLoaded });
 
   // One opener for the welcome form, shared by the New session button, the
@@ -3664,6 +3706,7 @@ function AppInner() {
     // command keyed only by session id — it works the same for a peer window's
     // session as it does for a local one, no ownership check.
     if (localStorage.getItem(CLOSE_PROMPT_SUPPRESS_KEY) === '1') {
+      lastClosedRef.current = { id, name };
       closeNow(id, name);
     } else {
       setClosePromptName(name);
@@ -4114,20 +4157,20 @@ function AppInner() {
                   <p className="welcome-hero text-sm text-fg-muted">A session is one conversation with the assistant, working in one folder.</p>
                 </div>
               </div>
-            ) : (
+            ) : phoneOpeningLastChat ? null /* the phone is opening your last chat (phoneLayout above) */ : (
               <p className="text-xl text-fg-muted select-none">No active session</p>
             )}
             <DevWindowLabel />
             {/* scene: the hero surface renders the theme's companions (sun,
                 motes, sparkles) orbiting the mascot — big canvas, no clipping.
                 data-guide-anchor: the tour's first stop rings the buddy. */}
-            {!firstTimeWelcome && (
+            {!firstTimeWelcome && !phoneOpeningLastChat && (
               <div data-guide-anchor="welcome-mascot" className="welcome-hero flex">
                 <ThemeMascot small={false} variant="welcome" fallback={WelcomeAppIcon} className="w-36 h-36 text-fg-dim" scene />
               </div>
             )}
             {/* Welcome screen: New session (expandable) + Resume session */}
-            <div className={`flex flex-col items-center gap-2 mt-1 ${firstTimeWelcome ? 'w-96 max-w-full max-sm:px-4' : 'w-64'}${remoteCatchingUp || startingSession ? ' hidden' : ''}`}>
+            <div className={`flex flex-col items-center gap-2 mt-1 ${firstTimeWelcome ? 'w-96 max-w-full max-sm:px-4' : 'w-64'}${remoteCatchingUp || startingSession || (phoneOpeningLastChat && !firstTimeWelcome) ? ' hidden' : ''}`}>
               {welcomeFormOpen ? (
                 /* Expanded new-session form with toggles.
                    data-guide-anchor: the tour's "sessions" stop rings the form. */
@@ -4494,7 +4537,7 @@ function AppInner() {
         onCloseAnyway={() => {
           // WHY (W-2): after a failed save, the person may close without the choices that would not land.
           const id = closePromptFor;
-          if (id) closeNow(id, closePromptName ?? sessions.find((s) => s.id === id)?.name);
+          if (id) { const n = closePromptName ?? sessions.find((s) => s.id === id)?.name; lastClosedRef.current = { id, name: n }; closeNow(id, n); }
           setClosePromptFor(null);
           setClosePromptName(undefined);
         }}
@@ -4511,7 +4554,9 @@ function AppInner() {
           // when the chat closed. The prompt shows which parts failed and offers Try again.
           const failed = await applyCloseChoices(id, result);
           if (failed.length > 0) return failed;
-          closeNow(id, closePromptName ?? sessions.find((s) => s.id === id)?.name);
+          const n = closePromptName ?? sessions.find((s) => s.id === id)?.name;
+          lastClosedRef.current = { id, name: n };
+          closeNow(id, n);
           setClosePromptFor(null);
           setClosePromptName(undefined);
           return [];

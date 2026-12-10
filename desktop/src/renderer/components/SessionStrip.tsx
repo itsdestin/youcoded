@@ -5,7 +5,7 @@ import { noteSwitchIntent, type SwitchCause } from '../state/switch-marks';
 import { SessionStatusColor, STATUS_LABEL } from './StatusDot';
 import { Button, CloseButton, SectionLabel, Toggle, Tooltip } from './ui';
 import { CARD_LEVEL_1 } from './ui/cardLevels';
-import { ScreenMenuPrevious, ScreenMenuTop, useScreenMenuQuery, matchesScreenQuery } from './header/phone-screen-menu';
+import { ScreenMenuPrevious, ScreenMenuTop, useScreenMenuQuery, matchesScreenQuery, registerPhoneMenuOpener } from './header/phone-screen-menu';
 import { phoneMenuStyle, usePhoneMenuLeaving, usePhoneMenuSwipe } from './header/phone-session-menu';
 import { usePhoneLayout } from '../hooks/use-phone-layout';
 import { openPastChat, usePastChatContinued, isPastTabId } from '../state/past-chat-reader';
@@ -523,6 +523,7 @@ export default function SessionStrip({
     // false→true edge — no manual touched reset needed here.
     setShowNewForm(true);
   }, [defaultProjectFolder, defaultSkipPermissions, defaultModel, defaultStartModel, applyModelChoice]);
+  useEffect(() => registerPhoneMenuOpener(() => setMenuOpen(true)), []);
   if (menuApiRef) menuApiRef.current = { openList: () => setMenuOpen(true), toggleList: () => handleMenuToggle(), openNewSession: () => { openNewForm(); setMenuOpen(true); } };
   // Launch the new session in its own peer window instead of this one.
   // Hidden on platforms without multi-window support (Android / remote-shim).
@@ -999,6 +1000,10 @@ export default function SessionStrip({
     // also works in remote browsers and on touchscreen laptops. Taps still
     // select through the row's click handler; header pill drags are unchanged.
     if (!inStrip && e.pointerType === 'touch') return;
+    // WHY (Destin, 2026-12-09: "i seemingly have to click the session name twice for the menu to open"): on the phone the
+    // name is the one button that opens the menu; there is no row of pills to reorder or tear off. Starting the drag
+    // path there meant a finger's few pixels of wobble during a tap could count as a drag and swallow the tap.
+    if (inStrip && phoneRef.current) return;
     // WHY (2026-09-07): the menu's native drag grip owns vertical reordering.
     // The pill path ignores Y and its pointer capture can prevent dragstart.
     // Mouse presses elsewhere on a menu row still use this path for tear-off
@@ -2435,7 +2440,11 @@ export default function SessionStrip({
                   margin/layout (design lint no-restyle), and margin keeps
                   this a flat sibling of the list below (SessionStrip.test.tsx
                   finds it via `heading.nextElementSibling`). */}
+              {/* WHY hidden when empty on the phone: the phone now opens on a past chat with nothing running (App,
+                  open-on-last-chat), so an empty "Active sessions" heading over nothing became the usual sight. */}
+              {!(phone && sessions.filter((x) => !isPastTabId(x.id)).length === 0) && (
               <SectionLabel className="mx-3 mt-1.5">{viewer ? 'All sessions' : phone ? 'Active sessions' : 'Sessions in this window'}</SectionLabel>
+              )}
             </>
           )}
           {/* WHY: This is the menu's flexible middle. With the menu capped to
