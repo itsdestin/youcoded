@@ -815,6 +815,15 @@ export class MeshProject {
     });
   }
 
+  /** Files that differ from what the history says. WHY: "copied" must mean the files on disk ARE what the history says (git compares each file's bytes with the stored version). */
+  private async dirtyFiles(): Promise<string[]> {
+    return (await this.sgit.run(['status', '--porcelain', '-z', '--untracked-files=no'], { workTree: this.root })).out.split('\0').filter(Boolean).map((l) => l.slice(3));
+  }
+  /** Where this folder's history ends and which files differ from it (a copy that was placed just before the app stopped is checked with this). */
+  verifyHere(): Promise<{ head: string | null; dirty: string[] }> {
+    return this.serial(async () => { await this.loadState(); const head = await this.head(); return { head, dirty: head ? await this.dirtyFiles() : [] }; });
+  }
+
   /** The other half: a whole bundle that was downloaded from `sender` is brought in through the SAME checks an arriving update gets (the carrier repository, the whole-tree scan, the
    *  refusals, secrets kept out of the folder) and written into this folder. `file` is removed. Returns what was brought in and what was refused or held; never throws for a refusal. */
   adoptWholeBundle(sender: string, file: string, tip: string): Promise<{ head: string | null; held: string[]; refused: string | null; dirty: string[] }> {
@@ -830,10 +839,7 @@ export class MeshProject {
       const head = await this.head();
       const refused = seen.find((e) => e.type === 'refused' || e.type === 'diverged' || e.type === 'blocked');
       const held = seen.flatMap((e) => (e.type === 'held' ? e.paths : []));
-      // WHY a check of the folder against the history: "copied" must mean the files on disk ARE what the history says (git compares each file's bytes with the stored version)
-      // WHY never-sync paths are not counted: exactly like continuous sync, a secret path that the history holds is never written to this folder, so git sees it as "missing"; that is the rule working, and
-      // it is the ONLY kind of path excused here (every other missing or changed file still makes the copy fail)
-      const dirty = head ? (await this.sgit.run(['status', '--porcelain', '-z', '--untracked-files=no'], { workTree: this.root })).out.split('\0').filter(Boolean).map((l) => l.slice(3)).filter((p) => neverSyncRule(p) === null) : [];
+      const dirty = head ? await this.dirtyFiles() : [];
       return { head, held, refused: refused ? (refused.type === 'refused' ? `unsafe: ${refused.issues[0]?.code ?? ''}` : refused.type) : null, dirty };
     });
   }

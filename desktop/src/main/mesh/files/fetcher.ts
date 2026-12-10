@@ -70,12 +70,12 @@ export interface FetcherOptions {
   /** Test seam: the room free near a path. Default: the real, async statfs. */
   freeBytes?: (near: string) => Promise<number>;
   /** How often a cut copy looks for its other device again (default 5 s), and how old a waiting copy may get before it is given up and removed (default 7 days). Test seams: `now`. */
-  retryMs?: number; maxAgeMs?: number; now?: () => number;
+  retryMs?: number; maxAgeMs?: number; now?: () => number; /** How long a holder may keep answering busy / no room before the copy gives up with that reason (default 1 hour). */ busyMaxMs?: number;
   /** Is this project folder whole and on this device? Default: a folder that exists and has no in-progress marker. (A test seam: in a test both devices share one disk.) */
   folderIsHere?: (folder: string) => Promise<boolean>;
   log?: (event: string, fields?: Record<string, string | number>) => void;
 }
-interface JournalEntry { job: string; temp: string; dest: string; project: string; /** the folder the chat records (for the alias) */ source: string; /** to continue after a restart: the chat, the device that holds the project, the files' size, when the first try began, and the folders made for the copy (removed again if it is given up) */ chat?: string; holder?: string; bytes?: number; at?: number; madeParent?: string | null; /** set only AFTER the rename succeeded: the one sign that `dest` is the finished copy and not someone's own folder */ renamed?: true }
+interface JournalEntry { job: string; temp: string; dest: string; project: string; /** the folder the chat records (for the alias) */ source: string; /** to continue after a restart: the chat, the device that holds the project, the files' size, when the first try began, and the folders made for the copy (removed again if it is given up) */ chat?: string; holder?: string; bytes?: number; at?: number; madeParent?: string | null; /** how far the copy got when the app stopped: `checking` = unpacking began, `placing` = about to rename (see sweep); `tip` = the head the copy must have */ stage?: 'checking' | 'placing'; tip?: string; /** the copy was given up (a Stop or a failure) and its removal began: the sweep finishes removing it and never continues it */ abandoned?: true; /** set only AFTER the rename succeeded: the one sign that `dest` is the finished copy and not someone's own folder */ renamed?: true }
 const PARTIAL_STATE = path.join('.youcoded', 'fetch-partial.json');
 /** What a cut copy remembers about the file it was pulling: which file (head, size, SHA-256) and which pieces are on disk. */
 interface PartialState { version: 1; project: string; tip: string; total: number; sha: string; parts: number; have: string }
@@ -93,6 +93,8 @@ interface Job { job: string; chat: string; ctl: AbortController; done: Promise<v
 export class ProjectFetcher {
   readonly #o: FetcherOptions;
   readonly #jobs = new Map<string, Job>();
+  /** Set when this device is stopping: nothing new is started (a queued copy stays in the journal for the next launch). */
+  #stopping = false;
   /** Copies left by an earlier run that wait their turn (one runs at a time). They stay in the journal meanwhile. */
   readonly #queue: Array<JournalEntry & { chat: string; holder: string; bytes: number; at: number }> = [];
   #journal: Promise<unknown> = Promise.resolve();
@@ -160,7 +162,7 @@ export class ProjectFetcher {
    * Run a job. WHY every end is guarded here: whatever happens inside (a journal write that rejects, a bug), the person gets exactly ONE `done` or `failed` and nothing escapes as an unhandled rejection.
    * When one ends, the next resumed copy that was waiting its turn starts (one at a time: each is a whole copy on this disk and one download on this link).
    */
-  private launch(job: string, chat: string, facts: FetchFacts, ctl: AbortController, o: { resumed?: boolean; startedAt?: number; madeParent?: string | null }): void {
+  private launch(job: string, chat: string, facts: FetchFacts, ctl: AbortController, o: { resumed?: boolean; startedAt?: number; madeParent?: string | null; stage?: 'checking' | 'placing' }): void {
     const told = { v: false };
     const entry: Job = { job, chat, ctl, done: Promise.resolve() };
     this.#jobs.set(job, entry);
@@ -169,16 +171,23 @@ export class ProjectFetcher {
         reportFailure({ what: 'finish copying a project from another device', cause, where: 'mesh.fetch' });
         if (!told.v && !(ctl.signal.aborted && ctl.signal.reason === 'suspend')) { told.v = true; try { this.#o.emit({ type: 'failed', job, failure: { reason: 'error' } }); } catch (c2) { reportFailure({ what: 'tell the window a project copy failed', cause: c2, where: 'mesh.fetch' }); } }
       })
-      .finally(() => { this.#jobs.delete(job); this.startNextQueued(); });
+      .finally(() => {
+        this.#jobs.delete(job);
+        // WHY guarded: a throw here would be an unhandled rejection AND leave the rest of the queue waiting for ever
+        try { this.startNextQueued(); } catch (cause) { reportFailure({ what: 'start the next waiting project copy', cause, where: 'mesh.fetch' }); }
+      });
   }
   private startNextQueued(): void {
-    if (this.#jobs.size > 0) return;
-    const next = this.#queue.shift(); if (next) this.resumeJob(next);
+    if (this.#stopping || this.#jobs.size > 0) return;
+    // WHY a loop: one entry that cannot start must not hold back the ones behind it
+    for (let next = this.#queue.shift(); next; next = this.#queue.shift()) {
+      try { this.resumeJob(next); return; } catch (cause) { reportFailure({ what: 'continue a waiting project copy', cause, where: 'mesh.fetch' }); }
+    }
   }
   /** Stop a copy in progress. It is cleaned up completely before `failed(cancelled)` is told. */
   cancel(job: string): boolean { const j = this.#jobs.get(job); if (!j) return false; j.ctl.abort(); return true; }
   /** This device is stopping: copies in progress stop but KEEP what arrived (they continue at the next launch). Only `cancel` (a person's Stop) removes a copy. */
-  suspendAll(): void { for (const j of this.#jobs.values()) j.ctl.abort('suspend'); }
+  suspendAll(): void { this.#stopping = true; this.#queue.length = 0; for (const j of this.#jobs.values()) j.ctl.abort('suspend'); }
   private now(): number { return (this.#o.now ?? Date.now)(); }
   /** Resolves when every copy has ended (tests, shutdown). */
   async idle(): Promise<void> { await Promise.all([...this.#jobs.values()].map((j) => j.done)); }
@@ -187,7 +196,7 @@ export class ProjectFetcher {
    * The job. `resumed`: this is a copy that an earlier run of the app left (its temp folder and journal entry exist); `startedAt` is when the FIRST attempt began (a copy that waited more than a week
    * is given up on). A cut (holder off, link cut, this device asleep) is NOT a failure: the pieces that arrived are kept and the job waits for the holder (`progress` phase `waiting`), then continues.
    */
-  private async run(job: string, chat: string, f0: FetchFacts, ctl: AbortController, o: { resumed?: boolean; startedAt?: number; madeParent?: string | null; told?: { v: boolean } } = {}): Promise<void> {
+  private async run(job: string, chat: string, f0: FetchFacts, ctl: AbortController, o: { resumed?: boolean; startedAt?: number; madeParent?: string | null; stage?: 'checking' | 'placing'; told?: { v: boolean } } = {}): Promise<void> {
     const f = { ...f0 }; const dest = f.destination; const parent = path.dirname(dest);
     const temp = path.join(parent, `.${path.basename(dest)}.yc-copying-${job}`);
     const startedAt = o.startedAt ?? this.now();
@@ -209,6 +218,9 @@ export class ProjectFetcher {
         await fs.promises.mkdir(path.join(temp, '.youcoded'), { recursive: true });
         await fs.promises.writeFile(path.join(temp, IN_PROGRESS_MARKER), job);
       } else {
+        // WHY an unpack that was under way is started again from a clean folder: running the carrier's import a second time over a half-unpacked project is not something that can be shown safe.
+        // Only the downloaded file (if it is still there; it is hash-checked again), the marker and the note about it are kept.
+        if (o.stage) await resetUnpacked(temp, job);
         await fs.promises.mkdir(path.join(temp, '.youcoded', 'mesh-files'), { recursive: true });
         await fs.promises.writeFile(path.join(temp, IN_PROGRESS_MARKER), job);
       }
@@ -216,18 +228,28 @@ export class ProjectFetcher {
       await project.init();
       let total = 0; let began: Extract<Awaited<ReturnType<FetchClient['begin']>>, { ok: true }> | null = null;
       let freshRetry = false; let waited = false;
+      // what the window is shown while waiting: the last real numbers, so they never jump back to 0 (also on a resumed copy: from the note about the file)
+      let shown = { done: 0, total: 0 }; let busySince: number | null = null; let busyStreak = 0;
+      if (o.resumed) { const n0 = await readPartial(stateFile); if (n0) { const sz = await fs.promises.stat(file).then((x) => x.size, () => 0 /* benign: no file yet */); const have0 = [...decodeHave(n0.have, n0.parts)].filter((i) => Math.min(n0.total, (i + 1) * FETCH_CHUNK_BYTES) <= sz); shown = { done: have0.reduce((n, i) => n + Math.min(FETCH_CHUNK_BYTES, n0.total - i * FETCH_CHUNK_BYTES), 0), total: n0.total }; } }
       // 4a + 4b. the holder prepares, this device pulls; a cut waits and tries again, continuing from what arrived
       for (;;) {
-        this.progress(job, 'preparing', 0, 0, emit);
+        if (!waited) this.progress(job, 'preparing', 0, 0, emit);   // after a wait the window keeps showing `waiting` with the real numbers
         const b = await this.#o.client.begin(f.holder, f.project, chat, ctl.signal);
         if (!b.ok) {
           if (b.reason === 'cancelled') { result = { reason: 'cancelled' }; throw new Stop(); }
-          if (b.reason === 'offline' || b.reason === 'no-answer') { waited = true; if (await this.waitForHolder(job, chat, f, ctl, startedAt, 0, 0, emit)) continue; result = ctl.signal.aborted ? { reason: 'cancelled' } : { reason: 'holder-offline' }; throw new Stop(); }
+          if (b.reason === 'offline' || b.reason === 'no-answer') { waited = true; if (await this.waitForHolder(job, chat, f, ctl, startedAt, shown.done, shown.total, emit)) continue; result = ctl.signal.aborted ? { reason: 'cancelled' } : { reason: 'holder-offline' }; throw new Stop(); }
           // WHY busy and no-room go back to waiting once a copy has been under way (or resumed): the holder is occupied or short of room for now, and the partial is worth keeping; only final answers end the copy
-          if ((b.reason === 'busy' || b.reason === 'no-room') && (o.resumed || waited)) { if (await this.waitForHolder(job, chat, f, ctl, startedAt, 0, 0, emit)) continue; result = ctl.signal.aborted ? { reason: 'cancelled' } : { reason: 'holder-offline' }; throw new Stop(); }
+          if ((b.reason === 'busy' || b.reason === 'no-room') && (o.resumed || waited)) {
+            // WHY a bound and a back-off: a holder that stays busy (or short of room) for an hour is not coming right; the copy then ends with THAT reason (not "offline") and cleans up. Meanwhile it asks less and less often (5 s up to 60 s).
+            busySince ??= this.now();
+            if (this.now() - busySince > (this.#o.busyMaxMs ?? 3600_000)) { result = b.reason === 'busy' ? { reason: 'busy' } : { reason: 'holder-no-space', needBytes: b.need, freeBytes: b.free }; throw new Stop(); }
+            waited = true; busyStreak++;
+            if (await this.waitForHolder(job, chat, f, ctl, startedAt, shown.done, shown.total, emit, Math.min(60_000, (this.#o.retryMs ?? 5000) * 2 ** Math.min(busyStreak - 1, 4)))) continue;
+            result = ctl.signal.aborted ? { reason: 'cancelled' } : { reason: 'holder-offline' }; throw new Stop();
+          }
           result = this.fromBegin(b.reason, b.need, b.free); throw new Stop();
         }
-        lastBegin = b.id; began = b; total = b.head.total!;
+        lastBegin = b.id; began = b; total = b.head.total!; busySince = null; busyStreak = 0;
         // pieces from an earlier try count only for the SAME file: same head, same size, same SHA-256. Anything else (the holder's project moved on, a different cut) is discarded quietly.
         const sha = b.head.sha!.toString('hex'); let have = new Set<number>(); const parts = Math.max(1, Math.ceil(total / FETCH_CHUNK_BYTES));
         const st = await readPartial(stateFile);
@@ -246,10 +268,10 @@ export class ProjectFetcher {
         const save = async (got: ReadonlySet<number>): Promise<void> => { await writeFileDurable(stateFile, Buffer.from(JSON.stringify({ version: 1, project: f.project, tip: b.head.tip!, total, sha, parts, have: encodeHave(got, parts) } satisfies PartialState))); };
         await save(have);
         // WHY a trailing timer: at most four updates a second, but the LAST number seen is always sent (a stall right after a burst must still show how far it got)
-        let last = 0; let pending: ReturnType<typeof setTimeout> | null = null; let latest = { done: haveBytes, tot: total };
+        let last = 0; let pending: ReturnType<typeof setTimeout> | null = null; let latest = { done: haveBytes, tot: total }; shown = { done: haveBytes, total };
         const flush = (): void => { pending = null; last = Date.now(); this.progress(job, 'downloading', latest.done, latest.tot, emit); };
         const dl = await this.#o.client.download(f.holder, b.id, b.head, file, (done, tot) => {
-          latest = { done, tot };
+          latest = { done, tot }; shown = { done, total: tot };
           if (done === tot || Date.now() - last > 250) { if (pending) { clearTimeout(pending); pending = null; } flush(); }
           else if (!pending) pending = setTimeout(flush, 250);
         }, ctl.signal, { have, save });
@@ -269,6 +291,7 @@ export class ProjectFetcher {
         result = ctl.signal.aborted ? { reason: 'cancelled' } : { reason: 'holder-offline' }; throw new Stop();
       }
       // 4c. check and unpack through the carrier's own checks
+      await this.writeJournal((j) => j.map((x) => (x.job === job ? { ...x, stage: 'checking' as const, tip: began!.head.tip! } : x)));   // WHY journalled first: a kill from here on must not re-run the import over a half-unpacked folder
       past = true;                                                // from here the folder holds an unpacked project: a quit now cleans up instead of continuing
       this.progress(job, 'checking', total, total, emit);
       if (ctl.signal.aborted) { result = { reason: 'cancelled' }; throw new Stop(); }
@@ -289,6 +312,7 @@ export class ProjectFetcher {
       if (st === 'empty-folder') await fs.promises.rmdir(dest);
       // WHY the marker goes only now, right before the rename, and a quit in this instant puts it back: with the marker gone and no rename, the sweep would no longer know the folder is its own (it leaves it alone, never deletes
       // a verified copy), and with the marker present the sweep can always continue or remove it
+      await this.writeJournal((j) => j.map((x) => (x.job === job ? { ...x, stage: 'placing' as const } : x)));   // WHY before the marker goes: the sweep can then tell a verified copy whose marker was removed from a stranger's folder
       await fs.promises.rm(path.join(temp, IN_PROGRESS_MARKER), { force: true });
       if (ctl.signal.aborted) { await fs.promises.writeFile(path.join(temp, IN_PROGRESS_MARKER), job); result = { reason: 'cancelled' }; throw new Stop(); }
       try { await fs.promises.rename(temp, dest); }
@@ -320,20 +344,23 @@ export class ProjectFetcher {
     }
     // failure or cancel: remove everything this copy made (the partial included), THEN say so
     let clean = true;
-    try { await fs.promises.rm(temp, { recursive: true, force: true }); if (madeParent) await removeEmptyChain(parent, madeParent); }
+    // WHY marked first: if the removal is cut short (the app quits, a file refuses to go) the next sweep must FINISH removing it, not continue the copy
+    try { await this.writeJournal((j) => j.map((x) => (x.job === job ? { ...x, abandoned: true as const } : x))); } catch (cause) { reportFailure({ what: 'mark a given-up project copy for removal', cause, where: 'mesh.fetch' }); }
+    try { await removeCopyTemp(temp); const mp = safeMadeParent(madeParent, dest, this.#o.home); if (mp) await removeEmptyChain(parent, mp); }
     catch (cause) { clean = false; reportFailure({ what: 'remove a half-copied project (it is removed at the next start)', cause, where: 'mesh.fetch' }); }
     if (clean) { try { await this.writeJournal((j) => j.filter((x) => x.job !== job)); } catch (cause) { reportFailure({ what: 'clear the list entry of a project copy that was given up (it is cleared at the next start)', cause, where: 'mesh.fetch' }); } }
     // WHY the holder is told on a person's Stop: it keeps a prepared copy for a cut asker; this one will not come back (best effort, it may be off)
-    if (lastBegin && ctl.signal.aborted && ctl.signal.reason !== 'suspend') this.#o.client.release(f.holder, lastBegin);
     failWith(result as FetchFailure);
+    // WHY after the event and guarded: telling the holder is a courtesy; if it throws it must never replace the reason the person was just given
+    if (lastBegin && ctl.signal.aborted && ctl.signal.reason !== 'suspend') { try { this.#o.client.release(f.holder, lastBegin); } catch (cause) { reportFailure({ what: 'tell the other device a project copy was stopped', cause, where: 'mesh.fetch' }); } }
   }
 
   /**
    * The copy was cut: say `waiting` (with the holder's name) and poll until a device that holds the project is on again. true = go on; false = stopped (cancelled / suspended) or given up (too old).
    * WHY polling and not an event: the link has no "device came back" signal for this, and a poll every few seconds costs nothing while waiting.
    */
-  private async waitForHolder(job: string, chat: string, f: FetchFacts, ctl: AbortController, startedAt: number, done: number, total: number, emit: (e: FetchEvent) => void): Promise<boolean> {
-    const every = this.#o.retryMs ?? 5000; const maxAge = this.#o.maxAgeMs ?? 7 * 24 * 3600_000;
+  private async waitForHolder(job: string, chat: string, f: FetchFacts, ctl: AbortController, startedAt: number, done: number, total: number, emit: (e: FetchEvent) => void, delayMs?: number): Promise<boolean> {
+    const every = delayMs ?? this.#o.retryMs ?? 5000; const maxAge = this.#o.maxAgeMs ?? 7 * 24 * 3600_000;
     emit({ type: 'progress', job, phase: 'waiting', bytesDone: done, bytesTotal: total, holderName: this.#o.port.nameOf(f.holder) });
     for (;;) {
       if (ctl.signal.aborted) return false;
@@ -396,13 +423,17 @@ export class ProjectFetcher {
           // WHY all of these before anything is removed or continued: the journal is a file on disk, and a recursive remove must only ever reach a folder this feature made. The path must be the one
           // recomputed from the destination and the job id, and the folder must carry this job's marker.
           const expected = path.join(path.dirname(e.dest), `.${path.basename(e.dest)}.yc-copying-${e.job}`);
-          const marker = await fs.promises.readFile(path.join(e.temp, IN_PROGRESS_MARKER), 'utf8').catch(() => null /* benign: no marker = not recognised */);
-          if (!TEMP_NAME.test(path.basename(e.temp)) || path.resolve(e.temp) !== path.resolve(expected) || marker !== e.job) {
+          let marker = await fs.promises.readFile(path.join(e.temp, IN_PROGRESS_MARKER), 'utf8').catch(() => null /* benign: no marker = not recognised */);
+          const proven = TEMP_NAME.test(path.basename(e.temp)) && path.resolve(e.temp) === path.resolve(expected);
+          // WHY the marker is put back for a `placing` entry: the app stopped right after taking the marker out, just before the rename. The journal says this copy was at that step, the path is the exact one
+          // recomputed from the destination and job, and the name has the right shape: that is proof the folder is ours. With the marker back it is recognised again and continued (unpacked again from clean).
+          if (proven && marker === null && e.stage === 'placing') { await fs.promises.writeFile(path.join(e.temp, IN_PROGRESS_MARKER), e.job); marker = e.job; this.#o.log?.('fetch-sweep-marker-restored'); }
+          if (!proven || marker !== e.job) {
             this.#o.log?.('fetch-sweep-skipped', { why: marker === null ? 'no-marker' : 'not-ours' });
             await this.writeJournal((j) => j.filter((x) => x.job !== e.job));        // the entry is dropped; the folder is left alone
             continue;
           }
-          const note = e.renamed ? null : await readPartial(path.join(e.temp, PARTIAL_STATE));
+          const note = e.renamed || e.abandoned ? null : await readPartial(path.join(e.temp, PARTIAL_STATE));
           if (note && e.chat && e.holder && typeof e.bytes === 'number' && typeof e.at === 'number' && this.now() - e.at <= (this.#o.maxAgeMs ?? 7 * 24 * 3600_000)) {
             const entry = e as JournalEntry & { chat: string; holder: string; bytes: number; at: number };
             // one copy per chat, and one at a time: the others wait (they stay in the journal and are not removed)
@@ -411,8 +442,17 @@ export class ProjectFetcher {
             resumed++;
             continue;                                                         // stays in the journal until it finishes
           }
-          await fs.promises.rm(e.temp, { recursive: true, force: true }); removed++;
-          if (e.madeParent) await removeEmptyChain(path.dirname(e.temp), e.madeParent);
+          await removeCopyTemp(e.temp); removed++;
+          const mp = safeMadeParent(e.madeParent ?? null, e.dest, this.#o.home); if (mp) await removeEmptyChain(path.dirname(e.temp), mp);
+        } else if (e.stage === 'placing' && e.renamed !== true && typeof e.tip === 'string' && await isDir(e.dest)) {
+          // the app stopped around the rename and the temp folder is gone: the destination may be our finished copy, or someone's own folder. It is treated as ours only if it IS the copy: its history ends at the
+          // head this copy was made for and every file matches it. Otherwise it is left exactly as it is, and that is said loudly.
+          const seen = await this.#o.port.tempProject(e.dest, e.project).verifyHere().catch((cause: unknown) => { reportFailure({ what: 'check whether a copied project was placed before the app stopped', cause, where: 'mesh.fetch' }); return null; });
+          if (seen && seen.head === e.tip && seen.dirty.length === 0) {
+            await this.#o.ids.adopt(e.project, e.dest); await this.#o.ids.alias(e.source, e.dest); await this.#o.port.registerSync(e.dest, e.project); resumedSync++;
+          } else {
+            reportFailure({ what: 'a project copy stopped while being placed and the folder at its destination does not match it, so it was left alone and sync was NOT switched on', cause: new Error('not the copy'), where: 'mesh.fetch' });
+          }
         } else if (e.renamed === true && await isDir(e.dest)) {
           // published, and the app stopped before sync was switched on: do it now (nothing else about the folder is touched)
           await this.#o.ids.adopt(e.project, e.dest); await this.#o.ids.alias(e.source, e.dest); await this.#o.port.registerSync(e.dest, e.project); resumedSync++;
@@ -427,7 +467,7 @@ export class ProjectFetcher {
   private resumeJob(e: JournalEntry & { chat: string; holder: string; bytes: number; at: number }): void {
     const ctl = new AbortController();
     const facts: FetchFacts = { holder: e.holder, holderName: this.#o.port.nameOf(e.holder), project: e.project, name: path.basename(e.dest), destination: e.dest, sourceFolder: e.source, tip: '', files: 0, bytes: e.bytes, historyBytes: 0, stays: [], staysTotal: 0, staysCut: false, needBytes: 0, freeBytes: 0, enough: true };
-    this.launch(e.job, e.chat, facts, ctl, { resumed: true, startedAt: e.at, madeParent: e.madeParent ?? null });
+    this.launch(e.job, e.chat, facts, ctl, { resumed: true, startedAt: e.at, madeParent: e.madeParent ?? null, stage: e.stage });
   }
 }
 
@@ -438,6 +478,36 @@ const pause = (ms: number, signal: AbortSignal): Promise<void> => new Promise<vo
   const t = setTimeout(done, ms);
   signal.addEventListener('abort', done, { once: true });
 });
+/**
+ * Remove a copy's temp folder so that an interrupted removal is always finished by the next sweep: everything goes first, the marker next to last, the folders last. While the marker exists the folder is
+ * still recognised as ours.
+ */
+async function removeCopyTemp(temp: string): Promise<void> {
+  const hidden = path.join(temp, '.youcoded'); const marker = path.join(temp, IN_PROGRESS_MARKER);
+  let top: string[] = [];
+  try { top = await fs.promises.readdir(temp); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return; throw e; }
+  for (const n of top) if (n !== '.youcoded') await fs.promises.rm(path.join(temp, n), { recursive: true, force: true });
+  let inner: string[] = [];
+  try { inner = await fs.promises.readdir(hidden); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+  for (const n of inner) if (n !== 'fetch-in-progress') await fs.promises.rm(path.join(hidden, n), { recursive: true, force: true });
+  await fs.promises.rm(marker, { force: true });
+  await fs.promises.rm(temp, { recursive: true, force: true });
+}
+/** Start a half-unpacked temp folder over: keep only the marker, the note about the downloaded file and the downloaded file itself. */
+async function resetUnpacked(temp: string, job: string): Promise<void> {
+  const hidden = path.join(temp, '.youcoded');
+  for (const n of await fs.promises.readdir(temp).catch(() => [] as string[] /* benign: nothing there */)) if (n !== '.youcoded') await fs.promises.rm(path.join(temp, n), { recursive: true, force: true });
+  for (const n of await fs.promises.readdir(hidden).catch(() => [] as string[] /* benign: nothing there */)) if (n !== 'mesh-files' && n !== 'fetch-in-progress' && n !== 'fetch-partial.json') await fs.promises.rm(path.join(hidden, n), { recursive: true, force: true });
+  const files = path.join(hidden, 'mesh-files');
+  for (const n of await fs.promises.readdir(files).catch(() => [] as string[] /* benign: nothing there */)) if (n !== `fetch-${job}.bundle`) await fs.promises.rm(path.join(files, n), { recursive: true, force: true });
+}
+/** The folder made for a copy may be removed again only when it is provably an ancestor of the destination and inside this device's home folder (the journal is a file on disk; its word alone is not enough). */
+function safeMadeParent(madeParent: string | null, dest: string, home: string): string | null {
+  if (!madeParent) return null;
+  const mp = path.resolve(madeParent); const d = path.resolve(dest); const h = path.resolve(home);
+  const under = (c: string, r: string): boolean => c.startsWith(r.endsWith(path.sep) ? r : r + path.sep);
+  return mp !== h && under(mp, h) && (d === mp || under(d, mp)) ? mp : null;
+}
 class Stop extends Error {}
 const fail = (reason: FetchReason, more: Partial<FetchFailure> = {}): { ok: false; failure: FetchFailure } => ({ ok: false, failure: { reason, ...more } });
 const cannotOrError = (e: unknown): FetchReason => { const c = (e as NodeJS.ErrnoException).code; return c === 'EACCES' || c === 'EPERM' || c === 'ENOTDIR' ? 'cannot-write' : 'error'; };

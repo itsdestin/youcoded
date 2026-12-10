@@ -36,11 +36,18 @@ describe('a holder that is busy (or short of room) while a copy continues: the c
 });
 
 describe('exactly one final event, whatever goes wrong at the end', () => {
-  it('the list of copies breaks right before the end: the copy is still told as done, once, with no unhandled error', async () => {
-    const r = await jobRig(); big(r);
-    r.drop.push((k, _f, _t, b) => { if (k === 'fetch.chunk' && b.index === 2) { fs.rmSync(r.journal); fs.mkdirSync(r.journal); } return false; });   // the journal path becomes a folder: every write to it fails
+  it('the list of copies breaks right after the rename: the copy is still told as done, once, with no unhandled error', async () => {
+    let r!: Awaited<ReturnType<typeof jobRig>>;
+    r = await jobRig({}, { registerSync: async (folder, project) => { r.registered.push({ folder, project }); fs.rmSync(r.journal); fs.mkdirSync(r.journal); } }); big(r);   // sync is switched on after the rename; the list path becomes a folder, so every write to it fails
     await r.fetcher.start(CHAT); await r.fetcher.idle();
     expect(count(r.events, 'done')).toBe(1); expect(count(r.events, 'failed')).toBe(0);
+  }, 40000);
+  it('the list breaks in the middle: one failed (error), once, and nothing is left or visible', async () => {
+    const r = await jobRig(); big(r);
+    r.drop.push((k, _f, _t, b) => { if (k === 'fetch.chunk' && b.index === 2) { fs.rmSync(r.journal); fs.mkdirSync(r.journal); } return false; });
+    await r.fetcher.start(CHAT); await r.fetcher.idle();
+    expect(count(r.events, 'failed')).toBe(1); expect(count(r.events, 'done')).toBe(0);
+    expect(fs.existsSync(path.join(r.homeB, 'YouCoded Projects', 'work'))).toBe(false);
   }, 40000);
   it('the same for a Stop: one failed(cancelled), the folders are gone', async () => {
     const r = await jobRig(SLOW); big(r); cutter(r, 2);
