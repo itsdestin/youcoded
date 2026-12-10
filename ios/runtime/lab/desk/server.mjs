@@ -4,14 +4,14 @@
 // byte ranges, answers name lookups, and carries the box's connections with the same wire format (LabRelay.swift).
 //   node server.mjs <unkernel dist folder> <alpine image file> [box.html query, e.g. mem=1024]
 import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import net from 'node:net'; import dns from 'node:dns/promises';
-import { createRequire } from 'node:module';
+import { createRequire } from 'node:module'; import { serveFs } from './fs-server.mjs';
 const here = path.dirname(new URL(import.meta.url).pathname);
 const require = createRequire(path.join(here, '../../../../desktop/'));
 const { WebSocketServer } = require('ws'); const { chromium } = require('playwright-core');
 const [uk, distro, query = ''] = process.argv.slice(2);
 const TOKEN = 'desk'; const WINDOW = 16;
 const XTERM = { '/xterm/xterm.js': '@xterm/xterm/lib/xterm.js', '/xterm/xterm.css': '@xterm/xterm/css/xterm.css', '/xterm/addon-fit.js': '@xterm/addon-fit/lib/addon-fit.js' };
-const files = (u) => (u === '/box.html' || u === '/box-term.html' || u === '/box-worker.mjs') ? path.join(here, '..', u.slice(1)) : XTERM[u] ? path.join(here, '../../../../desktop/node_modules', XTERM[u]) : u.startsWith('/uk/') ? path.join(uk, u.slice(4)) : u === '/distro/alpine' ? distro : null;
+const files = (u) => (u === '/box.html' || u === '/box-term.html' || u === '/box-worker.mjs' || u === '/box-fs.mjs') ? path.join(here, '..', u.slice(1)) : XTERM[u] ? path.join(here, '../../../../desktop/node_modules', XTERM[u]) : u.startsWith('/uk/') ? path.join(uk, u.slice(4)) : u === '/distro/alpine' ? distro : null;
 const types = { '.html': 'text/html', '.mjs': 'text/javascript', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
 const iso = { 'Cross-Origin-Opener-Policy': 'same-origin', 'Cross-Origin-Embedder-Policy': 'require-corp', 'Cross-Origin-Resource-Policy': 'same-origin' };
 const srv = http.createServer(async (q, r) => {
@@ -24,7 +24,9 @@ const srv = http.createServer(async (q, r) => {
   else { r.writeHead(200, { ...head, 'Content-Length': size }); fs.createReadStream(f).pipe(r); }
 });
 const wss = new WebSocketServer({ server: srv }); let conns = 0, bytes = 0, stalls = 0;
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, req) => {
+  // HOME_DIR=<folder>: the box's shared home folder (pass the same path as `home=` in the query).
+  if (req.url.startsWith('/fs')) { if (!req.url.includes('token=' + TOKEN) || !process.env.HOME_DIR) return ws.close(); return serveFs(ws, process.env.HOME_DIR); }
   let s = null, waiting = 0;
   ws.on('message', (d, isBinary) => {
     if (isBinary) { s?.write(d); return; }

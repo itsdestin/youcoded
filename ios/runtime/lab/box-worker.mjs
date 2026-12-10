@@ -9,6 +9,7 @@
 // The box's internet: a page cannot open a plain internet connection, so each one is handed to the app over a
 // WebSocket to the phone itself (YouCoded/LabRelay.swift has the wire format). Names are looked up by the app too.
 import { createKernel, checkSupport, loadKernelModule, bundledBoot, openDataDisk } from './uk/web.mjs';
+import { remoteFs } from './box-fs.mjs';
 
 const say = (o) => self.postMessage(o);
 const q = new URLSearchParams(self.location.search);
@@ -16,6 +17,7 @@ const port = q.get('relay'); const token = q.get('token');
 const t0 = performance.now();
 const secs = (t) => Math.round((performance.now() - t) / 100) / 10;
 let relayErrors = 0;
+let shared = null; // the shared home folder, when `home=` asks for one (box-fs.mjs)
 // The first few reasons a connection ended badly, with where it was going: build 16 counted three and could not say why.
 const relayWhy = [];
 
@@ -77,6 +79,14 @@ try {
   }
   const vm = await createKernel({ kernel, distro: new URL('distro/alpine', self.location.href).href, net: relay, disks, memoryMiB: Number(q.get('mem') || 1280) });
   say({ kernelCreatedS: secs(t0) });
+  // WHY `home=`: the folder the app keeps Claude Code's files in is shown to the box AT THE SAME PATH and made the
+  // box's home, so a file path means the same thing to the app and to Claude Code (chat history, settings, hooks).
+  if (q.get('home')) {
+    const t = performance.now();
+    shared = await remoteFs(`ws://127.0.0.1:${port}/fs?token=${token}`);
+    await vm.mount(q.get('home'), shared);
+    say({ homeMountedS: secs(t), home: q.get('home') });
+  }
   if (q.get('term')) { await terminal(vm); }
   else {
   const run = async (label, cmd) => {
@@ -113,14 +123,14 @@ async function terminal(vm) {
     .then((r) => (r.stdout || '').trim() || 'failed', (e) => 'threw: ' + String(e && e.message || e));
   say({ tools, toolsS: secs(t0) });
   // SHELL names bash because Claude Code picks its command shell from it.
-  const sh = await vm.spawn(undefined, [], { ...size, term: 'xterm-256color', env: { COLORTERM: 'truecolor', LANG: 'C.UTF-8', SHELL: '/bin/bash' } });
+  const sh = await vm.spawn(undefined, [], { ...size, term: 'xterm-256color', env: { COLORTERM: 'truecolor', LANG: 'C.UTF-8', SHELL: '/bin/bash', ...(q.get('home') ? { HOME: q.get('home') } : {}) } });
   say({ shellStartedS: secs(t0) });
   self.onmessage = (e) => {
     const m = e.data || {};
     if (typeof m.in === 'string') sh.write(m.in).catch(() => { /* benign: the shell has ended; `ended` below reports it */ });
     else if (m.size) sh.resize(m.size[0], m.size[1]);
     else if (m.stats) vm.exec('sh', ['-c', "free -m | awk 'NR==2{print $3\" used, \"$5\" shared, \"$6\" cache, \"$7\" available\"}'; df -h /data 2>/dev/null | tail -n 1"], { timeout: 20000 })
-      .then((r) => say({ stats: (r.stdout || '').trim(), relayErrors, relayWhy }), (e2) => say({ statsFailed: String(e2 && e2.message || e2) }));
+      .then((r) => say({ stats: (r.stdout || '').trim(), relayErrors, relayWhy, shared: shared && shared.stats }), (e2) => say({ statsFailed: String(e2 && e2.message || e2) }));
   };
   if (q.get('run')) await sh.write(q.get('run') + '\n');
   const reader = sh.output.getReader();
