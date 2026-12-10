@@ -1,0 +1,79 @@
+// desk/rig.mjs — tests the box bridge on a computer, with Chromium standing in for the phone's hidden page.
+// Run through the lab's stand-in for the app (it serves the page files and carries the box's internet):
+//   RIG=ios/runtime/box/desk/rig.mjs PAGE=host.html BOX_HOME=<an empty folder outside /tmp> \
+//     node ios/runtime/lab/desk/server.mjs <unkernel dist folder> <alpine image>
+// It builds bridge.ts and pty-thread.ts the way the iPhone build does (the terminal library swapped for the box),
+// starts the bridge, and once the box is ready checks: one-off commands, then a shell session driven by the
+// backend's real terminal worker (short send, long send, resize, end), then Claude Code's first screen.
+import path from 'node:path'; import os from 'node:os'; import fs from 'node:fs';
+import { Worker } from 'node:worker_threads'; import { createRequire } from 'node:module';
+const here = path.dirname(new URL(import.meta.url).pathname);
+const require = createRequire(path.join(here, '../../'));
+const out = fs.mkdtempSync(path.join(os.tmpdir(), 'box-rig-'));
+const home = process.env.BOX_HOME;
+let bridge;
+
+export async function before() {
+  if (!home) throw new Error('BOX_HOME is required');
+  const { build } = require('esbuild');
+  const common = { bundle: true, platform: 'node', target: 'node18', format: 'cjs', nodePaths: [path.join(here, '../../../../desktop/node_modules')], logLevel: 'warning' };
+  await build({ ...common, entryPoints: [path.join(here, '../bridge.ts')], outfile: path.join(out, 'bridge.cjs') });
+  await build({ ...common, entryPoints: [path.join(here, '../pty-thread.ts')], outfile: path.join(out, 'pty-thread.cjs'), alias: { 'node-pty': path.join(here, '../node-pty-box.ts') } });
+  bridge = await require(path.join(out, 'bridge.cjs')).startBoxBridge({ home, log: (l) => console.log(l) });
+  return `bridge=${bridge.port}&btoken=${bridge.token}&home=${encodeURIComponent(home)}&mem=${process.env.MEM || 1024}`;
+}
+
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+function session(id) {
+  const w = new Worker(path.join(out, 'pty-thread.cjs'), {
+    workerData: { port: bridge.port, token: bridge.token, id, home },
+    // An empty PATH, as on the phone: the worker then passes program names through instead of finding this computer's.
+    env: { ...process.env, PATH: '' },
+  });
+  const s = { w, text: '', msgs: [], exit: null };
+  w.on('message', (m) => { if (m.type === 'data') { s.text += m.data; w.postMessage({ type: 'ack', chars: m.data.length }); } else { s.msgs.push(m); } });
+  w.on('error', (e) => console.log(`[${id}] thread error`, e.message));
+  w.on('exit', (c) => { s.exit = c; });
+  s.until = async (test, ms = 60000) => { const end = Date.now() + ms; while (Date.now() < end) { if (test()) return true; await wait(200); } return false; };
+  return s;
+}
+const check = (name, ok, extra = '') => console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${extra ? '  ' + extra : ''}`);
+// eslint-disable-next-line no-control-regex
+const plain = (s) => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x1b[=>]/g, '');
+
+export async function after() {
+  const r = await bridge.ready.catch((e) => ({ failed: e.message }));
+  check('box ready', !r.failed, JSON.stringify(r));
+  if (r.failed) return;
+  const v = await bridge.exec('claude', ['--version']);
+  check('claude --version', v.code === 0 && /Claude Code/.test(v.stdout), v.stdout.trim());
+  const a = await bridge.exec('claude', ['auth', 'status']).catch((e) => ({ stdout: '', stderr: e.message, code: -1 }));
+  check('claude auth status answers', /loggedIn/.test(a.stdout), `${a.stdout.trim().replace(/\s+/g, ' ').slice(0, 120)} (exit ${a.code})`);
+  fs.writeFileSync(path.join(home, 'from-host.txt'), 'seen by the box\n');
+  const c = await bridge.exec('cat', [path.join(home, 'from-host.txt')]);
+  check('box reads a file the app wrote', c.stdout.trim() === 'seen by the box');
+
+  const sh = session('desk-shell');
+  sh.w.postMessage({ type: 'spawn', command: 'bash', args: ['--norc'], cwd: home, cols: 100, rows: 30 });
+  check('shell spawned with a process number', await sh.until(() => sh.msgs.some((m) => m.type === 'spawned' && m.pid > 0)), JSON.stringify(sh.msgs.find((m) => m.type === 'spawned')));
+  sh.w.postMessage({ type: 'input', data: 'echo short-$((40+2)); pwd\r' });
+  check('short send runs', await sh.until(() => /short-42/.test(sh.text)));
+  check('session starts in the asked folder', plain(sh.text).includes('\n' + home) || plain(sh.text).includes(home + '\r'));
+  const long = 'echo ' + 'abcdefghij'.repeat(12) + '-$((1000+234))';
+  sh.w.postMessage({ type: 'input', data: long + '\r' });
+  check('long send (echo-driven) runs', await sh.until(() => /abcdefghij-1234/.test(sh.text), 20000));
+  sh.w.postMessage({ type: 'resize', cols: 72, rows: 20 });
+  sh.w.postMessage({ type: 'input', data: 'stty size\r' });
+  check('resize reaches the box', await sh.until(() => /20 72/.test(sh.text)));
+  sh.w.postMessage({ type: 'input', data: 'exit 7\r' });
+  check('exit code comes back', await sh.until(() => sh.msgs.some((m) => m.type === 'exit')), JSON.stringify(sh.msgs.find((m) => m.type === 'exit')));
+  check('thread ends with the session', await sh.until(() => sh.exit !== null, 5000), `thread exit ${sh.exit}`);
+
+  const cc = session('desk-claude');
+  cc.w.postMessage({ type: 'spawn', command: 'claude', args: [], cwd: home, cols: 100, rows: 30, sessionId: 'desk-claude', pipeName: '' });
+  const drawn = await cc.until(() => /Claude Code|Choose the text style|Select login method|Welcome/i.test(plain(cc.text)), 90000);
+  check('Claude Code draws its first screen', drawn, plain(cc.text).replace(/\s+/g, ' ').trim().slice(0, 160));
+  cc.w.postMessage({ type: 'kill' });
+  check('kill ends the Claude Code session', await cc.until(() => cc.exit !== null, 10000), `thread exit ${cc.exit}`);
+  bridge.close();
+}
