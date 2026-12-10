@@ -1,6 +1,7 @@
 // WorkflowSteps.tsx — a Claude Code workflow's steps, each helper a row under its step (deck cc-workflows-messaging A-4,
 // W-2 design "Steps list", approved 2026-12-08). Drawn by the workflow's chat card, its approval card and the Workflow chip's
 // popup, so all three read the same. Data: hooks/useWorkflowRuns.ts.
+import { openTerminalView } from '../../utils/open-terminal-view';
 import { memo, useState } from 'react';
 import { Button, ErrorState, Pill } from '../ui';
 import BrailleSpinner from '../BrailleSpinner';
@@ -75,7 +76,7 @@ export function WorkflowStepsList({ steps, parallelNote = false }: { steps: Show
   );
 }
 
-type WorkflowStopCopy = Exclude<WorkflowStopResult, { ok: true }>['reason'] | 'busy' | 'unreachable';
+type WorkflowStopCopy = Exclude<WorkflowStopResult, { ok: true }>['reason'] | 'unreachable';
 /** What the card says when Stop did not work (C-3: it says so and offers terminal view). Never a guessed cause. */
 const STOP_FAILURE: Record<WorkflowStopCopy, string> = {
   busy: "Couldn't stop it from here right now: Claude Code is showing something else, or there's text in its message box. You can stop it in terminal view.",
@@ -104,13 +105,14 @@ export function WorkflowStop({ sessionId, name }: { sessionId: string | undefine
     setPhase('idle');
     if (!r || !r.ok) setFailed((r && 'reason' in r ? r.reason : 'unreachable') as WorkflowStopCopy);
   };
-  const openTerminal = () => window.dispatchEvent(new CustomEvent('youcoded:open-terminal-view', { detail: { sessionId } }));
+  const openTerminal = () => { if (sessionId) openTerminalView(sessionId); };
   return (
     <div className="space-y-2">
       {failed && (
         <ErrorState
           message={STOP_FAILURE[failed]}
-          {...(failed === 'unreachable' ? { onRetry: () => { void stop(); } } : { onRetry: () => { void stop(); }, moreActions: [{ label: 'Open terminal view', onClick: openTerminal }] })}
+          onRetry={() => { void stop(); }}
+          moreActions={failed === 'unreachable' ? undefined : [{ label: 'Open terminal view', onClick: openTerminal }]}
         />
       )}
       {phase === 'asking' ? (

@@ -1,6 +1,8 @@
 // The Stop button's driver against screens copied from Claude Code 2.1.340 (rig: test-conpty fake API, 2026-12-09).
 import { describe, it, expect } from 'vitest';
-import { stopWorkflow, messageBoxText, readRunPage, readRunList, type WorkflowStopIO } from '../src/shared/workflow-stop-driver';
+import { stopWorkflow, readRunPage, readRunList, type WorkflowStopIO } from '../src/shared/workflow-stop-driver';
+import { messageBoxText } from '../src/shared/cc-input-focus';
+
 
 const RULE = '─'.repeat(120);
 const box = (text: string) => [RULE, `❯ ${text}`, RULE, '  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt'].join('\n');
@@ -60,6 +62,11 @@ describe('reading the screens', () => {
   it('reads the message box, a run page and the list', () => {
     expect(messageBoxText(idle(''))).toBe('');
     expect(messageBoxText(idle('hello'))).toBe('hello');
+    // A phone-width box, and Windows' plain ">" prompt, are still the message box; bash mode ("!") is not one to type into.
+    const narrow = '─'.repeat(12);
+    expect(messageBoxText([narrow, '❯ ', narrow].join('\n'))).toBe('');
+    expect(messageBoxText([RULE, '> hi', RULE].join('\n'))).toBe('hi');
+    expect(messageBoxText([RULE, '! ls', RULE].join('\n'))).toBeNull();
     expect(readRunPage(page('demo-wf', false))).toEqual({ name: 'demo-wf', stopped: false });
     expect(readRunPage(page('demo-wf', true))?.stopped).toBe(true);
     expect(readRunList(list([{ name: 'a', running: true }, { name: 'b', running: false }], 1))).toEqual([
@@ -91,7 +98,7 @@ describe('stopWorkflow', () => {
 
   it('types nothing when the message box has text in it', async () => {
     const cc = fakeCc([{ name: 'demo-wf', running: true }], { draft: 'half a message' });
-    expect(await stopWorkflow('demo-wf', cc.io)).toEqual({ ok: false, reason: 'busy', typed: false });
+    expect(await stopWorkflow('demo-wf', cc.io)).toEqual({ ok: false, reason: 'busy' });
     expect(cc.writes).toEqual([]);
   });
 
@@ -104,13 +111,13 @@ describe('stopWorkflow', () => {
 
   it('says so when x did nothing', async () => {
     const cc = fakeCc([{ name: 'demo-wf', running: true }], { ignoreX: true });
-    expect(await stopWorkflow('demo-wf', cc.io)).toEqual({ ok: false, reason: 'not-taken', typed: true });
+    expect(await stopWorkflow('demo-wf', cc.io)).toEqual({ ok: false, reason: 'not-taken' });
     expect(cc.writes).not.toContain('INTERRUPTED');
   });
 
   it('takes "/workflows" back out of the message box when Claude Code showed it too late', async () => {
     const cc = fakeCc([{ name: 'demo-wf', running: true }], { echoAt: 3500 });
-    expect(await stopWorkflow('demo-wf', cc.io)).toEqual({ ok: false, reason: 'not-taken', typed: true });
+    expect(await stopWorkflow('demo-wf', cc.io)).toEqual({ ok: false, reason: 'not-taken' });
     await cc.io.sleep(10_000); // long after the late echo
     expect(messageBoxText(cc.io.read()!)).toBe('');
     expect(cc.writes).not.toContain('\r');
@@ -133,14 +140,14 @@ describe('stopWorkflow', () => {
 
   it('a list that never reads again: fails, stops nothing, and presses no Esc blind', async () => {
     const cc = fakeCc([{ name: 'demo-wf2', running: true }, { name: 'demo-wf1', running: true }], { garbleListAfterMove: 1e9 });
-    expect(await stopWorkflow('demo-wf1', cc.io)).toEqual({ ok: false, reason: 'not-taken', typed: true });
+    expect(await stopWorkflow('demo-wf1', cc.io)).toEqual({ ok: false, reason: 'not-taken' });
     expect(cc.runs.every((r) => r.running)).toBe(true);
     expect(cc.writes).toEqual(['/workflows', '\r', '\u001b[B']);
   });
 
   it('does not report success while the workflow screen is still open', async () => {
     const cc = fakeCc([{ name: 'demo-wf', running: true }], { ignoreEsc: true });
-    expect(await stopWorkflow('demo-wf', cc.io)).toEqual({ ok: false, reason: 'not-taken', typed: true });
+    expect(await stopWorkflow('demo-wf', cc.io)).toEqual({ ok: false, reason: 'not-taken' });
   });
 
   it('on a list, refuses without a name', async () => {

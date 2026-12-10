@@ -59,6 +59,39 @@ describe('WorkflowWatcher', () => {
     w.stop();
   });
 
+  it('reads a finished helper until its file stops growing, then leaves it alone', async () => {
+    journal({ type: 'started', key: 'k1', agentId: 'a1', label: 'check:a', phase: 'Check' });
+    helperLine('a1', { type: 'user', timestamp: '2026-12-09T07:00:00.000Z', message: { role: 'user', content: 'Check A' } });
+    const { w, sent, tick } = setup();
+    w.track('tu-1', runDir);
+    await tick();
+    journal({ type: 'result', key: 'k1', agentId: 'a1', result: {} });
+    // Its answer lands just after the result line: still read.
+    helperLine('a1', { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', name: 'SubagentHandback', input: { message: 'All good' } }] } });
+    await tick();
+    await tick(); // settle: unchanged since the last read
+    expect(sent.at(-1)?.helpers[0].lastAction).toEqual({ text: 'All good' });
+    helperLine('a1', { type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', name: 'Read', input: { file_path: '/late' } }] } });
+    await tick();
+    expect(sent.at(-1)?.helpers[0].lastAction).toEqual({ text: 'All good' });
+    w.stop();
+  });
+
+  it('keeps a letter whole when Claude Code is caught mid-way through writing it', async () => {
+    // A read can end inside a multi-byte letter; decoding that piece on its own would garble the name for good.
+    const line = Buffer.from(JSON.stringify({ type: 'started', key: 'k1', agentId: 'a1', label: 'vérifier:café', phase: 'Check' }) + '\n');
+    const cut = line.indexOf(Buffer.from('é')) + 1; // between the two bytes of the first é
+    const file = path.join(runDir, 'journal.jsonl');
+    fs.writeFileSync(file, line.subarray(0, cut));
+    const { w, sent, tick } = setup();
+    w.track('tu-1', runDir);
+    await tick();
+    fs.appendFileSync(file, line.subarray(cut));
+    await tick();
+    expect(sent.at(-1)?.helpers.map((h) => h.label)).toEqual(['vérifier:café']);
+    w.stop();
+  });
+
   it('marks helpers still working as stopped when the run was stopped, then lets go', async () => {
     journal({ type: 'started', key: 'k1', agentId: 'a1', label: 'check:a', phase: 'Check' });
     journal({ type: 'started', key: 'k2', agentId: 'a2', label: 'check:b', phase: 'Check' });

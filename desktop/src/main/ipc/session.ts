@@ -610,9 +610,9 @@ const sessionEntries: MainChannelDef[] = [
     handler: async ({ sessionId, name }) => {
       const o = ops();
       const id = String(sessionId ?? '');
-      if (!o.screens?.hasTerminal(id) || o.screens.queueInputBlock(id) !== null) return { ok: false as const, reason: 'busy' as const, typed: false };
+      if (!o.screens?.hasTerminal(id) || o.screens.queueInputBlock(id) !== null) return { ok: false as const, reason: 'busy' as const };
       const holder = 'workflow-stop';
-      if (!menuAnswerLock.acquire(id, holder)) return { ok: false as const, reason: 'busy' as const, typed: false };
+      if (!menuAnswerLock.acquire(id, holder)) return { ok: false as const, reason: 'busy' as const };
       try {
         return await stopWorkflow(typeof name === 'string' && name ? name : undefined, {
           read: () => o.screens?.screenText(id) ?? null,

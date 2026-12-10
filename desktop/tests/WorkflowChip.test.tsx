@@ -52,6 +52,21 @@ describe('the Workflow chip', () => {
   });
 });
 
+describe('the Workflow chip\'s cost', () => {
+  it('does not redraw when an unrelated tool runs in the same chat', () => {
+    let draws = 0;
+    // React's Profiler counts every commit of the chip's tree.
+    let dispatch!: (a: ChatAction) => void;
+    function Grab() { dispatch = useChatDispatch(); return null; }
+    render(<ChatProvider><Grab /><React.Profiler id="chip" onRender={() => { draws++; }}><WorkflowChip sessionId={S} /></React.Profiler></ChatProvider>);
+    const d = (...actions: ChatAction[]) => act(() => { for (const a of actions) dispatch(a); });
+    d({ type: 'SESSION_INIT', sessionId: S } as ChatAction, ...launch('w1', 'one'), progress('w1', []));
+    const before = draws;
+    d({ type: 'TRANSCRIPT_TOOL_USE', timestamp: 3, sessionId: S, uuid: 'ux', toolUseId: 'x1', toolName: 'Read', toolInput: { file_path: '/a' } } as ChatAction);
+    expect(draws).toBe(before);
+  });
+});
+
 describe('Stop', () => {
   it('asks once, then drives Claude Code on the computer with the run’s name', async () => {
     const stopWorkflow = vi.fn().mockResolvedValue({ ok: true });

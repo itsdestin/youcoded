@@ -26,13 +26,15 @@ const MAX_RUNS = 8;
 const ACTION_FIELDS = ['description', 'command', 'file_path', 'path', 'pattern', 'url', 'query', 'prompt', 'skill'];
 const FIELD_MAX = 160;
 
-interface HelperState { agentId: string; label: string; phase?: string; state: WorkflowHelperProgress['state']; size: number; startedAt?: number; endedAt?: number; lastAction?: WorkflowHelperProgress['lastAction'] }
+/** A helper as reported, plus how much of its transcript was read and whether it is finished AND read for the last time. */
+type HelperState = WorkflowHelperProgress & { size: number; settled?: boolean };
 interface Run {
   toolUseId: string;
   runId: string;
   dir: string;
   journalOffset: number;
-  journalCarry: string;
+  /** The unfinished last line, as BYTES: a read can end inside a multi-byte letter (transcript-watcher's partialBytes rule). */
+  journalCarry: Buffer;
   helpers: Map<string, HelperState>;
   byKey: Map<string, string>;
   lastSent: string;
@@ -92,14 +94,15 @@ function timeOf(line: string): number | undefined {
   try { const t = Date.parse(JSON.parse(line)?.timestamp); return Number.isFinite(t) ? t : undefined; } catch { return undefined; }
 }
 
-async function readRange(file: string, start: number, length: number): Promise<string> {
+async function readBytes(file: string, start: number, length: number): Promise<Buffer> {
   const fh = await fs.promises.open(file, 'r');
   try {
     const buf = Buffer.alloc(length);
     const { bytesRead } = await fh.read(buf, 0, length, start);
-    return buf.subarray(0, bytesRead).toString('utf8');
+    return buf.subarray(0, bytesRead);
   } finally { await fh.close(); }
 }
+const readRange = async (file: string, start: number, length: number): Promise<string> => (await readBytes(file, start, length)).toString('utf8');
 
 export class WorkflowWatcher {
   private runs = new Map<string, Run>();
@@ -119,7 +122,7 @@ export class WorkflowWatcher {
     const dir = path.resolve(runDir);
     if (!(dir + path.sep).startsWith(this.root) || path.dirname(dir) + path.sep !== this.root) return;
     this.runs.set(toolUseId, {
-      toolUseId, runId: path.basename(dir), dir, journalOffset: 0, journalCarry: '', helpers: new Map(), byKey: new Map(), lastSent: '', ending: false,
+      toolUseId, runId: path.basename(dir), dir, journalOffset: 0, journalCarry: Buffer.alloc(0), helpers: new Map(), byKey: new Map(), lastSent: '', ending: false,
     });
     this.arm();
     void this.tick();
@@ -176,11 +179,12 @@ export class WorkflowWatcher {
     try { size = (await fs.promises.stat(journal)).size; } catch { return; }
     if (size > run.journalOffset) {
       const length = Math.min(size - run.journalOffset, JOURNAL_STEP_BYTES);
-      const chunk = run.journalCarry + await readRange(journal, run.journalOffset, length);
+      const chunk = Buffer.concat([run.journalCarry, await readBytes(journal, run.journalOffset, length)]);
       run.journalOffset += length;
-      const lines = chunk.split('\n');
-      run.journalCarry = lines.pop() ?? '';
-      for (const line of lines) this.applyJournalLine(run, line);
+      // Decode only up to the last whole line; the rest waits as bytes for the next read.
+      const end = chunk.lastIndexOf(0x0a) + 1;
+      run.journalCarry = chunk.subarray(end);
+      for (const line of chunk.subarray(0, end).toString('utf8').split('\n')) if (line) this.applyJournalLine(run, line);
     }
     // Claude Code writes the run's summary file when it is over (finished, failed or stopped).
     const summary = path.join(path.dirname(path.dirname(path.dirname(run.dir))), 'workflows', `${run.runId}.json`);
@@ -197,7 +201,8 @@ export class WorkflowWatcher {
       // A stopped or failed run leaves its unfinished helpers with no journal line: they did not finish (C-2).
       for (const h of run.helpers.values()) if (h.state === 'working') { h.state = status === 'failed' ? 'failed' : 'stopped'; h.endedAt ??= Date.now(); }
     }
-    for (const h of run.helpers.values()) await this.readHelper(run, h);
+    // WHY skip settled helpers (perf rule 4): a finished helper gains no new action, so its file is not checked once a second for the rest of the run.
+    for (const h of run.helpers.values()) if (!h.settled) await this.readHelper(run, h);
     const progress: WorkflowProgress = {
       runId: run.runId,
       helpers: [...run.helpers.values()].map((h) => ({
@@ -244,7 +249,11 @@ export class WorkflowWatcher {
       h.startedAt = timeOf(head.split('\n')[0]) ?? st.birthtimeMs ?? Date.now();
     }
     if (h.state !== 'working' && h.endedAt !== undefined) h.endedAt = Math.min(h.endedAt, st.mtimeMs || h.endedAt);
-    if (st.size === h.size) return;
+    if (st.size === h.size) {
+      // Finished, and its file has stopped growing since the last read: no later read can change anything.
+      if (h.state !== 'working') h.settled = true;
+      return;
+    }
     h.size = st.size;
     const start = Math.max(0, st.size - TAIL_BYTES);
     const tail = await readRange(file, start, st.size - start);

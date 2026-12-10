@@ -1,5 +1,6 @@
 import type { ToolCallState } from '../../shared/types';
 import { asString } from '../utils/tool-input';
+import { workflowPlanOf } from '../../shared/workflow-plan';
 import { PEER_DELIVERY_WORDS, type PeerDeliveryState } from '../../shared/peer-delivery';
 
 /**
@@ -108,8 +109,8 @@ export function managementDisplay(
     }
 
     case 'Workflow': {
-      // The workflow's own name: `name`, or the `name:` in its script's meta block.
-      const name = asString(input.name) || /name:\s*['"]([^'"]+)['"]/.exec(asString(input.script))?.[1] || '';
+      // The workflow's own name: `name`, or the one its script's meta block gives (the card's own reader, one parse per script).
+      const name = asString(input.name) || workflowPlanOf(asString(input.script)).name || '';
       // While it waits for your OK it has not started (deck cc-workflows-messaging W-2 approval card).
       if (tool.status === 'awaiting-approval') return { label: 'Wants to run a workflow', detail: name ? `· ${name}` : '' };
       return { label: active ? 'Running a workflow' : 'Ran a workflow', detail: name ? `· ${name}` : '' };

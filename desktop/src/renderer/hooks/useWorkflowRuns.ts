@@ -1,8 +1,8 @@
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useState, useSyncExternalStore } from 'react';
 import { useChatStore } from '../state/chat-context';
 import type { SessionChatState } from '../state/chat-types';
 import type { ToolCallState } from '../../shared/types';
-import { parseWorkflowScript, workflowSteps, currentStepNumber, type WorkflowPlan, type WorkflowProgress, type ShownStep } from '../../shared/workflow-plan';
+import { workflowPlanOf, workflowSteps, currentStepNumber, type WorkflowProgress, type ShownStep } from '../../shared/workflow-plan';
 import { asString } from '../utils/tool-input';
 
 /**
@@ -23,20 +23,6 @@ export interface WorkflowRunView {
   /** "step N of M": N counted from 1. */
   stepNumber: number;
   state: WorkflowRunState;
-  progress?: WorkflowProgress;
-}
-
-// One parse per script, kept for the few scripts a session runs (a parse reads the whole script).
-const planCache = new Map<string, WorkflowPlan>();
-function workflowPlanOf(tool: Pick<ToolCallState, 'input'>): WorkflowPlan {
-  const script = asString(tool.input.script);
-  let plan = planCache.get(script);
-  if (!plan) {
-    plan = parseWorkflowScript(script);
-    if (planCache.size >= 32) planCache.delete(planCache.keys().next().value as string);
-    planCache.set(script, plan);
-  }
-  return plan;
 }
 
 /** How a run stands: Claude Code's end notice first (ccBackground), then the computer's reading of its record. */
@@ -45,12 +31,12 @@ function stateOf(tool: ToolCallState | undefined, progress: WorkflowProgress | u
   if (bg === 'completed') return 'completed';
   if (bg === 'failed') return 'failed';
   if (bg === 'stopped') return 'stopped';
-  if (progress?.over) return progress.status === 'completed' ? 'completed' : progress.status === 'failed' ? 'failed' : 'stopped';
+  if (progress?.over) return progress.status === 'completed' || progress.status === 'failed' ? progress.status : 'stopped';
   return tool?.status === 'failed' ? 'failed' : 'running';
 }
 
 export function workflowRunView(tool: ToolCallState, progress: WorkflowProgress | undefined): WorkflowRunView {
-  const plan = workflowPlanOf(tool);
+  const plan = workflowPlanOf(asString(tool.input.script));
   const steps = workflowSteps(plan, progress);
   return {
     toolUseId: tool.toolUseId,
@@ -59,7 +45,6 @@ export function workflowRunView(tool: ToolCallState, progress: WorkflowProgress 
     steps,
     stepNumber: currentStepNumber(steps),
     state: stateOf(tool, progress),
-    ...(progress ? { progress } : {}),
   };
 }
 
@@ -71,27 +56,35 @@ export function useWorkflowProgress(sessionId: string | undefined, toolUseId: st
   return useSyncExternalStore(sub, get);
 }
 
-// The chip's list, cached on the two references it is built from.
-const listCache = new WeakMap<object, { tools: unknown; list: WorkflowRunView[] }>();
+// WHY two caches (perf rule 4): the reducer makes a new tool map on ANY tool event, so a list keyed on the map alone was
+// rebuilt, and the status-bar chip redrawn, on every unrelated tool call for the rest of the chat. Each run's view is kept
+// on its own (progress, tool) pair, and the previous list is handed back whenever every view in it is unchanged.
+const viewCache = new WeakMap<WorkflowProgress, { tool: ToolCallState; view: WorkflowRunView }>();
+const lastList = new WeakMap<object, WorkflowRunView[]>();
 const EMPTY: WorkflowRunView[] = [];
-function runsOf(s: SessionChatState | undefined): WorkflowRunView[] {
+function runsOf(owner: object, s: SessionChatState | undefined): WorkflowRunView[] {
   const runs = s?.workflowRuns;
   if (!s || !runs) return EMPTY;
-  const hit = listCache.get(runs);
-  if (hit && hit.tools === s.toolCalls) return hit.list;
   const list: WorkflowRunView[] = [];
   for (const [id, progress] of Object.entries(runs)) {
     const tool = s.toolCalls.get(id);
-    if (tool) list.push(workflowRunView(tool, progress));
+    if (!tool) continue;
+    let hit = viewCache.get(progress);
+    if (!hit || hit.tool !== tool) { hit = { tool, view: workflowRunView(tool, progress) }; viewCache.set(progress, hit); }
+    list.push(hit.view);
   }
-  listCache.set(runs, { tools: s.toolCalls, list });
+  const prev = lastList.get(owner);
+  if (prev && prev.length === list.length && prev.every((v, i) => v === list[i])) return prev;
+  lastList.set(owner, list);
   return list;
 }
 
 /** Every workflow this chat ran while open here, oldest first (the Workflow chip). */
 export function useWorkflowRuns(sessionId: string | null | undefined): WorkflowRunView[] {
   const store = useChatStore();
-  const get = useCallback(() => (sessionId ? runsOf(store.getSession(sessionId)) : EMPTY), [store, sessionId]);
+  // One remembered list per hook (its owner object), so two sessions' chips never trade lists.
+  const [owner] = useState(() => ({}));
+  const get = useCallback(() => (sessionId ? runsOf(owner, store.getSession(sessionId)) : EMPTY), [owner, store, sessionId]);
   const sub = useCallback((l: () => void) => (sessionId ? store.subscribeSession(sessionId, l) : () => {}), [store, sessionId]);
   return useSyncExternalStore(sub, get);
 }

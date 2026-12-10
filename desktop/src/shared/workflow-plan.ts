@@ -146,6 +146,19 @@ function stripComments(src: string): string {
 }
 
 /** Reads a workflow script's name, description, steps and helpers. Never throws; an unreadable script gives no steps. */
+// One parse per script, kept for the few scripts a session runs (a parse reads the whole script; the card, the chip and the
+// card's one-line label all ask for it).
+const planCache = new Map<string, WorkflowPlan>();
+export function workflowPlanOf(script: string): WorkflowPlan {
+  let plan = planCache.get(script);
+  if (!plan) {
+    plan = parseWorkflowScript(script);
+    if (planCache.size >= 32) planCache.delete(planCache.keys().next().value as string);
+    planCache.set(script, plan);
+  }
+  return plan;
+}
+
 export function parseWorkflowScript(script: string | undefined): WorkflowPlan {
   const src = stripComments((script ?? '').slice(0, MAX_SCRIPT));
   const plan: WorkflowPlan = { steps: [] };
@@ -202,7 +215,7 @@ export type StepState = 'waiting' | 'working' | 'done' | 'failed' | 'stopped';
 export interface ShownHelper {
   label: string;
   task?: string;
-  state: 'waiting' | 'working' | 'done' | 'failed' | 'stopped';
+  state: StepState;
   startedAt?: number;
   endedAt?: number;
   lastAction?: WorkflowHelperProgress['lastAction'];
