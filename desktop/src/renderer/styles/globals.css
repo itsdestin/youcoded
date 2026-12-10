@@ -1944,6 +1944,11 @@ pre.yc-code code {
    The ☰ menu's foot pinned to a place's foot (PhonePlaceFoot floating, from ScreenBand) would cover the screen's last
    rows, so the screen leaves room for it; the foot measures itself into --place-foot-h. */
 .screen-view:has(.phone-place-foot--floating) { padding-bottom: var(--place-foot-h, 0px); }
+/* WHY a top gutter (Destin, 2026-12-10: "the top margin between the header and the top of the page/games/etc container is
+   broken"): on a computer the band's own edge is the divider, so the body has no top padding; under the menu's head on a
+   phone the framed pane then sat flush against the head and covered its tapered line. The same gutter as the pane's sides.
+   !important: PageHost sets an inline 1px top padding on a phone (its clip fix), which this replaces. */
+.screen-view:has(.phone-place-foot--floating) .screen-body { padding-top: var(--frame-edge, 10px) !important; }
 /* Clear of the phone's gesture bar (here, not as a Tailwind arbitrary value: the design lint counts those). */
 .phone-place-foot { padding-bottom: env(safe-area-inset-bottom); }
 

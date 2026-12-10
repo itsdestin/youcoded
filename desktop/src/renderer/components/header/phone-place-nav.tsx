@@ -22,7 +22,9 @@ export function usePhonePlaces(): boolean {
 export function PhonePlaceTop({ title, onClose, onBack, extra }: { title: React.ReactNode; onClose: () => void; onBack?: () => void; extra?: React.ReactNode }) {
   return (
     <div className="dialog-header flex items-center justify-between gap-2 shrink-0 min-h-12 px-3 py-2 select-none">
-      <div className={`flex items-center gap-1 min-w-0 ${onBack ? '-ml-1.5' : ''}`}>
+      {/* WHY -my-0.5 with ‹ (Destin, 2026-12-10: "the top margin … is broken"): the 36px ‹ made this head 52px, 4px taller
+          than the menu's, so its line and everything under it sat lower on Games' inner pages than on the menu. */}
+      <div className={`flex items-center gap-1 min-w-0 ${onBack ? '-ml-1.5 -my-0.5' : ''}`}>
         {onBack && <DialogBackButton page onClick={onBack} />}
         {/* text-xl: a capitalised title at the menu logo's height (the logo is 24px lowercase, whose small letters
             stand as tall as 20px capitals). */}

@@ -28,7 +28,8 @@ describe('SettingsPanel — drawer edges', () => {
     expect(panel).toMatch(/'settings-drawer-header dialog-header [^'\n]*\bmin-h-12 px-3 py-2'/);
     expect(panel).toMatch(/'settings-drawer-header shrink-0 [^'\n]*\bpx-4\b[^'\n]*\bpy-3'/);
     expect(panel).not.toMatch(/settings-drawer-header[^"\n]*\bborder-b\b/);
-    expect(panel).toMatch(/<h2 className="text-base font-medium text-fg">Settings<\/h2>/);
+    // The title: the computer's 16px medium, the phone's 20px semibold (the menu's head), in one ternary.
+    expect(panel).toMatch(/<h2 className=\{phone \? 'text-xl font-semibold text-fg truncate' : 'text-base font-medium text-fg'\}>Settings<\/h2>/);
     expect(css).toMatch(/\.settings-drawer-header::after\s*\{[^}]*left:\s*16px;[^}]*right:\s*16px;[^}]*linear-gradient\(to right, transparent, var\(--edge-card\) 8%, var\(--edge-card\) 92%, transparent\)/);
   });
 

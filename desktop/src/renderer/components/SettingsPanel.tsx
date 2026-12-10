@@ -17,9 +17,8 @@ import SettingsExplainer, { InfoIconButton, type ExplainerSection } from './Sett
 import { useTheme } from '../state/theme-context';
 import { useScrollFade } from '../hooks/useScrollFade';
 import { Scrim } from './overlays/Overlay';
-import { useEscClose, useDismissTop } from '../hooks/use-esc-close';
+import { useEscClose } from '../hooks/use-esc-close';
 import { usePhoneLayout } from '../hooks/use-phone-layout';
-import { DialogBackButton } from './ui/Dialog';
 import { useOnRemoteReconnect } from '../hooks/useOnRemoteReconnect';
 import AboutPopup from './AboutPopup';
 import { HelpPopup } from './HelpPopup';
@@ -274,8 +273,6 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
   useEscClose(open, onClose);
   // Phone layout: Settings is a page pushed from the full-screen menu, not the desktop drawer (render below).
   const phone = usePhoneLayout();
-  // The phone's ‹ is a Back press, so the menu Settings was opened from slides back in (useBackReturn).
-  const goBack = useDismissTop();
   // Slide polish: track animation window so CSS can reduce backdrop-filter cost
   // and suppress scrollbar-thumb while the 300ms transform is running. Also
   // keeps the Scrim mounted during the close animation so it can fade out
@@ -363,19 +360,16 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
           {/* Phone layout (Destin, 2026-12-10: "update settings page so the header spacing/font size more closely
               resembles the youcoded tab"): the ☰ menu's head (dialog-header, min-h-12 px-3 py-2) and a title at its height. */}
           <div className={phone ? 'settings-drawer-header dialog-header shrink-0 flex items-center justify-between gap-2 min-h-12 px-3 py-2' : 'settings-drawer-header shrink-0 flex items-center justify-between px-4 py-3'}>
-            {/* Phone: a back arrow before the title, the way a pushed page says "this goes back" (it returns to the
-                menu, which a ✕ never said). The header itself stays (Change 50 above). */}
-            {phone ? (
-              <div className="flex items-center gap-1 -ml-2 min-w-0">
-                <DialogBackButton page onClick={goBack} />
-                <h2 className={`${phone ? 'text-xl' : 'text-lg'} font-semibold text-fg`}>Settings</h2>
-              </div>
-            ) : <h2 className="text-base font-medium text-fg">Settings</h2>}
-            {!phone && <CloseButton
+            {/* Phone (Destin, 2026-12-10: "i want the settings page to use the same X styling as the other tabs instead of a
+                back arrow"): the title at left and the shared ✕ at right, as Projects, Pages and Games have (PhonePlaceTop).
+                The ✕ goes back to the chat, as theirs do; the phone's back-swipe still returns to the menu. The header itself
+                stays (Change 50 above). */}
+            <h2 className={phone ? 'text-xl font-semibold text-fg truncate' : 'text-base font-medium text-fg'}>Settings</h2>
+            <CloseButton
               onClick={onClose}
-              label="Close settings"
+              label={phone ? 'Back to chat' : 'Close settings'}
               style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-            />}
+            />
           </div>
           <ScreenMark name="settings" />
 
