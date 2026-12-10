@@ -49,13 +49,13 @@ describe('the probe: what would travel and what stays behind', () => {
     expect(await r.client.ask(A_HEX, 'native:unshared')).toEqual({ ok: false, reason: 'not-shared' });
     expect(await r.client.ask(A_HEX, CHAT)).toEqual({ ok: false, reason: 'no-project' });   // an empty project has no history
   });
-  it('refuses to describe a project whose history ever held a secret (it would travel inside the history)', async () => {
+  it('describes a project whose history ever held a secret (exactly as continuous sync would carry it)', async () => {
     const r = await rig(); const root = r.folderA;
     r.world.write('A', 'a.txt', 'x'); await r.world.devs.get('A')!.project.pump();
     fs.writeFileSync(path.join(root, '.npmrc'), 'token');
     const g = (args: string[]) => execFileSync('git', args, { env: { PATH: process.env.PATH!, HOME: process.env.HOME!, GIT_DIR: path.join(root, '.youcoded', 'sync.git'), GIT_WORK_TREE: root, GIT_CONFIG_GLOBAL: '/dev/null' } });
     g(['add', '-f', '.npmrc']); g(['commit', '-q', '-m', 'old']);
-    expect(await r.client.ask(A_HEX, CHAT)).toEqual({ ok: false, reason: 'secret-in-history' });
+    expect((await r.client.ask(A_HEX, CHAT)).ok).toBe(true);
   });
   it('only a current member of the set is served; a stranger gets nothing', async () => {
     const r = await rig(); r.world.write('A', 'a.txt', 'x'); r.members.delete(B_HEX);

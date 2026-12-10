@@ -116,12 +116,12 @@ describe('an unfinished copy is never "here"', () => {
 
   it('a crash mid-copy is cleaned at the next launch: the half folder goes, only a copy the journal says was RENAMED gets its sync, nothing else is touched', async () => {
     const r = await jobRig(); const parent = path.join(r.homeB, 'X'); fs.mkdirSync(parent, { recursive: true });
-    const temp = path.join(parent, '.p.yc-copying-0123456789abcdef'); fs.mkdirSync(path.join(temp, '.youcoded'), { recursive: true }); fs.writeFileSync(path.join(temp, 'half.txt'), 'x');
+    const temp = path.join(parent, '.p.yc-copying-0123456789abcdef'); fs.mkdirSync(path.join(temp, '.youcoded'), { recursive: true }); fs.writeFileSync(path.join(temp, 'half.txt'), 'x'); fs.writeFileSync(path.join(temp, '.youcoded', 'fetch-in-progress'), '0123456789abcdef');   // its marker names its job
     const published = path.join(parent, 'done'); fs.mkdirSync(published); fs.writeFileSync(path.join(published, 'keep.txt'), 'keep');
     const mine = path.join(parent, 'mine'); fs.mkdirSync(mine); fs.writeFileSync(path.join(mine, 'own.txt'), 'own');   // the person's own folder at a destination whose copy never got as far as its temp folder
     const innocent = path.join(parent, '.innocent'); fs.mkdirSync(innocent);
     fs.writeFileSync(r.journal, JSON.stringify({ version: 1, jobs: [
-      { job: 'a', temp, dest: path.join(parent, 'p'), project: 'p1', source: '/src/p' },
+      { job: '0123456789abcdef', temp, dest: path.join(parent, 'p'), project: 'p1', source: '/src/p' },
       { job: 'b', temp: path.join(parent, '.gone.yc-copying-fedcba9876543210'), dest: published, project: 'p2', source: '/src/done', renamed: true },
       // WHY this pins the safe behaviour: no `renamed`, temp gone, a folder at dest: it is NOT known to be ours, so sync is never switched on over it
       { job: 'd', temp: path.join(parent, '.never.yc-copying-00000000000000aa'), dest: mine, project: 'p4', source: '/src/mine' },
@@ -134,7 +134,7 @@ describe('an unfinished copy is never "here"', () => {
     expect(r.registered).toEqual([{ folder: published, project: 'p2' }]);
     expect(await r.ids.folderOf('p4')).toBeNull();
     const left = JSON.parse(fs.readFileSync(r.journal, 'utf8')).jobs.map((j: { job: string }) => j.job);
-    expect(left).toEqual(['c']);                                                     // a, b and d are finished with; c was skipped on purpose and stays listed
+    expect(left).toEqual([]);                                                        // every entry is finished with; c (not shaped like a copy folder) was dropped from the list and its folder left alone
   });
   it('a finished copy is journalled as renamed only after the rename (the journal entry of a live copy has no such mark before)', async () => {
     const r = await jobRig(); r.world.write('A', 'a.txt', 'x');
@@ -185,10 +185,10 @@ describe('refusals, all named, and nothing written on any of them', () => {
     const r2 = await jobRig({}, { holders: async () => ({ online: [A_HEX], offlineCount: 1 }) }); r2.chats.set(CHAT, 'not-shared');
     expect(await r2.fetcher.start(CHAT)).toEqual({ ok: false, failure: { reason: 'holder-offline' } });
   });
-  it('a holder that says the project holds a secret or unsafe files is reported by that name, not as "off"', async () => {
+  it('a holder that says the project holds unsafe files is reported by that name, not as "off"', async () => {
     const r = await jobRig(); r.world.write('A', 'a.txt', 'x'); r.world.write('A', 'dir/a', 'x');
-    r.world.devs.get('A')!.project.offer = async () => ({ head: 'a'.repeat(40), count: 1, files: 1, bytes: 1, historyBytes: 1, dropped: [], oversize: [], issues: [], secretsInHistory: ['.npmrc'] });
-    expect(await r.fetcher.start(CHAT)).toEqual({ ok: false, failure: { reason: 'secret-in-history' } });
+    r.world.devs.get('A')!.project.offer = async () => ({ head: 'a'.repeat(40), count: 1, files: 1, bytes: 1, historyBytes: 1, dropped: [], oversize: [], issues: [{ code: 'unsafe-name', path: 'p' } as never] });
+    expect(await r.fetcher.start(CHAT)).toEqual({ ok: false, failure: { reason: 'unsafe-files' } });
   });
   it('copies-differ: two devices that name different projects are never chosen between', async () => {
     const r = await jobRig({}, { holders: async () => ({ online: [A_HEX, 'cc'.repeat(16)], offlineCount: 0 }) });

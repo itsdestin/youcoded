@@ -100,7 +100,7 @@ const SHA = /^[0-9a-f]{40}$/;
 
 interface SendPlan { sent: number; /** waits for the other devices to take what was started; resolves to the number of failed sends */ finish(): Promise<number> }
 /** What `offer` reports about a project (names and numbers; never contents). `dropped` = in the history but never written to another device's folder (secrets, hidden duplicates); `oversize` = left out for size. */
-export interface ProjectOffer { head: string | null; count: number; files: number; bytes: number; historyBytes: number; dropped: string[]; oversize: string[]; issues: Issue[]; secretsInHistory: string[] }
+export interface ProjectOffer { head: string | null; count: number; files: number; bytes: number; historyBytes: number; dropped: string[]; oversize: string[]; issues: Issue[] }
 export interface PumpResult { committed?: string; oversize: string[]; updated: boolean; copies: string[]; sent: number; sendFailures: number; head: string | null }
 
 export class MeshProject {
@@ -790,7 +790,7 @@ export class MeshProject {
       await this.loadState();
       const snap = await this.snapshot();
       const head = await this.head();
-      if (!head) return { head: null, count: 0, files: 0, bytes: 0, historyBytes: 0, dropped: [], oversize: snap.oversize, issues: [], secretsInHistory: [] };
+      if (!head) return { head: null, count: 0, files: 0, bytes: 0, historyBytes: 0, dropped: [], oversize: snap.oversize, issues: [] };
       const entries = parseLsTree((await this.sgit.run(['ls-tree', '-r', '-l', '-z', head], { signal })).out);
       const scan = scanTree(entries, { maxFileBytes: this.o.maxFileBytes, foldsNames: this.o.foldsNames });
       const hidden = hiddenCopies(new Map(entries.map((e) => [e.path, e.oid] as const)));
@@ -799,16 +799,8 @@ export class MeshProject {
       return {
         head, count: await this.hist.count(head), files: travelling.length, bytes: travelling.reduce((n, e) => n + (e.size ?? 0), 0),
         historyBytes: await this.inner.gitDirSizeBytes(this.o.space), dropped: [...dropped], oversize: snap.oversize, issues: scan.issues.slice(0, 20),
-        secretsInHistory: await this.secretPathsInHistory(signal),
       };
     });
-  }
-
-  /** Every path that ever held a secret in this project's history (names only). WHY: a secret that was committed before the list grew is inside every bundle of the whole history. */
-  private async secretPathsInHistory(signal?: AbortSignal): Promise<string[]> {
-    const r = await this.sgit.run(['log', '--name-only', '--pretty=format:', '-z', '--diff-filter=AM', 'refs/heads/main'], { ok: true, signal });
-    if (r.code !== 0) return [];   // no history at all
-    return [...new Set(r.out.split('\0').filter(Boolean))].filter((p) => neverSyncRule(p) !== null).slice(0, 50);
   }
 
   /** Write one bundle of the WHOLE history (what a device with nothing needs) to `file`. Returns the head it holds and how many commits. The same snapshot-then-cut a normal send does. */
@@ -839,7 +831,9 @@ export class MeshProject {
       const refused = seen.find((e) => e.type === 'refused' || e.type === 'diverged' || e.type === 'blocked');
       const held = seen.flatMap((e) => (e.type === 'held' ? e.paths : []));
       // WHY a check of the folder against the history: "copied" must mean the files on disk ARE what the history says (git compares each file's bytes with the stored version)
-      const dirty = head ? (await this.sgit.run(['status', '--porcelain', '-z', '--untracked-files=no'], { workTree: this.root })).out.split('\0').filter(Boolean).map((l) => l.slice(3)) : [];
+      // WHY never-sync paths are not counted: exactly like continuous sync, a secret path that the history holds is never written to this folder, so git sees it as "missing"; that is the rule working, and
+      // it is the ONLY kind of path excused here (every other missing or changed file still makes the copy fail)
+      const dirty = head ? (await this.sgit.run(['status', '--porcelain', '-z', '--untracked-files=no'], { workTree: this.root })).out.split('\0').filter(Boolean).map((l) => l.slice(3)).filter((p) => neverSyncRule(p) === null) : [];
       return { head, held, refused: refused ? (refused.type === 'refused' ? `unsafe: ${refused.issues[0]?.code ?? ''}` : refused.type) : null, dirty };
     });
   }
