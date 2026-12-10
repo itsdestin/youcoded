@@ -56,6 +56,10 @@ function row(overrides: Record<string, unknown> = {}) {
   };
 }
 
+// A native row whose last model no provider on this device offers (resolveNativeBinding misses), so it needs a model picked.
+const needsModelRow = (id: string, name: string, lastUsedModel: Record<string, string> = { modelId: 'gpt-5', providerType: 'openai', providerLabel: 'OpenAI' }) =>
+  row({ sessionId: id, name, provider: 'native', harnessId: 'assistant', lastUsedModel });
+
 const PROVIDERS = [
   { id: 'ulid-openrouter', type: 'openrouter', label: 'OpenRouter', enabled: true, builtIn: true, hasKey: true, ready: true },
 ];
@@ -97,25 +101,11 @@ describe('ResumeBrowser — Welcome back mode', () => {
     expect(b).toHaveAttribute('aria-checked', 'true');
   });
 
-  it('starts a row that cannot be resumed here unticked and disabled — missing project folder', async () => {
-    mockWindowClaude([
-      row(),
-      row({ sessionId: 'sess-2', name: 'Session B', missingProject: true }),
-    ]);
-    render(<ResumeBrowser open onClose={() => {}} onResume={() => {}} welcomeBack={welcomeBack(['sess-1', 'sess-2'])} />);
-
-    const a = await screen.findByRole('checkbox', { name: 'Reopen Session A' });
-    await waitFor(() => expect(a).toHaveAttribute('aria-checked', 'true'));
-    const b = screen.getByRole('checkbox', { name: 'Reopen Session B' });
-    expect(b).toHaveAttribute('aria-checked', 'false');
-    expect(b).toBeDisabled();
-  });
-
-  it('starts a row that cannot be resumed here unticked and disabled — transcript not synced yet', async () => {
-    mockWindowClaude([
-      row(),
-      row({ sessionId: 'sess-2', name: 'Session B', notSyncedYet: true }),
-    ]);
+  it.each([
+    ['missing project folder', { missingProject: true }],
+    ['transcript not synced yet', { notSyncedYet: true }],
+  ])('starts a row that cannot be resumed here unticked and disabled — %s', async (_why, flag) => {
+    mockWindowClaude([row(), row({ sessionId: 'sess-2', name: 'Session B', ...flag })]);
     render(<ResumeBrowser open onClose={() => {}} onResume={() => {}} welcomeBack={welcomeBack(['sess-1', 'sess-2'])} />);
 
     const a = await screen.findByRole('checkbox', { name: 'Reopen Session A' });
@@ -269,12 +259,7 @@ describe('ResumeBrowser — Welcome back mode', () => {
     const onResumeMany = vi.fn().mockResolvedValue({ launched: ['sess-1'], needModel: ['sess-2'] }); // only Session A actually reopens
     mockWindowClaude([
       row(),
-      row({
-        sessionId: 'sess-2', name: 'Session B', provider: 'native', harnessId: 'assistant',
-        // No provider on this device has this type — resolveNativeBinding misses,
-        // matching the "shows the needs-model note" fixture above.
-        lastUsedModel: { modelId: 'gpt-5', providerType: 'openai', providerLabel: 'OpenAI' },
-      }),
+      needsModelRow('sess-2', 'Session B'),
     ]);
     render(<ResumeBrowser open onClose={() => {}} onResume={() => {}} welcomeBack={welcomeBack(['sess-1', 'sess-2'], { onResumeMany })} />);
 
@@ -289,10 +274,6 @@ describe('ResumeBrowser — Welcome back mode', () => {
 
   it('pluralizes the status line for more than one row left', async () => {
     const onResumeMany = vi.fn().mockResolvedValue({ launched: ['sess-1'], needModel: ['sess-2', 'sess-3'] });
-    const needsModelRow = (id: string, name: string) => row({
-      sessionId: id, name, provider: 'native', harnessId: 'assistant',
-      lastUsedModel: { modelId: 'gpt-5', providerType: 'openai', providerLabel: 'OpenAI' },
-    });
     mockWindowClaude([row(), needsModelRow('sess-2', 'Session B'), needsModelRow('sess-3', 'Session C')]);
     render(<ResumeBrowser open onClose={() => {}} onResume={() => {}} welcomeBack={welcomeBack(['sess-1', 'sess-2', 'sess-3'], { onResumeMany })} />);
 
@@ -309,10 +290,7 @@ describe('ResumeBrowser — Welcome back mode', () => {
       .mockResolvedValueOnce({ launched: ['sess-2'], needModel: [] }); // second press: the rest goes
     mockWindowClaude([
       row(),
-      row({
-        sessionId: 'sess-2', name: 'Session B', provider: 'native', harnessId: 'assistant',
-        lastUsedModel: { modelId: 'anthropic/claude-sonnet-4.5', providerType: 'openrouter', providerLabel: 'OpenRouter' },
-      }),
+      needsModelRow('sess-2', 'Session B', { modelId: 'anthropic/claude-sonnet-4.5', providerType: 'openrouter', providerLabel: 'OpenRouter' }),
     ]);
     render(<ResumeBrowser open onClose={() => {}} onResume={() => {}} welcomeBack={welcomeBack(['sess-1', 'sess-2'], { onResumeMany })} />);
 
@@ -329,10 +307,7 @@ describe('ResumeBrowser — Welcome back mode', () => {
     const onDone = vi.fn();
     mockWindowClaude([
       row(),
-      row({
-        sessionId: 'sess-2', name: 'Session B', provider: 'native', harnessId: 'assistant',
-        lastUsedModel: { modelId: 'gpt-5', providerType: 'openai', providerLabel: 'OpenAI' },
-      }),
+      needsModelRow('sess-2', 'Session B'),
     ]);
     render(<ResumeBrowser open onClose={() => {}} onResume={() => {}} welcomeBack={welcomeBack(['sess-1', 'sess-2'], { onResumeMany, onDone })} />);
 
@@ -351,10 +326,7 @@ describe('ResumeBrowser — Welcome back mode', () => {
     const onResumeMany = vi.fn().mockResolvedValue({ launched: ['sess-1'], needModel: ['sess-2'] });
     mockWindowClaude([
       row(),
-      row({
-        sessionId: 'sess-2', name: 'Session B', provider: 'native', harnessId: 'assistant',
-        lastUsedModel: { modelId: 'gpt-5', providerType: 'openai', providerLabel: 'OpenAI' },
-      }),
+      needsModelRow('sess-2', 'Session B'),
     ]);
     // The model check never answers during this test.
     (window as any).claude.providers = { list: () => new Promise(() => {}), catalog: () => new Promise(() => {}) };

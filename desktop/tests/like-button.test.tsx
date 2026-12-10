@@ -88,11 +88,14 @@ describe('LikeButton', () => {
     });
   });
 
-  // ── Server ok + liked:true → stay liked ─────────────────────────────────────
-
-  it('stays liked when server returns {ok:true, value:{liked:true}}', async () => {
-    const likeTheme = vi.fn().mockResolvedValue({ ok: true, value: { liked: true } });
-    setupApiMock(likeTheme);
+  // The server's answer reconciles the optimistic flip (liked:false = server toggled
+  // it back; 401 = revert to the pre-click state).
+  it.each([
+    ['stays liked when server returns {ok:true, value:{liked:true}}', { ok: true, value: { liked: true } }, 'true'],
+    ['reverts to unliked when server returns {ok:true, value:{liked:false}}', { ok: true, value: { liked: false } }, 'false'],
+    ['reverts to pre-click state when server returns {ok:false, status:401}', { ok: false, status: 401, message: 'Unauthorized' }, 'false'],
+  ])('%s', async (_label, response, pressed) => {
+    setupApiMock(vi.fn().mockResolvedValue(response));
     mockAuth(true);
 
     const { container } = render(
@@ -104,70 +107,14 @@ describe('LikeButton', () => {
       await Promise.resolve();
     });
 
-    expect(getHeartButton(container).getAttribute('aria-pressed')).toBe('true');
-  });
-
-  // ── Server ok + liked:false → back to unliked (server toggled back) ──────────
-
-  it('reverts to unliked when server returns {ok:true, value:{liked:false}}', async () => {
-    const likeTheme = vi.fn().mockResolvedValue({ ok: true, value: { liked: false } });
-    setupApiMock(likeTheme);
-    mockAuth(true);
-
-    const { container } = render(
-      <LikeButton themeId="my-theme" initialCount={5} initialLiked={false} />
-    );
-
-    await act(async () => {
-      fireEvent.click(getHeartButton(container));
-      await Promise.resolve();
-    });
-
-    // Server said liked:false — should reconcile back to unliked
-    expect(getHeartButton(container).getAttribute('aria-pressed')).toBe('false');
-  });
-
-  // ── Server 401 → revert ──────────────────────────────────────────────────────
-
-  it('reverts to pre-click state when server returns {ok:false, status:401}', async () => {
-    const likeTheme = vi.fn().mockResolvedValue({ ok: false, status: 401, message: 'Unauthorized' });
-    setupApiMock(likeTheme);
-    mockAuth(true);
-
-    const { container } = render(
-      <LikeButton themeId="my-theme" initialCount={5} initialLiked={false} />
-    );
-
-    await act(async () => {
-      fireEvent.click(getHeartButton(container));
-      await Promise.resolve();
-    });
-
-    // Should revert to pre-click state (not liked)
-    expect(getHeartButton(container).getAttribute('aria-pressed')).toBe('false');
+    expect(getHeartButton(container).getAttribute('aria-pressed')).toBe(pressed);
   });
 
   // ── Signed-out guard ─────────────────────────────────────────────────────────
 
-  it('does NOT call the API when signed out', async () => {
+  it('does NOT call the API, and does not flip the heart, when signed out', async () => {
     const likeTheme = vi.fn();
     setupApiMock(likeTheme);
-    mockAuth(false); // signed out
-
-    const { container } = render(
-      <LikeButton themeId="my-theme" initialCount={5} initialLiked={false} />
-    );
-
-    await act(async () => {
-      fireEvent.click(getHeartButton(container));
-    });
-
-    // API should NOT have been called
-    expect(likeTheme).not.toHaveBeenCalled();
-  });
-
-  it('does not flip heart state when signed out', async () => {
-    setupApiMock(vi.fn());
     mockAuth(false);
 
     const { container } = render(
@@ -178,7 +125,7 @@ describe('LikeButton', () => {
       fireEvent.click(getHeartButton(container));
     });
 
-    // State must remain unliked
+    expect(likeTheme).not.toHaveBeenCalled();
     expect(getHeartButton(container).getAttribute('aria-pressed')).toBe('false');
   });
 

@@ -12,6 +12,9 @@ afterEach(cleanup);
 function setup(set: ReturnType<typeof vi.fn>) {
   (window as any).claude = { settings: { get: vi.fn().mockResolvedValue(undefined), set } };
 }
+// WHY shared elements: tests close and reopen the popup by rerendering these.
+const closed = <PreferencesPopup open={false} onClose={() => {}} onOpenAdvanced={() => {}} />;
+const reopened = <PreferencesPopup open onClose={() => {}} onOpenAdvanced={() => {}} />;
 const open = (props: Partial<React.ComponentProps<typeof PreferencesPopup>> = {}) =>
   render(<PreferencesPopup open onClose={() => {}} onOpenAdvanced={() => {}} {...(props as any)} />);
 
@@ -46,8 +49,8 @@ describe('PreferencesPopup failed saves', () => {
     const { rerender } = open();
     await act(async () => { fireEvent.click(await screen.findByRole('switch', { name: 'Show turn duration' })); });
     await screen.findByText("Couldn't save the turn duration setting");
-    rerender(<PreferencesPopup open={false} onClose={() => {}} onOpenAdvanced={() => {}} />);
-    rerender(<PreferencesPopup open onClose={() => {}} onOpenAdvanced={() => {}} />);
+    rerender(closed);
+    rerender(reopened);
     await screen.findByRole('switch', { name: 'Show turn duration' });
     expect(screen.queryByText(/Couldn't save/)).toBeNull();
   });
@@ -118,7 +121,7 @@ describe('PreferencesPopup failed saves', () => {
       const box = await screen.findByRole('textbox', { name: 'System prompt' });
       fireEvent.change(box, { target: { value: 'be brief' } });             // inside the pause: not sent yet
       expect(set).not.toHaveBeenCalled();
-      view.rerender(<PreferencesPopup open={false} onClose={() => {}} onOpenAdvanced={() => {}} />);
+      view.rerender(closed);
       return view;
     };
 
@@ -152,8 +155,8 @@ describe('PreferencesPopup failed saves', () => {
       const view = open();
       fireEvent.change(await screen.findByRole('textbox', { name: 'System prompt' }), { target: { value: 'x' } });
       get.mockClear(); order.length = 0;
-      view.rerender(<PreferencesPopup open={false} onClose={() => {}} onOpenAdvanced={() => {}} />);   // close: write starts, still running
-      view.rerender(<PreferencesPopup open onClose={() => {}} onOpenAdvanced={() => {}} />);            // reopen at once
+      view.rerender(closed);   // close: write starts, still running
+      view.rerender(reopened);            // reopen at once
       await act(async () => { await new Promise((r) => setTimeout(r, 30)); });
       expect(get).not.toHaveBeenCalled();                                                               // waiting for the write
       await act(async () => { finishWrite(true); });
@@ -174,7 +177,7 @@ describe('PreferencesPopup failed saves', () => {
       const box = await screen.findByRole('textbox', { name: 'System prompt' });
       fireEvent.change(box, { target: { value: 'be brief' } });
       fireEvent.blur(box);                                                    // starts the save
-      view.rerender(<PreferencesPopup open={false} onClose={() => {}} onOpenAdvanced={() => {}} />);   // popup closes while it runs
+      view.rerender(closed);   // popup closes while it runs
       await act(async () => { finish(); });
       await vi.waitFor(() => expect(n.got).toEqual(["Couldn't save your system prompt."]));
       // settle: no second toast arrives afterwards
@@ -194,7 +197,7 @@ describe('PreferencesPopup failed saves', () => {
         await act(async () => { await vi.advanceTimersByTimeAsync(10); });
         fireEvent.change(screen.getByRole('textbox', { name: 'Output style' }), { target: { value: 'kind' } });
         await act(async () => { await vi.advanceTimersByTimeAsync(900); });                // the pause ends: the save starts
-        view.rerender(<PreferencesPopup open={false} onClose={() => {}} onOpenAdvanced={() => {}} />);
+        view.rerender(closed);
         await act(async () => { finish(); await vi.advanceTimersByTimeAsync(20); });
         expect(n.got).toEqual(["Couldn't save your output style."]);
         n.off();
@@ -209,7 +212,7 @@ describe('PreferencesPopup failed saves', () => {
       const box = await screen.findByRole('textbox', { name: 'System prompt' });
       fireEvent.change(box, { target: { value: 'be brief' } });
       fireEvent.blur(box);
-      view.rerender(<PreferencesPopup open={false} onClose={() => {}} onOpenAdvanced={() => {}} />);
+      view.rerender(closed);
       await vi.waitFor(() => expect(ok).toHaveBeenCalledTimes(1));
       // settle: a success toasts nothing
       await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
@@ -236,8 +239,8 @@ describe('PreferencesPopup failed saves', () => {
         await act(async () => { await vi.advanceTimersByTimeAsync(10); });
         fireEvent.change(screen.getByRole('textbox', { name: 'System prompt' }), { target: { value: 'x' } });
         fireEvent.blur(screen.getByRole('textbox', { name: 'System prompt' }));        // a write that will never answer
-        view.rerender(<PreferencesPopup open={false} onClose={() => {}} onOpenAdvanced={() => {}} />);
-        view.rerender(<PreferencesPopup open onClose={() => {}} onOpenAdvanced={() => {}} />);
+        view.rerender(closed);
+        view.rerender(reopened);
         get.mockClear();
         await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
         expect(get).not.toHaveBeenCalled();                                              // still waiting, briefly
@@ -249,8 +252,6 @@ describe('PreferencesPopup failed saves', () => {
 
     // Third review: the toast follows the same newest-write-decides rule as the inline notice.
     const gates = () => { const list: Array<(v: unknown) => void> = []; const rejecters: Array<(e: unknown) => void> = []; const make = () => new Promise<unknown>((res, rej) => { list.push(res); rejecters.push(rej); }); return { list, make }; };
-    const closed = <PreferencesPopup open={false} onClose={() => {}} onOpenAdvanced={() => {}} />;
-    const reopened = <PreferencesPopup open onClose={() => {}} onOpenAdvanced={() => {}} />;
 
     it('an OLDER write that fails while a NEWER one reached the disk says nothing (no false alarm)', async () => {
       const n = notices();
@@ -315,8 +316,8 @@ describe('PreferencesPopup failed saves', () => {
       (window as any).claude = { settings: { get, set: vi.fn().mockResolvedValue(true) } };
       const view = open();                                                                              // first load: slow
       await act(async () => { await new Promise((r) => setTimeout(r, 10)); });                          // its reads have started
-      view.rerender(<PreferencesPopup open={false} onClose={() => {}} onOpenAdvanced={() => {}} />);
-      view.rerender(<PreferencesPopup open onClose={() => {}} onOpenAdvanced={() => {}} />);            // second load: fast
+      view.rerender(closed);
+      view.rerender(reopened);            // second load: fast
       const box = await screen.findByRole('textbox', { name: 'System prompt' }) as HTMLTextAreaElement;
       await waitFor(() => expect(box.value).toBe('NEW'));
       // settle: the slow earlier load lands after the later one and must change nothing
@@ -333,7 +334,7 @@ describe('PreferencesPopup failed saves', () => {
       window.dispatchEvent(new Event('pagehide'));
       expect(set).toHaveBeenCalledWith('outputStyle', 'kind');
       // closed: no listener left, so a later pagehide sends nothing more
-      view.rerender(<PreferencesPopup open={false} onClose={() => {}} onOpenAdvanced={() => {}} />);
+      view.rerender(closed);
       set.mockClear();
       window.dispatchEvent(new Event('pagehide'));
       expect(set).not.toHaveBeenCalled();

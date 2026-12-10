@@ -48,6 +48,25 @@ function makeRawHarness(): TransportHarness {
 
 describeTransportContract('GitTransport', makeHarness);
 
+// WHY file scope: three describes below drive the same device-local git dir.
+const gitIn = (space: SyncSpace, args: string[]) => execFileSync('git', args, {
+  cwd: space.root, encoding: 'utf8',
+  env: { ...process.env, GIT_DIR: path.join(space.root, '.youcoded', 'sync.git'), GIT_WORK_TREE: space.root },
+});
+// Bypasses the transport's own add/unstage — the shape a lost race leaves behind.
+const commitRaw = (space: SyncSpace, msg: string) => { gitIn(space, ['add', '-A']); gitIn(space, ['commit', '-qm', msg]); };
+const remoteBlobSizes = (bare: string) => execFileSync('sh', ['-c',
+  `git --git-dir="${bare}" rev-list --objects --no-object-names --all | git --git-dir="${bare}" cat-file --batch-check='%(objecttype) %(objectsize)' | awk '$1=="blob"{print $2}'`,
+], { encoding: 'utf8' }).split('\n').filter(Boolean).map(Number);
+// Largest blob GitHub holds. Throws on an empty remote so a broken probe
+// can never pass as "nothing too big" (Math.max() of nothing is -Infinity).
+const largestRemoteBlob = (bare: string) => {
+  const sizes = remoteBlobSizes(bare);
+  if (!sizes.length) throw new Error('remote has no blobs — probe is broken');
+  return Math.max(...sizes);
+};
+const bareOf = (space: SyncSpace) => gitIn(space, ['remote', 'get-url', 'origin']).trim();
+
 describe('GitTransport specifics', () => {
   // WHY: the phone's git has an empty template folder, so `git init` makes no info/ and sync died with ENOENT.
   it('init works when git creates no info/ folder (the phone)', async () => {
@@ -109,23 +128,6 @@ describe('GitTransport specifics', () => {
   // then carried a blob GitHub refuses (>100 MiB) and the device stopped
   // uploading for 9 days. Whatever let a file in, push must never send it.
   describe('an oversize file already committed locally never leaves the device', () => {
-    const gitIn = (space: SyncSpace, args: string[]) => execFileSync('git', args, {
-      cwd: space.root, encoding: 'utf8',
-      env: { ...process.env, GIT_DIR: path.join(space.root, '.youcoded', 'sync.git'), GIT_WORK_TREE: space.root },
-    });
-    // Bypasses the transport's own add/unstage — the shape a lost race leaves behind.
-    const commitRaw = (space: SyncSpace, msg: string) => { gitIn(space, ['add', '-A']); gitIn(space, ['commit', '-qm', msg]); };
-    const remoteBlobSizes = (bare: string) => execFileSync('sh', ['-c',
-      `git --git-dir="${bare}" rev-list --objects --no-object-names --all | git --git-dir="${bare}" cat-file --batch-check='%(objecttype) %(objectsize)' | awk '$1=="blob"{print $2}'`,
-    ], { encoding: 'utf8' }).split('\n').filter(Boolean).map(Number);
-    // Largest blob GitHub holds. Throws on an empty remote so a broken probe
-    // can never pass as "nothing too big" (Math.max() of nothing is -Infinity).
-    const largestRemoteBlob = (bare: string) => {
-      const sizes = remoteBlobSizes(bare);
-      if (!sizes.length) throw new Error('remote has no blobs — probe is broken');
-      return Math.max(...sizes);
-    };
-    const bareOf = (space: SyncSpace) => gitIn(space, ['remote', 'get-url', 'origin']).trim();
 
     it('drops the oversize version, still pushes the rest, keeps the file on disk and reports it', async () => {
       const h = await makeHarness();
@@ -232,19 +234,6 @@ describe('GitTransport specifics', () => {
   });
 
   describe('first push guard', () => {
-    const gitIn = (space: SyncSpace, args: string[]) => execFileSync('git', args, {
-      cwd: space.root, encoding: 'utf8',
-      env: { ...process.env, GIT_DIR: path.join(space.root, '.youcoded', 'sync.git'), GIT_WORK_TREE: space.root },
-    });
-    const commitRaw = (space: SyncSpace, msg: string) => { gitIn(space, ['add', '-A']); gitIn(space, ['commit', '-qm', msg]); };
-    const largestRemoteBlob = (bare: string) => {
-      const sizes = execFileSync('sh', ['-c',
-        `git --git-dir="${bare}" rev-list --objects --no-object-names --all | git --git-dir="${bare}" cat-file --batch-check='%(objecttype) %(objectsize)' | awk '$1=="blob"{print $2}'`,
-      ], { encoding: 'utf8' }).split('\n').filter(Boolean).map(Number);
-      if (!sizes.length) throw new Error('remote has no blobs — probe is broken');
-      return Math.max(...sizes);
-    };
-    const bareOf = (space: SyncSpace) => gitIn(space, ['remote', 'get-url', 'origin']).trim();
 
     it('an over-cap file that is the whole first commit is never pushed and throws nothing', async () => {
       const h = await makeHarness();
@@ -822,18 +811,14 @@ describe('GitTransport credentialed against real git', () => {
 // Sync-safety 2026-09-23: files the app must never upload (secrets), and local
 // files a pull must never silently replace. Real git; fake bytes only.
 describe('GitTransport never-sync files and unmanaged local files', () => {
-  const rawGit = (s: SyncSpace, args: string[]) => execFileSync('git', args, {
-    cwd: s.root, encoding: 'utf8',
-    env: { ...process.env, GIT_DIR: path.join(s.root, '.youcoded', 'sync.git'), GIT_WORK_TREE: s.root },
-  });
-  const remoteTree = (s: SyncSpace) => rawGit(s, ['ls-tree', '-r', '--name-only', 'origin/main']).split('\n').filter(Boolean);
-  const remoteShow = (s: SyncSpace, rel: string) => rawGit(s, ['show', `origin/main:${rel}`]);
+  const remoteTree = (s: SyncSpace) => gitIn(s, ['ls-tree', '-r', '--name-only', 'origin/main']).split('\n').filter(Boolean);
+  const remoteShow = (s: SyncSpace, rel: string) => gitIn(s, ['show', `origin/main:${rel}`]);
   // Models an OLDER app version (or a hand-made commit) publishing a secret.
   const forcePublish = (s: SyncSpace, rel: string, bytes: string) => {
     fs.writeFileSync(path.join(s.root, rel), bytes);
-    rawGit(s, ['add', '-f', '--', rel]);
-    rawGit(s, ['commit', '-q', '-m', 'old-version publish']);
-    rawGit(s, ['push', '-q', 'origin', 'main']);
+    gitIn(s, ['add', '-f', '--', rel]);
+    gitIn(s, ['commit', '-q', '-m', 'old-version publish']);
+    gitIn(s, ['push', '-q', 'origin', 'main']);
   };
   const read = (s: SyncSpace, rel: string) => fs.readFileSync(path.join(s.root, rel), 'utf8');
 
@@ -940,8 +925,8 @@ describe('GitTransport never-sync files and unmanaged local files', () => {
       forcePublish(a, '.env', 'REMOTE=1\n');
       // An older version on B committed its own value (never pushed).
       fs.writeFileSync(path.join(b.root, '.env'), 'B_ONLY=1\n');
-      rawGit(b, ['add', '-f', '--', '.env']);
-      rawGit(b, ['commit', '-q', '-m', 'old-version local commit']);
+      gitIn(b, ['add', '-f', '--', '.env']);
+      gitIn(b, ['commit', '-q', '-m', 'old-version local commit']);
       const r = await h.transport.pull(b);
       expect(r.conflictCopies).toEqual([]);
       expect(read(b, '.env')).toBe('B_ONLY=1\n'); // this device keeps its bytes

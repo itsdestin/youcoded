@@ -374,40 +374,78 @@ describe('ModelPicker recommended-models bands', () => {
   const OR = { id: 'or', type: 'openrouter', label: 'OpenRouter', ready: true };
   const GPT_PLAN = { id: 'chatgpt', type: 'chatgpt', label: 'ChatGPT Plan', ready: true };
 
-  it('bands plan models then recommendations below no favourites, in band order', async () => {
-    providers = [OR, GPT_PLAN];
-    catalog = [
-      { id: 'gpt-5.6-luna', providerId: 'chatgpt', label: 'GPT-5.6 Luna' },
-      { id: '~deepseek/deepseek-pro-latest', providerId: 'or', label: 'DeepSeek: DeepSeek Pro Latest' },
-      { id: 'openai/gpt-5', providerId: 'or', label: 'GPT-5' },
-    ];
-    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
+  const LUNA = { id: 'gpt-5.6-luna', providerId: 'chatgpt', label: 'GPT-5.6 Luna' };
+  const DEEPSEEK = { id: '~deepseek/deepseek-pro-latest', providerId: 'or', label: 'DeepSeek: DeepSeek Pro Latest' };
+  const GPT5 = { id: 'openai/gpt-5', providerId: 'or', label: 'GPT-5' };
+  const LUNA_ROW = 'GPT-5.6 Luna · ChatGPT Plan';
+  const DEEPSEEK_ROW = 'DeepSeek: DeepSeek Pro Latest · OpenRouter';
+
+  // Each row is one install: what providers and catalogue it has, what is starred/hidden, and the exact rows the picker shows in order.
+  // `absent` rows must not appear anywhere (they are the ordinary rows a band replaced or refused).
+  it.each<{
+    label: string; providers: any[]; catalog: any[]; favorites?: string[]; hidden?: boolean; includeClaude?: boolean;
+    rows: string[]; absent?: string[];
+  }>([
+    { label: 'bands plan models then recommendations below no favourites, in band order',
+      providers: [OR, GPT_PLAN], catalog: [LUNA, DEEPSEEK, GPT5], includeClaude: false,
+      // The ordinary catalogue row ("GPT-5") is absent: the bands are a closed set, never a second scrollable catalogue.
+      rows: [LUNA_ROW, DEEPSEEK_ROW] },
+    { label: 'keeps a starred ordinary model above every band',
+      providers: [OR, GPT_PLAN], catalog: [LUNA, DEEPSEEK, GPT5], favorites: ['or:openai/gpt-5'], includeClaude: false,
+      rows: ['GPT-5 · OpenRouter', LUNA_ROW, DEEPSEEK_ROW] },
+    { label: 'orders the whole ladder when Claude Code is included: aliases, plan, recommendations',
+      providers: [OR, GPT_PLAN], catalog: [LUNA, DEEPSEEK],
+      rows: ['Haiku · Claude Code', 'Sonnet · Claude Code', 'Opus · Claude Code', 'Fable · Claude Code', LUNA_ROW, DEEPSEEK_ROW] },
+    // Luna and Terra stand down (the plan lists them); Sol has no plan row, so its OpenRouter endpoint stays; DeepSeek is not plan-shaped and stays.
+    { label: 'the plan replaces only the gpt recommendations, family by family',
+      providers: [GPT_PLAN, OR], includeClaude: false,
+      catalog: [
+        { id: 'gpt-5.6-luna', providerId: 'chatgpt', label: 'GPT-5.6 Luna' },
+        { id: 'gpt-5.6-terra', providerId: 'chatgpt', label: 'GPT-5.6 Terra' },
+        { id: '~openai/gpt-luna-latest', providerId: 'or', label: 'OpenAI: GPT Luna Latest' },
+        { id: '~openai/gpt-terra-latest', providerId: 'or', label: 'OpenAI: GPT Terra Latest' },
+        { id: '~openai/gpt-sol-latest', providerId: 'or', label: 'OpenAI: GPT Sol Latest' },
+        DEEPSEEK,
+      ],
+      rows: [LUNA_ROW, 'GPT-5.6 Terra · ChatGPT Plan', 'OpenAI: GPT Sol Latest · OpenRouter', DEEPSEEK_ROW],
+      absent: ['OpenAI: GPT Luna Latest · OpenRouter', 'OpenAI: GPT Terra Latest · OpenRouter'] },
+    // WHY: new plan versions are live catalog data; substring lookalikes must not crowd the default band or suppress a different family's fallback.
+    { label: 'a new plan generation replaces only its matching OpenRouter family',
+      providers: [GPT_PLAN, OR], includeClaude: false,
+      catalog: [
+        { id: 'gpt-6-luna', providerId: 'chatgpt', label: 'GPT-6 Luna' },
+        { id: 'gpt-6-sol', providerId: 'chatgpt', label: 'GPT-6 Sol' },
+        { id: 'gpt-console', providerId: 'chatgpt', label: 'GPT Console' },
+        { id: '~openai/gpt-luna-latest', providerId: 'or', label: 'GPT Luna Latest' },
+        { id: '~openai/gpt-sol-latest', providerId: 'or', label: 'GPT Sol Latest' },
+        { id: '~openai/gpt-terra-latest', providerId: 'or', label: 'GPT Terra Latest' },
+      ],
+      rows: ['GPT-6 Luna · ChatGPT Plan', 'GPT-6 Sol · ChatGPT Plan', 'GPT Terra Latest · OpenRouter'] },
+    { label: 'a plan family with no OpenRouter recommendation still appears in the plan band',
+      providers: [GPT_PLAN, OR], includeClaude: false,
+      catalog: [{ id: 'gpt-5.6-astra', providerId: 'chatgpt', label: 'GPT-5.6 Astra' }, DEEPSEEK],
+      rows: ['GPT-5.6 Astra · ChatGPT Plan', DEEPSEEK_ROW] },
+    // Claude Code is not even signed in here (status never asked), and the claude row is not curated, so no state of CC would band it.
+    // The status landing later cannot re-band it either: replacement removes, never adds.
+    { label: 'does not band OpenRouter claude rows either way — the curated list, not the family, decides',
+      providers: [OR], includeClaude: false,
+      catalog: [{ id: '~anthropic/claude-sonnet-latest', providerId: 'or', label: 'Anthropic: Claude Sonnet Latest' }, DEEPSEEK],
+      rows: [DEEPSEEK_ROW], absent: ['Anthropic: Claude Sonnet Latest · OpenRouter'] },
+    { label: 'a provider this install does not have contributes no recommended rows',
+      providers: [GPT_PLAN], catalog: [LUNA, DEEPSEEK], includeClaude: false, rows: [LUNA_ROW] },
+    { label: 'the setting hides the bands but not favourites',
+      providers: [OR, GPT_PLAN], catalog: [LUNA, DEEPSEEK, GPT5], favorites: ['or:openai/gpt-5'], hidden: true, includeClaude: false,
+      rows: ['GPT-5 · OpenRouter'] },
+  ])('$label', async ({ providers: p, catalog: c, favorites, hidden, includeClaude, rows, absent = [] }) => {
+    providers = p;
+    catalog = c;
+    if (favorites) localStorage.setItem('youcoded-model-favorites', JSON.stringify(favorites));
+    if (hidden) localStorage.setItem('youcoded-recommended-models-hidden', '1');
+    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={includeClaude} />);
     fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
 
-    // The ordinary catalogue row ("GPT-5") is absent — the bands are a closed
-    // set, never a second scrollable catalogue.
-    await waitFor(() => expect(rowLabels()).toEqual([
-      'GPT-5.6 Luna · ChatGPT Plan',
-      'DeepSeek: DeepSeek Pro Latest · OpenRouter',
-    ]));
-  });
-
-  it('keeps a starred ordinary model above every band', async () => {
-    providers = [OR, GPT_PLAN];
-    catalog = [
-      { id: 'gpt-5.6-luna', providerId: 'chatgpt', label: 'GPT-5.6 Luna' },
-      { id: '~deepseek/deepseek-pro-latest', providerId: 'or', label: 'DeepSeek: DeepSeek Pro Latest' },
-      { id: 'openai/gpt-5', providerId: 'or', label: 'GPT-5' },
-    ];
-    localStorage.setItem('youcoded-model-favorites', JSON.stringify(['or:openai/gpt-5']));
-    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
-
-    await waitFor(() => expect(rowLabels()).toEqual([
-      'GPT-5 · OpenRouter',
-      'GPT-5.6 Luna · ChatGPT Plan',
-      'DeepSeek: DeepSeek Pro Latest · OpenRouter',
-    ]));
+    await waitFor(() => expect(rowLabels()).toEqual(rows));
+    for (const text of absent) expect(screen.queryByText(text)).toBeNull();
   });
 
   it('lifts a starred banded row into the favourites group, above the other bands', async () => {
@@ -429,134 +467,6 @@ describe('ModelPicker recommended-models bands', () => {
     ]));
     const star = screen.getByRole('button', { name: 'Unfavourite DeepSeek: DeepSeek Pro Latest' });
     expect(star.getAttribute('aria-pressed')).toBe('true');
-  });
-
-  it('orders the whole ladder when Claude Code is included: aliases, plan, recommendations', async () => {
-    providers = [OR, GPT_PLAN];
-    catalog = [
-      { id: 'gpt-5.6-luna', providerId: 'chatgpt', label: 'GPT-5.6 Luna' },
-      { id: '~deepseek/deepseek-pro-latest', providerId: 'or', label: 'DeepSeek: DeepSeek Pro Latest' },
-    ];
-    render(<ModelPicker value={null} onSelect={() => {}} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
-
-    await waitFor(() => expect(rowLabels()).toEqual([
-      'Haiku · Claude Code',
-      'Sonnet · Claude Code',
-      'Opus · Claude Code',
-      'Fable · Claude Code',
-      'GPT-5.6 Luna · ChatGPT Plan',
-      'DeepSeek: DeepSeek Pro Latest · OpenRouter',
-    ]));
-  });
-
-  it('the plan replaces only the gpt recommendations, family by family', async () => {
-    providers = [GPT_PLAN, OR];
-    catalog = [
-      { id: 'gpt-5.6-luna', providerId: 'chatgpt', label: 'GPT-5.6 Luna' },
-      { id: 'gpt-5.6-terra', providerId: 'chatgpt', label: 'GPT-5.6 Terra' },
-      { id: '~openai/gpt-luna-latest', providerId: 'or', label: 'OpenAI: GPT Luna Latest' },
-      { id: '~openai/gpt-terra-latest', providerId: 'or', label: 'OpenAI: GPT Terra Latest' },
-      { id: '~openai/gpt-sol-latest', providerId: 'or', label: 'OpenAI: GPT Sol Latest' },
-      { id: '~deepseek/deepseek-pro-latest', providerId: 'or', label: 'DeepSeek: DeepSeek Pro Latest' },
-    ];
-    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
-
-    // Luna and Terra stand down (the plan lists them); Sol has no plan row, so
-    // its OpenRouter endpoint stays; DeepSeek is not plan-shaped and stays.
-    await waitFor(() => expect(rowLabels()).toEqual([
-      'GPT-5.6 Luna · ChatGPT Plan',
-      'GPT-5.6 Terra · ChatGPT Plan',
-      'OpenAI: GPT Sol Latest · OpenRouter',
-      'DeepSeek: DeepSeek Pro Latest · OpenRouter',
-    ]));
-    expect(screen.queryByText('OpenAI: GPT Luna Latest · OpenRouter')).toBeNull();
-    expect(screen.queryByText('OpenAI: GPT Terra Latest · OpenRouter')).toBeNull();
-  });
-
-  it('a new plan generation replaces only its matching OpenRouter family', async () => {
-    providers = [GPT_PLAN, OR];
-    catalog = [
-      { id: 'gpt-6-luna', providerId: 'chatgpt', label: 'GPT-6 Luna' },
-      { id: 'gpt-6-sol', providerId: 'chatgpt', label: 'GPT-6 Sol' },
-      { id: 'gpt-console', providerId: 'chatgpt', label: 'GPT Console' },
-      { id: '~openai/gpt-luna-latest', providerId: 'or', label: 'GPT Luna Latest' },
-      { id: '~openai/gpt-sol-latest', providerId: 'or', label: 'GPT Sol Latest' },
-      { id: '~openai/gpt-terra-latest', providerId: 'or', label: 'GPT Terra Latest' },
-    ];
-    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
-
-    // WHY: new plan versions are live catalog data; substring lookalikes must
-    // not crowd the default band or suppress a different family's fallback.
-    await waitFor(() => expect(rowLabels()).toEqual([
-      'GPT-6 Luna · ChatGPT Plan',
-      'GPT-6 Sol · ChatGPT Plan',
-      'GPT Terra Latest · OpenRouter',
-    ]));
-  });
-
-  it('a plan family with no OpenRouter recommendation still appears in the plan band', async () => {
-    providers = [GPT_PLAN, OR];
-    catalog = [
-      { id: 'gpt-5.6-astra', providerId: 'chatgpt', label: 'GPT-5.6 Astra' },
-      { id: '~deepseek/deepseek-pro-latest', providerId: 'or', label: 'DeepSeek: DeepSeek Pro Latest' },
-    ];
-    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
-
-    await waitFor(() => expect(rowLabels()).toEqual([
-      'GPT-5.6 Astra · ChatGPT Plan',
-      'DeepSeek: DeepSeek Pro Latest · OpenRouter',
-    ]));
-  });
-
-  it('does not band OpenRouter claude rows either way — the curated list, not the family, decides', async () => {
-    providers = [OR];
-    catalog = [
-      { id: '~anthropic/claude-sonnet-latest', providerId: 'or', label: 'Anthropic: Claude Sonnet Latest' },
-      { id: '~deepseek/deepseek-pro-latest', providerId: 'or', label: 'DeepSeek: DeepSeek Pro Latest' },
-    ];
-    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
-
-    // Claude Code is not even signed in here (status never asked) — and the
-    // claude row is not curated, so no state of CC would band it. The status
-    // landing later cannot re-band it either: replacement removes, never adds.
-    await waitFor(() => expect(rowLabels()).toEqual([
-      'DeepSeek: DeepSeek Pro Latest · OpenRouter',
-    ]));
-    expect(screen.queryByText('Anthropic: Claude Sonnet Latest · OpenRouter')).toBeNull();
-  });
-
-  it('a provider this install does not have contributes no recommended rows', async () => {
-    providers = [GPT_PLAN];
-    catalog = [
-      { id: 'gpt-5.6-luna', providerId: 'chatgpt', label: 'GPT-5.6 Luna' },
-      { id: '~deepseek/deepseek-pro-latest', providerId: 'or', label: 'DeepSeek: DeepSeek Pro Latest' },
-    ];
-    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
-
-    await waitFor(() => expect(rowLabels()).toEqual([
-      'GPT-5.6 Luna · ChatGPT Plan',
-    ]));
-  });
-
-  it('the setting hides the bands but not favourites', async () => {
-    providers = [OR, GPT_PLAN];
-    catalog = [
-      { id: 'gpt-5.6-luna', providerId: 'chatgpt', label: 'GPT-5.6 Luna' },
-      { id: '~deepseek/deepseek-pro-latest', providerId: 'or', label: 'DeepSeek: DeepSeek Pro Latest' },
-      { id: 'openai/gpt-5', providerId: 'or', label: 'GPT-5' },
-    ];
-    localStorage.setItem('youcoded-model-favorites', JSON.stringify(['or:openai/gpt-5']));
-    localStorage.setItem('youcoded-recommended-models-hidden', '1');
-    render(<ModelPicker value={null} onSelect={() => {}} includeClaude={false} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Model' }));
-
-    await waitFor(() => expect(rowLabels()).toEqual(['GPT-5 · OpenRouter']));
   });
 
   it('reads the recommendation setting again when an already-mounted picker opens', async () => {

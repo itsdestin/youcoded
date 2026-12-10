@@ -41,6 +41,12 @@ async function sessionFor(src: string, rel = 'docs/file.docx'): Promise<OfficeSe
   return sessions.open(file, 1);
 }
 
+// The session over MEMO plus a command runner for it; `extra` overrides runner options (e.g. a fake converter).
+async function openMemo(extra: Partial<Parameters<typeof createOfficeCommands>[0]> = {}) {
+  const s = await sessionFor(MEMO);
+  return { s, run: createOfficeCommands({ root: ROOT, sessions, ...extra }) };
+}
+
 async function textOf(file: string): Promise<string> {
   const out = path.join(dir, `read-${Math.random().toString(36).slice(2)}.txt`);
   // convert() never creates its temp base (quit removes it), so the reader makes its own.
@@ -76,8 +82,7 @@ describe('office commands without the translator', () => {
 
   // WHY: the editor's log text can contain the person's document words, and desktop.log goes into bug reports.
   it('js_log never writes the editor text to the app log, only safe facts', async () => {
-    const s = await sessionFor(MEMO);
-    const run = createOfficeCommands({ root: ROOT, sessions });
+    const { s, run } = await openMemo();
     const secret = 'Maria Salary 85,000 confidential';
     await run(s.token, 'js_log', { msg: `TypeError: failed to read ${secret}\n at f (office://abc/web/sdk-all.js:12:34)` });
     const written = JSON.stringify(vi.mocked(log).mock.calls);
@@ -90,8 +95,7 @@ describe('office commands without the translator', () => {
 
   // WHY: a document word shaped like a script position must not be logged; only the editor's own scripts are.
   it('js_log drops a document word shaped like a script position', async () => {
-    const s = await sessionFor(MEMO);
-    const run = createOfficeCommands({ root: ROOT, sessions });
+    const { s, run } = await openMemo();
     await run(s.token, 'js_log', { msg: 'Error: Maria-Salary-85000.js:1:2 and (office://abc/web/sdk-all.js:5:6)' });
     const written = JSON.stringify(vi.mocked(log).mock.calls);
     expect(written).not.toContain('Maria');
@@ -101,8 +105,7 @@ describe('office commands without the translator', () => {
 
   // WHY: only the first 4000 characters are scanned, but the real length is still reported.
   it('js_log scans a very large message only in part and still reports its length', async () => {
-    const s = await sessionFor(MEMO);
-    const run = createOfficeCommands({ root: ROOT, sessions });
+    const { s, run } = await openMemo();
     const msg = `Error ${'x'.repeat(5000)} TypeError at sdk-all.js:1:2` + 'y'.repeat(1_000_000);
     vi.mocked(log).mockClear();
     await run(s.token, 'js_log', { msg });
@@ -113,22 +116,19 @@ describe('office commands without the translator', () => {
   });
 
   it('refuses an unknown command and an unknown token', async () => {
-    const s = await sessionFor(MEMO);
-    const run = createOfficeCommands({ root: ROOT, sessions });
+    const { s, run } = await openMemo();
     await expect(run(s.token, 'rm_rf', {})).rejects.toThrow('refused');
     await expect(run('0'.repeat(32), 'get_system_fonts', {})).rejects.toThrow('refused');
   });
 
   it('answers the font and recent-files questions with empty values', async () => {
-    const s = await sessionFor(MEMO);
-    const run = createOfficeCommands({ root: ROOT, sessions });
+    const { s, run } = await openMemo();
     expect(await run(s.token, 'get_system_fonts', {})).toBe('');
     expect(await run(s.token, 'recent_files_state', {})).toEqual({ enabled: false, files: [] });
   });
 
   it('acknowledges the document-modified flag without keeping it (the renderer tracks changes)', async () => {
-    const s = await sessionFor(MEMO);
-    const run = createOfficeCommands({ root: ROOT, sessions });
+    const { s, run } = await openMemo();
     await expect(run(s.token, 'set_document_modified', { modified: true })).resolves.toBeNull();
     await expect(run(s.token, 'set_document_modified', { modified: false })).resolves.toBeNull();
   });
@@ -236,8 +236,7 @@ describe.skipIf(!HAS_ADDON)('office commands with the bundled x2t', () => {
   }, X2T_WARMUP_BUDGET_MS);
 
   it("opens the session's own file, ignoring any path the editor names", async () => {
-    const s = await sessionFor(MEMO);
-    const run = createOfficeCommands({ root: ROOT, sessions });
+    const { s, run } = await openMemo();
     const b64 = await run(s.token, 'open_file', { path: '/etc/passwd' });
     expect(typeof b64).toBe('string');
     const onDisk = await readFile(path.join(s.temp, 'Editor.bin'));
@@ -469,8 +468,7 @@ describe('office saves keep the file safe', () => {
   });
 
   it('removes a leftover partial editor file when writing it fails', async () => {
-    const s = await sessionFor(MEMO);
-    const run = createOfficeCommands({ root: ROOT, sessions });
+    const { s, run } = await openMemo();
     // A directory where the final Editor.bin should go makes the rename fail after the write.
     await mkdir(path.join(s.temp, 'Editor.bin', 'blocker'), { recursive: true });
     await expect(writeBin(run, s.token)).rejects.toThrow();
@@ -606,8 +604,7 @@ describe('office save errors, round two', () => {
   });
 
   it('says the disk is full when storing the edited document hits ENOSPC', async () => {
-    const s = await sessionFor(MEMO);
-    const run = createOfficeCommands({ root: ROOT, sessions });
+    const { s, run } = await openMemo();
     vi.spyOn(fsNode, 'writeFile').mockRejectedValueOnce(Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }));
     const err = await writeBin(run, s.token).catch((e: Error) => e);
     expect(err).toBeInstanceOf(Error);
@@ -834,8 +831,7 @@ describe.skipIf(!HAS_ADDON)('saving a copy when the file itself cannot be saved'
 
   /** The edited document (NOTICE's content) handed to a session of a read-only MEMO. */
   async function failedSaveOfReadOnly() {
-    const s = await sessionFor(MEMO);
-    const run = createOfficeCommands({ root: ROOT, sessions });
+    const { s, run } = await openMemo();
     await run(s.token, 'open_file', {});
     const bDir = path.join(dir, 'b');
     await mkdir(bDir, { recursive: true });
@@ -915,8 +911,7 @@ describe.skipIf(!HAS_ADDON)('saving a copy when the file itself cannot be saved'
   });
 
   it('is not offered before the editor has handed over any edited copy', async () => {
-    const s = await sessionFor(MEMO);
-    const run = createOfficeCommands({ root: ROOT, sessions });
+    const { s, run } = await openMemo();
     await run(s.token, 'open_file', {});
     expect(run.canCopy(s.token)).toBe(false);
   });
@@ -1088,8 +1083,7 @@ describe('hidden leftover save folders', () => {
   });
 
   it('removes one beside an export target when exporting there again', async () => {
-    const s = await sessionFor(MEMO);
-    const run = createOfficeCommands({ root: ROOT, sessions, convert: fakeDoc });
+    const { s, run } = await openMemo({ convert: fakeDoc });
     await writeBin(run, s.token);
     const target = path.join(dir, 'out', 'memo 2.docx');
     await mkdir(path.dirname(target), { recursive: true });
@@ -1211,8 +1205,7 @@ describe.skipIf(!HAS_ADDON)('the PDF made for printing, with the bundled x2t', (
 
 describe('saving when the file or its folder changed under the document', () => {
   it('refuses to save a file deleted after it opened, and never brings it back', async () => {
-    const s = await sessionFor(MEMO);
-    const run = createOfficeCommands({ root: ROOT, sessions, convert: fakeDoc });
+    const { s, run } = await openMemo({ convert: fakeDoc });
     await run(s.token, 'open_file', {}).catch(() => {}); // stamps the file as it was opened
     await writeBin(run, s.token);
     await rm(s.path);
@@ -1221,8 +1214,7 @@ describe('saving when the file or its folder changed under the document', () => 
   });
 
   it('refuses to recreate a file renamed after it opened, leaving the renamed file alone', async () => {
-    const s = await sessionFor(MEMO);
-    const run = createOfficeCommands({ root: ROOT, sessions, convert: fakeDoc });
+    const { s, run } = await openMemo({ convert: fakeDoc });
     await run(s.token, 'open_file', {}).catch(() => {});
     await writeBin(run, s.token);
     const renamed = path.join(path.dirname(s.path), 'renamed.docx');

@@ -104,16 +104,11 @@ describe('background task Stop', () => {
     await vi.waitFor(() => expect(t.got).toHaveLength(1));
     await vi.waitFor(() => expect(screen.getByText('Stop')).toBeInTheDocument());
   });
-  it('a host refusal (already finished) is silent and returns the button', async () => {
-    const killShell = vi.fn(async () => ({ ok: false, reason: 'not-running' }));
-    open(killShell);
-    await vi.waitFor(() => expect(killShell).toHaveBeenCalled());
-    await vi.waitFor(() => expect(screen.getByText('Stop')).toBeInTheDocument());
-    await settle();
-    expect(t.got).toEqual([]);
-  });
-  it('an "unsupported here" rejection is silent', async () => {
-    const killShell = vi.fn(async () => { throw unsupported; });
+  it.each([
+    ['a host refusal (already finished)', async () => ({ ok: false, reason: 'not-running' })],
+    ['an "unsupported here" rejection', async () => { throw unsupported; }],
+  ])('%s is silent and returns the button', async (_label, impl) => {
+    const killShell = vi.fn(impl);
     open(killShell);
     await vi.waitFor(() => expect(killShell).toHaveBeenCalled());
     await vi.waitFor(() => expect(screen.getByText('Stop')).toBeInTheDocument());

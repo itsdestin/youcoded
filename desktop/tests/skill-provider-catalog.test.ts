@@ -148,6 +148,16 @@ describe('fetchIndex — catalog first, index.json fallback', () => {
 });
 
 
+/** A provider serving `rows` from a mocked Worker, whose config store lives entirely in memory. */
+function makeInstallProvider(rows: any[]) {
+  fetchMock.mockResolvedValue(new Response(JSON.stringify({ generated_at: 1, entries: rows }), { status: 200 }));
+  const config: any = { version: 2, favorites: [], chips: [], overrides: {}, privateSkills: [], packages: {} };
+  const p = makeProvider();
+  vi.spyOn(p.configStore, 'load').mockImplementation(() => config);
+  vi.spyOn(p.configStore as any, 'save').mockImplementation(() => {});
+  return p;
+}
+
 describe('install — the catalog commit is passed down and recorded', () => {
   const FULL_SHA = 'e91a6c0ffffffffffffffffffffffffffffffff';
 
@@ -158,16 +168,6 @@ describe('install — the catalog commit is passed down and recorded', () => {
     globalThis.fetch = fetchMock as unknown as typeof fetch;
   });
   afterEach(() => vi.restoreAllMocks());
-
-  /** A provider whose config store lives entirely in memory. */
-  function makeInstallProvider(rows: any[]) {
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ generated_at: 1, entries: rows }), { status: 200 }));
-    const config: any = { version: 2, favorites: [], chips: [], overrides: {}, privateSkills: [], packages: {} };
-    const p = makeProvider();
-    vi.spyOn(p.configStore, 'load').mockImplementation(() => config);
-    vi.spyOn(p.configStore as any, 'save').mockImplementation(() => {});
-    return p;
-  }
 
   it('passes catalog.sourceCommit to the installer and stores the sha it landed on', async () => {
     inst.installPlugin.mockResolvedValue({ status: 'installed', commit: FULL_SHA });
@@ -202,19 +202,10 @@ describe('install — a member row installs its bundle', () => {
   });
   afterEach(() => vi.restoreAllMocks());
 
-  function providerWith(rows: any[]) {
-    fetchMock.mockResolvedValue(new Response(JSON.stringify({ generated_at: 1, entries: rows }), { status: 200 }));
-    const config: any = { version: 2, favorites: [], chips: [], overrides: {}, privateSkills: [], packages: {} };
-    const p = makeProvider();
-    vi.spyOn(p.configStore, 'load').mockImplementation(() => config);
-    vi.spyOn(p.configStore as any, 'save').mockImplementation(() => {});
-    return p;
-  }
-
   it('resolves catalog.partOf and installs the bundle id', async () => {
     const member = { ...CATALOG_ROW, id: 'superpowers/brainstorming', displayName: 'Brainstorming',
       catalog: meta({ partOf: { id: 'superpowers', displayName: 'Superpowers' } }) };
-    const p = providerWith([CATALOG_ROW, member]);
+    const p = makeInstallProvider([CATALOG_ROW, member]);
     const spy = vi.spyOn(p, 'install');
     await p.install('superpowers/brainstorming').catch(() => undefined);
     // Second call is the recursion onto the bundle.
@@ -224,7 +215,7 @@ describe('install — a member row installs its bundle', () => {
 
   it('does not recurse forever on a catalog that points a row at itself', async () => {
     const loop = { ...CATALOG_ROW, id: 'loopy', catalog: meta({ partOf: { id: 'loopy', displayName: 'Loopy' } }) };
-    const p = providerWith([loop]);
+    const p = makeInstallProvider([loop]);
     const spy = vi.spyOn(p, 'install');
     await p.install('loopy').catch(() => undefined);
     expect(spy).toHaveBeenCalledTimes(1);
@@ -233,7 +224,7 @@ describe('install — a member row installs its bundle', () => {
   it('refuses a two-row loop instead of bouncing between them', async () => {
     const a = { ...CATALOG_ROW, id: 'a', catalog: meta({ partOf: { id: 'b', displayName: 'B' } }) };
     const b = { ...CATALOG_ROW, id: 'b', catalog: meta({ partOf: { id: 'a', displayName: 'A' } }) };
-    const p = providerWith([a, b]);
+    const p = makeInstallProvider([a, b]);
     const spy = vi.spyOn(p, 'install');
     const r = await p.install('a');
     expect(spy).toHaveBeenCalledTimes(1);

@@ -149,223 +149,124 @@ describe('doc-comments write-golden staleness self-check — docx', () => {
 });
 
 describe('doc-comments write-golden staleness self-check — xlsx', () => {
-  it("add-docling: desktop's CURRENT writer still reproduces the committed golden", async () => {
-    const recipe = JSON.parse(await readFile(join(GOLDEN_DIR, 'add-docling.json'), 'utf8'));
-    const step = recipe.steps[0];
-    const originalBytes = await readFile(join(THREADED_REF_DIR, recipe.fixture));
-    const target = await scratchCopyOf(originalBytes, recipe.fixture);
+  // WHY shared: every xlsx case re-reads the committed golden and the fresh output the same way.
+  async function readGoldenAndFresh(goldenName: string, recipePath: string, target: string) {
+    const goldenRead = await readXlsxComments(await readFile(join(GOLDEN_DIR, `${goldenName}.xlsx`)), recipePath);
+    const freshRead = await readXlsxComments(await readFile(target), recipePath);
+    expect(goldenRead.ok).toBe(true);
+    expect(freshRead.ok).toBe(true);
+    if (!goldenRead.ok || !freshRead.ok) throw new Error('golden or fresh xlsx did not parse');
+    return { golden: goldenRead.comments, fresh: freshRead.comments };
+  }
+  async function loadRecipe(name: string, fixturesDir = THREADED_REF_DIR) {
+    const recipe = JSON.parse(await readFile(join(GOLDEN_DIR, `${name}.json`), 'utf8'));
+    const target = await scratchCopyOf(await readFile(join(fixturesDir, recipe.fixture)), recipe.fixture);
+    return { recipe, target };
+  }
+  const byId = (list: PersistedComment[]) => [...list].sort((a, b) => a.id.localeCompare(b.id));
+  function assertAllSame(golden: PersistedComment[], fresh: PersistedComment[], label: string, countMsg: string) {
+    const g = byId(golden);
+    const f = byId(fresh);
+    expect(f.length, countMsg).toBe(g.length);
+    for (let i = 0; i < g.length; i++) assertSameContent(g[i], f[i], `${label} comments[${i}]`);
+  }
+  function assertRestSame(golden: PersistedComment[], fresh: PersistedComment[], goldenId: string, freshId: string, label: string, countMsg?: string) {
+    const g = byId(golden.filter((c) => c.id !== goldenId));
+    const f = byId(fresh.filter((c) => c.id !== freshId));
+    expect(f.length, countMsg).toBe(g.length);
+    for (let i = 0; i < g.length; i++) assertSameContent(g[i], f[i], `${label} unrelated[${i}]`);
+  }
 
+  it("add-docling: desktop's CURRENT writer still reproduces the committed golden", async () => {
+    const { recipe, target } = await loadRecipe('add-docling');
+    const step = recipe.steps[0];
     const result = await addXlsxComment({ absolutePath: target, path: recipe.path, selector: cellSelector(step.args.cell), text: step.args.text, author: step.args.author });
     expect(result.ok, `fresh write failed: ${JSON.stringify(result)}`).toBe(true);
 
-    const goldenRead = await readXlsxComments(await readFile(join(GOLDEN_DIR, 'add-docling.xlsx')), recipe.path);
-    const freshRead = await readXlsxComments(await readFile(target), recipe.path);
-    expect(goldenRead.ok).toBe(true);
-    expect(freshRead.ok).toBe(true);
-    if (!goldenRead.ok || !freshRead.ok) return;
-
-    const goldenNew = goldenRead.comments.find((c) => c.selector.kind === 'cell' && c.selector.selector.cell === step.args.cell)!;
-    const freshNew = freshRead.comments.find((c) => c.selector.kind === 'cell' && c.selector.selector.cell === step.args.cell)!;
+    const { golden, fresh } = await readGoldenAndFresh('add-docling', recipe.path, target);
+    const isNew = (c: PersistedComment) => c.selector.kind === 'cell' && c.selector.selector.cell === step.args.cell;
+    const goldenNew = golden.find(isNew)!;
+    const freshNew = fresh.find(isNew)!;
     expect(goldenNew, 'committed golden missing the new thread').toBeDefined();
     expect(freshNew, 'fresh output missing the new thread').toBeDefined();
     assertSameContent(goldenNew, freshNew, 'add-docling new thread', true);
-
     // Every OTHER thread in this real (small, 2-thread) fixture is untouched.
-    const goldenRest = goldenRead.comments.filter((c) => c.id !== goldenNew.id).sort((a, b) => a.id.localeCompare(b.id));
-    const freshRest = freshRead.comments.filter((c) => c.id !== freshNew.id).sort((a, b) => a.id.localeCompare(b.id));
-    expect(freshRest.length).toBe(goldenRest.length);
-    for (let i = 0; i < goldenRest.length; i++) assertSameContent(goldenRest[i], freshRest[i], `add-docling unrelated[${i}]`);
+    assertRestSame(golden, fresh, goldenNew.id, freshNew.id, 'add-docling');
   });
 
   it("move-docling: desktop's CURRENT writer still reproduces the committed golden", async () => {
-    const recipe = JSON.parse(await readFile(join(GOLDEN_DIR, 'move-docling.json'), 'utf8'));
+    const { recipe, target } = await loadRecipe('move-docling');
     const step = recipe.steps[0];
-    const originalBytes = await readFile(join(THREADED_REF_DIR, recipe.fixture));
-    const target = await scratchCopyOf(originalBytes, recipe.fixture);
-
     const result = await moveXlsxComment({ absolutePath: target, path: recipe.path, id: step.args.id, newSelector: cellSelector(step.args.newCell) });
     expect(result.ok, `fresh write failed: ${JSON.stringify(result)}`).toBe(true);
 
-    const goldenRead = await readXlsxComments(await readFile(join(GOLDEN_DIR, 'move-docling.xlsx')), recipe.path);
-    const freshRead = await readXlsxComments(await readFile(target), recipe.path);
-    expect(goldenRead.ok).toBe(true);
-    expect(freshRead.ok).toBe(true);
-    if (!goldenRead.ok || !freshRead.ok) return;
-
-    const goldenMoved = goldenRead.comments.find((c) => c.selector.kind === 'cell' && c.selector.selector.cell === step.args.newCell)!;
-    const freshMoved = freshRead.comments.find((c) => c.selector.kind === 'cell' && c.selector.selector.cell === step.args.newCell)!;
+    const { golden, fresh } = await readGoldenAndFresh('move-docling', recipe.path, target);
+    const isMoved = (c: PersistedComment) => c.selector.kind === 'cell' && c.selector.selector.cell === step.args.newCell;
+    const goldenMoved = golden.find(isMoved)!;
+    const freshMoved = fresh.find(isMoved)!;
     // A move never mints a fresh GUID (§4.2/§4.3), so the id IS deterministic
     // here — compared for real equality, unlike a brand-new `add`ed thread.
     assertSameContent(goldenMoved, freshMoved, 'move-docling moved thread', false);
-
-    const goldenRest = goldenRead.comments.filter((c) => c.id !== goldenMoved.id).sort((a, b) => a.id.localeCompare(b.id));
-    const freshRest = freshRead.comments.filter((c) => c.id !== freshMoved.id).sort((a, b) => a.id.localeCompare(b.id));
-    expect(freshRest.length).toBe(goldenRest.length);
-    for (let i = 0; i < goldenRest.length; i++) assertSameContent(goldenRest[i], freshRest[i], `move-docling unrelated[${i}]`);
+    assertRestSame(golden, fresh, goldenMoved.id, freshMoved.id, 'move-docling');
   });
 
-  it("resolve-b19-sibling: desktop's CURRENT writer still reproduces the committed golden", async () => {
-    const recipe = JSON.parse(await readFile(join(GOLDEN_DIR, 'resolve-b19-sibling.json'), 'utf8'));
-    const step = recipe.steps[0];
-    const originalBytes = await readFile(join(THREADED_REF_DIR, recipe.fixture));
-    const target = await scratchCopyOf(originalBytes, recipe.fixture);
+  // Single-step recipes whose whole comment list must match the golden.
+  // resolve-b19-sibling runs over ~700 threads; the edit/delete ones reuse docling's F7 (root + reply) and G12 (root only).
+  const SINGLE_STEP_CASES = [
+    { name: 'resolve-b19-sibling', run: (t: string, p: string, a: any) => resolveXlsxComment({ absolutePath: t, path: p, id: a.id }), countMsg: 'comment count drifted from the committed golden (all ~700 threads, including B19 siblings)' },
+    { name: 'edit-docling', run: (t: string, p: string, a: any) => editXlsxComment({ absolutePath: t, path: p, id: a.id, text: a.text }) },
+    { name: 'edit-reply-docling', run: (t: string, p: string, a: any) => editXlsxReply({ absolutePath: t, path: p, id: a.id, replyId: a.replyId, text: a.text }) },
+    { name: 'delete-reply-docling', run: (t: string, p: string, a: any) => deleteXlsxReply({ absolutePath: t, path: p, id: a.id, replyId: a.replyId }) },
+    { name: 'delete-thread-docling', run: (t: string, p: string, a: any) => deleteXlsxComment({ absolutePath: t, path: p, id: a.id }), keepsG12: true },
+  ] as const;
 
-    const result = await resolveXlsxComment({ absolutePath: target, path: recipe.path, id: step.args.id });
+  it.each(SINGLE_STEP_CASES)("$name: desktop's CURRENT writer still reproduces the committed golden", async (testCase) => {
+    const { recipe, target } = await loadRecipe(testCase.name);
+    const result = await testCase.run(target, recipe.path, recipe.steps[0].args);
     expect(result.ok, `fresh write failed: ${JSON.stringify(result)}`).toBe(true);
 
-    const goldenRead = await readXlsxComments(await readFile(join(GOLDEN_DIR, 'resolve-b19-sibling.xlsx')), recipe.path);
-    const freshRead = await readXlsxComments(await readFile(target), recipe.path);
-    expect(goldenRead.ok).toBe(true);
-    expect(freshRead.ok).toBe(true);
-    if (!goldenRead.ok || !freshRead.ok) return;
-
-    const goldenComments = [...goldenRead.comments].sort((a, b) => a.id.localeCompare(b.id));
-    const freshComments = [...freshRead.comments].sort((a, b) => a.id.localeCompare(b.id));
-    expect(freshComments.length, 'comment count drifted from the committed golden (all ~700 threads, including B19 siblings)').toBe(goldenComments.length);
-    for (let i = 0; i < goldenComments.length; i++) assertSameContent(goldenComments[i], freshComments[i], `resolve-b19-sibling comments[${i}]`);
+    const { golden, fresh } = await readGoldenAndFresh(testCase.name, recipe.path, target);
+    assertAllSame(golden, fresh, testCase.name, ('countMsg' in testCase && testCase.countMsg) || `${testCase.name}: comment count drifted from the committed golden`);
+    // G12's independent thread must survive both the golden and the fresh write.
+    if ('keepsG12' in testCase) expect(fresh.some((c) => c.selector.kind === 'cell' && c.selector.selector.cell === 'G12')).toBe(true);
   });
 
   it("elden-sequence: desktop's CURRENT writer still reproduces the committed golden", async () => {
-    const recipe = JSON.parse(await readFile(join(GOLDEN_DIR, 'elden-sequence.json'), 'utf8'));
-    const originalBytes = await readFile(join(THREADED_REF_DIR, recipe.fixture));
-    const target = await scratchCopyOf(originalBytes, recipe.fixture);
+    const { recipe, target } = await loadRecipe('elden-sequence');
+    const base = { absolutePath: target, path: recipe.path };
 
     let currentId: string | undefined;
     for (const step of recipe.steps as any[]) {
       let r;
       if (step.op === 'add') {
-        r = await addXlsxComment({ absolutePath: target, path: recipe.path, selector: cellSelector(step.args.cell, step.args.sheet), text: step.args.text, author: step.args.author });
-        expect(r.ok, `add step failed: ${JSON.stringify(r)}`).toBe(true);
+        r = await addXlsxComment({ ...base, selector: cellSelector(step.args.cell, step.args.sheet), text: step.args.text, author: step.args.author });
         if (r.ok) currentId = r.id;
       } else if (step.op === 'reply') {
-        r = await replyToXlsxComment({ absolutePath: target, path: recipe.path, id: currentId!, text: step.args.text, author: step.args.author });
-        expect(r.ok, `reply step failed: ${JSON.stringify(r)}`).toBe(true);
+        r = await replyToXlsxComment({ ...base, id: currentId!, text: step.args.text, author: step.args.author });
       } else if (step.op === 'resolve') {
-        r = await resolveXlsxComment({ absolutePath: target, path: recipe.path, id: currentId! });
-        expect(r.ok, `resolve step failed: ${JSON.stringify(r)}`).toBe(true);
+        r = await resolveXlsxComment({ ...base, id: currentId! });
       } else if (step.op === 'reopen') {
-        r = await reopenXlsxComment({ absolutePath: target, path: recipe.path, id: currentId! });
-        expect(r.ok, `reopen step failed: ${JSON.stringify(r)}`).toBe(true);
+        r = await reopenXlsxComment({ ...base, id: currentId! });
       } else if (step.op === 'move') {
-        r = await moveXlsxComment({ absolutePath: target, path: recipe.path, id: currentId!, newSelector: cellSelector(step.args.newCell, step.args.newSheet) });
-        expect(r.ok, `move step failed: ${JSON.stringify(r)}`).toBe(true);
+        r = await moveXlsxComment({ ...base, id: currentId!, newSelector: cellSelector(step.args.newCell, step.args.newSheet) });
         if (r.ok) currentId = r.id;
       }
+      expect(r!.ok, `${step.op} step failed: ${JSON.stringify(r)}`).toBe(true);
     }
 
     const lastStep = recipe.steps[recipe.steps.length - 1];
     expect(lastStep.op, "this test's own final-state assertions assume the sequence ends with move").toBe('move');
 
-    const goldenRead = await readXlsxComments(await readFile(join(GOLDEN_DIR, 'elden-sequence.xlsx')), recipe.path);
-    const freshRead = await readXlsxComments(await readFile(target), recipe.path);
-    expect(goldenRead.ok).toBe(true);
-    expect(freshRead.ok).toBe(true);
-    if (!goldenRead.ok || !freshRead.ok) return;
-
-    const goldenFinal = goldenRead.comments.find(
-      (c) => c.selector.kind === 'cell' && c.selector.selector.cell === lastStep.args.newCell && c.selector.selector.sheet === lastStep.args.newSheet
-    )!;
-    const freshFinal = freshRead.comments.find(
-      (c) => c.selector.kind === 'cell' && c.selector.selector.cell === lastStep.args.newCell && c.selector.selector.sheet === lastStep.args.newSheet
-    )!;
+    const { golden, fresh } = await readGoldenAndFresh('elden-sequence', recipe.path, target);
+    const isFinal = (c: PersistedComment) =>
+      c.selector.kind === 'cell' && c.selector.selector.cell === lastStep.args.newCell && c.selector.selector.sheet === lastStep.args.newSheet;
+    const goldenFinal = golden.find(isFinal)!;
+    const freshFinal = fresh.find(isFinal)!;
     expect(goldenFinal, 'committed golden missing the final moved thread').toBeDefined();
     expect(freshFinal, 'fresh output missing the final moved thread').toBeDefined();
     assertSameContent(goldenFinal, freshFinal, 'elden-sequence final thread', true);
     expect(freshFinal.resolved, 'resolve followed by reopen (then a move) must leave the thread unresolved').toBe(false);
-
-    const goldenRest = goldenRead.comments.filter((c) => c.id !== goldenFinal.id).sort((a, b) => a.id.localeCompare(b.id));
-    const freshRest = freshRead.comments.filter((c) => c.id !== freshFinal.id).sort((a, b) => a.id.localeCompare(b.id));
-    expect(freshRest.length, 'unrelated thread count drifted (including the other 4 B19 siblings)').toBe(goldenRest.length);
-    for (let i = 0; i < goldenRest.length; i++) assertSameContent(goldenRest[i], freshRest[i], `elden-sequence unrelated[${i}]`);
-  });
-
-  // Edit/delete build (2026-09-28, design doc §"Edit and delete") — this
-  // task's own T21 parity extension, previously "not extended in this pass".
-  // All four reuse docling's real F7 (root + one reply) and G12 (root only).
-  it("edit-docling: desktop's CURRENT writer still reproduces the committed golden", async () => {
-    const recipe = JSON.parse(await readFile(join(GOLDEN_DIR, 'edit-docling.json'), 'utf8'));
-    const step = recipe.steps[0];
-    const originalBytes = await readFile(join(THREADED_REF_DIR, recipe.fixture));
-    const target = await scratchCopyOf(originalBytes, recipe.fixture);
-
-    const result = await editXlsxComment({ absolutePath: target, path: recipe.path, id: step.args.id, text: step.args.text });
-    expect(result.ok, `fresh write failed: ${JSON.stringify(result)}`).toBe(true);
-
-    const goldenRead = await readXlsxComments(await readFile(join(GOLDEN_DIR, 'edit-docling.xlsx')), recipe.path);
-    const freshRead = await readXlsxComments(await readFile(target), recipe.path);
-    expect(goldenRead.ok).toBe(true);
-    expect(freshRead.ok).toBe(true);
-    if (!goldenRead.ok || !freshRead.ok) return;
-
-    const goldenComments = [...goldenRead.comments].sort((a, b) => a.id.localeCompare(b.id));
-    const freshComments = [...freshRead.comments].sort((a, b) => a.id.localeCompare(b.id));
-    expect(freshComments.length, 'edit-docling: comment count drifted from the committed golden').toBe(goldenComments.length);
-    for (let i = 0; i < goldenComments.length; i++) assertSameContent(goldenComments[i], freshComments[i], `edit-docling comments[${i}]`);
-  });
-
-  it("edit-reply-docling: desktop's CURRENT writer still reproduces the committed golden", async () => {
-    const recipe = JSON.parse(await readFile(join(GOLDEN_DIR, 'edit-reply-docling.json'), 'utf8'));
-    const step = recipe.steps[0];
-    const originalBytes = await readFile(join(THREADED_REF_DIR, recipe.fixture));
-    const target = await scratchCopyOf(originalBytes, recipe.fixture);
-
-    const result = await editXlsxReply({ absolutePath: target, path: recipe.path, id: step.args.id, replyId: step.args.replyId, text: step.args.text });
-    expect(result.ok, `fresh write failed: ${JSON.stringify(result)}`).toBe(true);
-
-    const goldenRead = await readXlsxComments(await readFile(join(GOLDEN_DIR, 'edit-reply-docling.xlsx')), recipe.path);
-    const freshRead = await readXlsxComments(await readFile(target), recipe.path);
-    expect(goldenRead.ok).toBe(true);
-    expect(freshRead.ok).toBe(true);
-    if (!goldenRead.ok || !freshRead.ok) return;
-
-    const goldenComments = [...goldenRead.comments].sort((a, b) => a.id.localeCompare(b.id));
-    const freshComments = [...freshRead.comments].sort((a, b) => a.id.localeCompare(b.id));
-    expect(freshComments.length, 'edit-reply-docling: comment count drifted from the committed golden').toBe(goldenComments.length);
-    for (let i = 0; i < goldenComments.length; i++) assertSameContent(goldenComments[i], freshComments[i], `edit-reply-docling comments[${i}]`);
-  });
-
-  it("delete-reply-docling: desktop's CURRENT writer still reproduces the committed golden", async () => {
-    const recipe = JSON.parse(await readFile(join(GOLDEN_DIR, 'delete-reply-docling.json'), 'utf8'));
-    const step = recipe.steps[0];
-    const originalBytes = await readFile(join(THREADED_REF_DIR, recipe.fixture));
-    const target = await scratchCopyOf(originalBytes, recipe.fixture);
-
-    const result = await deleteXlsxReply({ absolutePath: target, path: recipe.path, id: step.args.id, replyId: step.args.replyId });
-    expect(result.ok, `fresh write failed: ${JSON.stringify(result)}`).toBe(true);
-
-    const goldenRead = await readXlsxComments(await readFile(join(GOLDEN_DIR, 'delete-reply-docling.xlsx')), recipe.path);
-    const freshRead = await readXlsxComments(await readFile(target), recipe.path);
-    expect(goldenRead.ok).toBe(true);
-    expect(freshRead.ok).toBe(true);
-    if (!goldenRead.ok || !freshRead.ok) return;
-
-    const goldenComments = [...goldenRead.comments].sort((a, b) => a.id.localeCompare(b.id));
-    const freshComments = [...freshRead.comments].sort((a, b) => a.id.localeCompare(b.id));
-    expect(freshComments.length, 'delete-reply-docling: comment count drifted from the committed golden').toBe(goldenComments.length);
-    for (let i = 0; i < goldenComments.length; i++) assertSameContent(goldenComments[i], freshComments[i], `delete-reply-docling comments[${i}]`);
-  });
-
-  it("delete-thread-docling: desktop's CURRENT writer still reproduces the committed golden", async () => {
-    const recipe = JSON.parse(await readFile(join(GOLDEN_DIR, 'delete-thread-docling.json'), 'utf8'));
-    const step = recipe.steps[0];
-    const originalBytes = await readFile(join(THREADED_REF_DIR, recipe.fixture));
-    const target = await scratchCopyOf(originalBytes, recipe.fixture);
-
-    const result = await deleteXlsxComment({ absolutePath: target, path: recipe.path, id: step.args.id });
-    expect(result.ok, `fresh write failed: ${JSON.stringify(result)}`).toBe(true);
-
-    const goldenRead = await readXlsxComments(await readFile(join(GOLDEN_DIR, 'delete-thread-docling.xlsx')), recipe.path);
-    const freshRead = await readXlsxComments(await readFile(target), recipe.path);
-    expect(goldenRead.ok).toBe(true);
-    expect(freshRead.ok).toBe(true);
-    if (!goldenRead.ok || !freshRead.ok) return;
-
-    const goldenComments = [...goldenRead.comments].sort((a, b) => a.id.localeCompare(b.id));
-    const freshComments = [...freshRead.comments].sort((a, b) => a.id.localeCompare(b.id));
-    expect(freshComments.length, 'delete-thread-docling: comment count drifted from the committed golden').toBe(goldenComments.length);
-    for (let i = 0; i < goldenComments.length; i++) assertSameContent(goldenComments[i], freshComments[i], `delete-thread-docling comments[${i}]`);
-    // G12's independent thread must survive both the golden and the fresh write.
-    expect(freshComments.some((c) => c.selector.kind === 'cell' && c.selector.selector.cell === 'G12')).toBe(true);
+    assertRestSame(golden, fresh, goldenFinal.id, freshFinal.id, 'elden-sequence', 'unrelated thread count drifted (including the other 4 B19 siblings)');
   });
 
   it("delete-last-comment-fresh: desktop's CURRENT writer still reproduces the committed golden, including part cleanup", async () => {

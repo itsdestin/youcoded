@@ -50,10 +50,8 @@ describe('fitInjection', () => {
     expect(r.text.startsWith('FIRST-LINE')).toBe(true);
   });
 
-  // 2026-09-10. The old notice said "Ask for the rest if you need it" — naming no
-  // file and no one to ask. On a small model the Skill tool is not attached, so
-  // /name is the ONLY route into a skill: without a path, a cut skill was lost
-  // rather than deferred, and the notice was advice nobody could act on.
+  // WHY: on a small model the Skill tool is not attached, so /name is the only route into a skill; a notice with no path
+  // made a cut skill lost rather than deferred.
   it('names the file to read, so a cut is recoverable rather than a dead end', () => {
     const r = fitInjection('x'.repeat(40_000), 1_000, '.claude/skills/journal/SKILL.md');
     expect(r.text).toContain('.claude/skills/journal/SKILL.md');
@@ -75,9 +73,7 @@ describe('fitInjection', () => {
     expect(r.text.length).toBeLessThanOrEqual(budgetTokens * 4);
   });
 
-  // A slice at an exact character offset lands mid-word, and half a written
-  // instruction reads as a whole one. The root-instruction fitter has always cut
-  // on a line boundary; this one now does too.
+  // WHY: a slice at an exact offset lands mid-word, and half a written instruction reads as a whole one.
   it('cuts on a line boundary rather than mid-word', () => {
     const body = Array.from({ length: 400 }, (_, i) => `line ${i} of the procedure`).join('\n');
     const r = fitInjection(body, 100);
@@ -92,17 +88,10 @@ describe('fitInjection', () => {
 });
 
 // ── The project-instruction budget ──────────────────────────────────────────
-// Until 2026-08-10 `prompt-assembly.ts` cut project instructions with a bare
-// `.slice(0, 20_000)`: a CHARACTER count in a subsystem where every other budget
-// counts TOKENS, applied identically to a frontier model and an 8k local one,
-// cutting at a byte offset, and saying nothing.
-//
-// The replacement does NOT simply cut the bottom half off. A model that cannot
-// see a section cannot know to go read it, so the OUTLINE is the floor: every
-// heading survives at every budget. What scales is how much body text sits under
-// those headings — full text from the top while there is room, then heading-plus-
-// first-lines for the rest. The model always knows the file's full shape and can
-// Read the parts it needs.
+// WHY: instructions used to be cut with a bare character slice, identical for a frontier model and an 8k local one,
+// at a byte offset, silently. Now the OUTLINE is the floor: every heading survives at every budget; only the body
+// text under them scales (full text from the top while there is room, then heading-plus-first-lines), so the model
+// always knows the file's shape and can Read the parts it needs.
 describe('project-instruction budget', () => {
   let dir: string;
   beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'instr-budget-')); });

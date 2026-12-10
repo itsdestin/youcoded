@@ -13,9 +13,11 @@ describe('truncateOutput', () => {
     const r = truncateOutput(big, { maxChars: 10_000 });
     expect(r.text.length).toBeLessThan(11_000);
     expect(r.truncated).toBe(true);
-    // The trailer moved to composeNotice (rendered by defineTool). truncateOutput
-    // now only reports the fact; it never writes advice into the text itself.
+    // The trailer moved to composeNotice (rendered by defineTool): truncateOutput
+    // only reports the fact (true size of the ORIGINAL text) and never writes advice itself.
     expect(r.totalChars).toBe(50_000);
+    expect(r.text).not.toContain('offset/limit');
+    expect(r.text).not.toContain('[truncated —');
   });
   it('caps line count too', () => {
     const many = Array.from({ length: 5000 }, (_, i) => `line ${i}`).join('\n');
@@ -108,32 +110,17 @@ describe('composeNotice', () => {
   });
 });
 
-describe('truncateOutput reports the true input size', () => {
-  it('returns totalChars of the ORIGINAL text, not the retained slice', () => {
-    const big = 'x'.repeat(50_000);
-    const r = truncateOutput(big, { maxChars: 10_000 });
-    expect(r.truncated).toBe(true);
-    expect(r.totalChars).toBe(50_000);
-  });
-
-  it('no longer appends its own advice string', () => {
-    const big = 'x'.repeat(50_000);
-    const r = truncateOutput(big, { maxChars: 10_000 });
-    expect(r.text).not.toContain('offset/limit');
-    expect(r.text).not.toContain('[truncated —');
-  });
-});
-
 // Bash-only line-aware slicing (2026-08-10 harness review, Claim 5). Additive
 // to truncateOutput/composeNotice above, not a replacement — see the WHY block
 // in truncate.ts for why these stay separate functions rather than changing
 // the shared pair WebFetch also routes through.
-describe('takeHeadLines', () => {
+describe.each([['takeHeadLines', takeHeadLines], ['takeTailLines', takeTailLines]])('%s', (_name, take) => {
   it('passes short text through untouched when it fits both budgets', () => {
-    const r = takeHeadLines('a\nb\nc', 100, 10);
-    expect(r).toEqual({ text: 'a\nb\nc', lines: 3, chars: 5 });
+    expect(take('a\nb\nc', 100, 10)).toEqual({ text: 'a\nb\nc', lines: 3, chars: 5 });
   });
+});
 
+describe('takeHeadLines', () => {
   it('stops at the LINE budget when lines are short (chars would allow more)', () => {
     const text = Array.from({ length: 100 }, (_, i) => `line${i}`).join('\n');
     const r = takeHeadLines(text, 1_000_000, 5);
@@ -178,11 +165,6 @@ describe('takeHeadLines', () => {
 });
 
 describe('takeTailLines', () => {
-  it('passes short text through untouched when it fits both budgets', () => {
-    const r = takeTailLines('a\nb\nc', 100, 10);
-    expect(r).toEqual({ text: 'a\nb\nc', lines: 3, chars: 5 });
-  });
-
   it('keeps the LAST N lines, not the first', () => {
     const text = Array.from({ length: 100 }, (_, i) => `line${i}`).join('\n');
     const r = takeTailLines(text, 1_000_000, 5);
