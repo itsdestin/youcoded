@@ -31,12 +31,12 @@ async function setup() {
   // the app on A: a live session with a known open; closeChat records what the service asked and ends the session only for the named open
   const asked: Array<{ chat: string; opens: readonly string[] }> = []; let live = true;
   bindMeshHost({
-    sessionIdForChat: (c) => (c === CHAT && live ? APP_SESSION : null),
-    chatIdForSession: (s) => (s === APP_SESSION ? CHAT : null),
-    instanceOf: (s) => (s === APP_SESSION ? OPEN : null),
+    sessionIdForChat: (c: string) => (c === CHAT && live ? APP_SESSION : null),
+    chatIdForSession: (s: string) => (s === APP_SESSION ? CHAT : null),
+    instanceOf: (s: string) => (s === APP_SESSION ? OPEN : null),
     open: async () => ({ ok: true, epoch: 'e', headSeq: 0, resume: 'events', before: [], page: null, after: [], facts: {} }),
     call: async () => ({ status: 'accepted' }),
-    closeChat: async (chat, opens) => { asked.push({ chat, opens }); if (live && opens.includes(OPEN)) live = false; },
+    closeChat: async (chat: string, opens: readonly string[]) => { asked.push({ chat, opens }); if (live && opens.includes(OPEN)) live = false; },
   } as never);
   // the window on B: a real RemoteChats showing the watched chat
   const sent: Array<{ channel: string }> = [];
