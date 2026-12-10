@@ -7,14 +7,33 @@ starting Phase 1 of the platform roadmap (see the workspace archive's
 
 ## Pinned version
 
-**`b10665`** — pinned 2026-08-27. Empirically verified on Linux x64 (Vulkan build)
-against the real binary via `desktop/test-engine/`: probe-health, probe-models,
-probe-chat, probe-download and probe-tools all PASS at the bump, and probe-speed,
-probe-presets, probe-vision and probe-headers all PASS against the same pin
-(2026-09-04/05) — nine probes in total. See Verification below.
-Previously `b9992`, pinned 2026-07-13 (Phase 1 Plan B), verified on Windows x64 (CPU).
+**`b13146`** — pinned 2026-12-10 (card #300). Verified on Linux x64 (Vulkan build,
+Strix Halo) against the real binary via `desktop/test-engine/`: all nine bump-gate
+probes PASS (health, models, chat, download, tools, speed, presets, vision,
+headers). Measurements and facts below that say "b10665" were taken on the previous
+pin and have not all been re-measured; the probes re-check the ones the app depends on.
+Previously `b10665` (pinned 2026-08-27), and before that `b9992` (2026-07-13).
 
-**Why this bump:** b9992 could not read the `qwen4exp` architecture — a fresh
+**Why this bump:** b10665 was ~2,500 releases behind upstream. A Z13 benchmark
+(2026-12-04, local-ai-lab) measured roughly 2× faster long-prompt reading on a newer
+stock build, and newer model families (Qwen 4, Inkling) gained fixes since.
+
+**What changed upstream between b10665 and b13146 that touches the app:**
+- **ROCm assets are now `rocm-10.0`** (were `rocm-7.14`). The Linux build still links
+  `libamdhip64.so.7`, `libhipblas.so.3` and `librocblas.so.5` (read with `readelf -d`
+  on `libggml-hip.so`, 2026-12-10), so `rocm-prereqs.ts`'s library list is unchanged.
+  The Linux gfx list gained `gfx1103`.
+- **`--mmap`/`--no-mmap`, `--mlock`, `--direct-io` and `--defrag-thold` no longer
+  exist**; loading is one option, `--load-mode auto|none|mmap|mlock|mmap+mlock|dio`.
+  The app never writes any of them. A user who typed one into a model's extra options
+  gets a preset the engine rejects; the supervisor's existing retry drops that model's
+  section and starts without it.
+- `--list-devices`, `GET /models`, `/props` (`total_slots`, model-less `n_ctx: 0`) and the
+  streamed `timings` block are unchanged in shape (probe-tools and a direct read).
+- Upstream now also publishes Linux CUDA builds (`ubuntu-cuda-12.8/13.5`). Not adopted
+  here; Linux CUDA stays unoffered.
+
+**Why the previous (b10665) bump:** b9992 could not read the `qwen4exp` architecture — a fresh
 Qwen3.8-Flash-Next download failed with `unknown model architecture: 'qwen4exp'`
 (reproduced against the shipped b9992 binary, 2026-08-27). Upstream support landed
 in ggml-org/llama.cpp#27742, merged 2026-08-27T19:32Z; **b10660 IS that merge commit**
@@ -434,11 +453,12 @@ context window.
   `build/bin/llama-server` (a stale guess). Enforced by `engine-acquisition`'s
   post-unpack existence check (fails loudly, never installs a broken dir).
 - **Twelve rows are pinned (`ENGINE_ASSETS`), and two of them are ROCm** —
-  `win-rocm-7.14-x64` and `ubuntu-rocm-7.14-x64`, added 2026-09-05. There is still NO
-  upstream Linux CUDA asset, so CUDA remains a Windows-x64 offer; `pickAsset` is what
-  decides that, never a platform list repeated elsewhere. Still NOT pinned at b10665:
-  `win-cuda-13.3-x64`, `win-cuda-13.4-arm64`, `ubuntu-sycl-fp16/fp32-x64`,
-  `win-sycl-x64`, `*-openvino-*`, `win-opencl-adreno-arm64`, `android-arm64`.
+  `win-rocm-10.0-x64` and `ubuntu-rocm-10.0-x64` (`rocm-7.14` until b13146), added
+  2026-09-05. CUDA remains a Windows-x64 offer — upstream added Linux CUDA assets by
+  b13146, but they are not pinned; `pickAsset` is what decides that, never a platform
+  list repeated elsewhere. Still NOT pinned at b13146: `win-cuda-13.5-x64/arm64`,
+  `ubuntu-cuda-*`, `win-vulkan-arm64`, `ubuntu-sycl-fp16/fp32-x64`, `win-sycl-x64`,
+  `*-openvino-*`, `win-opencl-adreno-arm64`, `android-arm64*`, `linux-arm64-snapdragon`.
 - **The Windows CUDA zip does NOT contain the CUDA runtime — so the pin carries a
   SECOND archive for it.** `EngineAsset.runtime` on the CUDA row names
   `cudart-llama-bin-win-cuda-12.4-x64.zip` (373 MB) with its own sha256;
@@ -462,8 +482,8 @@ context window.
 - **`gfxTargets` — the AMD chips each ROCm build was COMPILED for — is per-row, and
   the two rows are NOT the same list.** Read out of upstream's
   llama.cpp's release workflow (`release.yml`) at the tag (`gpu_targets:` in the `ubuntu-24-rocm`
-  and `windows-rocm` matrices). At b10665: Windows has 20 targets including
-  `gfx1103`/`gfx1153`; Linux has 22 including the four CDNA parts
+  and `windows-rocm` matrices). At b13146: Windows has 20 targets including
+  `gfx1153`; Linux has 23 (it gained `gfx1103` since b10665) including the four CDNA parts
   (`gfx908`/`gfx90a`/`gfx942`/`gfx950`) that Windows lacks. **`backendOptions()` checks
   that list on LINUX ONLY.** Windows is offered ROCm with no gfx check at all, because
   the kfd topology the target is read from is a Linux kernel interface and Windows
@@ -581,7 +601,7 @@ refusing to let a user override a reserved option in Advanced → extra flags) h
 collapse them to one name first, or `--ctk` sails past a denylist that only knows
 `cache-type-k`.
 
-- **274 entries at b10665**, generated from that binary's own `--help`. Read it as
+- **289 entries at b13146** (274 at b10665), generated from that binary's own `--help`. Read it as
   `ARG_ALIASES[key] ?? key`: only the alternate spellings are listed, and a canonical
   name maps to itself by absence.
 - **Regenerated ONLY with `--binary`.** `node desktop/scripts/generate-engine-pin.mjs
