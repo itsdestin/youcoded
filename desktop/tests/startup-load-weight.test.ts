@@ -41,6 +41,10 @@ const requiresCache = new Map<string, string[]>();
 function startupRequires(file: string): string[] {
   const cached = requiresCache.get(file);
   if (cached) return cached;
+  // WHY: a required .json has no require() of its own, and on Windows TypeScript
+  // parses a .json-named file as JSON and asserts its path matches the normalized
+  // one (D:/… vs D:\…), throwing "Debug Failure" — master's Windows runs went red.
+  if (file.endsWith('.json')) return [];
   const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
     fileName: file.endsWith('.tsx') ? 'virtual.tsx' : 'virtual.ts', // a virtual name: the real path makes tsc try to write over the source
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true, jsx: ts.JsxEmit.ReactJSX },

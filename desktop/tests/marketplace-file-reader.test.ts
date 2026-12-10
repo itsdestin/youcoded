@@ -23,15 +23,20 @@ function write(p: string, c: string) {
 
 describe('readComponent', () => {
   const origHome = process.env.HOME;
+  const origProfile = process.env.USERPROFILE;
   beforeEach(() => {
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mfr-'));
+    // WHY USERPROFILE too: os.homedir() reads USERPROFILE on Windows, not HOME, so the
+    // legacy ~/.claude/plugins lookup pointed at the runner's real home there.
     process.env.HOME = tmp;
+    process.env.USERPROFILE = tmp;
     pluginsDir = path.join(tmp, 'ycplugins');
     fs.mkdirSync(pluginsDir, { recursive: true });
     (globalThis as any).__pluginsDir = pluginsDir;
   });
   afterEach(() => {
     process.env.HOME = origHome;
+    if (origProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = origProfile;
     vi.unstubAllGlobals();
     fs.rmSync(tmp, { recursive: true, force: true });
   });
