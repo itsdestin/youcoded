@@ -30,17 +30,129 @@ export function usePhoneMenuLeaving(open: boolean, phone: boolean): boolean {
   }, [leaving]);
   return leaving;
 }
-/** True while the menu showing now was opened by a tab switch (phone-tabs.ts), so it appears in place without sliding.
- *  Read at the moment it opens (state adjusted during render, as usePhoneMenuLeaving), so the first frame is right. */
-export function usePhoneMenuOpenedByTab(open: boolean): boolean {
+/** How the menu showing now came in: 'slide' (☰, Back: the usual slide from the left), 'tab' (the tab bar's Sessions,
+ *  which swaps screens in place, phone-tabs.ts) or 'drag' (a swipe right in the chat is pulling it open and moves it
+ *  itself, usePhoneMenuOpenSwipe). Read at the moment it opens (state adjusted during render, as usePhoneMenuLeaving), so
+ *  the first frame is right. `settle()` ends a drag that finished open, so the menu then rests like any other. */
+export type PhoneMenuEntry = 'slide' | 'tab' | 'drag';
+let dragOpening = false;
+export function usePhoneMenuEntry(open: boolean): [PhoneMenuEntry, () => void] {
   const [prevOpen, setPrevOpen] = useState(open);
-  const [byTab, setByTab] = useState(false);
+  const [entry, setEntry] = useState<PhoneMenuEntry>('slide');
   if (prevOpen !== open) {
     setPrevOpen(open);
-    if (open) setByTab(isPhoneTabSwitch());
+    if (open) setEntry(dragOpening ? 'drag' : isPhoneTabSwitch() ? 'tab' : 'slide');
   }
-  return byTab;
+  const settle = useCallback(() => setEntry('tab'), []);
+  return [entry, settle];
 }
+
+/** How far (px) a finger must move before a swipe in the chat counts as one. */
+const OPEN_SLOP = 12;
+
+/** Swipe right in the chat to open the menu (Destin, 2026-12-10: "swiping rightward in a chat should open the session
+ *  menu, in addition to clicking the name/menu button at the top"). The menu comes in under the finger and follows it;
+ *  a release past a third of the screen (or a flick) finishes the slide open, anything less slides it back out. The
+ *  mirror of usePhoneMenuSwipe, which closes it.
+ *  Only a mostly sideways, rightward move that starts in the chat's message list, and not on something that scrolls
+ *  sideways itself (a code block, a table, a row of chips) or on text being edited. Listeners are passive pointer
+ *  listeners on the document (performance rule 8: nothing here delays scrolling); .chat-scroll is `pan-y` so the
+ *  browser leaves sideways moves to the page. The swipe from the very edge is still the phone's own Back. */
+export function usePhoneMenuOpenSwipe(enabled: boolean, menuOpen: boolean, open: () => void, close: () => void, menu: React.RefObject<HTMLElement | null>, settle: () => void) {
+  const live = useRef({ menuOpen, open, close, settle });
+  live.current = { menuOpen, open, close, settle };
+  useEffect(() => {
+    if (!enabled) return;
+    let g: { id: number; x0: number; y0: number; on: boolean; dx: number; vx: number; t: number; raf: number } | null = null;
+    const sideways = (el: Element | null, stop: Element): boolean => {
+      for (let n = el; n && n !== stop; n = n.parentElement) {
+        if (n.scrollWidth > n.clientWidth + 1) {
+          const ox = getComputedStyle(n).overflowX;
+          if (ox === 'auto' || ox === 'scroll') return true;
+        }
+      }
+      return false;
+    };
+    const down = (e: PointerEvent) => {
+      g = null;
+      if (live.current.menuOpen || e.pointerType === 'mouse' || !e.isPrimary) return;
+      const t = e.target as Element | null;
+      const list = t?.closest?.('.chat-scroll');
+      if (!list || t!.closest('input, textarea, [contenteditable="true"], .scroll-mask-x') || sideways(t, list)) return;
+      g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, dx: 0, vx: 0, t: e.timeStamp, raf: 0 };
+    };
+    const move = (e: PointerEvent) => {
+      const s = g;
+      if (!s || e.pointerId !== s.id) return;
+      const dx = e.clientX - s.x0, dy = e.clientY - s.y0;
+      if (!s.on) {
+        if (Math.abs(dx) < OPEN_SLOP && Math.abs(dy) < OPEN_SLOP) return;
+        // Rightward and clearly more sideways than up or down; anything else stays the list's scroll.
+        if (dx < OPEN_SLOP || Math.abs(dy) * 1.2 >= dx) { g = null; return; }
+        s.on = true; s.x0 = e.clientX;
+        // Held for the whole drag: this listener is outside React, so the open renders a little later, and that render
+        // must still see it (usePhoneMenuEntry).
+        dragOpening = true;
+        live.current.open();
+      }
+      const el = menu.current;
+      const w = window.innerWidth || 1;
+      const next = Math.max(0, Math.min(w, e.clientX - s.x0));
+      const dt = Math.max(1, e.timeStamp - s.t);
+      s.vx = (next - s.dx) / dt;
+      s.dx = next; s.t = e.timeStamp;
+      // One write per frame (performance rule 6). The menu mounts on the open above; until then there is nothing to move.
+      if (!s.raf) s.raf = requestAnimationFrame(() => {
+        s.raf = 0;
+        const m = menu.current ?? el;
+        if (m) { m.style.willChange = 'transform'; m.style.transform = `translateX(${s.dx - w}px)`; }
+      });
+    };
+    const up = (e: PointerEvent) => {
+      const s = g;
+      if (!s || e.pointerId !== s.id) return;
+      g = null;
+      if (!s.on) return;
+      dragOpening = false;
+      // The click that ends the swipe would land on whatever card the menu has under the finger now: swallow it.
+      const eat = (c: MouseEvent) => { c.preventDefault(); c.stopPropagation(); };
+      document.addEventListener('click', eat, { capture: true, once: true });
+      window.setTimeout(() => document.removeEventListener('click', eat, { capture: true }), 0);
+      if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; }
+      const m = menu.current;
+      const w = window.innerWidth || 1;
+      const past = e.type === 'pointerup' && (s.dx > w / 3 || s.vx > 0.5);
+      if (!m) { if (!past) live.current.close(); return; }
+      m.style.transform = `translateX(${s.dx - w}px)`;
+      // The rest of the slide takes only its share of the full time, so it finishes at the finger's pace.
+      const share = past ? 1 - s.dx / w : s.dx / w;
+      m.style.transition = `transform ${Math.max(120, Math.round(MENU_OUT_MS * share))}ms var(--phone-page-ease)`;
+      requestAnimationFrame(() => { m.style.transform = past ? 'translateX(0px)' : `translateX(${-w}px)`; });
+      const done = () => {
+        m.removeEventListener('transitionend', done);
+        m.style.transition = ''; m.style.willChange = '';
+        if (past) { m.style.transform = ''; live.current.settle(); }
+        else {
+          // Already off-screen: leave it there while it unmounts (phone-menu-out starts from --menu-drag-x).
+          m.style.setProperty('--menu-drag-x', `${-w}px`);
+          live.current.close();
+        }
+      };
+      m.addEventListener('transitionend', done);
+    };
+    document.addEventListener('pointerdown', down, { passive: true });
+    document.addEventListener('pointermove', move, { passive: true });
+    document.addEventListener('pointerup', up, { passive: true });
+    document.addEventListener('pointercancel', up, { passive: true });
+    return () => {
+      document.removeEventListener('pointerdown', down);
+      document.removeEventListener('pointermove', move);
+      document.removeEventListener('pointerup', up);
+      document.removeEventListener('pointercancel', up);
+    };
+  }, [enabled, menu]);
+}
+
 /** Swipe the phone menu closed: it follows a finger dragged left, and a release past a third of the screen (or a
  *  flick) finishes the slide out from where the finger left it; anything less springs back.
  *  WHY (Destin, 2026-12-09: "i should be able to slide the session menu closed, kinda in reverse to the slide open
@@ -121,7 +233,7 @@ import { STATUS_LABEL, type SessionStatusColor } from '../StatusDot';
  *  panel keeps its literal class list, which tests/float-chrome-pops.test.ts and the float chrome's
  *  `.session-menu` styling read. WHY --kb-offset: it follows ANY on-screen keyboard (the menu's own
  *  search box included), so the panel's bottom stays above it (hooks/useVisualViewport.ts). */
-export function phoneMenuStyle(leaving = false, covered = false, instant = false): React.CSSProperties {
+export function phoneMenuStyle(leaving = false, covered = false, entry: PhoneMenuEntry = 'slide'): React.CSSProperties {
   const avail = 'calc(100vh - var(--kb-offset, 0px))';
   return {
     top: 0, left: 0, right: 0, bottom: 'var(--kb-offset, 0px)', width: 'auto',
@@ -129,12 +241,14 @@ export function phoneMenuStyle(leaving = false, covered = false, instant = false
     '--session-menu-available-height': avail,
     // WHY a side slide, not the desktop dropdown's fade (globals.css → "Phone pages"): the menu is the page to the left
     // of every other one. The shadow only shows on its moving right edge; fully open, that edge is off-screen.
-    // `instant`: opened by the tab bar's Sessions tab, which swaps screens in place (phone-tabs.ts). WHY no slide at all,
+    // Not 'slide': opened by the tab bar's Sessions tab (or pulled open by a swipe), which swaps screens in place (phone-tabs.ts). WHY no slide at all,
     // not one paused for the swap (Destin, 2026-12-10: "clicking the "sessions" button still causes a flicker
     // close/reopen"): the pause lifted after 350ms and the slide-in then played from the start.
     animation: leaving
       ? 'phone-menu-out var(--phone-page-ms) var(--phone-page-ease) forwards'
-      : instant ? 'none' : 'phone-menu-in var(--phone-page-ms) var(--phone-page-ease) backwards',
+      : entry !== 'slide' ? 'none' : 'phone-menu-in var(--phone-page-ms) var(--phone-page-ease) backwards',
+    // 'drag': it starts off-screen to the left; the swipe moves it from there (usePhoneMenuOpenSwipe).
+    ...(entry === 'drag' && !leaving ? { transform: 'translateX(-100%)' } : {}),
     boxShadow: '8px 0 24px rgb(0 0 0 / 0.22)',
     // WHY pan-y: a sideways finger on the menu is the swipe that closes it (usePhoneMenuSwipe), so the browser must not
     // claim it. Vertical scrolling is untouched, and the place tiles' own sideways scroller still scrolls (a scroller's

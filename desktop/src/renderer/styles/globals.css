@@ -807,6 +807,10 @@ body[data-input-style="floating"]:not([data-chrome-style="floating"]) {
    and bottom chrome refs; the fallback values keep behavior sane if
    the observers haven't run yet. */
 .chat-scroll {
+  /* pan-y: a sideways finger on the message list is the page's (a swipe right opens the phone menu,
+     usePhoneMenuOpenSwipe), not the browser's; vertical scrolling and pinch stay native. A code block or table that
+     scrolls sideways is its own scroller and keeps its own sideways pan. */
+  touch-action: pan-y pinch-zoom;
   padding-top: var(--top-chrome-height, 3rem);
   /* --vvp-offset is the soft-keyboard height; added so the last message
      clears BOTH the floating input bar AND the on-screen keyboard.

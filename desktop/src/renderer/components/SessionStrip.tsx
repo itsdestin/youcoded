@@ -6,7 +6,7 @@ import { SessionStatusColor, STATUS_LABEL } from './StatusDot';
 import { Button, CloseButton, SectionLabel, Toggle, Tooltip } from './ui';
 import { CARD_LEVEL_1 } from './ui/cardLevels';
 import { ScreenMenuPrevious, ScreenMenuTop, useScreenMenuQuery, matchesScreenQuery, registerPhoneMenuOpener } from './header/phone-screen-menu';
-import { phoneMenuStyle, usePhoneMenuLeaving, usePhoneMenuOpenedByTab, usePhoneMenuSwipe } from './header/phone-session-menu';
+import { phoneMenuStyle, usePhoneMenuLeaving, usePhoneMenuEntry, usePhoneMenuOpenSwipe, usePhoneMenuSwipe } from './header/phone-session-menu';
 import { usePhoneLayout } from '../hooks/use-phone-layout';
 import { openPastChat, usePastChatContinued, isPastTabId } from '../state/past-chat-reader';
 import { getCapabilities, isAndroid } from '../platform';
@@ -452,7 +452,7 @@ export default function SessionStrip({
   const phone = usePhoneLayout();
   // The phone menu stays drawn while it slides out (header/phone-session-menu.tsx).
   const menuLeaving = usePhoneMenuLeaving(menuOpen, phone);
-  const menuByTab = usePhoneMenuOpenedByTab(menuOpen);
+  const [menuEntry, settleMenuEntry] = usePhoneMenuEntry(menuOpen);
   // A past chat continued from the reader closes the menu that was waiting under it.
   const continuedCount = usePastChatContinued();
   useEffect(() => { if (continuedCount) setMenuOpen(false); }, [continuedCount]);
@@ -928,6 +928,8 @@ export default function SessionStrip({
   const closeMenuList = useCallback(() => setMenuOpen(false), []);
   const reopenMenuList = useCallback(() => setMenuOpen(true), []);
   const menuSwipe = usePhoneMenuSwipe(phone && menuOpen, closeMenuList);
+  // Swipe right in the chat to pull the menu open (phone-session-menu.tsx).
+  usePhoneMenuOpenSwipe(phone, menuOpen, reopenMenuList, closeMenuList, dropdownRef, settleMenuEntry);
 
   const handleCreate = useCallback(() => {
     // Native runtime carries a provider/model binding; a missing binding is
@@ -2397,7 +2399,7 @@ export default function SessionStrip({
           // side; 24rem fits both, 88vw keeps it inside a phone. session-menu: class
           // hook only, for the 'float' chrome style's matching surface (float-chrome.css).
           className="session-menu glass-overlay overlay-no-drag fixed flex flex-col w-[min(24rem,88vw)] bg-panel border border-edge rounded-lg shadow-lg z-[9000] overflow-hidden"
-          style={phone ? phoneMenuStyle(menuLeaving, menuCovered, menuByTab) : (() => {
+          style={phone ? phoneMenuStyle(menuLeaving, menuCovered, menuEntry) : (() => {
             const triggerRect = triggerBtnRef.current?.getBoundingClientRect();
             const pillRect = pillBarRef.current?.getBoundingClientRect();
             const pillCenter = pillRect
