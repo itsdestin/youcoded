@@ -14,18 +14,21 @@
   #status { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #9a9a9a; }
   button { background: #222; color: #eee; border: 1px solid #444; border-radius: 6px; padding: 7px 10px; font: inherit; flex: none; touch-action: manipulation; }
   #term { flex: 1; min-height: 0; padding: 0 4px; }
+  /* The keyboard is up: leave the strip iOS's keyboard toolbar covers empty, so the line being typed stays in view. */
+  #wrap.typing #term { margin-bottom: 56px; }
   #link { display: none; padding: 6px; gap: 6px; align-items: center; background: #10233a; }
   #link span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 </style>
 <div id="wrap">
   <div id="bar"><span id="status">Starting the box…</span><button id="stats">Memory</button><button id="close">Close</button></div>
-  <div id="link"><span id="linkText"></span><button id="openLink">Open link</button></div>
-  <div id="term"></div>
+  <!-- At the top, not above the keyboard: iOS lays its own keyboard toolbar over the bottom of the page (build 17). -->
   <div id="keys">
     <button data-k="esc">Esc</button><button data-k="tab">Tab</button><button data-k="ctrlc">Ctrl-C</button>
     <button data-k="up">↑</button><button data-k="down">↓</button><button data-k="left">←</button><button data-k="right">→</button>
     <button data-k="enter">Enter</button><button id="paste">Paste</button>
   </div>
+  <div id="link"><span id="linkText"></span><button id="openLink">Open link</button></div>
+  <div id="term"></div>
 </div>
 <script src="xterm/xterm.js"></script>
 <script src="xterm/addon-fit.js"></script>
@@ -72,6 +75,8 @@ const findLink = () => {
   // A program may also name the address outright, as a hidden "this text is a link" code: that one is exact.
   const named = [...rawTail.matchAll(/\x1b\]8;[^;]*;(https:\/\/[^\x07\x1b]+)/g)].pop();
   if (named) link = named[1];
+  // Not the address Claude Code's installer prints: build 17 offered that one first and it was opened by mistake.
+  if (/^https:\/\/downloads\./.test(link)) return;
   if (!link || link === lastLink || link.length < 12) return;
   lastLink = link; $('linkText').textContent = link; $('link').style.display = 'flex'; fitSoon();
 };
@@ -89,7 +94,7 @@ term.onData((d) => w.postMessage({ in: d }));
 const sendSize = () => { fit.fit(); w.postMessage({ size: [term.cols, term.rows] }); };
 let fitTimer; const fitSoon = () => { clearTimeout(fitTimer); fitTimer = setTimeout(sendSize, 80); };
 addEventListener('resize', fitSoon);
-if (window.visualViewport) visualViewport.addEventListener('resize', () => { $('wrap').style.height = visualViewport.height + 'px'; $('wrap').style.bottom = 'auto'; fitSoon(); });
+if (window.visualViewport) visualViewport.addEventListener('resize', () => { $('wrap').style.height = visualViewport.height + 'px'; $('wrap').style.bottom = 'auto'; $('wrap').classList.toggle('typing', visualViewport.height < innerHeight - 120); fitSoon(); });
 
 // Keys a phone keyboard does not have.
 const KEYS = { esc: '\x1b', tab: '\t', ctrlc: '\x03', up: '\x1b[A', down: '\x1b[B', left: '\x1b[D', right: '\x1b[C', enter: '\r' };
