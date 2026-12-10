@@ -11,6 +11,7 @@ import { promisify } from 'util';
 import type { EngineAsset } from './engine-pin';
 import { ENGINE_VERSION, assetUrl } from './engine-pin';
 import type { EngineBackend, EngineInstallProgress } from '../../shared/engine-types';
+import type { OpenWrite } from '../download-stream';
 
 const execFileAsync = promisify(execFile);
 // Progress events throttled so a fast download doesn't flood IPC.
@@ -143,6 +144,8 @@ export class EngineAcquisition {
     private onMarkerUpdated?: () => void,
     /** Test seam only — see DeviceProbeTimeouts. */
     private probeTimeouts: DeviceProbeTimeouts = DEFAULT_PROBE_TIMEOUTS,
+    /** Test seam only — see OpenWrite. */
+    private openWrite: OpenWrite = fs.createWriteStream,
   ) {}
 
   installDir(version: string, backend: EngineBackend): string {
@@ -530,7 +533,7 @@ export class EngineAcquisition {
     const lenHeader = res.headers.get('content-length');
     const ownTotal = lenHeader ? Number(lenHeader) + start : null;
     const totalBytes = plannedTotal ?? (ownTotal === null ? null : ownTotal + offsetBytes);
-    const ws = fs.createWriteStream(dest, { flags: start > 0 ? 'a' : 'w' });
+    const ws = this.openWrite(dest, { flags: start > 0 ? 'a' : 'w' });
     // A write-stream 'error' emitted OUTSIDE a pending write callback (disk
     // full, EACCES, an async flush during end()) is otherwise unhandled — and
     // an unhandled stream 'error' crashes the Electron main process. Capture it

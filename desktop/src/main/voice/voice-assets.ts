@@ -47,6 +47,7 @@ import * as crypto from 'crypto';
 import * as zlib from 'zlib';
 import * as electron from 'electron';
 import type { DigestPin, VoiceArchive } from './voice-pin';
+import type { OpenWrite } from '../download-stream';
 import {
   SHERPA_VERSION, VOICE_MODEL_FILES, VOICE_MODEL_BYTES, VOICE_MODEL_ID,
   MODEL_REQUIRED_REL_PATHS, VOICE_WRAPPERS, MODEL_DIR_NAME,
@@ -107,7 +108,12 @@ export class VoiceAssets {
 
   /** `userDataPath` is Electron's userData directory; every path below is
    *  derived from it through voice-pin.ts so there is exactly one layout. */
-  constructor(private userDataPath: string, fetchImpl?: VoiceFetch) {
+  constructor(
+    private userDataPath: string,
+    fetchImpl?: VoiceFetch,
+    /** Test seam only — see OpenWrite. */
+    private openWrite: OpenWrite = fs.createWriteStream,
+  ) {
     this.fetchImpl = fetchImpl ?? defaultFetch;
   }
 
@@ -340,7 +346,7 @@ export class VoiceAssets {
     }
     if (!res.body) throw new Error(`Could not download ${archive.label}: the server sent an empty response.`);
 
-    const ws = fs.createWriteStream(dest, { flags: start > 0 ? 'a' : 'w' });
+    const ws = this.openWrite(dest, { flags: start > 0 ? 'a' : 'w' });
     // A write-stream 'error' raised OUTSIDE a pending write callback (disk full,
     // EACCES, a flush during end()) is otherwise unhandled — and an unhandled
     // stream error crashes the Electron main process. Half a gigabyte makes

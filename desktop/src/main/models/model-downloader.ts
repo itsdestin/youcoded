@@ -23,6 +23,7 @@ import { ulid } from 'ulid';
 import { hfResolveUrl } from './hf-client';
 import { writeManifestAsync, readManifestAsync, markManifestCompleteAsync, isManifestComplete, downloadDirFor } from './download-manifest';
 import type { DownloadProgress, QuantOption } from '../../shared/model-manager-types';
+import type { OpenWrite } from '../download-stream';
 
 const PROGRESS_INTERVAL_MS = 250;
 
@@ -36,7 +37,12 @@ interface ActiveDownload {
 export class ModelDownloader {
   private active = new Map<string, ActiveDownload>(); // by downloadId
 
-  constructor(private cacheDir: string, private fetchImpl: typeof fetch = fetch) {}
+  constructor(
+    private cacheDir: string,
+    private fetchImpl: typeof fetch = fetch,
+    // Test seam (see OpenWrite): lets a test make the write stream fail on its own.
+    private openWrite: OpenWrite = fs.createWriteStream,
+  ) {}
 
   /** Kick off a download; progress arrives via onProgress; await wait(id) for
    *  the outcome. Rejects if this repo+quant is already running. ASYNC since card #333 (code review F3): the
@@ -269,7 +275,7 @@ export class ModelDownloader {
     if (!res.ok && res.status !== 206) throw new Error(`Hugging Face responded with HTTP ${res.status}.`);
     if (start > 0 && res.status !== 206) { await fs.promises.rm(partialPath, { force: true }); start = 0; } // Range ignored → restart
     if (!res.body) throw new Error('Empty download response.');
-    const ws = fs.createWriteStream(partialPath, { flags: start > 0 ? 'a' : 'w' });
+    const ws = this.openWrite(partialPath, { flags: start > 0 ? 'a' : 'w' });
     // A write-stream 'error' emitted OUTSIDE a pending write callback (disk
     // full, EACCES, an async flush during end()) is otherwise unhandled — and
     // an unhandled stream 'error' crashes the Electron main process. Capture it

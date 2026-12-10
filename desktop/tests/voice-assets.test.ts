@@ -57,6 +57,7 @@ vi.mock('../src/main/voice/voice-pin', async (importOriginal) => {
 import { VoiceAssets } from '../src/main/voice/voice-assets';
 import type { VoiceAssetProgress, VoiceFetch } from '../src/main/voice/voice-assets';
 import { MODEL_DIR_NAME, SHERPA_VERSION } from '../src/main/voice/voice-pin';
+import { diskFullRig, ENOSPC_TEXT } from './helpers/disk-full-writer';
 
 describe('bundled contextual tokenizer resource', () => {
   it('packages the pinned original vocabulary and attribution at the path the host passes to the worker', async () => {
@@ -453,5 +454,19 @@ describe('the install runs no other program', () => {
     await expect(new VoiceAssets(userData, fetchServing).install(() => {}))
       .rejects.toThrow(/points outside the folder being installed into/);
     expect(fs.existsSync(path.join(userData, 'voice', 'escaped'))).toBe(false);
+  });
+});
+
+describe('VoiceAssets when the disk fills up', () => {
+  // WHY: half a gigabyte makes disk-full a real path. A write error raised outside
+  // a write callback must fail the install with the system's own words (printed
+  // verbatim next to Retry), never crash the app, and never report ready.
+  it.each(['mid-stream', 'on-finish'] as const)('a disk-full error (%s) fails the install with the system message and is not ready', async (mode) => {
+    const rig = diskFullRig(mode);
+    const assets = new VoiceAssets(userData, async () => rig.response(), rig.openWrite);
+    const events: VoiceAssetProgress[] = [];
+    await expect(assets.install((p) => events.push(p))).rejects.toThrow(ENOSPC_TEXT);
+    expect(events[events.length - 1]).toEqual({ phase: 'error', message: ENOSPC_TEXT });
+    expect(assets.installed()).toBeNull();
   });
 });
