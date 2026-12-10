@@ -46,6 +46,7 @@ import { bindMeshHost, bindMeshWatcher, notifyPublish as notifyMeshPublish, noti
 import { RemoteChats, bindRemoteChats } from './mesh-remote-chats';
 import { makeMeshHostApp } from './mesh-host-app';
 import { activeMeshUi } from './mesh/active';
+import { reportFailure } from './report-failure';
 import { makeMoveHost } from './mesh-move-host';
 import { claudeModels, nativeModels } from './host-models';
 import { bindMoveHost } from './mesh/move-bridge';
@@ -883,6 +884,9 @@ export function registerIpcHandlers(
       return startSession(event, opts);
     }, !!leaseWiring && leasesEnabled());
     if (result.status === 'lease-denied') return result;
+    // WHY (Destin: closing a chat closes it on every device): a chat that is opened again is no longer "closed". Without this the old closed mark would close it again on the next device that heard it.
+    // Both a person's Resume and a chat another device opens here start through this function, so it is the one place. No Mesh, or a chat it does not list, does nothing.
+    if (started) { const ui = activeMeshUi(); if (ui) void ui.chatOpened(`${opts.provider === 'native' ? 'native' : 'claude-code'}:${opts.resumeSessionId}`).catch((cause) => reportFailure({ what: 'tell the other devices this chat is open again', cause, where: 'mesh.chat-closed' })); }
     // WHY: a duplicate open belongs to its original window, even if the
     // second request came from a different window. Ask that owner to select it.
     // WHY the ownerless fallback (combined branch: master's reuse vs bugfix-chatfiles'
@@ -2517,6 +2521,8 @@ export function registerIpcHandlers(
     claudePairs: () => sessionIdMap.entries(),
     cwdOf: (id) => sessionManager.getSession(id)?.cwd,
     runtime: () => runtime,
+    destroySession,
+    forgetWelcomeBack: (id) => welcomeBackStore?.forget([id]),
     broadcast: (channel, payload) => { remoteServer?.broadcast({ type: channel, payload }); broadcastToAllWindows(channel, payload); },
   }));
   // "Run it there": the Mesh asks whether a reply is running, ends a session that moved away, and starts one that moved here (mesh/move-bridge.ts). Only functions; nothing runs until the mesh asks.
@@ -2539,11 +2545,11 @@ export function registerIpcHandlers(
       log: (line) => log('WARN', 'Mesh', line),
       // A chat that moved to another device while this window watched it: show it again where it runs now (mesh-remote-chats.ts repoint).
       // WHY absence means deleted: the Resume list leaves deleted chats out (chat-facts.ts), so a watched chat missing from a list that exists was deleted; `complete` is the chat's own flag. No list (mesh off, one device) = not known.
-      chatEnded: async (sessionId) => { const facts = await activeMeshUi()?.chatFacts(); if (!facts) return null; const f = facts.find((c) => c.sessionId === sessionId || c.placedAs === sessionId); return !f ? 'deleted' : f.flags?.complete ? 'complete' : null; },
+      chatEnded: async (sessionId) => { const facts = await activeMeshUi()?.chatFacts(); if (!facts) return null; const f = facts.find((c) => c.sessionId === sessionId || c.placedAs === sessionId); return !f ? 'deleted' : f.flags?.closed ? 'closed' : f.flags?.complete ? 'complete' : null; },
       reopen: async (version, windowId) => { const ui = activeMeshUi(); if (!ui) return { ok: false, reason: 'not-available' }; const r = await ui.reopenVersion(version, windowId); return r.ok ? { ok: true } : { ok: false, reason: r.reason }; },
     });
     bindRemoteChats(remote);
-    bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id) });
+    bindMeshWatcher({ show: async (proxy, o) => { const r = await remote.show(proxy, o); return r.ok ? { ok: true, sessionId: r.sessionId } : r; }, close: (id) => remote.close(id), closeChat: (chat) => remote.closeChat(chat) });
   }
   registerDesktopChannels(ipcMain, () => runtime, (channel, payload) => {
     // Every screen: the phones, then this computer's own windows (the same pair tagsChanged fires).

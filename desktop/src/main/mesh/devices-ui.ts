@@ -433,6 +433,12 @@ export class MeshDevicesUi {
   /** A rename / flag made from another device lands in the control log, so every device's Resume list shows it (the same entries a rename made here would write). Throws by name when the log is not running. */
   renameChat(chatId: string, title: string): Promise<void> { return this.#svc.renameChat(chatId, title); }
   flagChat(chatId: string, name: string, on: boolean): Promise<void> { return this.#svc.flagChat(chatId, name, on); }
+  /** The chat a watched version belongs to (or null): the window knows only the version. */
+  chatOfVersion(version: string): string | null { return this.#svc.chatOfVersion(version); }
+  /** The person closed this chat: every device closes it (service.userClosedChat). */
+  userClosedChat(chatId: string): Promise<void> { return this.#svc.userClosedChat(chatId); }
+  /** A closed chat is open again (service.noteChatOpened). */
+  chatOpened(chatId: string): Promise<void> { return this.#svc.noteChatOpened(chatId); }
   watchChat(hostDevice: string, version: string): SessionProxy { return this.#svc.watchChat(hostDevice, version); }
   deviceName(hex: string): string | null { return this.#svc.roster.activeDevices().find((d) => toHex(d.deviceId) === hex)?.name ?? null; }
   async staleAnswer(device: string, remove: boolean): Promise<MeshAck | MeshRemoveResult> {

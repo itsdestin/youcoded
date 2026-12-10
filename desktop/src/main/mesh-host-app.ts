@@ -23,6 +23,10 @@ export interface MeshHostAppDeps {
   /** The project folder a session runs in. */
   cwdOf?(sessionId: string): string | undefined;
   runtime(): RemoteNativeRuntime | null;
+  /** The app's own teardown (the one session:destroy runs). */
+  destroySession?(sessionId: string): Promise<boolean>;
+  /** Drop a conversation from the Welcome back offer (the screen that lists chats to reopen after a restart). */
+  forgetWelcomeBack?(conversationId: string): void;
   broadcast(channel: string, payload: unknown): void;
 }
 
@@ -52,6 +56,13 @@ export function makeMeshHostApp(d: MeshHostAppDeps): MeshHostApp {
       if (d.providerOf(sessionId) === 'native') return `native:${sessionId}`;
       const claude = d.claudeIdOf(sessionId);
       return claude ? `claude-code:${claude}` : null;
+    },
+    // Destin: closing a chat on any device closes it everywhere. WHY the app's own teardown (destroySession): it is exactly what the chat's own X runs, so a reply being written is stopped the same way and the
+    // chat stays on disk and in the Resume list. WHY Welcome back is cleared even with no live session: a device that was off when the chat was closed must not offer it as open when it comes back.
+    async closeChat(chatId) {
+      const live = this.sessionIdForChat(chatId);
+      if (live) await d.destroySession?.(live);
+      d.forgetWelcomeBack?.(chatId.slice(chatId.indexOf(':') + 1));
     },
     // Destin, watching deck W-13, 2026-12-07: full parity. A message from another device may name files only in the upload folder or this chat's own project (symlinks resolved by the host port).
     attachmentRoots: (sessionId) => [uploadDir(), ...(d.cwdOf?.(sessionId) ? [d.cwdOf(sessionId) as string] : [])],

@@ -162,6 +162,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
 function seedWatch(phoneHere: boolean, scene: string): void {
   if (scene === 'local') return;
   const there = phoneHere ? 'desktop' : 'phone';
+  // `closed` is only the case that still exists: the device that ran the chat went away without the person closing the chat (a chat they CLOSE leaves every device and never reaches this strip), so it offers Continue here.
   // WHY busy no longer sits on the off Laptop (Destin: a loading bar beside a chip reading "Laptop (offline)" does not fit): the chat is on a device that is on and has stopped serving it, which is what offers Continue here and then waits.
   // `failed` keeps the off Laptop on purpose: the sentence names the same device the chip does.
   const hostDevice = scene === 'offline' || scene === 'failed' ? 'laptop' : there;

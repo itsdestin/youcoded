@@ -116,6 +116,27 @@ describe('a change made on one device shows on another', () => {
   });
 });
 
+describe('a chat closed by the person (the `closed` flag)', () => {
+  it('reaches a device that was OFF at the time as soon as it is back, and reads off again when the chat is opened again', async () => {
+    const w = new World(); const a = await w.add('A'); const b = await w.add('B');
+    await a.log.claim(CHAT, { head: HEAD, ranHere: true }); await w.pump();
+    b.offline = true;
+    await a.log.flag(CHAT, 'closed', true); await w.pump();
+    b.changed.length = 0;
+    b.offline = false; await w.sync();                                   // B comes back and hears what it missed
+    expect(b.changed).toContain(CHAT);                                    // ...which is what makes the app close/forget the chat on that device
+    expect((await b.log.row(CHAT)).flags.closed).toBe(true);
+    await b.log.flag(CHAT, 'closed', false); await w.pump();              // opened again anywhere
+    expect((await a.log.row(CHAT)).flags.closed).toBe(false);
+  });
+  it('a device that is not in the set cannot close a chat for the others (its entry is refused)', async () => {
+    const w = new World(); const a = await w.add('A'); const stranger = await w.add('S'); w.roster.delete(stranger.id.deviceId.toString('hex'));
+    await a.log.claim(CHAT, { head: HEAD, ranHere: true }); await w.pump();
+    await stranger.log.flag(CHAT, 'closed', true); await w.pump();
+    expect((await a.log.row(CHAT)).flags.closed).toBeUndefined();
+  });
+});
+
 describe('concurrent changes converge', () => {
   it('two devices renaming at the same time (neither saw the other) end with the same name, whichever order they hear it in', async () => {
     for (const order of [0, 1]) {

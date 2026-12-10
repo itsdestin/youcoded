@@ -158,6 +158,23 @@ function withMeshChats(rows: Promise<PastSession[]>): Promise<PastSession[]> {
 }
 
 /**
+ * The chat's own close (session:destroy), from a window, a phone or a paired device. Destin: "closing a conversation should move it out of active sessions on every device".
+ * WHY the Mesh is told HERE and not in the teardown: this is the one path that means "the person closed it". The same teardown also runs when a chat is moved to another device, and quitting, sleeping or a crash never
+ * come through here at all, so none of those can close the chat anywhere else. A chat that only another device runs is closed THERE too (the signed `closed` mark reaches its device, which runs its own teardown).
+ * A failed note is logged, never a failed close: the tab closes either way.
+ */
+async function closeSession(sessionId: string): Promise<boolean> {
+  const ui = activeMeshUi(); const w = remoteChats();
+  // WHY read before the teardown: the chat id of a live session is only known while it lives.
+  const watchedVersion = w?.owns(sessionId) ? w.versionOf(sessionId) : null;
+  const chat = watchedVersion ? ui?.chatOfVersion(watchedVersion) ?? null : meshHost()?.chatIdForSession(sessionId) ?? null;
+  let closed: boolean;
+  if (w?.owns(sessionId)) { w.close(sessionId); closed = true; } else closed = await ops().destroySession(sessionId);
+  if (closed && ui && chat) await ui.userClosedChat(chat).catch((cause) => reportFailure({ what: 'tell the other devices this chat was closed', cause, where: 'mesh.chat-closed' }));
+  return closed;
+}
+
+/**
  * Destin, watching deck W-13, 2026-12-07: full parity. When this device's chat is renamed, flagged or tagged, whether by ANOTHER DEVICE (a peer call) or at this device's own screen, the change is also written to the Mesh's
  * control log, so every device's chat list shows it (the Resume list reads a chat's title from there). WHY both: a rename on the device a chat runs on must show on the others, not only one made from a watching device. A chat the
  * Mesh does not know (mesh off, a past chat with no live session) is skipped. Returns a failure to hand back (the store write is already done, so say so loudly), or null.
@@ -293,7 +310,7 @@ const sessionEntries: MainChannelDef[] = [
     // A phone's failed start answers the request instead of leaving it to time out.
     remoteOnError: (error) => ({ ok: false, error: error instanceof Error ? error.message : 'Could not open this conversation.' }),
   }),
-  defineChannel({ name: IPC.SESSION_DESTROY, kind: 'handle', handler: ({ sessionId }) => { const w = remoteChats(); if (w?.owns(sessionId)) { w.close(sessionId); return true; } return ops().destroySession(sessionId); } }),
+  defineChannel({ name: IPC.SESSION_DESTROY, kind: 'handle', handler: ({ sessionId }) => closeSession(sessionId) }),
   defineChannel({
     name: IPC.SESSION_LIST, kind: 'handle',
     // Stamp each native session with the TYPE of the provider it is bound to: two providers can list the

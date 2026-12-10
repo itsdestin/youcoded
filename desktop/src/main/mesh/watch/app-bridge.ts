@@ -25,6 +25,11 @@ export interface MeshHostApp {
   attachmentDenied?(resolvedPath: string): Promise<boolean>;
   /** Write an uploaded attachment into the upload folder with the SAME code, cap and folder limits as a phone's `file:upload`, and answer the path on this device. Throws `{ refusal }` when it cannot. */
   saveUpload?(name: string, bytes: Buffer): Promise<{ path: string }>;
+  /**
+   * The person CLOSED this chat on one of their devices (the `closed` flag arrived): end the session here with the app's own teardown, the one the chat's own close button runs, and forget it for Welcome back.
+   * With no live session (this device was off or restarted) it only forgets it for Welcome back, so the chat is not offered as open when the device comes back.
+   */
+  closeChat?(chatId: string): Promise<void>;
   /** Run a table channel for a peer (only `peerAllowed` entries run; see channel-table.ts). */
   call(peer: PeerContext, channel: string, payload: unknown): Promise<unknown>;
 }
@@ -37,6 +42,8 @@ export function meshHost(): MeshHostApp | null { return hostApp; }
 export interface MeshWatcherApp {
   show(proxy: SessionProxy, o: { windowId?: number; name?: string; cwd?: string; provider?: 'claude' | 'native' }): Promise<{ ok: true; sessionId: string } | { ok: false; reason: string }>;
   close(sessionId: string): void;
+  /** The person closed this chat on another device: close this device's tab of it the normal way. No tab = nothing happens. */
+  closeChat?(chatId: string): void;
 }
 let watcherApp: MeshWatcherApp | null = null;
 export function bindMeshWatcher(next: MeshWatcherApp | null): void { watcherApp = next; }
