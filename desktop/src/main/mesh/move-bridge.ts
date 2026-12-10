@@ -19,8 +19,6 @@ export interface MoveHostApp {
   messageWaiting(chat: string): boolean;
   /** The provider id the chat's live session runs on (assistant chats; null otherwise or when no session runs). */
   providerOf(chat: string): string | null;
-  /** Does the chat's project have "always allow" rules on this device? Those live in the project's own settings file and do not travel. */
-  alwaysAllow(cwd: string | null): Promise<boolean>;
 }
 let app: MoveHostApp | null = null;
 export const bindMoveHost = (next: MoveHostApp | null): void => { app = next; };

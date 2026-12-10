@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import '@testing-library/jest-dom/vitest';
+// WHY a stand-in: the real picker reads this computer's providers and sign-in; the popup only needs "a model was picked" (the real one is drawn in the workbench picture)
+vi.mock('../src/renderer/components/model/ModelPicker', () => ({ default: (p: { onSelect: (c: { runtime: 'claude'; alias: string }) => void; includeNative?: boolean }) => <button type="button" data-native={String(p.includeNative)} onClick={() => p.onSelect({ runtime: 'claude', alias: 'sonnet' })}>Choose a model…</button> }));
 import { MeshDeviceChipGate, forgetMeshAnswer } from '../src/renderer/components/mesh/mesh-gate';
 import { moveLines, type MoveSituation } from '../src/renderer/components/mesh/mesh-words';
 import { OPEN_DEVICES_EVENT, takeOpenDevices } from '../src/renderer/components/mesh/open-devices';
@@ -24,7 +26,7 @@ const SID = 's1';
 const { wrapper: Store, store: chatStore } = makeStoreWrapper([SID]);
 // the app's Escape stack lives at its root; the shared Menu and popup close through it
 const render = (ui: ReactElement) => rtlRender(<EscCloseProvider>{ui}</EscCloseProvider>, { wrapper: Store });
-const facts = (o: Partial<MeshMoveFacts> = {}): MeshMoveFactsResult => ({ ok: true, facts: { chatId: 'claude-code:abc', targetName: 'Phone', chatIsHere: true, projectNotShared: false, targetRefuses: null, replyRunning: false, alwaysAllow: false, ...o } });
+const facts = (o: Partial<MeshMoveFacts> = {}): MeshMoveFactsResult => ({ ok: true, facts: { chatId: 'claude-code:abc', targetName: 'Phone', chatIsHere: true, projectNotShared: false, targetRefuses: null, replyRunning: false, runtime: 'claude-code', ...o } });
 
 let moveFacts: ReturnType<typeof vi.fn>; let moveChat: ReturnType<typeof vi.fn>; let continueHere: ReturnType<typeof vi.fn>; let openChat: ReturnType<typeof vi.fn>; let destroy: ReturnType<typeof vi.fn>;
 beforeEach(() => {
@@ -101,11 +103,11 @@ describe('moving a chat that runs here to another device', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(moveChat).not.toHaveBeenCalled(); expect(destroy).not.toHaveBeenCalled();
   });
-  it('lists the project and the always-allow rules only when the facts say so', async () => {
-    moveFacts.mockResolvedValue(facts({ projectNotShared: true, alwaysAllow: true }));
+  it('lists the project only when the facts say so, and never an always-allow line', async () => {
+    moveFacts.mockResolvedValue(facts({ projectNotShared: true }));
     await pick();
     expect(await screen.findByText(/project's files are not shared/)).toBeInTheDocument();
-    expect(screen.getByText(/always allow here will be asked again on Phone/)).toBeInTheDocument();
+    expect(screen.queryByText(/always allow/i)).toBeNull();
     expect(screen.queryByText('The chat will continue on Phone.')).toBeNull();
   });
   it('when the other device cannot take the chat it says so by name and offers only OK', async () => {
@@ -158,49 +160,121 @@ describe('moving a chat that runs here to another device', () => {
   });
 });
 
-describe('a reply being written blocks the move', () => {
-  const REPLY = 'A reply is still being written. Wait for it to finish, or stop it, then move the chat.';
-  it('says so in one line, disables the main button, and enables it by itself when the reply finishes', async () => {
+describe('a reply being written makes the move wait (it does not block)', () => {
+  const WAITS = 'The switch waits for a running reply to end.';
+  const startReply = (): void => { act(() => { chatStore.dispatch({ type: 'USER_PROMPT', sessionId: SID, content: 'hi', timestamp: 1, sendId: 'a' } as never); }); };
+  const busyThenFree = (): void => { moveChat.mockResolvedValueOnce({ ok: false, failure: { reason: 'reply-running' } }); };
+  it('the main button is enabled with the reply running; confirming moves nothing yet, shows the wait with OK and Cancel, and the move happens by itself when the device says it is idle', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
     await openMenu('This computer');
-    act(() => { chatStore.dispatch({ type: 'USER_PROMPT', sessionId: SID, content: 'hi', timestamp: 1, sendId: 'a' } as never); });
-    fireEvent.click(row('Phone'));
-    await screen.findByRole('dialog');
-    expect(await screen.findByText(REPLY)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Move to Phone' })).toBeDisabled();
+    startReply();
+    fireEvent.click(row('Phone')); await screen.findByRole('dialog');
+    expect(await screen.findByText(WAITS)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Move to Phone' })).not.toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
     expect(moveChat).not.toHaveBeenCalled();
-    act(() => { chatStore.dispatch({ type: 'TRANSCRIPT_TURN_COMPLETE', sessionId: SID, uuid: 't1', timestamp: 2 } as never); });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Move to Phone' })).not.toBeDisabled());
-    expect(screen.queryByText(REPLY)).toBeNull();
+    expect(await screen.findByRole('button', { name: 'OK' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeInTheDocument();
+    busyThenFree();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    expect(moveChat).toHaveBeenCalledTimes(1); expect(destroy).not.toHaveBeenCalled();   // still refused: stays waiting, no failure box
+    expect(screen.queryByRole('button', { name: /Try again/ })).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    await waitFor(() => expect(destroy).toHaveBeenCalledWith(SID));
+    expect(moveChat).toHaveBeenCalledTimes(2); expect(openChat).toHaveBeenCalledWith('claude-code:abc');
   });
-  it('a device that refuses at the moment of moving (a reply started meanwhile) shows the same words as the standard error', async () => {
-    moveChat.mockResolvedValueOnce({ ok: false, failure: { reason: 'reply-running' } });
+  it('OK closes the popup but the move stays waiting; reopening shows the wait; Cancel from there drops it and nothing ever moves', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await openMenu('This computer');
+    startReply();
+    fireEvent.click(row('Phone')); await screen.findByRole('dialog');
+    await screen.findByText(WAITS);
+    fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'OK' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // reopen from the same menu: the wait is shown again
+    fireEvent.click(screen.getByText('This computer').closest('button')!);
+    fireEvent.click(row('Phone')); await screen.findByRole('dialog');
+    expect(await screen.findByText(WAITS)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(moveChat).not.toHaveBeenCalled(); expect(destroy).not.toHaveBeenCalled();
+  });
+  it('a move that finds the reply running at the very moment of the tap also waits (no error box) and then goes through', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    busyThenFree();
     await openMenu('This computer');
     fireEvent.click(row('Phone')); await screen.findByRole('dialog');
     await screen.findByText('The chat will continue on Phone.');
     fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
-    expect(await screen.findByText(REPLY)).toBeInTheDocument();
-    expect(destroy).not.toHaveBeenCalled();
+    expect(await screen.findByText(WAITS)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Try again/ })).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    await waitFor(() => expect(destroy).toHaveBeenCalledWith(SID));
   });
-  it('a device that cannot take the chat names why: model, sign-in, kind of chat', async () => {
-    for (const [reason, words] of [['model-missing', /does not have this chat's model/], ['signed-out', /not signed in/], ['cannot-start', /cannot start this kind of chat/]] as const) {
-      cleanup(); forgetMeshAnswer();
-      moveFacts.mockResolvedValue(facts({ targetRefuses: reason }));
-      await openMenu('This computer');
-      fireEvent.click(row('Phone')); await screen.findByRole('dialog');
-      expect(await screen.findByText(words)).toBeInTheDocument();
-      expect(screen.queryByRole('button', { name: 'Move to Phone' })).toBeNull();
-    }
+  it('a different refusal while waiting ends the wait and is shown as the standard error (the chat stays where it was)', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await openMenu('This computer');
+    startReply();
+    fireEvent.click(row('Phone')); await screen.findByRole('dialog');
+    await screen.findByText(WAITS);
+    fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
+    moveChat.mockResolvedValueOnce({ ok: false, failure: { reason: 'target-busy' } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    expect(await screen.findByText(/busy with another chat/)).toBeInTheDocument();
+    expect(destroy).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(moveChat).toHaveBeenCalledTimes(1);   // it stopped trying
+  });
+  it('a chat brought here from another device waits the same way', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    act(() => { applyWatchState({ sessionId: SID, hostDevice: 'phone', version: 'ab12', state: 'live' }); });
+    moveFacts.mockResolvedValue(facts({ chatIsHere: false, targetName: 'Desktop', replyRunning: true }));
+    continueHere.mockResolvedValueOnce({ ok: false, failure: { reason: 'message-waiting' } });
+    await openMenu('Phone');
+    fireEvent.click(row('This computer')); await screen.findByRole('dialog');
+    expect(await screen.findByText(WAITS)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue here' }));
+    expect(continueHere).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    expect(continueHere).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(3100); });
+    await waitFor(() => expect(continueHere).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('the other device lacks the chat\'s model', () => {
+  it('a Claude Code chat gets the app\'s model picker (Claude models only); the move waits for a pick and carries it', async () => {
+    moveFacts.mockResolvedValue(facts({ targetRefuses: 'model-missing' }));
+    await openMenu('This computer');
+    fireEvent.click(row('Phone')); await screen.findByRole('dialog');
+    expect(await screen.findByText(/does not have this chat's model/)).toBeInTheDocument();
+    const picker = screen.getByRole('button', { name: 'Choose a model…' });
+    expect(picker).toHaveAttribute('data-native', 'false');
+    expect(screen.getByRole('button', { name: 'Move to Phone' })).toBeDisabled();
+    fireEvent.click(picker);
+    fireEvent.click(screen.getByRole('button', { name: 'Move to Phone' }));
+    await waitFor(() => expect(moveChat).toHaveBeenCalledWith({ sessionId: SID, to: 'phone', model: 'sonnet' }));
+  });
+  it('an assistant chat has no picker (its models belong to one device\'s providers): the plain refusal with OK', async () => {
+    moveFacts.mockResolvedValue(facts({ targetRefuses: 'model-missing', runtime: 'native' }));
+    await openMenu('This computer');
+    fireEvent.click(row('Phone')); await screen.findByRole('dialog');
+    expect(await screen.findByText(/does not have this chat's model/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Choose a model…' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'OK' })).toBeInTheDocument();
   });
 });
 
 describe('bringing a chat that runs on another device here', () => {
   it('asks first, and the main button is the existing Continue here with its follow-through', async () => {
     act(() => { applyWatchState({ sessionId: SID, hostDevice: 'phone', version: 'ab12', state: 'live' }); });
-    moveFacts.mockResolvedValue(facts({ chatIsHere: false, targetName: 'Desktop', alwaysAllow: true }));
+    moveFacts.mockResolvedValue(facts({ chatIsHere: false, targetName: 'Desktop', projectNotShared: true }));
     await openMenu('Phone');
     fireEvent.click(row('This computer'));
     await screen.findByRole('dialog');
-    expect(await screen.findByText('Things you chose to always allow on Phone will be asked again on this device.')).toBeInTheDocument();
+    expect(await screen.findByText(/project's files are not shared/)).toBeInTheDocument();
     expect(continueHere).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Continue here' }));
     await waitFor(() => expect(continueHere).toHaveBeenCalledWith({ version: 'ab12' }));
@@ -208,28 +282,27 @@ describe('bringing a chat that runs on another device here', () => {
 });
 
 describe('the lines of the popup', () => {
-  const base: MoveSituation = { fromHere: true, from: 'this device', to: 'Phone', replyRunning: false, commandsRunning: 0, helpersRunning: 0, projectNotShared: false, alwaysAllow: false };
+  const base: MoveSituation = { fromHere: true, from: 'this device', to: 'Phone', replyRunning: false, commandsRunning: 0, helpersRunning: 0, projectNotShared: false };
   it('says nothing for a move that costs nothing', () => { expect(moveLines(base)).toEqual([]); });
-  it('a reply being written is the only thing said: it blocks the move', () => {
-    expect(moveLines({ ...base, replyRunning: true, commandsRunning: 2, projectNotShared: true })).toEqual(['A reply is still being written. Wait for it to finish, or stop it, then move the chat.']);
+  it('a reply being written, or a message waiting, adds the decided sentence first (the move waits; it does not refuse)', () => {
+    expect(moveLines({ ...base, replyRunning: true, commandsRunning: 2 })).toEqual(['The switch waits for a running reply to end.', '2 commands running in the background will stop.']);
+    expect(moveLines({ ...base, messageWaiting: true })).toEqual(['The switch waits for a running reply to end.']);
   });
-  it('a chat running here: its commands and helpers stop; files and always-allow rules are named only when true', () => {
-    expect(moveLines({ ...base, commandsRunning: 2, helpersRunning: 1, projectNotShared: true, alwaysAllow: true })).toEqual([
+  it('a chat running here: its commands and helpers stop; the project files are named only when true', () => {
+    expect(moveLines({ ...base, commandsRunning: 2, helpersRunning: 1, projectNotShared: true })).toEqual([
       '2 commands running in the background will stop.',
       '1 helper still working will stop.',
       "This project's files are not shared, so files changed here are not on Phone.",
-      'Things you chose to always allow here will be asked again on Phone.',
     ]);
   });
   it('a chat on another device: the same facts, now about that device (its session is ended when the chat moves)', () => {
-    expect(moveLines({ ...base, fromHere: false, from: 'Laptop', to: 'this device', commandsRunning: 1, projectNotShared: true, alwaysAllow: true })).toEqual([
+    expect(moveLines({ ...base, fromHere: false, from: 'Laptop', to: 'this device', commandsRunning: 1, projectNotShared: true })).toEqual([
       '1 command running in the background on Laptop will stop.',
       "This project's files are not shared, so files changed on Laptop are not on this device.",
-      'Things you chose to always allow on Laptop will be asked again on this device.',
     ]);
   });
   it('never uses the engine words', () => {
-    const all = moveLines({ ...base, commandsRunning: 3, helpersRunning: 2, projectNotShared: true, alwaysAllow: true }).join(' ') + moveLines({ ...base, fromHere: false, commandsRunning: 1, helpersRunning: 1, projectNotShared: true }).join(' ');
+    const all = moveLines({ ...base, commandsRunning: 3, helpersRunning: 2, projectNotShared: true }).join(' ') + moveLines({ ...base, fromHere: false, commandsRunning: 1, helpersRunning: 1, projectNotShared: true }).join(' ');
     expect(all).not.toMatch(/\b(host|relay|roster|engine|folder|segment)/i);
   });
 });

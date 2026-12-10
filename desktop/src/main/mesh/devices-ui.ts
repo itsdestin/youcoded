@@ -325,13 +325,15 @@ export class MeshDevicesUi {
     else asked = await this.#svc.moveChatTo(t.target.id, t.chat, true);
     const replyRunning = !asked.ok && (asked.reason === 'reply-running' || asked.reason === 'message-waiting');
     const refuses = !asked.ok && asked.reason && asked.reason !== 'no-answer' && asked.reason !== 'offline' && !replyRunning ? moveFailure(asked.reason).reason : null;
-    return { ok: true, facts: { chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row?.project && !this.#svc.projectShared(row.project), targetRefuses: refuses, replyRunning, alwaysAllow: asked.notes.includes('always-allow') } };
+    return { ok: true, facts: { chatId: t.chat, targetName: t.target.name, chatIsHere: row ? row.hostDevice === this.#svc.status().deviceId : false, projectNotShared: !!row?.project && !this.#svc.projectShared(row.project), targetRefuses: refuses, replyRunning, runtime: row?.runtime ?? 'claude-code' } };
   }
   /** Ask the other device to take the chat over. The commit point is that device's takeover entry; this only reports what came back. */
   async moveChat(req: MeshMoveRequest): Promise<MeshMoveResult> {
     const t = await this.moveTarget(req);
     if ('failure' in t) return { ok: false, failure: t.failure };
-    const r = await this.#svc.moveChatTo(t.target.id, t.chat);
+    // WHY only a plain short alias reaches the engine: it is a model name typed into a request frame, never a path or a command
+    const model = req.model && /^[A-Za-z0-9._:[\]-]{1,80}$/.test(req.model) ? req.model : undefined;
+    const r = await this.#svc.moveChatTo(t.target.id, t.chat, false, model);
     return r.ok ? { ok: true, chatId: t.chat } : { ok: false, failure: moveFailure(r.reason) };
   }
 

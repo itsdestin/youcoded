@@ -17,7 +17,7 @@ import { MAX_UPLOAD_BYTES } from '../upload-store';
 import type { MeshUploadResult, MeshWatchCallResult } from '../../shared/mesh-watch-types';
 
 /** Only strings of the right kind reach the engine layer. */
-const moveReq = (r: { chatId?: unknown; version?: unknown; sessionId?: unknown; to?: unknown } | undefined) => ({ sessionId: typeof r?.sessionId === 'string' ? r.sessionId : undefined, chatId: typeof r?.chatId === 'string' ? r.chatId : undefined, version: typeof r?.version === 'string' ? r.version : undefined, to: typeof r?.to === 'string' ? r.to : '' });
+const moveReq = (r: { chatId?: unknown; version?: unknown; sessionId?: unknown; to?: unknown; model?: unknown } | undefined) => ({ model: typeof r?.model === 'string' ? r.model : undefined, sessionId: typeof r?.sessionId === 'string' ? r.sessionId : undefined, chatId: typeof r?.chatId === 'string' ? r.chatId : undefined, version: typeof r?.version === 'string' ? r.version : undefined, to: typeof r?.to === 'string' ? r.to : '' });
 const OFF: { ok: false; failure: { reason: 'off' } } = { ok: false, failure: { reason: 'off' } };
 /** Run `fn` on the service's screen layer, or answer `off` when the Mesh is not running. */
 const live = <T, O>(fn: (ui: MeshDevicesUi) => T | Promise<T>, off: O): T | O | Promise<T> => { const ui = activeMeshUi(); return ui ? fn(ui) : off; };

@@ -178,7 +178,8 @@ export type MeshContinueResult = { ok: true; sessionId: string; resume?: MeshRes
  * "Run it there" (watching deck 2, T-3..T-5). `to` is the device id (hex) the chat should run on; the chat is named by `chatId` or by the `version` the window watches.
  * `moveFacts` asks what is TRUE about this move right now (only what the app can know); `moveChat` does it. The window ends its own copy of the chat and opens the other device's.
  */
-export type MeshMoveRequest = { chatId?: string; version?: string; /** The app's own id of a chat this window shows (local or watched), when it knows no chat id. */ sessionId?: string; to: string };
+export type MeshMoveRequest = { chatId?: string; version?: string; /** The app's own id of a chat this window shows (local or watched), when it knows no chat id. */ sessionId?: string; to: string;
+  /** Only for `moveChat`: a Claude Code model alias the person picked because the other device lacks the chat's own model; the other device starts the chat on it. */ model?: string };
 export interface MeshMoveFacts {
   chatId: string;
   /** Name of the device the chat would move to. */
@@ -191,8 +192,8 @@ export interface MeshMoveFacts {
   targetRefuses: MeshFailure['reason'] | null;
   /** A reply is being written for the chat on the device that runs it (that device said so: it is the authority). */
   replyRunning: boolean;
-  /** The device the chat runs now has "always allow" rules for the chat's project (they do not travel). */
-  alwaysAllow: boolean;
+  /** Which kind of chat this is: 'native' (the assistant's own providers) or 'claude-code'. The model picker offered when the other device lacks the chat's model works for Claude Code chats only (see MoveChat.tsx). */
+  runtime: string;
 }
 export type MeshMoveFactsResult = { ok: true; facts: MeshMoveFacts } | { ok: false; failure: MeshFailure };
 export type MeshMoveResult = { ok: true; chatId: string } | { ok: false; failure: MeshFailure };

@@ -8,7 +8,7 @@ const SELF = 'aa'.repeat(16); const DESK = 'bb'.repeat(16); const PHONE = 'cc'.r
 const id = (h: string) => Buffer.from(h, 'hex');
 type Out = { ok: true; notes: string[] } | { ok: false; reason: string; notes: string[] };
 function ui(o: { online?: string[]; out?: Out; shared?: boolean; project?: string | null } = {}) {
-  const moveChatTo = vi.fn(async (_to: string, _chat: string, _check?: boolean): Promise<Out> => o.out ?? { ok: true, notes: [] });
+  const moveChatTo = vi.fn(async (_to: string, _chat: string, _check?: boolean, _model?: string): Promise<Out> => o.out ?? { ok: true, notes: [] });
   const svc = {
     inSet: () => true, removedHere: () => false, status: () => ({ deviceId: SELF }),
     roster: { activeDevices: () => [[SELF, 'Laptop'], [DESK, 'Desktop'], [PHONE, 'Phone']].map(([d, n]) => ({ deviceId: id(d), name: n, platform: 'linux' })), confirmedIds: () => new Set([SELF, DESK, PHONE]), entries: () => [] },
@@ -24,17 +24,19 @@ afterEach(() => setActiveMeshUi(null));
 describe('moveFacts', () => {
   it('names the device and says the project is not shared when it is not', async () => {
     const r = await ui().ui.moveFacts({ version: 'ab12', to: DESK });
-    expect(r).toEqual({ ok: true, facts: { chatId: 'claude-code:abc', targetName: 'Desktop', chatIsHere: false, projectNotShared: true, targetRefuses: null, replyRunning: false, alwaysAllow: false } });
+    expect(r).toEqual({ ok: true, facts: { chatId: 'claude-code:abc', targetName: 'Desktop', chatIsHere: false, projectNotShared: true, targetRefuses: null, replyRunning: false, runtime: 'claude-code' } });
   });
   it('says nothing about sharing when the project is shared or the chat has none', async () => {
     expect(await ui({ shared: true }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { projectNotShared: false } });
     expect(await ui({ project: null }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { projectNotShared: false } });
   });
   it('reports what the other device proved (no model there) and what it refuses by name', async () => {
-    expect(await ui({ out: { ok: true, notes: ['always-allow'] } }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { alwaysAllow: true } });
     expect(await ui({ out: { ok: false, reason: 'model-missing', notes: [] } }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { targetRefuses: 'model-missing' } });
     expect(await ui({ out: { ok: false, reason: 'reply-running', notes: [] } }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { replyRunning: true, targetRefuses: null } });
     expect(await ui({ out: { ok: false, reason: 'project-missing', notes: [] } }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { targetRefuses: 'project-missing' } });
+  });
+  it('says which kind of chat it is (the model picker is offered for Claude Code chats only)', async () => {
+    expect(await ui().ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { runtime: 'claude-code' } });
   });
   it('claims nothing when the other device does not answer', async () => {
     expect(await ui({ out: { ok: false, reason: 'no-answer', notes: [] } }).ui.moveFacts({ chatId: 'claude-code:abc', to: DESK })).toMatchObject({ facts: { targetRefuses: null, replyRunning: false } });
@@ -49,7 +51,14 @@ describe('moveChat', () => {
   it('asks the device to take the chat over and says ok', async () => {
     const t = ui();
     expect(await t.ui.moveChat({ version: 'ab12', to: DESK })).toEqual({ ok: true, chatId: 'claude-code:abc' });
-    expect(t.moveChatTo).toHaveBeenCalledWith(DESK, 'claude-code:abc');
+    expect(t.moveChatTo).toHaveBeenCalledWith(DESK, 'claude-code:abc', false, undefined);
+  });
+  it('carries the model the person picked (a plain alias only) to the engine', async () => {
+    const t = ui();
+    await t.ui.moveChat({ chatId: 'claude-code:abc', to: DESK, model: 'opus[1m]' });
+    expect(t.moveChatTo).toHaveBeenLastCalledWith(DESK, 'claude-code:abc', false, 'opus[1m]');
+    await t.ui.moveChat({ chatId: 'claude-code:abc', to: DESK, model: 'x; rm -rf /' });
+    expect(t.moveChatTo).toHaveBeenLastCalledWith(DESK, 'claude-code:abc', false, undefined);
   });
   it('refuses, asking nobody, for: this device, a device that is off, an unknown device, an unknown chat', async () => {
     const t = ui();

@@ -14,7 +14,7 @@ function app(o: { session?: boolean; endFails?: boolean } = {}) {
     hasSession: () => st.session,
     replyRunning: () => false, messageWaiting: () => false, providerOf: () => null,
     endSession: async () => { if (st.endFails) { st.endFails = false; throw new Error('killed'); } st.order.push('end'); st.session = false; st.ended++; return { windowId: 7 }; },
-    canStart: async () => null, startSession: async () => true, alwaysAllow: async () => false,
+    canStart: async () => null, startSession: async () => true,
   };
   return { a, st };
 }
