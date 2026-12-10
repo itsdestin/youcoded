@@ -65,6 +65,30 @@ describe('project switcher rows', () => {
     expect(screen.queryByLabelText('Current project')).toBeNull();
   });
 
+  // WHY kept: class names are the only way to see which row is lit. Guards a two-rows-lit bug (keyboard
+  // highlight and CSS hover both tinting a row) and the Remove bin showing on rows other than the lit one.
+  it('only one row ever looks highlighted, and it follows the pointer', () => {
+    mount();
+    const box = (n: string) => rowOf(n).parentElement!;
+    const names = ['app', 'themes', 'notes', 'thesis'];
+    const bin = (n: string) => screen.getByRole('button', { name: `Remove ${n} from your projects`, hidden: true });
+    const lit = () => names.filter((n) => /border-accent/.test(box(n).className));
+    const bins = () => names.filter((n) => /(^|\s)inline-flex(\s|$)/.test(bin(n).className));
+    // Rests on the project you are in, then follows the pointer.
+    expect(lit()).toEqual(['app']);
+    for (const n of names) {
+      expect(box(n).className).not.toMatch(/(^|\s)hover:/);
+      expect(bin(n).className).not.toMatch(/group-hover:/);
+    }
+    fireEvent.mouseEnter(box('themes'));
+    fireEvent.mouseEnter(box('notes'));
+    expect(lit()).toEqual(['notes']);
+    expect(bins()).toEqual(['notes']);
+    fireEvent.mouseLeave(box('notes').parentElement!);
+    expect(lit()).toEqual(['app']);
+    expect(bins()).toEqual([]);
+  });
+
   it('says when a folder is missing', () => {
     mount();
     expect(within(rowOf('thesis')).getByText('Folder missing')).toBeTruthy();

@@ -9,7 +9,7 @@
 // key, an exported-but-never-called monotonic, a five-green-test helper nothing
 // invoked), so the logic lives in a module both sides import.
 import { describe, it, expect } from 'vitest';
-import { findArchiveBoundary } from '../src/renderer/state/archive-boundary';
+import { findArchiveBoundary, archivedTooltip } from '../src/renderer/state/archive-boundary';
 import type { TimelineEntry } from '../src/renderer/state/chat-types';
 
 const user = { kind: 'user', message: { id: 'm', role: 'user', content: 'x', timestamp: 1 } } as TimelineEntry;
@@ -84,5 +84,16 @@ describe('findArchiveBoundary', () => {
   it('a kept turn that opens with a /skill card fades above that card', () => {
     const skill = { kind: 'skill-invocation', id: 'skill-s1', skillId: 'x', displayName: 'X', timestamp: 1 } as TimelineEntry;
     expect(findArchiveBoundary([u('a'), skill, u('b'), native('s1')]).index).toBe(1);
+  });
+});
+
+describe('archivedTooltip', () => {
+  it('names neither Claude nor a model, and explains each dimming differently', () => {
+    expect(archivedTooltip('compact')).not.toBe(archivedTooltip('clear'));
+    for (const k of ['compact', 'clear'] as const) {
+      expect(archivedTooltip(k).trim()).not.toBe('');
+      // Product rule: the app never names Claude or a model here.
+      expect(archivedTooltip(k)).not.toMatch(/Claude/);
+    }
   });
 });

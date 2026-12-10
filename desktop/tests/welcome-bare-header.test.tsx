@@ -62,6 +62,14 @@ describe('BareHeaderBar (welcome screen frame)', () => {
     expect(screen.queryByLabelText('Open menu')).toBeNull();
   });
 
+  it('keeps the header-bar class so the window stays draggable and the CSS no-drag rules apply', () => {
+    // WHY kept: globals.css only excludes buttons inside .header-bar from the drag region (CSS-to-TSX coupling).
+    const { container } = renderBare();
+    const bar = container.querySelector('.header-bar');
+    expect(bar).toBeTruthy();
+    expect(bar!.querySelectorAll('button').length).toBeGreaterThanOrEqual(2);
+  });
+
   it('wires the gear to onToggleSettings and Projects to PROJECT_VIEW_OPENED', () => {
     const onToggleSettings = vi.fn();
     const { dispatch } = renderBare({ onToggleSettings });
@@ -69,6 +77,25 @@ describe('BareHeaderBar (welcome screen frame)', () => {
     expect(onToggleSettings).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByLabelText('Open projects'));
     expect(dispatch).toHaveBeenCalledWith({ type: 'PROJECT_VIEW_OPENED' });
+  });
+
+  it('shows the settings badges like the session header: a plain badge appears, and a danger badge overrides it', () => {
+    const { container, rerender } = renderBare();
+    const none = container.innerHTML;
+    rerender(
+      <ArtifactContext.Provider value={{ state: { sessionArtifacts: {}, drawerOpenBySession: {} } as any, dispatch: vi.fn() } as any}>
+        <BareHeaderBar settingsOpen={false} onToggleSettings={vi.fn()} settingsBadge />
+      </ArtifactContext.Provider>,
+    );
+    const info = container.innerHTML;
+    rerender(
+      <ArtifactContext.Provider value={{ state: { sessionArtifacts: {}, drawerOpenBySession: {} } as any, dispatch: vi.fn() } as any}>
+        <BareHeaderBar settingsOpen={false} onToggleSettings={vi.fn()} settingsBadge settingsDangerBadge />
+      </ArtifactContext.Provider>,
+    );
+    const danger = container.innerHTML;
+    // WHY kept: danger must take priority over the plain badge, so the three states all look different.
+    expect(new Set([none, info, danger]).size).toBe(3);
   });
 
   it('on a narrow viewport still shows gear + Projects directly (no session-scoped ||| menu)', () => {

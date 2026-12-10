@@ -235,6 +235,7 @@ describe('runHealthCheck — primary (GitHub sync spaces) vs additional backups'
 
     const warning = (await readWarnings()).find((w) => w.code === 'PERSONAL_NOT_CONFIGURED');
     expect(warning).toBeDefined();
+    expect(warning!.body.length).toBeGreaterThan(0);
   });
 
   it('a stale legacy backend is reported as EXTRA backups, not as sync failing', async () => {
@@ -257,6 +258,10 @@ describe('runHealthCheck — primary (GitHub sync spaces) vs additional backups'
     const stale = (await readWarnings()).find((w) => w.code === 'PERSONAL_STALE');
     expect(stale).toBeDefined();
     expect(stale!.level).toBe('warn');
+    // WHY kept: GitHub sync doesn't stamp this marker, so the stale warning must not blame it,
+    // and it must read differently from the "nothing configured" warning.
+    expect(stale!.body).not.toMatch(/github/i);
+    expect(stale!.body.length).toBeGreaterThan(0);
   });
 });
 

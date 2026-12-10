@@ -10,7 +10,14 @@ const screenCan = (caps: typeof DESKTOP_WINDOW_CAPABILITIES) => { (window as any
 beforeEach(() => screenCan(DESKTOP_WINDOW_CAPABILITIES));
 afterEach(() => { cleanup(); delete (window as any).claude; });
 
+// Sizes are MiB-based, matching every existing size string in the app (a 2,411,724-byte file was once
+// called "2.3 MB"). The numbers are behaviour: rounding and the shown-so-far part of the whole.
 describe('PartialFileBanner', () => {
+  it('states how much of how much, so the notice is information not a refusal', () => {
+    const { container } = render(<PartialFileBanner sizeBytes={8.4 * 1024 * 1024} onLoadFull={() => {}} onOpenExternally={() => {}} />);
+    expect(container.textContent).toMatch(/3\.1\D+8\.8/);
+  });
+
   it('offers to load the rest while the file is under the full-read ceiling', () => {
     render(<PartialFileBanner sizeBytes={4 * 1024 * 1024} onLoadFull={() => {}} onOpenExternally={() => {}} />);
     expect(screen.getByRole('button', { name: /load the whole file/i })).toBeInTheDocument();

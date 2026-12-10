@@ -1,8 +1,7 @@
 // The native runtime's budget gates (max_steps / doom_loop) reach the UI as
 // synthetic permission "tools". friendlyToolDisplay must render plain-language
-// "Continue?" copy — NEVER the raw internal name (which is what a non-developer
-// saw before this fix). Pins the copy + that the step count / repeated tool
-// name is surfaced.
+// question copy — NEVER the raw internal name (which is what a non-developer
+// saw before this fix). Pins that the step count / repeated tool name is surfaced.
 //
 // Also pins malformed-input hardening: tool inputs are unknown-typed JSON from
 // the model/provider, and a non-string where a string was expected must never
@@ -29,6 +28,21 @@ describe('friendlyToolDisplay — budget gates', () => {
   it('doom_loop: names the repeated tool when present', () => {
     const d = friendlyToolDisplay(tool('doom_loop', { repeated: 'Bash' }));
     expect(d.detail).toContain('Bash');
+  });
+
+  it('doom_loop: falls back gracefully with no repeated tool', () => {
+    const d = friendlyToolDisplay(tool('doom_loop', {}));
+    expect(d.detail.length).toBeGreaterThan(0);
+    expect(d.detail).not.toMatch(/undefined|\[object Object\]/);
+  });
+
+  it('both budget gates ask the same short question, not the raw internal name', () => {
+    // WHY kept: ToolCard keys the always-allow suppression off these gates, and a non-developer must never see the raw name.
+    const steps = friendlyToolDisplay(tool('max_steps', { steps: 25 })).label;
+    const loop = friendlyToolDisplay(tool('doom_loop', { repeated: 'Bash' })).label;
+    expect(steps).toBe(loop);
+    expect(steps).not.toMatch(/max_steps|doom_loop/);
+    expect(steps).toMatch(/\?$/);
   });
 });
 

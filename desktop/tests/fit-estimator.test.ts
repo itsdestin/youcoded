@@ -301,6 +301,22 @@ describe('estimateFit — the four tiers', () => {
   it('a CPU-only pool never claims the model fits on a GPU', () => {
     const r = estimateFit(inputs({ modelBytes: 6 * GB, kvBytes: 0.5 * GB, poolIsGpu: false, poolBytes: 8 * GB }));
     expect(r.fit).toBe('fits');
+    // Label wording is copy and not pinned; the GPU claim must differ between a GPU pool and a CPU one.
+    const gpu = estimateFit(inputs({ modelBytes: 6 * GB, kvBytes: 0.5 * GB }));
+    expect(r.label).not.toMatch(/gpu/i);
+    expect(gpu.label).toMatch(/gpu/i);
+  });
+
+  // WHY: each tight cause tells the person a different thing to do, so the labels must differ.
+  it('each reason for "tight" and the too-large verdict get their own label', () => {
+    const apps = estimateFit(inputs({ modelBytes: 7 * GB, kvBytes: 0 }));
+    const split = estimateFit(inputs({ modelBytes: 12 * GB, kvBytes: GB }));
+    const context = estimateFit(inputs({ modelBytes: 30 * GB, kvBytes: 100 * GB, poolBytes: 40 * GB, availableBytes: 32 * GB }));
+    const fits = estimateFit(inputs({ modelBytes: 6 * GB, kvBytes: 0.5 * GB }));
+    const tooLarge = estimateFit(inputs({ modelBytes: 60 * GB, kvBytes: 0 }));
+    const labels = [apps, split, context, fits, tooLarge].map((r) => r.label);
+    labels.forEach((l) => expect(l).toBeTruthy());
+    expect(new Set(labels).size).toBe(5);
   });
 });
 
@@ -466,9 +482,24 @@ describe('checkMemoryForLoad (create-time guard)', () => {
     );
   });
 
+  it('says "up to" only when the context share is an estimate, never a fake exact figure', () => {
+    const base = { modelBytes: 9 * GB, kvBytes: 4 * GB, availableBytes: 6 * GB, poolBytes: 80 * GB };
+    const est = checkMemoryForLoad(inputs({ ...base, kvIsUpperBound: true }));
+    const exact = checkMemoryForLoad(inputs(base));
+    expect(est.headline).toMatch(/up to/i);
+    expect(est.headline).toContain('4.3 GB');
+    expect(exact.headline).not.toMatch(/up to/i);
+  });
+
+  it('a text-only model gets no vision row in the line', () => {
+    const v = checkMemoryForLoad(inputs({ modelBytes: 9 * GB, kvBytes: 4 * GB, availableBytes: 6 * GB, poolBytes: 80 * GB }));
+    expect(v.headline).not.toMatch(/vision/);
+  });
+
   it('BLOCKS a model past the pool AND the memory available', () => {
     const v = checkMemoryForLoad(inputs({ modelBytes: 200 * GB, availableBytes: 32 * GB, poolBytes: 80 * GB }));
     expect(v.verdict).toBe('too-large');
+    expect(v.detail).toBeTruthy(); // it tells the person what to do next
   });
 
   it('warns when it needs more than is free right now — and does NOT subtract loaded twice', () => {

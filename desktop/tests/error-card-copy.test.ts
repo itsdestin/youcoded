@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { errorCardCopy, retryWaitLine, billingUrl } from '../src/renderer/components/error-card-copy';
+import { errorCardCopy, retryWaitLine, providerName, billingUrl } from '../src/renderer/components/error-card-copy';
 
 // The decisions this pins: docs/active/design/2026-10-21-error-card/
 // error-card.questions.answers.json (Q-1 … Q-5).
@@ -26,6 +26,8 @@ describe('errorCardCopy — one plain sentence and the right way forward per kin
   });
 
   it('too-long: Summarise and continue only (Q-3)', () => {
+    const c = errorCardCopy('too-long', 'context-too-long', 'x', 'anthropic');
+    expect(c!.line).toBeTruthy();
     expect(errorCardCopy('too-long', 'context-too-long', 'prompt is too long: 210000 tokens > 200000 maximum', 'anthropic'))
       .toEqual({ line: expect.any(String), details: 'prompt is too long: 210000 tokens > 200000 maximum', actions: ['summarise'] });
   });
@@ -45,7 +47,11 @@ describe('errorCardCopy — one plain sentence and the right way forward per kin
     expect(errorCardCopy(null, null, 'x', 'anthropic')).toBeNull();
   });
 
-  it('billing pages exist only where known', () => {
+  it('a provider it cannot name gets a generic name, never "undefined"; billing pages exist only where known', () => {
+    expect(providerName(undefined)).toBeTruthy();
+    expect(providerName(undefined)).not.toMatch(/undefined/i);
+    expect(providerName('openai-compatible')).toBeTruthy();
+    expect(providerName('openai-compatible')).not.toBe(providerName('anthropic'));
     expect(billingUrl('anthropic')).toMatch(/^https:\/\/platform\.claude\.com\//);
     expect(billingUrl('openrouter')).toBeNull();
   });
@@ -53,8 +59,11 @@ describe('errorCardCopy — one plain sentence and the right way forward per kin
 
 describe('retryWaitLine — the thinking line names why it is waiting (Q-5)', () => {
   it('names the reason and counts down', () => {
+    expect(retryWaitLine('overloaded', 'anthropic', 8)).toMatch(/anthropic/i);
     expect(retryWaitLine('overloaded', 'anthropic', 8)).toMatch(/\b8s?\b/);
-    expect(retryWaitLine('network', 'anthropic', 0)).not.toBeNull();
+    expect(retryWaitLine('network', 'anthropic', 0)).toMatch(/anthropic/i);
+    // WHY: the line names WHY it is waiting, so two reasons must read differently.
+    expect(retryWaitLine('overloaded', 'anthropic', 8)).not.toBe(retryWaitLine('network', 'anthropic', 8));
   });
   it('has nothing to say without a reason (the stream watchdog keeps its own line)', () => {
     expect(retryWaitLine(undefined, 'anthropic', 5)).toBeNull();
@@ -87,6 +96,7 @@ describe('the card for a local model that could not load (card #333 round 3)', (
     ['out-of-memory', ['switch-model', 'try-again']],
   ])('%s keeps the engine words under Details and offers no pointless retry', (code, actions) => {
     const c = errorCardCopy('model-load', code, "engine's own words", 'local-engine')!;
+    expect(c.line).toBeTruthy();
     expect(c.details).toBe("engine's own words");
     expect(c.actions).toEqual(actions);
   });
@@ -94,5 +104,15 @@ describe('the card for a local model that could not load (card #333 round 3)', (
     const c = errorCardCopy('model-load', 'unknown-load-failure', 'something odd', 'local-engine')!;
     expect(c.line).toBe('something odd');
     expect(c.actions).toEqual(['switch-model', 'report-bug', 'try-again']);
+  });
+  it('the five causes each give a different line', () => {
+    const lines = ['newer-engine', 'file-missing', 'drive-away', 'damaged', 'out-of-memory']
+      .map((code) => errorCardCopy('model-load', code, 'x', 'local-engine')!.line);
+    expect(new Set(lines).size).toBe(5);
+  });
+  it('a passing engine condition keeps Try again', () => {
+    const c = errorCardCopy('temporary', 'load-busy', 'x', 'local-engine')!;
+    expect(c.line).toBeTruthy();
+    expect(c.actions).toContain('try-again');
   });
 });

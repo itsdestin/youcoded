@@ -228,6 +228,22 @@ describe('bashGrantOptions — git push scopes to one branch', () => {
 });
 
 describe('describeBashPattern — the reverse direction', () => {
+  // The Settings readback of a stored grant: assert the fact it discloses (which branch, how wide), not the sentence.
+  it('names the one branch a scoped push grant covers', () => {
+    expect(describeBashPattern('git push*origin feat/x')).toContain('feat/x');
+    expect(describeBashPattern('git push*origin master')).toContain('master');
+    const headForm = describeBashPattern('git push*origin HEAD:feat/x')!;
+    expect(headForm).toContain('feat/x');
+    expect(headForm).not.toContain('HEAD:');
+  });
+
+  it('reads a generic wide pattern back, naming what it covers', () => {
+    expect(describeBashPattern('npm run*')).toContain('npm run');
+    expect(describeBashPattern('cargo test*')).toContain('cargo test');
+    // A download grant must disclose that it covers every website.
+    expect(describeBashPattern('curl*')).toMatch(/any website/i);
+  });
+
   it('returns null for anything it cannot phrase', () => {
     expect(describeBashPattern('rm -rf build')).toBeNull();
   });

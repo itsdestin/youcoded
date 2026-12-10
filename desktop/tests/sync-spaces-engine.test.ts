@@ -225,6 +225,7 @@ async function drainStartupSync(t: { pushes: unknown[] }): Promise<void> {
     await engine.addSpace(space);
     const notices = events.filter(e => e.type === 'notice');
     expect(notices).toHaveLength(1);
+    expect((notices[0] as any).message).toContain(path.basename(tmp)); // names the folder it is about
     expect(created[created.length - 1].closed).toBe(true);  // no live watcher holds OS watches…
     await drainStartupSync(t);
     await engine.syncSpace(space);

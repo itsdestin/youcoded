@@ -90,6 +90,8 @@ describe('SettingsPanel — remote access panel', () => {
     fireEvent.click(screen.getByText('Browser encryption'));
 
     expect(screen.getByText(/public list of issued certificates/)).toBeTruthy();
+    // Irreversible-change consent: the screen must say the switch cannot be undone.
+    expect(screen.getAllByText(/undone/i).length).toBeGreaterThan(0);
 
     fireEvent.click(screen.getByRole('switch', { name: 'Browser encryption' }));
     expect(action).toHaveBeenCalledWith({ type: 'advanced' });

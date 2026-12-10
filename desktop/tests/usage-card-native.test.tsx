@@ -170,8 +170,45 @@ describe('UsageCard rows that a session either has or genuinely lacks', () => {
   });
 });
 
-// The number in this row is context REMAINING, not used. These pin the label and the
-// screen-reader name, so the card never reads as "Context used" again.
+describe('UsageCard for a session that has measured nothing', () => {
+  // A brand-new native session with no turn yet rendered only a heading: a card of pure furniture.
+  const blank: UsageSnapshot = {
+    entryId: 'u-blank',
+    timestamp: 1,
+    costUsd: null,
+    costIsPartial: false,
+    countsFromSessionTotals: true,
+    specialistRuns: 0,
+    inputTokens: null,
+    outputTokens: null,
+    cacheReadTokens: null,
+    cacheCreationTokens: null,
+    contextTokens: null,
+    contextPercent: null,
+    duration: null,
+    apiDuration: null,
+    linesAdded: null,
+    linesRemoved: null,
+    fiveHourUtilization: null,
+    fiveHourResetsAt: null,
+    sevenDayUtilization: null,
+    sevenDayResetsAt: null,
+  };
+
+  it('shows a one-line empty note instead of an empty card', () => {
+    const { container } = render(<UsageCard snapshot={blank} />);
+    const note = container.querySelector('p');
+    expect(note).not.toBeNull();
+    expect(note!.textContent!.trim().length).toBeGreaterThan(0);
+    cleanup();
+    // A card with numbers must not carry that note.
+    const populated = render(<UsageCard snapshot={nativeSnapshot} />);
+    expect(populated.container.textContent).not.toContain(note!.textContent!);
+  });
+});
+
+// The number in this row is context REMAINING, not used. These pin the label, the
+// screen-reader name and the colour direction, so the card never reads as "Context used" again.
 describe('UsageCard context row — remaining, not used', () => {
   const ctx = (pct: number): UsageSnapshot => ({ ...nativeSnapshot, contextPercent: pct });
 
@@ -186,5 +223,41 @@ describe('UsageCard context row — remaining, not used', () => {
     const bar = screen.getByRole('progressbar', { name: 'Context remaining' });
     expect(bar).toHaveAttribute('aria-valuenow', '90');
     expect(screen.queryByRole('progressbar', { name: 'Context used' })).toBeNull();
+  });
+
+  // WHY kept: the context row is REMAINING (low is bad) while the subscription bars are UTILISATION (high is bad);
+  // if the scales cross, a session with 90% of its window free shows a red bar. The fill colour is the visible proxy for the state,
+  // so these assert that states DIFFER across each threshold edge (20/50 remaining, 50/80 used) rather than naming a colour.
+  const fillOf = (bar: HTMLElement) => (bar.firstElementChild as HTMLElement).style.backgroundColor;
+  const ctxFill = (pct: number) => {
+    const r = render(<UsageCard snapshot={ctx(pct)} />);
+    const f = fillOf(screen.getByRole('progressbar', { name: 'Context remaining' }));
+    r.unmount();
+    return f;
+  };
+  const useFill = (name: string, five: number | null, seven: number | null) => {
+    const r = render(<UsageCard snapshot={{ ...nativeSnapshot, fiveHourUtilization: five, sevenDayUtilization: seven }} />);
+    const f = fillOf(screen.getByRole('progressbar', { name }));
+    r.unmount();
+    return f;
+  };
+
+  it('context remaining: free is one state, mid another, nearly-full a third, switching exactly at 50 and 20', () => {
+    const free = ctxFill(90), mid = ctxFill(35), full = ctxFill(12);
+    expect(new Set([free, mid, full]).size).toBe(3);
+    expect(ctxFill(50)).toBe(free);   // 50 remaining is still healthy
+    expect(ctxFill(49)).toBe(mid);
+    expect(ctxFill(20)).toBe(mid);    // 20 remaining is a warning, not yet critical
+    expect(ctxFill(19)).toBe(full);
+  });
+
+  it('subscription bars use the opposite (utilisation) scale, switching exactly at 50 and 80', () => {
+    const low = useFill('7-day limit', 90, 12), high = useFill('5-hour limit', 90, 12);
+    expect(low).not.toBe(high);
+    // The same number reads opposite ways on the two scales: 90 used is bad, 90 remaining is fine.
+    expect(high).not.toBe(ctxFill(90));
+    expect(useFill('5-hour limit', 50, null)).not.toBe(useFill('5-hour limit', 49, null));
+    expect(useFill('5-hour limit', 80, null)).not.toBe(useFill('5-hour limit', 79, null));
+    expect(useFill('5-hour limit', 80, null)).toBe(high);
   });
 });

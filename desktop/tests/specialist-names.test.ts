@@ -24,4 +24,11 @@ describe('assignSpecialistName', () => {
     const overflow = assignSpecialistName('explorer', taken);
     expect(overflow.title).toMatch(/^Explorer \d+$/);
   });
+
+  it('picks role-matching descriptors for researcher, reviewer, and worker too', () => {
+    const taken = new Set<string>();
+    expect(assignSpecialistName('researcher', taken).title).toMatch(/^\w+ the R\w+ Researcher$/);
+    expect(assignSpecialistName('reviewer', taken).title).toMatch(/^\w+ the R\w+ Reviewer$/);
+    expect(assignSpecialistName('worker', taken).title).toMatch(/^\w+ the W\w+ Worker$/);
+  });
 });

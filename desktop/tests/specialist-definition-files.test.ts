@@ -33,6 +33,14 @@ describe('loadPersonalDefinition', () => {
     );
   });
 
+  it('personal: a single unknown tool is counted as 1, naming the tool', () => {
+    const raw = '---\ndescription: Test.\ntools: [Read, Frobnicate]\n---\nDo the thing.';
+    const result = loadPersonalDefinition('/x/foo.md', raw);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.warnings.some((w) => /^1 tool\b/.test(w) && w.includes('Frobnicate'))).toBe(true);
+  });
+
   it('personal: Task is always stripped', () => {
     const raw = '---\ndescription: Test.\ntools: [Read, Task]\n---\nDo the thing.';
     const result = loadPersonalDefinition('/x/foo.md', raw);
@@ -152,6 +160,14 @@ describe('loadClaudeCodeDefinition', () => {
     if (!result.ok) return;
     expect(result.value.definition.allowedTools).toEqual(['Read']);
     expect(result.value.warnings).toContain('MultiEdit was removed — Edit covers it');
+  });
+
+  it('cc: a single unavailable tool is counted as 1, naming the tool', () => {
+    const raw = '---\nname: Docs Writer\ndescription: Test.\ntools: Read, mcp__foo__bar\n---\nDo the thing.';
+    const result = loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user');
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.warnings.some((w) => /^1 tool\b/.test(w) && w.includes('mcp__foo__bar'))).toBe(true);
   });
 
   it('cc: mcp__* stripped', () => {

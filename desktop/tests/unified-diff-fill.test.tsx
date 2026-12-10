@@ -111,6 +111,12 @@ const bigHunk: StructuredPatchHunk = {
 };
 
 describe('UnifiedDiff fill prop', () => {
+  it('preserves gutter width at an EOF-newline digit boundary', () => {
+    // WHY kept: 99 lines plus a trailing newline must size the gutter for 3 digits, not 2 (off-by-one on the numbers column).
+    const text = Array.from({ length: 99 }, () => 'same').join('\n') + '\n';
+    const { container } = render(<UnifiedDiff oldStr={text} newStr={text} />);
+    expect((container.querySelector('.items-start > span') as HTMLElement).style.width).toMatch(/\b3ch\b/);
+  });
   it('without fill: a long diff shows only the preview and a Show more button', () => {
     render(<UnifiedDiff oldStr="" newStr="" structuredPatch={[bigHunk]} />);
     expect(screen.getByText('Show 25 more lines')).toBeInTheDocument();

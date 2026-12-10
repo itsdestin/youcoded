@@ -132,7 +132,52 @@ describe('only a column you could actually play takes a tab stop', () => {
   });
 });
 
+describe('the keyboard gets the same preview the mouse does', () => {
+  it('shows the ghost disc on focus, and clears it on blur', () => {
+    gameState = playing();
+    render(<ConnectFourBoard connection={connection} />);
+
+    const col = columns()[1];
+    // WHY kept: the ghost disc has no attribute, only its translucent-accent class, so the class is the
+    // only observable proxy; without it a keyboard player gets no preview of where the disc will land.
+    const ghosts = () => document.querySelectorAll('.bg-accent\\/35');
+
+    expect(ghosts()).toHaveLength(0);
+    fireEvent.focus(col);
+    expect(ghosts()).toHaveLength(1);
+    fireEvent.blur(col);
+    expect(ghosts()).toHaveLength(0);
+  });
+});
+
 describe('the board narrates itself', () => {
+  it('announces whose turn it is, differently for you and your opponent', () => {
+    gameState = playing();
+    const { unmount } = render(<ConnectFourBoard connection={connection} />);
+    const mine = screen.getByRole('status').textContent ?? '';
+    expect(mine.trim()).not.toBe('');
+    unmount();
+
+    gameState = playing({ turnSeat: 1 });
+    render(<ConnectFourBoard connection={connection} />);
+    expect(screen.getByRole('status').textContent ?? '').not.toBe(mine);
+  });
+
+  it('names who dropped the last disc and where (columns count from 1)', () => {
+    const board = emptyBoard();
+    board[5][0] = 2; // seat 1's disc — the opponent's, since we hold seat 0
+    gameState = playing({
+      turnSeat: 0,
+      play: { board, lastMove: { col: 5, row: 0 }, winLine: null },
+    });
+    render(<ConnectFourBoard connection={connection} />);
+
+    const text = screen.getByRole('status').textContent ?? '';
+    expect(text).toContain('Mira');
+    expect(text).toMatch(/\b6\b/);
+    expect(text).not.toMatch(/\b5\b/);
+  });
+
   it('stays quiet before the match starts', () => {
     gameState = playing({ screen: 'lobby' });
     render(<ConnectFourBoard connection={connection} />);

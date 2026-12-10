@@ -52,7 +52,8 @@ describe('summarizeSpaceSyncError github-auth pass-through', () => {
 // PR #276 review: the summarizer mapped neither corruption-family code, so both
 // fell to the generic "keep retrying automatically" line — wrong, because
 // corruption repair runs exactly ONCE per app launch (engine.ts healedSpaces
-// guard). These pin that the raw git text never leaks and the classification holds.
+// guard). These pin that each cause gets its own message (not the generic retry
+// promise) and that raw git text never leaks.
 describe('summarizeSpaceSyncError corruption-family codes', () => {
   it("'repo-corrupt' is not interrupted and hides raw git text", () => {
     const raw = 'Sync data for project:x needs repair (git push: fatal: bad object HEAD)';
@@ -74,5 +75,16 @@ describe('summarizeSpaceSyncError corruption-family codes', () => {
     // machine code must decide, never the prose.
     const s = summarizeSpaceSyncError("Sync data needs repair (git add: Unable to create '/x/index.lock')", 'repo-corrupt');
     expect(s.interrupted).toBe(false);
+  });
+
+  it('each cause gets its own message; corruption never falls back to the generic retry promise', () => {
+    // WHY kept: a corrupt/repair-failed repo is NOT retried until restart, so sharing the unknown-error summary would be a false promise.
+    const interrupted = summarizeSpaceSyncError("Unable to create '/x/index.lock': File exists").summary;
+    const corrupt = summarizeSpaceSyncError('needs repair', 'repo-corrupt').summary;
+    const repairFailed = summarizeSpaceSyncError('repair failed', 'repo-repair-failed').summary;
+    const unknown = summarizeSpaceSyncError('fatal: never seen').summary;
+    expect(new Set([interrupted, corrupt, repairFailed, unknown]).size).toBe(4);
+    expect(corrupt).not.toBe(unknown);
+    expect(repairFailed).not.toBe(unknown);
   });
 });

@@ -8,6 +8,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import { CsvView } from '../src/renderer/components/artifact-views/CsvView';
+import { largeSheetNote } from '../src/renderer/components/artifact-views/sheet-theme';
 import type { ArtifactViewProps } from '../src/renderer/components/artifact-views/types';
 
 afterEach(cleanup);
@@ -35,6 +36,32 @@ describe('CsvView — column cap', () => {
     // rendered data column.
     const dataCols = container.querySelectorAll('colgroup col').length - 1;
     expect(dataCols).toBe(100);
+  });
+
+  it('a CSV too wide but short shows a note naming only the column cap', () => {
+    const csv = Array.from({ length: 10 }, (_, r) => Array.from({ length: 300 }, (_, c) => `${r}-${c}`).join(',')).join('\n');
+    const { getByText } = render(<CsvView {...baseProps(csv)} />);
+    const note = getByText(/showing the first/).textContent!;
+    expect(note).toMatch(/\b100\b/);
+    expect(note).toMatch(/columns/);
+    expect(note).not.toMatch(/rows/);
+  });
+
+  // WHY these check the note function, not a render: drawing even 2,000 rows x 26 columns in jsdom
+  // took 30s+ on Windows CI and timed out. The wide-and-short render above proves the viewer shows it.
+  it('a sheet too tall but narrow names only the row cap', () => {
+    const note = largeSheetNote(true, false, 2000, 100);
+    expect(note).toMatch(/2,000/);
+    expect(note).toMatch(/rows/);
+    expect(note).not.toMatch(/columns/);
+  });
+
+  it('a sheet too tall AND too wide names both caps', () => {
+    const note = largeSheetNote(true, true, 2000, 100);
+    expect(note).toMatch(/2,000/);
+    expect(note).toMatch(/\b100\b/);
+    expect(note).toMatch(/rows/);
+    expect(note).toMatch(/columns/);
   });
 
   it('renders every column and no truncation note under the cap', () => {

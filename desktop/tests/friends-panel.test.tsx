@@ -26,6 +26,8 @@ describe('friends panel, signed out', () => {
     const button = screen.getByRole('button', { name: 'Sign in' });
     fireEvent.click(button);
     expect(h.startSignIn).toHaveBeenCalledTimes(1);
+    // Signed out, the only way in is signing in; there is no play-without-an-account option.
+    expect(screen.queryByText(/play without an account/i)).toBeNull();
   });
 
   it('shows a failed sign-in instead of swallowing it', () => {

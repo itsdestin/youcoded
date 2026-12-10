@@ -17,6 +17,23 @@ describe('the phone\'s connection band', () => {
     expect(container.textContent).toBe('');
   });
 
+  it('shows a strip in each state that has something to say, each saying something different', () => {
+    const seen: string[] = [];
+    for (const props of [
+      { conversationStatus: 'reconnecting' },
+      { conversationStatus: 'restoring' },
+      { conversationStatus: 'incomplete' },
+      { conversationStatus: 'complete', waitingForComputer: true },
+    ] as const) {
+      const { container, unmount } = render(<ConnectionStrip sessionId="s1" onRefresh={() => {}} {...props} />);
+      const text = container.textContent ?? '';
+      expect(text.trim()).not.toBe('');
+      seen.push(text);
+      unmount();
+    }
+    expect(new Set(seen).size).toBe(4);
+  });
+
   it('Refresh asks for a fresh copy', () => {
     const onRefresh = vi.fn();
     render(<ConnectionStrip sessionId="s1" conversationStatus="incomplete" onRefresh={onRefresh} />);

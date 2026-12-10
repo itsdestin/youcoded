@@ -183,9 +183,13 @@ describe('Files tab survives a tab switch', () => {
     rerender(shown(true));    // → Conversations
     // Hidden means display:none, NOT gone: the rows are still in the DOM, so the
     // watcher subscription and the loaded list are still alive.
+    // WHY kept (class): 'hidden' is the only observable proxy for "not shown"; without it the Files tab
+    // would stay painted on top of the Conversations tab.
+    expect(container.firstElementChild?.className).toBe('hidden');
     expect(container.querySelector('button[data-hint="notes.md"]')).not.toBeNull();
 
     rerender(shown(false));   // → back to Files
+    await waitFor(() => expect(container.firstElementChild?.className).not.toBe('hidden'));
     // The one call from the first mount, and no more.
     expect(listFolder).toHaveBeenCalledTimes(1);
   });

@@ -20,6 +20,39 @@ function state(overrides: Partial<FirstRunState> = {}): FirstRunState {
   };
 }
 
+describe('describeStep — the heading and grey line per step', () => {
+  const installing = (name: string) => state({
+    currentStep: 'INSTALL_PREREQUISITES',
+    prerequisites: [{ name, displayName: name, status: 'installing' }],
+  });
+
+  it('gives each step its own heading', () => {
+    const headings = (['DETECT_PREREQUISITES', 'INSTALL_PREREQUISITES', 'AUTHENTICATE', 'COMPLETE'] as const)
+      .map((currentStep) => describeStep(state({ currentStep }), false).heading);
+    headings.forEach((h) => expect(h).toBeTruthy());
+    expect(headings[1]).toBe(headings[0]); // detect and install share the "getting ready" heading
+    expect(new Set(headings).size).toBe(3);
+  });
+
+  // Deck first-run-4 P4-1: no tool names while things go well — the same line whichever tool installs.
+  it('says the same plain line whichever tool is installing, without naming it', () => {
+    const lines = ['node', 'git', 'claude'].map((n) => describeStep(installing(n), false).line);
+    expect(new Set(lines).size).toBe(1);
+    expect(lines[0]).toBeTruthy();
+    expect(lines[0]).not.toMatch(/node|git|claude/i);
+    expect(describeStep(state({ currentStep: 'INSTALL_PREREQUISITES' }), false).line).toBe(lines[0]);
+  });
+
+  it('tells a Mac user something extra only while Git installs', () => {
+    expect(describeStep(installing('git'), true).line).not.toBe(describeStep(installing('git'), false).line);
+    expect(describeStep(installing('node'), true).line).toBe(describeStep(installing('node'), false).line);
+  });
+
+  it('heads the sign-in step with no grey line', () => {
+    expect(describeStep(state({ currentStep: 'AUTHENTICATE' })).line).toBeNull();
+  });
+});
+
 describe('isStopped / stoppedSentence — the failure card', () => {
   it('a failed tool stops setup and is named in the sentence', () => {
     const s = state({

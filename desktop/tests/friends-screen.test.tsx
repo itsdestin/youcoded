@@ -198,6 +198,27 @@ describe('Friends panel — add a friend', () => {
     await waitFor(() => expect(sendRequest).toHaveBeenCalledWith('ghost'));
   });
 
+  // WHY: an unknown handle, the daily cap and a server failure are different problems for the
+  // person, so each must show its own visible message (not silence, not one shared line).
+  it('shows a visible, different message for an unknown handle, the daily limit and a server failure', async () => {
+    const shown: string[] = [];
+    for (const status of [404, 429, 500]) {
+      const sendRequest = vi.fn().mockResolvedValue(err(status, ''));
+      (window as any).claude.social = makeSocial({ sendRequest });
+      const u = await openPanel({ add: true });
+      const paras = () => new Set([...u.container.querySelectorAll('p')].map((e) => e.textContent ?? ''));
+      const before = paras();
+      fireEvent.change(await u.findByLabelText("Friend's handle"), { target: { value: 'ghost' } });
+      fireEvent.click(u.getByRole('button', { name: 'Send friend request' }));
+      await waitFor(() => expect(sendRequest).toHaveBeenCalledWith('ghost'));
+      await waitFor(() => expect([...paras()].filter((t) => !before.has(t)).length).toBe(1));
+      shown.push([...paras()].find((t) => !before.has(t))!);
+      u.unmount();
+    }
+    expect(shown.every((t) => t.trim().length > 0)).toBe(true);
+    expect(new Set(shown).size).toBe(3);
+  });
+
   it('lowercases the handle as the user types', async () => {
     const { findByLabelText } = await openPanel({ add: true });
     const input = (await findByLabelText("Friend's handle")) as HTMLInputElement;
@@ -314,5 +335,53 @@ describe('Friends panel — your status pill and the handle', () => {
     fireEvent.click(await u.findByRole('button', { name: 'Your status: Online' }));
     fireEvent.click(u.getByRole('menuitemradio', { name: /Incognito/ }));
     expect(h.toggleIncognito).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('Friends panel — rows and the handle', () => {
+  it('rows show the name only; the @handle is in the friend details popup', async () => {
+    (window as any).claude.social = makeSocial({
+      listFriends: vi.fn().mockResolvedValue(ok([friend({ id: 'github:1', display_name: 'Alice', handle: 'alice' })])),
+    });
+    const u = await openPanel();
+    await u.findByText('Alice');
+    expect(u.queryByText('@alice')).toBeNull();
+    fireEvent.click(u.getByRole('button', { name: 'Alice — details' }));
+    expect(await u.findByText('@alice')).toBeTruthy();
+  });
+});
+
+// Final review F4: each not-connected state says only what is true — never a number of people online,
+// and never a line that reads as a choice when it was a failure.
+describe('Friends panel — incognito', () => {
+  const twoFriends = () => (window as any).claude.social = makeSocial({
+    listFriends: vi.fn().mockResolvedValue(ok([friend({ id: 'github:1', display_name: 'Alice' }), friend({ id: 'github:2', display_name: 'Bo' })])),
+  });
+
+  it('connected hidden: shows the real online count out of the friend count', async () => {
+    h.state.onlineUsers = [{ id: 'github:1', name: 'Alice', handle: 'alice', status: 'idle' }];
+    twoFriends();
+    const u = render(<FriendsPanel social="incognito" incognito onRetry={vi.fn()} onToggleIncognito={h.toggleIncognito} />);
+    await u.findByText(/\b1\b.*\b2\b/);
+  });
+
+  it('not connected: each cause reads differently, and no online count is claimed', async () => {
+    const texts: string[] = [];
+    for (const why of ['unsupported', 'unreachable', null] as const) {
+      h.state.connected = false;
+      h.state.hiddenBlocked = why;
+      h.state.onlineUsers = [{ id: 'github:1', name: 'Alice', handle: 'alice', status: 'idle' }];
+      (window as any).claude.social = makeSocial({
+        listFriends: vi.fn().mockResolvedValue(ok([friend({ id: 'github:1', display_name: 'Alice' })])),
+      });
+      const u = render(<FriendsPanel social="incognito" incognito onRetry={vi.fn()} onToggleIncognito={h.toggleIncognito} />);
+      // The friend count (1 friend) is real; an "N of M online" count is not known while disconnected.
+      const line = await u.findByText(/\b1 friend\b/);
+      expect(line.textContent).not.toMatch(/\bof\b/);
+      expect(line.textContent).not.toMatch(/online:? *\d|\d+ online/i);
+      texts.push(line.textContent ?? '');
+      u.unmount();
+    }
+    expect(new Set(texts).size).toBe(3);
   });
 });

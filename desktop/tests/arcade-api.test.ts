@@ -141,6 +141,31 @@ describe('staleNote — says WHEN, never why', () => {
     expect(staleNote(null, now)).toBeUndefined();
   });
 
+  it('uses a different phrase per time scale and shows the number, singular vs plural', () => {
+    const just = staleNote(now - 10_000, now)!;
+    const oneMin = staleNote(now - 60_000, now)!;
+    const fourMin = staleNote(now - 4 * 60_000, now)!;
+    const oneHr = staleNote(now - 60 * 60_000, now)!;
+    const fiveHr = staleNote(now - 5 * 60 * 60_000, now)!;
+    expect(new Set([just, oneMin, fourMin, oneHr, fiveHr]).size).toBe(5);
+    expect(fourMin).toMatch(/\b4\b/);
+    expect(fiveHr).toMatch(/\b5\b/);
+    expect(oneMin).toMatch(/\b1\b/);
+    expect(oneHr).toMatch(/\b1\b/);
+    // singular for exactly one, plural otherwise
+    expect(oneMin).not.toMatch(/minutes/i);
+    expect(fourMin).toMatch(/minutes/i);
+    expect(oneHr).not.toMatch(/hours/i);
+    expect(fiveHr).toMatch(/hours/i);
+  });
+
+  it('never names a cause it has not verified', () => {
+    for (const ago of [0, 30_000, 5 * 60_000, 3 * 3600_000]) {
+      const note = staleNote(now - ago, now)!;
+      expect(note).not.toMatch(/offline|network|error|failed|disconnect|down/i);
+    }
+  });
+
   it('does not go backwards if the clock jumps', () => {
     // A cached timestamp in the future would otherwise render "Updated -3
     // minutes ago". Clamped to zero.

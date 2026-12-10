@@ -171,6 +171,8 @@ describe('held back, shown in the strip', () => {
     const retry = vi.fn();
     result.current.showBlockedSend('c1', { kind: 'screen', screen: POPUP_BLOCK }, retry);
     render(<ChatProvider><ChatNoticeStrip sessionId="c1" /></ChatProvider>);
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Open terminal' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Send anyway' }));
     expect(retry).toHaveBeenCalledTimes(1);
     expect(getChatNotice('c1')).toBeUndefined();

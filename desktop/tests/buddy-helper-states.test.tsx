@@ -137,6 +137,20 @@ describe('row 1 — no helper is needed here', () => {
   });
 });
 
+describe('row 1 — the collapsed settings row', () => {
+  it('reads Off, not "not yet supported", on the settings row', async () => {
+    // The collapsed row is what a user sees WITHOUT opening the popup. On Linux
+    // X11 the desktop answers supported:false — for the unrelated reason that
+    // KWin is not Wayland — and reading that alone put "Not yet supported on
+    // this desktop" in front of users whose buddy works.
+    fakeClaude(NO_HELPER_WANTED);
+    render(<BuddyButton />);
+
+    await waitFor(() => expect(screen.getByText('Off')).toBeInTheDocument());
+    expect(screen.queryByText(UNSUPPORTED_ROW)).not.toBeInTheDocument();
+  });
+});
+
 describe('row 2 — no helper needed, but one is still installed', () => {
   it('shows Remove helper and nothing else about the helper', async () => {
     // R10 promises the helper can be taken out again "any time, from the buddy's

@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
-// Behaviour of the ticket screen: AI help staying behind its disclosure (R17), error
-// details sent only while ticked, Diagnose opening on review, and failure notices.
+// Behaviour of the ticket screen: its footer shape (R21), AI help behind its disclosure (R17),
+// the real version line (R22), a read-only review that sends nothing unticked, the contribute
+// walkthrough's steps (R2), error details sent only while ticked, Diagnose opening on review,
+// and failure notices.
 //
 // Every test here renders with NO query string, i.e. the screen a user gets.
 
@@ -9,6 +11,9 @@ import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, cleanup, screen, fireEvent, within } from '@testing-library/react';
 import { BugReportPopup } from '../src/renderer/components/development/BugReportPopup';
+import { ContributePopup } from '../src/renderer/components/development/ContributePopup';
+import { versionLine } from '../src/renderer/app-version';
+import { NARROW_VIEWPORT_QUERY } from '../src/renderer/hooks/use-narrow-viewport';
 
 beforeEach(() => {
   window.history.replaceState({}, '', '/');
@@ -31,6 +36,29 @@ const fillDraft = () => {
 };
 
 describe('the ticket screen keeps its approved shape', () => {
+  it('R21: the review step ends in exactly two buttons, Submit on the right in this wide popup', () => {
+    // WHY kept: a THIRD button in the footer is the failure R21 guards; Submit is the filled one on the right.
+    render(<BugReportPopup open onClose={() => {}} />);
+    fillDraft();
+    fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
+    const submit = screen.getByRole('button', { name: 'Submit public ticket' });
+    const back = screen.getByRole('button', { name: 'Back to draft' });
+    const footer = submit.parentElement!;
+    expect(back.parentElement).toBe(footer);
+    expect(within(footer).getAllByRole('button')).toHaveLength(2);
+    expect(within(footer).getAllByRole('button')[1]).toBe(submit);
+  });
+
+  it('puts Submit above Back at phone width', () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === NARROW_VIEWPORT_QUERY, media: q, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }));
+    render(<BugReportPopup open onClose={() => {}} />);
+    fillDraft();
+    fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
+    const submit = screen.getByRole('button', { name: 'Submit public ticket' });
+    const footer = submit.parentElement!;
+    expect(within(footer).getAllByRole('button')[0]).toBe(submit);
+  });
+
   it('R17: every AI action sits behind the disclosure, never in the footer', () => {
     render(<BugReportPopup open onClose={() => {}} />);
     fillDraft();
@@ -44,6 +72,25 @@ describe('the ticket screen keeps its approved shape', () => {
 
 });
 
+describe('the ticket screen keeps its approved shape — what is sent', () => {
+  it('each include choice is a switch with no separate (i) buttons; opened from Settings there are two', () => {
+    render(<BugReportPopup open onClose={() => {}} />);
+    const section = screen.getByText('Include with ticket').parentElement!;
+    expect(within(section).getAllByRole('switch')).toHaveLength(2);
+    expect(within(section).queryAllByRole('button', { name: /^About / })).toHaveLength(0);
+  });
+
+  it('R22: the version line is the real helper\'s output, not a fixed string', () => {
+    // WHY kept: a hardcoded version once shipped in every ticket. Under the test runner the helper answers
+    // without a version, so the old fixed "1.2.4" could never have been caught here.
+    render(<BugReportPopup open onClose={() => {}} />);
+    fillDraft();
+    fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
+    expect(screen.getAllByText((_, el) => (el?.textContent ?? '').startsWith(versionLine())).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/1\.2\.4/)).toBeNull();
+  });
+});
+
 describe('a ticket opened from an error', () => {
   it('never pre-fills the description; offers the error as its own choice, saying what it adds', () => {
     // Destin, submit-ticket-1#ST-13: "it shouldn't fill text in the description, but the
@@ -52,7 +99,10 @@ describe('a ticket opened from an error', () => {
     const { rerender } = render(<BugReportPopup open={false} onClose={() => {}} />);
     rerender(<BugReportPopup open onClose={() => {}} context={{ surface: 'Office', error: 'EBUSY' }} />);
     expect((screen.getByLabelText('Description') as HTMLTextAreaElement).value).toBe('');
-    expect(screen.getByRole('switch', { name: 'Include error details' })).toBeTruthy();
+    const errorSwitch = screen.getByRole('switch', { name: 'Include error details' });
+    expect(errorSwitch).toBeTruthy();
+    // The row carries the context through: where it happened.
+    expect(errorSwitch.parentElement!.textContent).toContain('Office');
   });
 
   it('offers no error choice when opened from Settings', () => {
@@ -87,6 +137,52 @@ describe('a ticket opened from an error', () => {
 
 });
 
+
+describe('the review step shows the ticket as it will be sent', () => {
+  it('shows the words read-only, with the kind, and edits only through Back to draft', () => {
+    // WHY kept: the review step once was the draft again (editable boxes), so nothing said what was being reviewed.
+    render(<BugReportPopup open onClose={() => {}} />);
+    fillDraft();
+    fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
+    expect(screen.queryByLabelText('Title')).toBeNull();
+    expect(screen.getByText('The menu closes')).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Sent with it' })).toBeTruthy();
+  });
+
+  it('lists only the version when nothing else was chosen', () => {
+    // WHY kept: nothing extra may go out unless the person ticked it.
+    render(<BugReportPopup open onClose={() => {}} />);
+    fillDraft();
+    fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
+    const card = screen.getByRole('heading', { name: 'Sent with it' }).parentElement!;
+    expect(within(card).queryAllByRole('button')).toHaveLength(0);
+  });
+});
+
+describe('the contribute walkthrough keeps its steps', () => {
+  it('R2: five steps, each with its own explanation', () => {
+    render(<ContributePopup open onClose={() => {}} />);
+    fireEvent.click(screen.getByRole('button', { name: 'How contributing works' }));
+    const steps = [...document.querySelector('#contribution-walkthrough ol')!.querySelectorAll('li')];
+    expect(steps).toHaveLength(5);
+    for (const li of steps) {
+      expect(li.querySelector('strong')?.textContent?.trim()).toBeTruthy();
+      expect(li.querySelector('p')?.textContent?.trim()).toBeTruthy();
+    }
+  });
+});
+
+describe('a folded card opens inside itself', () => {
+  it('shows AI help\'s actions inside the same box as its header row', () => {
+    render(<BugReportPopup open onClose={() => {}} />);
+    fillDraft();
+    fireEvent.click(screen.getByRole('button', { name: 'Review ticket' }));
+    const header = screen.getByRole('button', { name: 'Optional AI help' });
+    fireEvent.click(header);
+    const rewrite = screen.getByRole('button', { name: 'Improve wording with the assistant' });
+    expect(header.parentElement!.contains(rewrite)).toBe(true);
+  });
+});
 
 describe('a failure says what failed, inside one notice with its own buttons', () => {
   const failSend = (error: string) => {

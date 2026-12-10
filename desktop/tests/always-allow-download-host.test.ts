@@ -5,7 +5,7 @@ import { bashGrantOptions } from '../src/shared/bash-grant-shapes';
 import { ruleMatches } from '../src/shared/subject-glob';
 import { decidePermission } from '../src/main/harness/permission-engine';
 import { DESTRUCTIVE_DENY_LIST, rulesForMode, type PermissionRule } from '../src/shared/permission-types';
-import { wideDownloadNote } from '../src/renderer/components/permissions/describe-rule';
+import { describeRule, wideDownloadNote } from '../src/renderer/components/permissions/describe-rule';
 
 const host = (c: string) => { const v = downloadHostVerdict(c); return v && v.ok ? `${v.program} ${v.host}` : v; };
 
@@ -59,16 +59,23 @@ describe('the card offers and the engine honours one website', () => {
   it('offers the one-website choice as the only wide choice', () => {
     const w = bashGrantOptions('curl -sS https://github.com/a/b.zip -o b.zip').find((o) => o.scope === 'wide')!;
     expect(w.rule).toEqual(rule);
+    // Consent disclosure: the choice names the one website and states its limits.
+    expect(w.label).toContain('github.com');
+    expect(w.limits.trim()).not.toBe('');
   });
   it('offers the one-website choice for a link-following download', () => {
     for (const c of ['curl -fsSL https://github.com/x.sh', 'wget https://github.com/x.sh', 'curl --location https://github.com/x']) {
       const w = bashGrantOptions(c).find((x) => x.scope === 'wide')!;
+      expect(w.label, c).toContain('github.com');
+      expect(w.limits, c).toContain('github.com');
       expect(w.rule).toEqual({ ...rule, pattern: `${c.split(' ')[0]} github.com` });
     }
   });
   it('gives --location-trusted only the exact choice', () => {
     const o = bashGrantOptions('curl --location-trusted https://github.com/x.sh');
     expect(o.map((x) => x.scope)).toEqual(['exact']);
+    // It must still explain why only the exact choice is offered.
+    expect(o[0].limits.trim()).not.toBe('');
   });
   it('covers other downloads from the same website, and nothing else', () => {
     for (const c of ['curl -L https://github.com/x', 'curl -fsSL -o a.zip https://github.com/x', 'curl https://github.com/other.zip', 'curl -sS -o x.zip https://github.com/y?z=1', 'curl --max-time 5 https://GITHUB.com/q']) expect(ruleMatches(rule, c), c).toBe(true);
@@ -101,5 +108,8 @@ describe('older "any website" download grants', () => {
     expect(wideDownloadNote(old)).toBeTruthy();
     expect(wideDownloadNote({ ...old, pattern: 'wget*' })).toBeTruthy();
     expect(wideDownloadNote({ ...old, pattern: 'npm test*' })).toBeNull();
+    // Settings shows the scope: old rule says any website, a host rule names its host.
+    expect(describeRule(old).verb).toMatch(/any website/i);
+    expect(describeRule({ tool: 'Bash', pattern: 'curl github.com', action: 'allow', match: 'download-host' }).verb).toContain('github.com');
   });
 });

@@ -16,7 +16,7 @@ const tab: PendingTab = { tabId: 'pending-handoff:one', conversationId: 'convers
 afterEach(cleanup);
 
 describe('pending handoff chat frame', () => {
-  it('uses the existing right slot when the drawer is open, preserving chat-column notice width', () => {
+  it('uses the existing right slot for the drawer when it is open', () => {
     render(<PendingHandoffView tab={tab} visible onRetry={vi.fn()} onContinue={vi.fn()}
       drawerOpen expanded gamePane={null} />);
     expect(screen.getByTestId('session-drawer').textContent).toBe(tab.tabId);

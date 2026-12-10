@@ -307,6 +307,12 @@ describe('Always-allow on a deny-listed tool', () => {
 expect(screen.getByText(/Always allow this exact command/)).toBeTruthy();
     });
 
+    it('shows a consequence notice scoped to this project', () => {
+      renderConfirm();
+      // Consent disclosure: the grant's reach (this project) is stated; wording is not pinned.
+      expect(screen.getByText(/\bproject\b/i)).toBeTruthy();
+    });
+
     it('echoes the exact command the remembered rule will store', () => {
       renderConfirm();
       // harness-session.ts persists input.command verbatim as the rule pattern;
@@ -334,6 +340,11 @@ expect(screen.getByText(/Always allow this exact command/)).toBeTruthy();
       expect(decision.updatedPermissions).toEqual(['native:always-allow']);
     });
 
+    it('does not claim the grant can be undone in Settings', () => {
+      // Truthfulness guard: the confirm must not promise an undo that does not exist.
+      renderConfirm();
+      expect(screen.queryByText(/Settings/i)).toBeNull();
+    });
   });
 });
 

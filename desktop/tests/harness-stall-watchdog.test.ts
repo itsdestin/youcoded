@@ -5,7 +5,7 @@
 // parks. Shortened timings (test hook) + REAL timers avoid fake-timer juggling against live stream reads.
 import { describe, it, expect, vi } from 'vitest';
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
-import { HarnessSession, type HarnessSessionOpts } from '../src/main/harness/harness-session';
+import { HarnessSession, type HarnessSessionOpts, StreamStallError } from '../src/main/harness/harness-session';
 import type { HarnessManifest } from '../src/shared/harness-manifest';
 import { looseData, type TranscriptEvent, type EventOf } from '../src/shared/types';
 import { textChunks, finishChunk, stream } from './helpers/scripted-model';
@@ -139,6 +139,10 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
     expect(warns[1].data.stallWarning!.willRetry).toBe(false);  // retry also stalled: no more retries
     const errs = events.filter((e) => e.type === 'session-error');
     expect(errs).toHaveLength(1);
+    // Nothing ever streamed, so the model never began; the wrong message ("stopped responding") would send
+    // the user hunting a provider fault when it is usually just a long prompt on a local model.
+    expect(errs[0].data.text).toBeTruthy();
+    expect(errs[0].data.text).not.toBe(new StreamStallError(75_000, 'streaming').message);
     expect(types(events)).not.toContain('turn-complete');
   });
 
@@ -153,6 +157,15 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
 
     expect(types(events)).toContain('session-error');
     expect(stalledCards(events)).toHaveLength(0);
+  });
+
+  it('a stall AFTER output has started reads differently from one where the model never began', () => {
+    // Asserted on the error class directly (a real mid-stream stall would hang the test).
+    const never = new StreamStallError(600_000, 'prefill', 25_000);
+    const mid = new StreamStallError(75_000, 'streaming');
+    expect(mid.message).toBeTruthy();
+    expect(never.message).toBeTruthy();
+    expect(mid.message).not.toBe(never.message);
   });
 
   it('stall AFTER content already streamed: PARKS the turn instead of erroring', async () => {

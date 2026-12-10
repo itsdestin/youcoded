@@ -273,6 +273,16 @@ describe('SessionStrip', () => {
         expect(bar.querySelectorAll('[data-session-idx]').length).toBeGreaterThan(0);
       });
 
+      it('menu rows allow native vertical touch panning', () => {
+        const g = openMenu();
+        // WHY kept: jsdom cannot scroll from gestures, so the touch-action class is the only guard that a phone can
+        // scroll the session menu by dragging (touch-none would swallow the drag).
+        for (const row of g.rows) {
+          expect(row.classList.contains('touch-pan-y')).toBe(true);
+          expect(row.classList.contains('touch-none')).toBe(false);
+        }
+      });
+
       it('a touch swipe leaves the menu open without starting a session drag', async () => {
         const g = openMenu();
         const name = within(g.rows[1]).getByText('beta');

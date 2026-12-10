@@ -296,6 +296,7 @@ describe('openFilepath — one host lookup replaces listing the project', () => 
       ['remote', 'outside-project'],
       ['remote', 'EACCES: permission denied'],
     ];
+    const seen = new Set<string>();
     for (const [mode, error] of cases) {
       setConnectionMode(mode);
       const stubs = installClaudeArtifacts({ resolvePath: async () => ({ ok: false, error }) });
@@ -303,9 +304,15 @@ describe('openFilepath — one host lookup replaces listing the project', () => 
       await openFilepath(ctx, 's1', TAPPED);
       const msg = last(dispatched);
       expect(msg.type, error).toBe('PILL_RESOLVE_FAILED');
+      // WHY: each refusal must say its own true reason; a unknown code is shown as the host said it.
+      expect(msg.message, error).toBeTruthy();
+      expect(msg.message, error).not.toMatch(/undefined|NaN/);
+      seen.add(msg.message);
+      if (error === 'EACCES: permission denied') expect(msg.message, error).toContain(error);
       expect(stubs.appendVersion, error).not.toHaveBeenCalled();
       expect(stubs.listProject, error).not.toHaveBeenCalled();
     }
+    expect(seen.size).toBe(cases.length);
   });
 
   it('on the desktop, a file outside the folder is still recorded and opened, as before', async () => {
@@ -518,6 +525,7 @@ describe('openFilepath — a failed lookup is not a missing file', () => {
     await openFilepath(ctx, 's1', '~/Downloads/report.md');
     const msg = last(dispatched);
     expect(msg.type).toBe('PILL_RESOLVE_FAILED');
+    expect(msg.message).toBeTruthy();
     expect(stubs.appendVersion).not.toHaveBeenCalled();
   });
 });

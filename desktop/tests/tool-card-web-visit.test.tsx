@@ -27,6 +27,11 @@ const renderCard = (tool: ToolCallState) =>
   render(<ChatProvider><ToolCard tool={tool} sessionId="s1" /></ChatProvider>);
 
 describe('website ask card', () => {
+  it('names the site being approved', () => {
+    renderCard(fetchAsk());
+    expect(screen.getAllByText(/example\.com/).length).toBeGreaterThan(0);
+  });
+
   it('sends the same plain answers as every other native card', async () => {
     renderCard(fetchAsk());
     fireEvent.click(screen.getByRole('button', { name: 'Yes' }));

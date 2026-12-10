@@ -126,6 +126,12 @@ describe('the leaderboard', () => {
     expect(screen.getByText('31 pipes')).toBeInTheDocument();
     expect(screen.getByText(/Saved on this device/i)).toBeInTheDocument();
   });
+
+  it('labels the column with the game\'s own registry scoring label', () => {
+    // "Score" is wrong for Flappy and right for 2048 — the registry decides.
+    render(<Leaderboard game={FLAPPY} rows={rows} />);
+    expect(screen.getByText(FLAPPY.scoring!.label)).toBeInTheDocument();
+  });
 });
 
 describe('picking a game', () => {
@@ -166,6 +172,13 @@ describe('a failed online read is said out loud', () => {
     expect(screen.getByText('31 pipes')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(retry).toHaveBeenCalled();
+  });
+
+  it('never shows an em dash as if the best were known to be none', () => {
+    render(<Leaderboard game={FLAPPY} rows={[]} unpublishedBest={null} loadError={{ detail: 'x', onRetry: vi.fn() }} />);
+    expect(screen.queryByText('—')).toBeNull();
+    // a Try again control proves the failure state is what is shown instead
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
   });
 
   it('counts only a real failure: signed out (401) and success are not failures', async () => {

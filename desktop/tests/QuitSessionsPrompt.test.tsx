@@ -8,6 +8,14 @@ import QuitSessionsPrompt from '../src/renderer/components/QuitSessionsPrompt';
 afterEach(cleanup);
 
 describe('QuitSessionsPrompt', () => {
+  it('shows the session count, singular for exactly one', () => {
+    render(<QuitSessionsPrompt count={3} onCancel={() => {}} onConfirm={() => {}} />);
+    expect(screen.getByText(/\b3\b/)).toBeInTheDocument();
+    cleanup();
+    render(<QuitSessionsPrompt count={1} onCancel={() => {}} onConfirm={() => {}} />);
+    expect(screen.getByText(/\b1 active session\b(?!s)/)).toBeInTheDocument();
+  });
+
   it('"Resume on Next Launch?" starts OFF (design Q-default)', () => {
     render(<QuitSessionsPrompt count={2} onCancel={() => {}} onConfirm={() => {}} />);
     const toggle = screen.getByRole('switch', { name: 'Resume on Next Launch?' });

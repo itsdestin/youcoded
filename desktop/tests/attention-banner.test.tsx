@@ -155,6 +155,14 @@ describe('AttentionBanner — the stuck line', () => {
 describe('AttentionBanner — the stalled card', () => {
   afterEach(() => cleanup());
 
+  it('never names a cause for the stall', () => {
+    const { container } = render(<AttentionBanner state="stalled" stalledSince={Date.now() - 134_000} />);
+    expect(container.textContent!.trim()).not.toBe('');
+    // error-message-standards.md: non-committal, never a guessed cause.
+    expect(container.textContent).not.toMatch(/openrouter/i);
+    expect(container.textContent).not.toMatch(/network|internet|connection/i);
+  });
+
   it('counts UP from stalledSince', () => {
     const { container } = render(<AttentionBanner state="stalled" stalledSince={Date.now() - 134_000} />);
     expect(container.textContent).toMatch(/2m 14s/);

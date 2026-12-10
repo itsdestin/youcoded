@@ -54,7 +54,8 @@ describe('Session naming settings card', () => {
     render(<SessionNaming />);
     await screen.findByRole('tab', { name: 'Basic' });
     await act(async () => { fireEvent.click(tab('Off')); });
-    // Nothing may go disabled and back while the write runs.
+    // No progress row, and nothing may go disabled and back while the write runs.
+    expect(document.body.textContent).not.toMatch(/Loading|Saving/i);
     expect(screen.getAllByRole('tab').every((t) => !t.hasAttribute('disabled'))).toBe(true);
     await act(async () => { release(); });
   });

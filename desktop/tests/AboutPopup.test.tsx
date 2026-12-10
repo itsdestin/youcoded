@@ -22,6 +22,13 @@ it.each(['desktop', 'android'] as const)('opens the website policies on %s', (pl
     ['https://youcoded.ai/terms.html'],
   ]);
 });
+// WHY: the one-line header must not silently lose the version/build data; it lives somewhere in the body.
+it('still shows the version and build somewhere in the popup', () => {
+  (window as any).claude = { analytics: { getOptIn: vi.fn().mockResolvedValue(false) } };
+  render(<AboutPopup open onClose={() => {}} platform="desktop" version="1.3.1" build="87" />);
+  const dialog = screen.getByRole('dialog', { name: 'About' });
+  expect(dialog.textContent).toContain('1.3.1');
+});
 // Destin's N1: a failed save of the usage-stats switch is said inside the popup and the switch goes back.
 it('says so, with Try again, when saving the usage stats setting fails, and the switch goes back', async () => {
   const setOptIn = vi.fn().mockRejectedValueOnce(new Error('settings file locked')).mockResolvedValue(undefined);

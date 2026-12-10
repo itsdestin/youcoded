@@ -90,6 +90,7 @@ describe('full-auto safety stop', () => {
 
   it('explains a specialist safety stop in Full Auto and never offers the outside edit grant', () => {
     renderCard(stopTool({ specialist: { childId: 'child-1', agentType: 'worker', title: 'Wanda' } }));
+    expect(screen.getAllByText(/Wanda/).length).toBeGreaterThan(0); // says WHICH specialist asked
     expect(screen.getByRole('button', { name: 'Deny' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Allow for this session' })).toBeNull();
   });
@@ -97,6 +98,7 @@ describe('full-auto safety stop', () => {
   it('explains a specialist repeated-call stop in Full Auto', () => {
     renderCard(stopTool({ toolName: 'doom_loop', input: { repeated: 'Edit' }, denyListed: false,
       specialist: { childId: 'child-1', agentType: 'worker', title: 'Wanda' } }));
+    expect(screen.getAllByText(/Wanda/).length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: 'Deny' })).toBeTruthy();
   });
 
@@ -106,6 +108,18 @@ describe('full-auto safety stop', () => {
     expect(screen.getByRole('button', { name: 'Deny' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Always allow' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^yes$/i })).toBeNull();
+    // Read from the same copy function the card uses, so rewording does not break this test.
+    const copy = fullAutoStopCopy('git push origin master');
+    expect(screen.getByText(copy.header)).toBeTruthy();
+    expect(screen.getByText(copy.subline)).toBeTruthy();
+  });
+
+  it('falls back to the generic header when the command is unclassifiable', () => {
+    // Deny-listed per the engine but matching no family: the footer must degrade honestly, not invent a consequence.
+    renderCard(stopTool({ input: {} }));
+    const generic = fullAutoStopCopy(undefined);
+    expect(generic.header).not.toBe(fullAutoStopCopy('git push origin master').header);
+    expect(screen.getByText(generic.header)).toBeTruthy();
   });
 
   it('keeps the generic row for ask-mode + denyListed', () => {

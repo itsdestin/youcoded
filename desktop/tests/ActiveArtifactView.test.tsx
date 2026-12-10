@@ -807,6 +807,28 @@ describe('read lifecycle through useArtifactContent', () => {
       } finally { setConnectionMode('local'); }
     });
 
+    // WHY: three different causes must each get their own notice (never the missing-file one, never
+    // one shared message). Wording is not pinned; only that they differ and the code-derived reason shows.
+    it('gives each refusal cause its own notice, never "no longer on disk"', async () => {
+      const seen: string[] = [];
+      for (const res of [
+        { ok: false, error: 'not-in-home-project' },
+        { ok: false, error: 'record-unreadable', code: 'EACCES' },
+        { ok: false, error: 'protected-path' },
+      ]) {
+        const utils = render(<Host artifact={mdArtifact} />);
+        await settle(() => pending.at(-1)!.resolve(res));
+        const text = utils.container.textContent ?? '';
+        expect(text.trim()).not.toBe('');
+        expect(text).not.toMatch(MISSING_MSG);
+        expect(text).not.toMatch(/undefined|null/);
+        seen.push(text);
+        if (res.code) expect(text).toMatch(/EACCES|permission/i);
+        utils.unmount();
+      }
+      expect(new Set(seen).size).toBe(3);
+    });
+
     it('surfaces a failed read as the real error with Retry — never as "no longer on disk"', async () => {
       const utils = render(<Host artifact={mdArtifact} />);
       await settle(() => pending[0].resolve({ ok: false, error: 'protected-path' }));

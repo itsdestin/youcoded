@@ -11,7 +11,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import React from 'react';
-import ToolCard from '../src/renderer/components/ToolCard';
+import ToolCard, { friendlyToolDisplay } from '../src/renderer/components/ToolCard';
 import { ChatProvider } from '../src/renderer/state/chat-context';
 import type { ToolCallState } from '../src/shared/types';
 
@@ -36,6 +36,17 @@ function renderExpanded(t: ToolCallState): HTMLElement {
 }
 
 describe('preparing tool card', () => {
+  it('shows a thousands-separated character count in the collapsed detail line, and handles zero', () => {
+    expect(friendlyToolDisplay(preparingWrite).detail).toContain('1,240');
+    const zero = friendlyToolDisplay({ ...preparingWrite, preparingChars: 0 } as ToolCallState);
+    expect(zero.detail).toMatch(/\b0\b/);
+    expect(zero.detail).not.toMatch(/NaN|undefined/);
+  });
+
+  it('keeps the tool name as the label so you can tell what is being composed', () => {
+    expect(friendlyToolDisplay(preparingWrite).label).toContain('Write');
+  });
+
   it('renders the preparing body instead of the argument view', () => {
     const container = renderExpanded(preparingWrite);
     expect(container.textContent).toContain('Still preparing tool call… 1,240 characters so far');

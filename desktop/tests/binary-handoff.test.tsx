@@ -15,6 +15,19 @@ beforeEach(() => { (window as any).claude = { capabilities: DESKTOP_WINDOW_CAPAB
 afterEach(() => { cleanup(); delete (window as any).claude; });
 
 describe('handoff copy', () => {
+  it('names the format taken from the extension, not a generic refusal', () => {
+    render(<BinaryFallback path="clip.mp4" absolutePath="/root/clip.mp4"
+                           content={null} isEditable={false} contentInfo={null} />);
+    expect(screen.getAllByText(/\.mp4/).length).toBeGreaterThan(0);
+  });
+
+  it('states size only when size is the true reason, rounded to one decimal', () => {
+    render(<BinaryFallback path="raw.bin" absolutePath="/root/raw.bin"
+                           content={null} isEditable={false}
+                           contentInfo={{ sizeBytes: 214 * 1024 * 1024, binary: true }} />);
+    expect(screen.getByText(/224\.4/)).toBeInTheDocument();
+  });
+
   it('offers the way out, under the same name the rest of the app uses', () => {
     // SessionDrawer's toolbar, CsvView and XlsxView all say "Open externally";
     // this button used to be the one place that said "Open in default app".

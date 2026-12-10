@@ -112,3 +112,80 @@ describe('skills and tools are sorted by where they come from', () => {
     expect(screen.getByRole('tab', { name: 'Global context' })).toHaveAttribute('aria-selected', 'true');
   });
 });
+
+// WHY these compare what each panel says rather than quoting it: what must hold is that a Claude Code chat
+// (whose tools, prompt and window we cannot see) is never shown as "empty", that a cut skills list is flagged
+// on every tab that lists skills, and that the counts follow the data.
+function panelText(context: Partial<SessionContext>, tab?: string): string {
+  const view = render(<SessionContextPopup open onClose={() => {}} sessionId="s1" context={context as SessionContext} />);
+  if (tab) fireEvent.click(screen.getByRole('tab', { name: tab }));
+  const text = document.body.textContent ?? '';
+  view.unmount();
+  return text;
+}
+
+describe('a Claude Code chat never claims what it cannot know', () => {
+  const cc: Partial<SessionContext> = {
+    assembledBy: 'claude-code', contextWindowTokens: null,
+    systemPrompt: null, systemPromptSections: null, tools: null,
+    skills: [{ id: 'a:one', label: 'one', description: 'first' }], skillsOffered: true,
+  };
+  const nativeEmpty: Partial<SessionContext> = { assembledBy: 'youcoded', tools: [], skills: [], contextWindowTokens: 8000 };
+
+  it('names the engine on Overview and does not print a made-up window size', () => {
+    const text = panelText(cc);
+    expect(text).toContain('Claude Code');
+    expect(text).not.toMatch(/NaN|undefined|null|\b0 tokens/);
+    expect(text).not.toBe(panelText(nativeEmpty));
+  });
+
+  it('does not present an unknown tool set as an empty one, while a native chat with no tools still says so', () => {
+    const ccTools = panelText(cc, 'Global context');
+    const nativeTools = panelText(nativeEmpty, 'Global context');
+    expect(ccTools).not.toMatch(/only talk/);
+    expect(nativeTools).toMatch(/only talk/); // a KNOWN-empty tool set is a fact and must be stated
+  });
+
+  it('does not report unknown system instructions as "nothing reported"', () => {
+    expect(panelText(cc, 'Global context')).not.toMatch(/nothing was reported/i);
+  });
+});
+
+describe('what the panel flags and counts', () => {
+  const mixed: Partial<SessionContext> = {
+    assembledBy: 'youcoded', contextWindowTokens: 200_000, skillsOffered: true,
+    skills: [
+      { id: 'p:everywhere', label: 'everywhere', description: 'installed for all', scope: 'global' },
+      { id: 'local-one', label: 'local-one', description: 'this folder only', scope: 'project' },
+    ],
+    tools: ['Read'],
+  };
+
+  it('a model never told about its skills is warned on each tab that has skills', () => {
+    for (const tab of ['Global context', 'Project context']) {
+      expect(panelText({ ...mixed, skillsOffered: false }, tab)).not.toBe(panelText({ ...mixed, skillsOffered: true }, tab));
+    }
+  });
+
+  it('counts the captured chain of rules files, and marks a shortened parent', () => {
+    const chain = (truncated: boolean): Partial<SessionContext> => ({
+      assembledBy: 'youcoded', skills: [], tools: ['Read'],
+      projectInstructionFiles: [
+        { path: '/workspace/AGENTS.md', truncated },
+        { path: '/workspace/repo/CLAUDE.md', truncated: false },
+      ],
+    });
+    expect(panelText(chain(false))).toMatch(/\b2\b/);
+    // A shortened file is flagged on Overview and on the Project tab, unlike a whole one.
+    expect(panelText(chain(true))).not.toBe(panelText(chain(false)));
+    expect(panelText(chain(true), 'Project context')).not.toBe(panelText(chain(false), 'Project context'));
+  });
+
+  it('a native chat with nothing of its own still says something on the Project and Global tabs', () => {
+    const empty: Partial<SessionContext> = { assembledBy: 'youcoded', skills: [], tools: ['Read'], contextWindowTokens: 8000 };
+    for (const tab of ['Project context', 'Global context']) {
+      expect(panelText(empty, tab)).not.toBe(panelText(mixed, tab));
+    }
+  });
+});
+

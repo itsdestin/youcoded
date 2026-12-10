@@ -72,6 +72,15 @@ function renderDrawer() {
 const addSkillsCard = () => screen.queryByRole('button', { name: /Add skills/ });
 
 describe('CommandDrawer — Add skills joins the grid', () => {
+  it('shows exactly one Add skills card when skills are installed, and keeps it in the Favorites-only view', () => {
+    ctx.drawerSkills = [skill('alpha'), skill('beta'), skill('gamma')];
+    ctx.favorites = ['alpha'];
+    renderDrawer();
+    expect(screen.getAllByRole('button', { name: /Add skills/ })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Favorites only' }));
+    expect(screen.getAllByRole('button', { name: /Add skills/ })).toHaveLength(1);
+  });
+
   it('shows the standard empty state, not a lone card, when nothing is installed', () => {
     ctx.drawerSkills = [];
     ctx.favorites = [];
@@ -106,6 +115,20 @@ describe('CommandDrawer — Add skills joins the grid', () => {
 });
 
 describe('CommandDrawer — chip row (P-9 #1)', () => {
+  it('draws the five categories and Favorites-only as one row of chips', () => {
+    ctx.drawerSkills = [skill('alpha')];
+    ctx.favorites = [];
+    renderDrawer();
+    const chips = screen.getAllByRole('checkbox');
+    expect(chips).toHaveLength(6);
+    const labels = chips.map((c) => c.textContent ?? '');
+    for (const name of ['Personal', 'Work', 'Development', 'Admin', 'Other', 'Favorites only']) {
+      expect(labels.some((l) => l.includes(name)), name).toBe(true);
+    }
+    // All six share one parent row.
+    for (const c of chips) expect(c.parentElement).toBe(chips[0].parentElement);
+  });
+
   it('lights Favorites-only exactly like a lit category chip', () => {
     ctx.drawerSkills = [skill('alpha')];
     ctx.favorites = ['alpha'];

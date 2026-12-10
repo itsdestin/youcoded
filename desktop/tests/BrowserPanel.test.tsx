@@ -6,7 +6,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
-import BrowserPanel, { keyEventFor, pagePoint } from '../src/renderer/components/browser/BrowserPanel';
+import BrowserPanel, { browserStatusWord, keyEventFor, pagePoint } from '../src/renderer/components/browser/BrowserPanel';
 import BrowserHeaderButton from '../src/renderer/components/browser/BrowserHeaderButton';
 import { browserToolDisplay } from '../src/renderer/components/browser/browser-tool-display';
 import { buildToolGroupHeadline } from '../src/renderer/utils/tool-group-summary';
@@ -98,6 +98,18 @@ describe('Browser panel', () => {
     await act(async () => { finishStale(browserInfo({ settings: { ...browserInfo().settings, explainerSeen: false } })); });
     expect(screen.queryByRole('button', { name: 'Got it' })).not.toBeInTheDocument();
     expect(b.bridge.updateSettings).toHaveBeenCalledWith({ explainerSeen: true });
+  });
+
+  it('gives each browser state its own status word', () => {
+    const words = [
+      browserStatusWord(null),
+      browserStatusWord(browserState({ busy: true })),
+      browserStatusWord(browserState({ prompt: { kind: 'handoff', id: 'p', message: 'x' } })),
+      browserStatusWord(browserState({ run: 'starting' })),
+      browserStatusWord(browserState({ run: 'error' })),
+    ];
+    for (const w of words) expect(w.trim()).not.toBe('');
+    expect(new Set(words).size).toBe(5);
   });
 
   it('a start failure shows its real reason with Retry', async () => {
@@ -438,6 +450,21 @@ describe('the right slot holds one pane at a time', () => {
 });
 
 describe('browser tool cards', () => {
+  it('say what the browser did: tense differs once done, and the website shows without its path', () => {
+    const done = browserToolDisplay('BrowserNavigate', { url: 'github.com/x' }, false).label;
+    const going = browserToolDisplay('BrowserNavigate', { url: 'https://github.com' }, true).label;
+    expect(done).not.toBe(going);
+    expect(done).toContain('github.com');
+    expect(done).not.toContain('/x');
+    expect(going).toContain('github.com');
+    // The zoom label depends on the input (a zoom value vs a plain navigation), and on done vs in progress.
+    const zoomRunning = browserToolDisplay('BrowserZoom', { zoom: 50 }, true).label;
+    const zoomDone = browserToolDisplay('BrowserNavigate', { zoom: 50 }, false).label;
+    expect(zoomRunning).not.toBe(zoomDone);
+    expect(browserToolDisplay('BrowserHistory', { direction: 'back' }, false).label.trim()).not.toBe('');
+    expect(browserToolDisplay('BrowserAct', { action: 'click', element: 'Sign in' }, false).label).toContain('Sign in');
+  });
+
   it('a group of Browser steps reads "used the browser", never the internal server id', () => {
     const t = (toolName: string) => ({ toolUseId: toolName, toolName, input: {}, status: 'complete' } as any);
     const headline = buildToolGroupHeadline([t('mcp__youcoded-browser-f990aa15__BrowserNavigate'), t('BrowserAct')]);

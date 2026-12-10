@@ -228,6 +228,25 @@ describeAddon('yc-early.js: slim scrollbars', () => {
     return { SO, move, ops, ctx, make };
   }
 
+  it('_drawScroll paints a thumb in the theme colour; moveBy and the rest stay sdkjs\'s', () => {
+    const { win } = load();
+    const { SO, move, ops, make } = scrollObject(win);
+    expect(SO.prototype.moveBy).toBe(move);
+    const bar = make({ isVerticalScroll: true, scrollerColor: '#336699', scrollerHoverColor: '#336699', scrollerActiveColor: '#336699' });
+    bar._drawScroll(0x33, 0x33, 0x33);
+    // Exact op list is a drawing detail; what matters is the track is cleared and a thumb is filled.
+    expect(ops[0]).toMatch(/^clear:/);
+    expect(ops.some((o) => o.startsWith('fill:'))).toBe(true);
+    expect([bar.scrollColor, bar.targetColor, bar.strokeColor]).toEqual([0x33, 0x33, 0x33]);
+  });
+
+  it('a track with nothing to scroll is cleared and nothing is drawn', () => {
+    const { win } = load();
+    const { ops, make } = scrollObject(win);
+    make({ isVerticalScroll: true, scrollerColor: '#336699' }, { maxScrollY: 0 })._drawScroll(0, 0, 0);
+    expect(ops).toEqual(['clear:0,0,20,400']);
+  });
+
   it('__ycRedrawScrolls redraws the live scrollbars and forgets ones removed from the page', () => {
     const { win } = load();
     const { ops, make } = scrollObject(win);
@@ -245,6 +264,37 @@ describeAddon('yc-early.js: slim scrollbars', () => {
 });
 
 describeAddon('yc-early.js: canvas painting changes only on the named canvases', () => {
+  it('the slide list background is cleared on a glass theme only, and only for the full-canvas fill', () => {
+    const { win } = load();
+    const thumbs = canvas(win, 'id_thumbnails_background');
+    const ctx = thumbs.getContext('2d');
+    ctx.fillRect(0, 0, 800, 600);
+    expect(thumbs.calls).toEqual(['fill:0,0,800,600']); // not glass: painted as sdkjs wants
+    win.__ycGlassFrame = true;
+    ctx.fillRect(0, 0, 800, 600);
+    ctx.fillRect(10, 10, 50, 50); // an outline-sized fill still paints
+    expect(thumbs.calls).toEqual(['fill:0,0,800,600', 'clear:0,0,800,600', 'fill:10,10,50,50']);
+    // another canvas with the same shape of fill is never touched
+    const other = canvas(win, 'id_something_else');
+    other.getContext('2d').fillRect(0, 0, 800, 600);
+    expect(other.calls).toEqual(['fill:0,0,800,600']);
+  });
+
+  it('a see-through fill on the desk and rulers clears; an opaque one paints; other canvases are untouched', () => {
+    const { win } = load();
+    for (const id of ['id_viewer', 'id_hor_ruler', 'id_vert_ruler']) {
+      const c = canvas(win, id); const ctx = c.getContext('2d');
+      ctx.fillStyle = 'transparent'; ctx.fillRect(1, 2, 3, 4);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0)'; ctx.fillRect(5, 6, 7, 8);
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(9, 9, 9, 9);
+      ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(1, 1, 1, 1);
+      expect(c.calls).toEqual(['clear:1,2,3,4', 'clear:5,6,7,8', 'fill:9,9,9,9', 'fill:1,1,1,1']);
+    }
+    const plain = canvas(win, 'id_other'); const ctx = plain.getContext('2d');
+    ctx.fillStyle = 'transparent'; ctx.fillRect(1, 2, 3, 4);
+    expect(plain.calls).toEqual(['fill:1,2,3,4']);
+  });
+
   it('getContext still hands back the same context each time and passes non-2d requests through', () => {
     const { win } = load();
     const c = canvas(win, 'id_viewer');

@@ -4,7 +4,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
-  describeChatsearchCall, isChatsearchCommand, parseFindQuery, parseFindShortIds, parseShowId, TRUNCATION_MARKERS,
+  describeChatsearchCall, isChatsearchCommand, parseFindQuery, parseFindShortIds, parseShowId, providerLabel, TRUNCATION_MARKERS,
 } from '../src/shared/chatsearch-refs';
 import type { ToolCallState } from '../src/shared/types';
 
@@ -112,6 +112,14 @@ describe('describeChatsearchCall', () => {
   it('is null for chatsearch output that is not a table (no index, empty result)', () => {
     expect(describeChatsearchCall(bash(CMD, 'no chatsearch index exists on this device — open YouCoded to build it'))).toBeNull();
     expect(describeChatsearchCall(bash(CMD, 'no conversations matched (40 indexed).'))).toBeNull();
+  });
+});
+
+describe('providerLabel', () => {
+  it('never shows the raw lane name', () => {
+    expect(providerLabel('claude')).not.toBe('claude');
+    expect(providerLabel('native')).not.toBe('native');
+    expect(providerLabel('claude')).not.toBe(providerLabel('native'));
   });
 });
 

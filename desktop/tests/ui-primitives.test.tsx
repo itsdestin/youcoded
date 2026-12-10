@@ -6,12 +6,13 @@ import { describe, it, expect, vi, afterEach, beforeAll } from 'vitest';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
-import { Button } from '../src/renderer/components/ui/Button';
+import { Button, buttonClasses } from '../src/renderer/components/ui/Button';
 import { CloseButton } from '../src/renderer/components/ui/CloseButton';
 import { Toggle } from '../src/renderer/components/ui/Toggle';
 import { Checkbox } from '../src/renderer/components/ui/Checkbox';
 import { Radio, RadioGroup } from '../src/renderer/components/ui/Radio';
 import { TextInput } from '../src/renderer/components/ui/TextInput';
+import { Textarea } from '../src/renderer/components/ui/Textarea';
 import { Select } from '../src/renderer/components/ui/Select';
 import { SegmentedTabs } from '../src/renderer/components/ui/SegmentedTabs';
 import { ProgressBar } from '../src/renderer/components/ui/ProgressBar';
@@ -27,6 +28,12 @@ beforeAll(() => {
 afterEach(cleanup);
 
 describe('Button', () => {
+  // WHY kept: the renderer is also the Android UI; small controls (~22px) must grow their touch target.
+  it.each([['sm', true], ['icon', true], ['md', false], ['lg', false]] as const)(
+    'size %s expands the tap target: %s', (size, expands) => {
+      expect(buttonClasses('primary', size).includes('coarse-hit')).toBe(expands);
+    });
+
   it('defaults to type=button so it cannot submit a surrounding form, but allows an explicit submit', () => {
     const onSubmit = vi.fn((e: React.FormEvent) => e.preventDefault());
     render(<form onSubmit={onSubmit}><Button>Save</Button></form>);
@@ -77,6 +84,11 @@ describe('Toggle', () => {
 });
 
 describe('Checkbox', () => {
+  it('expands its tap target on touch', () => {
+    render(<Checkbox checked={false} onChange={() => {}} />);
+    expect(screen.getByRole('checkbox').className).toContain('coarse-hit');
+  });
+
   it('is a checkbox with state', () => {
     render(<Checkbox checked onChange={() => {}} />);
     expect(screen.getByRole('checkbox')).toHaveAttribute('aria-checked', 'true');
@@ -137,6 +149,13 @@ describe('field surface', () => {
   });
 });
 
+describe('Textarea', () => {
+  it.each([[false, false], [true, true]])('resizable=%s', (resizable, resizes) => {
+    const { container } = render(<Textarea resizable={resizable} />);
+    expect(container.querySelector('textarea')!.className.includes('resize-none')).toBe(!resizes);
+  });
+});
+
 describe('InputGroup (the action goes inside the field)', () => {
   const group = (props: Omit<React.ComponentProps<typeof InputGroup>, 'children'> = {}, field: React.ComponentProps<typeof InputGroup.Field> = {}) => {
     const { container } = render(<InputGroup {...props}><InputGroup.Field {...field} /></InputGroup>);
@@ -170,6 +189,15 @@ describe('Select', () => {
     open({ value: 'b' });
     fireEvent.click(screen.getByRole('button'));
     expect(screen.getByRole('option', { name: 'Beta' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  // WHY kept: the scroll must be on the list itself or later options of a long catalog are unreachable.
+  it('scrolls rather than clips a long catalog', () => {
+    open();
+    fireEvent.click(screen.getByRole('button'));
+    const list = screen.getByRole('listbox');
+    expect(list.className).toContain('overflow-y-auto');
+    expect(list.className).toContain('max-h-');
   });
 
   it.each([

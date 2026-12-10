@@ -17,6 +17,13 @@ describe('fullAutoStopCopy', () => {
     expect(fullAutoStopCopy('format D:').header).toMatch(/formatting/i);
   });
 
+  it('picks a different consequence clause per family, and not the generic one', () => {
+    const push = fullAutoStopCopy('git push origin master').subline;
+    const rm = fullAutoStopCopy('rm -rf build').subline;
+    const generic = fullAutoStopCopy(undefined).subline;
+    expect(new Set([push, rm, generic]).size).toBe(3);
+  });
+
   it('falls back when the command is unclassifiable or absent', () => {
     // A missing command (never expected, but the type allows it) must not crash the card.
     const r = fullAutoStopCopy(undefined);

@@ -37,6 +37,17 @@ describe('ThinkingIndicator — when it may appear at all', () => {
 });
 
 describe('ThinkingIndicator — what it says while waiting', () => {
+  it('names the prompt on the first step, and tool output after a tool call', () => {
+    // WHY kept: the "your prompt" cause once appeared after a Read, where the new context is the file, not anything the user typed.
+    const first = render(<ThinkingIndicator promptProcessing={{ promptTokens: 25_000, budgetMs: 600_000, source: 'prompt' }} />);
+    expect(screen.getByText(/25,000/)).toBeTruthy();
+    expect(screen.getByText(/prompt/i)).toBeTruthy();
+    first.unmount();
+    render(<ThinkingIndicator promptProcessing={{ promptTokens: 98_000, budgetMs: 600_000, source: 'tool-output' }} />);
+    expect(screen.getByText(/98,000/)).toBeTruthy();
+    expect(screen.queryByText(/prompt/i)).toBeNull();
+  });
+
   it('falls back to the generic rotation with no prefill payload', () => {
     render(<ThinkingIndicator />);
     expect(screen.queryByText(/Reading your prompt|Reading tool output/)).toBeNull();
@@ -54,9 +65,53 @@ describe('ThinkingIndicator — what it says while waiting', () => {
   });
 });
 
-import { interpolateProcessed, monotonic } from '../src/renderer/components/ThinkingIndicator';
+import { formatEta, prefillLabel, interpolateProcessed, monotonic } from '../src/renderer/components/ThinkingIndicator';
 import { OnScreenContext } from '../src/renderer/state/on-screen-context';
 import BrailleSpinner from '../src/renderer/components/BrailleSpinner';
+
+describe('formatEta — deliberately coarse', () => {
+  // Nearly over says nothing (a number would flicker toward zero); seconds round to 5s buckets; missing or nonsense input is null rather than NaN.
+  it.each([1_500, null, undefined, NaN, -5])('formatEta(%s) says nothing', (ms) => {
+    expect(formatEta(ms as any)).toBeNull();
+  });
+
+  it('rounds seconds to multiples of 5 and switches to minutes (singular vs plural) for long waits', () => {
+    expect(formatEta(9_894)).toMatch(/10/);
+    expect(formatEta(23_100)).toMatch(/25/);
+    expect(formatEta(61_000)).toMatch(/\b1 min\b(?!s)/);
+    expect(formatEta(200_000)).toMatch(/\b3 mins\b/);
+  });
+});
+
+describe('prefillLabel', () => {
+  it('states the size when there is no live progress yet, and a percentage once progress is reported', () => {
+    expect(prefillLabel({ promptTokens: 25_000, source: 'prompt' })).toContain('25,000');
+    const label = prefillLabel({ promptTokens: 5_519, processed: 2_048, source: 'prompt', etaMs: 9_894 });
+    expect(label).toContain('37%');
+    expect(label).toContain('5,519');
+    expect(label).toMatch(/10s/); // the rounded time left rides along
+  });
+
+  it('still names tool output (not the prompt) with live progress attached', () => {
+    const label = prefillLabel({ promptTokens: 98_000, processed: 49_000, source: 'tool-output', etaMs: 30_000 });
+    expect(label).toContain('50%');
+    expect(label).not.toMatch(/prompt/i);
+    expect(prefillLabel({ promptTokens: 98_000, source: 'prompt' })).toMatch(/prompt/i);
+  });
+
+  it('omits the ETA when none can be projected', () => {
+    const withEta = prefillLabel({ promptTokens: 5_519, processed: 0, source: 'prompt', etaMs: 30_000 });
+    const without = prefillLabel({ promptTokens: 5_519, processed: 0, source: 'prompt', etaMs: null });
+    expect(without).toContain('0%');
+    expect(without.length).toBeLessThan(withEta.length);
+    expect(without).not.toMatch(/\b30\b/);
+  });
+
+  it('never shows more than 100%', () => {
+    expect(prefillLabel({ promptTokens: 100, processed: 130, source: 'prompt' })).toContain('100%');
+    expect(prefillLabel({ promptTokens: 100, processed: 130, source: 'prompt' })).not.toMatch(/1[1-9]\d%/);
+  });
+});
 
 // Smoothing: llama.cpp reports once per 2,048-token batch (a 7,149-token prompt yields ~4 readings: 0, 29, 57, 100%), which reads as broken,
 // so we extrapolate between reports from the rate the server itself measured.
@@ -253,6 +308,15 @@ describe('BrailleSpinner visibility and shared animation', () => {
     expect(vi.getTimerCount()).toBe(0);
     act(() => { vi.advanceTimersByTime(1_000); });
     expect(hiddenCommits).toBe(afterHide);
+  });
+
+  it('always uses a defined theme colour throughout the colour cycle', () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
+    const r = render(<BrailleSpinner />);
+    for (let phase = 0; phase < 6; phase++) {
+      act(() => { vi.advanceTimersByTime(600); });
+      expect(r.container.querySelector('span')!.style.color).not.toBe('');
+    }
   });
 });
 

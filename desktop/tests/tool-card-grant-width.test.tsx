@@ -83,6 +83,25 @@ describe('grant width — what the card sends', () => {
 });
 
 describe('grant width — what the card shows', () => {
+  it('names the grant in the heading when the only option is a named one', () => {
+    renderAsk('git push origin feat/x', { denyListed: true });
+    openConfirm();
+    // WHY kept: a branch grant must name the branch; "this exact command" would be false for it.
+    expect(screen.getAllByText(/feat\/x/).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/exact command/)).toBeNull();
+  });
+
+  it('states what a named grant will NOT cover, and what an ordinary grant will not cover', () => {
+    // WHY kept: consent display. Key words only: a branch grant excludes force-pushing/deleting; an ordinary grant excludes chained commands.
+    renderAsk('git push origin feat/x', { denyListed: true });
+    openConfirm();
+    expect(screen.getByText(/force/)).toBeTruthy();
+    cleanup();
+    renderAsk('npm run build');
+    openConfirm();
+    expect(screen.getByText(/chained/)).toBeTruthy();
+  });
+
   it('asks a neutral question when there are two options to choose between', () => {
     renderAsk('npm run build');
     openConfirm();

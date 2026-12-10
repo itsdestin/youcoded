@@ -50,14 +50,20 @@ describe('PageHost navigation', () => {
   }
 
   // WHY (owner, 2026-11-01): on a phone the list and the page are two full-width screens that slide; picking a page
-  // slides the list away (it stays mounted but inert), and the toggle buttons bring it back.
+  // slides the list away (it stays mounted but inert), and the toggle buttons bring it back. The inert attribute is the
+  // observable part: it is what stops the hidden list taking taps and focus.
   it('moves between the list and the page on a phone and keeps Back to chat', async () => {
     const { store, pick } = navigation(true);
+    const list = () => document.querySelector('.screen-pane--panel') as HTMLElement;
+    expect(list().hasAttribute('inert')).toBe(false);
     pick('Home');
     expect(store.getState()).toMatchObject({ pageViewOpen: true, pageFocus: false, openPageId: 'personal:Home' });
+    expect(list().hasAttribute('inert')).toBe(true);
     await waitFor(() => expect(document.querySelector('iframe')).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Show the page list' }));
+    expect(list().hasAttribute('inert')).toBe(false);
     pick('Finance');
+    expect(list().hasAttribute('inert')).toBe(true);
     await waitFor(() => expect(document.querySelector('iframe')?.title).toBe('Finance'));
     fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }));
     expect(store.getState()).toMatchObject({ pageViewOpen: false, pageFocus: false, openPageId: null });

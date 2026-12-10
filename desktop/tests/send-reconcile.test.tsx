@@ -259,8 +259,11 @@ describe('the note on the message, and Send again', () => {
     const { rerender } = render(<UserMessage message={{ id: 'm1', role: 'user', content: 'hello', timestamp: 1 }} sessionId={S} showTimestamps={false} sendNote="unsure" onSendAgain={() => {}} />);
     expect(screen.getByRole('status')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Send again' })).toBeTruthy();
+    const unsureText = screen.getByRole('status').textContent;
     rerender(<UserMessage message={{ id: 'm1', role: 'user', content: 'hello', timestamp: 1 }} sessionId={S} showTimestamps={false} sendNote="not-sent" onSendAgain={() => {}} />);
     expect(screen.getByRole('status')).toBeTruthy();
+    // WHY kept: "unsure" and "not sent" tell the person different things; swapping them must fail.
+    expect(screen.getByRole('status').textContent).not.toBe(unsureText);
     rerender(<UserMessage message={{ id: 'm1', role: 'user', content: 'hello', timestamp: 1 }} sessionId={S} showTimestamps={false} />);
     expect(screen.queryByRole('status')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Send again' })).toBeNull();

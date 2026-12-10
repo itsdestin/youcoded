@@ -14,6 +14,26 @@ const ALL: PageConnection[] = [
 const sentence = (c: PageConnection) => { const w = describeConnection(c); return `${w.what} ${w.limit}`; };
 
 describe('page connection wording', () => {
+  // WHY: this is what a person approves; the facts disclosed matter, not the exact sentences.
+  // A page must never be told a connection is read-only/safe/revocable when we do not promise it.
+  it('never promises read-only, safe or revoked for any connection', () => {
+    for (const c of ALL) expect(sentence(c)).not.toMatch(/read-only|\bsafe\b|revoke/i);
+  });
+
+  it('says a look-up connection cannot send changes, and a full one does not', () => {
+    for (const c of ALL) {
+      const lookup = c.kind === 'youcoded' || ((c.kind === 'key' || c.kind === 'github') && c.access === 'lookup');
+      if (lookup) expect(sentence(c)).toMatch(/cannot change/i);
+      else expect(sentence(c)).not.toMatch(/cannot change/i);
+    }
+  });
+
+  it('describes the whole-internet connection differently from address-specific ones', () => {
+    const open = sentence(ALL[6]);
+    expect(open).toMatch(/any website|anywhere/i);
+    for (const c of [ALL[1], ALL[2], ALL[3]]) expect(sentence(c)).not.toBe(open);
+  });
+
   it('names the exact address a key is used with', () => {
     expect(sentence(ALL[1])).toContain('api.openweathermap.org');
     expect(sentence(ALL[2])).toContain('api.todoist.com');

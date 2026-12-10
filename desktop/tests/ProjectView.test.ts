@@ -72,6 +72,8 @@ describe('describeImportFailure', () => {
       );
       expect(msg).toContain('settings.json');
       expect(msg).toContain('/home/d/proj/.claude');
+      // A refused import must say so (as opposed to the half-success case below).
+      expect(msg).toMatch(/not imported/i);
     });
 
     it('gives a different line per file in a batch', () => {
@@ -97,6 +99,14 @@ describe('describeImportFailure', () => {
       expect(msg).toContain('budget.xlsx');
       // The real OS error is surfaced, not paraphrased into a guess.
       expect(msg).toContain('EPERM: operation not permitted');
+      // It must NOT claim the import failed outright — half of it succeeded.
+      expect(msg).not.toMatch(/not imported/i);
+    });
+
+    it('leaves no dangling parenthetical or placeholder when main reported no detail', () => {
+      const msg = describeImportFailure({ error: 'MOVE_SOURCE_NOT_REMOVED' }, '/a/notes.md');
+      expect(msg).toContain('notes.md');
+      expect(msg).not.toMatch(/\(\s*\)|undefined|null/);
     });
   });
 

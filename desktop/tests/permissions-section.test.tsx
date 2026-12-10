@@ -8,6 +8,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react';
 import PermissionsSection from '../src/renderer/components/PermissionsSection';
 import { CROSS_PROJECT_SLUG } from '../src/shared/permission-types';
+import { PERMISSIONS_EXPLAINER_SECTIONS } from '../src/renderer/components/permissions/permissions-explainer';
 
 const list = vi.fn();
 const remove = vi.fn();
@@ -161,6 +162,16 @@ describe('PermissionsSection — the modes block is reference content', () => {
     return screen.getByRole('heading', { name: 'Permission modes' })
       .parentElement as HTMLElement;
   }
+
+  it('opens the modes card with the backup warning, before the first mode', async () => {
+    list.mockResolvedValue([]);
+    render(<PermissionsSection />);
+    const text = modesBlock().textContent ?? '';
+    // WHY: the warning is found by its key word (not its sentence) and must sit before the first mode.
+    const warningAt = text.search(/backup/i);
+    expect(warningAt).toBeGreaterThanOrEqual(0);
+    expect(warningAt).toBeLessThan(text.indexOf('Ask first'));
+  });
 
   it('contains no interactive element at all', async () => {
     // A folder open below it, so the page genuinely HAS buttons — otherwise a
@@ -490,5 +501,26 @@ describe('PermissionsSection — the "All projects" card', () => {
 
     clickRevokeAll('Revoke all 2 permissions for All projects');
     await waitFor(() => expect(removeProject).toHaveBeenCalledWith(CROSS_PROJECT_SLUG));
+  });
+});
+
+// WHY: the (i) explainer once claimed every approval belongs to its folder, contradicting the "All projects"
+// list beside it. Checked by the facts it must state, not the full sentences.
+describe('the (i) explainer on where an approval reaches', () => {
+  const section = () =>
+    PERMISSIONS_EXPLAINER_SECTIONS.find((s) => s.heading === "Approvals you've already given");
+
+  it('does not claim every approval is folder-scoped', () => {
+    const text = (section()?.paragraphs ?? []).join(' ');
+    expect(text).not.toMatch(/\bEvery approval\b/i);
+    expect(text).toMatch(/\bMost approvals\b/i);
+  });
+
+  it('names your own specialists as the every-folder exception, under the heading the list uses', () => {
+    const text = (section()?.paragraphs ?? []).join(' ');
+    expect(text).toMatch(/exception/i);
+    expect(text).toMatch(/specialists/i);
+    expect(text).toMatch(/every folder/i);
+    expect(text).toContain('All projects');
   });
 });

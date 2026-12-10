@@ -43,6 +43,23 @@ describe('ContextPopup — main view', () => {
     expect(screen.getByText(/143,200 tokens remaining/)).toBeInTheDocument();
   });
 
+  // WHY: the hint tells people whether to act; which of the three hints shows at which percent is behaviour.
+  // Bands: above 60 plenty, 20 to 60 tight, under 20 very low. Compared by text, not pinned wording.
+  it('picks one of three different hints by percent band, with the right boundaries', () => {
+    const hint = (pct: number) => {
+      const { container } = renderPopup({ contextPercent: pct, contextTokens: null });
+      const text = (container.ownerDocument.body.textContent ?? '').replace(`${pct}%`, '');
+      cleanup();
+      return text;
+    };
+    const high = hint(72), mid = hint(35), low = hint(8);
+    expect(new Set([high, mid, low]).size).toBe(3);
+    expect(hint(61)).toBe(high);
+    expect(hint(60)).toBe(mid);
+    expect(hint(20)).toBe(mid);
+    expect(hint(19)).toBe(low);
+  });
+
   it('omits the tokens line when contextTokens is null', () => {
     renderPopup({ contextTokens: null });
     expect(screen.queryByText(/tokens remaining/)).toBeNull();
@@ -84,7 +101,8 @@ describe('ContextPopup — status bar display switch', () => {
   // choice view switch is SegmentedTabs), not a hand-built radio pair.
   it('offers Percentage and Token counts as one shared tab strip, Percentage chosen by default', () => {
     renderPopup();
-    expect(screen.getByRole('tablist', { name: 'Context pill display' })).toBeInTheDocument();
+    const strip = screen.getByRole('tablist', { name: 'Context pill display' });
+    expect(strip.querySelectorAll('[role="tab"]')).toHaveLength(2);
     expect(screen.getByRole('tab', { name: 'Percentage' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('radiogroup')).toBeNull();
   });

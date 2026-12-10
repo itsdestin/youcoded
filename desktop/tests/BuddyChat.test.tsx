@@ -108,8 +108,28 @@ describe('opening the buddy chat', () => {
     act(() => { chatState!({ visible: true, resize: 'out' } as any); });
     act(() => { chatState!({ visible: true, resize: 'in', mascot: 'below' } as any); });
     expect(mounts.opened.at(-1)).toBe(afterOpen);
+    // WHY kept: a reopen/resize must not leave the panel in the entrance phase (it would replay the entrance).
+    expect(document.querySelector('.buddy-chat-panel')!.className).not.toContain('buddy-chat-enter');
     act(() => { chatState!({ visible: false }); });
     act(() => { chatState!({ visible: true, mascot: 'below' }); });
     expect(mounts.opened.at(-1)).toBe(afterOpen + 1);
+  });
+});
+
+describe('the chat panel between animations', () => {
+  // WHY kept (Destin, 2026-10-30: "a bit odd/jittery"): the frame between one animation and the next had no class at
+  // all, so it drew the whole panel at full size before the entrance hid it again — a flash on every open and every
+  // size change. The test asserts a phase-state class name, not looks.
+  it('never shows the panel without an animation class when it reopens or resizes', () => {
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(() => 0);
+    const { container } = render(<BuddyChatApp />);
+    const panel = () => container.querySelector('.buddy-chat-panel')!;
+    act(() => { chatState!({ visible: false }); });
+    act(() => { chatState!({ visible: true, mascot: 'below' }); });
+    expect(panel().className).toContain('buddy-chat-pre');
+    act(() => { (chatState as any)({ visible: true, resize: 'out' }); });
+    act(() => { (chatState as any)({ visible: true, resize: 'in' }); });
+    expect(panel().className).toContain('buddy-chat-pre');
+    raf.mockRestore();
   });
 });

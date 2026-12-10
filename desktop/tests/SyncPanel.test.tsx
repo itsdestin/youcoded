@@ -89,6 +89,15 @@ async function openSetup(): Promise<HTMLElement> {
 describe('Backup & sync reports only what the backend confirmed', () => {
   afterEach(() => { cleanup(); delete (window as any).claude; });
 
+  it('handoff help does not promise exclusive offline use or lossless merging', async () => {
+    stub({}, []);
+    render(<SyncSection autoOpen />);
+    fireEvent.click(await screen.findByRole('button', { name: 'What is this?' }));
+    // Positive signal first (the help opened), then the negative guard.
+    await screen.findByRole('dialog');
+    expect(screen.queryByText(/nothing is lost|runs on one device at a time/)).toBeNull();
+  });
+
   it('a warning Retry whose upload failed does not say "Uploaded!"', async () => {
     const api = stub(
       { pushBackend: vi.fn(async () => ({ success: false, error: "Some files didn't upload." })) },
@@ -294,6 +303,17 @@ describe('Backup & sync — a partial status must not crash the app', () => {
   }
 
   afterEach(() => { cleanup(); delete (window as any).claude; });
+
+  it('a conflict event shows a notice about the separate copies, without sync jargon', async () => {
+    installClaudeMock([]);
+    (window as any).claude.syncSpaces.status.mockResolvedValue({
+      ...spacesStatus(), recentEvents: [{ type: 'conflict', spaceId: 'personal', copies: ['notes (from Laptop, 2026-09-09).md'], at: Date.now() }],
+    });
+    await renderOpen();
+    // The "(from …)" filename cue is the fact the user needs to find the copies.
+    const notice = screen.getByText(/\(from/);
+    expect(notice.textContent).not.toMatch(/local|remote|canonical|resolving device|original filename/i);
+  });
 
   // The exact payload the workbench catch-all used to return.
   it('survives getStatus() answering [] (the workbench catch-all default)', async () => {

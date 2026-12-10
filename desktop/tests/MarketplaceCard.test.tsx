@@ -109,6 +109,13 @@ describe('MarketplaceCard compact variant', () => {
     expect(queryByLabelText('Install')).not.toBeNull();
   });
 
+  it('renders the compact list row with an inline Install and the title', async () => {
+    const { queryByLabelText, getByText } = await renderWithProviders(<MarketplaceCard item={{ kind: 'skill', entry: sampleSkill }} onOpen={() => {}} compact />);
+    expect(queryByLabelText('Install')).not.toBeNull();
+    expect(getByText('Sample Skill')).toBeTruthy();
+    expect(getByText('Quick description')).toBeTruthy();
+  });
+
   it('inline Install click does not also open detail (stopPropagation)', async () => {
     const onOpen = vi.fn();
     const { getByLabelText } = await renderWithProviders(<MarketplaceCard item={{ kind: 'skill', entry: sampleSkill }} onOpen={onOpen} compact />);

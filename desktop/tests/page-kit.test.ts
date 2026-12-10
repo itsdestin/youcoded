@@ -239,6 +239,20 @@ describe('the page kit notice and fold row', () => {
 });
 
 describe('the page kit scroll fade', () => {
+  it('marks every element the page makes scroll, now and when added later, and keeps the mark through a redraw', async () => {
+    const { d, $, frame } = await mountPieces();
+    expect($('list').classList.contains('yc-scroll')).toBe(true);
+    expect($('clip').classList.contains('yc-scroll')).toBe(false);
+    $('host').innerHTML = '<section id="later" style="overflow-x: scroll"></section>';
+    await frame();
+    expect($('later').classList.contains('yc-scroll')).toBe(true);
+    // A page that redraws by rewriting the class (a morph) drops the mark; it is put back at once.
+    $('list').className = 'something-else';
+    await Promise.resolve();
+    expect($('list').classList.contains('yc-scroll')).toBe(true);
+    expect(d.querySelectorAll('.yc-scroll').length).toBe(2);
+  });
+
   it('tells the app which edges of the page hide more, only when that changes', async () => {
     const { w, d, frame, edges } = await mountPieces();
     await frame();

@@ -582,18 +582,37 @@ describe('office save errors, round two', () => {
     throw Object.assign(new Error(`${code}: somewhere ${dir}`), { code });
   };
 
+  // WHY: the editor frame must never learn where a file lives on disk.
+  const noPath = (msg: string) => {
+    expect(msg).not.toContain(dir);
+    expect(msg).not.toMatch(/[\\/]/);
+  };
+  // The general fallback message, so the specific cases can be shown to differ from it.
+  async function generalSaveMessage(): Promise<string> {
+    const s = await sessionFor(MEMO);
+    const run = createOfficeCommands({ root: ROOT, sessions, convert: failWith('EOTHER') });
+    await writeBin(run, s.token);
+    return ((await run(s.token, 'save_file', {}).catch((e: Error) => e)) as Error).message;
+  }
+
   it('says the file is on a read-only disk when saving hits EROFS', async () => {
     const s = await sessionFor(MEMO);
     const run = createOfficeCommands({ root: ROOT, sessions, convert: failWith('EROFS') });
     await writeBin(run, s.token);
-    await expect(run(s.token, 'save_file', {})).rejects.toThrow();
+    const err = await run(s.token, 'save_file', {}).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    noPath((err as Error).message);
+    expect((err as Error).message).not.toBe(await generalSaveMessage());
   });
 
   it('says the disk is full when storing the edited document hits ENOSPC', async () => {
     const s = await sessionFor(MEMO);
     const run = createOfficeCommands({ root: ROOT, sessions });
     vi.spyOn(fsNode, 'writeFile').mockRejectedValueOnce(Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }));
-    await expect(writeBin(run, s.token)).rejects.toThrow();
+    const err = await writeBin(run, s.token).catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    noPath((err as Error).message);
+    expect((err as Error).message).not.toBe(await generalSaveMessage());
   });
 
   it('says the file cannot be found when it vanishes between the checks and the translation', async () => {

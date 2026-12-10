@@ -90,6 +90,40 @@ describe('Deliverables card in the bubble', () => {
 });
 
 describe('fallback surfaces', () => {
+  it('friendlyToolDisplay: singular vs plural, and never a zero count on malformed input', () => {
+    const one = friendlyToolDisplay({ toolName: 'SendUserFile', input: { files: ['/p/a.md'] } } as any);
+    const two = friendlyToolDisplay({ toolName: 'SendUserFile', input: { files: ['/p/a.md', '/q/b.png'] } } as any);
+    expect(one.label).not.toBe(two.label);
+    expect(two.label).toMatch(/\b2\b/);
+    expect(one.detail).toContain('a.md');
+    expect(two.detail).toContain('a.md');
+    expect(two.detail).toContain('b.png');
+    const bad = friendlyToolDisplay({ toolName: 'SendUserFile', input: { files: 'not-an-array' } } as any);
+    expect(bad.label).toBeTruthy();
+    expect(bad.label).not.toMatch(/\b0\b|undefined|NaN/);
+  });
+
+  it('friendlyToolDisplay: SendUserLink shows the host, never the raw id or full URL', () => {
+    const one = friendlyToolDisplay({ toolName: 'SendUserLink', input: { links: [{ url: 'https://example.com/some/path', label: 'The Site' }] } } as any);
+    expect(one.detail).toContain('example.com');
+    expect(one.detail).not.toContain('https://');
+    const two = friendlyToolDisplay({ toolName: 'SendUserLink', input: { links: [{ url: 'http://localhost:5173' }, { url: 'http://192.168.1.5:8000' }] } } as any);
+    expect(two.label).toMatch(/\b2\b/);
+    expect(two.label).not.toBe(one.label);
+    expect(two.detail).toContain('localhost:5173');
+    expect(two.detail).toContain('192.168.1.5:8000');
+    const bad = friendlyToolDisplay({ toolName: 'SendUserLink', input: { links: 'not-an-array' } } as any);
+    expect(bad.label).toBeTruthy();
+    expect(bad.label).not.toMatch(/\b0\b|undefined|NaN/);
+  });
+
+  it('friendlyToolDisplay: the Claude Code MCP link tool reads identically', () => {
+    // Without an explicit case it would fall to the generic MCP label, which names the plumbing.
+    const input = { links: [{ url: 'https://example.com' }] };
+    expect(friendlyToolDisplay({ toolName: CLAUDE_CODE_LINK_TOOL, input } as any))
+      .toEqual(friendlyToolDisplay({ toolName: 'SendUserLink', input } as any));
+  });
+
   it('a bare Claude Code MCP link ToolCard expands to the card, not the raw JSON view', () => {
     const mcpTool: any = {
       toolUseId: 'm1', toolName: CLAUDE_CODE_LINK_TOOL,

@@ -118,9 +118,11 @@ describe('FeedbackSection', () => {
   });
 
   it('shows a count, not a percentage, until there are enough votes', () => {
-    expect(thumbsLabel(1, 0)).not.toBeNull();
-    expect(thumbsLabel(2, 1)).not.toBeNull();
-    expect(thumbsLabel(4, 0)).not.toBeNull();
+    // The label states the real counts: how many found it helpful, and out of how many.
+    expect(thumbsLabel(1, 0)).toMatch(/\b1\b/);
+    expect(thumbsLabel(2, 1)).toMatch(/\b2\b.*\b3\b/);
+    expect(thumbsLabel(4, 0)).toMatch(/\b4\b/);
+    expect(thumbsLabel(1, 0)).not.toBe(thumbsLabel(4, 0)); // singular vs plural
     // At or above the threshold the approved G-19 markup renders instead, so the
     // helper deliberately says nothing rather than competing with it.
     expect(thumbsLabel(9, 1)).toBeNull();
@@ -256,6 +258,12 @@ describe('ThumbsSummary (the card)', () => {
   it('renders nothing at all when nobody has voted', () => {
     const { container } = render(<ThumbsSummary up={0} down={0} />);
     expect(container.textContent).toBe('');
+  });
+
+  it('explains the low-count form in its tooltip with the real counts', () => {
+    const { container } = render(<ThumbsSummary up={2} down={1} />);
+    const hint = container.querySelector('[data-thumbs]')?.getAttribute('data-hint') ?? '';
+    expect(hint).toMatch(/\b2\b.*\b3\b/);
   });
 
   it('drops the separate total in the low-count form — the number IS the count', () => {

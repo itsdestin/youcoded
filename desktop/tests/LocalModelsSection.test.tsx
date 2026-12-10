@@ -343,6 +343,14 @@ describe('fields main computes', () => {
       expect(screen.getByText(ADVICE)).toBeTruthy();
     });
 
+    // WHY kept: order is the behaviour — the contract says the bubble "ends with" the advice.
+    it('R8: the advice is the LAST thing in the bubble', () => {
+      render(<SizeLine q={quantWith({ advice: ADVICE })} />);
+      openBubble();
+      const rows = screen.getByText(ADVICE).parentElement as HTMLElement;
+      expect((rows.lastElementChild as HTMLElement).textContent).toBe(ADVICE);
+    });
+
     it('hedges the RUNNING-MEMORY total too, not just the small print', () => {
       // 2.4 GB of weights + 1.6 GB of context = 4.0 GB. The total contains the
       // estimated term, so stating it exactly is the same fake precision one line
@@ -388,6 +396,15 @@ describe('fields main computes', () => {
       // Verbatim. A paraphrase would send the user to fix something else.
       const line = screen.getByText('error: invalid argument: --tempp');
       expect(line).toBeTruthy();
+    });
+
+    // WHY kept: position is the behaviour — the extra-flags box that most often causes a load error is behind a
+    // collapsed Advanced row, so a message under it is one nobody reads.
+    it('R26: the load-error card is the FIRST thing in the dialog', async () => {
+      await openSettings({ ...SETTINGS, lastLoadError: 'error: invalid argument: --tempp' });
+      const body = screen.getByTestId('model-settings');
+      const first = body.firstElementChild as HTMLElement;
+      expect(first.textContent).toMatch(LOAD_ERROR_TITLE);
     });
 
     it('R26: opens Advanced when the model failed to load, and leaves it shut otherwise', async () => {

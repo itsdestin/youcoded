@@ -18,6 +18,8 @@ describe('TerminalToolbar', () => {
   });
 });
 
+
+
 describe('the Ctrl key', () => {
   // It used to light up and do nothing. Held, the next letter typed into the message box goes to the program as
   // Ctrl+letter (Ctrl+C is \x03) instead of into the box, and Ctrl lets go by itself.

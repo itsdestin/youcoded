@@ -13,7 +13,7 @@
 // Latent on master — Plan C doesn't touch the watchdog. Local models simply
 // violate the timing assumptions it was tuned to (fast cloud providers).
 import { describe, it, expect } from 'vitest';
-import { prefillBudgetMs } from '../src/main/harness/harness-session';
+import { prefillBudgetMs, StreamStallError } from '../src/main/harness/harness-session';
 
 describe('prefillBudgetMs — time-to-first-token scales with the prompt', () => {
   it('gives a ROADMAP-sized prompt far more than the 75s that killed the turn', () => {
@@ -101,7 +101,7 @@ describe('prefill vs mid-stream silence', () => {
   // which budget was applied — the AI SDK's own inter-part gaps are hundreds of
   // milliseconds, so a budget small enough to tell them apart makes the test
   // flaky rather than sharper. The SIZING is pinned by the prefillBudgetMs unit
-  // tests above; these
+  // tests above and the phase messages by the StreamStallError tests below; these
   // guard that a slow first token still completes and still announces itself.
   it('a slow first token inside the prefill budget completes normally', async () => {
     // The whole point: this exact shape used to die at 75s.
@@ -172,5 +172,19 @@ describe('prefill vs mid-stream silence', () => {
     await s.send('hi');
 
     expect(events.find((e) => (e.data as any)?.promptProcessing)).toBeUndefined();
+  });
+
+  // Deterministic message guard; the end-to-end variant needed a provider that hangs forever.
+  it('the PREFILL message differs from the streaming one, states the prompt size and says what to do', () => {
+    const prefill = new StreamStallError(600_000, 'prefill', 25_000);
+    const streaming = new StreamStallError(75_000, 'streaming');
+    expect(prefill.message).not.toBe(streaming.message);
+    expect(prefill.message).toMatch(/25,000/);
+    // Actionable, per docs/error-message-standards.md: names something to try (the exact words are copy).
+    expect(prefill.message).toMatch(/Grep|shorter/i);
+  });
+
+  it('the mid-stream message states how many seconds of silence', () => {
+    expect(new StreamStallError(75_000, 'streaming').message).toMatch(/\b75\b/);
   });
 });

@@ -275,6 +275,7 @@ describe('chatgpt-oauth: the limit sentence (words deck W-1, answer a)', () => {
   // Local-time dates, so the weekday/clock the sentence renders are the same
   // in any timezone the suite runs in. 2026-09-08 is a Tuesday.
   const tue = new Date(2026, 8, 8, 18, 43).toISOString();
+  const oct3 = new Date(2026, 9, 3, 18, 43).toISOString();
 
   it('the 5-hour sentence is byte-identical to the approved wording, on every locale', () => {
     // The formatter is hand-rolled (shared/time-format.ts), so the computer's
@@ -310,6 +311,12 @@ describe('chatgpt-oauth: the limit sentence (words deck W-1, answer a)', () => {
   it('the weekly sentence names the day in full, like the 7-day chip; every window label round-trips', () => {
     // The card and the chip must not drift apart again.
     expect(chatGptLimitMessage('weekly', tue)).toContain(formatDayLong(new Date(tue)));
+    // Longer windows name month and day.
+    expect(chatGptLimitMessage('30-day', oct3)).toContain('Oct 3');
+    // An unparsable reset never produces a garbage date like "Resets Tuesday @ later".
+    const garbage = chatGptLimitMessage('weekly', '');
+    expect(garbage).not.toMatch(/Tuesday|Monday|Wednesday|Thursday|Friday|Saturday|Sunday|undefined|NaN|Invalid/);
+    expect(garbage).toContain('later');
     for (const label of ['5-hour', 'weekly', '30-day']) expect(isChatGptLimitMessage(chatGptLimitMessage(label, tue))).toBe(true);
   });
 });

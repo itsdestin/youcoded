@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { recordLabel, recordSentence, recordsByOpponent } from '../src/renderer/components/game/head-to-head';
+import { recordAria, recordLabel, recordSentence, recordsByOpponent } from '../src/renderer/components/game/head-to-head';
 import type { HeadToHead } from '../src/renderer/state/marketplace-api-client';
 
 // Wording a head-to-head record (games spec §6.2). The stakes are higher than
@@ -27,6 +27,38 @@ describe('recordLabel — the terse form', () => {
       .not.toBe(recordLabel(rec({ wins: 2, losses: 4 })));
     expect(recordLabel(rec({ wins: 2, losses: 4 }))).toBe('2W - 4L');
   });
+
+  it('mentions draws only when there are some', () => {
+    const none = recordLabel(rec({ draws: 0 }));
+    const some = recordLabel(rec({ draws: 3 }));
+    expect(none).not.toMatch(/D/);
+    expect(some).toMatch(/3/);
+    expect(some).not.toBe(none);
+  });
+
+  it('handles a first-ever result without reading as an error', () => {
+    expect(recordLabel(rec({ wins: 1, losses: 0, draws: 0 }))).toMatch(/1.*0/);
+    expect(recordLabel(rec({ wins: 0, losses: 1, draws: 0 }))).toMatch(/0.*1/);
+    expect(recordLabel(rec({ wins: 1, losses: 0 }))).not.toBe(recordLabel(rec({ wins: 0, losses: 1 })));
+  });
+});
+
+describe('recordAria — the same record, spoken', () => {
+  it('spells it out, because "4W - 2L" is read as letters', () => {
+    const aria = recordAria(rec({ wins: 4, losses: 2 }));
+    expect(aria).toMatch(/\b4\b.*win/i);
+    expect(aria).toMatch(/\b2\b.*loss/i);
+    expect(aria).not.toMatch(/\d[WLD]\b/);
+  });
+
+  it('gets the singulars right', () => {
+    expect(recordAria(rec({ wins: 1, losses: 1, draws: 1 }))).not.toMatch(/wins|losses|draws/);
+    expect(recordAria(rec({ wins: 0, losses: 2, draws: 2 }))).toMatch(/wins.*losses.*draws/);
+  });
+
+  it('leaves draws out when there are none', () => {
+    expect(recordAria(rec({ draws: 0 }))).not.toContain('draw');
+  });
 });
 
 describe('recordSentence — the end-of-match form', () => {
@@ -41,8 +73,28 @@ describe('recordSentence — the end-of-match form', () => {
     expect(recordSentence(rec({ wins: 1, losses: 7 }), 'Mira')).toBe('Mira leads 7–1');
   });
 
+  it('has a form for level that carries the shared score', () => {
+    const level = recordSentence(rec({ wins: 4, losses: 4 }), 'Jake');
+    expect(level).toContain('4–4');
+    expect(level).not.toMatch(/lead/i);
+    expect(recordSentence(rec({ wins: 0, losses: 0, draws: 2 }), 'Jake')).toMatch(/0–0.*\b2\b/);
+  });
+
   it('carries draws without letting them change who leads', () => {
     expect(recordSentence(rec({ wins: 5, losses: 2, draws: 1 }), 'Jake')).toBe('You lead 5–2 (1 draw)');
+  });
+});
+
+describe('recordSentence — a missing display name', () => {
+  // The name can be missing for a moment after a reconnect. Both an empty gap ("  leads 5–2") and a
+  // mismatched verb ("They leads") make the screen look unfinished.
+  it('falls back to a name-less sentence that is still grammatical', () => {
+    const blank = recordSentence(rec({ wins: 2, losses: 5 }), null);
+    expect(blank).toContain('5–2');
+    expect(blank).not.toMatch(/^\s|\s\s|undefined|null/);
+    expect(blank).not.toMatch(/\bThey leads\b/);
+    expect(recordSentence(rec({ wins: 2, losses: 5 }), '   ')).toBe(blank);
+    expect(recordSentence(rec({ wins: 2, losses: 5 }), '')).not.toMatch(/^\s/);
   });
 });
 

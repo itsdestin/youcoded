@@ -66,6 +66,7 @@ describe('the refused-quit prompt', () => {
     holdUnsavedEditor({ name: 'old.txt', parked: parked(async () => ({ ok: true }), 'gone'), discard: goneDiscard });
     render(<OfficeAlerts onReview={() => {}} />);
     prompt();
+    expect(screen.getByText(/^3\b/)).toBeInTheDocument(); // the count of held editors (data-loss prompt)
     expect(await screen.findByText(/no longer there/i)).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Save' })).toHaveLength(1); // plan.txt only
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
@@ -263,6 +264,27 @@ describe('the refused-quit prompt', () => {
     expect(office.proceedClose).not.toHaveBeenCalled(); // the Office journal is not gone yet
     await act(async () => { finish(); });
     expect(office.proceedClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('after teardown the prompt differs from the default one', () => {
+    const { prompt } = bridge();
+    holdUnsavedEditor({ name: 'notes.md', discard: () => {} });
+    render(<OfficeAlerts onReview={() => {}} />);
+    prompt();
+    // WHY document.body: the prompt is drawn in a dialog outside the render container.
+    const normal = document.body.textContent;
+    expect(normal).not.toBe('');
+    prompt({ afterTeardown: true, restartDropped: true });
+    expect(document.body.textContent).not.toBe(normal);
+  });
+
+  it("the last window's close offers 'Discard and close', not 'Discard and quit'", () => {
+    const { prompt } = bridge();
+    holdUnsavedEditor({ name: 'notes.md', discard: () => {} });
+    render(<OfficeAlerts onReview={() => {}} />);
+    prompt({ mode: 'close' });
+    expect(screen.getByRole('button', { name: 'Discard and close' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Discard and quit' })).toBeNull();
   });
 
   it('discards only what was listed when the person chose to; a newer edit stays', () => {

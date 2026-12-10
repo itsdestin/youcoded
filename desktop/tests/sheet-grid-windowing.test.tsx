@@ -7,7 +7,7 @@
 import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest';
 import { render, cleanup, fireEvent, act } from '@testing-library/react';
 import { Workbook } from 'exceljs';
-import { CsvView } from '../src/renderer/components/artifact-views/CsvView';
+import { CsvView, csvColumnWidths } from '../src/renderer/components/artifact-views/CsvView';
 import { ContentFindBar } from '../src/renderer/components/ContentFindBar';
 import { getSheetFind } from '../src/renderer/components/artifact-views/artifact-find-bridge';
 import { formatCellNumber } from '../src/renderer/components/artifact-views/exceljs-cell';
@@ -112,6 +112,7 @@ describe('CSV viewer draws only what can be seen', () => {
     const long = 'x'.repeat(120);
     const { container } = render(<CsvView {...csvProps(`${long},b\n1,2`)} />);
     expect(container.querySelector('td[data-r="0"][data-c="0"]')?.getAttribute('data-hint')).toBe(long);
+    expect(csvColumnWidths([[long, 'b']], 3)).toEqual([300, 110, 110]); // WHY kept: width logic, capped at 300, floor 110
   });
 });
 

@@ -33,6 +33,15 @@ describe('the buttons on the note', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
     expect([again.mock.calls.length, discard.mock.calls.length, dismiss.mock.calls.length]).toEqual([0, 1, 1]);
   });
+  it('a not-sent note offers Discard and Send again; "unsure" and "not sent" are drawn differently', () => {
+    const notSent = render(<UserMessage message={msg} sessionId={S} showTimestamps={false} sendNote="not-sent" onSendAgain={() => {}} onDiscard={() => {}} />);
+    expect(screen.getByRole('button', { name: /discard/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /send again/i })).toBeTruthy();
+    const notSentHtml = notSent.container.querySelector('[role="status"]')!.outerHTML;
+    cleanup();
+    const unsure = render(<UserMessage message={msg} sessionId={S} showTimestamps={false} sendNote="unsure" onSendAgain={() => {}} onDismiss={() => {}} />);
+    expect(unsure.container.querySelector('[role="status"]')!.outerHTML).not.toBe(notSentHtml);
+  });
 });
 
 function state(note: 'unsure' | 'not-sent', attachments: string[] = []) {

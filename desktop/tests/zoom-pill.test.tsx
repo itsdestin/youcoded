@@ -28,6 +28,9 @@ describe('ZoomPill', () => {
     render(<ZoomPill {...base} canZoomOut={false} canZoomIn={false} />);
     expect(screen.getByRole('button', { name: /zoom out/i }).hasAttribute('disabled')).toBe(true);
     expect(screen.getByRole('button', { name: /zoom in/i }).hasAttribute('disabled')).toBe(true);
+    // A disabled control carries some reason in its hint (never just greyed out), even with none supplied.
+    expect(screen.getByRole('button', { name: /zoom out/i }).getAttribute('data-hint')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /zoom in/i }).getAttribute('data-hint')).toBeTruthy();
   });
 
   it('omits the magnifier entirely when no loupe is offered', () => {

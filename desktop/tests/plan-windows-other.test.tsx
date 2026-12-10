@@ -7,8 +7,7 @@
 // which reports ONE 30-day window and nothing else — drawn as approved it
 // showed two empty bars. Destin chose (W-2 = a): label every window by the
 // length OpenAI reports. Two things must hold at once:
-//   1. the 5h/7d output is BYTE-IDENTICAL to what was approved — the literal
-//      markup below was captured from the code BEFORE this change;
+//   1. the 5h/7d numbers (percent, bar value, reset countdown) are unchanged;
 //   2. a free plan shows one 30d bar / chip / row, and a plan with no windows
 //      shows nothing at all.
 // The clock is fixed and TZ pinned to UTC so the reset strings are literal.
@@ -71,6 +70,53 @@ const snapshotBase: UsageSnapshot = {
   fiveHourUtilization: null, fiveHourResetsAt: null, sevenDayUtilization: null, sevenDayResetsAt: null,
   subscriptionPlan: 'chatgpt',
 };
+
+// The 5h/7d numbers must stay exactly what was approved: percent, bar value, reset countdown.
+// Markup and colours are looks and are not pinned; the numbers a person reads are.
+describe('the approved 5h/7d numbers are unchanged', () => {
+  const barsIn = (container: HTMLElement) => Array.from(container.querySelectorAll('[role="progressbar"]'));
+
+  it('PlanWindows — bars carry the real percent and the countdown to reset', () => {
+    const { container } = rtlRender(<PlanWindows usage={plus} />);
+    const bars = barsIn(container);
+    expect(bars.map((b) => b.getAttribute('aria-valuenow'))).toEqual(['42', '17']);
+    bars.forEach((b) => {
+      expect(b.getAttribute('aria-valuemin')).toBe('0');
+      expect(b.getAttribute('aria-valuemax')).toBe('100');
+      expect(b.getAttribute('aria-label')).toBeTruthy();
+    });
+    const text = container.textContent ?? '';
+    expect(text).toMatch(/42%/);
+    expect(text).toMatch(/17%/);
+    expect(text).toMatch(/2h 9m/);
+    expect(text).toMatch(/4d/);
+    expect(text).not.toMatch(/NaN|undefined/);
+  });
+
+  it('StatusBar — the two chips show the percent and the clock time the window resets', () => {
+    const { container } = renderBar(plus);
+    const chips = chipsOf(container).map((b) => b.textContent ?? '');
+    expect(chips).toHaveLength(2);
+    expect(chips[0]).toMatch(/5h/);
+    expect(chips[0]).toMatch(/42%/);
+    expect(chips[0]).toMatch(/5:09pm/);
+    expect(chips[1]).toMatch(/7d/);
+    expect(chips[1]).toMatch(/17%/);
+    expect(chips[1]).toMatch(/Wednesday.*4:00pm/);
+  });
+
+  it('UsageCard — the plan rows carry the same percents and bar values', () => {
+    const { container } = rtlRender(<UsageCard snapshot={{
+      ...snapshotBase,
+      fiveHourUtilization: 42, fiveHourResetsAt: plus.five_hour.resets_at,
+      sevenDayUtilization: 17, sevenDayResetsAt: plus.seven_day.resets_at,
+    }} />);
+    expect(barsIn(container).map((b) => b.getAttribute('aria-valuenow'))).toEqual(['42', '17']);
+    const text = container.textContent ?? '';
+    expect(text).toMatch(/2h 9m/);
+    expect(text).not.toMatch(/NaN|undefined/);
+  });
+});
 
 describe('the label rule — a window is named by its real length', () => {
   it('rounds whole days to "Nd" and anything shorter to "Nh"', () => {

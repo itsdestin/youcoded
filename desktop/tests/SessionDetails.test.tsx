@@ -8,8 +8,7 @@ import React from 'react';
 import { useSessionMeta } from '../src/renderer/hooks/useSessionMeta';
 import { usePreviewMeta } from '../src/renderer/hooks/usePreviewMeta';
 
-// Session details: Pin to top and Mark complete sit together under their own "In your lists" label (not in an unlabelled card that read as
-// part of "Tags"), and Mark complete is offered on every Session details surface, not only the close prompt.
+// Session details: Pin to top and Mark complete are offered on every Session details surface, not only the close prompt.
 describe('In your lists card', () => {
   afterEach(cleanup);
 
@@ -27,6 +26,12 @@ describe('In your lists card', () => {
   }
 
   describe('Session details — "In your lists"', () => {
+    it('offers both the Pin to top and Mark complete switches', () => {
+      mount();
+      expect(screen.getByRole('switch', { name: 'Pin to top' })).toBeInTheDocument();
+      expect(screen.getByRole('switch', { name: 'Mark complete' })).toBeInTheDocument();
+    });
+
     it('Mark complete shows its state and reports a change', () => {
       const { onComplete, onPin } = mount({ done: true });
       const sw = screen.getByRole('switch', { name: 'Mark complete' });
