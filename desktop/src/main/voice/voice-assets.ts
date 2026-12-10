@@ -46,7 +46,7 @@ import * as path from 'path';
 import * as zlib from 'zlib';
 import * as electron from 'electron';
 import type { DigestPin, VoiceArchive } from './voice-pin';
-import type { OpenWrite } from '../download-stream';
+import { fetchToFile, type OpenWrite } from '../download-stream';
 import { fileDigest } from '../file-digest';
 import {
   SHERPA_VERSION, VOICE_MODEL_FILES, VOICE_MODEL_BYTES, VOICE_MODEL_ID,
@@ -55,8 +55,6 @@ import {
   voiceRoot, runtimeDir, addonPath, wrapperEntryPath, modelDir,
 } from './voice-pin';
 
-// Progress events throttled so a 487 MB download doesn't flood IPC.
-const PROGRESS_INTERVAL_MS = 250;
 
 /** How the download reports itself. The phases are the design's, in order:
  *  `downloading` (a real percentage over BOTH halves combined, so the bar never
@@ -301,8 +299,8 @@ export class VoiceAssets {
     }
   }
 
-  /** Streaming download with Range-based resume. Both hosts (npm's registry and
-   *  GitHub's release CDN) redirect and support Range requests. */
+  /** Download one archive with Range-based resume (both hosts — npm's registry and
+   *  GitHub's release CDN — redirect and support Range requests). */
   private async download(
     archive: VoiceArchive, dest: string, report: (received: number) => void,
   ): Promise<void> {
@@ -317,66 +315,25 @@ export class VoiceAssets {
     if (start >= archive.bytes) {
       const good = await digestMatches(dest, archive.digest);
       if (good) { report(archive.bytes); return; }
-      fs.rmSync(dest, { force: true });
-      start = 0;
+      fs.rmSync(dest, { force: true }); // fetchToFile then starts from zero
     }
 
-    let res: Response;
-    try {
-      res = await this.fetchImpl(archive.url, {
-        headers: start > 0 ? { Range: `bytes=${start}-` } : undefined,
-      });
-    } catch (e: unknown) {
-      // net.fetch puts the real reason in err.message and sets no cause; err.cause
-      // is read only as a fallback for a caller still on Node's fetch.
-      throw new Error(`Could not download ${archive.label}: ${networkReason(e)}`);
-    }
-    if (res.status === 416) {
-      // The partial file is already the whole file (or longer). Start clean.
-      fs.rmSync(dest, { force: true });
-      return this.download(archive, dest, report);
-    }
-    if (!res.ok && res.status !== 206) {
-      throw new Error(`Could not download ${archive.label}: the server responded with HTTP ${res.status}.`);
-    }
-    if (start > 0 && res.status !== 206) {
-      // Server ignored the Range header and is sending the whole file again.
-      fs.rmSync(dest, { force: true });
-      start = 0;
-    }
-    if (!res.body) throw new Error(`Could not download ${archive.label}: the server sent an empty response.`);
-
-    const ws = this.openWrite(dest, { flags: start > 0 ? 'a' : 'w' });
-    // A write-stream 'error' raised OUTSIDE a pending write callback (disk full,
-    // EACCES, a flush during end()) is otherwise unhandled — and an unhandled
-    // stream error crashes the Electron main process. Half a gigabyte makes
-    // disk-full a real path, not a theoretical one.
-    let streamError: Error | null = null;
-    ws.on('error', (err: Error) => { streamError = err; });
-    const reader = (res.body as ReadableStream<Uint8Array>).getReader();
-    let received = start;
-    let lastEmit = 0;
-    try {
-      for (;;) {
-        if (streamError) throw streamError;
-        const { done, value } = await reader.read();
-        if (done) break;
-        received += value.byteLength;
-        await new Promise<void>((resolve, reject) => {
-          ws.write(value, (err) => (err ? reject(err) : resolve()));
-        });
-        const now = Date.now();
-        if (now - lastEmit >= PROGRESS_INTERVAL_MS) {
-          lastEmit = now;
-          report(received);
-        }
-      }
-      report(received);
-    } finally {
-      await reader.cancel().catch(() => {}); // release the body on every exit path
-      await new Promise<void>((resolve) => ws.end(() => resolve()));
-    }
-    if (streamError) throw streamError; // a flush error surfacing only at end()
+    // WHY shared: Range/416/200-restart/stream-error-guard live in download-stream.ts.
+    // Voice keeps its own sentences (and the net-failure wrapper, which applies ONLY to
+    // the fetch call so a mid-stream read error stays raw, as before) and the
+    // already-complete pre-check above — a same-size corrupt part-file must be
+    // re-fetched silently, not surface as a "did not download correctly" error.
+    await fetchToFile({
+      fetchImpl: this.fetchImpl, url: archive.url, dest, openWrite: this.openWrite,
+      errors: {
+        http: (status) => `Could not download ${archive.label}: the server responded with HTTP ${status}.`,
+        empty: () => `Could not download ${archive.label}: the server sent an empty response.`,
+        // net.fetch puts the real reason in err.message and sets no cause; err.cause
+        // is read only as a fallback for a caller still on Node's fetch.
+        network: (e) => `Could not download ${archive.label}: ${networkReason(e)}`,
+      },
+      onProgress: (received) => report(received),
+    });
   }
 }
 

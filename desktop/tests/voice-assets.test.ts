@@ -56,7 +56,7 @@ vi.mock('../src/main/voice/voice-pin', async (importOriginal) => {
 
 import { VoiceAssets } from '../src/main/voice/voice-assets';
 import type { VoiceAssetProgress, VoiceFetch } from '../src/main/voice/voice-assets';
-import { MODEL_DIR_NAME, SHERPA_VERSION } from '../src/main/voice/voice-pin';
+import { MODEL_DIR_NAME, SHERPA_VERSION, voiceRoot } from '../src/main/voice/voice-pin';
 import { diskFullRig, ENOSPC_TEXT } from './helpers/disk-full-writer';
 
 describe('bundled contextual tokenizer resource', () => {
@@ -289,6 +289,24 @@ describe('VoiceAssets — installing', () => {
     for (const f of fixtures.model.files) {
       expect(served, `${f.name} was fetched again`).not.toContain(f.url);
     }
+  });
+
+  // WHY: a part-file that is the right SIZE but the wrong bytes (a bad write, a swapped
+  // file) is thrown away and fetched again WITHOUT the user seeing an error. Treating
+  // "right size" as "done" would make this a "did not download correctly" + Retry.
+  it('silently re-fetches a part-file that is the right size but the wrong bytes, ending ready', async () => {
+    const root = voiceRoot(userData);
+    fs.mkdirSync(root, { recursive: true });
+    const f = fixtures.model.files[0];
+    fs.writeFileSync(path.join(root, `${f.name}.download`), Buffer.alloc(f.bytes, 0x58));
+    const fetched: string[] = [];
+    const counting: VoiceFetch = (url, init) => { fetched.push(String(url)); return fetchServing(url, init); };
+    const events: VoiceAssetProgress[] = [];
+    const installed = await new VoiceAssets(userData, counting).install((p) => events.push(p));
+    expect(fetched).toContain(f.url);
+    expect(events.some((e) => e.phase === 'error')).toBe(false);
+    expect(events[events.length - 1].phase).toBe('ready');
+    expect(fs.readFileSync(path.join(installed.modelDir, f.name))).toEqual(fs.readFileSync(served.get(f.url)!));
   });
 
   it('is idempotent — a second install returns straight away with ready', async () => {
