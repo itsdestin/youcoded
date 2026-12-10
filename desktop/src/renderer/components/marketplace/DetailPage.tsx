@@ -59,7 +59,7 @@ function LabelledCard({ section, grow = false }: { section: DetailSection; grow?
 }
 
 export function DetailPage({
-  title, screen, onClose, identity, sections, hero, identitySide = false, balanceColumns = false,
+  title, screen, onClose, identity, sections, hero, identitySide = false, balanceColumns = false, sideFirst = false,
 }: {
   /** The popup's own title, e.g. "Plugin details". */
   title: string;
@@ -76,6 +76,9 @@ export function DetailPage({
   /** Two columns end at the same height: the last card in each grows to fill (Destin, round 3: no blank block under the
    *  shorter column). Opt-in so the real marketplace pages keep their layout. */
   balanceColumns?: boolean;
+  /** Wide popup: the narrow facts column goes on the LEFT and the reading on the right (Destin, round 5: "put the name/primary card on the
+   *  lefthand side"). Widths unchanged; one column at phone width as always. */
+  sideFirst?: boolean;
 }) {
   const narrow = useNarrowViewport();
   const main = sections.filter((s) => !s.side);
@@ -103,8 +106,9 @@ export function DetailPage({
       // WHY a 2:1 grid and not a fixed side width: the guide keeps exact sizes in the
       // shared pieces, and a ratio reflows with the window instead of needing a number.
       <div className={`grid grid-cols-3 gap-4 ${balanceColumns ? 'items-stretch' : 'items-start'}`}>
-        <div className={`col-span-2 min-w-0 ${balanceColumns ? 'flex flex-col gap-4' : 'space-y-4'}`}>{mainItems}</div>
-        <div className={`col-span-1 min-w-0 ${balanceColumns ? 'flex flex-col gap-4' : 'space-y-4'}`}>{sideItems}</div>
+        {/* WHY order classes, not a second layout: the same two columns, only the narrow one first (sideFirst). */}
+        <div className={`col-span-2 min-w-0 ${sideFirst ? 'order-2' : ''} ${balanceColumns ? 'flex flex-col gap-4' : 'space-y-4'}`}>{mainItems}</div>
+        <div className={`col-span-1 min-w-0 ${sideFirst ? 'order-1' : ''} ${balanceColumns ? 'flex flex-col gap-4' : 'space-y-4'}`}>{sideItems}</div>
       </div>
     );
   }

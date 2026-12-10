@@ -27,6 +27,7 @@ import { startWords } from '../automations/automation-words';
 import { ChoicePill } from '../automations/AutomationPermissions';
 import { isWorkbenchMode, workbenchPagesSharing } from '../../workbench-mode';
 import { SettingsSharing } from './sharing/ShareDesigns';
+import { FootConfirm } from './FootConfirm';
 import { SettingsSharingR2, SharingFooterR2, SharingPageR2, type SettingsR2Mode } from './sharing/ShareDesignsR2';
 import { AUTOMATIONS_PAGE_ID } from '../../../shared/automation-types';
 
@@ -43,12 +44,12 @@ export function PageSettingsDialog({ page, onClose, onConnect, onEdit }: { page:
   // WHY (workbench-only, Destin round 4): in a Sharing design the Sharing row opens a page INSIDE this popup — the Dialog's back arrow and
   // the title "Sharing" (guide "A page inside a popup"). `sh` is null in the real app, so nothing here changes it.
   const sh = workbenchPagesSharing();
-  const r2 = sh?.design === 'r2-settings' ? { mode: sh.state.replace('-open', '') as SettingsR2Mode, open: sh.state.endsWith('-open') } : null;
+  const r2 = sh?.design === 'r2-settings' ? { mode: sh.state.split('-')[0] as SettingsR2Mode, open: sh.state.endsWith('-open') || sh.state.endsWith('-ask'), asking: sh.state.endsWith('-ask') } : null;
   const [view, setView] = React.useState<'main' | 'sharing'>(r2 && r2.open && r2.mode !== 'none' ? 'sharing' : 'main');
   const onSharing = r2 && view === 'sharing' && r2.mode !== 'none';
   return (
     <Dialog screen="pages/library/settings" open={page !== null} onClose={onClose} layer={3} size="document" title={onSharing ? 'Sharing' : 'Page settings'}
-      onBack={onSharing ? () => setView('main') : undefined} footer={onSharing && r2.mode !== 'none' ? <SharingFooterR2 mode={r2.mode} /> : undefined}>
+      onBack={onSharing ? () => setView('main') : undefined} footer={onSharing && r2.mode !== 'none' ? <SharingFooterR2 mode={r2.mode} asking={r2.asking} /> : undefined}>
       {page && (onSharing && r2.mode !== 'none'
         ? <SharingPageR2 mode={r2.mode} />
         : <PageSettingsBody page={page} onConnect={onConnect} onEdit={onEdit} onOpenSharing={() => setView('sharing')} />)}
@@ -138,7 +139,7 @@ function PageSettingsBody({ page, onConnect, onEdit, onOpenSharing }: { page: Pa
       </section>
 
       {/* WHY: sharing-controls designs (sharing deck, screen 6); workbench-only switch, null in the real app. */}
-      {(() => { const sh = workbenchPagesSharing(); if (sh?.design === 'r2-settings') return <SettingsSharingR2 mode={sh.state.replace('-open', '') as SettingsR2Mode} onOpen={onOpenSharing ?? (() => {})} />;
+      {(() => { const sh = workbenchPagesSharing(); if (sh?.design === 'r2-settings') return <SettingsSharingR2 mode={sh.state.split('-')[0] as SettingsR2Mode} onOpen={onOpenSharing ?? (() => {})} />;
         return sh?.design.startsWith('settings-') ? <SettingsSharing variant={sh.design.slice(-1) as 'a' | 'b' | 'c'} /> : null; })()}
       <PageAutomations pageId={page.id} onOpen={onConnect} />
       <div ref={foot}><DeletePage page={page} /></div>
@@ -185,11 +186,6 @@ function PageAutomations({ pageId, onOpen }: { pageId: string; onOpen: (pageId: 
 function DeletePage({ page }: { page: PageSummary }) {
   // `?pagesSettingsView=delete` opens the warning directly in the workbench, so it is a screen of its own;
   // `=foot` only scrolls to the button (PageSettingsBody).
-  const [asking, setAsking] = useState(() => photoView() === 'delete');
-  const ref = React.useRef<HTMLDivElement>(null);
-  // WHY: the warning is taller than the button it replaces and sits at the very foot, so without this its
-  // Delete / Keep it buttons open below the edge of the window.
-  React.useEffect(() => { if (asking) ref.current?.scrollIntoView({ block: 'end' }); }, [asking]);
   const { jobs } = useAutomations();
   const mine = jobs.filter((j) => j.links.some((l) => l.kind === 'page' && l.id === page.id));
   const [choice, setChoice] = useState<Record<string, 'keep' | 'delete'>>({});
@@ -202,10 +198,8 @@ function DeletePage({ page }: { page: PageSummary }) {
     const a = automationsBridge();
     if (a) publishAutomations(await a.list());
   };
-  if (!asking) return <div ref={ref} className="flex justify-end"><Button variant="danger-outline" size="sm" data-page-delete onClick={() => setAsking(true)}>Delete page</Button></div>;
   return (
-    <div ref={ref}><Callout tone="danger" actionsPlacement="below" data-page-delete-confirm
-      actions={<><Button variant="secondary" size="sm" onClick={() => setAsking(false)}>Keep it</Button><Button variant="danger" size="sm" onClick={() => { void remove(); }}>Delete</Button></>}>
+    <FootConfirm label="Delete page" confirmLabel="Delete" onConfirm={() => { void remove(); }} defaultAsking={photoView() === 'delete'}>
       <div>Delete &ldquo;{page.name}&rdquo;? The page and its earlier versions are removed. Its chats stay in Resume. This can&rsquo;t be undone.</div>
       {mine.length > 0 && (
         <div className="mt-2 flex flex-col gap-1.5" data-page-delete-automations>
@@ -221,7 +215,7 @@ function DeletePage({ page }: { page: PageSummary }) {
           ))}
         </div>
       )}
-    </Callout></div>
+    </FootConfirm>
   );
 }
 

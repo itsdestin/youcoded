@@ -15,6 +15,7 @@ import { Chip } from '../../ui';
 import { CapabilityIcon } from '../../marketplace/type-icons';
 import { useNarrowViewport } from '../../../hooks/use-narrow-viewport';
 import { PageGlyph } from '../page-icons';
+import { FootConfirm } from '../FootConfirm';
 import { CountChip } from '../../marketplace/FactChips';
 import {
   ConnectsContent, ForkedFrom, LabelledBox, ListingChips, NotReviewedChip, PageTile, PreparedList, ProgramsContent, SHARE_SAMPLE,
@@ -155,15 +156,13 @@ export function SharingPageR2({ mode }: { mode: Exclude<SettingsR2Mode, 'none'> 
   );
 }
 
-/** The destructive action: the app has no red setting row, so it sits where the guide puts a page's delete (far left, red outlined, on
- *  the popup's pinned bottom line), with what it does in grey beside it. */
-export function SharingFooterR2({ mode }: { mode: Exclude<SettingsR2Mode, 'none'> }) {
-  return (
-    <div className="flex items-center gap-3">
-      <Button variant="danger-outline" className="shrink-0">{mode === 'link' ? 'Stop sharing' : 'Remove from marketplace'}</Button>
-      <span className="text-3xs text-fg-muted">{mode === 'link' ? 'The link stops working for everyone' : 'Copies people already added stay theirs'}</span>
-    </div>
-  );
+/** The destructive action, drawn exactly like Page settings' Delete page (Destin round 5: "i certainly didnt approve it" of the line I
+ *  had added beside it): the same small red outlined button at the right of the popup's foot, and pressed it turns into the same
+ *  "are you sure" notice. The consequence is said only there, as Delete page says its own. */
+export function SharingFooterR2({ mode, asking }: { mode: Exclude<SettingsR2Mode, 'none'>; asking?: boolean }) {
+  return mode === 'link'
+    ? <FootConfirm label="Stop sharing" confirmLabel="Stop sharing" onConfirm={() => {}} defaultAsking={asking}>Stop sharing &ldquo;{SHARE_SAMPLE.name}&rdquo;? The link stops working for everyone.</FootConfirm>
+    : <FootConfirm label="Remove from marketplace" confirmLabel="Remove" onConfirm={() => {}} defaultAsking={asking}>Remove &ldquo;{SHARE_SAMPLE.name}&rdquo; from the marketplace? Copies people already added stay theirs.</FootConfirm>;
 }
 
 // ── C. Listing details ──────────────────────────────────────────────────────
@@ -296,7 +295,7 @@ export function ListingDetailsR2({ variant, open, onClose, screen }: { variant: 
         </div>) };
     sections = [does, inside, can(true), needs(true), changed(true)];
   }
-  return <DetailPage title={variant === 'c3' ? 'Plugin details' : 'Page details'} screen={screen} onClose={onClose} identity={listingIdentity(variant === 'c3')} sections={sections} balanceColumns identitySide={variant !== 'c2'} />;
+  return <DetailPage title={variant === 'c3' ? 'Plugin details' : 'Page details'} screen={screen} onClose={onClose} identity={listingIdentity(variant === 'c3')} sections={sections} balanceColumns identitySide={variant !== 'c2'} sideFirst={variant !== 'c2'} />;
 }
 
 // ── D. Add a page ───────────────────────────────────────────────────────────

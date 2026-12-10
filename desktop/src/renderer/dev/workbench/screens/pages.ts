@@ -82,6 +82,9 @@ const R2: readonly ScreenEntry[] = [
   // B. Sharing in Page settings: one fold-out row, three states, closed and open
   ...(['none', 'link', 'public'] as const).flatMap((m) => ['', '-open'].flatMap((o) =>
     both(`pages/library/settings#r2-settings-${m}${o}`, 'r2-settings', `${m}${o}`, { pagesSettings: 'page-money' }).map((e, i) => ({ ...e, tags: i ? [...SETTINGS_TAGS, 'narrow'] : SETTINGS_TAGS })))),
+  // The confirm step behind the Sharing page's red button (same in-place notice as Delete page).
+  ...(['link-stop-ask', 'public-remove-ask'] as const).flatMap((st) =>
+    both(`pages/library/settings#r2-settings-${st}`, 'r2-settings', st, { pagesSettings: 'page-money' }).map((e, i) => ({ ...e, tags: i ? [...SETTINGS_TAGS, 'narrow'] : SETTINGS_TAGS }))),
   // C. Listing: C1 main column + rail, C2 one column, C3 a plugin with the page inside "What's inside"
   ...['c1', 'c2'].flatMap((v) => [...both(`pages/library/share#r2-listing-${v}`, `r2-listing-${v}`), ...both(`pages/library/share#r2-listing-${v}-open`, `r2-listing-${v}`, 'open')]),
   ...both('pages/library/share#r2-listing-c3', 'r2-listing-c3'),
