@@ -249,7 +249,7 @@ export class ProjectFetcher {
       if (ctl.signal.aborted) { result = { reason: 'cancelled' }; throw new Stop(); }
       const adopted = await project.adoptWholeBundle(f.holder, file, began!.head.tip!);
       if (adopted.refused) { result = { reason: 'refused-unsafe' }; throw new Stop(); }
-      // WHY its own reason: files that execute (.claude/**, .vscode/** ...) make continuous sync hold the WHOLE update until the person says yes, and a first copy is such an update; "verify-failed" would be a wrong thing to say
+      // WHY its own reason: files that execute (a tool's settings folder, an editor's task files ...) make continuous sync hold the WHOLE update until the person says yes, and a first copy is such an update; "verify-failed" would be a wrong thing to say
       if (adopted.head !== began!.head.tip && adopted.held.length > 0) { result = { reason: 'held-files', paths: adopted.held.slice(0, 20) }; throw new Stop(); }
       if (adopted.head !== began!.head.tip || adopted.dirty.length > 0) { result = { reason: 'verify-failed' }; throw new Stop(); }
       // 5. visible, all at once
