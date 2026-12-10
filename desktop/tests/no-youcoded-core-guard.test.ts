@@ -1,7 +1,7 @@
 // desktop/tests/no-youcoded-core-guard.test.ts
 import { describe, it, expect } from 'vitest';
 import { readdirSync, readFileSync, statSync } from 'fs';
-import { join, relative } from 'path';
+import { join, relative, sep } from 'path';
 
 // Guard: the retired `youcoded-core` plugin name must not creep back into app code.
 //
@@ -77,12 +77,14 @@ describe('no new youcoded-core mentions', () => {
     for (const f of walk(root)) {
       if (!/\.(ts|tsx|js|mjs|cjs|json|sh|kt|xml)$/.test(f)) continue;
       const n = count(readFileSync(f, 'utf8'));
-      if (n > 0) found[relative(DESKTOP, f)] = n;
+      // WHY split/join: on Windows relative() gives backslashes, but ALLOWED keys use '/'.
+      if (n > 0) found[relative(DESKTOP, f).split(sep).join('/')] = n;
     }
   }
 
   it('actually scanned the source tree', () => {
-    expect(Object.keys(found).length).toBeGreaterThan(5);
+    // WHY a named keeper, not a count: a count still passes if most of the tree went unscanned.
+    expect(found['src/main/legacy-cleanup.ts']).toBeGreaterThan(0);
   });
 
   it('every mention is in an allowed file, at the pinned count', () => {

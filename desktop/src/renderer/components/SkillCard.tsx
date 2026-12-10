@@ -87,9 +87,11 @@ function PluginBadge({ name, onClick }: PluginBadgeProps) {
 // Fallback tag used when a skill has no marketplace plugin parent (self-
 // authored skills, or bare skills outside any plugin).
 function SourceTag({ skill }: { skill: SkillEntry }) {
-  // WHY pluginName, not source: the legacy toolkit source value was retired;
-  // same shared rule as the scanner's bare-id rule so badge and id agree.
-  const label = isFirstPartyPluginName(skill.pluginName)
+  // WHY pluginName + bare id, not source: the legacy toolkit source value was
+  // retired. "YC" used to mean exactly "first-party plugin found on disk with a
+  // bare skill id" (scanner Pass 1). Skills from the installed-plugins list keep
+  // a "plugin:skill" id and showed "Plugin" — requiring the bare id keeps that.
+  const label = isFirstPartyPluginName(skill.pluginName) && !skill.id.includes(':')
     ? 'YC'
     : (typeLabels[skill.type] ?? 'Plugin');
   return (

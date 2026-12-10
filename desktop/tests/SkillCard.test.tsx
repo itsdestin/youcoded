@@ -103,6 +103,16 @@ describe('SkillCard', () => {
     expect(screen.getByText('YC')).toBeTruthy();
   });
 
+  // WHY: a youcoded-* plugin installed through Claude Code's plugin list gets a
+  // "plugin:skill" id and always showed "Plugin"; keying on pluginName alone
+  // would have flipped it to "YC".
+  it('shows "Plugin" for a youcoded-* skill that kept its plugin:skill id', () => {
+    const cli: SkillEntry = { ...skill, id: 'youcoded-foo:bar', source: 'plugin', pluginName: 'youcoded-foo', type: 'plugin' };
+    render(<SkillCard skill={cli} onClick={vi.fn()} />);
+    expect(screen.getByText('Plugin')).toBeTruthy();
+    expect(screen.queryByText('YC')).toBeNull();
+  });
+
   it('shows "Plugin" for another plugin skill with no marketplace plugin badge', () => {
     const other: SkillEntry = { ...skill, source: 'plugin', pluginName: 'some-other', type: 'plugin' };
     render(<SkillCard skill={other} onClick={vi.fn()} />);
