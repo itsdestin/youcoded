@@ -1568,12 +1568,14 @@ function RemoteButton(props: RemoteButtonProps) {
   const [hostOnly, setHostOnly] = useState(false);
   useEffect(() => {
     let live = true;
+    let unsub: (() => void) | undefined;
     void import('../platform').then(({ isRemoteMode, onConnectionModeChange }) => {
       if (!live) return;
       setHostOnly(isRemoteMode());
-      onConnectionModeChange(mode => { if (live) setHostOnly(mode === 'remote'); });
+      // WHY: keep the unsubscribe and call it on unmount, or the listener stays in the module-level list forever.
+      unsub = onConnectionModeChange(mode => { if (live) setHostOnly(mode === 'remote'); });
     });
-    return () => { live = false; };
+    return () => { live = false; unsub?.(); };
   }, []);
   let {
   config, tailscale, clients, loading,
@@ -2317,13 +2319,18 @@ export function ConnectToDesktopButton() {
 
   // Track connection mode
   useEffect(() => {
+    // WHY: the unsubscribe used to be returned from the .then callback, which React ignores, so listeners leaked.
+    // Keep it and call it on unmount (and skip subscribing if we unmounted before the import finished).
+    let live = true;
+    let unsub: (() => void) | undefined;
     import('../platform').then(({ isRemoteMode, onConnectionModeChange }) => {
+      if (!live) return;
       setRemoteConnected(isRemoteMode());
-      const unsub = onConnectionModeChange((mode) => {
+      unsub = onConnectionModeChange((mode) => {
         setRemoteConnected(mode === 'remote');
       });
-      return unsub;
     });
+    return () => { live = false; unsub?.(); };
   }, []);
 
   // Load paired devices on mount
@@ -2682,13 +2689,18 @@ function AndroidSettings({ open, onSendInput, onRunCommand, onOpenThemeMarketpla
 
   // Sync remote connection state
   useEffect(() => {
+    // WHY: the unsubscribe used to be returned from the .then callback, which React ignores, so listeners leaked.
+    // Keep it and call it on unmount (and skip subscribing if we unmounted before the import finished).
+    let live = true;
+    let unsub: (() => void) | undefined;
     import('../platform').then(({ isRemoteMode, onConnectionModeChange }) => {
+      if (!live) return;
       setRemoteConnected(isRemoteMode());
-      const unsub = onConnectionModeChange((mode) => {
+      unsub = onConnectionModeChange((mode) => {
         setRemoteConnected(mode === 'remote');
       });
-      return unsub;
     });
+    return () => { live = false; unsub?.(); };
   }, []);
 
   const handleSetTier = useCallback(async (newTier: string) => {

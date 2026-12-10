@@ -112,9 +112,12 @@ export function filesAtMaxCount(out: string, mode: string, maxCount = MAX_COUNT,
       const n = Number(line.slice(at + 1));
       if (Number.isFinite(n)) perFile.set(line.slice(0, at), n);
     } else {
-      const at = line.indexOf(':');
-      if (at === -1) continue;
-      const f = line.slice(0, at);
+      // WHY: the filename ends at the first ":<digits>:" (the line number), not the
+      // first colon. A Windows drive path (C:/x/a.ts:12:t) or a name with a colon
+      // was cut at the wrong place and every match got lumped under one bogus key.
+      const m = /^(.+?):\d+:/.exec(line);
+      if (!m) continue;
+      const f = m[1];
       perFile.set(f, (perFile.get(f) ?? 0) + 1);
     }
   }
@@ -148,27 +151,29 @@ const CONTENT_LINE_SAFETY = 200;
 
 /** Classify one line of ripgrep CONTENT-mode output.
  *
- *  WHY a repeated-delimiter regex, not `line.indexOf(':')` (this fix):
- *  ripgrep's own format is POSITIONAL — a match line is `path:N:text` (or
- *  bare `N:text` for a single-file target, matching filesAtMaxCount's own
- *  singleFile branch above); a `-A`/`-B`/`-C` CONTEXT line is `path-N-text`
- *  (or bare `N-text`) — same shape, hyphen instead of colon. A path
- *  containing its own ':' or '-' (a Windows drive letter, a hyphenated
- *  filename) can't produce a false match: requiring the SAME delimiter both
- *  before and after a run of digits only lines up at the real line-number
- *  field, and JS regex backtracking finds that position even past an earlier
- *  false delimiter earlier in the line. A lone "--" is ripgrep's own group
- *  separator between non-adjacent context windows. */
+ *  WHY NUL-separated, not a guess from the text: a path can itself contain
+ *  anything that looks like a line-number field (a file named like `2026-04-21-plan.md`,
+ *  `v1.2-3-x/Makefile`), so no regex over `path:N:text` can find the real
+ *  field reliably. The call site runs ripgrep with `--null`, which puts a NUL
+ *  byte (impossible inside a path) right after the path: `path\0N:text` for a
+ *  match, `path\0N-text` for a context line. We split on that NUL, so the
+ *  path can never be mistaken for the line-number field. A lone "--" is
+ *  ripgrep's own group separator between non-adjacent context windows.
+ *  Lines without a NUL (single-file targets print no path: bare `N:text` /
+ *  `N-text`) use the simple leading-number form. */
 function classifyContentLine(line: string, singleFile?: string): 'match' | 'context' | 'separator' | 'other' {
   if (line === '--') return 'separator';
-  if (singleFile) {
-    const m = /^(\d+)([:-])/.exec(line);
-    if (!m) return 'other';
-    return m[2] === ':' ? 'match' : 'context';
-  }
-  const m = /^.*?([:-])(\d+)\1/.exec(line);
+  const nul = line.indexOf('\0');
+  const m = nul !== -1 ? /^(\d+)([:-])/.exec(line.slice(nul + 1)) : singleFile ? /^(\d+)([:-])/.exec(line) : null;
   if (!m) return 'other';
-  return m[1] === ':' ? 'match' : 'context';
+  return m[2] === ':' ? 'match' : 'context';
+}
+
+/** Turn `--null` output back into the normal `path:N:text` / `path-N-text`
+ *  shape. WHY: the NUL is only a parsing aid; everything user- and
+ *  model-visible (and filesAtMaxCount) must look exactly as before. */
+export function restoreNulPaths(out: string): string {
+  return out.replace(/^([^\0\n]*)\0(\d+)([:-])/gm, '$1$3$2$3');
 }
 
 export interface ContentCapResult {
@@ -301,7 +306,8 @@ export const GrepTool = defineTool({
     if (mode !== 'count') rgArgs.push('--max-count', String(MAX_COUNT));
     if (mode === 'files_with_matches') rgArgs.push('-l');
     if (mode === 'count') rgArgs.push('--count');
-    if (mode === 'content') rgArgs.push('-n');
+    // WHY --null: lets classifyContentLine find the path/line-number boundary exactly.
+    if (mode === 'content') rgArgs.push('-n', '--null');
     if (args.glob) rgArgs.push('--glob', args.glob);
     // Fix (2026-08-10 review, item 4): straight pass-through to ripgrep's own
     // flags, matching Claude Code's exact parameter names. Verified these are
@@ -470,7 +476,9 @@ export const GrepTool = defineTool({
         // scheme bash.ts uses for its own `rawLen` check.
         const joined = tailBuf ? `${head}\n[...]\n${tailBuf}` : head;
         const dropped = totalChars > joined.length;
-        const out = joined.trim();
+        // rawOut keeps the NULs for match counting; `out` is the normal-looking text.
+        const rawOut = joined.trim();
+        const out = mode === 'content' ? restoreNulPaths(rawOut) : rawOut;
         // Fix (2026-08-10 review, item 2/3): count mode no longer passes
         // `--max-count` (see above), so it is exhaustive and there is nothing
         // to disclose — calling filesAtMaxCount for it would be checking a
@@ -494,9 +502,9 @@ export const GrepTool = defineTool({
         let displayText = out;
         let matchBounds: ResultBounds | undefined;
         if (mode === 'content') {
-          const capResult = capContentMatches(out, MAX_CONTENT_MATCHES, singleFileLabel);
+          const capResult = capContentMatches(rawOut, MAX_CONTENT_MATCHES, singleFileLabel);
           if (capResult.truncated) {
-            displayText = capResult.text;
+            displayText = restoreNulPaths(capResult.text);
             matchBounds = {
               shown: capResult.matchesShown,
               // Only claim an EXACT total when NOTHING else already trimmed

@@ -638,4 +638,22 @@ describe('registerDocCommentsHandlers', () => {
     await new Promise((r) => setTimeout(r, 1200));
     expect(deps.sent.some((s) => s.channel === DOC_COMMENTS_IPC.CHANGED)).toBe(false);
   });
+
+  // WHY: unwatch used to re-run the project-root gate / target resolution; once the root was no longer recognised the
+  // refusal skipped the release and the watcher leaked. It must release the target that watch registered.
+  it('unwatch still releases the watch after the project root stops being recognised', async () => {
+    const ipcMain = fakeIpcMain();
+    let known = [root];
+    registerDocCommentsHandlers(ipcMain as any, { ...deps, sessionRoots: () => known });
+    const e = fakeEvent(9);
+    await ipcMain.call(DOC_COMMENTS_IPC.WATCH, { path: 'docs/live2.md', projectRoot: root }, e);
+    known = [];
+    await ipcMain.call(DOC_COMMENTS_IPC.UNWATCH, { path: 'docs/live2.md', projectRoot: root }, e);
+    known = [root];
+    deps.sent.length = 0;
+    await addComment({ path: 'docs/live2.md', projectRoot: root, selector: CELL_SELECTOR, text: 'x', author: 'user' });
+    // settle (negative assertion): nothing may be pushed to a window that unwatched the file.
+    await new Promise((r) => setTimeout(r, 1200));
+    expect(deps.sent.some((s) => s.channel === DOC_COMMENTS_IPC.CHANGED)).toBe(false);
+  });
 });

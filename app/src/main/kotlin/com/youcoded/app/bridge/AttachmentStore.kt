@@ -64,6 +64,28 @@ object AttachmentStore {
     /** A picked file that was not attached, with the sentence to show. */
     class Refused(message: String) : Exception(message)
 
+    /** What [copyAll] gives back: the copies made, and a sentence for every file left out. */
+    class PickResult(val paths: List<String>, val refused: List<String>)
+
+    /**
+     * Copy each picked item with [copy]; one that fails is left out and its sentence goes in [PickResult.refused].
+     * WHY: only Refused used to be caught, so a provider throwing anything else (a SecurityException when the
+     * file's app withdrew access, etc.) crashed the whole app and the page never got its reply. Any failure now
+     * drops only that file. The sentence is the existing copy-failure one; the name is unknown at this point.
+     */
+    fun <T> copyAll(items: List<T>, copy: (T) -> String): PickResult {
+        val paths = mutableListOf<String>()
+        val refused = mutableListOf<String>()
+        for (item in items) {
+            try { paths += copy(item) }
+            catch (e: Refused) { refused += e.message ?: "A file could not be attached." }
+            // WHY: a cancelled coroutine must still be able to stop.
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { refused += "The phone could not copy a file, so it was not attached." }
+        }
+        return PickResult(paths, refused)
+    }
+
     /** Remove every pick folder last written more than seven days ago. Never throws: clean-up must not block a pick. */
     fun sweep(root: File, now: Long = System.currentTimeMillis()) {
         runCatching {

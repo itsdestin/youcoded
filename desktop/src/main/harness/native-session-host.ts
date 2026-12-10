@@ -5607,13 +5607,19 @@ export class NativeSessionHost extends EventEmitter {
     // WHY: publication runs on that same chain. Only now can its parsed history
     // be released without a late publisher refilling it; never remove the manifest.
     await this.continuation.acceptedHistory?.releaseSession(sessionId);
+    // WHY: session.destroy() already ran above, so the chat is dead either way. A failed
+    // final flush must not skip the cleanup below (live-map entry, model reference, MCP
+    // lease), or a dead zombie entry and its leases leak. We remember the error, finish
+    // the cleanup, then rethrow at the end.
+    let disposeError: unknown;
+    let disposeFailed = false;
     try { await this.store.dispose(sessionId); } // flush the buffered open part
     catch (error) {
+      disposeFailed = true; disposeError = error;
       // WHY: a completed child is already absent from childrenOf here. Carry
       // its failed teardown into the captured parent generation before rethrow.
       entry.handoffPersistenceFailed = true;
       if (entry.handoffParentEntry) entry.handoffParentEntry.handoffPersistenceFailed = true;
-      throw error;
     }
     this.live.delete(sessionId);
     // Fix: drop any in-memory fallback reports still
@@ -5661,7 +5667,8 @@ export class NativeSessionHost extends EventEmitter {
     // sessionId racing us installs its own LiveEntry with its own lease and
     // this call cannot reach it. No-ops harmlessly when this session never
     // acquired anything (no manager wired, or acquisition failed).
-    await entry.toolStartup?.dispose();
+    try { await entry.toolStartup?.dispose(); }
+    finally { if (disposeFailed) throw disposeError; } // WHY: caller still learns the flush failed
   }
 
   private destroyingAll: Promise<void> | undefined;
@@ -5683,7 +5690,11 @@ export class NativeSessionHost extends EventEmitter {
       // keepShells: the app-quit sweep below kills EVERY registry with the
       // honest reason, including orphans from earlier takeovers that no live
       // session still points at.
-      await this.destroy(id, { keepShells: true });
+      // WHY: destroy() rethrows when a chat's last transcript write fails (disk
+      // full, locked file). One bad chat must not stop the quit sweep, or the
+      // other chats, background commands and MCP server processes are never cleaned up.
+      try { await this.destroy(id, { keepShells: true }); }
+      catch (err) { log('WARN', 'NativeSessionHost', 'destroy on quit failed', { sessionId: id, error: String(err) }); }
     }
     // G-1 (D2): app quit stops every background command with the honest
     // reason. SIGKILL at once: the process is exiting and a deferred

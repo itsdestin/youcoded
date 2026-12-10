@@ -21,13 +21,20 @@ function numToCol(n: number): string {
   while (n > 0) { const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); }
   return s;
 }
-function expandRange(a: string, b: string): string[] {
+// Largest populated row/column the caller can resolve; cells beyond it are always empty.
+export type RangeBounds = { rows: number; cols: number };
+function expandRange(a: string, b: string, bounds?: RangeBounds): string[] {
   const pa = a.match(/^\$?([A-Z]+)\$?(\d+)$/), pb = b.match(/^\$?([A-Z]+)\$?(\d+)$/);
   if (!pa || !pb) throw new FormulaError('bad range');
   const c1 = colToNum(pa[1]), r1 = parseInt(pa[2], 10), c2 = colToNum(pb[1]), r2 = parseInt(pb[2], 10);
   const out: string[] = [];
-  for (let r = Math.min(r1, r2); r <= Math.max(r1, r2); r++)
-    for (let c = Math.min(c1, c2); c <= Math.max(c1, c2); c++)
+  // WHY: =SUM(A1:Z1048576) would otherwise build tens of millions of strings and
+  // freeze the app. Cells past the sheet's used area are empty anyway, so skipping
+  // them gives the same answer.
+  const rMax = Math.min(Math.max(r1, r2), bounds ? bounds.rows : Infinity);
+  const cMax = Math.min(Math.max(c1, c2), bounds ? bounds.cols : Infinity);
+  for (let r = Math.min(r1, r2); r <= rMax; r++)
+    for (let c = Math.min(c1, c2); c <= cMax; c++)
       out.push(`${numToCol(c)}${r}`);
   return out;
 }
@@ -77,7 +84,7 @@ function toNum(v: CellValue): number {
 }
 
 // ---- recursive-descent parser/evaluator ----
-function evaluate(toks: Tok[], resolve: RefResolver): CellValue {
+function evaluate(toks: Tok[], resolve: RefResolver, bounds?: RangeBounds): CellValue {
   let pos = 0;
   const peek = () => toks[pos];
   const next = () => toks[pos++];
@@ -155,7 +162,7 @@ function evaluate(toks: Tok[], resolve: RefResolver): CellValue {
   }
   function rangeValues(rangeTok: string): CellValue[] {
     const [a, b] = rangeTok.split(':');
-    return expandRange(a, b).map((ref) => resolve(ref.replace(/\$/g, '')));
+    return expandRange(a, b, bounds).map((ref) => resolve(ref.replace(/\$/g, '')));
   }
   function parsePrimary(): CellValue {
     const tk = peek();
@@ -261,10 +268,10 @@ function evaluate(toks: Tok[], resolve: RefResolver): CellValue {
 
 // Evaluate a formula string (with or without a leading '='). Throws FormulaError
 // on anything it can't handle so the caller can fall back to blank.
-export function evalFormula(formula: string, resolve: RefResolver): CellValue {
+export function evalFormula(formula: string, resolve: RefResolver, bounds?: RangeBounds): CellValue {
   const src = formula.replace(/^=/, '').trim();
   if (!src) return '';
-  const result = evaluate(tokenize(src), resolve);
+  const result = evaluate(tokenize(src), resolve, bounds);
   // A non-finite number (overflow via ^, residual Infinity from resolved cell
   // values) must not render as "Infinity"/"NaN" text — blank instead.
   if (typeof result === 'number' && !Number.isFinite(result)) {

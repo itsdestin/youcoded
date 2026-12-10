@@ -198,7 +198,9 @@ fi
 
 # --- Line 1: Session name (only when named) ---
 if [[ -n "$SESSION_NAME" ]]; then
-    printf '%b\n' "${BOLD}${WHITE}${SESSION_NAME}${RESET}"
+    # WHY: only the colour codes need %b; the name goes through %s so backslashes in it
+    # (e.g. C:\new path, \c) print literally instead of being treated as escapes.
+    printf '%b%s%b\n' "${BOLD}${WHITE}" "$SESSION_NAME" "$RESET"
 fi
 
 # --- Line 2: Model + Context Remaining ---

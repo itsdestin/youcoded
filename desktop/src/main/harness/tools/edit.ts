@@ -203,7 +203,21 @@ async function editLocked(args: z.infer<typeof EDIT_INPUT>, ctx: ToolContext): P
         isError: true,
       };
     }
-    const original = originalBuf.toString('utf8');
+    // WHY: decoding non-UTF-8 bytes (Latin-1, Windows-1252, Shift-JIS) as UTF-8
+    // swaps every bad byte for U+FFFD, and we write the decoded text back — so
+    // an edit to one line silently destroyed accented characters all over the
+    // file. We can't edit such a file faithfully as text, so refuse and leave
+    // it untouched.
+    let original: string;
+    try {
+      original = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(originalBuf);
+    } catch {
+      return {
+        text: `Edit rejected: ${args.file_path} is not valid UTF-8 text (it looks like Latin-1, Windows-1252 or another legacy encoding), `
+          + 'and editing it would corrupt its non-UTF-8 bytes. The file was left unchanged. Convert it to UTF-8 or change it with a shell command that preserves its bytes.',
+        isError: true,
+      };
+    }
     // Strip a BOM for matching so old_string anchors don't mysteriously miss at byte 0.
     const body = original.charCodeAt(0) === 0xfeff ? original.slice(1) : original;
     // Fix (CRLF defect): match in LF space. Read output shows LF only — the model

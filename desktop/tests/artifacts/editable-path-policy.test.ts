@@ -27,6 +27,25 @@ describe('editTier / protectedReadPath (shared fixture)', () => {
   });
 });
 
+// WHY: on Windows/macOS realpath keeps the caller's capitals, so mixed-case
+// spellings of protected names must be judged the same as the lowercase ones.
+describe('mixed-case spellings of protected names', () => {
+  it('denies .GIT / .Youcoded writes', () => {
+    expect(editTier('/p/.GIT/hooks/pre-commit')).toBe('denied');
+    expect(editTier('/p/.Youcoded/x.json')).toBe('denied');
+  });
+  it('needs confirm for .CLAUDE and .ENV', () => {
+    expect(editTier('/p/.CLAUDE/settings.json')).toBe('needs-confirm');
+    expect(editTier('/p/.ENV')).toBe('needs-confirm');
+  });
+  it('protects .SSH, .NETRC and .Config/GH reads', () => {
+    expect(editTier('/h/.SSH/id_rsa')).toBe('denied');
+    expect(protectedReadPath('/h/.SSH/id_rsa')).toBe(true);
+    expect(protectedReadPath('/h/.NetRC')).toBe(true);
+    expect(protectedReadPath('/h/.Config/GH/hosts.yml')).toBe(true);
+  });
+});
+
 describe('privateForRecordTrust (shared fixture)', () => {
   for (const c of fixtures.recordPrivate) {
     it(`${c.path} → ${c.private ? 'refused' : 'allowed'} as a recorded path`, () => {

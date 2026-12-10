@@ -124,6 +124,9 @@ export function usePartyGame(
 
           case 'move': {
             if (data.username === username) break;
+            // WHY: the room only relays, so a modified opponent could drop a piece for OUR colour on our turn.
+            // A received move is only valid when it is the opponent's turn.
+            if (turnRef.current === myColorRef.current) break;
             const playerNum = turnRef.current === 'red' ? 1 : 2;
             const result = dropPiece(boardRef.current, data.column, playerNum);
             if (!result) break;

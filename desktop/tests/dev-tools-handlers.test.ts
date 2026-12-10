@@ -40,7 +40,7 @@ vi.mock('child_process', () => ({
   spawn: vi.fn(() => ({
     stdout: { on: vi.fn() },
     stderr: { on: vi.fn() },
-    stdin: { write: vi.fn(), end: vi.fn() },
+    stdin: { write: vi.fn(), end: vi.fn(), on: vi.fn() },
     on: vi.fn(),
   })),
 }));
@@ -89,6 +89,7 @@ function makeFakeSpawn(opts: { stdoutData?: string; exitCode?: number; error?: E
   let stdinBuffer = '';
   const stdin = {
     write: (chunk: string) => { stdinBuffer += chunk; },
+    on: (_e: string, _cb: any) => {},
     end: () => {
       // After stdin closes, fire simulated stdout + close on next tick.
       setImmediate(() => {
@@ -143,6 +144,24 @@ describe('summarizeIssue', () => {
     expect(out.title).toBe('something'.slice(0, 80));
     expect(out.summary).toBe('something');
     expect(out.flagged_strings).toEqual([]);
+  });
+
+  it('falls back (does not crash) when stdin emits an async error', async () => {
+    const stdinHandlers: Record<string, (e: Error) => void> = {};
+    const proc: any = {
+      stdout: { on: vi.fn() },
+      stderr: { on: vi.fn() },
+      stdin: {
+        write: vi.fn(),
+        end: vi.fn(() => setTimeout(() => stdinHandlers['error']?.(new Error('write EPIPE')), 0)),
+        on: (ev: string, cb: any) => { stdinHandlers[ev] = cb; },
+      },
+      on: vi.fn(),
+    };
+    vi.mocked(spawn).mockImplementationOnce((..._args: any[]) => proc);
+    const out = await summarizeIssue({ kind: 'bug', description: 'something' });
+    expect(out.assisted).toBe(false);
+    expect(out.summary).toBe('something');
   });
 
   it('omits the log block from the prompt when kind is feature', async () => {
