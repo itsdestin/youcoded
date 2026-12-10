@@ -3427,6 +3427,11 @@ function AppInner() {
   // skipped. No past chats at all keeps the first-time screen; a failed question keeps today's screen as the fallback.
   const phoneLayout = usePhoneLayout();
   const placeNav = usePlaceNav();
+  // A place opened from Games' tile row (or anywhere) replaces the full-screen Games, as places replace each other.
+  // WHY here, not beside the Games layer below: that code runs after the first-run early returns, and a hook there
+  // changed the hook count between renders (React error 310).
+  const placeOpen = artifactState.projectViewOpen || artifactState.pageViewOpen;
+  useEffect(() => { if (placeNav !== 'today' && placeOpen && gameState.panelOpen) gameDispatch({ type: 'TOGGLE_PANEL' }); }, [placeNav, placeOpen]); // eslint-disable-line react-hooks/exhaustive-deps
   phoneLayoutRef.current = phoneLayout;
   // 'none': nothing to open (no past chats, only the one just closed, or the question failed), so the page shows.
   const [phoneLastChat, setPhoneLastChat] = useState<'idle' | 'asking' | 'opened' | 'none'>('idle');
@@ -3788,7 +3793,7 @@ function AppInner() {
       {gamesFull && gameElement && (
         <div className="screen-view fixed inset-0 bg-panel z-40 flex flex-col">
           <div className="flex-1 min-h-0">{gameElement}</div>
-          <PhonePlaceFoot variant={placeNav} onOpenSettings={toggleSettings} settingsDot={settingsDangerBadge ? 'bg-red-500' : settingsBadge ? 'bg-blue-500' : null} />
+          <PhonePlaceFoot variant={placeNav} onOpenSettings={toggleSettings} settingsBadge={settingsBadge} settingsDangerBadge={settingsDangerBadge} />
         </div>
       )}
       {/* Main area — relative so bottom-float chrome can position against it.
