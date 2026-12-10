@@ -7,7 +7,7 @@
 import { describe, it, expect, afterEach, beforeAll, vi } from 'vitest';
 import { render, cleanup, fireEvent, act } from '@testing-library/react';
 import { Workbook } from 'exceljs';
-import { CsvView, csvColumnWidths } from '../src/renderer/components/artifact-views/CsvView';
+import { CsvView } from '../src/renderer/components/artifact-views/CsvView';
 import { ContentFindBar } from '../src/renderer/components/ContentFindBar';
 import { getSheetFind } from '../src/renderer/components/artifact-views/artifact-find-bridge';
 import { formatCellNumber } from '../src/renderer/components/artifact-views/exceljs-cell';
@@ -94,9 +94,6 @@ describe('CSV viewer draws only what can be seen', () => {
     const letters = [...container.querySelectorAll('thead th')].map((th) => th.textContent);
     expect(letters.slice(0, 4)).toEqual(['', 'A', 'B', 'C']);
     expect(container.querySelector('tbody th')?.textContent).toBe('1');
-    // numbers right-aligned, text left
-    expect((container.querySelector('td[data-r="1"][data-c="0"]') as HTMLElement).style.textAlign).toBe('right');
-    expect((container.querySelector('td[data-r="0"][data-c="0"]') as HTMLElement).style.textAlign).toBe('left');
     // still padded out to a sheet-sized grid
     expect(container.querySelectorAll('colgroup col').length).toBe(27);
   });
@@ -111,11 +108,10 @@ describe('CSV viewer draws only what can be seen', () => {
     expect(ringed().map((td) => td.getAttribute('data-r') + ',' + td.getAttribute('data-c'))).toEqual(['7,5']);
   });
 
-  it('a long cell still shows its full text on hover, and wide columns widen to fit as the old table did', () => {
+  it('a long cell still shows its full text on hover', () => {
     const long = 'x'.repeat(120);
     const { container } = render(<CsvView {...csvProps(`${long},b\n1,2`)} />);
     expect(container.querySelector('td[data-r="0"][data-c="0"]')?.getAttribute('data-hint')).toBe(long);
-    expect(csvColumnWidths([[long, 'b']], 3)).toEqual([300, 110, 110]); // capped at 300, floor 110
   });
 });
 

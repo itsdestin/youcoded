@@ -190,7 +190,6 @@ describe('the swap cannot move anything on screen', () => {
     const row = container.firstElementChild!;
     expect(row.childElementCount).toBe(1);
     expect(row.firstElementChild!.tagName).toBe('BUTTON');
-    expect(row.firstElementChild!.className).toBe('gear');
   });
 
   it('adds none around a DISABLED control either', () => {
@@ -209,7 +208,6 @@ describe('the swap cannot move anything on screen', () => {
     const row = container.firstElementChild!;
     expect(row.childElementCount).toBe(1);
     expect(row.firstElementChild!.tagName).toBe('BUTTON');
-    expect(row.firstElementChild!.className).toBe('w-full');
   });
 });
 

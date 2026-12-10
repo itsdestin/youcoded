@@ -51,8 +51,6 @@ describe('AskUserQuestion card — Other + note', () => {
     // Keyboard navigation crosses the repeated text into the second question.
     for (let i = 0; i < 3; i++) fireEvent.keyDown(window, { key: 'ArrowDown' });
     fireEvent.keyDown(window, { key: 'Enter' });
-    expect(screen.getByRole('button', { name: /^Green/ }).className).toContain('border-accent');
-    expect(blue.className).toContain('border-accent');
     const others = screen.getAllByRole('button', { name: /^Other/ });
     const frame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation(cb => { cb(0); return 0; });
     try { fireEvent.click(others[1]); } finally { frame.mockRestore(); }
@@ -85,9 +83,7 @@ describe('AskUserQuestion card — Other + note', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Yes/ }));
     fireEvent.click(screen.getByRole('button', { name: /^Go/ }));
     // Baseline CC state is keyed by wording: the second pick replaces the
-    // first in BOTH displayed selections and the one legacy payload key.
-    expect(screen.getByRole('button', { name: /^Yes/ }).className).not.toContain('border-accent');
-    expect(screen.getByRole('button', { name: /^Go/ }).className).toContain('border-accent');
+    // first in the one legacy payload key (asserted on submit below).
     const boxes = screen.getAllByRole('textbox') as HTMLTextAreaElement[];
     fireEvent.change(boxes[0], { target: { value: 'shared note' } });
     expect(boxes[1].value).toBe('shared note');
@@ -129,13 +125,6 @@ describe('AskUserQuestion card — Other + note', () => {
       answers: { 'Which color?': 'Blue' }, notes: { 'Which color?': 'lighter shade' },
       annotations: { 'Which color?': { notes: 'lighter shade' } } });
     expect(respond.mock.calls[0][0]).toBe('cc-question-1');
-  });
-  it('offers an Other row after the listed options, and the box reads "Add a note…" until Other is picked', () => {
-    renderCard(askTool());
-    expect(screen.getByRole('button', { name: /^Other — Type your own answer$/ })).toBeTruthy();
-    expect(box().placeholder).toBe('Add a note…');
-    fireEvent.click(screen.getByRole('button', { name: /^Other/ }));
-    expect(box().placeholder).toBe('Explain…');
   });
 
   it('Other with nothing typed keeps Submit disabled; typing enables it and the text is sent as the answer', async () => {

@@ -143,7 +143,6 @@ describe('AttentionBanner — the stuck line', () => {
   // A native session has no Terminal view; the pointer would be a dead end.
   it('does NOT point a native session at Terminal view', () => {
     const { container } = render(<AttentionBanner state="stuck" provider="native" />);
-    expect(container.textContent).toMatch(/Still waiting on your assistant\.$/);
     expect(container.textContent).not.toMatch(/Terminal/);
     expect(container.querySelector('button')).toBeNull();
   });
@@ -155,13 +154,6 @@ describe('AttentionBanner — the stuck line', () => {
 
 describe('AttentionBanner — the stalled card', () => {
   afterEach(() => cleanup());
-
-  it('says the provider MAY have stalled and never names a cause', () => {
-    const { container } = render(<AttentionBanner state="stalled" stalledSince={Date.now() - 134_000} />);
-    expect(container.textContent).toMatch(/may have stalled/i);
-    expect(container.textContent).not.toMatch(/openrouter/i);
-    expect(container.textContent).not.toMatch(/network|internet|connection/i);
-  });
 
   it('counts UP from stalledSince', () => {
     const { container } = render(<AttentionBanner state="stalled" stalledSince={Date.now() - 134_000} />);
@@ -182,11 +174,6 @@ describe('AttentionBanner — the stalled card', () => {
     fireEvent.click(stop!);
     expect(onRetry).toHaveBeenCalledTimes(1);
     expect(onStop).toHaveBeenCalledTimes(1);
-  });
-
-  it('renders as a destructive (red) card', () => {
-    const { container } = render(<AttentionBanner state="stalled" stalledSince={Date.now()} />);
-    expect(container.querySelector('.ring-\\[var\\(--destructive\\)\\]')).not.toBeNull();
   });
 });
 

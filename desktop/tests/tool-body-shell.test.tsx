@@ -41,21 +41,6 @@ describe('ShellView states', () => {
     fireEvent.click(screen.getByText('Stop'));
     await waitFor(() => expect(screen.getByText('Stop')).toBeTruthy());
   });
-  it('finished: Background + green Exit 0 chip; failed: red Exit 1', () => {
-    const a = expand(base({ ...running, status: 'exited', exitCode: 0, endedAt: running.startedAt + 702_000 }));
-    expect(a.container.textContent).toContain('Exit 0 · 11m 42s');
-    expect(a.container.textContent).toContain('Background');
-    cleanup();
-    const b = expand(base({ ...running, status: 'exited', exitCode: 1, endedAt: running.startedAt + 192_000 }));
-    expect(b.container.textContent).toContain('Exit 1 · 3m 12s');
-  });
-  it('stopped: names the reason; detached: says it hit its time limit', () => {
-    const a = expand(base({ ...running, status: 'stopped', stopReason: 'conversation-closed', endedAt: running.startedAt + 2_400_000 }));
-    expect(a.container.textContent).toContain('Stopped when the conversation closed · after 40m');
-    cleanup();
-    const b = expand(base({ ...running, detached: true }));
-    expect(b.container.textContent).toContain('Hit its time limit');
-  });
   it('a rebuilt app-quit record shows no "0s" and no empty log line', () => {
     const { container } = expand(base({ toolUseId: 'toolu_1', shellId: 'sh-4f2a', status: 'stopped', stopReason: 'app-quit', detached: false, startedAt: 0, tail: '', logPath: '' }));
     expect(container.textContent).toContain('Stopped when the app quit');

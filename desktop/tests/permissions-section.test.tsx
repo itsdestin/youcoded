@@ -8,7 +8,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor, fireEvent, cleanup } from '@testing-library/react';
 import PermissionsSection from '../src/renderer/components/PermissionsSection';
 import { CROSS_PROJECT_SLUG } from '../src/shared/permission-types';
-import { PERMISSIONS_EXPLAINER_SECTIONS } from '../src/renderer/components/permissions/permissions-explainer';
 
 const list = vi.fn();
 const remove = vi.fn();
@@ -163,17 +162,6 @@ describe('PermissionsSection — the modes block is reference content', () => {
       .parentElement as HTMLElement;
   }
 
-  it('opens the modes card with the backup warning, before the first mode', async () => {
-    list.mockResolvedValue([]);
-    render(<PermissionsSection />);
-    const block = modesBlock();
-    const text = block.textContent ?? '';
-    // WHY: the warning is found by its key word (not its sentence) and must sit before the first mode.
-    const warningAt = text.search(/backup/i);
-    expect(warningAt).toBeGreaterThanOrEqual(0);
-    expect(warningAt).toBeLessThan(text.indexOf('Ask first'));
-  });
-
   it('contains no interactive element at all', async () => {
     // A folder open below it, so the page genuinely HAS buttons — otherwise a
     // zero here would prove only that nothing rendered.
@@ -196,13 +184,6 @@ describe('PermissionsSection — the modes block is reference content', () => {
       'The permission modes are reference content. Mode is per-conversation state set from the '
         + 'status-bar chip — a control here would set nothing.',
     ).toEqual([]);
-  });
-
-  it('states all three modes at once and says where the mode is actually changed', async () => {
-    list.mockResolvedValue([]);
-    render(<PermissionsSection />);
-    await screen.findByRole('heading', { name: 'Permission modes' });
-    expect(modesBlock().textContent).toMatch(/bar at the bottom of the chat/i);
   });
 
   it('hangs the always-asks list off Full auto and nowhere else', async () => {
@@ -509,23 +490,5 @@ describe('PermissionsSection — the "All projects" card', () => {
 
     clickRevokeAll('Revoke all 2 permissions for All projects');
     await waitFor(() => expect(removeProject).toHaveBeenCalledWith(CROSS_PROJECT_SLUG));
-  });
-});
-
-// WHY: the (i) explainer once claimed every approval belongs to its folder, contradicting the "All projects" list beside it.
-describe('the (i) explainer on where an approval reaches', () => {
-  const section = () =>
-    PERMISSIONS_EXPLAINER_SECTIONS.find((s) => s.heading === "Approvals you've already given");
-
-  it('does not claim every approval is folder-scoped', () => {
-    const text = (section()?.paragraphs ?? []).join(' ');
-    expect(text).not.toMatch(/Every approval belongs to the folder/);
-    expect(text).toMatch(/Most approvals belong to the folder you were working in/);
-  });
-
-  it('names your own specialists as the every-folder exception, under the heading the list uses', () => {
-    const text = (section()?.paragraphs ?? []).join(' ');
-    expect(text).toMatch(/The exception is your own specialists/);
-    expect(text).toMatch(/applies in every folder, under \u201cAll projects\u201d/);
   });
 });

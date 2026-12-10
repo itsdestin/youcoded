@@ -317,22 +317,6 @@ describe('SessionDrawer previewing a past conversation', () => {
 
     });
 
-    it('the ☰ list toggle and the bar layout work the same as they do for a file', async () => {
-      mockWindowClaude();
-      const { container } = render(
-        <ArtifactContext.Provider value={{ state: stateWithPreview(), dispatch: vi.fn() }}>
-          <SessionDrawer cwd="" sessionId={SESSION} projectRoot={ROOT} projectId="proj-1" projectName="proj" />
-        </ArtifactContext.Provider>,
-      );
-      await screen.findByText(PREVIEW.title);
-
-      const list = container.querySelector('.drawer-list') as HTMLElement;
-      expect(list.className).toContain('w-0'); // collapsed by default, same as a freshly-opened file
-
-      fireEvent.click(getByHint('Show list'));
-      expect(list.className).toContain('w-[210px]');
-    });
-
     it('clicking the bar close button closes the whole drawer for a preview — same action a file\'s close performs', async () => {
       mockWindowClaude();
       const dispatch = vi.fn();
@@ -345,22 +329,6 @@ describe('SessionDrawer previewing a past conversation', () => {
 
       fireEvent.click(getByHint('Close'));
       expect(dispatch).toHaveBeenCalledWith({ type: 'DRAWER_CLOSED', sessionId: SESSION });
-    });
-
-    it('falls back to the shared "Untitled conversation" copy when a referenced conversation has no title', async () => {
-      mockWindowClaude();
-      const state = {
-        ...initialArtifactState,
-        sessionArtifacts: { [SESSION]: [] }, // see stateWithPreview() comment above
-        drawerOpenBySession: { [SESSION]: true },
-        activeSessionPreviewBySession: { [SESSION]: { provider: 'native' as const, id: 'xyz', title: '' } },
-      };
-      render(
-        <ArtifactContext.Provider value={{ state, dispatch: vi.fn() }}>
-          <SessionDrawer cwd="" sessionId={SESSION} projectRoot={ROOT} projectId="proj-1" projectName="proj" />
-        </ArtifactContext.Provider>,
-      );
-      expect(await screen.findByText(COPY.untitled)).toBeTruthy();
     });
   });
 

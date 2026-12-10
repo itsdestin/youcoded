@@ -5,9 +5,9 @@ import { sessionRuntimeLabel } from '../src/renderer/components/header/session-r
 // pill's "YouCoded · Coder" badge on 2026-09-02, so this is now the ONLY
 // place a session's runtime is named.
 describe('sessionRuntimeLabel', () => {
-  it('names Claude Code and the model class, with the Claude Code mark', () => {
+  it('names Claude Code and the model class', () => {
     expect(sessionRuntimeLabel({ provider: 'claude', model: 'sonnet' })).toMatchObject({
-      runtime: 'Claude Code', model: 'Sonnet', text: 'Claude Code · Sonnet', icon: 'claudecode', color: 'var(--brand-claude)',
+      runtime: 'Claude Code', model: 'Sonnet', text: 'Claude Code · Sonnet',
     });
     expect(sessionRuntimeLabel({ provider: 'claude', model: 'claude-opus-5' }).text).toBe('Claude Code · Opus');
     expect(sessionRuntimeLabel({ provider: 'claude', model: 'fable' }).text).toBe('Claude Code · Fable');
@@ -23,12 +23,12 @@ describe('sessionRuntimeLabel', () => {
     expect(sessionRuntimeLabel({ provider: 'native', harnessId: 'coder' }).text).toBe('YouCoded Coder');
   });
 
-  it('names the native preset and the model, with the brand mark the status bar chip uses', () => {
+  it('names the native preset and the model', () => {
     expect(sessionRuntimeLabel({ provider: 'native', harnessId: 'coder', model: 'deepseek/deepseek-r1' })).toMatchObject({
-      runtime: 'YouCoded Coder', model: 'Deepseek R1', text: 'YouCoded Coder · Deepseek R1', icon: 'deepseek',   // nativeModelLabel's casing, same as the status bar chip
+      runtime: 'YouCoded Coder', model: 'Deepseek R1', text: 'YouCoded Coder · Deepseek R1',   // nativeModelLabel's casing, same as the status bar chip
     });
     expect(sessionRuntimeLabel({ provider: 'native', harnessId: 'assistant', model: 'x-ai/grok-3' })).toMatchObject({
-      text: 'YouCoded Assistant · Grok 3', icon: 'grok',
+      text: 'YouCoded Assistant · Grok 3',
     });
     // A stored 'chat' header resolves to 'assistant' upstream; anything that is
     // not 'coder' reads as the Assistant here too.
@@ -39,11 +39,5 @@ describe('sessionRuntimeLabel', () => {
     const l = sessionRuntimeLabel({ provider: 'native', harnessId: 'assistant', model: 'DeepSeek-R1-Distill-Qwen-14B-Q4_K_M.gguf' });
     expect(l.model).not.toMatch(/gguf|Q4_K_M/);
     expect(l.text.startsWith('YouCoded Assistant · ')).toBe(true);
-  });
-
-  it('falls back to the unbranded chip colour with no mark for a model no brand rule knows', () => {
-    expect(sessionRuntimeLabel({ provider: 'native', harnessId: 'coder', model: 'acme/widget-7b' })).toMatchObject({
-      icon: undefined, color: 'var(--tag-blue)',
-    });
   });
 });

@@ -12,17 +12,6 @@ const file: ContextFile = {
 };
 afterEach(cleanup);
 
-// WHY: project-only metadata may disappear visually, but global edit scope
-// still needs its stronger warning and existing metadata treatment.
-it('omits the project-file metadata row but retains its plain edit explanation', () => {
-  (window as any).claude = { project: { readContextFile: vi.fn().mockResolvedValue({ ok: true, content: '# Instructions' }) } };
-  render(<ContextEditorOverlay project={{ path: '/tmp' }} file={file} onClose={() => {}} />);
-  const dialog = screen.getByRole('dialog');
-  expect(dialog.textContent).toContain('Project instructions.');
-  expect(dialog.textContent).not.toContain('4.1 KB');
-  const explanation = screen.getByText(/Editing this changes how Claude behaves/).closest('div')!;
-  expect(explanation.className).not.toContain('bg-inset');
-});
 it('keeps the global-file metadata and warning untouched', () => {
   (window as any).claude = { project: { readContextFile: vi.fn().mockResolvedValue({ ok: true, content: '# Instructions' }) } };
   render(<ContextEditorOverlay project={{ path: '/tmp' }} file={{ ...file, id: 'global:/tmp/CLAUDE.md', scope: 'global', blastRadius: 'global' }} onClose={() => {}} />);

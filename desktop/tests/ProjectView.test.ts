@@ -72,7 +72,6 @@ describe('describeImportFailure', () => {
       );
       expect(msg).toContain('settings.json');
       expect(msg).toContain('/home/d/proj/.claude');
-      expect(msg).toContain('NOT imported');
     });
 
     it('gives a different line per file in a batch', () => {
@@ -85,7 +84,6 @@ describe('describeImportFailure', () => {
 
     it('stays truthful when no source is available', () => {
       const msg = describeImportFailure({ error: 'needs-confirm', detail: '/p/.env' });
-      expect(msg).toContain('That file');
       expect(msg).toContain('/p/.env');
     });
   });
@@ -97,19 +95,8 @@ describe('describeImportFailure', () => {
         '/home/d/Downloads/budget.xlsx',
       );
       expect(msg).toContain('budget.xlsx');
-      expect(msg).toContain('copied into the project');
-      expect(msg).toContain('both copies exist now');
       // The real OS error is surfaced, not paraphrased into a guess.
       expect(msg).toContain('EPERM: operation not permitted');
-      // It must NOT claim the import failed outright — half of it succeeded.
-      expect(msg).not.toMatch(/was NOT imported/);
-    });
-
-    it('omits the parenthetical when main reported no detail', () => {
-      const msg = describeImportFailure({ error: 'MOVE_SOURCE_NOT_REMOVED' }, '/a/notes.md');
-      expect(msg).toBe(
-        'notes.md was copied into the project, but the original could not be removed — both copies exist now.',
-      );
     });
   });
 

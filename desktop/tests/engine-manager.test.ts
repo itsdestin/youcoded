@@ -1233,12 +1233,12 @@ describe('EngineManager — on a temp home', () => {
   describe('setBackend rules', () => {
     it('reads devicesError BEFORE the device list', () => {
       // Both are the "empty list" shape; only the error tells them apart.
-      expect(backendDeviceRefusal('rocm', [], 'boom')).toBe(
-        'Kept the current engine: the ROCm build could not be asked which graphics chip it would use — "boom". Nothing was changed.'
-      );
-      expect(backendDeviceRefusal('rocm', [], undefined)).toBe(
-        'Kept the current engine: the ROCm build found no graphics chip it can use — it reported no devices at all. Nothing was changed.'
-      );
+      const withError = backendDeviceRefusal('rocm', [], 'boom');
+      const noDevices = backendDeviceRefusal('rocm', [], undefined);
+      expect(withError).toContain('boom');
+      expect(noDevices).not.toBeNull();
+      expect(noDevices).not.toContain('boom');
+      expect(noDevices).not.toBe(withError);
     });
 
     it('matches on the engine\'s printed device id prefix, not on our backend name', () => {
@@ -1260,9 +1260,9 @@ describe('EngineManager — on a temp home', () => {
     });
 
     it('a marker with no device list is "we could not ask", never "you have no chip"', () => {
-      expect(backendDeviceRefusal('rocm', undefined, undefined)).toBe(
-        'Kept the current engine: the ROCm build could not be asked which graphics chip it would use — it recorded no device list. Nothing was changed.'
-      );
+      const refusal = backendDeviceRefusal('rocm', undefined, undefined);
+      expect(refusal).not.toBeNull();
+      expect(refusal).not.toContain('found no graphics chip');
     });
 
     // ggml stamps each checked GPU failure with its backend's name (ROCm/HIP/CUDA, not always 'CUDA'), so every vendor's

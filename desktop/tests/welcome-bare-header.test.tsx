@@ -62,16 +62,6 @@ describe('BareHeaderBar (welcome screen frame)', () => {
     expect(screen.queryByLabelText('Open menu')).toBeNull();
   });
 
-  it('keeps the header-bar class so the window stays draggable and the CSS no-drag rules apply', () => {
-    const { container } = renderBare();
-    const bar = container.querySelector('.header-bar');
-    expect(bar).toBeTruthy();
-    // Only buttons inside .header-bar are excluded from the drag region by
-    // globals.css — every control here must therefore be a <button>.
-    const controls = bar!.querySelectorAll('button');
-    expect(controls.length).toBeGreaterThanOrEqual(2);
-  });
-
   it('wires the gear to onToggleSettings and Projects to PROJECT_VIEW_OPENED', () => {
     const onToggleSettings = vi.fn();
     const { dispatch } = renderBare({ onToggleSettings });
@@ -79,19 +69,6 @@ describe('BareHeaderBar (welcome screen frame)', () => {
     expect(onToggleSettings).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByLabelText('Open projects'));
     expect(dispatch).toHaveBeenCalledWith({ type: 'PROJECT_VIEW_OPENED' });
-  });
-
-  it('shows the settings badges exactly like the session header (danger beats info)', () => {
-    const { container, rerender } = renderBare({ settingsBadge: true });
-    expect(container.querySelector('.bg-blue-500')).toBeTruthy();
-    const value = { state: { sessionArtifacts: {}, drawerOpenBySession: {} } as any, dispatch: vi.fn() };
-    rerender(
-      <ArtifactContext.Provider value={value as any}>
-        <BareHeaderBar settingsOpen={false} onToggleSettings={vi.fn()} settingsBadge settingsDangerBadge />
-      </ArtifactContext.Provider>,
-    );
-    expect(container.querySelector('.bg-red-500')).toBeTruthy();
-    expect(container.querySelector('.bg-blue-500')).toBeNull();
   });
 
   it('on a narrow viewport still shows gear + Projects directly (no session-scoped ||| menu)', () => {

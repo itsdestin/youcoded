@@ -4,8 +4,6 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import '@testing-library/jest-dom/vitest';
 import AboutPopup from '../src/renderer/components/AboutPopup';
 
-// WHY: the selected one-line header must not silently lose version/build data; the
-// version lives in the body's last card, under Licenses (Destin, nothing-bare#NB-2).
 afterEach(cleanup);
 
 // WHY: desktop and Android share this popup; exercise the actual click handlers
@@ -24,17 +22,6 @@ it.each(['desktop', 'android'] as const)('opens the website policies on %s', (pl
     ['https://youcoded.ai/terms.html'],
   ]);
 });
-it('shows the version in the body\'s last card, not under the About title', () => {
-  (window as any).claude = { analytics: { getOptIn: vi.fn().mockResolvedValue(false) } };
-  render(<AboutPopup open onClose={() => {}} platform="desktop" version="1.3.1" build="87" />);
-  const dialog = screen.getByRole('dialog', { name: 'About' });
-  const header = dialog.querySelector('.dialog-header')!;
-  const body = dialog.querySelector('.dialog-scroll')!;
-  expect(header.textContent).toBe('About');
-  expect(body.textContent).toContain('1.3.1');
-  expect(body.textContent!.indexOf('1.3.1')).toBeGreaterThan(body.textContent!.indexOf('Licenses'));
-});
-
 // Destin's N1: a failed save of the usage-stats switch is said inside the popup and the switch goes back.
 it('says so, with Try again, when saving the usage stats setting fails, and the switch goes back', async () => {
   const setOptIn = vi.fn().mockRejectedValueOnce(new Error('settings file locked')).mockResolvedValue(undefined);

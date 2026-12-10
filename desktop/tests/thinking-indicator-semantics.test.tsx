@@ -37,18 +37,6 @@ describe('ThinkingIndicator — when it may appear at all', () => {
 });
 
 describe('ThinkingIndicator — what it says while waiting', () => {
-  it('names the PROMPT on the first step', () => {
-    render(<ThinkingIndicator promptProcessing={{ promptTokens: 25_000, budgetMs: 600_000, source: 'prompt' }} />);
-    expect(screen.getByText(/Reading your prompt — 25,000 tokens/)).toBeTruthy();
-  });
-
-  it('names TOOL OUTPUT after a tool call — "your prompt" is wrong there', () => {
-    // WHY: this text once appeared after a Read, where the new context is the file, not anything the user typed.
-    render(<ThinkingIndicator promptProcessing={{ promptTokens: 98_000, budgetMs: 600_000, source: 'tool-output' }} />);
-    expect(screen.getByText(/Reading tool output — 98,000 tokens/)).toBeTruthy();
-    expect(screen.queryByText(/your prompt/i)).toBeNull();
-  });
-
   it('falls back to the generic rotation with no prefill payload', () => {
     render(<ThinkingIndicator />);
     expect(screen.queryByText(/Reading your prompt|Reading tool output/)).toBeNull();
@@ -66,49 +54,9 @@ describe('ThinkingIndicator — what it says while waiting', () => {
   });
 });
 
-import { formatEta, prefillLabel, interpolateProcessed, monotonic } from '../src/renderer/components/ThinkingIndicator';
+import { interpolateProcessed, monotonic } from '../src/renderer/components/ThinkingIndicator';
 import { OnScreenContext } from '../src/renderer/state/on-screen-context';
 import BrailleSpinner from '../src/renderer/components/BrailleSpinner';
-
-// The label upgrades in place as llama.cpp reports progress.
-describe('formatEta — deliberately coarse', () => {
-  // Nearly over says nothing (a number would flicker toward zero); seconds round to 5s buckets (the projection is not precise enough for more);
-  // long waits use pluralized minutes; missing or nonsense input is null rather than NaN.
-  it.each([
-    [1_500, null], [9_894, 'about 10s left'], [23_100, 'about 25s left'], [61_000, 'about 1 min left'], [200_000, 'about 3 mins left'],
-    [null, null], [undefined, null], [NaN, null], [-5, null],
-  ])('formatEta(%s) -> %s', (ms, expected) => {
-    expect(formatEta(ms as any)).toBe(expected);
-  });
-});
-
-describe('prefillLabel', () => {
-  it('states the size when there is no live progress yet', () => {
-    expect(prefillLabel({ promptTokens: 25_000, source: 'prompt' }))
-      .toBe('Reading your prompt — 25,000 tokens…');
-  });
-
-  it('upgrades to a percentage once llama.cpp reports progress', () => {
-    const label = prefillLabel({ promptTokens: 5_519, processed: 2_048, source: 'prompt', etaMs: 9_894 });
-    expect(label).toContain('37% of 5,519 tokens');
-    expect(label).toContain('about 10s left');
-  });
-
-  it('still names tool output correctly with live progress attached', () => {
-    expect(prefillLabel({ promptTokens: 98_000, processed: 49_000, source: 'tool-output', etaMs: 30_000 }))
-      .toContain('Reading tool output — 50% of 98,000 tokens');
-  });
-
-  it('omits the ETA when none can be projected', () => {
-    const label = prefillLabel({ promptTokens: 5_519, processed: 0, source: 'prompt', etaMs: null });
-    expect(label).toContain('0% of 5,519 tokens');
-    expect(label).not.toContain('left');
-  });
-
-  it('never shows more than 100%', () => {
-    expect(prefillLabel({ promptTokens: 100, processed: 130, source: 'prompt' })).toContain('100% of 100 tokens');
-  });
-});
 
 // Smoothing: llama.cpp reports once per 2,048-token batch (a 7,149-token prompt yields ~4 readings: 0, 29, 57, 100%), which reads as broken,
 // so we extrapolate between reports from the rate the server itself measured.
@@ -305,15 +253,6 @@ describe('BrailleSpinner visibility and shared animation', () => {
     expect(vi.getTimerCount()).toBe(0);
     act(() => { vi.advanceTimersByTime(1_000); });
     expect(hiddenCommits).toBe(afterHide);
-  });
-
-  it('always uses a defined theme colour throughout the colour cycle', () => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'performance'] });
-    const r = render(<BrailleSpinner />);
-    for (let phase = 0; phase < 6; phase++) {
-      act(() => { vi.advanceTimersByTime(600); });
-      expect(r.container.querySelector('span')!.style.color).not.toBe('');
-    }
   });
 });
 

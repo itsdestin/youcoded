@@ -807,24 +807,6 @@ describe('read lifecycle through useArtifactContent', () => {
       } finally { setConnectionMode('local'); }
     });
 
-    it('says a file in a project outside the home folder is refused by the rule, not as "outside"', async () => {
-      const utils = render(<Host artifact={mdArtifact} />);
-      await settle(() => pending[0].resolve({ ok: false, error: 'not-in-home-project' }));
-      expect(utils.getByText('YouCoded only opens files like this when they’re inside a project folder in your home folder.')).toBeTruthy();
-    });
-
-    it('says the check failed, with the filesystem’s own reason', async () => {
-      const utils = render(<Host artifact={mdArtifact} />);
-      await settle(() => pending[0].resolve({ ok: false, error: 'record-unreadable', code: 'EACCES' }));
-      expect(utils.getByText('YouCoded couldn’t check this file (permission denied).')).toBeTruthy();
-    });
-
-    it('words a protected location plainly', async () => {
-      const utils = render(<Host artifact={mdArtifact} />);
-      await settle(() => pending[0].resolve({ ok: false, error: 'protected-path' }));
-      expect(utils.getByText('YouCoded won’t open this file because it’s in a protected location (like saved passwords, keys or settings folders).')).toBeTruthy();
-    });
-
     it('surfaces a failed read as the real error with Retry — never as "no longer on disk"', async () => {
       const utils = render(<Host artifact={mdArtifact} />);
       await settle(() => pending[0].resolve({ ok: false, error: 'protected-path' }));

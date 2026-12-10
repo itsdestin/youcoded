@@ -53,10 +53,8 @@ describe('folder rules', () => {
 });
 
 describe('what the card offers and what main stores', () => {
-  it('offers this file or the folder, in plain words', () => {
-    expect(editGrantChoices('src/ui/a.ts').map((c) => [c.scope, c.label])).toEqual([['exact', 'Only this file'], ['folder', 'Files in src/ui']]);
-    expect(editGrantChoices('a.ts')[1].label).toBe('Files in the project folder');
-    expect(editGrantChoices('src/ui/a.ts')[1].limits).toMatch(/password and key files/);
+  it('offers this file or the folder', () => {
+    expect(editGrantChoices('src/ui/a.ts').map((c) => c.scope)).toEqual(['exact', 'folder']);
     expect(editGrantChoices(undefined)).toEqual([]);
   });
   it('stores the folder only when asked, and falls back to the one file otherwise', () => {

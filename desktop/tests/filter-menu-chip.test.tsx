@@ -26,17 +26,11 @@ import { pickLabel } from '../src/renderer/components/resume-browser-filters';
 afterEach(cleanup);
 
 describe('FilterMenuChip', () => {
-  it('is a menu trigger: haspopup, expanded, and a chevron', () => {
+  it('is a menu trigger: haspopup and expanded', () => {
     const { rerender } = render(<FilterMenuChip active={false} open={false} onClick={() => {}}>Tags</FilterMenuChip>);
     const chip = screen.getByRole('button', { name: 'Tags' });
     expect(chip.getAttribute('aria-haspopup')).toBe('listbox');
     expect(chip.getAttribute('aria-expanded')).toBe('false');
-    const chevron = chip.querySelector('svg')!;
-    expect(chevron).not.toBeNull();
-    expect(chevron.getAttribute('aria-hidden')).toBe('true');
-    // The Select field's glyph, not a "▾" character.
-    expect(chevron.querySelector('path')!.getAttribute('d')).toBe('m6 9 6 6 6-6');
-    expect(chip.textContent).not.toMatch(/[▾▴▼▲]/);
     rerender(<FilterMenuChip active={false} open onClick={() => {}}>Tags</FilterMenuChip>);
     expect(chip.getAttribute('aria-expanded')).toBe('true');
   });

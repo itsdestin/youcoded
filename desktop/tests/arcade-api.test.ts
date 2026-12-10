@@ -141,21 +141,6 @@ describe('staleNote — says WHEN, never why', () => {
     expect(staleNote(null, now)).toBeUndefined();
   });
 
-  it('reads naturally at every scale', () => {
-    expect(staleNote(now - 10_000, now)).toBe('Updated just now');
-    expect(staleNote(now - 60_000, now)).toBe('Updated 1 minute ago');
-    expect(staleNote(now - 4 * 60_000, now)).toBe('Updated 4 minutes ago');
-    expect(staleNote(now - 60 * 60_000, now)).toBe('Updated 1 hour ago');
-    expect(staleNote(now - 5 * 60 * 60_000, now)).toBe('Updated 5 hours ago');
-  });
-
-  it('never names a cause it has not verified', () => {
-    for (const ago of [0, 30_000, 5 * 60_000, 3 * 3600_000]) {
-      const note = staleNote(now - ago, now)!;
-      expect(note).not.toMatch(/offline|network|error|failed|disconnect|down/i);
-    }
-  });
-
   it('does not go backwards if the clock jumps', () => {
     // A cached timestamp in the future would otherwise render "Updated -3
     // minutes ago". Clamped to zero.

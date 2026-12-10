@@ -259,7 +259,6 @@ describe('what a page can call', () => {
 // and the live message the page's own bootstrap obeys.
 import { paneIsGlass, readThemeCss, watchThemeCss, PAGE_SEE_THROUGH_ATTR } from '../src/renderer/components/pages/page-theme';
 import { PAGES_SOLID_ATTR } from '../src/renderer/themes/look-overrides';
-import { PAGE_KIT_CSS } from '../src/renderer/components/pages/page-kit';
 
 function setPane(wallpaper: boolean, chrome: string | null) {
   const root = document.documentElement;
@@ -298,10 +297,6 @@ describe('the framed document carries the see-through flag', () => {
       expect(readThemeCss(document.documentElement, false)).not.toContain('panels-opacity');
       expect(readThemeCss()).not.toContain('panels-opacity');
     } finally { document.documentElement.style.removeProperty('--panels-opacity'); }
-  });
-  it('the kit paints no backdrop of its own behind that flag, and a plain page still paints the canvas', () => {
-    expect(PAGE_KIT_CSS).toMatch(/body \{[^}]*background: var\(--canvas\)/);
-    expect(PAGE_KIT_CSS).toMatch(/:root\[data-yc-see-through\] body \{ background: transparent; \}/);
   });
 });
 

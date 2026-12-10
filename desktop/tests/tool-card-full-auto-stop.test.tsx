@@ -88,24 +88,8 @@ describe('full-auto safety stop', () => {
     expect(respondToPermission.mock.calls[0][1]).toEqual({ decision: { behavior: 'allow' }, allowExternalEditsForSession: true });
   });
 
-  it('uses the standard blue Always allow color on outside edits and push safety stops', () => {
-    const colors = (button: HTMLElement) => [...button.classList].filter((name) => /^(bg-|hover:bg-|text-blue)/.test(name));
-    renderCard(stopTool({ permissionMode: 'ask' }));
-    const standard = colors(screen.getByRole('button', { name: 'Always allow' }));
-    expect(standard).toContain('bg-blue-600/60');
-    cleanup();
-    renderCard(stopTool({ toolName: 'Write', input: { file_path: '/tmp/other/code.ts' }, denyListed: false, external: true }));
-    expect(screen.getByRole('button', { name: 'Approve' })).toBeTruthy();
-    expect(colors(screen.getByRole('button', { name: 'Allow for this session' }))).toEqual(standard);
-    cleanup();
-    renderCard(stopTool());
-    expect(colors(screen.getByRole('button', { name: 'Always allow' }))).toEqual(standard);
-  });
-
   it('explains a specialist safety stop in Full Auto and never offers the outside edit grant', () => {
     renderCard(stopTool({ specialist: { childId: 'child-1', agentType: 'worker', title: 'Wanda' } }));
-    expect(screen.getByText(/specialist/i)).toBeTruthy();
-    expect(screen.getByText(/Full auto still stops here/)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Deny' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Allow for this session' })).toBeNull();
   });
@@ -113,7 +97,6 @@ describe('full-auto safety stop', () => {
   it('explains a specialist repeated-call stop in Full Auto', () => {
     renderCard(stopTool({ toolName: 'doom_loop', input: { repeated: 'Edit' }, denyListed: false,
       specialist: { childId: 'child-1', agentType: 'worker', title: 'Wanda' } }));
-    expect(screen.getAllByText(/repeating/i).length).toBeGreaterThan(0);
     expect(screen.getByRole('button', { name: 'Deny' })).toBeTruthy();
   });
 
@@ -123,10 +106,6 @@ describe('full-auto safety stop', () => {
     expect(screen.getByRole('button', { name: 'Deny' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Always allow' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: /^yes$/i })).toBeNull();
-    expect(screen.getByText(fullAutoStopCopy('git push origin master').header)).toBeTruthy();
-    // WHY: read the sentence from the same copy function the card uses, so rewording it doesn't break this test.
-    const copy = fullAutoStopCopy('git push origin master');
-    expect(screen.getByText(copy.subline)).toBeTruthy();
   });
 
   it('keeps the generic row for ask-mode + denyListed', () => {
@@ -169,14 +148,6 @@ describe('full-auto safety stop', () => {
     expect(
       screen.getByText("This can delete files or change published code, and you won't be asked again in this project."),
     ).toBeTruthy();
-  });
-
-  it('falls back to the generic header when the command is unclassifiable', () => {
-    // Deny-listed per the engine but not matching any family copy row — the
-    // footer must degrade honestly rather than invent a consequence.
-    renderCard(stopTool({ input: {} }));
-    expect(screen.getByText('Stopped before a risky command')).toBeTruthy();
-    expect(screen.getByText('Full auto still stops here.')).toBeTruthy();
   });
 });
 

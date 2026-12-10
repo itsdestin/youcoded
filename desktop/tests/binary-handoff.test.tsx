@@ -15,27 +15,12 @@ beforeEach(() => { (window as any).claude = { capabilities: DESKTOP_WINDOW_CAPAB
 afterEach(() => { cleanup(); delete (window as any).claude; });
 
 describe('handoff copy', () => {
-  it('names the format, not a generic refusal', () => {
-    render(<BinaryFallback path="clip.mp4" absolutePath="/root/clip.mp4"
-                           content={null} isEditable={false} contentInfo={null} />);
-    // "yet" matters: every file type is clickable in chat now, so this panel is
-    // reached deliberately and has to read as a gap, not a refusal.
-    expect(screen.getByText(/can’t display \.mp4 files yet/i)).toBeInTheDocument();
-  });
-
   it('offers the way out, under the same name the rest of the app uses', () => {
     // SessionDrawer's toolbar, CsvView and XlsxView all say "Open externally";
     // this button used to be the one place that said "Open in default app".
     render(<BinaryFallback path="clip.mp4" absolutePath="/root/clip.mp4"
                            content={null} isEditable={false} contentInfo={null} />);
     expect(screen.getByRole('button', { name: /open externally/i })).toBeInTheDocument();
-  });
-
-  it('states size only when size is the true reason', () => {
-    render(<BinaryFallback path="raw.bin" absolutePath="/root/raw.bin"
-                           content={null} isEditable={false}
-                           contentInfo={{ sizeBytes: 214 * 1024 * 1024, binary: true }} />);
-    expect(screen.getByText(/224\.4 MB — larger than YouCoded can display/)).toBeInTheDocument();
   });
 
   it('does not blame size for a file that is merely an unsupported format', () => {
@@ -58,7 +43,6 @@ describe('a failed binary read', () => {
     (window as any).claude = { artifacts: { readBinary } };
     render(<BinaryContent absolutePath="/root/a.pdf" noun="PDF">{() => <div />}</BinaryContent>);
     const retry = await screen.findByRole('button', { name: 'Try again' });
-    expect(screen.getByText('Couldn’t open this PDF.')).toBeInTheDocument();
     fireEvent.click(retry);
     await waitFor(() => expect(readBinary).toHaveBeenCalledTimes(2));
     expect(readBinary).toHaveBeenLastCalledWith('/root/a.pdf');

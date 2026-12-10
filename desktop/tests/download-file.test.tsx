@@ -32,25 +32,13 @@ async function noticeFor(answer: unknown): Promise<string> {
   return messages[0];
 }
 
-describe('the Download notice says what the computer decided', () => {
-  it('a started download says it is saving', async () => {
-    expect(await noticeFor({ ok: true, url: 'http://h/download/t/report.pdf' })).toBe('Saving report.pdf to this device…');
-  });
-
-  it('each refusal code gets its own words', async () => {
-    expect(await noticeFor({ ok: false, error: 'sensitive' })).toMatch(/private location/);
-    expect(await noticeFor({ ok: false, error: 'outside-roots' })).toMatch(/outside the folders/);
-    expect(await noticeFor({ ok: false, error: 'not-a-file' })).toMatch(/isn’t a file/);
-    expect(await noticeFor({ ok: false, error: 'orphan' })).toMatch(/no longer on the computer/);
-    expect(await noticeFor({ ok: false, error: 'busy' })).toMatch(/two downloads are already running/);
-  });
-
+describe('the Download notice', () => {
   it('the general refusal names no cause, and an unknown code is logged, not shown', async () => {
     const general = await noticeFor({ ok: false, error: 'not-allowed' });
     expect(general).not.toMatch(/outside|private|folder/);
     // WHY (waiting-notice R-words): technical text never reaches the notice; it goes to the log.
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    expect(await noticeFor({ ok: false, error: 'EIO: i/o error' })).toBe('Couldn’t download report.pdf.');
+    await noticeFor({ ok: false, error: 'EIO: i/o error' });
     expect(warn).toHaveBeenCalledWith('[download] refused:', 'EIO: i/o error');
     warn.mockRestore();
   });

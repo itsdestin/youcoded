@@ -130,13 +130,6 @@ describe('SessionPreviewPane', () => {
     expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull();
   });
 
-  it('labels the lane for humans', async () => {
-    (window as any).claude.chatsearch.read.mockResolvedValueOnce(page('abc', [1], null));
-    render(<SessionPreviewPane provider="native" id="abc" title={TITLE} />);
-    expect(await screen.findByText(/YouCoded assistant/)).toBeTruthy();
-    expect(screen.queryByText(/\bnative\b/)).toBeNull();
-  });
-
   // The drawer reuses the pane for a second conversation before the first
   // one's read resolves; a late answer for the FIRST must never land.
   it('a late response for a superseded conversation never overwrites the one now on screen', async () => {

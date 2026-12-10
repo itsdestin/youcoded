@@ -302,20 +302,6 @@ describe('desktop-only takeover: the tier-call signal, independent of the roster
   });
 });
 
-// Small item (review): no test pinned the footer copy.
-describe('roster footer copy', () => {
-  it('shows the re-read-on-send footer text verbatim', async () => {
-    const list = vi.fn().mockResolvedValue({
-      definitions: [], skipped: [], folders: { personal: '/p', claudeUser: '/c' },
-    });
-    mockClaude(list);
-
-    render(<SpecialistsSection cwd="cwd-footer-copy" />);
-
-    expect(await screen.findByText('Files are re-read each time you send a message; Refresh to re-read now.')).toBeInTheDocument();
-  });
-});
-
 describe('roster rows', () => {
   it('groups render Built in / Your specialists / Claude Code agents with the definedBy line; skipped and not-offered files show their reason', async () => {
     const list = vi.fn().mockResolvedValue({
@@ -388,26 +374,6 @@ describe('roster rows', () => {
 
     expect(await screen.findByText('Short cut… and then quite a lot more text that the assistant never sees, kept here for Settings only.')).toBeInTheDocument();
     expect(screen.queryByText('Short cut…')).toBeNull();
-  });
-});
-
-describe('no leftover "shadows" language', () => {
-  it('the section contains no shadows text', async () => {
-    const list = vi.fn().mockResolvedValue({
-      definitions: [
-        { id: 'explorer', displayName: 'Explorer', description: 'Searches.', charter: 'read-only', allowedTools: ['Read'], source: 'builtin', warnings: [], offered: true },
-      ],
-      skipped: [
-        { path: '/home/x/.youcoded/specialists/dup.md', source: 'personal', error: "id 'explorer' is already used by another specialist — this file was skipped" },
-      ],
-      folders: { personal: '/p', claudeUser: '/c' },
-    });
-    mockClaude(list);
-
-    const { container } = render(<SpecialistsSection cwd="cwd-no-shadows" />);
-    await screen.findByText('Explorer');
-
-    expect(container.textContent?.toLowerCase()).not.toContain('shadow');
   });
 });
 

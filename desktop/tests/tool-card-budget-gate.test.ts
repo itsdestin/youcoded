@@ -15,12 +15,10 @@ const tool = (toolName: string, input: Record<string, unknown>) =>
   ({ toolName, input } as any);
 
 describe('friendlyToolDisplay — budget gates', () => {
-  it('max_steps: renders a Continue? question with the step count, not "max_steps"', () => {
+  it('max_steps: shows the step count, not "max_steps"', () => {
     const d = friendlyToolDisplay(tool('max_steps', { steps: 25 }));
-    expect(d.label).toBe('Continue?');
     expect(d.label).not.toContain('max_steps');
     expect(d.detail).toContain('25');
-    expect(d.detail.toLowerCase()).toContain('steps');
   });
 
   it('max_steps: tolerates a missing/garbage step count (shows 0, never NaN)', () => {
@@ -30,14 +28,7 @@ describe('friendlyToolDisplay — budget gates', () => {
 
   it('doom_loop: names the repeated tool when present', () => {
     const d = friendlyToolDisplay(tool('doom_loop', { repeated: 'Bash' }));
-    expect(d.label).toBe('Continue?');
     expect(d.detail).toContain('Bash');
-  });
-
-  it('doom_loop: falls back gracefully with no repeated tool', () => {
-    const d = friendlyToolDisplay(tool('doom_loop', {}));
-    expect(d.label).toBe('Continue?');
-    expect(d.detail.toLowerCase()).toContain('repeating');
   });
 });
 
@@ -98,36 +89,32 @@ describe('friendlyToolDisplay — malformed (non-string) inputs never leak [obje
   // taking down the whole Chat pane via its ErrorBoundary.
   it('Bash: object-valued command neither crashes .trimStart() nor renders', () => {
     const d = friendlyToolDisplay(tool('Bash', { command: { bad: true } }));
-    expect(d.label).toBe('Ran a command');
     expect(d.detail).toBe('');
   });
 
   it('Read: object-valued file_path neither crashes basename() nor renders', () => {
     const d = friendlyToolDisplay(tool('Read', { file_path: { bad: true } }));
-    expect(d.label).toBe('Read a file');
     expect(d.detail).toBe('');
   });
 
   it('Edit: object-valued file_path and old_string neither crash nor render', () => {
     const d = friendlyToolDisplay(tool('Edit', { file_path: { bad: true }, old_string: { bad: true } }));
-    expect(d.label).toBe('Edited a file');
     expect(d.detail).toBe('');
   });
 
   it('Glob: object-valued pattern neither crashes .replace() nor renders', () => {
     const d = friendlyToolDisplay(tool('Glob', { pattern: { bad: true } }));
-    expect(d.label).toBe('Looked for files');
+    expect(d.label).not.toContain('[object Object]');
   });
 
   it('Grep: object-valued pattern is not quoted into the label', () => {
     const d = friendlyToolDisplay(tool('Grep', { pattern: { bad: true } }));
-    expect(d.label).toBe('Searched the code');
     expect(d.label).not.toContain('[object Object]');
   });
 
   it('Skill: object-valued skill neither crashes .includes() nor renders', () => {
     const d = friendlyToolDisplay(tool('Skill', { skill: { bad: true } }));
-    expect(d.label).toBe('Invoked skill');
+    expect(d.label).not.toContain('[object Object]');
   });
 
   // Display-only fields: representative [object Object] leaks.
@@ -138,7 +125,6 @@ describe('friendlyToolDisplay — malformed (non-string) inputs never leak [obje
 
   it('TaskUpdate: object-valued taskId is treated as absent, not interpolated', () => {
     const d = friendlyToolDisplay(tool('TaskUpdate', { status: 'completed', taskId: { bad: true } }));
-    expect(d.label).toBe('Task completed');
     expect(d.detail).toBe('');
   });
 

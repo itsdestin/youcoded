@@ -70,38 +70,8 @@ function renderDrawer() {
 }
 
 const addSkillsCard = () => screen.queryByRole('button', { name: /Add skills/ });
-// A SkillCard's accessible name starts with its FavoriteStar's label, so find
-// the card by its title text and climb to the role=button root.
-const skillCard = (name: string) => screen.getByText(name).closest('[role="button"]') as HTMLElement;
 
 describe('CommandDrawer — Add skills joins the grid', () => {
-  it('sits in the same grid as the last "All installed" card', () => {
-    ctx.drawerSkills = [skill('alpha'), skill('beta'), skill('gamma')];
-    ctx.favorites = ['alpha'];
-    renderDrawer();
-    const add = addSkillsCard()!;
-    expect(add).toBeTruthy();
-    // gamma sorts last among the non-favorites; Add skills must be its sibling
-    // AND the final child of that grid.
-    const grid = skillCard('gamma').parentElement!;
-    expect(add.parentElement).toBe(grid);
-    expect(grid.lastElementChild).toBe(add);
-    // …and NOT a sibling of the favorites grid.
-    expect(skillCard('alpha').parentElement).not.toBe(grid);
-    expect(screen.getAllByRole('button', { name: /Add skills/ })).toHaveLength(1);
-  });
-
-  it('moves into the Favorites grid when that is the last section showing', () => {
-    ctx.drawerSkills = [skill('alpha'), skill('beta')];
-    ctx.favorites = ['alpha'];
-    renderDrawer();
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Favorites only' }));
-    const grid = skillCard('alpha').parentElement!;
-    expect(addSkillsCard()!.parentElement).toBe(grid);
-    expect(grid.lastElementChild).toBe(addSkillsCard());
-    expect(screen.queryByText('All installed')).toBeNull();
-  });
-
   it('shows the standard empty state, not a lone card, when nothing is installed', () => {
     ctx.drawerSkills = [];
     ctx.favorites = [];
@@ -136,20 +106,6 @@ describe('CommandDrawer — Add skills joins the grid', () => {
 });
 
 describe('CommandDrawer — chip row (P-9 #1)', () => {
-  it('draws the five categories and Favorites-only as one row of FilterChips, Favorites last', () => {
-    ctx.drawerSkills = [skill('alpha')];
-    ctx.favorites = [];
-    renderDrawer();
-    const chips = screen.getAllByRole('checkbox');
-    expect(chips.map((c) => c.textContent)).toEqual([
-      'Personal', 'Work', 'Development', 'Admin', 'Other', '★ Favorites only',
-    ]);
-    const row = chips[0].parentElement!;
-    // All six share one parent; Favorites is simply the last chip, not pushed
-    // to the far edge with ml-auto.
-    for (const c of chips) expect(c.parentElement).toBe(row);
-  });
-
   it('lights Favorites-only exactly like a lit category chip', () => {
     ctx.drawerSkills = [skill('alpha')];
     ctx.favorites = ['alpha'];

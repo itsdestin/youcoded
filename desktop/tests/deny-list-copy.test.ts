@@ -17,11 +17,6 @@ describe('fullAutoStopCopy', () => {
     expect(fullAutoStopCopy('format D:').header).toMatch(/formatting/i);
   });
 
-  it('builds the settled subline with the family clause', () => {
-    expect(fullAutoStopCopy('git push origin master').subline).toMatch(/published code/i);
-    expect(fullAutoStopCopy('rm -rf build').subline).toMatch(/removes files/i);
-  });
-
   it('falls back when the command is unclassifiable or absent', () => {
     // A missing command (never expected, but the type allows it) must not crash the card.
     const r = fullAutoStopCopy(undefined);

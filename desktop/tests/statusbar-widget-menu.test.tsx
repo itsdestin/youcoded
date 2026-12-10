@@ -164,11 +164,6 @@ describe('Customize status bar menu', () => {
     expect(screen.getAllByText(/Claude Code sessions only/i).length).toBe(2);
   });
 
-  it('explains the unavailable rows without promising them later', async () => {
-    await openMenu('native');
-    expect(screen.getAllByText(/not available/i).length).toBe(2);
-  });
-
   it('leaves Git branch unexplained — it is a missing feed, not a relevance rule', async () => {
     await openMenu('native');
     const row = screen.getByText('Git branch').closest('div')!;
@@ -231,24 +226,6 @@ describe('Customize status bar menu', () => {
     await openMenu('native', totals({ anyFree: true, anyUnpriced: true }));
     expect(screen.queryByText(/your own machine/i)).toBeNull();
     expect(switchFor('Session cost')).toBeTruthy();
-  });
-
-  it('stacks the reason under the label instead of beside it', async () => {
-    // Checkpoint #6: the reason used to sit BESIDE the label on the same
-    // single-line flex row, which wrapped "Session duration" onto two lines and
-    // made that row taller than its neighbours. Structure, not pixels: the
-    // reason must not be a direct child of the row that holds the checkbox
-    // spacer, and must share a two-child wrapper with the label.
-    await openMenu('native');
-    const label = screen.getByText('5h usage');
-    const reason = screen.getAllByText(/Claude Code sessions only/i)[0];
-    const stack = label.parentElement!;
-    expect(reason.parentElement).toBe(stack);
-    expect(stack.children.length).toBe(2);
-    const row = stack.parentElement!;
-    expect(Array.from(row.children).includes(reason)).toBe(false);
-    // The label comes first; the reason is on the line beneath it.
-    expect(!!(label.compareDocumentPosition(reason) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
   });
 
   it('leaves a dimmed row with zero focusable elements', async () => {

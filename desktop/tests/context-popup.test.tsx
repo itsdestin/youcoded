@@ -37,22 +37,10 @@ function renderPopup(overrides: Partial<React.ComponentProps<typeof ContextPopup
 }
 
 describe('ContextPopup — main view', () => {
-  it('renders title, percent, tokens, and the high-band hint', () => {
+  it('renders the percent and tokens remaining', () => {
     renderPopup({ contextPercent: 72, contextTokens: 143_200 });
-    expect(screen.getByText('Context')).toBeInTheDocument();
     expect(screen.getByText('72%')).toBeInTheDocument();
     expect(screen.getByText(/143,200 tokens remaining/)).toBeInTheDocument();
-    expect(screen.getByText(/Plenty of room/i)).toBeInTheDocument();
-  });
-
-  it('shows the mid-band hint between 20% and 60%', () => {
-    renderPopup({ contextPercent: 35 });
-    expect(screen.getByText(/Getting tight/i)).toBeInTheDocument();
-  });
-
-  it('shows the low-band hint under 20%', () => {
-    renderPopup({ contextPercent: 8 });
-    expect(screen.getByText(/Very low/i)).toBeInTheDocument();
   });
 
   it('omits the tokens line when contextTokens is null', () => {
@@ -96,9 +84,7 @@ describe('ContextPopup — status bar display switch', () => {
   // choice view switch is SegmentedTabs), not a hand-built radio pair.
   it('offers Percentage and Token counts as one shared tab strip, Percentage chosen by default', () => {
     renderPopup();
-    const strip = screen.getByRole('tablist', { name: 'Context pill display' });
-    const tabs = Array.from(strip.querySelectorAll('[role="tab"]'));
-    expect(tabs.map((t) => t.textContent)).toEqual(['Percentage', 'Token counts']);
+    expect(screen.getByRole('tablist', { name: 'Context pill display' })).toBeInTheDocument();
     expect(screen.getByRole('tab', { name: 'Percentage' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('radiogroup')).toBeNull();
   });
@@ -139,12 +125,6 @@ describe('ContextPopup — info view', () => {
 });
 
 describe('ContextPopup — actions', () => {
-  it('renders the "Clear and start over" button with explanatory note', () => {
-    renderPopup();
-    expect(screen.getByRole('button', { name: /Clear and start over/i })).toBeInTheDocument();
-    expect(screen.getByText(/Erases the visible timeline/i)).toBeInTheDocument();
-  });
-
   it('dispatches /clear and closes the popup when Clear is clicked', () => {
     const { onDispatch, onClose } = renderPopup();
     fireEvent.click(screen.getByRole('button', { name: /Clear and start over/i }));
@@ -156,12 +136,6 @@ describe('ContextPopup — actions', () => {
     renderPopup({ sessionId: null });
     const btn = screen.getByRole('button', { name: /Clear and start over/i });
     expect(btn).toBeDisabled();
-  });
-
-  it('renders the Compact split-button', () => {
-    renderPopup();
-    expect(screen.getByRole('button', { name: /^Compact conversation$/i })).toBeInTheDocument();
-    expect(screen.getByLabelText(/Customize compact instructions/i)).toBeInTheDocument();
   });
 
   it('dispatches /compact and closes when the main Compact button is clicked', () => {

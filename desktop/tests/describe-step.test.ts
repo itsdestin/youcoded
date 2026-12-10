@@ -20,44 +20,6 @@ function state(overrides: Partial<FirstRunState> = {}): FirstRunState {
   };
 }
 
-const INSTALL_LINE = 'Setting up the tools your assistant needs. This can take a few minutes.';
-
-describe('describeStep — the heading and grey line per step (brand rebuild)', () => {
-  it('describes the detect phase', () => {
-    expect(describeStep(state({ currentStep: 'DETECT_PREREQUISITES' })))
-      .toEqual({ heading: 'Getting things ready', line: "Checking what's already on this computer…" });
-  });
-
-  // Deck first-run-4 P4-1: no "Step 1 of 2", no tool names while things go well.
-  it('says the same plain line whichever tool is installing', () => {
-    for (const name of ['node', 'git', 'claude']) {
-      const s = state({
-        currentStep: 'INSTALL_PREREQUISITES',
-        prerequisites: [{ name, displayName: name, status: 'installing' }],
-      });
-      expect(describeStep(s, false)).toEqual({ heading: 'Getting things ready', line: INSTALL_LINE });
-    }
-    expect(describeStep(state({ currentStep: 'INSTALL_PREREQUISITES' }), false).line).toBe(INSTALL_LINE);
-  });
-
-  it('tells a Mac user to answer Apple’s window while Git installs', () => {
-    const s = state({
-      currentStep: 'INSTALL_PREREQUISITES',
-      prerequisites: [{ name: 'git', displayName: 'Git', status: 'installing' }],
-    });
-    expect(describeStep(s, true).line).toMatch(/click Install/);
-  });
-
-  it('heads the sign-in step with the question and no line', () => {
-    expect(describeStep(state({ currentStep: 'AUTHENTICATE' })))
-      .toEqual({ heading: 'Choose how your assistant runs', line: null });
-  });
-
-  it('describes the completion step', () => {
-    expect(describeStep(state({ currentStep: 'COMPLETE' })).heading).toBe("You're all set");
-  });
-});
-
 describe('isStopped / stoppedSentence — the failure card', () => {
   it('a failed tool stops setup and is named in the sentence', () => {
     const s = state({

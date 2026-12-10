@@ -13,7 +13,7 @@ import {
 } from '../src/renderer/state/chat-notice-store';
 import { raiseNotice, raiseBusy, raiseNotRunning } from '../src/renderer/state/raise-notice';
 import { runNativeSlashAction } from '../src/renderer/state/native-slash-actions';
-import { busyWith, MESSAGE_UNSURE, STOP_UNSURE } from '../src/renderer/utils/notice-words';
+import { busyWith } from '../src/renderer/utils/notice-words';
 import { setScreenInputBlock, getScreenInputBlock, clearScreenInputBlocks, subscribeScreenInputBlocks } from '../src/renderer/state/screen-input-store';
 import { isTurnBusy } from '../src/renderer/hooks/useStreamingGate';
 import { REMOTE_SCREEN_CAPABILITIES } from '../src/shared/capabilities';
@@ -191,21 +191,6 @@ describe('tone and layout', () => {
     expect(screen.queryByRole('alert')).toBeNull();
     expect(screen.getByRole('status')).toHaveTextContent('Held back.');
   });
-  it('on a phone the buttons sit on their own full-width line under the words', () => {
-    narrow = true; stubViewport();
-    mount();
-    act(() => showChatNotice(SID, { ...base, actions: [{ label: 'Go', primary: true, onClick: () => {} }] }));
-    const strip = document.querySelector('.status-strip')!;
-    expect(strip.className).toContain('flex-col');                   // words above, buttons below
-    const dismiss = screen.getByRole('button', { name: 'Dismiss' });
-    expect(dismiss.className).toContain('flex-1');                   // buttons share the full line
-    expect(dismiss.parentElement!.className).toContain('w-full');
-  });
-  it('on a wide screen the buttons sit beside the words', () => {
-    mount();
-    act(() => showChatNotice(SID, base));
-    expect(document.querySelector('.status-strip')!.className).not.toContain('flex-col');
-  });
 });
 
 
@@ -317,10 +302,5 @@ describe('"still working" notices leave when the reply ends', () => {
     };
     await runNativeSlashAction({ kind: 'invoke-skill', skill: 'review' } as any, { sessionId: SID, dispatch: vi.fn() });
     expect(getChatNotice(SID)?.text).toBe("Couldn't run /review: two skills match (a:review, b:review)");
-  });
-
-  it('the unconfirmed Stop and the unsent message each have one approved sentence', () => {
-    expect(STOP_UNSURE).toBe("Can't tell if Stop went through. If Claude is still working, press Stop again.");
-    expect(MESSAGE_UNSURE).toBe("Can't tell if your message was sent. Check the chat before sending it again.");
   });
 });

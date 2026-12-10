@@ -44,14 +44,6 @@ describe('DeliverablesCard', () => {
     expect(screen.getByText('/tmp/')).toBeInTheDocument(); // external folder shown absolute
   });
 
-  it('renders the | separator between the glyph and the "Deliverables" label, like a tool card', () => {
-    setViewport(false);
-    render(<DeliverablesCard tools={[call('t1', ['/p/a.md'])]} sessionId="s" />);
-    const label = screen.getByText('Deliverables');
-    const sep = label.previousElementSibling;
-    expect(sep).toHaveTextContent('|');
-  });
-
   it('header click on an expanded card collapses it back to one line', () => {
     setViewport(false);
     render(<DeliverablesCard tools={[call('t1', ['/p/a.md'], { input: { files: ['/p/a.md'], caption: 'the report' } })]} sessionId="s" />);

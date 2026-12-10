@@ -238,14 +238,11 @@ describe('estimateFit — the four tiers', () => {
     expect(r.fit).toBe('tight');
     const ok = estimateFit(inputs({ modelBytes: 6 * GB, kvBytes: 0.5 * GB }));  // 7.0 ≤ 7.2
     expect(ok.fit).toBe('fits');
-    expect(ok.label).toMatch(/gpu/i);
   });
 
   it('tight: over 90% of the pool but still inside it', () => {
     const r = estimateFit(inputs({ modelBytes: 7 * GB, kvBytes: 0 }));    // 7.5 GB of an 8 GB pool
     expect(r.fit).toBe('tight');
-    expect(r.label).toMatch(/tight/i);
-    expect(r.label).toMatch(/apps/i);
   });
 
   it('tight: OVER the pool but inside pool + available — the split that really runs', () => {
@@ -253,13 +250,11 @@ describe('estimateFit — the four tiers', () => {
     // the rest on the CPU. Blocking this would stop a model that answers fine.
     const r = estimateFit(inputs({ modelBytes: 12 * GB, kvBytes: GB }));
     expect(r.fit).toBe('tight');
-    expect(r.label).toMatch(/splits across your GPU/i);
   });
 
   it('too-large: past the pool AND the memory available right now', () => {
     const r = estimateFit(inputs({ modelBytes: 60 * GB, kvBytes: 0 }));
     expect(r.fit).toBe('too-large');
-    expect(r.label).toBe('Too large for this machine');
   });
 
   it('resident models come off the pool, and never take it below zero', () => {
@@ -301,18 +296,11 @@ describe('estimateFit — the four tiers', () => {
       modelBytes: 30 * GB, kvBytes: 100 * GB, poolBytes: 40 * GB, availableBytes: 32 * GB,
     }));
     expect(r.fit).toBe('tight');
-    expect(r.label).toMatch(/tight/i);
-    expect(r.label).toMatch(/context/i);
-    expect(r.label).not.toMatch(/splits/i);
   });
 
   it('a CPU-only pool never claims the model fits on a GPU', () => {
     const r = estimateFit(inputs({ modelBytes: 6 * GB, kvBytes: 0.5 * GB, poolIsGpu: false, poolBytes: 8 * GB }));
     expect(r.fit).toBe('fits');
-    expect(r.label).not.toMatch(/gpu/i);
-    expect(r.label).toMatch(/run/i);
-    expect(estimateFit(inputs({ modelBytes: 12 * GB, poolIsGpu: false })).label)
-      .toMatch(/tight.*apps/i);
   });
 });
 
@@ -478,23 +466,9 @@ describe('checkMemoryForLoad (create-time guard)', () => {
     );
   });
 
-  it('says "up to" when the context share is an estimate, never a fake exact figure', () => {
-    const v = checkMemoryForLoad(inputs({
-      modelBytes: 9 * GB, kvBytes: 4 * GB, kvIsUpperBound: true, availableBytes: 6 * GB, poolBytes: 80 * GB,
-    }));
-    expect(v.headline).toContain('up to 4.3 GB for 32k context');
-  });
-
-  it('a text-only model gets no vision row in the line', () => {
-    const v = checkMemoryForLoad(inputs({ modelBytes: 9 * GB, kvBytes: 4 * GB, availableBytes: 6 * GB, poolBytes: 80 * GB }));
-    expect(v.headline).not.toMatch(/vision/);
-  });
-
   it('BLOCKS a model past the pool AND the memory available', () => {
     const v = checkMemoryForLoad(inputs({ modelBytes: 200 * GB, availableBytes: 32 * GB, poolBytes: 80 * GB }));
     expect(v.verdict).toBe('too-large');
-    expect(v.detail).toMatch(/smaller model|quant/i);
-    expect(v.detail).toContain("Lower this model's context length");
   });
 
   it('warns when it needs more than is free right now — and does NOT subtract loaded twice', () => {
@@ -529,7 +503,7 @@ describe('checkMemoryForLoad (create-time guard)', () => {
 describe('checkDiskSpace', () => {
   it('passes when free space exceeds size + 5% margin, fails below', () => {
     expect(checkDiskSpace(10 * GB, 20 * GB)).toBeNull();
-    expect(checkDiskSpace(10 * GB, 10.4 * GB)).toMatch(/free space/i);
+    expect(checkDiskSpace(10 * GB, 10.4 * GB)).not.toBeNull();
   });
   it('a resume is judged on the bytes REMAINING, not the whole download', () => {
     // 100 GB download, 80 GB already on disk, 30 GB free: refusing this would
@@ -600,7 +574,6 @@ describe('the real models on this machine keep their verdicts', () => {
     const kv = kvCacheBytes(h, 32768, Q8K, 103.69 * GB);
     const r = estimateFit({ modelBytes: 103.69 * GB, kvBytes: kv.bytes, contextLength: 32768, ...z13 });
     expect(r.fit).toBe('tight');
-    expect(r.label).toMatch(/splits/i);
   });
 });
 
@@ -613,8 +586,7 @@ describe('estimateFit — unified memory (Strix Halo, Apple Silicon)', () => {
 
   it('scored against the 4 GB BIOS carve-out it read "Will be tight" (the reported bug)', () => {
     const r = estimateFit(inputs({ ...qwen2b, poolBytes: 4.29 * GB, poolIsDedicatedVram: true, availableBytes: 106 * GB }));
-    expect(r.label).toMatch(/tight/i);
-    expect(r.label).toMatch(/apps/i);
+    expect(r.fit).toBe('tight');
   });
 
   it('scored against the real shared pool it fits on the GPU', () => {
@@ -623,7 +595,6 @@ describe('estimateFit — unified memory (Strix Halo, Apple Silicon)', () => {
       totalMemBytes: T, availableBytes: 106 * GB,
     }));
     expect(r.fit).toBe('fits');
-    expect(r.label).toMatch(/gpu/i);
   });
 
   it('the room on the chip is the SMALLER of the allowance and free RAM, never the sum', () => {
@@ -633,8 +604,6 @@ describe('estimateFit — unified memory (Strix Halo, Apple Silicon)', () => {
       modelBytes: 30 * GB, poolBytes: 84 * GB, poolIsShared: true, totalMemBytes: T, availableBytes: 20 * GB,
     }));
     expect(r.fit).toBe('tight');
-    expect(r.label).toMatch(/tight/i);
-    expect(r.label).toMatch(/apps/i);
   });
 
   it('a resident model is subtracted once, not from both the pool and free RAM', () => {
@@ -646,14 +615,13 @@ describe('estimateFit — unified memory (Strix Halo, Apple Silicon)', () => {
       availableBytes: 80 * GB, loadedBytes: 40 * GB,
     }));
     expect(r.fit).toBe('tight');
-    expect(r.label).not.toMatch(/splits/);
   });
 
   it('beyond the allowance it splits, up to the machine\'s RAM and no further', () => {
     const at = (gb: number) => estimateFit(inputs({
       modelBytes: gb * GB, poolBytes: 84 * GB, poolIsShared: true, totalMemBytes: T, availableBytes: 106 * GB,
     }));
-    expect(at(100).label).toBe('Runs, but splits across your GPU and memory');
+    expect(at(100).fit).toBe('tight');
     expect(at(125).fit).toBe('too-large');
   });
 

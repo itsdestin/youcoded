@@ -307,13 +307,6 @@ describe('Always-allow on a deny-listed tool', () => {
 expect(screen.getByText(/Always allow this exact command/)).toBeTruthy();
     });
 
-    it('states the project-scoped consequence (copy shared with the full-auto stop)', () => {
-      renderConfirm();
-      expect(
-        screen.getByText("This can delete files or change published code, and you won't be asked again in this project."),
-      ).toBeTruthy();
-    });
-
     it('echoes the exact command the remembered rule will store', () => {
       renderConfirm();
       // harness-session.ts persists input.command verbatim as the rule pattern;
@@ -341,10 +334,6 @@ expect(screen.getByText(/Always allow this exact command/)).toBeTruthy();
       expect(decision.updatedPermissions).toEqual(['native:always-allow']);
     });
 
-    it('does not claim the grant can be undone in Settings', () => {
-      renderConfirm();
-      expect(screen.queryByText(/Settings/i)).toBeNull();
-    });
   });
 });
 

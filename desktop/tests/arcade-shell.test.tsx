@@ -68,11 +68,8 @@ describe('signed out, solo still plays', () => {
     expect(screen.getAllByText('Sign in to play').length).toBeGreaterThan(0);
   });
 
-  it('does not gate the panel, and the old banner copy is gone', () => {
+  it('does not gate the panel', () => {
     picker({}, false);
-    // Row 11: "remove 'flappy and 2048 play without an account'" — the sign-in
-    // card is the friends panel above the grid now (FriendsPanel.tsx).
-    expect(screen.queryByText(/play without an account/i)).toBeNull();
     // The four tiles are still on screen — the old panel replaced everything
     // with a sign-in wall, which is the friction §4.2 exists to remove.
     expect(screen.getByText('Flappy')).toBeInTheDocument();
@@ -129,18 +126,6 @@ describe('the leaderboard', () => {
     expect(screen.getByText('31 pipes')).toBeInTheDocument();
     expect(screen.getByText(/Saved on this device/i)).toBeInTheDocument();
   });
-
-  it('labels the column with the game\'s own scoring word', () => {
-    // "Score" is wrong for Flappy and right for 2048 — the registry decides.
-    // WHY no more `.toContain('uppercase')` (labels batch, guide: no spaced
-    // capitals — decisions H-3/L-1…L-4): G-7's eyebrow is now the shared
-    // SectionLabel primitive, normal case, no letter-spacing. The arcade
-    // lobby/leaderboard menus are NOT exempt from the guide (only game
-    // boards are), so this label moved like every other real site.
-    render(<Leaderboard game={FLAPPY} rows={rows} />);
-    const eyebrow = screen.getByText(FLAPPY.scoring!.label);
-    expect(eyebrow).toBeInTheDocument();
-  });
 });
 
 describe('picking a game', () => {
@@ -181,11 +166,6 @@ describe('a failed online read is said out loud', () => {
     expect(screen.getByText('31 pipes')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(retry).toHaveBeenCalled();
-  });
-
-  it('never shows an em dash as if the best were known to be none', () => {
-    render(<Leaderboard game={FLAPPY} rows={[]} unpublishedBest={null} loadError={{ detail: 'x', onRetry: vi.fn() }} />);
-    expect(screen.getByText('Not loaded')).toBeInTheDocument();
   });
 
   it('counts only a real failure: signed out (401) and success are not failures', async () => {

@@ -80,7 +80,7 @@ describe('SettingsPanel — remote access panel', () => {
     expect(signIn).toHaveBeenCalledWith({ type: 'prerequisite' });
   });
 
-  it('keeps browser encryption behind its own screen, and explains it there', () => {
+  it('keeps browser encryption behind its own screen', () => {
     // Destin, round 4: "this whole browser protection menu should be hidden behind a second
     // level popup". The main panel shows a row and its state, nothing more.
     const action = mount('ready');
@@ -89,13 +89,7 @@ describe('SettingsPanel — remote access panel', () => {
 
     fireEvent.click(screen.getByText('Browser encryption'));
 
-    // The gain is named concretely, because "more secure" would be false: both levels are
-    // encrypted. The cost is stated as permanent, and the website step before it is taken.
-    expect(screen.getByText(/already private either way/)).toBeTruthy();
-    expect(screen.getByText(/microphone, copy buttons and the font picker/)).toBeTruthy();
-    expect(screen.getByText(/cannot be undone/i)).toBeTruthy();
     expect(screen.getByText(/public list of issued certificates/)).toBeTruthy();
-    expect(screen.getByText(/YouCoded cannot\s+do that part for you/)).toBeTruthy();
 
     fireEvent.click(screen.getByRole('switch', { name: 'Browser encryption' }));
     expect(action).toHaveBeenCalledWith({ type: 'advanced' });

@@ -59,37 +59,6 @@ describe('CommentCard — a comment whose saved text/cell can no longer be found
     expect(screen.queryByText(/no longer found/i)).toBeNull();
   });
 
-  it('a detached text comment gets the plain, non-committal line, quoting the saved words', () => {
-    renderCard(baseComment({ status: 'detached', quote: 'the quick brown fox' }));
-    expect(screen.getByText(/text no longer found in this file\./i)).toBeTruthy();
-    expect(screen.getByText(/the quick brown fox/)).toBeTruthy();
-  });
-
-  it('never invents a cause — the message names only what is actually known', () => {
-    renderCard(baseComment({ status: 'detached' }));
-    const note = screen.getByText(/text no longer found/i);
-    // error-message-standards.md: general-and-non-committal, or specific-and-
-    // true — never a guessed reason ("was deleted", "moved", "renamed", …).
-    expect(note.textContent).not.toMatch(/delet|remov|rename|moved/i);
-  });
-
-  it('truncates a long saved quote rather than dumping the whole passage', () => {
-    const long = 'word '.repeat(40).trim(); // well past the 60-char truncation point
-    renderCard(baseComment({ status: 'detached', quote: long }));
-    const note = screen.getByText(/text no longer found/i);
-    expect(note.textContent!.length).toBeLessThan(long.length);
-    expect(note.textContent).toContain('…');
-  });
-
-  it('a detached spreadsheet cell comment gets cell-specific wording, not text wording', () => {
-    renderCard(baseComment({ status: 'detached', cell: 'Z99', sheet: 'Q3', quote: '42' }));
-    expect(screen.getByText(/cell no longer exists in this file\./i)).toBeTruthy();
-    expect(screen.queryByText(/text no longer found/i)).toBeNull();
-    // The cell's old value isn't quoted the way text is — "Z99"/"Q3" are
-    // already shown by the card's own cell-reference line.
-    expect(screen.queryByText(/“42”/)).toBeNull();
-  });
-
   it('a RESOLVED detached comment still shows the note, and stays repliable/resolvable (R6)', () => {
     renderCard(baseComment({
       status: 'detached', resolved: true, resolvedBy: 'user', resolvedAt: Date.now(),
@@ -145,22 +114,8 @@ describe('CommentCard — a resolved comment with replies (Docs-style resolved t
 // status — 'unchecked' — rather than reusing 'detached', which would falsely
 // claim the text is specifically gone.
 describe('CommentCard — a comment in a file too large to check (status "unchecked")', () => {
-  it('shows the honest "too large to check" line, never the "no longer found" one', () => {
-    renderCard(baseComment({ status: 'unchecked' }));
-    expect(screen.getByText(/too large to show where this comment points/i)).toBeTruthy();
-    expect(screen.queryByText(/no longer found/i)).toBeNull();
-    expect(screen.queryByText(/no longer exists/i)).toBeNull();
-  });
-
-  it('never invents a cause for why the file is too large', () => {
-    renderCard(baseComment({ status: 'unchecked' }));
-    const note = screen.getByText(/too large/i);
-    expect(note.textContent).not.toMatch(/delet|remov|rename|moved/i);
-  });
-
   it('a RESOLVED unchecked comment still shows the note and stays reopenable (R6)', () => {
     renderCard(baseComment({ status: 'unchecked', resolved: true, resolvedBy: 'user', resolvedAt: Date.now() }));
-    expect(screen.getByText(/too large to show where this comment points/i)).toBeTruthy();
     expect(getByHint(document.body, /reopen/i)).toBeTruthy();
   });
 

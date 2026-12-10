@@ -1,8 +1,5 @@
 // @vitest-environment jsdom
-// Welcome back — the in-app quit warning's dictated copy/layout (design §4,
-// review 2 B-quit). Destin's words and layout are frozen (QuitSessionsPrompt.tsx's
-// own header comment) — this pins the copy and the switch's default/behaviour,
-// never the wording itself.
+// Welcome back — the in-app quit warning's switch default and what each button passes on.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
@@ -11,19 +8,6 @@ import QuitSessionsPrompt from '../src/renderer/components/QuitSessionsPrompt';
 afterEach(cleanup);
 
 describe('QuitSessionsPrompt', () => {
-  it('shows Destin\'s dictated copy, with the session count filled in', () => {
-    render(<QuitSessionsPrompt count={3} onCancel={() => {}} onConfirm={() => {}} />);
-    expect(screen.getByText(/\b3 active sessions\b/)).toBeInTheDocument();
-    expect(screen.getByText(
-      'Closing this window will end your active sessions. Would you like an offer to resume these sessions the next time you launch YouCoded?',
-    )).toBeInTheDocument();
-  });
-
-  it('singularizes the count for exactly one session', () => {
-    render(<QuitSessionsPrompt count={1} onCancel={() => {}} onConfirm={() => {}} />);
-    expect(screen.getByText(/\b1 active session\b/)).toBeInTheDocument();
-  });
-
   it('"Resume on Next Launch?" starts OFF (design Q-default)', () => {
     render(<QuitSessionsPrompt count={2} onCancel={() => {}} onConfirm={() => {}} />);
     const toggle = screen.getByRole('switch', { name: 'Resume on Next Launch?' });

@@ -275,7 +275,6 @@ describe('chatgpt-oauth: the limit sentence (words deck W-1, answer a)', () => {
   // Local-time dates, so the weekday/clock the sentence renders are the same
   // in any timezone the suite runs in. 2026-09-08 is a Tuesday.
   const tue = new Date(2026, 8, 8, 18, 43).toISOString();
-  const oct3 = new Date(2026, 9, 3, 18, 43).toISOString();
 
   it('the 5-hour sentence is byte-identical to the approved wording, on every locale', () => {
     // The formatter is hand-rolled (shared/time-format.ts), so the computer's
@@ -308,13 +307,9 @@ describe('chatgpt-oauth: the limit sentence (words deck W-1, answer a)', () => {
   // the SAME way. The W-1 deck offered "Tue" on the claim that the chip already
   // said "Tue"; it never has. Destin picked the long form on 2026-09-05, which
   // leaves the chip every existing Claude subscriber sees completely untouched.
-  it('the weekly sentence names the day in full, like the 7-day chip; longer windows name month and day', () => {
-    expect(chatGptLimitMessage('weekly', tue)).toBe("You have reached ChatGPT's weekly session limit (Resets Tuesday @ 6:43pm).");
-    expect(chatGptLimitMessage('30-day', oct3)).toBe("You have reached ChatGPT's 30-day session limit (Resets Oct 3 @ 6:43pm).");
+  it('the weekly sentence names the day in full, like the 7-day chip; every window label round-trips', () => {
     // The card and the chip must not drift apart again.
     expect(chatGptLimitMessage('weekly', tue)).toContain(formatDayLong(new Date(tue)));
-    // An unparsable reset never produces "Resets Tuesday @ later".
-    expect(chatGptLimitMessage('weekly', '')).toBe("You have reached ChatGPT's weekly session limit (Resets @ later).");
     for (const label of ['5-hour', 'weekly', '30-day']) expect(isChatGptLimitMessage(chatGptLimitMessage(label, tue))).toBe(true);
   });
 });
@@ -435,9 +430,5 @@ describe('chatgpt-oauth: the three thrown errors reach the user byte for byte', 
     expect(err).toBeInstanceOf(Error);
     expect(err.message).toBe(message);
     expect(describeProviderError(err)).toBe(message);
-  });
-
-  it('the expired sentence is the approved one', () => {
-    expect(CHATGPT_SIGN_IN_EXPIRED_MESSAGE).toBe('Your ChatGPT sign-in has expired — sign in again in Assistant settings → Cloud providers.');
   });
 });

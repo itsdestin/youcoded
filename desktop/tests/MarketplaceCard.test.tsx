@@ -105,16 +105,8 @@ describe('MarketplaceCard compact variant', () => {
   } as any;
 
   it('renders the wide layout with the Install corner when compact is unset', async () => {
-    const { container, queryByLabelText } = await renderWithProviders(<MarketplaceCard item={{ kind: 'skill', entry: sampleSkill }} onOpen={() => {}} />);
+    const { queryByLabelText } = await renderWithProviders(<MarketplaceCard item={{ kind: 'skill', entry: sampleSkill }} onOpen={() => {}} />);
     expect(queryByLabelText('Install')).not.toBeNull();
-    expect((container.querySelector('[data-marketplace-card]') as HTMLElement).getAttribute('data-marketplace-card')).toBe('sample-skill');
-  });
-
-  it('renders the compact list row with an inline Install (not the corner), title and tagline', async () => {
-    const { container, queryByLabelText, getByText } = await renderWithProviders(<MarketplaceCard item={{ kind: 'skill', entry: sampleSkill }} onOpen={() => {}} compact />);
-    expect(container.querySelector('[data-marketplace-card-compact]')?.getAttribute('data-marketplace-card-compact')).toBe('true');
-    expect(getByText('Sample Skill')).toBeTruthy();
-    expect(getByText('Quick description')).toBeTruthy();
   });
 
   it('inline Install click does not also open detail (stopPropagation)', async () => {

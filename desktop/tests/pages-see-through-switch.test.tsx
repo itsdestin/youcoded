@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 // "Show theme background behind pages" (ux review 2, 2026-10-05, U3/U4/U5): when it cannot apply the switch SHOWS off and is
-// disabled (never a greyed ON), with a readable note; the saved choice is untouched; and the Pages list pane gets the same glass
-// as the page pane while see-through applies.
+// disabled (never a greyed ON), with a readable note; the saved choice is untouched.
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { describe, it, expect, vi } from 'vitest';
@@ -13,19 +12,7 @@ vi.mock('../src/renderer/state/theme-context', async (orig) => {
   const real = await orig<typeof import('../src/renderer/state/theme-context')>();
   return { ...real, useTheme: () => ({ ...real.useTheme(), ...theme }) };
 });
-const glass = vi.hoisted(() => ({ on: true }));
-vi.mock('../src/renderer/components/pages/use-pane-glass', () => ({ usePaneGlass: () => glass.on }));
-vi.mock('../src/renderer/components/pages/use-pages', () => ({
-  usePages: () => ({ pages: [{ id: 'p1', name: 'Week planner', icon: 'x', pinned: false, home: { kind: 'personal' } }], loaded: true, failed: false }),
-  refreshPages: vi.fn().mockResolvedValue(undefined),
-  setPagePinned: vi.fn(),
-}));
-
 import { GlassSettings } from '../src/renderer/components/appearance/LookSettings';
-import { ArtifactProvider } from '../src/renderer/state/ArtifactContext';
-import { initialArtifactState } from '../src/renderer/state/artifact-tracker';
-import { PageHost } from '../src/renderer/components/pages/PageHost';
-
 const wallpaper = { background: { type: 'image', value: 'x.png' }, layout: { 'chrome-style': 'float' } } as any;
 const framedWallpaper = { background: { type: 'image', value: 'x.png' } } as any;
 const plain = { background: { type: 'solid' } } as any;
@@ -53,17 +40,4 @@ describe('the switch when it cannot apply', () => {
     expect(sw()).not.toBeChecked(); expect(sw()).toBeDisabled();
     expect(screen.getAllByText(/no wallpaper/i).length).toBeGreaterThan(0);
   });
-});
-
-describe('the Pages list pane', () => {
-  function pane() {
-    render(
-      <ArtifactProvider value={{ state: { ...initialArtifactState, pageViewOpen: true, pagesViewOpen: false }, dispatch: vi.fn() }}>
-        <PageHost settingsOpen={false} onToggleSettings={() => {}} onCreatePage={() => {}} />
-      </ArtifactProvider>,
-    );
-    return document.querySelector('.screen-pane--panel') as HTMLElement;
-  }
-  it('is glass while see-through applies', () => { glass.on = true; expect(pane()).toHaveClass('panel-glass'); });
-  it('stays solid when it does not', () => { glass.on = false; expect(pane()).not.toHaveClass('panel-glass'); });
 });

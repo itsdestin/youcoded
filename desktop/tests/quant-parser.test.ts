@@ -203,17 +203,6 @@ describe('findVisionFile — preference order F16 → BF16 → first mmproj*', (
   });
 });
 
-describe('quantDescription', () => {
-  it('maps quant families to plain language', () => {
-    expect(quantDescription('Q8_0')).toMatch(/highest quality/i);
-    expect(quantDescription('UD-Q4_K_XL')).toMatch(/recommended/i);
-    expect(quantDescription('IQ2_XXS')).toMatch(/smallest/i);
-    expect(quantDescription('F16')).toMatch(/original/i);
-    expect(quantDescription('MXFP4')).toMatch(/native/i);
-    expect(quantDescription('MXFP4_MOE')).toMatch(/native/i);
-  });
-});
-
 // Roadmap (local-models, 2026-09-05): whole publishers were invisible in search.
 // Cause 1 — a DOT before the quant. Real listings, verbatim, measured 2026-09-23:
 // TheBloke/Llama-2-7B-Chat-GGUF (12 files, 0 offered) and

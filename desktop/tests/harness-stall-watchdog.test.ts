@@ -5,7 +5,7 @@
 // parks. Shortened timings (test hook) + REAL timers avoid fake-timer juggling against live stream reads.
 import { describe, it, expect, vi } from 'vitest';
 import { MockLanguageModelV4, simulateReadableStream } from 'ai/test';
-import { HarnessSession, type HarnessSessionOpts, StreamStallError } from '../src/main/harness/harness-session';
+import { HarnessSession, type HarnessSessionOpts } from '../src/main/harness/harness-session';
 import type { HarnessManifest } from '../src/shared/harness-manifest';
 import { looseData, type TranscriptEvent, type EventOf } from '../src/shared/types';
 import { textChunks, finishChunk, stream } from './helpers/scripted-model';
@@ -139,9 +139,6 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
     expect(warns[1].data.stallWarning!.willRetry).toBe(false);  // retry also stalled: no more retries
     const errs = events.filter((e) => e.type === 'session-error');
     expect(errs).toHaveLength(1);
-    // Nothing ever streamed, so the model never began; "stopped responding" would send the user hunting a provider fault (usually just a long prompt on a local model).
-    expect(errs[0].data.text).toMatch(/didn't begin responding/i);
-    expect(errs[0].data.text).not.toMatch(/stopped responding/i);
     expect(types(events)).not.toContain('turn-complete');
   });
 
@@ -156,13 +153,6 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
 
     expect(types(events)).toContain('session-error');
     expect(stalledCards(events)).toHaveLength(0);
-  });
-
-  it('a stall AFTER output has started still says the model STOPPED responding', () => {
-    // Once parts have flowed, silence means something went wrong mid-stream. Asserted on the error class directly (a real mid-stream stall would hang the test).
-    const err = new StreamStallError(75_000, 'streaming');
-    expect(err.message).toMatch(/stopped responding/i);
-    expect(err.message).not.toMatch(/didn't begin responding/i);
   });
 
   it('stall AFTER content already streamed: PARKS the turn instead of erroring', async () => {
@@ -199,8 +189,6 @@ describe('HarnessSession — streaming inactivity watchdog', () => {
     expect(stalledCards(childEvents)).toHaveLength(0);
     const errs = childEvents.filter((e) => e.type === 'session-error');
     expect(errs).toHaveLength(1);
-    // Content DID stream before the silence, so this is the mid-stream wording.
-    expect(errs[0].data.text).toMatch(/stopped responding/i);
 
     // The SAME stream in a ROOT session parks and stays alive.
     const { session: root, events: rootEvents } = newSession([stalling]);

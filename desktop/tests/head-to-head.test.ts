@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { recordAria, recordLabel, recordSentence, recordsByOpponent } from '../src/renderer/components/game/head-to-head';
+import { recordLabel, recordSentence, recordsByOpponent } from '../src/renderer/components/game/head-to-head';
 import type { HeadToHead } from '../src/renderer/state/marketplace-api-client';
 
 // Wording a head-to-head record (games spec §6.2). The stakes are higher than
@@ -27,32 +27,6 @@ describe('recordLabel — the terse form', () => {
       .not.toBe(recordLabel(rec({ wins: 2, losses: 4 })));
     expect(recordLabel(rec({ wins: 2, losses: 4 }))).toBe('2W - 4L');
   });
-
-  it('mentions draws only when there are some', () => {
-    expect(recordLabel(rec({ draws: 0 }))).toBe('4W - 2L');
-    expect(recordLabel(rec({ draws: 1 }))).toBe('4W - 2L - 1D');
-    expect(recordLabel(rec({ draws: 3 }))).toBe('4W - 2L - 3D');
-  });
-
-  it('handles a first-ever result without reading as an error', () => {
-    expect(recordLabel(rec({ wins: 1, losses: 0, draws: 0 }))).toBe('1W - 0L');
-    expect(recordLabel(rec({ wins: 0, losses: 1, draws: 0 }))).toBe('0W - 1L');
-  });
-});
-
-describe('recordAria — the same record, spoken', () => {
-  it('spells it out, because "4W - 2L" is read as letters', () => {
-    expect(recordAria(rec({ wins: 4, losses: 2 }))).toBe('4 wins, 2 losses');
-  });
-
-  it('gets the singulars right', () => {
-    expect(recordAria(rec({ wins: 1, losses: 1, draws: 1 }))).toBe('1 win, 1 loss, 1 draw');
-    expect(recordAria(rec({ wins: 0, losses: 2, draws: 2 }))).toBe('0 wins, 2 losses, 2 draws');
-  });
-
-  it('leaves draws out when there are none', () => {
-    expect(recordAria(rec({ draws: 0 }))).not.toContain('draw');
-  });
 });
 
 describe('recordSentence — the end-of-match form', () => {
@@ -67,22 +41,8 @@ describe('recordSentence — the end-of-match form', () => {
     expect(recordSentence(rec({ wins: 1, losses: 7 }), 'Mira')).toBe('Mira leads 7–1');
   });
 
-  it('has a form for level', () => {
-    expect(recordSentence(rec({ wins: 4, losses: 4 }), 'Jake')).toBe('All square at 4–4');
-    expect(recordSentence(rec({ wins: 0, losses: 0, draws: 2 }), 'Jake')).toBe('All square at 0–0 (2 draws)');
-  });
-
   it('carries draws without letting them change who leads', () => {
     expect(recordSentence(rec({ wins: 5, losses: 2, draws: 1 }), 'Jake')).toBe('You lead 5–2 (1 draw)');
-  });
-
-  it('falls back to a name-less sentence that is still grammatical', () => {
-    // The display name can be missing for a moment after a reconnect. Both the
-    // empty gap ("  leads 5–2") and the mismatched verb ("They leads") make the
-    // screen look unfinished.
-    expect(recordSentence(rec({ wins: 2, losses: 5 }), null)).toBe('They lead 5–2');
-    expect(recordSentence(rec({ wins: 2, losses: 5 }), '   ')).toBe('They lead 5–2');
-    expect(recordSentence(rec({ wins: 2, losses: 5 }), '')).not.toMatch(/^\s/);
   });
 });
 

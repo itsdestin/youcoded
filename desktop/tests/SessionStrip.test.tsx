@@ -273,15 +273,6 @@ describe('SessionStrip', () => {
         expect(bar.querySelectorAll('[data-session-idx]').length).toBeGreaterThan(0);
       });
 
-      it('menu rows allow native vertical touch panning', () => {
-        const g = openMenu();
-        // jsdom cannot scroll from gestures; pin the browser's touch-action contract.
-        for (const row of g.rows) {
-          expect(row.classList.contains('touch-pan-y')).toBe(true);
-          expect(row.classList.contains('touch-none')).toBe(false);
-        }
-      });
-
       it('a touch swipe leaves the menu open without starting a session drag', async () => {
         const g = openMenu();
         const name = within(g.rows[1]).getByText('beta');

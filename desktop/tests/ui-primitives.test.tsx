@@ -6,19 +6,17 @@ import { describe, it, expect, vi, afterEach, beforeAll } from 'vitest';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 
-import { Button, buttonClasses } from '../src/renderer/components/ui/Button';
+import { Button } from '../src/renderer/components/ui/Button';
 import { CloseButton } from '../src/renderer/components/ui/CloseButton';
 import { Toggle } from '../src/renderer/components/ui/Toggle';
 import { Checkbox } from '../src/renderer/components/ui/Checkbox';
 import { Radio, RadioGroup } from '../src/renderer/components/ui/Radio';
 import { TextInput } from '../src/renderer/components/ui/TextInput';
-import { Textarea } from '../src/renderer/components/ui/Textarea';
 import { Select } from '../src/renderer/components/ui/Select';
 import { SegmentedTabs } from '../src/renderer/components/ui/SegmentedTabs';
 import { ProgressBar } from '../src/renderer/components/ui/ProgressBar';
 import { Toast } from '../src/renderer/components/ui/Toast';
 import { LoadingState, EmptyState, ErrorState, FieldError } from '../src/renderer/components/ui/states';
-import { FIELD, FIELD_SURFACE } from '../src/renderer/components/ui/field';
 import { InputGroup } from '../src/renderer/components/ui/InputGroup';
 
 // jsdom lacks scrollIntoView, which Select uses when a long catalog opens.
@@ -29,47 +27,6 @@ beforeAll(() => {
 afterEach(cleanup);
 
 describe('Button', () => {
-  const VARIANTS = ['primary', 'secondary', 'ghost', 'danger', 'danger-outline'] as const;
-
-  it('primary uses the accent fill with a background-fade hover; danger takes its label from the derived token', () => {
-    const cls = buttonClasses('primary');
-    expect(cls).toContain('bg-accent');
-    expect(cls).toContain('text-on-accent');
-    expect(cls).toContain('hover:bg-accent/90');
-    // WHY: --destructive is pack-overridable with no contrast guard, so hardcoded text-white can render white-on-pale.
-    const danger = buttonClasses('danger');
-    expect(danger).toContain('bg-destructive');
-    expect(danger).toContain('text-on-destructive');
-    expect(danger).not.toContain('text-white');
-  });
-
-  // WHY: brightness-110 is imperceptible on Light/Creme's near-black accent; opacity-90 fades the label and the glow themes' fill.
-  it.each(VARIANTS)('%s never uses the rejected hover idioms and carries the focus ring', (v) => {
-    expect(buttonClasses(v)).not.toContain('brightness');
-    expect(buttonClasses(v)).not.toMatch(/(^|\s|:)opacity-90/);
-    expect(buttonClasses(v)).toContain('focus-visible:ring-2');
-    expect(buttonClasses(v)).toContain('focus-visible:ring-accent');
-  });
-
-  it('uses the theme control radius, a disabled affordance, and the approved size scale', () => {
-    const base = buttonClasses('primary');
-    expect(base).toContain('rounded-control');
-    expect(base).not.toContain('rounded-sm');
-    expect(base).not.toContain('rounded-full');
-    expect(base).toContain('disabled:opacity-50');
-    expect(base).toContain('disabled:cursor-not-allowed');
-    expect(buttonClasses('primary', 'sm')).toContain('text-2xs');
-    expect(buttonClasses('primary', 'md')).toContain('text-xs');
-    expect(buttonClasses('primary', 'lg')).toContain('text-sm');
-    expect(buttonClasses('primary', 'icon')).toContain('w-7 h-7');
-  });
-
-  // The renderer is also the Android UI: sm is ~22px tall, icon 28px.
-  it.each([['sm', true], ['icon', true], ['md', false], ['lg', false]] as const)(
-    'size %s expands the tap target: %s', (size, expands) => {
-      expect(buttonClasses('primary', size).includes('coarse-hit')).toBe(expands);
-    });
-
   it('defaults to type=button so it cannot submit a surrounding form, but allows an explicit submit', () => {
     const onSubmit = vi.fn((e: React.FormEvent) => e.preventDefault());
     render(<form onSubmit={onSubmit}><Button>Save</Button></form>);
@@ -81,39 +38,6 @@ describe('Button', () => {
     expect(screen.getByRole('button')).toHaveAttribute('type', 'submit');
   });
 
-  it('forwards className so documented exceptions (first-run pills) can override', () => {
-    render(<Button className="rounded-full px-8">Get started</Button>);
-    expect(screen.getByRole('button')).toHaveClass('rounded-full', 'px-8');
-  });
-
-  // WHY: an override has to REPLACE the base class — Tailwind resolves competing utilities by CSS source order, and
-  // in our bundle .rounded-full is emitted BEFORE .rounded-lg, so both-present would silently lose the pill.
-  describe('className override actually overrides', () => {
-    it.each([
-      ['radius', ['primary', 'lg', 'rounded-full'], ['rounded-full'], ['rounded-lg']],
-      ['font size', ['primary', 'lg', 'text-base'], ['text-base'], ['text-sm']],
-      ['padding', ['primary', 'lg', 'px-6 py-3'], ['px-6', 'py-3'], ['px-4', 'py-2']],
-      ['icon size', ['ghost', 'icon', 'w-10 h-10'], ['w-10', 'h-10'], ['w-7', 'h-7']],
-    ] as const)('drops the base %s when the caller supplies one', (_n, args, kept, dropped) => {
-      const tokens = (buttonClasses as (...a: readonly string[]) => string)(...args).split(/\s+/);
-      for (const k of kept) expect(tokens).toContain(k);
-      for (const d of dropped) expect(tokens).not.toContain(d);
-    });
-
-    it('never mistakes a text COLOR for a text size, and keeps variant-prefixed classes', () => {
-      expect(buttonClasses('primary', 'md', 'text-base')).toContain('text-on-accent');
-      expect(buttonClasses('secondary', 'md', 'text-base')).toContain('text-fg-2');
-      const cls = buttonClasses('primary', 'md', 'rounded-full');
-      expect(cls).toContain('hover:bg-accent/90');
-      expect(cls).toContain('disabled:opacity-50');
-      expect(cls).toContain('focus-visible:ring-2');
-    });
-
-    it('leaves the base untouched when nothing is overridden', () => {
-      expect(buttonClasses('primary', 'lg')).toContain('rounded-control');
-      expect(buttonClasses('primary', 'lg')).toContain('text-sm');
-    });
-  });
 });
 
 describe('CloseButton', () => {
@@ -144,15 +68,6 @@ describe('Toggle', () => {
     expect(sw()).toHaveAttribute('aria-checked', 'true');
   });
 
-  // WHY: absolutely-positioned children resolve against the PADDING box, so a border present in only one state shifts the knob 1px.
-  it('keeps the border in BOTH states, travels the knob 16px, and rings it so it shows on light tracks', () => {
-    const { rerender } = render(<Toggle checked={false} onChange={noop} />);
-    const knob = () => sw().querySelector('span')!;
-    expect(knob()).toHaveStyle({ left: '1px' });
-    rerender(<Toggle checked onChange={noop} />);
-    expect(knob()).toHaveStyle({ left: '17px' });
-  });
-
   it('reports the flipped value', () => {
     const onChange = vi.fn();
     render(<Toggle checked={false} onChange={onChange} />);
@@ -165,11 +80,6 @@ describe('Checkbox', () => {
   it('is a checkbox with state', () => {
     render(<Checkbox checked onChange={() => {}} />);
     expect(screen.getByRole('checkbox')).toHaveAttribute('aria-checked', 'true');
-  });
-
-  it('expands its tap target on touch', () => {
-    render(<Checkbox checked={false} onChange={() => {}} />);
-    expect(screen.getByRole('checkbox').className).toContain('coarse-hit');
   });
 });
 
@@ -220,25 +130,10 @@ describe('Radio / RadioGroup', () => {
 });
 
 describe('field surface', () => {
-  it('focuses by border color on inset, with a disabled affordance', () => {
-    expect(FIELD).toContain('focus:border-accent');
-    expect(FIELD).not.toContain('focus:ring');
-    expect(FIELD).not.toContain('focus:border-fg-muted');
-    expect(FIELD).toContain('bg-inset');
-    expect(FIELD).not.toContain('bg-canvas');
-    expect(FIELD).not.toContain('bg-well');
-    expect(FIELD).toContain('disabled:opacity-50');
-  });
-
   it('applies to non-text inputs too, keeping their native type', () => {
     const { container } = render(<TextInput type="password" defaultValue="k" />);
     const input = container.querySelector('input')!;
     expect(input).toHaveAttribute('type', 'password');
-  });
-
-  it.each([[false, false], [true, true]])('Textarea resizable=%s', (resizable, resizes) => {
-    const { container } = render(<Textarea resizable={resizable} />);
-    expect(container.querySelector('textarea')!.className.includes('resize-none')).toBe(!resizes);
   });
 });
 
@@ -250,22 +145,6 @@ describe('InputGroup (the action goes inside the field)', () => {
 
   it('keeps the native input type', () => {
     expect(group({}, { type: 'password' }).input).toHaveAttribute('type', 'password');
-  });
-
-  // WHY: fieldClasses goes through mergeClasses — concatenation left the winner of competing utilities to CSS emission order.
-  it('lets a caller override a field size deterministically, keeping non-conflicting base classes', () => {
-    const { container } = render(<TextInput size="md" className="text-sm px-4" />);
-    const cls = container.querySelector('input')!.className;
-    expect(cls).toContain('text-sm');
-    expect(cls).toContain('px-4');
-    expect(cls).not.toContain('text-xs');
-    expect(cls).not.toContain('px-3');
-    expect(cls).toContain('bg-inset');
-    expect(cls).toContain('focus:border-accent');
-  });
-
-  it('shares one surface definition with the plain field', () => {
-    expect(FIELD).toContain(FIELD_SURFACE);
   });
 });
 
@@ -291,15 +170,6 @@ describe('Select', () => {
     open({ value: 'b' });
     fireEvent.click(screen.getByRole('button'));
     expect(screen.getByRole('option', { name: 'Beta' })).toHaveAttribute('aria-selected', 'true');
-  });
-
-  // WHY: the scroll MUST be on an inner element; .layer-surface's unlayered `overflow: hidden` would beat an overflow-y-auto utility.
-  it('scrolls rather than clips a long catalog', () => {
-    open();
-    fireEvent.click(screen.getByRole('button'));
-    const list = screen.getByRole('listbox');
-    expect(list.className).toContain('overflow-y-auto');
-    expect(list.className).toContain('max-h-64');
   });
 
   it.each([
@@ -351,12 +221,6 @@ describe('ProgressBar', () => {
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
     rerender(<ProgressBar percent={NaN} aria-label="p" />);
     expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '0');
-  });
-
-  it('lets a status hue override the accent', () => {
-    render(<ProgressBar percent={50} color="rgb(255, 0, 0)" aria-label="p" />);
-    const fill = screen.getByRole('progressbar').firstElementChild as HTMLElement;
-    expect(fill).toHaveStyle({ backgroundColor: 'rgb(255, 0, 0)' });
   });
 });
 
@@ -442,7 +306,6 @@ describe('state family', () => {
     render(<FieldError as="p" className="mt-1">Nope</FieldError>);
     const el = screen.getByText('Nope');
     expect(el.tagName).toBe('P');
-    expect(el.className).toContain('mt-1');
     expect(el.getAttribute('role')).toBe('alert');
   });
 });

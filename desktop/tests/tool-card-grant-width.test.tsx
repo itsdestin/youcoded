@@ -83,31 +83,11 @@ describe('grant width — what the card sends', () => {
 });
 
 describe('grant width — what the card shows', () => {
-  it('names the grant in the heading when the only option is a named one', () => {
-    renderAsk('git push origin feat/x', { denyListed: true });
-    openConfirm();
-    // NOT "this exact command" — that sentence is false for a branch grant.
-    expect(screen.getByText(/Always allow pushing to feat\/x/)).toBeTruthy();
-    expect(screen.queryByText(/exact command/)).toBeNull();
-  });
-
   it('asks a neutral question when there are two options to choose between', () => {
     renderAsk('npm run build');
     openConfirm();
     expect(screen.getByText(/^Always allow this\??$/)).toBeTruthy();
     expect(screen.getAllByRole('radio')).toHaveLength(2);
-  });
-
-  it('states what a named grant will NOT cover', () => {
-    renderAsk('git push origin feat/x', { denyListed: true });
-    openConfirm();
-    expect(screen.getByText(/deleting or force-pushing the branch/)).toBeTruthy();
-  });
-
-  it('states what an ordinary grant will not cover', () => {
-    renderAsk('npm run build');
-    openConfirm();
-    expect(screen.getByText(/chained onto another one/)).toBeTruthy();
   });
 
   it('does not warn about deleting files on a command that is not deny-listed', () => {

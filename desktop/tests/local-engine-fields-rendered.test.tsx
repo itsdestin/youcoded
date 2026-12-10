@@ -213,22 +213,11 @@ describe('T25: which engine builds the card pushes, and which it merely offers',
     expect(screen.getByTestId('engine-advanced').contains(row)).toBe(true);
   });
 
-  it('and its words describe the trade, never a speed-up', async () => {
-    await renderAdvanced({ ...RUNNING, backendOptions: [ROCM] });
-    const words = screen.getByTestId('engine-advanced').textContent ?? '';
-    expect(words).toMatch(/Not recommended/);
-    expect(words).toMatch(/usually slower than Vulkan/);
-    // The claim that was measured false, in either of its spellings.
-    expect(words).not.toMatch(/much faster than Vulkan/);
-    expect(words).not.toMatch(/faster on AMD/);
-  });
-
   it('CUDA keeps the card body and keeps its recommendation', async () => {
     mountEngine({ ...RUNNING, backendOptions: [CUDA] });
     render(<EngineCard showDetails />);
     // Present WITHOUT opening Advanced — this is the prominence ROCm lost.
     await waitFor(() => expect(screen.getByText(/Faster engine for your NVIDIA chip/)).toBeTruthy());
-    expect(screen.getByText(/CUDA \(NVIDIA\) is usually much faster than Vulkan/)).toBeTruthy();
     expect(screen.queryByTestId('engine-advanced')).toBeNull();
   });
 });

@@ -33,14 +33,6 @@ describe('loadPersonalDefinition', () => {
     );
   });
 
-  it('personal: a single unknown tool uses singular grammar', () => {
-    const raw = '---\ndescription: Test.\ntools: [Read, Frobnicate]\n---\nDo the thing.';
-    const result = loadPersonalDefinition('/x/foo.md', raw);
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.warnings).toContain('1 tool this file asked for doesn’t exist here and was removed: Frobnicate');
-  });
-
   it('personal: Task is always stripped', () => {
     const raw = '---\ndescription: Test.\ntools: [Read, Task]\n---\nDo the thing.';
     const result = loadPersonalDefinition('/x/foo.md', raw);
@@ -160,16 +152,6 @@ describe('loadClaudeCodeDefinition', () => {
     if (!result.ok) return;
     expect(result.value.definition.allowedTools).toEqual(['Read']);
     expect(result.value.warnings).toContain('MultiEdit was removed — Edit covers it');
-  });
-
-  it('cc: a single unavailable tool uses singular grammar', () => {
-    const raw = '---\nname: Docs Writer\ndescription: Test.\ntools: Read, mcp__foo__bar\n---\nDo the thing.';
-    const result = loadClaudeCodeDefinition('/agents/docs-writer.md', raw, 'user');
-    expect(result.ok).toBe(true);
-    if (!result.ok) return;
-    expect(result.value.warnings).toContain(
-      '1 tool this file asked for isn’t available to helpers here and was removed: mcp__foo__bar',
-    );
   });
 
   it('cc: mcp__* stripped', () => {

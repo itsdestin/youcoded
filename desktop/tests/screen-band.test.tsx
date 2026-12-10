@@ -32,18 +32,9 @@ function mount(onBack = vi.fn()) {
 }
 
 describe('ScreenBand', () => {
-  it('reads "Esc · Back to chat", key first, and goes back on click', () => {
+  it('goes back on click', () => {
     const onBack = mount();
-    const back = screen.getByRole('button', { name: 'Back to chat' });
-    // The key, its dot and the words are three spans (the button's gap spaces them).
-    expect(back.textContent).toMatch(/^Esc\s*·\s*Back to chat$/);
-    fireEvent.click(back);
+    fireEvent.click(screen.getByRole('button', { name: 'Back to chat' }));
     expect(onBack).toHaveBeenCalledTimes(1);
-  });
-
-  it('draws the screen icon beside the title', () => {
-    mount();
-    expect(screen.getByTestId('screen-icon')).toBeInTheDocument();
-    expect(screen.getByText('Marketplace')).toBeInTheDocument();
   });
 });

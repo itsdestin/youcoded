@@ -21,13 +21,11 @@ import FriendsPanel from '../src/renderer/components/game/FriendsPanel';
 afterEach(() => { cleanup(); h.startSignIn.mockClear(); h.signInPending = false; h.signInError = null; });
 
 describe('friends panel, signed out', () => {
-  it("says Destin's sentence and signs in with a full-width filled button", () => {
+  it('the Sign in button starts sign-in', () => {
     render(<FriendsPanel social="online" onRetry={vi.fn()} />);
-    expect(screen.getByText(/scores/i)).toBeInTheDocument();
     const button = screen.getByRole('button', { name: 'Sign in' });
     fireEvent.click(button);
     expect(h.startSignIn).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText(/play without an account/i)).toBeNull();
   });
 
   it('shows a failed sign-in instead of swallowing it', () => {

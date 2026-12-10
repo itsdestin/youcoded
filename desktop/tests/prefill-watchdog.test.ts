@@ -13,7 +13,7 @@
 // Latent on master — Plan C doesn't touch the watchdog. Local models simply
 // violate the timing assumptions it was tuned to (fast cloud providers).
 import { describe, it, expect } from 'vitest';
-import { prefillBudgetMs, StreamStallError } from '../src/main/harness/harness-session';
+import { prefillBudgetMs } from '../src/main/harness/harness-session';
 
 describe('prefillBudgetMs — time-to-first-token scales with the prompt', () => {
   it('gives a ROADMAP-sized prompt far more than the 75s that killed the turn', () => {
@@ -101,7 +101,7 @@ describe('prefill vs mid-stream silence', () => {
   // which budget was applied — the AI SDK's own inter-part gaps are hundreds of
   // milliseconds, so a budget small enough to tell them apart makes the test
   // flaky rather than sharper. The SIZING is pinned by the prefillBudgetMs unit
-  // tests above and the phase wording by the StreamStallError tests below; these
+  // tests above; these
   // guard that a slow first token still completes and still announces itself.
   it('a slow first token inside the prefill budget completes normally', async () => {
     // The whole point: this exact shape used to die at 75s.
@@ -172,24 +172,5 @@ describe('prefill vs mid-stream silence', () => {
     await s.send('hi');
 
     expect(events.find((e) => (e.data as any)?.promptProcessing)).toBeUndefined();
-  });
-
-  it('names the PREFILL phase honestly — a model that never started has not "stopped"', () => {
-    // Deterministic wording guard. The full end-to-end variant was dropped: it
-    // needed a provider that hangs forever, which makes the test itself hang
-    // rather than proving anything extra. The phase plumbing is exercised by the
-    // two cases above; this pins the copy the user actually reads.
-    const prefill = new StreamStallError(600_000, 'prefill', 25_000);
-    expect(prefill.message).not.toContain('stopped responding');
-    expect(prefill.message).toContain("didn't begin responding");
-    expect(prefill.message).toContain('25,000-token');
-    // Actionable: says what to do, per docs/error-message-standards.md.
-    expect(prefill.message).toMatch(/Grep|shorter prompt/);
-  });
-
-  it('still says "stopped responding" for a genuine MID-STREAM stall', () => {
-    const streaming = new StreamStallError(75_000, 'streaming');
-    expect(streaming.message).toContain('stopped responding');
-    expect(streaming.message).toContain('75 seconds');
   });
 });

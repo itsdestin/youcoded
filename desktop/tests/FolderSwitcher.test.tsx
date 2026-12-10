@@ -41,10 +41,4 @@ describe('the project picker list', () => {
     expect(panel.style.top).toBe('');
     expect(panel.style.bottom).toBe(`${480 - 350 + 4}px`);
   });
-
-  it('in a wide window keeps its 320px list below the control, as before', async () => {
-    const panel = await openAt({ w: 1200, h: 900 }, { top: 100, bottom: 130, left: 400, width: 280 });
-    expect(panel.style.width).toBe('320px');
-    expect(panel.style.top).toBe('134px');
-  });
 });

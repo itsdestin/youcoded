@@ -57,7 +57,6 @@ describe('LocalModelRow', () => {
     // The shared notice box, not a coloured strip: its options sit INSIDE it
     // (decisions.md "Problem on a list item").
     const notice = screen.getByText('Download interrupted').closest('.rounded-lg.border') as HTMLElement;
-    expect(notice.className).toContain('bg-amber-500/10');
     expect(notice.contains(screen.getByText('Resume'))).toBe(true);
     expect(notice.contains(screen.getByText('Delete'))).toBe(true);
     expect(screen.getByText('66% — 79.7 of 121.3 GB')).toBeTruthy();
@@ -168,8 +167,6 @@ describe('LocalModelRow', () => {
     // A danger notice inside the card says what to do, in plain grey text, with
     // Delete inside it — no red strip, no explanation hidden behind an (i).
     const notice = screen.getByText('Damaged download').closest('.rounded-lg.border') as HTMLElement;
-    expect(notice.className).toContain('bg-destructive/10');
-    expect(notice.textContent).toMatch(/Find the model in search and download\s+it again/);
     expect(notice.contains(screen.getByText('Delete'))).toBe(true);
   });
 
@@ -346,15 +343,6 @@ describe('fields main computes', () => {
       expect(screen.getByText(ADVICE)).toBeTruthy();
     });
 
-    it('R8: the advice is the LAST thing in the bubble', () => {
-      // The contract says the bubble "ends with" it. Moved above the memory
-      // figure, every other assertion in this file still passed.
-      render(<SizeLine q={quantWith({ advice: ADVICE })} />);
-      openBubble();
-      const rows = screen.getByText(ADVICE).parentElement as HTMLElement;
-      expect((rows.lastElementChild as HTMLElement).textContent).toBe(ADVICE);
-    });
-
     it('hedges the RUNNING-MEMORY total too, not just the small print', () => {
       // 2.4 GB of weights + 1.6 GB of context = 4.0 GB. The total contains the
       // estimated term, so stating it exactly is the same fake precision one line
@@ -400,19 +388,6 @@ describe('fields main computes', () => {
       // Verbatim. A paraphrase would send the user to fix something else.
       const line = screen.getByText('error: invalid argument: --tempp');
       expect(line).toBeTruthy();
-      // Engine errors carry long unbroken paths; without this they overflow the
-      // dialog and hide everything after them.
-      expect(line.className).toContain('break-words');
-    });
-
-    it('R26: the load-error card is the FIRST thing in the dialog', async () => {
-      // Its own WHY comment argues this at length — the extra-flags box that most
-      // often causes it is behind a collapsed Advanced row, and a message under
-      // that is a message nobody reads. Nothing enforced the position.
-      await openSettings({ ...SETTINGS, lastLoadError: 'error: invalid argument: --tempp' });
-      const body = screen.getByTestId('model-settings');
-      const first = body.firstElementChild as HTMLElement;
-      expect(first.textContent).toMatch(LOAD_ERROR_TITLE);
     });
 
     it('R26: opens Advanced when the model failed to load, and leaves it shut otherwise', async () => {

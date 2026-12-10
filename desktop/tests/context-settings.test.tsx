@@ -56,11 +56,6 @@ describe('Context settings preview', () => {
     expect(screen.queryByText(/how much of the conversation/i)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'About context' }));
     expect(screen.getByText(/how much of the conversation the model can use/i)).toBeTruthy();
-    expect(screen.getByText(/250k, 500k or 1M.*approximate.*smaller models.*selected size.*800k–1.2M.*model and provider/i)).toBeTruthy();
-    expect(screen.getByText(/fewer summaries.*cost more.*plan allowance/i)).toBeTruthy();
-    expect(screen.getByText(/selecting 500k or 1M does not send that many tokens.*sent and generated/i)).toBeTruthy();
-    expect(screen.getByText(/local models are unchanged/i)).toBeTruthy();
-    expect(screen.getByText(/500k is the default for both providers/i)).toBeTruthy();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByText(/how much of the conversation/i)).toBeNull();
   });

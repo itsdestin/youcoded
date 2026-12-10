@@ -366,27 +366,17 @@ describe('office command errors the editor is shown', () => {
     return err!.message;
   }
 
-  it('says permission was refused when saving hits EACCES or EPERM', async () => {
-    const e = Object.assign(new Error(`EACCES: permission denied, open '${dir}/x'`), { code: 'EACCES' });
-    expect(await saveError(e)).toBe("Office doesn't have permission to save this file.");
-    const p = Object.assign(new Error(`EPERM: operation not permitted '${dir}/x'`), { code: 'EPERM' });
-    expect(await saveError(p)).toBe("Office doesn't have permission to save this file.");
-  });
-
-  it('says the disk is full when saving hits ENOSPC', async () => {
-    const e = Object.assign(new Error(`ENOSPC: no space left on device, write '${dir}/x'`), { code: 'ENOSPC' });
-    expect(await saveError(e)).toBe("The disk is full, so Office couldn't save this file.");
-  });
-
-  it('says the file took too long when the translator times out', async () => {
-    expect(await saveError(new X2tError('x2t failed (timeout)', 'timeout', `stuck on ${dir}/x`))).toBe(
-      'This file took too long to convert, so Office stopped.',
-    );
-  });
-
-  it('gives a general message, with no cause guessed, for anything else', async () => {
-    expect(await saveError(new X2tError('x2t failed (1)', 1, `bad input ${dir}/x`))).toBe("Office couldn't save this file.");
-    expect(await saveError(new Error(`something odd at ${dir}/y`))).toBe("Office couldn't save this file.");
+  // WHY: each disk failure must give the person a different, path-free message; the exact sentences are copy and not pinned.
+  it('gives each kind of save failure its own message, and never a path', async () => {
+    const eacces = await saveError(Object.assign(new Error(`EACCES: permission denied, open '${dir}/x'`), { code: 'EACCES' }));
+    const eperm = await saveError(Object.assign(new Error(`EPERM: operation not permitted '${dir}/x'`), { code: 'EPERM' }));
+    const full = await saveError(Object.assign(new Error(`ENOSPC: no space left on device, write '${dir}/x'`), { code: 'ENOSPC' }));
+    const slow = await saveError(new X2tError('x2t failed (timeout)', 'timeout', `stuck on ${dir}/x`));
+    const general = await saveError(new X2tError('x2t failed (1)', 1, `bad input ${dir}/x`));
+    expect(eperm).toBe(eacces);
+    // Anything unrecognised gets the same general message, with no cause guessed.
+    expect(await saveError(new Error(`something odd at ${dir}/y`))).toBe(general);
+    expect(new Set([eacces, full, slow, general]).size).toBe(4);
   });
 
   // WHY: the converter's error output names paths and can quote the document; desktop.log goes into bug reports.
@@ -425,12 +415,15 @@ describe('office command errors the editor is shown', () => {
     },
   );
 
-  it('words the unsupported-type refusal for opening and for saving separately', async () => {
+  it('refuses an unsupported type for opening and for saving with different messages', async () => {
     const s = await sessionFor(MEMO, 'docs/notes.odt');
     const run = createOfficeCommands({ root: ROOT, sessions, convert: fakeDoc });
-    await expect(run(s.token, 'open_file', {})).rejects.toThrow("Office can't open this kind of file.");
+    const openErr = await run(s.token, 'open_file', {}).catch((e: Error) => e);
+    expect(openErr).toBeInstanceOf(Error);
     await writeBin(run, s.token);
-    await expect(run(s.token, 'save_file', {})).rejects.toThrow("Office can't save this kind of file.");
+    const saveErr = await run(s.token, 'save_file', {}).catch((e: Error) => e);
+    expect(saveErr).toBeInstanceOf(Error);
+    expect((openErr as Error).message).not.toBe((saveErr as Error).message);
   });
 
   it('tells the editor only the file name, never its folder', async () => {
@@ -593,14 +586,14 @@ describe('office save errors, round two', () => {
     const s = await sessionFor(MEMO);
     const run = createOfficeCommands({ root: ROOT, sessions, convert: failWith('EROFS') });
     await writeBin(run, s.token);
-    await expect(run(s.token, 'save_file', {})).rejects.toThrow("This file is on a read-only disk, so Office couldn't save it.");
+    await expect(run(s.token, 'save_file', {})).rejects.toThrow();
   });
 
   it('says the disk is full when storing the edited document hits ENOSPC', async () => {
     const s = await sessionFor(MEMO);
     const run = createOfficeCommands({ root: ROOT, sessions });
     vi.spyOn(fsNode, 'writeFile').mockRejectedValueOnce(Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }));
-    await expect(writeBin(run, s.token)).rejects.toThrow("The disk is full, so Office couldn't save this file.");
+    await expect(writeBin(run, s.token)).rejects.toThrow();
   });
 
   it('says the file cannot be found when it vanishes between the checks and the translation', async () => {

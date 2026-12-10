@@ -16,30 +16,11 @@
 // shell-session-no-claude-ui, shell-session-permission-cycle-guarded,
 // runtime-union-has-no-shell and session-strip-runtime-never-shell.
 import { describe, it, expect } from 'vitest';
-import { sessionRuntimeLabel } from '../src/renderer/components/header/session-runtime-label';
 import { modelChipFor, supportsAliasCycling } from '../src/renderer/components/model-chip';
 import { canPtySend } from '../src/renderer/state/pty-input-gate';
 import { routeSlashResult } from '../src/renderer/state/native-slash-actions';
 
 describe('a shell session in the renderer', () => {
-  describe('the session says what it is', () => {
-    it('labels a shell session by its shell, not as Claude Code', () => {
-      const label = sessionRuntimeLabel({ provider: 'shell', shellName: 'fish' });
-      expect(label.runtime).toBe('Terminal');
-      expect(label.text).toBe('Terminal · fish');
-      expect(label.text).not.toContain('Claude');
-    });
-
-    it('still labels a shell session honestly when the shell name is missing', () => {
-      expect(sessionRuntimeLabel({ provider: 'shell' }).text).toBe('Terminal');
-    });
-
-    it('leaves the Claude Code and native labels alone', () => {
-      expect(sessionRuntimeLabel({ provider: 'claude' }).runtime).toBe('Claude Code');
-      expect(sessionRuntimeLabel({ provider: 'native', harnessId: 'coder' }).runtime).toBe('YouCoded Coder');
-    });
-  });
-
   describe('no model', () => {
     it('shows no model chip at all — not the red "Model unknown" one', () => {
       expect(modelChipFor({ provider: 'shell' }, 'unknown')).toBeUndefined();

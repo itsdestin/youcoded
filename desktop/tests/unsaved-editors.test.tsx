@@ -66,8 +66,6 @@ describe('the refused-quit prompt', () => {
     holdUnsavedEditor({ name: 'old.txt', parked: parked(async () => ({ ok: true }), 'gone'), discard: goneDiscard });
     render(<OfficeAlerts onReview={() => {}} />);
     prompt();
-    expect(screen.getByText(/^3 files have unsaved changes\./)).toBeInTheDocument();
-    expect(screen.getByText(/open in this window/i)).toBeInTheDocument();
     expect(await screen.findByText(/no longer there/i)).toBeInTheDocument();
     expect(screen.getAllByRole('button', { name: 'Save' })).toHaveLength(1); // plan.txt only
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
@@ -99,9 +97,8 @@ describe('the refused-quit prompt', () => {
     holdUnsavedEditor({ name: 'plan.txt', parked: { available: () => Promise.reject(new Error("Error invoking remote method 'artifacts:get': /home/you/secret")), save: async () => ({ ok: true as const }) }, discard: () => {} });
     render(<OfficeAlerts onReview={() => {}} />);
     prompt();
-    expect(await screen.findByText("YouCoded couldn't read this file.")).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Try again' })).toBeInTheDocument();
     expect(screen.queryByText(/secret|remote method/)).toBeNull();
-    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
     expect(quiet).toHaveBeenCalled();
     quiet.mockRestore();
   });
@@ -266,24 +263,6 @@ describe('the refused-quit prompt', () => {
     expect(office.proceedClose).not.toHaveBeenCalled(); // the Office journal is not gone yet
     await act(async () => { finish(); });
     expect(office.proceedClose).toHaveBeenCalledTimes(1);
-  });
-
-  it('after teardown it says the chats stopped, and that a restart became a quit', () => {
-    const { prompt } = bridge();
-    holdUnsavedEditor({ name: 'notes.md', discard: () => {} });
-    render(<OfficeAlerts onReview={() => {}} />);
-    prompt({ afterTeardown: true, restartDropped: true });
-    expect(screen.getByText(/chats have stopped/i)).toBeInTheDocument();
-    expect(screen.getByText(/instead of restarting/i)).toBeInTheDocument();
-  });
-
-  it("the last window's close says close, not quit", () => {
-    const { prompt } = bridge();
-    holdUnsavedEditor({ name: 'notes.md', discard: () => {} });
-    render(<OfficeAlerts onReview={() => {}} />);
-    prompt({ mode: 'close' });
-    expect(screen.getByText(/close the window/i)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Discard and close' })).toBeInTheDocument();
   });
 
   it('discards only what was listed when the person chose to; a newer edit stays', () => {

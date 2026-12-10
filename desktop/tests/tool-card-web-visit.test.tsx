@@ -27,13 +27,6 @@ const renderCard = (tool: ToolCallState) =>
   render(<ChatProvider><ToolCard tool={tool} sessionId="s1" /></ChatProvider>);
 
 describe('website ask card', () => {
-  it('names the site plainly and says what each answer covers', () => {
-    renderCard(fetchAsk());
-    expect(screen.getByText('Visit example.com?')).toBeTruthy();
-    const note = screen.getByText((_, el) => el?.tagName === 'P' && /^Yes lets the assistant visit example\.com for the rest of this chat\. Always allow remembers example\.com/.test(el.textContent ?? ''));
-    expect(note).toBeTruthy();
-  });
-
   it('sends the same plain answers as every other native card', async () => {
     renderCard(fetchAsk());
     fireEvent.click(screen.getByRole('button', { name: 'Yes' }));

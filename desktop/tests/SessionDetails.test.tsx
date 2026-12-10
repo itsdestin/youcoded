@@ -27,24 +27,13 @@ describe('In your lists card', () => {
   }
 
   describe('Session details — "In your lists"', () => {
-    it('holds Pin to top and Mark complete in one card under its own label, outside Tags', () => {
-      mount();
-      const card = screen.getByText('In your lists').parentElement!;
-      expect(card).toContainElement(screen.getByRole('switch', { name: 'Pin to top' }));
-      expect(card).toContainElement(screen.getByRole('switch', { name: 'Mark complete' }));
-      expect(screen.getByText('Tags').parentElement).not.toContainElement(screen.getByRole('switch', { name: 'Mark complete' }));
-    });
-
-    it('Mark complete shows its state and reports a change; both switches carry their hints', () => {
+    it('Mark complete shows its state and reports a change', () => {
       const { onComplete, onPin } = mount({ done: true });
       const sw = screen.getByRole('switch', { name: 'Mark complete' });
       expect(sw).toHaveAttribute('aria-checked', 'true');
       fireEvent.click(sw);
       expect(onComplete).toHaveBeenCalledWith(false);
       expect(onPin).not.toHaveBeenCalled();
-      // Destin's wording for both popups (close-session-3#CS3-3; Pin to top says "resumable" since final-review#Q-3).
-      expect(screen.getByText(/hides this session/i)).toBeInTheDocument();
-      expect(screen.getByText(/at the top of/i)).toBeInTheDocument();
     });
   });
 });

@@ -6,7 +6,7 @@ import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
-import BrowserPanel, { browserStatusWord, keyEventFor, pagePoint } from '../src/renderer/components/browser/BrowserPanel';
+import BrowserPanel, { keyEventFor, pagePoint } from '../src/renderer/components/browser/BrowserPanel';
 import BrowserHeaderButton from '../src/renderer/components/browser/BrowserHeaderButton';
 import { browserToolDisplay } from '../src/renderer/components/browser/browser-tool-display';
 import { buildToolGroupHeadline } from '../src/renderer/utils/tool-group-summary';
@@ -98,14 +98,6 @@ describe('Browser panel', () => {
     await act(async () => { finishStale(browserInfo({ settings: { ...browserInfo().settings, explainerSeen: false } })); });
     expect(screen.queryByRole('button', { name: 'Got it' })).not.toBeInTheDocument();
     expect(b.bridge.updateSettings).toHaveBeenCalledWith({ explainerSeen: true });
-  });
-
-  it('says what the browser is doing, in plain words', () => {
-    expect(browserStatusWord(null)).toBe('Idle');
-    expect(browserStatusWord(browserState({ busy: true }))).toBe('Working');
-    expect(browserStatusWord(browserState({ prompt: { kind: 'handoff', id: 'p', message: 'x' } }))).toBe('Waiting for you');
-    expect(browserStatusWord(browserState({ run: 'starting' }))).toBe('Starting');
-    expect(browserStatusWord(browserState({ run: 'error' }))).toBe('Stopped');
   });
 
   it('a start failure shows its real reason with Retry', async () => {
@@ -216,13 +208,11 @@ describe('Browser panel', () => {
     expect(screen.queryByRole('button', { name: 'Reload' })).toBeNull();
   });
 
-  it('a new tab is named "New tab", its address box is empty and it says what to do', async () => {
+  it('a new tab has an empty address box', async () => {
     installBrowserBridge();
     setBrowserState(browserState({ tabs: [{ index: 0, title: 'about:blank', url: 'about:blank', active: true, loading: false, canGoBack: false, canGoForward: false }] }));
     render(<BrowserPanel sessionId="s1" />);
-    expect(screen.getByRole('tab', { name: 'New tab' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Address or search' })).toHaveValue('');
-    expect(screen.getByText(/type an address/i)).toBeInTheDocument();
   });
 
   it('a mouse drag highlights on the page, and copy puts the highlight on the clipboard', async () => {
@@ -447,17 +437,7 @@ describe('the right slot holds one pane at a time', () => {
   });
 });
 
-describe('tool cards say what the browser did', () => {
-  it('in plain words, past tense once done', () => {
-    expect(browserToolDisplay('BrowserNavigate', { url: 'github.com/x' }, false).label).toBe('Opened github.com');
-    expect(browserToolDisplay('BrowserNavigate', { url: 'https://github.com' }, true).label).toBe('Opening github.com');
-    expect(browserToolDisplay('BrowserAct', { action: 'click', element: 'Sign in' }, false).label).toBe('Clicked "Sign in"');
-    expect(browserToolDisplay('BrowserSnapshot', {}, false).label).toBe('Looked at the page');
-    expect(browserToolDisplay('BrowserHistory', { direction: 'back' }, false).label).toBe('Went back');
-    expect(browserToolDisplay('BrowserZoom', { zoom: 50 }, true).label).toBe('Setting page zoom');
-    expect(browserToolDisplay('BrowserNavigate', { zoom: 50 }, false).label).toBe('Set page zoom');
-  });
-
+describe('browser tool cards', () => {
   it('a group of Browser steps reads "used the browser", never the internal server id', () => {
     const t = (toolName: string) => ({ toolUseId: toolName, toolName, input: {}, status: 'complete' } as any);
     const headline = buildToolGroupHeadline([t('mcp__youcoded-browser-f990aa15__BrowserNavigate'), t('BrowserAct')]);

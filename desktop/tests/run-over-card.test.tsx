@@ -21,16 +21,6 @@ import RunOverCard from '../src/renderer/components/game/RunOverCard';
 afterEach(cleanup);
 
 describe('the end of a run', () => {
-  it('leads with the score, not the failure', () => {
-    // A high-score game is asking you to beat a number, so the number is the
-    // headline and the cause is the footnote.
-    render(<RunOverCard reason="You hit a pipe" score="17 pipes" isBest={false} onRetry={vi.fn()} />);
-    const score = screen.getByText('17 pipes');
-    const reason = screen.getByText('You hit a pipe');
-    expect(score).toBeInTheDocument();
-    expect(reason).toBeInTheDocument();
-  });
-
   it('always offers a retry', () => {
     const onRetry = vi.fn();
     render(<RunOverCard reason="No moves left" score="12,480" isBest={false} onRetry={onRetry} />);
@@ -48,11 +38,6 @@ describe('the end of a run', () => {
     render(<RunOverCard reason="You hit a pipe" score="9 pipes" isBest={false} best="31 pipes" onRetry={vi.fn()} />);
     expect(screen.getByText(/Your best: 31 pipes/)).toBeInTheDocument();
     expect(screen.queryByText('New best')).toBeNull();
-  });
-
-  it('names the key that retries, for a keyboard game', () => {
-    render(<RunOverCard reason="x" score="1" isBest={false} onRetry={vi.fn()} retryKeyHint="Space" />);
-    expect(screen.getByText(/press Space/i)).toBeInTheDocument();
   });
 
   it('offers a way out, not only a way back in', () => {

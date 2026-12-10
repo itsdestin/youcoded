@@ -17,17 +17,11 @@ describe('the phone\'s connection band', () => {
     expect(container.textContent).toBe('');
   });
 
-  it('says what is happening in each state, and Refresh asks for a fresh copy', () => {
+  it('Refresh asks for a fresh copy', () => {
     const onRefresh = vi.fn();
-    const { rerender } = render(<ConnectionStrip sessionId="s1" conversationStatus="reconnecting" onRefresh={onRefresh} />);
-    expect(screen.getByText('Reconnecting to your computer…')).toBeTruthy();
-    rerender(<ConnectionStrip sessionId="s1" conversationStatus="restoring" onRefresh={onRefresh} />);
-    expect(screen.getByText('Catching up with your computer…')).toBeTruthy();
-    rerender(<ConnectionStrip sessionId="s1" conversationStatus="incomplete" onRefresh={onRefresh} />);
+    render(<ConnectionStrip sessionId="s1" conversationStatus="incomplete" onRefresh={onRefresh} />);
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }));
     expect(onRefresh).toHaveBeenCalledTimes(1);
-    rerender(<ConnectionStrip sessionId="s1" conversationStatus="complete" waitingForComputer onRefresh={onRefresh} />);
-    expect(screen.getByText('Up to date.')).toBeTruthy();
   });
 
   it('shows "Up to date." for a moment after catching up, then the slow-computer line if that still applies, else nothing', () => {

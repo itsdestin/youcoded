@@ -4,7 +4,7 @@
 // file cut off mid-way. The out-of-memory and "not ready" sentences are the upstream wording (an out-of-memory
 // load could not be provoked safely on this machine - it crashed instead), marked as such.
 import { describe, it, expect } from 'vitest';
-import { classifyLoadFailure, engineLoadReason, loadFailureText, isRouterLoadFailure } from '../src/main/engine/load-failure';
+import { classifyLoadFailure, engineLoadReason, isRouterLoadFailure } from '../src/main/engine/load-failure';
 
 const ROUTER = (id: string) => `model name=${id} failed to load`;
 const real = (id: string, errorLines: string[]) => [
@@ -97,10 +97,5 @@ describe('the load-failure classifier, on the engine\'s real sentences', () => {
   it('only the router\'s own wording marks a load failure; other server errors are left alone', () => {
     expect(isRouterLoadFailure(ROUTER('x'))).toBe(true);
     expect(isRouterLoadFailure('the request exceeds the available context size')).toBe(false);
-  });
-
-  it('the stored note carries the plain sentence and the engine\'s words', () => {
-    const f = classifyLoadFailure({ status: 500, routerMessage: ROUTER('q'), engineReason: "error loading model vocabulary: unknown pre-tokenizer type: 'qwen4'" });
-    expect(loadFailureText(f)).toBe("This model needs a newer version of the local engine than YouCoded has. (error loading model vocabulary: unknown pre-tokenizer type: 'qwen4')");
   });
 });

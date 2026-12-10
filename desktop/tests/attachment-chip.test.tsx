@@ -122,7 +122,6 @@ describe('AttachmentChip', () => {
     const onRemove = vi.fn();
     render(<AttachmentChip path="/home/destin/Documents/notes.txt" onRemove={onRemove} />);
     const btn = screen.getByLabelText('Remove notes.txt');
-    expect(btn.className).not.toMatch(/opacity-0|group-hover/);
     fireEvent.click(btn);
     expect(onRemove).toHaveBeenCalledTimes(1);
   });

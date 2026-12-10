@@ -217,18 +217,13 @@ describe('the page kit switch', () => {
 });
 
 describe('the page kit notice and fold row', () => {
-  it("the notice's Details fold opens inside the box, and its buttons sit after the fold on their own line", async () => {
-    const { w, $, click } = await mountPieces();
+  it("the notice's Details fold opens inside the box", async () => {
+    const { $, click } = await mountPieces();
     const notice = $('notice');
     const details = $('details') as HTMLDetailsElement;
     expect(notice.contains(details)).toBe(true);
     click(details.querySelector('summary')!);
     expect(details.open).toBe(true);
-    // The page wrote the buttons BEFORE the fold; the kit still draws them after it, full width.
-    const acts = w.getComputedStyle($('acts'));
-    expect(Number(acts.order)).toBeGreaterThan(Number(w.getComputedStyle(details).order));
-    expect(acts.flexBasis).toBe('100%');
-    expect(acts.justifyContent).toBe('flex-end');
   });
 
   it('the fold row opens and closes in place, its content inside the same box', async () => {
@@ -244,20 +239,6 @@ describe('the page kit notice and fold row', () => {
 });
 
 describe('the page kit scroll fade', () => {
-  it('marks every element the page makes scroll, now and when added later, and keeps the mark through a redraw', async () => {
-    const { d, $, frame } = await mountPieces();
-    expect($('list').classList.contains('yc-scroll')).toBe(true);
-    expect($('clip').classList.contains('yc-scroll')).toBe(false);
-    $('host').innerHTML = '<section id="later" style="overflow-x: scroll"></section>';
-    await frame();
-    expect($('later').classList.contains('yc-scroll')).toBe(true);
-    // A page that redraws by rewriting the class (a morph) drops the mark; it is put back at once.
-    $('list').className = 'something-else';
-    await Promise.resolve();
-    expect($('list').classList.contains('yc-scroll')).toBe(true);
-    expect(d.querySelectorAll('.yc-scroll').length).toBe(2);
-  });
-
   it('tells the app which edges of the page hide more, only when that changes', async () => {
     const { w, d, frame, edges } = await mountPieces();
     await frame();

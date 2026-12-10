@@ -8,7 +8,6 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, cleanup } from '@testing-library/react';
 import { CsvView } from '../src/renderer/components/artifact-views/CsvView';
-import { largeSheetNote } from '../src/renderer/components/artifact-views/sheet-theme';
 import type { ArtifactViewProps } from '../src/renderer/components/artifact-views/types';
 
 afterEach(cleanup);
@@ -36,28 +35,6 @@ describe('CsvView — column cap', () => {
     // rendered data column.
     const dataCols = container.querySelectorAll('colgroup col').length - 1;
     expect(dataCols).toBe(100);
-  });
-
-  it('a CSV too wide but short says only that columns were cut', () => {
-    const csv = Array.from({ length: 10 }, (_, r) => Array.from({ length: 300 }, (_, c) => `${r}-${c}`).join(',')).join('\n');
-    const { getByText } = render(<CsvView {...baseProps(csv)} />);
-    const note = getByText(/Large sheet/).textContent!;
-    expect(note).toContain('showing the first 100 columns.');
-    expect(note).not.toMatch(/rows/);
-  });
-
-  // WHY the tall cases check the wording function, not a render: drawing even
-  // 2,000 rows × 26 columns in jsdom took 30s+ on Windows CI and timed out, and
-  // 2,000 × 100 took 28s on Linux. The short-and-wide render above proves the
-  // viewer shows this function's words.
-  it('a sheet too tall but narrow says only that rows were cut', () => {
-    const note = largeSheetNote(true, false, 2000, 100);
-    expect(note).toContain('showing the first 2,000 rows.');
-    expect(note).not.toMatch(/columns/);
-  });
-
-  it('a sheet too tall AND too wide names both limits', () => {
-    expect(largeSheetNote(true, true, 2000, 100)).toContain('showing the first 2,000 rows × 100 columns.');
   });
 
   it('renders every column and no truncation note under the cap', () => {

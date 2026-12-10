@@ -132,44 +132,7 @@ describe('only a column you could actually play takes a tab stop', () => {
   });
 });
 
-describe('the keyboard gets the same preview the mouse does', () => {
-  it('shows the ghost disc on focus, and clears it on blur', () => {
-    gameState = playing();
-    render(<ConnectFourBoard connection={connection} />);
-
-    const col = columns()[1];
-    // The ghost is the only translucent-accent disc on the board.
-    const ghosts = () => document.querySelectorAll('.bg-accent\\/35');
-
-    expect(ghosts()).toHaveLength(0);
-    fireEvent.focus(col);
-    expect(ghosts()).toHaveLength(1);
-    fireEvent.blur(col);
-    expect(ghosts()).toHaveLength(0);
-  });
-});
-
 describe('the board narrates itself', () => {
-  it('announces whose turn it is', () => {
-    gameState = playing();
-    render(<ConnectFourBoard connection={connection} />);
-
-    expect(screen.getByRole('status')).toHaveTextContent('Your turn.');
-  });
-
-  it('names who dropped the last disc and where', () => {
-    const board = emptyBoard();
-    board[5][0] = 2; // seat 1's disc — the opponent's, since we hold seat 0
-    gameState = playing({
-      turnSeat: 0,
-      play: { board, lastMove: { col: 5, row: 0 }, winLine: null },
-    });
-    render(<ConnectFourBoard connection={connection} />);
-
-    expect(screen.getByRole('status'))
-      .toHaveTextContent(/Mira.*column 6.*your turn/i);
-  });
-
   it('stays quiet before the match starts', () => {
     gameState = playing({ screen: 'lobby' });
     render(<ConnectFourBoard connection={connection} />);

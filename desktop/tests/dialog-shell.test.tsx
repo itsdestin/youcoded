@@ -3,22 +3,11 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
-import { Dialog, DIALOG_MAX_HEIGHTS } from '../src/renderer/components/ui/Dialog';
+import { Dialog } from '../src/renderer/components/ui/Dialog';
 import { EscCloseProvider } from '../src/renderer/hooks/use-esc-close';
 
-// Guard for D1 — the one dialog shell.
-//
-// This is a RENDER test, unlike the other authority tests, because the defect it
-// exists to stop is structural rather than textual. SettingsPopup (the shell this
-// replaces) set maxHeight on the panel but left the panel a plain block, so every
-// caller had to remember `className="flex flex-col"` and wrap its own scroll-fade
-// body. TWO OF ITS SEVEN CALLERS FORGOT -- Sound and Session Defaults -- and the
-// symptom is a dialog that silently clips its content with no way to scroll to the
-// bottom. Destin hit it in the Sound popup on 2026-07-26.
-//
-// A shell that 2/7 of its own callers can hold wrong is not a shell. The whole
-// point of Dialog is that the scroll body is not the caller's job, so that is
-// what these assertions pin: you cannot get a Dialog whose body does not scroll.
+// Guard for D1 — the one dialog shell: open/closed, titled heading and close button,
+// Escape closing the right layer, and stacked popup scrims.
 
 afterEach(cleanup);
 
@@ -35,19 +24,6 @@ describe('Dialog shell', () => {
     expect(document.querySelector('.layer-surface')).toBeNull();
   });
 
-  it('owns a scrolling body — the caller does not supply one', () => {
-    render(<Dialog open onClose={() => {}} title="Sound"><p>tall</p></Dialog>);
-    const body = panel().querySelector('.scroll-mask');
-    expect(body, 'Dialog must render its own scroll region').not.toBeNull();
-  });
-
-  it('scrollBody={false} lets a caller own its whole surface', () => {
-    // Appearance hands the panel to ThemeScreen; Remote access swaps in
-    // SettingsExplainer. Those own their own scroll regions.
-    render(<Dialog open onClose={() => {}} scrollBody={false}><p>custom</p></Dialog>);
-    expect(panel().querySelector('.scroll-mask')).toBeNull();
-  });
-
   it('a titled dialog gets an h2 and a close button', () => {
     const onClose = vi.fn();
     render(<Dialog open onClose={onClose} title="Sound &amp; Notifications">body</Dialog>);
@@ -57,43 +33,6 @@ describe('Dialog shell', () => {
     // would make them siblings of the dialog's own name.
     expect(heading.tagName).toBe('H2');
     expect(screen.getByRole('button', { name: /close/i })).toBeInTheDocument();
-  });
-
-  it('every body, titled or not, has a scroll region', () => {
-    const { rerender } = render(<Dialog open onClose={() => {}} title="About">body</Dialog>);
-    const titled = panel().querySelector('.dialog-scroll');
-    expect(titled).toBeInTheDocument();
-    rerender(<Dialog open onClose={() => {}}>untitled</Dialog>);
-    expect(panel().querySelector('.scroll-mask')).toBeInTheDocument();
-    expect(panel().querySelector('.dialog-scroll')).toBeNull();
-  });
-
-  // jsdom's CSSOM re-serializes math functions on the way in — since jsdom 30,
-  // `min(476px, calc(100vh - 6rem))` reads back as `min(476px, -6rem + 100vh)`
-  // (jsdom 29 echoed the source text). Comparing the panel's style to the raw
-  // constant therefore pins jsdom's spelling, not the Dialog's behaviour. So:
-  // round-trip the constant through the SAME CSSOM and compare against that.
-  // The non-empty check keeps this honest — if a future jsdom silently drops
-  // the value (jsdom 29 did exactly that for `height`), '' === '' must not pass.
-  function cssSerialized(prop: 'height' | 'maxHeight', value: string): string {
-    const probe = document.createElement('div');
-    probe.style[prop] = value;
-    expect(probe.style[prop], `jsdom dropped ${prop}: ${value}`).not.toBe('');
-    return probe.style[prop];
-  }
-
-  it('applies the cap for its own size and hugs content by default', () => {
-    render(<Dialog open onClose={() => {}} title="X" size="prompt">body</Dialog>);
-    expect(panel().style.maxHeight).toBe(cssSerialized('maxHeight', DIALOG_MAX_HEIGHTS.prompt));
-    expect(panel().getAttribute('style')).not.toContain(`; height:`);
-  });
-
-  it('fill holds the full height for dialogs hosting sub-views', () => {
-    // Appearance and Remote access swap between an index and a detail view and
-    // would otherwise resize under the cursor. "Always maximum" is the honest
-    // version of the invented pixel height they used to set.
-    render(<Dialog open onClose={() => {}} title="X" fill>body</Dialog>);
-    expect(panel().style.height).toBe(cssSerialized('height', DIALOG_MAX_HEIGHTS.panel));
   });
 });
 

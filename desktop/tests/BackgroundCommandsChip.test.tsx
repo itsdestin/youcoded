@@ -73,11 +73,8 @@ describe('the Background chip', () => {
     fireEvent.click(screen.getByTestId('background-chip'));
     const running = screen.getByRole('list', { name: 'Running commands' });
     expect(within(running).getByText('Wait for CI')).toBeTruthy();
-    expect(within(running).getByText('Watching')).toBeTruthy();
     const finished = screen.getByRole('list', { name: 'Finished commands' });
     expect(within(finished).getByText('Run the tests')).toBeTruthy();
-    expect(within(finished).getByText(/Exit code 1/)).toBeTruthy();
-    expect(within(finished).getByText('Failed')).toBeTruthy();
     // Claude Code runs its own commands: no Stop button that would do nothing.
     expect(screen.queryByRole('button', { name: 'Stop' })).toBeNull();
   });

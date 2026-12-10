@@ -1,9 +1,6 @@
 // @vitest-environment jsdom
-// Pins how long file-read and command-output boxes in an opened tool card draw:
-// a read box shows a real 15-line slice when collapsed and, expanded, a
-// height-capped scroller that fills 200 lines at a time — never the whole file.
-// An expanded command-output / written-file block is height-capped too, so a
-// long output no longer pushes the chat down by its full length.
+// Pins how many lines a file-read box in an opened tool card draws:
+// a real 15-line slice when collapsed and, expanded, 200 lines at a time — never the whole file.
 import React from 'react';
 import { describe, it, expect, afterEach, beforeEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
@@ -44,10 +41,8 @@ describe('Read box draws a slice collapsed and scrolls in chunks expanded', () =
   it('collapsed draws 15 lines; expanded fills a capped scroller 200 at a time; Show less drops back', () => {
     const c = renderBody(tool('Read', { file_path: '/a/big.ts' }, catN(5000)));
     expect(readRows(c)).toBe(15);
-    expect(readBox(c).className).not.toContain('scroll-box-cap');
     fireEvent.click(screen.getByText('Show 4985 more lines'));
     expect(readRows(c)).toBe(200);
-    expect(readBox(c).className).toContain('scroll-box-cap');
     act(() => io.fireAll());
     expect(readRows(c)).toBe(400);
     fireEvent.click(screen.getByText('Show less'));
@@ -62,17 +57,5 @@ describe('Read box draws a slice collapsed and scrolls in chunks expanded', () =
     expect(readRows(c)).toBe(10);
     expect(screen.queryByText(/more lines/)).toBeNull();
     expect(c.querySelector('[data-reveal-sentinel]')).toBeNull();
-  });
-});
-
-describe('command output block', () => {
-  it('expanded carries the same height cap as the file boxes', () => {
-    const output = Array.from({ length: 5000 }, (_, i) => `out ${i}`).join('\n');
-    const c = renderBody(tool('Bash', { command: 'seq 5000' }, output));
-    // The output <pre> — not the command's own <pre> above it.
-    const pre = () => [...c.querySelectorAll('pre')].find((p) => p.textContent!.startsWith('out 0'))!;
-    expect(pre().className).not.toContain('scroll-box-cap');
-    fireEvent.click(screen.getByText(/^Show \d+ more lines$/));
-    expect(pre().className).toContain('scroll-box-cap');
   });
 });

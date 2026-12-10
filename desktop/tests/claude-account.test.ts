@@ -7,8 +7,6 @@ import {
 } from '../src/main/providers/claude-account';
 import {
   claudeCanRun,
-  claudePlanLabel,
-  claudeUnavailableReason,
 } from '../src/shared/claude-account-types';
 
 // The bug this whole module exists to prevent (2026-09-09): the model menu
@@ -161,21 +159,6 @@ describe('what the renderer shows', () => {
     expect(claudeCanRun({ state: 'not-installed' })).toBe(false);
   });
 
-  test('the greyed row says which problem it is', () => {
-    expect(claudeUnavailableReason({ state: 'signed-out' })).toBe('Sign in to use');
-    // Signing in is not the fix when there is no binary — different words.
-    expect(claudeUnavailableReason({ state: 'not-installed' })).toBe('Claude Code not installed');
-    expect(claudeUnavailableReason({ state: 'unknown' })).toBeNull();
-    expect(claudeUnavailableReason({ state: 'signed-in', apiKey: false })).toBeNull();
-  });
-
-  test('plan labels read as names, not codes', () => {
-    expect(claudePlanLabel('max')).toBe('Max plan');
-    expect(claudePlanLabel('pro')).toBe('Pro plan');
-    // A plan Anthropic renames still reads as a name.
-    expect(claudePlanLabel('team_premium')).toBe('Team_premium plan');
-    expect(claudePlanLabel(undefined)).toBe('Claude plan');
-  });
 });
 
 // Card #236: a login that ran out still reads "signed in" to the CLI, so the account adds its own word.

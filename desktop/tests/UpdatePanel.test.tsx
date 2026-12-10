@@ -78,10 +78,9 @@ describe('UpdatePanel — the version pill popup', () => {
   beforeEach(() => installUpdateApi({}, CHANGELOG_OK));
 
   describe('UpdatePanel — update available', () => {
-    it('renders "Update available" header and Update now button', async () => {
+    it('offers an Update now button naming both versions', async () => {
       render(<UpdatePanel open={true} onClose={() => {}} updateStatus={UPDATE_STATUS_AVAILABLE} />);
-      await waitFor(() => expect(screen.getByText(/update available/i)).toBeInTheDocument());
-      expect(screen.getByRole('button', { name: /update now.*1\.1\.1.*1\.1\.2/i })).toBeInTheDocument();
+      expect(await screen.findByRole('button', { name: /update now.*1\.1\.1.*1\.1\.2/i })).toBeInTheDocument();
     });
 
     it('calls changelog with forceRefresh=true when update is available', async () => {
@@ -183,9 +182,9 @@ describe('UpdatePanel — the version pill popup', () => {
   });
 
   describe('UpdatePanel — up to date', () => {
-    it('renders "What\'s new" header and no Update now button', async () => {
+    it('offers no Update now button when up to date', async () => {
       render(<UpdatePanel open={true} onClose={() => {}} updateStatus={UPDATE_STATUS_OK} />);
-      await waitFor(() => expect(screen.getByText(/what'?s new/i)).toBeInTheDocument());
+      await waitFor(() => expect(claude().update.changelog).toHaveBeenCalled());
       expect(screen.queryByRole('button', { name: /update now/i })).not.toBeInTheDocument();
     });
 

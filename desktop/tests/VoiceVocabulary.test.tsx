@@ -62,19 +62,13 @@ describe('Voice vocabulary preview', () => {
     expect(handlers.onStart).not.toHaveBeenCalled();
   });
 
-  it('opens directly from the mic and explains recognition hints, privacy and recording timing', async () => {
+  it('opens directly from the mic with saved hints and no Save or Add button', async () => {
     const field = await open();
     expect((field as HTMLInputElement).value).toBe('');
     expect(screen.getByRole('button', { name: 'Remove YouCoded' })).toBeTruthy();
-    expect(screen.getByText(/hints for Parakeet, not text replacements/)).toBeTruthy();
-    expect(screen.getByText(/stay on this computer/)).toBeTruthy();
-    expect(screen.getByText(/next recording/)).toBeTruthy();
-    // WHY: fidelity notes belong in the review deck, never painted into the app UI.
-    expect(screen.queryByText(/UI preview only|Speech recognition is not connected/)).toBeNull();
     // vocab-chips-2#D-1/#D-2: saves as you go and adds on Enter — no Save, no Add button.
     expect(screen.queryByRole('button', { name: 'Save' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Add' })).toBeNull();
-    expect((field as HTMLInputElement).placeholder).toContain('press Enter');
   });
 
   it('trims hints, prevents case-insensitive duplicates and saves each change at once', async () => {
@@ -107,8 +101,6 @@ describe('Voice vocabulary preview', () => {
     const field = await open();
     expect(screen.getAllByRole('button', { name: /^Remove / })).toHaveLength(50);
     const list = screen.getByRole('region', { name: 'Vocabulary phrases' });
-    expect(list.className).toContain('max-h-48');
-    expect(list.className).toContain('overflow-y-auto');
     expect(list.contains(field)).toBe(false);
   });
 

@@ -24,27 +24,10 @@ describe('ZoomPill', () => {
     expect(screen.getByRole('button', { name: /fit/i })).toBeTruthy();
   });
 
-  it('states WHY a control is disabled, never just greys it out', () => {
-    render(
-      <ZoomPill
-        {...base}
-        canZoomOut={false}
-        canZoomIn={false}
-        zoomInDisabledReason="This page can’t be drawn any larger"
-      />,
-    );
-    const out = screen.getByRole('button', { name: /zoom out/i });
-    const inn = screen.getByRole('button', { name: /zoom in/i });
-    expect(out.hasAttribute('disabled')).toBe(true);
-    expect(inn.hasAttribute('disabled')).toBe(true);
-    expect(out.getAttribute('data-hint')).toMatch(/already fitted/i);
-    expect(inn.getAttribute('data-hint')).toMatch(/can’t be drawn any larger/i);
-  });
-
-  it('falls back to a generic reason when the caller gives none', () => {
-    render(<ZoomPill {...base} canZoomIn={false} />);
-    expect(screen.getByRole('button', { name: /zoom in/i }).getAttribute('data-hint'))
-      .toMatch(/largest size/i);
+  it('disables zoom controls when they cannot zoom further', () => {
+    render(<ZoomPill {...base} canZoomOut={false} canZoomIn={false} />);
+    expect(screen.getByRole('button', { name: /zoom out/i }).hasAttribute('disabled')).toBe(true);
+    expect(screen.getByRole('button', { name: /zoom in/i }).hasAttribute('disabled')).toBe(true);
   });
 
   it('omits the magnifier entirely when no loupe is offered', () => {

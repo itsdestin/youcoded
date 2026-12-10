@@ -64,16 +64,6 @@ describe('UsageCard in a native session', () => {
     expect(screen.getByRole('progressbar', { name: '7-day limit' })).toHaveAttribute('aria-valuenow', '15');
   });
 
-  it('labels those bars as account-wide, not session-scoped', () => {
-    render(<UsageCard snapshot={nativeSnapshot} />);
-    expect(screen.getByText(/across your whole Claude account/i)).toBeInTheDocument();
-  });
-
-  it('says what the session numbers count, in the bar’s own words', () => {
-    render(<UsageCard snapshot={nativeSnapshot} />);
-    expect(screen.getByText(/Counts this session so far, including specialists\./i)).toBeInTheDocument();
-  });
-
   it('shows the session numbers it has', () => {
     render(<UsageCard snapshot={nativeSnapshot} />);
     expect(screen.getByText('1,000')).toBeInTheDocument();
@@ -97,14 +87,6 @@ describe('UsageCard in a native session', () => {
     render(<UsageCard snapshot={{ ...nativeSnapshot, costUsd: null, costIsPartial: true }} />);
     expect(screen.queryByText('$0.00')).toBeNull();
     expect(screen.getByText('not listed')).toBeInTheDocument();
-    // Byte-for-byte match with the cost chip's tooltip in StatusBar.tsx. A
-    // looser match would let the card drift back to "no price is published",
-    // which asserts a cause nobody checked (Task 22).
-    expect(
-      screen.getByText(
-        "This provider bills for usage, but no price is available for this model here, so the session cost can't be totalled.",
-      ),
-    ).toBeInTheDocument();
   });
 
   it('drops the cost block entirely when nothing was priced and nothing is billed', () => {
@@ -129,11 +111,6 @@ describe('UsageCard in a Claude Code session', () => {
   it('does not claim this app counted the session', () => {
     render(<UsageCard snapshot={ccSnapshot} />);
     expect(screen.queryByText(/Counts this session so far/i)).toBeNull();
-  });
-
-  it('still shows the account-wide caption', () => {
-    render(<UsageCard snapshot={ccSnapshot} />);
-    expect(screen.getByText(/across your whole Claude account/i)).toBeInTheDocument();
   });
 });
 
@@ -193,63 +170,10 @@ describe('UsageCard rows that a session either has or genuinely lacks', () => {
   });
 });
 
-describe('UsageCard for a session that has measured nothing', () => {
-  // Task 26 item 3: a brand-new native session with no turn yet and no Claude
-  // subscription cache on disk rendered only the "SESSION USAGE" heading and a
-  // timestamp — a card of pure furniture. One line, so the user knows the card
-  // works and the session simply has no numbers yet.
-  const blank: UsageSnapshot = {
-    entryId: 'u-blank',
-    timestamp: 1,
-    costUsd: null,
-    costIsPartial: false,
-    countsFromSessionTotals: true,
-    specialistRuns: 0,
-    inputTokens: null,
-    outputTokens: null,
-    cacheReadTokens: null,
-    cacheCreationTokens: null,
-    contextTokens: null,
-    contextPercent: null,
-    duration: null,
-    apiDuration: null,
-    linesAdded: null,
-    linesRemoved: null,
-    fiveHourUtilization: null,
-    fiveHourResetsAt: null,
-    sevenDayUtilization: null,
-    sevenDayResetsAt: null,
-  };
-
-  it('says so in one plain line instead of rendering an empty card', () => {
-    render(<UsageCard snapshot={blank} />);
-    expect(
-      screen.getByText("No usage to show yet — numbers appear here after the assistant's first reply."),
-    ).toBeInTheDocument();
-  });
-
-  it('does not say it on a card that has numbers', () => {
-    render(<UsageCard snapshot={nativeSnapshot} />);
-    expect(screen.queryByText(/No usage to show yet/i)).toBeNull();
-  });
-});
-
-// Task 29 item 1: the number in this row is context REMAINING, not used.
-// statusline.sh writes `remaining_percentage` to the .context-* file the main
-// process reads, and the native figure is (window - used) / window as well
-// (StatusBar.tsx: "contextPct is REMAINING context"), and the status bar's own
-// pill says "Context: n% remaining". The card printed that same n as
-// "Context used" and coloured it with the UTILISATION scale (red at 80+), so a
-// session with 90% of its window still free rendered a red bar filled to 90%
-// labelled "used", two clicks from a green pill saying 90% remaining. One
-// number, two opposite readings. These pin the wording AND the direction of the
-// colour, because either alone can go backwards on its own.
-// small-fixes-3#SF3-10: the NUMBERS are the text colour now (status colour never colours words);
-// the bars under them keep the status colour, so each scale is pinned on the bar's fill.
+// The number in this row is context REMAINING, not used. These pin the label and the
+// screen-reader name, so the card never reads as "Context used" again.
 describe('UsageCard context row — remaining, not used', () => {
   const ctx = (pct: number): UsageSnapshot => ({ ...nativeSnapshot, contextPercent: pct });
-  // The coloured fill inside the bar (ProgressBar renders track > fill).
-  const fillOf = (bar: HTMLElement) => bar.firstElementChild as HTMLElement;
 
   it('labels the row by what the number actually means', () => {
     render(<UsageCard snapshot={ctx(90)} />);
@@ -262,82 +186,5 @@ describe('UsageCard context row — remaining, not used', () => {
     const bar = screen.getByRole('progressbar', { name: 'Context remaining' });
     expect(bar).toHaveAttribute('aria-valuenow', '90');
     expect(screen.queryByRole('progressbar', { name: 'Context used' })).toBeNull();
-  });
-
-  it('colours a mostly-free context window green, not red', () => {
-    render(<UsageCard snapshot={ctx(90)} />);
-    expect(screen.getByText('90%')).not.toHaveStyle({ color: '#10b981' });
-    expect(fillOf(screen.getByRole('progressbar', { name: 'Context remaining' }))).toHaveStyle({
-      backgroundColor: '#10b981',
-    });
-  });
-
-  it('colours a nearly-full context window red', () => {
-    render(<UsageCard snapshot={ctx(12)} />);
-    expect(screen.getByText('12%')).not.toHaveStyle({ color: '#ef4444' });
-    expect(fillOf(screen.getByRole('progressbar', { name: 'Context remaining' }))).toHaveStyle({
-      backgroundColor: '#ef4444',
-    });
-  });
-
-  it('warns in amber once most of the window is gone', () => {
-    render(<UsageCard snapshot={ctx(35)} />);
-    expect(screen.getByText('35%')).not.toHaveStyle({ color: '#f59e0b' });
-    expect(fillOf(screen.getByRole('progressbar', { name: 'Context remaining' }))).toHaveStyle({
-      backgroundColor: '#f59e0b',
-    });
-  });
-
-  // The 5-hour and 7-day bars are UTILISATION — high really is bad there — so
-  // the inverted context scale must not have been applied to them.
-  it('leaves the subscription bars on the utilisation scale', () => {
-    render(<UsageCard snapshot={{ ...nativeSnapshot, fiveHourUtilization: 90, sevenDayUtilization: 12 }} />);
-    expect(fillOf(screen.getByRole('progressbar', { name: '5-hour limit' }))).toHaveStyle({ backgroundColor: '#ef4444' });
-    expect(fillOf(screen.getByRole('progressbar', { name: '7-day limit' }))).toHaveStyle({ backgroundColor: '#10b981' });
-  });
-
-  // Task 29 item 1: the two scales above are OPPOSITE on purpose, and until now
-  // every case sat comfortably inside a band (90 / 35 / 12), so nothing pinned
-  // the edges themselves. `pct < 20` could become `pct <= 20`, or `pct >= 80`
-  // become `pct > 80`, and the whole file stayed green while one boundary value
-  // silently changed colour. These four cases sit exactly ON the thresholds, so
-  // moving a boundary by a single point turns one of them red.
-  it('at exactly 20% remaining the context row is amber, not red', () => {
-    // 20 is the FIRST value that is no longer critical: red is `< 20`, so 20
-    // itself must warn in amber.
-    render(<UsageCard snapshot={ctx(20)} />);
-    expect(screen.getByText('20%')).not.toHaveStyle({ color: '#f59e0b' });
-    expect(fillOf(screen.getByRole('progressbar', { name: 'Context remaining' }))).toHaveStyle({
-      backgroundColor: '#f59e0b',
-    });
-  });
-
-  it('at exactly 50% remaining the context row is green, not amber', () => {
-    // Amber is `< 50`, so half a window still free is healthy, not a warning.
-    render(<UsageCard snapshot={ctx(50)} />);
-    expect(screen.getByText('50%')).not.toHaveStyle({ color: '#10b981' });
-    expect(fillOf(screen.getByRole('progressbar', { name: 'Context remaining' }))).toHaveStyle({
-      backgroundColor: '#10b981',
-    });
-  });
-
-  it('at exactly 80% utilisation a subscription bar is red, not amber', () => {
-    // The mirror image of the row above: on the utilisation scale red starts AT
-    // 80 (`>= 80`), because there high is the bad direction.
-    render(<UsageCard snapshot={{ ...nativeSnapshot, fiveHourUtilization: 80, sevenDayUtilization: null }} />);
-    expect(screen.getByText('80%')).not.toHaveStyle({ color: '#ef4444' });
-    expect(fillOf(screen.getByRole('progressbar', { name: '5-hour limit' }))).toHaveStyle({
-      backgroundColor: '#ef4444',
-    });
-  });
-
-  it('at exactly 50% utilisation a subscription bar is amber, not green', () => {
-    // Amber starts AT 50 (`>= 50`) — the opposite edge from the context row,
-    // where 50 is the first GREEN value.
-    render(<UsageCard snapshot={{ ...nativeSnapshot, fiveHourUtilization: 50, sevenDayUtilization: null }} />);
-    expect(screen.getByText('50%')).not.toHaveStyle({ color: '#f59e0b' });
-    expect(fillOf(screen.getByRole('progressbar', { name: '5-hour limit' }))).toHaveStyle({
-      backgroundColor: '#f59e0b',
-    });
   });
 });

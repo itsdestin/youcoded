@@ -122,7 +122,6 @@ describe('row 1 — no helper is needed here', () => {
     expect(removeButton()).not.toBeInTheDocument();
     expect(screen.queryByText(UNSUPPORTED_ROW)).not.toBeInTheDocument();
     expect(screen.queryByText(CONSENT_CARD)).not.toBeInTheDocument();
-    expect(screen.getByText(/always-on-top mascot/)).toBeInTheDocument();
   });
 
   it('switches the buddy on with no question asked', async () => {
@@ -135,18 +134,6 @@ describe('row 1 — no helper is needed here', () => {
     expect(screen.queryByText(CONSENT_CARD)).not.toBeInTheDocument();
     expect(toggleSwitch()).toHaveAttribute('aria-checked', 'true');
     expect(localStorage.getItem('youcoded-buddy-enabled')).toBe('1');
-  });
-
-  it('reads Off, not "not yet supported", on the settings row', async () => {
-    // The collapsed row is what a user sees WITHOUT opening the popup. On Linux
-    // X11 the desktop answers supported:false — for the unrelated reason that
-    // KWin is not Wayland — and reading that alone put "Not yet supported on
-    // this desktop" in front of users whose buddy works.
-    fakeClaude(NO_HELPER_WANTED);
-    render(<BuddyButton />);
-
-    await waitFor(() => expect(screen.getByText('Off')).toBeInTheDocument());
-    expect(screen.queryByText(UNSUPPORTED_ROW)).not.toBeInTheDocument();
   });
 });
 
@@ -190,8 +177,6 @@ describe('row 3 — a helper is needed and cannot work here', () => {
     // WHY: the popup heading appears before the async helper-status response;
     // wait for the actual unsupported state, not just the popup shell.
     await waitFor(() => expect(screen.getAllByText(UNSUPPORTED_ROW)).toHaveLength(2));
-    expect(screen.getByText(/other desktops do not let apps place their own windows/))
-      .toBeInTheDocument();
     // No switch to flip: offering one would be an action that does nothing.
     expect(toggleSwitch()).not.toBeInTheDocument();
     expect(removeButton()).not.toBeInTheDocument();

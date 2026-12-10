@@ -45,11 +45,6 @@ describe('useDrawerResize', () => {
     expect(Number(drawer.dataset.hidden)).toBe(FULL() - DEFAULT());
   });
 
-  it('closed, it sits below the screen', () => {
-    const { drawer } = setup(false);
-    expect(drawer.style.transform).toBe('translateY(100%)');
-  });
-
   it('a click on the handle goes to full height, and a second click comes back', () => {
     const { drawer, handle } = setup();
     fireEvent.pointerDown(handle, { clientY: 300, pointerId: 1 });

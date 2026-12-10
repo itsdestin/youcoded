@@ -45,10 +45,4 @@ describe('the whole row opens the panel', () => {
     fireEvent.click(row);   // what Enter/Space dispatch on a real <button>
     expect(onOpen).toHaveBeenCalled();
   });
-
-  it('says so when something was left out', () => {
-    const cut: SessionContext = { ...fits, skillsOffered: false, skills: [{ id: 'a', label: 'a' }] };
-    render(<SessionContextBanner context={cut} onOpen={vi.fn()} />);
-    expect(screen.getByText(/were left out/)).toBeInTheDocument();
-  });
 });

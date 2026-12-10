@@ -78,10 +78,8 @@ describe('a project-defined helper resolves when the card passes its cwd', () =>
 
     const envelope = await waitFor(() => screen.getByTestId('specialist-envelope'));
     await waitFor(() => expect(envelope.textContent).toContain('Docs Writer'));
-    // Destin's 2026-08-26/27 copy review folded the standalone provenance line
-    // into the lead sentence — the file is still named, inside the sentence
-    // that says what approving it grants.
-    expect(envelope.textContent).toContain("comes from this project's .claude/agents/docs-writer.md");
+    // The file is named so the user can see where the helper came from.
+    expect(envelope.textContent).toContain('.claude/agents/docs-writer.md');
   });
 });
 

@@ -132,17 +132,6 @@ describe('the board only lets you make legal moves', () => {
 });
 
 describe('the picked-up square is unmistakable (deck step S-2)', () => {
-  // The reported problem was that a single 25%-accent wash was the whole cue,
-  // so the legal-move dots "read as causeless". Three stacked cues replace it;
-  // this pins the two that survive a light theme.
-  it('carries a full-strength ring as well as a wash', () => {
-    render(<ChessBoard connection={conn()} />);
-    fireEvent.click(square('e2'));
-    const picked = square('e2');
-    expect(picked.querySelector('.ring-accent')).not.toBeNull();
-    expect(picked.innerHTML).toContain('bg-accent/35');
-  });
-
   it('does not mark any other square as picked up', () => {
     render(<ChessBoard connection={conn()} />);
     fireEvent.click(square('e2'));

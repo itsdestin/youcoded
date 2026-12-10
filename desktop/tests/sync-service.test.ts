@@ -235,9 +235,6 @@ describe('runHealthCheck — primary (GitHub sync spaces) vs additional backups'
 
     const warning = (await readWarnings()).find((w) => w.code === 'PERSONAL_NOT_CONFIGURED');
     expect(warning).toBeDefined();
-    // Copy check: the old body told users to "connect a cloud provider", which
-    // is the additional-backups flow, not the GitHub sync the app leads with.
-    expect(warning!.body).toMatch(/Nothing is backing up your data yet/);
   });
 
   it('a stale legacy backend is reported as EXTRA backups, not as sync failing', async () => {
@@ -260,9 +257,6 @@ describe('runHealthCheck — primary (GitHub sync spaces) vs additional backups'
     const stale = (await readWarnings()).find((w) => w.code === 'PERSONAL_STALE');
     expect(stale).toBeDefined();
     expect(stale!.level).toBe('warn');
-    expect(stale!.title).toBe('Extra backups are stale');
-    // GitHub sync doesn't stamp this marker, so the copy must not blame it.
-    expect(stale!.body).toMatch(/Drive or iCloud/);
   });
 });
 

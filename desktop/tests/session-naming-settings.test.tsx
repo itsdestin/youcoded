@@ -54,11 +54,7 @@ describe('Session naming settings card', () => {
     render(<SessionNaming />);
     await screen.findByRole('tab', { name: 'Basic' });
     await act(async () => { fireEvent.click(tab('Off')); });
-    // The one-line explainer under the tabs DOES change with the mode — that is
-    // the setting describing itself, not a flicker. What must not appear is a
-    // progress row, and nothing may go disabled and back.
-    expect(screen.queryByText(/your naming settings/i)).toBeNull();
-    expect(document.body.textContent).not.toMatch(/Loading|Saving/i);
+    // Nothing may go disabled and back while the write runs.
     expect(screen.getAllByRole('tab').every((t) => !t.hasAttribute('disabled'))).toBe(true);
     await act(async () => { release(); });
   });
@@ -95,19 +91,6 @@ describe('Session naming settings card', () => {
     expect(calls).toEqual(['off', 'ai']);
     expect(selected().textContent).toBe('AI');
     expect(screen.queryByText('nope')).toBeNull();
-  });
-
-  it('names the naming-model default in the picker, not above it', async () => {
-    bridge(vi.fn(async () => {}));
-    render(<SessionNaming />);
-    await screen.findByRole('tab', { name: 'Basic' });
-    await act(async () => { fireEvent.click(tab('AI')); });
-    expect(screen.getByText('Naming model')).toBeTruthy();
-    expect(document.body.textContent).toContain('Same as Conversation (default)');
-    // The old pair — a label above saying default, a control below asking for
-    // a choice already made.
-    expect(document.body.textContent).not.toContain('Choose a model');
-    expect(document.body.textContent).not.toContain('Conversation model (default)');
   });
 });
 

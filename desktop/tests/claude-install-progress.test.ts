@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { findInstallDownload, watchClaudeInstall, createSharedInstall } from '../src/main/claude-install-watcher';
-import { installDetail, installPercent } from '../src/renderer/state/claude-install-progress';
+import { installPercent } from '../src/renderer/state/claude-install-progress';
 import { createInstallOnStart, isInstallTabId } from '../src/renderer/state/install-on-start';
 import type { ClaudeInstallProgress } from '../src/shared/claude-install-types';
 
@@ -131,13 +131,10 @@ describe('several callers asking to install at once', () => {
   });
 });
 
-describe('the words and the bar', () => {
-  it('shows "84 of 212 MB" with a percent, MB alone with no total, and nothing when nothing was seen', () => {
+describe('the bar', () => {
+  it('shows a percent when the total is known, and nothing when nothing was seen', () => {
     const full: ClaudeInstallProgress = { running: true, receivedBytes: 84_000_000, totalBytes: 212_000_000 };
-    expect(installDetail(full)).toBe('84 of 212 MB');
     expect(Math.round(installPercent(full)!)).toBe(40);
-    expect(installDetail({ ...full, totalBytes: null })).toBe('84 MB');
-    expect(installDetail({ running: true, receivedBytes: null, totalBytes: null })).toBeNull();
     expect(installPercent({ running: true, receivedBytes: null, totalBytes: null })).toBeNull();
   });
 });

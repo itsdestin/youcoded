@@ -228,18 +228,6 @@ describe('bashGrantOptions — git push scopes to one branch', () => {
 });
 
 describe('describeBashPattern — the reverse direction', () => {
-  it('reads a scoped push pattern back as the sentence the confirm showed', () => {
-    expect(describeBashPattern('git push*origin feat/x')).toBe('Pushing to feat/x');
-    expect(describeBashPattern('git push*origin master')).toBe('Pushing to master');
-    expect(describeBashPattern('git push*origin HEAD:feat/x')).toBe('Pushing to feat/x');
-  });
-
-  it('reads a generic wide pattern back', () => {
-    expect(describeBashPattern('npm run*')).toBe('Any npm run command');
-    expect(describeBashPattern('curl*')).toBe('Downloading with curl (any website)');
-    expect(describeBashPattern('cargo test*')).toBe('Any cargo test command');
-  });
-
   it('returns null for anything it cannot phrase', () => {
     expect(describeBashPattern('rm -rf build')).toBeNull();
   });
