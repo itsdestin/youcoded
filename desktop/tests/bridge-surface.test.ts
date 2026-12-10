@@ -14,19 +14,28 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { CHANNEL_TABLE } from '../src/main/ipc/channel-table';
 import { IPC } from '../src/shared/backend-contract';
 
+// The phone bridge is handed its "an event arrived" function through this one call; keeping it lets the test
+// push an event in exactly as the socket would.
+let pushToPhone: (type: string, payload: unknown) => void = () => {};
+vi.mock('../src/renderer/android-local-bridge', async (orig) => ({
+  ...(await orig<typeof import('../src/renderer/android-local-bridge')>()),
+  setAndroidHostEventSink: (sink: (type: string, payload: unknown) => void) => { pushToPhone = sink; },
+}));
+
 /** The object preload hands the page, plus every channel it used while each call was tried once. */
 function buildPreload() {
   const js = ts.transpileModule(readFileSync(path.join(__dirname, '..', 'src', 'main', 'preload.ts'), 'utf8'),
     { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
-  const used = new Map<string, Set<string>>(); // call path -> channels
+  const used = new Map<string, Set<string>>(); // call path -> channels it asks on
+  const listens = new Map<string, Set<string>>(); // call path -> pushed channels it listens to
   let current = '';
   const note = (ch: unknown) => { if (typeof ch === 'string' && current) (used.get(current) ?? used.set(current, new Set()).get(current)!).add(ch); };
   const ipcRenderer = {
     invoke: (ch: string) => { note(ch); return Promise.resolve(undefined); },
     send: (ch: string) => { note(ch); },
     sendSync: (ch: string) => { note(ch); return undefined; },
-    // Listening is not asking: a pushed channel has no handler to find, so it is not noted.
-    on: () => {}, once: () => {},
+    // Listening is not asking: a pushed channel has no handler to find, so it is kept apart.
+    on: (ch: string) => { if (current) (listens.get(current) ?? listens.set(current, new Set()).get(current)!).add(ch); }, once: () => {},
     removeListener: () => {}, removeAllListeners: () => {}, off: () => {},
   };
   const exposed: Record<string, any> = {};
@@ -49,7 +58,7 @@ function buildPreload() {
     try { const r = fn(() => {}, () => {}, () => {}); if (r && typeof r.catch === 'function') r.catch(() => {}); } catch { /* an argument check; the channel was already noted or is checked by its own test */ }
   }
   current = '';
-  return { api, used };
+  return { api, used, listens };
 }
 
 /** Dotted paths of every function on the object. */
@@ -79,6 +88,8 @@ beforeAll(async () => {
     if (current && v && typeof v === 'object' && typeof v.type === 'string') (shimUsed.get(current) ?? shimUsed.set(current, new Set()).get(current)!).add(v.type);
     return (real as any)(v, ...rest);
   }) as typeof JSON.stringify);
+  // Nothing is connected, so the bridge's waiting line fills up and says so on every call; that is expected here.
+  const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
   for (const p of shimPaths) {
     current = p;
     const fn = p.split('.').reduce((o: any, k) => o?.[k], (window as any).claude);
@@ -86,6 +97,7 @@ beforeAll(async () => {
   }
   current = '';
   spy.mockRestore();
+  quiet.mockRestore();
   vi.clearAllTimers();
   vi.useRealTimers();
 });
@@ -116,6 +128,19 @@ const ANSWERED_ELSEWHERE: Record<string, string> = {
 const PHONE_HOUSEKEEPING: Record<string, string> = {
   'ui:action': 'relayed between screens by the remote server itself; not a feature channel',
 };
+
+const DIFFERENT_CHANNEL: Record<string, string> = {
+  'remote.broadcastAction': 'a window asks the app to relay (ui:action:broadcast); a phone sends the relayed message itself (ui:action)',
+};
+// Events the computer listens for that did not reach the phone's listener when pushed in this test. Most belong to
+// things a phone has no part in (extra windows, the buddy, the built-in browser, app updates); some may be real gaps
+// or need a particular payload. Same rule as above: unexamined, and the list may only shrink.
+const PHONE_NOT_PUSHED: Record<string, string> = Object.fromEntries([
+  'browser.onFrame', 'browser.onInfoChanged', 'browser.onState', 'buddy.onAttentionSummary', 'buddy.onBarState', 'buddy.onChatSize',
+  'buddy.onChatState', 'buddy.onFocusSession', 'buddy.onMascotState', 'buddy.onSeenInBuddy', 'buddy.onStatusChanged',
+  'detach.onCrossWindowCursor', 'detach.onDirectoryUpdated', 'detach.onLeaderChanged', 'detach.onOwnershipAcquired', 'detach.onOwnershipLost',
+  'firstRun.onStateChanged', 'pages.onSocketEvent', 'remote.onStatus', 'update.onInstallProgress', 'update.onProgress',
+].map((p) => [p, UNEXAMINED]));
 
 describe('window.claude — the computer and the phone are handed the same calls', () => {
   it('builds both for real (so an empty comparison cannot pass by accident)', () => {
@@ -157,6 +182,39 @@ describe('window.claude — the computer and the phone are handed the same calls
     expect(unknown).toEqual([]);
   });
 
+  it('a call both sides have uses the same channel on both', () => {
+    const differ: string[] = [];
+    for (const [call, channels] of preload.used) {
+      const phone = shimUsed.get(call);
+      if (!phone) continue; // the phone call sent nothing when tried (it needs a connection or an argument)
+      if (![...channels].some((c) => phone.has(c)) && !(call in DIFFERENT_CHANNEL)) differ.push(`${call}: computer ${[...channels]} / phone ${[...phone]}`);
+    }
+    expect(differ).toEqual([]);
+  });
+
+  it('an event the computer listens for reaches the same listener on the phone', () => {
+    const phone = (window as any).claude;
+    const deaf: string[] = [];
+    const heardNow: string[] = [];
+    let checked = 0;
+    for (const [call, channels] of preload.listens) {
+      const fn = call.split('.').reduce((o: any, k) => o?.[k], phone);
+      if (typeof fn !== 'function') continue; // a call only the computer has: the tests above name it
+      for (const ch of channels) {
+        if (ch.includes('() =>')) continue; // a per-session channel built from the trial argument
+        const heard = vi.fn();
+        try { fn(heard); } catch { continue; }
+        pushToPhone(ch, { sessionId: 's', id: 's' });
+        checked++;
+        if (heard.mock.calls.length === 0) { if (!(call in PHONE_NOT_PUSHED)) deaf.push(`${call} <- ${ch}`); }
+        else if (call in PHONE_NOT_PUSHED) heardNow.push(call);
+      }
+    }
+    expect(checked).toBeGreaterThan(50); // 59 when written; a collapse means the trial stopped reaching listeners
+    expect(deaf).toEqual([]);
+    expect(heardNow, 'these now reach the phone: delete them from PHONE_NOT_PUSHED').toEqual([]);
+  });
+
   it('the exception lists are honest: each entry is still true', () => {
     const have = paths(preload.api);
     expect(Object.keys(COMPUTER_ONLY).filter((p) => !have.includes(p) || shimPaths.includes(p))).toEqual([]);
@@ -165,6 +223,7 @@ describe('window.claude — the computer and the phone are handed the same calls
     const answered = new Set<string>(CHANNEL_TABLE.map((c) => c.name));
     const phoneTypes = new Set([...shimUsed.values()].flatMap((s) => [...s]));
     expect(Object.keys(PHONE_HOUSEKEEPING).filter((t) => !phoneTypes.has(t))).toEqual([]);
+    expect(Object.keys(DIFFERENT_CHANNEL).filter((c) => !preload.used.has(c) || !shimUsed.has(c))).toEqual([]);
     expect(Object.keys(ANSWERED_ELSEWHERE).filter((ch) => !usedChannels.has(ch) || answered.has(ch))).toEqual([]);
   });
 });
