@@ -9,7 +9,7 @@ import { DEFAULT_IGNORED_DIR_NAMES, validateSyncName } from '../../sync-spaces/g
 import { foldComponent, neverSyncRule } from './inbound';
 import type { Stay } from './fetch-wire';
 
-export const FALLBACK_FOLDER = 'YouCoded Projects';
+const FALLBACK_FOLDER = 'YouCoded Projects';
 
 /** Split a folder path written on any platform into its parts, and say whether it was written Windows style. */
 function parts(p: string): { segs: string[]; win: boolean } {

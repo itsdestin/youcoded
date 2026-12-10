@@ -31,7 +31,7 @@ const SHA1 = /^[0-9a-f]{40}$/;
 const text = (v: unknown, what: string, re: RegExp, max: number): string => { const s = asText(v, what, max); if (!re.test(s)) throw new RangeError(what); return s; };
 
 /** Why a device that is asked says no. Letters and dashes only. */
-export const HOLDER_REFUSALS = ['no-such-chat', 'no-project', 'not-shared', 'unsafe-files', 'secret-in-history', 'busy', 'too-large', 'error'] as const;
+const HOLDER_REFUSALS = ['no-such-chat', 'no-project', 'not-shared', 'unsafe-files', 'secret-in-history', 'busy', 'too-large', 'error'] as const;
 export type HolderRefusal = (typeof HOLDER_REFUSALS)[number];
 const refusal = (v: unknown): HolderRefusal => { const s = asText(v, 'reason', 32); if (!(HOLDER_REFUSALS as readonly string[]).includes(s)) throw new RangeError('reason'); return s as HolderRefusal; };
 
@@ -43,8 +43,8 @@ export function parseProbeBody(body: unknown): ProbeBody {
 }
 
 /** One thing that stays behind and why. `why`: never-sync = a secrets file, generated = a generated or huge folder, over-cap = a file over the size limit. */
-export const STAY_WHY = ['never-sync', 'generated', 'over-cap'] as const;
-export type StayWhy = (typeof STAY_WHY)[number];
+const STAY_WHY = ['never-sync', 'generated', 'over-cap'] as const;
+type StayWhy = (typeof STAY_WHY)[number];
 export interface Stay { path: string; why: StayWhy }
 
 export interface InfoBody {

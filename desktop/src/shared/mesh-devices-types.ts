@@ -207,11 +207,11 @@ export type MeshMoveResult = { ok: true; chatId: string } | { ok: false; failure
  * `fetchProjectFacts` is the confirmation's facts (what is missing, what stays behind and why, the room needed against the room free, where it would go); `fetchProject` turns on sync for the project
  * here and fetches it first, answering a job id at once; progress, done and failed arrive as `MeshFetchEvent`s. Every failure is a NAMED reason; the ones with numbers carry them.
  */
-export type MeshFetchReason =
+type MeshFetchReason =
   | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
   | 'cut' | 'verify-failed' | 'refused-unsafe' | 'cancelled' | 'unsafe-files' | 'secret-in-history' | 'no-project' | 'not-shared' | 'error';
-export interface MeshFetchFailure { reason: MeshFetchReason; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
-export interface MeshFetchFacts {
+interface MeshFetchFailure { reason: MeshFetchReason; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
+interface MeshFetchFacts {
   /** the device that has the project (hex id) and its name */
   holder: string; holderName: string | null;
   /** the project's stable id, its name and where it would go on this device (the same place relative to the home folder as on the other device) */
@@ -223,7 +223,7 @@ export interface MeshFetchFacts {
 }
 export type MeshFetchFactsResult = { ok: true; facts: MeshFetchFacts } | { ok: false; failure: MeshFetchFailure };
 export type MeshFetchStartResult = { ok: true; job: string } | { ok: false; failure: MeshFetchFailure };
-export type MeshFetchEvent =
+type MeshFetchEvent =
   | { type: 'progress'; job: string; phase: 'preparing' | 'downloading' | 'checking' | 'placing'; bytesDone: number; bytesTotal: number }
   | { type: 'done'; job: string; folder: string; syncing: boolean; held: string[] }
   | { type: 'failed'; job: string; failure: MeshFetchFailure };

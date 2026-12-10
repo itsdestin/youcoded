@@ -27,11 +27,11 @@ import { bytesNeeded, destinationFor, destinationState, freeBytesNear } from './
 import type { ProjectIds } from './project-ids';
 import { projectFolderIsHere } from '../project-here';
 
-export const IN_PROGRESS_MARKER = path.join('.youcoded', 'fetch-in-progress');
+const IN_PROGRESS_MARKER = path.join('.youcoded', 'fetch-in-progress');
 const TEMP_NAME = /^\..+\.yc-copying-[a-f0-9]{16}$/;
 
 export type FetchPhase = 'preparing' | 'downloading' | 'checking' | 'placing';
-export type FetchReason =
+type FetchReason =
   | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
   | 'cut' | 'verify-failed' | 'refused-unsafe' | 'cancelled' | 'unsafe-files' | 'secret-in-history' | 'no-project' | 'not-shared' | 'error';
 export interface FetchFailure { reason: FetchReason; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
