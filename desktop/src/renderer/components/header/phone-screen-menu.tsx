@@ -214,7 +214,12 @@ export function ScreenMenuPlaces({ tiles }: { tiles: PlaceTile[] }) {
   const activeIdx = tiles.findIndex((t) => t.active);
   useEffect(() => {
     const el = row.current; if (!el) return;
-    if (activeIdx >= 0) { const tile = el.children[activeIdx] as HTMLElement | undefined; if (tile) el.scrollLeft = Math.max(0, tile.offsetLeft - el.offsetLeft - 16); }
+    // Only as far as needed: a lit tile already in the first four leaves the row at its start (Projects, Pages and Games
+    // stay in view together); a later one (a pinned page) brings that tile in at the right edge.
+    if (activeIdx >= 0) {
+      const tile = el.children[activeIdx] as HTMLElement | undefined;
+      if (tile) { const over = tile.getBoundingClientRect().right - el.getBoundingClientRect().right + 16; el.scrollLeft = Math.max(0, over); }
+    }
     else if (lastDot) el.scrollLeft = el.scrollWidth;
   }, [activeIdx]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
