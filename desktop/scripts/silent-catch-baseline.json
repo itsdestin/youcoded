@@ -328,6 +328,9 @@
     "writeFileMutation": 2,
     "atomicReplace": 2
   },
+  "main/download-stream.ts": {
+    "fetchToFile": 1
+  },
   "main/electron-platform.ts": {
     "sendSyncEventToWindows": 1
   },
@@ -336,7 +339,7 @@
     "pruneOthers": 1,
     "install": 2,
     "headContentLength": 1,
-    "download": 2,
+    "download": 1,
     "listDevices": 2
   },
   "main/engine/engine-log.ts": {
@@ -1191,7 +1194,7 @@
     "sweepOldUploads": 1
   },
   "main/voice/voice-assets.ts": {
-    "download": 2
+    "download": 1
   },
   "main/voice/voice-service.ts": {
     "unloadWorker": 1,

@@ -11,7 +11,7 @@ import * as fs from 'fs';
 import type { Writable } from 'stream';
 
 /** The progress throttle all three downloaders used. */
-export const PROGRESS_INTERVAL_MS = 250;
+const PROGRESS_INTERVAL_MS = 250;
 
 /** Opens the file a download is written to. The default is `fs.createWriteStream`;
  *  it is a seam so a test can hand back a stream that fails on its own (disk
@@ -126,5 +126,5 @@ export async function fetchToFile(o: FetchToFileOptions): Promise<{ bytes: numbe
 }
 
 async function sizeOf(file: string): Promise<number> {
-  try { return (await fs.promises.stat(file)).size; } catch { return 0; } // absent = a fresh file
+  try { return (await fs.promises.stat(file)).size; } catch { return 0; } // benign: no file yet means a fresh download from byte zero
 }
