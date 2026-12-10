@@ -97,9 +97,8 @@ describe('SkillCard', () => {
   // the legacy 'youcoded-core' source value was retired. It shows only when the
   // skill has no marketplace plugin badge.
   it('shows "YC" for a youcoded-* plugin skill with no marketplace plugin badge', () => {
-    // Today the scanner labels youcoded-* plugin skills source 'youcoded-core'; the
-    // retirement commit switches this fixture to source 'plugin' (badge unchanged).
-    const yc: SkillEntry = { ...skill, source: 'youcoded-core', pluginName: 'youcoded-foo', type: 'plugin' };
+    // Badge keys on pluginName (shared rule with the scanner), not on source.
+    const yc: SkillEntry = { ...skill, source: 'plugin', pluginName: 'youcoded-foo', type: 'plugin' };
     render(<SkillCard skill={yc} onClick={vi.fn()} />);
     expect(screen.getByText('YC')).toBeTruthy();
   });

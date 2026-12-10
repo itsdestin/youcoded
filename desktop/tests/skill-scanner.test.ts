@@ -39,8 +39,7 @@ describe('scanSkills', () => {
   });
 
   it('discovers a plugin with a plugin.json and skills/ subdir', () => {
-    // Seed as a generic marketplace plugin (non-youcoded-prefixed name so source
-    // resolves to 'plugin', not the legacy 'youcoded-core' branch).
+    // Seed as a generic marketplace plugin (non-youcoded-prefixed name, so ids are namespaced).
     const root = path.join(tmpHome, '.claude', 'plugins', 'test-plugin');
     write(path.join(root, 'plugin.json'), '{"name":"test-plugin"}');
     mkdir(path.join(root, 'skills', 'setup-wizard'));
@@ -68,9 +67,8 @@ describe('scanSkills', () => {
     expect(skill).toBeDefined();
     expect(skills.map((s: any) => s.id)).not.toContain('youcoded-foo:zz-uncurated');
     expect(skill?.pluginName).toBe('youcoded-foo');
-    // Current behaviour: the label for these skills is the legacy value. The
-    // retirement commit changes this to 'plugin' and updates this line.
-    expect(skill?.source).toBe('youcoded-core');
+    // The legacy 'youcoded-core' label is retired; the "YC" badge keys on pluginName.
+    expect(skill?.source).toBe('plugin');
   });
 
   it('reads a plugin skill\'s real SKILL.md description instead of the generic fallback', () => {

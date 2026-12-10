@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import os from 'os';
 import { SkillEntry } from '../shared/types';
+import { isFirstPartyPluginName } from '../shared/first-party-plugin';
 
 /**
  * Scans the filesystem for installed skills and returns a unified list.
@@ -31,7 +32,7 @@ export function scanSkills(): SkillEntry[] {
     id: string,
     fallbackName: string,
     fallbackDesc: string,
-    inferredSource: 'youcoded-core' | 'self' | 'project' | 'plugin',
+    inferredSource: 'self' | 'project' | 'plugin',
     pluginName?: string,
     // The directory holding this skill's SKILL.md. Every call site already
     // computed it to find the skill at all; keeping it lets the native harness
@@ -100,13 +101,16 @@ export function scanSkills(): SkillEntry[] {
         const skillEntries = fs.readdirSync(skillsDir, { withFileTypes: true });
         for (const e of skillEntries) {
           if (e.isDirectory() || e.isSymbolicLink()) {
-            // For packages whose name starts with 'youcoded', keep the bare skill id so
+            // For first-party youcoded-* plugins, keep the bare skill id so
             // existing favorites/curated defaults referencing bare names
-            // (e.g. "journaling-assistant") continue to resolve.
-            const skillId = pluginEntry.name.startsWith('youcoded')
+            // (e.g. "journaling-assistant") continue to resolve. Do NOT drop
+            // this rule: it would silently orphan users' saved favourites.
+            const skillId = isFirstPartyPluginName(pluginEntry.name)
               ? e.name
               : `${pluginEntry.name}:${e.name}`;
-            const source = pluginEntry.name.startsWith('youcoded') ? 'youcoded-core' : 'plugin';
+            // WHY always 'plugin': the old 'youcoded-core' label belonged to the
+            // archived toolkit; the "YC" badge now keys on pluginName instead.
+            const source = 'plugin';
             const skillDir = path.join(skillsDir, e.name);
             // WHY: this loop used to pass '' for fallbackDesc, so every plugin
             // skill without a curated registry entry fell back to the generic
@@ -171,14 +175,13 @@ export function scanSkills(): SkillEntry[] {
   // ── Pass 3: user-authored skills under ~/.claude/skills/ ─────────────────
   // Skills the user wrote locally (not installed from a marketplace, not
   // shipped by any plugin). Tagged source: 'self' so the UI can render a
-  // "User Skill" badge instead of "Installed". Mirrors the skip rules in
-  // sync-service.findUnroutedSkills() so toolkit-shipped skill mirrors
-  // (symlinks, or directories also shipped by a youcoded-core-* plugin)
-  // are NOT double-counted as user skills.
+  // "User Skill" badge instead of "Installed". Skill mirrors from the old
+  // layered layout (symlinks, or directories also shipped by a first-party
+  // youcoded-* plugin) are NOT double-counted as user skills.
   try {
     const userSkillsDir = path.join(claudeDir, 'skills');
-    const youcodedCorePluginDirs = readdirSafe(pluginsDir)
-      .filter(d => d.isDirectory() && d.name.startsWith('youcoded'))
+    const firstPartyPluginDirs = readdirSafe(pluginsDir)
+      .filter(d => d.isDirectory() && isFirstPartyPluginName(d.name))
       .map(d => path.join(pluginsDir, d.name));
 
     for (const entry of readdirSafe(userSkillsDir)) {
@@ -188,9 +191,9 @@ export function scanSkills(): SkillEntry[] {
       // Skip symlinks — those are toolkit-managed mirrors (legacy layout).
       try { if (fs.lstatSync(skillDir).isSymbolicLink()) continue; } catch { continue; }
 
-      // Skip if a youcoded-core-* plugin already ships a skill with this name
-      // — the on-disk copy is a mirror, not user-authored content.
-      const isToolkitMirror = youcodedCorePluginDirs.some(p =>
+      // Skip if a first-party youcoded-* plugin already ships a skill with this
+      // name — the on-disk copy is a mirror, not user-authored content.
+      const isToolkitMirror = firstPartyPluginDirs.some(p =>
         fs.existsSync(path.join(p, 'skills', entry.name)),
       );
       if (isToolkitMirror) continue;

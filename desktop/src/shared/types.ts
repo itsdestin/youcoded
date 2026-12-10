@@ -978,7 +978,7 @@ export interface SkillEntry {
   description: string;
   category: 'personal' | 'work' | 'development' | 'admin' | 'other';
   prompt: string;
-  source: 'youcoded-core' | 'self' | 'project' | 'plugin' | 'marketplace';
+  source: 'self' | 'project' | 'plugin' | 'marketplace';
   pluginName?: string;
 
   // New — marketplace fields
@@ -1027,7 +1027,7 @@ export interface SkillEntry {
   sourceSubdir?: string;
   // WHY: reconcileBundledPlugins (Task B3) needs the entry's marketplace to
   // pick the right cache clone / repo when refreshing and upgrading a
-  // bundled plugin — 'youcoded' vs 'youcoded-core' vs upstream Anthropic.
+  // bundled plugin — 'youcoded' (our own marketplace) vs upstream Anthropic.
   sourceMarketplace?: string;
 
   // Marketplace overhaul (2026-08-27): type / origin / scan / capabilities /

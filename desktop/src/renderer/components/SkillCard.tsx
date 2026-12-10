@@ -3,6 +3,7 @@ import type { SkillEntry } from '../../shared/types';
 import FavoriteStar from './marketplace/FavoriteStar';
 import { CARD_LEVEL_1 } from './ui';
 import { Tooltip } from './ui';
+import { isFirstPartyPluginName } from '../../shared/first-party-plugin';
 
 interface FavoriteProps {
   filled: boolean;
@@ -86,7 +87,9 @@ function PluginBadge({ name, onClick }: PluginBadgeProps) {
 // Fallback tag used when a skill has no marketplace plugin parent (self-
 // authored skills, or bare skills outside any plugin).
 function SourceTag({ skill }: { skill: SkillEntry }) {
-  const label = skill.source === 'youcoded-core'
+  // WHY pluginName, not source: the 'youcoded-core' source value was retired;
+  // same shared rule as the scanner's bare-id rule so badge and id agree.
+  const label = isFirstPartyPluginName(skill.pluginName)
     ? 'YC'
     : (typeLabels[skill.type] ?? 'Plugin');
   return (
