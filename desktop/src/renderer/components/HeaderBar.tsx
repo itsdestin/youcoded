@@ -350,7 +350,7 @@ function ArtifactDrawerButton({ activeSessionId, projectRoot, hideCount }: { act
             now-accent-colored button background. */}
         {/* hideCount: the phone menu alternative's top-right button carries no number (Destin, 2026-11-27). */}
         {artifactCount > 0 && !hideCount && (
-          <span className={`text-3xs rounded-full px-1 min-w-[14px] inline-flex items-center justify-center leading-none py-0.5 ${
+          <span className={`text-3xs rounded-full px-1 min-w-3.5 inline-flex items-center justify-center leading-none py-0.5 ${
             drawerOpen ? 'bg-on-accent text-accent' : 'bg-accent text-on-accent'
           }`}>
             {artifactCount}

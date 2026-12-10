@@ -160,7 +160,7 @@ export function SessionLights({ ids, activeId, statuses, ringActive = false }: {
     <Tooltip text={`Other sessions: ${label}`}>
       {/* Not its own button: the name stack around it (HeaderBar) takes every click (round 4).
           `session-lights` fades while the list is open — globals.css. */}
-      <span className="session-lights flex items-center justify-center gap-[3px] h-1.5 transition-opacity" aria-label={`Other sessions: ${label}`}>
+      <span className="session-lights flex items-center justify-center gap-0.75 h-1.5 transition-opacity" aria-label={`Other sessions: ${label}`}>
         {shown.slice(0, 12).map((id) => {
           const c = statuses?.get(id) ?? 'gray';
           const dot = <span data-status={c} className={`w-1 h-1 rounded-full ${LIGHT_BG[c]} ${c === 'gray' && id !== activeId ? 'opacity-40' : ''}`} />;

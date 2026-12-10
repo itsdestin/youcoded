@@ -108,7 +108,7 @@ function Meta({ m, withTime = true }: { m: PhoneCardModel; withTime?: boolean })
 // so its point aims back into the card, drawn smaller to leave the pencil room.
 function DetailsGlyph() {
   return (
-    <svg className="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <svg className="w-4.5 h-4.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
       <g transform="translate(17,0) scale(-0.7,0.7)" strokeWidth={2.85}><path d="M3 12.5V4.5A1.5 1.5 0 014.5 3h8l8.5 8.5a1.5 1.5 0 010 2.1l-6.9 6.9a1.5 1.5 0 01-2.1 0L3 12.5z" /><circle cx="7.75" cy="7.75" r="1.25" /></g>
       <path d="M13.5 21.5l.8-3.3 5.4-5.4a1.6 1.6 0 012.3 2.3l-5.4 5.4z" />
     </svg>

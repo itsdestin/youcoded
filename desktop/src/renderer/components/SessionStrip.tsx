@@ -255,7 +255,7 @@ const STATUS_PILL: Record<SessionStatusColor, string> = {
 // stays the single source of the words.
 export function StatusPill({ color, isActive, label }: { color: SessionStatusColor; isActive: boolean; label?: string }) {
   return (
-    <span className={`shrink-0 inline-flex items-center gap-1 pl-1 pr-1.5 py-[1px] rounded-full border text-4xs leading-none text-fg-2 ${STATUS_PILL[color]}`}>
+    <span className={`shrink-0 inline-flex items-center gap-1 pl-1 pr-1.5 py-0.25 rounded-full border text-4xs leading-none text-fg-2 ${STATUS_PILL[color]}`}>
       <SessionDot color={color} isActive={isActive} />
       {label ?? STATUS_LABEL[color]}
     </span>
@@ -2360,7 +2360,7 @@ export default function SessionStrip({
           <Tooltip text={`${sessions.length - visibleSessions.length} more session${sessions.length - visibleSessions.length === 1 ? '' : 's'}`}>
           <button
             onClick={handleMenuToggle}
-            className="inline-flex items-center justify-center min-w-[18px] h-[16px] px-1 ml-1 rounded-full bg-inset text-fg-2 text-3xs font-semibold leading-none hover:bg-well transition-colors"
+            className="inline-flex items-center justify-center min-w-4.5 h-4 px-1 ml-1 rounded-full bg-inset text-fg-2 text-3xs font-semibold leading-none hover:bg-well transition-colors"
             aria-label={`${sessions.length - visibleSessions.length} more sessions`}
           >
             +{sessions.length - visibleSessions.length}
@@ -2582,10 +2582,10 @@ export default function SessionStrip({
                         the line sits between rows without a spacer element of
                         its own perturbing the list's layout mid-drag. */}
                     {menuDragId && menuDropIndex === idx && (
-                      <span className="absolute left-0 right-0 top-0 h-[2px] bg-accent rounded-full pointer-events-none" />
+                      <span className="absolute left-0 right-0 top-0 h-0.5 bg-accent rounded-full pointer-events-none" />
                     )}
                     {menuDragId && menuDropIndex === idx + 1 && idx === sessions.length - 1 && (
-                      <span className="absolute left-0 right-0 bottom-0 h-[2px] bg-accent rounded-full pointer-events-none" />
+                      <span className="absolute left-0 right-0 bottom-0 h-0.5 bg-accent rounded-full pointer-events-none" />
                     )}
                     {/* Drag grip — visible on hover, and the handle itself: it
                         is the native draggable, so the browser owns the gesture

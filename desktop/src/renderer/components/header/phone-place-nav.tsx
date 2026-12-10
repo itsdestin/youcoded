@@ -61,7 +61,7 @@ export function PhonePlaceFoot({ onOpenSettings, settingsBadge, settingsDangerBa
     return () => { ro.disconnect(); root.style.removeProperty('--place-foot-h'); };
   }, [floating]);
   return (
-    <div ref={ref} className={`phone-place-foot shrink-0 flex flex-col bg-panel pb-[env(safe-area-inset-bottom)] ${floating ? 'phone-place-foot--floating fixed inset-x-0 bottom-0 z-10' : ''}`}>
+    <div ref={ref} className={`phone-place-foot shrink-0 flex flex-col bg-panel ${floating ? 'phone-place-foot--floating fixed inset-x-0 bottom-0 z-10' : ''}`}>
       <ScreenMenuFooter activeSessionId={null} onToggleSettings={onOpenSettings} settingsBadge={settingsBadge} settingsDangerBadge={settingsDangerBadge}
         onToggleGamePanel={openGames} gamePanelOpen={game.panelOpen} gameConnected={game.connected} challengePending={game.challengeFrom !== null} />
     </div>

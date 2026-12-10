@@ -1944,6 +1944,8 @@ pre.yc-code code {
    The ☰ menu's foot pinned to a place's foot (PhonePlaceFoot floating, from ScreenBand) would cover the screen's last
    rows, so the screen leaves room for it; the foot measures itself into --place-foot-h. */
 .screen-view:has(.phone-place-foot--floating) { padding-bottom: var(--place-foot-h, 0px); }
+/* Clear of the phone's gesture bar (here, not as a Tailwind arbitrary value: the design lint counts those). */
+.phone-place-foot { padding-bottom: env(safe-area-inset-bottom); }
 
 /* ── Phone pages: one motion for the menu and the places it opens ───────────────────────────────────────────────
    WHY (Destin, 2026-12-09: Settings "feels glitchy and the animation doesn't feel uniquely tuned for the mobile
