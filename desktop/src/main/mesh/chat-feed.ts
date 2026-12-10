@@ -229,15 +229,16 @@ export class ChatFeed {
       // WHY loud: one chat id found in two folders (it has happened). Only the first file is copied; the second is named, never merged.
       if (!this.#byPath.has(file)) {
         this.#byPath.set(file, chatId);
-        // WHY the LARGER file wins (reviewer round 3): which file the folder listing names first is arbitrary, and the first one used to be copied whatever it held. A chat that forked into two files (a real one: same first 277 lines, then two
-        // different continuations) kept the shorter, older branch on some listing orders and withheld the newer rows from the other devices. Before anything of the chat is copied the bigger file is taken; once copying began the chat stays on its file.
-        const mine = await fsp.stat(c.path).then((x) => x.size, () => -1 /* benign: file gone = the new one is bigger */); const other = st.size;
-        const swapped = other > mine && c.state.lines === 0 && c.version === null;
+        // WHY the NEWEST file wins, never the biggest (reviewer round 5: size is not a safe proxy; an old file can be bigger): a file this device's session is bound to always wins (the early return above for a bound chat);
+        // otherwise the file written most recently. Once copying began the chat stays on its file. The listing order alone used to decide, which is arbitrary.
+        const mine = await fsp.stat(c.path).then((x) => x.mtimeMs, () => -1 /* benign: file gone = the new one is newer */);
+        const swapped = st.mtimeMs > mine && c.state.lines === 0 && c.version === null;
+        const loser = swapped ? c.path : file;
         if (swapped) { c.path = file; c.seen = null; }
-        const keptLarger = swapped || mine >= other;
-        this.#o.log?.('chat-in-two-places', { runtime: root.runtime, kept: keptLarger ? 'larger' : 'smaller' });
-        // WHY only a failure when the file NOT copied is the bigger one: otherwise the kept file holds the most rows and the app can do nothing about the other branch, so a warning at every launch only taught people to ignore the log
-        if (!keptLarger) reportFailure({ what: 'copy a chat that exists as two files (only the first file is copied)', where: 'mesh.chat-feed' });
+        // WHY a failure is ALWAYS raised when the file not copied holds rows the copied one lacks: those rows never reach the other devices, and the person must be able to see that. Identical or fully-contained copies raise nothing.
+        const unique = await this.uniqueRows(loser, c.path);
+        this.#o.log?.('chat-in-two-places', { runtime: root.runtime, unique });
+        if (unique !== 0) reportFailure({ what: 'copy a chat that exists as two files (only one file is copied; the other holds rows that are not)', where: 'mesh.chat-feed' });
         if (!swapped) return;
       } else return;
     }
@@ -246,6 +247,15 @@ export class ChatFeed {
     if (sig === c.seen) return;
     if (hot) this.#dirty.add(chatId);
     else if (!this.#dirty.has(chatId) && !this.#backlog.includes(chatId)) this.#backlog.push(chatId);
+  }
+  /** How many lines of `from` are not in `inFile` (read once per pair, when two files for one chat are first noticed). -1 when a file cannot be read: counted as "unknown", which is reported. */
+  private async uniqueRows(from: string, inFile: string): Promise<number> {
+    try {
+      const [a, b] = await Promise.all([fsp.readFile(from, 'utf8'), fsp.readFile(inFile, 'utf8')]);
+      const have = new Set(b.split('\n'));
+      let n = 0; for (const l of a.split('\n')) if (l && !have.has(l)) n++;
+      return n;
+    } catch (cause) { this.#o.log?.('chat-in-two-places-unreadable', { cause: String(cause).slice(0, 80) }); return -1; }
   }
   private seedsFor(chatId: string): ReturnType<typeof defaultChainSeeds> { return defaultChainSeeds({ chatId, version: Buffer.alloc(0), segment: 0 }); }
 

@@ -2,12 +2,13 @@
 // (The two-device story is tests/mesh/chat-sync.test.ts.) Synthetic, real-format lines; temp folders only.
 import fs from 'node:fs';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cc, native } from '../../src/main/mesh/store/fixtures';
 import { serviceWorld } from './service-world';
+import * as reportModule from '../../src/main/report-failure';
 
 let W: ReturnType<typeof serviceWorld>;
-afterEach(async () => { await W?.stopAll(); });
+afterEach(async () => { vi.restoreAllMocks(); await W?.stopAll(); });
 
 const ID = '5d2c7a10-1b3e-4c88-8a41-9e0f6b2d3c71';
 const file = (dir: string, id = ID, proj = '-synthetic-p'): string => { const d = path.join(dir, proj); fs.mkdirSync(d, { recursive: true }); return path.join(d, `${id}.jsonl`); };
@@ -123,20 +124,35 @@ describe('chat feed: a file that stops being an extension', () => {
 });
 
 describe('chat feed: what is and is not a chat', () => {
-  // WHY the larger file, whichever the folder listing names first (reviewer round 3): the shorter, older branch must never be the one copied while the newer rows stay home
-  for (const [name, small, big] of [['the larger file is listed second', '-one', '-two'], ['the larger file is listed first', '-two', '-one']] as const) {
-    it(`one chat id in two folders (${name}): the LARGER file is copied, the other is named, and a copied-from-the-larger chat raises no failure`, async () => {
+  // WHY the NEWEST file (reviewer round 5: size is no proxy), whichever the folder listing names first; a failure is raised whenever the file left out holds rows the copied one lacks
+  const setAge = (f: string, secondsAgo: number): void => { const t = new Date(Date.now() - secondsAgo * 1000); fs.utimesSync(f, t, t); };
+  const failures = (): string => W.logs.join('\n');
+  for (const [name, olderDir, newerDir] of [['the newer file is listed second', '-one', '-two'], ['the newer file is listed first', '-two', '-one']] as const) {
+    it(`one chat id in two folders, the BIGGER one older (${name}): the newer file is copied, and the older one's rows that are not copied are reported`, async () => {
+      const spy = vi.spyOn(reportModule, 'reportFailure');
       const A = await one();
-      const f1 = file(A.claudeDir, ID, small); const f2 = file(A.claudeDir, ID, big);
-      write(f1, turnLines(1)); write(f2, [...turnLines(1), ...turnLines(2)]);
+      const fOld = file(A.claudeDir, ID, olderDir); const fNew = file(A.claudeDir, ID, newerDir);
+      write(fOld, [...turnLines(1), ...turnLines(2), ...turnLines(3)]);   // bigger, older: rows 4-9 are unique to it
+      write(fNew, [...turnLines(1), ...turnLines(9)]);                    // smaller, newer
+      setAge(fOld, 600); setAge(fNew, 5);
       await A.svc.chatFeedPoke();
       const r = await rows(A.svc);
       expect(r.length).toBe(1);
-      expect(r[0].versions.length).toBe(1);
-      expect(r[0].versions[0].lines).toBe(6);
-      expect(W.logs.join('\n')).toContain('chat-in-two-places');
+      expect(r[0].versions[0].lines).toBe(6);                              // the newer file
+      expect(failures()).toContain('"unique":6');
+      expect(spy).toHaveBeenCalledWith(expect.objectContaining({ where: 'mesh.chat-feed', what: expect.stringContaining('two files') }));
     }, 120_000);
   }
+  it('one chat id in two identical files: one is copied and nothing is reported as withheld', async () => {
+    const spy = vi.spyOn(reportModule, 'reportFailure');
+    const A = await one();
+    const f1 = file(A.claudeDir, ID, '-one'); const f2 = file(A.claudeDir, ID, '-two');
+    const same = turnLines(1); write(f1, same); write(f2, same);
+    await A.svc.chatFeedPoke();
+    expect((await rows(A.svc))[0].versions[0].lines).toBe(3);
+    expect(failures()).toContain('"unique":0');
+    expect(spy).not.toHaveBeenCalledWith(expect.objectContaining({ what: expect.stringContaining('two files') }));
+  }, 120_000);
 
   it('only top-level .jsonl files are chats; subagent folders, other files and links are left alone', async () => {
     const A = await one();
