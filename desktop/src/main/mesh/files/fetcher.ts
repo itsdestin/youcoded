@@ -33,9 +33,9 @@ const TEMP_NAME = /^\..+\.yc-copying-[a-f0-9]{16}$/;
 /** `waiting`: the copy was cut (the other device went off, the link dropped, this device slept); what arrived is kept and the copy continues by itself when the other device is back. */
 export type FetchPhase = 'preparing' | 'downloading' | 'checking' | 'placing' | 'waiting';
 type FetchReason =
-  | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'inside-another-project' | 'holder-no-space' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
+  | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'held-files' | 'inside-another-project' | 'holder-no-space' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
   | 'cut' | 'verify-failed' | 'refused-unsafe' | 'cancelled' | 'unsafe-files' | 'secret-in-history' | 'no-project' | 'not-shared' | 'error';
-export interface FetchFailure { reason: FetchReason; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
+export interface FetchFailure { reason: FetchReason; /** with `held-files`: the files that execute and need a yes (at most 20) */ paths?: string[]; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
 export type FetchEvent =
   | { type: 'progress'; job: string; phase: FetchPhase; bytesDone: number; bytesTotal: number; /** with `waiting`: the other device's name */ holderName?: string | null }
   | { type: 'done'; job: string; folder: string; /** continuous sync was switched on for it */ syncing: boolean; /** files that execute and were NOT applied (they wait for the person's yes) */ held: string[] }
@@ -249,6 +249,8 @@ export class ProjectFetcher {
       if (ctl.signal.aborted) { result = { reason: 'cancelled' }; throw new Stop(); }
       const adopted = await project.adoptWholeBundle(f.holder, file, began!.head.tip!);
       if (adopted.refused) { result = { reason: 'refused-unsafe' }; throw new Stop(); }
+      // WHY its own reason: files that execute (.claude/**, .vscode/** ...) make continuous sync hold the WHOLE update until the person says yes, and a first copy is such an update; "verify-failed" would be a wrong thing to say
+      if (adopted.head !== began!.head.tip && adopted.held.length > 0) { result = { reason: 'held-files', paths: adopted.held.slice(0, 20) }; throw new Stop(); }
       if (adopted.head !== began!.head.tip || adopted.dirty.length > 0) { result = { reason: 'verify-failed' }; throw new Stop(); }
       // 5. visible, all at once
       this.progress(job, 'placing', total, total, emit);
