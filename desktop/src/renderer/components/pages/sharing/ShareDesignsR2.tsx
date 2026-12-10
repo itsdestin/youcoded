@@ -138,9 +138,12 @@ export function SettingsSharingR2({ mode, onOpen }: { mode: SettingsR2Mode; onOp
   );
 }
 
-/** The page behind that row (a page inside the popup: the Dialog's back arrow, title "Sharing"): one large nav row per thing you can do. */
-export function SharingPageR2({ mode }: { mode: Exclude<SettingsR2Mode, 'none'> }) {
-  const row = (d: string, title: string, hint: string) => <SettingRow key={title} variant="nav" icon={<NavTile d={d} />} title={title} description={hint} onClick={() => {}} />;
+export type EndVariant = 'a' | 'b' | undefined;
+
+/** The page behind that row (a page inside the popup: the Dialog's back arrow, title "Sharing"): one large nav row per thing you can do.
+ *  Option A of the "ending sharing" question (round 6) adds one more such row, last, that ends it ("a row beside the thing it ends"). */
+export function SharingPageR2({ mode, variant, onEnd }: { mode: Exclude<SettingsR2Mode, 'none'>; variant?: EndVariant; onEnd?: () => void }) {
+  const row = (d: string, title: string, hint: string, onClick: () => void = () => {}) => <SettingRow key={title} variant="nav" icon={<NavTile d={d} />} title={title} description={hint} onClick={onClick} />;
   return (
     <div className="flex flex-col gap-2" data-share-settings={`r2-${mode}-page`}>
       {mode === 'link' ? <>
@@ -152,14 +155,31 @@ export function SharingPageR2({ mode }: { mode: Exclude<SettingsR2Mode, 'none'> 
         {row(G_STORE, 'View in the marketplace', `${SHARE_SAMPLE.installs} installs`)}
         {row(G_PUBLISH, 'Publish changes', 'Your page changed since version 4')}
       </>}
+      {variant === 'a' && (mode === 'link'
+        ? row(G_END, 'Turn off the link', 'New people can’t open it. Copies already added stay.', onEnd)
+        : row(G_END, 'Remove from the marketplace', 'No new installs. Copies already added stay.', onEnd))}
     </div>
   );
 }
 
-/** The destructive action, drawn exactly like Page settings' Delete page (Destin round 5: "i certainly didnt approve it" of the line I
- *  had added beside it): the same small red outlined button at the right of the popup's foot, and pressed it turns into the same
- *  "are you sure" notice. The consequence is said only there, as Delete page says its own. */
-export function SharingFooterR2({ mode, asking }: { mode: Exclude<SettingsR2Mode, 'none'>; asking?: boolean }) {
+const G_END = 'M6 6l12 12M18 6L6 18';
+
+/** The destructive action. Default and option B: drawn exactly like Page settings' Delete page (same small red outlined button at the
+ *  right of the foot, turning into the same "are you sure" notice); B names it for what it ends ("Turn off link" / "Remove from
+ *  marketplace", never "Stop sharing"). Option A has no foot button: the row above opens the same notice here (`ending`). */
+export function SharingFooterR2({ mode, asking, variant, ending, onEnding }: {
+  mode: Exclude<SettingsR2Mode, 'none'>; asking?: boolean; variant?: EndVariant; ending?: boolean; onEnding?: (v: boolean) => void;
+}) {
+  const named = variant === 'a' || variant === 'b';
+  const q = mode === 'link'
+    ? <>Turn off the link to &ldquo;{SHARE_SAMPLE.name}&rdquo;? New people can&rsquo;t open it. People who already added {SHARE_SAMPLE.name} keep their copy and stop getting updates. Files you saved are not affected.</>
+    : <>Remove &ldquo;{SHARE_SAMPLE.name}&rdquo; from the marketplace? No new installs. People who already added {SHARE_SAMPLE.name} keep their copy and stop getting updates.</>;
+  if (variant === 'a') {
+    return <FootConfirm label="" confirmLabel={mode === 'link' ? 'Turn off link' : 'Remove'} onConfirm={() => {}} asking={!!ending} onAskingChange={onEnding}>{q}</FootConfirm>;
+  }
+  if (named) {
+    return <FootConfirm label={mode === 'link' ? 'Turn off link' : 'Remove from marketplace'} confirmLabel={mode === 'link' ? 'Turn off link' : 'Remove'} onConfirm={() => {}} defaultAsking={asking}>{q}</FootConfirm>;
+  }
   return mode === 'link'
     ? <FootConfirm label="Stop sharing" confirmLabel="Stop sharing" onConfirm={() => {}} defaultAsking={asking}>Stop sharing &ldquo;{SHARE_SAMPLE.name}&rdquo;? The link stops working for everyone.</FootConfirm>
     : <FootConfirm label="Remove from marketplace" confirmLabel="Remove" onConfirm={() => {}} defaultAsking={asking}>Remove &ldquo;{SHARE_SAMPLE.name}&rdquo; from the marketplace? Copies people already added stay theirs.</FootConfirm>;
@@ -238,16 +258,14 @@ function WhatChanged() {
 
 /** The top card, drawn the way the real Theme details popup draws its own (guide "Detail pages": "A picture of the item is a card with
  *  no label; beside it the top card and the facts stack on the right"). It sits at the head of the narrow right column, so the shared
- *  DetailActions stack its buttons full width there (filled Install on top). Name and icon, the one chip row, the description, the
- *  "Runs a program" line, then the buttons. */
+ *  DetailActions stack its buttons full width there (filled Install on top). Name and icon, the one chip row, the description, then the
+ *  buttons. No "Runs a program" line (Destin, round 6: "the 'what this can do' tab below already covers all of this"). */
 function listingIdentity(plugin = false) {
   return (
     <DetailIdentity icon={<PageTile />} name={plugin ? 'Money plan' : SHARE_SAMPLE.name}
       chips={plugin ? <><Chip>Plugin</Chip><NotReviewedChip /><CountChip n={SHARE_SAMPLE.installs} word="install" /></> : <ListingChips />}
       description={SHARE_SAMPLE.description}
-      actions={<DetailActions>{!plugin && <Button variant="secondary" size="lg">Create your own</Button>}<Button size="lg">Install</Button></DetailActions>}>
-      <div className="flex items-center gap-2 text-xs text-fg-2">{icon('shell')}Runs a program</div>
-    </DetailIdentity>
+      actions={<DetailActions>{!plugin && <Button variant="secondary" size="lg">Create your own</Button>}<Button size="lg">Install</Button></DetailActions>} />
   );
 }
 

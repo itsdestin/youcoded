@@ -44,14 +44,17 @@ export function PageSettingsDialog({ page, onClose, onConnect, onEdit }: { page:
   // WHY (workbench-only, Destin round 4): in a Sharing design the Sharing row opens a page INSIDE this popup — the Dialog's back arrow and
   // the title "Sharing" (guide "A page inside a popup"). `sh` is null in the real app, so nothing here changes it.
   const sh = workbenchPagesSharing();
-  const r2 = sh?.design === 'r2-settings' ? { mode: sh.state.split('-')[0] as SettingsR2Mode, open: sh.state.endsWith('-open') || sh.state.endsWith('-ask'), asking: sh.state.endsWith('-ask') } : null;
+  // States: `<mode>-open`, `<mode>-<stop|remove>-ask`, and the round-6 "ending sharing" drawings `<mode>-end-a`, `<mode>-end-a-ask`, `<mode>-end-b`.
+  const endV = sh?.state.includes('-end-a') ? 'a' as const : sh?.state.includes('-end-b') ? 'b' as const : undefined;
+  const r2 = sh?.design === 'r2-settings' ? { mode: sh.state.split('-')[0] as SettingsR2Mode, open: sh.state.endsWith('-open') || sh.state.endsWith('-ask') || !!endV, asking: sh.state.endsWith('-ask') } : null;
+  const [ending, setEnding] = React.useState(endV === 'a' && !!r2?.asking);
   const [view, setView] = React.useState<'main' | 'sharing'>(r2 && r2.open && r2.mode !== 'none' ? 'sharing' : 'main');
   const onSharing = r2 && view === 'sharing' && r2.mode !== 'none';
   return (
     <Dialog screen="pages/library/settings" open={page !== null} onClose={onClose} layer={3} size="document" title={onSharing ? 'Sharing' : 'Page settings'}
-      onBack={onSharing ? () => setView('main') : undefined} footer={onSharing && r2.mode !== 'none' ? <SharingFooterR2 mode={r2.mode} asking={r2.asking} /> : undefined}>
+      onBack={onSharing ? () => setView('main') : undefined} footer={onSharing && r2.mode !== 'none' && !(endV === 'a' && !ending) ? <SharingFooterR2 mode={r2.mode} asking={r2.asking} variant={endV} ending={ending} onEnding={setEnding} /> : undefined}>
       {page && (onSharing && r2.mode !== 'none'
-        ? <SharingPageR2 mode={r2.mode} />
+        ? <SharingPageR2 mode={r2.mode} variant={endV} onEnd={() => setEnding(true)} />
         : <PageSettingsBody page={page} onConnect={onConnect} onEdit={onEdit} onOpenSharing={() => setView('sharing')} />)}
     </Dialog>
   );
