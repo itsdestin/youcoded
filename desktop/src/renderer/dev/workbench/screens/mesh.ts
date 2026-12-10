@@ -56,10 +56,13 @@ export const MESH: readonly ScreenEntry[] = [
   // the popup, one state each
   ...moveFrom('plain', { quiet: true }),
   ...moveFrom('reply', { session: 'wb-2' }),
+  // the person confirmed with the reply still running: the move waits (the wait line, OK leaves it waiting, Cancel drops it)
+  ...moveFrom('pending', { session: 'wb-2', confirm: true, more: { move: 'pending' } }),
   ...moveFrom('commands', { session: 'wb-1', more: { seed: 'bubbles-background-cc' } }),
-  ...moveFrom('allow', { quiet: true, more: { move: 'allow' } }),
   ...moveFrom('project', { quiet: true, more: { move: 'notshared' } }),
   ...moveFrom('model', { quiet: true, more: { move: 'model' } }),
+  // an assistant chat's model cannot be picked from here (its providers belong to one device): the plain refusal with OK
+  ...moveFrom('model-native', { quiet: true, more: { move: 'model-native' } }),
   ...moveFrom('refuses', { quiet: true, more: { move: 'refuses' } }),
   ...moveFrom('busy', { quiet: true, more: { move: 'busy' }, confirm: true }),
   ...moveFrom('failed', { quiet: true, more: { move: 'failed' }, confirm: true }),

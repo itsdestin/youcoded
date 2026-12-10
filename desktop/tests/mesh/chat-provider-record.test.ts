@@ -17,7 +17,7 @@ function fakeApp() {
     // like the real app: an assistant chat with no recorded provider is refused, never guessed
     canStart: async (s) => (s.runtime === 'native' && !s.provider ? 'model-missing' : null),
     startSession: async (s) => { starts.push({ chat: s.chat, provider: s.provider }); live = true; return true; },
-    alwaysAllow: async () => false,
+   
   };
   return { a, starts };
 }

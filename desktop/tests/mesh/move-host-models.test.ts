@@ -53,6 +53,14 @@ describe('the move target checks, then starts, a chat', () => {
     expect(await app.canStart({ chat: 'claude-code:c2', cwd: os.tmpdir(), runtime: 'claude-code', model: 'gpt-x', provider: null })).toBe('model-missing');
     expect(created).toEqual([]);
   });
+  it('the model a person picked instead (a Claude alias) lets a chat whose own model the target lacks start, on that alias', async () => {
+    const { app, created } = host();
+    const base = { chat: 'claude-code:c2', cwd: os.tmpdir(), runtime: 'claude-code', provider: null };
+    expect(await app.canStart({ ...base, model: 'claude-3-old-model' })).toBe('model-missing');
+    expect(await app.canStart({ ...base, model: 'sonnet' })).toBeNull();
+    expect(await app.startSession({ ...base, model: 'sonnet', sessionId: 'c2' })).toBe(true);
+    expect(created).toMatchObject([{ model: 'sonnet' }]);
+  });
   it('an assistant chat with a model the target has is movable (no longer refused cannot-start) and starts on THAT model with no question asked', async () => {
     const { app, created } = host();
     const facts = { chat: 'native:c1', cwd: os.tmpdir(), runtime: 'native', model: 'gpt-x', provider: 'openrouter' };

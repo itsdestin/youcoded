@@ -20,7 +20,7 @@ class World {
   takeOvers: string[] = []; runs = new Set<string>(); replying = new Set<string>();
   add(me: string, mutate: Partial<MoveTargetPort> = {}, opts: { tries?: number; waitMs?: number } = {}): ChatMover {
     const port: MoveTargetPort = {
-      runsHere: () => this.runs.has(me), replyRunning: () => this.replying.has(me), messageWaiting: () => false, providerOf: () => null, hostNow: async () => this.host, alwaysAllow: async () => false,
+      runsHere: () => this.runs.has(me), replyRunning: () => this.replying.has(me), messageWaiting: () => false, providerOf: () => null, hostNow: async () => this.host,
       takeOver: async () => { this.takeOvers.push(me); this.host = me; return { ok: true }; },
       precheck: async () => null, notes: async () => [], ...mutate,
     };
@@ -49,7 +49,7 @@ describe('two moves of one chat at the same time', () => {
   });
   it('a target whose take-over lost to another entry in the log answers stale, never ok', async () => {
     const w = new World(); const sent: unknown[] = [];
-    const lone = new ChatMover({ self: B, port: { runsHere: () => false, replyRunning: () => false, messageWaiting: () => false, providerOf: () => null, hostNow: async () => w.host, alwaysAllow: async () => false, takeOver: async () => { w.host = C; return { ok: true }; }, precheck: async () => null, notes: async () => [] },
+    const lone = new ChatMover({ self: B, port: { runsHere: () => false, replyRunning: () => false, messageWaiting: () => false, providerOf: () => null, hostNow: async () => w.host, takeOver: async () => { w.host = C; return { ok: true }; }, precheck: async () => null, notes: async () => [] },
       isMember: () => true, setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); return { cancel: () => clearTimeout(t) }; }, link: { sendLive: ({ body }) => { sent.push(body); return true; } } });
     await lone.serve(A, ask({ id: 'req10001', role: 'take', from: A }));
     expect(sent).toEqual([expect.objectContaining({ ok: false, reason: 'stale' })]);
@@ -77,7 +77,7 @@ describe('a replayed request', () => {
 
 function app() {
   const st = { session: true, endFails: 0, ended: 0 };
-  const a: MoveHostApp = { hasSession: () => st.session, replyRunning: () => false, messageWaiting: () => false, providerOf: () => null, canStart: async () => null, alwaysAllow: async () => false,
+  const a: MoveHostApp = { hasSession: () => st.session, replyRunning: () => false, messageWaiting: () => false, providerOf: () => null, canStart: async () => null,
     endSession: async () => { if (st.endFails > 0) { st.endFails--; throw new Error('teardown failed'); } st.session = false; st.ended++; return { windowId: 1 }; }, startSession: async () => { st.session = true; return true; } };
   return { a, st };
 }

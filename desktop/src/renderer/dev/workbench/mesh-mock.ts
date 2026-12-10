@@ -138,12 +138,14 @@ export function createMeshMock(variant: string | null): MeshBridge {
       const m = new URLSearchParams(location.search).get('move');
       const to = all().find((d) => d.id === req.to);
       if (m === 'busy-facts') return new Promise(() => undefined);
-      const facts: MeshMoveFacts = { chatId: 'claude-code:wb-1', targetName: to?.name ?? 'Phone', chatIsHere: watchParam === 'local', projectNotShared: m === 'notshared' || m === 'both', targetRefuses: m === 'refuses' ? 'project-missing' : m === 'model' ? 'model-missing' : null, replyRunning: false, alwaysAllow: m === 'allow' || m === 'both' };
+      const facts: MeshMoveFacts = { chatId: 'claude-code:wb-1', targetName: to?.name ?? 'Phone', chatIsHere: watchParam === 'local', projectNotShared: m === 'notshared' || m === 'both', targetRefuses: m === 'refuses' ? 'project-missing' : m === 'model' || m === 'model-native' ? 'model-missing' : null, replyRunning: false, runtime: m === 'model-native' ? 'native' : 'claude-code' };
       return { ok: true, facts };
     },
     moveChat: async () => {
       const m = new URLSearchParams(location.search).get('move');
       if (m === 'busy') return new Promise(() => undefined);
+      // the practice device's reply never ends: every try is told "not yet", so the waiting popup stays as drawn
+      if (m === 'pending') return { ok: false, failure: { reason: 'reply-running' } };
       if (m === 'failed') return { ok: false, failure: { reason: 'no-answer' } };
       return { ok: true, chatId: 'claude-code:wb-1' };
     },

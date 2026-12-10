@@ -376,6 +376,8 @@ export class MeshService {
   readonly #initiated = new Set<string>();
   /** The provider each assistant chat runs on, kept in a file per chat so an on-demand start still works after this device restarts (chat-provider-record.ts). */
   readonly #providers: ChatProviderRecords;
+  /** The model a person PICKED for a chat when this device lacked its own (Move popup's model picker): kept like the provider record (same small durable file) so a start after a restart uses it too. Cleared when the chat moves away. */
+  readonly #modelChoices: ChatProviderRecords;
   /** Chats whose provider was written during this run (so the per-event hook below writes once, not on every event). */
   readonly #providerNoted = new Set<string>();
   /** Project folders of THIS device registered for project-file sharing (the only fact the app has about whether a project's files travel). */
@@ -396,6 +398,7 @@ export class MeshService {
     const o = this.o;
     this.dir = path.join(o.userData, 'mesh');
     this.#providers = new ChatProviderRecords(path.join(this.dir, 'chat-provider'));
+    this.#modelChoices = new ChatProviderRecords(path.join(this.dir, 'chat-model-choice'));
     this.keys = new MeshKeyStore(this.dir, o.sealer);
     this.roster = new RosterStore(this.dir, o.now);
     this.seen = new DeviceSeen(this.dir, () => this.now());
@@ -1114,26 +1117,26 @@ export class MeshService {
           // WHY ok even when the transcript is still being placed ('waiting'): the takeover entry is written, so the control log already says this device hosts the chat; placing is retried by placeIfHost. Answering "failed" now would leave the chat on two devices.
           return { ok: true };
         },
-        precheck: async (chat, prov) => {
+        precheck: async (chat, prov, picked) => {
           const row = (await this.chats()).find((r) => r.chatId === chat);
           if (!row || row.deleted) return 'chat-not-found';
           // WHY a missing project folder refuses by name: the chat would be taken over by a device that cannot run it where it was working.
           if (row.project) { try { if (!(await fs.promises.stat(row.project)).isDirectory()) return 'project-missing'; } catch { return 'project-missing'; /* benign: not there = missing */ } }
           // WHY the app is asked BEFORE anything is written (Destin: "if the target cannot start it ... the move is refused before commit and the chat stays where it is"): sign-in and model are only known to the app.
           // MERGE NOTE: `canStart` (move-bridge.ts, answered in main/mesh-move-host.ts) is the model check of this branch; a later merge with the running device's model list (parity-b) should make it ask that list.
-          const refusal = await moveHost()?.canStart({ chat, cwd: row.project, runtime: row.runtime, model: row.model, provider: prov });
+          const refusal = await moveHost()?.canStart({ chat, cwd: row.project, runtime: row.runtime, model: picked ?? row.model, provider: prov });
           return refusal ?? null;
         },
         notes: async () => [],
         // after the take-over: start the chat here, in the background (the same resume the Resume list makes, with no window and no focus taken)
         // the provider the chat ran on is remembered, in a file, with the chat so a later on-demand start (even after a restart) uses the same one (an assistant chat is never started on another provider)
-        startHere: async (chat, prov) => { if (prov) { await this.#providers.set(chat, prov); this.#providerNoted.add(chat); } await this.startChatHere(chat); },
+        // WHY the picked model is written BEFORE the start: the start reads it (factsOf), and so does any later on-demand start on this device
+        startHere: async (chat, prov, picked) => { if (picked) await this.#modelChoices.set(chat, picked); if (prov) { await this.#providers.set(chat, prov); this.#providerNoted.add(chat); } await this.startChatHere(chat); },
         hostNow: async (chat) => { const d = await this.hostChange.decision(chat); const h = d.versions[d.main]?.host; return typeof h === 'string' ? h : null; },
         providerOf: (chat) => moveHost()?.providerOf(chat) ?? null,
         runsHere: (chat) => moveHost()?.hasSession(chat) ?? false,
         replyRunning: (chat) => moveHost()?.replyRunning(chat) ?? false,
         messageWaiting: (chat) => moveHost()?.messageWaiting(chat) ?? false,
-        alwaysAllow: async (chat) => { const row = (await this.chats()).find((r) => r.chatId === chat); return (await moveHost()?.alwaysAllow(row?.project ?? null)) ?? false; },
       },
     });
     // WHY a note on disk and a start-up pass: a kill between learning of the move and ending the session must still end it (move-follow.ts)
@@ -1143,7 +1146,7 @@ export class MeshService {
       initiated: (chat) => this.#initiated.has(chat), setTimeout: (fn, ms) => this.#clock.setTimeout(fn, ms),
       hostIsHere: async (chat) => { const d = await this.hostChange.decision(chat); return d.versions[d.main]?.host === toHex(this.id.deviceId); },
       // WHY the record goes when the chat moves away: it describes a chat THIS device runs; a leftover would hand a stale provider to a later move back
-      moved: async (chat) => { this.#providerNoted.delete(chat); await this.#providers.clear(chat); }, log: (e) => this.o.log(e, {}),
+      moved: async (chat) => { this.#providerNoted.delete(chat); await this.#providers.clear(chat); await this.#modelChoices.clear(chat); }, log: (e) => this.o.log(e, {}),
       // the window that showed the chat now watches it on its new device: the same open-to-watch path the menu uses
       openWatch: async (chat, windowId) => {
         for (let i = 0; i < 6; i++) {
@@ -1175,7 +1178,7 @@ export class MeshService {
   private startChatHereUnchecked(chat: string): Promise<boolean> {
     return ensureRunning({
       app: () => moveHost(),
-      factsOf: async (c) => { const row = (await this.chats()).find((r) => r.chatId === c); return row ? { cwd: row.project, runtime: row.runtime, model: row.model, provider: await this.#providers.get(c) } : null; },
+      factsOf: async (c) => { const row = (await this.chats()).find((r) => r.chatId === c); return row ? { cwd: row.project, runtime: row.runtime, model: (await this.#modelChoices.get(c)) ?? row.model, provider: await this.#providers.get(c) } : null; },
       // WHY a chat this device handed away is not "mine" even while its own log copy still says so: the session would come back right after the hand-over
       stillMine: async (c) => { if (this.#handOver?.handedTo(c)) return false; try { const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
       // WHY the fresh id when the transcript was placed BESIDE an older file: that is the file the app resumes (become-host.ts `beside`)
@@ -1192,14 +1195,14 @@ export class MeshService {
   /** Is `chat` being moved away from here right now? The app's send paths ask, and answer the person loudly with the text kept. */
   sendHeld(chat: string): string | null { return this.#mover?.sendHeld(chat) ?? null; }
   /** Ask `deviceHex` to take `chat` over (or, with `check`, only whether it could). */
-  async moveChatTo(deviceHex: string, chat: string, check = false): Promise<MoveOutcome> {
+  async moveChatTo(deviceHex: string, chat: string, check = false, model?: string): Promise<MoveOutcome> {
     if (!this.#mover) return { ok: false, reason: 'error', notes: [] };
     // WHY one short try for a check: the popup waits on it, and "no answer" there only means the popup says nothing about the other device; the real move asks three times
     // WHY `initiated`: this device's own window ends its copy and opens the other device's itself (MoveChat.tsx); the hand-over must not do it a second time.
     if (!check) this.#initiated.add(chat);
     // WHY the mark is dropped at once when the move did not happen: a late hand-over (a slow target committing after all) must then open the other device's copy itself; it stays 60 s only after a move that worked
     let moved = false;
-    try { const r = await this.#mover.move(deviceHex, chat, check, check ? { tries: 1, waitMs: 4000 } : {}); moved = r.ok; return r; }
+    try { const r = await this.#mover.move(deviceHex, chat, check, check ? { tries: 1, waitMs: 4000 } : (model ? { model } : {})); moved = r.ok; return r; }
     finally { if (!check) { if (moved) this.#clock.setTimeout(() => { this.#initiated.delete(chat); }, 60_000); else this.#initiated.delete(chat); } }
   }
   /** Is this project folder of this device shared with the other devices (project files)? Only a folder that was registered is. */

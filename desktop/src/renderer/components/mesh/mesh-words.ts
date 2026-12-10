@@ -197,32 +197,32 @@ export interface MoveSituation {
   commandsRunning: number;
   helpersRunning: number;
   projectNotShared: boolean;
-  /** The device the chat leaves has "always allow" rules for the chat's project. */
-  alwaysAllow: boolean;
   /** A message is waiting to be sent in the chat (queued behind a card or pop-up). */
   messageWaiting?: boolean;
 }
+/** The decided sentence (decided-sources 2.1, table "The switch waits for a running reply to end."). */
+export const MOVE_WAITS_LINE = 'The switch waits for a running reply to end.';
 const MESSAGE_WAITING_LINE = 'A message is still waiting to be sent in this chat. Send or remove it, then move the chat.';
-/** A reply being written blocks the move (the running device refuses it too): the popup says so and its main button waits. */
+/** Said by the Continue-here strip when the running device refuses (that strip does not wait; the Move popup does, see MOVE_WAITS_LINE). */
 const REPLY_RUNNING_LINE = 'A reply is still being written. Wait for it to finish, or stop it, then move the chat.';
 /**
  * One short plain line per consequence that is TRUE for this move (never a generic list). Why each line is true:
- *   - a reply being written blocks the move (move-chat.ts: the running device refuses, and takes no new messages from the moment it says yes), so nothing else is listed while it runs;
+ *   - a reply being written (or a message still waiting to go) makes the move wait: the window keeps trying until the running device says it is idle (MoveChat.tsx, pending-move.ts);
  *   - commands and helpers run inside the session of the device the chat LEAVES, and that session is ended when the chat moves (move-follow.ts), here or on the other device, so they stop;
- *   - project files travel only when the project is shared; otherwise files the chat changed stay on the device that changed them;
- *   - "always allow" rules live in the project's settings file on the device that granted them and do not travel.
+ *   - project files travel only when the project is shared; otherwise files the chat changed stay on the device that changed them.
+ *   (The "always allow rules are asked again" line was dropped on the owner's word: "wasted text. literally nobody cares".)
  */
 export function moveLines(m: MoveSituation): string[] {
-  if (m.replyRunning) return [REPLY_RUNNING_LINE];
-  if (m.messageWaiting) return [MESSAGE_WAITING_LINE];
   const out: string[] = [];
+  // WHY the move now waits instead of refusing (owner's decision, questions-13 Q-7, decided-sources 2.1: "The switch waits for a running reply to end"): the sentence is the decided one, word for word.
+  // A message still waiting to be sent is delivered by the chat's own queue first (nothing is dropped or sent twice), so it is the same wait.
+  if (m.replyRunning || m.messageWaiting) out.push(MOVE_WAITS_LINE);
   const where = m.fromHere ? 'here' : `on ${m.from}`;
   const on = m.fromHere ? '' : ` on ${m.from}`;
   const n = (k: number, one: string, many: string): string => (k === 1 ? one : many.replace('#', String(k)));
   if (m.commandsRunning > 0) out.push(n(m.commandsRunning, `1 command running in the background${on} will stop.`, `# commands running in the background${on} will stop.`));
   if (m.helpersRunning > 0) out.push(n(m.helpersRunning, `1 helper still working${on} will stop.`, `# helpers still working${on} will stop.`));
   if (m.projectNotShared) out.push(`This project's files are not shared, so files changed ${where} are not on ${m.to}.`);
-  if (m.alwaysAllow) out.push(`Things you chose to always allow ${m.fromHere ? 'here' : `on ${m.from}`} will be asked again on ${m.to}.`);
   return out;
 }
 

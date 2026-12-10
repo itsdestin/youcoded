@@ -60,12 +60,5 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
       } catch { return false; /* benign: the caller logs that the chat did not start and leaves it this device's */ }
       return sessionOf(a.chat) !== null;
     },
-    async alwaysAllow(cwd) {
-      if (!cwd) return false;
-      try {
-        const j = JSON.parse(await fs.promises.readFile(path.join(cwd, '.claude', 'settings.local.json'), 'utf8')) as { permissions?: { allow?: unknown } };
-        return Array.isArray(j.permissions?.allow) && j.permissions.allow.length > 0;
-      } catch (e) { if ((e as { code?: string }).code === 'ENOENT') return false; return false; /* benign: an unreadable settings file is "no rules known"; the popup then says nothing about them */ }
-    },
   };
 }

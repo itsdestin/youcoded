@@ -20,10 +20,10 @@ class World {
   take: Record<string, (chat: string) => Promise<{ ok: true } | { ok: false; reason: MoveRefusal }>> = {};
   pre: Record<string, MoveRefusal | null> = {};
   /** Devices that run the chat now (a live session), and the ones writing a reply. */
-  runs = new Set<string>(); replying = new Set<string>(); allow = new Set<string>(); started: string[] = []; prov = new Map<string, string>(); waiting = new Set<string>();
+  runs = new Set<string>(); replying = new Set<string>(); started: string[] = []; prov = new Map<string, string>(); waiting = new Set<string>();
   add(me: string, mutate: Partial<MoveTargetPort> = {}): ChatMover {
     const port: MoveTargetPort = {
-      runsHere: () => this.runs.has(me), replyRunning: () => this.replying.has(me), alwaysAllow: async () => this.allow.has(me),
+      runsHere: () => this.runs.has(me), replyRunning: () => this.replying.has(me),
       startHere: async () => { this.started.push(me); },
       takeOver: async (chat) => { this.takeOvers.push(me); if (this.take[me]) return this.take[me](chat); this.host = me; return { ok: true }; },
       precheck: async () => this.pre[me] ?? null, messageWaiting: () => this.waiting.has(me),
@@ -74,8 +74,8 @@ describe('moving a chat to another device', () => {
     expect(w.host).toBe(A);
   });
   it('a check asks every question and changes nothing', async () => {
-    const w = new World(); const a = w.add(A); w.add(B, { notes: async () => ['always-allow'] });
-    expect(await settle(a.ask(B, CHAT, true))).toEqual({ ok: true, notes: ['always-allow'] });
+    const w = new World(); const a = w.add(A); w.add(B);
+    expect(await settle(a.ask(B, CHAT, true))).toEqual({ ok: true, notes: [] });
     expect(w.takeOvers).toEqual([]); expect(w.host).toBe(A);
     w.pre[B] = 'project-missing';
     expect(await settle(a.ask(B, CHAT, true))).toMatchObject({ ok: false, reason: 'project-missing' });
@@ -203,12 +203,28 @@ describe('a reply being written is never cut by a move', () => {
   });
 });
 
-describe('what the person is told when the device the chat leaves has always-allow rules', () => {
-  it('a chat running here with rules in its project says so (and one without does not)', async () => {
+describe('no "always allow" fact is read or sent any more (owner: "wasted text. literally nobody cares")', () => {
+  it('a chat running here is checked with no notes at all, whatever its project settings hold', async () => {
     const w = new World(); const a = w.add(A); w.add(B); w.runs.add(A);
     expect(await settle(a.move(B, CHAT, true))).toEqual({ ok: true, notes: [] });
-    w.allow.add(A);
-    expect(await settle(a.move(B, CHAT, true))).toEqual({ ok: true, notes: ['always-allow'] });
+  });
+});
+
+describe('the model the person picked when the target lacked the chat\'s own', () => {
+  it('reaches the target\'s check and its start, and is absent (null) when nothing was picked', async () => {
+    const seen: Array<string | null> = []; const started: Array<string | null> = [];
+    const w = new World(); const a = w.add(A);
+    w.add(B, { precheck: async (_c, _p, m) => { seen.push(m); return null; }, startHere: async (_c, _p, m) => { started.push(m); } });
+    expect(await settle(a.move(B, CHAT, false, { model: 'sonnet' }))).toMatchObject({ ok: true });
+    expect(seen).toEqual(['sonnet']); expect(started).toEqual(['sonnet']);
+    w.host = A;
+    expect(await settle(a.move(B, CHAT))).toMatchObject({ ok: true });
+    expect(seen).toEqual(['sonnet', null]); expect(started).toEqual(['sonnet', null]);
+  });
+  it('a target that still lacks it refuses by name and the chat stays where it was', async () => {
+    const w = new World(); const a = w.add(A); w.add(B, { precheck: async (_c, _p, m) => (m === 'fable' ? null : 'model-missing') });
+    expect(await settle(a.move(B, CHAT, false, { model: 'opus[1m]' }))).toMatchObject({ ok: false, reason: 'model-missing' });
+    expect(w.host).toBe(A);
   });
 });
 
@@ -235,11 +251,11 @@ describe('the target starts the chat', () => {
 });
 
 describe('moving a chat safely: the hold comes first, holds have owners, a slow target is cancelled, a replay cannot take a chat back', () => {
-  it('H3: the hold is already there when the reply is looked for, and when the always-allow read is awaited (a reply cannot start in between)', async () => {
-    const w = new World(); const a = w.add(A, { replyRunning: () => { seen.push(a.sendHeld(CHAT)); return false; }, alwaysAllow: async () => { seen.push(a.sendHeld(CHAT)); return false; } }); w.add(B); w.runs.add(A);
+  it('H3: the hold is already there when the reply is looked for (a reply cannot start in between)', async () => {
+    const w = new World(); const a = w.add(A, { replyRunning: () => { seen.push(a.sendHeld(CHAT)); return false; } }); w.add(B); w.runs.add(A);
     const seen: Array<string | null> = [];
     await settle(a.move(B, CHAT, true));
-    expect(seen).toEqual(['Desktop', 'Desktop']);
+    expect(seen).toEqual(['Desktop']);
   });
   it('H3: a reply found running releases the hold it just took', async () => {
     const w = new World(); const a = w.add(A); w.add(B); w.runs.add(A); w.replying.add(A);
@@ -254,7 +270,7 @@ describe('moving a chat safely: the hold comes first, holds have owners, a slow 
   });
   it('H3: a control log that cannot be read is a refusal ("error"), never a silent skip: nothing is held, nothing taken', async () => {
     const w = new World(); const a = w.add(A, {}); w.add(B);
-    const broken = new ChatMover({ self: A, port: { ...({} as MoveTargetPort), runsHere: () => true, replyRunning: () => false, messageWaiting: () => false, providerOf: () => null, alwaysAllow: async () => false } as MoveTargetPort, isMember: () => true, setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); return { cancel: () => clearTimeout(t) }; }, hostOf: async () => { throw new Error('unreadable'); }, link: { sendLive: () => true } });
+    const broken = new ChatMover({ self: A, port: { ...({} as MoveTargetPort), runsHere: () => true, replyRunning: () => false, messageWaiting: () => false, providerOf: () => null } as MoveTargetPort, isMember: () => true, setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); return { cancel: () => clearTimeout(t) }; }, hostOf: async () => { throw new Error('unreadable'); }, link: { sendLive: () => true } });
     expect(await settle(broken.move(B, CHAT))).toEqual({ ok: false, reason: 'error', notes: [] });
     expect(broken.sendHeld(CHAT)).toBeNull(); expect(w.takeOvers).toEqual([]); void a;
   });
