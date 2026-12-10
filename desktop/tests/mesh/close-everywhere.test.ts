@@ -168,10 +168,12 @@ describe('a pending move does not outlive the tab', () => {
 });
 
 describe('the service acts on marks by open (source pin)', () => {
-  it('reads every `closed:<open>` mark on each change and on start, and hands the opens to the app; nothing is remembered between looks, and reopening writes nothing', () => {
+  // WHY the wording changed: a mark is now acted on once per run of the app (it used to be re-run and re-logged on every change); a restart acts on it once more. Marks are still matched by open, never by chat.
+  it('reads every `closed:<open>` mark on each change and on start, hands each open to the app once per run, and reopening writes nothing', () => {
     const src = fs.readFileSync(path.join(__dirname, '../../src/main/mesh/service.ts'), 'utf8');
     expect(src).toMatch(/n\.startsWith\(CLOSED_PREFIX\)/);
-    expect(src).toMatch(/meshHost\(\)\?\.closeChat\?\.\(chat, opens\);\s*meshWatcher\(\)\?\.closeChat\?\.\(chat, opens\);/);
+    expect(src).toMatch(/meshHost\(\)\?\.closeChat\?\.\(chat, fresh\);\s*meshWatcher\(\)\?\.closeChat\?\.\(chat, fresh\);/);
+    expect(src).toMatch(/#marksHandled\.has\(`\$\{chat\}\|\$\{o\}`\)/);
     expect(src).not.toMatch(/closedSeen|noteChatOpened/);
   });
 });

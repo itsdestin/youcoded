@@ -842,7 +842,7 @@ export class MeshService {
     await this.placeIfHost(chat);
     // The person closed this chat on some device: a signed `closed:<open>` flag from a paired device (nothing else can write one) names WHICH OPEN of the chat was closed. WHY the open is named: a device ends only the open
     // that was closed, so a chat started again since (a resume, a move, "Continue here"), or a close that arrives late, can never end a newer session. It is checked on every change and on start, so a device that was off
-    // applies it when it is back, with the same rule. Nothing to remember between looks: a mark that matches nothing running does nothing.
+    // applies it when it is back, with the same rule. A mark that matches nothing running does nothing.
     const opens = Object.entries(dec.control.flags).filter(([n, on]) => on && n.startsWith(CLOSED_PREFIX)).map(([n]) => n.slice(CLOSED_PREFIX.length));
     // WHY once per mark (live review: every control change logged and acted again): a mark already handled in this run is skipped; a restart handles it once more, which is the rule above
     const fresh = opens.filter((o) => !this.#marksHandled.has(`${chat}|${o}`));
