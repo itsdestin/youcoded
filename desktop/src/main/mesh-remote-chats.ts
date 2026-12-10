@@ -505,6 +505,10 @@ if (r.state === 'sent') {
     e.proxy.close();
     for (const w of e.windows) this.#d.toWindow(w, IPC.SESSION_DESTROYED, [sessionId, 0]);
   }
+  /** This device now runs the chat itself: every watch tab of it goes (one chat, one tab). WHY (live bug: after a chat came back to this device its old watch tab stayed beside the new local one, dead): the local session is the chat now. */
+  closeWatchesOf(chatId: string): void {
+    for (const e of [...this.#by.values()]) if (this.#d.chatOfVersion?.(e.version) === chatId) { this.#d.info?.('closing the watch tab of a chat that now runs here'); this.close(e.sessionId); }
+  }
   /** Watched chats a window should list as its own (session:list). */
   infosFor(windowId: number | undefined): SessionInfo[] {
     return [...this.#by.values()].filter((e) => windowId !== undefined && e.windows.has(windowId)).map((e) => e.info);

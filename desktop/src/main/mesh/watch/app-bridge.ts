@@ -37,13 +37,46 @@ export interface MeshHostApp {
 }
 
 let hostApp: MeshHostApp | null = null;
-export function bindMeshHost(next: MeshHostApp | null): void { hostApp = next; }
-export function meshHost(): MeshHostApp | null { return hostApp; }
+let hostView: MeshHostApp | null = null;
+export function bindMeshHost(next: MeshHostApp | null): void { hostApp = next; hostView = null; }
+
+/**
+ * WHY chat aliases (live bug, 2026-12-10): when a chat comes back to a device that still holds an older file of it, the transcript is placed BESIDE that file under a FRESH conversation id and the window resumes THAT id.
+ * The app then knows the running session as conversation P, while the chat (and every other device) calls it claude-code:<original id>. Without a bridge between the two, the host could not answer
+ * "which session runs this chat?": every watch request tried an on-demand start and was told "gone", and a close could not name its chat. The mesh service registers what it knows (the placed file's id for a chat).
+ */
+export interface ChatAliases { chatOfConversation(conversationId: string): string | null; conversationOf(chat: string): string | null }
+const aliasSources = new Set<ChatAliases>();
+export function registerChatAliases(a: ChatAliases): () => void { aliasSources.add(a); return () => { aliasSources.delete(a); }; }
+const CC = 'claude-code:';
+/** The app's host seam with the chat/conversation aliases applied to the two lookups every caller uses. */
+export function meshHost(): MeshHostApp | null {
+  if (!hostApp) return null;
+  if (hostView) return hostView;
+  const base = hostApp;
+  hostView = {
+    ...base,
+    sessionIdForChat(chat) {
+      const direct = base.sessionIdForChat(chat); if (direct || !chat.startsWith(CC)) return direct;
+      for (const a of aliasSources) { const conv = a.conversationOf(chat); if (conv && conv !== chat.slice(CC.length)) { const s = base.sessionIdForChat(CC + conv); if (s) return s; } }
+      return null;
+    },
+    chatIdForSession(sessionId) {
+      const c = base.chatIdForSession(sessionId); if (!c || !c.startsWith(CC)) return c;
+      for (const a of aliasSources) { const orig = a.chatOfConversation(c.slice(CC.length)); if (orig) return orig; }
+      return c;
+    },
+    // (closeChat, copied by the spread above, finds its session through `this`, which is this view: so a close of a taken-over chat finds its session too)
+  } as MeshHostApp;
+  return hostView;
+}
 
 /** The WATCHING side of the same seam: what the app does with a proxy (shows the chat in a window). Bound by the app; the mesh test-control route asks for it. No screen reaches it yet. */
 export interface MeshWatcherApp {
   show(proxy: SessionProxy, o: { windowId?: number; name?: string; cwd?: string; provider?: 'claude' | 'native' }): Promise<{ ok: true; sessionId: string } | { ok: false; reason: string }>;
   close(sessionId: string): void;
+  /** This device now runs the chat itself: close this device's watch tabs of it (one chat, one tab). */
+  closeWatchesOf?(chatId: string): void;
   /** The person closed this chat on another device: close this device's tab of it the normal way, but only if the tab shows one of the named opens. No such tab = nothing happens. */
   closeChat?(chatId: string, instances: readonly string[]): void;
 }

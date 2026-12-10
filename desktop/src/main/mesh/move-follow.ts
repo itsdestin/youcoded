@@ -181,6 +181,8 @@ export interface StartDeps {
   limitMs?: number;
   setTimeout?(fn: () => void, ms: number): { cancel(): void };
   log?: (event: string, fields?: Record<string, string | number>) => void;
+  /** A session of the chat came up here. */
+  afterStart?(chat: string): void;
 }
 const START_LIMIT_MS = 60_000;
 /** WHY the entry is the REAL start (not a time-limited copy): a start that outlives its limit is still running, and a second open must join it, never begin another (two sessions writing one chat). Each caller applies its own limit. */
@@ -213,6 +215,7 @@ export function ensureRunning(d: StartDeps, chat: string): Promise<boolean> {
     const ok = await app.startSession({ chat, ...f, sessionId: d.sessionIdOf(chat) });
     d.log?.('session-started-here', { chat: shortChat(chat), ok: ok ? 'yes' : 'no' });   // WHY: the other device's watch can start a chat here on demand; the log must say so
     if (ok && !(await d.stillMine(chat))) { await app.endSession(chat); return false; }
+    if (ok) d.afterStart?.(chat);
     return ok;
   })().finally(() => { if (inflight.get(chat) === p) inflight.delete(chat); });
   inflight.set(chat, p);

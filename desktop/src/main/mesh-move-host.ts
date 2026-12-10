@@ -8,6 +8,8 @@ import { resolveChatModel, type HostModels } from './host-models';
 import type { ModelBinding } from '../shared/provider-types';
 
 export interface MoveHostDeps {
+  /** Is a live Claude Code session already resuming this conversation (started by this device's own window, perhaps not yet registered as the chat's session)? */
+  startingFor?(conversationId: string): boolean;
   /** The computer's own record of a session: a reply being written or about to be (a send taken whose line is not recorded yet), and messages waiting to be sent. */
   busy(sessionId: string): { reply: boolean; waiting: boolean };
   /** The app's own teardown (the one session:destroy runs). */
@@ -51,6 +53,8 @@ export function makeMoveHost(d: MoveHostDeps): MoveHostApp {
     },
     async startSession(a) {
       if (sessionOf(a.chat)) return true;
+      // WHY (live bug: a second process on one conversation was possible): this device's own window may have started the chat a moment ago and not yet been registered as its session. Never start a second one beside it.
+      if (a.runtime !== 'native' && d.startingFor?.(a.sessionId)) return false;
       if (!a.cwd) return false;
       const picked = resolveChatModel(await d.modelsFor(a.runtime), a.runtime, a.model, a.provider);
       if (!picked.ok) return false; // the device lost the model between the check and the start: the chat stays this device's and starts when someone opens it

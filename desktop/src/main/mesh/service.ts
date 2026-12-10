@@ -93,7 +93,7 @@ import type { SyncSpace } from '../sync-spaces/types';
 import { startWatching, GROUP_WATCH } from './watch';
 import type { SessionProxy } from './watch/proxy';
 import { makeHostPort } from './watch/host-port';
-import { meshHost, meshWatcher, onHostMeta, onHostStatus, onSessionPublish } from './watch/app-bridge';
+import { meshHost, meshWatcher, onHostMeta, registerChatAliases, onHostStatus, onSessionPublish } from './watch/app-bridge';
 
 type MeshLog = (event: string, fields?: Record<string, string | number | boolean>) => void;
 export interface MeshServiceOptions {
@@ -364,6 +364,9 @@ export class MeshService {
   /** Chats whose file on this device has a fresh session id (placed BESIDE an older file): chat -> file, and file -> chat. Loaded from `<mesh>/placed` before the feed starts. */
   readonly #boundFile = new Map<string, string>();
   readonly #boundChat = new Map<string, string>();
+  #unregAliases: (() => void) | null = null;
+  /** Local sessions whose chat has already been checked for a leftover watch tab (one look per session, not per event). */
+  readonly #adopted = new Set<string>();
   /** The number of finished replies this device has already summarised, per chat (see `summaryIfHost`). */
   readonly #summarizedReplies = new Map<string, number>();
   /** Chats continued in a new chat (old chat -> the new one): frozen, never read again by the feed. Loaded from `<mesh>/new-chat` before the feed starts. */
@@ -476,7 +479,7 @@ export class MeshService {
     this.#planTimer?.cancel();
     this.#headsTimer?.cancel();
     // the feed stops first: a copy of a chat file in flight finishes before the store closes
-    this.#unsubPublish?.(); this.#unsubStatus?.(); this.#unsubMeta?.(); this.#watching?.stop(); this.#handOver?.close();
+    this.#unregAliases?.(); this.#unregAliases = null; this.#unsubPublish?.(); this.#unsubStatus?.(); this.#unsubMeta?.(); this.#watching?.stop(); this.#handOver?.close();
     await this.#feed?.stop().catch((cause) => reportFailure({ what: 'stop copying chat files when the mesh stops', cause, where: 'mesh.service' }));
     this.#rep?.stop();
     await this.#repStore?.close().catch((cause) => reportFailure({ what: 'close the chat store when the mesh stops', cause, where: 'mesh.service' }));
@@ -791,6 +794,10 @@ export class MeshService {
       this.#boundFile.clear(); this.#boundChat.clear();
       for (const a of (await loadAliases(this.o.chatFs ?? realFs, path.join(this.dir, 'placed'))).sort((x, y) => x.at - y.at)) { this.#boundFile.set(a.chat, a.dest); }   // (the newest takeover's file wins)
       for (const [chat, file] of this.#boundFile) this.#boundChat.set(file, chat);
+      this.#unregAliases?.(); this.#unregAliases = registerChatAliases({
+        chatOfConversation: (id) => { for (const [chat, file] of this.#boundFile) if (path.basename(file, '.jsonl') === id && chat !== `claude-code:${id}`) return chat; return null; },
+        conversationOf: (chat) => { const f = this.#boundFile.get(chat); return f ? path.basename(f, '.jsonl') : null; },
+      });
       this.#continued = await loadContinued(this.o.chatFs ?? realFs, path.join(this.dir, 'new-chat'));
     }
     this.#recovery = Promise.all((await ctl.chats()).map((c) => this.onControlChanged(c).catch((cause) => reportFailure({ what: 'apply a control change (host, duties; the next change applies it again)', cause, where: 'mesh.service' })))).then(() => undefined);
@@ -1082,6 +1089,8 @@ export class MeshService {
     this.#unsubPublish = onSessionPublish((sessionId, seq, push) => {
       if (seq === null) return;
       const chat = meshHost()?.chatIdForSession(sessionId); if (!chat) return;
+      // WHY (live bug: the chat showed twice after it came back here): a session of this chat now runs HERE, so a watch tab this device still has of it (from when the chat ran elsewhere) is closed, once per session
+      if (!this.#adopted.has(sessionId)) { this.#adopted.add(sessionId); meshWatcher()?.closeWatchesOf?.(chat); }
       this.noteProvider(chat);
       for (const v of this.watchVersionsOf(chat)) this.#watching?.router.publish(v, seq, push);
     });
@@ -1208,6 +1217,7 @@ export class MeshService {
       stillMine: async (c) => { if (this.#handOver?.handedTo(c)) return false; try { const d = await this.hostChange.decision(c); return d.versions[d.main]?.host === toHex(this.id.deviceId); } catch { return false; /* benign: an unreadable log is "not known to be mine": no session is started or kept on a guess */ } },
       // WHY the fresh id when the transcript was placed BESIDE an older file: that is the file the app resumes (become-host.ts `beside`)
       log: (e, f) => this.o.log(e, f ?? {}),
+      afterStart: (c) => { meshWatcher()?.closeWatchesOf?.(c); },   // WHY: the chat now runs here; a watch tab of it from when it ran elsewhere would show it twice
       sessionIdOf: (c) => { const st = this.hostStatus(c); return st && 'beside' in st && st.beside ? st.beside.sessionId : c.slice(c.indexOf(':') + 1); },
     }, chat);
   }
