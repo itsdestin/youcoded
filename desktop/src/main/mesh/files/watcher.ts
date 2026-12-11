@@ -45,6 +45,8 @@ export interface ProjectWatcherOptions {
   safetyMs?: number;
   /** A file whose time or size changed within this long is still being written and stays out of the round (default 1 s). */
   settleMs?: number;
+  /** A file that GREW at a look (a download, a copy, a big save in steps) must then stay unchanged this long before it counts as finished (default 3 s): a writer that pauses a second or two between steps was committed half-way. Still capped by maxHoldMs. */
+  growSettleMs?: number;
   /** How soon a round that was held back (a very large deletion, files still being written) looks again (default 15 s). */
   recheckMs?: number;
   /** A clock that only moves forward, in milliseconds (default: performance.now). Never compared with a file's own time. */
@@ -72,7 +74,9 @@ export class ProjectWatcher {
   #stopped = false;
   #count = 0;
   /** Files that changed lately: where they were last seen, so a file still growing is told apart from one that has settled. */
-  readonly #recent = new Map<string, { size: number; mtime: number; at: number; since: number }>();
+  /** Files seen growing, and when: remembered for a minute so the NEXT step of a slow write is treated as growing from its first look (the entry above is forgotten once a file has been quiet for a moment). */
+  readonly #grew = new Map<string, number>();
+  readonly #recent = new Map<string, { size: number; mtime: number; at: number; since: number; grew?: boolean }>();
   /** The conditions that are failing right now (each is reported once). */
   readonly #failing = new Set<string>();
   private constructor(o: ProjectWatcherOptions) { this.#o = o; }
@@ -127,7 +131,7 @@ export class ProjectWatcher {
     const known = this.#recent.get(rel);
     if (!known && this.#recent.size >= MAX_RECENT) return; // a burst this large is a tool rewriting the tree; the settle check below stays bounded
     // WHY only OUR clock: when the watch told us about it. A file's own time is never compared with a clock (the two can disagree by any amount, and a file would be held for ever or never)
-    const at = this.now(); const entry = known ?? { size: -1, mtime: -1, at, since: 0 };
+    const at = this.now(); const entry = known ?? { size: -1, mtime: -1, at, since: 0, grew: (this.#grew.get(rel) ?? -Infinity) > at - 60_000 };
     entry.at = at; this.#recent.set(rel, entry);
   }
 
@@ -143,8 +147,10 @@ export class ProjectWatcher {
       catch { this.#recent.delete(rel); continue; /* benign: the file is gone, so there is nothing half-written to hold back */ }
       // a change since the last look (or since the watch told us) restarts the wait; the first look only records what the file is
       if (seen.size !== -1 && (st.size !== seen.size || st.mtimeMs !== seen.mtime)) seen.at = now;
+      // WHY a longer wait once it has grown (third live run: a 100 MB file written in ten steps with 2 s pauses was committed after each step, and every half-written version was sent): growing files wait for a quieter moment
+      if (seen.size !== -1 && st.size > seen.size) { seen.grew = true; if (this.#grew.size < MAX_RECENT) this.#grew.set(rel, now); }
       seen.size = st.size; seen.mtime = st.mtimeMs;
-      if (now - seen.at >= settle) { this.#recent.delete(rel); continue; }
+      if (now - seen.at >= (seen.grew ? Math.max(settle, this.#o.growSettleMs ?? 3000) : settle)) { this.#recent.delete(rel); continue; }
       // WHY a limit: a file that never stops changing (a log) must not hold back the whole project (and the other device's updates) for ever; it goes as it is, and the person is told
       if (!seen.since) seen.since = now;
       if (now - seen.since >= cap) { this.#recent.delete(rel); this.bad('held', 'keep a file that never stops changing out of a sync (it was synced as it was after thirty seconds)', new Error(rel.length > 0 ? 'file kept changing' : '')); continue; }

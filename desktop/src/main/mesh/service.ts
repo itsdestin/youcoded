@@ -646,7 +646,7 @@ export class MeshService {
       // The relay is reachable (again): the queue of roster changes it still owes is worked off, and devices seen online confirm pairings.
       // WHY `presence()` and not the `devices` list in the sign-in answer: that list is the whole roster, online or not, so it proves nothing about a
       // pairing; the presence answer is who is connected right now.
-      this.#relay.on('ready', () => { this.nudgeProjectWatchers(); this.#rep?.hello(); this.announceControl(); this.#retryAttempt = 0; this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.bg('look at who is on (it is done again in five minutes)', this.devicesOnline()); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
+      this.#relay.on('ready', () => { this.nudgeProjectWatchers(); this.#files?.helloAll(); this.#rep?.hello(); this.announceControl(); this.#retryAttempt = 0; this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.bg('look at who is on (it is done again in five minutes)', this.devicesOnline()); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
       this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (this.isMember(p.device)) this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard; WHY members only: the relay's word alone must not grow the map (review F8) */ if (p.state === 'on') { this.confirmJoin(p.device); this.announceControl(); } if (this.isMember(p.device)) this.o.onPresenceChange?.(); /* WHY: a device coming on or going off must show on this device's open screens by itself (Devices list, chip, Resume rows) */ });
     }
     // The device-layer decisions (parked entries, which secret is current, who makes the next one) live in DeviceCore; see device-core.ts.
@@ -679,7 +679,7 @@ export class MeshService {
     // a device or keeper coming on is a reason to try every frame the relay refused (the link keeps them, one pause per destination)
     if (kpOn) carrier.onPresence?.(() => this.#link?.kick());
     // An injected connection (test world) has no relay client to say "ready", so its own reconnect signal starts the same work.
-    if (this.o.carrier) carrier.onConnected(() => { this.nudgeProjectWatchers(); this.#rep?.hello(); this.announceControl(); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
+    if (this.o.carrier) carrier.onConnected(() => { this.nudgeProjectWatchers(); this.#files?.helloAll(); this.#rep?.hello(); this.announceControl(); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
     this.#link = new Link({
       identity: this.id, setId, carrier, meshDir: this.dir,
       secrets: () => this.#book.secrets(),
@@ -1373,6 +1373,8 @@ export class MeshService {
       deviceName: this.o.deviceName, selfId: selfHex, link, now: () => this.now(),
       // the roster minus this device and removed ones (activeDevices already leaves removed devices out)
       peers: () => this.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => h !== selfHex),
+      // WHY the relay's list of who is connected: a project's files go only to a device that is on right now (live), never into the relay's storage; a carrier that cannot say counts as on
+      online: (h) => { const c = this.#pathCarrier ?? this.#base; return c?.peersOn ? c.peersOn().includes(h) : true; },
       onEvent: (e) => this.o.log(`files-${e.type}`),
       log: (m) => this.o.log('files', { note: m.slice(0, 80) }),
     });
@@ -1445,7 +1447,7 @@ export class MeshService {
         tempProject: (root, projectId) => new MeshProject({
           space: { id: `project:${projectId}`, kind: 'project', root }, projectId, deviceName: this.o.deviceName, selfId: selfHex, group: `project:${projectId}`, peers: () => [], now: () => this.now(), log: (m) => this.o.log('files', { note: m.slice(0, 80) }),
           // a copy being unpacked has no link: nothing is sent from it
-          link: { sendLive: () => false, sendDurable: () => Promise.reject(new Error('a project being copied here has no link')) },
+          link: { sendLive: () => false },
         }),
         syncedFolders: () => [...this.#sharedProjects.keys()],
         registerSync: async (folder, projectId) => { await this.registerProject({ id: `project:${projectId}`, kind: 'project', root: path.resolve(folder) }, projectId); },

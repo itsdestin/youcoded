@@ -1,7 +1,7 @@
 // The relay as a link Carrier: adapts RelayClient (shared/mesh-protocol.ts wire) to the Carrier interface in link.ts.
 // No logic of its own beyond translation: the relay's `stored` / `duplicate` become 'stored' / 'duplicate', anything
 // else (over-limit, refused, offline) throws so the link keeps the frame and retries.
-import { FrameRefused, RelayOff, type Carrier } from './link';
+import { FrameRefused, HoldRefused, RelayOff, type Carrier } from './link';
 import type { RelayClient } from './relay-client';
 
 export function relayCarrier(client: RelayClient): Carrier {
@@ -35,7 +35,9 @@ export function relayCarrier(client: RelayClient): Carrier {
       if (r.op === 'refused' && r.reason === 'relay-off') throw new RelayOff();
       // WHY a named error for the size limit: it can never succeed on a retry, so the link must not retry it (link.ts FrameRefused)
       if (r.op === 'over-limit' && r.why === 'frame') throw new FrameRefused('frame');
-      throw new Error(`hold refused: ${r.op === 'over-limit' ? r.why : r.op === 'refused' ? r.reason : 'unknown'}`);
+      // WHY a named, per-key error for every refusal except the transient rate limit: see link.ts HoldRefused (a refused group must not stop the other groups' frames)
+      if (r.op === 'over-limit' && r.why === 'rate') throw new Error('hold refused: rate');
+      throw new HoldRefused(r.op === 'over-limit' ? r.why : r.op === 'refused' ? r.reason : 'unknown');
     },
     fetchAfter: (g, seq) => client.fetchAfter(g, seq),
     received: (g, seq) => client.received(g, seq),

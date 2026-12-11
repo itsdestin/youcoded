@@ -35,14 +35,13 @@ import { CarrierGit, writeHardenedAttributes, installedGitVersion, MIN_GIT_VERSI
 import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
 import { execRule, neverSyncRule, parseLsTree, scanTree, type Issue, type Scan } from './inbound';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
-import { CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_TIP, KIND_WANT, chunkBody, tipBody, wantBody, type ChunkBody, type TipBody, type WantBody } from './wire';
+import { CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_HAVE, KIND_TIP, KIND_WANT, SEND_WINDOW, chunkBody, haveBody, tipBody, wantBody, type ChunkBody, type HaveBody, type TipBody, type WantBody } from './wire';
 import { isOlderSyncHistory, writeMeshMarker } from './mesh-roots';
 import type { CborValue } from '../crypto/cbor';
 
 /** The part of the link this carrier uses (a real `Link` satisfies it; so does a fake in a test). */
 export interface FilesLink {
   sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer }): boolean;
-  sendDurable(a: { group: string; kind: string; body: CborValue; to?: Buffer }): Promise<{ counter: number }>;
 }
 
 /** Everything the user should be told, named. Each one is also logged (names and counts only, never file contents). */
@@ -69,6 +68,8 @@ export interface ProjectOptions {
   group: string;
   /** The other devices to send to (32-hex ids). */
   peers: () => string[];
+  /** Is this device connected to the relay right now? Project files travel only to a device that is (nothing is stored at the relay for an absent one: it asks again when it returns). Default: yes. */
+  online?: (peer: string) => boolean;
   onEvent?: (e: FilesEvent) => void;
   log?: (m: string) => void;
   maxBundleBytes?: number;
@@ -102,9 +103,16 @@ const HEX32 = /^[0-9a-f]{32}$/;
 const WANT_AFTER_MS = 30_000;
 const WANT_TRIES = 5;
 const RESEND_EVERY_MS = 20_000;
+/** A transfer that has heard nothing for this long is offered again from what the receiver last said it holds (a piece or an answer was lost, or the other device went away and came back). */
+const IDLE_RESEND_MS = 20_000;
+/** How many times a transfer may be started over because the receiver found it damaged before it is given up on loudly. */
+const MAX_RESTARTS = 3;
+
+/** One bundle on its way to one device over the live lane (nothing of it is stored at the relay). `have` is what the receiver last said it holds, `inflight` what was sent and not yet confirmed. */
+interface Transfer { id: Buffer; file: string; total: number; of: number; sha: Buffer; head: string; count: number; base: string | null; have: Set<number>; inflight: Set<number>; lastMove: number; restarts: number }
 const SHA = /^[0-9a-f]{40}$/;
 
-interface SendPlan { sent: number; /** waits for the other devices to take what was started; resolves to the number of failed sends */ finish(): Promise<number> }
+interface SendPlan { sent: number; /** resolves to the number of updates that could not be cut (a send to a connected device is paced by that device's answers and needs no waiting) */ finish(): Promise<number> }
 /** What `offer` reports about a project (names and numbers; never contents). `dropped` = in the history but never written to another device's folder (secrets, hidden duplicates); `oversize` = left out for size. */
 export interface ProjectOffer { head: string | null; count: number; files: number; bytes: number; historyBytes: number; dropped: string[]; oversize: string[]; issues: Issue[] }
 export interface PumpResult { committed?: string; /** how many files were held back as still being written (nothing was merged this round) */ held?: number; /** how many files a very large deletion would remove: held back until the folder has been quiet for a minute */ braked?: number; oversize: string[]; updated: boolean; copies: string[]; sent: number; sendFailures: number; head: string | null }
@@ -126,6 +134,9 @@ export class MeshProject {
   private readonly ownScan = new Map<string, Scan>();
   private readonly sentHead = new Map<string, string>();
   private readonly sentBase = new Map<string, string | null>();
+  /** The bundle in flight to each peer (at most one: a newer snapshot REPLACES it, the new bundle holds everything the old one did). */
+  private readonly out = new Map<string, Transfer>();
+  private readonly offlineNoted = new Set<string>();
   private readonly owe = new Set<string>();
   /** Tips peers told us about that we did not hold when told: key `${sender}:${tip}` -> when first seen and how many times we asked. Memory only (a restart simply starts waiting again). */
   private readonly unheldTips = new Map<string, { sender: string; tip: string; since: number; asked: number; lastAsk: number }>();
@@ -480,6 +491,9 @@ export class MeshProject {
       this.state.peerHeads[sender] = b.tip;
       await this.saveState();
       if (!b.ack) this.owe.add(sender);
+      // WHY a hello is a reason to resume: a device that comes back (or starts) says where it is, and a transfer that went quiet while it was away is offered to it again now, from what it says it holds
+      const t = this.out.get(sender); if (t) t.lastMove = -Infinity;
+      this.offlineNoted.delete(sender);
       // F6 repair: a tip we do not hold may only mean its bundle is still on the way; it is asked about at a later pump if it is STILL missing (askForMissing)
       if (!/^0+$/.test(b.tip) && !this.unheldTips.has(`${sender}:${b.tip}`)) this.unheldTips.set(`${sender}:${b.tip}`, { sender, tip: b.tip, since: this.now(), asked: 0, lastAsk: 0 });
     });
@@ -496,7 +510,7 @@ export class MeshProject {
     const last = this.lastResend.get(sender) ?? -Infinity;
     if (this.now() - last < RESEND_EVERY_MS) return;
     this.lastResend.set(sender, this.now());
-    this.sentHead.delete(sender); this.sentBase.delete(sender);
+    this.sentHead.delete(sender); this.sentBase.delete(sender); void this.dropTransfer(sender);
     this.log(`asked to send again by ${sender.slice(0, 8)}`);
   }
 
@@ -513,19 +527,52 @@ export class MeshProject {
     }
   }
 
-  /** A verified `files.bundle-chunk` frame from `sender`. When it completes a bundle the bundle is imported. */
-  onChunk(sender: string, c: ChunkBody): Promise<void> {
+  /** A verified `files.bundle-chunk` frame from `sender`. When it completes a bundle the bundle is imported. Every piece is answered (live) with what this device now holds of that bundle, which
+   *  is the sender's pace and its resume. Resolves true when a bundle was completed (only then is a round worth running). */
+  onChunk(sender: string, c: ChunkBody): Promise<boolean> {
     return this.serial(async () => {
       await this.loadState();
-      if (!HEX32.test(sender)) return;
+      if (!HEX32.test(sender)) return false;
       await this.checkMr();
       let done: Assembled | null = null;
+      const reply = (have: Buffer, finished: boolean): void => {
+        this.o.link.sendLive({ group: this.o.group, kind: KIND_HAVE, body: haveBody({ project: this.o.projectId, bundle: c.bundle, have, done: finished }), to: Buffer.from(sender, 'hex') });
+      };
       try { done = await this.inbox.accept(sender, c); }
       catch (e) {
-        if (e instanceof InboxRefusal) { this.stats.rejected++; this.emit({ type: 'bundle-rejected', project: this.o.projectId, sender: sender.slice(0, 8), why: e.message }); return; }
+        if (e instanceof InboxRefusal) {
+          this.stats.rejected++; this.emit({ type: 'bundle-rejected', project: this.o.projectId, sender: sender.slice(0, 8), why: e.message });
+          // the transfer was thrown away (damaged, or it would not fit): the sender is told this device holds nothing of it, and starts over a bounded number of times
+          reply(Buffer.alloc(0), false); return false;
+        }
         throw e;
       }
-      if (done) await this.importBundle(done.sender, done.file, done.newTip);
+      if (done) { await this.importBundle(done.sender, done.file, done.newTip); reply(Buffer.alloc(0), true); return true; }
+      reply(await this.inbox.have(sender, c.bundle, c.of), false);
+      return false;
+    });
+  }
+
+  /** A verified `files.bundle-have` frame: the other device says which pieces of our bundle it holds. Sends the next pieces (or, once the whole bundle was taken in, the tip). */
+  onHave(sender: string, h: HaveBody): Promise<void> {
+    return this.serial(async () => {
+      const t = this.out.get(sender);
+      if (!t || !t.id.equals(h.bundle)) return;                     // an answer about a bundle that was replaced or finished: nothing to do
+      t.lastMove = this.now();
+      if (h.done) {
+        this.out.delete(sender); await fs.promises.rm(t.file, { force: true });
+        this.stats.bundlesSent++; this.stats.bundleBytes += t.total;
+        this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(t.head, t.count, false), to: Buffer.from(sender, 'hex') });
+        return;
+      }
+      t.have.clear(); for (let i = 0; i < t.of; i++) if ((i >> 3) < h.have.length && (h.have[i >> 3] & (1 << (i & 7)))) t.have.add(i);
+      for (const i of [...t.inflight]) if (t.have.has(i)) t.inflight.delete(i);
+      if (t.have.size === 0 && t.inflight.size === 0 && ++t.restarts > MAX_RESTARTS) {
+        // the receiver keeps throwing the bundle away: say so once, stop, and wait for the next change (a fresh cut) instead of sending it again and again
+        reportFailure({ what: 'send this project\'s changes to another device (it keeps refusing the update)', where: 'mesh.files' });
+        await this.dropTransfer(sender); return;
+      }
+      await this.sendPieces(sender, t);
     });
   }
 
@@ -779,7 +826,7 @@ export class MeshProject {
       return { sent: 0, finish: async () => 0 };
     }
     const count = await this.hist.count(head);
-    let sent = 0; let cutFailures = 0; const waits: Array<{ peer: string; done: Promise<void> }> = [];
+    let sent = 0; let cutFailures = 0;
     for (const peer of this.o.peers()) {
       const ph = this.state.peerHeads[peer];
       // WHY nothing but a hello for a device that has never told us it holds this project: a project goes only to devices that turned it on (they say so with a tip). Cutting and uploading the whole history for
@@ -788,68 +835,67 @@ export class MeshProject {
       const known = ph && (await this.hist.has(ph));
       if (known && (await this.hist.isAnc(head, ph))) {
         // it has everything we have; answer a tip ONCE so it learns where we are (answers are not answered)
+        await this.dropTransfer(peer);
         if (this.owe.delete(peer)) { this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, true), to: Buffer.from(peer, 'hex') }); sent++; }
         continue;
       }
       this.owe.delete(peer);
+      // WHY nothing is sent to a device that is not connected: the relay keeps nothing of a project's files (its storage share for a group is small and nothing frees it while the other device is away: third live run).
+      // The device says hello when it returns, and the next round sends from there.
+      if (this.o.online && !this.o.online(peer)) { if (!this.offlineNoted.has(peer)) { this.offlineNoted.add(peer); this.log(`${peer.slice(0, 8)} is not connected: nothing is sent until it is`); } continue; }
       // WHY "fresh" is about what we last assumed the peer had: a bundle is cut relative to the peer's REPORTED head, so it can never name history
       // the peer lacks. Sending again is only useful when our head moved or the peer reported a different head since. (A timer-based re-send made
-      // two devices that both hold a tip they will not merge answer each other for ever.) Offline peers are served by the relay holding the durable frames.
+      // two devices that both hold a tip they will not merge answer each other for ever.)
       const base = known ? ph : null;
+      const t = this.out.get(peer);
+      if (t && t.head === head && t.base === base) { if (this.now() - t.lastMove >= IDLE_RESEND_MS) { t.lastMove = this.now(); t.inflight.clear(); await this.sendPieces(peer, t); } continue; }
       // the peer's report is compared as it was REPORTED (an all-zero "I have nothing" counts as a change even though it names no commit we hold)
       if (this.sentHead.get(peer) === head && this.sentBase.get(peer) === (ph ?? null)) continue;
       this.sentHead.set(peer, head); this.sentBase.set(peer, ph ?? null);
-      try {
-        const { done } = await this.sendBundle(peer, head, count, base);
-        // benign: a failure is counted by finish() below; this only stops it counting as unhandled in the time before finish() looks (the link stopping, say)
-        done.catch(() => {});
-        waits.push({ peer, done }); sent++;
-      }
+      try { await this.sendBundle(peer, head, count, base); sent++; }
       catch (e) { cutFailures++; this.sentHead.delete(peer); this.log(`could not send to ${peer.slice(0, 8)}: ${(e as Error).message}`); }
     }
-    // WHY a second step: the sends are only counted as failed or taken once the other devices answer, which must not happen inside the queue
-    return { sent, finish: async () => {
-      let failures = cutFailures;
-      for (const w of waits) {
-        try { await w.done; }
-        catch (e) { failures++; this.sentHead.delete(w.peer); this.log(`could not send to ${w.peer.slice(0, 8)}: ${(e as Error).message}`); }
-      }
-      return failures;
-    } };
+    return { sent, finish: async () => cutFailures };
   }
 
-  /** Cut an incremental bundle (everything since `base`, or the whole history when the peer's head is unknown) and send it in durable chunks,
-   *  THEN the tip. */
-  private async sendBundle(peer: string, head: string, count: number, base: string | null): Promise<{ done: Promise<void> }> {
+  /** Cut an incremental bundle (everything since `base`, or the whole history when the peer's head is unknown) and start sending it to a CONNECTED device as live pieces. A bundle already on its way
+   *  to this device is replaced (the new one holds everything the old one did). The tip goes when the receiver says the whole bundle was taken in (onHave). */
+  private async sendBundle(peer: string, head: string, count: number, base: string | null): Promise<void> {
+    await this.dropTransfer(peer);
     const outDir = path.join(this.meshDir, 'out'); await ensureDir(outDir);
     const file = path.join(outDir, `${peer}-${randomBytes(6).toString('hex')}.bundle`);
     await this.sgit.run(['update-ref', `refs/tips/${this.o.selfId}`, head]);
     try {
       await this.sgit.run(['bundle', 'create', '--quiet', file, `refs/tips/${this.o.selfId}`, ...(base ? [`^${base}`] : [])]);
-      const bytes = await fs.promises.readFile(file);
-      if (bytes.length > (this.o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES)) throw new Error('the update is bigger than the limit for one transfer');
-      const sha = createHash('sha256').update(bytes).digest();
-      const id = randomBytes(16);
-      const of = Math.max(1, Math.ceil(bytes.length / CHUNK_BYTES));
-      const to = Buffer.from(peer, 'hex');
-      const sends: Array<Promise<unknown>> = [];
-      for (let i = 0; i < of; i++) {
-        const body = chunkBody({ project: this.o.projectId, bundle: id, index: i, of, total: bytes.length, sha, newTip: head, baseTip: base, bytes: bytes.subarray(i * CHUNK_BYTES, (i + 1) * CHUNK_BYTES) });
-        sends.push(this.o.link.sendDurable({ group: this.o.group, kind: KIND_CHUNK, body, to }));
+      const total = (await fs.promises.stat(file)).size;
+      if (total > (this.o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES)) throw new Error('the update is bigger than the limit for one transfer');
+      // WHY hashed from the file in pieces: a bundle can be hundreds of megabytes and is no longer read into memory whole
+      const sha = await new Promise<Buffer>((resolve, reject) => { const h = createHash('sha256'); fs.createReadStream(file).on('data', (d) => h.update(d)).on('error', reject).on('end', () => resolve(h.digest())); });
+      const t: Transfer = { id: randomBytes(16), file, total, of: Math.max(1, Math.ceil(total / CHUNK_BYTES)), sha, head, count, base, have: new Set(), inflight: new Set(), lastMove: this.now(), restarts: 0 };
+      this.out.set(peer, t);
+      await this.sendPieces(peer, t);
+    } catch (e) { await this.dropTransfer(peer); await fs.promises.rm(file, { force: true }); throw e; }
+  }
+
+  /** Stop sending the bundle in flight to `peer` (replaced, or the peer already has our head) and delete its file. */
+  private async dropTransfer(peer: string): Promise<void> {
+    const t = this.out.get(peer); if (!t) return;
+    this.out.delete(peer); await fs.promises.rm(t.file, { force: true });
+  }
+
+  /** Send the pieces the receiver does not hold yet, up to SEND_WINDOW in flight. A live send that the link could not make (offline) stops the round; the transfer waits for the next hello or round. */
+  private async sendPieces(peer: string, t: Transfer): Promise<void> {
+    const fh = await fs.promises.open(t.file, 'r');
+    try {
+      for (let i = 0; i < t.of && t.inflight.size < SEND_WINDOW; i++) {
+        if (t.have.has(i) || t.inflight.has(i)) continue;
+        const start = i * CHUNK_BYTES; const bytes = Buffer.alloc(Math.min(CHUNK_BYTES, t.total - start));
+        await fh.read(bytes, 0, bytes.length, start);
+        const body = chunkBody({ project: this.o.projectId, bundle: t.id, index: i, of: t.of, total: t.total, sha: t.sha, newTip: t.head, baseTip: t.base, bytes });
+        if (!this.o.link.sendLive({ group: this.o.group, kind: KIND_CHUNK, body, to: Buffer.from(peer, 'hex') })) break;
+        t.inflight.add(i);
       }
-      // benign: a failed send is reported through `done` below; this only stops it counting as unhandled before then
-      for (const p of sends) p.catch(() => {});
-      // WHY the wait is handed back instead of done here: every part must be stored before the tip goes, but waiting for the other device to take them while
-      // this project's queue is held makes two devices that are both sending wait on each other for good (a received chunk needs the same queue). So the
-      // queue is released first (pump), then this runs. What the queue protected is untouched: the bundle is cut and the parts are handed to the link
-      // inside it (so each send reflects one consistent head), and the file is gone before it is released.
-      // (wrapped in an object: an async function returning a promise would be waited for right here, inside the queue)
-      return { done: (async () => {
-        await Promise.all(sends); // every part stored before the tip changes
-        this.stats.bundlesSent++; this.stats.bundleBytes += bytes.length;
-        this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(head, count, false), to });
-      })() };
-    } finally { await fs.promises.rm(file, { force: true }); }
+    } finally { await fh.close(); }
   }
 
   // ---- copying the whole project to a device that has none ("copy this chat's project to this device") --------------------------------

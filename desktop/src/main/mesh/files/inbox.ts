@@ -87,6 +87,20 @@ export class Inbox {
     return { sender, bundleId: k.slice(sender.length + 1), file: out, newTip: c.newTip, baseTip: c.baseTip };
   }
 
+  /** Which pieces of one transfer are on disk, as a bit per piece (the sender's pace and resume: it sends only what this says is missing). Reads the folder once. */
+  async have(sender: string, bundle: Buffer, of: number): Promise<Buffer> {
+    const bits = Buffer.alloc(Math.ceil(of / 8));
+    const prefix = `${this.key(sender, bundle)}.`;
+    let names: string[] = [];
+    try { names = await fs.promises.readdir(this.dir); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+    for (const n of names) {
+      if (!n.startsWith(prefix) || !n.endsWith('.part')) continue;
+      const i = Number(n.slice(prefix.length, -'.part'.length));
+      if (Number.isInteger(i) && i >= 0 && i < of) bits[i >> 3] |= 1 << (i & 7);
+    }
+    return bits;
+  }
+
   /** Remove one transfer's parts and notes. */
   async drop(k: string): Promise<void> {
     for (const f of await fs.promises.readdir(this.dir)) if (f.startsWith(`${k}.`)) await fs.promises.rm(path.join(this.dir, f), { force: true });

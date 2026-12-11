@@ -26,6 +26,10 @@ export class FilesWorld {
   readonly r: ReturnType<typeof rng>;
   /** which devices can talk to which (default: everyone) */
   links = new Map<string, Set<string>>();
+  /** devices that are not connected to the relay right now: nothing is sent to them, and a live frame addressed to one is lost (as at the real relay) */
+  readonly offline = new Set<string>();
+  /** how many durable (relay-stored) sends project files made: it must stay zero, a project's content never goes into the relay */
+  durableSent = 0;
   private readonly base: string;
   constructor(readonly names: string[], readonly opts: { seed?: number; projectId?: string; extra?: Partial<ProjectOptions>; foldsNames?: boolean; maxFileBytes?: number; gateDurable?: boolean } = {}) {
     this.r = rng(opts.seed ?? 1);
@@ -44,6 +48,7 @@ export class FilesWorld {
     const link = {
       sendLive: (a: { group: string; kind: string; body: CborValue; to?: Buffer }): boolean => { this.enqueue(self, a, false); return true; },
       sendDurable: async (a: { group: string; kind: string; body: CborValue; to?: Buffer }): Promise<{ counter: number }> => {
+        this.durableSent++;
         // gateDurable: like a link whose durable send resolves only once the other device has TAKEN the frame (the super-host path's acknowledged offer)
         if (this.opts.gateDurable) return new Promise((resolve) => { this.enqueue(self, a, true, () => resolve({ counter: 1 })); });
         this.enqueue(self, a, true); return { counter: 1 };
@@ -52,6 +57,7 @@ export class FilesWorld {
     const transport = new MeshFilesTransport({
       deviceName: name, selfId: self, link,
       peers: () => this.names.filter((n) => n !== name && (this.links.get(name)?.has(n) ?? true)).map((n) => this.hexOf(n)),
+      online: (h) => !this.offline.has(this.nameOf(h)),
       onEvent: (e) => events.push(e), log: (m) => log.push(m), pumpOnFrame: false,
       foldsNames: this.opts.foldsNames ?? false, maxFileBytes: this.opts.maxFileBytes,
     });
@@ -82,6 +88,7 @@ export class FilesWorld {
       if (this.r.chance(pDup)) this.queue.push({ ...m, ready: this.tick + 1 + this.r.int(3) });
       const dev = this.devs.get(this.nameOf(m.to));
       if (!dev) { if (m.durable) this.queue.push(m); continue; } // a device that is not running: the relay holds durable frames for it, live ones are lost
+      if (!m.durable && this.offline.has(this.nameOf(m.to))) continue; // not connected: a live frame is lost
       await dev.transport.handleFrame({ header: { kind: m.kind, from: Buffer.from(m.from, 'hex') }, body: decode(m.body) });
       m.ack?.(); n++;
     }

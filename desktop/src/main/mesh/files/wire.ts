@@ -9,10 +9,15 @@ export const KIND_TIP = 'files.tip';
 export const KIND_CHUNK = 'files.bundle-chunk';
 /** LIVE (never durable): "I was told you hold `tip` but I do not, and have not for a while: send it again." The repair for a bundle the carrier said it stored and then lost (project.ts onWant). */
 export const KIND_WANT = 'files.want';
-export const FILES_KINDS: ReadonlySet<string> = new Set([KIND_TIP, KIND_CHUNK, KIND_WANT]);
+/** LIVE (never durable): "of that bundle I hold these pieces" (and `done` once it was whole, checked and taken in). The sender's pace and its resume: it sends only the pieces this says are missing. */
+export const KIND_HAVE = 'files.bundle-have';
+export const FILES_KINDS: ReadonlySet<string> = new Set([KIND_TIP, KIND_CHUNK, KIND_WANT, KIND_HAVE]);
 
-/** One chunk's payload. WHY 512 KiB: the sealed frame (CBOR, signature, AEAD, padding buckets) must stay under the relay's 1 MiB (replicator PART_BYTES). */
-export const CHUNK_BYTES = 512 * 1024;
+/** One piece's payload. WHY 240 KiB: every sealed frame is padded up to a power of two (crypto/frames.ts), and a 256 KiB piece plus its few hundred bytes of wrapping padded to 512 KiB, doubling what went over
+ *  the wire. 240 KiB plus wrapping stays inside the 256 KiB bucket (about 262 KB sealed), far under the relay's 1 MiB message limit (worker MAX_FRAME_BYTES). The third live run's 512 KiB pieces padded to 1 MiB each. */
+export const CHUNK_BYTES = 240 * 1024;
+/** Pieces in flight at once (the same window as the copy lane): the sender sends the next one only as the receiver reports it holds the earlier ones. */
+export const SEND_WINDOW = 6;
 /** The most a single bundle may be on this device; a bigger one is refused loudly. */
 export const DEFAULT_MAX_BUNDLE_BYTES = 256 * 1024 * 1024;
 const MAX_PROJECT_ID = 64;
@@ -67,4 +72,16 @@ function projectId(v: unknown): string {
   const s = asText(v, 'project', MAX_PROJECT_ID);
   if (!/^[A-Za-z0-9_.:-]{1,64}$/.test(s)) throw new RangeError('project id');
   return s;
+}
+
+/** What the receiver holds of one bundle: `have` is a bit per piece (bit i of byte i>>3), `done` says the whole bundle was assembled and checked. */
+export interface HaveBody { project: string; bundle: Buffer; have: Buffer; done: boolean }
+export const haveBody = (b: HaveBody): CborValue => ({ project: b.project, bundle: b.bundle, have: b.have, done: b.done });
+export function parseHaveBody(body: unknown, maxBundleBytes = DEFAULT_MAX_BUNDLE_BYTES): HaveBody {
+  return guard(() => {
+    const m = asMap(body, 'have body'); onlyKeys(m, ['project', 'bundle', 'have', 'done'], 'have body');
+    if (typeof m.done !== 'boolean') throw new RangeError('done flag');
+    const have = asBytes(m.have, 'have'); if (have.length > Math.ceil(Math.ceil(maxBundleBytes / CHUNK_BYTES) / 8)) throw new RangeError('have size');
+    return { project: projectId(m.project), bundle: asBytes(m.bundle, 'bundle id', 16), have, done: m.done };
+  });
 }

@@ -1,7 +1,7 @@
 // In-memory carrier for tests: a hub that keeps frames per group (like the relay) and hands each device a Carrier.
 // Can be taken offline per device, and can record every stored byte (to assert nothing readable is ever stored).
 import { isControlGroup } from '../../shared/mesh-protocol';
-import { RelayOff, type Carrier } from './link';
+import { HoldRefused, RelayOff, type Carrier } from './link';
 import { RELAY_MAX_HOLDS, RELAY_MAX_MESSAGES, RELAY_RATE_WINDOW_MS } from './relay-limits';
 
 /** The relay's per-connection rules, modelled (review 8): more than RELAY_MAX_MESSAGES messages of any kind in the window CLOSES the connection (the client reconnects after 1 s, doubling to 30 s, as relay-client.ts does); a hold past RELAY_MAX_HOLDS in the window is refused. `now` and `timer` are the test's virtual clock. */
@@ -17,6 +17,9 @@ export class MemoryHub {
   inflight = 0;
   /** Test hook (tests/mesh/replicator-world.ts): what the relay does with a held frame. 'drop' = it says stored and loses it; 'dup' = it stores it twice. Default: store. */
   holdFilter: ((dev: string, group: string, frame: Buffer) => 'store' | 'drop' | 'dup') | null = null;
+  /** The real relay's storage share for a group that is not a chat line (relay-room.ts OTHER_GROUP_MAX_BYTES, 32 MiB): when set, a hold past it is refused with `group` and a held frame is
+   *  freed only once EVERY member has acknowledged it, exactly as the Worker does. null = unlimited (most tests). */
+  groupQuotaBytes: number | null = null;
   /** The relay's per-set holding switch (relay-room.ts `holding`): false = it refuses NEW holds with `relay-off`. Live pass-through is unaffected. */
   holdingOn = true;
   /** The relay released everything in a group through this sequence number (it was kept too long): a fetch from below answers `gap`. */
@@ -96,6 +99,7 @@ export class MemoryCarrier implements Carrier {
     const verdict = this.hub.holdFilter ? this.hub.holdFilter(this.dev, group, Buffer.from(frame)) : 'store';
     if (verdict === 'drop') return 'stored';
     const list = this.hub.groups.get(group) ?? [];
+    if (this.hub.groupQuotaBytes !== null && !_line && !isControlGroup(group) && list.reduce((n, f) => n + f.bytes.length, 0) + frame.length > this.hub.groupQuotaBytes) throw new HoldRefused('group');
     // WHY the next sequence number counts released frames too: the relay never reuses a number
     const nextSeq = (): number => Math.max(this.hub.floor.get(group) ?? 0, list.length ? list[list.length - 1].seq : 0) + 1;
     for (let i = 0; i < (verdict === 'dup' ? 2 : 1); i++) list.push({ seq: nextSeq(), bytes: Buffer.from(frame), from: this.dev });
@@ -113,6 +117,12 @@ export class MemoryCarrier implements Carrier {
   async received(group: string, seq: number): Promise<void> {
     if (!this.online) return; if (this.count(false, 'received') === 'closed') return;
     this.receivedThrough.set(group, seq);
+    // like the Worker (relay-room.ts received/dropReceived): a frame goes once every member has acknowledged it
+    if (this.hub.groupQuotaBytes !== null) {
+      const through = Math.min(...[...this.hub.members.values()].map((c) => c.receivedThrough.get(group) ?? 0));
+      this.hub.floor.set(group, Math.max(this.hub.floor.get(group) ?? 0, through)); // (numbers are never reused)
+      this.hub.groups.set(group, (this.hub.groups.get(group) ?? []).filter((f) => f.seq > through));
+    }
   }
   ring(group: string): void {
     for (const [dev, c] of this.hub.members) if (dev !== this.dev && c.online) c.#ring.forEach((cb) => cb(group));

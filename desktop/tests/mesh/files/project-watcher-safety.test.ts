@@ -112,7 +112,19 @@ describe('a file that is still being written stays out', () => {
       fs.appendFileSync(f, 'x'.repeat(100)); r.h.event('change', f); await tick(500);
       expect(await w!.unsettled()).toEqual(['growing.log']);
     }
-    await tick(1500); expect(await w!.unsettled()).toEqual([]);
+    await tick(1500); expect(await w!.unsettled()).toEqual(['growing.log']);   // a file that GREW waits three quiet seconds, not one
+    await tick(2000); expect(await w!.unsettled()).toEqual([]);
+  });
+  it('a big file written in steps with two-second pauses is not cut between the steps (third live run: every half-written version was committed and sent)', async () => {
+    const r = rig(); r.h.ready(false, 0); await tick(200);
+    const f = path.join(r.root, 'big.bin');
+    for (let i = 0; i < 10; i++) {                                            // ten steps, two seconds apart
+      fs.appendFileSync(f, 'x'.repeat(1000)); r.h.event('change', f); await tick(500);
+      const first = await w!.unsettled();                                     // (the very first step cannot be known to be a growing file: it may go as it is, and the next step replaces it)
+      await tick(1500);
+      if (i >= 2) { expect(first).toEqual(['big.bin']); expect(await w!.unsettled()).toEqual(['big.bin']); }   // from the third step it is known to grow: never cut in a pause
+    }
+    await tick(3100); expect(await w!.unsettled()).toEqual([]);               // and it goes once it has been quiet for three seconds
   });
   it('a file that never stops changing is held at most thirty seconds, then goes as it is, and the person is told once', async () => {
     const r = rig(); r.h.ready(false, 0); await tick(200);

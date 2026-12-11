@@ -17,10 +17,10 @@
 //   heads / need            roster heads and requests: not durable in effect (optional, dropped when no secret), repeated on the 30 s timer
 //   rep.lines               chat lines: replicator heads -> want, served by any device that holds the lines (the writer re-reads its own chat file as the last source)
 //   ctl.entries             chat control entries (title, host, delete): ctl.sum (live, repeated) -> ctl.have -> the missing entries
-//   files.bundle-chunk      project-file bundles: the sender's tip is repeated live; a device that is told a tip it still does not hold after 30 s sends files.want and the sender re-sends (files/project.ts); a
+//   files.bundle-chunk      project-file bundles, now LIVE pieces (never stored at the relay): paced and resumed by the receiver's files.bundle-have; a quiet transfer is offered again after 20 s or at the receiver's next hello; a
 //                           restart re-sends from scratch
 //   note                    test mode stand-in; nothing heals it (never sent in a real run)
-//   LIVE ONLY (no outbox, repeated by their senders, nothing to heal): fetch.* (files/fetch.ts), rep.sum rep.heads rep.intro rep.want rep.ack rep.nak, ctl.sum ctl.have, files.tip files.want, reg-ask reg-answer
+//   LIVE ONLY (no outbox, repeated by their senders, nothing to heal): fetch.* (files/fetch.ts), rep.sum rep.heads rep.intro rep.want rep.ack rep.nak, ctl.sum ctl.have, files.tip files.want files.bundle-chunk files.bundle-have, reg-ask reg-answer
 //
 // RECEIVING. A carrier "ring" (live doorbell) or a (re)connect makes the link fetch each followed group after its
 // cursor. Every frame goes through FrameReceiver.open, which authenticates, decrypts and verifies the signature.
@@ -65,6 +65,7 @@ import { FrameReceiver, FrameSender, peekHeader, type OpenedFrame } from './cryp
 import type { DeviceIdentity } from './crypto/identity';
 import { readFileIfExists, writeFileDurable } from './fs-durable';
 import { reportFailure } from '../report-failure';
+import { MAX_FRAME_BYTES } from '../../shared/mesh-protocol';
 import { SendBudget } from './send-budget';
 
 /** What the link needs from a path to the other devices. */
@@ -176,6 +177,11 @@ class NoSecretYet extends Error {}
 export class RelayOff extends Error { constructor() { super('relay-off'); this.name = 'RelayOff'; } }
 /** The relay will NEVER take this frame (it is over the relay's size limit): retrying the same bytes cannot help. */
 export class FrameRefused extends Error { constructor(why: string) { super(`hold refused: ${why}`); this.name = 'FrameRefused'; } }
+/** The relay REFUSED to keep this frame for a reason a retry may cure later (the group or the writer is over its storage share, the set is full) or never will (a bad header).
+ *  WHY its own class: this used to be an anonymous error that stopped the WHOLE send queue and retried for ever, so one over-full group (a big file) silently froze the chat feed behind it too (third live run). It now blocks only its own destination+group and is given up on, loudly, after QUOTA_MAX_TRIES. */
+export class HoldRefused extends Error { constructor(readonly why: string) { super(`hold refused: ${why}`); this.name = 'HoldRefused'; } }
+/** How many times a key's refusal is offered again (1 s, 2 s, 4 s ... capped) before every frame waiting on that key is given up on. About 30 s of trying; a quota that has not cleared by then will not on its own. */
+const QUOTA_MAX_TRIES = 6;
 interface Outgoing { group: string; kind: string; body: CborValue; to?: Buffer; line?: boolean; wide?: boolean; optional?: boolean; /** the relay hold number of the CURRENT attempt, kept across ambiguous failures (so a retry is a recognised repeat) and dropped when the relay refused outright (so the retry takes a fresh, higher one) */ holdN?: number; resolve: (r: { counter: number }) => void; reject: (e: Error) => void; sealed?: { wire: Buffer; counter: number } }
 
 const WAITABLE = new Set(['unknown-signer', 'unknown-generation']);
@@ -208,6 +214,8 @@ export class Link {
   /** The next relay hold number. WHY not the frame counter + 1 (F2): frames of different keys may now succeed out of order, and the relay refuses a number at or below the last it took
    *  from a session as "duplicate", which the link reads as stored. Numbers are handed out at the moment of a hold attempt, so they rise in the order holds are made. */
   #holdCounter = 0;
+  /** Keys already reported as given up (one report each, cleared by the next frame of that key that goes through). */
+  readonly #gaveUp = new Set<string>();
   #blockWake = false;
   #flushing = false;
   #retryTries = 0;       // consecutive carrier failures (grows the wait, reset by any success)
@@ -284,6 +292,8 @@ export class Link {
       const gen = this.currentGen({ group: a.group, kind: a.kind, body: a.body, wide: a.wide, resolve: () => {}, reject: () => {} });
       const secret = this.#o.secrets().get(gen) as Buffer;
       const wire = this.#sender.seal({ secret, gen, group: a.group, kind: a.kind, body: a.body, to: a.to ?? null });
+      // WHY refused here, loudly: the relay drops a live message over its 1 MiB frame limit without a word, so a piece that big would simply never arrive and its sender would wait for ever (third live run, question 6).
+      if (wire.length > MAX_FRAME_BYTES) { this.log('send-live-too-big', { kind: a.kind, bytes: wire.length }); reportFailure({ what: `send a ${a.kind} message (it is ${wire.length} bytes, over the relay's limit of ${MAX_FRAME_BYTES})`, where: 'mesh.link' }); return false; }
       this.budget.spend();                                                                 // (never refused, but it uses up room: the relay counts every message)
       return this.#o.carrier.pass(a.group, a.to ? a.to.toString('hex') : 'all', wire);
     } catch (e) {
@@ -403,7 +413,7 @@ export class Link {
           const r = await this.#o.carrier.hold(head.group, this.sessionHex, (head.holdN ??= ++this.#holdCounter), head.sealed.wire, head.line === true);
           if (r === 'stored') { if (metered) this.budget.spend(); this.#o.carrier.ring(head.group); }
           this.#retryTries = 0;
-          done(); this.#blocked.delete(outKey(head));
+          done(); this.#blocked.delete(outKey(head)); this.#gaveUp.delete(outKey(head));
           head.resolve({ counter: head.sealed.counter });
         } catch (e) {
           if (e instanceof NoSecretYet) {
@@ -415,6 +425,22 @@ export class Link {
           // WHY a frame the relay says is too big is given up on, loudly, and does not hold up the rest: the same bytes are refused every time, and before this the retry never ended and every frame queued behind it
           // (for every other chat and device) waited too. The sender hears the refusal as a rejection.
           if (e instanceof FrameRefused) { done(); this.#blocked.delete(outKey(head)); this.log('send-refused-too-big', { kind: head.kind, bytes: head.sealed?.wire.length ?? 0 }); head.reject(e); continue; }
+          if (e instanceof HoldRefused) {
+            // WHY only this key waits, and only for a bounded number of tries: the relay said NO to this group (over its share) and that does not depend on other groups. Everything else in the outbox (the chat feed above all) goes on.
+            // After QUOTA_MAX_TRIES every frame of the key is rejected, so its sender hears about it, and it is reported once (log file) until a frame of this key goes through again.
+            head.holdN = undefined;
+            const k = outKey(head); const tries = (this.#blocked.get(k)?.tries ?? 0) + 1;
+            this.log('send-refused-quota', { kind: head.kind, why: e.why, tries, bytes: head.sealed?.wire.length ?? 0 });
+            if (tries >= QUOTA_MAX_TRIES) {
+              this.#blocked.delete(k);
+              const gone = this.#outbox.filter((o) => outKey(o) === k); this.#outbox = this.#outbox.filter((o) => outKey(o) !== k);
+              for (const o of gone) o.reject(e);
+              if (!this.#gaveUp.has(k)) { this.#gaveUp.add(k); reportFailure({ what: `store ${gone.length} message(s) at the relay (${e.why}); they were dropped`, cause: e, where: 'mesh.link' }); }
+              continue;
+            }
+            this.#blocked.set(k, { until: t + Math.min(RELAY_OFF_RETRY_MS, 1000 * 2 ** (tries - 1)), tries });
+            continue;
+          }
           if (e instanceof RelayOff) {
             // WHY only this key waits, with a pause that grows to RELAY_OFF_RETRY_MS: the relay is switched off for this set on purpose, so hammering it helps nobody, but frames for OTHER devices or groups
             // (above all those for a super-host) must not wait behind one it refuses. The moment holding is back on, a device or keeper comes on, or anything calls kick(), every pause is cleared. Nothing is dropped.
@@ -678,6 +704,10 @@ export class Link {
         this.park({ kind: 'wire', group, seq, since: this.now(), wire, writer });
         return 'waited';
       }
+      // WHY a frame addressed to ANOTHER device counts as seen (and so is acknowledged): it needs nothing from this device, and the relay frees a held frame only once EVERY device has
+      // acknowledged it. A sender never got its own device-to-device frames back as "verified" (they are not addressed to it), so a tail of them was never acknowledged by the sender,
+      // and the relay kept them for 90 days (third live run: 32 file chunks filled the group's 32 MiB share and nothing could be stored again). A repeat or a refused frame still does not move the position.
+      if (out === 'quiet' && this.#quietWhy === 'not-addressed-to-me') return 'verified';
       if (out === 'rejected' || out === 'quiet') return 'soft';
       opened = out.opened;
     }
@@ -804,7 +834,9 @@ export const KIND_HEALS: Record<string, { durable: boolean; heal: string }> = {
   need: { durable: false, heal: 'repeated on the 30 s timer' },
   'rep.lines': { durable: true, heal: 'replicator heads, want, served by any holder' },
   'ctl.entries': { durable: true, heal: 'ctl.sum then ctl.have then the missing entries' },
-  'files.bundle-chunk': { durable: true, heal: 'tip repeated live; files.want after 30 s unheld; restart re-sends' },
+  // WHY live now (third live run): project content never goes into the relay's storage; the sender resumes from the receiver's own answers (files.bundle-have) and from its hello
+  'files.bundle-chunk': { durable: false, heal: 'paced and resumed by files.bundle-have; a quiet transfer is offered again after 20 s or at the next hello; restart re-sends' },
+  'files.bundle-have': { durable: false, heal: 'live, one per piece; the sender offers the transfer again when it hears nothing' },
   note: { durable: true, heal: 'none (test mode only)' },
   'rep.sum': { durable: false, heal: 'live, repeated by its sender' },
   'rep.heads': { durable: false, heal: 'live, repeated by its sender' },

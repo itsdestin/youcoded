@@ -30,13 +30,15 @@ async function twoDevices() {
     const root = path.join(dir, 'work'); fs.mkdirSync(root);
     const space: SyncSpace = { id: 'project:p1', kind: 'project', root };
     const holder: { t?: MeshFilesTransport } = {};
+    // WHY the id the relay would stamp: project files travel as LIVE frames now, and the relay's pass-through addresses a device by it
+    const mine = hub.carrier(n); mine.deviceHex = self.deviceId.toString('hex');
     let saved = 0;
     const link = new Link({
-      identity: self, setId, carrier: hub.carrier(n), meshDir: dir, secrets: () => new Map([[1, secret]]), signKeyFor: (d) => roster.signKeyFor(d), isRemoved: (d) => roster.isRemoved(d),
+      identity: self, setId, carrier: mine, meshDir: dir, secrets: () => new Map([[1, secret]]), signKeyFor: (d) => roster.signKeyFor(d), isRemoved: (d) => roster.isRemoved(d),
       counter: { get: () => saved, set: async (v) => { saved = Math.max(saved, v); } },
       onFrame: async (f) => { if (MeshFilesTransport.handles(f.header.kind)) await holder.t!.handleFrame(f); },
     });
-    const transport = new MeshFilesTransport({ deviceName: n, selfId: self.deviceId.toString('hex'), link, peers: () => [other.deviceId.toString('hex')] });
+    const transport = new MeshFilesTransport({ deviceName: n, selfId: self.deviceId.toString('hex'), link, peers: () => [other.deviceId.toString('hex')], online: (h) => [...hub.members.values()].some((c) => c.deviceHex === h && c.online) });
     holder.t = transport; transport.register(space, { projectId: 'p1' });
     await link.start(['project:p1']);
     await transport.init(space);
@@ -51,28 +53,31 @@ async function twoDevices() {
 }
 
 describe('project files over the real link', () => {
-  it('an edit on A reaches B as sealed frames; the relay never holds the file contents', async () => {
+  it('an edit on A reaches B as sealed live frames; the relay stores nothing of it', async () => {
     const { hub, out } = await twoDevices();
     const text = 'PROJECT-FILE-CONTENT-THAT-MUST-STAY-PRIVATE\n';
     fs.writeFileSync(path.join(out.A.root, 'note.txt'), text);
     await out.A.transport.push(out.A.space);
     await until(() => fs.existsSync(path.join(out.B.root, 'note.txt')));
     expect(fs.readFileSync(path.join(out.B.root, 'note.txt'), 'utf8')).toBe(text);
-    expect(hub.stored.length).toBeGreaterThan(0);
-    for (const b of hub.stored) expect(b.includes(Buffer.from('PROJECT-FILE-CONTENT'))).toBe(false);
+    // WHY nothing at all: project files travel as live frames, the relay keeps none of them (and what it passes is sealed)
+    expect(hub.stored.length).toBe(0);
     // and back: B edits, A follows
     fs.writeFileSync(path.join(out.B.root, 'note.txt'), text + 'second line\n');
     await out.B.transport.push(out.B.space);
     await until(() => fs.readFileSync(path.join(out.A.root, 'note.txt'), 'utf8').includes('second line'));
   }, 180_000);
-  it('a device that was offline gets the durable frames when it comes back', async () => {
+  it('a device that was offline gets nothing stored at the relay; when it comes back and says hello, it is sent the update', async () => {
     const { hub, out } = await twoDevices();
     hub.members.get('B')!.setOnline(false);
     fs.writeFileSync(path.join(out.A.root, 'later.txt'), 'while you were away\n');
-    await out.A.transport.push(out.A.space).catch(() => undefined);
+    await out.A.transport.push(out.A.space);
+    // nothing was put in the relay for the absent device (its storage share must never carry a project's files)
+    expect(hub.stored.length).toBe(0);
     hub.members.get('B')!.setOnline(true);
-    await out.B.link.syncAll();
+    await out.B.transport.helloAll();
     await until(() => fs.existsSync(path.join(out.B.root, 'later.txt')));
     expect(fs.readFileSync(path.join(out.B.root, 'later.txt'), 'utf8')).toBe('while you were away\n');
+    expect(hub.stored.length).toBe(0);
   }, 180_000);
 });

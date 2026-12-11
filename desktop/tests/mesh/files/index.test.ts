@@ -7,7 +7,7 @@ describe('public surface of the project-files carrier', () => {
     expect(files.MeshFilesTransport.handles(files.KIND_TIP)).toBe(true);
     expect(files.MeshFilesTransport.handles(files.KIND_CHUNK)).toBe(true);
     expect(files.MeshFilesTransport.handles('rep.lines')).toBe(false);
-    expect([...files.FILES_KINDS].sort()).toEqual(['files.bundle-chunk', 'files.tip', 'files.want']);
+    expect([...files.FILES_KINDS].sort()).toEqual(['files.bundle-chunk', 'files.bundle-have', 'files.tip', 'files.want']);
     expect(typeof files.MeshProject).toBe('function');
   });
   it('the kinds are not any kind the device layer or the replicator uses', async () => {
