@@ -2959,6 +2959,7 @@ function AppInner() {
   useEffect(() => {
     const onSwitch = (e: Event) => {
       const d = (e as CustomEvent).detail as { chat: string; oldId: string; claudeSessionId: string; projectSlug: string; projectPath: string; provider?: string; model?: string; onResult: (o: import('./components/mesh/project-copy-switch').SwapOutcome) => void };
+      let newTabId: string | null = null;
       void import('./components/mesh/project-copy-switch').then(({ swapTab, tabBusy }) => swapTab({
         chat: d.chat, oldId: d.oldId,
         // the chat state and the box are read straight from this window's refs: nothing is awaited between this check and the close
@@ -2971,6 +2972,18 @@ function AppInner() {
           switchStashRef.current.set(chat, { ...draft, oldId, restoreTo: cur !== oldId ? cur : null });
         },
         destroy: (id) => window.claude.session.destroy(id),
+        // the new chat is "started" once Claude Code ran its first hook (its folder-trust question is behind it); gone or destroyed first = it was declined
+        started: async () => {
+          for (;;) {
+            const l = (await window.claude.session.list()) as Array<{ id: string; provider?: string; resumeSessionId?: string; awaitingStart?: boolean; status?: string }>;
+            const t = l.find((x) => x.id !== d.oldId && x.provider !== 'native' && x.resumeSessionId && `claude-code:${x.resumeSessionId}` === d.chat);
+            if (!t || t.status === 'destroyed') return false;
+            newTabId = t.id;
+            if (!t.awaitingStart) return true;
+            await new Promise((r) => setTimeout(r, 1000));
+          }
+        },
+        discardNew: async () => { if (newTabId) await window.claude.session.destroy(newTabId); },
         resume: () => handleResumeSession(d.claudeSessionId, d.projectSlug, d.projectPath, d.model, undefined, undefined, d.provider),
         reopenRestricted: async (chat) => (await window.claude.mesh?.continueHere({ chatId: chat, talkOnly: true }))?.ok === true,
       })).then(d.onResult, () => d.onResult('failed-lost'));

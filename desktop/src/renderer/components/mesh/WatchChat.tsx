@@ -15,6 +15,7 @@ import { FailureNotice } from './DevicesViews';
 import { watchWords as T, moveWords as M, deviceLabel } from './mesh-words';
 import { MoveDialog, resumeHere } from './MoveChat';
 import { TalkOnlyOfferFlow, type OfferTarget } from './TalkOnlyOffer';
+import { reportContinueFailure } from './continue-failure';
 import { requestOpenDevices } from './open-devices';
 import { useScreenOpen } from '../../shoot-mode';
 
@@ -154,7 +155,8 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   const host = rows?.find((d) => d.id === watch.hostDevice)?.name ?? T.otherDevice;
   // the engine started the chat here itself: the watched copy is closed in its place (a plain close of the watch; nothing is told to the other devices), and the new chat appears as any started chat does
   const offerStarted = useCallback(() => { if (sessionId) { clearNotSent(sessionId); void window.claude.session.destroy(sessionId); } setDoing({ kind: 'done' }); }, [sessionId]);
-  const offerFailed = useCallback((failure: Extract<MeshContinueResult, { ok: false }>['failure']) => setDoing({ kind: 'failed', ack: { ok: false, failure } }), []);
+  // WHY signed-out goes to the app's own expired-sign-in notice (U6): the engine's sentence for it is about the OTHER device, and here it is this one
+  const offerFailed = useCallback((failure: Extract<MeshContinueResult, { ok: false }>['failure']) => { if (failure.reason === 'signed-out') { reportContinueFailure(failure, 'WatchChat.talkOnlyOffer'); return; } setDoing({ kind: 'failed', ack: { ok: false, failure } }); }, []);
   const closeOffer = useCallback(() => setOffer(null), []);
   // photo-only: the offer, opened by its name
   useScreenOpen('chat/talk-offer', () => { setAtConfirm(false); if (version) setOffer({ version }); });

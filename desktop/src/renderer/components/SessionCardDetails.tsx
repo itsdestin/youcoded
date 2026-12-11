@@ -107,8 +107,9 @@ export function SessionCardMeta({ session: s, showProject, device }: { session: 
           {[
             // Same folder glyph as the project picker (FolderSwitcher.tsx) so
             // "which project" looks the same wherever it is answered.
+            // WHY min width on the project (U7): with a long name + "(Not Available)" + size + age the name shrank to nothing; it now keeps room for about 8 letters (8ch, so short names are not padded) and the size gives way first
             showProject ? (
-              <span key="project" className="flex items-center gap-1 min-w-0">
+              <span key="project" className="flex items-center gap-1 min-w-[8ch] shrink">
                 <svg className="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
                 </svg>
@@ -151,7 +152,7 @@ export function SessionCardMeta({ session: s, showProject, device }: { session: 
               : [<span key={`sep-${i}`} className="shrink-0">·</span>, node]))}
         </span>
       )}
-      <span className="shrink-0 ml-auto">{formatRelativeTime(s.lastModified)}</span>
+      <span className="shrink-0 ml-auto pl-3">{formatRelativeTime(s.lastModified)}</span>
     </div>
   );
 }

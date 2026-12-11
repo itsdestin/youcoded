@@ -26,6 +26,7 @@ import ModelPicker from '../model/ModelPicker';
 import { failureWords, moveLines, moveWords as M, MOVE_WAITS_LINE, type MoveSituation } from './mesh-words';
 import { cancelPending, startPending, usePending, type PendingAttempt } from './pending-move';
 import { TalkOnlyOfferFlow, type OfferTarget } from './TalkOnlyOffer';
+import { reportContinueFailure } from './continue-failure';
 
 const bridge = () => (typeof window === 'undefined' ? undefined : window.claude?.mesh);
 
@@ -244,7 +245,7 @@ export function MoveDialog({ sessionId, watch, devices, target, onClose }: MoveD
   if (offer) {
     return <TalkOnlyOfferFlow target={offer} onClose={onClose}
       onStarted={() => { clearNotSent(sessionId); void window.claude.session.destroy(sessionId); }}
-      onFailed={(failure) => { const w = failureWords(failure); reportFailure({ what: 'bring the chat here (it stays where it was)', cause: 'message' in w ? w.message : undefined, where: 'MoveChat.talkOnlyOffer', show: 'toast' }); }} />;
+      onFailed={(failure) => reportContinueFailure(failure, 'MoveChat.talkOnlyOffer')} />;
   }
   return (
     <Dialog open onClose={onClose} busy={step.kind === 'busy'} size="panel" title={refuses && !pickModel ? M.cannot(target.name) : title} screen="chat/mesh-move-confirm">

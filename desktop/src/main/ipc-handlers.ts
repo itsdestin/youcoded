@@ -13,7 +13,7 @@ import https from 'https';
 import { execFile } from 'child_process';
 import { SessionManager } from './session-manager';
 import { wireDocCommentsSessionLifecycle } from './doc-comments/session-lifecycle';
-import { shouldReconcileNativePage, snapshotResumeBoundary, chooseTranscriptPath } from './transcript-page-source';
+import { shouldReconcileNativePage, snapshotResumeBoundary, findResumeBoundary, chooseTranscriptPath } from './transcript-page-source';
 import { SAFE_ID_RE } from './session-browser';
 import { HookRelay } from './hook-relay';
 import { IPC, type TranscriptEvent, type TranscriptPageRequest, type TranscriptPageResult, type HookEvent, type SpecialistsEvent, type ShellEvent } from '../shared/types';
@@ -671,7 +671,8 @@ export function registerIpcHandlers(
     // WHY the talk-only chat's project path (not its scratch folder): the transcript stays filed under the chat's own project (Claude Code resumes by id from any folder and
     // appends to that same file), so the page boundary, and the file the watcher follows (chooseTranscriptPath), must name THAT file.
     const resumeBoundary = opts.provider === 'claude' && opts.resumeSessionId
-      ? (opts.talkOnly ? (opts.talkOnly.transcriptCwd ? snapshotResumeBoundary(opts.talkOnly.transcriptCwd, opts.resumeSessionId) : null) : snapshotResumeBoundary(opts.cwd, opts.resumeSessionId)) : null;
+      // WHY findResumeBoundary for a normal resume (U1): a chat whose project was copied here is started in THIS device's folder but its file is under the other device's slug (transcript-page-source.ts findResumeBoundary)
+      ? (opts.talkOnly ? (opts.talkOnly.transcriptCwd ? snapshotResumeBoundary(opts.talkOnly.transcriptCwd, opts.resumeSessionId) : null) : await findResumeBoundary(opts.cwd, opts.resumeSessionId)) : null;
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
     const info = sessionManager.createSession(opts);
     // WHY after the session exists: the control log must never say "files are back" for a chat that did not start. A failed write is loud (the note would be sent again at the next start, which is the safe direction).

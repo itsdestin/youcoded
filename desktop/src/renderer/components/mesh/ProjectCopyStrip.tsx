@@ -19,20 +19,32 @@ import { chatIdOf, useSessionChat, useSessionTab } from './session-chat';
 const pct = (v: CopyView): number => (v.bytesTotal > 0 ? (v.bytesDone / v.bytesTotal) * 100 : 0);
 const sizes = (v: CopyView): string => (v.bytesTotal > 0 ? `${copySize(v.bytesDone)} / ${copySize(v.bytesTotal)}` : '');
 
-/** The strip for a copy that is running or waiting: title, then the bar with the sizes in line, Stop at the right. */
+/**
+ * The bar by phase, using only the app's own loading bars (U3): `preparing` (the other device is still getting the project ready, no total known) = the indeterminate sweep; `checking` / `placing` = the full bar
+ * with the sweep over it (the same "finalizing" look the model loader uses, never a frozen 100% download); `downloading` and `waiting` = the real bar. No sizes unless a real total is known.
+ */
+function CopyBar({ view }: { view: CopyView }) {
+  const phase = view.phase;
+  if (phase === 'checking' || phase === 'placing') return <div className="model-load-finalize h-2 rounded-full flex-1 min-w-0 border border-edge" role="progressbar" aria-label={C.copying} data-copy-bar="finishing" />;
+  if (phase === 'preparing' || (phase === 'downloading' && view.bytesTotal <= 0)) return <div className="model-load-track h-2 rounded-full bg-inset flex-1 min-w-0 border border-edge" role="progressbar" aria-label={C.copying} data-copy-bar="indeterminate" />;
+  return <ProgressBar percent={pct(view)} outlined className="flex-1 min-w-0" aria-label={C.copying} />;
+}
+
+/** The strip for a copy that is running or waiting: title, then the bar with the sizes in line (only while a real total is known), Stop at the right. */
 export function CopyingStrip({ view, onStop }: { view: CopyView; onStop: () => void }) {
   const waiting = view.phase === 'waiting';
   const other = view.holderName ?? '';
+  const sized = (view.phase === 'downloading' || waiting) && view.bytesTotal > 0;
   return (
     <StatusStrip tone={waiting ? 'idle' : 'busy'}
       action={<Button variant="secondary" size="sm" className="shrink-0" onClick={onStop}>{C.stop}</Button>}
       detail={waiting ? (view.holderName ? C.waitingDetail(other) : C.queuedDetail) : undefined}>
       {/* WHY two rows inside the one strip: title first, then the standard bar with the sizes in line (the owner's Q-2 / Q-3 pick, "two lines") */}
-      <span className="flex flex-col gap-1.5 w-full" data-copy-strip={waiting ? 'waiting' : 'copying'}>
+      <span className="flex flex-col gap-1.5 w-full" data-copy-strip={waiting ? 'waiting' : 'copying'} data-copy-phase={view.phase}>
         <span className="truncate">{waiting ? (view.holderName ? C.waiting(other) : C.queued) : C.copying}</span>
         <span className="flex items-center gap-3">
-          <ProgressBar percent={pct(view)} outlined className="flex-1 min-w-0" aria-label={C.copying} />
-          {view.bytesTotal > 0 && <span className="text-xs text-fg-muted tabular-nums shrink-0" data-copy-numbers>{sizes(view)}</span>}
+          <CopyBar view={view} />
+          {sized && <span className="text-xs text-fg-muted tabular-nums shrink-0" data-copy-numbers>{sizes(view)}</span>}
         </span>
       </span>
     </StatusStrip>

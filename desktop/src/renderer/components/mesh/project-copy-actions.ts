@@ -19,7 +19,7 @@ export async function startCopy(chat: string | undefined, facts: { name: string;
   if (chat && facts) rememberCopyMeta(chat, { name: facts.name, holderName: facts.holderName });
   let r: MeshFetchStartResult;
   try { r = await b.fetchProject({ chatId: chat ?? '' }); } catch { return failed('error'); }
-  if (r.ok && chat) beginCopy(chat, r.job, facts?.needBytes ?? 0);
+  if (r.ok && chat) beginCopy(chat, r.job, 0)  // WHY 0: no total is known until the other device has the project ready; the estimate is never shown as a total (U3);
   return r;
 }
 

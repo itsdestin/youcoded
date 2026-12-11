@@ -74,7 +74,7 @@ export const MESH: readonly ScreenEntry[] = [
   ...menuScenes('chat/talk-offer#off', { watch: 'live', more: { project: 'missing', copy: 'off' }, mark: 'chat/talk-offer', steps: [] }),
   ...menuScenes('chat/project-copy#confirm', { watch: 'live', more: { project: 'missing' }, mark: 'chat/project-copy', steps: [] }),
   ...menuScenes('chat/project-copy#confirm-nospace', { watch: 'live', more: { project: 'missing', copy: 'nospace' }, mark: 'chat/project-copy', steps: [] }),
-  ...['copying', 'waiting', 'done', 'done-late', 'stopped', 'nospace-failed', 'held', 'failed'].flatMap((x) => {
+  ...['copying', 'preparing', 'checking', 'placing', 'waiting', 'done', 'done-late', 'stopped', 'nospace-failed', 'held', 'failed'].flatMap((x) => {
     const tags = ['chat', 'view', 'mesh'];
     return [
       { name: `chat#copy-${x}`, tags, session: x === 'done-late' ? 'wb-2' : 'wb-1', params: { mesh: 'watch', watch: 'local', copy: x }, waitMs: 1000 },

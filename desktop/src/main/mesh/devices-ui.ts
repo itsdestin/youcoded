@@ -344,7 +344,13 @@ export class MeshDevicesUi {
     const chat = !chatId && version && /^[0-9a-f]{2,128}$/.test(version) ? this.#svc.chatOfVersion(version) : chatId;
     const r = await this.#svc.fetchProjectFacts(chat ?? '');
     // WHY the chat id rides in the facts (review M1): a popup opened from a watch strip knows only a version; the copy must be started, and its strip shown, under the CHAT
-    return r.ok ? { ok: true, facts: { ...r.facts, chat: chat ?? '' } } : r;
+    if (r.ok) return { ok: true, facts: { ...r.facts, chat: chat ?? '' } };
+    // WHY the name rides with "that device is off" (U5): the greyed button's hover hint names the device, and only the chat's own facts know which one runs it
+    if (r.failure.reason === 'holder-offline') {
+      const f = (await this.chatFacts())?.find((c) => c.chatId === chat);
+      return { ok: false, failure: { ...r.failure, holderName: f?.deviceName ?? null } };
+    }
+    return r;
   }
   /** The copies that are running or waiting, each as its latest event (a window opened later shows them). */
   async fetchProjectActive(): Promise<{ jobs: MeshFetchEvent[] }> { return { jobs: this.#svc.fetchActive() }; }

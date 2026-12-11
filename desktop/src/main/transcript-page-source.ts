@@ -74,6 +74,25 @@ export function snapshotResumeBoundary(cwd: string, claudeSessionId: string): { 
   } catch { return null; }
 }
 
+/**
+ * The resume boundary for a conversation wherever its file lives (the project-copy switch, U1). `snapshotResumeBoundary` only looks under the slug of the folder the chat is started in; a chat whose project was COPIED to this
+ * device is started in this device's own folder, but its transcript stays under the slug of the folder the chat was written in on the other device (Claude Code `--resume` finds the conversation by id in any project folder and keeps
+ * appending to that same file; docs/cc-dependencies.md "Talk-only start"). Looking only under the new folder's slug gave no boundary, so the chat view followed the new folder's empty slug: history missing, replies never shown.
+ * So: the folder's own slug first; otherwise the first project folder that holds `<id>.jsonl`. Async: the projects folder can be large.
+ */
+export async function findResumeBoundary(cwd: string, claudeSessionId: string): Promise<{ jsonlPath: string; offset: number } | null> {
+  const own = snapshotResumeBoundary(cwd, claudeSessionId);
+  if (own || !SAFE_ID_RE.test(claudeSessionId)) return own;
+  const projectsDir = path.join(os.homedir(), '.claude', 'projects');
+  const slugs = await fs.promises.readdir(projectsDir).catch(() => [] as string[]);
+  for (const slug of slugs) {
+    const jsonlPath = path.join(projectsDir, slug, `${claudeSessionId}.jsonl`);
+    const offset = await fs.promises.stat(jsonlPath).then((st) => st.size, () => 0);
+    if (offset > 0) return { jsonlPath, offset };
+  }
+  return null;
+}
+
 /** Which transcript file to tail once Claude Code's SessionStart hook has reported its own path.
  * WHY: a chat resumed in a different folder than the one it was written in (the project does not exist on this device, so the session falls back to
  * the home folder) is reported by Claude Code under the HOME folder's name, yet Claude Code keeps appending to the file it found at resume (the one we

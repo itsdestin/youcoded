@@ -32,6 +32,10 @@ export interface SwapDeps {
   stash(chat: string, draft: Draft, oldId: string): void;
   destroy(id: string): Promise<unknown>;
   resume(): Promise<boolean>;
+  /** Resolves true once the new chat has really started (Claude Code's own first-time questions, such as "Trust this folder?", are answered), false when it ended instead (the person declined). U2: the switch is complete only then. */
+  started(): Promise<boolean>;
+  /** Close the new tab that ended without starting (a local close). */
+  discardNew(): Promise<unknown>;
   reopenRestricted(chat: string): Promise<boolean>;
 }
 /** Close the restricted tab and open the real one; never leave the chat without a tab or lose what was typed. */
@@ -43,7 +47,12 @@ export async function swapTab(d: SwapDeps): Promise<SwapOutcome> {
   const closing = d.destroy(d.oldId);
   try {
     await closing;
-    if (await d.resume()) return 'switched';
+    if (await d.resume()) {
+      // WHY the switch counts only once the chat has started (U2): a copied project asks "Trust this folder?" the first time; Claude Code's own question is shown by the app's normal prompt and is never answered for the person.
+      // If it is declined the chat ends, so the new tab is closed and the restricted chat comes back, as for any failed switch.
+      if (await d.started()) return 'switched';
+      await d.discardNew();
+    }
   } catch (cause) {
     reportFailure({ what: 'open the chat in its project', cause, where: 'project-copy.swap', show: 'log-only' });
   }

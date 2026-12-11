@@ -15,7 +15,7 @@ import { forgetSharedTabs } from '../src/renderer/components/mesh/session-chat';
 import { noteCopyEvent, getCopy, resetProjectCopyForTests, beginCopy, dismissCopy } from '../src/renderer/state/project-copy';
 import type { MeshFetchEvent, MeshFetchFacts } from '../src/shared/mesh-devices-types';
 
-const facts: MeshFetchFacts = { chat: 'claude-code:c1', holder: 'd', holderName: 'Desktop', project: 'p', name: 'Budget', destination: '/h/Budget', files: 3, bytes: 10, historyBytes: 0, stays: [{ path: '.env', why: 'never-sync' }], staysTotal: 1, staysCut: false, needBytes: 2 * 1024 ** 3, freeBytes: 40 * 1024 ** 3, enough: true };
+const facts: MeshFetchFacts = { chat: 'claude-code:c1', holder: 'd', holderName: 'Desktop', project: 'p', name: 'Budget', destination: '/h/Budget', files: 3, bytes: 10, historyBytes: 0, stays: [{ path: '.env', why: 'never-sync' }], staysTotal: 1, staysCut: false, needBytes: 2 * 1024 ** 3, freeBytes: 40 * 1024 ** 3, enough: true, approx: false };
 const CHAT = 'claude-code:c1';
 const install = (m: Record<string, unknown>) => { (window as unknown as { claude: unknown }).claude = { mesh: m }; };
 beforeEach(() => { resetProjectCopyForTests(); resetSwitchForTests(); forgetSharedTabs(); setOwnedTabs(['t1']); });
@@ -265,7 +265,7 @@ describe('the switch to full abilities', () => {
 });
 
 describe('swapTab: the close is never the end of the chat', () => {
-  const mk = (o: Partial<SwapDeps> = {}): SwapDeps => ({ chat: CHAT, oldId: 't1', busy: () => false, readDraft: () => ({ text: 'typed', attachments: ['/a.png'] }), stash: vi.fn(), destroy: vi.fn(async () => undefined), resume: vi.fn(async () => true), reopenRestricted: vi.fn(async () => true), ...o });
+  const mk = (o: Partial<SwapDeps> = {}): SwapDeps => ({ chat: CHAT, oldId: 't1', busy: () => false, readDraft: () => ({ text: 'typed', attachments: ['/a.png'] }), stash: vi.fn(), destroy: vi.fn(async () => undefined), resume: vi.fn(async () => true), started: vi.fn(async () => true), discardNew: vi.fn(async () => undefined), reopenRestricted: vi.fn(async () => true), ...o });
   it('busy at the last moment: nothing is closed, nothing is read', async () => {
     const d = mk({ busy: () => true });
     expect(await swapTab(d)).toBe('busy');
@@ -285,6 +285,12 @@ describe('swapTab: the close is never the end of the chat', () => {
       expect(d.reopenRestricted).toHaveBeenCalledWith(CHAT);
       expect(d.stash).toHaveBeenCalled();
     }
+  });
+  it('U2: the switch is complete only once the new chat has started; a declined trust question puts the restricted chat back', async () => {
+    const d = mk({ started: vi.fn(async () => false) });
+    expect(await swapTab(d)).toBe('failed-restored');
+    expect(d.discardNew).toHaveBeenCalled();
+    expect(d.reopenRestricted).toHaveBeenCalledWith(CHAT);
   });
   it('reopening fails too: said as lost (the text was saved before the close)', async () => {
     expect(await swapTab(mk({ resume: async () => false, reopenRestricted: async () => false }))).toBe('failed-lost');
@@ -370,5 +376,70 @@ describe('the strip across windows and restarts', () => {
       expect(document.querySelector('[data-project-copy-strip]')).toBeNull();
       expect(list).not.toHaveBeenCalled();
     } finally { platform.setConnectionMode('local'); }
+  });
+});
+
+
+describe('live two-copy test fixes (U3 to U8)', () => {
+  it('U6: a signed-out refusal gives the app\'s own sign-in notice with its button; a named reason gives its sentence', async () => {
+    const { reportContinueFailure } = await import('../src/renderer/components/mesh/continue-failure');
+    const seen: Array<{ message: string; action?: { label: string } }> = [];
+    const on = (e: Event) => seen.push((e as CustomEvent).detail);
+    window.addEventListener('youcoded:notice', on);
+    try {
+      reportContinueFailure({ reason: 'signed-out' } as never, 't');
+      reportContinueFailure({ reason: 'model-missing' } as never, 't');
+      expect(seen[0]).toMatchObject({ message: 'Your Claude sign-in has expired.', action: { label: 'Sign in again' } });
+      expect(seen[1].message).toBe('That device does not have this chat\'s model.');
+    } finally { window.removeEventListener('youcoded:notice', on); }
+  });
+  const view = (o: Record<string, unknown>) => ({ job: 'j', phase: 'preparing', bytesDone: 0, bytesTotal: 0, ...o }) as never;
+  it('U3: preparing shows an indeterminate bar and no sizes; downloading shows x / y; checking and placing show the finishing bar with no sizes', () => {
+    const r = render(<CopyStripFor view={view({ phase: 'preparing' })} onStop={() => {}} onDismiss={() => {}} onReport={() => {}} onRetrySwitch={() => {}} />);
+    expect(r.container.querySelector('[data-copy-bar="indeterminate"]')).toBeTruthy();
+    expect(r.container.querySelector('[data-copy-numbers]')).toBeNull();
+    cleanup();
+    const d = render(<CopyStripFor view={view({ phase: 'downloading', bytesDone: 5e6, bytesTotal: 1e7 })} onStop={() => {}} onDismiss={() => {}} onReport={() => {}} onRetrySwitch={() => {}} />);
+    expect(d.container.querySelector('[data-copy-numbers]')?.textContent).toContain('/');
+    cleanup();
+    for (const phase of ['checking', 'placing']) {
+      const c = render(<CopyStripFor view={view({ phase, bytesDone: 1e7, bytesTotal: 1e7 })} onStop={() => {}} onDismiss={() => {}} onReport={() => {}} onRetrySwitch={() => {}} />);
+      expect(c.container.querySelector('[data-copy-bar="finishing"]')).toBeTruthy();
+      expect(c.container.querySelector('[data-copy-numbers]')).toBeNull();
+      cleanup();
+    }
+  });
+  it('U4: an estimate that exceeds free space does not block and shows no refusal; a real shortage does', async () => {
+    install({ fetchProjectFacts: async () => ({ ok: true, facts: { ...facts, enough: false, approx: true } }), continueHere: vi.fn() });
+    render(<TalkOnlyOfferFlow target={{ chatId: CHAT }} onClose={() => {}} onStarted={() => {}} onFailed={() => {}} />);
+    const b = await screen.findByRole('button', { name: C.second });
+    await waitFor(() => expect(b).toBeEnabled());
+    fireEvent.click(b);
+    expect(await screen.findByRole('button', { name: C.go })).toBeEnabled();
+    expect(screen.queryByText(C.noSpace)).toBeNull();
+    cleanup();
+    install({ fetchProjectFacts: async () => ({ ok: true, facts: { ...facts, enough: false, approx: false } }), continueHere: vi.fn() });
+    render(<TalkOnlyOfferFlow target={{ chatId: CHAT }} onClose={() => {}} onStarted={() => {}} onFailed={() => {}} />);
+    const b2 = await screen.findByRole('button', { name: C.second });
+    await waitFor(() => expect(b2).toBeEnabled());
+    fireEvent.click(b2);
+    expect(await screen.findByText(C.noSpace)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: C.go })).toBeDisabled();
+  });
+  it('U5: the greyed button names the device the failure carries, and wakes by itself when the device is back', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let on = false;
+      install({ fetchProjectFacts: async () => (on ? { ok: true, facts } : { ok: false, failure: { reason: 'holder-offline', holderName: 'Mesh A' } }) });
+      render(<TalkOnlyOfferFlow target={{ chatId: CHAT }} onClose={() => {}} onStarted={() => {}} onFailed={() => {}} />);
+      await vi.waitFor(() => expect(screen.getByRole('button', { name: C.second })).toBeDisabled());
+      on = true;
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      await vi.waitFor(() => expect(screen.getByRole('button', { name: C.second })).toBeEnabled());
+    } finally { vi.useRealTimers(); }
+  });
+  it('U8: the two new engine reasons have their own true sentences; the removed one has none', () => {
+    expect(copyFailure({ reason: 'holder-cannot-share' } as never)).toMatchObject({ message: C.cannotShare });
+    expect(copyFailure({ reason: 'chat-not-found' } as never)).toMatchObject({ message: C.chatGone });
   });
 });

@@ -35,7 +35,7 @@ export const TalkOnlyOffer = memoWhileClosed(function TalkOnlyOffer({ open, busy
 /** The second button. Enabled, or greyed with the reason as a hover hint (the whole reason lives in the hint, owner P-3). */
 function CopyOfferButton({ onPress, hint, disabled }: { onPress: () => void; hint?: string; disabled?: boolean }) {
   const btn = <Button variant="secondary" disabled={disabled} onClick={onPress}>{CW.second}</Button>;
-  return hint && disabled ? <Tooltip text={hint} placement="bottom">{btn}</Tooltip> : btn;
+  return hint && disabled ? <Tooltip text={hint} placement="top">{btn}</Tooltip> : btn;
 }
 
 /** The storage block: what the copy needs against what is free (the engine's numbers), with the app's own bar. */
@@ -56,7 +56,7 @@ function CopyConfirmCard({ facts, busy, error, onGo, onCancel, onRetry }: { fact
   const f = error ? copyFailure(error, facts.holderName) : null;
   return (
     <OneJobCard actions={(<>
-      <Button variant="primary" onClick={onGo} disabled={busy || !facts.enough}>{CW.go}</Button>
+      <Button variant="primary" onClick={onGo} disabled={busy || (!facts.enough && !facts.approx)}>{CW.go}</Button>
       <Button variant="secondary" onClick={onCancel} disabled={busy}>{CW.cancel}</Button>
     </>)}>
       <OneJobText>
@@ -66,7 +66,8 @@ function CopyConfirmCard({ facts, busy, error, onGo, onCancel, onRetry }: { fact
       </OneJobText>
       <Space need={facts.needBytes} free={facts.freeBytes} />
       {/* WHY Try again on every notice here: the app's red notice always carries an action, and trying again (asking the engine once more) is the true one for a refusal this early */}
-      {!facts.enough && <ErrorState message={CW.noSpace} onRetry={onRetry} />}
+      {/* WHY not when the sizes are an estimate (U4): the engine does not refuse on an estimate, so neither does the card; the real size decides while copying */}
+      {!facts.enough && !facts.approx && <ErrorState message={CW.noSpace} onRetry={onRetry} />}
       {f && (f.message ? <ErrorState message={f.message} onRetry={onRetry} /> : <ErrorState title={f.title} explainer={f.explainer} onRetry={onRetry} />)}
     </OneJobCard>
   );
@@ -79,7 +80,7 @@ type Facts = { kind: 'loading' } | { kind: 'ok'; facts: MeshFetchFacts } | { kin
 
 /** The reason the second button is greyed, as the hover hint. */
 function hintFor(f: MeshFetchFailure, hostName: string | null): string {
-  if (f.reason === 'holder-offline') return hostName ? CW.offHint(hostName) : CW.offHintUnnamed;
+  if (f.reason === 'holder-offline') { const n = f.holderName ?? hostName; return n ? CW.offHint(n) : CW.offHintUnnamed; }
   if (f.reason === 'destination-exists') return CW.alreadyThere;
   return CW.unavailableHint;
 }
@@ -108,6 +109,17 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
     void copyFacts(target).then((r) => { if (!live) return; setFacts(r.ok ? { kind: 'ok', facts: r.facts } : { kind: 'no', failure: r.failure }); if (r.ok && startAtConfirm) setStep('confirm'); });
     return () => { live = false; };
   }, [target, startAtConfirm]);
+
+  // The greyed button wakes by itself when the other device comes back (U5): while the popup is open on the first step and the answer was "no", ask again every few seconds (a chain of single waits, stopped when closed)
+  useEffect(() => {
+    if (!target || step !== 'offer' || facts.kind !== 'no' || facts.failure.reason !== 'holder-offline') return undefined;
+    let live = true; let timer: ReturnType<typeof setTimeout>;
+    const again = (): void => {
+      timer = setTimeout(() => { void copyFacts(target).then((r) => { if (!live) return; if (r.ok) setFacts({ kind: 'ok', facts: r.facts }); else setFacts({ kind: "no", failure: r.failure }); }); }, 4000);
+    };
+    again();
+    return () => { live = false; clearTimeout(timer); };
+  }, [target, step, facts]);
 
   const continueChat = useCallback(async (): Promise<MeshContinueResult> => {
     const b = window.claude?.mesh;

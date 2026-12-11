@@ -210,7 +210,7 @@ export type MeshMoveResult = { ok: true; chatId: string } | { ok: false; failure
 type MeshFetchReason =
   | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'held-files' | 'holder-cannot-share' | 'inside-another-project' | 'holder-no-space' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
   | 'cut' | 'verify-failed' | 'refused-unsafe' | 'cancelled' | 'unsafe-files' | 'secret-in-history' | 'no-project' | 'not-shared' | 'error';
-export interface MeshFetchFailure { reason: MeshFetchReason; paths?: string[]; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
+export interface MeshFetchFailure { reason: MeshFetchReason; /** the other device's name, when the reason is about it (added by the window-facing layer from the chat's own facts) */ holderName?: string | null; paths?: string[]; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
 export interface MeshFetchFacts {
   /** the chat these facts are about (the window may have named it only by a watched version) */
   chat: string;
@@ -222,6 +222,8 @@ export interface MeshFetchFacts {
   /** what stays behind: never-sync = a secrets file, generated = a generated or huge folder, over-cap = a file over the size limit. `staysTotal` counts all; `staysCut` = the search ended early */
   stays: Array<{ path: string; why: 'never-sync' | 'generated' | 'over-cap' }>; staysTotal: number; staysCut: boolean;
   needBytes: number; freeBytes: number; enough: boolean;
+  /** the sizes are an estimate (the project is not shared on the other device yet): too little room then only means "may not fit", and the copy is not refused on it */
+  approx: boolean;
 }
 export type MeshFetchFactsResult = { ok: true; facts: MeshFetchFacts } | { ok: false; failure: MeshFetchFailure };
 export type MeshFetchStartResult = { ok: true; job: string } | { ok: false; failure: MeshFetchFailure };

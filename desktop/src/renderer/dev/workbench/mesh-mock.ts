@@ -79,10 +79,14 @@ const ADDER: Record<string, string> = { phone: 'desktop', home: 'desktop', lapto
 const COPY_CHAT = 'claude-code:wb-copy';
 const copyParam = (): string | null => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('copy'));
 const COPY_FACTS: MeshFetchFacts = { chat: 'claude-code:wb-copy', holder: 'desktop', holderName: 'Desktop', project: 'p1', name: 'Budget planner', destination: '/home/workbench/Budget planner', files: 412, bytes: 1_181_116_006, historyBytes: 0,
-  stays: [{ path: '.env', why: 'never-sync' }, { path: 'node_modules', why: 'generated' }, { path: 'raw-video.mov', why: 'over-cap' }], staysTotal: 3, staysCut: false, needBytes: 2_576_980_378, freeBytes: 48_000_000_000, enough: true };
+  stays: [{ path: '.env', why: 'never-sync' }, { path: 'node_modules', why: 'generated' }, { path: 'raw-video.mov', why: 'over-cap' }], staysTotal: 3, staysCut: false, needBytes: 2_576_980_378, freeBytes: 48_000_000_000, enough: true, approx: false };
 const GB = 1024 ** 3;
 function copyEvent(state: string): MeshFetchEvent | null {
-  const progress = (phase: 'downloading' | 'waiting', done: number): MeshFetchEvent => ({ type: 'progress', job: 'wb-job', chat: COPY_CHAT, phase, bytesDone: done, bytesTotal: 2.4 * GB, holderName: 'Desktop' });
+  const progress = (phase: 'preparing' | 'downloading' | 'checking' | 'placing' | 'waiting', done: number, total = 2.4 * GB): MeshFetchEvent => ({ type: 'progress', job: 'wb-job', chat: COPY_CHAT, phase, bytesDone: done, bytesTotal: total, holderName: 'Desktop' });
+  // the engine's phases (U3): preparing has no total yet; checking and placing come after the last byte
+  if (state === 'preparing') return progress('preparing', 0, 0);
+  if (state === 'checking') return progress('checking', 2.4 * GB);
+  if (state === 'placing') return progress('placing', 2.4 * GB);
   if (state === 'copying') return progress('downloading', 1.1 * GB);
   if (state === 'waiting') return progress('waiting', 1.1 * GB);
   if (state === 'done' || state === 'done-late') return { type: 'done', job: 'wb-job', chat: COPY_CHAT, folder: '/home/workbench/Budget planner', syncing: true, held: [] };
@@ -159,7 +163,7 @@ export function createMeshMock(variant: string | null): MeshBridge {
     // `?watch=busy` never answers (the standard busy strip stays up); `?watch=failed` answers with a named reason (the standard error box).
     fetchProjectFacts: async () => {
       const c = copyParam();
-      if (c === 'off') return { ok: false, failure: { reason: 'holder-offline' } };
+      if (c === 'off') return { ok: false, failure: { reason: 'holder-offline', holderName: 'Desktop' } };
       if (c === 'nospace') return { ok: true, facts: { ...COPY_FACTS, needBytes: 3 * GB, freeBytes: GB, enough: false } };
       return { ok: true, facts: COPY_FACTS };
     },

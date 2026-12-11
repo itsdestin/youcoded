@@ -224,6 +224,10 @@ export const copyWords = {
   heldFiles: "This project has files that change how your assistant or editor works. They need your approval before they are copied, and that step is not available yet. Nothing was copied.",
   heldAfter: 'Some files that change how your assistant or editor works were not copied.',
   holderOff: (deviceName: string) => `${deviceName} turned off before the copy could start. Nothing was copied.`,
+  // DRAFT: the other device will not share this project's location (U8)
+  cannotShare: "The other device will not share this project's location, so it cannot be copied. Nothing was copied.",
+  // DRAFT: the chat is no longer in the list of chats (U8)
+  chatGone: 'This chat is no longer in your list of chats. Nothing was copied.',
   alreadyThere: 'A project with this name is already on this device. Nothing was copied and nothing was changed.',
   // the restricted chat was reopened as it was, with the unsent text
   switchFailed: "The project is here, but the chat could not switch to using its files. The chat is open as before.",

@@ -37,6 +37,7 @@ import { ScreenMark, useScreenOpen } from '../shoot-mode';
 import { prefersTouchInput } from '../utils/touch-input';
 import { Tooltip } from './ui';
 import { TalkOnlyOfferFlow, type OfferTarget } from './mesh/TalkOnlyOffer';
+import { reportContinueFailure } from './mesh/continue-failure';
 import { ProjectName } from './ProjectName';
 import { DeviceChip, DownloadLine, MeshPromptDialog, continueFailure, resumeRoute, meshOpenStep, type MeshPrompt } from './MeshChatBits';
 import { reportFailure } from '../utils/report-failure';
@@ -2163,7 +2164,7 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
       <MeshPromptDialog prompt={meshPrompt} onContinue={handleMeshContinue} onClose={() => setMeshPrompt(null)} />
       <TalkOnlyOfferFlow target={offer?.target ?? null} onClose={() => setOffer(null)}
         onStarted={() => { const id = offer?.rowId; if (wb && id) setLaunched((prev) => new Set(prev).add(id)); else onClose(); }}
-        onFailed={(f) => reportFailure({ what: 'continue this chat on this device', cause: f.reason, where: 'ResumeBrowser.talkOnlyOffer', show: 'toast' })} />
+        onFailed={(f) => reportContinueFailure(f, 'ResumeBrowser.talkOnlyOffer')} />
     </>
   );
 }

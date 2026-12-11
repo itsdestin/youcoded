@@ -10,6 +10,9 @@ export function copyFailure(f: MeshFetchFailure | undefined, holderName?: string
     // WHY its own sentence (owner: "must fail loudly and truthfully, not generically"): the engine names exactly this refusal, and nothing was copied
     case 'held-files': return { message: C.heldFiles };
     case 'holder-offline': return { message: C.holderOff(holderName ?? 'The other device') };
+    // DRAFT sentences for the two reasons the engine added (U8); each is true of exactly that reason
+    case 'holder-cannot-share': return { message: C.cannotShare };
+    case 'chat-not-found': return { message: C.chatGone };
     case 'destination-exists': return { message: C.alreadyThere };
     default:
       // WHY general: the engine reported no cause the app can name, so none is claimed. (the same words every Mesh failure uses: DevicesViews FailureNotice)
