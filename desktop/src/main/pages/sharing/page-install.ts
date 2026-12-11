@@ -70,7 +70,7 @@ async function freeSlug(pagesDir: string, id: string, allowSuffix: boolean): Pro
   return null;
 }
 
-export function pageIdFor(target: AddTarget, slug: string): string {
+function pageIdFor(target: AddTarget, slug: string): string {
   return target.home === 'personal' ? `personal:${slug}` : `project:${target.name}:${slug}`;
 }
 
@@ -129,7 +129,7 @@ export async function addPage(deps: InstallDeps, input: {
     if (await exists(finalDir)) throw new AddError('ALREADY_ADDED', 'This page is already in your library.');
     await fs.rename(tmpDir, finalDir);
   } catch (e) {
-    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => {}); // benign: cleanup of our own temp folder; the add already failed and says so
     if (e instanceof AddError) throw e;
     throw new AddError('WRITE_FAILED', 'The page could not be added.');
   }
@@ -138,7 +138,7 @@ export async function addPage(deps: InstallDeps, input: {
   // The pristine received package, per computer: needed later to tell "your copy changed" and to merge.
   // Best effort: a missing base only degrades a later merge to the two-way assistant path.
   const baseDir = baseDirFor(deps.userDataDir(), pageId);
-  await fs.mkdir(baseDir, { recursive: true }).then(() => fs.writeFile(path.join(baseDir, 'package.page'), staged.bytes)).catch(() => {});
+  await fs.mkdir(baseDir, { recursive: true }).then(() => fs.writeFile(path.join(baseDir, 'package.page'), staged.bytes)).catch(() => {}); // benign: the base copy is best effort; a missing one only makes a later merge compare two ways
 
   const automations = await createDrafts(deps, staged, pageId, pkg.name, input.tickedAutomations ?? []);
   deps.inspections.drop(input.inspectId);

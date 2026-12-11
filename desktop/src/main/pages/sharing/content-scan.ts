@@ -8,7 +8,7 @@
 // Findings never carry the matched text (it may BE the secret); they name the kind, file and line.
 import { findSecretShapes } from '../../secret-shapes';
 
-export type ScanTier = 'blocked' | 'asked';
+type ScanTier = 'blocked' | 'asked';
 export interface ScanFinding { tier: ScanTier; kind: string; file: string; line: number }
 export interface ScanContext { homeDir?: string; osUser?: string; githubLogin?: string }
 

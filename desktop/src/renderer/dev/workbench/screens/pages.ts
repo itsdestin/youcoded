@@ -81,13 +81,22 @@ const R2: readonly ScreenEntry[] = [
   ...(['summary', 'who', 'done-public', 'done-private'] as const).flatMap((st) => both(`${MONEY}/share#r2-publish-${st}`, 'r2-publish', st)),
   // B. Sharing in Page settings: one fold-out row, three states, closed and open
   ...(['none', 'link', 'public'] as const).flatMap((m) => ['', '-open'].flatMap((o) =>
-    both(`pages/library/settings#r2-settings-${m}${o}`, 'r2-settings', `${m}${o}`, { pagesSettings: 'page-money' }).map((e, i) => ({ ...e, tags: i ? [...SETTINGS_TAGS, 'narrow'] : SETTINGS_TAGS })))),
+    both(`pages/library/settings#r2-settings-${m}${o}`, 'r2-settings', `${m}${o}`, { pagesSettings: 'page-money' }).map((e, i) => ({
+      ...e, tags: i ? [...SETTINGS_TAGS, 'narrow'] : SETTINGS_TAGS,
+      // WHY: with nothing shared there is nothing to fold out, so the open and closed pictures are the same (shoot --check LOOK-ALIKE).
+      ...(m === 'none' && o ? { sameAs: { name: `pages/library/settings#r2-settings-none${i ? '-phone' : ''}`, why: 'with nothing shared the row has nothing to fold out' } } : {}),
+    })))),
   // The confirm step behind the Sharing page's red button (same in-place notice as Delete page).
   ...(['link-stop-ask', 'public-remove-ask'] as const).flatMap((st) =>
     both(`pages/library/settings#r2-settings-${st}`, 'r2-settings', st, { pagesSettings: 'page-money' }).map((e, i) => ({ ...e, tags: i ? [...SETTINGS_TAGS, 'narrow'] : SETTINGS_TAGS }))),
   // Round 6, the question "how do you end sharing": option A a row on the Sharing page, option B the named foot button.
   ...(['link-end-a', 'public-end-a', 'link-end-a-ask', 'link-end-b', 'public-end-b'] as const).flatMap((st) =>
-    both(`pages/library/settings#r2-settings-${st}`, 'r2-settings', st, { pagesSettings: 'page-money' }).map((e, i) => ({ ...e, tags: i ? [...SETTINGS_TAGS, 'narrow'] : SETTINGS_TAGS }))),
+    both(`pages/library/settings#r2-settings-${st}`, 'r2-settings', st, { pagesSettings: 'page-money' }).map((e, i) => ({
+      ...e, tags: i ? [...SETTINGS_TAGS, 'narrow'] : SETTINGS_TAGS,
+      // WHY: drawing B for a public page ends up identical to the open public row (shoot --check LOOK-ALIKE). These drawings are
+      // superseded anyway: Destin decided 2026-12-11 there is no in-app way to end sharing.
+      ...(st === 'public-end-b' ? { sameAs: { name: `pages/library/settings#r2-settings-public-open${i ? '-phone' : ''}`, why: 'the foot-button drawing matches the open public row' } } : {}),
+    }))),
   // C. Listing: C1 main column + rail, C2 one column, C3 a plugin with the page inside "What's inside"
   ...['c1', 'c2'].flatMap((v) => [...both(`pages/library/share#r2-listing-${v}`, `r2-listing-${v}`), ...both(`pages/library/share#r2-listing-${v}-open`, `r2-listing-${v}`, 'open')]),
   ...both('pages/library/share#r2-listing-c3', 'r2-listing-c3'),

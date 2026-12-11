@@ -11,9 +11,9 @@ import { GITHUB_AUTH_ERROR_CODE, type GithubClient } from '../../github-client';
 import { deriveMeta, parsePackage } from './package-format';
 
 export const REGISTRY_REPO = 'itsdestin/wecoded-marketplace';
-export const REGISTRY_BASE_BRANCH = 'master';
-export const POLL_TIMEOUT_MS = 2 * 60_000;
-export const POLL_INTERVAL_MS = 5_000;
+const REGISTRY_BASE_BRANCH = 'master';
+const POLL_TIMEOUT_MS = 2 * 60_000;
+const POLL_INTERVAL_MS = 5_000;
 
 export type RegistryErrorCode = 'NO_GITHUB' | 'PUBLISH_FAILED';
 export class RegistryError extends Error {
@@ -54,7 +54,7 @@ export async function checkPr(deps: RegistryDeps, prNumber: number): Promise<PrS
   if (pr.status !== 200) return { state: 'open' };
   if (pr.json?.merged === true) return { state: 'merged' };
   if (pr.json?.state === 'closed') {
-    const c = await deps.client.api('GET', `/repos/${REGISTRY_REPO}/issues/${prNumber}/comments`).catch(() => null);
+    const c = await deps.client.api('GET', `/repos/${REGISTRY_REPO}/issues/${prNumber}/comments`).catch(() => null); // benign: without CI's comment the rejection still shows the plain default sentence
     const last = Array.isArray(c?.json) && c!.json.length ? c!.json[c!.json.length - 1] : null;
     return { state: 'rejected', reason: typeof last?.body === 'string' && last.body.trim() ? last.body.trim().slice(0, 500) : 'The marketplace did not accept it.' };
   }
@@ -82,7 +82,7 @@ export async function listingIsLive(deps: RegistryDeps, id: string, contentId: s
     const r = await deps.fetchRaw(`https://raw.githubusercontent.com/${REGISTRY_REPO}/${REGISTRY_BASE_BRANCH}/pages/${id}/meta.json`);
     if (r.status !== 200) return false;
     return JSON.parse(r.text)?.contentId === contentId;
-  } catch { return false; }
+  } catch { return false; } // benign: an unreadable listing just means "not live yet", never success
 }
 
 export type PublicPublishResult =

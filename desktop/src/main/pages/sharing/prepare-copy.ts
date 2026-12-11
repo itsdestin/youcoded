@@ -219,7 +219,7 @@ export async function revalidateStaging(opts: {
   }
   const findings: ScanFinding[] = [];
   for (const f of found.filter((x) => allowed.has(x))) {
-    try { findings.push(...scanText(await fs.readFile(path.join(opts.stagingDir, f), 'utf8'), f, opts.sharer)); } catch { /* unreadable: caught above if it is a link */ }
+    try { findings.push(...scanText(await fs.readFile(path.join(opts.stagingDir, f), 'utf8'), f, opts.sharer)); } catch { /* unreadable: caught above if it is a link */ } // benign: an unreadable file is already reported above when it is a link
   }
   const blocked = findings.filter((f) => f.tier === 'blocked');
   if (blocked.length) problems.push('a key or token was found');

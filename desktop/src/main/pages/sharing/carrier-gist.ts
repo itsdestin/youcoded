@@ -12,7 +12,7 @@
 import { GITHUB_AUTH_ERROR_CODE, type GithubClient } from '../../github-client';
 
 export const CHUNK_BYTES = 8 * 1024 * 1024;
-export const GIST_FILE_RE = /^package\.(\d{3})$/;
+const GIST_FILE_RE = /^package\.(\d{3})$/;
 const RAW_HOST = 'gist.githubusercontent.com';
 
 export type GistErrorCode =
@@ -99,7 +99,7 @@ export async function publishGist(deps: GistDeps, input: {
     }
   } catch (e) {
     // WHY delete: a gist with only some chunks must not exist; nobody has the link yet.
-    await deps.client.api('DELETE', `/gists/${gistId}`).catch(() => {});
+    await deps.client.api('DELETE', `/gists/${gistId}`).catch(() => {}); // benign: rollback of a half-made gist; the real failure is rethrown right after
     throw e;
   }
   return { gistId, url: `https://gist.github.com/${owner}/${gistId}`, owner, updated: true };

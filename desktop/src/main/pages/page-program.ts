@@ -37,7 +37,7 @@ function interpreterFor(file: string): { command: string; env: Record<string, st
 
 /** The program file's path and SHA-256, or null when it is missing, not a plain file, or a link (a link
  *  could be re-pointed outside the page's folder after the person said yes). Reads the whole file, once. */
-export async function hashProgramFile(dir: string, file: string): Promise<string | null> {
+async function hashProgramFile(dir: string, file: string): Promise<string | null> {
   try {
     const full = path.join(dir, file);
     const st = await fs.lstat(full);
@@ -49,7 +49,7 @@ export async function hashProgramFile(dir: string, file: string): Promise<string
 /** The same hash for the page LISTING, which runs on every change anywhere under Pages/. Reads the file again
  *  only when its size or modified time moved. The run itself never uses this: it hashes fresh. */
 const listingHashes = new Map<string, { size: number; mtimeMs: number; hash: string | null }>();
-export async function hashProgramFileCached(dir: string, file: string): Promise<string | null> {
+async function hashProgramFileCached(dir: string, file: string): Promise<string | null> {
   const full = path.join(dir, file);
   try {
     const st = await fs.lstat(full);

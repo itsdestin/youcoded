@@ -9,8 +9,8 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { atomicWrite } from '../../atomic-write';
 
-export const SHARE_DIR = '.share';
-export const RECORD_FILE = 'record.json';
+const SHARE_DIR = '.share';
+const RECORD_FILE = 'record.json';
 
 export type RecordOrigin = 'local' | 'catalog' | 'link' | 'file' | 'builtin';
 export type RecordSource =
@@ -125,17 +125,17 @@ export type RecordStatus =
 export async function resolveRecord(pageDir: string, filesContentId: string, derive: { packageId: string }): Promise<{ record: ShareRecord | null; status: RecordStatus }> {
   const dir = path.join(pageDir, SHARE_DIR);
   let names: string[] = [];
-  try { names = await fs.readdir(dir); } catch { /* no .share folder */ }
+  try { names = await fs.readdir(dir); } catch { /* no .share folder */ } // benign: a page with no .share folder simply has no record or copies
   const copyFiles = names.filter((n) => COPY_RE.test(n));
   const candidates: Array<{ file: string; record: ShareRecord }> = [];
   const main = await readRecord(pageDir);
   if (main) candidates.push({ file: recordPath(pageDir), record: main });
   for (const n of copyFiles) {
-    try { const r = parseRecord(await fs.readFile(path.join(dir, n), 'utf8')); if (r) candidates.push({ file: path.join(dir, n), record: r }); } catch { /* unreadable copy: leave it */ }
+    try { const r = parseRecord(await fs.readFile(path.join(dir, n), 'utf8')); if (r) candidates.push({ file: path.join(dir, n), record: r }); } catch { /* unreadable copy: leave it */ } // benign: an unreadable conflict copy is skipped and left for the next look
   }
   if (candidates.length === 0) return { record: null, status: 'none' };
   const matches = (r: ShareRecord) => r.contentId === filesContentId || r.pending?.contentId === filesContentId;
-  const removeCopies = async (keep: string | null) => { for (const n of copyFiles) { const f = path.join(dir, n); if (f !== keep) await fs.rm(f, { force: true }).catch(() => {}); } };
+  const removeCopies = async (keep: string | null) => { for (const n of copyFiles) { const f = path.join(dir, n); if (f !== keep) await fs.rm(f, { force: true }).catch(() => {}); } }; // benign: a conflict copy that cannot be removed now is removed on the next read
   if (candidates.length === 1) {
     await removeCopies(null);
     return { record: candidates[0].record, status: matches(candidates[0].record) ? 'agree' : 'differ' };

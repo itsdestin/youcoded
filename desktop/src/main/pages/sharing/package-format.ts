@@ -19,7 +19,7 @@ export const LIMITS = {
   maxStarterDepth: 20,
 } as const;
 export const PROGRAM_EXTENSIONS = ['.mjs', '.js', '.cjs', '.py', '.sh'] as const;
-export const SUPPORTED_FORMAT_VERSION = 1;
+const SUPPORTED_FORMAT_VERSION = 1;
 const RESERVED_WORDS = ['youcoded', 'wecoded', 'official'];
 const ID_RE = /^[a-z0-9][a-z0-9-]{0,56}-[a-z0-9]{6}$/;
 
@@ -68,7 +68,7 @@ export function canonicalPageJson(obj: Record<string, unknown>): string {
 }
 
 const semver = (v: string) => String(v).split('.').map((n) => parseInt(n, 10) || 0);
-export function appAtLeast(appVersion: string, minApp: string): boolean {
+function appAtLeast(appVersion: string, minApp: string): boolean {
   const a = semver(appVersion), m = semver(minApp);
   for (let i = 0; i < 3; i++) if ((a[i] || 0) !== (m[i] || 0)) return (a[i] || 0) > (m[i] || 0);
   return true;
@@ -163,7 +163,7 @@ export function parsePackage(gz: Uint8Array, opts: { appVersion?: string } = {})
 }
 
 /** Lower-case, NFKC, letters and digits only: spaced-out and fullwidth lookalikes collapse. */
-export const foldName = (s: string) => String(s).normalize('NFKC').toLowerCase().replace(/[^a-z0-9]/g, '');
+const foldName = (s: string) => String(s).normalize('NFKC').toLowerCase().replace(/[^a-z0-9]/g, '');
 
 /** Reserved or lookalike id/name (design T8). A reason, or null. */
 export function reservedProblem(pkg: { id: string; name: string }): string | null {

@@ -11,7 +11,7 @@
 // exactly as given (no newline normalisation).
 import { createHash } from 'node:crypto';
 
-export const CONTENT_ID_PREFIX = 'yc-content-v1\0';
+const CONTENT_ID_PREFIX = 'yc-content-v1\0';
 const WINDOWS_RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 
 /** Why a package path is unsafe, or null. ASCII [A-Za-z0-9._-] and "/" only. */
