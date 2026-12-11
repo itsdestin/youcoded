@@ -45,6 +45,11 @@ export interface ShareRecord {
   /** An update swap in progress (design 3.9). */
   /** `displayVersion` is the number the finished record will carry, so recovery can finish a swap whose files all landed. */
   pending?: { contentId: string; checkpointAt: string; displayVersion?: number; /** the new package's file paths, so a rollback can remove the ones it had added */ files?: string[] };
+  /** WHY (review 1, finding 2): "Create your own" of a stranger's page is `origin: 'local'` (it is the person's page
+   *  to publish), but its CODE is still the stranger's until the person has gone through the first-open program
+   *  approval. true = every stranger protection stays on (acknowledgement, scrubbed environment); the approval
+   *  sets it to false. Lineage (`basedOn`) also keeps the program-set hash, so clearing this never re-asks. */
+  foreign?: boolean;
   /** page.md came with someone else's page: kept out of the assistant's instructions until the person allows it. */
   notes?: 'withheld' | 'allowed' | 'declined';
   share?: ShareState;
@@ -75,6 +80,38 @@ function parseRecord(text: string): ShareRecord | null {
   const r = j as Record<string, unknown>;
   if (r.v !== 1 || typeof r.packageId !== 'string' || typeof r.contentId !== 'string' || typeof r.origin !== 'string') return null;
   return r as unknown as ShareRecord;
+}
+
+/** What the program rules need to know about a page's code. */
+export interface PageTrust {
+  /** Stranger protections apply: the acknowledgement for a program line, and the scrubbed environment. */
+  foreign: boolean;
+  /** The program-SET hash is used (any page whose code has outside lineage), so a changed helper is noticed. */
+  setHash: boolean;
+}
+const OWN_TRUST: PageTrust = { foreign: false, setHash: false };
+const FOREIGN_TRUST: PageTrust = { foreign: true, setHash: true };
+
+/**
+ * Decide the trust of a page from its record.
+ * WHY a record that exists but cannot be read is FOREIGN (review 1, finding 13): the file syncs, so it can be
+ * half-written or corrupt, and "unreadable means own" would switch off the acknowledgement and the scrubbed
+ * environment for a stranger's page. Only "no .share folder at all" means the person's own page.
+ */
+export async function pageTrust(pageDir: string): Promise<PageTrust> {
+  let text: string;
+  try { text = await fs.readFile(recordPath(pageDir), 'utf8'); }
+  catch (e) {
+    if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') return FOREIGN_TRUST;
+    // No record file: own only when there is no .share folder either (a folder with no record is a sync in progress).
+    const hasFolder = await fs.stat(path.join(pageDir, SHARE_DIR)).then(() => true, () => false);
+    return hasFolder ? FOREIGN_TRUST : OWN_TRUST;
+  }
+  const r = parseRecord(text);
+  if (!r) return FOREIGN_TRUST;
+  if (r.origin !== 'local') return FOREIGN_TRUST;
+  const foreign = r.foreign === true;
+  return { foreign, setHash: foreign || r.foreign === false || !!r.basedOn };
 }
 
 export async function readRecord(pageDir: string): Promise<ShareRecord | null> {

@@ -147,7 +147,9 @@ describe('add: Create your own', () => {
     expect(r.slug).toBe(r.packageId);
     const rec = await readRecord(r.dir);
     expect(rec).toMatchObject({ origin: 'local', source: null, basedOn: { id: 'money-3f9a2c', version: 3 } });
-    expect(rec!.notes).toBeUndefined();
+    // Review 1 #2/#12: still a stranger's code and notes until the first program approval.
+    expect(rec!.foreign).toBe(true);
+    expect(rec!.notes).toBe('withheld');
     expect(rec!.displayVersion).toBeUndefined();
   });
 

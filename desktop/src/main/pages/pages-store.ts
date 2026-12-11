@@ -22,7 +22,7 @@ import { mutateFileUnderLock } from '../artifacts/cas-write';
 import { fingerprint, parseConnections, withApprovedAddress } from './page-connections';
 import { approvalKey, savedKeyId, type ConnectionsSnapshot, type PageConnectionsStore, hashHtml } from './connections-store';
 import { programApprovalHash } from './page-program';
-import { readRecord } from './sharing/share-record';
+import { readRecord, writeRecord, pageTrust, type PageTrust } from './sharing/share-record';
 import { parsePageCustomIcon } from '../../shared/page-custom-icon';
 import type {
   PageConnection, PageConnectionStatus, PageDocument, PageHome, PageIcon,
@@ -146,11 +146,13 @@ export class PagesStore {
         // 2026-10-16, program card: "If the file changes, the page asks again"). A missing file is not
         // approved either. Read once per program line per listing, and the file itself only when it moved.
         const isApproved = new Map<string, boolean>();
+        // WHY once per page, not per program line (review 1, finding 13): the record is a file read.
+        const trust = manifest.connections.some((m) => m.kind === 'program') ? await pageTrust(dir) : null;
         for (const m of manifest.connections) {
           let ok = approvals[m.id]?.fingerprint === fingerprint(m);
           if (ok && m.kind === 'program') {
             // WHY one hash function (task 10): the listing, approve and the run must all agree on what was allowed.
-            const hash = await programApprovalHash(dir, m.file, { origin: (await readRecord(dir))?.origin, programFiles: manifest.programFiles }, { cached: true });
+            const hash = await programApprovalHash(dir, m.file, { setHash: trust?.setHash ?? false, programFiles: manifest.programFiles }, { cached: true });
             ok = hash !== null && approvals[m.id]?.programHash === hash;
           }
           isApproved.set(m.id, ok);
@@ -294,13 +296,22 @@ export class PagesStore {
     if (!loc) return null;
     const manifest = await this.readManifest(loc.dir);
     if (!manifest) return null;
-    return programApprovalHash(loc.dir, file, { origin: (await readRecord(loc.dir))?.origin, programFiles: manifest.programFiles });
+    return programApprovalHash(loc.dir, file, { setHash: (await pageTrust(loc.dir)).setHash, programFiles: manifest.programFiles });
   }
 
-  /** Where the page came from ("local" for the person's own, or none recorded). Decides the program rules. */
-  async originOf(id: string): Promise<'local' | 'catalog' | 'link' | 'file' | 'builtin'> {
+  /** Whether this page's code is a stranger's (acknowledgement + scrubbed environment) and which hash it uses. */
+  async trustOf(id: string): Promise<PageTrust> {
     const loc = await this.locate(id);
-    return (loc && (await readRecord(loc.dir))?.origin) || 'local';
+    return loc ? pageTrust(loc.dir) : { foreign: false, setHash: false };
+  }
+
+  /** The person has been through the first program approval of a "Create your own" copy: its code is theirs now.
+   *  Only the flag changes; `basedOn` keeps the set hash, so no approval is invalidated. */
+  async clearForeign(id: string): Promise<void> {
+    const loc = await this.locate(id);
+    if (!loc) return;
+    const rec = await readRecord(loc.dir);
+    if (rec && rec.origin === 'local' && rec.foreign === true) await writeRecord(loc.dir, { ...rec, foreign: false });
   }
 
   // ── One page ─────────────────────────────────────────────────────────────

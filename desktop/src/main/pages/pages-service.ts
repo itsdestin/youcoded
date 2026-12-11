@@ -392,7 +392,7 @@ class PagesService {
       // Rule 2: a phone or remote browser never allows a program, for any page, own or shared.
       if (opts.remote) return { ok: false, reason: 'PROGRAMS_COMPUTER_ONLY', message: 'A program can only be allowed on the computer running YouCoded. Open this page there.' };
       // Rule 1: a page that came from someone else needs the acknowledgement for each of its program lines.
-      if ((await this.store.originOf(id)) !== 'local') {
+      if ((await this.store.trustOf(id)).foreign) {
         const acked = new Set(opts.acknowledgedPrograms ?? []);
         if (!waitingPrograms.every((c) => acked.has(c.id))) return { ok: false, reason: 'ACK_REQUIRED', message: 'Tick the box to say you trust where this page came from before allowing its program.' };
       }
@@ -484,6 +484,9 @@ class PagesService {
       await store.recordApprovals(pageKey, fresh);
     }
     catch (e) { return { ok: false, message: messageOf(e) }; }
+    // WHY here: a "Create your own" copy of someone else's page stays foreign (acknowledgement, scrubbed environment)
+    // until this first program approval has been recorded; after it the code is the person's own (review 1, finding 2).
+    if (waitingPrograms.length > 0) await this.store.clearForeign(id).catch(() => {}); // benign: a failed clear only keeps the stricter rules on
     // A new approval (maybe a new address or key) is a new yes: sockets opened
     // on the old one close and are asked for again under the new rules.
     this.closeLiveFor(id);
@@ -662,7 +665,7 @@ class PagesService {
     if (hash === null) return { ok: false, reason: 'The program file is missing, so it was not run.' };
     if (record.programHash !== hash) return { ok: false, reason: 'The program file has changed since it was allowed, so this page has to ask again before it can run it.' };
     // An imported page's program gets a trimmed environment (design 3.5); the person's own pages keep today's.
-    return this.programs.run(id, owner, target.dir, file, input, { scrubEnv: (await this.store.originOf(id)) !== 'local' });
+    return this.programs.run(id, owner, target.dir, file, input, { scrubEnv: (await this.store.trustOf(id)).foreign });
   }
 
   /** The page was closed or switched: stop what that window started for it. */

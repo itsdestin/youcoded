@@ -106,7 +106,9 @@ export async function addPage(deps: InstallDeps, input: {
   const source: RecordSource | null = src.kind === 'gist' ? { kind: 'gist', id: src.id, owner: src.owner } : src.kind === 'catalog' ? { kind: 'catalog', id: src.id } : src.kind === 'plugin' ? { kind: 'plugin', pluginId: src.pluginId, part: src.part } : { kind: 'file' };
   const hasNotes = validated.files.some((f) => f.path === 'page.md');
   const record: ShareRecord = input.mode === 'own'
-    ? { v: 1, packageId, origin: 'local', source: null, contentId: validated.contentId, basedOn: { id: pkg.id, version: pkg.version, contentId: validated.contentId }, installedAt: (deps.now ?? (() => new Date()))().toISOString() }
+    // WHY foreign:true and notes withheld (review 1, findings 2 and 12): the copy is the person's to publish, but its
+    // code and page.md are still a stranger's until the first program approval, so every safety rule stays on.
+    ? { v: 1, packageId, origin: 'local', source: null, contentId: validated.contentId, basedOn: { id: pkg.id, version: pkg.version, contentId: validated.contentId }, installedAt: (deps.now ?? (() => new Date()))().toISOString(), foreign: true, ...(hasNotes ? { notes: 'withheld' as const } : {}) }
     : { v: 1, packageId, origin: kindOrigin[src.kind], source, contentId: validated.contentId, displayVersion: pkg.version, installedAt: (deps.now ?? (() => new Date()))().toISOString(), ...(hasNotes ? { notes: 'withheld' as const } : {}) };
 
   const finalDir = path.join(pagesDir, slug);

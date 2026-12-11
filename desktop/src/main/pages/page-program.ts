@@ -70,17 +70,17 @@ async function hashProgramFileCached(dir: string, file: string): Promise<string 
  * someone else the program usually imports helper files, and a changed helper would have gone unnoticed. Now all
  * three call this, so they can never disagree.
  *
- * - a page of the person's own (no share record, or origin "local"): the entry file's hash, exactly as before,
- *   so nobody is asked again after this update;
- * - a page that came from elsewhere: a hash over the whole program set (the entry file plus every file in
+ * - a page of the person's own (no share record, or origin "local" with no outside lineage): the entry file's hash,
+ *   exactly as before, so nobody is asked again after this update;
+ * - a page that came from elsewhere, or a "Create your own" copy of one (`setHash`, from pageTrust): a hash over the whole program set (the entry file plus every file in
  *   page.json's `programFiles`, sorted, with their paths). Any member changing changes the hash.
  * `cached` is for the listing only (it reads a file again only when its size or time moved); the run is fresh.
  */
 export async function programApprovalHash(
-  dir: string, entry: string, page: { origin?: string; programFiles?: readonly string[] }, opts: { cached?: boolean } = {},
+  dir: string, entry: string, page: { setHash: boolean; programFiles?: readonly string[] }, opts: { cached?: boolean } = {},
 ): Promise<string | null> {
   const hashOne = opts.cached ? hashProgramFileCached : hashProgramFile;
-  if (!page.origin || page.origin === 'local') return hashOne(dir, entry);
+  if (!page.setHash) return hashOne(dir, entry);
   const members = [...new Set([entry, ...(page.programFiles ?? [])])].sort();
   const h = createHash('sha256');
   h.update('yc-program-set-v1\0');

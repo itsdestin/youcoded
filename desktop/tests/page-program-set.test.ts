@@ -13,7 +13,7 @@ import { getSecretStorage } from '../src/main/providers/secret-storage';
 import { PageConnectionsStore, CONNECTIONS_FILE } from '../src/main/pages/connections-store';
 import { initPagesService } from '../src/main/pages/pages-service';
 import { programApprovalHash, scrubbedEnv } from '../src/main/pages/page-program';
-import { writeRecord, type RecordOrigin } from '../src/main/pages/sharing/share-record';
+import { writeRecord, readRecord, type RecordOrigin } from '../src/main/pages/sharing/share-record';
 
 let root: string; let personal: string; let userData: string;
 let service: ReturnType<typeof initPagesService>;
@@ -22,7 +22,7 @@ const OWNER = 'window:1';
 const dirOf = () => path.join(personal, 'Pages', 'board');
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 
-async function writePage(origin: RecordOrigin | null, opts: { programFiles?: string[] } = {}) {
+async function writePage(origin: RecordOrigin | null | 'own-copy', opts: { programFiles?: string[] } = {}) {
   const dir = dirOf();
   await fs.mkdir(dir, { recursive: true });
   await fs.writeFile(path.join(dir, 'page.json'), JSON.stringify({
@@ -32,7 +32,9 @@ async function writePage(origin: RecordOrigin | null, opts: { programFiles?: str
   await fs.writeFile(path.join(dir, 'page.html'), '<p>hi</p>');
   await fs.writeFile(path.join(dir, 'run.mjs'), 'process.stdout.write("ran")');
   await fs.writeFile(path.join(dir, 'helper.mjs'), 'export const a = 1;');
-  if (origin) await writeRecord(dir, { v: 1, packageId: 'board-abc123', origin, source: null, contentId: 'sha256:x' });
+  // 'own-copy' = what "Create your own" writes for a stranger's page (review 1 #2): origin local, lineage, foreign flag.
+  if (origin === 'own-copy') await writeRecord(dir, { v: 1, packageId: 'board-abc123', origin: 'local', source: null, contentId: 'sha256:x', basedOn: { id: 'theirs-aaaaaa', version: 1, contentId: 'sha256:x' }, foreign: true });
+  else if (origin) await writeRecord(dir, { v: 1, packageId: 'board-abc123', origin, source: null, contentId: 'sha256:x' });
 }
 const listed = async () => (await service.listAndWatch())[0].connections!.find((c) => c.kind === 'program')!;
 
@@ -106,23 +108,23 @@ describe('one hash for the listing, approve and run', () => {
   it('a page from elsewhere refuses a set with a missing or linked member', async () => {
     await writePage('file', { programFiles: ['run.mjs', 'helper.mjs'] });
     await fs.rm(path.join(dirOf(), 'helper.mjs'));
-    expect(await programApprovalHash(dirOf(), 'run.mjs', { origin: 'file', programFiles: ['run.mjs', 'helper.mjs'] })).toBeNull();
+    expect(await programApprovalHash(dirOf(), 'run.mjs', { setHash: true, programFiles: ['run.mjs', 'helper.mjs'] })).toBeNull();
     await fs.writeFile(path.join(root, 'outside.mjs'), 'x');
     await fs.symlink(path.join(root, 'outside.mjs'), path.join(dirOf(), 'helper.mjs'));
-    expect(await programApprovalHash(dirOf(), 'run.mjs', { origin: 'file', programFiles: ['run.mjs', 'helper.mjs'] })).toBeNull();
+    expect(await programApprovalHash(dirOf(), 'run.mjs', { setHash: true, programFiles: ['run.mjs', 'helper.mjs'] })).toBeNull();
   });
 
   it('the set hash does not depend on the order programFiles lists its members', async () => {
     await writePage('link');
-    const a = await programApprovalHash(dirOf(), 'run.mjs', { origin: 'link', programFiles: ['run.mjs', 'helper.mjs'] });
-    const b = await programApprovalHash(dirOf(), 'run.mjs', { origin: 'link', programFiles: ['helper.mjs', 'run.mjs'] });
+    const a = await programApprovalHash(dirOf(), 'run.mjs', { setHash: true, programFiles: ['run.mjs', 'helper.mjs'] });
+    const b = await programApprovalHash(dirOf(), 'run.mjs', { setHash: true, programFiles: ['helper.mjs', 'run.mjs'] });
     expect(a).toBe(b);
     expect(a).not.toBe(sha('process.stdout.write("ran")'));
   });
 
   it('cached (listing) and fresh (run) give the same answer', async () => {
     await writePage('link');
-    const set = { origin: 'link', programFiles: ['run.mjs', 'helper.mjs'] };
+    const set = { setHash: true, programFiles: ['run.mjs', 'helper.mjs'] };
     expect(await programApprovalHash(dirOf(), 'run.mjs', set, { cached: true })).toBe(await programApprovalHash(dirOf(), 'run.mjs', set));
   });
 });
@@ -149,5 +151,66 @@ describe('the environment a program starts with', () => {
 
   it('scrubbedEnv keeps only the short list', () => {
     expect(scrubbedEnv({ PATH: '/bin', HOME: '/h', AWS_SECRET: 'x', ANTHROPIC_API_KEY: 'y', LANG: 'C' } as NodeJS.ProcessEnv)).toEqual({ PATH: '/bin', HOME: '/h', LANG: 'C' });
+  });
+});
+
+// Review 1 finding 2: "Create your own" of a stranger's page must not switch the stranger protections off.
+describe('a "Create your own" copy of a stranger\'s page (review 1 #2)', () => {
+  it('needs the acknowledgement for its program line, like the page it came from', async () => {
+    await writePage('own-copy');
+    expect(await service.approve(ID, {}, { remote: false, acknowledgedPrograms: [] })).toMatchObject({ ok: false, reason: 'ACK_REQUIRED' });
+    expect((await service.approve(ID, {}, { remote: false, acknowledgedPrograms: ['work'] })).ok).toBe(true);
+  });
+  it('hashes the whole program set: a changed helper refuses the run', async () => {
+    await writePage('own-copy', { programFiles: ['run.mjs', 'helper.mjs'] });
+    await service.approve(ID, {}, { remote: false, acknowledgedPrograms: ['work'] });
+    expect(await service.runProgram(OWNER, ID, 'run.mjs', '')).toMatchObject({ ok: true });
+    await fs.writeFile(path.join(dirOf(), 'helper.mjs'), 'export const a = 2;');
+    expect(await service.runProgram(OWNER, ID, 'run.mjs', '')).toMatchObject({ ok: false });
+  });
+  it('runs with the scrubbed environment until approved, and the approval keeps the set hash but frees the page', async () => {
+    process.env.PLANTED_OWN = 'hunter2';
+    try {
+      await writePage('own-copy', { programFiles: ['run.mjs', 'helper.mjs'] });
+      await fs.writeFile(path.join(dirOf(), 'run.mjs'), 'process.stdout.write(String(process.env.PLANTED_OWN))');
+      // not yet approved: the run itself refuses, so approve first (which is the "first-open approval")
+      await service.approve(ID, {}, { remote: false, acknowledgedPrograms: ['work'] });
+      // after the first approval the copy is the person's own: full environment, and no acknowledgement for a new line
+      expect(await service.runProgram(OWNER, ID, 'run.mjs', '')).toMatchObject({ ok: true, output: 'hunter2' });
+      expect((await readRecord(dirOf()))?.foreign).toBe(false);
+      // ...but the program-set hash stayed, so a helper change is still noticed and the approval was not invalidated
+      expect(await listed()).toMatchObject({ approved: true });
+      await fs.writeFile(path.join(dirOf(), 'helper.mjs'), 'export const a = 2;');
+      expect(await listed()).toMatchObject({ approved: false });
+    } finally { delete process.env.PLANTED_OWN; }
+  });
+  it('the scrubbed environment applies while it is still foreign', async () => {
+    process.env.PLANTED_OWN = 'hunter2';
+    try {
+      await writePage('own-copy');
+      await fs.writeFile(path.join(dirOf(), 'run.mjs'), 'process.stdout.write(String(process.env.PLANTED_OWN))');
+      await service.approve(ID, {}, { remote: false, acknowledgedPrograms: ['work'] });
+      // put the flag back (as if the approval were a copy synced from another computer, not yet approved here)
+      const rec = (await readRecord(dirOf()))!;
+      await writeRecord(dirOf(), { ...rec, foreign: true });
+      expect(await service.runProgram(OWNER, ID, 'run.mjs', '')).toMatchObject({ ok: true, output: 'undefined' });
+    } finally { delete process.env.PLANTED_OWN; }
+  });
+});
+
+// Review 1 finding 13: an unreadable record is a stranger's, not "mine".
+describe('a record that exists but cannot be read (review 1 #13)', () => {
+  it('counts as foreign: acknowledgement required', async () => {
+    await writePage(null);
+    await fs.mkdir(path.join(dirOf(), '.share'), { recursive: true });
+    await fs.writeFile(path.join(dirOf(), '.share', 'record.json'), '{"v":1,"packageId":'); // half-synced
+    expect(await service.approve(ID, {}, { remote: false, acknowledgedPrograms: [] })).toMatchObject({ ok: false, reason: 'ACK_REQUIRED' });
+  });
+  it('a .share folder with no record file at all is foreign too; no .share folder is the person\'s own', async () => {
+    const { pageTrust } = await import('../src/main/pages/sharing/share-record');
+    await writePage(null);
+    expect((await pageTrust(dirOf())).foreign).toBe(false);
+    await fs.mkdir(path.join(dirOf(), '.share'), { recursive: true });
+    expect((await pageTrust(dirOf())).foreign).toBe(true);
   });
 });
