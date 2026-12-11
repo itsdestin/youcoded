@@ -21,7 +21,7 @@
 // was with the wrapping Tooltip: Tooltip cloned its child (no wrapper element),
 // so the entry carried exactly these attributes and nothing else.
 //
-// Guard: tests/timeline-entry-hint.test.tsx.
+// Guard: tests/chat-screen.test.tsx.
 import React, { useLayoutEffect, useRef } from 'react';
 import { Tooltip } from './ui';
 

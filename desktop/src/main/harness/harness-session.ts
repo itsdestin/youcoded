@@ -2120,7 +2120,7 @@ export class HarnessSession extends EventEmitter {
     // pruneToolOutputs always returns a NEW array, so array identity says
     // nothing — but it returns each individual message it did not touch as the
     // SAME object (its documented identity contract, pinned by
-    // tests/compaction.test.ts). Most compactions above the trigger prune
+    // tests/conversation-summary.test.ts). Most compactions above the trigger prune
     // NOTHING (short tool outputs, or all of them inside the protected window);
     // tagging those as a transformation would bump the revision and invalidate a
     // published checkpoint for a history that never moved. Only a changed

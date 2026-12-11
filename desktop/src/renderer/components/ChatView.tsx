@@ -1495,7 +1495,7 @@ function ChatView({ sessionId, visible, sessionActive, cwd, gamePane, provider, 
 // timeline inside the click, ahead of the switch's first frame. Chat state still
 // arrives through useChatState, which memo does not block. App must hand this
 // STABLE props — hooks/use-chatview-handlers.ts says what one inline arrow costs.
-// Guard: tests/chatview-skips-uninvolved-sessions.test.tsx.
+// Guard: tests/chat-screen.test.tsx.
 const MountedChatView = React.memo(ChatView);
 function DeferredChatView(props: Props) {
   const visited = useRef(false);

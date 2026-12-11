@@ -88,7 +88,7 @@ only prunes the older installs after a replacement has booted. It never discards
 an install that already existed before the call — a re-install of the running
 version reaches `verifyBoot` too, and a transient failure there must not delete a
 build that has been working.
-Guard: `desktop/tests/engine-manager.test.ts` → "launch auto-update".
+Guard: `desktop/tests/engine-lifecycle.test.ts` → "launch auto-update".
 
 ## Touchpoints
 
@@ -149,7 +149,7 @@ no usable preset file:
   (`CONFIG_APPLY_MAX_WAIT_MS`) and idle shutdown never fired. Every caller now reads or
   cancels its body, success too (rule: `.claude/rules/engine-local-models.md`). Guards:
   `engine-supervisor.test.ts` "abandoned bodies do not leak inFlight",
-  `engine-manager.test.ts` "a successful model load's answer is read to the end".
+  `engine-lifecycle.test.ts` "a successful model load's answer is read to the end".
 - **Keeping each chat's reading (2026-11-07, b10665, Qwen3.8-27B — a hybrid `qwen35`
   model — Z13 Vulkan; scripts and numbers in the local-model-hardening session).**
   - **`--no-cache-idle-slots` is on the command line.** The default (with the unified KV

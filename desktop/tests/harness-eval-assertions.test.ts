@@ -701,7 +701,7 @@ describe('against a real runCase transcript', () => {
           // (session.interrupt()), producing a 'user-interrupt' event and
           // NOTHING model-shaped: no assistant-text, no assistant-thinking, no
           // tool-use (mirrors hangingFirstCallModel in harness-fakes.ts, used
-          // the same way in harness-compaction.test.ts's C1).
+          // the same way in conversation-summary.test.ts's C1).
           return { stream: new ReadableStream<any>({ start() { /* intentionally idle */ } }) };
         }
         // The wrap-up turn's call: a REAL answer, so the run reaches the exact

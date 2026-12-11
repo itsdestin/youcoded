@@ -8,7 +8,7 @@
 // still gave up after one second.
 //
 // That is not a theoretical gap. On 2026-08-28, with the suite otherwise green,
-// `specialist-run.test.ts` failed on Windows CI with `expected 'running' to be
+// `native-host-helper-runs.test.ts` failed on Windows CI with `expected 'running' to be
 // 'completed'` inside a `vi.waitFor` — a background specialist streaming ~69,000
 // characters had simply not finished within the 1s default on a loaded runner.
 // It reads as a logic bug (the run "didn't complete"), which is the same

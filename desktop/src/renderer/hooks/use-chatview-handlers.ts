@@ -11,7 +11,7 @@
 //
 // Here rather than in App.tsx because App.tsx is held at its line budget.
 // Guards: ast-grep `app-chatview-props-are-stable` (no inline function on
-// <ChatView> in App.tsx); tests/chatview-skips-uninvolved-sessions.test.tsx.
+// <ChatView> in App.tsx); tests/chat-screen.test.tsx.
 import { useMemo } from 'react';
 import { CHATGPT_MANAGE_USAGE_LINK, CHATGPT_UPGRADE_URL } from '../../shared/chatgpt-types';
 import { OPENROUTER_CREDITS_URL } from '../../shared/provider-types';
