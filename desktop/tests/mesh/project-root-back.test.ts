@@ -80,7 +80,7 @@ describe('a shared project folder that goes away and comes back', () => {
     // WHY alone and quiet (fifth live run, R7a): nothing but the folder itself changes, so no round is started by a peer or by a file event; only the service's own look can notice
     W = serviceWorld(['A'], { files: true });
     const homeA = tmp('homeA-'); const folderA = path.join(homeA, 'proj'); fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'one\n');
-    const A = await W.boot('A', { homeFolder: homeA, projectWatch: { ...WATCH, safetyMs: 3_600_000 } });
+    const A = await W.boot('A', { homeFolder: homeA, projectWatch: WATCH });
     await A.svc.createSet(); await A.svc.shareFolder(folderA);
     await W.elapse(10_000, 5_000);
     reported.length = 0;
