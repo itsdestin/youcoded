@@ -14,7 +14,7 @@ import { remoteFs } from './box-fs.mjs';
 import { relayNet } from './box-net.mjs';
 
 const q = new URLSearchParams(self.location.search);
-const door = (path, id) => `ws://127.0.0.1:${q.get('bridge')}/${path}?token=${q.get('btoken')}${id ? '&id=' + encodeURIComponent(id) : ''}`;
+const door = (path, id, root) => `ws://127.0.0.1:${q.get('bridge')}/${path}?token=${q.get('btoken')}${id ? '&id=' + encodeURIComponent(id) : ''}${root ? '&root=' + encodeURIComponent(root) : ''}`;
 const home = q.get('home');
 const t0 = performance.now();
 const secs = () => Math.round((performance.now() - t0) / 100) / 10;
@@ -69,11 +69,21 @@ ctl.onmessage = (e) => {
   else if (m.op === 'pty') terminal(m.id);
   else if (m.op === 'tunnel') tunnel(m);
   else if (m.op === 'dial') dial(m);
+  else if (m.op === 'mount') share(m);
 };
 // The backend went away: nothing can reach the box any more, so it stops instead of running on unseen.
 ctl.onclose = () => { self.postMessage({ closed: true }); vm.exec('sync', [], { signal: AbortSignal.timeout(10000) }).catch(() => { /* benign: going down */ }).finally(() => self.close()); };
 
 /** One command, collected. HOME is the shared home unless the caller says otherwise. */
+/** One more real folder of the phone, shown in the box at its own path (a session's folder outside home). */
+async function share(m) {
+  try {
+    await vm.exec('sudo', ['mkdir', '-p', m.path], { signal: AbortSignal.timeout(15000) });
+    await vm.mount(m.path, await remoteFs(door('fs', '', m.path)));
+    tell({ id: m.id, code: 0 });
+  } catch (e) { tell({ id: m.id, code: 1, stderr: String(e && e.message || e) }); }
+}
+
 async function runOnce(m) {
   try {
     const r = await vm.exec(m.file, m.args || [], { cwd: m.cwd, env: { HOME: home, PATH, ...(m.env || {}) }, signal: AbortSignal.timeout(m.timeoutMs || 30000) });
@@ -105,7 +115,12 @@ async function tunnel(m) {
     const r = await vm.exec('sh', ['-c', 'printf %s "$CODE" > "$HOME/.yc-forward.js" && (nohup node "$HOME/.yc-forward.js" "$SOCK" "$PORT" >/dev/null 2>&1 &) ; i=0; while [ ! -S "$SOCK" ] && [ $i -lt 150 ]; do sleep 0.1; i=$((i+1)); done; [ -S "$SOCK" ]'],
       { env: { HOME: BOX_HOME, PATH, CODE: FORWARDER, SOCK: m.listen, PORT: String(m.port) }, signal: AbortSignal.timeout(45000) });
     if (r.exitCode !== 0) throw new Error('the forwarder did not start: ' + (r.stderr || ''));
-    line = await vm.connect(m.port);
+    // WHY tries: the forwarder opens its socket file a moment before its port. On a busy machine the first dial
+    // was refused, and every hook (so every permission prompt) was lost for the life of the box.
+    for (let i = 0; ; i++) {
+      try { line = await vm.connect(m.port); break; }
+      catch (e) { if (i >= 40) throw e; await new Promise((r) => setTimeout(r, 250)); }
+    }
     tell({ id: m.id, code: 0, stdout: '', stderr: '' });
   } catch (e) { tell({ id: m.id, err: String(e && e.message || e) }); return; }
   const writer = line.writable.getWriter();

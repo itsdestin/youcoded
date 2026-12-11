@@ -57,7 +57,7 @@ export function spawn(file: string, args: string[], o: { cols?: number; rows?: n
     let m: any; try { m = JSON.parse(raw.toString()); } catch { return; }
     if (m.t === 'spawned') { pid = m.pid; spawnedOk(pid); }
     else if (m.t === 'exit') end(typeof m.code === 'number' ? m.code : 1, m.signal || undefined);
-    else if (m.t === 'error') { for (const cb of data) cb(`\r\n${m.message}\r\n`); end(1); }
+    else if (m.t === 'error') { console.error(`[box] ${m.message}`); for (const cb of data) cb(`\r\n${m.message}\r\n`); end(1); }
   });
   // The box went away with the program still running (page closed or ended by iOS): report it as a failed exit, so
   // the session shows as ended rather than hanging.

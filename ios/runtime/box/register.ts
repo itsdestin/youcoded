@@ -114,16 +114,38 @@ class ThreadWorker extends EventEmitter {
         workerData: { port: bridge.port, token: bridge.token, id: sessionId, home: os.homedir() },
       });
       this.thread = thread;
-      thread.on('message', (m) => this.emit('message', m));
-      thread.on('error', (e) => this.emit('error', e));
+      thread.on('message', (m) => {
+        // WHY logged: build 21 on the phone ended every session at once and left no trace of why.
+        if (m && m.type === 'exit') log(m.exitCode ? 'WARN' : 'INFO', 'box', 'session program ended', { sessionId, exitCode: m.exitCode });
+        this.emit('message', m);
+      });
+      thread.on('error', (e) => { log('ERROR', 'box', 'session thread failed', { sessionId, error: String(e) }); this.emit('error', e); });
       thread.on('exit', (code) => { this.end(); this.emit('exit', code, null); this.emit('close', code, null); });
-      for (const m of this.held) thread.postMessage(m);
-      this.held = [];
+      this.bridge = bridge;
+      const held = this.held; this.held = [];
+      for (const m of held) this.post(m);
     }, (e) => {
       // The box could not start: reported the way a worker program that failed to start is.
       this.connected = false;
       this.emit('error', e instanceof Error ? e : new Error(String(e)));
     });
+  }
+
+  private bridge: BoxBridge | null = null;
+  private before: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Hand one message to the thread, in order. WHY "start" waits: a session's folder may be outside the home folder
+   * (a new chat with no folder lives in the app's private data), and the box only sees folders shared with it.
+   * Build 21 started Claude Code in a folder the box did not have, and the session ended at once.
+   */
+  private post(message: unknown): void {
+    const m = message as { type?: string; cwd?: string };
+    if (m && m.type === 'spawn' && m.cwd && this.bridge) {
+      const bridge = this.bridge; const cwd = m.cwd;
+      this.before = this.before.then(() => bridge.share(cwd)).catch((e) => log('ERROR', 'box', 'could not share the session folder', { folder: cwd, error: String((e as Error)?.message ?? e) }));
+    }
+    this.before = this.before.then(() => { this.thread?.postMessage(message); });
   }
 
   private end(): void {
@@ -135,7 +157,7 @@ class ThreadWorker extends EventEmitter {
   send(message: unknown, cb?: (error: Error | null) => void): boolean {
     if (!this.connected) throw new Error('the session\'s worker is gone');
     // Messages sent while the box is still starting wait for it (the session manager sends "spawn" at once).
-    if (this.thread) this.thread.postMessage(message); else this.held.push(message);
+    if (this.thread) this.post(message); else this.held.push(message);
     if (cb) setImmediate(() => cb(null));
     return true;
   }

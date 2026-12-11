@@ -92,6 +92,25 @@ export async function after() {
   check('exit code comes back', await sh.until(() => sh.msgs.some((m) => m.type === 'exit')), JSON.stringify(sh.msgs.find((m) => m.type === 'exit')));
   check('thread ends with the session', await sh.until(() => sh.exit !== null, 5000), `thread exit ${sh.exit}`);
 
+  // A session whose folder is NOT under home (on the phone: a chat with no folder lives in the app's private data,
+  // at a path with spaces). Build 21 ended such sessions at once; the folder must be shared first.
+  const outside = path.join(path.dirname(home), 'Application Support', 'No folder ' + process.pid);
+  fs.mkdirSync(outside, { recursive: true });
+  const un = session('desk-unshared');
+  un.w.postMessage({ type: 'spawn', command: 'bash', args: ['--norc'], cwd: outside, cols: 100, rows: 30 });
+  await un.until(() => un.msgs.some((m) => m.type === 'exit') || /\$ $/.test(plain(un.text)), 15000);
+  console.log('note: unshared folder -> ' + JSON.stringify(un.msgs.filter((m) => m.type !== 'data').slice(-2)) + ' ' + plain(un.text).trim().slice(0, 120));
+  un.w.postMessage({ type: 'kill' });
+  const shared = await bridge.share(outside).then(() => 'ok', (e) => e.message);
+  check('a folder outside home can be shared with the box', shared === 'ok', shared);
+  const os2 = session('desk-outside');
+  os2.w.postMessage({ type: 'spawn', command: 'bash', args: ['--norc'], cwd: outside, cols: 100, rows: 30 });
+  os2.w.postMessage({ type: 'input', data: 'pwd; echo made > from-box.txt; echo wrote-$?\r' });
+  check('a session starts in the shared outside folder', await os2.until(() => /wrote-0/.test(os2.text), 20000) && plain(os2.text).includes(outside), plain(os2.text).trim().slice(-120));
+  check('what it writes there lands on the real disk', fs.existsSync(path.join(outside, 'from-box.txt')));
+  os2.w.postMessage({ type: 'kill' });
+  fs.rmSync(outside, { recursive: true, force: true });
+
   const cc = session('desk-claude');
   cc.w.postMessage({ type: 'spawn', command: 'claude', args: [], cwd: home, cols: 100, rows: 30, sessionId: 'desk-claude', pipeName: '' });
   const drawn = await cc.until(() => /Claude Code|Choose the text style|Select login method|Welcome/i.test(plain(cc.text)), 90000);

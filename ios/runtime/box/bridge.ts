@@ -36,6 +36,8 @@ export interface BoxBridge {
   tunnel(boxSocket: string, name: string, boxPort: number): Promise<void>;
   /** Connect to a port a program in the box is listening on (its own 127.0.0.1). */
   dial(boxPort: number): Promise<Duplex>;
+  /** Make one more real folder appear in the box at its own path (a session's folder that is not under home). */
+  share(folder: string): Promise<void>;
   close(): void;
 }
 
@@ -53,6 +55,8 @@ export async function startBoxBridge(opts: { home: string; log?: (line: string) 
   const waiting = new Map<number, { ok: (r: ExecResult) => void; no: (e: Error) => void; timer: NodeJS.Timeout }>();
   let nextId = 1;
   const pairs = new Map<string, Pair>();
+  // WHY a list: the box may only read folders the backend chose to share. Home always; others by `share`.
+  const shared = new Map<string, Promise<void>>([[opts.home, Promise.resolve()]]);
   const dials = new Map<string, { ok: (s: Duplex) => void; timer: NodeJS.Timeout }>();
 
   const join = (id: string, side: 'host' | 'box', ws: WebSocket) => {
@@ -75,7 +79,11 @@ export async function startBoxBridge(opts: { home: string; log?: (line: string) 
     const u = new URL(req.url ?? '/', 'http://x');
     if (u.searchParams.get('token') !== token) { ws.close(); return; }
     const id = u.searchParams.get('id') ?? '';
-    if (u.pathname === '/fs') return serveFs(ws, opts.home);
+    if (u.pathname === '/fs') {
+      const root = u.searchParams.get('root') ?? opts.home;
+      if (!shared.has(root)) { ws.close(); return; }
+      return serveFs(ws, root);
+    }
     if (u.pathname === '/pty-host') return join(id, 'host', ws);
     if (u.pathname === '/pty-box') return join(id, 'box', ws);
     if (u.pathname === '/tunnel') {
@@ -116,6 +124,22 @@ export async function startBoxBridge(opts: { home: string; log?: (line: string) 
   return {
     port: (wss.address() as AddressInfo).port, token, ready,
     isUp: () => up,
+    share: (folder) => {
+      // Anything under home is already there.
+      if (folder === opts.home || folder.startsWith(opts.home + '/')) return Promise.resolve();
+      const had = shared.get(folder); if (had) return had;
+      const p = new Promise<void>((ok, no) => {
+        if (!ctl || ctl.readyState !== 1) return no(new Error('the box is not running'));
+        const id = nextId++;
+        const timer = setTimeout(() => { waiting.delete(id); no(new Error('the box did not answer in time')); }, 35_000);
+        waiting.set(id, { ok: (r) => (r.code === 0 ? ok() : no(new Error(r.stderr || 'the folder could not be shared with the box'))), no, timer });
+        ctl.send(JSON.stringify({ op: 'mount', id, path: folder }));
+      });
+      shared.set(folder, p);
+      // A failed share is not remembered, so the next session tries again.
+      p.catch(() => { if (shared.get(folder) === p) shared.delete(folder); });
+      return p;
+    },
     exec: (file, args, o = {}) => new Promise<ExecResult>((ok, no) => {
       if (!ctl || ctl.readyState !== 1) return no(new Error('the box is not running'));
       const id = nextId++; const timeoutMs = o.timeoutMs ?? 30_000;
