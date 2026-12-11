@@ -110,6 +110,10 @@ export async function listSessionFiles(sessionId: string, projectRoot: string, c
   if (!sidecar || 'corrupted' in sidecar) return { ok: true, artifacts: [] };
   const result = sidecar.artifacts.filter((a) =>
     a.versions.some((v) => v.sessionId === sessionId
+      // WHY also the id itself as a conversation's (Destin, 2026-12-11: "we should make the session files button
+      // work" on a chat that is not open): an inactive chat has no desktop session, so the page asks with the
+      // conversation's own id, which is what its versions were stamped with.
+      || v.conversationId === sessionId
       || (!!conversationId && v.conversationId === conversationId))
   );
   return { ok: true, artifacts: result };

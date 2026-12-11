@@ -1,3 +1,3 @@
 # Changing the line below and pushing it to session/89-iphone-app asks GitHub to build the iPhone app,
 # sign it and upload it to TestFlight (see .github/workflows/ios-testflight.yml). Nothing reads its value.
-request: 39 (2026-12-11, everything seen working over the cable: 10% size, search box fixes, Bad request fix; processor diagnostic)
+request: 40 (2026-12-11, inactive chats: no terminal switch, Session files loads the chat's files)

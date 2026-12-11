@@ -2709,6 +2709,13 @@ function AppInner() {
     setPastTab(next);
     setSessionId(tabId);
     setViewModes((vm) => new Map(vm).set(tabId, 'chat'));
+    // The chat's files, for the Session files button: read by the conversation's own id (there is no open session),
+    // shown under this tab. Nothing listed is not an error: the panel says so itself.
+    if (chat.projectPath) {
+      void Promise.resolve((window.claude as any).artifacts?.listSession?.(chat.sessionId, chat.projectPath))
+        .then((r: any) => { if (pastTabRef.current?.tabId === tabId && Array.isArray(r?.artifacts)) dispatchArtifact({ type: 'SESSION_ARTIFACTS_LOADED', sessionId: tabId, artifacts: r.artifacts }); })
+        .catch(() => { /* benign: the panel stays empty and says "Nothing here yet" */ });
+    }
     readPastPage(chat).then((page) => {
       if (pastTabRef.current?.tabId !== tabId) return;
       dispatch({ type: 'HISTORY_PAGE_LOADED', sessionId: tabId, events: page.events, cursor: page.cursor, hasMore: page.hasMore });

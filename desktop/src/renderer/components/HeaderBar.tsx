@@ -457,7 +457,9 @@ export default React.memo(function HeaderBar({
   // image: it is nothing BUT a terminal, and switching it to chat would show an
   // empty chat pane, so it has no toggle either.
   const activeSessionProvider = sessions.find(s => s.id === activeSessionId)?.provider;
-  const showToggle = activeSessionProvider !== 'native' && activeSessionProvider !== 'shell';
+  // WHY not on an inactive chat (Destin, 2026-12-11: "we need to hide the terminal icon in unresumed claude sessions,
+  // as it doesnt work until the session is resumed"): there is no terminal until the chat is continued.
+  const showToggle = activeSessionProvider !== 'native' && activeSessionProvider !== 'shell' && !isPastTabId(activeSessionId);
 
   // Measure whether the header has room for the toggle labels. The labels
   // are the first things to drop; below that threshold, flex still has
