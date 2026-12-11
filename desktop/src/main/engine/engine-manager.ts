@@ -9,7 +9,7 @@ import { EventEmitter } from 'events';
 import * as path from 'path';
 import * as fs from 'fs'; // Plan C: deleteModel needs fs.rmSync for model files
 import { NativeHome } from '../native-home';
-import { EngineAcquisition, InstalledEngine } from './engine-acquisition';
+import { EngineAcquisition, InstalledEngine, EngineInstallDeferred } from './engine-acquisition';
 import type { EngineDevice } from './engine-acquisition';
 import { EngineSupervisor, SLEEP_IDLE_SECONDS, requestModelId } from './engine-supervisor';
 import type { EngineSpawnConfig } from './engine-supervisor';
@@ -17,7 +17,7 @@ import { ENGINE_VERSION, pickAsset, defaultBackend } from './engine-pin';
 import type { EngineAsset } from './engine-pin';
 import {
   readEngineConfig, updateEngineConfig, updateEngineSpeed, removeModelSettings,
-  updateModelSettings, modelSettingsFor, updateModelFolders,
+  updateModelSettings, modelSettingsFor, updateModelFolders, DEFAULT_ENGINE_SPEED,
 } from './engine-config';
 import type { ModelSettingsPatch } from './engine-config';
 import {
@@ -356,6 +356,9 @@ export function routerErrorText(status: number, body: string): string {
 // leave a saved setting unapplied for the rest of the session.
 const CONFIG_APPLY_POLL_MS = 1_000;
 const CONFIG_APPLY_MAX_WAIT_MS = 10 * 60_000;
+
+/** Background attempts at one pin whose build would not start, before giving up on it. */
+const AUTO_BOOT_TRIES = 2;
 
 export class EngineManager extends EventEmitter {
   private acquisition: EngineAcquisition;
@@ -1389,7 +1392,7 @@ export class EngineManager extends EventEmitter {
    *  with an automatic CPU fallback when the Vulkan build won't BOOT (spec
    *  §3.1) — the fallback is decided by a real verify-boot, not GPU sniffing.
    *  Progress rides the 'install-progress' event. */
-  async install(): Promise<void> {
+  async install(opts: { auto?: boolean; beforeReveal?: () => boolean } = {}): Promise<void> {
     if (this.installing) throw new Error('An engine install is already running.');
     this.installing = true;
     const onProgress = (p: EngineInstallProgress) => this.emit('install-progress', p);
@@ -1404,13 +1407,17 @@ export class EngineManager extends EventEmitter {
       let bootedBackend: EngineBackend = backend;
       let installed: InstalledEngine;
       try {
-        installed = await this.installAndVerify(asset, onProgress);
+        installed = await this.installAndVerify(asset, onProgress, opts.beforeReveal);
       } catch (bootErr) {
         // Vulkan build won't start (no/old driver, headless box) → one CPU
         // retry. Only reached when we started on vulkan; the missing-asset
         // drop in selectInstallAsset already used cpu when there was no choice.
-        const cpuAsset = backend === 'vulkan' ? pickAsset(process.platform, process.arch, 'cpu') : null;
-        if (!cpuAsset) throw bootErr;
+        // WHY never on a background update: that user HAS a working graphics
+        // engine. Falling back would quietly make the much slower CPU build their
+        // saved choice; failing instead keeps the old engine (installAndVerify
+        // already restored it) and the next launch tries again.
+        const cpuAsset = backend === 'vulkan' && !opts.auto ? pickAsset(process.platform, process.arch, 'cpu') : null;
+        if (!cpuAsset || bootErr instanceof EngineInstallDeferred) throw bootErr;
         installed = await this.installAndVerify(cpuAsset, onProgress);
         bootedBackend = 'cpu';
       }
@@ -1427,7 +1434,7 @@ export class EngineManager extends EventEmitter {
       this.acquisition.pruneOthers(installed);
       this.emit('status-changed');
     } catch (e: any) {
-      onProgress({ kind: 'error', message: e?.message ?? String(e) });
+      if (!(e instanceof EngineInstallDeferred)) onProgress({ kind: 'error', message: e?.message ?? String(e) });
       this.emit('status-changed');
       throw e;
     } finally {
@@ -1446,6 +1453,7 @@ export class EngineManager extends EventEmitter {
    *  pointed it at the binary we just deleted. */
   private async installAndVerify(
     asset: EngineAsset, onProgress: (p: EngineInstallProgress) => void,
+    beforeReveal?: () => boolean,
   ): Promise<InstalledEngine> {
     // Only an install THIS call created may be discarded. acquisition.install()
     // is idempotent — handed a version+backend already on disk it returns it
@@ -1454,11 +1462,12 @@ export class EngineManager extends EventEmitter {
     // a driver hiccup) must not delete a build that has been working for weeks.
     const dir = this.acquisition.installDir(ENGINE_VERSION, asset.backend);
     const preexisting = fs.existsSync(path.join(dir, '.complete'));
-    const installed = await this.acquisition.install(asset, onProgress);
+    const installed = await this.acquisition.install(asset, onProgress, { beforeReveal });
     try {
       await this.verifyBoot(installed);
       return installed;
     } catch (bootErr) {
+      this.lastBootFailed = true;
       if (!preexisting) {
         if (this.supervisor) { try { await this.supervisor.stop(); } catch { /* already dead */ } }
         this.supervisor = null;
@@ -1484,6 +1493,8 @@ export class EngineManager extends EventEmitter {
    *  a build that will not boot here) leaves the working engine exactly as it was;
    *  the manual Update button in Settings is still there to retry. */
   async autoUpdateOnLaunch(): Promise<void> {
+    let releaseGate: () => void = () => {};
+    this.lastBootFailed = false; // a manual install's leftover must never count against this run
     try {
       const inst = this.currentInstall();
       if (!inst) return;                          // no engine yet — first install stays a user action
@@ -1494,7 +1505,29 @@ export class EngineManager extends EventEmitter {
       // be running yet, but a session restored fast enough could have started it,
       // and the next launch will pick the update up anyway.
       if (this.supervisor && this.supervisor.status() !== 'stopped') return;
-      await this.install();
+      // WHY a cap: a build that downloads fine but will not START here (a driver
+      // it dislikes) would otherwise be fetched again — hundreds of MB — at every
+      // launch, forever, with nothing to show for it. After AUTO_BOOT_TRIES such
+      // failures of THIS pin the background stops trying until the next pin; the
+      // Update button in Settings still installs it on request.
+      const failures = await this.readAutoFailures();
+      if (failures >= AUTO_BOOT_TRIES) return;
+      // The download runs while chats carry on with the old engine. Only the SWAP
+      // (rename, test boot, stop) is closed to them, behind swapGate, which
+      // rebuildSupervisor waits on. WHY decided at the last moment and not here:
+      // the download can take minutes, and a chat started meanwhile is running on
+      // the old binary — swapping under it would kill the reply. Then the swap is
+      // declined (EngineInstallDeferred), the downloaded archive is kept, and the
+      // next launch finishes the job.
+      await this.install({
+        auto: true,
+        beforeReveal: () => {
+          if (this.startsPending > 0) return false;
+          if (this.supervisor && this.supervisor.status() !== 'stopped') return false;
+          this.swapGate = new Promise<void>((resolve) => { releaseGate = resolve; });
+          return true;
+        },
+      });
       // Leave the engine exactly as this method found it: STOPPED. install()
       // deliberately leaves it running (someone who just pressed Install wants to
       // use it), but nobody asked for this one — and without the stop, the first
@@ -1508,14 +1541,39 @@ export class EngineManager extends EventEmitter {
       // ask for, so it must never surface an error they cannot act on. install()
       // has already emitted an install-progress 'error' for anyone watching the
       // Settings card, and installAndVerify has restored the previous engine.
+      // Only a failed START counts toward the cap: offline or a postponed swap
+      // must never stop a later launch from trying.
+      if (this.lastBootFailed) await this.writeAutoFailures(await this.readAutoFailures() + 1);
+    } finally {
+      this.swapGate = null;
+      releaseGate();
     }
+  }
+
+  private autoFailuresFile(): string {
+    return path.join(this.userDataDir, 'engine', 'auto-update-failures.json');
+  }
+
+  /** Failed background starts of the CURRENT pin (another pin's count reads 0). */
+  private async readAutoFailures(): Promise<number> {
+    try {
+      const j = JSON.parse(await fs.promises.readFile(this.autoFailuresFile(), 'utf8'));
+      return j?.version === ENGINE_VERSION && typeof j.count === 'number' ? j.count : 0;
+    } catch { return 0; }
+  }
+
+  private async writeAutoFailures(count: number): Promise<void> {
+    try {
+      await fs.promises.mkdir(path.dirname(this.autoFailuresFile()), { recursive: true });
+      await fs.promises.writeFile(this.autoFailuresFile(), JSON.stringify({ version: ENGINE_VERSION, count }));
+    } catch { /* benign: losing the count only means one more background try */ }
   }
 
   /** Boot the engine once and wait for /health — proves the build runs on this
    *  machine. The engine is LEFT RUNNING (the user installed it to use it;
    *  idle shutdown reaps it if not). */
   private async verifyBoot(installed: InstalledEngine): Promise<void> {
-    await this.rebuildSupervisor(installed);
+    await this.rebuildSupervisor(installed, true);
     await this.supervisor!.ensureRunning();
   }
 
@@ -1546,7 +1604,8 @@ export class EngineManager extends EventEmitter {
       contextSize: cfg.contextSize,
       speed: {
         speculative: speed?.speculative !== false,
-        compressCache: speed?.compressCache !== false,
+        // WHY not `!== false`: compression is OFF by default since b13146, so an untouched config must stay off.
+        compressCache: typeof speed?.compressCache === 'boolean' ? speed.compressCache : DEFAULT_ENGINE_SPEED.compressCache,
       },
       models: models && typeof models === 'object' ? models : null,
       mtpModelIds: [...this.mtpModelIds],
@@ -1565,6 +1624,12 @@ export class EngineManager extends EventEmitter {
    *  makes that model refuse to load. Best-effort: an unreadable header just
    *  means no MTP for that model. */
   private mtpModelIds = new Set<string>();
+  /** Set while a background engine update swaps the binary (autoUpdateOnLaunch). */
+  private swapGate: Promise<void> | null = null;
+  /** Engine starts in progress (rebuildSupervisor), see there. */
+  private startsPending = 0;
+  /** Set by installAndVerify when a new build downloaded but would not start. */
+  private lastBootFailed = false;
   private mtpHeaderCache: GgufHeaderCache | null = null;
   /** A model MTP stops from loading is loaded once more without it, and that is remembered (mtp-fallback.ts). */
   private mtpFallback = new MtpFallback({
@@ -1584,12 +1649,14 @@ export class EngineManager extends EventEmitter {
         const key = `local:${filePath}`;
         let header = headerCache.get(key, stamp);
         if (!header) { header = await readLocalGgufHeader(filePath); headerCache.set(key, stamp, header); }
-        // Dense only. WHY: measured 2026-11-08 on Strix Halo — Qwen3.8-27B (dense)
-        // wrote replies 6.5 → 11-12 t/s with MTP; Qwen3.6-35B-A3B (mixture of
-        // experts, ~3B used per token) only 47 → 50-52 t/s while its reading got
-        // 5-15% slower. An MoE is already fast per token, so guessing ahead has
-        // little to save.
-        if ((header.nextnPredictLayers ?? 0) > 0 && !(header.expertCount ?? 0)) next.add(id);
+        // Every model whose file has the heads, mixture-of-experts included (since
+        // b13146, Destin 2026-12-10). WHY: MoE models used to be skipped on one
+        // measurement (2026-11-08, Qwen3.6-35B-A3B: replies 47 → 50-52 t/s, reading
+        // 5-15% slower). The Strix Halo lab (local-ai-lab, r5-spec-big.md, Dec 2026)
+        // then measured Qwen4-35B-A3B — today's mainstream MoE — at 47-56 t/s with
+        // MTP against roughly 28-33 without, at a 24k-token chat (its own build, n=3
+        // drafts). A model MTP stops loading still falls back without it (mtp-fallback.ts).
+        if ((header.nextnPredictLayers ?? 0) > 0) next.add(id);
       } catch { /* unreadable or split-named file: no MTP for it */ } // benign: a slow or missing drive only means the list is not refreshed; the saved list is used
     };
     for (const { id } of scanGgufCache(cacheDir)) await consider(id, path.join(installedDirFor(cacheDir, id), `${id}.gguf`));
@@ -1609,7 +1676,32 @@ export class EngineManager extends EventEmitter {
     this.mtpModelIds = next;
   }
 
-  private async rebuildSupervisor(installed: InstalledEngine): Promise<void> {
+  /** `fromInstaller` is true only for the install's own test boot, which runs
+   *  INSIDE the swap and so must not wait for it to end. */
+  private async rebuildSupervisor(installed: InstalledEngine, fromInstaller = false): Promise<void> {
+    if (fromInstaller) return this.rebuildSupervisorNow(installed);
+    // Counted from entry until one macrotask AFTER it resolves. WHY: every caller
+    // goes on to ensureRunning() in its continuation, and until then the supervisor
+    // still reads 'stopped' — so a background update deciding "is the engine idle?"
+    // in that gap would swap the binary under a start already on its way. Its
+    // beforeReveal declines while this is non-zero (the swap waits for next launch).
+    this.startsPending++;
+    try {
+      if (this.swapGate) {
+        // A background update is swapping the engine binary. Starting now would
+        // either race its test boot or run a binary it is about to delete, so wait
+        // (seconds: the download already finished), then use whatever is installed
+        // afterwards — the new engine, or the old one if the new one failed.
+        await this.swapGate;
+        installed = this.currentInstall() ?? installed;
+      }
+      await this.rebuildSupervisorNow(installed);
+    } finally {
+      setImmediate(() => { this.startsPending--; });
+    }
+  }
+
+  private async rebuildSupervisorNow(installed: InstalledEngine): Promise<void> {
     if (this.supervisor && this.supervisorBinary === installed.binaryPath) return;
     if (this.supervisor) await this.supervisor.stop();
     this.supervisor = new EngineSupervisor({
@@ -1658,9 +1750,13 @@ export class EngineManager extends EventEmitter {
         }
         // Round 3: the router only says "failed to load"; the engine's own sentence says why. Same explainer
         // the chat's send path uses, so the chat card and model settings always agree.
+        // explainLoadFailure already records a load failure it recognises. WHY write again only when it did
+        // not (f === null): a second, later write of the same error raced the clear from a reload that
+        // succeeded in between, and put the old error back on a model that had just loaded fine. `seen`
+        // covers the explainer's own write too: a newer note made during its ~250 ms wait wins.
         const seen = this.loadNoteSeen(e.modelId);
         void this.explainLoadFailure(e.modelId, e.status, e.body, seen).then((f) => {
-          void this.noteLoadError(e.modelId, f ? loadFailureText(f) : routerErrorText(e.status!, e.body), seen);
+          if (!f) void this.noteLoadError(e.modelId, routerErrorText(e.status!, e.body), seen);
         });
       };
       if (this.mtpFallback.onLoadResult(e.modelId, e.ok, e.status !== null, report)) return;   // being retried without MTP

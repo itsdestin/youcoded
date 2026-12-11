@@ -7,14 +7,33 @@ starting Phase 1 of the platform roadmap (see the workspace archive's
 
 ## Pinned version
 
-**`b10665`** — pinned 2026-08-27. Empirically verified on Linux x64 (Vulkan build)
-against the real binary via `desktop/test-engine/`: probe-health, probe-models,
-probe-chat, probe-download and probe-tools all PASS at the bump, and probe-speed,
-probe-presets, probe-vision and probe-headers all PASS against the same pin
-(2026-09-04/05) — nine probes in total. See Verification below.
-Previously `b9992`, pinned 2026-07-13 (Phase 1 Plan B), verified on Windows x64 (CPU).
+**`b13146`** — pinned 2026-12-10 (card #300). Verified on Linux x64 (Vulkan build,
+Strix Halo) against the real binary via `desktop/test-engine/`: all nine bump-gate
+probes PASS (health, models, chat, download, tools, speed, presets, vision,
+headers). Measurements and facts below that say "b10665" were taken on the previous
+pin and have not all been re-measured; the probes re-check the ones the app depends on.
+Previously `b10665` (pinned 2026-08-27), and before that `b9992` (2026-07-13).
 
-**Why this bump:** b9992 could not read the `qwen4exp` architecture — a fresh
+**Why this bump:** b10665 was ~2,500 releases behind upstream. A Z13 benchmark
+(2026-12-04, local-ai-lab) measured roughly 2× faster long-prompt reading on a newer
+stock build, and newer model families (Qwen 4, Inkling) gained fixes since.
+
+**What changed upstream between b10665 and b13146 that touches the app:**
+- **ROCm assets are now `rocm-10.0`** (were `rocm-7.14`). The Linux build still links
+  `libamdhip64.so.7`, `libhipblas.so.3` and `librocblas.so.5` (read with `readelf -d`
+  on `libggml-hip.so`, 2026-12-10), so `rocm-prereqs.ts`'s library list is unchanged.
+  The Linux gfx list gained `gfx1103`.
+- **`--mmap`/`--no-mmap`, `--mlock`, `--direct-io` and `--defrag-thold` no longer
+  exist**; loading is one option, `--load-mode auto|none|mmap|mlock|mmap+mlock|dio`.
+  The app never writes any of them. A user who typed one into a model's extra options
+  gets a preset the engine rejects; the supervisor's existing retry drops that model's
+  section and starts without it.
+- `--list-devices`, `GET /models`, `/props` (`total_slots`, model-less `n_ctx: 0`) and the
+  streamed `timings` block are unchanged in shape (probe-tools and a direct read).
+- Upstream now also publishes Linux CUDA builds (`ubuntu-cuda-12.8/13.5`). Not adopted
+  here; Linux CUDA stays unoffered.
+
+**Why the previous (b10665) bump:** b9992 could not read the `qwen4exp` architecture — a fresh
 Qwen3.8-Flash-Next download failed with `unknown model architecture: 'qwen4exp'`
 (reproduced against the shipped b9992 binary, 2026-08-27). Upstream support landed
 in ggml-org/llama.cpp#27742, merged 2026-08-27T19:32Z; **b10660 IS that merge commit**
@@ -76,6 +95,24 @@ that is currently running (swapping the binary unloads the resident model). It
 never throws and never blocks startup; the Settings → Providers **Update** button
 is the manual retry when it could not run. A pin bump alone reaches nobody:
 `EngineAcquisition.installed()` keeps serving whatever is on disk.
+
+**Two guards on the background update (2026-12-10).** (1) **No CPU fallback.** A
+user-pressed install whose Vulkan build will not boot retries with the CPU build and
+saves that; a background update does not, because that user already has a working
+graphics engine — it fails, `installAndVerify` restores the old engine, and the next
+launch retries. (2) **Chats never meet a half-swapped engine.** The download runs while
+chats use the old engine. At the last moment before the new directory is renamed into
+place, `acquisition.install`'s `beforeReveal` asks whether the engine is running: if
+so the swap is declined (`EngineInstallDeferred`, archives kept, retried next launch);
+if not, `swapGate` closes in the same tick and `rebuildSupervisor` makes any engine
+start wait for the rename, test boot and stop, then re-reads the install. A start
+already inside `rebuildSupervisor` (supervisor still 'stopped') counts in
+`startsPending` until a macrotask after it returns, and also declines the swap.
+(3) **Capped retries.** A new build that downloads but will not START counts in
+`<userData>/engine/auto-update-failures.json` (per pin); after 2 the background stops
+re-downloading it until the next pin. Offline or a postponed swap never counts; the
+Settings Update button is never capped. Guards: `engine-manager.test.ts` → "launch
+auto-update" → "the swap itself"; `engine-acquisition.test.ts` → "beforeReveal".
 <!-- verify: {"path": "youcoded/desktop/src/main/engine/engine-manager.ts", "contains": "autoUpdateOnLaunch"} -->
 
 **A new install must PROVE it boots before it replaces the old one.**
@@ -100,7 +137,7 @@ Exact router-mode arg list (no `-m`), b10665 / 2026-09-05:
 --models-dir <cacheDir> --models-max 2
 --no-cache-idle-slots       # 2026-11-07: keep each chat's reading (see below)
 [--spec-default]            # unless engine.speed.speculative === false
-[--cache-type-k q8_0]       # unless engine.speed.compressCache === false
+[--cache-type-k q8_0]       # only when engine.speed.compressCache === true (off by default since b13146)
 --models-preset <NativeHome.root>/engine/models.ini
 ```
 **`-c` and `--sleep-idle-seconds` are NOT on the command line any more.** They moved
@@ -197,18 +234,19 @@ no usable preset file:
     guesser accepted 2,279-2,301 of 2,304 drafted tokens).
 - **Speed flags (2026-09-04), both measured on b10665, Qwen3.5-9B Q8_0, Z13 Vulkan;
   guard: `test-engine/probe-speed.mjs` (flags reach the model child AND the drafter fires).
-  Both are now user switches (`engine.speed` in config.json, `engine:set-config`) and
-  both DEFAULT ON, so an untouched config spawns exactly the command line that shipped
-  before they existed. Turning one off needs a fresh spawn — they are command-line
-  arguments, not preset values.**
+  Both are user switches (`engine.speed` in config.json, `engine:set-config`).
+  Speculative decoding defaults ON; cache compression defaults OFF since b13146 (see
+  its bullet). A saved switch stores only the keys the user set, so an untouched one
+  follows the shipped default. Changing one needs a fresh spawn — they are
+  command-line arguments, not preset values.**
   - **`--spec-default`** — llama.cpp's draft-FREE speculative decoding (n-gram lookup
     against the prompt; `--spec-type` was `none` by default). A 736-token "rewrite this
     file with one change" reply went **16 → 104 tok/s** (768 drafted, 673–722 accepted);
     a 700-token essay was 9.0 → 9.3 tok/s with `draft_n` absent — the drafter simply
     never fires on novel prose, so no measured penalty. This is the shape of every
     Edit/Write tool call. The router forwards it to each model child (probe-pinned).
-  - **MTP drafting — ON per model since 2026-11-09, for DENSE models whose file has the
-    heads (`model-presets.ts` `MTP_ENTRIES`, chosen in `EngineManager.refreshMtpModels`).**
+  - **MTP drafting — ON per model since 2026-11-09 for every model whose file has the
+    heads (dense only until b13146; mixture-of-experts included since, see below) (`model-presets.ts` `MTP_ENTRIES`, chosen in `EngineManager.refreshMtpModels`).**
     Recent Qwen GGUFs carry their own next-token heads (`blk.N.nextn.*`,
     `<arch>.nextn_predict_layers`). The section gets `spec-type = draft-mtp` and
     `spec-draft-n-max = 3`; the command line keeps `--spec-default`, and the child gets
@@ -220,7 +258,12 @@ no usable preset file:
       machine). With its `mmproj` loaded, an image question answered the same at
       6.95 → 12.96 t/s.
     - Qwen3.6-35B-A3B (mixture of experts): replies 47-48 → 50-52 t/s, reading 5-15%
-      slower — not worth it, so `expert_count > 0` gets no MTP.
+      slower — judged not worth it, so `expert_count > 0` got no MTP until b13146.
+    - **Mixture of experts re-included (2026-12-10, Destin):** the Strix Halo lab
+      (`~/local-ai-lab/investigation/r5-spec-big.md`) measured Qwen4-35B-A3B at 47-56 t/s
+      with MTP (n=3) against roughly 28-33 without, at a 24k-token chat — on its own
+      modified build, not re-measured on stock b13146. The MTP safety net below still
+      covers a model MTP stops loading.
     - **A model WITHOUT the heads must never get it:** Qwen3.5-9B-Q8_0 with `draft-mtp`
       → `failed to create MTP context`, every request 500 "failed to load". Hence per
       model, from the file, never by name. Same on NVIDIA (2026-11-12, RTX 4070 SUPER,
@@ -239,8 +282,18 @@ no usable preset file:
       user's own `spec-*` extra option wins over ours.
     - History: found 2026-07-14 (+25% on the 35B without `--spec-default`), lost when
       the old notes file was deleted on 2026-07-15.
-  - **`--cache-type-k q8_0`** — 8-bit KEY cache. `llama-bench` at 16,384 tokens of
-    depth: generation 11.4 → 16.2 tok/s, prompt 281 → 452 tok/s, half the K memory.
+  - **`--cache-type-k q8_0`** — 8-bit KEY cache, half the K memory. **Off by default
+    since b13146 (2026-12-10, Destin).** On b10665 it was a win (`llama-bench` at 16,384
+    tokens: generation 11.4 → 16.2 tok/s, prompt 281 → 452). On b13146 it is a loss:
+    - CUDA/HIP builds have no flash-attention kernel for q8_0-K with f16-V
+      (`GGML_CUDA_FA_QUANTS` default) and convert the whole K cache to f16 every step;
+      the engine logs `no FlashAttention vector kernel compiled for K/V types q8_0-f16,
+      converting K and V to f16 instead (slow)`. Stock b13146 ROCm, Qwen3-0.6B, short
+      prompt: writing 181 → 161 t/s with it on. The lab measured ~2× at 52k.
+    - Vulkan b13146 at 16k, `llama-bench -fa 1`: Qwen3.5-9B Q8_0 prompt 696-758 → 460-622
+      t/s, writing 19.4-19.6 → 19.0-19.3; Qwen3-0.6B prompt 1825 → 1260, writing 74 → 43.
+      Measured on a loaded machine (load average 25-45), so read the direction, not the
+      digits. The fit estimate (`model-manager.ts` `cacheTypes`) follows the switch.
   - **V cache is deliberately left f16.** `-ctv q8_0` measured a further prompt-speed
     gain (598 tok/s at depth) but **is a FATAL load error whenever flash attention is
     off** — verified with `-fa off -ctv q8_0`: `quantized V cache requires flash_attn to
@@ -434,11 +487,12 @@ context window.
   `build/bin/llama-server` (a stale guess). Enforced by `engine-acquisition`'s
   post-unpack existence check (fails loudly, never installs a broken dir).
 - **Twelve rows are pinned (`ENGINE_ASSETS`), and two of them are ROCm** —
-  `win-rocm-7.14-x64` and `ubuntu-rocm-7.14-x64`, added 2026-09-05. There is still NO
-  upstream Linux CUDA asset, so CUDA remains a Windows-x64 offer; `pickAsset` is what
-  decides that, never a platform list repeated elsewhere. Still NOT pinned at b10665:
-  `win-cuda-13.3-x64`, `win-cuda-13.4-arm64`, `ubuntu-sycl-fp16/fp32-x64`,
-  `win-sycl-x64`, `*-openvino-*`, `win-opencl-adreno-arm64`, `android-arm64`.
+  `win-rocm-10.0-x64` and `ubuntu-rocm-10.0-x64` (`rocm-7.14` until b13146), added
+  2026-09-05. CUDA remains a Windows-x64 offer — upstream added Linux CUDA assets by
+  b13146, but they are not pinned; `pickAsset` is what decides that, never a platform
+  list repeated elsewhere. Still NOT pinned at b13146: `win-cuda-13.5-x64/arm64`,
+  `ubuntu-cuda-*`, `win-vulkan-arm64`, `ubuntu-sycl-fp16/fp32-x64`, `win-sycl-x64`,
+  `*-openvino-*`, `win-opencl-adreno-arm64`, `android-arm64*`, `linux-arm64-snapdragon`.
 - **The Windows CUDA zip does NOT contain the CUDA runtime — so the pin carries a
   SECOND archive for it.** `EngineAsset.runtime` on the CUDA row names
   `cudart-llama-bin-win-cuda-12.4-x64.zip` (373 MB) with its own sha256;
@@ -462,8 +516,8 @@ context window.
 - **`gfxTargets` — the AMD chips each ROCm build was COMPILED for — is per-row, and
   the two rows are NOT the same list.** Read out of upstream's
   llama.cpp's release workflow (`release.yml`) at the tag (`gpu_targets:` in the `ubuntu-24-rocm`
-  and `windows-rocm` matrices). At b10665: Windows has 20 targets including
-  `gfx1103`/`gfx1153`; Linux has 22 including the four CDNA parts
+  and `windows-rocm` matrices). At b13146: Windows has 20 targets including
+  `gfx1153`; Linux has 23 (it gained `gfx1103` since b10665) including the four CDNA parts
   (`gfx908`/`gfx90a`/`gfx942`/`gfx950`) that Windows lacks. **`backendOptions()` checks
   that list on LINUX ONLY.** Windows is offered ROCm with no gfx check at all, because
   the kfd topology the target is read from is a Linux kernel interface and Windows
@@ -581,7 +635,7 @@ refusing to let a user override a reserved option in Advanced → extra flags) h
 collapse them to one name first, or `--ctk` sails past a denylist that only knows
 `cache-type-k`.
 
-- **274 entries at b10665**, generated from that binary's own `--help`. Read it as
+- **289 entries at b13146** (274 at b10665), generated from that binary's own `--help`. Read it as
   `ARG_ALIASES[key] ?? key`: only the alternate spellings are listed, and a canonical
   name maps to itself by absence.
 - **Regenerated ONLY with `--binary`.** `node desktop/scripts/generate-engine-pin.mjs

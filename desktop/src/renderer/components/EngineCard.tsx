@@ -576,7 +576,7 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
                     <AnchorTip label="About speculative decoding" title="Speculative decoding" widthClass="w-72">
                       {/* WHY "models that include their own guesser" (2026-11-09): MTP
                           (model-presets.ts MTP_ENTRIES) now speeds up ordinary replies on
-                          dense models whose file has the heads, so "other replies are
+                          any model whose file has the heads, so "other replies are
                           unchanged" stopped being true. */}
                       The engine guesses several words ahead, then checks the guesses in
                       one go. Replies that repeat earlier text — a file being edited, a
@@ -603,8 +603,8 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
                     Compress context memory
                     <AnchorTip label="About context memory compression" title="Compress context memory" widthClass="w-72">
                       Long conversations are kept in memory while a model works. Storing that
-                      memory at 8 bits instead of 16 halves what it takes and speeds up long
-                      conversations, with no quality change most people can measure.
+                      memory at 8 bits instead of 16 halves what it takes, so a bigger model or
+                      a longer chat can fit. Long chats run somewhat slower with it on.
                     </AnchorTip>
                   </span>
                 )}

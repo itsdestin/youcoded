@@ -1454,9 +1454,9 @@ describe('engine:set-config', () => {
 
       // The VALUE is saved immediately — waiting to apply it is not waiting to
       // save it, or a crash in between would lose the user's answer.
-      expect(engineSection().speed).toEqual({ speculative: false, compressCache: true });
+      expect(engineSection().speed).toEqual({ speculative: false });
       expect(mgr.status().configApplyPending).toBe(true);
-      expect(mgr.status().speed).toEqual({ speculative: false, compressCache: true });
+      expect(mgr.status().speed).toEqual({ speculative: false, compressCache: false });
 
       // Long enough for ~20 poll intervals to have passed.
       await settled();
@@ -1488,7 +1488,7 @@ describe('engine:set-config', () => {
       await startStreamingReply(mgr, fetchImpl);   // deliberately never finished
       const firstChild = children[0];
 
-      await mgr.setConfig({ speed: { compressCache: false } });
+      await mgr.setConfig({ speed: { compressCache: true } });
       await vi.waitFor(() => { expect(mgr!.status().configApplyPending).toBe(false); });
       expect(firstChild.kill).toHaveBeenCalled();
     });
@@ -1502,7 +1502,7 @@ describe('engine:set-config', () => {
       await vi.waitFor(() => { expect(mgr!.status().configApplyPending).toBe(false); });
 
       expect(mockSpawn).not.toHaveBeenCalled();
-      expect(engineSection().speed).toEqual({ speculative: false, compressCache: true });
+      expect(engineSection().speed).toEqual({ speculative: false });
     });
   });
 
@@ -1635,14 +1635,14 @@ describe('engine:set-config', () => {
       // reload the user waits through.
       expect(mockSpawn).toHaveBeenCalledTimes(2);
       expect(children[0].kill).toHaveBeenCalledTimes(1);
-      expect(engineSection().speed).toEqual({ speculative: true, compressCache: true });
+      expect(engineSection().speed).toEqual({ speculative: true });
     });
 
     it('a context length and a switch in ONE patch cost one restart and NO reload', async () => {
       const { reply } = await bootWithStream();
       urls.length = 0;
 
-      await mgr!.setConfig({ contextSize: 8_192, speed: { compressCache: false } });
+      await mgr!.setConfig({ contextSize: 8_192, speed: { compressCache: true } });
       await reply.finish();
       await vi.waitFor(() => { expect(mgr!.status().configApplyPending).toBe(false); });
       await settled();      // same reason as the probe above
@@ -1653,7 +1653,7 @@ describe('engine:set-config', () => {
       // is about to be torn down to re-read it would be work for nothing.
       expect(urls.filter((u) => u.includes('reload=1'))).toEqual([]);
       expect(mockSpawn).toHaveBeenCalledTimes(2);
-      expect(engineSection()).toMatchObject({ contextSize: 8_192, speed: { compressCache: false, speculative: true } });
+      expect(engineSection()).toMatchObject({ contextSize: 8_192, speed: { compressCache: true } });
     });
 
     it('changes made while the wait is still running join it, so the bound is not paid twice', async () => {

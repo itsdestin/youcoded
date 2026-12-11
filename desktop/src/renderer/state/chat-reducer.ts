@@ -1071,6 +1071,14 @@ function chatReducerCases(state: ChatState, action: ChatAction): ChatState {
       return next;
     }
 
+    case 'SESSION_STATE_MOVE': {
+      const moving = next.get(action.from);
+      if (!moving) return state;
+      next.delete(action.from);
+      next.set(action.to, moving);
+      return next;
+    }
+
     case 'UNSENT_RETAINED':
     case 'USER_PROMPT': {
       const session = next.get(action.sessionId);
