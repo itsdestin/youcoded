@@ -119,7 +119,7 @@ Exact router-mode arg list (no `-m`), b10665 / 2026-09-05:
 --models-dir <cacheDir> --models-max 2
 --no-cache-idle-slots       # 2026-11-07: keep each chat's reading (see below)
 [--spec-default]            # unless engine.speed.speculative === false
-[--cache-type-k q8_0]       # unless engine.speed.compressCache === false
+[--cache-type-k q8_0]       # only when engine.speed.compressCache === true (off by default since b13146)
 --models-preset <NativeHome.root>/engine/models.ini
 ```
 **`-c` and `--sleep-idle-seconds` are NOT on the command line any more.** They moved
@@ -216,18 +216,19 @@ no usable preset file:
     guesser accepted 2,279-2,301 of 2,304 drafted tokens).
 - **Speed flags (2026-09-04), both measured on b10665, Qwen3.5-9B Q8_0, Z13 Vulkan;
   guard: `test-engine/probe-speed.mjs` (flags reach the model child AND the drafter fires).
-  Both are now user switches (`engine.speed` in config.json, `engine:set-config`) and
-  both DEFAULT ON, so an untouched config spawns exactly the command line that shipped
-  before they existed. Turning one off needs a fresh spawn — they are command-line
-  arguments, not preset values.**
+  Both are user switches (`engine.speed` in config.json, `engine:set-config`).
+  Speculative decoding defaults ON; cache compression defaults OFF since b13146 (see
+  its bullet). A saved switch stores only the keys the user set, so an untouched one
+  follows the shipped default. Changing one needs a fresh spawn — they are
+  command-line arguments, not preset values.**
   - **`--spec-default`** — llama.cpp's draft-FREE speculative decoding (n-gram lookup
     against the prompt; `--spec-type` was `none` by default). A 736-token "rewrite this
     file with one change" reply went **16 → 104 tok/s** (768 drafted, 673–722 accepted);
     a 700-token essay was 9.0 → 9.3 tok/s with `draft_n` absent — the drafter simply
     never fires on novel prose, so no measured penalty. This is the shape of every
     Edit/Write tool call. The router forwards it to each model child (probe-pinned).
-  - **MTP drafting — ON per model since 2026-11-09, for DENSE models whose file has the
-    heads (`model-presets.ts` `MTP_ENTRIES`, chosen in `EngineManager.refreshMtpModels`).**
+  - **MTP drafting — ON per model since 2026-11-09 for every model whose file has the
+    heads (dense only until b13146; mixture-of-experts included since, see below) (`model-presets.ts` `MTP_ENTRIES`, chosen in `EngineManager.refreshMtpModels`).**
     Recent Qwen GGUFs carry their own next-token heads (`blk.N.nextn.*`,
     `<arch>.nextn_predict_layers`). The section gets `spec-type = draft-mtp` and
     `spec-draft-n-max = 3`; the command line keeps `--spec-default`, and the child gets
@@ -239,7 +240,12 @@ no usable preset file:
       machine). With its `mmproj` loaded, an image question answered the same at
       6.95 → 12.96 t/s.
     - Qwen3.6-35B-A3B (mixture of experts): replies 47-48 → 50-52 t/s, reading 5-15%
-      slower — not worth it, so `expert_count > 0` gets no MTP.
+      slower — judged not worth it, so `expert_count > 0` got no MTP until b13146.
+    - **Mixture of experts re-included (2026-12-10, Destin):** the Strix Halo lab
+      (`~/local-ai-lab/investigation/r5-spec-big.md`) measured Qwen4-35B-A3B at 47-56 t/s
+      with MTP (n=3) against roughly 28-33 without, at a 24k-token chat — on its own
+      modified build, not re-measured on stock b13146. The MTP safety net below still
+      covers a model MTP stops loading.
     - **A model WITHOUT the heads must never get it:** Qwen3.5-9B-Q8_0 with `draft-mtp`
       → `failed to create MTP context`, every request 500 "failed to load". Hence per
       model, from the file, never by name. Same on NVIDIA (2026-11-12, RTX 4070 SUPER,
@@ -258,8 +264,18 @@ no usable preset file:
       user's own `spec-*` extra option wins over ours.
     - History: found 2026-07-14 (+25% on the 35B without `--spec-default`), lost when
       the old notes file was deleted on 2026-07-15.
-  - **`--cache-type-k q8_0`** — 8-bit KEY cache. `llama-bench` at 16,384 tokens of
-    depth: generation 11.4 → 16.2 tok/s, prompt 281 → 452 tok/s, half the K memory.
+  - **`--cache-type-k q8_0`** — 8-bit KEY cache, half the K memory. **Off by default
+    since b13146 (2026-12-10, Destin).** On b10665 it was a win (`llama-bench` at 16,384
+    tokens: generation 11.4 → 16.2 tok/s, prompt 281 → 452). On b13146 it is a loss:
+    - CUDA/HIP builds have no flash-attention kernel for q8_0-K with f16-V
+      (`GGML_CUDA_FA_QUANTS` default) and convert the whole K cache to f16 every step;
+      the engine logs `no FlashAttention vector kernel compiled for K/V types q8_0-f16,
+      converting K and V to f16 instead (slow)`. Stock b13146 ROCm, Qwen3-0.6B, short
+      prompt: writing 181 → 161 t/s with it on. The lab measured ~2× at 52k.
+    - Vulkan b13146 at 16k, `llama-bench -fa 1`: Qwen3.5-9B Q8_0 prompt 696-758 → 460-622
+      t/s, writing 19.4-19.6 → 19.0-19.3; Qwen3-0.6B prompt 1825 → 1260, writing 74 → 43.
+      Measured on a loaded machine (load average 25-45), so read the direction, not the
+      digits. The fit estimate (`model-manager.ts` `cacheTypes`) follows the switch.
   - **V cache is deliberately left f16.** `-ctv q8_0` measured a further prompt-speed
     gain (598 tok/s at depth) but **is a FATAL load error whenever flash attention is
     off** — verified with `-fa off -ctv q8_0`: `quantized V cache requires flash_attn to

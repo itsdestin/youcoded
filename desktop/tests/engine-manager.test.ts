@@ -184,7 +184,7 @@ describe('EngineManager — on a temp home', () => {
         { key: 'qwen35.block_count', type: T.u32, value: 65 },
         { key: 'qwen35.nextn_predict_layers', type: T.u32, value: 1 },
       ]));
-      // Heads, but a mixture of experts: measured too small a gain to pay MTP's reading cost.
+      // Heads on a mixture of experts: gets MTP too (Qwen4-35B-A3B measured a large writing gain).
       fs.writeFileSync(path.join(cacheDir, 'qwen-moe-heads-Q6_K.gguf'), buildGguf([
         { key: 'general.architecture', type: T.string, value: 'qwen35moe' },
         { key: 'qwen35moe.block_count', type: T.u32, value: 41 },
@@ -199,7 +199,7 @@ describe('EngineManager — on a temp home', () => {
     }
     const presetText = () => fs.readFileSync(presetFilePath(home.root), 'utf8');
 
-    it('writes MTP into the section of a dense model with heads, and not for a plain or mixture-of-experts model', async () => {
+    it('writes MTP into the section of every model with heads, mixture-of-experts included, and not for a plain model', async () => {
       await plantFiles();
       const mgr = new EngineManager(home, userData, 9999, {});
       await (mgr as any).refreshMtpModels();
@@ -207,8 +207,8 @@ describe('EngineManager — on a temp home', () => {
       const file = presetText();
       expect(file).toMatch(/\[qwen-heads-Q8_0\]\nspec-type = draft-mtp\nspec-draft-n-max = 3/);
       expect(file).not.toMatch(/\[gemma-plain-Q8_0\]/);
-      expect(file).not.toMatch(/\[qwen-moe-heads-Q6_K\]/);
-      expect((mgr as any).spawnConfig().mtpModelIds).toEqual(['qwen-heads-Q8_0']);
+      expect(file).toMatch(/\[qwen-moe-heads-Q6_K\]\nspec-type = draft-mtp\nspec-draft-n-max = 3/);
+      expect([...(mgr as any).spawnConfig().mtpModelIds].sort()).toEqual(['qwen-heads-Q8_0', 'qwen-moe-heads-Q6_K']);
     });
 
     it('writes no MTP for a model it was remembered to stop from loading on this computer', async () => {
@@ -217,7 +217,9 @@ describe('EngineManager — on a temp home', () => {
       const mgr = new EngineManager(home, userData, 9999, {});
       await (mgr as any).refreshMtpModels();
       (mgr as any).writeModelPresets();
-      expect(presetText()).not.toMatch(/spec-type/);
+      expect(presetText()).not.toMatch(/\[qwen-heads-Q8_0\]/);
+      // The other model with heads is unaffected: the memory is per model.
+      expect((mgr as any).spawnConfig().mtpModelIds).toEqual(['qwen-moe-heads-Q6_K']);
       expect(presetText()).not.toMatch(/noMtp|no-mtp/i);   // the memory never reaches the engine's file
     });
 

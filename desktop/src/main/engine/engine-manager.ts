@@ -17,7 +17,7 @@ import { ENGINE_VERSION, pickAsset, defaultBackend } from './engine-pin';
 import type { EngineAsset } from './engine-pin';
 import {
   readEngineConfig, updateEngineConfig, updateEngineSpeed, removeModelSettings,
-  updateModelSettings, modelSettingsFor, updateModelFolders,
+  updateModelSettings, modelSettingsFor, updateModelFolders, DEFAULT_ENGINE_SPEED,
 } from './engine-config';
 import type { ModelSettingsPatch } from './engine-config';
 import {
@@ -1524,7 +1524,8 @@ export class EngineManager extends EventEmitter {
       contextSize: cfg.contextSize,
       speed: {
         speculative: speed?.speculative !== false,
-        compressCache: speed?.compressCache !== false,
+        // WHY not `!== false`: compression is OFF by default since b13146, so an untouched config must stay off.
+        compressCache: typeof speed?.compressCache === 'boolean' ? speed.compressCache : DEFAULT_ENGINE_SPEED.compressCache,
       },
       models: models && typeof models === 'object' ? models : null,
       mtpModelIds: [...this.mtpModelIds],
@@ -1562,12 +1563,14 @@ export class EngineManager extends EventEmitter {
         const key = `local:${filePath}`;
         let header = headerCache.get(key, stamp);
         if (!header) { header = await readLocalGgufHeader(filePath); headerCache.set(key, stamp, header); }
-        // Dense only. WHY: measured 2026-11-08 on Strix Halo — Qwen3.8-27B (dense)
-        // wrote replies 6.5 → 11-12 t/s with MTP; Qwen3.6-35B-A3B (mixture of
-        // experts, ~3B used per token) only 47 → 50-52 t/s while its reading got
-        // 5-15% slower. An MoE is already fast per token, so guessing ahead has
-        // little to save.
-        if ((header.nextnPredictLayers ?? 0) > 0 && !(header.expertCount ?? 0)) next.add(id);
+        // Every model whose file has the heads, mixture-of-experts included (since
+        // b13146, Destin 2026-12-10). WHY: MoE models used to be skipped on one
+        // measurement (2026-11-08, Qwen3.6-35B-A3B: replies 47 → 50-52 t/s, reading
+        // 5-15% slower). The Strix Halo lab (local-ai-lab, r5-spec-big.md, Dec 2026)
+        // then measured Qwen4-35B-A3B — today's mainstream MoE — at 47-56 t/s with
+        // MTP against roughly 28-33 without, at a 24k-token chat (its own build, n=3
+        // drafts). A model MTP stops loading still falls back without it (mtp-fallback.ts).
+        if ((header.nextnPredictLayers ?? 0) > 0) next.add(id);
       } catch { /* unreadable or split-named file: no MTP for it */ } // benign: a slow or missing drive only means the list is not refreshed; the saved list is used
     };
     for (const { id } of scanGgufCache(cacheDir)) await consider(id, path.join(installedDirFor(cacheDir, id), `${id}.gguf`));
