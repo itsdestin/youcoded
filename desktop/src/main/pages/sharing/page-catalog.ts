@@ -21,10 +21,16 @@ const PAGES_URL = `https://${CATALOG_HOST}/catalog/pages`;
 const STATS_URL = `https://${CATALOG_HOST}/stats`;
 const TTL_MS = 60 * 60 * 1000;
 const STATS_TTL_MS = 10 * 60 * 1000;
-const MAX_LIST_BYTES = 4 * 1024 * 1024;
+/** WHY the byte cap is DERIVED from the row cap (review 3, finding 11): it was 4 MB beside a 2,000-row cap, and a few hundred rows carrying their full
+ *  connection lines (the Worker allows up to 24 KB each) made the list too big to read, so it stopped loading and the saved copy was shown forever.
+ *  An ordinary row is about 2 KB; this budgets 8 KB per row, so the row cap is what ends a list, not the size. */
+export const ROW_BYTES_BUDGET = 8 * 1024;
+export const MAX_ROWS = 2000;
+export const MAX_LIST_BYTES = MAX_ROWS * ROW_BYTES_BUDGET;
+/** How long a failed read is remembered, so a screen making several calls waits on the network once, not once per call. */
+export const OFFLINE_MEMORY_MS = 60_000;
 const MAX_STATS_BYTES = 6 * 1024 * 1024;
 const TIMEOUT_MS = 10_000;
-const MAX_ROWS = 2000;
 const ICONS: ReadonlySet<string> = new Set(['page', 'timer', 'notes', 'paint', 'chart', 'calendar', 'list', 'game', 'money']);
 const LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
 
@@ -108,6 +114,9 @@ export class PageCatalog {
   private now: () => number;
   private memory: { at: number; pages: CatalogPage[] } | null = null;
   private stats: { at: number; counts: Record<string, number> } | null = null;
+  // WHY remembered (review 3, finding 11): offline, every read waited out the 10 s timeout again, and the listing page makes up to three calls.
+  private listFailedAt: number | null = null;
+  private statsFailedAt: number | null = null;
   constructor(private readonly deps: PageCatalogDeps) {
     this.raw = makeRawFetcher(deps.fetchFn, [CATALOG_HOST], MAX_LIST_BYTES);
     this.now = deps.now ?? Date.now;
@@ -132,14 +141,16 @@ export class PageCatalog {
     if (this.memory && this.now() - this.memory.at < TTL_MS) return { ok: true, pages: this.memory.pages, offline: false };
     const cached = await this.readCache();
     if (cached && this.now() - cached.fetchedAt < TTL_MS) return this.remember(cached.data, false);
-    try {
+    const recentlyFailed = this.listFailedAt !== null && this.now() - this.listFailedAt < OFFLINE_MEMORY_MS;
+    if (!recentlyFailed) try {
       const r = await this.raw(PAGES_URL, { maxBytes: MAX_LIST_BYTES, timeoutMs: TIMEOUT_MS, headers: cached?.etag ? { 'If-None-Match': cached.etag } : undefined });
-      if (r.status === 304 && cached) { await this.writeCache(cached.data, cached.etag); return this.remember(cached.data, false); }
+      if (r.status === 304 && cached) { this.listFailedAt = null; await this.writeCache(cached.data, cached.etag); return this.remember(cached.data, false); }
       if (r.status === 200) {
         const body = JSON.parse(r.text) as { entries?: unknown };
-        if (Array.isArray(body?.entries)) { await this.writeCache(body.entries, r.etag); return this.remember(body.entries, false); }
+        if (Array.isArray(body?.entries)) { this.listFailedAt = null; await this.writeCache(body.entries, r.etag); return this.remember(body.entries, false); }
       }
     } catch { /* benign: offline, slow, too large or not JSON all fall back to the saved copy below */ }
+    if (!recentlyFailed) this.listFailedAt = this.now();
     // WHY the stale copy of any age: the same offline behaviour as the skills list. It is the last thing the marketplace said.
     if (cached) return this.remember(cached.data, true, false);
     return { ok: false };
@@ -161,16 +172,18 @@ export class PageCatalog {
   async installs(id: string): Promise<number | null> {
     if (!ID_RE.test(id)) return null;
     try {
+      if (this.statsFailedAt !== null && this.now() - this.statsFailedAt < OFFLINE_MEMORY_MS && (!this.stats || this.now() - this.stats.at > STATS_TTL_MS)) return null;
       if (!this.stats || this.now() - this.stats.at > STATS_TTL_MS) {
         const r = await makeRawFetcher(this.deps.fetchFn, [CATALOG_HOST], MAX_STATS_BYTES)(STATS_URL, { maxBytes: MAX_STATS_BYTES, timeoutMs: TIMEOUT_MS });
-        if (r.status !== 200) return null;
+        if (r.status !== 200) { this.statsFailedAt = this.now(); return null; }
         const plugins = (JSON.parse(r.text) as { plugins?: Record<string, { installs?: unknown }> }).plugins ?? {};
         const counts: Record<string, number> = {};
         for (const [k, v] of Object.entries(plugins)) if (ID_RE.test(k) && typeof v?.installs === 'number' && Number.isFinite(v.installs) && v.installs >= 0) counts[k] = Math.floor(v.installs);
         this.stats = { at: this.now(), counts };
+        this.statsFailedAt = null;
       }
       // WHY 0 when the page is not in the counts: the Worker lists only ids somebody installed, so absence means nobody has.
       return this.stats.counts[id] ?? 0;
-    } catch { return null; } // benign: the count is a nicety; unknown shows the drawn first line alone
+    } catch { this.statsFailedAt = this.now(); return null; } // benign: the count is a nicety; unknown shows the drawn first line alone
   }
 }

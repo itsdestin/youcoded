@@ -4,7 +4,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { PageCatalog, parseCatalogPages } from '../src/main/pages/sharing/page-catalog';
+import { PageCatalog, parseCatalogPages, MAX_LIST_BYTES, MAX_ROWS, ROW_BYTES_BUDGET, OFFLINE_MEMORY_MS } from '../src/main/pages/sharing/page-catalog';
 
 const good = (over: Record<string, unknown> = {}, page: Record<string, unknown> = {}) => ({
   id: 'money-3f9a2c', type: 'page', displayName: 'Money', description: 'Bills.', author: 'sam',
@@ -79,7 +79,7 @@ describe('PageCatalog', () => {
     expect(await make().read()).toEqual({ ok: false });
     respond = () => new Response('<html>', { status: 200 });
     expect(await make().read()).toEqual({ ok: false });
-    respond = () => new Response('x'.repeat(5 * 1024 * 1024), { status: 200 });
+    respond = () => new Response('x'.repeat(MAX_LIST_BYTES + 1024), { status: 200 });
     expect(await make().read()).toEqual({ ok: false });
     expect(existsSync(path.join(dir, 'pages-catalog.json'))).toBe(false); // nothing bad was saved
   });
@@ -103,5 +103,46 @@ describe('PageCatalog', () => {
     respond = () => { throw new Error('offline'); };
     expect(await make().installs('money-3f9a2c')).toBeNull();
     expect(await make().installs('not a page id')).toBeNull();
+  });
+  it('review 3 #11: after a failure the app does not wait on the network again for a minute (listing page makes several calls)', async () => {
+    await make().read();                       // saved copy exists
+    clock += 5 * 60 * 60_000;                  // stale
+    let calls = 0; respond = () => { calls++; throw new TypeError('fetch failed'); };
+    const c = make();
+    expect(await c.read()).toMatchObject({ ok: true, offline: true });
+    expect(calls).toBe(1);
+    expect(await c.lookup('money-3f9a2c')).toMatchObject({ id: 'money-3f9a2c' });
+    expect(await c.read()).toMatchObject({ ok: true, offline: true });
+    expect(calls).toBe(1);                     // no second wait
+    clock += OFFLINE_MEMORY_MS + 1;
+    await c.read();
+    expect(calls).toBe(2);                     // asks again once the minute is up
+    // and a success clears the memory
+    respond = () => list([good()]);
+    clock += OFFLINE_MEMORY_MS + 1;
+    expect(await c.read()).toMatchObject({ ok: true, offline: false });
+  });
+  it('review 3 #11: with nothing saved an offline answer is also remembered for the minute', async () => {
+    let calls = 0; respond = () => { calls++; throw new TypeError('fetch failed'); };
+    const c = make();
+    expect(await c.read()).toEqual({ ok: false });
+    expect(await c.read()).toEqual({ ok: false });
+    expect(calls).toBe(1);
+  });
+  it('review 3 #11: a failed install count is remembered for the minute too', async () => {
+    let calls = 0; respond = () => { calls++; throw new Error('offline'); };
+    const c = make();
+    expect(await c.installs('money-3f9a2c')).toBeNull();
+    expect(await c.installs('money-3f9a2c')).toBeNull();
+    expect(await c.installs('other-bbbbbb')).toBeNull();
+    expect(calls).toBe(1);
+    clock += OFFLINE_MEMORY_MS + 1;
+    await c.installs('money-3f9a2c');
+    expect(calls).toBe(2);
+  });
+  it('review 3 #11: the byte cap fits the row cap (a full list of ordinary rows is not refused for size)', () => {
+    expect(MAX_LIST_BYTES).toBeGreaterThanOrEqual(MAX_ROWS * ROW_BYTES_BUDGET);
+    const row = JSON.stringify(good({}, { connections: Array.from({ length: 20 }, (_, i) => ({ id: `p${i}`, kind: 'open' })) }));
+    expect(row.length).toBeLessThanOrEqual(ROW_BYTES_BUDGET);
   });
 });
