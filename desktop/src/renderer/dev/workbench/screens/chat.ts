@@ -23,7 +23,7 @@ export const CHAT: readonly ScreenEntry[] = [
   // before master the same state reads the old words and has no button.
   { ...chat('chat#phone-reconnecting', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote', platform: 'android', conversation: 'reconnecting' } },
   { ...chat('chat#phone-slow', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote', slow: '1' }, newIn: 'after' as const },
-  // Phone layout (built 2026-12-06, youcoded-dev docs/active/design/2026-11-04-narrow-screens/): one picture per decided surface.
+  // Phone layout (built 2026-12-06, youcoded-dev docs/archive/design/2026-11-04-narrow-screens/): one picture per decided surface.
   // A phone browser on remote access: the pill row with the computer icon first.
   { ...chat('chat#phone-pills-compact', 'view', 'narrow'), session: 'wb-1', viewport: { width: 390, height: 844 }, params: { connection: 'remote' }, newIn: 'after' as const },
   // A narrow computer window gets the phone bar too, beside its own window buttons.

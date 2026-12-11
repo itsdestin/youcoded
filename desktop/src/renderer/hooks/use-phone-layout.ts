@@ -1,4 +1,4 @@
-// The phone layout (youcoded-dev docs/active/design/2026-11-04-narrow-screens/, built 2026-12-06):
+// The phone layout (youcoded-dev docs/archive/design/2026-11-04-narrow-screens/, built 2026-12-06):
 // ☰ and the chat's name are one button that opens the full-screen menu, Browser and Session files sit
 // at top right, and the pills under the message box are one swipeable row.
 //

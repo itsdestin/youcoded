@@ -109,6 +109,22 @@ describe('a question waiting behind a draft', () => {
     expect(readInputFocus(s)).toEqual({ kind: 'popup', heading: '' });
   });
 
+  it('a reply quoting the words right above the box leaves it live (no pop-up edge over them)', () => {
+    for (const reply of [
+      ['● The hint says: Send or clear your message to answer'],
+      ['● The hint says: Send or clear your message to answer', '✻ Thinking…'],
+      ['● It said that', '  you can answer in a moment'],
+      ['● Claude has a question for you. It shows once you send or clear what you\'re typing.'],
+    ]) expect(readInputFocus(['❯ go', ...reply, ...box('')].join('\n')).kind).toBe('message-box');
+  });
+
+  it('a hint wrapped onto two rows on a narrow terminal is still read', () => {
+    const narrow = [...permission('  Send or clear your message to').slice(0, -1), '  Send or clear your message to', '  answer · ctrl+s to stash', ...box('draft')].join('\n');
+    expect(readInputFocus(narrow).kind).toBe('popup');
+    const plan = ['❯ plan it', 'Claude has a question for you. It shows once you send or clear what', "you're typing.", ...box('draft')].join('\n');
+    expect(readInputFocus(plan).kind).toBe('popup');
+  });
+
   it('the same words INSIDE the draft, or quoted far up the conversation, leave the box live', () => {
     const inDraft = ['❯ go', '● Done', ...box('Send or clear your message to answer')].join('\n');
     expect(readInputFocus(inDraft).kind).toBe('message-box');

@@ -68,9 +68,15 @@ const AGENTS_VIEW = /enter to return · space to reply|describe a task for a new
  *  question, and the chat would show no notice that Claude Code is waiting. Treated as a pop-up, sends are held back with
  *  the usual "Claude Code is waiting on something" notice. No card is offered: the options have no cursor and the box sits
  *  under them, so the card reader (ink-select-parser) refuses them — a keystroke answer would land in the draft. */
-const QUESTION_BEHIND_DRAFT = /send or clear your message to answer|^\s*you can answer in a moment\s*$|it shows once you send or clear what you're typing/i;
-/** How many rows above the box's top edge the line above may sit (a fullscreen status row can come between). */
+const QUESTION_BEHIND_DRAFT = /send or clear your message to answer|you can answer in a moment/i;
+/** The fullscreen plan-approval line, which has no pop-up under it. Matched at column 0 only: a reply's rows start with "● "
+ *  or are indented, and the person's own messages start with "❯ ", so only Claude Code's own line can start there. */
+const PLAN_BEHIND_DRAFT = /^Claude has a question for you\b/;
+/** How many rows above the box's top edge the line may sit (a fullscreen status row can come between; a narrow terminal
+ *  wraps the line onto two rows, so the rows are read joined). */
 const QUESTION_BEHIND_DRAFT_ROWS = 4;
+/** A reply or tool row of the conversation. None sits between a pop-up's own top edge and the box. */
+const CONVERSATION_ROW = /^\s*[●⎿]/;
 
 /** A pop-up's own footer hints, for its heading (display only). */
 const FOOTER = /\b(esc|enter|tab|space)\b.{0,24}\bto\s+\w+/i;
@@ -112,23 +118,29 @@ function headingOf(rows: string[]): string {
 
 /**
  * A question waiting behind the person's draft (QUESTION_BEHIND_DRAFT — why): its heading ('' when none is readable),
- * or null when there is none. Only the few rows directly above the box's top edge are read, never the box itself
- * (a draft could contain the words) or the conversation further up (a reply could quote them).
+ * or null when there is none. Read from the few rows directly above the box's top edge, never the box itself (a draft
+ * could contain the words), and only with proof that it is Claude Code's own line, not a reply quoting it:
+ *  - the pop-up hint needs the pop-up itself — its own column-0 top edge above, with no reply or tool row between that
+ *    edge and the box (a reply quoting the words has no such edge over it);
+ *  - the fullscreen plan line must start at column 0, where no reply or message row starts.
+ * WHY the proof (fresh review, 2026-12-10): the first version read the words alone, so a reply quoting
+ * "Send or clear your message to answer" just above the box held every send until the reply scrolled away.
  */
 function questionBehindDraft(rows: string[], bottom: number): string | null {
   let top = bottom - 1;
   while (top >= 0 && !isEdge(rows[top])) top--;
   if (top <= 0) return null;
   const above = rows.slice(Math.max(0, top - QUESTION_BEHIND_DRAFT_ROWS), top);
-  if (!above.some((r) => QUESTION_BEHIND_DRAFT.test(r))) return null;
-  // The pop-up's own column-0 rule (classic and fullscreen permission pop-ups draw one); the row under it names it.
-  for (let i = top - 1; i >= Math.max(0, top - 60); i--) {
+  if (above.some((r) => PLAN_BEHIND_DRAFT.test(r))) return '';
+  if (!QUESTION_BEHIND_DRAFT.test(above.map((r) => r.trim()).join(' '))) return null;
+  for (let i = top - 1; i >= Math.max(0, top - 80); i--) {
+    if (CONVERSATION_ROW.test(rows[i])) return null;
     if (EDGE.test(rows[i])) {
       const text = (rows[i + 1] ?? '').trim();
       return text && !FOOTER.test(text) && !QUESTION_BEHIND_DRAFT.test(text) && text.length <= 100 ? text : '';
     }
   }
-  return '';
+  return null;
 }
 
 export function readInputFocus(screen: string | null | undefined): InputFocus {
