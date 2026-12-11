@@ -1996,7 +1996,9 @@ describe('launch auto-update', () => {
       });
     }
 
-    it('a graphics build that will not start keeps the old engine and never falls back to the CPU build', async () => {
+    // WHY skipped on macOS: there is no Vulkan build for the Mac (engine-pin.ts lists only Metal there), so the
+    // install never starts and nothing is attempted — same reason as the user-pressed sibling below.
+    it.skipIf(process.platform === 'darwin')('a graphics build that will not start keeps the old engine and never falls back to the CPU build', async () => {
       const oldDir = plant(OLD, 'vulkan');
       await updateEngineConfig(home, { backend: 'vulkan' });
       const mgr = new EngineManager(home, userData, 9999);
