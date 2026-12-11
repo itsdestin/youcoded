@@ -13,6 +13,7 @@ import net from 'net';
 import fs from 'fs';
 import path from 'path';
 import { hasHost, hostCall } from '../../../desktop/src/main/headless/host-bridge';
+import { powerSaveBlocker } from '../../../desktop/src/main/headless/electron-headless';
 import { log } from '../../../desktop/src/main/logger';
 import { startBoxBridge, type BoxBridge } from './bridge';
 
@@ -307,6 +308,8 @@ async function runTask(): Promise<void> {
   const request = path.join(logs, 'box-run.json');
   if (!fs.existsSync(request)) return;
   taskRunning = true;
+  // The screen stays on while a task runs: a locked phone pauses the box, and nobody is there to unlock it.
+  const awake = powerSaveBlocker.start();
   const out = path.join(logs, 'box-run.out'); const done = path.join(logs, 'box-run.done');
   try {
     const task = JSON.parse(fs.readFileSync(request, 'utf8')) as { script?: string; cwd?: string; minutes?: number };
@@ -326,7 +329,7 @@ async function runTask(): Promise<void> {
   } catch (e) {
     try { fs.writeFileSync(done, JSON.stringify({ failed: String((e as Error)?.message ?? e) })); } catch { /* benign: the log has it */ }
     log('ERROR', 'box', 'test task failed', { error: String((e as Error)?.message ?? e) });
-  } finally { taskRunning = false; }
+  } finally { taskRunning = false; powerSaveBlocker.stop(awake); }
 }
 if (process.env.YOUCODED_BOX === '1' && hasHost()) setInterval(() => { void runTask(); }, 5000).unref?.();
 

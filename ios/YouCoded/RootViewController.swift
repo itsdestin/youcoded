@@ -384,8 +384,26 @@ final class RootViewController: UIViewController {
         sendImeOffset(max(0, pageBottom - keyboardTop), rest: rest)
     }
 
+    // WHY (Destin, 2026-12-11: "the overall scaling on iphone is also just a smidge small ... scale it a bit better
+    // for various devices so buttons are more tappable and text more legible"): the page was drawn one page-unit to
+    // one screen point, so its desktop-sized text and buttons came out smaller than iPhone apps'. The whole page is
+    // now drawn 10% larger, but never so large that the page is left narrower than 360 units (the width of a
+    // common Android phone, which the phone layout is built for): a small iPhone gets a little less than 10%.
+    // iPads keep 100%: they have the room and use the wide layout.
+    private static let phoneZoom: CGFloat = 1.10
+    private static let narrowestPage: CGFloat = 360
+    private var pageZoom: CGFloat = 1
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard traitCollection.userInterfaceIdiom == .phone, let webView, webView.bounds.width > 0 else { return }
+        let zoom = max(1, min(Self.phoneZoom, webView.bounds.width / Self.narrowestPage))
+        if abs(zoom - pageZoom) > 0.001 { pageZoom = zoom; webView.pageZoom = zoom }
+    }
+
     private func sendImeOffset(_ offset: CGFloat, rest: Bool) {
-        let rounded = offset.rounded()
+        // The page counts in its own units, which are `pageZoom` screen points each.
+        let rounded = (offset / pageZoom).rounded()
         if !rest && rounded == lastImeOffset { return }
         lastImeOffset = rounded
         webView.evaluateJavaScript("window.__ycImeOffset&&window.__ycImeOffset(\(Int(rounded))\(rest ? ",true" : ""))", completionHandler: nil)

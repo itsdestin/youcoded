@@ -24,7 +24,7 @@ export async function before() {
     // Stands in for the app's hook relay: notes what arrives, and answers a line that asks (a permission prompt does).
     onTunnel: (name, c) => { c.setEncoding('utf8'); if (name === 'open') { c.on('data', (d) => { openedUrl += d; }); return; } c.on('data', (d) => { tunnelled += d; if (d.includes('"ask"')) { c.write('{"answer":42}\n'); c.end(); } }); },
   });
-  return `bridge=${bridge.port}&btoken=${bridge.token}&home=${encodeURIComponent(home)}&mem=${process.env.MEM || 1024}`;
+  return `bridge=${bridge.port}&btoken=${bridge.token}&home=${encodeURIComponent(home)}&mem=${process.env.MEM || 1024}${process.env.CPUS ? '&cpus=' + process.env.CPUS : ''}`;
 }
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -51,7 +51,7 @@ export async function after() {
   // RIG_CMD="<shell command>": run just that in the box (in the shared home), print what it says, and stop.
   // For asking the box a question from the desk without running the whole list.
   if (process.env.RIG_CMD) {
-    const r2 = await bridge.exec('sh', ['-c', process.env.RIG_CMD], { cwd: home, timeoutMs: 300000 }).catch((e) => ({ code: -1, stdout: '', stderr: e.message }));
+    const r2 = await bridge.exec('sh', ['-c', process.env.RIG_CMD], { cwd: home, timeoutMs: Number(process.env.RIG_CMD_MIN || 5) * 60000 }).catch((e) => ({ code: -1, stdout: '', stderr: e.message }));
     console.log(`RIG_CMD exit ${r2.code}\n${r2.stdout}\n${r2.stderr}`);
     bridge.close(); return;
   }

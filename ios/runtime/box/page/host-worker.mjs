@@ -89,11 +89,16 @@ let vm;
 try {
   const support = await checkSupport();
   if (!support.ok) throw new Error('this iPhone cannot run the box: ' + support.problems.join('; '));
-  const kernel = await loadKernelModule(new URL('uk/unkernel.wasm', self.location.href));
+  // WHY several processors (2026-12-11, first real task on Destin's iPhone: a 20-second test run took 13 minutes to
+  // start; the box had one processor): the engine can give the box more, each on a thread of the page. `cpus` in
+  // the address says how many; what the box really got is logged below (the engine falls back to one by itself).
+  const cpus = Math.max(1, Math.min(8, Number(q.get('cpus') || 1)));
+  const kernel = await loadKernelModule(new URL('uk/unkernel.wasm', self.location.href), cpus > 1 ? { smp: true } : undefined);
   // The lasting disk (the page's private storage) keeps Claude Code and installed tools between launches and updates.
   const disk = await openDataDisk({ template: bundledBoot(kernel).datadisk, backend: 'opfs', size: Number(q.get('diskMB') || 4096) * 1048576 });
-  vm = await createKernel({ kernel, distro: new URL('distro/alpine', self.location.href).href, net: relayNet(q.get('relay'), q.get('token')), disks: [disk], memoryMiB: Number(q.get('mem') || 1280) });
-  log(`started (lasting disk: ${disk.persistent === true})`);
+  vm = await createKernel({ kernel, distro: new URL('distro/alpine', self.location.href).href, net: relayNet(q.get('relay'), q.get('token')), disks: [disk], memoryMiB: Number(q.get('mem') || 1280), ...(cpus > 1 ? { cpus } : {}) });
+  const st = (() => { try { return vm.stats(); } catch { return {}; } })();
+  log(`started (lasting disk: ${disk.persistent === true}; processors: ${st.cpus ?? '?'}${st.cpuLimit ? ' of ' + st.cpuLimit.requested + ' asked, ' + st.cpuLimit.reason : ''})`);
   await vm.mount(home, await remoteFs(door('fs'), log));
   log('home folder shared');
   await syncClock('start');
@@ -103,7 +108,11 @@ try {
   };
   // WHY these tools: Claude Code refuses to run any command without bash, and reaches for git and curl constantly;
   // the app's hook scripts are Node programs. Installed once, then kept on the lasting disk.
-  const tools = await sh('command -v bash git curl node >/dev/null 2>&1 && echo had || { sudo apk add --no-cache bash git curl nodejs >/dev/null 2>&1; command -v bash git curl node >/dev/null 2>&1 && echo added || echo failed; }', 300000);
+  // WHY npm and python3 too (2026-12-11, first real task on Destin's iPhone): without the system's own npm, the
+  // engine's stand-in fetched a second Node into the SHARED home (the phone's Documents, backed up and slow); and
+  // Claude Code reaches for Python constantly, which was simply missing. `/usr/bin/npm`, not `command -v npm`: the
+  // stand-in is also called npm. npm is in Alpine's "community" list, which the box does not have turned on.
+  const tools = await sh('command -v bash git curl node python3 >/dev/null 2>&1 && [ -x /usr/bin/npm ] && echo had || { grep -q /community /etc/apk/repositories || sed -n "s#/main\\$#/community#p" /etc/apk/repositories | head -n 1 | sudo tee -a /etc/apk/repositories >/dev/null; sudo apk add --no-cache bash git curl nodejs npm python3 py3-pip >/dev/null 2>&1; command -v bash git curl node python3 >/dev/null 2>&1 && [ -x /usr/bin/npm ] && echo added || echo failed; }', 600000);
   log(`tools: ${tools.out || tools.err}`);
   // The engine's `claude` downloads Anthropic's own release on first use and puts it in ~/.local/bin (box-side home).
   const cc = await sh('claude --version 2>&1 | tail -n 1', 600000);
@@ -243,12 +252,20 @@ async function tunnel(m) {
  *  one for the browser to come back). One connection, carried over its own WebSocket. */
 async function dial(m) {
   const ws = new WebSocket(door('dial', m.id)); ws.binaryType = 'arraybuffer';
+  // WHY kept: what the backend sends while the box is still connecting (slower with several processors) used to
+  // arrive before anything listened for it and was lost: sign-in then waited for a request that never came.
+  const early = []; let hungUp = false;
+  ws.onmessage = (e) => { early.push(e.data); };
+  ws.onclose = () => { hungUp = true; };
   await new Promise((ok) => { ws.onopen = ok; ws.onerror = ok; });
   let conn;
-  try { conn = await vm.connect(m.port); } catch { ws.close(); return; }
+  try { conn = await vm.connect(m.port); } catch (e) { log(`dial ${m.port} failed: ${String(e && e.message || e)}`); ws.close(); return; }
   const writer = conn.writable.getWriter();
-  ws.onmessage = (e) => { writer.write(typeof e.data === 'string' ? new TextEncoder().encode(e.data) : new Uint8Array(e.data)).catch(() => { /* benign: the program closed first */ }); };
+  const pass = (d) => { writer.write(typeof d === 'string' ? new TextEncoder().encode(d) : new Uint8Array(d)).catch(() => { /* benign: the program closed first */ }); };
+  for (const d of early) pass(d);
+  ws.onmessage = (e) => pass(e.data);
   ws.onclose = () => { writer.close().catch(() => { /* benign */ }); };
+  if (hungUp) ws.onclose();
   const reader = conn.readable.getReader();
   try { for (;;) { const { value, done } = await reader.read(); if (done) break; if (ws.readyState === 1) ws.send(value); } } catch { /* the program's side broke off */ }
   if (ws.readyState === 1) ws.close();

@@ -47,6 +47,8 @@ final class BoxHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
                     URLQueryItem(name: "relay", value: String(port)), URLQueryItem(name: "token", value: relay.token),
                     URLQueryItem(name: "bridge", value: String(bridgePort)), URLQueryItem(name: "btoken", value: bridgeToken),
                     URLQueryItem(name: "home", value: home), URLQueryItem(name: "mem", value: "1280"),
+                    // Four of the phone's processors for the box (host-worker.mjs has WHY; it falls back to one by itself).
+                    URLQueryItem(name: "cpus", value: "4"),
                 ]
                 guard let url = parts.url else { self.stop(); done("The app could not open Claude Code's page."); return }
                 self.note("opening the box")
