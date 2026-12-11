@@ -1984,23 +1984,16 @@ pre.yc-code code {
 html[data-phone-tab] .session-menu,
 html[data-phone-tab] .screen-view { animation: none !important; }
 html[data-phone-tab] .phone-page-shell { transition: none !important; }
-/* The tab bar's rise (PhoneTabBar): the tabs slide up and the row of Games and pinned pages under them comes into view.
-   The bar clips everything below its own bottom edge (so the hidden row never shows) but nothing above its top (so the
-   raised tabs do). --more-h: the hidden row's height, measured in PhoneTabBar.
-   WHY one solid surface, down or up (Destin, 2026-12-10: "the colors shift when i slide it up"): the bar used to be
-   see-through while down and switch to the panel colour the moment it started rising. It is now always the panel
-   colour, so the tabs and the row under them move as one unchanging piece. */
-/* The bar, the lifting box and the row it reveals all take the panel colour, so no part of it is see-through. */
-.phone-tab-bar { clip-path: inset(-100vh 0 0 0); background-color: var(--panel); }
-.phone-tab-more-row { background-color: var(--panel); }
-.phone-tab-lift {
-  background-color: var(--panel);
-  transition: transform var(--phone-page-ms) var(--phone-page-ease);
-}
-.phone-tab-lift.is-open { transform: translateY(calc(-1 * var(--more-h, 0px))); }
+/* The tab bar's rise (PhoneTabBar): the tabs slide up and the row of Games and pinned pages under them comes into view,
+   while the page above is pushed up under its header by the same distance (both moved by script, frame by frame). The
+   bar clips everything below its own bottom edge (so the hidden row never shows) but nothing above its top (so the
+   raised tabs do). WHY no fill of its own (Destin, 2026-12-10: "it should not be opaque ... it should keep the same
+   color/glass effect"): the tiles keep their usual glass, and since the page moves out of the way there is nothing
+   under the raised bar to show through it. */
+.phone-tab-bar { clip-path: inset(-100vh 0 0 0); }
 @media (prefers-reduced-motion: reduce) {
   .session-menu, .screen-view { animation-duration: 1ms !important; }
-  .phone-page-shell, .phone-tab-lift { transition-duration: 1ms !important; }
+  .phone-page-shell { transition-duration: 1ms !important; }
 }
 
 /* The phone bar's ☰ + name button (HeaderBar). It rests in an inset box like the files and terminal buttons, so per

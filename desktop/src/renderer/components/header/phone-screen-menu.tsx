@@ -163,7 +163,8 @@ export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { 
       {/* 2026-12-09 (Destin: buttons "still feel a bit too small for mobile"): both are 36px, up from 30px, the
           height the app's other phone fields use; still one size, as he asked on round 6. The box is the shared search
           pill with its filters docked inside (MenuFilterPanel). */}
-      {!formOpen && <div className="relative z-10 shrink-0 px-4 pt-2 flex flex-col gap-1.5" style={{ order: 1, marginTop: -ACTIONS_H, height: ACTIONS_H }}>
+      {/* data-tab-push: the tab bar pushes this up with the list when it rises (PhoneTabBar). */}
+      {!formOpen && <div data-tab-push className="relative z-10 shrink-0 px-4 pt-2 flex flex-col gap-1.5" style={{ order: 1, marginTop: -ACTIONS_H, height: ACTIONS_H }}>
         <SearchFilterPill value={q} onChange={setQuery} placeholder="Search chats" inputAriaLabel="Search chats"
           className="phone-menu-frost w-full" activeFilters={activeFilters} filterOpen={filterOpen}
           onToggleFilter={() => setFilterOpen((o) => !o)} filterLabel="Filters">
@@ -203,42 +204,108 @@ function Tile({ t, onTap }: { t: PlaceTile; onTap: () => void }) {
 
 /** How far (px) a finger must travel up or down before the bar takes it as a swipe, not a tap. */
 const SWIPE_SLOP = 10;
+/** The app's scroll fade size (scroll-mask.css): the pushed page fades out over this much as it meets the header line. */
+const PUSH_FADE = 40;
+/** The phone pages' curve (globals.css --phone-page-ease, cubic-bezier(0.32, 0.72, 0, 1)), solved for the script-driven
+ *  rise: x(t) is inverted by bisection, 12 steps (sub-pixel at these distances). */
+function pageEase(p: number): number {
+  const bz = (t: number, a: number, b: number) => 3 * a * t * (1 - t) ** 2 + 3 * b * t * t * (1 - t) + t ** 3;
+  let lo = 0, hi = 1, t = p;
+  for (let i = 0; i < 12; i++) { t = (lo + hi) / 2; if (bz(t, 0.32, 0) < p) lo = t; else hi = t; }
+  return bz(t, 0.72, 1);
+}
+
+/** The page the bar pushes up: the marked parts ([data-tab-push]) of the screen it sits on (the ☰ menu, a place, Games,
+ *  Settings). Each part's top is read once per move (with its current push taken back out), so a part's fade line can
+ *  sit exactly at the header: the top of the highest part. */
+interface PushPart { el: HTMLElement; top: number }
+function pushParts(from: HTMLElement | null, current: number): PushPart[] {
+  const scope = from?.closest('.session-menu, .screen-view, [data-tab-scope]');
+  if (!scope) return [];
+  return Array.from(scope.querySelectorAll<HTMLElement>('[data-tab-push]'))
+    .filter((el) => !el.contains(from))
+    .map((el) => ({ el, top: el.getBoundingClientRect().top + current }));
+}
 
 /** The phone's tab bar (ScreenMenuFooter builds the tiles): four tabs with a handle above them, and under them a second
  *  row, Games and the pinned pages, kept out of sight below the screen's edge. A swipe up (or a tap on the handle) slides
  *  the whole bar up so the tabs rise and that row comes into view beneath them (Destin, 2026-12-10: "the 4 visible cards
  *  would slide up and reveal the additional buttons/cards below them"). It follows the finger and settles up or down on
- *  release (past half, or a flick); a swipe down, a tap outside, Back or Escape lowers it. Only the bar moves (a
- *  transform), over the screen above it, so the screen's own layout never shifts. */
+ *  release (past half, or a flick); a swipe down, a tap outside, Back or Escape lowers it.
+ *  WHY the page moves too (Destin, 2026-12-10: "when i swipe up, it should push the whole page above it upwards, and the
+ *  page should slide under the relevant page's header ... with our normal fade effect under the header line"): the page
+ *  is moved up by exactly as far as the bar rises (a transform, so its layout never changes), and fades out over the
+ *  app's usual 40px where it meets the header line. One script moves both, frame by frame, so they never drift apart. */
 export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: PlaceTile[]; moreDot?: string | null }) {
   const [open, setOpen] = useState(false);
   useEscClose(open, () => setOpen(false));
   const lift = useRef<HTMLDivElement>(null);
   const moreRow = useRef<HTMLDivElement>(null);
-  // How far the bar rises: the hidden row's height. Written to the lifting box as --more-h on resize only (performance
-  // rule 6: one write per resize), so the open position (globals.css .phone-tab-lift) follows two-line names.
+  // y: where the bar is now (0 = down, -h = up). parts: the page being pushed, read at the start of each move.
+  const pos = useRef({ y: 0, parts: [] as PushPart[], raf: 0, target: 0 as number | null });
+  // Writes one frame: the bar's offset, and the page pushed up by the same amount with its fade line at the header.
+  // performance rule 6: transform and mask only (no layout), straight to the elements, no React render per frame.
+  const paint = useCallback((y: number) => {
+    const p = pos.current; p.y = y;
+    const el = lift.current;
+    if (el) el.style.transform = y ? `translateY(${y}px)` : '';
+    const L = -y;
+    const head = p.parts.length ? Math.min(...p.parts.map((x) => x.top)) : 0;
+    for (const { el: part, top } of p.parts) {
+      part.style.transform = L ? `translateY(${-L}px)` : '';
+      // In the part's own (moved) frame the header line is at head - top + L; above it nothing shows, and the page
+      // fades in over the next PUSH_FADE px (less while the push is still shorter than that, so it starts from none).
+      const line = head - top + L;
+      const mask = L && line > 0 ? `linear-gradient(to bottom, transparent ${line}px, #000 ${line + Math.min(PUSH_FADE, L)}px)` : '';
+      part.style.maskImage = mask;
+      part.style.webkitMaskImage = mask;
+    }
+  }, []);
+  const startMove = useCallback(() => {
+    const p = pos.current;
+    if (p.raf) { cancelAnimationFrame(p.raf); p.raf = 0; }
+    p.parts = pushParts(lift.current, -p.y);
+  }, []);
+  // Settles the bar (and the page) at up or down on the phone pages' curve and speed; reduced motion jumps.
+  const settle = useCallback((up: boolean) => {
+    const p = pos.current;
+    const h = moreRow.current?.offsetHeight ?? 0;
+    const to = up ? -h : 0;
+    if (p.target === to && p.raf) return;
+    startMove();
+    p.target = to;
+    const from = p.y;
+    const ms = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 300;
+    if (!ms || from === to) { paint(to); p.target = null; return; }
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const k = Math.min(1, (now - t0) / ms);
+      paint(from + (to - from) * pageEase(k));
+      if (k < 1) p.raf = requestAnimationFrame(step); else { p.raf = 0; p.target = null; }
+    };
+    p.raf = requestAnimationFrame(step);
+  }, [paint, startMove]);
+  useEffect(() => { settle(open); }, [open, settle]);
+  // A row that changes height while raised (a pinned page added, a long name wrapping) re-settles at the new height.
   useEffect(() => {
-    const row = moreRow.current, box = lift.current;
-    if (!row || !box) return;
-    const ro = new ResizeObserver(() => box.style.setProperty('--more-h', `${row.offsetHeight}px`));
+    const row = moreRow.current;
+    if (!row) return;
+    const ro = new ResizeObserver(() => { if (pos.current.y) settle(true); });
     ro.observe(row);
     return () => ro.disconnect();
-  }, []);
+  }, [settle]);
+  // Leaving (a tab switch, the screen closing) puts the page back where it was.
+  useEffect(() => () => { const p = pos.current; if (p.raf) cancelAnimationFrame(p.raf); p.raf = 0; paint(0); }, [paint]);
   const g = useRef<{ id: number; x0: number; y0: number; on: boolean; base: number; h: number; y: number; vy: number; t: number; raf: number } | null>(null);
   const swallow = useRef(false);
-  const openRef = useRef(open);
-  openRef.current = open;
-  // A drag writes the bar's transform straight to it, once per frame (performance rule 6: no React render per move); on
-  // release the class takes over again and its transition finishes the move.
   const onPointerDown = useCallback((e: React.PointerEvent<HTMLElement>) => {
     if (!e.isPrimary || !moreRow.current) return;
     const h = moreRow.current.offsetHeight || 1;
-    const base = openRef.current ? -h : 0;
-    g.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, base, h, y: base, vy: 0, t: e.timeStamp, raf: 0 };
+    g.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, base: 0, h, y: 0, vy: 0, t: e.timeStamp, raf: 0 };
   }, []);
   const onPointerMove = useCallback((e: React.PointerEvent<HTMLElement>) => {
-    const s = g.current; const el = lift.current;
-    if (!s || !el || e.pointerId !== s.id) return;
+    const s = g.current;
+    if (!s || e.pointerId !== s.id) return;
     const dy = e.clientY - s.y0;
     if (!s.on) {
       if (Math.abs(dy) < SWIPE_SLOP && Math.abs(e.clientX - s.x0) < SWIPE_SLOP) return;
@@ -246,28 +313,31 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
       if (Math.abs(e.clientX - s.x0) >= Math.abs(dy)) { g.current = null; return; }
       s.on = true; s.y0 = e.clientY;
       try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* benign: throws only when the pointer already ended; the drag still follows the moves it gets */ }
-      el.style.transition = 'none';
-      el.style.willChange = 'transform';
+      // The drag picks the bar up wherever it is (mid-settle included).
+      startMove(); pos.current.target = null;
+      s.base = pos.current.y; s.y = s.base;
     }
     const next = Math.max(-s.h, Math.min(0, s.base + e.clientY - s.y0));
     const dt = Math.max(1, e.timeStamp - s.t);
     s.vy = (next - s.y) / dt;
     s.y = next; s.t = e.timeStamp;
-    if (!s.raf) s.raf = requestAnimationFrame(() => { s.raf = 0; el.style.transform = `translateY(${s.y}px)`; });
-  }, []);
+    if (!s.raf) s.raf = requestAnimationFrame(() => { s.raf = 0; paint(s.y); });
+  }, [paint, startMove]);
   const onPointerEnd = useCallback((e: React.PointerEvent<HTMLElement>) => {
-    const s = g.current; const el = lift.current;
-    if (!s || !el || e.pointerId !== s.id) return;
+    const s = g.current;
+    if (!s || e.pointerId !== s.id) return;
     g.current = null;
     if (!s.on) return;
     // The tap that ends a swipe must not also press the tile under the finger.
     swallow.current = true;
     window.setTimeout(() => { swallow.current = false; }, 0);
     if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; }
-    const shouldOpen = e.type === 'pointerup' && (s.vy < -0.4 || (s.vy <= 0.4 && s.y < -s.h / 2));
-    el.style.transition = ''; el.style.transform = ''; el.style.willChange = '';
+    paint(s.y);
+    const shouldOpen = e.type === 'pointerup' ? (s.vy < -0.4 || (s.vy <= 0.4 && s.y < -s.h / 2)) : s.base !== 0;
+    // settle() directly too: when the state does not change (a half swipe that springs back) no effect would run.
+    settle(shouldOpen);
     setOpen(shouldOpen);
-  }, []);
+  }, [paint, settle]);
   const onClickCapture = useCallback((e: React.MouseEvent) => {
     if (swallow.current) { e.preventDefault(); e.stopPropagation(); swallow.current = false; }
   }, []);
@@ -280,7 +350,7 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
     <div className="phone-tab-bar relative z-20 shrink-0 pb-3" style={{ order: 1, touchAction: 'none' }} {...drag}>
       {/* A tap anywhere outside lowers the raised bar, as outside any popover. */}
       {open && <div aria-hidden className="fixed inset-0" onClick={() => setOpen(false)} />}
-      <div ref={lift} className={`phone-tab-lift${open ? ' is-open' : ''} relative pt-2 flex flex-col`}>
+      <div ref={lift} className="relative pt-2 flex flex-col">
         {/* D-2 round 5: the tapered line above the tiles, 16px in from either side; it rises with them. */}
         <div className="tapered-rule" />
         {/* The handle: the grip, and a button for those who tap. A challenge shows on it while the row is hidden. */}
@@ -295,7 +365,7 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
         {/* The hidden row, just under the tabs and below the bar's edge until the bar rises. pt-3 matches the bar's own
             pb-3, so not a sliver of it shows while down, and raised it ends the same 12px above the bottom. */}
         <div ref={moreRow} inert={!open} aria-hidden={!open || undefined} role="group" aria-label="Games and pinned pages"
-          className="phone-tab-more-row absolute inset-x-0 top-full px-4 pt-3 grid grid-cols-4 gap-2">
+          className="absolute inset-x-0 top-full px-4 pt-3 grid grid-cols-4 gap-2">
           {more.map((t) => <Tile key={t.key} t={t} onTap={tap(t)} />)}
         </div>
       </div>

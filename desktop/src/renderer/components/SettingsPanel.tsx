@@ -338,6 +338,7 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
         // links into the desktop settings slide"): there it is a page pushed from the menu, so it comes in from the
         // right as the menu leaves to the left, on the same curve and speed (globals.css → "Phone pages"), and Back
         // sends it out to the right as the menu returns. A computer keeps the left-hand drawer.
+        data-tab-scope
         className={`fixed top-0 left-0 h-full z-50 transform transition-transform duration-300 ease-out overlay-no-drag ${
           phone ? `w-full phone-page-shell ${open ? 'translate-x-0' : 'translate-x-full'}` : `w-80 max-sm:w-full ${open ? 'translate-x-0' : '-translate-x-full'}`
         }`}
@@ -384,6 +385,9 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
           </div>
           <ScreenMark name="settings" />
 
+          {/* data-tab-push: the page the phone's tab bar pushes up under the head as it rises (PhoneTabBar). A wrapper, so
+              its fade does not replace the list's own scroll fade. */}
+          <div data-tab-push className="flex-1 min-h-0 flex flex-col">
           <div ref={outerScrollRef} className="scroll-mask relative overflow-y-auto overflow-x-hidden min-h-0 scrollbar-none settings-drawer-scroll flex-1">
             {isAndroid() ? (
               <AndroidSettings open={open} onClose={onClose} onSendInput={onSendInput} onRunCommand={onRunCommand} onOpenThemeMarketplace={onOpenThemeMarketplace} onPublishTheme={onPublishTheme} syncAutoOpen={syncAutoOpen} onSyncAutoOpenHandled={onSyncAutoOpenHandled} />
@@ -407,6 +411,7 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
                 onShowMeAround={onShowMeAround}
               />
             )}
+          </div>
           </div>
           {/* Phone: the tab bar at the foot, as under Projects, Pages and Games (Destin, 2026-12-10: "the bottom nav should
               still be visible at the bottom of settings, as it is for the other pages"). */}

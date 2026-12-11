@@ -2434,6 +2434,10 @@ export default function SessionStrip({
           <ScreenMark name="chat/sessions" />
           {shiftNavActive.current && <ScreenMark name="chat/switcher" />}
           {phone && <ScreenMenuTop onClose={closeMenuList} onReopen={reopenMenuList} onNew={openNewForm} formOpen={showNewForm} />}
+          {/* WHY a wrapper (phone only; `contents` elsewhere, so a computer's menu lays out exactly as before): everything
+              between the head and the tab bar is the page the bar pushes up under the head when it rises (PhoneTabBar,
+              Destin 2026-12-10: "it should push the whole page above it upwards"). One box moves and fades as one. */}
+          <div data-tab-push className={phone ? 'flex flex-col flex-1 min-h-0' : 'contents'}>
           {/* Android only ever has one window, so the "in this window" scoping label is meaningless there */}
           {sessions.length > 0 && (!isAndroid() || phone) && (
             <>
@@ -3028,6 +3032,7 @@ export default function SessionStrip({
               </button>
             </div>
           )}
+          </div>
           {phone && drawerFooter}
         </div>
         </>,
