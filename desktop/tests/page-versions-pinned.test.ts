@@ -126,3 +126,30 @@ async function storeBytes(): Promise<number> {
   await walk(path.join(root, 'page-versions'));
   return n;
 }
+
+describe('pinned checkpoints: another page\'s cleanup', () => {
+  it('cannot delete the blobs of a restore point that is still being written', async () => {
+    // two pages, so the per-page queue does not serialise them
+    const dirs: Record<string, string> = { A: path.join(root, 'Pages', 'a'), B: path.join(root, 'Pages', 'b') };
+    for (const [id, d] of Object.entries(dirs)) { await fs.mkdir(d, { recursive: true }); await fs.writeFile(path.join(d, 'page.html'), `<p>${id} my own changes</p>`); await fs.writeFile(path.join(d, 'page.json'), `{"name":"${id}"}`); }
+    const v = new PageVersions({ root: () => root, pageDir: async (id) => dirs[id] ?? null });
+    await v.checkpoint('A', 'before update', { full: true, pinned: true });
+    // The moment between "blobs written" and "manifest written" for B: page A is forgotten right then, which runs the cleanup.
+    const priv = v as unknown as { readPinned: (id: string) => Promise<unknown>; gcBlobs: () => Promise<void> };
+    const real = priv.readPinned.bind(v); const realGc = priv.gcBlobs.bind(v);
+    let cleaned = false; let fired: Promise<void> | null = null;
+    priv.gcBlobs = async () => { await realGc(); cleaned = true; };
+    priv.readPinned = async (id: string) => {
+      if (id === 'B' && !fired) {
+        fired = v.forget('A');
+        // settle: give the cleanup every chance to run to its end now; with the store lock it must still be waiting.
+        for (let i = 0; i < 400 && !cleaned; i++) await new Promise<void>((r) => setImmediate(r));
+      }
+      return real(id);
+    };
+    const b = await v.checkpoint('B', 'before update', { full: true, pinned: true });
+    await fired;
+    expect(b.ok).toBe(true);
+    if (b.ok) expect(await v.restorePinned('B', b.at)).toEqual({ ok: true });
+  });
+});

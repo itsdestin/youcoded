@@ -70,6 +70,14 @@ export function versionLabel(request: string): string {
 export class PageVersions {
   /** One write at a time per page: a second request sent while the first is being saved must not interleave. */
   private chains = new Map<string, Promise<unknown>>();
+  /** WHY a store-wide lock as well (code review, finding 4): the per-page queue cannot stop page A's blob cleanup from running
+   *  between "page B's blobs written" and "page B's manifest written" and deleting B's blobs as unreferenced. */
+  private storeChain: Promise<unknown> = Promise.resolve();
+  private withStore<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.storeChain.catch(() => {}).then(work); // benign: the earlier holder already told its own caller
+    this.storeChain = next;
+    return next;
+  }
 
   constructor(private readonly deps: { root: () => string; pageDir: (id: string) => Promise<string | null>; byteCap?: number }) {}
 
@@ -246,7 +254,8 @@ export class PageVersions {
   }
 
   /** Delete blobs no pinned manifest (of any page) points at any more. */
-  private async gcBlobs(): Promise<void> {
+  private gcBlobs(): Promise<void> { return this.withStore(() => this.gcBlobsLocked()); }
+  private async gcBlobsLocked(): Promise<void> {
     const used = new Set<string>();
     let pageDirs: string[] = [];
     try { pageDirs = (await fs.readdir(this.storeRoot(), { withFileTypes: true })).filter((e) => e.isDirectory() && e.name !== 'blobs').map((e) => e.name); } catch { return; } // benign: no store yet
@@ -277,6 +286,8 @@ export class PageVersions {
       return { ok: false, reason: 'BYTE_CAP', message: 'There is not enough room left for restore points on this computer. Free some space or remove old pages, then try again.' };
     }
     try {
+      // The blobs and the manifest that points at them are one step as far as cleanup is concerned.
+      return await this.withStore(async (): Promise<PinnedResult> => {
       await fs.mkdir(this.blobDir(), { recursive: true });
       for (const [sha, bytes] of blobs) await writeBytes(path.join(this.blobDir(), sha), bytes);
       const existing = await this.readPinned(pageId);
@@ -286,6 +297,7 @@ export class PageVersions {
       // Written as waiting for acceptance: it cannot be evicted until the person accepts the result (or puts back).
       await atomicWrite(path.join(this.pinnedDir(pageId), `${at}.json`), JSON.stringify({ label: versionLabel(label), at, awaiting: true, files } satisfies PinnedSaved));
       return { ok: true, at };
+      });
     } catch {
       return { ok: false, reason: 'WRITE_FAILED', message: 'The restore point could not be saved.' };
     }
