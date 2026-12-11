@@ -1429,7 +1429,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // finishes after 2.5 s, like the ChatGPT and OpenRouter fakes above.
   const signInPin = typeof location !== 'undefined' ? new URLSearchParams(location.search).get('signIn') : null;
   let claudeSignInTimer: ReturnType<typeof setTimeout> | null = null;
-  // WHY `?signIn=failed` (overnight bug hunt, 2026-12-10): pictures the "Signing in didn't finish." card that main
+  // WHY `?signIn=failed` (overnight bug hunt, 2026-12-10): pictures the "Signing in failed." card that main
   // reports when Claude Code's login process exits early — same words as main's SIGN_IN_ENDED_MESSAGE.
   let claudeSignInFailed: string | null = null;
   const claudeCode = { status: async () => (claudeSignInFailed ? { ...claudeCodeStatus, signInFailed: claudeSignInFailed } : claudeCodeStatus),

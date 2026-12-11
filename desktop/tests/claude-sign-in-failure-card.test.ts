@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // WHY: when Claude's login ends with an error the store must move to "failed" (the card's red
-// "Signing in didn't finish" + Try again) instead of waiting out the 10-minute cap.
+// "Signing in failed" + Try again) instead of waiting out the 10-minute cap.
 import { describe, it, expect, vi } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 import { startSignIn, cancelSignIn, useSignInPhase } from '../src/renderer/state/provider-sign-in-store';
