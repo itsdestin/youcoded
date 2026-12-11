@@ -552,25 +552,23 @@ export const CONTEXT_POPUP_R5: Candidate[] = [
 // header above the main box. let me see a variant that removes the second outer
 // container around "status bar shows"".
 
-/** Bigger ring: the share, and used/size under it. */
+/** Small ring with the share inside; used/size in small text under the ring.
+ *  WHY (Destin, round 8: "lets try putting it under ring. and make ring a bit smaller"):
+ *  with the count outside, the ring only has to hold "38%", so it can shrink to 44,
+ *  and the count goes back to the app's 11px smallest text (no exception needed). */
 function BigRing({ chat }: { chat: Chat }) {
-  // WHY 56 (Destin, round 8: 68 was "still much bigger than i want"): close to the
-  // switcher's height while still holding "310/500k" at 9px inside.
-  const size = 56; const stroke = 2.5; const r = size / 2 - stroke; const c = 2 * Math.PI * r;
+  const size = 44; const stroke = 2.5; const r = size / 2 - stroke; const c = 2 * Math.PI * r;
   return (
-    <div className="relative shrink-0" style={{ width: size, height: size }}>
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90" aria-label={`${chat.leftPct}% left`}>
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} className="stroke-current text-inset" />
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} strokeLinecap="round" className="stroke-current text-accent"
-          strokeDasharray={`${c * chat.leftPct / 100} ${c}`} />
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center leading-none gap-0.5">
-        <span className="text-xs font-semibold text-fg tabular-nums">{chat.leftPct}%</span>
-        {/* WHY 9px, below the app's 11px floor: Destin chose to break that rule here only
-            (round 8, "i imagined the ##/## being significantly smaller font"). The build
-            gives it a named size with this reason, not a raw pixel value. */}
-        <span className="text-fg-muted tabular-nums" style={{ fontSize: 9 }}>{k(USED).replace(/k$/, '')}/{k(chat.window)}</span>
+    <div className="shrink-0 flex flex-col items-center gap-1">
+      <div className="relative" style={{ width: size, height: size }}>
+        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90" aria-label={`${chat.leftPct}% left`}>
+          <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} className="stroke-current text-inset" />
+          <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} strokeLinecap="round" className="stroke-current text-accent"
+            strokeDasharray={`${c * chat.leftPct / 100} ${c}`} />
+        </svg>
+        <span className="absolute inset-0 flex items-center justify-center text-xs font-semibold text-fg tabular-nums">{chat.leftPct}%</span>
       </div>
+      <span className="text-2xs leading-none text-fg-muted tabular-nums whitespace-nowrap">{k(USED)}/{k(chat.window)}</span>
     </div>
   );
 }
