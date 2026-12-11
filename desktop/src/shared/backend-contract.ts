@@ -48,6 +48,7 @@ import type { NativeChannelTypes } from './native-channel-types';
 import type { ModelsChannelTypes } from './models-channel-types';
 import type { FilesChannelTypes } from './files-channel-types';
 import type { PageShareBridge, PageShareChannelTypes } from './page-share-types';
+import type { WallBridge, WallChannelTypes } from './wall-types';
 import type { AppChannelTypes } from './app-channel-types';
 import type { BrowserBridge, BrowserChannelTypes } from './browser-types';
 import type { OfficeChannelTypes } from './office-channel-types';
@@ -649,6 +650,9 @@ export const IPC = {
   PAGESHARE_UPDATE_APPLY: 'pageshare:update-apply',
   PAGESHARE_KEEP_CHANGES: 'pageshare:keep-changes',
   PAGESHARE_UPDATE_CHANGED: 'pageshare:update-changed', // push: the list of pages with a newer version changed
+  // ---- The walled-off address (pages sharing task 18) — shared/wall-types.ts WallBridge; main/ipc/wall.ts ----
+  WALL_OPEN: 'wall:open',
+  WALL_CLOSE: 'wall:close',
   // ---- Automations (pages-finish step 4) — shared/automation-types.ts AutomationsBridge ----
   AUTOMATIONS_LIST: 'automations:list',
   AUTOMATIONS_RUNS: 'automations:runs',
@@ -1013,7 +1017,7 @@ export interface ChannelDef<Ctx = ChannelCtx, Payload = any, Result = any> {
  *  so a handler, the desktop bridge and the phone shim cannot disagree about a channel's shape.
  *  `request` is the ONE object the caller sends (void = no payload). A family adds its rows here
  *  when it moves into the table. */
-export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes, PageShareChannelTypes {
+export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChannelTypes, MarketplaceChannelTypes, SyncChannelTypes, SessionChannelTypes, NativeChannelTypes, ModelsChannelTypes, FilesChannelTypes, AppChannelTypes, OfficeChannelTypes, PageShareChannelTypes, WallChannelTypes {
   'tags:list': { request: void; response: TagListResult };
   'tags:create': { request: { label: string; color: string }; response: TagMutationResult };
   'tags:update': { request: { id: string; patch: TagPatch }; response: TagMutationResult };
@@ -1617,6 +1621,8 @@ interface ClaudeApi {
   pages?: PagesBridge;
   // Pages sharing (task 16): share, add, update. Shape: shared/page-share-types.ts.
   pageShare?: PageShareBridge;
+  // The walled-off address for untrusted documents (task 18). Shape: shared/wall-types.ts.
+  wall?: WallBridge;
   // Automations (pages-finish step 4). Shape: shared/automation-types.ts.
   automations?: AutomationsBridge;
   // Office (build plan Task 5). Optional: absent in any host with no Office channels, and the file panels then keep their

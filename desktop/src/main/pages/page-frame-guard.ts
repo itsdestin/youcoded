@@ -31,8 +31,10 @@ export interface PageFrameNavigation {
   frame: PageGuardFrame | null;
 }
 
-/** The only places a page frame may go: its own document, or blank. */
-const STAYS_HOME = (url: string): boolean => url === 'about:srcdoc' || url === 'about:blank';
+/** The only places a page frame may go: its own document, or blank. WHY `ycwall:` too: a page on the walled-off address
+ *  (task 18) loads from `ycwall://<token>/`; which address, and that it may never move to another, is the wall guard's job
+ *  (wall/wall-frame-guard.ts), which sees the same navigation. A page frame still cannot leave for any web address. */
+const STAYS_HOME = (url: string): boolean => url === 'about:srcdoc' || url === 'about:blank' || /^ycwall:/i.test(url);
 /** Bounded: a long session opens many pages; the oldest ids are long gone. */
 const MAX_KNOWN = 2000;
 

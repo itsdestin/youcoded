@@ -57,6 +57,8 @@ import { safeOpenExternal, secureAppWindow } from './window-hardening';
 import { sealPageFrames } from './pages/page-frame-guard';
 import { officeIpc } from './ipc/office'; // the table's Office channels reach the modules below through this (ipc/office.ts)
 import { startOffice } from './office/office-boot';
+import { WALL_SCHEME_PRIVILEGES, registerWallProtocol } from './wall/wall-protocol';
+import { getWallRegistry } from './wall/wall-registry';
 import { getOfficeSessions, quitOfficeSessions } from './office/office-session-registry';
 import { refuseCloseForUnsaved, refuseQuitForUnsaved, watchUnsavedEdits } from './unsaved-quit';
 import { syncJournals } from './office/office-journal-sync';
@@ -459,6 +461,8 @@ protocol.registerSchemesAsPrivileged([
   // WHY no corsEnabled/stream (spike had both): a Task 6 dev run without them opened docx/xlsx/pptx and a pictured docx, loaded fonts,
   // saved typing, and a pptx's video clip played and seeked from asc/docmedia — the editor only fetches its own origin (no CORS).
   { scheme: 'office', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  // The walled-off address for pages and HTML previews (pages sharing task 18): the same standard+secure shape as office:, its own origin per document (wall/wall-protocol.ts).
+  { ...WALL_SCHEME_PRIVILEGES },
 ]);
 
 // The permission-overrides cache lives in app-signals.ts (2026-10-14): ipc-handlers.ts must not
@@ -1589,6 +1593,7 @@ void app.whenReady().then(async () => {
 
   await startOffice(app); // sealed office:// origins, the office:* handlers and live comments (office/office-boot.ts)
   perfMark('main:chore:office-protocol:done');
+  registerWallProtocol(getWallRegistry()); // ycwall:// documents for pages and HTML previews (wall/wall-protocol.ts)
 
   // Marketplace auth store — instantiated once at startup, passed to IPC handlers.
   // The auth store holds the bearer token in the main process only; the token

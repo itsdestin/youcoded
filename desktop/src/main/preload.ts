@@ -409,6 +409,8 @@ const IPC = {
   PAGESHARE_UPDATE_APPLY: 'pageshare:update-apply',
   PAGESHARE_KEEP_CHANGES: 'pageshare:keep-changes',
   PAGESHARE_UPDATE_CHANGED: 'pageshare:update-changed',
+  WALL_OPEN: 'wall:open',
+  WALL_CLOSE: 'wall:close',
   AUTOMATIONS_LIST: 'automations:list',
   AUTOMATIONS_RUNS: 'automations:runs',
   AUTOMATIONS_SAVE: 'automations:save',
@@ -640,6 +642,7 @@ const DESKTOP_WINDOW_CAPABILITIES = {
   sessionRecord: true,
   assistantBrowser: true,
   pageFiles: true,
+  wall: true,
 } as const;
 // <<< GENERATED-CAPABILITIES
 
@@ -2637,6 +2640,12 @@ contextBridge.exposeInMainWorld('claude', {
       ipcRenderer.on(IPC.PAGESHARE_UPDATE_CHANGED, handler);
       return () => ipcRenderer.removeListener(IPC.PAGESHARE_UPDATE_CHANGED, handler);
     },
+  },
+  // The walled-off address for untrusted documents (pages sharing task 18). Every call sends ONE object; main takes the
+  // owner from the window itself, never from the request. Desktop windows only for now (capabilities.wall).
+  wall: {
+    open: (kind: string, document: string) => ipcRenderer.invoke(IPC.WALL_OPEN, { kind, document }),
+    close: (token: string) => ipcRenderer.invoke(IPC.WALL_CLOSE, { token }),
   },
   // Document comments (T3, design docs/active/specs/2026-09-26-doc-comments-
   // build-design.md §1.6). Channel strings are inlined (preload cannot import

@@ -40,7 +40,8 @@ export function buildAppCsp(opts: { workbench?: boolean } = {}): string {
     // the page fetches is its own files, data:/blob: pictures and the Worker.
     `connect-src 'self' file: data: blob: theme-asset: ws: wss: ${API_HOSTS.join(' ')}${workbenchHosts}`,
     // about:srcdoc frames (previews, pages) are always allowed; office: is the document editor; https: for embeds in previews.
-    `frame-src 'self' office: blob: https:${workbenchHosts}`,
+    // ycwall: is the walled-off address pages and HTML previews load from (task 18), like office: for the editor.
+    `frame-src 'self' office: ycwall: blob: https:${workbenchHosts}`,
     "worker-src 'self' blob:",
     "object-src 'none'",
     // No <form> may post anywhere (inherited by previews, which also set their own).

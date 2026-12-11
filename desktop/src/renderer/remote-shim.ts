@@ -2998,6 +2998,11 @@ export function installShim(): void {
     },
     pages: remotePages.bridge,
     pageShare: remotePageShare,
+    // The walled-off address (task 18): a phone's host answers WALL_UNAVAILABLE for now and capabilities.wall is false, so no screen asks.
+    wall: {
+      open: (kind: string, document: string) => invoke('wall:open', { kind, document }),
+      close: (token: string) => invoke('wall:close', { token }),
+    },
     // Automations (pages-finish step 4) — the same shape as preload.ts's `automations`.
     automations: {
       // WHY the array check: a host that refuses these (a paired phone, for now) answers with a small

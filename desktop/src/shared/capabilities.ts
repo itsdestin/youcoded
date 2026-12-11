@@ -66,6 +66,10 @@ export interface Capabilities {
    *  watching it through YouCoded's own file chooser. FALSE on the Android app's own backend: its files are the phone's,
    *  which need Android's document permissions (card #203), so its pages say "Not available on the Android app yet". */
   pageFiles: boolean;
+  /** Untrusted documents (pages, HTML previews) are served from their own walled-off address (`wall:open`, task 18). TRUE only in the
+   *  computer's own window. FALSE for a phone's browser and the Android app until their transports exist (task 20): there a
+   *  document keeps its in-page frame exactly as before. */
+  wall: boolean;
 }
 
 /** What the computer's own window can do. The preload copies this and overrides `nativeSessions` from the
@@ -88,6 +92,7 @@ export const DESKTOP_WINDOW_CAPABILITIES: Capabilities = {
   sessionRecord: true,
   assistantBrowser: true,
   pageFiles: true,
+  wall: true,
 };
 
 /** What a screen watching a computer over the network can do (a phone's browser, or the Android app paired to a
@@ -118,6 +123,7 @@ export const REMOTE_SCREEN_CAPABILITIES: Capabilities = {
   assistantBrowser: false,
   // FALSE by default: an older computer has no pages:files. A current one says true in its handshake.
   pageFiles: false,
+  wall: false,
 };
 
 /** What the Android app's own page can do on the phone's own backend (not paired to a computer).
@@ -143,6 +149,7 @@ export const ANDROID_LOCAL_CAPABILITIES: Capabilities = {
   sessionRecord: true,
   assistantBrowser: false,
   pageFiles: false,
+  wall: false,
 };
 
 const KEYS = Object.keys(REMOTE_SCREEN_CAPABILITIES) as Array<keyof Capabilities>;
