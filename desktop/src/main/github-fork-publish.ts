@@ -35,6 +35,9 @@ export interface ForkPublishArgs {
   /** A string, or a builder receiving the resolved authed login — both
    *  publishers default their Author line to it (old `gh api user` parity). */
   prBody: string | ((username: string) => string);
+  /** The upstream repo's default branch. WHY an argument: it was hard-coded 'main', but the marketplace
+   *  repo's default branch is `master`, so publishing there could never find its base. Themes keep 'main'. */
+  baseBranch?: string;
   client?: GithubClient | null;
   /** Injectable for tests — real default waits between fork-readiness retries. */
   sleepFn?: (ms: number) => Promise<void>;
@@ -83,7 +86,8 @@ export async function forkPublish(args: ForkPublishArgs): Promise<ForkPublishRes
   }
 
   // 3. Upstream default-branch head — the base for our branch.
-  const ref = await client.api('GET', `/repos/${upstream}/git/ref/heads/main`);
+  const baseBranch = args.baseBranch ?? 'main';
+  const ref = await client.api('GET', `/repos/${upstream}/git/ref/heads/${baseBranch}`);
   const baseSha = ref.json?.object?.sha ? String(ref.json.object.sha) : null;
   if (!baseSha) {
     throw new Error(`Could not read ${upstream} (HTTP ${ref.status}) — check your internet connection and that the repository exists`);
@@ -148,7 +152,7 @@ export async function forkPublish(args: ForkPublishArgs): Promise<ForkPublishRes
     title: args.prTitle,
     body: typeof args.prBody === 'function' ? args.prBody(username) : args.prBody,
     head: `${username}:${args.branchName}`,
-    base: 'main',
+    base: baseBranch,
   });
   if (pr.status === 201 && pr.json?.html_url) {
     const prUrl = String(pr.json.html_url);

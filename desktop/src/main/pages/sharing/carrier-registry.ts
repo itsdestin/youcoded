@@ -1,0 +1,136 @@
+// "Everyone, in the marketplace": a pull request into the marketplace repo's `pages/<id>/` folder
+// (pages sharing task 7, design 3.2). Reuses forkPublish (fork, branch, upload, PR) and adds the two
+// things a page needs on top: the exact two-file layout, and waiting honestly for the listing.
+//
+// WHY the app never claims success early: a PR is only a request. The popup may say "In the marketplace"
+// only after the PR is merged AND the listing's own meta.json carries the content id we just built. Until
+// then the result says "submitted" (and a rejected PR carries CI's own comment). The sharer's private
+// link, if any, is removed only after "live" (see `mayRemovePrivateLink`), so a rejected PR strands nobody.
+import { forkPublish, type ForkPublishArgs, type ForkPublishResult } from '../../github-fork-publish';
+import { GITHUB_AUTH_ERROR_CODE, type GithubClient } from '../../github-client';
+import { deriveMeta, parsePackage } from './package-format';
+
+export const REGISTRY_REPO = 'itsdestin/wecoded-marketplace';
+export const REGISTRY_BASE_BRANCH = 'master';
+export const POLL_TIMEOUT_MS = 2 * 60_000;
+export const POLL_INTERVAL_MS = 5_000;
+
+export type RegistryErrorCode = 'NO_GITHUB' | 'PUBLISH_FAILED';
+export class RegistryError extends Error {
+  constructor(readonly code: RegistryErrorCode, message: string) { super(message); this.name = 'RegistryError'; }
+}
+
+export interface RegistryDeps {
+  client: Pick<GithubClient, 'api' | 'fetchAuthedLogin'>;
+  /** Plain GET of a raw file (raw.githubusercontent.com). */
+  fetchRaw: (url: string) => Promise<{ status: number; text: string }>;
+  /** Injectable for tests: the fork pipeline (default: the real forkPublish). */
+  fork?: (args: ForkPublishArgs) => Promise<ForkPublishResult>;
+  sleep?: (ms: number) => Promise<void>;
+  now?: () => number;
+}
+
+/** The two files of a listing. meta.json is derived here AND re-derived by CI, which refuses any difference. */
+export function listingFiles(input: { id: string; bytes: Uint8Array; owner: string }) {
+  const result = parsePackage(input.bytes);
+  const meta = deriveMeta(result, input.owner);
+  return {
+    meta,
+    files: [
+      { repoPath: `pages/${input.id}/package.page`, contentBase64: Buffer.from(input.bytes).toString('base64') },
+      { repoPath: `pages/${input.id}/meta.json`, contentBase64: Buffer.from(JSON.stringify(meta, null, 2) + '\n').toString('base64') },
+    ],
+  };
+}
+
+export type PrState =
+  | { state: 'merged' }
+  | { state: 'open' }
+  | { state: 'rejected'; reason: string };
+
+/** One look at the PR. A closed-unmerged PR carries the last comment (CI's reason), never an invented cause. */
+export async function checkPr(deps: RegistryDeps, prNumber: number): Promise<PrState> {
+  const pr = await deps.client.api('GET', `/repos/${REGISTRY_REPO}/pulls/${prNumber}`);
+  if (pr.status !== 200) return { state: 'open' };
+  if (pr.json?.merged === true) return { state: 'merged' };
+  if (pr.json?.state === 'closed') {
+    const c = await deps.client.api('GET', `/repos/${REGISTRY_REPO}/issues/${prNumber}/comments`).catch(() => null);
+    const last = Array.isArray(c?.json) && c!.json.length ? c!.json[c!.json.length - 1] : null;
+    return { state: 'rejected', reason: typeof last?.body === 'string' && last.body.trim() ? last.body.trim().slice(0, 500) : 'The marketplace did not accept it.' };
+  }
+  // A PR CI left open for a person ("needs-human") is still open; the comment it left is worth showing.
+  return { state: 'open' };
+}
+
+export async function waitForMerge(deps: RegistryDeps, prNumber: number, opts: { timeoutMs?: number; intervalMs?: number } = {}): Promise<PrState> {
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const now = deps.now ?? Date.now;
+  const timeout = opts.timeoutMs ?? POLL_TIMEOUT_MS;
+  const interval = opts.intervalMs ?? POLL_INTERVAL_MS;
+  const start = now();
+  for (;;) {
+    const s = await checkPr(deps, prNumber);
+    if (s.state !== 'open') return s;
+    if (now() - start >= timeout) return s;
+    await sleep(interval);
+  }
+}
+
+/** Is the listing live, with exactly the content just built? Reads the repo's own meta.json. */
+export async function listingIsLive(deps: RegistryDeps, id: string, contentId: string): Promise<boolean> {
+  try {
+    const r = await deps.fetchRaw(`https://raw.githubusercontent.com/${REGISTRY_REPO}/${REGISTRY_BASE_BRANCH}/pages/${id}/meta.json`);
+    if (r.status !== 200) return false;
+    return JSON.parse(r.text)?.contentId === contentId;
+  } catch { return false; }
+}
+
+export type PublicPublishResult =
+  | { status: 'live'; prUrl: string; listingUrl: string; version: number; contentId: string }
+  /** Merged is not seen yet (CI still running, or it needs a person). Never reported as success. */
+  | { status: 'submitted'; prUrl: string; version: number; contentId: string }
+  | { status: 'rejected'; prUrl: string; reason: string };
+
+/** First publish and "Publish changes" are the same call: an existing `pages/<id>/` is modified by the PR. */
+export async function publishPublic(deps: RegistryDeps, input: { id: string; name: string; bytes: Uint8Array; contentId: string; version: number }): Promise<PublicPublishResult> {
+  let owner: string;
+  try { owner = await deps.client.fetchAuthedLogin(); }
+  catch (e) {
+    if ((e as { syncErrorCode?: string } | null)?.syncErrorCode === GITHUB_AUTH_ERROR_CODE) throw new RegistryError('NO_GITHUB', 'GitHub is not connected, or its sign-in expired.');
+    throw new RegistryError('PUBLISH_FAILED', 'GitHub could not be reached.');
+  }
+  const { files } = listingFiles({ id: input.id, bytes: input.bytes, owner });
+  const run = deps.fork ?? ((a: ForkPublishArgs) => forkPublish(a));
+  let pr: ForkPublishResult;
+  try {
+    pr = await run({
+      upstreamRepo: REGISTRY_REPO,
+      baseBranch: REGISTRY_BASE_BRANCH,
+      branchName: `page/${input.id}`,
+      files,
+      prTitle: `[Page] ${input.name}`,
+      // WHY plain text: CI reads the diff, never this body; it is only there for a person reading the PR.
+      prBody: (username) => `Page submitted from YouCoded by ${username}.\n\nVersion ${input.version}. By opening this pull request the author certifies the contribution under the Apache 2.0 licence, as for plugins.`,
+      client: deps.client as GithubClient,
+    });
+  } catch (e) {
+    if ((e as { syncErrorCode?: string } | null)?.syncErrorCode === GITHUB_AUTH_ERROR_CODE) throw new RegistryError('NO_GITHUB', 'GitHub is not connected, or its sign-in expired.');
+    // forkPublish's own messages are written by us and never contain the token (github-client hygiene).
+    throw new RegistryError('PUBLISH_FAILED', e instanceof Error ? e.message : 'The page could not be submitted.');
+  }
+  const state = await waitForMerge(deps, pr.prNumber);
+  if (state.state === 'rejected') return { status: 'rejected', prUrl: pr.prUrl, reason: state.reason };
+  if (state.state === 'open') return { status: 'submitted', prUrl: pr.prUrl, version: input.version, contentId: input.contentId };
+  // Merged. The catalog and raw files can lag a moment: a few looks before saying "submitted".
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  for (let i = 0; i < 4; i++) {
+    if (await listingIsLive(deps, input.id, input.contentId)) {
+      return { status: 'live', prUrl: pr.prUrl, listingUrl: `https://github.com/${REGISTRY_REPO}/tree/${REGISTRY_BASE_BRANCH}/pages/${input.id}`, version: input.version, contentId: input.contentId };
+    }
+    await sleep(2_000);
+  }
+  return { status: 'submitted', prUrl: pr.prUrl, version: input.version, contentId: input.contentId };
+}
+
+/** The sharer's private link may be removed (design 3.2 step 4) only once the listing is confirmed live. */
+export const mayRemovePrivateLink = (r: PublicPublishResult): boolean => r.status === 'live';

@@ -1,0 +1,145 @@
+// pages sharing task 7: the marketplace carrier, with a fake GitHub (no network, no real PR).
+import { describe, it, expect, vi } from 'vitest';
+import { buildPackage } from '../src/main/pages/sharing/package-format';
+import {
+  listingFiles, checkPr, waitForMerge, listingIsLive, publishPublic, mayRemovePrivateLink, RegistryError, REGISTRY_REPO, type RegistryDeps,
+} from '../src/main/pages/sharing/carrier-registry';
+import { forkPublish } from '../src/main/github-fork-publish';
+import { GITHUB_AUTH_ERROR_CODE } from '../src/main/github-client';
+
+const pkg = buildPackage({ id: 'money-3f9a2c', name: 'Money', version: 2, pageHtml: '<h1>x</h1>', pageJson: { name: 'Money', connections: [] } });
+
+function deps(over: Partial<RegistryDeps> & { prStates?: any[]; existingFile?: boolean; rawMeta?: () => { status: number; text: string }; calls?: any[] } = {}): RegistryDeps & { calls: any[] } {
+  const calls: any[] = over.calls ?? [];
+  let poll = 0;
+  const states = over.prStates ?? [{ merged: true, state: 'closed' }];
+  const client = {
+    fetchAuthedLogin: async () => 'sam',
+    api: async (method: string, path: string, body?: any) => {
+      calls.push({ method, path, body });
+      if (method === 'POST' && path.endsWith('/forks')) return { status: 202, json: {} };
+      if (method === 'GET' && path.includes('/git/ref/heads/')) return { status: 200, json: { object: { sha: 'base' } } };
+      if (method === 'POST' && path.endsWith('/git/refs')) return { status: 201, json: {} };
+      if (method === 'PUT' && path.includes('/contents/')) {
+        // an existing id: the first PUT (no sha) is refused, as GitHub does for an existing file
+        if (over.existingFile && !body.sha) return { status: 422, json: {} };
+        return { status: 201, json: {} };
+      }
+      if (method === 'GET' && path.includes('/contents/')) return { status: 200, json: { sha: 'filesha' } };
+      if (method === 'POST' && path.endsWith('/pulls')) return { status: 201, json: { html_url: `https://github.com/${REGISTRY_REPO}/pull/7`, number: 7 } };
+      if (method === 'GET' && /\/pulls\/7$/.test(path)) return { status: 200, json: states[Math.min(poll++, states.length - 1)] };
+      if (method === 'GET' && /\/issues\/7\/comments$/.test(path)) return { status: 200, json: [{ body: 'first' }, { body: 'path not allowed: worker/x' }] };
+      return { status: 404, json: {} };
+    },
+  };
+  let t = 0;
+  return {
+    client: client as any,
+    fetchRaw: over.rawMeta ? async () => over.rawMeta!() : async () => ({ status: 200, text: JSON.stringify({ contentId: pkg.contentId }) }),
+    fork: over.fork ?? ((a) => forkPublish({ ...a, client: client as any, sleepFn: async () => {} })),
+    sleep: async () => { t += 60_000; },
+    now: () => t,
+    calls,
+  };
+}
+
+describe('registry carrier: what is uploaded', () => {
+  it('uploads exactly pages/<id>/package.page and pages/<id>/meta.json, owner = the sharer\'s GitHub login', async () => {
+    const d = deps();
+    await publishPublic(d, { id: 'money-3f9a2c', name: 'Money', bytes: pkg.bytes, contentId: pkg.contentId, version: 2 });
+    const puts = d.calls.filter((c) => c.method === 'PUT');
+    expect(puts.map((p) => p.path)).toEqual([
+      '/repos/sam/wecoded-marketplace/contents/pages/money-3f9a2c/package.page',
+      '/repos/sam/wecoded-marketplace/contents/pages/money-3f9a2c/meta.json',
+    ]);
+    const meta = JSON.parse(Buffer.from(puts[1].body.content, 'base64').toString());
+    expect(meta).toMatchObject({ id: 'money-3f9a2c', version: 2, contentId: pkg.contentId, owner: 'sam' });
+    expect(Buffer.from(puts[0].body.content, 'base64').equals(pkg.bytes)).toBe(true);
+  });
+
+  it('branches from master and opens the PR against master of the marketplace repo', async () => {
+    const d = deps();
+    await publishPublic(d, { id: 'money-3f9a2c', name: 'Money', bytes: pkg.bytes, contentId: pkg.contentId, version: 2 });
+    expect(d.calls.find((c) => c.method === 'GET' && c.path.includes('/git/ref/heads/'))!.path).toBe(`/repos/${REGISTRY_REPO}/git/ref/heads/master`);
+    expect(d.calls.find((c) => c.path === `/repos/${REGISTRY_REPO}/pulls` && c.method === 'POST')!.body.base).toBe('master');
+  });
+
+  it('an update publish MODIFIES the existing folder (second upload carries the file sha)', async () => {
+    const d = deps({ existingFile: true });
+    const r = await publishPublic(d, { id: 'money-3f9a2c', name: 'Money', bytes: pkg.bytes, contentId: pkg.contentId, version: 3 });
+    const puts = d.calls.filter((c) => c.method === 'PUT');
+    expect(puts.some((p) => p.body.sha === 'filesha')).toBe(true);
+    expect(r.status).toBe('live');
+  });
+
+  it('lists only the two files and nothing else for the PR', () => {
+    expect(listingFiles({ id: 'money-3f9a2c', bytes: pkg.bytes, owner: 'sam' }).files.map((f) => f.repoPath)).toEqual(['pages/money-3f9a2c/package.page', 'pages/money-3f9a2c/meta.json']);
+  });
+});
+
+describe('registry carrier: waiting for the listing', () => {
+  it('reads merged, open and rejected (with CI\'s last comment) from the PR', async () => {
+    expect(await checkPr(deps({ prStates: [{ merged: true }] }), 7)).toEqual({ state: 'merged' });
+    expect(await checkPr(deps({ prStates: [{ state: 'open' }] }), 7)).toEqual({ state: 'open' });
+    expect(await checkPr(deps({ prStates: [{ state: 'closed', merged: false }] }), 7)).toEqual({ state: 'rejected', reason: 'path not allowed: worker/x' });
+  });
+
+  it('keeps polling while open and stops at the 2 minute limit (fake clock)', async () => {
+    const d = deps({ prStates: [{ state: 'open' }] });
+    const s = await waitForMerge(d, 7);
+    expect(s.state).toBe('open');
+    expect(d.calls.filter((c) => /pulls\/7$/.test(c.path)).length).toBeGreaterThan(1);
+  });
+
+  it('stops early the moment it is merged', async () => {
+    const d = deps({ prStates: [{ state: 'open' }, { state: 'open' }, { merged: true }] });
+    expect((await waitForMerge(d, 7)).state).toBe('merged');
+  });
+
+  it('says live only when the listing\'s own meta.json has the content id just built', async () => {
+    expect(await listingIsLive(deps(), 'money-3f9a2c', pkg.contentId)).toBe(true);
+    expect(await listingIsLive(deps({ rawMeta: () => ({ status: 200, text: JSON.stringify({ contentId: 'sha256:old' }) }) }), 'money-3f9a2c', pkg.contentId)).toBe(false);
+    expect(await listingIsLive(deps({ rawMeta: () => ({ status: 404, text: '' }) }), 'money-3f9a2c', pkg.contentId)).toBe(false);
+  });
+});
+
+describe('registry carrier: outcomes', () => {
+  const input = { id: 'money-3f9a2c', name: 'Money', bytes: pkg.bytes, contentId: pkg.contentId, version: 2 };
+
+  it('live: merged and confirmed; the private link may then be removed', async () => {
+    const r = await publishPublic(deps(), input);
+    expect(r.status).toBe('live');
+    expect(mayRemovePrivateLink(r)).toBe(true);
+  });
+
+  it('submitted (never success) when the PR is still open at the timeout; the private link is KEPT', async () => {
+    const r = await publishPublic(deps({ prStates: [{ state: 'open' }] }), input);
+    expect(r.status).toBe('submitted');
+    expect(mayRemovePrivateLink(r)).toBe(false);
+  });
+
+  it('submitted when merged but the listing does not show the new content yet', async () => {
+    const r = await publishPublic(deps({ rawMeta: () => ({ status: 404, text: '' }) }), input);
+    expect(r.status).toBe('submitted');
+    expect(mayRemovePrivateLink(r)).toBe(false);
+  });
+
+  it('rejected: carries the checker\'s own message; the private link is KEPT', async () => {
+    const r = await publishPublic(deps({ prStates: [{ state: 'closed', merged: false }] }), input);
+    expect(r).toMatchObject({ status: 'rejected', reason: 'path not allowed: worker/x' });
+    expect(mayRemovePrivateLink(r)).toBe(false);
+  });
+
+  it('NO_GITHUB when the sign-in is missing or expired', async () => {
+    const d = deps();
+    (d.client as any).fetchAuthedLogin = async () => { const e: any = new Error('x'); e.syncErrorCode = GITHUB_AUTH_ERROR_CODE; throw e; };
+    await expect(publishPublic(d, input)).rejects.toMatchObject({ code: 'NO_GITHUB' });
+  });
+
+  it('PUBLISH_FAILED (not a lie of success) when the fork pipeline fails', async () => {
+    const d = deps({ fork: vi.fn().mockRejectedValue(new Error('Could not fork itsdestin/wecoded-marketplace (HTTP 500)')) });
+    const err = await publishPublic(d, input).catch((e) => e);
+    expect(err).toBeInstanceOf(RegistryError);
+    expect(err.code).toBe('PUBLISH_FAILED');
+  });
+});

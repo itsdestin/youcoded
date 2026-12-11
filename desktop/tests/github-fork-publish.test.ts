@@ -51,6 +51,29 @@ function happyRoute(method: string, path: string): { status: number; json?: any 
   return { status: 500 };
 }
 
+describe('forkPublish base branch', () => {
+  it('reads the base from, and opens the PR against, the branch it is told (a repo whose default is master)', async () => {
+    const { client, calls } = fakeClient((method, path) => {
+      if (method === 'GET' && path.includes('/git/ref/heads/')) return { status: 200, json: { object: { sha: 'abc' } } };
+      if (path.endsWith('/pulls')) return { status: 201, json: { html_url: 'https://github.com/o/r/pull/9', number: 9 } };
+      return { status: 201, json: {} };
+    });
+    await forkPublish(baseArgs(client, { upstreamRepo: 'itsdestin/wecoded-marketplace', baseBranch: 'master' }));
+    expect(calls.find((c) => c.method === 'GET' && c.path.includes('/git/ref/heads/'))!.path).toBe('/repos/itsdestin/wecoded-marketplace/git/ref/heads/master');
+    expect(calls.find((c) => c.path.endsWith('/pulls'))!.body.base).toBe('master');
+  });
+
+  it('keeps main when no base branch is given (themes)', async () => {
+    const { client, calls } = fakeClient((method, path) => {
+      if (method === 'GET' && path.includes('/git/ref/heads/')) return { status: 200, json: { object: { sha: 'abc' } } };
+      if (path.endsWith('/pulls')) return { status: 201, json: { html_url: 'https://github.com/o/r/pull/9', number: 9 } };
+      return { status: 201, json: {} };
+    });
+    await forkPublish(baseArgs(client));
+    expect(calls.find((c) => c.path.endsWith('/pulls'))!.body.base).toBe('main');
+  });
+});
+
 describe('forkPublish', () => {
   it('happy path: fork → branch from upstream head → upload → PR, body built with the authed login', async () => {
     const { client, calls } = fakeClient(happyRoute);
