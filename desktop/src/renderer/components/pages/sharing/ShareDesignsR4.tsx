@@ -49,18 +49,18 @@ function ToolsRow() {
   return (
     <div className="flex items-center justify-between gap-2 px-3 sm:px-4 pt-3">
       <MarketplaceAuthChip />
-      <Button variant="secondary" size="lg" className="panel-glass py-1" aria-label="Open your library" title="Your library">
+      <Button variant="secondary" size="lg" aria-label="Open your library" title="Your library">
         <span className="hidden sm:inline">Your library</span>
-        <span className="sm:hidden inline-flex p-0.5" aria-hidden><LibraryIcon className="w-4.5 h-4.5" /></span>
+        <span className="sm:hidden inline-flex p-0.5" aria-hidden><LibraryIcon /></span>
       </Button>
     </div>
   );
 }
 
-/** The body of the marketplace screen, in the same scrolling box the real one uses. */
+/** The body of the marketplace screen. WHY it does not scroll: a drawing is a still picture, and a scroller would need the app's scroll fade. */
 function Body({ screen, children }: { screen: string; children: React.ReactNode }) {
   return (
-    <div className="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div className="relative flex-1 min-h-0 overflow-hidden flex flex-col">
       <ScreenMark name={screen} />
       <ToolsRow />
       {children}
@@ -185,7 +185,7 @@ function NotesSettingsLine({ screen }: { screen: string }) {
       <SectionLabel>Notes for the assistant</SectionLabel>
       <div className={`${CARD_LEVEL_1} p-3`}>
         <SettingRow variant="item" title="Use the page’s notes" description={on ? 'Allowed. The assistant reads them in this page’s chat.' : 'Not used. The assistant does not read them.'}
-          control={<div className="flex items-center gap-2"><Button variant="secondary" size="sm">Read</Button><Toggle checked={on} onChange={setOn} aria-label="Use the page’s notes" /></div>} />
+          control={<div className="flex flex-row-reverse items-center gap-2"><Toggle checked={on} onChange={setOn} aria-label="Use the page’s notes" /><Button variant="secondary" size="sm">Read</Button></div>} />
       </div>
     </section>
   );
@@ -195,25 +195,21 @@ function NotesSettingsLine({ screen }: { screen: string }) {
 type View = { slot: string; node: React.ReactNode } | { popup: 'plugin-add'; name: string };
 export default function ShareDesignsR4() {
   const [shown, setShown] = useState<View | null>(null);
-  const reg = (name: string, view: View) => useScreenOpen(name, () => setShown(view));
-  // Where shared pages appear in the marketplace
-  for (const [k, C] of [['a', BrowseA], ['b', BrowseB], ['c', BrowseC]] as const) {
-    for (const suffix of ['', '-phone']) {
-      const name = `marketplace/r4-browse-${k}${suffix}`;
-      reg(name, { slot: 'marketplace', node: <C screen={name} /> });
-    }
-  }
-  // A plugin's page
-  reg('marketplace/detail/r4-plugin-a', { slot: 'plugin-page', node: <PluginPageCard screen="marketplace/detail/r4-plugin-a" /> });
-  reg('marketplace/detail/r4-plugin-a-phone', { slot: 'plugin-page', node: <PluginPageCard screen="marketplace/detail/r4-plugin-a-phone" /> });
-  reg('pages/library/r4-plugin-b', { slot: 'pages-top', node: <PluginNotice screen="pages/library/r4-plugin-b" /> });
-  reg('pages/library/r4-plugin-b-phone', { slot: 'pages-top', node: <PluginNotice screen="pages/library/r4-plugin-b-phone" /> });
-  reg('pages/library/r4-plugin-add', { popup: 'plugin-add', name: 'pages/library/r4-plugin-add' });
-  reg('pages/library/r4-plugin-add-phone', { popup: 'plugin-add', name: 'pages/library/r4-plugin-add-phone' });
-  // Notes line in Page settings
-  reg('pages/library/settings/r4-notes-line', { slot: 'page-settings', node: <NotesSettingsLine screen="pages/library/settings/r4-notes-line" /> });
-  reg('pages/library/settings/r4-notes-line-phone', { slot: 'page-settings', node: <NotesSettingsLine screen="pages/library/settings/r4-notes-line-phone" /> });
-
+  // WHY one literal line per name: the screen-list test finds registrations by reading these strings.
+  useScreenOpen('marketplace/r4-browse-a', () => setShown({ slot: 'marketplace', node: <BrowseA screen="marketplace/r4-browse-a" /> }));
+  useScreenOpen('marketplace/r4-browse-a-phone', () => setShown({ slot: 'marketplace', node: <BrowseA screen="marketplace/r4-browse-a-phone" /> }));
+  useScreenOpen('marketplace/r4-browse-b', () => setShown({ slot: 'marketplace', node: <BrowseB screen="marketplace/r4-browse-b" /> }));
+  useScreenOpen('marketplace/r4-browse-b-phone', () => setShown({ slot: 'marketplace', node: <BrowseB screen="marketplace/r4-browse-b-phone" /> }));
+  useScreenOpen('marketplace/r4-browse-c', () => setShown({ slot: 'marketplace', node: <BrowseC screen="marketplace/r4-browse-c" /> }));
+  useScreenOpen('marketplace/r4-browse-c-phone', () => setShown({ slot: 'marketplace', node: <BrowseC screen="marketplace/r4-browse-c-phone" /> }));
+  useScreenOpen('marketplace/detail/r4-plugin-a', () => setShown({ slot: 'plugin-page', node: <PluginPageCard screen="marketplace/detail/r4-plugin-a" /> }));
+  useScreenOpen('marketplace/detail/r4-plugin-a-phone', () => setShown({ slot: 'plugin-page', node: <PluginPageCard screen="marketplace/detail/r4-plugin-a-phone" /> }));
+  useScreenOpen('pages/library/r4-plugin-b', () => setShown({ slot: 'pages-top', node: <PluginNotice screen="pages/library/r4-plugin-b" /> }));
+  useScreenOpen('pages/library/r4-plugin-b-phone', () => setShown({ slot: 'pages-top', node: <PluginNotice screen="pages/library/r4-plugin-b-phone" /> }));
+  useScreenOpen('pages/library/r4-plugin-add', () => setShown({ popup: 'plugin-add', name: 'pages/library/r4-plugin-add' }));
+  useScreenOpen('pages/library/r4-plugin-add-phone', () => setShown({ popup: 'plugin-add', name: 'pages/library/r4-plugin-add-phone' }));
+  useScreenOpen('pages/library/settings/r4-notes-line', () => setShown({ slot: 'page-settings', node: <NotesSettingsLine screen="pages/library/settings/r4-notes-line" /> }));
+  useScreenOpen('pages/library/settings/r4-notes-line-phone', () => setShown({ slot: 'page-settings', node: <NotesSettingsLine screen="pages/library/settings/r4-notes-line-phone" /> }));
   const slot = shown && 'slot' in shown ? shown.slot : null;
   const node = shown && 'slot' in shown ? shown.node : null;
   useEffect(() => {
