@@ -6,17 +6,20 @@
 //  - asked: the person's home path or computer user name, their GitHub name, email addresses, long
 //    digit runs (phone / account numbers) and private-network addresses. Listed so they can keep or fix.
 // Findings never carry the matched text (it may BE the secret); they name the kind, file and line.
-import { findSecretShapes } from '../../secret-shapes';
+import { findSecretShapes, makeLineFinder } from '../../secret-shapes';
 
 type ScanTier = 'blocked' | 'asked';
 export interface ScanFinding { tier: ScanTier; kind: string; file: string; line: number }
 export interface ScanContext { homeDir?: string; osUser?: string; githubLogin?: string }
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const lineOf = (text: string, index: number) => { let n = 1; for (let i = 0; i < index; i++) if (text.charCodeAt(i) === 10) n++; return n; };
 
 const BLOCKED_PATTERNS: Array<[string, RegExp]> = [
-  ['authorization-header', /\bauthorization\s*[:=]\s*["']?\s*\S{6,}/gi],
+  // WHY (?:["']\s*)? and not ["']?\s*: two adjacent \s* made a long run of spaces quadratic (review 1, finding 4).
+  ['authorization-header', /\bauthorization\s*[:=]\s*(?:["']\s*)?\S{6,}/gi],
+  // https://user:password@host. WHY blocked: it is a login in the address (review 1, finding 5). Bounded parts, so a
+  // long run of "http://a:" cannot be rescanned from every start.
+  ['credentials-in-url', /\bhttps?:\/\/[^\s\/@:"'<>]{1,64}:[^\s\/@"'<>]{1,128}@[A-Za-z0-9[]/gi],
   // A URL whose query carries a token, key or signature. WHY a list, not "any query": ordinary
   // links have queries; these names are the ones that hold a credential.
   ['token-in-url', /[?&](?:token|access_token|api_key|apikey|secret|signature|x-amz-signature|sig|auth)=[^&\s"'<>]{4,}/gi],
@@ -54,10 +57,11 @@ function homePatterns(ctx: ScanContext): Array<[string, RegExp]> {
 /** Scan one text. `file` is only the label carried into the findings. */
 export function scanText(text: string, file: string, ctx: ScanContext = {}): ScanFinding[] {
   const out: ScanFinding[] = [];
+  const lineAt = makeLineFinder(text);
   for (const h of findSecretShapes(text)) out.push({ tier: 'blocked', kind: 'key-or-token', file, line: h.line });
-  for (const [kind, re] of BLOCKED_PATTERNS) for (const m of text.matchAll(re)) out.push({ tier: 'blocked', kind, file, line: lineOf(text, m.index ?? 0) });
+  for (const [kind, re] of BLOCKED_PATTERNS) for (const m of text.matchAll(re)) out.push({ tier: 'blocked', kind, file, line: lineAt(m.index ?? 0) });
   for (const [kind, re] of [...ASKED_PATTERNS, ...homePatterns(ctx)]) {
-    for (const m of text.matchAll(re)) out.push({ tier: 'asked', kind, file, line: lineOf(text, m.index ?? 0) });
+    for (const m of text.matchAll(re)) out.push({ tier: 'asked', kind, file, line: lineAt(m.index ?? 0) });
   }
   // One finding per (tier, kind, file, line): a line with the user name twice is one thing to look at.
   const seen = new Set<string>();
