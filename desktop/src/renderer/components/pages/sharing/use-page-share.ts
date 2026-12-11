@@ -13,7 +13,7 @@ export function pageShareBridge(): PageShareBridge | undefined {
 export type ShareView =
   | { kind: 'loading' }
   | { kind: 'failed'; message: string }
-  | { kind: 'none' }
+  | { kind: 'none'; notYours?: true }
   | { kind: 'link' | 'public'; url: string; version: number; installs: number | null; unpublished: boolean };
 
 const listeners = new Set<(pageId: string) => void>();
@@ -22,7 +22,7 @@ export function pageShareChanged(pageId: string): void { listeners.forEach((l) =
 
 function toView(a: ShareStateAnswer): ShareView {
   if (!a.ok) return { kind: 'failed', message: a.message };
-  if (a.mode === 'none') return { kind: 'none' };
+  if (a.mode === 'none') return a.notYours ? { kind: 'none', notYours: true } : { kind: 'none' };
   return { kind: a.mode, url: a.url, version: a.version, installs: a.installs, unpublished: a.unpublished };
 }
 

@@ -5,11 +5,12 @@
 // something goes wrong. Nothing here is drawn that the drawings did not show, except the shared loading and error parts the
 // app already has (listed in the task report as undrawn states).
 import React, { useState } from 'react';
-import { SectionLabel, LoadingState, ErrorState } from '../../ui';
+import { SectionLabel, LoadingState, ErrorState, Button } from '../../ui';
+import { useScreenOpen } from '../../../shoot-mode';
 import { isAndroid } from '../../../platform';
 import type { PageShareBridge } from '../../../../shared/page-share-types';
 import { SettingsSharingR2, SharingPageR2, PublishPopupR2, type ShareDone, type ShareStep, type Who } from './ShareDesignsR2';
-import { copyText, openAddress, pageShareBridge, pageShareChanged, saveAsFile, type ShareView } from './use-page-share';
+import { copyText, openAddress, pageShareBridge, pageShareChanged, saveAsFile, usePageShare, type ShareView } from './use-page-share';
 
 /** The one large row in Page settings, or — while the answer is on its way or failed — the shared loading / error part under
  *  the same "Sharing" label, so the section never jumps in and out. */
@@ -24,6 +25,8 @@ export function PageSharingRow({ share, retry, onOpen, onShare }: { share: Share
       </section>
     );
   }
+  // WHY nothing for a page from someone else: publishing it is always refused (NOT_YOURS), so the row would offer a button that always fails.
+  if (share.kind === 'none' && share.notYours) return null;
   return <SettingsSharingR2 share={share.kind === 'none' ? { mode: 'none' } : { mode: share.kind, url: share.url, version: share.version, installs: share.installs, unpublished: share.unpublished }} onOpen={onOpen} onShare={onShare} />;
 }
 
@@ -136,5 +139,22 @@ export function ShareFlow({ pageId, name, onClose, screen = 'pages/library/setti
       } : undefined}
       onPick={(who) => { void publish(who); }}
       done={done} />
+  );
+}
+
+/** The Share button in a page's top band, beside its settings cog. It opens the same three-step popup as the Sharing row.
+ *  WHY it draws nothing until the share state is known, and nothing for a page from someone else, a built-in page or a failed read:
+ *  every one of those would be a button that cannot work. The look is the approved drawing's (a small secondary button). */
+export function PageShareButton({ pageId, name }: { pageId: string; name: string }) {
+  const { view } = usePageShare(pageId);
+  const [open, setOpen] = useState(false);
+  // WHY literal name: tests/shoot-screens.test.ts finds registrations by reading the source text.
+  useScreenOpen('pages/page/page-money/share', () => setOpen(true));
+  const offered = (view.kind === 'none' && !view.notYours) || view.kind === 'link' || view.kind === 'public';
+  return (
+    <>
+      {offered && <Button size="sm" variant="secondary" className="shrink-0" data-share-start onClick={() => setOpen(true)} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>Share</Button>}
+      {open && <ShareFlow pageId={pageId} name={name} screen="pages/page/page-money/share" onClose={() => setOpen(false)} />}
+    </>
   );
 }

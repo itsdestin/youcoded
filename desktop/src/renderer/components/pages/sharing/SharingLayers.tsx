@@ -2,19 +2,16 @@
 // null unless the workbench switch (`?pagesSharing=<design>:<state>`) names it, so the real app draws nothing.
 // WHY small hooks into PagesView / PageHost / PageChatPane rather than a stand-in screen: the designs show
 // up beside the real library, page list, band and chat, in the real themes.
-import React, { useState } from 'react';
+import { useState } from 'react';
 import { workbenchPagesSharing } from '../../../workbench-mode';
 import { useScreenOpen } from '../../../shoot-mode';
 import {
   ListingDetailsR2,
   type ListingR2,
 } from './ShareDesignsR2';
-import { ShareFlow } from './PageSharing';
-import { Button } from '../../ui';
 
 // WHY literal names in useScreenOpen below: tests/shoot-screens.test.ts finds registrations by reading the source text.
 const LIBRARY_SCREEN = 'pages/library/share';
-const PAGE_SCREEN = 'pages/page/page-money/share';
 
 /** Mounted inside the open Pages library: the dialogs that float over it. */
 export function SharingLibraryLayer() {
@@ -26,25 +23,4 @@ export function SharingLibraryLayer() {
   // Round 2 (2026-12-09): the revised designs, new ids so round 1's pictures stay valid.
   if (s.design.startsWith('r2-listing-')) return <ListingDetailsR2 variant={s.design.slice(-2) as ListingR2} open={s.state === 'open'} onClose={close} screen={LIBRARY_SCREEN} />;
   return null;
-}
-
-/** Mounted over the open page's body: popup, side panel, banner and takeover designs. */
-export function SharingPageLayer() {
-  const s = workbenchPagesSharing();
-  const [dlg, setDlg] = useState(false);
-  useScreenOpen('pages/page/page-money/share', () => setDlg(true));
-  if (!s) return null;
-  // WHY the real flow (task 17 slice 3): its pictures are taken by pressing through it against the workbench's fake sharing channels.
-  if (s.design === 'r2-publish') return dlg ? <ShareFlow pageId="page-money" name="Money" screen={PAGE_SCREEN} onClose={() => setDlg(false)} /> : null;
-  return null;
-}
-
-/** The Share button in the page's band beside its settings cog (the one drawing round 2 kept). */
-function ShareBandButton({ onClick }: { onClick?: () => void }) {
-  return <Button size="sm" variant="secondary" className="shrink-0" data-share-start onClick={onClick} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>Share</Button>;
-}
-
-export function SharingBandButton() {
-  const s = workbenchPagesSharing();
-  return s?.design === 'r2-publish' ? <ShareBandButton /> : null;
 }

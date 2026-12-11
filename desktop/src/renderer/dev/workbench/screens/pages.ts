@@ -24,15 +24,25 @@ const both = (name: string, design: string, state = '', extra: Record<string, st
   sh(name, design, state, extra),
   sh(phoneName ?? `${name}-phone`, design, state, extra, true),
 ];
+// WHY a helper: every Share picture is the real page with its real Share button, at desktop and phone width; `open` lists what is
+// pressed first (the plain `.../share` name opens the popup itself).
+const band = (name: string, params: Record<string, string>, open: readonly string[]): ScreenEntry[] => [false, true].map((phone) => ({
+  ...pg(phone ? `${name}-phone` : name, 'view', 'sharing', ...(phone ? ['narrow'] : [])), params, ...(open.length ? { open: [...open] } : {}),
+  ...(phone ? { viewport: PHONE } : {}), newIn: 'after' as const,
+}));
 const SETTINGS_TAGS = ['pages', 'dialog', 'sharing'];
 const R2: readonly ScreenEntry[] = [
-  // A. The Share flow, the real popup against the workbench's fake sharing channels; later steps are reached by pressing, as a person does.
+  // A. The Share flow: the real Share button in the page's band opens the real popup against the workbench's fake sharing channels;
+  // later steps are reached by pressing, as a person does. (Round 2's gate `pagesSharing=r2-publish` is gone.)
   ...([['summary', []], ['who', ['Continue']], ['done-public', ['Continue', 'Everyone, in the marketplace…']], ['done-private', ['Continue', 'Only people I send it to…']]] as const).flatMap(([st, open]) =>
-    both(`${MONEY}/share#r2-publish-${st}`, 'r2-publish', '', { shareState: 'none' }).map((e) => ({ ...e, ...(open.length ? { open: [...open] } : {}) }))),
+    band(`${MONEY}/share#r2-publish-${st}`, { shareState: 'none' }, open)),
   // The states the drawings do not show, in the same popup: still preparing, preparing failed, too large, nothing to include, publishing failed.
   ...([['preparing', { shareStall: 'prepare' }, []], ['prepare-failed', { shareFail: 'OFFLINE' }, []], ['too-big', { shareBig: '1' }, []], ['no-entries', { shareEntries: 'none' }, []],
     ['publish-failed', { sharePublishFail: 'NO_GITHUB' }, ['Continue', 'Only people I send it to…']]] as const).flatMap(([st, extra, open]) =>
-    both(`${MONEY}/share#flow-${st}`, 'r2-publish', '', { shareState: 'none', ...extra }).map((e) => ({ ...e, ...(open.length ? { open: [...open] } : {}) }))),
+    band(`${MONEY}/share#flow-${st}`, { shareState: 'none', ...extra }, open)),
+  // The page's band with its Share button, and the one page where the button is not offered (a page that came from someone else).
+  ...band(`${MONEY}#share-button`, { shareState: 'none' }, []),
+  ...band(`${MONEY}#share-button-not-yours`, { shareState: 'not-yours' }, []),
   // B. Sharing in Page settings, driven by the real share state (the workbench's fake answers it: `shareState=`). One large row in
   // three states (public also with a changed page), the Sharing page behind it, and the shared loading / error parts.
   ...([['none', 'none'], ['link', 'link'], ['public', 'public'], ['loading', 'loading'], ['failed', 'failed']] as const).flatMap(([nm, st]) =>

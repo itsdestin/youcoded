@@ -68,7 +68,8 @@ export type UpdateApplyAnswer =
  *    while the marketplace's counts cannot be read (the app does not know the number, so it never invents one).
  *  `unpublished`: the page's files differ from what was last shared (the "Publish changes" row). */
 export type ShareStateAnswer =
-  | { ok: true; mode: 'none'; unpublished: false; installs: null }
+  // WHY `notYours`: a page that came from someone else cannot be shared (publish answers NOT_YOURS), so no screen offers a Share button for it.
+  | { ok: true; mode: 'none'; unpublished: false; installs: null; notYours?: true }
   | { ok: true; mode: 'link' | 'public'; url: string; version: number; installs: number | null; unpublished: boolean }
   | PageShareFailure;
 export interface UpdateChangedEntry { pageId: string; contentId: string; changed: boolean }

@@ -72,6 +72,14 @@ const MAX_UPLOAD_BYTES = 25 * 1024 * 1024; // above the 20 MB a package may hold
 const fail = (code: string, message: string, problems?: string[]): PageShareFailure => ({ ok: false, code, message, ...(problems ? { problems } : {}) });
 const GENERIC = 'Something went wrong. Try again.';
 
+/** True for a page that came from someone else: its package id is theirs, so publishing it would be impersonation. One rule for
+ *  publish (NOT_YOURS) and for the share-state read that decides whether a Share button is offered. An unreadable record counts
+ *  as someone else's when the folder says so (review 1, finding 13). */
+async function notYours(pageDir: string, record: ShareRecord | null): Promise<boolean> {
+  if (record) return record.origin !== 'local' && !record.basedOn;
+  return (await pageTrust(pageDir)).foreign;
+}
+
 export class PageSharingService {
   private preps = new CapabilityStore<PrepSession>(60 * 60_000);
   // WHY at most 4 (code review, finding 10): a paired phone could park 32 uploads of 25 MB (800 MB) for ten minutes. Four is
@@ -187,7 +195,7 @@ export class PageSharingService {
     const record = await readRecord(session.pageDir);
     // WHY: a page added from someone else carries THEIR id; publishing it under that id would be impersonation.
     // WHY also an unreadable record (review 1, finding 13): a half-synced record must not turn a stranger's page into "mine".
-    if ((record && record.origin !== 'local' && !record.basedOn) || (!record && (await pageTrust(session.pageDir)).foreign)) return { ok: false as const, error: fail('NOT_YOURS', 'This page came from someone else. Make your own copy of it first.') };
+    if (await notYours(session.pageDir, record)) return { ok: false as const, error: fail('NOT_YOURS', 'This page came from someone else. Make your own copy of it first.') };
     const read = (rel: string) => fs.readFile(path.join(prep.stagingDir, rel));
     const md = await read('page.md').catch(() => undefined); // benign: notes are optional
     const programs: Record<string, Buffer> = {};
@@ -348,8 +356,10 @@ export class PageSharingService {
   async state(pageId: string): Promise<ShareStateAnswer> {
     const pageDir = await this.deps.pages.pageDir(pageId);
     if (!pageDir) return fail('NO_PAGE', 'This page is no longer in your library.');
-    const share = (await readRecord(pageDir).catch(() => null))?.share; // benign: an unreadable record reads as "not shared"; the share flow rewrites it
-    if (!share || (share.mode === 'link' && !share.link) || (share.mode === 'public' && !share.listing)) return { ok: true, mode: 'none', unpublished: false, installs: null };
+    const record = await readRecord(pageDir).catch(() => null); // benign: an unreadable record reads as "not shared"; the share flow rewrites it
+    const share = record?.share;
+    // WHY `notYours` here: the Share button is hidden for a page that publish would refuse, instead of offering a button that always fails.
+    if (!share || (share.mode === 'link' && !share.link) || (share.mode === 'public' && !share.listing)) return { ok: true, mode: 'none', unpublished: false, installs: null, ...(await notYours(pageDir, record) ? { notYours: true as const } : {}) };
     // WHY compared with the page's files as they were when last shared (`sharedDiskId`), not with the package's content id: the package
     // leaves things out (entries, device address), so the two never match and every page would read as changed. A record from before this
     // field existed has no reference, so it reads as unchanged rather than guessing.

@@ -5,7 +5,7 @@
 // realistic sample so each screen can be drawn in each state. The real backend exists (main/ipc/page-sharing.ts), so these
 // are NOT listed in mock-only.ts; only the answers are made up.
 //
-// Which state the practice page starts in: `?shareState=none|link|public|public-changed|link-changed` (default none).
+// Which state the practice page starts in: `?shareState=none|link|public|public-changed|link-changed|not-yours` (default none).
 // `?shareState=loading` never answers (the loading part's picture); `?shareState=failed` answers with the real failure main gives.
 // Which pages have an update: `?shareUpdate=plain|changed` makes the practice page "Money" have one.
 // Pictures of the undrawn Share states: `?sharePublishFail=<code>` fails only the publish step; `?shareStall=prepare` never finishes
@@ -84,7 +84,8 @@ export function createPageShareMock(search: string = typeof location !== 'undefi
       if (start === 'loading') return new Promise<ShareStateAnswer>(() => {});
       if (start === 'failed') return { ok: false, code: 'NO_PAGE', message: 'This page is no longer in your library.' };
       const s = shared[pageId];
-      if (!s) return { ok: true, mode: 'none', unpublished: false, installs: null };
+      // `?shareState=not-yours`: the practice page came from someone else, so it cannot be shared (the real answer carries `notYours`).
+      if (!s) return { ok: true, mode: 'none', unpublished: false, installs: null, ...(start === 'not-yours' && pageId === MONEY ? { notYours: true as const } : {}) };
       return { ok: true, mode: s.mode, url: s.url, version: s.version, installs: s.mode === 'public' && q.get('shareInstalls') !== 'unknown' ? 128 : null, unpublished: s.unpublished };
     },
     async updateApply(pageId, choice) {

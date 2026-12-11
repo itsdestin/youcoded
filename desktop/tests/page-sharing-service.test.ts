@@ -280,6 +280,12 @@ describe('state: what the page\'s Sharing row says', () => {
     expect(await svc.state('personal:budget')).toEqual({ ok: true, mode: 'none', unpublished: false, installs: null });
     expect(await svc.state('personal:nope')).toMatchObject({ ok: false, code: 'NO_PAGE' });
   });
+  it('a page that came from someone else says notYours, so no Share button is offered for it', async () => {
+    const dir = await makePage('budget');
+    await fs.mkdir(path.join(dir, '.share'), { recursive: true });
+    await fs.writeFile(path.join(dir, '.share', 'record.json'), '{"v":1,"packa'); // unreadable record: counts as someone else's, as publish does
+    expect(await svc.state('personal:budget')).toMatchObject({ ok: true, mode: 'none', notYours: true });
+  });
   it('after a private share it carries the link, and a later edit reads as unpublished until shared again', async () => {
     const dir = await makePage('budget');
     const a: any = await svc.publish(win1, { prepId: (await prepare()).prepId, who: 'private', includeEntries: false });

@@ -80,7 +80,7 @@ import { answerPageChats } from './page-chats';
 import { PageFreshness } from './PageFreshness';
 import { PageCodeChanged } from './PageCodeChanged';
 // WHY: sharing designs (workbench-only switch; each renders null otherwise).
-import { SharingPageLayer, SharingBandButton } from './sharing/SharingLayers';
+import { PageShareButton } from './sharing/PageSharing';
 import { PageUpdateBanner, KeepChangesTray, RailUpdateDot, usePageBannerShown, useKeepPending } from './sharing/PageUpdates';
 import { writeComposerDraft } from '../composer-draft-recovery';
 import { AddPageButton } from './sharing/PageAdd';
@@ -893,7 +893,8 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               the request. Hidden until the page is approved. */}
           {summary && !awaitingApproval && <PageFreshness page={summary} onRefresh={askPageToRefresh} />}
           {summary && !awaitingApproval && <PageCodeChanged page={summary} />}
-          {summary && !awaitingApproval && <SharingBandButton />}
+          {/* WHY (approved: "Sharing happens in a three-step popup opened from a Share button on the page"): not on a built-in page, which is not the person's to share. */}
+          {summary && !awaitingApproval && summary.home.kind !== 'builtin' && <PageShareButton pageId={summary.id} name={summary.name} />}
           {/* The page's Settings window (pages-finish deck 2, Q-settingswindow:
               "opened from its card and its top band"). Not on a built-in page. */}
           {summary && summary.home.kind !== 'builtin' && (
@@ -1065,7 +1066,6 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {/* WHY the floating chat is a Pages panel (round 4, Destin: "we need a conversation/chat window that feels
               native to these screens"): the same screen-pane surface as the page list, so every theme frames it the
               way it frames that list. Round 5: floating, not docked beside the page (Destin picked it). */}
-          {load.state === 'ready' && !awaitingApproval && <SharingPageLayer />}
           {/* WHY (pages sharing, approved update banner): the notice for a page that has a newer version; the frame above gives up its room. */}
           {load.state === 'ready' && !awaitingApproval && summary && <PageUpdateBanner pageId={summary.id} name={summary.name} onKeepChanges={onKeepChanges} />}
           {showChat && summary && (
