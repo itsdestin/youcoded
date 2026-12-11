@@ -376,12 +376,12 @@ export default function ModelPicker({
   clearLabel?: string;
 }) {
   // WHY (one-core R4-1, seam S9; remote-access roadmap "the model picker offers models the browser cannot run"): the app's own
-  // engine runs only where the screen's `nativeSessions` capability says so. Over remote access (and on Android) the picker used
+  // engine runs only where the screen's `nativeSessions` capability says so. Over remote access (and on the old Kotlin Android app) the picker used
   // to list the computer's native models anyway; choosing one saved a default that quietly did nothing there, and "Add provider"
   // led to pages that screen hides. A screen that cannot run them is no longer offered them. The computer's own window is unchanged.
   // R6-1 (2026-10-01): a phone watching a current computer now DOES have `nativeSessions` (the session runs on the computer and the
   // phone drives it), so this same line lets the new-session and default-model pickers offer native models there; no per-screen
-  // exception is needed. Android's own runtime and an older computer still say false and still hide them.
+  // exception is needed. An older computer still says false and still hides them; the Android app runs the shared backend and says true (2026-10-14).
   const includeNative = includeNativeWanted && (runsOn === 'host' || getCapabilities().nativeSessions);
   // Native models were asked for but this screen cannot run them: a picker with nothing else in it says so instead of looking broken.
   const nativeHiddenHere = includeNativeWanted && !includeNative;

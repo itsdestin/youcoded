@@ -19,8 +19,8 @@ export interface InteractivePrompt {
   title: string;
   description?: string; // Contextual text explaining the prompt (e.g., resume trade-offs)
   // `input` is the keystroke(s) that pick this option — a bare digit for CC's
-  // numbered menus. `submitInput` is a rare SECOND write (Android's native
-  // detector / older builds only); arrows and `\r` must never share one write.
+  // numbered menus. `submitInput` is a rare SECOND write (older builds' state
+  // only; nothing in this build creates it); arrows and `\r` must never share one write.
   // `pick` = a menu with no printed numbers: answered by verified navigation
   // (state/ink-menu-driver.ts), never by a fixed keystroke. See
   // parser/ink-select-parser.menuToButtons.

@@ -1502,7 +1502,7 @@ function AppInner() {
 
     // One-core R5-4a: the shared lines and live facts from the computer's record: the queue of waiting messages, the model label, the
     // model-switch and "Conversation cleared" dividers, the compaction spinner and prompt cards. Every screen draws them from here and none
-    // infers them (a host with no record, the Android app's own runtime, keeps inferring: capabilities.sessionRecord).
+    // infers them (a host with no record, such as an older computer, keeps inferring: capabilities.sessionRecord; the Android app runs the shared backend and has one).
     const liveOff = attachSessionLiveFeed({
       batcher: transcriptBatcher,
       contextTokens: (sid) => statusData.sessionStatsMap[sid]?.contextTokens ?? null,
