@@ -51,7 +51,7 @@ function fakeClient() {
   };
 }
 const fetchFn = (async (url: string) => {
-  const m = /gist\.githubusercontent\.com\/sam\/(\w+)\/raw\/\d+\/(package\.\d{3})$/.exec(url);
+  const m = /gist\.githubusercontent\.com\/sam\/(\w+)\/raw\/\d+\/([^/]+)$/.exec(url);
   if (m) { const g = gists.get(m[1]); return g ? new Response(g.files[m[2]], { status: 200 }) : new Response('', { status: 404 }); }
   if (/raw\.githubusercontent\.com\/.+\/pages\/[^/]+\/meta\.json$/.test(url) && opts.liveContentId) return new Response(JSON.stringify({ contentId: opts.liveContentId }), { status: 200 });
   return new Response('', { status: 404 });

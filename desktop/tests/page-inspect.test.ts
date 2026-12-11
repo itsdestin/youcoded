@@ -186,12 +186,35 @@ describe('inspect: raw fetcher and capability store', () => {
   it('inspect + a gist published by our own carrier round-trips (end to end with the real chunker)', async () => {
     const stored = new Map<string, string>();
     const client = { api: async (m: string, p: string, body?: any) => {
-      if (m === 'POST') { stored.set('package.000', body.files['package.000'].content); return { status: 201, json: { id: GIST, owner: { login: 'sam' } } }; }
-      return { status: 200, json: { owner: { login: 'sam' }, files: { 'package.000': { raw_url: `https://gist.githubusercontent.com/sam/${GIST}/raw/1/package.000` } }, history: [{ version: 'r' }] } };
+      for (const [n, f] of Object.entries<any>(body?.files ?? {})) stored.set(n, f.content);
+      if (m !== 'GET') return m === 'POST' ? { status: 201, json: { id: GIST, owner: { login: 'sam' } } } : { status: 200, json: {} };
+      const files: Record<string, any> = {};
+      for (const n of stored.keys()) files[n] = { raw_url: `https://gist.githubusercontent.com/sam/${GIST}/raw/1/${n}` };
+      return { status: 200, json: { owner: { login: 'sam' }, files, history: [{ version: 'r' }] } };
     } };
-    const gist = { client: client as any, fetchRaw: async () => ({ status: 200, text: stored.get('package.000')! }) };
+    const gist = { client: client as any, fetchRaw: async (url: string) => ({ status: 200, text: stored.get(url.split('/').pop()!)! }) };
     await publishGist(gist, { name: 'Money', bytes: built.bytes, contentId: built.contentId });
     const r = await inspect(makeDeps({ gist }), { link: `https://gist.github.com/sam/${GIST}` }, 'd');
     expect(r.contentId).toBe(built.contentId);
+  });
+});
+
+describe('inspect: a gist whose manifest content id disagrees with its package (review 1 #7)', () => {
+  it('reads once more, and refuses as not-a-page when it still disagrees', async () => {
+    const d = makeDeps();
+    let gets = 0;
+    const inner = d.gist.client.api.bind(d.gist.client);
+    (d.gist as any).fetchRaw = async (url: string) => {
+      if (url.endsWith('manifest.json')) { gets++; return { status: 200, text: JSON.stringify({ v: 1, contentId: 'sha256:lie', chunks: ['package.aaaaaaaaaaaa.000'] }) }; }
+      return { status: 200, text: built.bytes.toString('base64') };
+    };
+    (d.gist.client as any).api = async (...a: any[]) => {
+      const r = await (inner as any)(...a);
+      if (r.json?.files) r.json.files = { 'manifest.json': { raw_url: 'https://gist.githubusercontent.com/sam/x/raw/1/manifest.json' }, 'package.aaaaaaaaaaaa.000': { raw_url: 'https://gist.githubusercontent.com/sam/x/raw/1/package.aaaaaaaaaaaa.000' } };
+      return r;
+    };
+    const err: InspectError = await inspect(d, { link: `https://gist.github.com/sam/${GIST}` }, 'd').catch((e) => e);
+    expect(err.code).toBe('NOT_A_PAGE');
+    expect(gets).toBe(2);
   });
 });

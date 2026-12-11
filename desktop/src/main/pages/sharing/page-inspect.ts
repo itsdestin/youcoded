@@ -42,21 +42,27 @@ export function parseGistLink(raw: unknown): { gistId: string; owner: string | n
 /** A raw fetcher that only ever talks to the allowed hosts, refuses redirects, and stops reading at a cap. */
 export function makeRawFetcher(fetchFn: typeof fetch, allowedHosts: readonly string[], maxBytes = 9 * 1024 * 1024) {
   // Returns the text AND the exact bytes: a gist chunk is text, but a marketplace package.page is binary gzip.
-  return async (url: string): Promise<{ status: number; text: string; bytes: Buffer }> => {
+  // WHY a per-call cap: a marketplace package.page can be about 20 MB of gzip, far over the 9 MB default that suits
+  // small files (review 1, finding 10b); the caller that knows its file's real limit says so.
+  return async (url: string, opts?: { maxBytes?: number }): Promise<{ status: number; text: string; bytes: Buffer }> => {
+    const cap = opts?.maxBytes ?? maxBytes;
     let u: URL;
     try { u = new URL(url); } catch { throw new Error('bad url'); }
     if (u.protocol !== 'https:' || !allowedHosts.includes(u.hostname)) throw new Error('host not allowed');
     // WHY redirect:'error': a redirect could hand the app to any other host.
     const res = await fetchFn(u.toString(), { redirect: 'error', headers: { 'User-Agent': 'YouCoded' } });
+    // WHY look at the declared length first: refuse an oversized body before reading a byte of it.
+    const declared = Number(res.headers?.get?.('content-length'));
+    if (Number.isFinite(declared) && declared > cap) { try { await res.body?.cancel(); } catch { /* benign: already closing */ } throw new Error('response too large'); }
     const reader = res.body?.getReader();
-    if (!reader) { const b = Buffer.from(await res.arrayBuffer()); return { status: res.status, text: b.toString('utf8'), bytes: b }; }
+    if (!reader) { const b = Buffer.from(await res.arrayBuffer()); if (b.length > cap) throw new Error('response too large'); return { status: res.status, text: b.toString('utf8'), bytes: b }; }
     const parts: Uint8Array[] = []; let n = 0;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       n += value.length;
       // WHY stop while reading: a huge response must not be pulled into memory before the size check.
-      if (n > maxBytes) { await reader.cancel(); throw new Error('response too large'); }
+      if (n > cap) { await reader.cancel(); throw new Error('response too large'); }
       parts.push(value);
     }
     const all = Buffer.concat(parts);
@@ -165,12 +171,13 @@ export async function inspect(deps: InspectDeps, rawSource: unknown, owner: stri
   let staged: StagedInspection['source'];
   let author: string | null = null;
   let expectedContentId: string | null = null;
+  let manifestContentId: string | undefined;
 
   if ('link' in source) {
     const { gistId } = parseGistLink(source.link);
     try {
       const got = await readGistPackage(deps.gist, gistId);
-      bytes = got.bytes; author = got.owner || null;
+      bytes = got.bytes; author = got.owner || null; manifestContentId = got.contentId;
       staged = { kind: 'gist', id: gistId, owner: got.owner };
     } catch (e) { mapGist(e); }
   } else if ('fileToken' in source) {
@@ -203,6 +210,15 @@ export async function inspect(deps: InspectDeps, rawSource: unknown, owner: stri
       throw new InspectError('NOT_A_PAGE', 'This is not a page YouCoded can open.', e.code);
     }
     throw e;
+  }
+  // WHY: the gist's manifest names the content id it was published with. A package that disagrees means the read
+  // landed on a mix or the gist lies; one more read settles the first, and a second mismatch is "not a page".
+  if (manifestContentId && validated.contentId !== manifestContentId && 'link' in source) {
+    const again = await readGistPackage(deps.gist, parseGistLink(source.link).gistId).catch((e) => mapGist(e));
+    let v2: ValidatedPackage | null = null;
+    try { v2 = parsePackage(again.bytes, { appVersion: deps.appVersion }); } catch { /* benign: judged just below */ }
+    if (!v2 || !again.contentId || v2.contentId !== again.contentId) throw new InspectError('NOT_A_PAGE', 'This is not a page YouCoded can open.');
+    bytes = again.bytes; validated = v2;
   }
   if (expectedContentId && validated.contentId !== expectedContentId) throw new InspectError('HASH_MISMATCH', 'The page does not match what the marketplace listed.');
 

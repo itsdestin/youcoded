@@ -113,7 +113,7 @@ export class PageSharingService {
     const rawGist = makeRawFetcher(this.deps.fetchFn, ['gist.githubusercontent.com']);
     // client.api is the only way to talk to the GitHub API; without a client nothing here can be asked.
     const none = { api: async () => { throw Object.assign(new Error('no github'), { code: 'NO_CLIENT' }); } } as unknown as Pick<GithubClient, 'api'>;
-    return { client: client ?? none, fetchRaw: async (url) => { const r = await rawGist(url); return { status: r.status, text: r.text }; } };
+    return { client: client ?? none, fetchRaw: async (url, o) => { const r = await rawGist(url, o); return { status: r.status, text: r.text }; } };
   }
 
   private async subjects(): Promise<UpdateSubject[]> {

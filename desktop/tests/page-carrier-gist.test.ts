@@ -1,12 +1,12 @@
 // pages sharing task 6: the private-link carrier, against a fake GitHub (no network, no real gist).
 import { describe, it, expect } from 'vitest';
-import { publishGist, readGistPackage, deleteGist, chunkPackage, GistError, CHUNK_BYTES, type GistDeps } from '../src/main/pages/sharing/carrier-gist';
+import { revisionMarker, MAX_CHUNKS, publishGist, readGistPackage, deleteGist, chunkPackage, GistError, CHUNK_BYTES, type GistDeps } from '../src/main/pages/sharing/carrier-gist';
 import { GITHUB_AUTH_ERROR_CODE } from '../src/main/github-client';
 
 const SECRET = 'ghp_TOPSECRETTOKEN0123456789abcdef';
 
 /** A tiny fake of the gist API: stores files, bumps a revision on every change. */
-function fakeGithub(opts: { failOnPatchNumber?: number; authDead?: boolean; rate?: boolean; offline?: boolean; mutateBetweenReads?: boolean } = {}) {
+function fakeGithub(opts: { failOnPatchNumber?: number; authDead?: boolean; rate?: boolean; offline?: boolean; mutateBetweenReads?: boolean; mutateEveryRead?: boolean } = {}) {
   const gists = new Map<string, { files: Record<string, string>; rev: number; owner: string }>();
   const calls: string[] = [];
   let patches = 0, reads = 0;
@@ -37,9 +37,9 @@ function fakeGithub(opts: { failOnPatchNumber?: number; authDead?: boolean; rate
       if (method === 'GET') {
         if (!g) return { status: 404, json: {} };
         reads++;
-        if (opts.mutateBetweenReads && reads === 2) g.rev++;
+        if ((opts.mutateBetweenReads && reads === 2) || (opts.mutateEveryRead && reads % 2 === 0)) g.rev++;
         const files: Record<string, any> = {};
-        for (const n of Object.keys(g.files)) files[n] = { raw_url: `https://gist.githubusercontent.com/sam/${m![1]}/raw/${g.rev}/${n}` };
+        for (const n of Object.keys(g.files)) files[n] = { raw_url: `https://gist.githubusercontent.com/sam/${m![1]}/raw/${g.rev}/${n}`, size: g.files[n].length };
         return { status: 200, json: { id: m![1], owner: { login: 'sam' }, files, history: [{ version: `rev${g.rev}` }] } };
       }
       return { status: 400, json: {} };
@@ -48,7 +48,7 @@ function fakeGithub(opts: { failOnPatchNumber?: number; authDead?: boolean; rate
   const deps: GistDeps = {
     client: client as any,
     fetchRaw: async (url) => {
-      const m = /raw\/\d+\/(package\.\d{3})$/.exec(url)!;
+      const m = /raw\/\d+\/([^/]+)$/.exec(url)!;
       return { status: 200, text: [...gists.values()][0].files[m[1]] };
     },
   };
@@ -58,11 +58,11 @@ const bytesOf = (n: number) => Buffer.from(Array.from({ length: n }, (_, i) => (
 
 describe('gist carrier: chunking', () => {
   it('makes one chunk for a small package and files named in order', () => {
-    expect(chunkPackage(Buffer.from('hi')).map((c) => c.name)).toEqual(['package.000']);
+    expect(chunkPackage(Buffer.from('hi'), 'sha256:a').map((c) => c.name)).toEqual([`package.${revisionMarker('sha256:a')}.000`]);
   });
   it('splits base64 at 8 MiB, so a 20 MB package becomes four files, each within the 10 MB raw limit', () => {
-    const c = chunkPackage(bytesOf(20 * 1024 * 1024));
-    expect(c.map((x) => x.name)).toEqual(['package.000', 'package.001', 'package.002', 'package.003']);
+    const c = chunkPackage(bytesOf(20 * 1024 * 1024), 'sha256:a');
+    expect(c.map((x) => x.name)).toEqual([0, 1, 2, 3].map((i) => `package.${revisionMarker('sha256:a')}.00${i}`));
     expect(Math.max(...c.map((x) => x.content.length))).toBeLessThanOrEqual(CHUNK_BYTES);
   });
 });
@@ -73,7 +73,7 @@ describe('gist carrier: publish', () => {
     const bytes = bytesOf(10 * 1024 * 1024);
     const r = await publishGist(deps, { name: 'Money', bytes, contentId: 'sha256:a' });
     expect(r.url).toBe(`https://gist.github.com/sam/${'a'.repeat(32)}`);
-    expect(Object.keys([...gists.values()][0].files)).toEqual(['package.000', 'package.001']);
+    expect(Object.keys([...gists.values()][0].files).sort()).toEqual(['manifest.json', `package.${revisionMarker('sha256:a')}.000`, `package.${revisionMarker('sha256:a')}.001`].sort());
     expect(calls[0]).toBe('POST /gists');
   });
 
@@ -93,7 +93,7 @@ describe('gist carrier: publish', () => {
     expect(second.gistId).toBe(first.gistId);
     expect(gists.size).toBe(1);
     // the stale second chunk is gone
-    expect(Object.keys([...gists.values()][0].files)).toEqual(['package.000']);
+    expect(Object.keys([...gists.values()][0].files).sort()).toEqual(['manifest.json', `package.${revisionMarker('sha256:b')}.000`]);
   });
 
   it('makes no request at all when the content is the same', async () => {
@@ -149,10 +149,15 @@ describe('gist carrier: read back', () => {
     expect(calls.filter((c) => c.startsWith('GET')).every((c) => c.endsWith('(anon)'))).toBe(true);
   });
 
-  it('says "try again" (not damaged) when the sharer updates in the middle of a read', async () => {
-    const { deps } = fakeGithub({ mutateBetweenReads: true });
+  it('says "try again" (not damaged) when the sharer keeps updating during the read, after one automatic retry', async () => {
+    const { deps } = fakeGithub({ mutateEveryRead: true });
     const p = await publishGist(deps, { name: 'Money', bytes: Buffer.from('x'), contentId: 'a' });
     await expect(readGistPackage(deps, p.gistId)).rejects.toMatchObject({ code: 'REVISION_CHANGED' });
+  });
+  it('retries once on its own when the sharer updated in the middle of a read (review 1 #7)', async () => {
+    const { deps } = fakeGithub({ mutateBetweenReads: true });
+    const p = await publishGist(deps, { name: 'Money', bytes: Buffer.from('x'), contentId: 'a' });
+    expect((await readGistPackage(deps, p.gistId)).bytes.toString()).toBe('x');
   });
 
   it('refuses a raw url on any other host', async () => {
@@ -172,7 +177,7 @@ describe('gist carrier: read back', () => {
   it('refuses a gist whose chunks have a gap or that holds no page', async () => {
     const { deps, gists } = fakeGithub();
     const p = await publishGist(deps, { name: 'Money', bytes: bytesOf(10 * 1024 * 1024), contentId: 'a' });
-    delete gists.get(p.gistId)!.files['package.000'];
+    delete gists.get(p.gistId)!.files[`package.${revisionMarker('a')}.000`];
     await expect(readGistPackage(deps, p.gistId)).rejects.toMatchObject({ code: 'LINK_BAD' });
   });
 
@@ -182,5 +187,94 @@ describe('gist carrier: read back', () => {
     expect(await deleteGist(deps, p.gistId)).toBe(true);
     expect(gists.size).toBe(0);
     expect(await deleteGist(deps, p.gistId)).toBe(true);
+  });
+});
+
+// Review 1 finding 1: a stranger's gist must not make the app download gigabytes.
+describe('gist carrier: size caps on a stranger\'s gist (review 1 #1)', () => {
+  const gistListing = (files: Record<string, any>) => ({ status: 200, json: { owner: { login: 'x' }, history: [{ version: 'r' }], files } });
+  const rawUrl = (n: string) => `https://gist.githubusercontent.com/x/${'a'.repeat(32)}/raw/1/${n}`;
+  it('refuses a 300-file listing before fetching ANY chunk', async () => {
+    const files: Record<string, any> = {};
+    for (let i = 0; i < 300; i++) { const n = `package.${String(i).padStart(3, '0')}`; files[n] = { raw_url: rawUrl(n), size: 9 * 1024 * 1024 }; }
+    let fetched = 0;
+    const deps: GistDeps = { client: { api: async () => gistListing(files) } as any, fetchRaw: async () => { fetched++; return { status: 200, text: '' }; } };
+    await expect(readGistPackage(deps, 'a'.repeat(32))).rejects.toMatchObject({ code: 'LINK_BAD' });
+    expect(fetched).toBe(0);
+  });
+  it('refuses a listing of MAX_CHUNKS + 1 files, accepts MAX_CHUNKS', async () => {
+    const mk = (n: number) => { const f: Record<string, any> = {}; for (let i = 0; i < n; i++) { const k = `package.${String(i).padStart(3, '0')}`; f[k] = { raw_url: rawUrl(k), size: 4 }; } return f; };
+    let fetched = 0;
+    const raw = async () => { fetched++; return { status: 200, text: 'AAAA' }; };
+    await expect(readGistPackage({ client: { api: async () => gistListing(mk(MAX_CHUNKS + 1)) } as any, fetchRaw: raw }, 'a'.repeat(32))).rejects.toMatchObject({ code: 'LINK_BAD' });
+    expect(fetched).toBe(0);
+    await expect(readGistPackage({ client: { api: async () => gistListing(mk(MAX_CHUNKS)) } as any, fetchRaw: raw }, 'a'.repeat(32))).resolves.toBeTruthy();
+  });
+  it('refuses when the declared sizes already add up past the total, with no fetch', async () => {
+    const files: Record<string, any> = {};
+    for (let i = 0; i < 5; i++) { const n = `package.${String(i).padStart(3, '0')}`; files[n] = { raw_url: rawUrl(n), size: 9 * 1024 * 1024 }; }
+    let fetched = 0;
+    await expect(readGistPackage({ client: { api: async () => gistListing(files) } as any, fetchRaw: async () => { fetched++; return { status: 200, text: '' }; } }, 'a'.repeat(32))).rejects.toMatchObject({ code: 'LINK_BAD' });
+    expect(fetched).toBe(0);
+  });
+  it('stops at the cap when a chunk LIES about its size (small declared size, huge body): the fetcher is given the cap', async () => {
+    const files = { 'package.000': { raw_url: rawUrl('package.000'), size: 10 } };
+    const seen: Array<number | undefined> = [];
+    // a fetcher that behaves like makeRawFetcher: throws when the body passes maxBytes
+    const raw = async (_u: string, o?: { maxBytes?: number }) => { seen.push(o?.maxBytes); throw new Error('response too large'); };
+    await expect(readGistPackage({ client: { api: async () => gistListing(files) } as any, fetchRaw: raw }, 'a'.repeat(32))).rejects.toMatchObject({ code: 'LINK_BAD' });
+    expect(seen).toEqual([CHUNK_BYTES]);
+  });
+  it('refuses a body bigger than the cap even if the fetcher did not stop it, and a running total over the cap', async () => {
+    const files = { 'package.000': { raw_url: rawUrl('package.000'), size: 10 } };
+    await expect(readGistPackage({ client: { api: async () => gistListing(files) } as any, fetchRaw: async () => ({ status: 200, text: 'A'.repeat(CHUNK_BYTES + 1) }) }, 'a'.repeat(32))).rejects.toMatchObject({ code: 'LINK_BAD' });
+  });
+});
+
+// Review 1 finding 7: an update is atomic from a reader's point of view.
+describe('gist carrier: atomic update (review 1 #7)', () => {
+  it('a reader at EVERY step of an update sees the whole old page or the whole new page, never a mix', async () => {
+    const f = fakeGithub();
+    const oldBytes = bytesOf(20 * 1024 * 1024); // 4 chunks
+    const newBytes = Buffer.from(bytesOf(10 * 1024 * 1024).map((b) => (b + 1) & 255)); // 2 chunks
+    const p = await publishGist(f.deps, { name: 'Money', bytes: oldBytes, contentId: 'sha256:old' });
+    const seen: Buffer[] = [];
+    const inner = f.deps.client.api.bind(f.deps.client);
+    (f.deps.client as any).api = async (m: string, path: string, b: any, o: any) => {
+      const r = await (inner as any)(m, path, b, o);
+      if (m === 'PATCH') seen.push((await readGistPackage(f.deps, p.gistId)).bytes);
+      return r;
+    };
+    await publishGist(f.deps, { name: 'Money', bytes: newBytes, contentId: 'sha256:new', existing: { gistId: p.gistId, lastContentId: 'sha256:old', owner: 'sam' } });
+    expect(seen.length).toBeGreaterThanOrEqual(3);
+    for (const b of seen) expect(b.equals(oldBytes) || b.equals(newBytes)).toBe(true);
+    expect((await readGistPackage(f.deps, p.gistId)).bytes.equals(newBytes)).toBe(true);
+    // the swap and the removal of every old chunk is ONE request
+    expect(Object.keys([...f.gists.values()][0].files).sort()).toEqual(['manifest.json', ...[0, 1].map((i) => `package.${revisionMarker('sha256:new')}.00${i}`)]);
+  });
+  it('a failure part way through an update leaves readers on the complete old page', async () => {
+    const f = fakeGithub();
+    const oldBytes = bytesOf(10 * 1024 * 1024);
+    const p = await publishGist(f.deps, { name: 'Money', bytes: oldBytes, contentId: 'sha256:old' });
+    // fail the second PATCH of the update (new chunk 001)
+    let n = 0;
+    const inner = f.deps.client.api.bind(f.deps.client);
+    (f.deps.client as any).api = async (m: string, path: string, b: any, o: any) => (m === 'PATCH' && ++n === 2 ? { status: 500, json: {} } : (inner as any)(m, path, b, o));
+    await expect(publishGist(f.deps, { name: 'Money', bytes: bytesOf(10 * 1024 * 1024).map((b) => (b + 7) & 255) as any, contentId: 'sha256:new', existing: { gistId: p.gistId, lastContentId: 'sha256:old', owner: 'sam' } })).rejects.toBeInstanceOf(GistError);
+    expect((await readGistPackage(f.deps, p.gistId)).bytes.equals(oldBytes)).toBe(true);
+  });
+  it('hands the manifest content id back to the caller', async () => {
+    const f = fakeGithub();
+    const p = await publishGist(f.deps, { name: 'Money', bytes: Buffer.from('x'), contentId: 'sha256:abc' });
+    expect((await readGistPackage(f.deps, p.gistId)).contentId).toBe('sha256:abc');
+  });
+  it('refuses a manifest that names a file the gist does not have or a bad chunk name', async () => {
+    const f = fakeGithub();
+    const p = await publishGist(f.deps, { name: 'Money', bytes: Buffer.from('x'), contentId: 'sha256:abc' });
+    const g = [...f.gists.values()][0];
+    g.files['manifest.json'] = JSON.stringify({ v: 1, contentId: 'sha256:abc', chunks: ['package.aaaaaaaaaaaa.000'] });
+    await expect(readGistPackage(f.deps, p.gistId)).rejects.toMatchObject({ code: 'LINK_BAD' });
+    g.files['manifest.json'] = JSON.stringify({ v: 1, contentId: 'sha256:abc', chunks: ['../../x'] });
+    await expect(readGistPackage(f.deps, p.gistId)).rejects.toMatchObject({ code: 'LINK_BAD' });
   });
 });
