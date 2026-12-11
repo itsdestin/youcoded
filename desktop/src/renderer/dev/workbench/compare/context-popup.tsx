@@ -554,8 +554,10 @@ export const CONTEXT_POPUP_R5: Candidate[] = [
 
 /** Bigger ring: the share, and used/size under it. */
 function BigRing({ chat }: { chat: Chat }) {
-  // WHY 80: "310k/500k" touched the ring at 72.
-  const size = 80; const stroke = 5; const r = size / 2 - stroke; const c = 2 * Math.PI * r;
+  // WHY 64 with a thin stroke (Destin, round 7: 80 was "way too big… proportional/
+  // balanced against the switcher"): about twice the switcher's height, and a 3px
+  // stroke leaves room inside for "310k/500k".
+  const size = 68; const stroke = 3; const r = size / 2 - stroke; const c = 2 * Math.PI * r;
   return (
     <div className="relative shrink-0" style={{ width: size, height: size }}>
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90" aria-label={`${chat.leftPct}% left`}>
@@ -564,8 +566,9 @@ function BigRing({ chat }: { chat: Chat }) {
           strokeDasharray={`${c * chat.leftPct / 100} ${c}`} />
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center leading-tight">
-        <span className="text-sm font-semibold text-fg tabular-nums">{chat.leftPct}%</span>
-        <span className="text-2xs text-fg-muted tabular-nums">{k(USED)}/{k(chat.window)}</span>
+        <span className="text-xs font-semibold text-fg tabular-nums">{chat.leftPct}%</span>
+        {/* WHY "310/500k": at a size balanced with the switcher, "310k/500k" touched the ring. */}
+        <span className="text-2xs text-fg-muted tabular-nums">{k(USED).replace(/k$/, '')}/{k(chat.window)}</span>
       </div>
     </div>
   );
