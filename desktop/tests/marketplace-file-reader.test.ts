@@ -35,7 +35,8 @@ describe('readComponent', () => {
     (globalThis as any).__pluginsDir = pluginsDir;
   });
   afterEach(() => {
-    process.env.HOME = origHome;
+    // WHY: HOME is often unset on Windows; assigning undefined would store the string "undefined".
+    if (origHome === undefined) delete process.env.HOME; else process.env.HOME = origHome;
     if (origProfile === undefined) delete process.env.USERPROFILE; else process.env.USERPROFILE = origProfile;
     vi.unstubAllGlobals();
     fs.rmSync(tmp, { recursive: true, force: true });

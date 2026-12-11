@@ -1361,6 +1361,8 @@ export class EngineManager extends EventEmitter {
     // overwritten by the older failure, leaving a red "failed to load" on a model that loads fine
     // (seen as a flaky test on slow Windows/macOS runners). Writes now run one at a time per model,
     // only the newest request writes, and a failure noticed before a later note is dropped.
+    // Deliberately, ANY later note (even a clear that changes nothing, or a second failure seen at the
+    // same moment) supersedes an in-flight failure: the newest load attempt is the one the user cares about.
     const current = this.loadNoteSeq.get(modelId) ?? 0;
     if (notedSince !== undefined && notedSince !== current) return Promise.resolve();
     const seq = current + 1;
