@@ -122,7 +122,7 @@ const R2: readonly ScreenEntry[] = [
   sh(`${MONEY}/update-review#r2-phone`, 'r2-update', 'review', {}, true),
 ];
 
-export const PAGES: readonly ScreenEntry[] = [
+const PAGES_LIST: readonly ScreenEntry[] = [
   pg('pages', 'view'),
   // The list couldn't be read: the full-screen error (gt-r1#B-3).
   { ...pg('pages/library#load-failed', 'view', 'error-state'), params: { fail: 'pages.list' } },
@@ -314,3 +314,14 @@ export const PAGES: readonly ScreenEntry[] = [
   { ...pg('pages#phone', 'view', 'narrow'), viewport: PHONE },
   { ...pg('pages/library#phone', 'view', 'narrow'), viewport: PHONE },
 ];
+
+// WHY every Home screen that runs the page waits for it to be drawn (verify.sh "screens open", LOOK-ALIKE under load: first
+// #media-group = #group, then #remote = #device): the Home page starts as "Loading your rooms..." (a `.fx-bulbs` inside
+// `#rooms`) and draws its rooms only after its first fetch answers, while the app's own mark shows at once. Two Home screens
+// photographed in that loading state are identical. `#rooms` without the bulbs is the floor for every one of them; a screen
+// whose state needs more names that thing itself (frameReady above), which wins. Screens that do not run the page (the
+// approval step, `refused`) have no `pagesHome` state and are left alone, so they never wait for a frame that is not there.
+const HOME_LOADED = '#rooms:not(:has(.fx-bulbs))';
+export const PAGES: readonly ScreenEntry[] = PAGES_LIST.map((s) => (
+  s.params?.pagesHome && s.params.pagesHome !== 'refused' && !s.frameReady ? { ...s, frameReady: HOME_LOADED } : s
+));

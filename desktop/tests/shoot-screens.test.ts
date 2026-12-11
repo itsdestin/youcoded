@@ -116,12 +116,23 @@ describe('every dialog is a screen, or says why not', () => {
   });
 });
 
-// verify.sh "screens open": #media-group and #group came back LOOK-ALIKE because the picture was taken while the Home page
-// still said "Loading your rooms...". Each names the thing that proves its own state was drawn.
-describe('Home screens that differ only by what the page has drawn wait for it', () => {
+// verify.sh "screens open": Home screens came back LOOK-ALIKE under load (#media-group = #group, then #remote = #device)
+// because the picture was taken while the Home page still said "Loading your rooms...".
+describe('Home screens that run the page wait for it to draw', () => {
   const by = (n: string) => SCREENS.find((s) => s.name === n);
-  it('#media-group waits for the Playing together box, #group for the opened speaker list', () => {
+  const running = SCREENS.filter((s) => /^pages\/(page|focus)\/page-home/.test(s.name) && s.params?.pagesHome && s.params.pagesHome !== 'refused');
+  it('every one has a frameReady, and the default is "rooms drawn" (the loading bulbs gone)', () => {
+    expect(running.length).toBeGreaterThan(20);
+    expect(running.filter((s) => !s.frameReady).map((s) => s.name)).toEqual([]);
+    expect(by('pages/page/page-home#remote')?.frameReady).toBe('#rooms:not(:has(.fx-bulbs))');
+    expect(by('pages/page/page-home#device')?.frameReady).toBe('#rooms:not(:has(.fx-bulbs))');
+  });
+  it('the two that differ only by what the page has drawn name their own thing', () => {
     expect(by('pages/page/page-home#media-group')?.frameReady).toBe('.mv-tog');
     expect(by('pages/page/page-home#group')?.frameReady).toBe('.glist');
+  });
+  it('screens that do not run the page are not made to wait for a frame', () => {
+    expect(by('pages/page/page-home#refused')?.frameReady).toBeUndefined();
+    expect(by('pages/page/page-home')?.frameReady).toBeUndefined();
   });
 });
