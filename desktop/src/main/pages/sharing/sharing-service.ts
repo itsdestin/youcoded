@@ -83,6 +83,7 @@ export class PageSharingService {
     this.checker = new UpdateChecker({
       subjects: () => this.subjects(),
       catalogContentId: deps.catalogContentId,
+      lookupListing: deps.lookupListing ? async (id) => { const r = await deps.lookupListing!(id); return r ? { id: r.id, owner: r.owner, contentId: r.contentId } : null; } : undefined,
       checkGist: makeGistChecker({ fetchFn: deps.fetchFn, gist: this.gistDeps() }),
       pluginContentId: async (pluginId, part) => {
         const dir = deps.pluginDirOf?.(pluginId);

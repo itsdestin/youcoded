@@ -34,6 +34,8 @@ export interface UpdateDeps {
    *  catalog to ask: catalog pages are then simply not checked (never reported as gone). */
   catalogContentId?: (listingId: string) => Promise<string | null>;
   checkGist: (gistId: string, etag?: string) => Promise<GistCheck>;
+  /** The marketplace listing with this page id (owner included), for a private link whose gist is gone. Absent: no following. */
+  lookupListing?: (id: string) => Promise<{ id: string; owner: string; contentId: string } | null>;
   /** The content id of the page folder inside the installed plugin, or null when it is gone. */
   pluginContentId: (pluginId: string, part: string) => Promise<string | null>;
   /** Has the person changed their copy since it was added? Only asked when something newer exists. */
@@ -112,7 +114,16 @@ export class UpdateChecker {
         // WHY the old answer is re-judged, not pushed as it was (code review, finding 5): "not modified" says the gist is the same,
         // not that the page is. After the person took the update (or said keep mine) the old entry must go quiet.
         if (r.status === 'unchanged') { const prev = this.cache.get(s.pageId); if (prev) { out.push(await this.withChanged(s, this.entry(s, prev.contentId))); continue; } }
-        if (r.status === 'gone') e = { pageId: s.pageId, contentId: null, state: 'gone', changed: false };
+        if (r.status === 'gone') {
+          // WHY (code review, finding 8, design 3.2 step 4): when the sharer publishes publicly the gist is deleted, and copies from the
+          // old link keep updating from the listing. Only when the listing's owner IS the gist's owner AND it carries this page's id:
+          // the id alone can be claimed first by anyone, so without the owner check a stranger could take over the updates.
+          const row = await this.deps.lookupListing?.(s.record.packageId).catch(() => null); // benign: no answer means the copy stays on its gist and tomorrow asks again
+          if (row && row.id === s.record.packageId && row.owner.toLowerCase() === src.owner.toLowerCase()) {
+            await writeRecord(s.pageDir, { ...s.record, source: { kind: 'catalog', id: row.id } }).catch(() => {}); // benign: if it cannot be saved the page is seen as available now and followed again next run
+            e = this.entry({ ...s, record: { ...s.record, source: { kind: 'catalog', id: row.id } } }, row.contentId);
+          } else e = { pageId: s.pageId, contentId: null, state: 'gone', changed: false };
+        }
         else if (r.status === 'ok') {
           if (r.etag) this.etags.set(src.id, r.etag);
           let found: string | null = null;

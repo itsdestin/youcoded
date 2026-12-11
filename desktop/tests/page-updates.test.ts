@@ -248,3 +248,33 @@ describe('update check: a "not modified" answer is judged against the page as it
     expect(h.checker.results()).toEqual([]);
   });
 });
+
+describe('update check: a private-link copy follows the sharer to the public listing', () => {
+  const mk = async (owner: string) => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'follow-'));
+    const s = subject('p', { kind: 'gist', id: G, owner });
+    s.pageDir = dir; await writeRecord(dir, s.record);
+    return { dir, s };
+  };
+  const listing = (over: Record<string, string> = {}) => async () => ({ id: 'money-3f9a2c', owner: 'Sam', contentId: NEW.contentId, ...over });
+  it('moves the update source to the listing when its owner is the gist\'s owner and the page id matches', async () => {
+    const { dir, s } = await mk('sam');
+    try {
+      const h = harness([s], { checkGist: async () => ({ status: 'gone' }), lookupListing: listing() });
+      await h.checker.run();
+      expect(h.checker.results()[0]).toMatchObject({ state: 'available', contentId: NEW.contentId });
+      expect((await readRecord(dir))?.source).toEqual({ kind: 'catalog', id: 'money-3f9a2c' });
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+  it('stays on its gist (gone) when somebody else owns the listing, or the page id differs', async () => {
+    for (const over of [{ owner: 'mallory' }, { id: 'other-aaaaaa' }]) {
+      const { dir, s } = await mk('sam');
+      try {
+        const h = harness([s], { checkGist: async () => ({ status: 'gone' }), lookupListing: listing(over) });
+        await h.checker.run();
+        expect(h.checker.results()[0]).toMatchObject({ state: 'gone' });
+        expect((await readRecord(dir))?.source).toMatchObject({ kind: 'gist', owner: 'sam' });
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    }
+  });
+});
