@@ -1,5 +1,5 @@
 // A past chat opened on the phone, continued only by sending (phone layout; youcoded-dev
-// docs/active/design/2026-11-04-narrow-screens/phone-menu.json D-3, and Destin on U-6: "i wouldn't want a
+// docs/archive/design/2026-11-04-narrow-screens/phone-menu.json D-3, and Destin on U-6: "i wouldn't want a
 // session to actually count as 'resumed' until a user sends a new message in that chat").
 //
 // WHY a tab on the real chat screen (Destin, 2026-12-07, replacing the separate reader page: "the resume

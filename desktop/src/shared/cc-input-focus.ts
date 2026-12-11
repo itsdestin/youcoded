@@ -58,6 +58,20 @@ const INPUT_ROW = /^(❯|>|!)(\s|$)/;
 const HISTORY_SEARCH = /^\s*search prompts:/m;
 const AGENTS_VIEW = /enter to return · space to reply|describe a task for a new session/;
 
+/** A question Claude Code is holding back while the person has text in the box (CC 2.1.339/2.1.340+). The box stays live —
+ *  typing still lands in it — but a pop-up is waiting above it, drawn with one of these lines right over the box:
+ *    "Send or clear your message to answer · ctrl+s to stash"   (permission, question, plan, edit; classic and fullscreen)
+ *    "You can answer in a moment"                                (~0.7 s after the draft is sent, before the pop-up takes the keyboard)
+ *    "Claude has a question for you. It shows once you send or clear what you're typing."  (fullscreen plan approval)
+ *  WHY it counts as a pop-up (2026-12-10, daily drift check "sends may be refused or lost"): until 2.1.337 every pop-up
+ *  replaced the box, so "box on screen" meant "free to send". Now a send would join the draft and wait behind an unanswered
+ *  question, and the chat would show no notice that Claude Code is waiting. Treated as a pop-up, sends are held back with
+ *  the usual "Claude Code is waiting on something" notice. No card is offered: the options have no cursor and the box sits
+ *  under them, so the card reader (ink-select-parser) refuses them — a keystroke answer would land in the draft. */
+const QUESTION_BEHIND_DRAFT = /send or clear your message to answer|^\s*you can answer in a moment\s*$|it shows once you send or clear what you're typing/i;
+/** How many rows above the box's top edge the line above may sit (a fullscreen status row can come between). */
+const QUESTION_BEHIND_DRAFT_ROWS = 4;
+
 /** A pop-up's own footer hints, for its heading (display only). */
 const FOOTER = /\b(esc|enter|tab|space)\b.{0,24}\bto\s+\w+/i;
 
@@ -96,12 +110,35 @@ function headingOf(rows: string[]): string {
   return text && !FOOTER.test(text) && text.length <= 100 ? text : '';
 }
 
+/**
+ * A question waiting behind the person's draft (QUESTION_BEHIND_DRAFT — why): its heading ('' when none is readable),
+ * or null when there is none. Only the few rows directly above the box's top edge are read, never the box itself
+ * (a draft could contain the words) or the conversation further up (a reply could quote them).
+ */
+function questionBehindDraft(rows: string[], bottom: number): string | null {
+  let top = bottom - 1;
+  while (top >= 0 && !isEdge(rows[top])) top--;
+  if (top <= 0) return null;
+  const above = rows.slice(Math.max(0, top - QUESTION_BEHIND_DRAFT_ROWS), top);
+  if (!above.some((r) => QUESTION_BEHIND_DRAFT.test(r))) return null;
+  // The pop-up's own column-0 rule (classic and fullscreen permission pop-ups draw one); the row under it names it.
+  for (let i = top - 1; i >= Math.max(0, top - 60); i--) {
+    if (EDGE.test(rows[i])) {
+      const text = (rows[i + 1] ?? '').trim();
+      return text && !FOOTER.test(text) && !QUESTION_BEHIND_DRAFT.test(text) && text.length <= 100 ? text : '';
+    }
+  }
+  return '';
+}
+
 export function readInputFocus(screen: string | null | undefined): InputFocus {
   if (!screen) return { kind: 'unknown' };
   const rows = rowsOf(screen);
   if (!rows.length) return { kind: 'unknown' };
   const box = boxAt(rows);
   if (box < 0) return { kind: 'popup', heading: headingOf(rows) };
+  const waiting = questionBehindDraft(rows, box);
+  if (waiting !== null) return { kind: 'popup', heading: waiting };
   // Only the rows under the box (status line) and the box itself say which
   // mode owns it; history above could quote these phrases.
   const tail = rows.slice(Math.max(0, box - 2), box + 8).join('\n');
