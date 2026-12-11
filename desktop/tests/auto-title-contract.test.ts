@@ -36,12 +36,17 @@ describe('Auto-Title reminder with a space in HOME', () => {
     const os = await import('os');
     const home = fs.mkdtempSync(path.join(os.tmpdir(), 'at home '));
     try {
+      const env = { ...process.env, HOME: home, YOUCODED_NAMING_MODE_FILE: '' };
       const out = execFileSync('bash', [desktopCopy], {
         input: JSON.stringify({ session_id: 'abc' }),
-        env: { ...process.env, HOME: home, YOUCODED_NAMING_MODE_FILE: '' },
+        env,
       }).toString();
       const msg: string = JSON.parse(out).hookSpecificOutput.additionalContext;
-      expect(msg).toContain(`> "${home}/.claude/topics/topic-abc"`);
+      // WHY ask bash for HOME: on Windows Git Bash rewrites C:\Users\…\Temp into its
+      // own /tmp/… form, and that form is the one the injected Bash command needs.
+      const bashHome = execFileSync('bash', ['-c', 'printf %s "$HOME"'], { env }).toString();
+      expect(bashHome).toContain('at home ');
+      expect(msg).toContain(`> "${bashHome}/.claude/topics/topic-abc"`);
     } finally {
       fs.rmSync(home, { recursive: true, force: true });
     }
