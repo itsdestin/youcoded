@@ -1,4 +1,4 @@
-// The phone layout's places (built 2026-12-06, youcoded-dev docs/active/design/2026-11-04-narrow-screens/).
+// The phone layout's places (built 2026-12-06, youcoded-dev docs/archive/design/2026-11-04-narrow-screens/).
 //
 // Why this exists: on a phone the header can't fit the settings cog, Projects, Pages, the gamepad and
 // pinned pages beside the chat's name. They used to collapse into a small ||| dropdown; in the phone
