@@ -1,6 +1,6 @@
 // Pages sharing, design round 2 (2026-12-09): the owner's picks and changes from round 1, drawn again.
 // WHY a new file and new design ids (`r2-…`): round 1's pictures stay valid records of what he was shown,
-// so nothing in ShareDesigns.tsx changes. Same rules as round 1: sample data only, no backend, reachable
+// so round 1's drawing file (since deleted) never changed. Same rules as round 1: sample data only, no backend, reachable
 // only through the workbench switch (workbenchPagesSharing), built from the app's own parts.
 //
 // Rules this round (owner, 2026-12-08): the marketplace is the PRIMARY way to share and private is second;
@@ -15,7 +15,6 @@ import { Chip } from '../../ui';
 import { CapabilityIcon } from '../../marketplace/type-icons';
 import { useNarrowViewport } from '../../../hooks/use-narrow-viewport';
 import { PageGlyph } from '../page-icons';
-import { FootConfirm } from '../FootConfirm';
 import { CountChip } from '../../marketplace/FactChips';
 import {
   ConnectsContent, ForkedFrom, LabelledBox, ListingChips, NotReviewedChip, PageTile, PreparedList, ProgramsContent, SHARE_SAMPLE,
@@ -138,11 +137,9 @@ export function SettingsSharingR2({ mode, onOpen }: { mode: SettingsR2Mode; onOp
   );
 }
 
-export type EndVariant = 'a' | 'b' | undefined;
-
 /** The page behind that row (a page inside the popup: the Dialog's back arrow, title "Sharing"): one large nav row per thing you can do.
- *  Option A of the "ending sharing" question (round 6) adds one more such row, last, that ends it ("a row beside the thing it ends"). */
-export function SharingPageR2({ mode, variant, onEnd }: { mode: Exclude<SettingsR2Mode, 'none'>; variant?: EndVariant; onEnd?: () => void }) {
+ *  There is NO row or button that ends sharing: the owner rejected every "stop sharing" design (2026-12-11), so the app has no way to. */
+export function SharingPageR2({ mode }: { mode: Exclude<SettingsR2Mode, 'none'> }) {
   const row = (d: string, title: string, hint: string, onClick: () => void = () => {}) => <SettingRow key={title} variant="nav" icon={<NavTile d={d} />} title={title} description={hint} onClick={onClick} />;
   return (
     <div className="flex flex-col gap-2" data-share-settings={`r2-${mode}-page`}>
@@ -155,34 +152,8 @@ export function SharingPageR2({ mode, variant, onEnd }: { mode: Exclude<Settings
         {row(G_STORE, 'View in the marketplace', `${SHARE_SAMPLE.installs} installs`)}
         {row(G_PUBLISH, 'Publish changes', 'Your page changed since version 4')}
       </>}
-      {variant === 'a' && (mode === 'link'
-        ? row(G_END, 'Turn off the link', 'New people can’t open it. Copies already added stay.', onEnd)
-        : row(G_END, 'Remove from the marketplace', 'No new installs. Copies already added stay.', onEnd))}
     </div>
   );
-}
-
-const G_END = 'M6 6l12 12M18 6L6 18';
-
-/** The destructive action. Default and option B: drawn exactly like Page settings' Delete page (same small red outlined button at the
- *  right of the foot, turning into the same "are you sure" notice); B names it for what it ends ("Turn off link" / "Remove from
- *  marketplace", never "Stop sharing"). Option A has no foot button: the row above opens the same notice here (`ending`). */
-export function SharingFooterR2({ mode, asking, variant, ending, onEnding }: {
-  mode: Exclude<SettingsR2Mode, 'none'>; asking?: boolean; variant?: EndVariant; ending?: boolean; onEnding?: (v: boolean) => void;
-}) {
-  const named = variant === 'a' || variant === 'b';
-  const q = mode === 'link'
-    ? <>Turn off the link to &ldquo;{SHARE_SAMPLE.name}&rdquo;? New people can&rsquo;t open it. People who already added {SHARE_SAMPLE.name} keep their copy and stop getting updates. Files you saved are not affected.</>
-    : <>Remove &ldquo;{SHARE_SAMPLE.name}&rdquo; from the marketplace? No new installs. People who already added {SHARE_SAMPLE.name} keep their copy and stop getting updates.</>;
-  if (variant === 'a') {
-    return <FootConfirm label="" confirmLabel={mode === 'link' ? 'Turn off link' : 'Remove'} onConfirm={() => {}} asking={!!ending} onAskingChange={onEnding}>{q}</FootConfirm>;
-  }
-  if (named) {
-    return <FootConfirm label={mode === 'link' ? 'Turn off link' : 'Remove from marketplace'} confirmLabel={mode === 'link' ? 'Turn off link' : 'Remove'} onConfirm={() => {}} defaultAsking={asking}>{q}</FootConfirm>;
-  }
-  return mode === 'link'
-    ? <FootConfirm label="Stop sharing" confirmLabel="Stop sharing" onConfirm={() => {}} defaultAsking={asking}>Stop sharing &ldquo;{SHARE_SAMPLE.name}&rdquo;? The link stops working for everyone.</FootConfirm>
-    : <FootConfirm label="Remove from marketplace" confirmLabel="Remove" onConfirm={() => {}} defaultAsking={asking}>Remove &ldquo;{SHARE_SAMPLE.name}&rdquo; from the marketplace? Copies people already added stay theirs.</FootConfirm>;
 }
 
 // ── C. Listing details ──────────────────────────────────────────────────────

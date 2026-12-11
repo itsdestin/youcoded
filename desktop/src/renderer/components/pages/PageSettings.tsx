@@ -26,9 +26,8 @@ import { automationsBridge, publishAutomations, useAutomations } from '../automa
 import { startWords } from '../automations/automation-words';
 import { ChoicePill } from '../automations/AutomationPermissions';
 import { isWorkbenchMode, workbenchPagesSharing } from '../../workbench-mode';
-import { SettingsSharing } from './sharing/ShareDesigns';
 import { FootConfirm } from './FootConfirm';
-import { SettingsSharingR2, SharingFooterR2, SharingPageR2, type SettingsR2Mode } from './sharing/ShareDesignsR2';
+import { SettingsSharingR2, SharingPageR2, type SettingsR2Mode } from './sharing/ShareDesignsR2';
 import { AUTOMATIONS_PAGE_ID } from '../../../shared/automation-types';
 
 function bridge(): PagesBridge | undefined {
@@ -44,17 +43,14 @@ export function PageSettingsDialog({ page, onClose, onConnect, onEdit }: { page:
   // WHY (workbench-only, Destin round 4): in a Sharing design the Sharing row opens a page INSIDE this popup — the Dialog's back arrow and
   // the title "Sharing" (guide "A page inside a popup"). `sh` is null in the real app, so nothing here changes it.
   const sh = workbenchPagesSharing();
-  // States: `<mode>-open`, `<mode>-<stop|remove>-ask`, and the round-6 "ending sharing" drawings `<mode>-end-a`, `<mode>-end-a-ask`, `<mode>-end-b`.
-  const endV = sh?.state.includes('-end-a') ? 'a' as const : sh?.state.includes('-end-b') ? 'b' as const : undefined;
-  const r2 = sh?.design === 'r2-settings' ? { mode: sh.state.split('-')[0] as SettingsR2Mode, open: sh.state.endsWith('-open') || sh.state.endsWith('-ask') || !!endV, asking: sh.state.endsWith('-ask') } : null;
-  const [ending, setEnding] = React.useState(endV === 'a' && !!r2?.asking);
+  const r2 = sh?.design === 'r2-settings' ? { mode: sh.state.split('-')[0] as SettingsR2Mode, open: sh.state.endsWith('-open') } : null;
   const [view, setView] = React.useState<'main' | 'sharing'>(r2 && r2.open && r2.mode !== 'none' ? 'sharing' : 'main');
   const onSharing = r2 && view === 'sharing' && r2.mode !== 'none';
   return (
     <Dialog screen="pages/library/settings" open={page !== null} onClose={onClose} layer={3} size="document" title={onSharing ? 'Sharing' : 'Page settings'}
-      onBack={onSharing ? () => setView('main') : undefined} footer={onSharing && r2.mode !== 'none' && !(endV === 'a' && !ending) ? <SharingFooterR2 mode={r2.mode} asking={r2.asking} variant={endV} ending={ending} onEnding={setEnding} /> : undefined}>
+      onBack={onSharing ? () => setView('main') : undefined}>
       {page && (onSharing && r2.mode !== 'none'
-        ? <SharingPageR2 mode={r2.mode} variant={endV} onEnd={() => setEnding(true)} />
+        ? <SharingPageR2 mode={r2.mode} />
         : <PageSettingsBody page={page} onConnect={onConnect} onEdit={onEdit} onOpenSharing={() => setView('sharing')} />)}
     </Dialog>
   );
@@ -142,8 +138,7 @@ function PageSettingsBody({ page, onConnect, onEdit, onOpenSharing }: { page: Pa
       </section>
 
       {/* WHY: sharing-controls designs (sharing deck, screen 6); workbench-only switch, null in the real app. */}
-      {(() => { const sh = workbenchPagesSharing(); if (sh?.design === 'r2-settings') return <SettingsSharingR2 mode={sh.state.split('-')[0] as SettingsR2Mode} onOpen={onOpenSharing ?? (() => {})} />;
-        return sh?.design.startsWith('settings-') ? <SettingsSharing variant={sh.design.slice(-1) as 'a' | 'b' | 'c'} /> : null; })()}
+      {(() => { const sh = workbenchPagesSharing(); return sh?.design === 'r2-settings' ? <SettingsSharingR2 mode={sh.state.split('-')[0] as SettingsR2Mode} onOpen={onOpenSharing ?? (() => {})} /> : null; })()}
       <PageAutomations pageId={page.id} onOpen={onConnect} />
       <div ref={foot}><DeletePage page={page} /></div>
     </div>

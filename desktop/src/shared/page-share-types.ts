@@ -58,6 +58,17 @@ export type UpdateChoiceRequest = 'update' | 'replace' | 'keep-mine' | 'keep-cha
 export type UpdateApplyAnswer =
   | { ok: true; contentId?: string; displayVersion?: number; /** keep-changes: what the page's chat opens with */ chatMessage?: string }
   | PageShareFailure;
+/** What a page's Sharing row says (pages sharing task 17, design "Changed while building" 42). Read from the page's own share
+ *  record, so it is always fresh and costs one small file read.
+ *  - none: never shared from here.
+ *  - link: shared with a private link; `url` is that link.
+ *  - public: shared in the marketplace; `url` is the listing's address; `installs` is how many people added it, or null
+ *    while the marketplace's counts cannot be read (the app does not know the number, so it never invents one).
+ *  `unpublished`: the page's files differ from what was last shared (the "Publish changes" row). */
+export type ShareStateAnswer =
+  | { ok: true; mode: 'none'; unpublished: false; installs: null }
+  | { ok: true; mode: 'link' | 'public'; url: string; version: number; installs: number | null; unpublished: boolean }
+  | PageShareFailure;
 export interface UpdateChangedEntry { pageId: string; contentId: string; changed: boolean }
 
 export type KeepChangesAction = 'pending' | 'check' | 'keep' | 'put-back';
@@ -77,6 +88,7 @@ export interface PageShareChannelTypes {
   'pageshare:inspect': { request: { source: InspectRequestSource }; response: InspectAnswer };
   'pageshare:add': { request: { inspectId: string; mode: AddMode; projectName?: string; tickedAutomations?: number[] }; response: AddAnswer };
   'pageshare:updates': { request: void; response: UpdateChangedEntry[] };
+  'pageshare:state': { request: { pageId: string }; response: ShareStateAnswer };
   'pageshare:update-apply': { request: { pageId: string; choice: UpdateChoiceRequest; contentId?: string }; response: UpdateApplyAnswer };
   'pageshare:keep-changes': { request: { pageId: string; action: KeepChangesAction }; response: KeepChangesAnswer };
 }
@@ -93,6 +105,7 @@ export interface PageShareBridge {
   inspect(source: InspectRequestSource): Promise<InspectAnswer>;
   add(inspectId: string, mode: AddMode, opts?: { projectName?: string; tickedAutomations?: number[] }): Promise<AddAnswer>;
   updates(): Promise<UpdateChangedEntry[]>;
+  state(pageId: string): Promise<ShareStateAnswer>;
   updateApply(pageId: string, choice: UpdateChoiceRequest, contentId?: string): Promise<UpdateApplyAnswer>;
   keepChanges(pageId: string, action: KeepChangesAction): Promise<KeepChangesAnswer>;
   /** The list of pages with a newer version available changed. */

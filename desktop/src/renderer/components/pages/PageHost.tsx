@@ -80,7 +80,7 @@ import { answerPageChats } from './page-chats';
 import { PageFreshness } from './PageFreshness';
 import { PageCodeChanged } from './PageCodeChanged';
 // WHY: sharing designs (workbench-only switch; each renders null otherwise).
-import { SharingPageLayer, SharingBandButton, SharingChatTray, SharingSidebarCard, SharingRailDot, SharingRailAddButton, sharingPageInset } from './sharing/SharingLayers';
+import { SharingPageLayer, SharingBandButton, SharingRailDot, SharingRailAddButton, sharingPageInset } from './sharing/SharingLayers';
 import { PageSettingsDialog } from './PageSettings';
 import { PageOpenWebsite } from './PageOpenWebsite';
 import { PageFileChooser, type FileChooserMode } from './PageFileChooser';
@@ -958,7 +958,6 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               </RailGroup>
             ))}
           </div>
-          <SharingSidebarCard />
           <div className="p-3 flex flex-col gap-2">
             {/* The welcome card owns the primary action when the library is empty (G-4). */}
             {ownPages.length > 0 && <SharingRailAddButton glyph={<PlusGlyph />} fallback={<Button variant="primary" onClick={onCreatePage} className="w-full justify-center rounded-full">
@@ -1053,7 +1052,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               status={isWorkbenchMode() ? 'ready' : assistant.status} error={assistant.error}
               chats={assistant.chats} onListChats={assistant.refreshChats} onOpenChat={assistant.openChat}
               onNewChat={assistant.startNew} onRetry={assistant.open}
-              onHide={() => setChatOpen(false)} tray={<SharingChatTray />}
+              onHide={() => setChatOpen(false)}
               beforePutBack={beforePutBack} afterPutBack={afterPutBack}
               permission={chatSessionId ? chatPermission?.(chatSessionId) ?? null : null}
               className={`screen-pane screen-pane--panel page-chat-floating absolute right-3 bottom-3 z-10 rounded-xl bg-canvas${seeThrough ? ' panel-glass' : ''}`}

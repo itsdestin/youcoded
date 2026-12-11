@@ -1,0 +1,86 @@
+// `window.claude.pageShare` for the workbench — pages sharing task 17.
+//
+// WHY a fake: the real channels need GitHub, the marketplace and the computer's Open and Save windows, none of which a plain
+// browser tab has (and nothing here may ever write to GitHub). Every one of the thirteen `pageshare:*` channels answers with a
+// realistic sample so each screen can be drawn in each state. The real backend exists (main/ipc/page-sharing.ts), so these
+// are NOT listed in mock-only.ts; only the answers are made up.
+//
+// Which state the practice page starts in: `?shareState=none|link|public|public-changed|link-changed` (default none).
+// Which pages have an update: `?shareUpdate=plain|changed` makes the practice page "Money" have one.
+// Asking for a failure: `?shareFail=<code>` makes publish, inspect and add answer with that failure (pictures of the undrawn states).
+import type { PageShareBridge, ShareStateAnswer, UpdateChangedEntry } from '../../../shared/page-share-types';
+
+const MONEY = 'page-money';
+const LINK = 'https://gist.github.com/destin/4f2a9c61b7e0d3a85c19f2e6';
+const LISTING = 'https://youcoded.ai/pages/destin/money';
+const FAILS: Record<string, string> = {
+  NO_GITHUB: 'GitHub is not connected, or its sign-in expired.',
+  OFFLINE: 'Could not reach GitHub. Check your connection and try again.',
+  TOO_BIG: 'This page is larger than the 20 MB a shared page may be.',
+  LINK_GONE: 'That link no longer works. Ask whoever sent it for a new one.',
+  REFUSED: 'This page can not be added: it is not a page file.',
+};
+
+export function createPageShareMock(search: string = typeof location !== 'undefined' ? location.search : ''): PageShareBridge {
+  const q = new URLSearchParams(search);
+  const start = q.get('shareState') ?? 'none';
+  const fail = q.get('shareFail');
+  const failure = () => (fail ? { ok: false as const, code: fail, message: FAILS[fail] ?? 'Something went wrong. Try again.' } : null);
+
+  // The practice page's share state, changed by publish so a picture of "after sharing" is real.
+  const shared: Record<string, { mode: 'link' | 'public'; url: string; version: number; unpublished: boolean }> = {};
+  if (start.startsWith('link')) shared[MONEY] = { mode: 'link', url: LINK, version: 3, unpublished: start === 'link-changed' };
+  if (start.startsWith('public')) shared[MONEY] = { mode: 'public', url: LISTING, version: 4, unpublished: start === 'public-changed' };
+
+  let updates: UpdateChangedEntry[] = q.get('shareUpdate') ? [{ pageId: MONEY, contentId: 'sha256:newer', changed: q.get('shareUpdate') === 'changed' }] : [];
+  const listeners = new Set<(l: UpdateChangedEntry[]) => void>();
+  let n = 0;
+
+  return {
+    async prepare() {
+      return failure() ?? {
+        ok: true, prepId: `prep-${++n}`,
+        changes: ['Took out your personal details: account names and balances', 'Included the program and its template: 2 files', 'Wrote setup steps for their assistant'],
+        notIncluded: [], entries: [{ key: 'bills', count: 14 }, { key: 'accounts', count: 3 }],
+        size: 48_000, tooBig: false, largeFiles: [], scan: { blocked: 0, asked: 0 },
+      };
+    },
+    async discard() { return { ok: true as const }; },
+    async publish(_prepId, who) {
+      const f = failure(); if (f) return f;
+      if (who === 'private') { shared[MONEY] = { mode: 'link', url: LINK, version: 3, unpublished: false }; return { ok: true, mode: 'private', url: LINK, version: 3, contentId: 'sha256:sample', unchanged: false }; }
+      shared[MONEY] = { mode: 'public', url: LISTING, version: 4, unpublished: false };
+      return { ok: true, mode: 'public', status: 'live', prUrl: LISTING, listingUrl: LISTING, version: 4, contentId: 'sha256:sample', unchanged: false };
+    },
+    async packageBytes() { return failure() ?? { ok: true, base64: btoa('sample'), fileName: 'money-v3.page', version: 3 }; },
+    async saveFile() { return failure() ?? { ok: true, fileName: 'money-v3.page', version: 3 }; },
+    async chooseFile() { return { ok: true, fileToken: `file-${++n}`, fileName: 'money-v3.page' }; },
+    async upload() { return failure() ?? { ok: true, fileToken: `file-${++n}` }; },
+    async inspect() {
+      return failure() ?? {
+        ok: true, inspectId: `inspect-${++n}`, name: 'Money', description: 'Bills, spending and what is due this week.', version: 3,
+        notReviewed: true, author: 'destin',
+        connects: [{ kind: 'network', label: 'Your bank, through Plaid' }], programs: [{ id: 'bills', file: 'bills.mjs' }], automations: [{ name: 'Morning check' }],
+        minApp: '1.3.0', packageId: 'money-4f2a9c', contentId: 'sha256:sample', hasStarterData: true,
+      };
+    },
+    async add() { return failure() ?? { ok: true, pageId: 'personal:money-2', slug: 'money-2', packageId: 'money-4f2a9c', notesWithheld: false, automations: { created: [], problems: [] } }; },
+    async updates() { return updates; },
+    async state(pageId): Promise<ShareStateAnswer> {
+      const s = shared[pageId];
+      if (!s) return { ok: true, mode: 'none', unpublished: false, installs: null };
+      return { ok: true, mode: s.mode, url: s.url, version: s.version, installs: s.mode === 'public' ? 128 : null, unpublished: s.unpublished };
+    },
+    async updateApply(pageId, choice) {
+      if (choice === 'later') { return { ok: true }; }
+      const f = failure(); if (f) return f;
+      updates = updates.filter((u) => u.pageId !== pageId); listeners.forEach((cb) => cb(updates));
+      return choice === 'keep-changes' ? { ok: true, chatMessage: 'Bring over what is new in Money and keep my changes.' } : { ok: true, contentId: 'sha256:newer', displayVersion: 4 };
+    },
+    async keepChanges(_pageId, action) {
+      return action === 'pending' ? { ok: true, pending: false } : action === 'check' ? { ok: true, checks: { ok: true, problems: [], notCarriedOver: [] } } : { ok: true };
+    },
+    // WHY a plain function back (not a Promise): a registrar's answer is used as a React effect cleanup.
+    onUpdateChanged(cb) { listeners.add(cb); return () => { listeners.delete(cb); }; },
+  };
+}

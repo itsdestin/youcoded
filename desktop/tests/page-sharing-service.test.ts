@@ -274,6 +274,32 @@ describe('staged inspections are bounded (review 1 #19)', () => {
   });
 });
 
+describe('state: what the page\'s Sharing row says', () => {
+  it('a page never shared reads "none"; an unknown page is "no longer in your library"', async () => {
+    await makePage('budget');
+    expect(await svc.state('personal:budget')).toEqual({ ok: true, mode: 'none', unpublished: false, installs: null });
+    expect(await svc.state('personal:nope')).toMatchObject({ ok: false, code: 'NO_PAGE' });
+  });
+  it('after a private share it carries the link, and a later edit reads as unpublished until shared again', async () => {
+    const dir = await makePage('budget');
+    const a: any = await svc.publish(win1, { prepId: (await prepare()).prepId, who: 'private', includeEntries: false });
+    expect(await svc.state('personal:budget')).toMatchObject({ ok: true, mode: 'link', url: a.url, version: 1, unpublished: false, installs: null });
+    await fs.writeFile(path.join(dir, 'page.html'), '<h1>Budget v2</h1>');
+    expect(await svc.state('personal:budget')).toMatchObject({ mode: 'link', unpublished: true });
+    await svc.publish(win1, { prepId: (await prepare()).prepId, who: 'private', includeEntries: false });
+    expect(await svc.state('personal:budget')).toMatchObject({ mode: 'link', version: 2, unpublished: false });
+  });
+  it('a public page carries its listing address and the install count when the marketplace can give one, else null (never a made-up number)', async () => {
+    await makePage('budget');
+    await svc.publish(win1, { prepId: (await prepare()).prepId, who: 'everyone', includeEntries: false });
+    expect(await svc.state('personal:budget')).toMatchObject({ ok: true, mode: 'public', installs: null, url: expect.stringContaining('github.com') });
+    svc.stop(); svc = make({ listingInstalls: async () => 12 });
+    expect(await svc.state('personal:budget')).toMatchObject({ mode: 'public', installs: 12 });
+    svc.stop(); svc = make({ listingInstalls: async () => { throw new Error('offline'); } });
+    expect(await svc.state('personal:budget')).toMatchObject({ mode: 'public', installs: null });
+  });
+});
+
 describe('publish: an unreadable record (review 1 #13)', () => {
   it('a half-synced record is not "mine": the page is not published as the person\'s own', async () => {
     const dir = await makePage('budget');

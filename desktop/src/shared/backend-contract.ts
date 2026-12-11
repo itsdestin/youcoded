@@ -649,6 +649,7 @@ export const IPC = {
   PAGESHARE_INSPECT: 'pageshare:inspect',
   PAGESHARE_ADD: 'pageshare:add',
   PAGESHARE_UPDATES: 'pageshare:updates',
+  PAGESHARE_STATE: 'pageshare:state', // read: is this page shared, with a link or in the marketplace, and has it changed since
   PAGESHARE_UPDATE_APPLY: 'pageshare:update-apply',
   PAGESHARE_KEEP_CHANGES: 'pageshare:keep-changes',
   PAGESHARE_UPDATE_CHANGED: 'pageshare:update-changed', // push: the list of pages with a newer version changed

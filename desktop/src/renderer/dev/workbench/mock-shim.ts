@@ -560,6 +560,7 @@ import { findHomeVariant, withHomeVariant } from './fixtures/home-variants/regis
 import { OFFICE_EDITOR_ORIGIN, OFFICE_FILES, officeFixtureName, officeSampleUrl } from './fixtures/office';
 import { AUTOMATIONS_PAGE_SUMMARY, OFFICE_PAGE_SUMMARY } from '../../../shared/pages-types';
 import { createAutomationsMock } from './automations-mock';
+import { createPageShareMock } from './page-share-mock';
 import type { OfficeBridge, OfficeFile, OfficeVersion } from '../../../shared/office-types';
 import type { PagesBridge, PageDocument, PageSocketEvent, PageSummary, SavedPageKey } from '../../../shared/pages-types';
 import { sameEndpoint } from '../../../shared/endpoint-address';
@@ -4292,6 +4293,8 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     pages: createPagesMock(activeScenario),
     // Automations (pages-finish step 4, design stage): MOCK_ONLY — see automations-mock.ts.
     automations: createAutomationsMock(activeScenario),
+    // Pages sharing (task 17): every pageshare:* channel answers with sample states; see page-share-mock.ts.
+    pageShare: createPageShareMock(),
     office: createOfficeMock(activeScenario === 'empty'),
     docComments: createDocCommentsMock(activeScenario === 'empty'),
     browser: createBrowserMock(() => store.getState().sessions.map((x: any) => x.id)),

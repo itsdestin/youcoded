@@ -18,7 +18,7 @@ import type { AutomationSummary } from '../../../shared/automation-types';
 import type { ProposalContext } from '../../../shared/propose-automation';
 import type {
   PrepareAnswer, PublishAnswer, PackageBytesAnswer, SaveFileAnswer, ChooseFileAnswer, UploadAnswer, InspectAnswer, AddAnswer,
-  UpdateApplyAnswer, UpdateChangedEntry, KeepChangesAnswer, PageShareFailure, PublishWho, InspectRequestSource, AddMode, UpdateChoiceRequest, KeepChangesAction,
+  UpdateApplyAnswer, UpdateChangedEntry, ShareStateAnswer, KeepChangesAnswer, PageShareFailure, PublishWho, InspectRequestSource, AddMode, UpdateChoiceRequest, KeepChangesAction,
 } from '../../../shared/page-share-types';
 import { buildPackage } from './package-format';
 import { prepareCopy, revalidateStaging, removeStaging, PrepareError, type PrepareResult } from './prepare-copy';
@@ -53,6 +53,8 @@ export interface SharingDeps {
   automationModel: () => ProposalContext['model'];
   /** The marketplace's pages catalog (task 22). Absent until it exists: listings are then "not in the marketplace". */
   lookupListing?: (id: string) => Promise<ListingRow | null>;
+  /** How many people added a public listing (task 22's catalog). Absent until it exists: the answer then carries null, never a made-up number. */
+  listingInstalls?: (id: string) => Promise<number | null>;
   catalogContentId?: (id: string) => Promise<string | null>;
   pluginDirOf?: (pluginId: string) => Promise<string | null>;
   /** Tell every window and phone the list of pages with a newer version changed. */
@@ -221,7 +223,7 @@ export class PageSharingService {
           ? { gistId: link.gistId, lastContentId: record.share.lastContentId, owner: new URL(link.url).pathname.split('/')[1] ?? '' }
           : undefined;
         const r = await publishGist(this.gistDeps(), { name, bytes: built.bytes, contentId, existing });
-        const share: ShareState = { ...(record?.share ?? {}), version, lastContentId: contentId, history, mode: 'link', link: { gistId: r.gistId, url: r.url } };
+        const share: ShareState = { ...(record?.share ?? {}), version, lastContentId: contentId, history, mode: 'link', link: { gistId: r.gistId, url: r.url }, sharedDiskId: await diskContentId(session.pageDir).catch(() => undefined /* benign: without the reference the Sharing row simply never says "changed" */) };
         await writeRecord(session.pageDir, { ...base, share }); // record last
         return { ok: true, mode: 'private', url: r.url, version, contentId, unchanged: !r.updated };
       }
@@ -235,7 +237,7 @@ export class PageSharingService {
       // The private link ends only once the listing is confirmed live; until then people holding it are not stranded.
       const keepLink = !mayRemovePrivateLink(reg) ? record?.share?.link : undefined;
       if (mayRemovePrivateLink(reg) && record?.share?.link) await deleteGist(this.gistDeps(), record.share.link.gistId).catch(() => false); // benign: a gist that could not be removed stays until its owner deletes it by hand
-      const share: ShareState = { version, lastContentId: contentId, history, mode: 'public', ...(keepLink ? { link: keepLink } : {}), listing };
+      const share: ShareState = { version, lastContentId: contentId, history, mode: 'public', ...(keepLink ? { link: keepLink } : {}), listing, sharedDiskId: await diskContentId(session.pageDir).catch(() => undefined /* benign: without the reference the Sharing row simply never says "changed" */) };
       await writeRecord(session.pageDir, { ...base, share });
       return { ok: true, mode: 'public', status: reg.status, prUrl: reg.prUrl, ...(reg.status === 'live' ? { listingUrl: reg.listingUrl } : {}), version, contentId, unchanged: false };
     } catch (e) { return this.mapError(e); }
@@ -340,6 +342,22 @@ export class PageSharingService {
 
   updates(): UpdateChangedEntry[] {
     return this.checker.results().filter((e) => e.state === 'available').map((e) => ({ pageId: e.pageId, contentId: e.contentId as string, changed: e.changed }));
+  }
+
+  /** What the page's Sharing row says, read from the page's own record (design "Changed while building" 42). */
+  async state(pageId: string): Promise<ShareStateAnswer> {
+    const pageDir = await this.deps.pages.pageDir(pageId);
+    if (!pageDir) return fail('NO_PAGE', 'This page is no longer in your library.');
+    const share = (await readRecord(pageDir).catch(() => null))?.share; // benign: an unreadable record reads as "not shared"; the share flow rewrites it
+    if (!share || (share.mode === 'link' && !share.link) || (share.mode === 'public' && !share.listing)) return { ok: true, mode: 'none', unpublished: false, installs: null };
+    // WHY compared with the page's files as they were when last shared (`sharedDiskId`), not with the package's content id: the package
+    // leaves things out (entries, device address), so the two never match and every page would read as changed. A record from before this
+    // field existed has no reference, so it reads as unchanged rather than guessing.
+    const unpublished = share.sharedDiskId ? (await diskContentId(pageDir).catch(() => share.sharedDiskId)) !== share.sharedDiskId : false;
+    if (share.mode === 'link') return { ok: true, mode: 'link', url: share.link!.url, version: share.version, installs: null, unpublished };
+    let installs: number | null = null;
+    try { installs = (await this.deps.listingInstalls?.(share.listing!.id)) ?? null; } catch { installs = null; } // benign: the count is only a nicety
+    return { ok: true, mode: 'public', url: share.listing!.url, version: share.version, installs, unpublished };
   }
 
   private applyDeps(): ApplyDeps & ChatDeps {

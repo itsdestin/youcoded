@@ -408,6 +408,7 @@ const IPC = {
   PAGESHARE_INSPECT: 'pageshare:inspect',
   PAGESHARE_ADD: 'pageshare:add',
   PAGESHARE_UPDATES: 'pageshare:updates',
+  PAGESHARE_STATE: 'pageshare:state',
   PAGESHARE_UPDATE_APPLY: 'pageshare:update-apply',
   PAGESHARE_KEEP_CHANGES: 'pageshare:keep-changes',
   PAGESHARE_UPDATE_CHANGED: 'pageshare:update-changed',
@@ -2645,6 +2646,7 @@ contextBridge.exposeInMainWorld('claude', {
     inspect: (source: unknown) => ipcRenderer.invoke(IPC.PAGESHARE_INSPECT, { source }),
     add: (inspectId: string, mode: string, opts?: { projectName?: string; tickedAutomations?: number[] }) => ipcRenderer.invoke(IPC.PAGESHARE_ADD, { inspectId, mode, ...opts }),
     updates: () => ipcRenderer.invoke(IPC.PAGESHARE_UPDATES),
+    state: (pageId: string) => ipcRenderer.invoke(IPC.PAGESHARE_STATE, { pageId }),
     updateApply: (pageId: string, choice: string, contentId?: string) => ipcRenderer.invoke(IPC.PAGESHARE_UPDATE_APPLY, { pageId, choice, contentId }),
     keepChanges: (pageId: string, action: string) => ipcRenderer.invoke(IPC.PAGESHARE_KEEP_CHANGES, { pageId, action }),
     onUpdateChanged: (cb: (list: any[]) => void) => {

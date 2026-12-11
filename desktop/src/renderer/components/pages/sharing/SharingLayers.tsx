@@ -5,11 +5,6 @@
 import React, { useState } from 'react';
 import { workbenchPagesSharing } from '../../../workbench-mode';
 import { useScreenOpen } from '../../../shoot-mode';
-import { Pill } from '../../ui';
-import {
-  InstallAsk, InstallInline, InstallPaste, InstallTakeover, ListingDetails, PublishChatCards, PublishPopup, PublishSidePanel,
-  ShareBandButton, UpdateBanner, UpdatePopup, UpdateSidebarCard, type ListingVariant, type PublishStep,
-} from './ShareDesigns';
 import {
   AddButtonMenu, AddConfirm, AddPaste, AddPopupD1, ListingDetailsR2, PublishPopupR2, UpdateBannerR2, UpdateRailDot,
   type AddStep, type ListingR2, type PublishR2State, type UpdateR2State,
@@ -20,7 +15,6 @@ import { Button } from '../../ui';
 const LIBRARY_SCREEN = 'pages/library/share';
 const PAGE_SCREEN = 'pages/page/page-money/share';
 const r2Step = (state: string): PublishR2State => (state === 'who' || state === 'done-public' || state === 'done-private' ? state : 'summary');
-const step = (state: string): PublishStep => (state === 'where' || state === 'done' ? state : 'summary');
 
 /** Mounted inside the open Pages library: the dialogs that float over it. */
 export function SharingLibraryLayer() {
@@ -37,17 +31,7 @@ export function SharingLibraryLayer() {
     if (s.state === 'confirm') return <AddConfirm onClose={close} screen={LIBRARY_SCREEN} />;
     return null;
   }
-  if (s.design.startsWith('listing-')) return <ListingDetails variant={s.design.slice(-1) as ListingVariant} onClose={close} screen={LIBRARY_SCREEN} />;
-  if (s.design === 'install-a') return s.state === 'ask' ? <InstallAsk onClose={close} screen={LIBRARY_SCREEN} /> : <InstallPaste onClose={close} screen={LIBRARY_SCREEN} />;
-  if (s.design === 'install-b') return <InstallAsk onClose={close} screen={LIBRARY_SCREEN} />;
-  if (s.design === 'update-b') return <UpdatePopup changed={s.state === 'changed'} onClose={close} screen={LIBRARY_SCREEN} />;
   return null;
-}
-
-/** Install design B: the paste box at the top of the library. */
-export function SharingLibraryInline() {
-  const s = workbenchPagesSharing();
-  return s?.design === 'install-b' ? <InstallInline /> : null;
 }
 
 /** Add a page (round 2): the button in Manage pages. Draws the real "Make a page" button unless the switch names an Add design. */
@@ -79,28 +63,17 @@ export function SharingRailDot({ pageId }: { pageId: string }) {
   return s?.design === 'r2-update' && s.state === 'dot' && pageId === 'page-money' ? <UpdateRailDot /> : null;
 }
 
-/** Update design B: the pill on the Money card. */
-export function SharingUpdatePill({ pageId }: { pageId: string }) {
-  const s = workbenchPagesSharing();
-  return s?.design === 'update-b' && pageId === 'page-money' ? <Pill tone="info" dot>Update available</Pill> : null;
-}
-
 /** Mounted over the open page's body: popup, side panel, banner and takeover designs. */
 export function SharingPageLayer() {
   const s = workbenchPagesSharing();
   const [dlg, setDlg] = useState(false);
   useScreenOpen('pages/page/page-money/share', () => setDlg(true));
-  const [panel, setPanel] = useState(true);
   // The Update review popup opens by a click on "Review update" or, for its picture, by this screen name.
   const [upd, setUpd] = useState(false);
   useScreenOpen('pages/page/page-money/update-review', () => setUpd(true));
   if (!s) return null;
   if (s.design === 'r2-publish') return dlg ? <PublishPopupR2 state={r2Step(s.state)} onClose={() => setDlg(false)} screen={PAGE_SCREEN} /> : null;
   if (s.design === 'r2-update') return <UpdateBannerR2 state={s.state as UpdateR2State} reviewOpen={upd} onReview={setUpd} />;
-  if (s.design === 'publish-a') return dlg ? <PublishPopup initial={step(s.state)} onClose={() => setDlg(false)} screen={PAGE_SCREEN} /> : null;
-  if (s.design === 'publish-c') return panel ? <PublishSidePanel initial={step(s.state)} onClose={() => setPanel(false)} /> : null;
-  if (s.design === 'update-a') return <UpdateBanner changed={s.state === 'changed'} />;
-  if (s.design === 'install-c') return <InstallTakeover />;
   return null;
 }
 
@@ -110,22 +83,15 @@ export function sharingPageInset(): number {
   // WHY wider on a phone: the notice's words and buttons wrap onto more lines there.
   const phone = typeof window !== 'undefined' && window.innerWidth < 640;
   if (s?.design === 'r2-update') return s.state === 'dot' ? 0 : phone ? 84 : 52;
-  return s?.design === 'update-a' ? (s.state === 'changed' ? (phone ? 150 : 92) : (phone ? 100 : 64)) : 0;
+  return 0;
+}
+
+/** The Share button in the page's band beside its settings cog (the one drawing round 2 kept). */
+function ShareBandButton({ onClick }: { onClick?: () => void }) {
+  return <Button size="sm" variant="secondary" className="shrink-0" data-share-start onClick={onClick} style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}>Share</Button>;
 }
 
 export function SharingBandButton() {
   const s = workbenchPagesSharing();
-  return s?.design === 'publish-a' || s?.design === 'publish-c' || s?.design === 'r2-publish' ? <ShareBandButton /> : null;
-}
-
-/** Publish design B: the cards that sit above the chat's message box. */
-export function SharingChatTray() {
-  const s = workbenchPagesSharing();
-  return s?.design === 'publish-b' ? <PublishChatCards initial={step(s.state)} /> : null;
-}
-
-/** Update design C: the card at the foot of the Pages list. */
-export function SharingSidebarCard() {
-  const s = workbenchPagesSharing();
-  return s?.design === 'update-c' ? <UpdateSidebarCard changed={s.state === 'changed'} /> : null;
+  return s?.design === 'r2-publish' ? <ShareBandButton /> : null;
 }

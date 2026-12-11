@@ -27,6 +27,8 @@ export interface ShareState {
   /** Every content id this page has been shared as, with its number. WHY (a small addition to the design's
    *  record): "a page whose only change was reverted gets its old number back" needs more than the last id. */
   history?: Record<string, number>;
+  /** The page's files (as on disk) when they were last shared; the Sharing row compares it to say "changed since". */
+  sharedDiskId?: string;
   mode: 'link' | 'public';
   link?: { gistId: string; url: string };
   listing?: { id: string; url: string; sourceCommit?: string };

@@ -75,6 +75,12 @@ export const pageSharingChannels: MainChannelDef[] = [
     handler: async () => getPageSharingService()?.updates() ?? [],
   }),
   defineChannel({
+    name: IPC.PAGESHARE_STATE, kind: 'handle', remoteOnError: FAILED,
+    // WHY a plain read with the page id as text: main looks the page up by id itself (an unknown id is "no longer in your library"),
+    // so a crafted request can name nothing but a page of this library.
+    handler: async (p) => { const s = getPageSharingService(); return !s ? NOT_AVAILABLE : s.state(str(p?.pageId)); },
+  }),
+  defineChannel({
     name: IPC.PAGESHARE_UPDATE_APPLY, kind: 'handle', remoteOnError: FAILED,
     handler: async (p, ctx) => {
       const s = getPageSharingService(); const c = callerOf(ctx);

@@ -7,8 +7,7 @@
 // Callout, CARD_LEVEL_1/2, the marketplace's trust badges and capability icons), so the pictures differ
 // only where he is choosing.
 import React from 'react';
-import { Button, CARD_LEVEL_1, CARD_LEVEL_2, Callout, Chip, SectionLabel, SettingRow, Toggle } from '../../ui';
-import { RadioGroup } from '../../ui/Radio';
+import { CARD_LEVEL_1, Callout, Chip, SectionLabel } from '../../ui';
 import { ShieldIcon, AuthorBadge } from '../../marketplace/TrustBadges';
 import { CapabilityIcon } from '../../marketplace/type-icons';
 import { CountChip } from '../../marketplace/FactChips';
@@ -67,63 +66,6 @@ export function PreparedList() {
   );
 }
 
-/** What goes in the copy. The typed-in information is a switch that starts OFF (Destin: it does not go unless ticked). */
-export function CopyContents({ includeTyped, onIncludeTyped }: { includeTyped: boolean; onIncludeTyped: (v: boolean) => void }) {
-  return (
-    <div className="flex flex-col gap-2" data-share-contents>
-      <div className={`${CARD_LEVEL_2} px-3 py-1 flex flex-col`}>
-        <SettingRow header variant="item" title="The page and its program" description="4 files, with sample bills in place of yours" />
-        <SettingRow header variant="item" title="Automation: Morning check" description="Sent as a suggestion, switched off" />
-      </div>
-      <SettingRow variant="item" title="Bills you typed in" description="14 entries. Left out unless you switch this on."
-        control={<Toggle checked={includeTyped} onChange={onIncludeTyped} aria-label="Include the bills you typed in" />} />
-      <div className="text-xs text-fg-muted leading-relaxed">Keys, sign-ins and permission answers never go.</div>
-    </div>
-  );
-}
-
-export type WhereChoice = 'public' | 'private' | 'file';
-
-const WHERE: Array<{ id: WhereChoice; title: string; description: string }> = [
-  { id: 'public', title: 'Public', description: 'Listed in the marketplace for anyone. Shown as Not reviewed.' },
-  { id: 'private', title: 'Private link', description: 'Kept unlisted on your GitHub. Only people you give the link to can add it.' },
-  { id: 'file', title: 'Save as a file', description: 'Send it yourself. Nothing is uploaded.' },
-];
-
-export function WhereRows({ value, onChange }: { value: WhereChoice; onChange: (v: WhereChoice) => void }) {
-  return (
-    <RadioGroup options={WHERE.map((w) => w.id)} value={value} onChange={(v) => onChange(v as WhereChoice)} aria-label="Where to share">
-      <div className="flex flex-col gap-2">
-      {WHERE.map((w) => (
-        <SettingRow key={w.id} variant="item" title={w.title} description={w.description}
-          selected={value === w.id} onSelect={() => onChange(w.id)} radioTabIndex={value === w.id ? 0 : -1} />
-      ))}
-      </div>
-    </RadioGroup>
-  );
-}
-
-export const WHERE_BUTTON: Record<WhereChoice, string> = { public: 'Share publicly', private: 'Create private link', file: 'Save file' };
-
-/** The finished state: what happened, and the link when there is one. */
-export function DoneBody({ where, onCopy }: { where: WhereChoice; onCopy?: () => void }) {
-  const title = where === 'public' ? 'Shared publicly' : where === 'private' ? 'Shared privately' : 'Saved as a file';
-  return (
-    <div className="flex flex-col gap-3" data-share-done>
-      <div className="flex items-center gap-2 text-sm font-medium text-fg"><Tick />{title}</div>
-      {where === 'private' && (
-        <div className="flex items-center gap-2">
-          <div className={`${CARD_LEVEL_2} flex-1 min-w-0 px-3 py-2 text-xs text-fg-2 truncate select-text`}>{SHARE_SAMPLE.link}</div>
-          <Button variant="secondary" size="sm" onClick={onCopy}>Copy link</Button>
-        </div>
-      )}
-      {where === 'public' && <div className="text-xs text-fg-muted leading-relaxed">It appears in the marketplace once it is listed.</div>}
-      {where === 'file' && <div className="text-xs text-fg-muted leading-relaxed">Money.youcoded-page, in your Downloads folder.</div>}
-      <div className="text-xs text-fg-muted leading-relaxed">{where === 'file' ? 'Anyone you send it to can open it in YouCoded.' : 'Copy the link again, or stop sharing, in Page settings.'}</div>
-    </div>
-  );
-}
-
 // ── What a shared page asks for: two separate boxes (Destin's decision) ──────
 
 /** The box for what the page connects to. Contents only: the caller draws the label and card. */
@@ -158,20 +100,6 @@ export function LabelledBox({ label, children }: { label: string; children: Reac
       <SectionLabel>{label}</SectionLabel>
       <div className={`${CARD_LEVEL_1} p-3`}>{children}</div>
     </section>
-  );
-}
-
-/** The page.md assistant notes ask: Allow / Don't use. */
-export function NotesAsk() {
-  return (
-    <div className={`${CARD_LEVEL_1} p-3 flex flex-col gap-2`} data-share-notes>
-      <div className="text-sm font-medium text-fg">Notes for your assistant</div>
-      <div className="text-xs text-fg-2 leading-relaxed">This page comes with notes that tell your assistant how it works (page.md). They shape what it does when you chat about the page.</div>
-      <div className="flex items-center justify-end gap-2">
-        <Button variant="secondary" size="sm">Don&rsquo;t use</Button>
-        <Button variant="primary" size="sm">Allow</Button>
-      </div>
-    </div>
   );
 }
 

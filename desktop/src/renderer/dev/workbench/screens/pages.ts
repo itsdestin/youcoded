@@ -10,7 +10,6 @@ const PHONE = { width: 390, height: 844 };
 
 // Pages sharing design pictures. WHY generated: six screens x two to three designs x a few states, and
 // every entry is the same shape (a real screen plus the switch); the list stays one readable table.
-const SEED = { pageChat: 'open', seed: 'bubbles-page-money-cc' };
 const sh = (name: string, design: string, state = '', extra: Record<string, string> = {}, phone = false): ScreenEntry => ({
   ...pg(name, 'view', 'sharing', ...(phone ? ['narrow'] : [])),
   params: { pagesSharing: state ? `${design}:${state}` : design, ...extra },
@@ -19,43 +18,9 @@ const sh = (name: string, design: string, state = '', extra: Record<string, stri
 });
 const MONEY = 'pages/page/page-money';
 const FOCUS = 'pages/focus/page-money';
+// Round 1's drawings (publish a-c, listing a-c, install a-c, update a-c, settings a-c) were superseded by round 2 and deleted with their code
+// (2026-12-11); only the first-run drawings below still have a screen until the first-run popup is wired.
 const SHARING: readonly ScreenEntry[] = [
-  // 1. Publish a page
-  ...(['summary', 'where', 'done'] as const).map((st) => sh(st === 'summary' ? `${MONEY}/share` : `${MONEY}/share#publish-a-${st}`, 'publish-a', st)),
-  sh(`${MONEY}/share#publish-a-phone`, 'publish-a', 'summary', {}, true),
-  ...(['summary', 'where', 'done'] as const).map((st) => sh(`${MONEY}#publish-b-${st}`, 'publish-b', st, SEED)),
-  sh(`${FOCUS}#publish-b-phone`, 'publish-b', 'summary', SEED, true),
-  // C is one scroll holding every step, so its summary and where pictures are the same panel.
-  ...(['summary', 'where', 'done'] as const).map((st) => st === 'where'
-    ? { ...sh(`${MONEY}#publish-c-${st}`, 'publish-c', st), sameAs: { name: `${MONEY}#publish-c-summary`, why: 'the side panel holds every step in one scroll, so both fit in one picture' } }
-    : sh(`${MONEY}#publish-c-${st}`, 'publish-c', st)),
-  sh(`${FOCUS}#publish-c-phone`, 'publish-c', 'summary', {}, true),
-  // 2. A page's listing details
-  sh('pages/library/share', 'listing-a'),
-  sh('pages/library/share#listing-b', 'listing-b'),
-  sh('pages/library/share#listing-c', 'listing-c'),
-  sh('pages/library/share#listing-a-phone', 'listing-a', '', {}, true),
-  sh('pages/library/share#listing-b-phone', 'listing-b', '', {}, true),
-  sh('pages/library/share#listing-c-phone', 'listing-c', '', {}, true),
-  // 3. Installing from a private link or a file
-  sh('pages/library/share#install-a-paste', 'install-a', 'paste'),
-  sh('pages/library/share#install-a-ask', 'install-a', 'ask'),
-  sh('pages/library#install-b-field', 'install-b'),
-  sh('pages/library/share#install-b-ask', 'install-b', 'ask'),
-  sh(`${MONEY}#install-c`, 'install-c'),
-  sh('pages/library/share#install-a-ask-phone', 'install-a', 'ask', {}, true),
-  sh('pages/library#install-b-field-phone', 'install-b', '', {}, true),
-  sh(`${FOCUS}#install-c-phone`, 'install-c', '', {}, true),
-  // 4. An update is waiting
-  sh(`${MONEY}#update-a`, 'update-a', 'plain'),
-  sh(`${MONEY}#update-a-changed`, 'update-a', 'changed'),
-  sh('pages/library#update-b-badge', 'update-b'),
-  sh('pages/library/share#update-b', 'update-b', 'plain'),
-  sh('pages/library/share#update-b-changed', 'update-b', 'changed'),
-  sh(`${MONEY}#update-c`, 'update-c', 'plain'),
-  sh(`${MONEY}#update-c-changed`, 'update-c', 'changed'),
-  sh(`${FOCUS}#update-a-phone`, 'update-a', 'changed', {}, true),
-  sh('pages/library/share#update-b-phone', 'update-b', 'changed', {}, true),
   // 5. First run of a program in an unreviewed page
   sh('pages/page/page-work-board#firstrun-a', 'firstrun-a'),
   sh('pages/page/page-work-board#firstrun-b', 'firstrun-b'),
@@ -64,9 +29,6 @@ const SHARING: readonly ScreenEntry[] = [
   sh('pages/focus/page-work-board#firstrun-a-phone', 'firstrun-a', '', {}, true),
   sh('pages/focus/page-work-board#firstrun-b-phone', 'firstrun-b', '', {}, true),
   sh('pages/focus/page-work-board#firstrun-c-warn-phone', 'firstrun-c', 'warn', {}, true),
-  // 6. Private sharing controls in Page settings
-  ...(['a', 'b', 'c'] as const).map((v) => ({ ...sh(`pages/library/settings#share-${v}`, `settings-${v}`, '', { pagesSettings: 'page-money'}) , tags: ['pages', 'dialog', 'sharing'] })),
-  ...(['a', 'b', 'c'] as const).map((v) => ({ ...sh(`pages/library/settings#share-${v}-phone`, `settings-${v}`, '', { pagesSettings: 'page-money' }, true), tags: ['pages', 'dialog', 'sharing', 'narrow'] })),
 ];
 
 // Design round 2 (2026-12-09): the owner's picks and changes, drawn again with new design ids (round 1 above stays).
@@ -86,17 +48,6 @@ const R2: readonly ScreenEntry[] = [
       // WHY: with nothing shared there is nothing to fold out, so the open and closed pictures are the same (shoot --check LOOK-ALIKE).
       ...(m === 'none' && o ? { sameAs: { name: `pages/library/settings#r2-settings-none${i ? '-phone' : ''}`, why: 'with nothing shared the row has nothing to fold out' } } : {}),
     })))),
-  // The confirm step behind the Sharing page's red button (same in-place notice as Delete page).
-  ...(['link-stop-ask', 'public-remove-ask'] as const).flatMap((st) =>
-    both(`pages/library/settings#r2-settings-${st}`, 'r2-settings', st, { pagesSettings: 'page-money' }).map((e, i) => ({ ...e, tags: i ? [...SETTINGS_TAGS, 'narrow'] : SETTINGS_TAGS }))),
-  // Round 6, the question "how do you end sharing": option A a row on the Sharing page, option B the named foot button.
-  ...(['link-end-a', 'public-end-a', 'link-end-a-ask', 'link-end-b', 'public-end-b'] as const).flatMap((st) =>
-    both(`pages/library/settings#r2-settings-${st}`, 'r2-settings', st, { pagesSettings: 'page-money' }).map((e, i) => ({
-      ...e, tags: i ? [...SETTINGS_TAGS, 'narrow'] : SETTINGS_TAGS,
-      // WHY: drawing B for a public page ends up identical to the open public row (shoot --check LOOK-ALIKE). These drawings are
-      // superseded anyway: Destin decided 2026-12-11 there is no in-app way to end sharing.
-      ...(st === 'public-end-b' ? { sameAs: { name: `pages/library/settings#r2-settings-public-open${i ? '-phone' : ''}`, why: 'the foot-button drawing matches the open public row' } } : {}),
-    }))),
   // C. Listing: C1 main column + rail, C2 one column, C3 a plugin with the page inside "What's inside"
   ...['c1', 'c2'].flatMap((v) => [...both(`pages/library/share#r2-listing-${v}`, `r2-listing-${v}`), ...both(`pages/library/share#r2-listing-${v}-open`, `r2-listing-${v}`, 'open')]),
   ...both('pages/library/share#r2-listing-c3', 'r2-listing-c3'),

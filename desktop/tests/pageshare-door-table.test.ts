@@ -18,7 +18,7 @@ const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.met
 describe('names agree everywhere', () => {
   const requests = names.filter((n) => !pushes.includes(n));
   it('every request channel has exactly one table entry, open to a phone (no desktopOnly, not refused)', () => {
-    expect(requests.length).toBe(12);
+    expect(requests.length).toBe(13);
     for (const n of requests) {
       expect(CHANNEL_TABLE.filter((d) => d.name === n), n).toHaveLength(1);
       expect(entry(n).desktopOnly, n).toBeFalsy();

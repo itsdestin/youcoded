@@ -20,6 +20,7 @@ export function createRemotePageShareBridge(invoke: Invoke, addListener: Listen,
     inspect: (source) => invoke('pageshare:inspect', { source }),
     add: (inspectId, mode, opts) => invoke('pageshare:add', { inspectId, mode, ...opts }),
     updates: () => invoke('pageshare:updates'),
+    state: (pageId) => invoke('pageshare:state', { pageId }),
     updateApply: (pageId, choice, contentId) => invoke('pageshare:update-apply', { pageId, choice, contentId }),
     keepChanges: (pageId, action) => invoke('pageshare:keep-changes', { pageId, action }),
     onUpdateChanged: (cb) => {
