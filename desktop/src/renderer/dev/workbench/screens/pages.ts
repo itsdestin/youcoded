@@ -111,6 +111,31 @@ const R2: readonly ScreenEntry[] = [
   { ...pg(`${MONEY}#keep-changes-refused`, 'view', 'sharing', 'page-chat'), params: { pageChat: 'open', seed: 'bubbles-page-money-cc', shareKeep: 'pending', shareKeepFail: '1' }, open: ['Keep this version'], newIn: 'after' as const },
 ];
 
+// Design round 3 (2026-12-11): DRAWN OPTIONS for screens that were approved in words but never drawn (components/pages/sharing/
+// ShareDesignsR3.tsx). WHY listed here: each is opened by name in the photo-only build only; none exists in the real app.
+const CHAT_OPEN = { pageChat: 'open', seed: 'bubbles-page-money-cc' };
+const r3 = (name: string, phone = false, params: Record<string, string> = {}, open: ScreenEntry['open'] = undefined): ScreenEntry => ({
+  ...pg(name, 'view', 'sharing', 'drawing', ...(phone ? ['narrow'] : [])), params, ...(phone ? { viewport: PHONE } : {}), ...(open ? { open } : {}), newIn: 'after' as const,
+});
+// WHY an "-end" picture: the popups are the app's real size and scroll, so the foot of a long one is photographed after scrolling it.
+const SCROLL_END = [{ do: 'scroll', dir: 'down', times: 4 }] as const;
+const R3: readonly ScreenEntry[] = [
+  // Personal details found (Share step 1)
+  r3(`${MONEY}/r3-personal-a`), r3(`${MONEY}/r3-personal-a-end`, false, {}, SCROLL_END), r3(`${MONEY}/r3-personal-a-phone`, true),
+  r3(`${MONEY}/r3-personal-b`), r3(`${MONEY}/r3-personal-b-phone`, true),
+  r3(`${MONEY}/r3-personal-b-list`), r3(`${MONEY}/r3-personal-b-list-phone`, true),
+  r3(`${MONEY}/r3-personal-c`), r3(`${MONEY}/r3-personal-c-phone`, true), r3(`${MONEY}/r3-personal-c-undone`),
+  // Notes for the assistant
+  r3('pages/library/r3-notes-a'), r3('pages/library/r3-notes-a-end', false, {}, SCROLL_END), r3('pages/library/r3-notes-a-phone', true),
+  r3(`${MONEY}/r3-notes-b`, false, CHAT_OPEN), r3(`${MONEY}/r3-notes-b-phone`, true, CHAT_OPEN), r3(`${MONEY}/r3-notes-b-changed`, false, CHAT_OPEN),
+  r3(`${MONEY}/r3-notes-b-read`, false, CHAT_OPEN), r3(`${MONEY}/r3-notes-b-read-phone`, true, CHAT_OPEN),
+  // Suggested automations (the Add card)
+  r3('pages/library/r3-auto-a'), r3('pages/library/r3-auto-a-end', false, {}, SCROLL_END), r3('pages/library/r3-auto-a-phone', true),
+  r3('pages/library/r3-auto-b'), r3('pages/library/r3-auto-b-phone', true),
+  r3('pages/library/r3-auto-c'), r3('pages/library/r3-auto-c-phone', true),
+  r3('pages/library/r3-auto-c-list'), r3('pages/library/r3-auto-c-list-phone', true),
+];
+
 const PAGES_LIST: readonly ScreenEntry[] = [
   pg('pages', 'view'),
   // The list couldn't be read: the full-screen error (gt-r1#B-3).
@@ -287,6 +312,7 @@ const PAGES_LIST: readonly ScreenEntry[] = [
   pg('office/versions', 'dialog', 'office'),
   // Pages sharing, on the real screens against the workbench's fake sharing channels (components/pages/sharing/).
   ...R2,
+  ...R3,
   pg('pages/library', 'view'),
   // Page settings replaced the connections window (pages-finish deck 2, Q-settingswindow).
   { ...pg('pages/library/settings', 'dialog'), newIn: 'after' },

@@ -299,9 +299,12 @@ export function AddPaste({ onClose, screen, link, onLink, onContinue, onOpenFile
 /** What is being added, with Not reviewed once and the two lists. No program warning here: that comes at first open. Every word
  *  that was a Money sample is now from the inspected page. An empty list is not drawn (the drawing always had both; a page that
  *  asks for nothing has nothing to list). */
-export function AddConfirm({ name, icon, connects, programs, onClose, onAdd, screen, status, canAdd = true, layer }: {
+export function AddConfirm({ name, icon, connects, programs, onClose, onAdd, screen, status, canAdd = true, layer, extra }: {
   layer?: 2 | 3; name: string; icon?: PageIcon; connects: PageConnection[]; programs: string[]; onClose: () => void; onAdd: () => void; screen: string;
   status?: React.ReactNode; canAdd?: boolean;
+  /** WHY (round 3 drawings): more labelled boxes under the two lists (suggested automations, notes for the assistant) can be shown by the
+   *  design drawings in ShareDesignsR3.tsx without a copy of this popup. The real screens pass nothing, so they are unchanged. */
+  extra?: React.ReactNode;
 }) {
   return (
     <Dialog open onClose={onClose} size="panel" screen={screen} layer={layer} title={`Add ${name}`}
@@ -318,6 +321,7 @@ export function AddConfirm({ name, icon, connects, programs, onClose, onAdd, scr
         {status}
         {connects.length > 0 && <LabelledBox label="Connects to"><ConnectsContent lines={connects} /></LabelledBox>}
         {programs.length > 0 && <LabelledBox label="Runs programs"><ProgramsContent plain files={programs} /></LabelledBox>}
+        {extra}
       </div>
     </Dialog>
   );

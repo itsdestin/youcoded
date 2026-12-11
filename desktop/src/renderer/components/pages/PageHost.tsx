@@ -82,6 +82,8 @@ import { PageCodeChanged } from './PageCodeChanged';
 // WHY: sharing designs (workbench-only switch; each renders null otherwise).
 import { PageShareButton } from './sharing/PageSharing';
 import { PageUpdateBanner, KeepChangesTray, RailUpdateDot, usePageBannerShown, useKeepPending } from './sharing/PageUpdates';
+// WHY: lets a design drawing (photo-only build) fill the strip above the chat's message box; null in the real app.
+import { useDrawnTray } from './sharing/share-drawing-tray';
 import { writeComposerDraft } from '../composer-draft-recovery';
 import { AddPageButton } from './sharing/PageAdd';
 import { PageSettingsDialog } from './PageSettings';
@@ -747,6 +749,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   // way to hand it a message without sending anything for the person.
   const [keepBump, setKeepBump] = useState(0);
   const [keepPending, setKeepPending] = useKeepPending(open && summary ? summary.id : null, keepBump);
+  const drawnTray = useDrawnTray();
   const [keepMessage, setKeepMessage] = useState<string | null>(null);
   const [draftTick, setDraftTick] = useState(0);
   const onKeepChanges = (message: string) => { setKeepMessage(message); setKeepPending(true); setKeepBump((n) => n + 1); setChatOpen(true); };
@@ -1074,7 +1077,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               chats={assistant.chats} onListChats={assistant.refreshChats} onOpenChat={assistant.openChat}
               onNewChat={assistant.startNew} onRetry={assistant.open}
               onHide={() => setChatOpen(false)}
-              tray={keepPending ? <KeepChangesTray pageId={summary.id} name={summary.name} onDone={() => setKeepPending(false)} /> : undefined}
+              tray={keepPending ? <KeepChangesTray pageId={summary.id} name={summary.name} onDone={() => setKeepPending(false)} /> : drawnTray ?? undefined}
               beforePutBack={beforePutBack} afterPutBack={afterPutBack}
               permission={chatSessionId ? chatPermission?.(chatSessionId) ?? null : null}
               className={`screen-pane screen-pane--panel page-chat-floating absolute right-3 bottom-3 z-10 rounded-xl bg-canvas${seeThrough ? ' panel-glass' : ''}`}
