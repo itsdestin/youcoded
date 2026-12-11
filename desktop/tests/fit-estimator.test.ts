@@ -681,6 +681,23 @@ describe('estimateFit — unified memory (Strix Halo, Apple Silicon)', () => {
     expect(big.breakdown!.memory!.why).toMatch(/more than the/);
   });
 
+  it('a machine with no graphics chip never calls total memory "free" or names a chip', () => {
+    const ramOnly = (over: Partial<MemoryCheckInputs>) => estimateFit(inputs({
+      poolBytes: 32 * GB, poolIsGpu: false, totalMemBytes: 32 * GB, availableBytes: 6 * GB, ...over,
+    }));
+    const fits = ramOnly({ modelBytes: 4 * GB, kvBytes: 1 * GB });
+    expect(fits.breakdown!.memory!.why).not.toMatch(/free/);
+    // A model already loaded leaves less than the whole pool: `splits` is true
+    // inside the estimator, but there is no graphics chip to blame.
+    const loaded = ramOnly({ modelBytes: 20 * GB, kvBytes: 1 * GB, loadedBytes: 14 * GB });
+    expect(loaded.breakdown!.memory!.why).not.toMatch(/graphics chip/);
+  });
+
+  it('hedges the sentence with "up to" when the context share is a ceiling', () => {
+    const r = estimateFit(inputs({ ...qwen2b, kvIsUpperBound: true, poolBytes: 84 * GB, poolIsShared: true, totalMemBytes: T, availableBytes: 106 * GB }));
+    expect(r.breakdown!.memory!.why).toMatch(/^It needs up to /);
+  });
+
   it('a dedicated flag always wins over a stray shared flag', () => {
     const r = estimateFit(inputs({
       modelBytes: 30 * GB, poolBytes: 84 * GB, poolIsShared: true, poolIsDedicatedVram: true,

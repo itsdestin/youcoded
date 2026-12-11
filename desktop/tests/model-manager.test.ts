@@ -23,7 +23,8 @@ beforeEach(async () => {
   await updateEngineConfig(home, { cacheDir });
   urls = [];
 });
-afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+// Retries: a late write from a download still settling throws ENOTEMPTY into a passing test (test-suite-hygiene).
+afterEach(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
 // Records every URL the downloader asks for, then fails — the test only needs
 // to see WHERE resume went, not to move bytes.
@@ -684,11 +685,25 @@ describe('ModelManager — downloading into an added folder', () => {
     const { mm } = mkManager();
     await mm.addFolder(drive); await mm.setDownloadFolder(drive);
     let release: () => void = () => {};
-    (mm as any).opts.fetchImpl = (() => new Promise<Response>((r) => { release = () => r(new Response(null, { status: 500 })); })) as typeof fetch;
+    // The download starts fetching a moment AFTER download() returns; releasing
+    // before then released nothing and left the fetch hanging past the test.
+    let fetched: () => void = () => {};
+    const fetchStarted = new Promise<void>((r) => { fetched = r; });
+    (mm as any).opts.fetchImpl = (() => new Promise<Response>((r) => {
+      release = () => r(new Response(null, { status: 500 })); fetched();
+    })) as typeof fetch;
     (mm as any).downloaders.clear();
     const { downloadId } = await mm.download('o/Slow-GGUF', quant('Slow-Q4_K_M.gguf'));
     await expect(mm.removeFolder(drive)).rejects.toThrow(/download is writing into that folder/);
+    // WHY wait for it to stop: ending the test straight after cancel left the
+    // download still writing while the shared teardown deleted the folder
+    // (ENOTEMPTY under load, 2026-12-11). Wait on its own last event.
+    const stopped = new Promise<void>((r) => mm.on('download-progress', (p: DownloadProgress) => {
+      if (p.state === 'cancelled' || p.state === 'error' || p.state === 'done') r();
+    }));
+    await fetchStarted;
     mm.cancel(downloadId); release();
+    await stopped;
   });
 
   it('resume continues in the sub-folder the half-finished file is IN, not the folder root (F5)', async () => {

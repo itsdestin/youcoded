@@ -405,9 +405,12 @@ describe('fields main computes', () => {
       openPill();
       expect(screen.getByText('This model needs')).toBeTruthy();
       expect(screen.getByText('95.0 GB')).toBeTruthy();
-      expect(screen.getByText('Graphics chip can use (shared)')).toBeTruthy();
+      expect(screen.getByText('Graphics chip can borrow')).toBeTruthy();
+      // The room the sentence quotes (smaller than the chip's figure) has its own row.
+      expect(screen.getByText('Room for this model now')).toBeTruthy();
       expect(screen.getByText('124.0 GB')).toBeTruthy();
       expect(screen.getByText('Free right now')).toBeTruthy();
+      expect(screen.getAllByText('88.0 GB')).toHaveLength(2);
       expect(screen.getByText(memory.why)).toBeTruthy();
       expect(screen.getByText(ADVICE)).toBeTruthy();
       // Nothing loaded → no "held by models" row inventing a zero to worry about.

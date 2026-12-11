@@ -89,9 +89,15 @@ export function FitPill({ fit }: { fit: FitEstimate }) {
       <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 text-2xs" data-testid="fit-memory">
         {row('This model needs', `${upTo}${gb(m.needBytes)}`)}
         <dt className="text-fg-faint col-span-2">model, its conversation memory and a little working room</dt>
-        {m.gpuBytes !== undefined && row(m.gpuIsShared ? 'Graphics chip can use (shared)' : 'Graphics chip memory', gb(m.gpuBytes), 'pt-1')}
+        {m.gpuBytes !== undefined && row(m.gpuIsShared ? 'Graphics chip can borrow' : 'Graphics chip memory', gb(m.gpuBytes), 'pt-1')}
+        {/* WHY (review F8): "shared" was jargon; say where the memory comes from. */}
+        {m.gpuIsShared && <dt className="text-fg-faint col-span-2">from the same memory the rest of the computer uses</dt>}
         {row('Free right now', gb(m.freeNowBytes), m.gpuBytes === undefined ? 'pt-1' : '')}
         {m.loadedBytes > 0 && row('Held by models already loaded', gb(m.loadedBytes))}
+        {/* WHY (review F4): on shared memory the room is the smaller of the chip's
+            allowance and what is free, so neither row above is the figure the
+            sentence below quotes. Shown only when it differs from the chip's figure. */}
+        {m.gpuBytes !== undefined && m.roomBytes < m.gpuBytes && row('Room for this model now', gb(m.roomBytes))}
         {m.totalBytes !== undefined && row('This computer has in all', gb(m.totalBytes))}
         <dt className="text-fg-2 col-span-2 pt-1">{m.why}</dt>
         {/* R8: the advice is main's sentence, same as the size bubble's. */}
