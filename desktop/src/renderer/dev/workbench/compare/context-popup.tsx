@@ -40,10 +40,10 @@ const k = (n: number) => (n >= 1_000_000 ? `${n / 1_000_000}M` : `${Math.round(n
 /** Shared fake state: the chat's size, the pending smaller size awaiting an answer,
  *  and the status-bar display choice. Identical in all three candidates, so the
  *  comparison is only about arrangement. */
-function useFakeChat() {
+function useFakeChat(initialDisplay = 'percent') {
   const [size, setSize] = useState<Size>('500k');
   const [pending, setPending] = useState<Size | null>(null);
-  const [display, setDisplay] = useState('percent');
+  const [display, setDisplay] = useState(initialDisplay);
   const [note, setNote] = useState<string | null>(null);
   const choose = (id: string) => {
     const next = id as Size;
@@ -632,9 +632,72 @@ export const CONTEXT_POPUP_R6: Candidate[] = [
   { id: 'r6-bare', label: 'Status bar choice without the box', note: 'Same, minus the outer box around the status bar choice.', render: () => <Round6 bare /> },
 ];
 
+// ── Round 7 (deck round 10) ───────────────────────────────────────────────────
+// Destin: "circle and switcher should be aligned side-by-side and be roughly the same
+// height. inside the circle, we should show JUSt percent OR ##k/##k depending on
+// whether percentage or count is selected. put the numbers above one another instead
+// of a / between."
+// So the ring follows the "Status bar shows" choice: the popup and the status bar
+// always speak in the same unit. Nothing sits under the ring any more, and the two
+// stacked numbers fit inside at the app's normal smallest text (no 9px exception).
+
+/** Ring the height of the switcher (~42px tall with its frame). */
+function UnitRing({ chat }: { chat: Chat }) {
+  const size = 44; const stroke = 2.5; const r = size / 2 - stroke; const c = 2 * Math.PI * r;
+  return (
+    <div className="relative shrink-0" style={{ width: size, height: size }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90" aria-hidden>
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} className="stroke-current text-inset" />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} strokeLinecap="round" className="stroke-current text-accent"
+          strokeDasharray={`${c * chat.leftPct / 100} ${c}`} />
+      </svg>
+      {chat.display === 'percent' ? (
+        <span className="absolute inset-0 flex items-center justify-center text-xs font-semibold text-fg tabular-nums" aria-label={`${chat.leftPct}% left`}>{chat.leftPct}%</span>
+      ) : (
+        <span className="absolute inset-0 flex flex-col items-center justify-center leading-none tabular-nums" aria-label={`${k(USED)} of ${k(chat.window)} used`}>
+          <span className="text-2xs font-semibold text-fg">{k(USED)}</span>
+          <span className="w-5 border-t border-edge my-0.5" aria-hidden />
+          <span className="text-2xs text-fg-muted">{k(chat.window)}</span>
+        </span>
+      )}
+    </div>
+  );
+}
+
+function Round7({ display }: { display: string }) {
+  const chat = useFakeChat(display);
+  return (
+    <div className="space-y-4">
+      <section className="space-y-2">
+        <SectionLabel>Session management</SectionLabel>
+        <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
+          <div className="flex items-center gap-3">
+            <UnitRing chat={chat} />
+            <div className="flex-1 min-w-0">
+              <SegmentedTabs variant="nested" className={SMALL_TABS} aria-label="This chat's context size" tabs={SIZE_TABS} value={chat.pending ?? chat.size} onChange={chat.choose} />
+            </div>
+          </div>
+          {chat.note && <p className="text-2xs text-fg-2">{chat.note}</p>}
+          <ShrinkAsk chat={chat} />
+          <SmallActionPair />
+        </div>
+      </section>
+      <section className="space-y-2">
+        <SectionLabel>Status bar shows</SectionLabel>
+        {displayTabs(chat)}
+      </section>
+    </div>
+  );
+}
+
+export const CONTEXT_POPUP_R7: Candidate[] = [
+  { id: 'r7-percent', label: 'Percentage chosen', note: 'Ring shows 38%.', render: () => <Round7 display="percent" /> },
+  { id: 'r7-count', label: 'Count chosen', note: 'Ring shows 310k over 500k.', render: () => <Round7 display="tokens" /> },
+];
+
 /** The same bodies, by id, for the real popup's workbench-only design switch
  *  (`?contextDesign=`), so the deck photographs them inside the real Dialog. */
 export function ContextDesignBody({ id }: { id: string }) {
-  const c = [...CONTEXT_POPUP_CANDIDATES, ...CONTEXT_POPUP_R2, ...CONTEXT_POPUP_R3, ...CONTEXT_POPUP_R4, ...CONTEXT_POPUP_R5, ...CONTEXT_POPUP_R6].find((x) => x.id === id);
+  const c = [...CONTEXT_POPUP_CANDIDATES, ...CONTEXT_POPUP_R2, ...CONTEXT_POPUP_R3, ...CONTEXT_POPUP_R4, ...CONTEXT_POPUP_R5, ...CONTEXT_POPUP_R6, ...CONTEXT_POPUP_R7].find((x) => x.id === id);
   return <>{c ? c.render() : null}</>;
 }
