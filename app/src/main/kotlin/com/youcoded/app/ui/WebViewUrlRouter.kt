@@ -18,6 +18,9 @@ import java.net.URLDecoder
  * (WebViewUrlRouterTest). The unit tests run against a stubbed android.jar that
  * answers null for android.net.Uri, so java.net.URI does the parsing here.
  */
+/** Same switch as desktop/src/shared/android-wall.ts (tests/wall/android-wall-flag.test.ts fails if they differ). False until the wall is proven on a device. */
+const val ANDROID_WALL_PROVEN = false
+
 enum class UrlDecision {
     /** The WebView loads it in place: the bundled page, or a dev server. */
     LOAD,
@@ -253,6 +256,8 @@ class WebViewUrlRouter(
      * WebView is made. null (the default, and the answer until the backend is ready) means NO exemption: behaviour is exactly as before.
      */
     private val wallPort: () -> Int? = { null },
+    /** WHY a parameter with a default (review 3, finding 8): tests can turn it on; the app never does until the Android wall is proven. */
+    private val wallProven: Boolean = ANDROID_WALL_PROVEN,
 ) {
     interface Actions {
         fun download(url: String, fileName: String)
@@ -277,15 +282,18 @@ class WebViewUrlRouter(
             // WHY before the gesture check (task 20): a wall document is loaded by the app itself as an iframe src, which is
             // by nature a sub-frame load with no tap. Without this line the finding-1 rule below refuses it. The exemption is
             // exactly one loopback port and one path shape (WebViewUrlPolicy.isWallUrl), never "any http" or "any loopback port".
-            if (WebViewUrlPolicy.isWallUrl(url, wallPort())) return false
+            if (WebViewUrlPolicy.isWallUrl(url, wallPortNow())) return false
             if (!hasGesture) return true
-        } else if (WebViewUrlPolicy.isWallUrl(url, wallPort())) {
+        } else if (WebViewUrlPolicy.isWallUrl(url, wallPortNow())) {
             // WHY (task 20): a wall address is only ever a frame's document. As a whole-page address (a link, a script setting
             // location on the top window) it must neither replace the app's page nor reach Android's "open with".
             return true
         }
         return route(url)
     }
+
+    /** WHY (review 3, finding 8): while the Android wall is switched off nothing listens on that port, so no address is exempt, whatever the caller passed. */
+    private fun wallPortNow(): Int? = if (wallProven) wallPort() else null
 
     private fun route(url: String): Boolean = when (WebViewUrlPolicy.decide(url, isPairedHost, devServersInApp)) {
         UrlDecision.DOWNLOAD -> { actions.download(url, WebViewUrlPolicy.downloadFileName(url)); true }

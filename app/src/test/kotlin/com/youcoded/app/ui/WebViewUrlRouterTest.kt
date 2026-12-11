@@ -150,7 +150,7 @@ class WebViewUrlRouterTest {
     private val wallUrl = "http://127.0.0.1:10901/w/$wallTok"
     @Test fun `wall - a no-tap sub-frame load of the exact wall address is allowed`() {
         val actions = FakeActions()
-        val router = WebViewUrlRouter(actions, paired, wallPort = { 10901 })
+        val router = WebViewUrlRouter(actions, paired, wallPort = { 10901 }, wallProven = true)
         assertFalse(router.onNavigation(wallUrl, isMainFrame = false, hasGesture = false))
         assertEquals(emptyList<String>(), actions.external)
     }
@@ -160,9 +160,15 @@ class WebViewUrlRouterTest {
         assertTrue(WebViewUrlRouter(FakeActions(), paired, wallPort = { null }).onNavigation(wallUrl, isMainFrame = false, hasGesture = false))
     }
 
+    @Test fun `wall - while the Android wall is not proven the exemption is dead even with a port known`() {
+        // Review 3, finding 8: the production default (wallProven = ANDROID_WALL_PROVEN) must refuse the no-tap sub-frame load.
+        assertFalse(ANDROID_WALL_PROVEN)
+        assertTrue(WebViewUrlRouter(FakeActions(), paired, wallPort = { 10901 }).onNavigation(wallUrl, isMainFrame = false, hasGesture = false))
+    }
+
     @Test fun `wall - lookalikes, other ports, other shapes and other schemes stay refused`() {
         val actions = FakeActions()
-        val router = WebViewUrlRouter(actions, paired, wallPort = { 10901 })
+        val router = WebViewUrlRouter(actions, paired, wallPort = { 10901 }, wallProven = true)
         for (u in listOf(
             "http://127.0.0.1.evil.example:10901/w/$wallTok",
             "http://127.0.0.1@evil.example:10901/w/$wallTok",
@@ -183,7 +189,7 @@ class WebViewUrlRouterTest {
 
     @Test fun `wall - a wall address as the whole page is refused, not opened in a browser`() {
         val actions = FakeActions()
-        val router = WebViewUrlRouter(actions, paired, wallPort = { 10901 })
+        val router = WebViewUrlRouter(actions, paired, wallPort = { 10901 }, wallProven = true)
         assertTrue(router.onNavigation(wallUrl, isMainFrame = true, hasGesture = true))
         assertEquals(emptyList<String>(), actions.external)
     }

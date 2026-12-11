@@ -27,10 +27,12 @@
 //
 // The same inheritance means every source list below must stay wide enough for previews (https: images, styles, fonts).
 
+import { ANDROID_WALL_PROVEN } from './android-wall';
+
 /** Hosts the page itself calls with fetch(): the marketplace/account Worker. Game lobbies use a wss: socket (allowed below). */
 const API_HOSTS = ['https://api.youcoded.ai'];
 
-export function buildAppCsp(opts: { workbench?: boolean; wallOrigin?: string; candidate?: boolean } = {}): string {
+export function buildAppCsp(opts: { workbench?: boolean; wallOrigin?: string; candidate?: boolean; androidWall?: boolean } = {}): string {
   // WHY `candidate` (pages sharing task 21, design 4.5 "order for the CSP tightening"): the policy the app WOULD ship once nothing
   // inherits its script-src any more: scripts only from the app's own files. It is never what a person's app enforces today. It is
   // sent beside the real policy as `Content-Security-Policy-Report-Only` by the phone-browser server, and built into a throwaway
@@ -39,8 +41,10 @@ export function buildAppCsp(opts: { workbench?: boolean; wallOrigin?: string; ca
   const scriptSrc = opts.candidate ? "script-src 'self'" : "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https:";
   // WHY (pages sharing task 20): the second-port wall address a phone's browser frames. Sent by remote-server.ts as an HTTP header with
   // the one exact origin (host and port) it reached the app at. The Android app's page is a bundled copy whose <meta> cannot know
-  // a port, so its policy (no option) names the phone's own loopback, any port, instead.
-  const wall = opts.wallOrigin ? ` ${opts.wallOrigin}` : ' http://127.0.0.1:*';
+  // a port, so the build made for it (`androidWall`) names the phone's own loopback, any port, instead.
+  // WHY that only while ANDROID_WALL_PROVEN (review 3, finding 8): with the Android wall switched off nothing listens there, and every
+  // other build (the desktop window, the phone's browser with its wall down) gained a loopback frame source nothing uses.
+  const wall = opts.wallOrigin ? ` ${opts.wallOrigin}` : (opts.androidWall && ANDROID_WALL_PROVEN ? ' http://127.0.0.1:*' : '');
   // The UI workbench (a browser page with a fake backend, never shipped) frames the Office editor from, and fetches its sample
   // documents from, a local practice server on a changing port. Nothing in the real app does this (it uses the office: scheme).
   const workbenchHosts = opts.workbench ? ' http://127.0.0.1:* http://localhost:*' : '';

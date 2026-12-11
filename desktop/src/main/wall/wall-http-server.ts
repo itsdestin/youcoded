@@ -23,11 +23,8 @@ import type { WallRegistry } from './wall-registry';
 export const WALL_PORT_OFFSET = 1000;
 export const wallPortFor = (appPort: number): number => appPort + WALL_PORT_OFFSET;
 
-/** WHY false (task 20): the Android transport is built (loopback port + router exemption + token-gated bridge, all unit tested) but has NOT been
- *  run in a real WebView: the emulator here is x86_64 and the bundled programs are arm64, so the phone's backend cannot start there. Until it is
- *  proven on a device, the Android app keeps `capabilities.wall` false and does not even bind the listener; pages from other people then show the
- *  standard "can't be opened safely" notice instead of opening in the in-page frame. Flip to true after a device run. */
-export const ANDROID_WALL_PROVEN = false;
+// The switch lives in shared/android-wall.ts (review 3, finding 8) because the page's policy and the Android router read it too.
+export { ANDROID_WALL_PROVEN } from '../../shared/android-wall';
 
 const PATH = /^\/w\/([0-9a-f]{32})$/;
 

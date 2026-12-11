@@ -2,6 +2,7 @@
 import { describe, it, expect } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import { ANDROID_WALL_PROVEN } from '../src/shared/android-wall';
 import { buildAppCsp } from '../src/shared/app-csp';
 
 const dir = (name: string) => buildAppCsp().split(';').map((d) => d.trim()).find((d) => d.startsWith(name + ' ')) ?? '';
@@ -61,7 +62,13 @@ describe('the wall origin (pages sharing task 20)', () => {
     const header = buildAppCsp({ wallOrigin: 'http://100.64.0.9:10900' });
     expect(header).toMatch(/frame-src [^;]*http:\/\/100\.64\.0\.9:10900/);
     expect(header).not.toMatch(/127\.0\.0\.1/);
-    expect(buildAppCsp()).toMatch(/frame-src [^;]*http:\/\/127\.0\.0\.1:\*/);
+    // Review 3, finding 8: the default (desktop window, a phone's browser with its wall down) names no loopback frame source at all.
+    expect(buildAppCsp()).not.toMatch(/127\.0\.0\.1/);
+  });
+  it('the loopback frame source belongs to the Android build only, and only once the Android wall is proven', () => {
+    // While ANDROID_WALL_PROVEN is false even the Android build names none. (When it is flipped, this test must say so: that is the point.)
+    expect(ANDROID_WALL_PROVEN).toBe(false);
+    expect(buildAppCsp({ androidWall: true })).not.toMatch(/127\.0\.0\.1/);
   });
   // Review 3, finding 3: a walled page can navigate its OWN frame, and the browser checks that navigation against the frame-src of the page
   // that holds the frame. With `https:` in that list a hostile page sends what it read to any https address; with only the wall origin it cannot.
