@@ -197,7 +197,6 @@ describe('EngineSupervisor', () => {
       '--models-max', '2',
       '--no-cache-idle-slots',       // idle chats keep their reading (2026-11-07)
       '--spec-default',              // draft-free speculative decoding (2026-09-04)
-      '--cache-type-k', 'q8_0',      // 8-bit KEY cache only — see the WHY in the supervisor
       '--models-preset', PRESET_PATH, // per-model settings (design §C2)
     ]);
     expect(args).not.toContain('-m'); // router mode = no model arg
@@ -212,6 +211,8 @@ describe('EngineSupervisor', () => {
     // Pin its absence so a future "match K and V" tidy-up can't brick CPU fallbacks.
     expect(args).not.toContain('--cache-type-v');
     expect(args).not.toContain('-ctv');
+    // Key compression is opt-in since b13146 (slower on every GPU build measured).
+    expect(args).not.toContain('--cache-type-k');
     expect(opts.env.LLAMA_CACHE).toBe('C:/fake/cache');
   });
 
@@ -801,11 +802,11 @@ describe('EngineSupervisor — spawn config and the preset file', () => {
     expect(spawnArgs()).toEqual([...BASE_ARGS, '--spec-default', '--models-preset', PRESET_PATH]);
   });
 
-  it('a config with no speed section spawns exactly what shipped before the switches existed', async () => {
+  it('a config with no speed section spawns speculative decoding on and cache compression off', async () => {
     mockSpawn.mockReturnValue(makeFakeChild());
     sup = makeSupervisor(healthAfter(0)); // speed: undefined
     await sup.ensureRunning();
-    expect(spawnArgs()).toEqual([...BASE_ARGS, '--spec-default', '--cache-type-k', 'q8_0', '--models-preset', PRESET_PATH]);
+    expect(spawnArgs()).toEqual([...BASE_ARGS, '--spec-default', '--models-preset', PRESET_PATH]);
   });
 
   it('writes [*] ctx-size and sleep-idle-seconds into the preset — the values that came OFF the command line', async () => {
@@ -828,7 +829,7 @@ describe('EngineSupervisor — spawn config and the preset file', () => {
     });
     await sup.ensureRunning();
     expect(spawnArgs()).toEqual([
-      ...BASE_ARGS, '--spec-default', '--cache-type-k', 'q8_0',
+      ...BASE_ARGS, '--spec-default',
       '--sleep-idle-seconds', '42', '-c', '4096',
     ]);
     expect(spawnArgs()).not.toContain('--models-preset');
@@ -845,7 +846,7 @@ describe('EngineSupervisor — spawn config and the preset file', () => {
     });
     await sup.ensureRunning();
     expect(spawnArgs()).toEqual([
-      ...BASE_ARGS, '--spec-default', '--cache-type-k', 'q8_0',
+      ...BASE_ARGS, '--spec-default',
       '--sleep-idle-seconds', '42', '-c', '4096',
     ]);
     expect(sup.presetInForce()).toBe(false);
@@ -990,7 +991,7 @@ describe('EngineSupervisor — a model the engine refuses', () => {
     // A dead engine is not an option: the second attempt drops the preset and
     // brings the two engine-wide values back onto the command line.
     expect(spawnArgs(1)).toEqual([
-      ...BASE_ARGS, '--spec-default', '--cache-type-k', 'q8_0',
+      ...BASE_ARGS, '--spec-default',
       '--sleep-idle-seconds', '42', '-c', '4096',
     ]);
     expect(sup.presetInForce()).toBe(false);
@@ -1026,7 +1027,7 @@ describe('EngineSupervisor — a model the engine refuses', () => {
       expect(sup.status()).toBe('running');
       // The engine is UP, on the pre-preset command line.
       expect(spawnArgs(2)).toEqual([
-        ...BASE_ARGS_FOR(dir), '--spec-default', '--cache-type-k', 'q8_0',
+        ...BASE_ARGS_FOR(dir), '--spec-default',
         '--sleep-idle-seconds', '42', '-c', '4096',
       ]);
       expect(spawnArgs(2)).not.toContain('--models-preset');
@@ -1067,7 +1068,7 @@ describe('EngineSupervisor — a model the engine refuses', () => {
     expect(mockSpawn).toHaveBeenCalledTimes(2);
     expect(spawnArgs(1)).not.toContain('--models-preset');
     expect(spawnArgs(1)).toEqual([
-      ...BASE_ARGS, '--spec-default', '--cache-type-k', 'q8_0',
+      ...BASE_ARGS, '--spec-default',
       '--sleep-idle-seconds', '42', '-c', '4096',
     ]);
     // And no model is blamed for a section we never wrote.

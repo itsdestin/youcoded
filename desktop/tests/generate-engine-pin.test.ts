@@ -1,10 +1,11 @@
 // Guards the three tables `scripts/generate-engine-pin.mjs` produces for
 // engine-pin.ts. The generator is the only thing standing between an engine
 // bump and a hand-transcribed checksum, and two of its three tables are things
-// no reviewer can eyeball: a 274-entry alias map and a 22-entry gfx list.
+// no reviewer can eyeball: a 289-entry alias map and a 23-entry gfx list.
 //
-// The fixtures below are VERBATIM excerpts of what upstream served for b10665
-// (release API JSON, .github/workflows/release.yml, `llama-server --help`), so
+// The fixtures below are VERBATIM excerpts of what upstream served (release API
+// JSON and .github/workflows/release.yml for b13146, `llama-server --help` from
+// b10665 — those lines exercise parser shapes, not the pinned table), so
 // the test also pins that what is committed in engine-pin.ts is what the
 // generator actually emits from them — not something edited by hand afterwards.
 import { describe, it, expect } from 'vitest';
@@ -14,7 +15,7 @@ import { parseArgAliases, parseGfxTargets, buildAssetRows, formatAssetRow } from
 import { ENGINE_ASSETS, ARG_ALIASES, pickAsset } from '../src/main/engine/engine-pin';
 import type { EngineBackend } from '../src/shared/engine-types';
 
-const TAG = 'b10665';
+const TAG = 'b13146';
 
 // The generator is untyped JS, so its return shapes are spelled out once here
 // rather than sprayed as `any` across every assertion below.
@@ -27,7 +28,7 @@ const assetRowsFrom = (release: unknown, tag: string, gfx: Record<string, string
   buildAssetRows(release, tag, gfx) as { rows: GeneratedRow[]; problems: string[] };
 const aliasesFrom = (help: string) => parseArgAliases(help) as Record<string, string>;
 
-// EVERY asset a pinned row is built from, digests verbatim from the b10665
+// EVERY asset a pinned row is built from, digests verbatim from the b13146
 // release API. All of them, not just the new ROCm/CUDA ones: with a partial
 // fixture the "emits exactly the rows that are committed" test below silently
 // checks only the rows the fixture happens to cover, and a hand-edited Vulkan
@@ -35,36 +36,36 @@ const aliasesFrom = (help: string) => parseArgAliases(help) as Record<string, st
 const RELEASE = {
   assets: [
     { name: 'cudart-llama-bin-win-cuda-12.4-x64.zip', digest: 'sha256:8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6' },
-    { name: 'llama-b10665-bin-win-vulkan-x64.zip', digest: 'sha256:9bee8af29495148c04c62cd2e254cf6310686d89025f04a4884eb3d7c4031f0d' },
-    { name: 'llama-b10665-bin-win-cpu-x64.zip', digest: 'sha256:4b039869c48c2f5842ccc0c005cb36437bac33476be2d661f85e2814a7681af0' },
-    { name: 'llama-b10665-bin-win-cpu-arm64.zip', digest: 'sha256:fa296ac9312b894e8ca1c620623a0620907202ae023b957959997b64abf7ec02' },
-    { name: 'llama-b10665-bin-win-cuda-12.4-x64.zip', digest: 'sha256:d9b05b81a3f60d30f6625e5561139af505a7ac1fd933c82ee9067ebbada0887a' },
-    { name: 'llama-b10665-bin-win-rocm-7.14-x64.zip', digest: 'sha256:081c1a079e7987ee9d36d8cd90a16e0b8e04f1c80c2e5183d694bf31d1c3db61' },
-    { name: 'llama-b10665-bin-macos-arm64.tar.gz', digest: 'sha256:bea206745e751cf8957eb729cc8f2950ca5e5340e29aaa9a055a0e4100dabdd1' },
-    { name: 'llama-b10665-bin-macos-x64.tar.gz', digest: 'sha256:6c976150c7f74509c60b7cfa04ee31d734d54bcb35fe272cccaa3a2f7f6946aa' },
-    { name: 'llama-b10665-bin-ubuntu-vulkan-x64.tar.gz', digest: 'sha256:92f8d63384132e6a70b3b106996a5dce06121bbf770eef68500b1cfb7ff22bcc' },
-    { name: 'llama-b10665-bin-ubuntu-x64.tar.gz', digest: 'sha256:7d065b7fe283eac932929bbc92b6e39b58551132a6291d7ab10ea9116997cb4e' },
-    { name: 'llama-b10665-bin-ubuntu-rocm-7.14-x64.tar.gz', digest: 'sha256:e5ac52287056b9bd35b6e01e6f5d07210f081313691a7d958944833ab90232e4' },
-    { name: 'llama-b10665-bin-ubuntu-vulkan-arm64.tar.gz', digest: 'sha256:746df9199ddfcc11f135f2750d1b38ce73564557642c38bef735fd2f08a9b8f6' },
-    { name: 'llama-b10665-bin-ubuntu-arm64.tar.gz', digest: 'sha256:36983c882d7a88cbc02c190a3980cf397e526d588dd66c684b8cd53385a242a6' },
+    { name: 'llama-b13146-bin-win-vulkan-x64.zip', digest: 'sha256:58b409381586c749e74fca92e13223056a1723180e15600c27fc421a69b32257' },
+    { name: 'llama-b13146-bin-win-cpu-x64.zip', digest: 'sha256:8664888616ebdfbccf2c0bc0f41506631c36eaff766e220deaf40a5d8a28cdc8' },
+    { name: 'llama-b13146-bin-win-cpu-arm64.zip', digest: 'sha256:e774605595371db996cc4bdb6980af4329ca16556e7949417b54e432486277cb' },
+    { name: 'llama-b13146-bin-win-cuda-12.4-x64.zip', digest: 'sha256:e37933603b409a1e0d92e13ae335a8e06986300c72e930d7571174141dff4ca0' },
+    { name: 'llama-b13146-bin-win-rocm-10.0-x64.zip', digest: 'sha256:d608727a5194697680131c541acdb223421a7c1887d0d39454d4b76fa0211623' },
+    { name: 'llama-b13146-bin-macos-arm64.tar.gz', digest: 'sha256:e00958feecabd205a904fe6a3bab7083ec39bd47ee2915cb926d810cda1f8c32' },
+    { name: 'llama-b13146-bin-macos-x64.tar.gz', digest: 'sha256:d55d0dcdec3bc1ae737c3f37cfd5c715173a4d2b69cc09ae111c39359f376fe1' },
+    { name: 'llama-b13146-bin-ubuntu-vulkan-x64.tar.gz', digest: 'sha256:fddf8052d740f6c072e2deff3a9e8d8194a7f6a51ef57330d97eb7f51c3db331' },
+    { name: 'llama-b13146-bin-ubuntu-x64.tar.gz', digest: 'sha256:804a500dba2cd0096970128fa826a8ba9b60c614ec190407d6ca520183aa9dda' },
+    { name: 'llama-b13146-bin-ubuntu-rocm-10.0-x64.tar.gz', digest: 'sha256:32d7a1951d0d0022a5a1c0dd952299fe8899180102f5a950d780c569ee12c463' },
+    { name: 'llama-b13146-bin-ubuntu-vulkan-arm64.tar.gz', digest: 'sha256:7b801007e62dfe3bf4849838155e053adde77183c9f53cf0df4b6ece77999c17' },
+    { name: 'llama-b13146-bin-ubuntu-arm64.tar.gz', digest: 'sha256:e3548c865b0e9f6d74b62b5c171909a1cfeeb06d9d304c771c6ec10d82122b9b' },
   ],
 };
 
-// The two `gpu_targets:` matrix entries of release.yml@b10665, in place.
+// The two `gpu_targets:` matrix entries of release.yml@b13146, in place.
 const WORKFLOW = `
   windows-rocm:
     strategy:
       matrix:
         include:
-          - ROCM_VERSION: "7.14.0"
+          - ROCM_VERSION: "10.0.0"
             gpu_targets: "gfx1010;gfx1011;gfx1012;gfx1030;gfx1031;gfx1032;gfx1033;gfx1034;gfx1035;gfx1036;gfx1100;gfx1101;gfx1102;gfx1103;gfx1150;gfx1151;gfx1152;gfx1153;gfx1200;gfx1201"
             build: 'x64'
   ubuntu-24-rocm:
     strategy:
       matrix:
         include:
-          - ROCM_VERSION: "7.14.0"
-            gpu_targets: "gfx908;gfx90a;gfx942;gfx950;gfx1010;gfx1011;gfx1012;gfx1030;gfx1031;gfx1032;gfx1033;gfx1034;gfx1035;gfx1036;gfx1100;gfx1101;gfx1102;gfx1150;gfx1151;gfx1152;gfx1200;gfx1201"
+          - ROCM_VERSION: "10.0.0"
+            gpu_targets: "gfx908;gfx90a;gfx942;gfx950;gfx1010;gfx1011;gfx1012;gfx1030;gfx1031;gfx1032;gfx1033;gfx1034;gfx1035;gfx1036;gfx1100;gfx1101;gfx1102;gfx1103;gfx1150;gfx1151;gfx1152;gfx1200;gfx1201"
             build: 'x64'
 `;
 
@@ -120,12 +121,13 @@ describe('generate-engine-pin: asset rows', () => {
     expect(byJob['ubuntu-24-rocm']).toEqual([
       'gfx908', 'gfx90a', 'gfx942', 'gfx950',
       'gfx1010', 'gfx1011', 'gfx1012', 'gfx1030', 'gfx1031', 'gfx1032', 'gfx1033', 'gfx1034', 'gfx1035', 'gfx1036',
-      'gfx1100', 'gfx1101', 'gfx1102', 'gfx1150', 'gfx1151', 'gfx1152', 'gfx1200', 'gfx1201',
+      'gfx1100', 'gfx1101', 'gfx1102', 'gfx1103', 'gfx1150', 'gfx1151', 'gfx1152', 'gfx1200', 'gfx1201',
     ]);
     // The Windows build is compiled for a DIFFERENT set — no CDNA (gfx9xx),
-    // plus gfx1103/gfx1153. Sharing one list between the two rows would offer
+    // plus gfx1153. Sharing one list between the two rows would offer
     // ROCm to a chip whose kernels are not in the archive it downloads.
-    expect(byJob['windows-rocm']).toContain('gfx1103');
+    expect(byJob['windows-rocm']).toContain('gfx1153');
+    expect(byJob['ubuntu-24-rocm']).not.toContain('gfx1153');
     expect(byJob['windows-rocm']).not.toContain('gfx908');
 
     const { rows } = assetRowsFrom(RELEASE, TAG, byJob);
@@ -212,7 +214,7 @@ describe('generate-engine-pin: CLI alias table', () => {
     for (const [spelling, canonical] of Object.entries(table)) {
       expect(ARG_ALIASES[spelling]).toBe(canonical);
     }
-    // …and is the full b10665 table, not a hand-picked handful.
+    // …and is the full generated table, not a hand-picked handful.
     expect(Object.keys(ARG_ALIASES).length).toBeGreaterThan(250);
     // One hop is enough: a canonical name is never itself an alias, so
     // `ARG_ALIASES[key] ?? key` never needs to be applied twice.

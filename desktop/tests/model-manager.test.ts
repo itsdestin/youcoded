@@ -40,6 +40,23 @@ function manager(opts: { freeDiskBytes?: number } = {}): ModelManager {
   });
 }
 
+describe('ModelManager — the memory estimate uses the cache the engine really gets', () => {
+  // WHY: the fit badge must count the same key cache the supervisor spawns with.
+  // Compression became OFF by default (b13146); an absent switch must read off on
+  // BOTH sides, or every model reads as fitting in half the memory it needs.
+  for (const stored of [undefined, true, false] as const) {
+    it(`agrees with the engine when the switch is ${stored === undefined ? 'never set' : stored ? 'on' : 'off'}`, async () => {
+      if (stored !== undefined) await updateEngineConfig(home, { speed: { compressCache: stored } } as any);
+      const userData = path.join(root, 'userData');
+      const engine = new EngineManager(home, userData, 9999);
+      const mm = new ModelManager(home, engine, userData, { fetchImpl: recordingFetch, totalVramBytes: null });
+      const spawnsCompressed = (engine as any).spawnConfig().speed?.compressCache === true;
+      expect((mm as any).cacheTypes().k).toBe(spawnsCompressed ? 'q8_0' : 'f16');
+      expect(spawnsCompressed).toBe(stored === true);
+    });
+  }
+});
+
 describe('ModelManager.resume', () => {
   it("starts a download of the manifest's repo and file set — with NO Hugging Face listing call", async () => {
     fs.writeFileSync(path.join(cacheDir, 'Half-UD-Q4_K_XL-00001-of-00002.gguf'), Buffer.alloc(10));
