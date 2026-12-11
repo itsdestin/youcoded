@@ -211,7 +211,7 @@ function ChooserBody({ page, mode, onChoose, onClose }: { page: PageSummary; mod
         return (
           <button key={e.name} type="button" role="option" aria-selected={isPicked} onClick={() => activate(e)} onDoubleClick={() => openNow(e)}
             className={`flex flex-col gap-1 p-1.5 rounded-lg text-left transition-colors ${isPicked ? 'bg-accent/15 ring-2 ring-accent' : 'hover:bg-inset'}`} data-file-entry={e.kind}>
-            <span className="aspect-[4/3] w-full rounded-md overflow-hidden bg-inset border border-edge-dim flex items-center justify-center text-fg-muted">
+            <span className="aspect-4/3 w-full rounded-md overflow-hidden bg-inset border border-edge-dim flex items-center justify-center text-fg-muted">
               {e.thumb ? <img src={e.thumb} alt="" className="w-full h-full object-cover" /> : e.kind === 'folder' ? <FolderIcon size={26} /> : <FileKindIcon kind={fileKind(e.name)} size={26} />}
             </span>
             <span className="text-xs text-fg leading-snug line-clamp-2 break-words">{e.name}</span>
@@ -234,7 +234,7 @@ function ChooserBody({ page, mode, onChoose, onClose }: { page: PageSummary; mod
       {failed ? <div className="p-1"><ErrorState variant="inline" message={failed} onRetry={() => setTrail([...trail])} /></div>
         : entries === null ? <div className="p-3"><LoadingState what="files" /></div>
         : shown.length === 0 ? <div className="px-2 py-3 text-xs text-fg-muted">{query ? 'Nothing here matches.' : mode.kind === 'save' ? 'Nothing here yet. Your file will be the first.' : 'No files here that this page can open.'}</div>
-        : <div className="scroll-mask max-h-[26rem] overflow-y-auto">{view === 'list' ? list : tiles}</div>}
+        : <div className="scroll-mask max-h-104 overflow-y-auto">{view === 'list' ? list : tiles}</div>}
       {entries !== null && others > 0 && (
         <div className="px-2 pb-0.5 text-xs text-fg-muted">{others === 1 ? '1 other file is' : `${others} other files are`} not shown: this page works with {types.join(', ')} files.</div>
       )}
