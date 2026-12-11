@@ -88,8 +88,13 @@ describe(`open and close ${CHATS} chats`, () => {
     expect(grew).toEqual({});
     // no event listener piled up on the manager, and no new timers or handles are left running
     expect(manager.eventNames().map((e) => [String(e), manager.listenerCount(e)])).toEqual(listenersBefore);
-    const res = activeResources();
-    for (const [k, n] of Object.entries(res)) expect(n, `leftover ${k}`).toBeLessThanOrEqual((resourcesBefore[k] ?? 0));
+    // WHY waitFor: a file write started by the last closes can still be in flight (FSReqPromise) — on Windows CI 77
+    // were, with nothing leaked. An in-flight request finishes; a leaked timer or handle never does, so waiting for
+    // the count to come back still fails a real leak (after the waitFor budget).
+    await vi.waitFor(() => {
+      const res = activeResources();
+      for (const [k, n] of Object.entries(res)) expect(n, `leftover ${k}`).toBeLessThanOrEqual((resourcesBefore[k] ?? 0));
+    });
     manager.destroyAll();
   });
 
