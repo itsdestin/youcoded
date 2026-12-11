@@ -511,7 +511,7 @@ describe('saving as a file keeps one identity for the page', () => {
       const pages2 = path.join(root2, 'Personal', 'Pages'); await fs.mkdir(pages2, { recursive: true });
       const ids2 = new Map<string, string>();
       const svc2 = new PageSharingService({
-        pages: { pageDir: async (id) => ids2.get(id) ?? null, listIds: async () => [...ids2.keys()], versions: new PageVersions({ root: () => path.join(root2, 'ud'), pageDir: async (id) => ids2.get(id) ?? null }) },
+        pages: { pageDir: async (id: string) => ids2.get(id) ?? null, listIds: async () => [...ids2.keys()], versions: new PageVersions({ root: () => path.join(root2, 'ud'), pageDir: async (id) => ids2.get(id) ?? null }) },
         userDataDir: () => path.join(root2, 'ud'), personalPagesDir: () => pages2, projectPagesDir: async () => null,
         github: () => null, fetchFn, appVersion: '1.3.0', sharer: () => ({ homeDir: '/home/x', osUser: 'x', githubLogin: 'x' }),
         dialogs: { showOpen: async () => null, showSave: async () => null },

@@ -37,7 +37,7 @@ export interface ShareState {
 /** WHY (two-install proof, 2026-12-11): a page saved as a file has a hidden id and numbered versions but is NOT shared
  *  (no link, no listing), so it cannot live in `share` (any `share` makes the page read as shared). This is only the
  *  page's identity memory: the version each content fingerprint was given. Nothing draws it. */
-export interface PackagedState { version: number; lastContentId: string; history: Record<string, number> }
+interface PackagedState { version: number; lastContentId: string; history: Record<string, number> }
 
 export interface ShareRecord {
   v: 1;
