@@ -97,7 +97,11 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
     // "This device only" after a pairing until the app was reopened. A roster change is rare, so one poke each is cheap; the windows just ask for the state again.
     const pokeAll = (): void => { pushToWindows(IPC.MESH_NOTICES_CHANGED); i.push?.(); };
     // WHY the copy's progress is pushed with its payload (unlike the pokes above): a progress line has nothing to "ask for" afterwards
-    svc.onFetchEvent((e) => { pushToWindows(IPC.MESH_FETCH_PROJECT_EVENT, e); i.push?.(IPC.MESH_FETCH_PROJECT_EVENT, e); });
+    svc.onFetchEvent((e) => {
+      // WHY the memory of "is this project here" is dropped when a copy ends: the project is here now, and "(Not Available)" must go from every list without a restart
+      if (e.type === 'done') void import('./project-here').then((m) => m.forgetProjectHere(), (cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'forget which projects are missing after a copy', cause, where: 'mesh.boot-hook' })));
+      pushToWindows(IPC.MESH_FETCH_PROJECT_EVENT, e); i.push?.(IPC.MESH_FETCH_PROJECT_EVENT, e);
+    });
     // WHY at most one poke a second: a move writes several control entries in a row, and each window re-asks the engine when poked.
     let lastChatsPoke = 0;
     tellChats = () => { const t = Date.now(); if (t - lastChatsPoke < 1000) return; lastChatsPoke = t; pokeAll(); };

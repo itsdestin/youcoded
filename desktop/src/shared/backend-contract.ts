@@ -622,6 +622,7 @@ export const IPC = {
   MESH_FETCH_PROJECT_FACTS: 'mesh:fetch-project-facts',
   MESH_FETCH_PROJECT: 'mesh:fetch-project',
   MESH_FETCH_PROJECT_CANCEL: 'mesh:fetch-project-cancel',
+  MESH_FETCH_PROJECT_ACTIVE: 'mesh:fetch-project-active',
   MESH_FETCH_PROJECT_EVENT: 'mesh:fetch-project-event',
   /** main -> window: there may be a new "added by" / "removed by" notice to ask for. No payload. */
   MESH_NOTICES_CHANGED: 'mesh:notices-changed',

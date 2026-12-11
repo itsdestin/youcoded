@@ -119,6 +119,7 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   const rows = useDevices(watch?.state);
   const [doing, setDoing] = useState<Doing>(null);
   const [offer, setOffer] = useState<OfferTarget | null>(null);
+  const [atConfirm, setAtConfirm] = useState(false);
   const [report, setReport] = useState(false);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
@@ -156,8 +157,9 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   const offerFailed = useCallback((failure: Extract<MeshContinueResult, { ok: false }>['failure']) => setDoing({ kind: 'failed', ack: { ok: false, failure } }), []);
   const closeOffer = useCallback(() => setOffer(null), []);
   // photo-only: the offer, opened by its name
-  useScreenOpen('chat/talk-offer', () => { if (version) setOffer({ version }); });
-  const wrap = (node: React.ReactNode) => <><div className="px-2 sm:px-3 pb-1.5" data-watch-strip="">{node}</div><TalkOnlyOfferFlow target={offer} onClose={closeOffer} onStarted={offerStarted} onFailed={offerFailed} /></>;
+  useScreenOpen('chat/talk-offer', () => { setAtConfirm(false); if (version) setOffer({ version }); });
+  useScreenOpen('chat/project-copy', () => { setAtConfirm(true); if (version) setOffer({ version }); });
+  const wrap = (node: React.ReactNode) => <><div className="px-2 sm:px-3 pb-1.5" data-watch-strip="">{node}</div><TalkOnlyOfferFlow target={offer} onClose={closeOffer} onStarted={offerStarted} onFailed={offerFailed} hostName={host} startAtConfirm={atConfirm} /></>;
   const button = <Button variant="primary" size="sm" className="shrink-0" disabled={doing?.kind === 'busy'} onClick={() => void continueHere()}>{T.continueHere}</Button>;
 
   if (doing?.kind === 'busy' && busyShown) return wrap(<StatusStrip tone="busy">{T.continuing}</StatusStrip>);
@@ -184,5 +186,5 @@ function WatchStripBody({ sessionId, watch }: { sessionId: string; watch: WatchS
   if (s === 'not-hosted' || s === 'gone') return wrap(<StatusStrip tone="idle" action={button}>{T.closed(host)}</StatusStrip>);
   if (s === 'connecting' && connectingShown) return wrap(<StatusStrip tone="busy">{T.connecting(host)}</StatusStrip>);
   // WHY the offer is kept even when the strip itself draws nothing: it is open only because the person asked, and it must not vanish with the strip (the state can settle to 'live' while it is up)
-  return offer ? <TalkOnlyOfferFlow target={offer} onClose={closeOffer} onStarted={offerStarted} onFailed={offerFailed} /> : null;
+  return offer ? <TalkOnlyOfferFlow target={offer} onClose={closeOffer} onStarted={offerStarted} onFailed={offerFailed} hostName={host} startAtConfirm={atConfirm} /> : null;
 }

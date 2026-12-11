@@ -185,6 +185,10 @@ export class ProjectFetcher {
     }
   }
   /** Stop a copy in progress. It is cleaned up completely before `failed(cancelled)` is told. */
+  /** The chat a copy is for (a running one, or one waiting its turn after a restart), or null when this job is not known. */
+  chatOf(job: string): string | null { return this.#jobs.get(job)?.chat ?? this.#queue.find((q) => q.job === job)?.chat ?? null; }
+  /** Copies waiting their turn after a restart (not running yet), so a window can show them as waiting. */
+  queued(): Array<{ job: string; chat: string; bytes: number }> { return this.#queue.map((q) => ({ job: q.job, chat: q.chat, bytes: q.bytes })); }
   cancel(job: string): boolean { const j = this.#jobs.get(job); if (!j) return false; j.ctl.abort(); return true; }
   /** This device is stopping: copies in progress stop but KEEP what arrived (they continue at the next launch). Only `cancel` (a person's Stop) removes a copy. */
   suspendAll(): void { this.#stopping = true; this.#queue.length = 0; for (const j of this.#jobs.values()) j.ctl.abort('suspend'); }

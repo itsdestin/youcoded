@@ -21,6 +21,8 @@ const Row = lazy(() => import('./DevicesFlow').then((m) => ({ default: m.MeshDev
 const Notices = lazy(() => import('./DeviceNotices'));
 const Chip = lazy(() => import('./WatchChat').then((m) => ({ default: m.DeviceChip })));
 const Strip = lazy(() => import('./WatchChat').then((m) => ({ default: m.WatchStrip })));
+const CopyStrip = lazy(() => import('./ProjectCopyStrip').then((m) => ({ default: m.ProjectCopyStrip })));
+const CopySwitcher = lazy(() => import('./ProjectCopySwitcher'));
 const Offer = lazy(() => import('./DevicesFlow').then((m) => ({ default: m.MeshStaleOffer })));
 
 /** How long after the page loaded a "the Mesh is off" answer may still be wrong, and how soon to ask again. WHY: the Mesh starts a little after the window does, so a window that asked in its first moments could be told "off"
@@ -76,4 +78,16 @@ export function MeshDeviceChipGate({ sessionId }: { sessionId: string | null }) 
 export function MeshWatchStripGate({ sessionId }: { sessionId: string | null }) {
   const on = useOn(true);
   return on ? <Suspense fallback={null}><Strip sessionId={sessionId} /></Suspense> : null;
+}
+
+/** The strip above the message box while this chat's project copies here. Draws nothing, and loads nothing, unless the Mesh is on. */
+export function MeshCopyStripGate({ sessionId }: { sessionId: string | null }) {
+  const on = useOn(true);
+  return on ? <Suspense fallback={null}><CopyStrip sessionId={sessionId} /></Suspense> : null;
+}
+
+/** Follows project copies for the whole window and switches a finished chat to full abilities. Draws nothing, and loads nothing, unless the Mesh is on. */
+export function MeshCopySwitchGate() {
+  const on = useOn(true);
+  return on ? <Suspense fallback={null}><CopySwitcher /></Suspense> : null;
 }

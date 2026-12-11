@@ -41,5 +41,7 @@ export async function markMissingProjects(rows: PastSession[], now: () => number
   return rows.map((r) => (r.projectPath && !r.missingProject && missing.has(r.projectPath) ? { ...r, missingProject: true } : r));
 }
 
+/** Forget every answer. WHY: a project copy that just finished makes "not on this device" untrue at once; the 30-second memory would keep "(Not Available)" showing after the files arrived. */
+export function forgetProjectHere(): void { cache.clear(); }
 /** Tests only. */
 export function resetProjectHereCacheForTests(): void { cache.clear(); }

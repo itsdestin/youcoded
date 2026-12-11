@@ -2935,11 +2935,15 @@ function AppInner() {
     const onResumeHere = (e: Event) => {
       const d = (e as CustomEvent).detail as {
         claudeSessionId?: string; projectSlug?: string; projectPath?: string; provider?: string; model?: string;
-        replaceSessionId?: string; onResult?: (started: boolean) => void;
+        replaceSessionId?: string; switchFrom?: string; onResult?: (started: boolean) => void;
       };
       if (!d?.claudeSessionId || !d.projectSlug || !d.projectPath) { d?.onResult?.(false); return; }
-      void handleResumeSession(d.claudeSessionId, d.projectSlug, d.projectPath, d.model, undefined, undefined, d.provider).then((started) => {
+      // WHY `switchFrom` (project copy finished, mesh/project-copy-switch.ts): the chat's talk-only tab is a local writer of this conversation, so it is closed FIRST (a second open would just return it), and what was typed in its box
+      // is put in the new tab's box once that is on screen. The box is read before the close; nothing typed is lost on the way.
+      const carried = d.switchFrom ? inputBarRef.current?.readDraftPayload(d.switchFrom) : undefined;
+      void (d.switchFrom ? window.claude.session.destroy(d.switchFrom) : Promise.resolve()).then(() => handleResumeSession(d.claudeSessionId!, d.projectSlug!, d.projectPath!, d.model, undefined, undefined, d.provider)).then((started) => {
         if (started && d.replaceSessionId) void window.claude.session.destroy(d.replaceSessionId);
+        if (started && carried && (carried.text.trim() !== '' || carried.attachments.length > 0)) setTimeout(() => inputBarRef.current?.fillDraft(carried.text, carried.attachments), 0);
         d.onResult?.(started);
       }, () => d.onResult?.(false));
     };

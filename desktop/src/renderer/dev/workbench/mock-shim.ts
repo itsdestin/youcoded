@@ -1,4 +1,4 @@
-import { createMeshMock } from './mesh-mock';
+import { createMeshMock, withCopyChat } from './mesh-mock';
 import type { NativePermissionMode } from '../../../shared/permission-types';
 import { nativeStartupBlocked, type NativeStartupState } from '../../../shared/native-startup';
 import type { SessionLive } from '../../../shared/session-live-types';
@@ -1123,7 +1123,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   };
   const session: Ns<'session'> & UntypedSessionWrites = {
     handoff: handoff as any,
-    list: async () => store.getState().sessions,
+    list: async () => withCopyChat(store.getState().sessions),
     // The fill (one-core R5-2). The workbench window already holds the conversations it seeded (seed-chat.ts), so a session with no
     // history of its own is answered "you have everything" (a page-less answer starts nothing over); a RESUMED session's saved history
     // (the briefing, a handoff row) comes back as a page, exactly as the old first-page request answered it.

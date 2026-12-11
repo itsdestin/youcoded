@@ -17,7 +17,7 @@ import type { MeshService } from './service';
 import { chatFacts } from './chat-facts';
 import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
 import { meshHost, meshWatcher } from './watch/app-bridge';
-import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRow, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshFetchFactsResult, MeshFetchStartResult } from '../../shared/mesh-devices-types';
+import type { MeshChatFact, MeshContinueRequest, MeshContinueResult, MeshOpenChatResult, MeshAck, MeshDeviceRow, MeshFailure, MeshHosting, MeshHoldings, MeshJoining, MeshNotice, MeshRemovePreview, MeshRemoveResult, MeshStaleOffer, MeshState, MeshMoveRequest, MeshMoveFactsResult, MeshMoveResult, MeshFetchFactsResult, MeshFetchStartResult, MeshFetchEvent } from '../../shared/mesh-devices-types';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** A device not heard for this long gets the one-time offer (design 2.4). */
@@ -338,10 +338,14 @@ export class MeshDevicesUi {
   /** The confirmation's facts for the chat's project, or a named failure. Reads and asks the other devices; changes nothing here. */
   /** The folder on THIS device for a project folder a chat records (a project copied here lives at this device's own place; otherwise the same path). */
   localFolder(recorded: string): Promise<string> { return this.#svc.localProjectFolder(recorded); }
-  async fetchProjectFacts(chatId: string): Promise<MeshFetchFactsResult> {
+  async fetchProjectFacts(chatId: string, version?: string): Promise<MeshFetchFactsResult> {
     if (!this.#svc.inSet()) return { ok: false, failure: { reason: 'off' } };
-    return this.#svc.fetchProjectFacts(chatId);
+    // WHY a version is accepted: a window watching a chat names the VERSION it shows, not the chat (same as "Continue here"); only a well-formed version is looked up
+    const chat = !chatId && version && /^[0-9a-f]{2,128}$/.test(version) ? this.#svc.chatOfVersion(version) : chatId;
+    return this.#svc.fetchProjectFacts(chat ?? '');
   }
+  /** The copies that are running or waiting, each as its latest event (a window opened later shows them). */
+  async fetchProjectActive(): Promise<{ jobs: MeshFetchEvent[] }> { return { jobs: this.#svc.fetchActive() }; }
   /** Turn on sync for the chat's project on this device and fetch it first. Answers a job id at once; the rest arrives as events (boot-hook.ts pushes them to the windows). */
   async fetchProject(chatId: string): Promise<MeshFetchStartResult> {
     if (!this.#svc.inSet()) return { ok: false, failure: { reason: 'off' } };

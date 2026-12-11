@@ -207,11 +207,11 @@ export type MeshMoveResult = { ok: true; chatId: string } | { ok: false; failure
  * `fetchProjectFacts` is the confirmation's facts (what is missing, what stays behind and why, the room needed against the room free, where it would go); `fetchProject` turns on sync for the project
  * here and fetches it first, answering a job id at once; progress, done and failed arrive as `MeshFetchEvent`s. Every failure is a NAMED reason; the ones with numbers carry them.
  */
-type MeshFetchReason =
+export type MeshFetchReason =
   | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'held-files' | 'inside-another-project' | 'holder-no-space' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
   | 'cut' | 'verify-failed' | 'refused-unsafe' | 'cancelled' | 'unsafe-files' | 'secret-in-history' | 'no-project' | 'not-shared' | 'error';
-interface MeshFetchFailure { reason: MeshFetchReason; paths?: string[]; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
-interface MeshFetchFacts {
+export interface MeshFetchFailure { reason: MeshFetchReason; paths?: string[]; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
+export interface MeshFetchFacts {
   /** the device that has the project (hex id) and its name */
   holder: string; holderName: string | null;
   /** the project's stable id, its name and where it would go on this device (the same place relative to the home folder as on the other device) */
@@ -223,10 +223,11 @@ interface MeshFetchFacts {
 }
 export type MeshFetchFactsResult = { ok: true; facts: MeshFetchFacts } | { ok: false; failure: MeshFetchFailure };
 export type MeshFetchStartResult = { ok: true; job: string } | { ok: false; failure: MeshFetchFailure };
-type MeshFetchEvent =
-  | { type: 'progress'; job: string; phase: 'preparing' | 'downloading' | 'checking' | 'placing'; bytesDone: number; bytesTotal: number }
-  | { type: 'done'; job: string; folder: string; syncing: boolean; held: string[] }
-  | { type: 'failed'; job: string; failure: MeshFetchFailure };
+/** WHY `chat` on every event and `waiting` with the other device's name (project-copy screens): a window that was closed and reopened, or an app that restarted and carried the copy on by itself, can only show the strip for the right chat if the event names it. */
+export type MeshFetchEvent =
+  | { type: 'progress'; job: string; chat: string | null; phase: 'preparing' | 'downloading' | 'checking' | 'placing' | 'waiting'; bytesDone: number; bytesTotal: number; holderName?: string | null }
+  | { type: 'done'; job: string; chat: string | null; folder: string; syncing: boolean; held: string[] }
+  | { type: 'failed'; job: string; chat: string | null; failure: MeshFetchFailure };
 
 export interface MeshRemovePreview {
   device: MeshDeviceRow;
@@ -257,7 +258,8 @@ export interface MeshChannelTypes {
   'mesh:move-chat': { request: MeshMoveRequest; response: MeshMoveResult };
   'mesh:upload-attachment': { request: MeshUploadRequest; response: MeshUploadResult };
   'mesh:watch-call': { request: { sessionId: string; name: string; payload?: unknown }; response: MeshWatchCallResult };
-  'mesh:fetch-project-facts': { request: { chatId: string }; response: MeshFetchFactsResult };
+  'mesh:fetch-project-facts': { request: { chatId?: string; version?: string }; response: MeshFetchFactsResult };
+  'mesh:fetch-project-active': { request: Record<string, never>; response: { jobs: MeshFetchEvent[] } };
   'mesh:fetch-project': { request: { chatId: string }; response: MeshFetchStartResult };
   'mesh:fetch-project-cancel': { request: { job: string }; response: { ok: boolean } };
 }
@@ -295,7 +297,9 @@ export interface MeshBridge {
   /** Destin, watching deck W-13: full parity. Ask the device running a watched chat for something only it knows (its plan menu, the models it can use). Optional like the upload. */
   watchCall?(sessionId: string, name: string, payload?: unknown): Promise<MeshWatchCallResult>;
   /** Copy this chat's project to this device (see MeshFetchReason). Optional like the upload: a host without the Mesh has none. */
-  fetchProjectFacts?(req: { chatId: string }): Promise<MeshFetchFactsResult>;
+  fetchProjectFacts?(req: { chatId?: string; version?: string }): Promise<MeshFetchFactsResult>;
+  /** The copies that are running or waiting, each as its latest event (so a window opened later shows them). */
+  fetchProjectActive?(): Promise<{ jobs: MeshFetchEvent[] }>;
   fetchProject?(req: { chatId: string }): Promise<MeshFetchStartResult>;
   cancelFetchProject?(req: { job: string }): Promise<{ ok: boolean }>;
   /** Progress, done and failed of the copies this window started. Returns its unsubscribe. */

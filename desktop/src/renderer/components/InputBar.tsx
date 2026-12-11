@@ -12,7 +12,7 @@ import { getWatchState, isWatchedChat, watchedNoticeText } from '../state/watch-
 import TerminalToolbar, { consumeCtrlLetter } from './TerminalToolbar';
 import { Button } from './ui';
 import { AttachmentChip } from './AttachmentChip';
-import { MeshWatchStripGate } from './mesh/mesh-gate';
+import { MeshCopyStripGate, MeshWatchStripGate } from './mesh/mesh-gate';
 // Round 2 (Destin): reference tokens ride INSIDE the draft as invisible
 // markers, with a real pill drawn over each by the mirror layer below — see
 // compose-ref.ts's own header comment for the full WHY. Ported from the
@@ -1213,6 +1213,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       {connection && view !== 'terminal' && <ConnectionStrip sessionId={sessionId} {...connection} />}
       {/* Destin, watching deck W-6..W-9 / chats-3 O-2: the thin strip for a chat another device runs (offline, not sent, update needed). Nothing unless the Mesh is on and the chat is watched. */}
       {view !== 'terminal' && <MeshWatchStripGate sessionId={sessionId} />}
+      {view !== 'terminal' && <MeshCopyStripGate sessionId={sessionId} />}
       {/* A model chosen at setup that is still downloading (first-run local
           models, Q-4/Q-7): the same thin band, above the box. */}
       <NativeStartupNotice sessionId={sessionId} enabled={provider === 'native'} />

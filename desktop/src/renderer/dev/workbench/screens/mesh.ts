@@ -70,6 +70,17 @@ export const MESH: readonly ScreenEntry[] = [
   ...menuScenes(`${MOVE}#here`, { watch: 'live', more: { move: 'both' }, mark: MOVE, steps: [] }),
   // the offer for a chat whose project is not on this device (owner deck mesh-sync-talk-only-offer): opened by its name from the watch strip, on the computer and on the phone
   ...menuScenes('chat/talk-offer#main', { watch: 'live', more: { project: 'missing' }, mark: 'chat/talk-offer', steps: [] }),
+  // project copy (owner decks mesh-sync-project-copy and -2): the offer with its second button, the one-card confirmation, the strip above the message box in every state. `copy=` scripts the engine (dev/workbench/mesh-mock.ts).
+  ...menuScenes('chat/talk-offer#off', { watch: 'live', more: { project: 'missing', copy: 'off' }, mark: 'chat/talk-offer', steps: [] }),
+  ...menuScenes('chat/project-copy#confirm', { watch: 'live', more: { project: 'missing' }, mark: 'chat/project-copy', steps: [] }),
+  ...menuScenes('chat/project-copy#confirm-nospace', { watch: 'live', more: { project: 'missing', copy: 'nospace' }, mark: 'chat/project-copy', steps: [] }),
+  ...['copying', 'waiting', 'done', 'done-late', 'stopped', 'nospace-failed', 'held', 'failed'].flatMap((x) => {
+    const tags = ['chat', 'view', 'mesh'];
+    return [
+      { name: `chat#copy-${x}`, tags, session: x === 'done-late' ? 'wb-2' : 'wb-1', params: { mesh: 'watch', watch: 'local', copy: x }, waitMs: 1000 },
+      { name: `chat#copy-${x}-phone`, tags: [...tags, 'narrow'], session: x === 'done-late' ? 'wb-2' : 'wb-1', viewport: PHONE, params: { mesh: 'watch-phone', watch: 'local', copy: x }, waitMs: 1000 },
+    ] as ScreenEntry[];
+  }),
   ...['local', 'live', 'offline', 'notsent', 'update', 'closed', 'busy', 'failed'].flatMap((x) => watchChat(x)),
   ...watchChat('connecting', 2200),
   { name: 'settings/devices', tags: ['settings', 'dialog', 'mesh'], ...params('list'), sameAs: { name: 'settings/devices#list', why: 'the plain name is the list; #list is the same screen kept beside the other states' } },

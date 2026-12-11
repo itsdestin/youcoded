@@ -6,7 +6,7 @@
 import { meshChatsContinue, meshChatsFacts, meshChatsVariant } from './mesh-chats';
 import { applyWatchState } from '../../state/watch-state';
 import { noteNotSent } from '../../state/watch-not-sent';
-import type { MeshAck, MeshBridge, MeshMoveFacts, MeshContinueResult, MeshDeviceRow, MeshHosting, MeshJoining, MeshNotice, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
+import type { MeshFetchEvent, MeshFetchFacts, MeshFetchFailure, MeshAck, MeshBridge, MeshMoveFacts, MeshContinueResult, MeshDeviceRow, MeshHosting, MeshJoining, MeshNotice, MeshRemovePreview, MeshState } from '../../../shared/mesh-devices-types';
 
 const NOW = Date.now();
 const H = 3_600_000;
@@ -73,6 +73,35 @@ const ok: MeshAck = { ok: true };
 /** Who added whom, by device id (the engine reads it from the signed roster by id, so two devices with one name still behave). */
 const ADDER: Record<string, string> = { phone: 'desktop', home: 'desktop', laptop: 'phone', tablet: 'phone' };
 
+// Project copy (owner decks mesh-sync-project-copy and -2): `?copy=` scripts the engine's side. Offer: `ok` (default), `off` (the other device is off), `nospace` (the facts say it does not fit).
+// Strip, shown at once as the engine's latest state of the chat `claude-code:wb-copy` (the practice chat wb-1 is given that chat id): `copying`, `waiting`, `done`, `done-late`, `stopped`, `nospace-failed`, `held`, `failed`.
+// `run` = started by the confirmation, then plays progress, a wait, and done. Nothing here is ever loaded by the real app.
+export const COPY_CHAT = 'claude-code:wb-copy';
+export const copyParam = (): string | null => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('copy'));
+const COPY_FACTS: MeshFetchFacts = { holder: 'desktop', holderName: 'Desktop', project: 'p1', name: 'Budget planner', destination: '/home/workbench/Budget planner', files: 412, bytes: 1_181_116_006, historyBytes: 0,
+  stays: [{ path: '.env', why: 'never-sync' }, { path: 'node_modules', why: 'generated' }, { path: 'raw-video.mov', why: 'over-cap' }], staysTotal: 3, staysCut: false, needBytes: 2_576_980_378, freeBytes: 48_000_000_000, enough: true };
+const GB = 1024 ** 3;
+function copyEvent(state: string): MeshFetchEvent | null {
+  const progress = (phase: 'downloading' | 'waiting', done: number): MeshFetchEvent => ({ type: 'progress', job: 'wb-job', chat: COPY_CHAT, phase, bytesDone: done, bytesTotal: 2.4 * GB, holderName: 'Desktop' });
+  if (state === 'copying') return progress('downloading', 1.1 * GB);
+  if (state === 'waiting') return progress('waiting', 1.1 * GB);
+  if (state === 'done' || state === 'done-late') return { type: 'done', job: 'wb-job', chat: COPY_CHAT, folder: '/home/workbench/Budget planner', syncing: true, held: [] };
+  if (state === 'held') return { type: 'failed', job: 'wb-job', chat: COPY_CHAT, failure: { reason: 'held-files', paths: ['.claude/settings.json'] } as MeshFetchFailure };
+  if (state === 'stopped') return { type: 'failed', job: 'wb-job', chat: COPY_CHAT, failure: { reason: 'cancelled' } };
+  if (state === 'nospace-failed') return { type: 'failed', job: 'wb-job', chat: COPY_CHAT, failure: { reason: 'not-enough-space', needBytes: 3 * GB, freeBytes: GB } as MeshFetchFailure };
+  if (state === 'failed') return { type: 'failed', job: 'wb-job', chat: COPY_CHAT, failure: { reason: 'verify-failed' } as MeshFetchFailure };
+  return null;
+}
+const copyListeners = new Set<(e: MeshFetchEvent) => void>();
+/** The practice chat's tab list entry for the copy screens: wb-1 shows the chat `wb-copy`, running without its project. */
+export function withCopyChat<T extends { id: string }>(list: T[]): T[] {
+  const c = copyParam();
+  if (!c) return list;
+  // WHY wb-2 for `done-late`: that practice chat has a reply still being written, so the switch really waits; for `done` the tab is not marked as running without its project, so nothing switches and the plain finished line stays
+  const id = c === 'done-late' ? 'wb-2' : 'wb-1';
+  return list.map((x) => (x.id === id ? { ...x, provider: 'claude', resumeSessionId: 'wb-copy', ...(c === 'done' ? {} : { projectNotHere: '/home/workbench/Budget planner' }) } : x));
+}
+
 /** `?mesh=flow` plays the engine's side for the saved click paths; `flow-partial` fails the second removal; `flow-pending` answers "saved, not yet confirmed"; a removal is accepted only for what its preview listed (as the engine does). */
 export function createMeshMock(variant: string | null): MeshBridge {
   // WHY (Destin: the phone pictures read "This computer"): the app says "This phone" only when it runs as the Android app, so the phone samples run as it (`?phone=1`, and every `watch-phone`).
@@ -128,6 +157,24 @@ export function createMeshMock(variant: string | null): MeshBridge {
     },
     staleAnswer: async () => ok,
     // `?watch=busy` never answers (the standard busy strip stays up); `?watch=failed` answers with a named reason (the standard error box).
+    fetchProjectFacts: async () => {
+      const c = copyParam();
+      if (c === 'off') return { ok: false, failure: { reason: 'holder-offline' } };
+      if (c === 'nospace') return { ok: true, facts: { ...COPY_FACTS, needBytes: 3 * GB, freeBytes: GB, enough: false } };
+      return { ok: true, facts: COPY_FACTS };
+    },
+    fetchProject: async () => {
+      const emit = (e: MeshFetchEvent): void => { for (const l of copyListeners) l(e); };
+      if (copyParam() === 'run') {
+        // scripted: 0.4 GB, 1.1 GB, then the other device goes off (waiting), then back, then done
+        const steps: Array<[number, MeshFetchEvent | null]> = [[400, copyEvent('copying')], [3000, copyEvent('waiting')], [6000, copyEvent('done')]];
+        for (const [ms, e] of steps) if (e) setTimeout(() => emit(e), ms);
+      }
+      return { ok: true, job: 'wb-job' };
+    },
+    cancelFetchProject: async () => { for (const l of copyListeners) l(copyEvent('stopped')!); return { ok: true }; },
+    onFetchProjectEvent: (cb) => { copyListeners.add(cb); return () => { copyListeners.delete(cb); }; },
+    fetchProjectActive: async () => { const e = copyEvent(copyParam() ?? ''); return { jobs: e ? [e] : [] }; },
     continueHere: async (req) => {
       if (watchParam === 'busy') return new Promise<MeshContinueResult>(() => undefined);
       // `?project=missing`: the chat's project is not on this device, so a plain "Continue here" is refused as project-missing (the popup shows), and the popup's own button (talkOnly) starts the chat here

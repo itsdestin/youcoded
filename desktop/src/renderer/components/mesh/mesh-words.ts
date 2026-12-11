@@ -134,6 +134,9 @@ export const W = {
 
   loading: 'devices',
   tryAgain: 'Try again',
+  // DRAFT: when the engine did not name the device that has the project
+  anotherDevice: 'another device',
+  dismiss: 'Dismiss',
   back: 'Back',
   done: 'Done',
   joinedNote: 'This device joined your devices.',
@@ -178,6 +181,58 @@ export const talkOfferWords = {
   main: 'Continue on this device',
   cancel: 'Cancel',
 } as const;
+
+/**
+ * Copying the chat's project to this device (owner decks mesh-sync-project-copy and -2, 2026-12-10/11). Every sentence is the one on the approved slide, with his edits: the "you can keep chatting" line is gone, the finished
+ * line is his own sentence. Marked DRAFT: sentences the slides did not have (the greyed hint when it is not the device being off, the "held files" sentence, the "could not be copied" ones). The owner does the wording pass.
+ */
+export const copyWords = {
+  second: 'Sync this project here first',
+  // P-3, approved: the reason lives only in the hover hint of the greyed button
+  offHint: (deviceName: string) => `${deviceName} is off. Turn it on to copy the project.`,
+  // DRAFT: the same hint when the app cannot say which device (no name is known)
+  offHintUnnamed: 'The other device is off. Turn it on to copy the project.',
+  // DRAFT: the hint for a reason the engine names that is not "off" (it stays general: only the engine's own named reasons have their own sentence below)
+  unavailableHint: 'This project cannot be copied right now.',
+  confirmTitle: 'Sync this project here?',
+  missing: (deviceName: string) => `This chat's project is on ${deviceName}, not on this device.`,
+  why: 'To read and change its files here, the project has to be copied over.',
+  after: 'After the copy, the project stays in sync between your devices.',
+  stays: 'Secret files, files over 50 MB and files the project can rebuild stay on the other device.',
+  go: 'Turn on sync and copy',
+  cancel: 'Cancel',
+  // the size block: the engine's own numbers
+  needed: (size: string) => `About ${size} needed`,
+  free: (size: string) => `${size} free on this device`,
+  // the strip above the message box (V-1, Q-2 "two", Q-3 "two")
+  copying: 'Copying the project',
+  waiting: (deviceName: string) => `Waiting for ${deviceName}`,
+  waitingDetail: (deviceName: string) => `${deviceName} is off. This carries on by itself when it is back on.`,
+  stop: 'Stop',
+  // S-4, the owner's own sentence, all on one line, no loading bar
+  done: (projectName: string) => `${projectName} sync is complete. The assistant may now access this project's files`,
+  // S-4 "reply still running", approved slide
+  doneLate: 'The assistant is still replying. Its files switch on when the reply ends.',
+  // S-5
+  stopped: (deviceName: string) => `Copy stopped. Nothing was kept. The project is still on ${deviceName}.`,
+  noSpace: 'There is not enough space on this device for the project. Nothing was copied.',
+  // DRAFT sentences for engine reasons the slides did not draw; each is true of exactly the reason it is shown for
+  heldFiles: "This project has files that change how your assistant or editor works. They need your approval before they are copied, and that step is not available yet. Nothing was copied.",
+  heldAfter: 'Some files that change how your assistant or editor works were not copied.',
+  holderOff: (deviceName: string) => `${deviceName} turned off before the copy could start. Nothing was copied.`,
+  alreadyThere: 'A project with this name is already on this device. Nothing was copied and nothing was changed.',
+  switchFailed: "The project is here, but the chat could not switch to using its files. It keeps working as before.",
+  tryAgain: 'Try again',
+  // DRAFT: when the engine did not name the device that has the project
+  anotherDevice: 'another device',
+  dismiss: 'Dismiss',
+} as const;
+
+/** The size as the app writes sizes elsewhere (GB with one decimal from 1 GB up, MB below). */
+export function copySize(bytes: number): string {
+  const gb = bytes / (1024 * 1024 * 1024);
+  return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`;
+}
 
 /**
  * The confirmation popup for moving a chat to another device (watching deck 2, T-4/T-5: "a confirmation popup that explains consequences of moving, if any").

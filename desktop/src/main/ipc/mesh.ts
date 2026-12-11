@@ -38,7 +38,9 @@ export const meshChannels: MainChannelDef[] = [
   defineChannel({ name: IPC.MESH_NOTICES, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.notices(), []) }),
   defineChannel({ name: IPC.MESH_CONTINUE_HERE, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.continueHere({ chatId: typeof req?.chatId === 'string' ? req.chatId : undefined, version: typeof req?.version === 'string' ? req.version : undefined, ...(req?.talkOnly === true ? { talkOnly: true } : {}) }), OFF) }),
   // "Copy this chat's project to this device": window-only like the rest (a visiting browser or phone is refused). The progress / done / failed event (IPC.MESH_FETCH_PROJECT_EVENT) has no entry here, like every main -> window event.
-  defineChannel({ name: IPC.MESH_FETCH_PROJECT_FACTS, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.fetchProjectFacts(typeof req?.chatId === 'string' ? req.chatId : ''), OFF) }),
+  defineChannel({ name: IPC.MESH_FETCH_PROJECT_FACTS, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => (typeof req?.version === 'string' ? ui.fetchProjectFacts(typeof req?.chatId === 'string' ? req.chatId : '', req.version) : ui.fetchProjectFacts(typeof req?.chatId === 'string' ? req.chatId : '')), OFF) }),
+  // WHY a list: a window opened (or reloaded) after a copy began, or an app restarted with a copy carrying on by itself, asks for the copies in flight once and then follows the events.
+  defineChannel({ name: IPC.MESH_FETCH_PROJECT_ACTIVE, kind: 'handle', remoteAllowed: false, handler: () => live((ui) => ui.fetchProjectActive(), { jobs: [] }) }),
   defineChannel({ name: IPC.MESH_FETCH_PROJECT, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.fetchProject(typeof req?.chatId === 'string' ? req.chatId : ''), OFF) }),
   defineChannel({ name: IPC.MESH_FETCH_PROJECT_CANCEL, kind: 'handle', remoteAllowed: false, handler: (req) => live((ui) => ui.cancelFetchProject(typeof req?.job === 'string' ? req.job : ''), { ok: false }) }),
   // "Run it there" (watching deck 2, T-3..T-5). remoteAllowed:false like the rest: the tap is on this device.

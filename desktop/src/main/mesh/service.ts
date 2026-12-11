@@ -393,7 +393,9 @@ export class MeshService {
   #fetchHolder: FetchHolder | null = null;
   #fetcher: ProjectFetcher | null = null;
   #fetchClient: FetchClient | null = null;
-  #fetchListeners = new Set<(e: FetchEvent) => void>();
+  #fetchListeners = new Set<(e: FetchEvent & { chat: string | null }) => void>();
+  /** The latest event of every copy still going (progress or waiting), so a window opened later can show the strip. Removed when the copy ends. */
+  #fetchLast = new Map<string, FetchEvent & { chat: string | null }>();
   /** Folders of this device that are shared, with their project: what the answering side serves from. */
   readonly #sharedProjects = new Map<string, HeldProject>();
   /** "Run it there" (move-chat.ts): asks another device to take a chat over, and serves the same request from them. Null while watching is not running. */
@@ -1361,7 +1363,13 @@ export class MeshService {
     // WHY no fetcher without a home folder: a copy cannot be placed "the same place relative to home" without one; every call then answers `off`
     if (home) this.#fetcher = new ProjectFetcher({
       client: this.#fetchClient, ids, home, selfHex, folderIsHere: (x) => (this.o.projectIsHere ? this.o.projectIsHere(x) : projectFolderIsHere(x)), journal: path.join(this.dir, 'files', 'fetch-jobs.json'),
-      emit: (e) => { for (const cb of this.#fetchListeners) cb(e); },
+      // WHY the chat is added here: the engine's events name only the job, but the strip belongs to a chat (also after a restart, when the window never started the job)
+      emit: (e) => {
+        const chat = this.#fetcher?.chatOf(e.job) ?? this.#fetchLast.get(e.job)?.chat ?? null;
+        const full = { ...e, chat };
+        if (e.type === 'progress') this.#fetchLast.set(e.job, full); else this.#fetchLast.delete(e.job);
+        for (const cb of this.#fetchListeners) cb(full);
+      },
       log: this.o.log,
       port: {
         chatFolder: async (chat) => { const row = (await this.chats()).find((r) => r.chatId === chat); return !row || row.deleted ? 'no-such-chat' : (row.project || null); },
@@ -1436,7 +1444,13 @@ export class MeshService {
     return f.start(chat);
   }
   cancelFetch(job: string): boolean { return this.#fetcher?.cancel(job) ?? false; }
-  onFetchEvent(cb: (e: FetchEvent) => void): () => void { this.#fetchListeners.add(cb); return () => { this.#fetchListeners.delete(cb); }; }
+  /** The copies going or waiting, each as its latest event; a copy waiting its turn after a restart is shown as waiting with its size. */
+  fetchActive(): Array<FetchEvent & { chat: string | null }> {
+    const out = [...this.#fetchLast.values()];
+    for (const q of this.#fetcher?.queued() ?? []) if (!this.#fetchLast.has(q.job)) out.push({ type: 'progress', job: q.job, chat: q.chat, phase: 'waiting', bytesDone: 0, bytesTotal: q.bytes, holderName: null });
+    return out;
+  }
+  onFetchEvent(cb: (e: FetchEvent & { chat: string | null }) => void): () => void { this.#fetchListeners.add(cb); return () => { this.#fetchListeners.delete(cb); }; }
   /** Watch a chat that runs on another device: the proxy fills itself from the host and then streams. Stops at this proxy (no screen yet). Throws when watching is not running. */
   watchChat(hostDeviceHex: string, version: string): SessionProxy {
     if (!this.#watching) throw new Error('watching is not running (needs test mode, the replicator flag and a set)');

@@ -387,6 +387,7 @@ const IPC = {
   MESH_FETCH_PROJECT_FACTS: 'mesh:fetch-project-facts',
   MESH_FETCH_PROJECT: 'mesh:fetch-project',
   MESH_FETCH_PROJECT_CANCEL: 'mesh:fetch-project-cancel',
+  MESH_FETCH_PROJECT_ACTIVE: 'mesh:fetch-project-active',
   MESH_FETCH_PROJECT_EVENT: 'mesh:fetch-project-event',
   MESH_NOTICES_CHANGED: 'mesh:notices-changed',
   SEARCH_LIST: 'search:list',
@@ -2321,7 +2322,8 @@ contextBridge.exposeInMainWorld('claude', {
     moveChat: (req: { chatId?: string; version?: string; sessionId?: string; to: string }) => ipcRenderer.invoke(IPC.MESH_MOVE_CHAT, req),
     uploadAttachment: (request: unknown) => ipcRenderer.invoke(IPC.MESH_UPLOAD_ATTACHMENT, request),
     watchCall: (sessionId: string, name: string, payload?: unknown) => ipcRenderer.invoke(IPC.MESH_WATCH_CALL, { sessionId, name, payload }),
-    fetchProjectFacts: (req: { chatId: string }) => ipcRenderer.invoke(IPC.MESH_FETCH_PROJECT_FACTS, req),
+    fetchProjectFacts: (req: { chatId?: string; version?: string }) => ipcRenderer.invoke(IPC.MESH_FETCH_PROJECT_FACTS, req),
+    fetchProjectActive: () => ipcRenderer.invoke(IPC.MESH_FETCH_PROJECT_ACTIVE, {}),
     fetchProject: (req: { chatId: string }) => ipcRenderer.invoke(IPC.MESH_FETCH_PROJECT, req),
     cancelFetchProject: (req: { job: string }) => ipcRenderer.invoke(IPC.MESH_FETCH_PROJECT_CANCEL, req),
     onFetchProjectEvent: (cb: (e: unknown) => void) => {

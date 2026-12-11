@@ -1,17 +1,19 @@
-// TalkOnlyOffer.tsx — the popup that replaces the dead end when a chat's project is not on this device (owner deck mesh-sync-talk-only-offer, 2026-12-10, "one main button").
+// TalkOnlyOffer.tsx — the popup that replaces the dead end when a chat's project is not on this device (owner decks mesh-sync-talk-only-offer 2026-12-10, and mesh-sync-project-copy).
 //
-// It opens when "Continue here", "Move to this device" or a Resume meets the engine's `project-missing` answer. The main button, "Continue on this device", asks the engine to continue the chat here
-// WITHOUT the project (it calls continueHere with talkOnly). Cancel leaves the chat exactly where it was.
+// It opens when "Continue here", "Move to this device" or a Resume meets the engine's `project-missing` answer. Two buttons:
+//   * "Continue on this device" (main): continue the chat here WITHOUT the project (continueHere with talkOnly). Cancel leaves the chat exactly where it was.
+//   * "Sync this project here first" (second, quieter): turns on sync for the project and copies it here. When copying is impossible the button is GREYED and the reason is only a hover hint (the app's Tooltip,
+//     which is press-and-hold on a phone), never text in the popup (owner, P-3). Pressing it shows ONE confirmation card (Q-4 "one card"); "Turn on sync and copy" then closes the popup, opens the chat at once exactly
+//     as "Continue on this device" does, and the copy runs in the background with its strip above the message box (ProjectCopyStrip).
 //
-// WHY a `secondary` slot that nothing fills yet: the owner wants a "fetch the project first" button later (not built); when it is unavailable because the other device is off, the reason belongs in a hover
-// tooltip on the greyed button (the app's own Tooltip, which already handles touch), never as extra text here. The slot keeps the layout ready: main button, secondary, Cancel.
-//
-// Two parts: `TalkOnlyOffer` only draws (memoWhileClosed: it is mounted by screens that are mostly closed); `TalkOnlyOfferFlow` owns the call and tells its caller how it ended.
+// Parts: `TalkOnlyOffer` / `CopyConfirmCard` only draw (the screens photograph them with made-up facts); `TalkOnlyOfferFlow` owns the calls and tells its caller how it ended.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { Button, Dialog, OneJobCard, OneJobText } from '../ui';
+import { Button, CARD_LEVEL_2, Dialog, ErrorState, OneJobCard, OneJobText, ProgressBar, Tooltip } from '../ui';
 import { memoWhileClosed } from '../memo-while-closed';
-import type { MeshContinueResult, MeshFailure } from '../../../shared/mesh-devices-types';
-import { talkOfferWords as W } from './mesh-words';
+import type { MeshContinueResult, MeshFailure, MeshFetchFacts, MeshFetchFailure } from '../../../shared/mesh-devices-types';
+import { copyWords as CW, copySize, talkOfferWords as W } from './mesh-words';
+import { copyFailure } from './project-copy-failure';
+import { copyFacts, startCopy } from './project-copy-actions';
 
 export const TalkOnlyOffer = memoWhileClosed(function TalkOnlyOffer({ open, busy, onContinue, onCancel, secondary }: {
   open: boolean; busy: boolean; onContinue: () => void; onCancel: () => void; secondary?: ReactNode;
@@ -29,30 +31,127 @@ export const TalkOnlyOffer = memoWhileClosed(function TalkOnlyOffer({ open, busy
   );
 });
 
+/** The second button. Enabled, or greyed with the reason as a hover hint (the whole reason lives in the hint, owner P-3). */
+export function CopyOfferButton({ onPress, hint, disabled }: { onPress: () => void; hint?: string; disabled?: boolean }) {
+  const btn = <Button variant="secondary" disabled={disabled} onClick={onPress}>{CW.second}</Button>;
+  return hint && disabled ? <Tooltip text={hint} placement="bottom">{btn}</Tooltip> : btn;
+}
+
+/** The storage block: what the copy needs against what is free (the engine's numbers), with the app's own bar. */
+function Space({ need, free }: { need: number; free: number }) {
+  return (
+    <div className={`${CARD_LEVEL_2} rounded-lg p-3 space-y-2`} data-copy-space="">
+      <div className="flex items-baseline justify-between gap-3 text-xs">
+        <span className="text-fg font-medium">{CW.needed(copySize(need))}</span>
+        <span className="text-fg-muted text-right">{CW.free(copySize(free))}</span>
+      </div>
+      <ProgressBar percent={free > 0 ? (need / free) * 100 : 100} outlined aria-label={`${CW.needed(copySize(need))}. ${CW.free(copySize(free))}`} />
+    </div>
+  );
+}
+
+/** The confirmation (Q-4 "one card"): where the project is, why it has to be copied, what stays behind, that it stays in sync, the room it needs, two stacked buttons. Only facts the engine reports. */
+export function CopyConfirmCard({ facts, busy, error, onGo, onCancel, onRetry }: { facts: MeshFetchFacts; busy: boolean; error?: MeshFetchFailure; onGo: () => void; onCancel: () => void; onRetry: () => void }) {
+  const f = error ? copyFailure(error, facts.holderName) : null;
+  return (
+    <OneJobCard actions={(<>
+      <Button variant="primary" onClick={onGo} disabled={busy || !facts.enough}>{CW.go}</Button>
+      <Button variant="secondary" onClick={onCancel} disabled={busy}>{CW.cancel}</Button>
+    </>)}>
+      <OneJobText>
+        <p>{CW.missing(facts.holderName ?? CW.anotherDevice)} {CW.why}</p>
+        {facts.staysTotal > 0 && <p>{CW.stays}</p>}
+        <p>{CW.after}</p>
+      </OneJobText>
+      <Space need={facts.needBytes} free={facts.freeBytes} />
+      {/* WHY Try again on every notice here: the app's red notice always carries an action, and trying again (asking the engine once more) is the true one for a refusal this early */}
+      {!facts.enough && <ErrorState message={CW.noSpace} onRetry={onRetry} />}
+      {f && (f.message ? <ErrorState message={f.message} onRetry={onRetry} /> : <ErrorState title={f.title} explainer={f.explainer} onRetry={onRetry} />)}
+    </OneJobCard>
+  );
+}
+
 /** What the caller names to continue: the chat (Resume list) or the version a watch strip shows. */
 export type OfferTarget = { chatId: string; version?: undefined } | { version: string; chatId?: undefined };
 
+type Facts = { kind: 'loading' } | { kind: 'ok'; facts: MeshFetchFacts } | { kind: 'no'; failure: MeshFetchFailure };
+
+/** The reason the second button is greyed, as the hover hint. */
+function hintFor(f: MeshFetchFailure, hostName: string | null): string {
+  if (f.reason === 'holder-offline') return hostName ? CW.offHint(hostName) : CW.offHintUnnamed;
+  if (f.reason === 'destination-exists') return CW.alreadyThere;
+  return CW.unavailableHint;
+}
+
 /**
- * The offer with its call. `target` null = closed. On success `onStarted` hears the engine's answer (the chat is running here already, so no resume is needed); a refusal (any reason) closes the popup and goes to
- * `onFailed`, which shows it the way the caller shows every other failure. Cancel does nothing at all.
+ * The offer with its calls. `target` null = closed. On success `onStarted` hears the engine's answer (the chat is running here already, so no resume is needed); a refusal (any reason) closes the popup and goes to
+ * `onFailed`, which shows it the way the caller shows every other failure. Cancel does nothing at all. `hostName` = the device that runs the chat (for the hint when the other device is off).
  */
-export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, secondary }: {
-  target: OfferTarget | null; onClose: () => void;
-  onStarted: (r: Extract<MeshContinueResult, { ok: true }>) => void; onFailed: (f: MeshFailure) => void; secondary?: ReactNode;
+export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostName = null, startAtConfirm = false }: {
+  /** `startAtConfirm`: open straight on the confirmation card (only the photo-only screens use it; a person always reaches the card through the second button) */
+  target: OfferTarget | null; onClose: () => void; startAtConfirm?: boolean;
+  onStarted: (r: Extract<MeshContinueResult, { ok: true }>) => void; onFailed: (f: MeshFailure) => void; hostName?: string | null;
 }) {
   const [busy, setBusy] = useState(false);
+  const [facts, setFacts] = useState<Facts>({ kind: 'loading' });
+  const [step, setStep] = useState<'offer' | 'confirm'>('offer');
+  const [error, setError] = useState<MeshFetchFailure | undefined>();
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  // WHY facts are asked when the popup opens (not when the second button is pressed): whether copying is possible decides if the button is greyed, and the hover hint must be ready
+  useEffect(() => {
+    setStep('offer'); setError(undefined);
+    if (!target) { setFacts({ kind: 'loading' }); return undefined; }
+    let live = true;
+    setFacts({ kind: 'loading' });
+    void copyFacts(target).then((r) => { if (!live) return; setFacts(r.ok ? { kind: 'ok', facts: r.facts } : { kind: 'no', failure: r.failure }); if (r.ok && startAtConfirm) setStep('confirm'); });
+    return () => { live = false; };
+  }, [target, startAtConfirm]);
+
+  const continueChat = useCallback(async (): Promise<MeshContinueResult> => {
+    const b = window.claude?.mesh;
+    // WHY a thrown call is the engine's plain 'error': no cause is known, so none is named (docs/error-message-standards.md).
+    try { return b ? await b.continueHere({ ...target!, talkOnly: true }) : { ok: false, failure: { reason: 'error' } }; } catch { return { ok: false, failure: { reason: 'error' } }; }
+  }, [target]);
   const go = useCallback(async () => {
     if (!target) return;
-    const b = window.claude?.mesh;
     setBusy(true);
-    let r: MeshContinueResult;
-    // WHY a thrown call is the engine's plain 'error': no cause is known, so none is named (docs/error-message-standards.md).
-    try { r = b ? await b.continueHere({ ...target, talkOnly: true }) : { ok: false, failure: { reason: 'error' } }; } catch { r = { ok: false, failure: { reason: 'error' } }; }
+    const r = await continueChat();
     if (alive.current) setBusy(false);
     onClose();
     if (r.ok) onStarted(r); else onFailed(r.failure);
-  }, [target, onClose, onStarted, onFailed]);
-  return <TalkOnlyOffer open={!!target} busy={busy} onContinue={() => void go()} onCancel={onClose} secondary={secondary} />;
+  }, [target, continueChat, onClose, onStarted, onFailed]);
+
+  // Turn on sync and copy: start the copy FIRST (its refusals are known at once and show in the card, with nothing else changed), then open the chat the same way "Continue on this device" does
+  const copy = useCallback(async () => {
+    if (!target || facts.kind !== 'ok') return;
+    setBusy(true); setError(undefined);
+    const started = await startCopy(target.chatId, facts.facts);
+    if (!started.ok) { if (alive.current) { setBusy(false); setError(started.failure); } return; }
+    const r = await continueChat();
+    if (alive.current) setBusy(false);
+    if (!r.ok) {
+      // the chat could not be opened: the copy is not wanted without it (nothing is left half-way: the engine removes what it had)
+      void window.claude?.mesh?.cancelFetchProject?.({ job: started.job });
+      onClose(); onFailed(r.failure); return;
+    }
+    onClose(); onStarted(r);
+  }, [target, facts, continueChat, onClose, onStarted, onFailed]);
+
+  // Try again in the card: ask the engine for the facts once more (the room free and whether the other device is on can have changed)
+  const reload = useCallback(() => { if (!target) return; setError(undefined); void copyFacts(target).then((r) => { if (alive.current) setFacts(r.ok ? { kind: 'ok', facts: r.facts } : { kind: 'no', failure: r.failure }); }); }, [target]);
+  const open = !!target;
+  if (step === 'confirm' && facts.kind === 'ok') {
+    return (
+      <Dialog open={open} onClose={onClose} busy={busy} size="panel" title={CW.confirmTitle} screen="chat/project-copy">
+        <CopyConfirmCard facts={facts.facts} busy={busy} error={error} onGo={() => void copy()} onCancel={onClose} onRetry={reload} />
+      </Dialog>
+    );
+  }
+  const unavailable = facts.kind === 'no';
+  const second = (
+    <CopyOfferButton onPress={() => setStep('confirm')} disabled={facts.kind !== 'ok'}
+      hint={unavailable ? hintFor(facts.failure, hostName) : undefined} />
+  );
+  return <TalkOnlyOffer open={open} busy={busy} onContinue={() => void go()} onCancel={onClose} secondary={second} />;
 }
