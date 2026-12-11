@@ -194,6 +194,14 @@ is cut off. What the shell does today:
 - "Needs you" alerts and the icon badge are shown from the backend's `status` call, but only while the app is
   still running; nothing can wake a suspended app without a push service, which YouCoded does not have.
 
+- **Claude Code chats through a pause.** iOS cuts the box page's connections when the app leaves the screen, but
+  the box and the programs in it are only paused. A cut is therefore waited out, not taken as the box ending
+  (`ios/runtime/box/bridge.ts`, "LEAVING THE APP"): the page dials its control line, each session's line and the
+  shared folder again, both sides send what they held back, unanswered file requests are sent again and done once,
+  and a waiting permission request is asked again. Only a page that stays away 25 s is taken as gone (iOS ended it
+  for memory); sessions then end and the next request starts a new box. Pinned by `desktop/tests/ios-box-bridge.test.ts`
+  and the desk rig's "cut" checks; NOT yet confirmed on a real iPhone, including whether the internet relay's port
+  survives a pause (the page checks and asks `BoxHost` to reopen it: `relayDead`).
 - **Coming back.** iOS can take a suspended app's listening sockets away, so on return the shell reopens its own
   listener on the same port (`HostSocketServer.reopenIfNeeded`), tells the backend the app is visible, and the
   backend knocks on its own door and reopens it if nobody answers (`RemoteServer.reviveLocalListener`); the page

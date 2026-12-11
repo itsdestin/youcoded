@@ -41,13 +41,37 @@ final class LabRelay {
         init(web: NWConnection) { self.web = web }
     }
 
+    /// The port the relay was given at `start`, kept so `reopen` can listen on the same one.
+    private var port: UInt16?
+
     /// Starts listening and answers with the port, or nil when the phone refused.
     func start(_ ready: @escaping (UInt16?) -> Void) {
+        listen(on: .any) { [weak self] port in
+            self?.queue.async { self?.port = port }
+            ready(port)
+        }
+    }
+
+    /// Listens again on the SAME port. WHY: iOS may take a listening port away while the app is off screen. The
+    /// box's page outlives that (it is only paused) and keeps dialling the port it was given at the start, so the
+    /// page asks for this when its dial goes unanswered (BoxHost: "relayDead").
+    func reopen(_ done: @escaping (Bool) -> Void) {
+        queue.async {
+            guard let number = self.port, let port = NWEndpoint.Port(rawValue: number) else { done(false); return }
+            self.listener?.cancel()
+            self.listener = nil
+            self.listen(on: port) { done($0 != nil) }
+        }
+    }
+
+    private func listen(on port: NWEndpoint.Port, _ ready: @escaping (UInt16?) -> Void) {
         let parameters = NWParameters.tcp
         let options = NWProtocolWebSocket.Options()
         options.autoReplyPing = true
         parameters.defaultProtocolStack.applicationProtocols.insert(options, at: 0)
-        parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
+        parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: port)
+        // The same port again right after the old listener let it go.
+        parameters.allowLocalEndpointReuse = true
         guard let listener = try? NWListener(using: parameters) else { ready(nil); return }
         self.listener = listener
         var answered = false

@@ -95,6 +95,25 @@ export async function after() {
   sh.w.postMessage({ type: 'resize', cols: 72, rows: 20 });
   sh.w.postMessage({ type: 'input', data: 'stty size\r' });
   check('resize reaches the box', await sh.until(() => /20 72/.test(sh.text)));
+  // Leaving the app: iOS cuts every connection of the page while the box is only paused. Nothing may end: the
+  // session carries on, a file it holds open stays open, and a command that was running still answers.
+  sh.w.postMessage({ type: 'input', data: 'exec 9>held.txt; echo before >&9\r' });
+  const slow = bridge.exec('sh', ['-c', 'sleep 4; echo slept-ok'], { timeoutMs: 40000 }).then((r) => r.stdout.trim(), (e) => 'failed: ' + e.message);
+  await wait(1000);
+  bridge.cutPageConnections();
+  await wait(300);
+  const during = await bridge.exec('sh', ['-c', 'echo asked-while-cut'], { timeoutMs: 30000 }).then((r) => r.stdout.trim(), (e) => 'failed: ' + e.message);
+  check('a command asked while the line is cut runs once it is back', during === 'asked-while-cut', during);
+  check('a command that was running through the cut still answers', (await slow) === 'slept-ok', await slow);
+  sh.w.postMessage({ type: 'input', data: 'echo after >&9; echo back-$((50+5)); cat held.txt | tr "\\n" "+"\r' });
+  check('a session carries on after the cut', await sh.until(() => /back-55/.test(sh.text), 20000), plain(sh.text).trim().slice(-80));
+  check('a file held open through the cut is still written', await sh.until(() => /before\+after\+/.test(sh.text), 10000) && fs.readFileSync(path.join(home, 'held.txt'), 'utf8') === 'before\nafter\n');
+  check('the session did not end', !sh.msgs.some((m) => m.type === 'exit') && sh.exit === null);
+  // The third cut takes the thread's end of the session too (whether iOS does is not known).
+  bridge.cutPageConnections(); await wait(1500); bridge.cutPageConnections(true);
+  sh.w.postMessage({ type: 'input', data: 'echo twice-$((60+6))\r' });
+  check('and again after two more cuts', await sh.until(() => /twice-66/.test(sh.text), 20000));
+  sh.w.postMessage({ type: 'input', data: 'exec 9>&-; rm -f held.txt\r' });
   sh.w.postMessage({ type: 'input', data: 'exit 7\r' });
   check('exit code comes back', await sh.until(() => sh.msgs.some((m) => m.type === 'exit')), JSON.stringify(sh.msgs.find((m) => m.type === 'exit')));
   check('thread ends with the session', await sh.until(() => sh.exit !== null, 5000), `thread exit ${sh.exit}`);

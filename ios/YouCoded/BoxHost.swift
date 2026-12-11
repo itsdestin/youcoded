@@ -81,6 +81,13 @@ final class BoxHost: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let line = message.body as? String else { return }
         note(String(line.prefix(600)))
+        // The page came back from a pause and found the internet relay's port unanswered (host-worker.mjs,
+        // `checkRelay`): listen on it again, so the box that survived the pause has its internet back.
+        if line.contains("\"relayDead\":true") {
+            relay?.reopen { [weak self] ok in
+                DispatchQueue.main.async { self?.note(ok ? "the relay's port was opened again" : "the relay's port could not be opened again") }
+            }
+        }
     }
 
     /// iOS ended the page's process (memory, usually). The backend sees its connections to the box close and

@@ -259,7 +259,29 @@ async function selfTest(): Promise<void> {
       w.send({ type: 'spawn', command: 'claude', args: [], cwd: folder, cols: 80, rows: 30, sessionId: 'self-test', pipeName: '' });
     }));
   }
-  // What happens every time the app is left and reopened: the box stops and the next request must start it again.
+  // What iOS does every time the app is left or the phone locked: it cuts the page's connections while the box is
+  // only paused (bridge.ts, LEAVING THE APP). The same cut, made on purpose: a session must carry on through it.
+  if (bridge) await step('a session carries on after its connections are cut', () => new Promise<string>((ok, no) => {
+    const w = new ThreadWorker('self-test-cut');
+    let text = ''; let over = false; let cut = false;
+    const finish = (e: Error | null, v = '') => { if (over) return; over = true; clearTimeout(timer); try { w.send({ type: 'kill' }); } catch { /* benign: already gone */ } setTimeout(() => w.kill(), 3000); if (e) no(e); else ok(v); };
+    const timer = setTimeout(() => finish(new Error((cut ? 'nothing came back after the cut: ' : 'the shell did not start: ') + text.replace(/\s+/g, ' ').slice(-160))), 45_000);
+    w.on('message', (m: { type?: string; data?: string; exitCode?: number }) => {
+      if (m.type === 'exit') finish(new Error(`the session ended, exit ${m.exitCode}`));
+      if (m.type !== 'data' || typeof m.data !== 'string') return;
+      text += m.data;
+      if (!cut && text.includes('before-42')) {
+        cut = true; const at = Date.now();
+        bridge.cutPageConnections();
+        setTimeout(() => { try { w.send({ type: 'input', data: 'echo after-$((50+5))\r' }); } catch (e) { finish(e as Error); } }, 500);
+        const seen = setInterval(() => { if (over) clearInterval(seen); else if (text.includes('after-55')) { clearInterval(seen); finish(null, `back in ${Math.round((Date.now() - at) / 100) / 10} s`); } }, 100);
+      }
+    });
+    w.on('error', (e: Error) => finish(e));
+    w.send({ type: 'spawn', command: 'bash', args: ['--norc'], cwd: os.homedir(), cols: 80, rows: 30, sessionId: '', pipeName: '' });
+    w.send({ type: 'input', data: 'echo before-$((40+2))\r' });
+  }));
+  // The box really stopping (iOS ended its page for memory): the next request must start a new one.
   if (bridge) await step('box starts again after stopping', async () => {
     bridge.close();
     await new Promise((r) => setTimeout(r, 1500));

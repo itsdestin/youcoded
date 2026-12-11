@@ -38,31 +38,47 @@ export function spawn(file: string, args: string[], o: { cols?: number; rows?: n
   // socket is out of the box's reach, so a Claude Code session is pointed at the box-side one that tunnels to the
   // app (bridge.ts `tunnel`). Only sessions get it, as elsewhere: a plain shell must not report as a session.
   if (env.CLAUDE_DESKTOP_SESSION_ID) env.CLAUDE_DESKTOP_PIPE = BOX_HOOK_SOCKET; else delete env.CLAUDE_DESKTOP_PIPE;
-  const ws = new WebSocket(`ws://127.0.0.1:${at.port}/pty-host?token=${at.token}&id=${encodeURIComponent(at.id)}`);
   const data: Listener<string>[] = []; const exit: Listener<{ exitCode: number; signal?: number }>[] = [];
   const decoder = new StringDecoder('utf8');
   const early: (string | Buffer)[] = [];
-  let open = false; let ended = false; let pid = 0;
+  let ws: WebSocket | null = null; let ended = false; let pid = 0; let cutAt = 0;
   let cols = o.cols ?? 80; let rows = o.rows ?? 24;
-  const send = (m: string | Buffer) => { if (open && ws.readyState === 1) ws.send(m); else if (!ended) early.push(m); };
+  const send = (m: string | Buffer) => { if (ws && ws.readyState === 1) ws.send(m); else if (!ended) early.push(m); };
   const end = (exitCode: number, signal?: number) => {
     if (ended) return; ended = true;
     const rest = decoder.end(); if (rest) for (const cb of data) cb(rest);
     for (const cb of exit) cb({ exitCode, signal });
   };
   send(JSON.stringify({ t: 'spawn', file, args, cwd: o.cwd, env, cols, rows }));
-  ws.on('open', () => { open = true; for (const m of early) ws.send(m); early.length = 0; });
-  ws.on('message', (raw: Buffer, binary: boolean) => {
-    if (binary) { const s = decoder.write(raw); if (s) for (const cb of data) cb(s); return; }
-    let m: any; try { m = JSON.parse(raw.toString()); } catch { return; }
-    if (m.t === 'spawned') { pid = m.pid; spawnedOk(pid); }
-    else if (m.t === 'exit') end(typeof m.code === 'number' ? m.code : 1, m.signal || undefined);
-    else if (m.t === 'error') { console.error(`[box] ${m.message}`); for (const cb of data) cb(`\r\n${m.message}\r\n`); end(1); }
-  });
-  // The box went away with the program still running (page closed or ended by iOS): report it as a failed exit, so
-  // the session shows as ended rather than hanging.
-  ws.on('close', () => end(1));
-  ws.on('error', () => end(1));
+  // WHY the line is dialled again when it is cut with no goodbye (close code 1006; bridge.ts, LEAVING THE APP): iOS
+  // cuts connections when the app leaves the screen while the program in the box is only paused. Whether it cuts
+  // this one too (both ends are inside the app) is not known, so it is covered the same way as the page's end. The
+  // bridge keeps the session for this end's return; a line it CLOSES (the box is gone) ends the session at once.
+  const dial = (again: boolean) => {
+    const s = new WebSocket(`ws://127.0.0.1:${at.port}/pty-host?token=${at.token}&id=${encodeURIComponent(at.id)}${again ? '&again=1' : ''}`);
+    s.on('open', () => { ws = s; cutAt = 0; for (const m of early) s.send(m); early.length = 0; });
+    s.on('message', (raw: Buffer, binary: boolean) => {
+      if (binary) { const t = decoder.write(raw); if (t) for (const cb of data) cb(t); return; }
+      let m: any; try { m = JSON.parse(raw.toString()); } catch { return; }
+      if (m.t === 'spawned') { pid = m.pid; spawnedOk(pid); }
+      else if (m.t === 'exit') end(typeof m.code === 'number' ? m.code : 1, m.signal || undefined);
+      else if (m.t === 'error') { console.error(`[box] ${m.message}`); for (const cb of data) cb(`\r\n${m.message}\r\n`); end(1); }
+    });
+    let over = false;
+    const lost = (code: number) => {
+      if (over) return; over = true;
+      if (ws === s) ws = null;
+      if (ended) return;
+      if (!cutAt) cutAt = Date.now();
+      // Dialled again for 20 s after a cut; then, or when the bridge itself closed the line, the box went away with
+      // the program still running: reported as a failed exit, so the session shows as ended rather than hanging.
+      if (code === 1006 && pid && Date.now() - cutAt < 20_000) { setTimeout(() => { if (!ended) dial(true); }, 300); return; }
+      end(1);
+    };
+    s.on('close', (code: number) => lost(code));
+    s.on('error', () => lost(1006));
+  };
+  dial(false);
   return {
     get pid() { return pid; }, get cols() { return cols; }, get rows() { return rows; },
     write: (s: string) => send(Buffer.from(s, 'utf8')),

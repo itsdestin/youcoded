@@ -19,12 +19,66 @@ const home = q.get('home');
 const t0 = performance.now();
 const secs = () => Math.round((performance.now() - t0) / 100) / 10;
 
-const ctl = new WebSocket(door('ctl'));
-await new Promise((ok, no) => { ctl.onopen = ok; ctl.onerror = () => no(new Error('the backend\'s door is closed')); });
-const tell = (o) => { if (ctl.readyState === 1) ctl.send(JSON.stringify(o)); if (!o.id) self.postMessage(o); };
+// The control line. WHY it is dialled again when cut (../bridge.ts, LEAVING THE APP): iOS cuts this page's
+// connections when the app leaves the screen, but the box and its programs are only paused. Stopping the box here,
+// as the first version did, ended every chat each time the phone was locked.
+/** How long the backend's door is dialled again after a cut before the box stops (nobody could reach it any more). */
+const REDIAL_MS = 22000;
+let ctl = null; const unsent = [];
+const dialCtl = () => new Promise((ok, no) => {
+  const s = new WebSocket(door('ctl'));
+  s.onopen = () => { ctl = s; ok(); };
+  s.onerror = () => no(new Error('the backend\'s door is closed'));
+  s.onmessage = (e) => onControl(e);
+  s.onclose = () => { if (ctl === s) { ctl = null; redialCtl(); } };
+});
+let redialling = false;
+async function redialCtl() {
+  if (redialling) return; redialling = true;
+  const until = performance.now() + REDIAL_MS;
+  self.postMessage({ log: `[box ${secs()}s] the line to the app was cut; dialling again` });
+  while (!ctl && performance.now() < until) {
+    try { await dialCtl(); } catch { await new Promise((r) => setTimeout(r, 300)); }
+  }
+  redialling = false;
+  if (!ctl) {
+    // The backend is gone: nothing can reach the box any more, so it stops instead of running on unseen.
+    self.postMessage({ closed: true });
+    vm.exec('sync', [], { signal: AbortSignal.timeout(10000) }).catch(() => { /* benign: going down */ }).finally(() => self.close());
+    return;
+  }
+  ctl.send(JSON.stringify({ back: true }));
+  for (const text of unsent.splice(0)) ctl.send(text);
+  log(`the line to the app is back; ${terminals.size} session(s) dial again`);
+  for (const t of terminals.values()) t.dial(true);
+  // The phone may have slept for hours: the box's clock stood still meanwhile.
+  syncClock('back on screen');
+  checkRelay();
+}
+/** After a pause: does the app's internet relay still answer? WHY: iOS may have taken its listening port while the
+ *  app was off screen, and the box would then have no internet. Not known to happen; if it does, the app is asked
+ *  to open the same port again (BoxHost.swift reads `relayDead`), and the log says so either way. */
+function checkRelay() {
+  if (!q.get('relay')) return;
+  const s = new WebSocket(`ws://127.0.0.1:${q.get('relay')}/`);
+  let said = false;
+  const say = (ok) => { if (said) return; said = true; if (ok) log('the internet relay answers'); else { log('the internet relay does not answer; asking the app to open it again'); self.postMessage({ relayDead: true }); } };
+  s.onopen = () => { say(true); s.close(); };
+  s.onerror = () => say(false);
+  setTimeout(() => { if (!said) { say(false); try { s.close(); } catch { /* benign */ } } }, 3000);
+}
+await dialCtl();
 // WHY answers (anything with an `id`) go to the backend only: the page's messages are also written to the app's
 // box log, and an answer can hold private text (`claude auth status` prints the account's email address).
+// An answer worked out while the line is cut waits for it; a log line is only written to the app's box log.
+const tell = (o) => {
+  const text = JSON.stringify(o);
+  if (ctl && ctl.readyState === 1) ctl.send(text); else if (o.id) unsent.push(text);
+  if (!o.id) self.postMessage(o);
+};
 const log = (line) => tell({ log: `[box ${secs()}s] ${line}` });
+/** Sessions whose program is running, by id (see `terminal`). */
+const terminals = new Map();
 
 // Where the box's own Claude Code is installed: on the box's lasting disk, NOT in the shared home, so the 200 MB
 // program is read at disk speed and the phone's backups never carry it.
@@ -40,7 +94,7 @@ try {
   const disk = await openDataDisk({ template: bundledBoot(kernel).datadisk, backend: 'opfs', size: Number(q.get('diskMB') || 4096) * 1048576 });
   vm = await createKernel({ kernel, distro: new URL('distro/alpine', self.location.href).href, net: relayNet(q.get('relay'), q.get('token')), disks: [disk], memoryMiB: Number(q.get('mem') || 1280) });
   log(`started (lasting disk: ${disk.persistent === true})`);
-  await vm.mount(home, await remoteFs(door('fs')));
+  await vm.mount(home, await remoteFs(door('fs'), log));
   log('home folder shared');
   await syncClock('start');
   const sh = async (script, ms) => {
@@ -79,23 +133,21 @@ async function syncClock(why) {
   } catch (e) { log(`clock check failed (${why}): ${String(e && e.message || e)}`); }
 }
 
-ctl.onmessage = (e) => {
+function onControl(e) {
   let m; try { m = JSON.parse(e.data); } catch { return; }
   if (m.op === 'exec') runOnce(m);
   else if (m.op === 'pty') terminal(m.id);
   else if (m.op === 'tunnel') tunnel(m);
   else if (m.op === 'dial') dial(m);
   else if (m.op === 'mount') share(m);
-};
-// The backend went away: nothing can reach the box any more, so it stops instead of running on unseen.
-ctl.onclose = () => { self.postMessage({ closed: true }); vm.exec('sync', [], { signal: AbortSignal.timeout(10000) }).catch(() => { /* benign: going down */ }).finally(() => self.close()); };
+}
 
 /** One command, collected. HOME is the shared home unless the caller says otherwise. */
 /** One more real folder of the phone, shown in the box at its own path (a session's folder outside home). */
 async function share(m) {
   try {
     await vm.exec('sudo', ['mkdir', '-p', m.path], { signal: AbortSignal.timeout(15000) });
-    await vm.mount(m.path, await remoteFs(door('fs', '', m.path)));
+    await vm.mount(m.path, await remoteFs(door('fs', '', m.path), log));
     tell({ id: m.id, code: 0 });
   } catch (e) { tell({ id: m.id, code: 1, stderr: String(e && e.message || e) }); }
 }
@@ -144,13 +196,27 @@ async function tunnel(m) {
   const put = (id, kind, data) => { writer.write(frame(id, kind, data)).catch(() => { /* benign: the line is gone; its sockets close with it */ }); };
   const open = new Map();
   const start = (id) => {
-    const ws = new WebSocket(door('tunnel', m.name)); ws.binaryType = 'arraybuffer';
     // What the script says before the backend's end is connected waits; `done` = the script has said all it will.
-    const c = { ws, early: [], done: false }; open.set(id, c);
-    ws.onopen = () => { for (const d of c.early) ws.send(d); c.early.length = 0; if (c.done) ws.close(); };
-    ws.onmessage = (e) => put(id, 1, typeof e.data === 'string' ? new TextEncoder().encode(e.data) : new Uint8Array(e.data));
-    // The backend finished with this connection (it answered, or had nothing to say): the script's socket is closed.
-    ws.onclose = () => { open.delete(id); put(id, 2); };
+    // `said` keeps everything it said, to say it again on a new connection (below).
+    const c = { ws: null, early: [], said: [], done: false, answered: false, tries: 0 }; open.set(id, c);
+    const connect = () => {
+      const ws = new WebSocket(door('tunnel', m.name)); ws.binaryType = 'arraybuffer'; c.ws = ws;
+      ws.onopen = () => { for (const d of c.early) ws.send(d); c.early.length = 0; if (c.done) ws.close(); };
+      ws.onmessage = (e) => { c.answered = true; put(id, 1, typeof e.data === 'string' ? new TextEncoder().encode(e.data) : new Uint8Array(e.data)); };
+      ws.onclose = (e) => {
+        // WHY a cut connection (code 1006, no goodbye) is dialled again: a hook script that is waiting for an answer
+        // (a permission prompt on screen) lost its line when the app left the screen. Ending it there made Claude
+        // Code fall back to its own prompt. The script's message is sent again, so the app asks again.
+        if (e.code === 1006 && !c.answered && c.tries < 40 && open.get(id) === c) {
+          c.tries++; c.early = c.said.slice();
+          setTimeout(connect, 300);
+          return;
+        }
+        // The backend finished with this connection (it answered, or had nothing to say): the script's socket is closed.
+        open.delete(id); put(id, 2);
+      };
+    };
+    connect();
   };
   const reader = line.readable.getReader(); let buf = new Uint8Array(0);
   try {
@@ -162,7 +228,7 @@ async function tunnel(m) {
         const id = v.getUint32(0), kind = buf[4], data = buf.slice(9, 9 + len); buf = buf.subarray(9 + len);
         if (kind === 0) start(id);
         const c = open.get(id); if (!c) continue;
-        if (kind === 1) { if (c.ws.readyState === 1) c.ws.send(data); else c.early.push(data); }
+        if (kind === 1) { c.said.push(data); if (c.ws.readyState === 1) c.ws.send(data); else c.early.push(data); }
         // A script that waits for an answer (a permission prompt) keeps its side open until the answer arrives, so
         // "finished" never cuts an answer off.
         else if (kind === 2) { c.done = true; if (c.ws.readyState === 1) c.ws.close(); }
@@ -188,22 +254,28 @@ async function dial(m) {
   if (ws.readyState === 1) ws.close();
 }
 
-/** One program on a terminal, for one session (../node-pty-box.ts is the other end and has the wire format). */
+/** One program on a terminal, for one session (../node-pty-box.ts is the other end and has the wire format).
+ *  WHY the program outlives its connection: iOS cuts the connection when the app leaves the screen; the program is
+ *  only paused. Its output waits in `unsent`, the connection is dialled again (`dial(true)`, from the control line
+ *  coming back), and the session carries on. It is hung up only when the backend's end is really gone. */
 function terminal(id) {
-  const ws = new WebSocket(door('pty-box', id)); ws.binaryType = 'arraybuffer';
-  let pty = null; let paused = false; let wake = null; const early = [];
-  const say = (o) => { if (ws.readyState === 1) ws.send(JSON.stringify(o)); };
+  let ws = null; let pty = null; let paused = false; let wake = null; const early = []; const unsent = [];
+  let size = null; let over = false;
+  const out = (x) => { if (ws && ws.readyState === 1) ws.send(x); else unsent.push(x); };
+  const say = (o) => out(JSON.stringify(o));
+  const hangUp = () => { terminals.delete(id); if (wake) wake(); if (pty && pty.exitCode === null) pty.close().catch(() => { /* benign: already gone */ }); };
   const act = (m) => {
-    if (m.t === 'resize') pty.resize(m.cols, m.rows);
+    if (m.t === 'resize') { size = { cols: m.cols, rows: m.rows }; pty.resize(m.cols, m.rows); }
     else if (m.t === 'kill') pty.kill(m.signal || 'SIGHUP');
     else if (m.t === 'pause') paused = true;
     else if (m.t === 'resume') { paused = false; if (wake) { wake(); wake = null; } }
   };
   const start = async (m) => {
+    size = { cols: m.cols, rows: m.rows };
     try {
       await syncClock('session start');
       pty = await vm.spawn(m.file, m.args || [], { cols: m.cols, rows: m.rows, cwd: m.cwd, env: m.env, term: 'xterm-256color' });
-    } catch (e) { say({ t: 'error', message: `Could not start ${m.file}: ${String(e && e.message || e)}` }); ws.close(); return; }
+    } catch (e) { say({ t: 'error', message: `Could not start ${m.file}: ${String(e && e.message || e)}` }); over = true; terminals.delete(id); if (ws) ws.close(); return; }
     say({ t: 'spawned', pid: pty.pid });
     for (const x of early) typeof x === 'string' ? act(JSON.parse(x)) : pty.write(new Uint8Array(x));
     early.length = 0;
@@ -215,21 +287,40 @@ function terminal(id) {
         if (paused) await new Promise((r) => { wake = r; });
         const { value, done } = await reader.read();
         if (done) break;
-        if (value && value.length && ws.readyState === 1) ws.send(value);
+        if (value && value.length) out(value);
       }
     } catch { /* the session failed; `ended` below says how */ }
     const how = await pty.ended.catch((e) => ({ type: 'lost', message: String(e && e.message || e) }));
     say({ t: 'exit', code: how.type === 'exit' ? how.code : 1, signal: how.type === 'signal' ? how.signal : 0 });
-    ws.close();
+    over = true; terminals.delete(id);
+    if (ws && ws.readyState === 1) ws.close();
   };
-  ws.onmessage = (e) => {
-    if (!pty) {
-      if (typeof e.data === 'string') { const m = JSON.parse(e.data); if (m.t === 'spawn') { start(m); return; } }
-      early.push(e.data); return;
-    }
-    if (typeof e.data === 'string') act(JSON.parse(e.data)); else pty.write(new Uint8Array(e.data));
+  const dial = (again) => {
+    const s = new WebSocket(door('pty-box', id) + (again ? '&again=1' : '')); s.binaryType = 'arraybuffer'; ws = s;
+    s.onopen = () => {
+      for (const x of unsent.splice(0)) s.send(x);
+      if (over) { s.close(); return; }
+      // Back after a cut: output sent into the cut connection is lost, so the program is made to draw its screen
+      // again (a terminal program redraws when its window changes size).
+      if (again && pty && size && size.rows > 2) { pty.resize(size.cols, size.rows - 1); setTimeout(() => { if (pty && pty.exitCode === null) pty.resize(size.cols, size.rows); }, 150); }
+    };
+    s.onmessage = (e) => {
+      if (!pty) {
+        if (typeof e.data === 'string') { const m = JSON.parse(e.data); if (m.t === 'spawn') { start(m); return; } }
+        early.push(e.data); return;
+      }
+      if (typeof e.data === 'string') act(JSON.parse(e.data)); else pty.write(new Uint8Array(e.data));
+    };
+    s.onclose = (e) => {
+      if (ws !== s) return;
+      ws = null;
+      // Cut with no goodbye (1006) while the program runs: wait for the control line to come back and dial again.
+      // Anything else is the backend's end closing (session ended, or it ended while we were away: 4001): the
+      // program is hung up, as a closed terminal window would do.
+      if (e.code === 1006 && !over && pty) return;
+      hangUp();
+    };
   };
-  // The backend's end closed (session ended, or the app is going away): the program is hung up, as a closed
-  // terminal window would do.
-  ws.onclose = () => { if (wake) wake(); if (pty && pty.exitCode === null) pty.close().catch(() => { /* benign: already gone */ }); };
+  terminals.set(id, { dial });
+  dial(false);
 }
