@@ -581,9 +581,11 @@ describe('what the person and the model are told about helpers', () => {
     expect(h2.steerSpecialist('root-1', a.childId, 'short and sweet', 'assistant').status).toBe('ok');
     expect(postSteer.mock.calls[0][0]).toHaveLength(long.length);
     await vi.waitFor(() => expect(rowOf(h2, t.root, 'root-1', a.childId).notes).toHaveLength(3));
-    const notes = rowOf(h2, t.root, 'root-1', a.childId).notes;
-    expect(notes[1].text.length).toBeLessThanOrEqual(SPECIALIST_NOTE_MAX_CHARS); expect(notes[1].text).not.toBe(long); expect(notes[1].text.startsWith('x'.repeat(100))).toBe(true);
-    expect(notes[2].text).toBe('short and sweet');
+    // WHY by content, not position: the two notes are saved by separate writes that may land in either order.
+    const later = rowOf(h2, t.root, 'root-1', a.childId).notes.slice(1).map((n: any) => n.text);
+    const kept = later.find((x: string) => x !== 'short and sweet');
+    expect(later).toContain('short and sweet');
+    expect(kept.length).toBeLessThanOrEqual(SPECIALIST_NOTE_MAX_CHARS); expect(kept).not.toBe(long); expect(kept.startsWith('x'.repeat(100))).toBe(true);
     await again;
     // a helper that is not live parks the note; stop mapping
     await h2.destroy(a.childId);
@@ -725,7 +727,9 @@ describe('reopening a chat that has helpers', () => {
     h2.interrupt('root-1');
     const before = prompts.length;
     await seedRecord(h2, t.root, 'root-1', { childId: 'child-after-stop', title: 'Ivy', rawReport: 'REPORT-AFTER-STOP' });
-    (h2 as any).queueDelivery('root-1'); await new Promise((r) => setTimeout(r, 150));
+    (h2 as any).queueDelivery('root-1');
+    // settle: a stopped chat sends nothing more to the model on its own
+    await new Promise((r) => setTimeout(r, 150));
     expect(prompts).toHaveLength(before);
   });
 

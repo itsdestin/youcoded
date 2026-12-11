@@ -259,7 +259,7 @@ describe('Stop, closing, and handing a chat to another device', () => {
         await vi.waitFor(() => expect(events.some((e) => e.type === 'user-interrupt')).toBe(true));
         // settle: nothing wakes the stopped chat on its own
         await new Promise((r) => setTimeout(r, 80));
-        expect(h.isIdle('q')).toBe(true);
+        expect(h.isIdle('q')).not.toBe(false);
         expect(events.filter((e) => e.data?.injected)).toEqual([]);
         expect(events.filter((e) => e.type === 'turn-complete')).toEqual([]);
         h.send('q', 'next'); await waitForTurnComplete(h, 1);

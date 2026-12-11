@@ -185,8 +185,9 @@ describe('a chat from open to reopen', () => {
     h.send('s-mid', 'again'); await gotDelta2;
     expect(await h.resume('s-mid', t.root)).toBe(true);
     const settled = appends.length;
+    // settle: a retired session that kept writing would do so within a tick
     await new Promise((r) => setTimeout(r, 120));
-    expect(appends.length).toBe(settled);   // the retired session wrote nothing more
+    expect(appends).toHaveLength(settled);   // the retired session wrote nothing more
 
     hiccup = true;
     await open(h, t.root, 's-f');
