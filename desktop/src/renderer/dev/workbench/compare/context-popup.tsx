@@ -13,6 +13,7 @@ import React, { useState } from 'react';
 import {
   Button,
   CARD_LEVEL_1,
+  CARD_LEVEL_2,
   Callout,
   ProgressBar,
   SectionLabel,
@@ -350,9 +351,127 @@ export const CONTEXT_POPUP_R3: Candidate[] = CONTEXT_POPUP_CANDIDATES.map((c) =>
   render: () => <TightReading.Provider value>{c.render()}</TightReading.Provider>,
 }));
 
+// ── Round 4 ───────────────────────────────────────────────────────────────────
+// Destin (deck Q-7, round 4): "lets try b+c. the context-selector [bar] directly
+// above the compact/clear buttons. restyle compact/clear to better match app design
+// guide/principles. no "size of this chat" needed. fully restyled how "context used
+// so far" is displayed".
+// So: ONE top card (B's shared card) = how much is used → the 250k/500k/1M strip
+// with no label → Clear and Compact side by side (C's placement). Status bar choice
+// keeps its own card. Three candidates differ ONLY in how "used so far" is drawn.
+//
+// Buttons, restyled to the guide: two side by side, the filled one on the RIGHT and
+// the outlined one left of it (Buttons → "Two buttons, side by side"), both the same
+// height and the theme's control corner (rounded-control, never rounded-lg). Compact
+// keeps its split for instructions (a documented, Destin-approved exception), now
+// drawn on the control radius at a size-lg Button's height and text so the pair match.
+
+function CompactSplitMd() {
+  return (
+    <div className="flex w-full rounded-control overflow-hidden border border-transparent">
+      <button className="flex-1 h-9 px-3 text-sm font-medium bg-accent text-on-accent hover:bg-accent/90 transition-colors">Compact</button>
+      <button aria-label="Compact with instructions" className="w-9 h-9 bg-accent text-on-accent border-l border-on-accent/30 hover:bg-accent/90 transition-colors flex items-center justify-center">
+        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M6 9l6 6 6-6" />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
+function ActionPair() {
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      <Button variant="danger-outline" size="lg" className="w-full h-9">Clear</Button>
+      <CompactSplitMd />
+    </div>
+  );
+}
+
+const left = (chat: Chat) => chat.window - USED;
+
+/** Ring: a round gauge of what is LEFT, its figures beside it. */
+function RingUsage({ chat }: { chat: Chat }) {
+  const r = 22; const c = 2 * Math.PI * r; const leftFrac = chat.leftPct / 100;
+  return (
+    <div className="flex items-center gap-3">
+      <svg width="56" height="56" viewBox="0 0 56 56" className="shrink-0 -rotate-90" aria-label={`${chat.leftPct}% left`}>
+        <circle cx="28" cy="28" r={r} fill="none" strokeWidth="6" className="stroke-current text-inset" />
+        <circle cx="28" cy="28" r={r} fill="none" strokeWidth="6" strokeLinecap="round" className="stroke-current text-accent"
+          strokeDasharray={`${c * leftFrac} ${c}`} />
+      </svg>
+      <div className="min-w-0">
+        <div className="text-lg font-semibold text-fg tabular-nums">{k(left(chat))} left</div>
+        <div className="text-xs text-fg-muted tabular-nums">{k(USED)} of {k(chat.window)} used · {chat.leftPct}% free</div>
+      </div>
+    </div>
+  );
+}
+
+/** Thick bar: the used part carries its own figure, the free part carries its own. */
+function BarUsage({ chat }: { chat: Chat }) {
+  const usedPct = 100 - chat.leftPct;
+  return (
+    <div className="relative h-9 rounded-control bg-inset overflow-hidden" role="meter" aria-valuenow={usedPct} aria-valuemin={0} aria-valuemax={100} aria-label="Context used">
+      <div className="absolute inset-y-0 left-0 bg-accent flex items-center px-3" style={{ width: `${usedPct}%` }}>
+        <span className="text-xs font-medium text-on-accent tabular-nums whitespace-nowrap">{k(USED)} used</span>
+      </div>
+      <div className="absolute inset-y-0 right-0 flex items-center px-3">
+        <span className="text-xs font-medium text-fg tabular-nums">{k(left(chat))} left</span>
+      </div>
+    </div>
+  );
+}
+
+/** Two figures: what is left and what is used, each in its own nested box, a thin bar under both. */
+function PairUsage({ chat }: { chat: Chat }) {
+  return (
+    <div className="space-y-2">
+      <div className="grid grid-cols-2 gap-2">
+        <div className={`${CARD_LEVEL_2} px-3 py-2`}>
+          <div className="text-lg font-semibold text-fg tabular-nums">{k(left(chat))}</div>
+          <div className="text-2xs text-fg-muted">left · {chat.leftPct}%</div>
+        </div>
+        <div className={`${CARD_LEVEL_2} px-3 py-2`}>
+          <div className="text-lg font-semibold text-fg tabular-nums">{k(USED)}</div>
+          <div className="text-2xs text-fg-muted">used of {k(chat.window)}</div>
+        </div>
+      </div>
+      <ProgressBar percent={100 - chat.leftPct} aria-label="Context used" />
+    </div>
+  );
+}
+
+function Round4({ chat, usage }: { chat: Chat; usage: React.ReactNode }) {
+  return (
+    <div className="space-y-4">
+      <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
+        {usage}
+        {chat.note && <p className="text-2xs text-fg-2">{chat.note}</p>}
+        <SegmentedTabs variant="nested" aria-label="This chat's context size" tabs={SIZE_TABS} value={chat.pending ?? chat.size} onChange={chat.choose} />
+        <ShrinkAsk chat={chat} />
+        <ActionPair />
+      </div>
+      <section className="space-y-2">
+        <SectionLabel>Status bar shows</SectionLabel>
+        <div className={`${CARD_LEVEL_1} p-3`}>{displayTabs(chat)}</div>
+      </section>
+    </div>
+  );
+}
+function RingDesign() { const chat = useFakeChat(); return <Round4 chat={chat} usage={<RingUsage chat={chat} />} />; }
+function BarDesign() { const chat = useFakeChat(); return <Round4 chat={chat} usage={<BarUsage chat={chat} />} />; }
+function PairDesign() { const chat = useFakeChat(); return <Round4 chat={chat} usage={<PairUsage chat={chat} />} />; }
+
+export const CONTEXT_POPUP_R4: Candidate[] = [
+  { id: 'ring', label: 'Ring', note: 'A round gauge of what is left, the figures beside it.', render: () => <RingDesign /> },
+  { id: 'bar', label: 'Thick bar with figures', note: 'One tall bar; the used part and the free part each carry their figure.', render: () => <BarDesign /> },
+  { id: 'pair', label: 'Two figures', note: 'Left and used as two boxed figures, a thin bar under both.', render: () => <PairDesign /> },
+];
+
 /** The same bodies, by id, for the real popup's workbench-only design switch
  *  (`?contextDesign=`), so the deck photographs them inside the real Dialog. */
 export function ContextDesignBody({ id }: { id: string }) {
-  const c = [...CONTEXT_POPUP_CANDIDATES, ...CONTEXT_POPUP_R2, ...CONTEXT_POPUP_R3].find((x) => x.id === id);
+  const c = [...CONTEXT_POPUP_CANDIDATES, ...CONTEXT_POPUP_R2, ...CONTEXT_POPUP_R3, ...CONTEXT_POPUP_R4].find((x) => x.id === id);
   return <>{c ? c.render() : null}</>;
 }
