@@ -291,5 +291,44 @@ async function selfTest(): Promise<void> {
   });
   save(true);
 }
+/**
+ * Test tasks for the box, handed over the cable while the app is open. WHY (Destin, 2026-12-11: "give some
+ * real/comprehensive test tasks to the iphone claude code session to see what roadblocks/errors/etc claude
+ * encounters"): nobody can type into an iPhone from a computer. A file `Logs/box-run.json` in the app's folder,
+ *   { "script": "<shell script>", "cwd"?: "<folder>", "minutes"?: 30 }
+ * is run in the box as soon as it is seen; everything it prints goes to `Logs/box-run.out` as it happens (readable
+ * over the cable while it runs), and `Logs/box-run.done` gets the exit code at the end. One at a time.
+ * TEST TOOLING: to be removed with the lab screen before any public release.
+ */
+let taskRunning = false;
+async function runTask(): Promise<void> {
+  if (taskRunning) return;
+  const logs = path.join(os.homedir(), 'Logs');
+  const request = path.join(logs, 'box-run.json');
+  if (!fs.existsSync(request)) return;
+  taskRunning = true;
+  const out = path.join(logs, 'box-run.out'); const done = path.join(logs, 'box-run.done');
+  try {
+    const task = JSON.parse(fs.readFileSync(request, 'utf8')) as { script?: string; cwd?: string; minutes?: number };
+    fs.unlinkSync(request);
+    try { fs.unlinkSync(done); } catch { /* benign: no earlier run */ }
+    fs.writeFileSync(out, '');
+    if (!task.script) throw new Error('no "script" in box-run.json');
+    const bridge = await ensure();
+    const cwd = task.cwd || os.homedir();
+    await bridge.share(cwd);
+    const t = Date.now();
+    log('INFO', 'box', 'test task started', { cwd, minutes: task.minutes ?? 30 });
+    // The script's own output is written by the box straight into the shared folder, so it can be read while it runs.
+    const r = await bridge.exec('bash', ['-c', `{ ${task.script}\n} > "$YC_OUT" 2>&1`], { cwd, env: { YC_OUT: out }, timeoutMs: (task.minutes ?? 30) * 60_000 });
+    fs.writeFileSync(done, JSON.stringify({ code: r.code, seconds: Math.round((Date.now() - t) / 1000), stderr: r.stderr.slice(-400) }));
+    log('INFO', 'box', 'test task ended', { code: r.code, seconds: Math.round((Date.now() - t) / 1000) });
+  } catch (e) {
+    try { fs.writeFileSync(done, JSON.stringify({ failed: String((e as Error)?.message ?? e) })); } catch { /* benign: the log has it */ }
+    log('ERROR', 'box', 'test task failed', { error: String((e as Error)?.message ?? e) });
+  } finally { taskRunning = false; }
+}
+if (process.env.YOUCODED_BOX === '1' && hasHost()) setInterval(() => { void runTask(); }, 5000).unref?.();
+
 // A moment after start-up, so the app's own launch is not slowed by it.
 setTimeout(() => { if (process.env.YOUCODED_BOX === '1' && hasHost()) void selfTest().catch((e) => log('ERROR', 'box', 'self-test failed', { error: String(e) })); }, 4000);
