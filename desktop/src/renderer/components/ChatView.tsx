@@ -863,6 +863,8 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
     // jumping around strangely"): a short conversation does not scroll at all, so moving it by the keyboard's full
     // height lifted it, then dropped it back when the glide settled.
     let start: { contentHeight: number; visibleHeight: number; scrollTop: number } | null = null;
+    // How far the browser itself already scrolled when a closing glide grew the scroller at its start (below).
+    let grown = 0;
     const onKeyboard = (e: Event) => {
       const content = contentRef.current;
       const scroller = scrollContainerRef.current;
@@ -874,12 +876,26 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
           const cs = getComputedStyle(scroller);
           const contentHeight = content.offsetHeight + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
           start = { contentHeight, visibleHeight: scroller.clientHeight, scrollTop: scroller.scrollTop };
+          // WHY the scroller grows at the START of a closing glide (Destin, 2026-12-10, screen recording: as the keyboard
+          // goes down "the message like partially disappears and flickers back in"): the scroller stayed shortened by the
+          // keyboard's height until the glide ended, while the messages slid down inside it, so their lower part was cut
+          // off at its old bottom edge for the whole slide and popped back at the end. Now it takes its full height at
+          // once (the keyboard still covers that strip, so nothing new shows), once per glide; the browser's own clamp of
+          // the scroll position is measured and taken back out of the slide, so nothing jumps.
+          if (lift < 0) {
+            scroller.style.marginBottom = '0px';
+            grown = start.scrollTop - scroller.scrollTop;
+          }
         }
         const willScroll = keyboardContentLift(start, lift);
-        content.style.transform = willScroll ? `translateY(${-willScroll}px)` : '';
+        const y = -willScroll - grown;
+        content.style.transform = y ? `translateY(${y}px)` : '';
         return;
       }
       start = null;
+      grown = 0;
+      // The hand-over: --vvp-offset now says the keyboard's new height, so the stylesheet's margin takes over again.
+      if (scroller) scroller.style.marginBottom = '';
       if (content) content.style.transform = '';
       if (stickRef.current) scrollToBottom();
     };
