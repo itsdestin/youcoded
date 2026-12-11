@@ -93,3 +93,9 @@
 .session-menu .phone-menu-frost.phone-menu-frost > .bg-inset {
   background-color: var(--panel) !important;
 }
+
+/* While the phone menu's search box is typed in, the tab bar is out of the way: the box sits right above the keyboard
+   by itself (Destin, 2026-12-11; phone-screen-menu.tsx sets data-menu-searching). */
+.session-menu:has([data-menu-searching]) .phone-tab-bar {
+  display: none;
+}

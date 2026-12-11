@@ -120,6 +120,8 @@ export function closePhoneMenuNow(): void { closeMenu?.(); }
 /** Height of the floating search + New session block (8px + two 36px controls + a 6px gap). The
  *  list ends in a spacer of this height (ScreenMenuPrevious) so its last row can scroll clear. */
 const ACTIONS_H = 86;
+/** The same block while the search box is typed in: the box alone (8 above, 36 tall, 8 below). */
+const SEARCH_ONLY_H = 52;
 
 /** The menu's head is the shared popup header itself (Dialog.tsx's `dialog-header` classes at phone
  *  size, so Dialog.css draws the same tapered line under it): the Title heading at left, the ✕ at
@@ -129,6 +131,7 @@ export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { 
   const q = useScreenMenuQuery();
   const activeFilters = activeFilterCount(useMenuFilters());
   const [filterOpen, setFilterOpen] = useState(false);
+  const [typing, setTyping] = useState(false);
   useEffect(() => { if (formOpen) setFilterOpen(false); }, [formOpen]);
   useEffect(() => {
     closeMenu = onClose;
@@ -169,13 +172,21 @@ export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { 
           effect"): the fade is a mask, and a mask on a glass surface switches its blur off. WHY not moved up with
           the bar, as build 28 did (Destin, 2026-12-11: "i didnt ask you to make it move up. it should stay where it
           is & get covered while retaining transparency"). */}
-      {!formOpen && <div data-tab-push="stay" className="relative z-10 shrink-0 px-4 pt-2 flex flex-col gap-1.5" style={{ order: 1, marginTop: -ACTIONS_H, height: ACTIONS_H }}>
+      {/* WHY the box stands alone while it is typed in (Destin, 2026-12-11: "when i click into the search box to begin
+          typing, i want the drawer and new session button to be hidden so the search box sits directly above the
+          keyboard by itself"): the button is not drawn, the block is only as tall as the box, and the tab bar is
+          hidden by the stylesheet (phone-density.css, [data-menu-searching]). Only the text field counts, not the
+          filter button beside it. */}
+      {!formOpen && <div data-tab-push="stay" data-menu-searching={typing ? '' : undefined} className="relative z-10 shrink-0 px-4 pt-2 flex flex-col gap-1.5"
+        onFocus={(e) => { if (e.target instanceof HTMLInputElement) setTyping(true); }}
+        onBlur={(e) => { if (e.target instanceof HTMLInputElement) setTyping(false); }}
+        style={{ order: 1, marginTop: -(typing ? SEARCH_ONLY_H : ACTIONS_H), height: typing ? SEARCH_ONLY_H : ACTIONS_H }}>
         <SearchFilterPill value={q} onChange={setQuery} placeholder="Search chats" inputAriaLabel="Search chats"
           className="phone-menu-frost w-full" activeFilters={activeFilters} filterOpen={filterOpen}
           onToggleFilter={() => setFilterOpen((o) => !o)} filterLabel="Filters">
           {filterOpen && <MenuFilterPanel onClose={() => setFilterOpen(false)} />}
         </SearchFilterPill>
-        <Button variant="primary" size="md" className="w-full h-9 text-sm" onClick={onNew}>+ New session</Button>
+        {!typing && <Button variant="primary" size="md" className="w-full h-9 text-sm" onClick={onNew}>+ New session</Button>}
       </div>}
     </>
   );
