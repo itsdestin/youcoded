@@ -140,6 +140,7 @@ final class RootViewController: UIViewController {
         DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
             guard let self else { return }
             LabRunner.shared.startIfRequested(in: self.view)
+            DevCable.shared.start(webView: self.webView, in: self.view)
         }
         UIView.animate(withDuration: 0.25, animations: {
             self.webView.alpha = 1

@@ -20,7 +20,7 @@ enum AppWebView {
 
     static func make(bridge: WKScriptMessageHandler) -> WKWebView {
         let configuration = WKWebViewConfiguration()
-        configuration.setURLSchemeHandler(PageSchemeHandler(root: AppPaths.webDir), forURLScheme: pageScheme)
+        configuration.setURLSchemeHandler(PageSchemeHandler(root: DevCable.pageRoot(bundled: AppPaths.webDir)), forURLScheme: pageScheme)
         configuration.setURLSchemeHandler(ThemeAssetSchemeHandler(root: AppPaths.themesDir), forURLScheme: "theme-asset")
         configuration.allowsInlineMediaPlayback = true
         configuration.mediaTypesRequiringUserActionForPlayback = []
@@ -119,7 +119,10 @@ enum AppWebView {
 
 /// Serves files under one folder for a private scheme. Refuses anything that would leave the folder.
 private class FolderSchemeHandler: NSObject, WKURLSchemeHandler {
-    let root: URL
+    private let fixedRoot: URL
+    /// The page's folder is looked up again for every request: a test copy can be put in place over the cable
+    /// while the app runs (DevCable.swift). Every other folder is the one it was given.
+    var root: URL { fixedRoot }
     private let queue = DispatchQueue(label: "com.youcoded.scheme-files", qos: .userInitiated)
     /// Tasks still waiting for their answer. WebKit raises an exception if a task is answered after it was stopped,
     /// so a task is answered only while it is in here. WHY the live ones are tracked (not the stopped ones): a
@@ -128,7 +131,7 @@ private class FolderSchemeHandler: NSObject, WKURLSchemeHandler {
     private let lock = NSLock()
 
     init(root: URL) {
-        self.root = root.standardizedFileURL
+        self.fixedRoot = root.standardizedFileURL
     }
 
     /// The path under `root` a request names, or nil for "not found". Subclasses map their URL shape.
@@ -225,6 +228,7 @@ private class FolderSchemeHandler: NSObject, WKURLSchemeHandler {
 
 /// `youcoded-app://app/<path>` → the bundled page's files.
 private final class PageSchemeHandler: FolderSchemeHandler {
+    override var root: URL { DevCable.pageRoot(bundled: AppPaths.webDir).standardizedFileURL }
     override func relativePath(for url: URL) -> String? {
         guard url.host == AppWebView.pageHost else { return nil }
         let path = url.path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
