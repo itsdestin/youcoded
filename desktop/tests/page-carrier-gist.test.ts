@@ -67,11 +67,16 @@ describe('gist carrier: chunking', () => {
   });
 });
 
+// WHY small: these tests only need a package of more than one chunk. Ten megabytes each made this file take
+// about 8 s alone and time out in a loaded full run; 20 KB in 16 KB chunks is two chunks, the same shape.
+const SMALL_MULTI = 20_000;
+const SMALL_CHUNK = 16_000;
+
 describe('gist carrier: publish', () => {
   it('creates a secret gist, adds the rest of the chunks, and gives the gist page URL', async () => {
     const { deps, gists, calls } = fakeGithub();
-    const bytes = bytesOf(10 * 1024 * 1024);
-    const r = await publishGist(deps, { name: 'Money', bytes, contentId: 'sha256:a' });
+    const bytes = bytesOf(SMALL_MULTI);
+    const r = await publishGist(deps, { name: 'Money', bytes, contentId: 'sha256:a', chunkBytes: SMALL_CHUNK });
     expect(r.url).toBe(`https://gist.github.com/sam/${'a'.repeat(32)}`);
     expect(Object.keys([...gists.values()][0].files).sort()).toEqual(['manifest.json', `package.${revisionMarker('sha256:a')}.000`, `package.${revisionMarker('sha256:a')}.001`].sort());
     expect(calls[0]).toBe('POST /gists');
@@ -88,7 +93,7 @@ describe('gist carrier: publish', () => {
 
   it('updates the SAME gist in place when content changed, so the link keeps working', async () => {
     const { deps, gists } = fakeGithub();
-    const first = await publishGist(deps, { name: 'Money', bytes: bytesOf(10 * 1024 * 1024), contentId: 'sha256:a' });
+    const first = await publishGist(deps, { name: 'Money', bytes: bytesOf(SMALL_MULTI), contentId: 'sha256:a', chunkBytes: SMALL_CHUNK });
     const second = await publishGist(deps, { name: 'Money', bytes: Buffer.from('small'), contentId: 'sha256:b', existing: { gistId: first.gistId, lastContentId: 'sha256:a', owner: 'sam' } });
     expect(second.gistId).toBe(first.gistId);
     expect(gists.size).toBe(1);
@@ -105,7 +110,7 @@ describe('gist carrier: publish', () => {
 
   it('deletes the new gist when a later chunk fails to upload', async () => {
     const { deps, gists } = fakeGithub({ failOnPatchNumber: 1 });
-    await expect(publishGist(deps, { name: 'Money', bytes: bytesOf(10 * 1024 * 1024), contentId: 'sha256:a' })).rejects.toMatchObject({ code: 'PUBLISH_FAILED' });
+    await expect(publishGist(deps, { name: 'Money', bytes: bytesOf(SMALL_MULTI), contentId: 'sha256:a', chunkBytes: SMALL_CHUNK })).rejects.toMatchObject({ code: 'PUBLISH_FAILED' });
     expect(gists.size).toBe(0);
   });
 
@@ -126,7 +131,7 @@ describe('gist carrier: publish', () => {
   it('puts no token in any error text, however GitHub or the transport failed', async () => {
     for (const opts of [{ authDead: true }, { offline: true }, { rate: true }, { failOnPatchNumber: 1 }]) {
       const { deps } = fakeGithub(opts);
-      try { await publishGist(deps, { name: 'Money', bytes: bytesOf(10 * 1024 * 1024), contentId: 'a' }); } catch (e) {
+      try { await publishGist(deps, { name: 'Money', bytes: bytesOf(SMALL_MULTI), contentId: 'a', chunkBytes: SMALL_CHUNK }); } catch (e) {
         expect(String((e as Error).message)).not.toContain(SECRET);
         expect(JSON.stringify(e)).not.toContain(SECRET);
       }
@@ -142,8 +147,8 @@ describe('gist carrier: publish', () => {
 describe('gist carrier: read back', () => {
   it('returns identical bytes for a multi-chunk package, anonymously', async () => {
     const { deps, calls } = fakeGithub();
-    const bytes = bytesOf(10 * 1024 * 1024);
-    const p = await publishGist(deps, { name: 'Money', bytes, contentId: 'a' });
+    const bytes = bytesOf(SMALL_MULTI);
+    const p = await publishGist(deps, { name: 'Money', bytes, contentId: 'a', chunkBytes: SMALL_CHUNK });
     const back = await readGistPackage(deps, p.gistId);
     expect(back.bytes.equals(bytes)).toBe(true);
     expect(calls.filter((c) => c.startsWith('GET')).every((c) => c.endsWith('(anon)'))).toBe(true);
@@ -176,7 +181,7 @@ describe('gist carrier: read back', () => {
 
   it('refuses a gist whose chunks have a gap or that holds no page', async () => {
     const { deps, gists } = fakeGithub();
-    const p = await publishGist(deps, { name: 'Money', bytes: bytesOf(10 * 1024 * 1024), contentId: 'a' });
+    const p = await publishGist(deps, { name: 'Money', bytes: bytesOf(SMALL_MULTI), contentId: 'a', chunkBytes: SMALL_CHUNK });
     delete gists.get(p.gistId)!.files[`package.${revisionMarker('a')}.000`];
     await expect(readGistPackage(deps, p.gistId)).rejects.toMatchObject({ code: 'LINK_BAD' });
   });
