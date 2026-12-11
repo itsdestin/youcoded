@@ -118,15 +118,21 @@ describe('an unfinished copy is never "here"', () => {
     const r = await jobRig(); const parent = path.join(r.homeB, 'X'); fs.mkdirSync(parent, { recursive: true });
     const temp = path.join(parent, '.p.yc-copying-0123456789abcdef'); fs.mkdirSync(path.join(temp, '.youcoded'), { recursive: true }); fs.writeFileSync(path.join(temp, 'half.txt'), 'x'); fs.writeFileSync(path.join(temp, '.youcoded', 'fetch-in-progress'), '0123456789abcdef');   // its marker names its job
     const published = path.join(parent, 'done'); fs.mkdirSync(published); fs.writeFileSync(path.join(published, 'keep.txt'), 'keep');
+    const ghost = path.join(parent, 'ghost'); fs.mkdirSync(ghost); fs.writeFileSync(path.join(ghost, 'else.txt'), 'else');
     const mine = path.join(parent, 'mine'); fs.mkdirSync(mine); fs.writeFileSync(path.join(mine, 'own.txt'), 'own');   // the person's own folder at a destination whose copy never got as far as its temp folder
     const innocent = path.join(parent, '.innocent'); fs.mkdirSync(innocent);
     fs.writeFileSync(r.journal, JSON.stringify({ version: 1, jobs: [
       { job: '0123456789abcdef', temp, dest: path.join(parent, 'p'), project: 'p1', source: '/src/p' },
-      { job: 'b', temp: path.join(parent, '.gone.yc-copying-fedcba9876543210'), dest: published, project: 'p2', source: '/src/done', renamed: true },
+      { job: 'b', temp: path.join(parent, '.gone.yc-copying-fedcba9876543210'), dest: published, project: 'p2', source: '/src/done', renamed: true, tip: 'tip1', stage: 'placing' },
+      // published, but the folder there is not our copy any more (another project put there): sync is NOT switched on over it
+      { job: 'e', temp: path.join(parent, '.ghost.yc-copying-00000000000000ee'), dest: ghost, project: 'p5', source: '/src/ghost', renamed: true, tip: 'tip2', stage: 'placing' },
       // WHY this pins the safe behaviour: no `renamed`, temp gone, a folder at dest: it is NOT known to be ours, so sync is never switched on over it
       { job: 'd', temp: path.join(parent, '.never.yc-copying-00000000000000aa'), dest: mine, project: 'p4', source: '/src/mine' },
       { job: 'c', temp: innocent, dest: path.join(parent, 'z'), project: 'p3', source: '/src/z' },     // not shaped like a temp folder: never removed
     ] }));
+    // WHY a stand-in check: a published copy is taken as ours only when its own history still ends at the head the copy was made for (a real one is built in fetch-review2)
+    const heads: Record<string, string | null> = { [published]: 'tip1', [ghost]: null };
+    r.port.tempProject = ((root: string) => ({ verifyHere: async () => ({ head: heads[root] ?? null, dirty: [] }) })) as never;
     const res = await r.fetcher.sweep();
     expect(res).toEqual({ removed: 1, resumedSync: 1, resumed: 0 });
     expect(fs.existsSync(temp)).toBe(false); expect(fs.existsSync(innocent)).toBe(true); expect(fs.readFileSync(path.join(published, 'keep.txt'), 'utf8')).toBe('keep');
@@ -190,11 +196,24 @@ describe('refusals, all named, and nothing written on any of them', () => {
     r.world.devs.get('A')!.project.offer = async () => ({ head: 'a'.repeat(40), count: 1, files: 1, bytes: 1, historyBytes: 1, dropped: [], oversize: [], issues: [{ code: 'unsafe-name', path: 'p' } as never] });
     expect(await r.fetcher.start(CHAT)).toEqual({ ok: false, failure: { reason: 'unsafe-files' } });
   });
-  it('copies-differ: two devices that name different projects are never chosen between', async () => {
-    const r = await jobRig({}, { holders: async () => ({ online: [A_HEX, 'cc'.repeat(16)], offlineCount: 0 }) });
-    const info = (project: string) => ({ ok: true as const, info: { id: 'x', ok: true, project, name: 'work', folder: '/h/work', home: '/h', tip: 'a'.repeat(40), files: 1, bytes: 1, historyBytes: 1, stays: [], staysTotal: 0, staysCut: false } });
-    const f = new ProjectFetcher({ port: r.port, client: { ask: async (h: string) => info(h === A_HEX ? 'p1' : 'p2') } as never, ids: r.ids, home: r.homeB, selfHex: B_HEX, journal: r.journal, emit: () => undefined, folderIsHere: async () => false });
-    expect(await f.facts(CHAT)).toEqual({ ok: false, failure: { reason: 'copies-differ' } });
+  it('several devices each with their own copy: the chat\'s own device first, else one that already shares it, else the first (never "copies differ")', async () => {
+    const C = 'cc'.repeat(16); const D = 'dd'.repeat(16);
+    const r = await jobRig({}, { holders: async () => ({ online: [A_HEX, C, D], offlineCount: 0, host: D }) });
+    const info = (project: string, shared = false) => ({ ok: true as const, info: { id: 'x', ok: true, project, name: 'work', folder: '/h/work', home: '/h', tip: 'a'.repeat(40), files: 1, bytes: 1, historyBytes: 1, stays: [], staysTotal: 0, staysCut: false, shared } });
+    const ask = (answer: Record<string, ReturnType<typeof info>>) => ({ ask: async (h: string) => answer[h] ?? { ok: false, reason: 'no-project' } } as never);
+    const mk = (answer: Record<string, ReturnType<typeof info>>, port = r.port) => new ProjectFetcher({ port, client: ask(answer), ids: r.ids, home: r.homeB, selfHex: B_HEX, journal: r.journal, emit: () => undefined, folderIsHere: async () => false });
+    const who = async (f: ProjectFetcher) => { const x = await f.facts(CHAT); return x.ok ? x.facts.project : x.failure.reason; };
+    expect(await who(mk({ [A_HEX]: info('pa'), [C]: info('pc', true), [D]: info('pd') }))).toBe('pd');                    // the device the chat runs on
+    expect(await who(mk({ [A_HEX]: info('pa'), [C]: info('pc', true) }))).toBe('pc');                                    // else one that already shares it
+    expect(await who(mk({ [A_HEX]: info('pa'), [C]: info('pc') }))).toBe('pa');                                          // else the first by the list's order
+    // an offline device that may have it beats "this device cannot share it"
+    const refuse = { ok: false as const, reason: 'cannot-share' };
+    const off = await jobRig({}, { holders: async () => ({ online: [A_HEX], offlineCount: 1 }) });
+    const f2 = new ProjectFetcher({ port: off.port, client: { ask: async () => refuse } as never, ids: off.ids, home: off.homeB, selfHex: B_HEX, journal: off.journal, emit: () => undefined, folderIsHere: async () => false });
+    expect(await f2.facts(CHAT)).toEqual({ ok: false, failure: { reason: 'holder-offline' } });
+    const on = await jobRig({}, { holders: async () => ({ online: [A_HEX], offlineCount: 0 }) });
+    const f3 = new ProjectFetcher({ port: on.port, client: { ask: async () => refuse } as never, ids: on.ids, home: on.homeB, selfHex: B_HEX, journal: on.journal, emit: () => undefined, folderIsHere: async () => false });
+    expect(await f3.facts(CHAT)).toEqual({ ok: false, failure: { reason: 'holder-cannot-share' } });
   });
   it('too-large comes back with the numbers when even a streamed copy would pass the ceiling', async () => {
     const r = await jobRig();

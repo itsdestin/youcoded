@@ -18,7 +18,7 @@ const SESSION = '3b1f0c52-6a7d-4e2c-9d11-5f0a8e7c2b64'; const CHAT = `claude-cod
 async function setup() {
   W = serviceWorld(['A', 'B'], { files: true });
   // WHY the seam on B: the two devices share one disk, so "the folder is not here" is told by B's own seam
-  const A = await W.boot('A', { homeFolder: os.homedir() }); const B = await W.boot('B', { homeFolder: os.homedir(), projectIsHere: async (p) => !p.startsWith(folderA) && p !== os.homedir() && fs.existsSync(p) });
+  const A = await W.boot('A', { homeFolder: homeA }); const B = await W.boot('B', { homeFolder: os.homedir(), projectIsHere: async (p) => !p.startsWith(folderA) && p !== homeA && p !== os.homedir() && fs.existsSync(p) });
   await A.svc.createSet(); await W.pair('A', 'B');
   await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
   const aFile = path.join(A.claudeDir, ccProjectSlug(folderA), `${SESSION}.jsonl`); fs.mkdirSync(path.dirname(aFile), { recursive: true });
@@ -31,8 +31,9 @@ async function setup() {
 }
 /** Let the world run (its relay and clock) while a call that waits for the other device is in flight. */
 async function settle<T>(p: Promise<T>, what: string): Promise<T> { let done = false; let v!: T; void p.then((x) => { v = x; done = true; }); await W.until(() => done, what, 120_000); return v; }
-let folderA = '';
-beforeEach(() => { folderA = path.join(tmp('fetch-svc-'), 'proj'); });   // a fresh folder for every test (a project folder keeps its hidden history)
+// WHY A has a home folder of its own and the project is one level under it: a holder only shares a folder inside ITS home folder (or a deep, non-system one); B's home is the real (redirected) one
+let folderA = ''; let homeA = '';
+beforeEach(() => { homeA = tmp('homeA-'); folderA = path.join(homeA, 'proj'); });   // a fresh folder for every test (a project folder keeps its hidden history)
 
 describe('copy a chat\'s project through two real services', () => {
   it('B asks, the project arrives, sync is on for it, and edits go both ways', async () => {
@@ -89,22 +90,10 @@ describe('copy a chat\'s project through two real services', () => {
     await W.until(async () => { await pb.pump(); await pa.pump(); return fs.existsSync(path.join(folderA, 'back.txt')); }, 'an edit on B reaches A', 120_000, 500);
   });
 
-  it('a holder will not share the home folder, a drive root, a folder above home, a hidden folder under home, the app\'s own data, or anything overlapping a shared project', async () => {
-    fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'x');
-    const { A } = await setup(); await A.svc.shareFolder(folderA);
-    const home = os.homedir(); const root = path.parse(home).root;
-    const ud = (A.svc as unknown as { o: { userData: string } }).o.userData;
-    expect(A.svc.shareRefusal(home)).toBe('home'); expect(A.svc.shareRefusal(root)).toBe('root'); expect(A.svc.shareRefusal(path.dirname(home))).toBe('home');
-    expect(A.svc.shareRefusal(path.join(home, '.config', 'thing'))).toBe('hidden'); expect(A.svc.shareRefusal(path.join(home, 'Documents', '.hidden', 'p'))).toBe('hidden');
-    expect(A.svc.shareRefusal(ud)).toBe('app-data'); expect(A.svc.shareRefusal(path.join(ud, 'talk-only', 'x'))).toBe('app-data');
-    expect(A.svc.shareRefusal(path.join(folderA, 'inner'))).toBe('overlap'); expect(A.svc.shareRefusal(path.dirname(folderA))).toBe('overlap');
-    expect(A.svc.shareRefusal(path.join(home, 'Documents', 'Thesis'))).toBeNull();
-  });
-
   it('a chat whose project is the holder\'s home folder is refused by name (holder-cannot-share) and nothing is shared or written', async () => {
     fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'x');
     const { A, B } = await setup();
-    const S2 = '9a8b7c6d-1111-4222-8333-444455556666'; const C2 = `claude-code:${S2}`; const home = os.homedir();
+    const S2 = '9a8b7c6d-1111-4222-8333-444455556666'; const C2 = `claude-code:${S2}`; const home = homeA;
     const f2 = path.join(A.claudeDir, ccProjectSlug(home), `${S2}.jsonl`); fs.mkdirSync(path.dirname(f2), { recursive: true });
     fs.writeFileSync(f2, Buffer.concat([cc.user('q', { sessionId: S2, cwd: home }), cc.block('c1', 'end_turn', 'text', { sessionId: S2 }), cc.turnDuration()]));
     await A.svc.chatFeedPoke(); await W.until(async () => !!(await B.svc.chats()).find((x) => x.chatId === C2), 'B lists the second chat', 20_000);

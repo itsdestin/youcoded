@@ -12,12 +12,14 @@
 //
 // NOTHING IS STORED BY THE RELAY: every frame here is live (link.sendLive); see fetch-wire.ts. The downloader's own SHA-256 check of the whole file is what makes continuing safe: a wrong guess can only waste time.
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { createHash, randomBytes } from 'crypto';
 import type { CborValue } from '../crypto/cbor';
 import { writeFileDurable } from '../fs-durable';
 import type { MeshProject } from './project';
 import { findStays, freeBytesNear } from './fetch-place';
+import { surveyFolder, type Survey } from './survey';
 import {
   FETCH_CHUNK_BYTES, FETCH_MAX_BYTES, KIND_FETCH_BEGIN, KIND_FETCH_CHUNK, KIND_FETCH_END, KIND_FETCH_GET, KIND_FETCH_HEAD, KIND_FETCH_INFO, KIND_FETCH_PROBE, GROUP_FETCH,
   beginBody, chunkBody, endBody, getBody, headBody, infoBody, parseBeginBody, parseChunkBody, parseEndBody, parseGetBody, parseHeadBody, parseInfoBody, parseProbeBody, probeBody,
@@ -44,10 +46,14 @@ export interface HolderPort {
   projectById(id: string): HeldProject | null;
   /** Every project this device shares (a kept copy is looked for in each). */
   allProjects(): HeldProject[];
-  /** The chat's project on THIS device when it is NOT shared yet and may be: its folder, name and the id it would get (nothing is written or registered); or why not (`cannot-share`: this device will not share that folder). */
+  /** The chat's project on THIS device when it is NOT shared yet and may be: its REAL folder, name and the id it would get (nothing is written or registered); or why not (`cannot-share`: this device will not share that folder). */
   unsharedOfChat(chat: string): Promise<{ id: string; folder: string; name: string } | HolderRefusal>;
-  /** Share that folder now (the same step as sharing it any other way: id kept, hidden history, first snapshot) and hand back the project. */
-  share(folder: string): Promise<HeldProject>;
+  /** Register that folder for sharing under `id` (the same step as sharing it any other way: hidden history, first snapshot) and hand back the project. The id is NOT remembered yet (`keep`); registering twice gives the same project. */
+  share(folder: string, id: string): Promise<HeldProject>;
+  /** Remember the id for good (the first copy was prepared, so the sharing is real and is registered again at every start). */
+  keep(folder: string, id: string): Promise<void>;
+  /** Undo `share` completely (no longer registered, not remembered): used when the first copy could not be prepared. */
+  unshare(folder: string): Promise<void>;
 }
 export interface HolderOptions {
   link: FetchLink; isMember(deviceHex: string): boolean; port: HolderPort;
@@ -60,6 +66,8 @@ export interface HolderOptions {
   now?: () => number;
   /** Test seam: the limits of the look at a folder that is not shared yet (default 200,000 entries, 15 seconds). */
   survey?: { maxVisited?: number; budgetMs?: number };
+  /** A folder of this app's own where the throw-away git folder of a look is made (never inside a project). Default: the system's temporary folder. */
+  workDir?: string;
   /** Test seam: the room free near a path. Default: the real, async statfs. */
   freeBytes?: (near: string) => Promise<number>;
   log?: (event: string, fields?: Record<string, string | number>) => void;
@@ -96,6 +104,7 @@ export class FetchHolder {
   readonly #running = new Map<string, AbortController>();   // key: `${sender}:${id}` of a probe or a begin that is being worked on
   readonly #keptTimers = new Map<string, ReturnType<typeof setTimeout>>();   // per project folder: when its kept copy expires
   readonly #transfers = new Map<string, Transfer>();          // key: `${sender}:${id}`
+  readonly #preparing = new Set<string>();                    // folders being shared for the first time right now
   constructor(o: HolderOptions) { this.#o = o; }
   /** Work in progress right now (a probe is computing or a copy is prepared). Tests and shutdown read it. */
   active(): number { return this.#running.size + this.#transfers.size; }
@@ -140,7 +149,7 @@ export class FetchHolder {
       if (!offer.head) return this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'no-project' }));
       if (offer.issues.length) return this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'unsafe-files' }));
       const stays = await findStays(r.folder, { oversize: offer.oversize, signal: ctl.signal });
-      this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: true, project: r.id, name: r.name, folder: r.folder, home: this.#o.home, tip: offer.head, files: offer.files, bytes: offer.bytes, historyBytes: offer.historyBytes, stays: stays.stays, staysTotal: stays.total, staysCut: stays.cut }));
+      this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: true, project: r.id, name: r.name, folder: r.folder, home: this.#o.home, tip: offer.head, files: offer.files, bytes: offer.bytes, historyBytes: offer.historyBytes, stays: stays.stays, staysTotal: stays.total, staysCut: stays.cut, shared: true }));
     } catch (e) {
       // a cancel (end) or the time limit: nothing is answered, the asker's own wait ends; anything else is named `error`
       if (!ctl.signal.aborted) { this.#o.log?.('fetch-probe-failed', { err: String((e as Error).message).slice(0, 80) }); this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'error' })); }
@@ -148,64 +157,91 @@ export class FetchHolder {
   }
 
   /**
-   * The project is on this device but not shared yet (the person turns sync on from the OTHER device, so nothing was shared here beforehand). The facts come from a look at the folder: nothing is
-   * registered and nothing is written into the person's project. Numbers are an upper bound (the project's own ignore file is not applied; the history is assumed to be as large as the files).
+   * The project is on this device but not shared yet (the person turns sync on from the OTHER device, so nothing was shared here beforehand). The facts come from a look at the folder by the rules the first
+   * snapshot will use (survey.ts): nothing is registered and nothing is written into the person's project. The history size is a guess (as large as the files, an upper bound), so the answer says `approx`.
+   * A project that could not be copied (too large to look at, files that are refused) is answered as such HERE, so the confirmation never says "fine" for it.
    */
   private async probeUnshared(sender: string, b: { id: string; chat: string }, signal: AbortSignal): Promise<void> {
     const u = await this.#o.port.unsharedOfChat(b.chat);
     if (typeof u === 'string') { this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: u })); return; }
-    const look = await findStays(u.folder, { oversize: [], count: true, signal, ...this.#o.survey });
+    const refusal = await this.surveyRefusal(u.folder, signal);
+    if (refusal.reason) { this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: refusal.reason })); return; }
+    const look = refusal.look!;
+    // what stays behind: secrets and generated folders by the cheap walk, over-size files from the look
+    const walk = await findStays(u.folder, { oversize: [], signal, ...this.#o.survey });
+    const over = look.stays.filter((s) => s.why === 'over-cap');
+    this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: true, project: u.id, name: u.name, folder: u.folder, home: this.#o.home, tip: '0'.repeat(40), files: look.files, bytes: look.bytes, historyBytes: look.bytes, stays: [...walk.stays, ...over].slice(0, 100), staysTotal: walk.total + over.length, staysCut: walk.cut, approx: true }));
+  }
+  /** The look at a folder that is not shared yet, as a refusal when the first snapshot of it would not be copied (too large to look at, files that are refused, nothing to copy). */
+  private async surveyRefusal(folder: string, signal: AbortSignal): Promise<{ reason: HolderRefusal | null; look?: Survey }> {
+    const look = await surveyFolder(folder, { workDir: this.#o.workDir ?? path.join(os.tmpdir(), 'yc-survey'), signal, ...this.#o.survey });
     // WHY too-large when the look was cut: the same limits as every probe (200,000 entries, 15 seconds); a project that does not fit them is not copied
-    if (look.cut) { this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'too-large' })); return; }
-    if (look.files === 0) { this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'no-project' })); return; }
-    this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: true, project: u.id, name: u.name, folder: u.folder, home: this.#o.home, tip: '0'.repeat(40), files: look.files, bytes: look.bytes, historyBytes: look.bytes, stays: look.stays, staysTotal: look.total, staysCut: false }));
+    if (look.cut) return { reason: 'too-large' };
+    if (look.issues.length) return { reason: 'unsafe-files' };
+    if (look.files === 0) return { reason: 'no-project' };
+    return { reason: null, look };
   }
 
   private async begin(sender: string, b: { id: string; project: string; chat: string }): Promise<void> {
     if (this.repeat(sender, b.id, KIND_FETCH_HEAD)) return;
     const k = `${sender}:${b.id}`; const ctl = new AbortController();
     const refuse = (reason: HolderRefusal, nums: { need?: number; free?: number } = {}): void => this.remember(sender, b.id, KIND_FETCH_HEAD, headBody({ id: b.id, ok: false, reason, ...nums }));
-    // WHY the chat must name this very project: a request for a project by its id alone would hand any shared project to any paired device that guessed an id; the chat is what the person is continuing
-    let held = this.#o.port.projectById(b.project);
-    const named = await this.#o.port.projectOfChat(b.chat);
-    if (!held && named === 'not-shared') {
-      // WHY it is shared HERE, now: the person pressed "turn on sync" on another of their devices, and that is the whole opt-in; nothing has to be done on this one first. Only the project the named chat belongs to, only
-      // when it is a folder this device is willing to share, and only if the id the other device asked for is the one this folder has.
-      const u = await this.#o.port.unsharedOfChat(b.chat);
-      if (typeof u === 'string') return refuse(u);
-      if (u.id !== b.project) return refuse('not-shared');
-      try { held = await this.#o.port.share(u.folder); } catch (e) { this.#o.log?.('fetch-share-failed', { err: String((e as Error).message).slice(0, 80) }); return refuse('error'); }
-    } else if (!held || typeof named === 'string' || named.id !== b.project) return refuse('not-shared');
-    // WHY the SAME device asking again takes over its own earlier transfer (it was cut and the asker came back before the idle drop): that transfer is kept, not refused as busy
-    for (const [ok2, t] of [...this.#transfers]) if (t.project === held.project && t.sender === sender) await this.drop(ok2, true);
-    // WHY one copy per project at a time: each is a whole copy of the history on this disk
-    if ([...this.#transfers.values()].some((t) => t.project === held.project) || this.#running.size >= 4) return refuse('busy');
+    // WHY the limit and the claim come FIRST (before anything is shared): two requests that arrive together must not both start sharing the same folder, and a busy device shares nothing new
+    if (this.#running.size >= 4) return refuse('busy');
     this.#running.set(k, ctl);
-    const file = path.join(held.project.outDir, `fetch-${b.id}.bundle`);
+    let file: string | null = null; let sharedHere: HeldProject | null = null; let sharedId = ''; let kept = false; let preparing: string | null = null;
     try {
+      // WHY the chat must name this very project: a request for a project by its id alone would hand any shared project to any paired device that guessed an id; the chat is what the person is continuing
+      let held = this.#o.port.projectById(b.project);
+      const named = await this.#o.port.projectOfChat(b.chat);
+      if (!held && named === 'not-shared') {
+        // WHY it is shared HERE, now: the person pressed "turn on sync" on another of their devices, and that is the whole opt-in; nothing has to be done on this one first. Only the project the named chat belongs to, only
+        // when it is a folder this device is willing to share, and only if the id the other device asked for is the one this folder has.
+        const u = await this.#o.port.unsharedOfChat(b.chat);
+        if (typeof u === 'string') return refuse(u);
+        if (u.id !== b.project) return refuse('not-shared');
+        // one first-time sharing of a folder at a time (a second asker waits as for any busy project)
+        if (this.#preparing.has(u.folder)) return refuse('busy');
+        this.#preparing.add(u.folder); preparing = u.folder;
+        // WHY the whole look BEFORE anything is registered: sharing writes a hidden history into the person's folder; a project that would only be refused afterwards must not get one
+        const r = await this.surveyRefusal(u.folder, ctl.signal);
+        if (r.reason) return refuse(r.reason);
+        try { held = await this.#o.port.share(u.folder, u.id); sharedHere = held; sharedId = u.id; }
+        catch (e) { this.#o.log?.('fetch-share-failed', { err: String((e as Error).message).slice(0, 80) }); return refuse('error'); }
+        // WHY checked again after the (slow) sharing: the other device may have been removed from the set meanwhile, and nothing more is told to a removed device (the sharing is undone below)
+        if (!this.#o.isMember(sender)) return;
+      } else if (typeof named === 'string' && named !== 'not-shared') return refuse(named);   // WHY by name: a chat this device does not know is not "not shared"
+      else if (!held || typeof named === 'string' || named.id !== b.project) return refuse('not-shared');
+      // WHY the SAME device asking again takes over its own earlier transfer (it was cut and the asker came back before the idle drop): that transfer is kept, not refused as busy
+      for (const [ok2, t] of [...this.#transfers]) if (t.project === held.project && t.sender === sender) await this.drop(ok2, true);
+      // WHY one copy per project at a time: each is a whole copy of the history on this disk
+      if ([...this.#transfers.values()].some((t) => t.project === held.project)) return refuse('busy');
+      file = path.join(held.project.outDir, `fetch-${b.id}.bundle`);
       await fs.promises.mkdir(held.project.outDir, { recursive: true, mode: 0o700 });
       await this.sweepLeftovers(held.project.outDir);
       // the same checks as the probe, again: the project may have changed since it was asked about
       const offer = await held.project.offer(ctl.signal);
       if (!offer.head) return refuse('no-project');
       if (offer.issues.length) return refuse('unsafe-files');
+      // WHY the sharing becomes permanent only now: the first snapshot is whole and clean, so this really is a project that can be copied (a failure before this point leaves no trace to register again at the next start)
+      if (sharedHere && !kept) { await this.#o.port.keep(sharedHere.folder, sharedId); kept = true; }
       // a copy kept for this very device and this very head is handed out again, byte for byte (checked against its recorded SHA-256 first)
-      const kept = await readKept(held.project.outDir);
-      if (kept && kept.sender === sender && kept.tip === offer.head) {
-        const keptFile = path.join(held.project.outDir, `fetch-${kept.id}.bundle`);
-        const same = await fs.promises.stat(keptFile).then((s) => s.size === kept.total, () => false /* benign: the file is gone, so nothing is reused */)
-          && (await sha256OfFile(keptFile, ctl.signal)).toString('hex') === kept.sha;
+      const kept0 = await readKept(held.project.outDir);
+      if (kept0 && kept0.sender === sender && kept0.tip === offer.head) {
+        const keptFile = path.join(held.project.outDir, `fetch-${kept0.id}.bundle`);
+        const same = await fs.promises.stat(keptFile).then((s) => s.size === kept0.total, () => false /* benign: the file is gone, so nothing is reused */)
+          && (await sha256OfFile(keptFile, ctl.signal)).toString('hex') === kept0.sha;
         if (same) {
           await fs.promises.rm(path.join(held.project.outDir, KEPT_INDEX), { force: true });
-          const sha = Buffer.from(kept.sha, 'hex');
+          const sha = Buffer.from(kept0.sha, 'hex');
           // the file keeps its old name; this transfer is keyed by the NEW request id
-          const t: Transfer = { sender, req: b.id, project: held.project, file: keptFile, total: kept.total, sha, tip: kept.tip, count: kept.count, timer: null, ctl };
+          const t: Transfer = { sender, req: b.id, project: held.project, file: keptFile, total: kept0.total, sha, tip: kept0.tip, count: kept0.count, timer: null, ctl };
           this.#transfers.set(k, t); this.touch(k);
-          this.remember(sender, b.id, KIND_FETCH_HEAD, headBody({ id: b.id, ok: true, total: kept.total, sha, tip: kept.tip, count: kept.count }));
+          this.remember(sender, b.id, KIND_FETCH_HEAD, headBody({ id: b.id, ok: true, total: kept0.total, sha, tip: kept0.tip, count: kept0.count }));
           return;
         }
       }
-      if (kept) await dropKept(held.project.outDir, kept);      // another device, another head, or damaged: it is of no use any more
+      if (kept0) await dropKept(held.project.outDir, kept0);      // another device, another head, or damaged: it is of no use any more
       // WHY the room is checked before the bundle is written: the bundle is about as large as the history, and a disk that fills up under the owner's own work is worse than a refusal with numbers
       const need = Math.ceil(offer.historyBytes * 1.1) + 1_000_000; const free = await (this.#o.freeBytes ?? freeBytesNear)(held.project.outDir);
       if (free < need) return refuse('no-room', { need, free });
@@ -217,9 +253,14 @@ export class FetchHolder {
       this.#transfers.set(k, t); this.touch(k);
       this.remember(sender, b.id, KIND_FETCH_HEAD, headBody({ id: b.id, ok: true, total, sha, tip: cut.tip, count: cut.count }));
     } catch (e) {
-      await fs.promises.rm(file, { force: true });
+      if (file) await fs.promises.rm(file, { force: true });
       if (!ctl.signal.aborted) { this.#o.log?.('fetch-begin-failed', { err: String((e as Error).message).slice(0, 80) }); refuse('error'); }
-    } finally { this.#running.delete(k); }
+    } finally {
+      this.#running.delete(k);
+      if (preparing) this.#preparing.delete(preparing);
+      // WHY undone completely: a sharing that was started for this request and never became real (refused, failed, the asker left) must not be registered again at the next start
+      if (sharedHere && !kept) await this.#o.port.unshare(sharedHere.folder).catch((e) => this.#o.log?.('fetch-unshare-failed', { err: String((e as Error).message).slice(0, 80) }));
+    }
   }
 
   /** Leftover copies from a crash of this device: none of them can still be wanted (no transfer of this process uses them). */

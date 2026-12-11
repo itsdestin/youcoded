@@ -1,5 +1,6 @@
 // "Turn on sync for this project" is pressed on the RECEIVING device; the device that has the project shares it then (nothing was done on it beforehand). Looking at it (the confirmation) changes nothing there.
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
 import { A_HEX, CHAT, jobRig, until } from './fetch-rig';
@@ -9,18 +10,20 @@ type Rig = Awaited<ReturnType<typeof jobRig>>;
 const last = (es: Array<{ type: string }>, t: string): Record<string, unknown> | undefined => [...es].reverse().find((e) => e.type === t) as never;
 
 /** A holder on which the chat's project exists but is NOT shared: sharing is a call we count, and it is only "shared" afterwards. */
-async function unshared(extra: Partial<{ id: string; verdict: string; survey: { maxVisited?: number } }> = {}): Promise<{ r: Rig; shares: string[] }> {
-  const shares: string[] = []; let held: HeldProject | null = null; let r!: Rig;
+async function unshared(extra: Partial<{ id: string; verdict: string; survey: { maxVisited?: number } }> = {}): Promise<{ r: Rig; shares: string[]; kept: string[]; undone: string[] }> {
+  const shares: string[] = []; const kept: string[] = []; const undone: string[] = []; let held: HeldProject | null = null; let r!: Rig;
   r = await jobRig({
-    holderOpts: extra.survey ? { survey: extra.survey } : {},
+    holderOpts: { workDir: path.join(os.tmpdir(), 'yc-survey-test'), ...(extra.survey ? { survey: extra.survey } : {}) },
     holderPort: {
       unsharedOfChat: async () => (extra.verdict ? (extra.verdict as never) : { id: extra.id ?? 'p1', folder: r.folderA, name: path.basename(r.folderA) }),
       share: async (folder) => { shares.push(folder); r.chats.set(CHAT, held!); return held!; },
+      keep: async (folder) => { kept.push(folder); },
+      unshare: async (folder) => { undone.push(folder); r.chats.set(CHAT, 'not-shared'); },
     },
   });
   held = r.chats.get(CHAT) as HeldProject; r.chats.set(CHAT, 'not-shared');
   r.world.write('A', 'a.txt', 'hello'); r.world.write('A', 'sub/b.txt', 'world'); r.world.write('A', '.env', 'SECRET=1'); r.world.write('A', 'node_modules/x/i.js', 'js');
-  return { r, shares };
+  return { r, shares, kept, undone };
 }
 
 describe('the holder shares the project when the other device turns sync on', () => {
@@ -58,7 +61,7 @@ describe('the holder shares the project when the other device turns sync on', ()
   }, 30000);
 
   it('a project too big to look at within the limits is refused as too-large, nothing shared', async () => {
-    const { r, shares } = await unshared({ survey: { maxVisited: 2 } });
+    const { r, shares } = await unshared({ survey: { maxVisited: 1 } });
     expect(await r.fetcher.start(CHAT)).toEqual({ ok: false, failure: { reason: 'too-large' } }); expect(shares).toEqual([]);
   }, 30000);
 

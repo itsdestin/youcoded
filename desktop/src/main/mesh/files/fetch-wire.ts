@@ -56,15 +56,19 @@ export interface InfoBody {
   stays?: Stay[]; staysTotal?: number;
   /** true when the search for things that stay behind was stopped early (time or size), so the list may be longer than shown */
   staysCut?: boolean;
+  /** The numbers are an estimate (the project is not shared on that device yet, so its history is guessed from its files): the receiver never refuses on them alone. */
+  approx?: boolean;
+  /** The project is already shared on that device (a device that has it shared is preferred when several have it). */
+  shared?: boolean;
 }
 const MAX_STAYS = 100;
 export const infoBody = (b: InfoBody): CborValue => ({
   id: b.id, ok: b.ok, ...(b.reason ? { reason: b.reason } : {}),
-  ...(b.ok ? { project: b.project!, name: b.name!, folder: b.folder!, home: b.home!, tip: b.tip!, files: b.files!, bytes: b.bytes!, historyBytes: b.historyBytes!, stays: (b.stays ?? []).map((s) => ({ p: s.path, w: s.why })), staysTotal: b.staysTotal ?? 0, staysCut: b.staysCut === true } : {}),
+  ...(b.ok ? { project: b.project!, name: b.name!, folder: b.folder!, home: b.home!, tip: b.tip!, files: b.files!, bytes: b.bytes!, historyBytes: b.historyBytes!, stays: (b.stays ?? []).map((s) => ({ p: s.path, w: s.why })), staysTotal: b.staysTotal ?? 0, staysCut: b.staysCut === true, ...(b.approx ? { approx: true } : {}), ...(b.shared ? { shared: true } : {}) } : {}),
 });
 export function parseInfoBody(body: unknown): InfoBody {
   return guard(() => {
-    const m = asMap(body, 'info'); onlyKeys(m, ['id', 'ok', 'reason', 'project', 'name', 'folder', 'home', 'tip', 'files', 'bytes', 'historyBytes', 'stays', 'staysTotal', 'staysCut'], 'info');
+    const m = asMap(body, 'info'); onlyKeys(m, ['id', 'ok', 'reason', 'project', 'name', 'folder', 'home', 'tip', 'files', 'bytes', 'historyBytes', 'stays', 'staysTotal', 'staysCut', 'approx', 'shared'], 'info');
     if (typeof m.ok !== 'boolean') throw new RangeError('ok');
     const id = text(m.id, 'id', ID, 64);
     if (!m.ok) return { id, ok: false, reason: refusal(m.reason) };
@@ -75,7 +79,7 @@ export function parseInfoBody(body: unknown): InfoBody {
     });
     return {
       id, ok: true, project: text(m.project, 'project', PROJECT, 64), name: asText(m.name, 'name', 255), folder: asText(m.folder, 'folder', 4096), home: asText(m.home, 'home', 4096), tip: text(m.tip, 'tip', SHA1, 40),
-      files: asUint(m.files, 'files', 1 << 30), bytes: asUint(m.bytes, 'bytes'), historyBytes: asUint(m.historyBytes, 'historyBytes'), stays, staysTotal: asUint(m.staysTotal, 'staysTotal', 1 << 30), staysCut: m.staysCut === true,
+      files: asUint(m.files, 'files', 1 << 30), bytes: asUint(m.bytes, 'bytes'), historyBytes: asUint(m.historyBytes, 'historyBytes'), stays, staysTotal: asUint(m.staysTotal, 'staysTotal', 1 << 30), staysCut: m.staysCut === true, approx: m.approx === true, shared: m.shared === true,
     };
   }) as InfoBody;
 }

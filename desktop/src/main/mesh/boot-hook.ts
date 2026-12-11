@@ -79,6 +79,8 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
       files: sw.testMode ? { env: process.env } : undefined,
       // WHY here: the mesh code never asks the system for the home folder itself (home-guard test); a project copy is placed relative to it
       homeFolder: os.homedir(),
+      // WHY: the older GitHub-based sync keeps its own hidden history in the same folder name; a folder it manages is never shared here too
+      syncSpacesRoots: async () => (await import('../sync-spaces/service')).getManagedRoots()?.spaces().map((x) => x.root) ?? [],
       // Super-host role (design 2.5): explicit, default off. The service itself refuses it without the chat store.
       // A device with the Mesh on and nobody paired yet is its own set of one (test mode with the replicator only; the service re-checks both).
       setOfOne: sw.testMode && process.env.YOUCODED_MESH_SET_OF_ONE === '1',

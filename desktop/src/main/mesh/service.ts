@@ -95,6 +95,9 @@ import { overlapsProject } from './files/fetch-place';
 import { ProjectFetcher, type FetchEvent, type FetchFacts, type FetchFailure } from './files/fetcher';
 import { ProjectIds } from './files/project-ids';
 import { projectFolderIsHere } from './project-here';
+import { checkShareable, realOrResolved } from './files/share-guard';
+import { ensureYoucodedExcluded } from './files/git-exclude';
+import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
 import type { SyncSpace } from '../sync-spaces/types';
 import { startWatching, GROUP_WATCH } from './watch';
 import type { SessionProxy } from './watch/proxy';
@@ -105,6 +108,8 @@ type MeshLog = (event: string, fields?: Record<string, string | number | boolean
 export interface MeshServiceOptions {
   /** This device's home folder (boot-hook.ts passes it: the mesh code itself never asks the system for it, tests/mesh/home-guard.test.ts). Needed by "copy this chat's project" to place a copy; without it that is off. */
   homeFolder?: string;
+  /** The folders the older GitHub-based sync manages (boot-hook.ts passes them). A folder in it is never shared by the mesh: the two systems must not both run over one project. */
+  syncSpacesRoots?: () => string[] | Promise<string[]>;
   userData: string;
   sealer: SecretSealer;
   testMode: boolean;
@@ -413,6 +418,8 @@ export class MeshService {
   readonly #providerNoted = new Set<string>();
   /** Project folders of THIS device registered for project-file sharing (the only fact the app has about whether a project's files travel). */
   readonly #sharedFolders = new Set<string>();
+  /** Folders being registered right now (key: the real folder, case-folded where the disk folds): a second call for the same folder gets the same answer. */
+  readonly #registering = new Map<string, Promise<MeshProject>>();
   #removedSeen = 0;
   /** Super-host path: the relay-side carrier before any wrapping, the wrapper (when used) and the offers. */
   #base: Carrier | null = null;
@@ -1348,13 +1355,13 @@ export class MeshService {
     const ids = new ProjectIds(path.join(this.dir, 'files', 'project-ids.json')); this.#projectIds = ids;
     const isMember = (h: string): boolean => this.isMember(h);
     this.#fetchHolder = new FetchHolder({
-      link, isMember, home: home ?? '', log: this.o.log,
+      link, isMember, home: home ?? '', log: this.o.log, workDir: path.join(this.dir, 'files', 'survey'),
       port: {
         projectOfChat: async (chat) => {
           const row = (await this.chats()).find((r) => r.chatId === chat);
           if (!row || row.deleted) return 'no-such-chat';
           if (!row.project) return 'no-project';
-          return this.#sharedProjects.get(path.resolve(await ids.resolve(row.project))) ?? 'not-shared';
+          return this.heldAt(await realOrResolved(await ids.resolve(row.project))) ?? 'not-shared';
         },
         projectById: (id) => [...this.#sharedProjects.values()].find((h) => h.id === id) ?? null,
         allProjects: () => [...this.#sharedProjects.values()],
@@ -1363,12 +1370,16 @@ export class MeshService {
           if (!row || row.deleted) return 'no-such-chat';
           if (!row.project) return 'no-project';
           // WHY the chat's own record, resolved the same way as everywhere else (a copy kept at another path): never a path that came over the wire
-          const folder = path.resolve(await ids.resolve(row.project));
-          if (!(await projectFolderIsHere(folder))) return 'no-project';
-          if (this.shareRefusal(folder)) return 'cannot-share';
-          return { id: await ids.previewFor(folder), folder, name: path.basename(folder) };
+          const recorded = path.resolve(await ids.resolve(row.project));
+          if (!(await projectFolderIsHere(recorded))) return 'no-project';
+          const v = await this.shareVerdict(recorded, row);
+          if (!v.ok) { this.o.log('files', { note: `not shared: ${v.why}` }); return 'cannot-share'; }
+          // WHY the REAL folder from here on: it is what is looked at, registered and remembered, so a link can never point the sharing somewhere else
+          return { id: await ids.previewFor(v.real), folder: v.real, name: path.basename(v.real) };
         },
-        share: async (folder) => { await this.shareFolder(folder); const h = this.#sharedProjects.get(path.resolve(folder)); if (!h) throw new Error('the folder was not shared'); return h; },
+        share: async (folder, id) => { await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id); const h = this.heldAt(folder); if (!h) throw new Error('the folder was not shared'); return h; },
+        keep: (folder, id) => ids.adopt(id, folder),
+        unshare: (folder) => this.unshareFolder(folder),
       },
     });
     this.#fetchClient = new FetchClient({ link, log: this.o.log });
@@ -1391,7 +1402,7 @@ export class MeshService {
           try { const d = await this.hostChange.decision(chat); const h = d.versions[d.main]?.host; host = typeof h === 'string' ? h : null; } catch { /* benign: the host is only used to ask it first */ }
           const others = this.roster.activeDevices().map((d) => toHex(d.deviceId)).filter((h) => h !== selfHex);
           const on = others.filter((h) => online.has(h)).sort((a, b) => (a === host ? -1 : b === host ? 1 : 0));
-          return { online: on, offlineCount: others.length - on.length };
+          return { online: on, offlineCount: others.length - on.length, host };
         },
         isOnline: async (h) => (await this.devicesOnline()).includes(h),
         nameOf: (h) => this.roster.activeDevices().find((d) => toHex(d.deviceId) === h)?.name ?? null,
@@ -1411,49 +1422,112 @@ export class MeshService {
     // WHY wrapped: a failed sweep (an unreadable list, a disk error) must never skip registering the shared folders below
     try { await this.#fetcher?.sweep(); } catch (cause) { reportFailure({ what: 'clean up or continue project copies after a restart', cause, where: 'mesh.service' }); }
     for (const [id, folder] of await ids.all()) {
-      if (this.#sharedProjects.has(path.resolve(folder)) || !(await projectFolderIsHere(folder))) continue;
+      if (!(await projectFolderIsHere(folder))) continue;
+      // WHY through registerProject (idempotent, one at a time per folder): a request that shares the same folder while this runs gets the same project, never a second one
       await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id).catch((cause) => reportFailure({ what: 'share a project folder again after a restart (it stays shared; the next start tries again)', cause, where: 'mesh.service' }));
     }
     // WHY after the folders are registered: kept copies are looked for in the shared projects; expired ones go now, the rest get their expiry timer
     await this.#fetchHolder?.sweepHeld([...this.#sharedProjects.values()]);
   }
-  /** Turn project sharing on for one folder of THIS device (a project this device chose to hold; nothing is downloaded otherwise). Returns the project to drive rounds with `pump()`. Throws when project files are not running. */
+  private foldsNames(): boolean { return process.platform === 'win32' || process.platform === 'darwin'; }
+  private foldKey(p: string): string { return this.foldsNames() ? p.toLowerCase() : p; }
+  /** The shared project at this REAL folder (compared the way this disk compares names), or null. */
+  private heldAt(real: string): HeldProject | null { const k = this.foldKey(path.resolve(real)); for (const h of this.#sharedProjects.values()) if (this.foldKey(h.folder) === k) return h; return null; }
+  /** Turn project sharing on for one folder of THIS device (a project this device chose to hold; nothing is downloaded otherwise). Returns the project to drive rounds with `pump()`. Throws when project files are not running.
+   *  Registering a folder again returns the project it already has (WHY: the startup restore and a request can arrive together; two registrations of one folder would be two competing histories). */
   async registerProject(space: SyncSpace, projectId: string): Promise<MeshProject> {
+    if (!this.#files || !this.#link) throw new Error('project files are not running (needs test mode, the replicator flag, YOUCODED_MESH_FILES=1 and a set)');
+    // WHY the real folder: a link or a different spelling of the same folder must be one project, and the history is written where the folder REALLY is
+    const real = await realOrResolved(space.root); const key = this.foldKey(real);
+    const have = this.heldAt(real); if (have) return have.project;
+    const flying = this.#registering.get(key); if (flying) return flying;
+    const run = this.registerNew({ ...space, root: real }, projectId).finally(() => { this.#registering.delete(key); });
+    this.#registering.set(key, run);
+    return run;
+  }
+  private async registerNew(space: SyncSpace, projectId: string): Promise<MeshProject> {
     const files = this.#files; const link = this.#link;
     if (!files || !link) throw new Error('project files are not running (needs test mode, the replicator flag, YOUCODED_MESH_FILES=1 and a set)');
+    // WHY first: the project may be a git repository of its own; this app's hidden folder must not show up as new files in it
+    await ensureYoucodedExcluded(space.root, (n) => this.o.log('files', { note: n.slice(0, 80) }));
     this.#sharedFolders.add(space.root);
     const p = files.register(space, { projectId });
     link.follow(`project:${projectId}`);
-    await files.init(space);
-    // WHY remembered by folder: the answering side finds a chat's project from the folder the chat records (fetch.ts HolderPort)
-    this.#sharedProjects.set(path.resolve(space.root), { id: projectId, project: p, folder: path.resolve(space.root), name: path.basename(space.root) });
-    await p.hello();
+    try {
+      await files.init(space);
+      // WHY remembered by folder: the answering side finds a chat's project from the folder the chat records (fetch.ts HolderPort)
+      this.#sharedProjects.set(path.resolve(space.root), { id: projectId, project: p, folder: path.resolve(space.root), name: path.basename(space.root) });
+      await p.hello();
+    } catch (e) {
+      // WHY undone: a project that failed to start must not stay half-registered (a later attempt would find it "shared" and a restart would take it up again)
+      await this.unshareFolder(space.root, space).catch((cause) => reportFailure({ what: 'undo a project sharing that failed to start', cause, where: 'mesh.service' }));
+      throw e;
+    }
     return p;
+  }
+  /** Undo `registerProject` completely for one folder: no longer registered, no longer followed, not in the shared lists. (The hidden history already written stays: it is the person's files' record and is reused on a new try.) */
+  async unshareFolder(folder: string, space?: SyncSpace): Promise<void> {
+    const real = await realOrResolved(folder);
+    const held = this.heldAt(real);
+    this.#sharedProjects.delete(held?.folder ?? path.resolve(real));
+    this.#sharedFolders.delete(real); this.#sharedFolders.delete(folder);
+    const sp: SyncSpace | undefined = space ?? (held ? { id: `project:${held.id}`, kind: 'project', root: held.folder } : undefined);
+    if (sp) { this.#files?.unregister(sp); await this.#link?.unfollow(sp.id); }
   }
   /** Share a folder of THIS device with the other devices: it keeps one project id for good (project-ids.ts) and is registered again at every start. Returns the project. */
   async shareFolder(folder: string): Promise<MeshProject> {
     const ids = this.#projectIds; if (!ids) throw new Error('project files are not running (needs test mode, the replicator flag, YOUCODED_MESH_FILES=1 and a set)');
-    const id = await ids.idFor(folder);
-    return this.registerProject({ id: `project:${id}`, kind: 'project', root: path.resolve(folder) }, id);
+    const real = await realOrResolved(folder);
+    const id = await ids.idFor(real);
+    return this.registerProject({ id: `project:${id}`, kind: 'project', root: real }, id);
   }
   /**
-   * Folders this device never shares on another device's say-so: the home folder itself, a drive root, a folder that holds the home folder, anything under a hidden folder of the home folder
-   * (settings, caches, tools), this app's own data (which also holds the talk-only scratch folders), and anything that overlaps a project already shared. Null = fine.
-   * WHY: the person only pressed "turn on sync" for a PROJECT; these are places where sharing everything inside would be a surprise or a risk.
+   * May this device share this folder because another device asked for the chat's project? Only the person's own project that THIS device itself worked in (design: nothing is shared on another device's
+   * say-so alone). See share-guard.ts for the places that are never shared; the evidence and the other-projects list come from the chat records here.
    */
-  shareRefusal(folder: string): string | null {
-    const f = path.resolve(folder); const home = this.o.homeFolder ? path.resolve(this.o.homeFolder) : null; const app = path.resolve(this.o.userData);
-    const under = (c: string, r: string): boolean => c.startsWith(r.endsWith(path.sep) ? r : r + path.sep);
-    if (path.parse(f).root === f) return 'root';
-    if (!home) return 'no-home';
-    if (f === home || under(home, f)) return 'home';
-    if (under(f, home) && path.relative(home, f).split(path.sep).some((s) => s.startsWith('.'))) return 'hidden';
-    if (f === app || under(f, app) || under(app, f)) return 'app-data';
-    if (overlapsProject(f, [...this.#sharedProjects.keys()])) return 'overlap';
-    return null;
+  async shareVerdict(folder: string, row: ChatRow): ReturnType<typeof checkShareable> {
+    const ids = this.#projectIds;
+    const rows = (await this.chats()).filter((r) => !r.deleted && r.project);
+    // the REAL folders of the other chats this device ran itself (a folder that holds one of them is a place of many projects)
+    const others: string[] = [];
+    for (const r of rows) {
+      if (r.chatId === row.chatId) continue;
+      const rec = path.resolve(ids ? await ids.resolve(r.project!) : r.project!);
+      const real = await realOrResolved(rec).catch(() => null);
+      if (real && (await this.ranHere(r, rec, real))) others.push(real);
+    }
+    const synced = (await this.o.syncSpacesRoots?.()) ?? [];
+    return checkShareable({
+      folder, home: this.o.homeFolder ?? null, appData: this.o.userData, shared: [...this.#sharedProjects.values()].map((h) => h.folder), otherChatFolders: others,
+      evidence: (real) => this.ranHere(row, folder, real),
+      oldSyncOwns: async (real) => {
+        const k = this.foldKey(real);
+        for (const r of synced) if (this.foldKey(await realOrResolved(r).catch(() => path.resolve(r))) === k) return true;
+        // a hidden history that this device's mesh did not make (a folder the older sync once managed, also one it stopped managing): never taken over
+        const hist = await fs.promises.lstat(path.join(real, '.youcoded', 'sync.git')).then(() => true, () => false /* benign: no history there */);
+        if (!hist) return false;
+        const mine = ids ? (await ids.all()).some(([, f]) => this.foldKey(f) === k) : false;
+        return !mine && !this.heldAt(real);
+      },
+    });
+  }
+  /**
+   * Did THIS device itself run the chat in this folder? Two things must both be true: the chat has a part that THIS device wrote (a chat that only arrived by copying from another device has none: its parts
+   * are all the other device's), and this device's own chat folder for that runtime holds a transcript folder for the working folder (the one the program makes where it runs). A row alone is never enough.
+   */
+  private async ranHere(row: ChatRow, recorded: string, real: string): Promise<boolean> {
+    if (!row.versions.some((v) => v.mine)) return false;
+    const root = (this.o.chatRoots ?? []).find((r) => r.runtime === row.runtime);
+    if (!root) return false;
+    const slug = row.runtime === 'native' ? nativeStoreSlug : ccProjectSlug;
+    for (const f of new Set([recorded, real, row.project ?? recorded])) {
+      const dir = path.join(root.dir, slug(f));
+      if (await fs.promises.stat(dir).then((s) => s.isDirectory(), () => false /* benign: no transcript folder for it */)) return true;
+    }
+    return false;
   }
   /** The project object of a folder this device shares (to drive a round with `pump()`), or null. */
-  sharedProject(folder: string): MeshProject | null { return this.#sharedProjects.get(path.resolve(folder))?.project ?? null; }
+  sharedProject(folder: string): MeshProject | null { return this.heldAt(folder)?.project ?? null; }
   /** The folder on THIS device a chat's recorded folder means (the copy of a project goes to this device's own place for it, which can be another path). The recorded folder itself when nothing was copied. */
   // WHY the alias applies on every start of a chat here: after a copy to another path the chat still records the other device's path, and a start there would find no folder
   async localProjectFolder<T extends string | null>(recorded: T): Promise<T | string> { return this.#projectIds && recorded ? this.#projectIds.resolve(recorded) : recorded; }

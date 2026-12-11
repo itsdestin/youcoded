@@ -46,13 +46,15 @@ export interface FetchFacts {
   holder: string; holderName: string | null; project: string; name: string; destination: string; /** the folder as the other device has it (what the chat records) */ sourceFolder: string; tip: string;
   files: number; bytes: number; historyBytes: number; stays: Stay[]; staysTotal: number; staysCut: boolean;
   needBytes: number; freeBytes: number; enough: boolean;
+  /** The sizes are an estimate (the project is not shared on the other device yet): `enough` false then only means "may not fit", and the copy is not refused on it (the real size decides when it is known). */
+  approx: boolean;
 }
 
 export interface FetcherPort {
   /** The project folder the chat names (null: it names none), or 'no-such-chat'. */
   chatFolder(chat: string): Promise<string | null | 'no-such-chat'>;
   /** Devices that are on (hex, not this one; the chat's host first), how many paired devices are off, and a name for one. */
-  holders(chat: string): Promise<{ online: string[]; offlineCount: number }>;
+  holders(chat: string): Promise<{ online: string[]; offlineCount: number; /** the device the chat runs (or last ran) on, when known */ host?: string | null }>;
   isOnline(deviceHex: string): Promise<boolean>;
   nameOf(deviceHex: string): string | null;
   /** The project object for a folder that is NOT yet visible (it is where the copy is unpacked). Not registered with the link: nothing arrives in it but the one copy. */
@@ -123,26 +125,31 @@ export class ProjectFetcher {
     const needBytes = bytesNeeded({ bytes: info.bytes!, historyBytes: info.historyBytes! });
     return { ok: true, facts: {
       holder, holderName: this.#o.port.nameOf(holder), project: info.project!, name: info.name!, destination, sourceFolder: info.folder!, tip: info.tip!, files: info.files!, bytes: info.bytes!, historyBytes: info.historyBytes!,
-      stays: info.stays ?? [], staysTotal: info.staysTotal ?? 0, staysCut: info.staysCut === true, needBytes, freeBytes, enough: freeBytes >= needBytes,
+      stays: info.stays ?? [], staysTotal: info.staysTotal ?? 0, staysCut: info.staysCut === true, needBytes, freeBytes, enough: freeBytes >= needBytes, approx: info.approx === true,
     } };
   }
 
   /** Ask every device that is on. Several that name different projects are never chosen between. */
   private async findHolder(chat: string, signal?: AbortSignal): Promise<{ ok: true; holder: string; info: InfoBody } | { ok: false; failure: FetchFailure }> {
-    const { online, offlineCount } = await this.#o.port.holders(chat);
+    const { online, offlineCount, host } = await this.#o.port.holders(chat);
     const answers = await Promise.all(online.map(async (h) => ({ h, r: await this.#o.client.ask(h, chat, signal) })));
     if (signal?.aborted) return fail('cancelled');
     const yes = answers.filter((a): a is { h: string; r: { ok: true; info: InfoBody } } => a.r.ok);
     if (yes.length > 0) {
-      if (new Set(yes.map((y) => y.r.info.project)).size > 1) return fail('copies-differ');
-      return { ok: true, holder: yes[0].h, info: yes[0].r.info };
+      // WHY a fixed rule and not "refuse when they differ": several devices may each have their own copy of the folder. The one the chat runs on (or last ran on) is the person's own answer; else a device that
+      // already shares it; else the first one by the list's stable order (`online` is in that order, the chat's device first).
+      const pick = yes.find((y) => y.h === host) ?? yes.find((y) => y.r.info.shared === true) ?? yes[0];
+      return { ok: true, holder: pick.h, info: pick.r.info };
     }
     // WHY a named holder refusal beats "off": a device that IS on and says "this project holds a secret" is the answer the person needs
-    const named = answers.map((a) => (a.r.ok ? null : a.r.reason)).find((r) => r === 'secret-in-history' || r === 'unsafe-files' || r === 'too-large' || r === 'busy' || r === 'cannot-share');
-    if (named) return fail(named === 'cannot-share' ? 'holder-cannot-share' : named);
+    const named = answers.map((a) => (a.r.ok ? null : a.r.reason)).find((r) => r === 'secret-in-history' || r === 'unsafe-files' || r === 'too-large' || r === 'busy');
+    if (named) return fail(named);
+    // WHY "off" wins over "cannot share": a device that is off may be the one that has the project (and shares it)
+    if (offlineCount > 0) return fail('holder-offline');
+    if (answers.some((a) => !a.r.ok && a.r.reason === 'cannot-share')) return fail('holder-cannot-share');
     const heard = answers.some((a) => !a.r.ok && (a.r.reason === 'no-project' || a.r.reason === 'not-shared' || a.r.reason === 'no-such-chat'));
-    // every device that is on said "not here" or did not answer; one that is off may be the one that has it
-    if (offlineCount > 0 || !heard) return fail('holder-offline');
+    // every device that is on said "not here" or did not answer
+    if (!heard) return fail('holder-offline');
     return fail('no-holder');
   }
 
@@ -153,7 +160,8 @@ export class ProjectFetcher {
     const f = await this.facts(chat);
     if (!f.ok) return f;
     if ([...this.#jobs.values()].length >= 1) return fail('busy');   // WHY one at a time: each is a whole copy of a project on this disk and one download on this link
-    if (!f.facts.enough) return fail('not-enough-space', { needBytes: f.facts.needBytes, freeBytes: f.facts.freeBytes });
+    // WHY not on an estimate: the other device has not shared the project yet, so its size is a guess; the real check with the real file size comes before anything is downloaded
+    if (!f.facts.enough && !f.facts.approx) return fail('not-enough-space', { needBytes: f.facts.needBytes, freeBytes: f.facts.freeBytes });
     const job = randomBytes(8).toString('hex'); const ctl = new AbortController();
     this.launch(job, chat, f.facts, ctl, {});
     return { ok: true, job };
@@ -228,8 +236,9 @@ export class ProjectFetcher {
         await fs.promises.mkdir(path.join(temp, '.youcoded', 'mesh-files'), { recursive: true });
         await fs.promises.writeFile(path.join(temp, IN_PROGRESS_MARKER), job);
       }
-      const project = this.#o.port.tempProject(temp, f.project);
+      let project = this.#o.port.tempProject(temp, f.project);
       await project.init();
+      let reprobed = false;
       let total = 0; let began: Extract<Awaited<ReturnType<FetchClient['begin']>>, { ok: true }> | null = null;
       let freshRetry = false; let waited = false;
       // what the window is shown while waiting: the last real numbers, so they never jump back to 0 (also on a resumed copy: from the note about the file)
@@ -241,6 +250,18 @@ export class ProjectFetcher {
         const b = await this.#o.client.begin(f.holder, f.project, chat, ctl.signal);
         if (!b.ok) {
           if (b.reason === 'cancelled') { result = { reason: 'cancelled' }; throw new Stop(); }
+          // WHY one quiet look again: the other device restarted since the confirmation and forgot the id it gave for a project it had not shared yet. It is asked once more; if it names the same project under a new id,
+          // the copy continues under that id (nothing was downloaded yet), and only when it still does not have it is "not shared" the answer.
+          if (b.reason === 'not-shared' && !reprobed) {
+            reprobed = true;
+            const again = await this.#o.client.ask(f.holder, chat, ctl.signal);
+            if (again.ok && again.info.project && again.info.project !== f.project) {
+              const nid = again.info.project;
+              await this.writeJournal((j) => j.map((x) => (x.job === job ? { ...x, project: nid } : x)));
+              f.project = nid; project = this.#o.port.tempProject(temp, nid); await project.init();
+              continue;
+            }
+          }
           if (b.reason === 'offline' || b.reason === 'no-answer') { waited = true; if (await this.waitForHolder(job, chat, f, ctl, startedAt, shown.done, shown.total, emit)) continue; result = ctl.signal.aborted ? { reason: 'cancelled' } : { reason: 'holder-offline' }; throw new Stop(); }
           // WHY busy and no-room go back to waiting once a copy has been under way (or resumed): the holder is occupied or short of room for now, and the partial is worth keeping; only final answers end the copy
           if ((b.reason === 'busy' || b.reason === 'no-room') && (o.resumed || waited)) {
@@ -385,6 +406,7 @@ export class ProjectFetcher {
     if (r === 'no-room') return { reason: 'holder-no-space', needBytes: need, freeBytes: free };
     if (r === 'offline' || r === 'no-answer') return { reason: 'holder-offline' };
     if (r === 'cancelled') return { reason: 'cancelled' };
+    if (r === 'no-such-chat') return { reason: 'chat-not-found' };
     return { reason: (['unsafe-files', 'secret-in-history', 'too-large', 'busy', 'no-project', 'not-shared'] as string[]).includes(r) ? (r as FetchReason) : 'error' };
   }
 
@@ -459,8 +481,14 @@ export class ProjectFetcher {
             reportFailure({ what: 'a project copy stopped while being placed and the folder at its destination does not match it, so it was left alone and sync was NOT switched on', cause: new Error('not the copy'), where: 'mesh.fetch' });
           }
         } else if (e.renamed === true && await isDir(e.dest)) {
-          // published, and the app stopped before sync was switched on: do it now (nothing else about the folder is touched)
-          await this.#o.ids.adopt(e.project, e.dest); await this.#o.ids.alias(e.source, e.dest); await this.#o.port.registerSync(e.dest, e.project); resumedSync++;
+          // published, and the app stopped before sync was switched on. WHY checked again: days may have passed and the folder at that place may no longer be our copy (deleted and made again by the person, another
+          // project put there). It is taken as ours only when its own history still ends at the head this copy was made for; the person's later edits do not matter (sync records them as it always does).
+          const seen = typeof e.tip === 'string' ? await this.#o.port.tempProject(e.dest, e.project).verifyHere().catch((cause: unknown) => { reportFailure({ what: 'check that a published project copy is still the copy before switching sync on', cause, where: 'mesh.fetch' }); return null; }) : null;
+          if (seen && seen.head === e.tip) {
+            await this.#o.ids.adopt(e.project, e.dest); await this.#o.ids.alias(e.source, e.dest); await this.#o.port.registerSync(e.dest, e.project); resumedSync++;
+          } else {
+            reportFailure({ what: 'a project copy was published but the folder there no longer matches it, so it was left alone and sync was NOT switched on', cause: new Error('not the copy'), where: 'mesh.fetch' });
+          }
         }
         await this.writeJournal((j) => j.filter((x) => x.job !== e.job));
       } catch (cause) { reportFailure({ what: 'finish cleaning up a project copy that was cut short', cause, where: 'mesh.fetch' }); }
@@ -471,7 +499,7 @@ export class ProjectFetcher {
   /** Continue a copy left by an earlier run of the app (same job id and temp folder; it waits for the other device if it is not on yet). */
   private resumeJob(e: JournalEntry & { chat: string; holder: string; bytes: number; at: number }): void {
     const ctl = new AbortController();
-    const facts: FetchFacts = { holder: e.holder, holderName: this.#o.port.nameOf(e.holder), project: e.project, name: path.basename(e.dest), destination: e.dest, sourceFolder: e.source, tip: '', files: 0, bytes: e.bytes, historyBytes: 0, stays: [], staysTotal: 0, staysCut: false, needBytes: 0, freeBytes: 0, enough: true };
+    const facts: FetchFacts = { holder: e.holder, holderName: this.#o.port.nameOf(e.holder), project: e.project, name: path.basename(e.dest), destination: e.dest, sourceFolder: e.source, tip: '', files: 0, bytes: e.bytes, historyBytes: 0, stays: [], staysTotal: 0, staysCut: false, approx: false, needBytes: 0, freeBytes: 0, enough: true };
     this.launch(e.job, e.chat, facts, ctl, { resumed: true, startedAt: e.at, madeParent: e.madeParent ?? null, stage: e.stage });
   }
 }
