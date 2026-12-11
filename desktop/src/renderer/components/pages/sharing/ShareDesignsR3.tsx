@@ -331,13 +331,8 @@ export default function ShareDesignsR3() {
   useScreenOpen('pages/library/r3-auto-c-list-phone', () => setView('auto-c-list', 'pages/library/r3-auto-c-list-phone'));
 
   const close = () => setShown(null);
-  // WHY capture-phase Escape: this host sits beside the app, not inside it, like the other photo-only sheets.
-  useEffect(() => {
-    if (!view) return undefined;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); setShown(null); } };
-    window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
-  }, [view]);
+  // WHY no Escape handler of its own: each Dialog closes itself on Escape through the app's own close stack, which is what
+  // shoot's Escape check measures; a window listener here also closed the page underneath.
   // The notes strip is not a popup: it fills the slot above the chat's message box (share-drawing-tray.ts).
   const strip = view === 'notes-b' || view === 'notes-b-changed';
   useEffect(() => {

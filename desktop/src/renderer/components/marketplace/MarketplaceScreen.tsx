@@ -31,6 +31,7 @@ import { platformDisplayName } from "../../../shared/platform-display";
 import type { SkillEntry } from "../../../shared/types";
 import type { ThemeRegistryEntryWithStatus } from "../../../shared/theme-marketplace-types";
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
+import { useDrawnSlot } from '../pages/sharing/share-drawing-tray';
 
 // Integrations carry their catalog metadata plus live installed/connected state
 // (type and detail page: IntegrationDetailOverlay.tsx since the 2026-10-04 redesign).
@@ -99,6 +100,9 @@ export default function MarketplaceScreen({
     return f;
   });
   const [detail, setDetail] = useState<DetailTarget | null>(null);
+  // WHY (pages sharing, round 4 drawings): the photo-only build can fill the area under the band with a DRAWN design for where shared
+  // pages appear. It is always null in the real app and the website (share-drawing-tray.ts), so nothing changes there.
+  const drawn = useDrawnSlot('marketplace');
   // Photo-only build: `shoot` opens a tab, a search, or a detail by name. Fixture ids from the
   // practice marketplace: the civic-report skill and the meadow-mist theme.
   useScreenOpen('marketplace/skills', () => setFilter({ ...emptyFilter(), type: 'plugin' }));
@@ -504,7 +508,8 @@ export default function MarketplaceScreen({
           hero and filter bar showed the wallpaper sharp through them on Meadow Mist). The fade
           here needs a masked wallpaper copy laid over the page (the chat's ChatEdgeFade) — an
           open question for Destin, not decided here. */}
-      <div ref={scrollRef} className="relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      {drawn}
+      <div ref={scrollRef} className={`relative flex-1 min-h-0 overflow-y-auto overflow-x-hidden flex flex-col [scrollbar-width:none] [&::-webkit-scrollbar]:hidden${drawn ? ' hidden' : ''}`}>
       {/* WHY no title or exit here any more (decisions "Full-screen titles", H-1, and
           "Way back to chat", H-5): the screen names itself in the band above, centred
           with its icon, and leaves by the band's light "Esc · Back to chat" (FV-6) — the same

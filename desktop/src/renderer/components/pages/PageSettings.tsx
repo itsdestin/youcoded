@@ -27,6 +27,7 @@ import { startWords } from '../automations/automation-words';
 import { ChoicePill } from '../automations/AutomationPermissions';
 import { isWorkbenchMode } from '../../workbench-mode';
 import { FootConfirm } from './FootConfirm';
+import { useDrawnSlot } from './sharing/share-drawing-tray';
 import { PageSharingRow as SharingRow, PageSharingPage as SharingPage, ShareFlow } from './sharing/PageSharing';
 import { usePageShare } from './sharing/use-page-share';
 import { AUTOMATIONS_PAGE_ID } from '../../../shared/automation-types';
@@ -73,6 +74,8 @@ function PageSettingsBody({ page, onConnect, onEdit, sharing }: { page: PageSumm
   const files = all.filter((c) => c.kind === 'files');
   const sites = page.openSites ?? [];
   const foot = React.useRef<HTMLDivElement>(null);
+  // WHY (pages sharing, round 4 drawings): the photo-only build can draw the "Notes for the assistant" line here. Always null in the real app.
+  const drawnNotes = useDrawnSlot('page-settings');
   React.useEffect(() => { if (photoView() === 'foot') foot.current?.scrollIntoView({ block: 'end' }); }, []);
   // WHY photo-only: a picture of the Sharing row wants it in the middle of the window; a real visit never scrolls.
   const shareTop = React.useRef<HTMLDivElement>(null);
@@ -144,6 +147,7 @@ function PageSettingsBody({ page, onConnect, onEdit, sharing }: { page: PageSumm
       </section>
 
       <div ref={shareTop}>{sharing}</div>
+      {drawnNotes}
       <PageAutomations pageId={page.id} onOpen={onConnect} />
       <div ref={foot}><DeletePage page={page} /></div>
     </div>

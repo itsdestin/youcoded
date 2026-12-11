@@ -136,6 +136,20 @@ const R3: readonly ScreenEntry[] = [
   r3('pages/library/r3-auto-c-list'), r3('pages/library/r3-auto-c-list-phone', true),
 ];
 
+// Design round 4 (2026-12-11): DRAWN OPTIONS for where shared pages appear in the marketplace, a plugin's page, and the notes line in Page
+// settings (components/pages/sharing/ShareDesignsR4.tsx). WHY listed here: each opens by name in the photo-only build only.
+const r4 = (name: string, area: string, phone = false, params: Record<string, string> = {}): ScreenEntry => ({
+  name, tags: [area, 'view', 'sharing', 'drawing', ...(phone ? ['narrow'] : [])], params, ...(phone ? { viewport: PHONE } : {}), newIn: 'after' as const,
+});
+const R4: readonly ScreenEntry[] = [
+  ...['a', 'b', 'c'].flatMap((k) => [r4(`marketplace/r4-browse-${k}`, 'marketplace'), r4(`marketplace/r4-browse-${k}-phone`, 'marketplace', true)]),
+  r4('marketplace/detail/r4-plugin-a', 'marketplace'), r4('marketplace/detail/r4-plugin-a-phone', 'marketplace', true),
+  r4('pages/library/r4-plugin-b', 'pages'), r4('pages/library/r4-plugin-b-phone', 'pages', true),
+  r4('pages/library/r4-plugin-add', 'pages'), r4('pages/library/r4-plugin-add-phone', 'pages', true),
+  r4('pages/library/settings/r4-notes-line', 'pages', false, { pagesSettings: 'page-money' }),
+  r4('pages/library/settings/r4-notes-line-phone', 'pages', true, { pagesSettings: 'page-money' }),
+];
+
 const PAGES_LIST: readonly ScreenEntry[] = [
   pg('pages', 'view'),
   // The list couldn't be read: the full-screen error (gt-r1#B-3).
@@ -313,6 +327,7 @@ const PAGES_LIST: readonly ScreenEntry[] = [
   // Pages sharing, on the real screens against the workbench's fake sharing channels (components/pages/sharing/).
   ...R2,
   ...R3,
+  ...R4,
   pg('pages/library', 'view'),
   // Page settings replaced the connections window (pages-finish deck 2, Q-settingswindow).
   { ...pg('pages/library/settings', 'dialog'), newIn: 'after' },

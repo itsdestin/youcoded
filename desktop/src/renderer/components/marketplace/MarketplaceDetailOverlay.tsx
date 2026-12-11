@@ -33,6 +33,7 @@ import { DetailActions, DetailIdentity, DetailPage, InstallFailed, type DetailSe
 import { CountChip, ThumbsChip } from "./FactChips";
 import { workbenchThemeLiked } from "../../workbench-mode";
 import { Tooltip } from '../ui';
+import { useDrawnSlot } from '../pages/sharing/share-drawing-tray';
 
 export type DetailTarget =
   | { kind: "skill"; id: string }
@@ -252,6 +253,7 @@ function SkillDetail({
   // File viewer for items in "What's inside" — nested layer-3 popup that reads the
   // local install first, the remote raw URL as fallback.
   const [fileTarget, setFileTarget] = useState<FileViewerTarget | null>(null);
+  const pagePart = useDrawnSlot('plugin-page');
   const stats = useMarketplaceStats().plugins[entry.id];
   const catalog = entry.catalog;
   const typeLabel = catalog ? CATALOG_TYPE_LABEL[catalog.itemType].one : "Plugin";
@@ -356,6 +358,8 @@ function SkillDetail({
   // Overhaul (decision #3): what it does to your machine, in plain words, BEFORE the
   // description — read it, then decide. So it stays open in every layout.
   if (catalog) sections.push({ id: "can-do", label: "What this can do", node: <CapabilityList catalog={catalog} />, side: true });
+  // WHY first in the reading column: (pages sharing, round 4 drawings): the photo-only build can show a DRAWN "Includes a page" card so it is seen without scrolling. Always null in the real app.
+  if (pagePart) sections.push({ id: "includes-page", label: "Includes a page", node: pagePart });
   sections.push({
     id: "about",
     label: "About",

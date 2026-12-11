@@ -80,7 +80,10 @@ function activeFilterCount(f: FilterState): number {
 // "grouped when browsing, split when looking for something specific").
 // "All" counts only what the grouped grid shows (bundles + standalone items
 // + themes), so the two numbers say what you will actually see.
-function useTypeTabs(active: string) {
+// WHY `pagesTab` (pages sharing, round 4 drawing): an extra "Pages" choice the sharing design shows beside the kinds. Only the photo-only
+// drawing passes it, so the real marketplace is unchanged until the owner picks a design.
+export interface PagesTab { active: boolean; count: number; icon: React.ReactNode; onPick(): void }
+function useTypeTabs(active: string, pagesTab?: PagesTab) {
   const mp = useMarketplace();
   const counts: Record<CatalogItemType, number> = { plugin: 0, skill: 0, specialist: 0, tool: 0, prompt: 0 };
   let grouped = 0;
@@ -95,6 +98,7 @@ function useTypeTabs(active: string) {
       id: t,
       label: <SegmentedTabLabel icon={typeIcon(t)} text={CATALOG_TYPE_LABEL[t].many} count={counts[t]} active={active === t} />,
     })),
+    ...(pagesTab ? [{ id: "page", label: <SegmentedTabLabel icon={pagesTab.icon} text="Pages" count={pagesTab.count} active={pagesTab.active} /> }] : []),
     { id: "theme", label: <SegmentedTabLabel icon={<PaletteIcon />} text="Themes" count={themes} active={active === "theme"} /> },
   ];
 }
@@ -104,14 +108,16 @@ interface Props {
   onChange(next: FilterState): void;
 }
 
-export default function MarketplaceFilterBar({ value, onChange }: Props) {
+export default function MarketplaceFilterBar({ value, onChange, pagesTab }: Props & { pagesTab?: PagesTab }) {
   const compact = useNarrowViewport();
   const [sheetOpen, setSheetOpen] = useState(false);
-  const typeTabs = useTypeTabs(value.type ?? "all");
+  const shown = pagesTab?.active ? "page" : (value.type ?? "all");
+  const typeTabs = useTypeTabs(shown, pagesTab);
 
   // Maps a Type tab id back onto FilterState.type. "all" → null keeps
   // isActive() / activeFilterCount() exactly as they were: no type filter.
   const setTypeTab = (id: string) => {
+    if (id === "page") { pagesTab?.onPick(); return; }
     onChange({ ...value, type: id === "all" ? null : (id as TypeChip) });
   };
   const setVibe = (v: string) => onChange({ ...value, vibe: (v || null) as VibeChip | null });
@@ -139,7 +145,7 @@ export default function MarketplaceFilterBar({ value, onChange }: Props) {
               kinds used to hide inside Filters, off-screen in a sideways row. Here they are one swipe away, and the picked one is
               scrolled into view. The Filters sheet still holds everything. */}
           <div className="scroll-mask scroll-mask--chips w-full overflow-x-auto mt-2 pb-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-            <TypeRow tabs={typeTabs} value={value.type ?? "all"} onChange={setTypeTab} />
+            <TypeRow tabs={typeTabs} value={shown} onChange={setTypeTab} />
           </div>
         </div>
         {sheetOpen && (
@@ -169,7 +175,7 @@ export default function MarketplaceFilterBar({ value, onChange }: Props) {
         <SegmentedTabs
           variant="pill"
           tabs={typeTabs}
-          value={value.type ?? "all"}
+          value={shown}
           onChange={setTypeTab}
           aria-label="Type"
         />
