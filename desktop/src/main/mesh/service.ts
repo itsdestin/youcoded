@@ -96,7 +96,7 @@ import { ProjectFetcher, type FetchEvent, type FetchFacts, type FetchFailure } f
 import { ProjectIds } from './files/project-ids';
 import { projectFolderIsHere } from './project-here';
 import { checkShareable, cannotShareWhy, realOrResolved } from './files/share-guard';
-import { setMeshRoot, hasMeshMarker, isOlderSyncHistory } from './files/mesh-roots';
+import { setMeshRoot, hasMeshMarker, isOlderSyncHistory, meshFolderIdentity } from './files/mesh-roots';
 import { ensureYoucodedExcluded } from './files/git-exclude';
 import { ProjectWatcher } from './files/watcher';
 import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
@@ -536,7 +536,7 @@ export class MeshService {
     this.#presenceOkSince = null;
     if (this.#retryTimer) clearTimeout(this.#retryTimer);
     this.#planTimer?.cancel();
-    this.#headsTimer?.cancel();
+    this.#headsTimer?.cancel(); this.#absentTimer?.cancel(); this.#absentTimer = null; this.#absent.clear();
     // the feed stops first: a copy of a chat file in flight finishes before the store closes
     this.#unregAliases?.(); this.#unregAliases = null; this.#unsubPublish?.(); this.#unsubStatus?.(); this.#unsubMeta?.(); this.#watching?.stop(); this.#handOver?.close();
     await this.#feed?.stop().catch((cause) => reportFailure({ what: 'stop copying chat files when the mesh stops', cause, where: 'mesh.service' }));
@@ -1447,7 +1447,7 @@ export class MeshService {
         isOnline: async (h) => (await this.devicesOnline()).includes(h),
         nameOf: (h) => this.roster.activeDevices().find((d) => toHex(d.deviceId) === h)?.name ?? null,
         tempProject: (root, projectId) => new MeshProject({
-          space: { id: `project:${projectId}`, kind: 'project', root }, projectId, deviceName: this.o.deviceName, selfId: selfHex, group: `project:${projectId}`, peers: () => [], now: () => this.now(), log: (m) => this.o.log('files', { note: m.slice(0, 80) }),
+          space: { id: `project:${projectId}`, kind: 'project', root }, projectId, unpacking: true, deviceName: this.o.deviceName, selfId: selfHex, group: `project:${projectId}`, peers: () => [], now: () => this.now(), log: (m) => this.o.log('files', { note: m.slice(0, 80) }),
           // a copy being unpacked has no link: nothing is sent from it
           link: { sendLive: () => false },
         }),
@@ -1462,12 +1462,41 @@ export class MeshService {
     // WHY wrapped: a failed sweep (an unreadable list, a disk error) must never skip registering the shared folders below
     try { await this.#fetcher?.sweep(); } catch (cause) { reportFailure({ what: 'clean up or continue project copies after a restart', cause, where: 'mesh.service' }); }
     for (const [id, folder] of await ids.all()) {
-      if (!(await projectFolderIsHere(folder))) continue;
+      if (!(await projectFolderIsHere(folder))) { await this.noteAbsent(id, folder); continue; }
+      // WHY: a folder at the remembered place that is not this project's (no mark of ours, or another project's) is never written into or adopted at a restart
+      if ((await meshFolderIdentity(folder, id)) !== 'ok') { await this.noteAbsent(id, folder, 'other'); continue; }
       // WHY through registerProject (idempotent, one at a time per folder): a request that shares the same folder while this runs gets the same project, never a second one
       await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id).catch((cause) => reportFailure({ what: 'share a project folder again after a restart (it stays shared; the next start tries again)', cause, where: 'mesh.service' }));
     }
     // WHY after the folders are registered: kept copies are looked for in the shared projects; expired ones go now, the rest get their expiry timer
     await this.#fetchHolder?.sweepHeld([...this.#sharedProjects.values()]);
+  }
+  /** Registered projects whose folder is not there (renamed away, unplugged, deleted) at start or while running: reported once, kept registered, looked at again every minute and at every connect/hello. */
+  readonly #absent = new Map<string, { folder: string; told: string }>();
+  #absentTimer: { cancel(): void } | null = null;
+  private async noteAbsent(id: string, folder: string, because?: 'other'): Promise<void> {
+    const why = because ?? await fs.promises.stat(folder).then((st) => (st.isDirectory() ? 'unreadable' : 'missing'), (e: NodeJS.ErrnoException) => (e.code === 'ENOENT' || e.code === 'ENOTDIR' ? 'missing' : 'unreadable') /* benign: the answer IS the reason */);
+    if (!this.#absent.has(id)) reportFailure({ what: 'sync a project (its folder is not here; it stays registered and is looked for again every minute)', cause: new Error(`project-root-gone:${why}`), where: 'mesh.files' });
+    this.#absent.set(id, { folder, told: why }); this.armAbsent();
+  }
+  private armAbsent(): void {
+    if (this.#absentTimer || this.#absent.size === 0 || this.#stopped) return;
+    this.#absentTimer = this.#clock.setTimeout(() => { this.#absentTimer = null; void this.recheckAbsent().catch((cause) => reportFailure({ what: 'look again for a project folder that was not here', cause, where: 'mesh.files' })); }, 60_000);
+  }
+  /** A registered project whose folder is back (the same one: mesh's marker and history, naming this project) is picked up again; a different folder at that path is never adopted and is said so, once. */
+  async recheckAbsent(): Promise<void> {
+    for (const [id, a] of [...this.#absent]) {
+      if (!(await projectFolderIsHere(a.folder))) continue;
+      const ident = await meshFolderIdentity(a.folder, id);
+      if (ident === 'ok') {
+        this.#absent.delete(id);
+        await this.registerProject({ id: `project:${id}`, kind: 'project', root: a.folder }, id).catch((cause) => { this.#absent.set(id, a); reportFailure({ what: 'share a project folder again after it came back', cause, where: 'mesh.files' }); });
+      } else if (a.told !== 'other') {
+        this.#absent.set(id, { ...a, told: 'other' });
+        reportFailure({ what: 'sync a project (a different folder is at its place now; it is never taken over)', cause: new Error('project-root-gone:other'), where: 'mesh.files' });
+      }
+    }
+    this.armAbsent();
   }
   private foldsNames(): boolean { return process.platform === 'win32' || process.platform === 'darwin'; }
   private foldKey(p: string): string { return this.foldsNames() ? p.toLowerCase() : p; }
@@ -1534,7 +1563,7 @@ export class MeshService {
   /** Is a folder watched for local saves right now? */
   isWatching(folder: string): boolean { return this.#projectWatchers.has(this.foldKey(path.resolve(folder))); }
   /** A round soon in every shared project (the relay connected again: a network came back or the computer woke). */
-  private nudgeProjectWatchers(): void { for (const w of this.#projectWatchers.values()) w.nudge(); }
+  private nudgeProjectWatchers(): void { for (const w of this.#projectWatchers.values()) w.nudge(); if (this.#absent.size) void this.recheckAbsent().catch((cause) => reportFailure({ what: 'look again for a project folder that was not here', cause, where: 'mesh.files' })); }
 
   private async existingHidden(real: string): Promise<{ sync: boolean; remote: boolean; files: boolean }> {
     const has = (n: string): Promise<boolean> => fs.promises.lstat(path.join(real, '.youcoded', n)).then(() => true, () => false /* benign: not there */);

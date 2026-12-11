@@ -25,11 +25,24 @@ export function overlapsMeshRoot(p: string): boolean {
 
 /** Does the folder itself carry mesh's marker? (one look; true also when the registry does not know it yet, e.g. at the start of the app) */
 export async function hasMeshMarker(root: string): Promise<boolean> { return fs.promises.stat(path.join(root, MARKER)).then((s) => s.isFile(), () => false /* benign: no marker */); }
-/** Write the marker (creates only mesh's own folder inside `.youcoded`). */
-export async function writeMeshMarker(root: string): Promise<void> {
+/** Write the marker (creates only mesh's own folder inside `.youcoded`), naming the project it belongs to (`project: <id>`), so a different folder that later appears at the same path is told apart from this one. */
+export async function writeMeshMarker(root: string, projectId?: string, replace = false): Promise<void> {
   const file = path.join(root, MARKER);
   await fs.promises.mkdir(path.dirname(file), { recursive: true });
-  await fs.promises.writeFile(file, 'mesh-files\n', { flag: 'a' });
+  const have = await fs.promises.readFile(file, 'utf8').catch(() => '' /* benign: not written yet */);
+  if (have && (!projectId || have.includes(`project: ${projectId}\n`))) return;
+  if (have && /^project: /m.test(have) && !replace) return;   // another project's marker is never rewritten here (only a copy still being unpacked, which is ours by construction, may change its id between tries)
+  await fs.promises.writeFile(file, `mesh-files\n${projectId ? `project: ${projectId}\n` : ''}`);
+}
+/** Is the folder at `root` the one registered as `projectId`? 'ok' = mesh's marker and history are there and the marker names this project (or names none: written before ids were kept);
+ *  'other' = a marker for another project; 'none' = no marker or no history (some other folder, or one that was emptied). */
+export async function meshFolderIdentity(root: string, projectId: string): Promise<'ok' | 'other' | 'none'> {
+  let marker: string;
+  try { marker = await fs.promises.readFile(path.join(root, MARKER), 'utf8'); } catch { /* benign: no marker */ return 'none'; }
+  const hist = await fs.promises.stat(path.join(root, '.youcoded', 'sync.git')).then((s) => s.isDirectory(), () => false /* benign: no history */);
+  if (!hist) return 'none';
+  const m = /^project: (.+)$/m.exec(marker);
+  return !m || m[1].trim() === projectId ? 'ok' : 'other';
 }
 
 /** The older sync's history has a remote called `origin` (it syncs with GitHub); mesh's never does. Read straight from the repository's config file (small, no program run). */

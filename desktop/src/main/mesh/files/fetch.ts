@@ -137,24 +137,34 @@ export class FetchHolder {
 
   private async probe(sender: string, b: { id: string; chat: string }): Promise<void> {
     if (this.repeat(sender, b.id, KIND_FETCH_INFO)) return;
+    // WHY joined (fourth live run, E3): a person's popup asks again every few seconds with a NEW id while the holder, just started and busy, is still working out the first answer; each ask started the same slow work again (up to the limit of four, then "busy"). A repeat ask for the same chat from the same device now waits for the work in flight and is answered by it.
+    const ck = `${sender}:${b.chat}`; const flying = this.#probing.get(ck);
+    if (flying) { flying.ids.add(b.id); return; }
     const k = `${sender}:${b.id}`; const ctl = new AbortController();
     if (this.#running.size >= 4) { this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'busy' })); return; }
+    this.#probing.set(ck, { orig: b.id, ids: new Set() });
     this.#running.set(k, ctl);
     // WHY a time limit of its own: the answer is only useful while the person watches the confirmation; the search for what stays behind has its own, shorter budget
     const timer = setTimeout(() => ctl.abort(), 60_000);
     try {
       const r = await this.#o.port.projectOfChat(b.chat);
       if (r === 'not-shared') return await this.probeUnshared(sender, b, ctl.signal);
-      if (typeof r === 'string') return this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: r }));
+      if (typeof r === 'string') return this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: r }));
       const offer = await r.project.offer(ctl.signal);
-      if (!offer.head) return this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'no-project' }));
-      if (offer.issues.length) return this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'unsafe-files' }));
+      if (!offer.head) return this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'no-project' }));
+      if (offer.issues.length) return this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'unsafe-files' }));
       const stays = await findStays(r.folder, { oversize: offer.oversize, signal: ctl.signal });
-      this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: true, project: r.id, name: r.name, folder: r.folder, home: this.#o.home, tip: offer.head, files: offer.files, bytes: offer.bytes, historyBytes: offer.historyBytes, stays: stays.stays, staysTotal: stays.total, staysCut: stays.cut, shared: true }));
+      this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: true, project: r.id, name: r.name, folder: r.folder, home: this.#o.home, tip: offer.head, files: offer.files, bytes: offer.bytes, historyBytes: offer.historyBytes, stays: stays.stays, staysTotal: stays.total, staysCut: stays.cut, shared: true }));
     } catch (e) {
       // a cancel (end) or the time limit: nothing is answered, the asker's own wait ends; anything else is named `error`
-      if (!ctl.signal.aborted) { this.#o.log?.('fetch-probe-failed', { err: String((e as Error).message).slice(0, 80) }); this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'error' })); }
-    } finally { clearTimeout(timer); this.#running.delete(k); }
+      if (!ctl.signal.aborted) { this.#o.log?.('fetch-probe-failed', { err: String((e as Error).message).slice(0, 80) }); this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: 'error' })); }
+    } finally { clearTimeout(timer); this.#running.delete(k); this.#probing.delete(ck); }
+  }
+  readonly #probing = new Map<string, { orig: string; ids: Set<string> }>();   // `${sender}:${chat}` -> the ids of repeat asks that wait for the work in flight
+  /** Answer a probe, and every repeat ask that joined it meanwhile (the same answer under its own id). */
+  private reply(sender: string, b: { id: string; chat: string }, kind: string, body: CborValue): void {
+    this.remember(sender, b.id, kind, body);
+    for (const id of this.#probing.get(`${sender}:${b.chat}`)?.ids ?? []) this.remember(sender, id, kind, { ...(body as Record<string, CborValue>), id });
   }
 
   /**
@@ -164,15 +174,15 @@ export class FetchHolder {
    */
   private async probeUnshared(sender: string, b: { id: string; chat: string }, signal: AbortSignal): Promise<void> {
     const u = await this.#o.port.unsharedOfChat(b.chat);
-    if (typeof u === 'string') { this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: u })); return; }
-    if ('refusal' in u) { this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: u.refusal, why: u.why })); return; }
+    if (typeof u === 'string') { this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: u })); return; }
+    if ('refusal' in u) { this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: u.refusal, why: u.why })); return; }
     const refusal = await this.surveyRefusal(u.folder, signal);
-    if (refusal.reason) { this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: refusal.reason })); return; }
+    if (refusal.reason) { this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: refusal.reason })); return; }
     const look = refusal.look!;
     // what stays behind: secrets and generated folders by the cheap walk, over-size files from the look
     const walk = await findStays(u.folder, { oversize: [], signal, ...this.#o.survey });
     const over = look.stays.filter((s) => s.why === 'over-cap');
-    this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: true, project: u.id, name: u.name, folder: u.folder, home: this.#o.home, tip: '0'.repeat(40), files: look.files, bytes: look.bytes, historyBytes: look.bytes, stays: [...walk.stays, ...over].slice(0, 100), staysTotal: walk.total + over.length, staysCut: walk.cut, approx: true }));
+    this.reply(sender, b, KIND_FETCH_INFO, infoBody({ id: b.id, ok: true, project: u.id, name: u.name, folder: u.folder, home: this.#o.home, tip: '0'.repeat(40), files: look.files, bytes: look.bytes, historyBytes: look.bytes, stays: [...walk.stays, ...over].slice(0, 100), staysTotal: walk.total + over.length, staysCut: walk.cut, approx: true }));
   }
   /** The look at a folder that is not shared yet, as a refusal when the first snapshot of it would not be copied (too large to look at, files that are refused, nothing to copy). */
   private async surveyRefusal(folder: string, signal: AbortSignal): Promise<{ reason: HolderRefusal | null; look?: Survey }> {
@@ -358,7 +368,9 @@ export class FetchHolder {
   /** The asker is done or gives up: stop work for that request and remove its file. */
   end(sender: string, id: string): void {
     const k = `${sender}:${id}`;
-    this.#running.get(k)?.abort();
+    // WHY not stopped while another ask waits on it: the first asker gave up, a later ask for the same chat still wants the answer
+    const joined = [...this.#probing.entries()].some(([ck, v]) => ck.startsWith(`${sender}:`) && v.orig === id && v.ids.size > 0);
+    if (!joined) this.#running.get(k)?.abort();
     const was = this.#transfers.has(k);
     void (was ? this.drop(k) : this.releaseKept(sender, id)).catch((e) => this.#o.log?.('fetch-drop-failed', { err: String((e as Error).message).slice(0, 80) }));
   }

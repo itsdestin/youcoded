@@ -36,7 +36,7 @@ import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
 import { execRule, neverSyncRule, parseLsTree, scanTree, type Issue, type Scan } from './inbound';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
 import { CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_HAVE, KIND_TIP, KIND_WANT, SEND_WINDOW, chunkBody, haveBody, tipBody, wantBody, type ChunkBody, type HaveBody, type TipBody, type WantBody } from './wire';
-import { isOlderSyncHistory, writeMeshMarker } from './mesh-roots';
+import { isOlderSyncHistory, meshFolderIdentity, writeMeshMarker } from './mesh-roots';
 import type { CborValue } from '../crypto/cbor';
 
 /** The part of the link this carrier uses (a real `Link` satisfies it; so does a fake in a test). */
@@ -60,6 +60,8 @@ export type FilesEvent =
 export interface ProjectOptions {
   space: SyncSpace;
   projectId: string;
+  /** A copy still being unpacked (the fetcher's temporary project): its folder is ours by construction, so the project-identity check is skipped and a retry under another id may rewrite the mark. */
+  unpacking?: boolean;
   deviceName: string;
   /** This device's 32-hex id (names its bundle ref). */
   selfId: string;
@@ -89,7 +91,7 @@ export interface ProjectOptions {
 }
 
 /** The project folder is not there, cannot be read, or is empty while the history has files: a round must not read that as "the person deleted everything". */
-export class ProjectRootGone extends Error { constructor(readonly why: 'missing' | 'unreadable' | 'empty') { super(`this project's folder is ${why === 'empty' ? 'empty' : why === 'missing' ? 'not found here' : 'not readable'}`); } }
+export class ProjectRootGone extends Error { constructor(readonly why: 'missing' | 'unreadable' | 'empty' | 'other') { super(`this project's folder is ${why === 'empty' ? 'empty' : why === 'missing' ? 'not found here' : why === 'other' ? 'now a different folder (it is never adopted)' : 'not readable'}`); } }
 
 interface State {
   peerHeads: Record<string, string>;
@@ -165,7 +167,7 @@ export class MeshProject {
     this.hist = new HistoryRepo(this.sgit, defaultTmpDir(this.histDir));
     this.inbox = new Inbox(path.join(this.meshDir, 'in'), { quotaBytes: 2 * (o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES), now: o.now, crash: o.crash });
     // WHY the longer secrets list (design 5.7): what is staged here is what leaves this device, so the list inbound also applies to the sending side
-    this.inner = o.gitTransport ?? new GitTransport({ holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, isSecret: (rel) => neverSyncRule(rel) !== null });
+    this.inner = o.gitTransport ?? new GitTransport({ oversizeLeavesSync: true, holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, isSecret: (rel) => neverSyncRule(rel) !== null });
   }
 
   private log(m: string): void { (this.o.log ?? (() => {}))(`[mesh-files] ${this.o.projectId}: ${m}`); }
@@ -196,7 +198,7 @@ export class MeshProject {
       // WHY refused here and not only in the request guard: the older sync keeps its GitHub history in the same hidden place; adopting it would write one history from two systems
       if (await isOlderSyncHistory(this.root)) throw new Error('This folder is already kept in sync by the older sync; project files cannot share it as well.');
       // WHY the marker BEFORE the history exists: a start that fails half way still leaves "this hidden history is mesh's own", so the next try adopts it (after the usual trust check) instead of calling it foreign
-      await writeMeshMarker(this.root);
+      await writeMeshMarker(this.root, this.o.projectId, this.o.unpacking === true);
       await this.inner.init(this.o.space);
       const bad = await inspectSyncRepo(this.mrDir, this.root);
       if (bad) throw untrustedRepoError(bad);
@@ -220,7 +222,7 @@ export class MeshProject {
     this.state = b ? { ...emptyState(), ...(JSON.parse(b.toString('utf8')) as Partial<State>) } : emptyState();
     this.loaded = true;
   }
-  private async saveState(): Promise<void> { await writeFileDurable(path.join(this.meshDir, 'state.json'), Buffer.from(JSON.stringify(this.state))); }
+  private async saveState(): Promise<void> { await this.rootOurs(); await writeFileDurable(path.join(this.meshDir, 'state.json'), Buffer.from(JSON.stringify(this.state))); }
 
   /** Where a copy for another device is cut: inside this project's own hidden folder (same disk, never in the user's tree). */
   get outDir(): string { return path.join(this.meshDir, 'out'); }
@@ -244,6 +246,7 @@ export class MeshProject {
     const r = await this.inner.push(this.o.space, `sync from ${this.o.deviceName}`);
     const after = await this.head();
     if (after !== before) await this.syncView(before, after);
+    await this.noteOverLimit(r.oversize);
     return { commit: r.commit, oversize: r.oversize, held: this.heldNow };
   }
 
@@ -258,6 +261,29 @@ export class MeshProject {
     const now = this.now(); this.mergeBlockedSince ??= now;
     return now - this.mergeBlockedSince >= MERGE_BLOCK_MAX_MS;
   }
+  private readonly overReported = new Set<string>();
+  /** Say once, by name, that a file stays on this device only because it is over the size limit (machine reason `file-over-limit:<path> <bytes>`, no content). Forgotten when the file is under the limit again, so a later growth is said again. */
+  private async noteOverLimit(now: string[], sizes?: Map<string, number>): Promise<void> {
+    for (const p of [...this.overReported]) if (!sizes && !now.includes(p)) this.overReported.delete(p);
+    for (const p of now) {
+      if (this.overReported.has(p)) continue;
+      this.overReported.add(p);
+      let size = sizes?.get(p) ?? -1;
+      if (size < 0) { try { size = (await fs.promises.stat(path.join(this.root, p))).size; } catch { size = 0; /* benign: the file is gone since; the size is only for the note */ } }
+      this.log(`file-over-limit: ${p} (${size} bytes) stays out of the other devices' copies`);
+      reportFailure({ what: 'keep a file in sync (it is over the size limit and stays on the device that has it)', cause: new Error(`file-over-limit:${p} ${size}`), where: 'mesh.files' });
+    }
+  }
+  /** The other half: the commits just applied name files their author took out of sync for size (a line in the commit message). Reported once each. */
+  private async noteLeftSync(from: string | null, to: string): Promise<void> {
+    const log = (await this.sgit.run(['log', '--format=%B%x00', from ? `${from}..${to}` : to], { ok: true })).out;
+    const sizes = new Map<string, number>(); const names: string[] = [];
+    for (const line of log.split('\n')) {
+      const m = /^file-over-limit: (\{.*\})$/.exec(line); if (!m) continue;
+      try { const j = JSON.parse(m[1]) as { p?: unknown; s?: unknown }; if (typeof j.p === 'string' && typeof j.s === 'number') { sizes.set(j.p, j.s); names.push(j.p); } } catch { /* benign: a line this app did not write is not a note */ }
+    }
+    if (names.length) await this.noteOverLimit(names, sizes);
+  }
   /** Files that are still being written (set by the folder watcher). */
   private unsettledFn: (() => Promise<string[]>) | null = null;
   setUnsettled(fn: (() => Promise<string[]>) | null): void { this.unsettledFn = fn; }
@@ -266,10 +292,14 @@ export class MeshProject {
   private heldPaths = new Set<string>();
   private async holdBack(): Promise<string[]> { const r = this.unsettledFn ? await this.unsettledFn() : []; this.heldNow = r.length; this.heldPaths = new Set(r); return r; }
 
-  private async guardRootThere(): Promise<void> {
+  /** Before ANY write under the project folder: it is there and it is this project's. WHY (fourth live run, E2): a write with "create the folders on the way" brought a renamed-away project folder back to life as a stub holding only hidden bits, which then looked like a different folder and could not be renamed back. */
+  private async rootOurs(): Promise<void> {
     try { await fs.promises.readdir(this.root); }
     catch (e) { throw new ProjectRootGone((e as NodeJS.ErrnoException).code === 'ENOENT' || (e as NodeJS.ErrnoException).code === 'ENOTDIR' ? 'missing' : 'unreadable'); }
+    // WHY the identity too (fourth live run, E2): a DIFFERENT folder that appears at this path (another project, or one that was emptied) must never be written into or adopted; it is reported (`project-root-gone:other`) and the real folder is picked up again the moment it is back
+    if (!this.o.unpacking && (await meshFolderIdentity(this.root, this.o.projectId)) !== 'ok') throw new ProjectRootGone('other');
   }
+  private async guardRootThere(): Promise<void> { await this.rootOurs(); }
   /** S6(a): the folder must exist, be readable and, when the history has files, hold something besides this app's hidden folder. */
   private async guardRoot(head: string | null): Promise<void> {
     let names: string[];
@@ -381,7 +411,7 @@ export class MeshProject {
   private async writeBlob(rel: string, oid: string, mode: string): Promise<void> {
     const bytes = (await this.sgit.bytes(['cat-file', 'blob', oid])).out;
     const tmpDir = path.join(this.meshDir, 'tmp');
-    await ensureDir(tmpDir);
+    await this.rootOurs(); await ensureDir(tmpDir);
     const tmp = path.join(tmpDir, `w-${process.pid}-${this.tmpCounter++}`);
     await fs.promises.writeFile(tmp, bytes, { mode: mode === '100755' ? 0o755 : 0o644 });
     const full = path.join(this.root, rel);
@@ -410,7 +440,7 @@ export class MeshProject {
       this.emit({ type: 'blocked', project: this.o.projectId, why: `the combined project holds files this app will not write (${scan.issues[0].detail}: ${scan.issues[0].path})` });
       throw new Error('blocked: unsafe entries in the combined project');
     }
-    await writeFileDurable(this.journalFile(), Buffer.from(JSON.stringify({ from, to })));
+    await this.rootOurs(); await writeFileDurable(this.journalFile(), Buffer.from(JSON.stringify({ from, to })));
     this.o.crash?.('apply:after-journal');
     return this.finishApply(from, to);
   }
@@ -470,6 +500,7 @@ export class MeshProject {
     await this.verifyFolder(new Set([...keptLocal, ...copies]), new Set(hiddenCopies(new Map([...toEntries].map(([p, e]) => [p, e.oid])))));
     await fs.promises.rm(this.journalFile(), { force: true });
     if (keptLocal.length) this.emit({ type: 'kept-local', project: this.o.projectId, paths: keptLocal });
+    await this.noteLeftSync(from, to);
     return copies;
   }
 
@@ -568,6 +599,8 @@ export class MeshProject {
    *  is the sender's pace and its resume. Resolves true when a bundle was completed (only then is a round worth running). */
   onChunk(sender: string, c: ChunkBody): Promise<boolean> {
     return this.serial(async () => {
+      // WHY first: the inbox writes pieces (and makes its folders); with the project folder away that would rebuild a stub of it
+      try { await this.rootOurs(); } catch (e) { if (e instanceof ProjectRootGone) return false; throw e; }
       await this.loadState();
       if (!HEX32.test(sender)) return false;
       await this.checkMr();
@@ -648,7 +681,7 @@ export class MeshProject {
   }
 
   private async park(sender: string, file: string): Promise<void> {
-    const dir = path.join(this.meshDir, 'parked'); await ensureDir(dir);
+    const dir = path.join(this.meshDir, 'parked'); await this.rootOurs(); await ensureDir(dir);
     const dest = path.join(dir, `${sender}-${path.basename(file)}`);
     await fs.promises.rename(file, dest);
     this.stats.parked++;
@@ -816,7 +849,7 @@ export class MeshProject {
     if (pub && (await this.hist.has(pub)) && (await this.hist.isAnc(head, pub))) {
       await this.mgit.run(['update-ref', 'refs/heads/main', head]); // the objects are already there; only the name moves
     } else {
-      const dir = path.join(this.meshDir, 'out'); await ensureDir(dir);
+      const dir = path.join(this.meshDir, 'out'); await this.rootOurs(); await ensureDir(dir);
       const file = path.join(dir, `self-${randomBytes(6).toString('hex')}.bundle`);
       try {
         await this.sgit.run(['bundle', 'create', '--quiet', file, 'refs/heads/main', ...(pub && (await this.hist.has(pub)) ? [`^${pub}`] : [])]);
@@ -922,7 +955,7 @@ export class MeshProject {
    *  to this device is replaced (the new one holds everything the old one did). The tip goes when the receiver says the whole bundle was taken in (onHave). */
   private async sendBundle(peer: string, head: string, count: number, base: string | null): Promise<void> {
     await this.dropTransfer(peer);
-    const outDir = path.join(this.meshDir, 'out'); await ensureDir(outDir);
+    const outDir = path.join(this.meshDir, 'out'); await this.rootOurs(); await ensureDir(outDir);
     const file = path.join(outDir, `${peer}-${randomBytes(6).toString('hex')}.bundle`);
     await this.sgit.run(['update-ref', `refs/tips/${this.o.selfId}`, head]);
     try {

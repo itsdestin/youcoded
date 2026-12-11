@@ -43,6 +43,8 @@ export interface ProjectWatcherOptions {
   pollMs?: number;
   /** The slow round that always runs (default 5 minutes). */
   safetyMs?: number;
+  /** how long after a missing/other project folder the next look comes (default 1 minute) */
+  rootRecheckMs?: number;
   /** A file whose time or size changed within this long is still being written and stays out of the round (default 1 s). */
   settleMs?: number;
   /** A file that GREW at a look (a download, a copy, a big save in steps) must then stay unchanged this long before it counts as finished (default 3 s): a writer that pauses a second or two between steps was committed half-way. Still capped by maxHoldMs. */
@@ -210,6 +212,8 @@ export class ProjectWatcher {
   }
   private failed(cause: unknown): void {
     this.#braked = false;
+    // WHY a round again in a minute (fourth live run, E2): the folder may be back (renamed back, a drive plugged in) without one change event the watch can see; the 5-minute safety poll was too slow and, after a restart, never came
+    if (cause instanceof ProjectRootGone && !this.#stopped) this.recheckSoon(this.#o.rootRecheckMs ?? 60_000);
     if (cause instanceof ProjectRootGone) this.bad('root', 'sync this project (its folder was not found here, or is empty; nothing was deleted on the other devices, and it is checked again every few minutes)', new Error(`project-root-gone:${cause.why}`));   // WHY the machine reason: a screen can later say which of the three it is
     else this.bad('round', 'send this project\'s changes to the other devices (tried again at the next change)', cause);
   }

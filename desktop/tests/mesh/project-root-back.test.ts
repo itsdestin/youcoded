@@ -1,0 +1,78 @@
+// A shared project's folder goes away (renamed, unplugged) and comes back (fourth live run, E2): it is reported once by reason, stays registered, and sync resumes by itself within a minute, both ways.
+// A DIFFERENT folder at that place is never taken over and is reported. Real services, virtual clock.
+import fs from 'node:fs';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+const reported: string[] = [];
+vi.mock('../../src/main/report-failure', () => ({ reportFailure: (r: { what: string; cause?: unknown }) => { reported.push(r.cause instanceof Error ? r.cause.message : r.what); } }));
+import { serviceWorld } from './service-world';
+import { tmp } from './helpers';
+vi.setConfig({ testTimeout: 240_000 });
+
+let W: ReturnType<typeof serviceWorld>;
+afterEach(async () => { await W?.stopAll(); });
+beforeEach(() => { reported.length = 0; });
+const WATCH = { debounceMs: 100, maxWaitMs: 400 };
+const gone = (): string[] => reported.filter((x) => x.startsWith('project-root-gone'));
+const live = (cond: () => boolean | Promise<boolean>, what: string): Promise<void> => vi.waitFor(async () => { await W.until(cond, what, 3_000, 500); }, { timeout: 90_000, interval: 300 });
+
+async function setup() {
+  W = serviceWorld(['A', 'B'], { files: true });
+  const homeA = tmp('homeA-'); const folderA = path.join(homeA, 'proj'); fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'one\n');
+  const A = await W.boot('A', { homeFolder: homeA, projectWatch: WATCH }); const B = await W.boot('B', { projectWatch: WATCH });
+  await A.svc.createSet(); await W.pair('A', 'B');
+  await W.until(() => A.svc.status().rosterCount >= 3 && B.svc.status().rosterCount >= 3, 'both know both', 60_000);
+  await A.svc.shareFolder(folderA);
+  const ids = JSON.parse(fs.readFileSync(path.join(W.dirs.A, 'mesh', 'files', 'project-ids.json'), 'utf8')) as { projects: Record<string, string> };
+  const id = Object.keys(ids.projects)[0];
+  const folderB = path.join(tmp('B-'), 'work'); fs.mkdirSync(folderB, { recursive: true });
+  await B.svc.registerProject({ id: `project:${id}`, kind: 'project', root: folderB }, id);
+  await live(() => fs.existsSync(path.join(folderB, 'a.txt')), 'the first file reaches B');
+  return { A, B, homeA, folderA, folderB };
+}
+const away = (f: string): string => `${f}-away`;
+
+describe('a shared project folder that goes away and comes back', () => {
+  it('while running: reported once, and sync resumes by itself, both ways', async () => {
+    const { folderA, folderB } = await setup();
+    fs.renameSync(folderA, away(folderA));
+    await W.elapse(150_000, 10_000);
+    expect(gone().length).toBe(1);                                          // once, not every round
+    fs.renameSync(away(folderA), folderA);
+    await W.elapse(130_000, 10_000);
+    fs.writeFileSync(path.join(folderA, 'x.txt'), 'from A\n'); fs.writeFileSync(path.join(folderB, 'y.txt'), 'from B\n');
+    await live(() => fs.existsSync(path.join(folderB, 'x.txt')) && fs.existsSync(path.join(folderA, 'y.txt')), 'both ways again');
+  });
+
+  it('after a restart with the folder away: reported once, still registered, picked up by itself when back, both ways', async () => {
+    const { folderA, folderB, homeA } = await setup();
+    await W.stop('A');
+    fs.renameSync(folderA, away(folderA));
+    const A2 = await W.boot('A', { homeFolder: homeA, projectWatch: WATCH });
+    await W.elapse(130_000, 10_000);
+    expect(gone()).toEqual(['project-root-gone:missing']);                  // said once, by reason
+    expect(A2.svc.projectShared(folderA)).toBe(false);
+    fs.renameSync(away(folderA), folderA);
+    await W.elapse(130_000, 10_000);                                        // within a poll
+    expect(A2.svc.projectShared(folderA)).toBe(true);
+    fs.writeFileSync(path.join(folderA, 'x.txt'), 'from A\n'); fs.writeFileSync(path.join(folderB, 'y.txt'), 'from B\n');
+    await live(() => fs.existsSync(path.join(folderB, 'x.txt')) && fs.existsSync(path.join(folderA, 'y.txt')), 'both ways after the restart');
+    expect(gone().length).toBe(1);
+  });
+
+  it('a different folder at that place is never taken over, and is said so; the real one is picked up when it is back', async () => {
+    const { folderA, folderB, homeA } = await setup();
+    await W.stop('A');
+    fs.renameSync(folderA, away(folderA));
+    fs.mkdirSync(folderA); fs.writeFileSync(path.join(folderA, 'stranger.txt'), 'not ours\n');
+    const A2 = await W.boot('A', { homeFolder: homeA, projectWatch: WATCH });
+    await W.elapse(130_000, 10_000);
+    expect(A2.svc.projectShared(folderA)).toBe(false);
+    expect(reported).toContain('project-root-gone:other');
+    expect(fs.existsSync(path.join(folderA, '.youcoded'))).toBe(false);     // nothing written into it
+    expect(fs.existsSync(path.join(folderB, 'stranger.txt'))).toBe(false);
+    fs.rmSync(folderA, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); fs.renameSync(away(folderA), folderA);
+    await W.elapse(130_000, 10_000);
+    expect(A2.svc.projectShared(folderA)).toBe(true);
+  });
+});

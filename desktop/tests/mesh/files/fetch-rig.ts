@@ -59,7 +59,7 @@ export async function jobRig(o: Parameters<typeof rig>[0] = {}, over: Partial<Fe
     chatFolder: async () => r.folderA,
     holders: async () => ({ online: [A_HEX], offlineCount: 0 }),
     isOnline: async () => true, nameOf: () => 'Desktop',
-    tempProject: (root, projectId) => new MeshProject({ space: { id: `project:${projectId}`, kind: 'project', root }, projectId, deviceName: 'B', selfId: B_HEX, group: 'x', peers: () => [], link: { sendLive: () => false } }),
+    tempProject: (root, projectId) => new MeshProject({ space: { id: `project:${projectId}`, kind: 'project', root }, projectId, unpacking: true, deviceName: 'B', selfId: B_HEX, group: 'x', peers: () => [], link: { sendLive: () => false } }),
     syncedFolders: () => r.synced,
     registerSync: async (folder, project) => { r.registered.push({ folder, project }); },
     ...over,

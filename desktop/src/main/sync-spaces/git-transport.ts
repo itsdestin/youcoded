@@ -236,14 +236,19 @@ export class GitTransport implements SyncTransport {
   private readonly isSecret: (rel: string) => boolean;
   /** Files that are still being written (the mesh project files carrier fills this in): they are left out of THIS commit and picked up by a later one. Default: none. */
   private readonly holdBack?: () => string[] | Promise<string[]>;
+  /** Mesh project files only: a TRACKED file that grows past the size limit is recorded as leaving sync (a deletion in the history, the file stays on this device) instead of silently keeping its last smaller version in the history, which the other devices would present as current for ever. The GitHub path leaves this off. */
+  private readonly oversizeLeavesSync: boolean;
+  /** The over-limit files whose removal from the history was staged by the last push (read by the mesh carrier for the commit note). */
+  lastLeftSync: string[] = [];
   private get safeOverrides(): string[] { return this.unsafeRepoForTests ? [] : SAFE_GIT_OVERRIDES; }
 
-  constructor(opts: { deviceName: string; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]> }) {
+  constructor(opts: { deviceName: string; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]>; oversizeLeavesSync?: boolean }) {
     // WHY an injected list: the mesh carrier (mesh/files) keeps a longer secrets list than the GitHub path (design 5.7); the GitHub path passes nothing and behaves exactly as before
     this.isSecret = opts.isSecret ?? isNeverSyncPath;
     // TEST-ONLY escape hatch: lets a test plant hooks / fault-injection config in the sync repo.
     // Production never sets it; it switches off BOTH the trust check and the safe overrides.
     this.holdBack = opts.holdBack;
+    this.oversizeLeavesSync = opts.oversizeLeavesSync === true;
     this.unsafeRepoForTests = opts.unsafeRepoForTests === true;
     // Injectable so tests can prove the quiet-fetch stop and the partial-pack
     // sweep without waiting minutes.
@@ -546,6 +551,7 @@ export class GitTransport implements SyncTransport {
     // this into an early return — that would strand already-committed work
     // behind a transient lock that has nothing to do with it.
     const oversize = await this.unstageOversize(space);
+    if (this.lastLeftSync.length) message = `${message}\n\n${await this.leftSyncNote(space, this.lastLeftSync)}`;
     // Files already excluded (by this cycle's pull, or an earlier one) are no
     // longer staged, so unstageOversize alone never reports them — a NEW big
     // file was never shown to the user (2026-09-16 review F1).
@@ -632,6 +638,12 @@ export class GitTransport implements SyncTransport {
     return { pushed: true, contacted: true, commit, oversize };
   }
 
+  /** Machine-readable lines for the commit message: the other devices read them to say which file stopped syncing and why ("file-over-limit: {path,size}"). */
+  private async leftSyncNote(space: SyncSpace, paths: string[]): Promise<string> {
+    const lines: string[] = [];
+    for (const p of paths) { let size = 0; try { size = (await fs.promises.stat(path.join(space.root, p))).size; } catch { /* benign: gone since; the size is only for the note */ } lines.push(`file-over-limit: ${JSON.stringify({ p, s: size })}`); }
+    return lines.join('\n');
+  }
   private async unstageOversize(space: SyncSpace): Promise<string[]> {
     const staged = (await this.git(space, ['diff', '--cached', '--name-only', '-z'])).stdout
       .split('\0').filter(Boolean);
@@ -643,6 +655,16 @@ export class GitTransport implements SyncTransport {
       catch { return false; /* deleted while staging — fine */ }
     });
     const oversize: string[] = staged.filter((_, i) => isOver[i]);
+    this.lastLeftSync = [];
+    if (oversize.length && this.oversizeLeavesSync) {
+      // WHY (fourth live run, E1): `reset` here left the file's OLD version in the history, so the other devices kept a stale smaller version (a 30 MB prefix of a 100 MB file) as if it were current. A file that was already tracked is now removed from the
+      // history (it stays in this folder); one that was never tracked is simply left out. No exclude line: the file goes back in by itself the day it is under the limit again.
+      const tracked = new Set((await this.git(space, ['diff', '--cached', '--name-only', '--diff-filter=M', '-z'])).stdout.split('\0').filter(Boolean));
+      const leaving = oversize.filter((f) => tracked.has(f)); const fresh = oversize.filter((f) => !tracked.has(f));
+      if (leaving.length) { this.assertLocalOk(space, 'rm', await this.git(space, ['rm', '--cached', '-q', '--', ...leaving]), isLockContended); this.lastLeftSync = leaving; }
+      if (fresh.length) this.assertLocalOk(space, 'reset', await this.git(space, ['reset', '-q', '--', ...fresh]), isLockContended);
+      return oversize;
+    }
     if (oversize.length) {
       // Checked since 2026-09-16: this result used to be ignored, so a reset
       // that lost an index.lock race let the oversize files ride into the
