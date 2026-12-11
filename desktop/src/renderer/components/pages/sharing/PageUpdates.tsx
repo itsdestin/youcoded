@@ -41,7 +41,7 @@ function useUpdateList(): UpdateChangedEntry[] {
 }
 
 /** Whether a page has a newer version waiting (the dot in the side list shows even after "Later"). */
-export function usePageHasUpdate(pageId: string): boolean {
+function usePageHasUpdate(pageId: string): boolean {
   return useUpdateList().some((u) => u.pageId === pageId);
 }
 
