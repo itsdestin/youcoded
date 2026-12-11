@@ -99,7 +99,7 @@ function ContextRing({ percent, used, window, display }: { percent: number | nul
           strokeDasharray={`${(c * left) / 100} ${c}`} />
       </svg>
       {showCount ? (
-        <span className="absolute inset-0 flex flex-col items-center justify-center leading-none tabular-nums" aria-label={`${shortTokens(used!)} of ${shortTokens(window!)} used`}>
+        <span className="absolute inset-0 flex flex-col items-center justify-center leading-none tabular-nums tracking-tight" aria-label={`${shortTokens(used!)} of ${shortTokens(window!)} used`}>
           <span className="text-2xs font-semibold text-fg">{shortTokens(used!)}</span>
           <span className="w-5 border-t border-edge my-0.5" aria-hidden />
           <span className="text-2xs text-fg-muted">{shortTokens(window!)}</span>
