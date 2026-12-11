@@ -203,9 +203,11 @@ describe('the switch to full abilities', () => {
     const p = runSwitch(CHAT, d);
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
     busy = false; wake();                                    // the first reply ends
+    // WHY waitFor: under load the engine call may not have happened yet; wait for it itself, not for a guessed delay
+    await vi.waitFor(() => expect(asked).toBe(1));
+    // settle: give a wrongly-eager swap the chance to happen before asserting it did NOT
     await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
-    expect(asked).toBe(1);
-    expect(d.swap).not.toHaveBeenCalled();                    // busy again after the engine answered: no swap yet
+    expect(d.swap).not.toHaveBeenCalled();                   // busy again after the engine answered: no swap yet
     expect(getCopy(CHAT)?.switching).toBe('waiting-reply');
     busy = false; wake();                                    // the second reply ends
     await p;
