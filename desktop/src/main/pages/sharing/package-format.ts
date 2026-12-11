@@ -17,6 +17,11 @@ export const LIMITS = {
   maxPageHtml: 5 * 1024 * 1024,
   maxStarterData: 1024 * 1024,
   maxStarterDepth: 20,
+  /** Containers in the whole package JSON, and in page.json. Real packages hold a few hundred. */
+  maxJsonNodes: 2_000_000,
+  maxPageJsonNodes: 200_000,
+  maxName: 80,
+  maxDescription: 500,
 } as const;
 export const PROGRAM_EXTENSIONS = ['.mjs', '.js', '.cjs', '.py', '.sh'] as const;
 const SUPPORTED_FORMAT_VERSION = 1;
@@ -43,17 +48,41 @@ export interface PackageDoc {
 }
 export interface ValidatedPackage { pkg: PackageDoc; files: PackageFile[]; contentId: string; pageJson: Record<string, unknown> }
 
+/**
+ * A path that is also a folder of another path (a.js and a.js/b.js), compared case-insensitively. Such a set passes
+ * every other rule yet can never be written to disk, so a listing nobody can install would reach the marketplace
+ * (review 1, finding 11). Returns the offending file path, or null.
+ */
+export function pathCollision(paths: readonly string[]): string | null {
+  const files = new Set<string>(); const dirs = new Set<string>();
+  for (const p of paths) {
+    const lower = p.toLowerCase();
+    if (dirs.has(lower)) return p;
+    const parts = lower.split('/');
+    for (let i = 1; i < parts.length; i++) { const anc = parts.slice(0, i).join('/'); if (files.has(anc)) return p; dirs.add(anc); }
+    files.add(lower);
+  }
+  return null;
+}
+
 /** Highest nesting of [ and { in JSON text, ignoring brackets inside strings. Runs BEFORE JSON.parse. */
-export function jsonDepth(text: string): number {
-  let depth = 0, max = 0, inStr = false, esc = false;
+export function jsonDepth(text: string): number { return jsonShape(text).depth; }
+
+/**
+ * Depth AND number of containers ([ and {) in JSON text, one pass, before JSON.parse.
+ * WHY the count (review 1, finding 14): depth alone let 27 MB of "[]," through, which cost 0.9 s and 640 MB to parse.
+ * Stops counting past `maxNodes` so a hostile text is refused without walking all of it.
+ */
+export function jsonShape(text: string, maxNodes = Infinity): { depth: number; nodes: number } {
+  let depth = 0, max = 0, nodes = 0, inStr = false, esc = false;
   for (let i = 0; i < text.length; i++) {
     const c = text[i];
     if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
     if (c === '"') inStr = true;
-    else if (c === '{' || c === '[') { if (++depth > max) max = depth; }
+    else if (c === '{' || c === '[') { if (++depth > max) max = depth; if (++nodes > maxNodes) return { depth: max, nodes }; }
     else if (c === '}' || c === ']') depth--;
   }
-  return max;
+  return { depth: max, nodes };
 }
 
 const sortKeys = (v: unknown): unknown => Array.isArray(v) ? v.map(sortKeys)
@@ -100,7 +129,9 @@ export function parsePackage(gz: Uint8Array, opts: { appVersion?: string } = {})
   }
   if (Buffer.byteLength(text) > LIMITS.maxInflatedJson) fail('TOO_BIG', 'package inflates past the allowed size');
   // starterData is the only free-form part: its depth is capped on the raw text before any object exists.
-  if (jsonDepth(text) > LIMITS.maxStarterDepth + 1) fail('STARTER_DEEP', 'starter data nests too deeply');
+  const shape = jsonShape(text, LIMITS.maxJsonNodes);
+  if (shape.depth > LIMITS.maxStarterDepth + 1) fail('STARTER_DEEP', 'starter data nests too deeply');
+  if (shape.nodes > LIMITS.maxJsonNodes) fail('TOO_BIG', 'package holds too many nested values');
   let pkg: PackageDoc;
   try { pkg = JSON.parse(text) as PackageDoc; } catch { return fail('BAD_FORMAT', 'not JSON'); }
   if (!pkg || typeof pkg !== 'object' || pkg.format !== 'youcoded-page') fail('BAD_FORMAT', 'not a youcoded page');
@@ -108,6 +139,9 @@ export function parsePackage(gz: Uint8Array, opts: { appVersion?: string } = {})
   if (opts.appVersion !== undefined && typeof pkg.minApp === 'string' && !appAtLeast(opts.appVersion, pkg.minApp)) fail('NEEDS_NEWER_APP', `needs app ${pkg.minApp}`);
   if (typeof pkg.id !== 'string' || !ID_RE.test(pkg.id)) fail('BAD_ID', 'id is not a lowercase slug ending in 6 random characters');
   if (typeof pkg.name !== 'string' || !pkg.name.trim()) fail('BAD_FORMAT', 'no name');
+  // WHY the caps (review 1, finding 18): name and description flow to the record, the popup and the assistant.
+  if (pkg.name.length > LIMITS.maxName) fail('BAD_FORMAT', 'name is too long');
+  if (pkg.description !== undefined && (typeof pkg.description !== 'string' || pkg.description.length > LIMITS.maxDescription)) fail('BAD_FORMAT', 'description is too long');
   if (!Number.isInteger(pkg.version) || pkg.version < 1) fail('BAD_FORMAT', 'bad version');
   if (!Array.isArray(pkg.files)) fail('BAD_FORMAT', 'no files');
   // WHY before decoding anything: a million tiny entries must not allocate a million buffers.
@@ -126,13 +160,20 @@ export function parsePackage(gz: Uint8Array, opts: { appVersion?: string } = {})
     seen.add(lower);
     files.push({ path: f.path, bytes: decodeFile(f, state) });
   }
+  const clash = pathCollision(files.map((f) => f.path));
+  if (clash) fail('BAD_PATH', `a path is also a folder of another file: ${clash}`);
   const byPath = new Map(files.map((f) => [f.path, f.bytes]));
   if (!byPath.has('page.html')) fail('BAD_FILE_SET', 'no page.html');
   if (!byPath.has('page.json')) fail('BAD_FILE_SET', 'no page.json');
   if (byPath.get('page.html')!.length > LIMITS.maxPageHtml) fail('HTML_TOO_BIG', 'page.html over 5 MB');
 
+  // WHY page.json gets the same pre-scan (review 1, finding 14): it travels as a string inside the package, so the
+  // package-level scan never saw its structure.
+  const pageJsonText = byPath.get('page.json')!.toString('utf8');
+  const pageShape = jsonShape(pageJsonText, LIMITS.maxPageJsonNodes);
+  if (pageShape.depth > LIMITS.maxStarterDepth + 1 || pageShape.nodes > LIMITS.maxPageJsonNodes) fail('BAD_FORMAT', 'page.json is nested too deeply or holds too many values');
   let pageJson: Record<string, unknown>;
-  try { pageJson = JSON.parse(byPath.get('page.json')!.toString('utf8')); } catch { return fail('BAD_FORMAT', 'page.json is not JSON'); }
+  try { pageJson = JSON.parse(pageJsonText); } catch { return fail('BAD_FORMAT', 'page.json is not JSON'); }
   if (!pageJson || typeof pageJson !== 'object' || Array.isArray(pageJson)) fail('BAD_FORMAT', 'page.json is not an object');
   if ('updatedAt' in pageJson) fail('BAD_FORMAT', 'page.json carries updatedAt (not canonical)');
 

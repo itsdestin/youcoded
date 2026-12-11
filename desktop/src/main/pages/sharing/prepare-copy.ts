@@ -9,7 +9,9 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { parseConnections } from '../page-connections';
-import { canonicalPageJson, LIMITS, PROGRAM_EXTENSIONS } from './package-format';
+import crypto from 'node:crypto';
+import { canonicalPageJson, LIMITS, PROGRAM_EXTENSIONS, pathCollision } from './package-format';
+import { parsePageCustomIcon } from '../../../shared/page-custom-icon';
 import { isDotPath, pathProblem } from '../../content-id';
 import { scanText, scanJson, type ScanContext, type ScanFinding } from './content-scan';
 
@@ -32,6 +34,9 @@ export interface PrepareOptions {
 export interface PrepareResult {
   stagingDir: string;
   programFiles: string[];
+  /** sha256 of each program file as prepared. WHY (review 1, finding 9): the assistant may improve wording only, so a
+   *  program file that differs afterwards is refused, not merely re-scanned for key shapes. */
+  programHashes: Record<string, string>;
   /** The page.json written into the staging copy (canonical, device addresses replaced). */
   pageJson: Record<string, unknown>;
   /** Plain list for the Share popup ("Removed your entries"). */
@@ -51,7 +56,7 @@ export interface PrepareResult {
 }
 
 export class PrepareError extends Error {
-  constructor(readonly code: 'NO_PAGE' | 'BAD_PAGE_JSON' | 'PROGRAM_FILES' | 'FILE_NOT_PLAIN', message: string) { super(message); this.name = 'PrepareError'; }
+  constructor(readonly code: 'NO_PAGE' | 'BAD_PAGE_JSON' | 'PROGRAM_FILES' | 'FILE_NOT_PLAIN' | 'BAD_PREP_ID', message: string) { super(message); this.name = 'PrepareError'; }
 }
 
 async function readPlain(dir: string, rel: string): Promise<Buffer | null> {
@@ -60,6 +65,13 @@ async function readPlain(dir: string, rel: string): Promise<Buffer | null> {
   try { st = await fs.lstat(full); } catch { return null; }
   // WHY lstat: a link could point at a file outside the page (a secret); only regular files travel.
   if (!st.isFile()) throw new PrepareError('FILE_NOT_PLAIN', `${rel} is not a plain file`);
+  // WHY realpath too (review 1, finding 18): lstat looks only at the last part, so "sub/x.py" with `sub` a link to a
+  // folder elsewhere would read a file outside the page. The real location must still be inside the page folder.
+  if (rel.includes('/')) {
+    const [realDir, realFile] = await Promise.all([fs.realpath(dir), fs.realpath(full)]);
+    const inside = path.relative(realDir, realFile);
+    if (inside.startsWith('..') || path.isAbsolute(inside)) throw new PrepareError('FILE_NOT_PLAIN', `${rel} is not inside the page`);
+  }
   return fs.readFile(full);
 }
 
@@ -80,6 +92,9 @@ function summariseEntries(raw: Buffer | null): { entries: Array<{ key: string; c
 
 export async function prepareCopy(opts: PrepareOptions): Promise<PrepareResult> {
   const { pageDir } = opts;
+  // WHY (review 1, finding 9): the staging folder is built from this id, so it must be a plain token that cannot climb
+  // out of the staging root (removeStaging already checked; prepare did not).
+  if (!/^[A-Za-z0-9_-]{8,64}$/.test(opts.prepId)) throw new PrepareError('BAD_PREP_ID', 'bad preparation id');
   const htmlBytes = await readPlain(pageDir, 'page.html');
   const jsonBytes = await readPlain(pageDir, 'page.json');
   if (!htmlBytes || !jsonBytes) throw new PrepareError('NO_PAGE', 'the folder is not a page');
@@ -97,6 +112,9 @@ export async function prepareCopy(opts: PrepareOptions): Promise<PrepareResult> 
   if (!Array.isArray(declared) || declared.some((p) => typeof p !== 'string')) throw new PrepareError('PROGRAM_FILES', 'programFiles must be a list of paths');
   const programFiles = [...new Set(declared as string[])].sort();
   const programBytes: Record<string, Buffer> = {};
+  // A path that is also a folder of another could be neither added nor shared (review 1, finding 11).
+  const clash = pathCollision(['page.html', 'page.json', 'page.md', ...programFiles]);
+  if (clash) throw new PrepareError('PROGRAM_FILES', `${clash} is a folder of another file (a file and a folder cannot share a name)`);
   for (const p of programFiles) {
     const bad = pathProblem(p);
     if (bad || isDotPath(p)) throw new PrepareError('PROGRAM_FILES', `${p}: ${bad ?? 'dot-file'}`);
@@ -119,6 +137,10 @@ export async function prepareCopy(opts: PrepareOptions): Promise<PrepareResult> 
   });
   const outJson: Record<string, unknown> = { ...manifest, connections: cleaned, programFiles };
   delete outJson.updatedAt;
+  // WHY clipped here (review 1, finding 18): the package format caps the name at 80 and the description at 500
+  // characters (they flow to the record, the popup and the assistant); a longer one is shortened, never refused.
+  if (typeof outJson.name === 'string' && outJson.name.length > LIMITS.maxName) { outJson.name = outJson.name.slice(0, LIMITS.maxName); changes.push('Shortened the name'); }
+  if (typeof outJson.description === 'string' && outJson.description.length > LIMITS.maxDescription) { outJson.description = outJson.description.slice(0, LIMITS.maxDescription); changes.push('Shortened the description'); }
   // WHY dropped then written fresh: automations are never copied from anywhere the sharer's real jobs live.
   if ('suggestedAutomations' in outJson) { delete outJson.suggestedAutomations; }
   if (opts.suggestedAutomations?.length) outJson.suggestedAutomations = opts.suggestedAutomations;
@@ -174,7 +196,7 @@ export async function prepareCopy(opts: PrepareOptions): Promise<PrepareResult> 
     ...Object.entries(programBytes).map(([p, b]) => ({ path: p, size: b.length })),
   ];
   return {
-    stagingDir, programFiles, pageJson: outJson, changes, notIncluded, entries, entriesData: data, size, tooBig,
+    stagingDir, programFiles, programHashes: Object.fromEntries(Object.entries(programBytes).map(([p, b]) => [p, crypto.createHash('sha256').update(b).digest('hex')])), pageJson: outJson, changes, notIncluded, entries, entriesData: data, size, tooBig,
     largeFiles: tooBig ? sizes.sort((a, b) => b.size - a.size).slice(0, 5) : [],
     scan: { blocked: scanFindings.filter((f) => f.tier === 'blocked'), asked: scanFindings.filter((f) => f.tier === 'asked') },
   };
@@ -190,7 +212,7 @@ const ASSISTANT_MAY_SET = new Set(['name', 'description', 'icon', 'customIcon', 
  * changed, the program set changed, or the scanner finds a key.
  */
 export async function revalidateStaging(opts: {
-  stagingDir: string; before: Pick<PrepareResult, 'programFiles' | 'pageJson'>; sharer: ScanContext;
+  stagingDir: string; before: Pick<PrepareResult, 'programFiles' | 'pageJson'> & { programHashes?: Record<string, string> }; sharer: ScanContext;
 }): Promise<{ ok: boolean; problems: string[]; blocked: ScanFinding[]; asked: ScanFinding[] }> {
   const problems: string[] = [];
   const allowed = new Set(['page.html', 'page.json', 'page.md', ...opts.before.programFiles]);
@@ -216,6 +238,15 @@ export async function revalidateStaging(opts: {
     if (canonicalPageJson({ c: after.connections ?? [] }) !== canonicalPageJson({ c: opts.before.pageJson.connections ?? [] })) problems.push('the connection lines were changed');
     if (JSON.stringify(after.programFiles ?? []) !== JSON.stringify(opts.before.programFiles)) problems.push('the program files list was changed');
     if (parseConnections(after.connections).length < (Array.isArray(after.connections) ? after.connections.length : 0)) problems.push('a connection line is no longer valid');
+    // The icon is the one drawn thing the assistant may change; it must still pass the same check the app uses to draw it.
+    if ('customIcon' in after && after.customIcon !== undefined && !parsePageCustomIcon(after.customIcon)) problems.push('the customIcon is not a valid icon');
+  }
+  // WHY (review 1, finding 9): the assistant improves wording only. A program file whose bytes differ from what the
+  // sharer approved at prepare is a different program, whatever it says; wording help never needs to touch one.
+  for (const [p, want] of Object.entries(opts.before.programHashes ?? {})) {
+    let got: string | null = null;
+    try { got = crypto.createHash('sha256').update(await fs.readFile(path.join(opts.stagingDir, p))).digest('hex'); } catch { /* missing: reported as changed below */ } // benign: a missing program file is itself the problem reported
+    if (got !== want) problems.push(`the program file ${p} was changed`);
   }
   const findings: ScanFinding[] = [];
   for (const f of found.filter((x) => allowed.has(x))) {

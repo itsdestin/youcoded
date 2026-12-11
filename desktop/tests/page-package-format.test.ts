@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import {
-  PackageError, LIMITS, parsePackage, buildPackage, canonicalPageJson, jsonDepth, reservedProblem, deriveMeta,
+  PackageError, LIMITS, parsePackage, buildPackage, canonicalPageJson, jsonDepth, jsonShape, pathCollision, reservedProblem, deriveMeta,
 } from '../src/main/pages/sharing/package-format';
 import { contentId } from '../src/main/content-id';
 
@@ -160,5 +160,35 @@ describe('package format: connections and names', () => {
     const m = deriveMeta(r, 'sam');
     expect(m.abilities).toEqual(['program']);
     expect(m.owner).toBe('sam');
+  });
+});
+
+describe('package format: JSON bombs and path clashes (review 1 #11, #14)', () => {
+  it('27 MB of [] is refused as TOO_BIG before JSON.parse (container count, not only depth)', () => {
+    const text = '{"format":"youcoded-page","a":[' + '[],'.repeat(9_000_000) + '[]]}';
+    const bomb = gzipSync(Buffer.from(text));
+    const t0 = performance.now();
+    expect(codeOf(() => parsePackage(bomb))).toBe('TOO_BIG');
+    expect(performance.now() - t0).toBeLessThan(3000);
+  });
+  it('jsonShape counts containers and depth, ignoring brackets inside strings', () => {
+    expect(jsonShape('{"a":[1,[2]],"b":"[[[["}')).toEqual({ depth: 3, nodes: 3 });
+    expect(jsonShape('[[[[[[', 3).nodes).toBeGreaterThan(3);
+  });
+  it('a page.json with 300,000 containers is refused', () => {
+    const c: Case = { name: 'x', expect: 'BAD_FORMAT', files: [{ path: 'page.html', text: 'x' }] };
+    const doc = buildDoc(c);
+    const pj = '{"name":"Money","connections":[],"x":[' + '[],'.repeat(300_000) + '[]]}';
+    doc.files = doc.files.filter((f: any) => f.path !== 'page.json').concat([{ path: 'page.json', size: Buffer.byteLength(pj), encoding: 'utf8', data: pj }]);
+    expect(codeOf(() => parsePackage(gz(doc)))).toBe('BAD_FORMAT');
+  });
+  it('pathCollision finds a file that is also a folder, in either order and ignoring case', () => {
+    expect(pathCollision(['a.js', 'a.js/b.js'])).toBe('a.js/b.js');
+    expect(pathCollision(['a.js/b.js', 'a.js'])).toBe('a.js');
+    expect(pathCollision(['A.js', 'a.js/b.js'])).toBe('a.js/b.js');
+    expect(pathCollision(['lib/a.js', 'lib/b.js', 'page.html'])).toBeNull();
+  });
+  it('buildPackage refuses its own output when a program path clashes (so nobody ships an uninstallable page)', () => {
+    expect(() => buildPackage({ id: 'money-3f9a2c', name: 'M', version: 1, pageHtml: 'x', pageJson: { name: 'M', programFiles: ['a.js', 'a.js/b.js'], connections: [] }, programs: { 'a.js': '1', 'a.js/b.js': '2' } })).toThrow(PackageError);
   });
 });

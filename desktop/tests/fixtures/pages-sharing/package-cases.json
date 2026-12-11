@@ -117,7 +117,7 @@
      "text": "<h1>Hi</h1>"
     },
     {
-     "path": "pag\u00e9.html",
+     "path": "pagé.html",
      "text": "x"
     }
    ]
@@ -409,6 +409,223 @@
    ],
    "pkg": {
     "format": "other"
+   }
+  },
+  {
+   "name": "refuses a file that is also a folder of another file (a.js and a.js/b.js)",
+   "expect": "BAD_PATH",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "x"
+    },
+    {
+     "path": "a.js",
+     "text": "1"
+    },
+    {
+     "path": "a.js/b.js",
+     "text": "2"
+    }
+   ],
+   "page": {
+    "name": "Money",
+    "programFiles": [
+     "a.js",
+     "a.js/b.js"
+    ],
+    "connections": []
+   }
+  },
+  {
+   "name": "refuses the same pair listed the other way round (a.js/b.js then a.js)",
+   "expect": "BAD_PATH",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "x"
+    },
+    {
+     "path": "a.js/b.js",
+     "text": "2"
+    },
+    {
+     "path": "a.js",
+     "text": "1"
+    }
+   ],
+   "page": {
+    "name": "Money",
+    "programFiles": [
+     "a.js",
+     "a.js/b.js"
+    ],
+    "connections": []
+   }
+  },
+  {
+   "name": "refuses a folder clash that differs only by case (A.js and a.js/b.js)",
+   "expect": "BAD_PATH",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "x"
+    },
+    {
+     "path": "A.js",
+     "text": "1"
+    },
+    {
+     "path": "a.js/b.js",
+     "text": "2"
+    }
+   ],
+   "page": {
+    "name": "Money",
+    "programFiles": [
+     "A.js",
+     "a.js/b.js"
+    ],
+    "connections": []
+   }
+  },
+  {
+   "name": "accepts sibling files in one folder (lib/a.js and lib/b.js)",
+   "expect": "ok",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "x"
+    },
+    {
+     "path": "lib/a.js",
+     "text": "1"
+    },
+    {
+     "path": "lib/b.js",
+     "text": "2"
+    }
+   ],
+   "page": {
+    "name": "Money",
+    "programFiles": [
+     "lib/a.js",
+     "lib/b.js"
+    ],
+    "connections": []
+   }
+  },
+  {
+   "name": "refuses a name over 80 characters",
+   "expect": "BAD_FORMAT",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "x"
+    }
+   ],
+   "pkg": {
+    "name": "NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN"
+   }
+  },
+  {
+   "name": "refuses a description over 500 characters",
+   "expect": "BAD_FORMAT",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "x"
+    }
+   ],
+   "pkg": {
+    "description": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+   }
+  },
+  {
+   "name": "accepts an 80-character name and a 500-character description",
+   "expect": "ok",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "x"
+    }
+   ],
+   "pkg": {
+    "name": "NNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNNN",
+    "description": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+   }
+  },
+  {
+   "name": "refuses a page.json nested more than 21 levels deep",
+   "expect": "BAD_FORMAT",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "x"
+    }
+   ],
+   "page": {
+    "name": "Money",
+    "connections": [],
+    "deep": [
+     [
+      [
+       [
+        [
+         [
+          [
+           [
+            [
+             [
+              [
+               [
+                [
+                 [
+                  [
+                   [
+                    [
+                     [
+                      [
+                       [
+                        [
+                         [
+                          [
+                           [
+                            [
+                             [
+                              [
+                               [
+                                [
+                                 []
+                                ]
+                               ]
+                              ]
+                             ]
+                            ]
+                           ]
+                          ]
+                         ]
+                        ]
+                       ]
+                      ]
+                     ]
+                    ]
+                   ]
+                  ]
+                 ]
+                ]
+               ]
+              ]
+             ]
+            ]
+           ]
+          ]
+         ]
+        ]
+       ]
+      ]
+     ]
+    ]
    }
   }
  ]

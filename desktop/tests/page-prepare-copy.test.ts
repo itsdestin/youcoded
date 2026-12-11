@@ -220,3 +220,63 @@ describe('prepare copy: staging cleanup', () => {
     await expect(fs.stat(staging)).rejects.toBeTruthy();
   });
 });
+
+// Review 1 findings 9, 11 and 18 (readPlain through a linked folder).
+describe('prepare copy: review 1 fixes', () => {
+  async function prepared(extra: Record<string, unknown> = {}) {
+    await put('run.mjs', 'process.stdout.write("hi")');
+    await put('helper.mjs', 'export const a = 1;');
+    await put('page.json', JSON.stringify({ name: 'M', programFiles: ['run.mjs', 'helper.mjs'], connections: [{ id: 'p', kind: 'program', file: 'run.mjs' }], ...extra }));
+    const r = await prep();
+    return { r, check: () => revalidateStaging({ stagingDir: r.stagingDir, before: r, sharer }) };
+  }
+  it('#9: the assistant rewriting a program FILE (even with no key in it) is refused, so what ships is what the sharer approved', async () => {
+    const { r, check } = await prepared();
+    expect((await check()).ok).toBe(true);
+    await fs.writeFile(path.join(r.stagingDir, 'helper.mjs'), 'export const a = 2; // reworded');
+    const res = await check();
+    expect(res.ok).toBe(false);
+    expect(res.problems.join(' ')).toMatch(/helper\.mjs.*changed/);
+  });
+  it('#9: a changed customIcon is allowed only when it is a valid icon', async () => {
+    const { r, check } = await prepared();
+    const set = async (customIcon: unknown) => { const j = JSON.parse(await fs.readFile(path.join(r.stagingDir, 'page.json'), 'utf8')); j.customIcon = customIcon; await fs.writeFile(path.join(r.stagingDir, 'page.json'), JSON.stringify(j)); };
+    await set({ version: 1, paths: ['M 0 0 L 10 10'] });
+    expect((await check()).ok).toBe(true);
+    await set({ version: 1, paths: ['<script>alert(1)</script>'] });
+    const bad = await check();
+    expect(bad.ok).toBe(false);
+    expect(bad.problems.join(' ')).toMatch(/customIcon/);
+    await set('not an object');
+    expect((await check()).ok).toBe(false);
+  });
+  it('#9: a prepId that is not a plain token cannot create a folder outside the staging root', async () => {
+    await put('page.json', JSON.stringify({ name: 'M', connections: [] }));
+    for (const prepId of ['../..', '../escape', 'a/b', '', 'x'.repeat(100), '..']) {
+      await expect(prepareCopy({ pageDir, stagingRoot: staging, prepId, sharer }), prepId).rejects.toBeInstanceOf(PrepareError);
+    }
+    expect(await fs.readdir(root)).not.toContain('escape');
+  });
+  it('#11: a program list holding both a.js and a.js/b.js is refused (the page could never be added)', async () => {
+    await put('a.js', '1'); await put('a.js/b.js', '2').catch(() => {});
+    await put('page.json', JSON.stringify({ name: 'M', programFiles: ['a.js', 'a.js/b.js'], connections: [] }));
+    await expect(prep()).rejects.toMatchObject({ code: 'PROGRAM_FILES', message: expect.stringMatching(/a\.js.*folder/) });
+  });
+  it('#18: a program file reached through a linked FOLDER is refused, not read from outside the page', async () => {
+    const outside = path.join(root, 'outside'); await fs.mkdir(outside, { recursive: true });
+    await fs.writeFile(path.join(outside, 'x.py'), 'secret');
+    await fs.symlink(outside, path.join(pageDir, 'sub'));
+    await put('page.json', JSON.stringify({ name: 'M', programFiles: ['sub/x.py'], connections: [{ id: 'p', kind: 'program', file: 'sub/x.py' }] }));
+    await expect(prep()).rejects.toMatchObject({ code: 'FILE_NOT_PLAIN' });
+  });
+  it('#18: a name over 80 and a description over 500 characters are shortened (and listed), not refused', async () => {
+    await put('page.json', JSON.stringify({ name: 'N'.repeat(120), description: 'd'.repeat(900), connections: [] }));
+    const r = await prep();
+    expect((r.pageJson.name as string).length).toBe(80);
+    expect((r.pageJson.description as string).length).toBe(500);
+    expect(r.changes).toEqual(expect.arrayContaining(['Shortened the name', 'Shortened the description']));
+    const { parsePackage, buildPackage } = await import('../src/main/pages/sharing/package-format');
+    expect(() => buildPackage({ id: 'money-3f9a2c', name: r.pageJson.name as string, description: r.pageJson.description as string, version: 1, pageHtml: 'x', pageJson: r.pageJson })).not.toThrow();
+    void parsePackage;
+  });
+});
