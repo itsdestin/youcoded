@@ -12,8 +12,28 @@ import * as crypto from 'crypto';
  * preview.png is intentionally excluded — CI regenerates it, so including it
  * would make every published theme appear "drifted".
  */
+// WHY two versions (2026-12-11 fresh review): the old hash ignored nested manifest values (colours, fonts),
+// so editing them never showed "Publish update". The fixed hash counts every value, but every theme published
+// before the fix has the OLD hash in the registry; comparing it with the new one would make each untouched
+// published theme look edited after the update. New hashes therefore carry a `sha256v2:` prefix, and a
+// registry hash without it is compared with the old way of hashing. Themes published from now on get the
+// full check; older ones keep exactly the check they had until they are next published.
+const CURRENT_PREFIX = 'sha256v2:';
+
+export interface ThemeContentHashes {
+  /** The hash written into a theme when it is published now. */
+  current: string;
+  /** The hash older app versions wrote: nested manifest values are not counted. */
+  legacy: string;
+}
+
 export async function computeThemeContentHash(themeDir: string): Promise<string> {
-  const hash = crypto.createHash('sha256');
+  return (await computeThemeContentHashes(themeDir)).current;
+}
+
+export async function computeThemeContentHashes(themeDir: string): Promise<ThemeContentHashes> {
+  const current = crypto.createHash('sha256');
+  const legacy = crypto.createHash('sha256');
 
   // Manifest, with non-publishable fields stripped
   const manifestRaw = await fs.promises.readFile(path.join(themeDir, 'manifest.json'), 'utf-8');
@@ -21,12 +41,12 @@ export async function computeThemeContentHash(themeDir: string): Promise<string>
   delete manifest.contentHash;
   delete manifest.source;
   delete manifest.basePath;
-  hash.update('manifest:');
-  // WHY: the old code passed a key list to JSON.stringify, and that list also
-  // filters every NESTED object, so edits to colours, fonts and other nested
-  // values never changed the hash (a published theme never showed "Publish
-  // update"). Canonical JSON with recursively sorted keys counts every value.
-  hash.update(canonicalJson(manifest));
+  current.update('manifest:');
+  legacy.update('manifest:');
+  // Canonical JSON with recursively sorted keys counts every value.
+  current.update(canonicalJson(manifest));
+  // The old way: a key list passed to JSON.stringify also filters every NESTED object.
+  legacy.update(JSON.stringify(manifest, Object.keys(manifest).sort()));
 
   // Assets — recursive walk, sorted paths
   const assetsDir = path.join(themeDir, 'assets');
@@ -36,12 +56,19 @@ export async function computeThemeContentHash(themeDir: string): Promise<string>
     for (const abs of files) {
       const rel = path.relative(themeDir, abs).replace(/\\/g, '/');
       const data = await fs.promises.readFile(abs);
-      hash.update(`asset:${rel}:${data.length}:`);
-      hash.update(data);
+      for (const h of [current, legacy]) {
+        h.update(`asset:${rel}:${data.length}:`);
+        h.update(data);
+      }
     }
   }
 
-  return `sha256:${hash.digest('hex')}`;
+  return { current: `${CURRENT_PREFIX}${current.digest('hex')}`, legacy: `sha256:${legacy.digest('hex')}` };
+}
+
+/** The local hash to compare with a registry entry's hash: the same version the entry was published with. */
+export function localHashFor(registryHash: string | null | undefined, hashes: ThemeContentHashes): string {
+  return typeof registryHash === 'string' && registryHash.startsWith(CURRENT_PREFIX) ? hashes.current : hashes.legacy;
 }
 
 async function walk(dir: string): Promise<string[]> {

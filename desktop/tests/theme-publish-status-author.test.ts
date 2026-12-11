@@ -14,7 +14,11 @@ vi.mock('../src/main/theme-watcher', () => ({
 }));
 const getClient = vi.fn();
 vi.mock('../src/main/github-client', () => ({ getGithubClient: () => getClient() }));
-vi.mock('../src/main/theme-content-hash', () => ({ computeThemeContentHash: async () => 'h' }));
+vi.mock('../src/main/theme-content-hash', () => ({
+  computeThemeContentHash: async () => 'h',
+  computeThemeContentHashes: async () => ({ current: 'h', legacy: 'h' }),
+  localHashFor: (_r: unknown, h: { legacy: string }) => h.legacy,
+}));
 
 import { ThemeMarketplaceProvider } from '../src/main/theme-marketplace-provider';
 

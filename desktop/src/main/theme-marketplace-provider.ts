@@ -540,7 +540,7 @@ export class ThemeMarketplaceProvider {
     slug: string,
   ): Promise<import('../shared/theme-marketplace-types').PublishState> {
     const { resolvePublishState } = await import('../renderer/state/publish-state-resolver');
-    const { computeThemeContentHash } = await import('./theme-content-hash');
+    const { computeThemeContentHashes, localHashFor } = await import('./theme-content-hash');
 
     if (!SAFE_SLUG_RE.test(slug)) {
       return { kind: 'unknown', reason: 'invalid slug' };
@@ -580,14 +580,17 @@ export class ThemeMarketplaceProvider {
     const author = manifestAuthor || login;
 
     // All four lookups are independent — parallelize.
-    const [index, openPR, recentlyMergedPR, localHash] = await Promise.all([
+    const [index, openPR, recentlyMergedPR, localHashes] = await Promise.all([
       this.fetchRegistry().catch(() => null),
       this.prLookup.findOpenPR(slug, prAuthor),
       this.prLookup.findRecentlyMergedPR(slug, prAuthor),
-      computeThemeContentHash(themeDir),
+      computeThemeContentHashes(themeDir),
     ]);
 
     const registryEntry = index?.themes.find(t => t.slug === slug && t.author === author) ?? null;
+    // WHY: compare with the hash made the same way the registry's was (see theme-content-hash.ts), so a theme
+    // published before the hash fix does not suddenly read as edited.
+    const localHash = localHashFor(registryEntry?.contentHash, localHashes);
 
     return resolvePublishState({ registryEntry, openPR, recentlyMergedPR, localHash });
   }
