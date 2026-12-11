@@ -355,7 +355,7 @@ describe('specialist foreground run', () => {
     ]);
     const events = collect();
     // Fix (Task 7 review, restoring Task 6 coverage lost in the foreground-run
-    // rewrite): the success-path leak guard (native-session-host.test.ts "a
+    // rewrite): the success-path leak guard (native-host-helpers.test.ts "a
     // completed spawnSpecialist run does not leak the minted child") pins
     // childrenOf de-registration AND model-ref release; the failure path needs
     // the identical two assertions so a mid-run throw can't leave the child

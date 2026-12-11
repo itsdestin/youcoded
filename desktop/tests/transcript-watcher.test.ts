@@ -12,7 +12,7 @@ import { ccProjectSlug } from '../src/main/slug-encoding';
 import { looseData, type TranscriptEvent } from '../src/shared/types';
 
 /** Poll ceilings as tries counts, sized to ~15s at each loop's own interval —
- *  same reasoning as POLL_TRIES in native-session-host.test.ts: these loops wait
+ *  same reasoning as POLL_TRIES in native-host-session.test.ts: these loops wait
  *  on a real condition (`events.length > 0`), and only the ceiling was a guess.
  *  Note the one loop in this file WITHOUT a break condition keeps a small fixed
  *  count instead — see its own comment. */

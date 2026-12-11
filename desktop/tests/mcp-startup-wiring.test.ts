@@ -267,7 +267,7 @@ describe('pricingFor', () => {
 
 // contextAndSlotsFor (3rd positional arg): ONE closure returns both values so there is no shared variable
 // for an unrelated binding's resolution to stomp (an earlier two-closure design silently floored a local
-// session's cap to 1). The overlapping NativeSessionHost.create() race lives in native-session-host.test.ts.
+// session's cap to 1). The overlapping NativeSessionHost.create() race lives in native-host-session.test.ts.
 const effectiveContextWindowSpy = vi.fn<(modelId: string) => Promise<{ contextLength: number; totalSlots: number }>>(async () => ({ contextLength: 999, totalSlots: 3 }));
 vi.mock('../src/main/engine/engine-manager', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../src/main/engine/engine-manager')>();

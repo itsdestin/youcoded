@@ -5122,7 +5122,7 @@ export class NativeSessionHost extends EventEmitter {
    *  takeover/teardown — never the user-facing Stop button (that's interrupt()).
    *
    *  WHY stronger: interrupt() aborts only the CURRENT turn and lets the M1 FIFO
-   *  queue keep draining (pinned by native-session-host.test.ts "interrupt aborts
+   *  queue keep draining (pinned by native-host-session.test.ts "interrupt aborts
    *  the current turn only"). For a takeover that is WRONG — a queued message
    *  would start a NEW turn AFTER the flush and append PAST it, corrupting the
    *  transcript the requester is about to pull. quiesce guarantees the opposite:

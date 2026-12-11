@@ -134,7 +134,7 @@ export async function sweepStaleTmp(dir: string, targetBase: string): Promise<vo
 // app polls several of these), antivirus scanning the new temp file, a sync
 // client. The collision lasts milliseconds, but one un-retried attempt threw
 // and the whole write was lost (the delegation ledger dropped a saved note:
-// native-session-host.test.ts failed on Windows CI 2026-09-26 after its 23 s
+// native-host-session.test.ts failed on Windows CI 2026-09-26 after its 23 s
 // wait). Retry briefly; sync-service.ts's own atomicWrite already does the
 // same. POSIX rename replaces an open file fine, so there an EACCES is a real
 // permission error and is thrown at once.
