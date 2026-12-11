@@ -1220,6 +1220,20 @@ describe('per-model settings', () => {
       await vi.waitFor(() => { expect(storedFor('alpha').lastLoadError).toBeUndefined(); });
     });
 
+    // WHY: explaining a failure can wait ~250 ms for the engine's own words. A successful reload that
+    // lands in that gap must win; the late failure note used to overwrite it, leaving a red "failed to
+    // load" on a model that loads fine (and made "source 1" above flaky on slow Windows/macOS runners).
+    it('a load that succeeds while an earlier failure is still being explained keeps the error cleared', async () => {
+      plantInstall();
+      await plantConfig();
+      mgr = makeManager(makeFetch());
+      const explaining = mgr.explainLoadFailure('alpha', 500, '{"error":{"message":"failed to load model: unable to allocate buffer"}}');
+      await (mgr as any).noteLoadError('alpha', null);   // the reload's clear arrives first
+      await explaining;
+      await (mgr as any).loadNoteChain.get('alpha');
+      expect(storedFor('alpha')?.lastLoadError).toBeUndefined();
+    });
+
     it('source 2 — the startup rejection, for a model that never got a router row to fail on', async () => {
       plantInstall();
       // This model's saved flag is one llama-server does not know. The engine
