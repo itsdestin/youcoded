@@ -206,7 +206,7 @@ export class FakePartySocket implements PartySocketLike {
       this.emit('message', { data: JSON.stringify(this.server.join()) });
       // WHY `?roomEnd=<code>` (overnight bug hunt, 2026-12-10): the server closing the room with one of its numbered
       // codes (idle, time limit, another device…) is otherwise unreachable here; this lets shoot picture each notice.
-      const roomEnd = Number(new URLSearchParams(location.search).get('roomEnd'));
+      const roomEnd = typeof location === 'undefined' ? 0 : Number(new URLSearchParams(location.search).get('roomEnd'));
       if (roomEnd >= 4000) setTimeout(() => this.serverClose(roomEnd), 400);
     }, OPEN_DELAY_MS);
   }

@@ -818,6 +818,7 @@ describe('status push: deduplicated, paused while nobody can see it, resumed on 
   let readFile: ReturnType<typeof vi.spyOn>;
   let stat: ReturnType<typeof vi.spyOn>;
   let updateStatus: ReturnType<typeof vi.spyOn>;
+  let updateChange: ReturnType<typeof vi.spyOn>;
 
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
@@ -830,6 +831,10 @@ describe('status push: deduplicated, paused while nobody can see it, resumed on 
     updateStatus = vi.spyOn(getUpdateService(), 'getUpdateStatus').mockReturnValue(
       { current: '0.0.0-test', latest: '0.0.0-test', update_available: false, download_url: null } as any,
     );
+    // WHY also silenced: each registration subscribes push() to the update service's changes, and the release check
+    // the build kicks can answer mid-test — under load it landed during a hidden-window tick and pushed once
+    // ("expected 1 to be +0"). These tests pin the gate's own ticks, so no update event may push behind them.
+    updateChange = vi.spyOn(getUpdateService(), 'onStatusChange').mockReturnValue(() => {});
     usageJson = null;
     readFile = vi.spyOn(fs.promises, 'readFile').mockImplementation(async (p: any) => {
       if (String(p).endsWith('.usage-cache.json') && usageJson != null) return usageJson;
@@ -839,7 +844,7 @@ describe('status push: deduplicated, paused while nobody can see it, resumed on 
     // (The release check the build kicks is answered offline by the file-wide stub at the top.)
   });
   afterEach(() => {
-    readFile.mockRestore(); stat.mockRestore(); updateStatus.mockRestore();
+    readFile.mockRestore(); stat.mockRestore(); updateStatus.mockRestore(); updateChange.mockRestore();
     vi.useRealTimers();
   });
 
