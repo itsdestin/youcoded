@@ -82,6 +82,8 @@ import {
   type PermissionModeDef,
 } from './permission-modes';
 import type { CompareSurface } from './types';
+// Context popup redesign (card #342): three arrangements of the popup body.
+import { CONTEXT_POPUP_CANDIDATES } from './context-popup';
 // session-strip-motion / session-switch-arrival: the REAL SessionStrip in a
 // demo host, so its motion is felt rather than watched. Every round has been
 // picked (2026-09-02) and each candidate now renders what shipped; they once
@@ -7074,6 +7076,17 @@ function VoiceNoticeDemo({ notice }: { notice: VoiceNotice }) {
 }
 
 export const COMPARE_SURFACES: CompareSurface[] = [
+  {
+    id: 'context-popup',
+    label: 'Context popup',
+    question: 'How should the Context popup be arranged, now that it holds this chat\'s size?',
+    frame: 'panel',
+    // WHY 340: the popup's real width today (Dialog size "prompt"); the layout must hold there.
+    paneWidth: 340,
+    rounds: [
+      { n: 1, basis: 'Today\'s popup plus a per-chat size control (deck context-popup, ground rules).', candidates: CONTEXT_POPUP_CANDIDATES },
+    ],
+  },
   {
     id: 'stop-button-alive',
     label: 'Message box — stop button while replying',

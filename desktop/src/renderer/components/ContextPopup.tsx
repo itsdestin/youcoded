@@ -1,9 +1,14 @@
 import { useState, useEffect } from 'react';
+import { workbenchContextDesign } from '../workbench-mode';
 import { createPortal } from 'react-dom';
 import { Button, CARD_LEVEL_1, Dialog, SectionLabel, SegmentedTabs, Textarea } from './ui';
 import { useEscClose } from '../hooks/use-esc-close';
 import SettingsExplainer, { InfoIconButton, type ExplainerSection } from './SettingsExplainer';
 import { useTheme } from '../state/theme-context';
+
+// Card #342 design review (TEMPORARY — removed with the design switch once a design is
+// picked): the candidate bodies, drawn only when the workbench passes ?contextDesign=.
+import { ContextDesignBody } from '../dev/workbench/compare/context-popup';
 
 // Hint copy keyed to spec bands: > 60 plenty, 20–60 getting tight, < 20 very low.
 // Thresholds are intentionally coarser than contextColor() — the copy describes
@@ -106,7 +111,9 @@ export default function ContextPopup({
       <Dialog
         open
         onClose={onClose}
-        size="prompt"
+        // Design review (temporary): the candidates use the 420-wide "panel" size, which allows 588px of
+        // height; "prompt" (340 x 476) would make every candidate scroll.
+        size={workbenchContextDesign() ? 'panel' : 'prompt'}
         // K12: the explainer no longer paints a header — Dialog does, and the
         // back chevron is Dialog's `onBack`, which tranche 2 added for exactly
         // this and which nothing had used until now.
@@ -115,11 +122,14 @@ export default function ContextPopup({
         headerActions={showInfo ? undefined : <InfoIconButton onClick={() => setShowInfo(true)} />}
         // The explainer takes the shell's scroll body (and its edge fades); the
         // main view still owns its own surface.
-        scrollBody={showInfo}
+        // Design review (temporary): the candidate bodies are taller than today's, so they scroll too.
+        scrollBody={showInfo || !!workbenchContextDesign()}
         screen="chat/context"
       >
         {showInfo ? (
           <SettingsExplainer intro={INFO_INTRO} sections={INFO_SECTIONS} />
+        ) : workbenchContextDesign() ? (
+          <ContextDesignBody id={workbenchContextDesign()!} />
         ) : (
           <>
             {/* WHY three labelled cards (final-review#ST-21/#PR-7, the one popup rule — group like

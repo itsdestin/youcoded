@@ -1,0 +1,220 @@
+// src/renderer/dev/workbench/compare/context-popup.tsx
+//
+// Context popup redesign (card #342, deck docs/active/design/2026-12-10-context-popup).
+// Three arrangements of the popup's BODY, built from the real primitives — the
+// Dialog title bar, (i) and ✕ stay exactly as today, so they are not drawn here
+// (the 'panel' frame renders a dialog's contents, never the fixed-position Dialog).
+//
+// WHY each candidate is operable: the new size control has one state worth trying
+// by hand — picking a size smaller than what the chat already holds asks first
+// (Destin's answer on the ground-rules page: "Allow it, ask first", plus "offer
+// summary/compaction if needed"). The fake chat below holds 310k so 250k triggers it.
+import React, { useState } from 'react';
+import {
+  Button,
+  CARD_LEVEL_1,
+  Callout,
+  ProgressBar,
+  SectionLabel,
+  SegmentedTabs,
+  SettingRow,
+} from '../../../components/ui';
+import type { Candidate } from './types';
+
+type Size = '250k' | '500k' | '1m';
+const SIZE_TABS = [
+  { id: '250k', label: '250k' },
+  { id: '500k', label: '500k' },
+  { id: '1m', label: '1M' },
+] as const;
+const SIZE_TOKENS: Record<Size, number> = { '250k': 250_000, '500k': 500_000, '1m': 1_000_000 };
+const USED = 310_000; // the fake chat's current size — more than 250k on purpose
+const DISPLAY_TABS = [
+  { id: 'percent', label: 'Percentage' },
+  { id: 'tokens', label: 'Count' },
+];
+
+const k = (n: number) => (n >= 1_000_000 ? `${n / 1_000_000}M` : `${Math.round(n / 1000)}k`);
+
+/** Shared fake state: the chat's size, the pending smaller size awaiting an answer,
+ *  and the status-bar display choice. Identical in all three candidates, so the
+ *  comparison is only about arrangement. */
+function useFakeChat() {
+  const [size, setSize] = useState<Size>('500k');
+  const [pending, setPending] = useState<Size | null>(null);
+  const [display, setDisplay] = useState('percent');
+  const [note, setNote] = useState<string | null>(null);
+  const choose = (id: string) => {
+    const next = id as Size;
+    setNote(null);
+    if (SIZE_TOKENS[next] < USED) { setPending(next); return; }
+    setPending(null);
+    setSize(next);
+  };
+  const window = SIZE_TOKENS[size];
+  const leftPct = Math.round(100 - (USED / window) * 100);
+  return {
+    size, pending, display, setDisplay, choose, leftPct, window, note,
+    confirm: () => { if (pending) { setSize(pending); setNote(`Summarizing to fit ${k(SIZE_TOKENS[pending])}…`); setPending(null); } },
+    cancel: () => setPending(null),
+  };
+}
+type Chat = ReturnType<typeof useFakeChat>;
+
+/** The ask-first notice for a smaller size. Same in every candidate: a warning
+ *  Callout inside the size card, its buttons inside it at the right (guide:
+ *  Status and notices), filled main action last. */
+function ShrinkAsk({ chat }: { chat: Chat }) {
+  if (!chat.pending) return null;
+  return (
+    <Callout
+      tone="warning"
+      actionsPlacement="below"
+      actions={<>
+        <Button variant="secondary" size="sm" onClick={chat.cancel}>Cancel</Button>
+        <Button size="sm" onClick={chat.confirm}>Summarize</Button>
+      </>}
+    >
+      This chat holds {k(USED)}, more than {k(SIZE_TOKENS[chat.pending])}. Summarize it to fit?
+    </Callout>
+  );
+}
+
+/** The production split button (ContextPopup.tsx's documented hand-rolled
+ *  exception), copied verbatim apart from a `compact` size for row placement. */
+function CompactSplit({ compact = false }: { compact?: boolean }) {
+  const pad = compact ? 'py-1 px-3 text-xs' : 'py-2 px-3 text-sm';
+  return (
+    <div className={`flex ${compact ? '' : 'w-full'} rounded-lg overflow-hidden border border-accent`}>
+      <button className={`flex-1 ${pad} font-medium bg-accent text-on-accent hover:bg-accent/90 transition-colors`}>
+        {compact ? 'Compact' : 'Compact conversation'}
+      </button>
+      <button aria-label="Customize compact instructions" className="px-2 bg-accent text-on-accent border-l border-on-accent/30 hover:bg-accent/90 transition-colors flex items-center justify-center">
+        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
+          <path strokeLinecap="round" strokeLinejoin="round" d="M6 9l6 6 6-6" />
+        </svg>
+      </button>
+    </div>
+  );
+}
+
+/** How much room is left: the number leads, the count sits under it, the bar
+ *  below. Replaces today's centred 3xl number in an otherwise empty box. */
+function Reading({ chat }: { chat: Chat }) {
+  return (
+    <div className="space-y-2">
+      <div>
+        <div className="text-xl font-semibold text-fg tabular-nums">{chat.leftPct}% left</div>
+        <div className="text-2xs text-fg-muted tabular-nums">{k(USED)} of {k(chat.window)} used</div>
+      </div>
+      <ProgressBar percent={100 - chat.leftPct} aria-label="Context used" />
+      {chat.note && <p className="text-2xs text-fg-2">{chat.note}</p>}
+    </div>
+  );
+}
+
+const sizeTabs = (chat: Chat) => (
+  <SegmentedTabs variant="nested" aria-label="This chat's context size" tabs={SIZE_TABS} value={chat.pending ?? chat.size} onChange={chat.choose} />
+);
+const displayTabs = (chat: Chat) => (
+  <SegmentedTabs variant="nested" aria-label="Status bar shows" tabs={DISPLAY_TABS} value={chat.display} onChange={chat.setDisplay} />
+);
+
+// ── A · Rows, like Settings ────────────────────────────────────────────────────
+// Every control is a setting row. Compact and Clear become rows with their button
+// at the right, so their explanations live in the row's hint instead of loose lines.
+function RowsDesign() {
+  const chat = useFakeChat();
+  return (
+    <div className="space-y-4">
+      <div className={`${CARD_LEVEL_1} p-3`}><Reading chat={chat} /></div>
+      <section className="space-y-2">
+        <SectionLabel>This chat</SectionLabel>
+        <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
+          <div className="space-y-2">
+            <SettingRow header variant="item" title="Size" description="New chats start at 500k" />
+            {sizeTabs(chat)}
+            <ShrinkAsk chat={chat} />
+          </div>
+          <SettingRow header variant="item" title="Compact" description="Summarize so far and keep going" control={<CompactSplit compact />} />
+          <SettingRow header variant="item" title="Clear" description="Start over. No summary is kept" control={<Button variant="danger-outline" size="sm">Clear</Button>} />
+        </div>
+      </section>
+      <section className="space-y-2">
+        <SectionLabel>Status bar shows</SectionLabel>
+        <div className={`${CARD_LEVEL_1} p-3`}>{displayTabs(chat)}</div>
+      </section>
+    </div>
+  );
+}
+
+// ── B · Room card, buttons at the bottom ──────────────────────────────────────
+// How much room you have and how big the chat may grow are ONE idea, so they share
+// the top card. Compact and Clear stack full width at the foot, main one on top
+// (guide: two buttons stacked in a narrow popup).
+function RoomDesign() {
+  const chat = useFakeChat();
+  return (
+    <div className="space-y-4">
+      <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
+        <Reading chat={chat} />
+        <div className="space-y-2">
+          <SettingRow header variant="item" title="Size of this chat" description="New chats start at 500k" />
+          {sizeTabs(chat)}
+          <ShrinkAsk chat={chat} />
+        </div>
+      </div>
+      <section className="space-y-2">
+        <SectionLabel>Status bar shows</SectionLabel>
+        <div className={`${CARD_LEVEL_1} p-3`}>{displayTabs(chat)}</div>
+      </section>
+      <div className="space-y-2">
+        <CompactSplit />
+        <Button variant="danger-outline" size="lg" className="w-full">Clear and start over</Button>
+      </div>
+    </div>
+  );
+}
+
+// ── C · Actions beside the reading ────────────────────────────────────────────
+// The two things you do when running low sit right under the number, side by side
+// sharing the width. Size and display each get their own labelled card below.
+function ActionsDesign() {
+  const chat = useFakeChat();
+  return (
+    <div className="space-y-4">
+      <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
+        <Reading chat={chat} />
+        <div className="flex gap-2">
+          <div className="flex-1"><CompactSplit compact /></div>
+          <Button variant="danger-outline" size="sm" className="flex-1">Clear</Button>
+        </div>
+      </div>
+      <section className="space-y-2">
+        <SectionLabel>Size of this chat</SectionLabel>
+        <div className={`${CARD_LEVEL_1} p-3 space-y-2`}>
+          {sizeTabs(chat)}
+          <p className="text-2xs text-fg-muted">New chats start at 500k</p>
+          <ShrinkAsk chat={chat} />
+        </div>
+      </section>
+      <section className="space-y-2">
+        <SectionLabel>Status bar shows</SectionLabel>
+        <div className={`${CARD_LEVEL_1} p-3`}>{displayTabs(chat)}</div>
+      </section>
+    </div>
+  );
+}
+
+export const CONTEXT_POPUP_CANDIDATES: Candidate[] = [
+  { id: 'rows', label: 'Rows, like Settings', note: 'Size, Compact and Clear are setting rows in one "This chat" card.', render: () => <RowsDesign /> },
+  { id: 'room', label: 'Room card, buttons at the bottom', note: 'Room left and size share the top card; Compact and Clear stack at the foot.', render: () => <RoomDesign /> },
+  { id: 'actions', label: 'Actions beside the reading', note: 'Compact and Clear sit under the number; size gets its own card.', render: () => <ActionsDesign /> },
+];
+
+/** The same bodies, by id, for the real popup's workbench-only design switch
+ *  (`?contextDesign=`), so the deck photographs them inside the real Dialog. */
+export function ContextDesignBody({ id }: { id: string }) {
+  const c = CONTEXT_POPUP_CANDIDATES.find((x) => x.id === id);
+  return <>{c ? c.render() : null}</>;
+}
