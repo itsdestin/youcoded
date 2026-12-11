@@ -1736,6 +1736,18 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
           // Main attaches this to EVERY non-fits verdict (R8). Without it the
           // fake's "tight" row draws a bubble the real app never draws.
           ...(fit === 'fits' ? {} : { advice: "Lower this model's context length in its Settings to shrink this." }),
+          // The machine-side numbers the fit pill's bubble shows: a 32 GB laptop
+          // with an 8 GB graphics card. `why` mirrors main's wording per tier.
+          memory: {
+            needBytes: modelBytes + (vision ?? 0) + 1_744_830_464 + 536_870_912,
+            gpuBytes: 8_589_934_592, freeNowBytes: 21_474_836_480, loadedBytes: 0,
+            roomBytes: 8_589_934_592, totalBytes: 34_359_738_368,
+            why: fit === 'fits'
+              ? 'It needs this much and the graphics chip has 8.6 GB to give it, so it runs entirely there.'
+              : fit === 'tight'
+                ? "It needs more than the graphics chip's 8.6 GB, so the rest runs on the main processor, which is slower."
+                : 'It needs more than the 34.4 GB this computer can give it.',
+          },
         } },
       });
       const f16 = row('F16', 'Full precision — largest, slowest', 8_050_000_000, 'tight', 'Will be tight — close other apps first');

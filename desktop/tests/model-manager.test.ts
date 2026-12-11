@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -55,6 +55,31 @@ describe('ModelManager — the memory estimate uses the cache the engine really 
       expect(spawnsCompressed).toBe(stored === true);
     });
   }
+});
+
+describe('ModelManager — which graphics-memory figure the fit is scored against', () => {
+  const GIB = 1024 ** 3;
+  // The engine's device list as written at install time: 84 GiB, from before a
+  // kernel setting raised the chip's share (Destin's Z13, September → December).
+  const STALE = [{ backend: 'Vulkan0', name: 'AMD Radeon 8060S', totalMiB: 86016, isGpu: true }];
+  function withDevices(opts: Record<string, unknown>) {
+    const userData = path.join(root, 'userData');
+    const engine = new EngineManager(home, userData, 9999);
+    vi.spyOn(engine, 'installedDevices').mockReturnValue(STALE);
+    return new ModelManager(home, engine, userData, { fetchImpl: recordingFetch, totalMemBytes: 121.5 * GIB, ...opts } as any);
+  }
+
+  it("uses today's shared-memory reading over the engine's install-time record", async () => {
+    const mm = withDevices({ totalVramBytes: 116 * GIB, vramIsShared: true, vramIsLiveReading: true });
+    const pool = await (mm as any).pool();
+    expect(pool.poolBytes).toBe(116 * GIB);
+    expect(pool.isShared).toBe(true);
+  });
+
+  it("keeps the engine's record when the probe's figure is not a live reading (Apple's estimate)", async () => {
+    const mm = withDevices({ totalVramBytes: 85 * GIB, vramIsShared: true });
+    expect((await (mm as any).pool()).poolBytes).toBe(86016 * 1024 * 1024);
+  });
 });
 
 describe('ModelManager.resume', () => {

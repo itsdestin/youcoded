@@ -514,8 +514,45 @@ export function estimateFit(input: FitInputs): FitEstimate {
       ...(vision > 0 ? { visionBytes: vision } : {}),
       ...(input.kvIsUpperBound ? { contextBytesIsUpperBound: true } : {}),
       ...(fit === 'fits' ? {} : { advice: ADVICE }),
+      memory: {
+        needBytes: need,
+        ...(input.poolIsGpu ? { gpuBytes: input.poolBytes } : {}),
+        ...(shared ? { gpuIsShared: true } : {}),
+        freeNowBytes: input.availableBytes,
+        loadedBytes: input.loadedBytes,
+        roomBytes: room,
+        ...(input.totalMemBytes !== undefined ? { totalBytes: input.totalMemBytes } : {}),
+        why: whyFor({ fit, clamped, splits, shared, poolIsGpu: input.poolIsGpu, need, room, poolFree, available: input.availableBytes, ceiling: splitCeiling, contextLength: input.contextLength }),
+      },
     },
   };
+}
+
+/** The one sentence the fit pill's bubble ends on (Destin 2026-12-10: make the
+ *  badge "more tractable"). Written HERE, beside the tiers, so the explanation
+ *  and the verdict are decided by the same numbers and can never disagree. */
+function whyFor(f: {
+  fit: FitEstimate['fit']; clamped: boolean; splits: boolean; shared: boolean; poolIsGpu: boolean;
+  need: number; room: number; poolFree: number; available: number; ceiling: number; contextLength: number;
+}): string {
+  const g = (n: number) => `${formatGbNumber(n)} GB`;
+  const ctxK = Math.round(f.contextLength / 1024);
+  if (f.clamped) return `The model itself fits, but its memory for a ${ctxK}k conversation does not.`;
+  if (f.fit === 'too-large') return `It needs ${g(f.need)}, more than the ${g(f.ceiling)} this computer can give it.`;
+  if (f.fit === 'fits') {
+    return f.poolIsGpu
+      ? `It needs ${g(f.need)} and the graphics chip has ${g(f.room)} to give it, so it runs entirely there.`
+      : `It needs ${g(f.need)} and this computer has ${g(f.room)} free.`;
+  }
+  if (f.splits) {
+    return `It needs ${g(f.need)}, more than the graphics chip's ${g(f.poolFree)}, so the rest runs on the main processor, which is slower.`;
+  }
+  // Tight without a split. On a shared-memory machine the room is the SMALLER of
+  // the chip's share and what is free now, so name whichever one is the limit.
+  if (f.shared && f.available < f.poolFree) {
+    return `It needs ${g(f.need)} and only ${g(f.available)} is free right now. Closing other apps frees more.`;
+  }
+  return `It needs ${g(f.need)}, close to all of the ${g(f.room)} available.`;
 }
 
 function labelFor(fit: FitEstimate['fit'], poolIsGpu: boolean, splits: boolean): string {

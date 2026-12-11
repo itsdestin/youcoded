@@ -652,6 +652,35 @@ describe('estimateFit — unified memory (Strix Halo, Apple Silicon)', () => {
     expect(at(125).fit).toBe('too-large');
   });
 
+  it('carries the numbers it compared, and names free memory when that is the limit', () => {
+    const r = estimateFit(inputs({
+      modelBytes: 30 * GB, kvBytes: 2 * GB, poolBytes: 84 * GB, poolIsShared: true, totalMemBytes: T, availableBytes: 20 * GB,
+    }));
+    const m = r.breakdown!.memory!;
+    expect(m.gpuBytes).toBe(84 * GB);
+    expect(m.gpuIsShared).toBe(true);
+    expect(m.freeNowBytes).toBe(20 * GB);
+    expect(m.roomBytes).toBe(20 * GB);
+    expect(m.totalBytes).toBe(T);
+    expect(m.needBytes).toBeGreaterThan(32 * GB);
+    expect(m.why).toMatch(/free right now/);
+  });
+
+  it('explains a split as the rest running on the main processor', () => {
+    const r = estimateFit(inputs({
+      modelBytes: 100 * GB, poolBytes: 84 * GB, poolIsShared: true, totalMemBytes: T, availableBytes: 106 * GB,
+    }));
+    expect(r.breakdown!.memory!.why).toMatch(/graphics chip's .* main processor/);
+  });
+
+  it('explains a fit, and a too-large, in its own words', () => {
+    const fits = estimateFit(inputs({ ...qwen2b, poolBytes: 84 * GB, poolIsShared: true, totalMemBytes: T, availableBytes: 106 * GB }));
+    expect(fits.breakdown!.memory!.why).toMatch(/runs entirely there/);
+    const big = estimateFit(inputs({ modelBytes: 125 * GB, kvBytes: 0, poolBytes: 84 * GB, poolIsShared: true, totalMemBytes: T, availableBytes: 106 * GB }));
+    expect(big.fit).toBe('too-large');
+    expect(big.breakdown!.memory!.why).toMatch(/more than the/);
+  });
+
   it('a dedicated flag always wins over a stray shared flag', () => {
     const r = estimateFit(inputs({
       modelBytes: 30 * GB, poolBytes: 84 * GB, poolIsShared: true, poolIsDedicatedVram: true,

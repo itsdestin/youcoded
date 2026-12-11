@@ -64,8 +64,41 @@ function SizeAndFit({ q, testId }: { q: QuantWithFit; testId?: string }) {
   return (
     <p className="text-3xs mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1" data-testid={testId} data-centres-agree="size and fit">
       <span><SizeLine q={q} /></span>
-      <Pill tone={fitTone(q.fit.fit)}>{q.fit.label}</Pill>
+      <FitPill fit={q.fit} />
     </p>
+  );
+}
+
+/** The fit verdict pill. Hover (or tap) opens the numbers it was decided from:
+ *  what the model needs against what this computer has, then main's one-line reason.
+ *  WHY (Destin 2026-12-10): "Runs, but splits across your GPU and memory" on a
+ *  machine he knew had ~110 GB of graphics memory was a verdict with no way to check
+ *  it. An older main sends no `memory`: the pill stands alone, as before.
+ *  Exported so a test can pin every row without booting the section. */
+export function FitPill({ fit }: { fit: FitEstimate }) {
+  const pill = <Pill tone={fitTone(fit.fit)} className="cursor-help">{fit.label}</Pill>;
+  const m = fit.breakdown?.memory;
+  if (!m) return pill;
+  const b = fit.breakdown!;
+  const upTo = b.contextBytesIsUpperBound ? 'up to ' : '';
+  const row = (label: string, value: string, extra = '') => (
+    <><dt className={`text-fg-muted ${extra}`}>{label}</dt><dd className={`text-fg text-right ${extra}`}>{value}</dd></>
+  );
+  return (
+    <AnchorTip label={`Why: ${fit.label}`} title="How this was estimated" trigger="hover" placement="bottom" align="start" widthClass="w-72" anchor={pill}>
+      <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 text-2xs" data-testid="fit-memory">
+        {row('This model needs', `${upTo}${gb(m.needBytes)}`)}
+        <dt className="text-fg-faint col-span-2">model, its conversation memory and a little working room</dt>
+        {m.gpuBytes !== undefined && row(m.gpuIsShared ? 'Graphics chip can use (shared)' : 'Graphics chip memory', gb(m.gpuBytes), 'pt-1')}
+        {row('Free right now', gb(m.freeNowBytes), m.gpuBytes === undefined ? 'pt-1' : '')}
+        {m.loadedBytes > 0 && row('Held by models already loaded', gb(m.loadedBytes))}
+        {m.totalBytes !== undefined && row('This computer has in all', gb(m.totalBytes))}
+        <dt className="text-fg-2 col-span-2 pt-1">{m.why}</dt>
+        {/* R8: the advice is main's sentence, same as the size bubble's. */}
+        {b.advice && <dt className="text-fg-2 col-span-2 pt-1">{b.advice}</dt>}
+        <dt className="text-fg-faint col-span-2 pt-1">An estimate. Free memory changes as other apps open and close.</dt>
+      </dl>
+    </AnchorTip>
   );
 }
 
