@@ -215,7 +215,7 @@ describe('capability gating — a big window does not make a small model capable
   });
 });
 
-// Pin the exact mcpToolBudgetTokens integers per tier (mcp-gating.test.ts only asserts which servers survive), plus the frontier shortcut and registry-ceiling clamp.
+// Pin the exact mcpToolBudgetTokens integers per tier (harness-session-tools.test.ts only asserts which servers survive), plus the frontier shortcut and registry-ceiling clamp.
 describe('mcpToolBudgetTokens ladder', () => {
   it.each([
     ['an unmeasured/null window', null, 750],

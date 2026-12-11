@@ -726,7 +726,7 @@ export class StreamStallError extends Error {
 // could plausibly look like a hang. Emitting a "reading your prompt" heartbeat
 // for a 30-token turn would flicker for a few hundred milliseconds and tell the
 // user nothing, while adding an event to every single step of the FROZEN emit
-// surface (pinned by harness-session-loop.test.ts's ordering contract).
+// surface (pinned by harness-session.test.ts's ordering contract).
 const PROMPT_PROCESSING_NOTICE_TOKENS = 2_000;
 // Covers the silent window BEFORE prefill even starts: llama-server loads the
 // model on the first request, and a 122B Q4 is tens of gigabytes off disk. The
@@ -1080,7 +1080,7 @@ export class HarnessSession extends EventEmitter {
   // Tool names CURRENTLY attached by syncMcpTools (not merely name-prefixed
   // "mcp__*") — tracked rather than pattern-matched so a tool that HAPPENS to
   // be named like an MCP tool but was placed in toolByName some other way
-  // (e.g. harness-raw-schema.test.ts injects one directly via `extraTools` to
+  // (e.g. harness-session-tools.test.ts injects one directly via `extraTools` to
   // test schema passthrough in isolation, with opts.mcpServers empty) is never
   // touched by this sync. Only opts.mcpServers is this method's domain.
   // (Fix pass 1 / Finding 5: moved up here with the rest of the Task 6 MCP
@@ -1674,7 +1674,7 @@ export class HarnessSession extends EventEmitter {
    *  WHY budget + array identity: ordinary turns must not rebuild schemas and
    *  closures. Model switches may change the budget; startup attachment supplies
    *  a new array before any turn is admitted. Re-sync removes only its own tools.
-   *  Guards: mcp-gating.test.ts (whole-server prefix, re-gating and dirty check). */
+   *  Guards: harness-session-tools.test.ts (whole-server prefix, re-gating and dirty check). */
   private syncMcpTools(): void {
     const rawServers = this.opts.mcpServers;
     const budget = this.profile.mcpToolBudgetTokens;

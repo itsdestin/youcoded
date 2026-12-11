@@ -1,5 +1,5 @@
 // Shared scripted-mock helper for HarnessSession tests (extracted from
-// harness-session-loop.test.ts so the loop test AND the history-rebuild test
+// harness-session.test.ts so the loop test AND the history-rebuild test
 // drive the exact same mock model). These builders emit the RAW LanguageModelV4
 // stream-part shape (per the ai@7 contract test): text needs
 // stream-start/text-start/delta/text-end framing; a tool-call's input is a JSON

@@ -2,7 +2,7 @@
 // ONE test in this feature that touches a REAL sudo. Everything else
 // (askpass-server.test.ts, askpass-verify.test.ts, admin-password-
 // service.test.ts, bash-env.test.ts, admin-forget.test.ts, shell-registry.
-// test.ts, harness-session-loop.test.ts) drives the same code against fakes.
+// test.ts, harness-session.test.ts) drives the same code against fakes.
 // This one builds a disposable Debian container with `sudo` and a throwaway
 // user of a KNOWN password, then runs the REAL AskpassServer + the REAL
 // shipped `askpass.cjs`/`youcoded-askpass` + the REAL system `sudo` inside
