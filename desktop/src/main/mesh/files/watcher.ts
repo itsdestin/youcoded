@@ -1,4 +1,4 @@
-// Continuous sync for one shared project: notice a local save and start a round promptly.
+// Continuous sync for one shared project: notice a local save and start a round promptly, and never let "nothing is syncing" go unnoticed.
 //
 // WHY this exists: a round (`MeshProject.pump`) is what snapshots the local edits and sends them. Without a trigger it ran only when a message from the OTHER device arrived, so a local save sat unsent
 // until the other side happened to speak. This is the trigger, built like the older sync's engine (sync-spaces/engine.ts): watch the folder, wait a short moment for the saving to settle, run ONE round
@@ -7,15 +7,32 @@
 // Cost is bounded: events inside this app's hidden folder, `.git`, `node_modules` and the usual generated folders never start a round (isOutOfWatchScope, the same rule the older sync uses); a burst of
 // saves is one round (trailing debounce with a ceiling, so a constant stream still sends every few seconds); at most one round at a time; a project over the watch budget is polled instead of
 // watched; nothing loops (a round's own writes inside `.youcoded` are ignored, and a round with nothing new is cheap and ends).
-import chokidar, { type FSWatcher } from 'chokidar';
-import type { Stats } from 'fs';
+//
+// Safety net: a slow round every few minutes ALWAYS runs, also when the watch works (a watch can miss changes: a network share, a full watch table, a folder replaced under it).
+// Silent non-sync must be impossible: a failing condition (sending fails, a file is too big to send, the folder is gone, the watch broke) is reported ONCE when it starts and again only after it recovered.
+import chokidar from 'chokidar';
+import fs from 'fs';
+import path from 'path';
 import { isOutOfWatchScope } from '../../sync-spaces/engine';
 import { reportFailure } from '../../report-failure';
+import { ProjectRootGone } from './project';
+
+/** What the watcher needs to know of a round's result. */
+export interface RoundResult { sendFailures?: number; oversize?: string[]; braked?: number }
+
+/** The source of "something changed in the folder". The default is chokidar; a test hands in its own. */
+export interface WatchHandlers {
+  /** The first look is done; `over`: the folder has more entries than the budget. */
+  ready(over: boolean, count: number): void;
+  event(event: string, file: string): void;
+  error(e: unknown): void;
+}
+export interface WatchSource { close(): Promise<void> }
 
 export interface ProjectWatcherOptions {
   root: string;
   /** One round: snapshot local edits, send them, merge what arrived. */
-  pump: () => Promise<unknown>;
+  pump: () => Promise<RoundResult | undefined | void>;
   /** Quiet time after the last change before a round starts (default 1 s). */
   debounceMs?: number;
   /** The longest a stream of changes may delay the round (default 4 s). */
@@ -24,19 +41,37 @@ export interface ProjectWatcherOptions {
   budget?: number;
   /** The poll for a project too big to watch (default 60 s). */
   pollMs?: number;
+  /** The slow round that always runs (default 5 minutes). */
+  safetyMs?: number;
+  /** A file whose time or size changed within this long is still being written and stays out of the round (default 1 s). */
+  settleMs?: number;
+  /** How soon a round that was held back (a very large deletion, files still being written) looks again (default 15 s). */
+  recheckMs?: number;
+  now?: () => number;
+  /** Test only: where changes come from. */
+  source?: (root: string, h: WatchHandlers) => WatchSource;
   log?: (note: string) => void;
 }
 
+const MAX_RECENT = 5000;
+
 export class ProjectWatcher {
   readonly #o: ProjectWatcherOptions;
-  #watcher: FSWatcher | null = null;
+  #source: WatchSource | null = null;
   #timer: ReturnType<typeof setTimeout> | null = null;
   #poll: ReturnType<typeof setInterval> | null = null;
+  #safety: ReturnType<typeof setInterval> | null = null;
+  #recheck: ReturnType<typeof setTimeout> | null = null;
   #firstChange = 0;
   #running: Promise<void> | null = null;
   #again = false;
+  #braked = false;
   #stopped = false;
   #count = 0;
+  /** Files that changed lately: where they were last seen, so a file still growing is told apart from one that has settled. */
+  readonly #recent = new Map<string, { size: number; mtime: number }>();
+  /** The conditions that are failing right now (each is reported once). */
+  readonly #failing = new Set<string>();
   private constructor(o: ProjectWatcherOptions) { this.#o = o; }
 
   /** Start watching. Returns at once: the first look at the folder happens in the background, and when it is done one round runs (it picks up whatever changed while the app was off or the watcher was not yet armed). */
@@ -44,33 +79,70 @@ export class ProjectWatcher {
     const w = new ProjectWatcher(o); w.arm(); return w;
   }
 
-  private arm(): void {
-    const budget = this.#o.budget ?? 50_000; const seen = new Set<string>(); let scanning = true; let over = false;
-    const watcher = chokidar.watch(this.#o.root, {
-      ignored: (p: string, stats?: Stats) => {
-        if (isOutOfWatchScope(this.#o.root, new Set(), p, stats)) return true;
-        if (scanning && stats && !seen.has(p)) { if (seen.size >= budget) { over = true; return true; } seen.add(p); }
-        return false;
-      },
-      ignoreInitial: true, followSymlinks: false,       // links are never synced
-      awaitWriteFinish: { stabilityThreshold: 300, pollInterval: 100 },
-    });
-    this.#watcher = watcher;
-    watcher.on('ready', () => {
-      scanning = false; this.#count = seen.size; seen.clear();
-      if (this.#stopped) return;
-      if (over) { this.usePoll(); return; }
-      // WHY one round now: a change made before the watch was armed (or while the app was off) is never reported; this round finds it
-      this.schedule();
-    });
-    watcher.on('all', (event: string) => {
-      if (event === 'add' || event === 'addDir') this.#count++; else if (event === 'unlink' || event === 'unlinkDir') this.#count = Math.max(0, this.#count - 1);
-      if (this.#count > budget && this.#watcher === watcher) { this.#watcher = null; void watcher.close().catch((cause) => reportFailure({ what: 'close a folder watch that grew too large', cause, where: 'mesh.files' })); this.usePoll(); }
-      this.schedule();
-    });
-    // WHY not thrown: an unhandled error on an event emitter would end the app; the poll still carries the changes
-    watcher.on('error', (e: unknown) => { this.#o.log?.(`watch failed: ${String((e as Error)?.message ?? e).slice(0, 80)}`); this.usePoll(); });
+  private now(): number { return (this.#o.now ?? Date.now)(); }
+
+  /** Report a failing condition once; `ok` clears it so a later failure is reported again. */
+  private bad(key: string, what: string, cause: unknown): void {
+    if (this.#failing.has(key)) return;
+    this.#failing.add(key);
+    reportFailure({ what, cause, where: 'mesh.files' });
   }
+  private ok(key: string): void { this.#failing.delete(key); }
+
+  private arm(): void {
+    // WHY always: whatever the watch misses, this round finds
+    this.#safety = setInterval(() => this.schedule(), this.#o.safetyMs ?? 5 * 60_000); this.#safety.unref?.();
+    const handlers: WatchHandlers = {
+      ready: (over, count) => {
+        if (this.#stopped) return;
+        this.#count = count;
+        this.ok('watch');
+        if (over) { this.usePoll(); return; }
+        // WHY one round now: a change made before the watch was armed (or while the app was off) is never reported; this round finds it
+        this.schedule();
+      },
+      event: (event, file) => {
+        if (event === 'add' || event === 'addDir') this.#count++; else if (event === 'unlink' || event === 'unlinkDir') this.#count = Math.max(0, this.#count - 1);
+        if (event === 'add' || event === 'change') this.noteRecent(file);
+        if (this.#count > (this.#o.budget ?? 50_000) && this.#source) { const s = this.#source; this.#source = null; void s.close().catch((cause) => reportFailure({ what: 'close a folder watch that grew too large', cause, where: 'mesh.files' })); this.usePoll(); }
+        this.schedule();
+      },
+      // WHY not thrown: an unhandled error on an event emitter would end the app; the poll still carries the changes. And never silent: the person is told once that changes are found by a slower check.
+      error: (e) => {
+        const code = (e as NodeJS.ErrnoException)?.code;
+        this.#o.log?.(`watch failed: ${String((e as Error)?.message ?? e).slice(0, 80)}`);
+        this.bad('watch', code === 'ENOSPC' ? 'watch this project folder for changes (the system has no more file watches; changes are found by a slower check)' : 'watch this project folder for changes (changes are found by a slower check)', e);
+        this.usePoll();
+      },
+    };
+    this.#source = (this.#o.source ?? chokidarSource(this.#o))(this.#o.root, handlers);
+  }
+
+  private noteRecent(file: string): void {
+    if (this.#recent.size >= MAX_RECENT) return; // a burst this large is a tool rewriting the tree; the settle check below stays bounded
+    const rel = path.relative(this.#o.root, file).split(path.sep).join('/');
+    if (rel && !rel.startsWith('..')) this.#recent.set(rel, { size: -1, mtime: -1 });
+  }
+
+  /**
+   * The files that must stay out of the next commit because they are still being written: modified within the last moment, or different in size or time from when they were last looked at.
+   * A file that has settled is forgotten here (it goes with the next round). WHY: a partial file committed as final would be sent to the other devices as the person's real file.
+   */
+  async unsettled(): Promise<string[]> {
+    const out: string[] = []; const now = this.now(); const settle = this.#o.settleMs ?? 1000;
+    for (const [rel, seen] of [...this.#recent]) {
+      let st: fs.Stats;
+      try { st = await fs.promises.lstat(path.join(this.#o.root, rel)); }
+      catch { this.#recent.delete(rel); continue; /* benign: the file is gone, so there is nothing half-written to hold back */ }
+      const moved = seen.size !== -1 && (st.size !== seen.size || st.mtimeMs !== seen.mtime);
+      seen.size = st.size; seen.mtime = st.mtimeMs;
+      if (moved || now - st.mtimeMs < settle) out.push(rel); else this.#recent.delete(rel);
+    }
+    return out;
+  }
+
+  /** Start a round soon (a network came back, the computer woke up, the relay reconnected). */
+  nudge(): void { this.schedule(); }
 
   private usePoll(): void {
     if (this.#poll || this.#stopped) return;
@@ -81,7 +153,7 @@ export class ProjectWatcher {
 
   private schedule(): void {
     if (this.#stopped) return;
-    const now = Date.now();
+    const now = this.now();
     if (this.#running) { this.#again = true; return; }
     if (!this.#firstChange) this.#firstChange = now;
     if (this.#timer) clearTimeout(this.#timer);
@@ -94,18 +166,62 @@ export class ProjectWatcher {
   private async round(): Promise<void> {
     if (this.#stopped || this.#running) return;
     this.#again = false;
-    this.#running = this.#o.pump().then(() => undefined, (cause) => { reportFailure({ what: 'send this project\'s changes to the other devices (tried again at the next change)', cause, where: 'mesh.files' }); });
+    this.#running = this.#o.pump().then((r) => this.judge(r), (cause) => this.failed(cause));
     await this.#running; this.#running = null;
-    // exactly one more round when something changed during this one
+    // exactly one more round when something changed during this one; and a look again soon when something was held back
     if (this.#again && !this.#stopped) this.schedule();
+    else if (this.#recent.size > 0 && !this.#braked && !this.#stopped) this.recheckSoon(this.#o.settleMs ?? 1000);
+  }
+
+  private recheckSoon(ms: number): void {
+    if (this.#recheck || this.#stopped) return;
+    this.#recheck = setTimeout(() => { this.#recheck = null; this.schedule(); }, ms);
+    this.#recheck.unref?.();
+  }
+
+  /** What a finished round says about whether changes are really getting out. */
+  private judge(r: RoundResult | undefined | void): void {
+    this.ok('round'); this.ok('root');
+    const res = r ?? {}; this.#braked = (res.braked ?? 0) > 0;
+    if ((res.sendFailures ?? 0) > 0) this.bad('send', 'send this project\'s changes to another device (it is tried again at the next round)', new Error(`${res.sendFailures} send(s) failed`));
+    else this.ok('send');
+    if ((res.oversize?.length ?? 0) > 0) this.bad('oversize', 'keep every file of this project in sync (some files are over the size limit and stay on this device)', new Error(`${res.oversize!.length} file(s) over the limit`));
+    else this.ok('oversize');
+    if ((res.braked ?? 0) > 0) { this.#o.log?.(`a large deletion (${res.braked} files) is held until the folder is quiet`); this.recheckSoon(this.#o.recheckMs ?? 15_000); }
+  }
+  private failed(cause: unknown): void {
+    this.#braked = false;
+    if (cause instanceof ProjectRootGone) this.bad('root', 'sync this project (its folder was not found here, or is empty; nothing was deleted on the other devices, and it is checked again every few minutes)', cause);
+    else this.bad('round', 'send this project\'s changes to the other devices (tried again at the next change)', cause);
   }
 
   async stop(): Promise<void> {
     this.#stopped = true;
-    if (this.#timer) clearTimeout(this.#timer); if (this.#poll) clearInterval(this.#poll);
-    this.#timer = null; this.#poll = null;
-    const w = this.#watcher; this.#watcher = null;
+    for (const t of [this.#timer, this.#recheck]) if (t) clearTimeout(t);
+    if (this.#poll) clearInterval(this.#poll); if (this.#safety) clearInterval(this.#safety);
+    this.#timer = null; this.#poll = null; this.#safety = null; this.#recheck = null;
+    const w = this.#source; this.#source = null;
     await w?.close().catch((cause) => reportFailure({ what: 'close a project folder watch', cause, where: 'mesh.files' }));
     await this.#running;
   }
+}
+
+/** The real watch: chokidar, with the same scope rule as the older sync and a count of what it watches. */
+function chokidarSource(o: ProjectWatcherOptions): (root: string, h: WatchHandlers) => WatchSource {
+  return (root, h) => {
+    const budget = o.budget ?? 50_000; const seen = new Set<string>(); let scanning = true; let over = false;
+    const watcher = chokidar.watch(root, {
+      ignored: (p: string, stats?: fs.Stats) => {
+        if (isOutOfWatchScope(root, new Set(), p, stats)) return true;
+        if (scanning && stats && !seen.has(p)) { if (seen.size >= budget) { over = true; return true; } seen.add(p); }
+        return false;
+      },
+      ignoreInitial: true, followSymlinks: false,       // links are never synced
+      awaitWriteFinish: { stabilityThreshold: 300, pollInterval: 100 },
+    });
+    watcher.on('ready', () => { const n = seen.size; scanning = false; seen.clear(); h.ready(over, n); });
+    watcher.on('all', (event: string, file: string) => h.event(event, file));
+    watcher.on('error', (e: unknown) => h.error(e));
+    return { close: () => watcher.close() };
+  };
 }

@@ -118,7 +118,7 @@ describe('copy a chat\'s project through two real services', () => {
     const f2 = path.join(A.claudeDir, ccProjectSlug(home), `${S2}.jsonl`); fs.mkdirSync(path.dirname(f2), { recursive: true });
     fs.writeFileSync(f2, Buffer.concat([cc.user('q', { sessionId: S2, cwd: home }), cc.block('c1', 'end_turn', 'text', { sessionId: S2 }), cc.turnDuration()]));
     await A.svc.chatFeedPoke(); await W.until(async () => !!(await B.svc.chats()).find((x) => x.chatId === C2), 'B lists the second chat', 20_000);
-    expect(await settle(B.svc.fetchProjectFacts(C2), 'the answer')).toEqual({ ok: false, failure: { reason: 'holder-cannot-share' } });
+    expect(await settle(B.svc.fetchProjectFacts(C2), 'the answer')).toEqual({ ok: false, failure: { reason: 'holder-cannot-share', why: 'home-or-general-folder' } });
     expect(A.svc.projectShared(home)).toBe(false); expect(fs.existsSync(path.join(home, '.youcoded'))).toBe(false);
   });
 });

@@ -22,7 +22,7 @@ import { writeFileDurable, readFileIfExists, ensureDir } from '../fs-durable';
 import { reportFailure } from '../../report-failure';
 import type { MeshProject } from './project';
 import type { FetchClient } from './fetch';
-import { FETCH_CHUNK_BYTES, FETCH_MAX_BYTES, type InfoBody, type Stay } from './fetch-wire';
+import { FETCH_CHUNK_BYTES, FETCH_MAX_BYTES, type CannotShareWhy, type InfoBody, type Stay } from './fetch-wire';
 import { bytesNeeded, destinationFor, destinationState, freeBytesNear, overlapsProject } from './fetch-place';
 import type { ProjectIds } from './project-ids';
 import { projectFolderIsHere } from '../project-here';
@@ -35,7 +35,7 @@ export type FetchPhase = 'preparing' | 'downloading' | 'checking' | 'placing' | 
 type FetchReason =
   | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'held-files' | 'holder-cannot-share' | 'inside-another-project' | 'holder-no-space' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
   | 'cut' | 'verify-failed' | 'refused-unsafe' | 'cancelled' | 'unsafe-files' | 'secret-in-history' | 'no-project' | 'not-shared' | 'error';
-export interface FetchFailure { reason: FetchReason; /** with `held-files`: the files that execute and need a yes (at most 20) */ paths?: string[]; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
+export interface FetchFailure { reason: FetchReason; /** with `holder-cannot-share`: why, from a closed list (fetch-wire CANNOT_SHARE_WHY); never a path */ why?: CannotShareWhy; /** with `held-files`: the files that execute and need a yes (at most 20) */ paths?: string[]; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
 export type FetchEvent =
   | { type: 'progress'; job: string; phase: FetchPhase; bytesDone: number; bytesTotal: number; /** with `waiting`: the other device's name */ holderName?: string | null }
   | { type: 'done'; job: string; folder: string; /** continuous sync was switched on for it */ syncing: boolean; /** files that execute and were NOT applied (they wait for the person's yes) */ held: string[] }
@@ -146,7 +146,8 @@ export class ProjectFetcher {
     if (named) return fail(named);
     // WHY "off" wins over "cannot share": a device that is off may be the one that has the project (and shares it)
     if (offlineCount > 0) return fail('holder-offline');
-    if (answers.some((a) => !a.r.ok && a.r.reason === 'cannot-share')) return fail('holder-cannot-share');
+    const cannot = answers.find((a) => !a.r.ok && a.r.reason === 'cannot-share');
+    if (cannot) return { ok: false, failure: { reason: 'holder-cannot-share', ...(!cannot.r.ok && 'why' in cannot.r && cannot.r.why ? { why: cannot.r.why } : {}) } };
     const heard = answers.some((a) => !a.r.ok && (a.r.reason === 'no-project' || a.r.reason === 'not-shared' || a.r.reason === 'no-such-chat'));
     // every device that is on said "not here" or did not answer
     if (!heard) return fail('holder-offline');
@@ -272,7 +273,7 @@ export class ProjectFetcher {
             if (await this.waitForHolder(job, chat, f, ctl, startedAt, shown.done, shown.total, emit, Math.min(60_000, (this.#o.retryMs ?? 5000) * 2 ** Math.min(busyStreak - 1, 4)))) continue;
             result = ctl.signal.aborted ? { reason: 'cancelled' } : { reason: 'holder-offline' }; throw new Stop();
           }
-          result = this.fromBegin(b.reason, b.need, b.free); throw new Stop();
+          result = this.fromBegin(b.reason, b.need, b.free, b.why); throw new Stop();
         }
         lastBegin = b.id; began = b; total = b.head.total!; busySince = null; busyStreak = 0;
         // pieces from an earlier try count only for the SAME file: same head, same size, same SHA-256. Anything else (the holder's project moved on, a different cut) is discarded quietly.
@@ -401,8 +402,8 @@ export class ProjectFetcher {
   private progress(job: string, phase: FetchPhase, done: number, total: number, emit: (e: FetchEvent) => void): void {
     emit({ type: 'progress', job, phase, bytesDone: done, bytesTotal: total });
   }
-  private fromBegin(r: string, need?: number, free?: number): FetchFailure {
-    if (r === 'cannot-share') return { reason: 'holder-cannot-share' };
+  private fromBegin(r: string, need?: number, free?: number, why?: CannotShareWhy): FetchFailure {
+    if (r === 'cannot-share') return { reason: 'holder-cannot-share', ...(why ? { why } : {}) };
     if (r === 'no-room') return { reason: 'holder-no-space', needBytes: need, freeBytes: free };
     if (r === 'offline' || r === 'no-answer') return { reason: 'holder-offline' };
     if (r === 'cancelled') return { reason: 'cancelled' };

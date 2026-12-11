@@ -95,7 +95,8 @@ import { overlapsProject } from './files/fetch-place';
 import { ProjectFetcher, type FetchEvent, type FetchFacts, type FetchFailure } from './files/fetcher';
 import { ProjectIds } from './files/project-ids';
 import { projectFolderIsHere } from './project-here';
-import { checkShareable, realOrResolved } from './files/share-guard';
+import { checkShareable, cannotShareWhy, realOrResolved } from './files/share-guard';
+import { setMeshRoot, hasMeshMarker, isOlderSyncHistory } from './files/mesh-roots';
 import { ensureYoucodedExcluded } from './files/git-exclude';
 import { ProjectWatcher } from './files/watcher';
 import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
@@ -282,6 +283,22 @@ function offlineCarrier(): Carrier {
   };
 }
 let serviceObjectsMade = 0;
+/** The working folders named inside a few of the transcripts in one transcript folder (the first lines hold them). Reads at most three files, 64 KB each. */
+async function transcriptCwds(dir: string): Promise<string[]> {
+  const out = new Set<string>();
+  const names = (await fs.promises.readdir(dir).catch(() => [] as string[] /* benign: unreadable means no evidence */)).filter((n) => n.endsWith('.jsonl')).slice(0, 3);
+  for (const n of names) {
+    const fh = await fs.promises.open(path.join(dir, n), 'r').catch(() => null /* benign: unreadable means no evidence */); if (!fh) continue;
+    try {
+      const buf = Buffer.alloc(64 * 1024); const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+      for (const line of buf.subarray(0, bytesRead).toString('utf8').split('\n')) {
+        try { const j = JSON.parse(line) as { cwd?: unknown }; if (typeof j.cwd === 'string' && path.isAbsolute(j.cwd)) { out.add(j.cwd); break; } } catch { /* benign: a cut or non-JSON line carries no folder */ }
+      }
+    } finally { await fh.close().catch(() => { /* benign: nothing more to do with a file that will not close */ }); }
+  }
+  return [...out];
+}
+
 export class MeshService {
   readonly dir: string;
   readonly keys: MeshKeyStore;
@@ -425,6 +442,10 @@ export class MeshService {
   readonly #registering = new Map<string, Promise<MeshProject>>();
   /** One folder watch per shared project: a local save starts a round (files/watcher.ts). */
   readonly #projectWatchers = new Map<string, ProjectWatcher>();
+  /** Per folder (by name key): which hidden parts already existed before a request began sharing it (so its undo removes only what the request itself made). */
+  readonly #madeByRequest = new Map<string, { sync: boolean; remote: boolean; files: boolean }>();
+  /** The folder's identity (device and file number) when the sharing check looked at it. */
+  readonly #verified = new Map<string, { dev: number; ino: number }>();
   #removedSeen = 0;
   /** Super-host path: the relay-side carrier before any wrapping, the wrapper (when used) and the offers. */
   #base: Carrier | null = null;
@@ -625,7 +646,7 @@ export class MeshService {
       // The relay is reachable (again): the queue of roster changes it still owes is worked off, and devices seen online confirm pairings.
       // WHY `presence()` and not the `devices` list in the sign-in answer: that list is the whole roster, online or not, so it proves nothing about a
       // pairing; the presence answer is who is connected right now.
-      this.#relay.on('ready', () => { this.#rep?.hello(); this.announceControl(); this.#retryAttempt = 0; this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.bg('look at who is on (it is done again in five minutes)', this.devicesOnline()); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
+      this.#relay.on('ready', () => { this.nudgeProjectWatchers(); this.#rep?.hello(); this.announceControl(); this.#retryAttempt = 0; this.bg('tell the relay about a device-list change (it is tried again at the next change or reconnect)', this.drainRelay()); void this.confirmOnline(); this.bg('look at who is on (it is done again in five minutes)', this.devicesOnline()); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
       this.#relay.on('presence-change', (p: { device: string; state: string }) => { if (this.isMember(p.device)) this.seen.note(p.device); /* WHY on 'on' AND 'off': the moment a device disconnects is the last time it was heard; WHY members only: the relay's word alone must not grow the map (review F8) */ if (p.state === 'on') { this.confirmJoin(p.device); this.announceControl(); } if (this.isMember(p.device)) this.o.onPresenceChange?.(); /* WHY: a device coming on or going off must show on this device's open screens by itself (Devices list, chip, Resume rows) */ });
     }
     // The device-layer decisions (parked entries, which secret is current, who makes the next one) live in DeviceCore; see device-core.ts.
@@ -658,7 +679,7 @@ export class MeshService {
     // a device or keeper coming on is a reason to try every frame the relay refused (the link keeps them, one pause per destination)
     if (kpOn) carrier.onPresence?.(() => this.#link?.kick());
     // An injected connection (test world) has no relay client to say "ready", so its own reconnect signal starts the same work.
-    if (this.o.carrier) carrier.onConnected(() => { this.#rep?.hello(); this.announceControl(); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
+    if (this.o.carrier) carrier.onConnected(() => { this.nudgeProjectWatchers(); this.#rep?.hello(); this.announceControl(); this.bg('work through a device-set change (it runs again at the next change or timer tick)', this.afterChange(true)); });
     this.#link = new Link({
       identity: this.id, setId, carrier, meshDir: this.dir,
       secrets: () => this.#book.secrets(),
@@ -1379,13 +1400,22 @@ export class MeshService {
           const recorded = path.resolve(await ids.resolve(row.project));
           if (!(await projectFolderIsHere(recorded))) return 'no-project';
           const v = await this.shareVerdict(recorded, row);
-          if (!v.ok) { this.o.log('files', { note: `not shared: ${v.why}` }); return 'cannot-share'; }
+          if (!v.ok) { this.o.log('files', { note: `not shared: ${v.why}` }); return { refusal: 'cannot-share' as const, why: cannotShareWhy(v.why) }; }
           // WHY the REAL folder from here on: it is what is looked at, registered and remembered, so a link can never point the sharing somewhere else
           return { id: await ids.previewFor(v.real), folder: v.real, name: path.basename(v.real) };
         },
-        share: async (folder, id) => { await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id); const h = this.heldAt(folder); if (!h) throw new Error('the folder was not shared'); return h; },
-        keep: (folder, id) => ids.adopt(id, folder),
-        unshare: async (folder) => { await this.unshareFolder(folder); await ids.forget(folder); },
+        // WHY no watcher yet: the first round would send the whole history and compete with the copy being cut for this very request; the watcher starts once the copy is kept (keep)
+        share: async (folder, id) => {
+          const real = await realOrResolved(folder);
+          try {
+          // WHY remembered BEFORE anything is written: what this request creates is the only thing its undo may remove (a history that was already there stays)
+          if (!this.#madeByRequest.has(this.foldKey(real))) this.#madeByRequest.set(this.foldKey(real), await this.existingHidden(real));
+          await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id, { watch: false });
+          const h = this.heldAt(folder); if (!h) throw new Error('the folder was not shared'); return h;
+          } catch (e) { await this.removeMadeByRequest(real); throw e; }
+        },
+        keep: async (folder, id) => { await ids.adopt(id, folder); this.#madeByRequest.delete(this.foldKey(await realOrResolved(folder))); this.startWatcher(folder); },
+        unshare: async (folder) => { await this.unshareFolder(folder); await ids.forget(folder); await this.removeMadeByRequest(folder); },
       },
     });
     this.#fetchClient = new FetchClient({ link, log: this.o.log, isOnline: async (h) => (await this.devicesOnline()).includes(h) });
@@ -1441,22 +1471,26 @@ export class MeshService {
   private heldAt(real: string): HeldProject | null { const k = this.foldKey(path.resolve(real)); for (const h of this.#sharedProjects.values()) if (this.foldKey(h.folder) === k) return h; return null; }
   /** Turn project sharing on for one folder of THIS device (a project this device chose to hold; nothing is downloaded otherwise). Returns the project to drive rounds with `pump()`. Throws when project files are not running.
    *  Registering a folder again returns the project it already has (WHY: the startup restore and a request can arrive together; two registrations of one folder would be two competing histories). */
-  async registerProject(space: SyncSpace, projectId: string): Promise<MeshProject> {
+  async registerProject(space: SyncSpace, projectId: string, opt: { watch?: boolean } = {}): Promise<MeshProject> {
     if (!this.#files || !this.#link) throw new Error('project files are not running (needs test mode, the replicator flag, YOUCODED_MESH_FILES=1 and a set)');
     // WHY the real folder: a link or a different spelling of the same folder must be one project, and the history is written where the folder REALLY is
     const real = await realOrResolved(space.root); const key = this.foldKey(real);
-    const have = this.heldAt(real); if (have) return have.project;
+    const have = this.heldAt(real); if (have) { if (opt.watch !== false) this.startWatcher(real); return have.project; }
     const flying = this.#registering.get(key); if (flying) return flying;
-    const run = this.registerNew({ ...space, root: real }, projectId).finally(() => { this.#registering.delete(key); });
+    const run = this.registerNew({ ...space, root: real }, projectId, opt.watch !== false).finally(() => { this.#registering.delete(key); });
     this.#registering.set(key, run);
     return run;
   }
-  private async registerNew(space: SyncSpace, projectId: string): Promise<MeshProject> {
+  private async registerNew(space: SyncSpace, projectId: string, watch: boolean): Promise<MeshProject> {
     const files = this.#files; const link = this.#link;
     if (!files || !link) throw new Error('project files are not running (needs test mode, the replicator flag, YOUCODED_MESH_FILES=1 and a set)');
+    // WHY first of all: the older sync keeps its history in the same hidden place; a folder it manages (or one inside or above such a folder) is never shared by both
+    if (await this.oldSyncClaims(space.root)) throw new Error('This folder is already kept in sync by the older sync; project files cannot share it as well.');
+    // WHY the identity checked again here: the folder was looked at a moment ago (the sharing check); a folder replaced by a link or by another folder since must not be registered
+    await this.assertSameFolder(space.root);
     // WHY first: the project may be a git repository of its own; this app's hidden folder must not show up as new files in it
     await ensureYoucodedExcluded(space.root, (n) => this.o.log('files', { note: n.slice(0, 80) }));
-    this.#sharedFolders.add(space.root);
+    this.#sharedFolders.add(space.root); setMeshRoot(space.root, true);
     const p = files.register(space, { projectId });
     link.follow(`project:${projectId}`);
     try {
@@ -1466,7 +1500,7 @@ export class MeshService {
       await p.hello();
       // WHY here: a round runs only when something starts it. Without this a local save waited for the OTHER device to send something first (the live test saw edits arrive minutes late, and only after a restart).
       // It also covers a restart and a freshly copied project: both come through here.
-      this.#projectWatchers.set(this.foldKey(space.root), ProjectWatcher.start({ root: space.root, pump: () => p.pump(), log: (n) => this.o.log('files', { note: n.slice(0, 80) }), ...this.o.projectWatch }));
+      if (watch) this.startWatcher(space.root);
     } catch (e) {
       // WHY undone: a project that failed to start must not stay half-registered (a later attempt would find it "shared" and a restart would take it up again)
       await this.unshareFolder(space.root, space).catch((cause) => reportFailure({ what: 'undo a project sharing that failed to start', cause, where: 'mesh.service' }));
@@ -1479,10 +1513,56 @@ export class MeshService {
     const real = await realOrResolved(folder);
     const held = this.heldAt(real);
     this.#sharedProjects.delete(held?.folder ?? path.resolve(real));
-    this.#sharedFolders.delete(real); this.#sharedFolders.delete(folder);
+    this.#sharedFolders.delete(real); this.#sharedFolders.delete(folder); setMeshRoot(real, false);
     const w = this.#projectWatchers.get(this.foldKey(real)); this.#projectWatchers.delete(this.foldKey(real)); await w?.stop();
     const sp: SyncSpace | undefined = space ?? (held ? { id: `project:${held.id}`, kind: 'project', root: held.folder } : undefined);
     if (sp) { this.#files?.unregister(sp); await this.#link?.unfollow(sp.id); }
+  }
+  /** Start the folder watcher of a shared folder (once). */
+  private startWatcher(folder: string): void {
+    const real = path.resolve(folder); const held = this.heldAt(real); const key = this.foldKey(held?.folder ?? real);
+    if (!held || this.#projectWatchers.has(key)) return;
+    const w = ProjectWatcher.start({ root: held.folder, pump: () => held.project.pump(), log: (n) => this.o.log('files', { note: n.slice(0, 80) }), ...this.o.projectWatch });
+    // WHY: files still being written are kept out of the next commit (a half-written file must never be sent as the final one)
+    held.project.setUnsettled(() => w.unsettled());
+    this.#projectWatchers.set(key, w);
+  }
+  /** Is a folder watched for local saves right now? */
+  isWatching(folder: string): boolean { return this.#projectWatchers.has(this.foldKey(path.resolve(folder))); }
+  /** A round soon in every shared project (the relay connected again: a network came back or the computer woke). */
+  private nudgeProjectWatchers(): void { for (const w of this.#projectWatchers.values()) w.nudge(); }
+
+  private async existingHidden(real: string): Promise<{ sync: boolean; remote: boolean; files: boolean }> {
+    const has = (n: string): Promise<boolean> => fs.promises.lstat(path.join(real, '.youcoded', n)).then(() => true, () => false /* benign: not there */);
+    return { sync: await has('sync.git'), remote: await has('mesh-remote.git'), files: await has('mesh-files') };
+  }
+  /** Take out what a request made when it is undone: only mesh's own three parts, and only when the history did not exist before the request. Never anything else in `.youcoded` (comments, notes ...). */
+  private async removeMadeByRequest(folder: string): Promise<void> {
+    const real = await realOrResolved(folder); const k = this.foldKey(real);
+    const before = this.#madeByRequest.get(k); this.#madeByRequest.delete(k);
+    if (!before || before.sync) return;
+    const dir = path.join(real, '.youcoded');
+    for (const [name, existed] of [['sync.git', before.sync], ['mesh-remote.git', before.remote], ['mesh-files', before.files]] as const) {
+      if (!existed) await fs.promises.rm(path.join(dir, name), { recursive: true, force: true }).catch((cause) => reportFailure({ what: 'remove the hidden history of a project sharing that did not start', cause, where: 'mesh.service' }));
+    }
+    // the hidden folder itself only when nothing else is in it (a plain rmdir refuses otherwise)
+    await fs.promises.rmdir(dir).catch(() => { /* benign: it holds other things (or is gone), so it stays */ });
+  }
+  /** Does the older sync claim this folder: equal to, inside or above a folder it manages, or a hidden history with an `origin` remote (its mark)? */
+  private async oldSyncClaims(real: string): Promise<boolean> {
+    const k = this.foldKey(path.resolve(real)); const sep = path.sep;
+    const within = (a: string, b: string): boolean => a === b || a.startsWith(b.endsWith(sep) ? b : b + sep);
+    for (const r of (await this.o.syncSpacesRoots?.()) ?? []) {
+      const rk = this.foldKey(await realOrResolved(r).catch(() => path.resolve(r)));
+      if (within(k, rk) || within(rk, k)) return true;
+    }
+    return isOlderSyncHistory(real);
+  }
+  private async assertSameFolder(root: string): Promise<void> {
+    const st = await fs.promises.lstat(root).catch(() => null /* benign: gone means the check below refuses */);
+    if (!st || st.isSymbolicLink() || !st.isDirectory()) throw new Error('the folder changed before it was shared');
+    const was = this.#verified.get(this.foldKey(root));
+    if (was && was.ino !== 0 && (was.dev !== st.dev || was.ino !== st.ino)) throw new Error('the folder was replaced before it was shared');
   }
   /** Share a folder of THIS device with the other devices: it keeps one project id for good (project-ids.ts) and is registered again at every start. Returns the project. */
   async shareFolder(folder: string): Promise<MeshProject> {
@@ -1506,20 +1586,23 @@ export class MeshService {
       const real = await realOrResolved(rec).catch(() => null /* benign: a chat folder that cannot be resolved is not counted as a project folder */);
       if (real && (await this.ranHere(r, rec, real))) others.push(real);
     }
-    const synced = (await this.o.syncSpacesRoots?.()) ?? [];
-    return checkShareable({
+    const verdict = await checkShareable({
       folder, home: this.o.homeFolder ?? null, appData: this.o.userData, shared: [...this.#sharedProjects.values()].map((h) => h.folder), otherChatFolders: others,
       evidence: (real) => this.ranHere(row, folder, real),
       oldSyncOwns: async (real) => {
-        const k = this.foldKey(real);
-        for (const r of synced) if (this.foldKey(await realOrResolved(r).catch(() => path.resolve(r))) === k) return true;
-        // a hidden history that this device's mesh did not make (a folder the older sync once managed, also one it stopped managing): never taken over
+        if (await this.oldSyncClaims(real)) return true;
+        // a hidden history that is not mesh's own (no mark of ours, not a folder this device shares or remembers): never taken over. A mark of ours means a history this mesh made earlier (a failed first try, a reset profile): it is adopted after the usual trust check.
         const hist = await fs.promises.lstat(path.join(real, '.youcoded', 'sync.git')).then(() => true, () => false /* benign: no history there */);
         if (!hist) return false;
+        if (await hasMeshMarker(real)) return false;
+        const k = this.foldKey(real);
         const mine = ids ? (await ids.all()).some(([, f]) => this.foldKey(f) === k) : false;
         return !mine && !this.heldAt(real);
       },
     });
+    // WHY the folder's identity is kept: registering it checks it is still the same folder (not replaced by a link or another folder in between)
+    if (verdict.ok) { const st = await fs.promises.lstat(verdict.real).catch(() => null /* benign: gone since the check; registering will refuse */); if (st) this.#verified.set(this.foldKey(verdict.real), { dev: st.dev, ino: st.ino }); }
+    return verdict;
   }
   /**
    * Did THIS device itself run the chat in this folder? Two things must both be true: the chat has a part that THIS device wrote (a chat that only arrived by copying from another device has none: its parts
@@ -1532,7 +1615,11 @@ export class MeshService {
     const slug = row.runtime === 'native' ? nativeStoreSlug : ccProjectSlug;
     for (const f of new Set([recorded, real, row.project ?? recorded])) {
       const dir = path.join(root.dir, slug(f));
-      if (await fs.promises.stat(dir).then((s) => s.isDirectory(), () => false /* benign: no transcript folder for it */)) return true;
+      if (!(await fs.promises.stat(dir).then((s) => s.isDirectory(), () => false /* benign: no transcript folder for it */))) continue;
+      // WHY the folder the transcripts themselves name: two folders can share one transcript-folder name (`/a/b-c` and `/a/b/c`), and a name that came from another device's path must not vouch for a different real folder here
+      const cwds = await transcriptCwds(dir);
+      if (cwds.length === 0) { if (row.runtime === 'native') return true; continue; }
+      for (const c of cwds) if (path.resolve(c) === real || (await realOrResolved(c).catch(() => null /* benign: an unresolvable folder is not the folder */)) === real) return true;
     }
     return false;
   }

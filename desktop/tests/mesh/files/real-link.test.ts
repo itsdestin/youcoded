@@ -3,6 +3,7 @@
 import fs from 'fs';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
+import { KIND_TIP, tipBody } from '../../../src/main/mesh/files/wire';
 import { generateIdentity, setIdFor } from '../../../src/main/mesh/crypto/identity';
 import { makeAddEntry, makeGenesisEntry, seenForNextEntry } from '../../../src/main/mesh/crypto/roster';
 import { newSetSecret } from '../../../src/main/mesh/crypto/keys';
@@ -40,6 +41,11 @@ async function twoDevices() {
     await link.start(['project:p1']);
     await transport.init(space);
     out[n] = { transport, space, root, link };
+  }
+  // WHY each told of the other's "I hold this project, with nothing yet" first: the service does it with a hello right after it registers a folder, and a project goes only to devices that have said they hold it
+  // (this rig's link passes durable frames only, so the hello is handed over directly, as the link would deliver it)
+  for (const [to, from] of [['A', 'B'], ['B', 'A']] as const) {
+    await out[to].transport.handleFrame({ header: { kind: KIND_TIP, from: Buffer.from(ids[from].deviceId.toString('hex'), 'hex') }, body: tipBody({ project: 'p1', tip: '0'.repeat(40), count: 0, ack: true }) as never });
   }
   return { hub, out };
 }

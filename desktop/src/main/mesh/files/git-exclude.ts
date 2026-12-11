@@ -16,6 +16,8 @@ export async function ensureYoucodedExcluded(root: string, log?: (note: string) 
     const st = await fs.promises.lstat(dotGit).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return null; throw e; });
     if (!st || !st.isDirectory()) return;   // no repository of its own (or a link/file form we do not touch)
     const info = path.join(dotGit, 'info'); const exclude = path.join(info, 'exclude');
+    // WHY links are left alone: a link in either place could make the append write somewhere else (a file outside the project)
+    for (const p of [info, exclude]) { const l = await fs.promises.lstat(p).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null; throw e; }); if (l?.isSymbolicLink()) { log?.('the project\'s own git has a link where its private ignore list belongs; it was left alone'); return; } }
     const read = async (p: string): Promise<string> => fs.promises.readFile(p, 'utf8').catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT') return ''; throw e; });
     // already ignored by the private file or by the person's own ignore file: nothing to add
     if (ignoresIt(await read(exclude)) || ignoresIt(await read(path.join(root, '.gitignore')))) return;

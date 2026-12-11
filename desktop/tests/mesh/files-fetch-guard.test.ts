@@ -42,7 +42,8 @@ async function chatIn(A: Dev, B: Dev, cwd: string, o: { transcript?: boolean; sl
   return chat;
 }
 async function settle<T>(p: Promise<T>, what: string): Promise<T> { let done = false; let v!: T; void p.then((x) => { v = x; done = true; }); await W.until(() => done, what, 120_000); return v; }
-const refused = { ok: false, failure: { reason: 'holder-cannot-share' } };
+// the reason word is always `holder-cannot-share`; the machine reason under it (`why`) is checked in the cases that name it
+const refused = { ok: false, failure: expect.objectContaining({ reason: 'holder-cannot-share' }) };
 const mkproj = (dir: string, files: Record<string, string> = { 'a.txt': 'from A\n' }): string => { fs.mkdirSync(dir, { recursive: true }); for (const [k, v] of Object.entries(files)) { fs.mkdirSync(path.dirname(path.join(dir, k)), { recursive: true }); fs.writeFileSync(path.join(dir, k), v); } return dir; };
 /** Every file of the person's project with its hash (this app's hidden folder is not the person's). */
 function treeOf(root: string): Record<string, string> {
@@ -233,5 +234,116 @@ describe('a copy in any state never changes the holder\'s own project', () => {
     await vi.waitFor(async () => { await W.quiet(); expect(fs.existsSync(path.join(dest, 'a.txt')) && B2.svc.projectShared(dest)).toBe(true); }, { timeout: 60_000, interval: 500 });
     await check('stopped and resumed'); expect(treeOf(dest)).toEqual(base);
     await W.stop('A'); await W.quiet(); expect(treeOf(path.join(homeA, pn))).toEqual(base);
+  });
+});
+
+describe('a failed first share leaves nothing that blocks the next try, and a reset profile adopts its own history', () => {
+  const planted = (proj: string): string => { const d = path.join(proj, '.youcoded', 'mesh-remote.git'); fs.mkdirSync(d, { recursive: true }); fs.writeFileSync(path.join(d, 'config'), '[core]\n\thooksPath = /elsewhere\n'); return d; };
+  const verdictOf = async (A: Dev, folder: string, chat: string) => A.svc.shareVerdict(folder, (await A.svc.chats()).find((r) => r.chatId === chat)!);
+
+  it('a first share that fails after the history was made removes what the request made (and only that), so the retry works', async () => {
+    const { A, B } = await setup(); const proj = mkproj(path.join(homeA, pn));
+    fs.mkdirSync(path.join(proj, '.youcoded', 'comments'), { recursive: true }); fs.writeFileSync(path.join(proj, '.youcoded', 'comments', 'note.json'), '{}');   // something of the person's own app data
+    const bad = planted(proj);                                                                          // makes the start fail AFTER sync.git exists
+    const chat = await chatIn(A, B, proj);
+    const events: FetchEvent[] = []; B.svc.onFetchEvent((e) => events.push(e));
+    const started = await settle(B.svc.fetchProject(chat), 'the start'); expect(started.ok).toBe(true);
+    await W.until(() => events.some((e) => e.type === 'failed'), 'the first try fails', 120_000);
+    await W.quiet();
+    expect(fs.existsSync(path.join(proj, '.youcoded', 'sync.git')) || fs.existsSync(path.join(proj, '.youcoded', 'mesh-files'))).toBe(false);   // what the failed request made is removed
+    expect(A.svc.projectShared(proj)).toBe(false);
+    expect(fs.existsSync(path.join(proj, '.youcoded', 'comments', 'note.json'))).toBe(true);          // nothing else in the hidden folder was touched
+    expect(fs.existsSync(bad)).toBe(true);                                                              // it was there before the request, so it stays too
+    expect(await verdictOf(A, proj, chat)).toMatchObject({ ok: true });                                 // NOT "foreign history": the retry is not refused for ever
+    fs.rmSync(bad, { recursive: true, force: true });                                                   // the cause is gone
+    events.length = 0;
+    const again = await settle(B.svc.fetchProject(chat), 'the second start'); expect(again, JSON.stringify(again)).toMatchObject({ ok: true });
+    await W.until(() => events.some((e) => e.type === 'done' || e.type === 'failed'), 'the retry ends', 120_000);
+    expect(events.some((e) => e.type === 'done')).toBe(true); expect(A.svc.projectShared(proj)).toBe(true);
+  });
+
+  it('after a profile reset (project list lost, history and mark still in the folder) mesh\'s own history is adopted after the usual trust check, not refused as foreign', async () => {
+    const { A, B } = await setup(); const proj = mkproj(path.join(homeA, pn));
+    await A.svc.shareFolder(proj);                                                                      // makes the history and the mark; the id is remembered
+    const chat = await chatIn(A, B, proj);
+    await W.stop('A'); fs.rmSync(path.join(A.svc.dir, 'files', 'project-ids.json'), { force: true });   // the list is lost
+    const A2 = await W.boot('A', { homeFolder: homeA, projectIsHere: async () => false }); await W.quiet();
+    expect(A2.svc.projectShared(proj)).toBe(false);                                                     // nothing remembers it
+    expect(await verdictOf(A2, proj, chat)).toMatchObject({ ok: true });
+    const p = await A2.svc.shareFolder(proj); expect(p).toBeTruthy(); expect(A2.svc.sharedProject(proj)).toBe(p);
+  });
+
+  it('a history WITHOUT the mark and not known here is still refused (it is not ours), and one with an origin remote is the older sync\'s even when it carries the mark', async () => {
+    const { A, B } = await setup(); const a = mkproj(path.join(homeA, `${pn}-a`)); const b = mkproj(path.join(homeA, `${pn}-b`));
+    fs.mkdirSync(path.join(a, '.youcoded', 'sync.git'), { recursive: true });
+    fs.mkdirSync(path.join(b, '.youcoded', 'mesh-files'), { recursive: true }); fs.writeFileSync(path.join(b, '.youcoded', 'mesh-files', 'owner'), 'x');
+    fs.mkdirSync(path.join(b, '.youcoded', 'sync.git'), { recursive: true }); fs.writeFileSync(path.join(b, '.youcoded', 'sync.git', 'config'), '[remote "origin"]\n\turl = https://example.invalid/r.git\n');
+    const ca = await chatIn(A, B, a); const cb = await chatIn(A, B, b);
+    expect(await verdictOf(A, a, ca)).toEqual({ ok: false, why: 'old-sync' }); expect(await verdictOf(A, b, cb)).toEqual({ ok: false, why: 'old-sync' });
+    await expect(A.svc.shareFolder(b)).rejects.toThrow(/older sync/);                                   // and the registration itself refuses (nothing adopts it)
+    expect(A.svc.projectShared(b)).toBe(false);
+  });
+});
+
+describe('the older sync and mesh never both manage one folder (overlap, both directions)', () => {
+  it('a folder equal to, inside, or above a folder the older sync manages is refused, with the reason the other device is told', async () => {
+    const parent = path.join(homeA, `${pn}-parent`); const inside = path.join(parent, 'child'); const above = path.join(homeA, `${pn}-above`); const below = path.join(above, 'sub');
+    const { A, B } = await setup(); mkproj(inside); mkproj(below); mkproj(parent, { 'x.txt': 'x' });
+    (A.svc as unknown as { o: { syncSpacesRoots?: () => string[] } }).o.syncSpacesRoots = () => [parent, below];
+    const chat = await chatIn(A, B, inside); const cAbove = await chatIn(A, B, above);
+    expect(await A.svc.shareVerdict(inside, (await A.svc.chats()).find((r) => r.chatId === chat)!)).toEqual({ ok: false, why: 'old-sync' });             // inside a managed folder
+    expect(await A.svc.shareVerdict(above, (await A.svc.chats()).find((r) => r.chatId === cAbove)!)).toEqual({ ok: false, why: 'old-sync' });           // above one
+    expect(await settle(B.svc.fetchProjectFacts(chat), 'the answer')).toEqual({ ok: false, failure: { reason: 'holder-cannot-share', why: 'old-sync' } });
+    await expect(A.svc.shareFolder(inside)).rejects.toThrow(/older sync/);
+  });
+  it('once mesh syncs a folder, the older sync is told it is not its to manage (and the folder is listed again when mesh lets go)', async () => {
+    const { A } = await setup(); const proj = mkproj(path.join(homeA, pn));
+    const { overlapsMeshRoot } = await import('../../src/main/mesh/files/mesh-roots');
+    await A.svc.shareFolder(proj); expect(overlapsMeshRoot(proj)).toBe(true); expect(overlapsMeshRoot(path.join(proj, 'sub'))).toBe(true);
+    await A.svc.unshareFolder(proj); expect(overlapsMeshRoot(proj)).toBe(false);
+  });
+});
+
+describe('the machine reason a refusal carries to the other device', () => {
+  it.each([
+    ['a folder that is a link', 'linked-folder'], ['a home folder', 'home-or-general-folder'], ['a chat with no local transcript', 'no-local-chat'],
+  ] as const)('%s -> %s', async (what, why) => {
+    const { A, B } = await setup(); const proj = mkproj(path.join(homeA, pn)); let cwd = proj; let transcript = true;
+    if (what === 'a folder that is a link') { cwd = path.join(homeA, `${pn}-link`); fs.symlinkSync(proj, cwd); }
+    if (what === 'a home folder') cwd = homeA;
+    if (what === 'a chat with no local transcript') transcript = false;
+    const chat = await chatIn(A, B, cwd, { transcript });
+    expect(await settle(B.svc.fetchProjectFacts(chat), 'the answer')).toEqual({ ok: false, failure: { reason: 'holder-cannot-share', why } });
+    expect(await settle(B.svc.fetchProject(chat), 'the start')).toEqual({ ok: false, failure: { reason: 'holder-cannot-share', why } });
+  });
+});
+
+describe('evidence is the folder the transcripts name, not a look-alike transcript folder', () => {
+  it('two different folders with one transcript-folder name: a chat that ran in the other one is no evidence for this one', async () => {
+    const { A, B } = await setup();
+    const real = mkproj(path.join(homeA, pn, 'b-c')); const other = mkproj(path.join(homeA, pn, 'b', 'c'));
+    expect(ccProjectSlug(real)).toBe(ccProjectSlug(other));                                             // the look-alike: both give the same transcript-folder name
+    const chat = await chatIn(A, B, other);                                                              // the chat really ran in `other`
+    const row = (await A.svc.chats()).find((r) => r.chatId === chat)!;
+    expect(await A.svc.shareVerdict(other, row)).toMatchObject({ ok: true });
+    expect(await A.svc.shareVerdict(real, { ...row, project: real })).toEqual({ ok: false, why: 'no-local-chat' });
+  });
+});
+
+describe('the folder is the one that was checked, and the watcher starts only after the first copy is kept', () => {
+  it('a folder swapped for another between the check and the registration is refused', async () => {
+    const { A, B } = await setup(); const proj = mkproj(path.join(homeA, pn));
+    const chat = await chatIn(A, B, proj); const row = (await A.svc.chats()).find((r) => r.chatId === chat)!;
+    expect(await A.svc.shareVerdict(proj, row)).toMatchObject({ ok: true });
+    const moved = `${proj}-old`; fs.renameSync(proj, moved); mkproj(proj, { 'other.txt': 'a different folder' });   // same name, a different folder
+    await expect(A.svc.shareFolder(proj)).rejects.toThrow(/replaced/); expect(A.svc.projectShared(proj)).toBe(false);
+  });
+  it('a request shares without a watcher; the watcher starts when the copy is kept, and stops when the sharing is undone', async () => {
+    const { A, B } = await setup(); const proj = mkproj(path.join(homeA, pn));
+    const space = { id: 'project:w1', kind: 'project' as const, root: proj };
+    await A.svc.registerProject(space, 'w1', { watch: false }); expect(A.svc.isWatching(proj)).toBe(false);    // registered, no round started by a watch
+    await A.svc.registerProject(space, 'w1'); expect(A.svc.isWatching(proj)).toBe(true);                       // the kept sharing is watched
+    await A.svc.unshareFolder(proj); expect(A.svc.isWatching(proj)).toBe(false);
+    void B;
   });
 });

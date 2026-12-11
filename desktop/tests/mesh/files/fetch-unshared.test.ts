@@ -143,4 +143,33 @@ describe('the holder shares the project when the other device turns sync on', ()
     ctl.abort(); await p;
     await until(() => undone.length === 1); expect(undone).toEqual([r.folderA]);
   }, 30000);
+  it('a cancel does not undo a sharing that another request is using at that moment (claims are counted per folder)', async () => {
+    const { r, kept, undone, held } = await unshared();
+    (held.project as unknown as { offer: () => Promise<unknown> }).offer = async () => ({ head: 'a'.repeat(40), issues: [], files: 1, bytes: 1, historyBytes: 1, oversize: [] });
+    let packing = 0;
+    (held.project as unknown as { cutWholeBundle: (f: string, s: AbortSignal) => Promise<never> }).cutWholeBundle = (_f, sig) => new Promise((_res, rej) => { packing++; sig.addEventListener('abort', () => rej(new Error('stopped')), { once: true }); });
+    const first = new AbortController(); const second = new AbortController();
+    const p1 = r.client.begin(A_HEX, 'p1', CHAT, first.signal);
+    await until(() => kept.length === 1 && packing === 1);        // the first request made the sharing real and is packing
+    const p2 = r.client.begin(A_HEX, 'p1', CHAT, second.signal);   // a second request uses the same, now real, sharing
+    await until(() => packing === 2);
+    first.abort(); await p1;                                       // the first one is cancelled early
+    // the sharing stays: the second request is using it (its own undo is not made either: it did not start the sharing)
+    await r.fetcher.idle();
+    expect(undone).toEqual([]);
+    second.abort(); await p2;
+    expect(undone).toEqual([]);
+  }, 30000);
+  it('a folder that is still being shared for the first time is busy for a second request (no second sharing, no claim on something that may be undone)', async () => {
+    const { r, shares, held } = await unshared({ onShare: () => undefined });
+    let release!: () => void; const gate = new Promise<void>((res) => { release = res; });
+    const real = (held.project as unknown as { offer: (s?: AbortSignal) => Promise<unknown> }).offer.bind(held.project);
+    (held.project as unknown as { offer: (s?: AbortSignal) => Promise<unknown> }).offer = async (s) => { await gate; return real(s); };
+    const p1 = r.client.begin(A_HEX, 'p1', CHAT);
+    await until(() => shares.length === 1);
+    const p2 = await r.client.begin(A_HEX, 'p1', CHAT, AbortSignal.timeout(200)).catch(() => ({ ok: false, reason: 'cancelled' } as const));
+    expect(p2.ok).toBe(false);
+    release(); await p1;
+    expect(shares).toEqual([r.folderA]);
+  }, 40000);
 });

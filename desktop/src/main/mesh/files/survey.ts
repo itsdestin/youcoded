@@ -45,7 +45,8 @@ export async function surveyFolder(root: string, o: { workDir: string; signal?: 
       const st = await fs.promises.lstat(path.join(root, rel)).catch((e: NodeJS.ErrnoException) => { if (e.code === 'ENOENT' || e.code === 'ENOTDIR') return null; throw e; });
       if (!st) continue;   // it vanished while looking
       if (st.isSymbolicLink()) { entries.push({ mode: '120000', type: 'blob', oid: '', size: null, path: rel }); continue; }
-      if (!st.isFile()) { entries.push({ mode: '040000', type: 'tree', oid: '', size: null, path: rel }); continue; }
+      // WHY a folder in the list is a repository of its own: `git add` stages it as a single "submodule" entry, which the checks refuse (a link); the look must say so now, not after the project was shared
+      if (!st.isFile()) { entries.push({ mode: '160000', type: 'commit', oid: '', size: null, path: rel.replace(/\/+$/, '') }); continue; }
       // secrets never leave the folder; files over the cap stay behind too (staging unstages them): neither is part of the tree that is checked
       if (neverSyncRule(rel)) { staysTotal++; if (stays.length < keep) stays.push({ path: rel, why: 'never-sync' }); continue; }
       if (st.size > MAX_SYNC_FILE_BYTES) { staysTotal++; if (stays.length < keep) stays.push({ path: rel, why: 'over-cap' }); continue; }

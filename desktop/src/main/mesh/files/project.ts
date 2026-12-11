@@ -36,6 +36,7 @@ import { EMPTY_TREE, HistoryRepo, defaultTmpDir, hiddenCopies } from './merge';
 import { execRule, neverSyncRule, parseLsTree, scanTree, type Issue, type Scan } from './inbound';
 import { Inbox, InboxRefusal, type Assembled } from './inbox';
 import { CHUNK_BYTES, DEFAULT_MAX_BUNDLE_BYTES, KIND_CHUNK, KIND_TIP, KIND_WANT, chunkBody, tipBody, wantBody, type ChunkBody, type TipBody, type WantBody } from './wire';
+import { isOlderSyncHistory, writeMeshMarker } from './mesh-roots';
 import type { CborValue } from '../crypto/cbor';
 
 /** The part of the link this carrier uses (a real `Link` satisfies it; so does a fake in a test). */
@@ -80,7 +81,12 @@ export interface ProjectOptions {
   /** Test only: let the inner GitTransport run against a planted repository config. */
   unsafeRepoForTests?: boolean;
   gitTransport?: GitTransport;
+  /** How long a very large change (most of the files gone) must stay unchanged before it is sent (default 60 s). */
+  brakeMs?: number;
 }
+
+/** The project folder is not there, cannot be read, or is empty while the history has files: a round must not read that as "the person deleted everything". */
+export class ProjectRootGone extends Error { constructor(readonly why: 'missing' | 'unreadable' | 'empty') { super(`this project's folder is ${why === 'empty' ? 'empty' : why === 'missing' ? 'not found here' : 'not readable'}`); } }
 
 interface State {
   peerHeads: Record<string, string>;
@@ -101,7 +107,7 @@ const SHA = /^[0-9a-f]{40}$/;
 interface SendPlan { sent: number; /** waits for the other devices to take what was started; resolves to the number of failed sends */ finish(): Promise<number> }
 /** What `offer` reports about a project (names and numbers; never contents). `dropped` = in the history but never written to another device's folder (secrets, hidden duplicates); `oversize` = left out for size. */
 export interface ProjectOffer { head: string | null; count: number; files: number; bytes: number; historyBytes: number; dropped: string[]; oversize: string[]; issues: Issue[] }
-export interface PumpResult { committed?: string; oversize: string[]; updated: boolean; copies: string[]; sent: number; sendFailures: number; head: string | null }
+export interface PumpResult { committed?: string; /** how many files a very large deletion would remove: held back until the folder has been quiet for a minute */ braked?: number; oversize: string[]; updated: boolean; copies: string[]; sent: number; sendFailures: number; head: string | null }
 
 export class MeshProject {
   readonly inner: GitTransport;
@@ -139,7 +145,7 @@ export class MeshProject {
     this.hist = new HistoryRepo(this.sgit, defaultTmpDir(this.histDir));
     this.inbox = new Inbox(path.join(this.meshDir, 'in'), { quotaBytes: 2 * (o.maxBundleBytes ?? DEFAULT_MAX_BUNDLE_BYTES), now: o.now, crash: o.crash });
     // WHY the longer secrets list (design 5.7): what is staged here is what leaves this device, so the list inbound also applies to the sending side
-    this.inner = o.gitTransport ?? new GitTransport({ deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, isSecret: (rel) => neverSyncRule(rel) !== null });
+    this.inner = o.gitTransport ?? new GitTransport({ holdBack: () => this.holdBack(), deviceName: o.deviceName, maxFileBytes: o.maxFileBytes, log: o.log, unsafeRepoForTests: o.unsafeRepoForTests, isSecret: (rel) => neverSyncRule(rel) !== null });
   }
 
   private log(m: string): void { (this.o.log ?? (() => {}))(`[mesh-files] ${this.o.projectId}: ${m}`); }
@@ -167,6 +173,10 @@ export class MeshProject {
       const v = await installedGitVersion();
       // WHY refuse: older gits have known ways for a crafted history to write outside the folder (design 5.7)
       if (!v || !versionAtLeast(v, MIN_GIT_VERSION)) throw new Error(`Project files cannot be shared: this computer's git is ${v ? v.join('.') : 'unknown'}, and version ${MIN_GIT_VERSION.join('.')} or newer is needed.`);
+      // WHY refused here and not only in the request guard: the older sync keeps its GitHub history in the same hidden place; adopting it would write one history from two systems
+      if (await isOlderSyncHistory(this.root)) throw new Error('This folder is already kept in sync by the older sync; project files cannot share it as well.');
+      // WHY the marker BEFORE the history exists: a start that fails half way still leaves "this hidden history is mesh's own", so the next try adopts it (after the usual trust check) instead of calling it foreign
+      await writeMeshMarker(this.root);
       await this.inner.init(this.o.space);
       const bad = await inspectSyncRepo(this.mrDir, this.root);
       if (bad) throw untrustedRepoError(bad);
@@ -204,12 +214,54 @@ export class MeshProject {
 
   /** GitTransport's own stage-and-commit: with no remote configured its push() does exactly "stage everything, keep secrets and over-cap
    *  files out, commit" and returns. Reusing it keeps one set of staging rules (the guards, the lock handling, the corruption classifier). */
-  private async snapshot(): Promise<{ commit?: string; oversize: string[] }> {
+  private async snapshot(): Promise<{ commit?: string; oversize: string[]; braked?: number }> {
     const before = await this.head();
+    // WHY first: a folder that is gone (an unmounted disk, a move, a failed unpack) must never become "every file deleted" in the history and then on every other device
+    await this.guardRoot(before);
+    const braked = await this.massDeleteBrake(before);
+    if (braked) return { oversize: [], braked };
     const r = await this.inner.push(this.o.space, `sync from ${this.o.deviceName}`);
     const after = await this.head();
     if (after !== before) await this.syncView(before, after);
     return { commit: r.commit, oversize: r.oversize };
+  }
+
+  /** Files that are still being written (set by the folder watcher). */
+  private unsettledFn: (() => Promise<string[]>) | null = null;
+  setUnsettled(fn: (() => Promise<string[]>) | null): void { this.unsettledFn = fn; }
+  private async holdBack(): Promise<string[]> { return this.unsettledFn ? this.unsettledFn() : []; }
+
+  private async guardRootThere(): Promise<void> {
+    try { await fs.promises.readdir(this.root); }
+    catch (e) { throw new ProjectRootGone((e as NodeJS.ErrnoException).code === 'ENOENT' || (e as NodeJS.ErrnoException).code === 'ENOTDIR' ? 'missing' : 'unreadable'); }
+  }
+  /** S6(a): the folder must exist, be readable and, when the history has files, hold something besides this app's hidden folder. */
+  private async guardRoot(head: string | null): Promise<void> {
+    let names: string[];
+    try { names = await fs.promises.readdir(this.root); }
+    catch (e) { throw new ProjectRootGone((e as NodeJS.ErrnoException).code === 'ENOENT' || (e as NodeJS.ErrnoException).code === 'ENOTDIR' ? 'missing' : 'unreadable'); }
+    if (!head) return;
+    if (names.some((n) => n !== '.youcoded')) return;
+    const top = (await this.sgit.run(['ls-tree', '--name-only', head])).out.trim();
+    if (top) throw new ProjectRootGone('empty');
+  }
+
+  private brake: { sig: string; since: number } | null = null;
+  /** S6(b): a round that would delete more than half of the tracked files AND more than 20 waits until the folder has not changed for a minute (a branch switch, a build wipe or a tool rewriting files
+   *  passes through such a state). Returns how many files it would delete while held, 0 when the round may go. Nothing new for the person to learn: a big deletion just arrives a minute later. */
+  private async massDeleteBrake(head: string | null): Promise<number> {
+    if (!head) return 0;
+    const names = async (args: string[]): Promise<number> => (await this.sgit.run(args, { workTree: this.root })).out.split('\0').filter(Boolean).length;
+    const deleted = await names(['diff', '--name-only', '--diff-filter=D', '-z', head]);
+    if (deleted <= 20) { this.brake = null; return 0; }
+    const total = await names(['ls-tree', '-r', '--name-only', '-z', head]);
+    if (deleted * 2 <= total) { this.brake = null; return 0; }
+    const sig = `${deleted}/${await names(['diff', '--name-only', '-z', head])}/${await names(['ls-files', '--others', '--exclude-standard', '-z'])}`;
+    const now = this.now();
+    if (!this.brake || this.brake.sig !== sig) { this.brake = { sig, since: now }; this.log(`holding a large deletion (${deleted} of ${total} files) until the folder is quiet`); return deleted; }
+    if (now - this.brake.since < (this.o.brakeMs ?? 60_000)) return deleted;
+    this.brake = null; this.log(`sending the large deletion (${deleted} of ${total} files): the folder has been quiet`);
+    return 0;
   }
 
   // ---- what is hidden or kept out of the folder -----------------------------------------------------------------------------------
@@ -715,6 +767,9 @@ export class MeshProject {
     let sent = 0; let cutFailures = 0; const waits: Array<{ peer: string; done: Promise<void> }> = [];
     for (const peer of this.o.peers()) {
       const ph = this.state.peerHeads[peer];
+      // WHY nothing but a hello for a device that has never told us it holds this project: a project goes only to devices that turned it on (they say so with a tip). Cutting and uploading the whole history for
+      // every paired device would put the person's files on the relay for devices that did not ask. The hello is a live tip: a device that has the project answers it and is served from the next round.
+      if (ph === undefined) { const f = this.tipFrame(head, count, false); this.o.link.sendLive({ group: this.o.group, ...f, to: Buffer.from(peer, 'hex') }); continue; }
       const known = ph && (await this.hist.has(ph));
       if (known && (await this.hist.isAnc(head, ph))) {
         // it has everything we have; answer a tip ONCE so it learns where we are (answers are not answered)
@@ -857,6 +912,7 @@ export class MeshProject {
     // WHY only the local work is queued and the wait for acknowledgements is not: see sendBundle. Receiving chunks, approvals and the next pump are
     // never held up by this device's own sends being waited on.
     const round = this.serial(async () => {
+      await this.guardRootThere();   // before anything runs git inside the folder: a folder that is gone is named as such, not as a program failure
       await this.loadState();
       await this.recoverLocked();
       await this.leftoverBundles();
@@ -869,13 +925,14 @@ export class MeshProject {
     });
     return round.then(async ({ snap, merged, head, plan }) => {
       const sendFailures = await plan.finish();
-      return { committed: snap.commit, oversize: snap.oversize, updated: merged.updated, copies: merged.copies, sent: plan.sent, sendFailures, head };
+      return { committed: snap.commit, braked: snap.braked, oversize: snap.oversize, updated: merged.updated, copies: merged.copies, sent: plan.sent, sendFailures, head };
     });
   }
 
   /** Pull-only half of the loop (the SyncTransport `pull`). */
   integrate(): Promise<PullResult> {
     return this.serial(async () => {
+      await this.guardRootThere();
       await this.loadState(); await this.recoverLocked(); await this.leftoverBundles();
       await this.snapshot();
       const m = await this.integrateLocked();

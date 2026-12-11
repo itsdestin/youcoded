@@ -23,7 +23,7 @@ import { surveyFolder, type Survey } from './survey';
 import {
   FETCH_CHUNK_BYTES, FETCH_MAX_BYTES, KIND_FETCH_BEGIN, KIND_FETCH_CHUNK, KIND_FETCH_END, KIND_FETCH_GET, KIND_FETCH_HEAD, KIND_FETCH_INFO, KIND_FETCH_PROBE, GROUP_FETCH,
   beginBody, chunkBody, endBody, getBody, headBody, infoBody, parseBeginBody, parseChunkBody, parseEndBody, parseGetBody, parseHeadBody, parseInfoBody, parseProbeBody, probeBody,
-  type HeadBody, type HolderRefusal, type InfoBody,
+  type HeadBody, type HolderRefusal, type InfoBody, type CannotShareWhy,
 } from './fetch-wire';
 
 export interface FetchLink { sendLive(a: { group: string; kind: string; body: CborValue; to?: Buffer }): boolean }
@@ -47,7 +47,7 @@ export interface HolderPort {
   /** Every project this device shares (a kept copy is looked for in each). */
   allProjects(): HeldProject[];
   /** The chat's project on THIS device when it is NOT shared yet and may be: its REAL folder, name and the id it would get (nothing is written or registered); or why not (`cannot-share`: this device will not share that folder). */
-  unsharedOfChat(chat: string): Promise<{ id: string; folder: string; name: string } | HolderRefusal>;
+  unsharedOfChat(chat: string): Promise<{ id: string; folder: string; name: string } | HolderRefusal | { refusal: 'cannot-share'; why: CannotShareWhy }>;
   /** Register that folder for sharing under `id` (the same step as sharing it any other way: hidden history, first snapshot) and hand back the project. The id is NOT remembered yet (`keep`); registering twice gives the same project. */
   share(folder: string, id: string): Promise<HeldProject>;
   /** Remember the id for good (the first copy was prepared, so the sharing is real and is registered again at every start). */
@@ -105,6 +105,7 @@ export class FetchHolder {
   readonly #keptTimers = new Map<string, ReturnType<typeof setTimeout>>();   // per project folder: when its kept copy expires
   readonly #transfers = new Map<string, Transfer>();          // key: `${sender}:${id}`
   readonly #preparing = new Set<string>();                    // folders being shared for the first time right now
+  readonly #claims = new Map<string, number>();               // per project folder: how many requests are using it right now (a registration is undone only when the last one lets go)
   constructor(o: HolderOptions) { this.#o = o; }
   /** Work in progress right now (a probe is computing or a copy is prepared). Tests and shutdown read it. */
   active(): number { return this.#running.size + this.#transfers.size; }
@@ -164,6 +165,7 @@ export class FetchHolder {
   private async probeUnshared(sender: string, b: { id: string; chat: string }, signal: AbortSignal): Promise<void> {
     const u = await this.#o.port.unsharedOfChat(b.chat);
     if (typeof u === 'string') { this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: u })); return; }
+    if ('refusal' in u) { this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: u.refusal, why: u.why })); return; }
     const refusal = await this.surveyRefusal(u.folder, signal);
     if (refusal.reason) { this.remember(sender, b.id, KIND_FETCH_INFO, infoBody({ id: b.id, ok: false, reason: refusal.reason })); return; }
     const look = refusal.look!;
@@ -185,11 +187,11 @@ export class FetchHolder {
   private async begin(sender: string, b: { id: string; project: string; chat: string }): Promise<void> {
     if (this.repeat(sender, b.id, KIND_FETCH_HEAD)) return;
     const k = `${sender}:${b.id}`; const ctl = new AbortController();
-    const refuse = (reason: HolderRefusal, nums: { need?: number; free?: number } = {}): void => this.remember(sender, b.id, KIND_FETCH_HEAD, headBody({ id: b.id, ok: false, reason, ...nums }));
+    const refuse = (reason: HolderRefusal, nums: { need?: number; free?: number; why?: CannotShareWhy } = {}): void => this.remember(sender, b.id, KIND_FETCH_HEAD, headBody({ id: b.id, ok: false, reason, ...nums }));
     // WHY the limit and the claim come FIRST (before anything is shared): two requests that arrive together must not both start sharing the same folder, and a busy device shares nothing new
     if (this.#running.size >= 4) return refuse('busy');
     this.#running.set(k, ctl);
-    let file: string | null = null; let sharedHere: HeldProject | null = null; let sharedId = ''; let kept = false; let preparing: string | null = null;
+    let file: string | null = null; let sharedHere: HeldProject | null = null; let sharedId = ''; let kept = false; let preparing: string | null = null; let claimed: string | null = null;
     try {
       // WHY the chat must name this very project: a request for a project by its id alone would hand any shared project to any paired device that guessed an id; the chat is what the person is continuing
       let held = this.#o.port.projectById(b.project);
@@ -199,6 +201,7 @@ export class FetchHolder {
         // when it is a folder this device is willing to share, and only if the id the other device asked for is the one this folder has.
         const u = await this.#o.port.unsharedOfChat(b.chat);
         if (typeof u === 'string') return refuse(u);
+        if ('refusal' in u) return refuse(u.refusal, { why: u.why });
         if (u.id !== b.project) return refuse('not-shared');
         // one first-time sharing of a folder at a time (a second asker waits as for any busy project)
         if (this.#preparing.has(u.folder)) return refuse('busy');
@@ -212,6 +215,9 @@ export class FetchHolder {
         if (!this.#o.isMember(sender)) return;
       } else if (typeof named === 'string' && named !== 'not-shared') return refuse(named);   // WHY by name: a chat this device does not know is not "not shared"
       else if (!held || typeof named === 'string' || named.id !== b.project) return refuse('not-shared');
+      // WHY a folder that another request is still sharing for the first time is busy, and every request that uses a folder counts as a claim: undoing a registration must never pull it out from under a request that is using it
+      if (this.#preparing.has(held.folder) && preparing !== held.folder) return refuse('busy');
+      this.#claims.set(held.folder, (this.#claims.get(held.folder) ?? 0) + 1); claimed = held.folder;
       // WHY the SAME device asking again takes over its own earlier transfer (it was cut and the asker came back before the idle drop): that transfer is kept, not refused as busy
       for (const [ok2, t] of [...this.#transfers]) if (t.project === held.project && t.sender === sender) await this.drop(ok2, true);
       // WHY one copy per project at a time: each is a whole copy of the history on this disk
@@ -224,7 +230,11 @@ export class FetchHolder {
       if (!offer.head) return refuse('no-project');
       if (offer.issues.length) return refuse('unsafe-files');
       // WHY the sharing becomes permanent only now: the first snapshot is whole and clean, so this really is a project that can be copied (a failure before this point leaves no trace to register again at the next start)
-      if (sharedHere && !kept) { await this.#o.port.keep(sharedHere.folder, sharedId); kept = true; }
+      if (sharedHere && !kept) {
+        await this.#o.port.keep(sharedHere.folder, sharedId); kept = true;
+        // WHY open to other askers from here: the sharing is real now, so another request may use it (and its claim keeps it alive if this one is cancelled); until now it was busy
+        if (preparing) { this.#preparing.delete(preparing); preparing = null; }
+      }
       // a copy kept for this very device and this very head is handed out again, byte for byte (checked against its recorded SHA-256 first)
       const kept0 = await readKept(held.project.outDir);
       if (kept0 && kept0.sender === sender && kept0.tip === offer.head) {
@@ -257,11 +267,15 @@ export class FetchHolder {
       if (!ctl.signal.aborted) { this.#o.log?.('fetch-begin-failed', { err: String((e as Error).message).slice(0, 80) }); refuse('error'); }
     } finally {
       this.#running.delete(k);
-      if (preparing) this.#preparing.delete(preparing);
+      if (claimed) { const n = (this.#claims.get(claimed) ?? 1) - 1; if (n > 0) this.#claims.set(claimed, n); else this.#claims.delete(claimed); }
       // WHY undone completely: a sharing that was started for this request and never became real (refused, failed, the asker left) must not be registered again at the next start
       // and also when the asker CANCELLED before a single piece was prepared for it (the registration was made solely for this request, so nothing else depends on it)
       const cancelledEarly = sharedHere !== null && kept && ctl.signal.aborted && ![...this.#transfers.values()].some((t) => t.project === sharedHere!.project);
-      if (sharedHere && (!kept || cancelledEarly)) await this.#o.port.unshare(sharedHere.folder).catch((e) => this.#o.log?.('fetch-unshare-failed', { err: String((e as Error).message).slice(0, 80) }));
+      // (and only when no OTHER request uses the folder: its claim keeps the registration)
+      const usedByOthers = sharedHere !== null && (this.#claims.get(sharedHere.folder) ?? 0) > 0;
+      if (sharedHere && (!kept || cancelledEarly) && !usedByOthers) await this.#o.port.unshare(sharedHere.folder).catch((e) => this.#o.log?.('fetch-unshare-failed', { err: String((e as Error).message).slice(0, 80) }));
+      // WHY released only now: while the sharing is being undone, another request for the same folder must wait (busy), not find a project that is going away
+      if (preparing) this.#preparing.delete(preparing);
     }
   }
 
@@ -373,8 +387,8 @@ export async function sha256OfFile(file: string, signal?: AbortSignal): Promise<
 
 // ================================================================== THE CLIENT ===========================================================
 
-export type AskResult = { ok: true; info: InfoBody } | { ok: false; reason: HolderRefusal | 'offline' | 'no-answer' | 'cancelled' };
-export type BeginResult = { ok: true; id: string; head: HeadBody } | { ok: false; reason: HolderRefusal | 'offline' | 'no-answer' | 'cancelled'; need?: number; free?: number };
+export type AskResult = { ok: true; info: InfoBody } | { ok: false; reason: HolderRefusal | 'offline' | 'no-answer' | 'cancelled'; why?: CannotShareWhy };
+export type BeginResult = { ok: true; id: string; head: HeadBody } | { ok: false; reason: HolderRefusal | 'offline' | 'no-answer' | 'cancelled'; need?: number; free?: number; why?: CannotShareWhy };
 export interface ClientOptions {
   link: FetchLink;
   /** How long one ask waits for its answer, and how many times it asks (with the SAME id). */
@@ -424,7 +438,7 @@ export class FetchClient {
       if (signal?.aborted) { this.send(to, KIND_FETCH_END, endBody({ id })); return { ok: false, reason: 'cancelled' }; }
       const a = answer as InfoBody | null;
       if (!a) { this.send(to, KIND_FETCH_END, endBody({ id })); return { ok: false, reason: 'no-answer' }; }
-      return a.ok ? { ok: true, info: a } : { ok: false, reason: a.reason ?? 'error' };
+      return a.ok ? { ok: true, info: a } : { ok: false, reason: a.reason ?? 'error', ...(a.why ? { why: a.why } : {}) };
     } finally { this.#infos.delete(key); }
   }
 
@@ -443,7 +457,7 @@ export class FetchClient {
       if (signal?.aborted) { this.send(to, KIND_FETCH_END, endBody({ id })); return { ok: false, reason: 'cancelled' }; }
       const a = answer as HeadBody | null;
       if (!a) { this.send(to, KIND_FETCH_END, endBody({ id })); return { ok: false, reason: 'no-answer' }; }
-      return a.ok ? { ok: true, id, head: a } : { ok: false, reason: a.reason ?? 'error', need: a.need, free: a.free };
+      return a.ok ? { ok: true, id, head: a } : { ok: false, reason: a.reason ?? 'error', need: a.need, free: a.free, ...(a.why ? { why: a.why } : {}) };
     } finally { this.#heads.delete(key); }
   }
 

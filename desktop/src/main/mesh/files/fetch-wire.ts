@@ -34,6 +34,10 @@ const text = (v: unknown, what: string, re: RegExp, max: number): string => { co
 // WHY 'secret-in-history' is still listed: this device no longer refuses for it (a copy behaves like continuous sync), but an OLDER holder still sends it and the answer must parse
 const HOLDER_REFUSALS = ['no-such-chat', 'no-project', 'not-shared', 'unsafe-files', 'secret-in-history', 'busy', 'too-large', 'no-room', 'cannot-share', 'error'] as const;
 export type HolderRefusal = (typeof HOLDER_REFUSALS)[number];
+/** WHY a machine reason under `cannot-share`: the other device's screen must say what is true (a system folder, a drive's top, the older sync...) and not a guess. The list is closed: an unknown word is refused. */
+export const CANNOT_SHARE_WHY = ['system-location', 'other-users-home', 'top-of-drive', 'home-or-general-folder', 'app-data', 'hidden-location', 'contains-other-projects', 'overlaps-shared-project', 'linked-folder', 'old-sync', 'no-local-chat', 'folder-missing', 'not-a-project-folder'] as const;
+export type CannotShareWhy = (typeof CANNOT_SHARE_WHY)[number];
+const whyOf = (v: unknown): CannotShareWhy => { const s = asText(v, 'why', 32); if (!(CANNOT_SHARE_WHY as readonly string[]).includes(s)) throw new RangeError('why'); return s as CannotShareWhy; };
 const refusal = (v: unknown): HolderRefusal => { const s = asText(v, 'reason', 32); if (!(HOLDER_REFUSALS as readonly string[]).includes(s)) throw new RangeError('reason'); return s as HolderRefusal; };
 
 // ---- ask: "do you have this chat's project?" ------------------------------------------------------------------------------------
@@ -49,7 +53,7 @@ type StayWhy = (typeof STAY_WHY)[number];
 export interface Stay { path: string; why: StayWhy }
 
 export interface InfoBody {
-  id: string; ok: boolean; reason?: HolderRefusal;
+  id: string; ok: boolean; reason?: HolderRefusal; /** with `cannot-share`: why (closed list) */ why?: CannotShareWhy;
   /** the project's stable id, the name of the folder on the sender, where that folder is and the sender's home folder (so the receiver can put it at the same place relative to its own home) */
   project?: string; name?: string; folder?: string; home?: string;
   tip?: string; files?: number; bytes?: number; historyBytes?: number;
@@ -63,15 +67,15 @@ export interface InfoBody {
 }
 const MAX_STAYS = 100;
 export const infoBody = (b: InfoBody): CborValue => ({
-  id: b.id, ok: b.ok, ...(b.reason ? { reason: b.reason } : {}),
+  id: b.id, ok: b.ok, ...(b.reason ? { reason: b.reason } : {}), ...(b.why ? { why: b.why } : {}),
   ...(b.ok ? { project: b.project!, name: b.name!, folder: b.folder!, home: b.home!, tip: b.tip!, files: b.files!, bytes: b.bytes!, historyBytes: b.historyBytes!, stays: (b.stays ?? []).map((s) => ({ p: s.path, w: s.why })), staysTotal: b.staysTotal ?? 0, staysCut: b.staysCut === true, ...(b.approx ? { approx: true } : {}), ...(b.shared ? { shared: true } : {}) } : {}),
 });
 export function parseInfoBody(body: unknown): InfoBody {
   return guard(() => {
-    const m = asMap(body, 'info'); onlyKeys(m, ['id', 'ok', 'reason', 'project', 'name', 'folder', 'home', 'tip', 'files', 'bytes', 'historyBytes', 'stays', 'staysTotal', 'staysCut', 'approx', 'shared'], 'info');
+    const m = asMap(body, 'info'); onlyKeys(m, ['id', 'ok', 'reason', 'project', 'name', 'folder', 'home', 'tip', 'files', 'bytes', 'historyBytes', 'stays', 'staysTotal', 'staysCut', 'approx', 'shared', 'why'], 'info');
     if (typeof m.ok !== 'boolean') throw new RangeError('ok');
     const id = text(m.id, 'id', ID, 64);
-    if (!m.ok) return { id, ok: false, reason: refusal(m.reason) };
+    if (!m.ok) return { id, ok: false, reason: refusal(m.reason), ...(m.why !== undefined ? { why: whyOf(m.why) } : {}) };
     const stays = asArray(m.stays, 'stays', MAX_STAYS).map((e) => {
       const s = asMap(e, 'stay'); onlyKeys(s, ['p', 'w'], 'stay');
       const why = asText(s.w, 'why', 16); if (!(STAY_WHY as readonly string[]).includes(why)) throw new RangeError('why');
@@ -91,14 +95,14 @@ export function parseBeginBody(body: unknown): BeginBody {
   return guard(() => { const m = asMap(body, 'begin'); onlyKeys(m, ['id', 'project', 'chat'], 'begin'); return { id: text(m.id, 'id', ID, 64), project: text(m.project, 'project', PROJECT, 64), chat: text(m.chat, 'chat', CHAT, 200) }; }) as BeginBody;
 }
 /** The prepared copy: how many bytes in all, its SHA-256 (the receiver checks the assembled file against it), the head it holds and how many commits. */
-export interface HeadBody { id: string; ok: boolean; reason?: HolderRefusal; /** with `no-room`: the bytes the holder needed and had free */ need?: number; free?: number; total?: number; sha?: Buffer; tip?: string; count?: number }
-export const headBody = (b: HeadBody): CborValue => ({ id: b.id, ok: b.ok, ...(b.reason ? { reason: b.reason } : {}), ...(b.need !== undefined ? { need: b.need } : {}), ...(b.free !== undefined ? { free: b.free } : {}), ...(b.ok ? { total: b.total!, sha: b.sha!, tip: b.tip!, count: b.count! } : {}) });
+export interface HeadBody { id: string; ok: boolean; reason?: HolderRefusal; why?: CannotShareWhy; /** with `no-room`: the bytes the holder needed and had free */ need?: number; free?: number; total?: number; sha?: Buffer; tip?: string; count?: number }
+export const headBody = (b: HeadBody): CborValue => ({ id: b.id, ok: b.ok, ...(b.reason ? { reason: b.reason } : {}), ...(b.why ? { why: b.why } : {}), ...(b.need !== undefined ? { need: b.need } : {}), ...(b.free !== undefined ? { free: b.free } : {}), ...(b.ok ? { total: b.total!, sha: b.sha!, tip: b.tip!, count: b.count! } : {}) });
 export function parseHeadBody(body: unknown): HeadBody {
   return guard(() => {
-    const m = asMap(body, 'head'); onlyKeys(m, ['id', 'ok', 'reason', 'need', 'free', 'total', 'sha', 'tip', 'count'], 'head');
+    const m = asMap(body, 'head'); onlyKeys(m, ['id', 'ok', 'reason', 'why', 'need', 'free', 'total', 'sha', 'tip', 'count'], 'head');
     if (typeof m.ok !== 'boolean') throw new RangeError('ok');
     const id = text(m.id, 'id', ID, 64);
-    if (!m.ok) return { id, ok: false, reason: refusal(m.reason), ...(m.need !== undefined ? { need: asUint(m.need, 'need', Number.MAX_SAFE_INTEGER) } : {}), ...(m.free !== undefined ? { free: asUint(m.free, 'free', Number.MAX_SAFE_INTEGER) } : {}) };
+    if (!m.ok) return { id, ok: false, reason: refusal(m.reason), ...(m.why !== undefined ? { why: whyOf(m.why) } : {}), ...(m.need !== undefined ? { need: asUint(m.need, 'need', Number.MAX_SAFE_INTEGER) } : {}), ...(m.free !== undefined ? { free: asUint(m.free, 'free', Number.MAX_SAFE_INTEGER) } : {}) };
     return { id, ok: true, total: asUint(m.total, 'total', FETCH_MAX_BYTES), sha: asBytes(m.sha, 'sha', 32), tip: text(m.tip, 'tip', SHA1, 40), count: asUint(m.count, 'count', 1 << 28) };
   }) as HeadBody;
 }

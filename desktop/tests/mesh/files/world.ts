@@ -57,6 +57,8 @@ export class FilesWorld {
     });
     const project = transport.register(space, { projectId: this.opts.projectId ?? 'p1', extra: { now: () => this.tick * 2000, ...this.opts.extra, ...extra } });
     await transport.init(space);
+    // WHY a hello, like the service makes right after it registers a folder: a project goes only to devices that have said they hold it
+    await project.hello();
     const d: Dev = { name, hex: self, root, space, transport, project, events, log };
     this.devs.set(name, d);
     return d;

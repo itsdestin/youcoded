@@ -415,7 +415,7 @@ describe('crash safety: no half-applied state, nothing lost', () => {
     }, 180_000);
   }
   it('a crash while receiving a bundle (half the pieces) loses nothing: the rest arrives after a restart', async () => {
-    const w = new FilesWorld(['A', 'B']); await w.all();
+    const w = new FilesWorld(['A', 'B']); await w.all(); await w.quiesce(); // the hellos arrive: each device knows the other holds the project
     const big = (await import('crypto')).randomBytes(1_800_000).toString('base64');
     w.write('A', 'big.txt', big);
     await w.devs.get('A')!.project.pump();
@@ -446,7 +446,7 @@ describe('crash safety: no half-applied state, nothing lost', () => {
 
 describe('SyncTransport shape (what the engine sees)', () => {
   it('push and pull return the engine\'s result shapes and history lists the versions', async () => {
-    const w = new FilesWorld(['A', 'B']); await w.all(); const a = w.devs.get('A')!;
+    const w = new FilesWorld(['A', 'B']); await w.all(); await w.quiesce(); const a = w.devs.get('A')!;
     w.write('A', 'f.txt', 'x\n');
     const pr = await a.transport.push(a.space);
     expect(pr.commit).toMatch(/^[0-9a-f]{40}$/); expect(pr.pushed).toBe(true); expect(pr.oversize).toEqual([]);
