@@ -568,7 +568,10 @@ function BigRing({ chat }: { chat: Chat }) {
         </svg>
         <span className="absolute inset-0 flex items-center justify-center text-xs font-semibold text-fg tabular-nums">{chat.leftPct}%</span>
       </div>
-      <span className="text-2xs leading-none text-fg-muted tabular-nums whitespace-nowrap">{k(USED)}/{k(chat.window)}</span>
+      {/* WHY 9px (Destin, round 9: "subtext is still too big. should be roughly the width of
+          the circle"): at 11px it ran wider than the ring. This is the one place below the
+          app's 11px floor, which he chose to allow here; the build names the size. */}
+      <span className="leading-none text-fg-muted tabular-nums whitespace-nowrap" style={{ fontSize: 9 }}>{k(USED)}/{k(chat.window)}</span>
     </div>
   );
 }
@@ -593,7 +596,10 @@ function SmallActionPair() {
 
 // Smaller switcher: shorter tabs. Mockup-only class; the build adds a small size to
 // SegmentedTabs itself so every caller can use it.
-const SMALL_TABS = '[&_button]:py-1';
+// WHY taller now (Destin, round 9: "the switcher bar should be taller so it all looks
+// more balanced together"): the earlier ask made it shorter; py-2 brings it close to
+// the ring's height. The build adds the size to SegmentedTabs itself.
+const SMALL_TABS = '[&_button]:py-2';
 
 function Round6({ bare }: { bare: boolean }) {
   const chat = useFakeChat();
