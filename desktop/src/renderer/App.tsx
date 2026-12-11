@@ -2680,8 +2680,11 @@ function AppInner() {
 
   // The menu asked for a past chat: open it as a tab, reading its newest page the way Resume's preview does.
   const pastAsk = usePastChatRequest();
+  // WHY `?? 'claude'` (seen on Destin's iPhone, 2026-12-11: "Couldn't open this conversation: Bad request" at launch,
+  // with a Claude Code chat as his newest): the chat list leaves a Claude Code chat's engine blank, and the reader
+  // refuses a request that names none.
   const readPastPage = useCallback(async (chat: PastChat, before?: number) => {
-    const res = await (window.claude as any).chatsearch.read({ provider: chat.provider, id: chat.sessionId, ...(before === undefined ? {} : { before }), ...(chat.projectSlug ? { projectSlug: chat.projectSlug } : {}) });
+    const res = await (window.claude as any).chatsearch.read({ provider: chat.provider ?? 'claude', id: chat.sessionId, ...(before === undefined ? {} : { before }), ...(chat.projectSlug ? { projectSlug: chat.projectSlug } : {}) });
     if (!res?.ok || !Array.isArray(res.events)) throw new Error(res?.error);
     // WHY re-stamped: the reader stamps every event with the preview's own key (previewSessionKey), and a page
     // replays each event into the session its event names, so unstamped they would land outside this tab.

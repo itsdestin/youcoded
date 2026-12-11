@@ -9,7 +9,7 @@
 //        bridge, btoken the backend's door (../bridge.ts)
 //        home           the app's home folder, shown to the box at the same path
 //        mem, diskMB    the box's memory (MB) and the size of its lasting disk
-import { createKernel, checkSupport, loadKernelModule, bundledBoot, openDataDisk } from './uk/web.mjs';
+import { createKernel, checkSupport, loadKernelModule, bundledBoot, openDataDisk, webCpuBlocker } from './uk/web.mjs';
 import { remoteFs } from './box-fs.mjs';
 import { relayNet } from './box-net.mjs';
 
@@ -98,6 +98,9 @@ try {
   const disk = await openDataDisk({ template: bundledBoot(kernel).datadisk, backend: 'opfs', size: Number(q.get('diskMB') || 4096) * 1048576 });
   vm = await createKernel({ kernel, distro: new URL('distro/alpine', self.location.href).href, net: relayNet(q.get('relay'), q.get('token')), disks: [disk], memoryMiB: Number(q.get('mem') || 1280), ...(cpus > 1 ? { cpus } : {}) });
   const st = (() => { try { return vm.stats(); } catch { return {}; } })();
+  // Why fewer processors than asked, in the engine's own words and with what this thread has (Destin's iPhone gave
+  // "1 of 4 asked, not-isolated" on build 38 although the page itself was isolated).
+  if (st.cpuLimit) log(`processors refused: ${(() => { try { return webCpuBlocker(); } catch (e) { return 'check failed: ' + e; } })() ?? 'no reason given'}; here: isolated=${self.crossOriginIsolated === true} sharedMemory=${typeof SharedArrayBuffer} workers=${typeof Worker} waitAsync=${typeof Atomics.waitAsync}`);
   log(`started (lasting disk: ${disk.persistent === true}; processors: ${st.cpus ?? '?'}${st.cpuLimit ? ' of ' + st.cpuLimit.requested + ' asked, ' + st.cpuLimit.reason : ''})`);
   await vm.mount(home, await remoteFs(door('fs'), log));
   log('home folder shared');

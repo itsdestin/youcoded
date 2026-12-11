@@ -270,11 +270,15 @@ import { STATUS_LABEL, type SessionStatusColor } from '../StatusDot';
 /** Inline position for the phone layout's full-screen menu panel. Inline rather than classes so the
  *  panel keeps its literal class list, which tests/float-chrome-pops.test.ts and the float chrome's
  *  `.session-menu` styling read. WHY --kb-offset: it follows ANY on-screen keyboard (the menu's own
- *  search box included), so the panel's bottom stays above it (hooks/useVisualViewport.ts). */
+ *  search box included), so the panel's contents stay above it (hooks/useVisualViewport.ts). */
 export function phoneMenuStyle(leaving = false, covered = false, entry: PhoneMenuEntry = 'slide'): React.CSSProperties {
   const avail = 'calc(100vh - var(--kb-offset, 0px))';
   return {
-    top: 0, left: 0, right: 0, bottom: 'var(--kb-offset, 0px)', width: 'auto',
+    // WHY the panel runs on BEHIND the keyboard and only its contents stop above it (Destin on his iPhone,
+    // 2026-12-11: "theres still a very very small gap on either edge of the keyboard where the corners round
+    // down"): the iPhone keyboard's top corners are rounded, and a panel that ended at the keyboard's top edge
+    // left the chat showing through those corners.
+    top: 0, left: 0, right: 0, bottom: 0, paddingBottom: 'var(--kb-offset, 0px)', width: 'auto',
     borderWidth: 0, borderRadius: 0,
     '--session-menu-available-height': avail,
     // WHY a side slide, not the desktop dropdown's fade (globals.css → "Phone pages"): the menu is the page to the left
