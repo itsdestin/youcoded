@@ -55,8 +55,20 @@
     node.parentElement.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
     node.parentElement.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
     // Up to 3 s (was 1 s) for the menu, because opening it waits on the app's own next frame.
-    for (let j = 0; j < 120 && !document.querySelector('[role=menu]'); j++) await wait(25);
-    return document.querySelector('[role=menu]') ? 'ok' : 'closed';
+    const hasItem = () => [...document.querySelectorAll('[role=menu] [role=menuitem]')].some((m) => /add comment/i.test(m.textContent || ''));
+    for (let j = 0; j < 120 && !hasItem(); j++) await wait(25);
+    if (!hasItem()) return 'closed';
+    // WHY (comment-box-word failed once in a full verify run with "Add comment is not on screen", then passed on reruns): the
+    // menu was open when this check returned, but the journey's NEXT step (find the menu item) runs a moment later, and on a
+    // loaded machine a late redraw of the file (Word files redraw their whole text) can clear the selection and close the
+    // menu in that gap. Prove the menu SURVIVES a short quiet spell, with its "Add comment" item, before reporting success;
+    // otherwise treat it as closed so the loop selects again. No timeout was raised.
+    let calm = true;
+    const watch = new MutationObserver(() => { calm = false; });
+    watch.observe(v, { childList: true, subtree: true, characterData: true });
+    await wait(500);
+    watch.disconnect();
+    return calm && hasItem() ? 'ok' : 'closed';
   };
   // If the menu did not open, a redraw most likely cleared the selection: let the document settle again and select again.
   for (let k = 0; k < 4; k++) {
