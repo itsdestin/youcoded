@@ -118,4 +118,19 @@ describe('joining a room with a pass', () => {
     await expect(query()).rejects.toThrow();
     expect(ended).toEqual([]);
   });
+
+  // WHY (2026-12-11 fresh review): a game already under way must ride out a short Wi-Fi drop, during which the
+  // pass lookups fail too; only a first join that never got in is ended after three failures.
+  it('keeps retrying a game that was already open, however many lookups fail during a drop', async () => {
+    const ended: string[] = [];
+    new PartyClient({ party: 'chess', room: 'ABCDEF', username: 'Me', onMessage: () => {}, onEnded: (m) => ended.push(m) });
+    const query = sockets[0].options.query;
+    await query();
+    sockets[0].emit('open', {});
+    sockets[0].emit('close', { code: 1006, reason: '' });
+    roomTicket.mockResolvedValue({ ok: false, message: 'offline' });
+    for (let i = 0; i < 5; i++) await expect(query()).rejects.toThrow();
+    expect(ended).toEqual([]);
+    expect(sockets[0].closed).toBe(0);
+  });
 });

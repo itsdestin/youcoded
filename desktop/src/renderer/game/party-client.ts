@@ -91,6 +91,10 @@ export class PartyClient {
     // told once, and never after they left on their own.
     let passFailures = 0;
     let ended = false;
+    // WHY (2026-12-11 fresh review): the three-strikes stop is for the FIRST join only. Once the game has been
+    // open, a short Wi-Fi drop makes the lookups fail too, and giving up then would end a live match whose room
+    // is still waiting; after an open the library keeps retrying, as it always did.
+    let everOpened = false;
     const end = (message: string) => {
       if (ended) return;
       ended = true;
@@ -111,7 +115,7 @@ export class PartyClient {
       if (!res?.ok || !res.value?.ticket) {
         // WHY three: the library waits longer between each try, so this is a few seconds of "still
         // cannot get in", not a single hiccup. Stopping here is what ends the endless "Joining…".
-        if (!this.closedByUs && ++passFailures >= 3) end(ROOM_PASS_FAILED_MESSAGE);
+        if (!this.closedByUs && !everOpened && ++passFailures >= 3) end(ROOM_PASS_FAILED_MESSAGE);
         throw new Error(res?.message || 'Could not get a pass for this room.');
       }
       passFailures = 0;
@@ -152,6 +156,7 @@ export class PartyClient {
     }
 
     this.socket.addEventListener("open", () => {
+      everOpened = true;
       if (this.slowTimer) {
         clearTimeout(this.slowTimer);
         this.slowTimer = null;
