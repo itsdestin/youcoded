@@ -296,8 +296,10 @@ export class MeshProject {
   }
 
   private async freeCopyPath(rel: string): Promise<string> {
-    let cand = conflictCopyName(rel, this.o.deviceName, new Date(this.now())); let i = 2;
-    while (await this.lstatOrNull(path.join(this.root, cand))) cand = conflictCopyName(rel, `${this.o.deviceName} ${i++}`, new Date(this.now()));
+    // WHY the person's own day (not the UTC day): a copy made in the evening must not carry tomorrow's date
+    const n = new Date(this.now()); const day = new Date(Date.UTC(n.getFullYear(), n.getMonth(), n.getDate(), 12));
+    let cand = conflictCopyName(rel, this.o.deviceName, day); let i = 2;
+    while (await this.lstatOrNull(path.join(this.root, cand))) cand = conflictCopyName(rel, `${this.o.deviceName} ${i++}`, day);
     return cand;
   }
 

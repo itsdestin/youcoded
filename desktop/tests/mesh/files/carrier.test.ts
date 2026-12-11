@@ -77,6 +77,16 @@ describe('the clash rule (design 5.7, T4 change 1)', () => {
     const m = COPY.exec(copy)!; expect(m[1]).toBe('f'); expect(['A', 'B']).toContain(m[2]);
     expect(m[2]).toBe(winner === a ? 'B' : 'A'); // the copy is named after the device that made THAT version, whoever merged
   }, 120_000);
+  it('the copy shows the DAY ON THE SAVING DEVICE\'S CLOCK, not the UTC day (a Wednesday-evening save is not named Thursday), identically on both devices', async () => {
+    // 17:30 on 10 December at UTC-7 is already the 11th in UTC
+    const saved = process.env.GIT_AUTHOR_DATE; process.env.GIT_AUTHOR_DATE = `${Date.parse('2026-12-11T00:30:00Z') / 1000} -0700`;
+    try {
+      const w = await pair();
+      w.write('A', 'f.txt', 'one\nFROM-A\nthree\n'); w.write('B', 'f.txt', 'one\nFROM-B\nthree\n');
+      expect(await w.quiesce()).not.toBeNull(); same(w, 'A', 'B');
+      const copy = w.files('A').find((f) => COPY.test(f))!; expect(COPY.exec(copy)![3]).toBe('2026-12-10');
+    } finally { if (saved === undefined) delete process.env.GIT_AUTHOR_DATE; else process.env.GIT_AUTHOR_DATE = saved; }
+  }, 120_000);
   it('edits to different lines of one file combine by themselves', async () => {
     const w = await pair();
     w.write('A', 'f.txt', 'ONE\ntwo\nthree\n'); w.write('B', 'f.txt', 'one\ntwo\nTHREE\n');

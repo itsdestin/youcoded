@@ -42,6 +42,12 @@ function copyLabelFromAuthor(author: string): string {
   const s = raw.replace(/[^\p{L}\p{N} _.-]/gu, '_').replace(/^[. ]+/, '').slice(0, 40).trim();
   return s || 'device';
 }
+/** The date a conflict copy shows: the day on the clock of the device that SAVED the version (the commit's own author date carries that device's time zone), so it reads as the person's own day and every device
+ *  still builds the same name. Anything that is not a plausible date falls back to the UTC day of the timestamp. The returned Date is noon UTC of that day (the name only uses its date part). */
+function copyDay(at: number, authorIso: string | undefined): Date {
+  const m = authorIso ? /^(20\d\d)-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])T/.exec(authorIso) : null;
+  return m ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12)) : validDate(at);
+}
 function validDate(at: number): Date {
   // 2000-01-01 .. 2100-01-01; anything else is shown as the epoch, so a forged timestamp cannot produce an odd name
   return new Date(Number.isInteger(at) && at >= 946_684_800 && at <= 4_102_444_800 ? at * 1000 : 0);
@@ -75,7 +81,7 @@ export class HistoryRepo {
   private metaCache = new Map<string, { tree: string; at: number; author: string }>();
   private cntCache = new Map<string, number>();
   private mc = new Map<string, MergeOutcome>();
-  private originCache = new Map<string, { dev: string; at: number }>();
+  private originCache = new Map<string, { dev: string; at: number; iso: string }>();
   constructor(readonly git: CarrierGit, private readonly tmpDir: string) {}
 
   /** Forget everything remembered (a repaired repository may have different objects). */
@@ -123,13 +129,13 @@ export class HistoryRepo {
 
   /** Device and UTC date of the commit that made a version of `file` on `side`: the latest non-merge commit that touched it among the side's
    *  ancestors; if none did (a merge made the file), the latest non-merge commit of the side. All commit data, so every device agrees. */
-  private async origin(side: string, file: string): Promise<{ dev: string; at: number }> {
+  private async origin(side: string, file: string): Promise<{ dev: string; at: number; iso: string }> {
     const k = `${side}\0${file}`; let v = this.originCache.get(k);
     if (v) return v;
-    let r = await this.git.out(['log', '-1', '--full-history', '--no-merges', '--format=%an%x1f%at', side, '--', file]);
-    if (!r) r = await this.git.out(['log', '-1', '--no-merges', '--format=%an%x1f%at', side]);
-    const [dev, at] = r.split('\x1f');
-    v = { dev: copyLabelFromAuthor(dev ?? ''), at: Number(at) }; this.originCache.set(k, v);
+    let r = await this.git.out(['log', '-1', '--full-history', '--no-merges', '--format=%an%x1f%at%x1f%aI', side, '--', file]);
+    if (!r) r = await this.git.out(['log', '-1', '--no-merges', '--format=%an%x1f%at%x1f%aI', side]);
+    const [dev, at, iso] = r.split('\x1f');
+    v = { dev: copyLabelFromAuthor(dev ?? ''), at: Number(at), iso: iso ?? '' }; this.originCache.set(k, v);
     return v;
   }
 
@@ -226,8 +232,8 @@ export class HistoryRepo {
     const added: string[] = [];
     for (const c of copyList) {
       const o = await this.origin(c.side, c.path);
-      let name = conflictCopyName(c.path, o.dev, validDate(o.at)); let i = 2;
-      while (final.has(name) && final.get(name)!.oid !== c.ent.oid) name = conflictCopyName(c.path, `${o.dev} ${i++}`, validDate(o.at));
+      let name = conflictCopyName(c.path, o.dev, copyDay(o.at, o.iso)); let i = 2;
+      while (final.has(name) && final.get(name)!.oid !== c.ent.oid) name = conflictCopyName(c.path, `${o.dev} ${i++}`, copyDay(o.at, o.iso));
       if (final.get(name)?.oid === c.ent.oid) { events.push(`copy-already-there ${name}`); continue; } // this version is already kept
       final.set(name, c.ent); upd.set(name, c.ent); added.push(name); events.push(`copy ${name}`);
     }
