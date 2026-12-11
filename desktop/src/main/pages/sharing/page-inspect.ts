@@ -100,6 +100,9 @@ export class CapabilityStore<T> {
 
 // ---- the request ------------------------------------------------------------------------------------
 
+/** The same ceiling an upload has: above the 20 MB a package may hold. */
+export const MAX_INSPECT_BYTES = 25 * 1024 * 1024;
+
 export type InspectSource =
   | { link: string } | { fileToken: string } | { bytes: Uint8Array } | { listingId: string };
 
@@ -111,7 +114,7 @@ export function validateSource(raw: unknown): InspectSource {
   if (keys.length !== 1 || !allowed.includes(keys[0])) throw new InspectError('BAD_REQUEST', 'bad request');
   const o = raw as Record<string, unknown>;
   const k = keys[0];
-  if (k === 'bytes') { if (!(o.bytes instanceof Uint8Array)) throw new InspectError('BAD_REQUEST', 'bad request'); }
+  if (k === 'bytes') { if (!(o.bytes instanceof Uint8Array) || o.bytes.length > MAX_INSPECT_BYTES) throw new InspectError('BAD_REQUEST', 'bad request'); } // WHY the size (code review, finding 15): the parser caps what it inflates, but nothing capped what a window could hand it
   else if (typeof o[k] !== 'string' || !(o[k] as string)) throw new InspectError('BAD_REQUEST', 'bad request');
   return raw as InspectSource;
 }

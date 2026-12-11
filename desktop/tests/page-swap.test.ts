@@ -133,3 +133,24 @@ describe('swap: recovery when the page list is read', () => {
     expect((await readRecord(dir))?.pending).toBeUndefined();
   });
 });
+
+describe('swap: a folder inside the page that is a link', () => {
+  it('is refused: nothing is written into the place it points at, and the page is put back', async () => {
+    const outside = path.join(root, 'elsewhere'); await fs.mkdir(outside, { recursive: true });
+    await fs.symlink(outside, path.join(pageDir, 'lib'));
+    const pkg = buildPackage({ id: 'money-3f9a2c', name: 'Money', version: 3, pageHtml: '<h1>three</h1>',
+      pageJson: { name: 'Money', connections: [{ id: 'p', kind: 'program', file: 'run.mjs' }], programFiles: ['run.mjs', 'lib/h.mjs'] }, programs: { 'run.mjs': 'x', 'lib/h.mjs': 'export {}' } });
+    const cp = await versions.checkpoint('p', 'before', { full: true, pinned: true }); if (!cp.ok) throw new Error('cp');
+    await expect(swapPackage({ pageDir, files: pkg.files, record: { ...oldRecord, contentId: pkg.contentId }, checkpointAt: String(cp.at) })).rejects.toThrow(/link/);
+    expect(await fs.readdir(outside)).toEqual([]);
+  });
+  it('Put back of a restore point does not write through it either', async () => {
+    const outside = path.join(root, 'elsewhere2'); await fs.mkdir(outside, { recursive: true });
+    const prog = buildPackage({ id: 'money-3f9a2c', name: 'Money', version: 1, pageHtml: '<h1>h</h1>', pageJson: { name: 'Money', connections: [{ id: 'p', kind: 'program', file: 'run.mjs' }], programFiles: ['run.mjs', 'lib/h.mjs'] }, programs: { 'run.mjs': 'run', 'lib/h.mjs': 'export {}' } });
+    await fs.mkdir(path.join(pageDir, 'lib')); for (const f of prog.files) await fs.writeFile(path.join(pageDir, f.path), f.bytes);
+    const cp = await versions.checkpoint('p', 'before', { full: true, pinned: true }); if (!cp.ok) throw new Error('cp');
+    await fs.rm(path.join(pageDir, 'lib'), { recursive: true }); await fs.symlink(outside, path.join(pageDir, 'lib'));
+    expect(await versions.restorePinned('p', cp.at)).toMatchObject({ ok: false });
+    expect(await fs.readdir(outside)).toEqual([]);
+  });
+});

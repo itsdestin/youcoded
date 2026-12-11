@@ -16,6 +16,7 @@ import crypto from 'node:crypto';
 import { contentId, isDotPath, pathProblem } from '../../content-id';
 import { canonicalPageJson } from './package-format';
 import { readRecord, writeRecord, type ShareRecord } from './share-record';
+import { assertNoLinkedParent } from './safe-write';
 
 type SwapStep = 'pending' | 'staged' | `moved:${string}` | 'dropped' | 'record';
 export interface SwapInput {
@@ -94,6 +95,7 @@ export async function swapPackage(input: SwapInput): Promise<void> {
     let n = 0;
     for (const f of ordered) {
       const dest = path.join(pageDir, f.path);
+      await assertNoLinkedParent(pageDir, f.path); // WHY: a linked folder inside the page would take the write somewhere else
       await fs.mkdir(path.dirname(dest), { recursive: true });
       await fs.rename(path.join(tmp, f.path), dest);
       await after(`moved:${f.path === 'page.html' ? 'page.html' : ++n}`);
@@ -101,7 +103,7 @@ export async function swapPackage(input: SwapInput): Promise<void> {
 
     // 4. drop what the new package no longer has (inside the old set only)
     const kept = new Set(files.map((f) => f.path));
-    for (const p of oldSet) if (!kept.has(p) && p !== 'data.json') await fs.rm(path.join(pageDir, p), { force: true });
+    for (const p of oldSet) if (!kept.has(p) && p !== 'data.json') { await assertNoLinkedParent(pageDir, p); await fs.rm(path.join(pageDir, p), { force: true }); }
     await after('dropped');
   } finally {
     // A failure part way leaves the marker for recovery; the temp folder is always ours to remove.

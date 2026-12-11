@@ -152,4 +152,12 @@ describe('pinned checkpoints: another page\'s cleanup', () => {
     expect(b.ok).toBe(true);
     if (b.ok) expect(await v.restorePinned('B', b.at)).toEqual({ ok: true });
   });
+
+  it('a restore point whose manifest names a blob by anything but a 64-letter hash is refused, not read', async () => {
+    const at = await pin();
+    const f = path.join(root, 'page-versions'); const hashDir = (await fs.readdir(f)).find((n) => n !== 'blobs')!;
+    const mf = path.join(f, hashDir, 'pinned', `${at}.json`);
+    const j = JSON.parse(await fs.readFile(mf, 'utf8')); j.files['page.html'] = '../../../../etc/passwd'; await fs.writeFile(mf, JSON.stringify(j));
+    expect(await versions.restorePinned('p', at)).toEqual({ ok: false, message: 'That restore point is damaged.' });
+  });
 });

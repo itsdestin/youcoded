@@ -81,6 +81,13 @@ export class PageSharingService {
   private inspections = new CapabilityStore<StagedInspection>(30 * 60_000, Date.now, 4);
   private checker: UpdateChecker;
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** Pages with an update action running. WHY (code review, finding 15): Update on the phone and the computer at once could run two swaps. */
+  private busy = new Set<string>();
+  private async exclusive<T>(pageId: string, work: () => Promise<T>, busy: () => T): Promise<T> {
+    if (this.busy.has(pageId)) return busy();
+    this.busy.add(pageId);
+    try { return await work(); } finally { this.busy.delete(pageId); }
+  }
 
   constructor(private readonly deps: SharingDeps) {
     this.checker = new UpdateChecker({
@@ -366,14 +373,19 @@ export class PageSharingService {
     const pageDir = await this.deps.pages.pageDir(input.pageId);
     if (!pageDir) return fail('NO_PAGE', 'This page is no longer in your library.');
     if (input.choice === 'later') { this.checker.later(input.pageId); return { ok: true }; }
+    const wait = () => fail('SYNCING', 'Syncing... try again in a moment.'); // the same sentence the app already uses while files settle
     if (input.choice === 'keep-changes') {
-      const r = await startKeepChanges(this.applyDeps(), { pageId: input.pageId, pageDir });
-      return r.ok ? { ok: true, chatMessage: r.message } : fail(r.code, r.message);
+      return this.exclusive(input.pageId, async () => {
+        const r = await startKeepChanges(this.applyDeps(), { pageId: input.pageId, pageDir });
+        return r.ok ? { ok: true as const, chatMessage: r.message } : fail(r.code, r.message);
+      }, wait);
     }
     if (!['update', 'replace', 'keep-mine'].includes(input.choice)) return fail('BAD_CHOICE', 'That is not a choice.');
-    const r = await applyUpdate(this.applyDeps(), { pageId: input.pageId, pageDir, choice: input.choice as 'update' | 'replace' | 'keep-mine', contentId: typeof input.contentId === 'string' ? input.contentId : undefined });
-    if (r.ok) void this.checker.run().catch(() => {}); // benign: the list refreshes on the next daily run anyway
-    return r.ok ? { ok: true, contentId: r.contentId, displayVersion: r.displayVersion } : fail(r.code, r.message);
+    return this.exclusive(input.pageId, async () => {
+      const r = await applyUpdate(this.applyDeps(), { pageId: input.pageId, pageDir, choice: input.choice as 'update' | 'replace' | 'keep-mine', contentId: typeof input.contentId === 'string' ? input.contentId : undefined });
+      if (r.ok) void this.checker.run().catch(() => {}); // benign: the list refreshes on the next daily run anyway
+      return r.ok ? { ok: true as const, contentId: r.contentId, displayVersion: r.displayVersion } : fail(r.code, r.message);
+    }, wait);
   }
 
   async keepChanges(_c: Caller, input: { pageId: string; action: KeepChangesAction }): Promise<KeepChangesAnswer> {
@@ -381,6 +393,13 @@ export class PageSharingService {
     if (!pageDir) return fail('NO_PAGE', 'This page is no longer in your library.');
     const deps = this.applyDeps();
     const args = { pageId: input.pageId, pageDir };
+    // 'keep' and 'put-back' change files, so they take the same turn as an update; the two read-only actions never wait.
+    if (input.action === 'keep' || input.action === 'put-back') return this.exclusive(input.pageId, () => this.keepChangesNow(deps, args, input.action), () => fail('SYNCING', 'Syncing... try again in a moment.'));
+    return this.keepChangesNow(deps, args, input.action);
+  }
+
+  private async keepChangesNow(deps: ReturnType<PageSharingService['applyDeps']>, args: { pageId: string; pageDir: string }, action: KeepChangesAction): Promise<KeepChangesAnswer> {
+    const input = { pageId: args.pageId, action };
     switch (input.action) {
       case 'pending': { const p = await pendingKeepChanges(deps, input.pageId); return { ok: true, pending: !!p, ...(p ? { restoreAt: p.restoreAt } : {}) }; }
       case 'check': return { ok: true, checks: await checkAfterTurn(deps, args) };

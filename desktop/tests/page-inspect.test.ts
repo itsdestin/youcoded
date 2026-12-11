@@ -90,6 +90,7 @@ describe('inspect: requests never carry a path', () => {
       expect(await code(inspect(d, bad, 'd')), JSON.stringify(bad)).toBe('BAD_REQUEST');
     }
     expect(() => validateSource({ path: '/x' })).toThrow(InspectError);
+    expect(() => validateSource({ bytes: new Uint8Array(26 * 1024 * 1024) })).toThrow(InspectError);
   });
 });
 

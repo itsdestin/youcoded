@@ -372,4 +372,15 @@ describe('updates through the service', () => {
     expect(await svc.updateApply(phone, { pageId: added.pageId, choice: 'replace' })).toMatchObject({ ok: true, displayVersion: 2 });
     expect(await fs.readFile(path.join(pagesDir, added.slug, 'page.html'), 'utf8')).toBe('<h1>Budget v2</h1>');
   });
+
+  it('two update actions on one page at once do not both run: the second is told to wait', async () => {
+    const dirA = await makePage('budget'); const a: any = await svc.publish(win1, { prepId: (await prepare()).prepId, who: 'private', includeEntries: false });
+    const ins: any = await svc.inspect(phone, { link: a.url }); const added: any = await svc.add(phone, { inspectId: ins.inspectId, mode: 'add' });
+    pageDirs.set(added.pageId, path.join(pagesDir, added.slug));
+    await fs.writeFile(path.join(dirA, 'page.html'), '<h1>Budget v2</h1>');
+    await svc.publish(win1, { prepId: (await prepare()).prepId, who: 'private', includeEntries: false });
+    const [x, y]: any[] = await Promise.all([svc.updateApply(phone, { pageId: added.pageId, choice: 'update' }), svc.updateApply(win1, { pageId: added.pageId, choice: 'update' })]);
+    expect([x.ok, y.ok].sort()).toEqual([false, true]);
+    expect([x, y].find((r) => !r.ok)).toMatchObject({ code: 'SYNCING' });
+  });
 });

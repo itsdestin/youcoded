@@ -14,6 +14,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { atomicWrite } from '../atomic-write';
 import { isDotPath, pathProblem } from '../content-id';
+import { assertNoLinkedParent } from './sharing/safe-write';
 import type { PageVersion, PageVersionChange } from '../../shared/pages-types';
 
 /** The files a version holds. Everything else in the folder (pictures, programs, the `.page/` key cache) is not
@@ -334,9 +335,12 @@ export class PageVersions {
       const wanted = new Map<string, Buffer>();
       for (const [rel, sha] of Object.entries(target.files)) {
         // WHY recheck: a manifest is a file on disk; never write to a path it names unless it is a safe package path.
-        if (pathProblem(rel) || isDotPath(rel) || rel === 'data.json') return { ok: false as const, message: 'That restore point is damaged.' };
+        if (pathProblem(rel) || isDotPath(rel) || rel === 'data.json' || !/^[0-9a-f]{64}$/.test(sha)) return { ok: false as const, message: 'That restore point is damaged.' }; // WHY the hash shape too: it is used as a file name
         try { wanted.set(rel, await fs.readFile(path.join(this.blobDir(), sha))); } catch { return { ok: false as const, message: 'That restore point is damaged.' }; }
       }
+      // WHY (code review, finding 12): nothing is written or removed through a linked folder inside the page.
+      try { for (const rel of new Set([...wanted.keys(), ...current.keys()])) await assertNoLinkedParent(pageDir, rel); }
+      catch { return { ok: false as const, message: 'That restore point could not be put back because a folder inside the page is a link.' }; }
       for (const rel of [...wanted.keys()].filter((r) => r !== 'page.html')) {
         if (!current.get(rel)?.equals(wanted.get(rel)!)) { await fs.mkdir(path.dirname(path.join(pageDir, rel)), { recursive: true }); await writeBytes(path.join(pageDir, rel), wanted.get(rel)!); }
       }
