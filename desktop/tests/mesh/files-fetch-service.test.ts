@@ -1,5 +1,6 @@
 // "Copy this chat's project to this device" through the REAL services (two devices, in-memory relay, real git): A shares a folder, B holds the chat but not the folder, B asks, the project
 // arrives over the live lane, is published by one rename, and continuous two-way sync is switched on for it (an edit on either side reaches the other).
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -37,7 +38,7 @@ async function setup() {
 async function settle<T>(p: Promise<T>, what: string): Promise<T> { let done = false; let v!: T; void p.then((x) => { v = x; done = true; }); await W.until(() => done, what, 120_000); return v; }
 // WHY A has a home folder of its own and the project is one level under it: a holder only shares a folder inside ITS home folder (or a deep, non-system one); B's home is the real (redirected) one
 let folderA = ''; let homeA = '';
-beforeEach(() => { homeA = tmp('homeA-'); folderA = path.join(homeA, 'proj'); });   // a fresh folder for every test (a project folder keeps its hidden history)
+beforeEach(() => { homeA = tmp('homeA-'); folderA = path.join(homeA, `proj-${crypto.randomBytes(4).toString('hex')}`); });   // WHY unique: another test file copies into the shared test home at the same time   // a fresh folder for every test (a project folder keeps its hidden history)
 
 describe('copy a chat\'s project through two real services', () => {
   it('B asks, the project arrives, sync is on for it, and edits go both ways', async () => {

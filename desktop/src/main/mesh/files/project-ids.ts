@@ -94,6 +94,17 @@ export class ProjectIds {
   async folderOf(id: string): Promise<string | null> { return this.serial(async () => (await this.load()).get(id) ?? null); }
   /** Every id and its folder. */
   all(): Promise<Array<[string, string]>> { return this.serial(async () => [...(await this.load())]); }
+  /** Take a folder out of the list again (a sharing that was started for one request and undone before anything was sent). Also forgets an id that was only looked at. */
+  forget(folder: string): Promise<void> {
+    const f = path.resolve(folder);
+    return this.serial(async () => {
+      this.pending.delete(f);
+      const m = await this.load(); const next = new Map(m);
+      for (const [id, p] of m) if (p === f) next.delete(id);
+      if (next.size === m.size) return;
+      await this.save(next); this.map = next;
+    });
+  }
   /** The id a folder has, or null (never mints). */
   async lookup(folder: string): Promise<string | null> {
     const f = path.resolve(folder);

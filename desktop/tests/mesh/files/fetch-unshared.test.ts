@@ -133,4 +133,14 @@ describe('the holder shares the project when the other device turns sync on', ()
     r.chats.set(CHAT, 'no-such-chat');
     expect(await r.client.begin(A_HEX, 'p1', CHAT)).toMatchObject({ ok: false, reason: 'no-such-chat' }); expect(shares).toEqual([]);
   }, 30000);
+
+  it('a cancel while the first copy is being prepared undoes a sharing made only for that request (nothing was sent, nothing stays remembered)', async () => {
+    const { r, kept, undone, held } = await unshared();
+    (held.project as unknown as { offer: () => Promise<unknown> }).offer = async () => ({ head: 'a'.repeat(40), issues: [], files: 1, bytes: 1, historyBytes: 1, oversize: [] });
+    (held.project as unknown as { cutWholeBundle: (f: string, s: AbortSignal) => Promise<never> }).cutWholeBundle = (_f, sig) => new Promise((_res, rej) => { sig.addEventListener('abort', () => rej(new Error('stopped')), { once: true }); });
+    const ctl = new AbortController(); const p = r.client.begin(A_HEX, 'p1', CHAT, ctl.signal);
+    await until(() => kept.length === 1);                        // the first snapshot passed and the sharing became real; the holder is now packing
+    ctl.abort(); await p;
+    await until(() => undone.length === 1); expect(undone).toEqual([r.folderA]);
+  }, 30000);
 });

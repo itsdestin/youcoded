@@ -259,7 +259,9 @@ export class FetchHolder {
       this.#running.delete(k);
       if (preparing) this.#preparing.delete(preparing);
       // WHY undone completely: a sharing that was started for this request and never became real (refused, failed, the asker left) must not be registered again at the next start
-      if (sharedHere && !kept) await this.#o.port.unshare(sharedHere.folder).catch((e) => this.#o.log?.('fetch-unshare-failed', { err: String((e as Error).message).slice(0, 80) }));
+      // and also when the asker CANCELLED before a single piece was prepared for it (the registration was made solely for this request, so nothing else depends on it)
+      const cancelledEarly = sharedHere !== null && kept && ctl.signal.aborted && ![...this.#transfers.values()].some((t) => t.project === sharedHere!.project);
+      if (sharedHere && (!kept || cancelledEarly)) await this.#o.port.unshare(sharedHere.folder).catch((e) => this.#o.log?.('fetch-unshare-failed', { err: String((e as Error).message).slice(0, 80) }));
     }
   }
 
@@ -381,6 +383,8 @@ export interface ClientOptions {
   prepareMs?: number;
   /** How long a piece may be missing before it is asked for again, and how many times; and how many pieces are asked for at once. */
   pieceWaitMs?: number; pieceTries?: number; window?: number;
+  /** Is that device on right now (the presence the relay reports)? Asked when a piece is late: a device that is known to be off ends the wait at once instead of after every retry. Absent: only retries decide. */
+  isOnline?: (deviceHex: string) => Promise<boolean>;
   log?: (event: string, fields?: Record<string, string | number>) => void;
 }
 /** Pieces already on disk from an earlier try at the SAME file (same SHA-256), and where to record the ones that arrive. */
@@ -474,6 +478,8 @@ export class FetchClient {
         if (signal?.aborted) { fail({ ok: false, reason: 'cancelled' }); break; }
         // keep `win` pieces in flight: ask for new ones, and again for any that waited too long
         const now = Date.now(); let inFlight = 0;
+        // WHY asked once, at the FIRST late piece: five retries of 8 s each took ~40 s to notice a device that had simply been switched off; presence knows within moments
+        if (this.#o.isOnline && [...asked].some(([i, a]) => !got.has(i) && a.n === 1 && now - a.at > wait) && (await this.#o.isOnline(to).catch(() => true /* benign: presence unknown, so the retries decide */)) === false) { fail({ ok: false, reason: 'cut' }); break; }
         for (const [i, a] of asked) { if (got.has(i)) continue; inFlight++; if (now - a.at > wait) { if (a.n >= tries) { fail({ ok: false, reason: 'cut' }); break; } a.n++; a.at = now; if (!this.send(to, KIND_FETCH_GET, getBody({ id, index: i }))) a.at = now - wait + 500; } }
         while (!failed && inFlight < win && next < parts) { if (got.has(next)) { next++; continue; } asked.set(next, { at: now, n: 1 }); this.send(to, KIND_FETCH_GET, getBody({ id, index: next })); next++; inFlight++; }
         await sleep(10, signal);

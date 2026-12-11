@@ -15,8 +15,8 @@ import { tmp } from './helpers';
 
 let W: ReturnType<typeof serviceWorld>;
 afterEach(async () => { await W?.stopAll(); });
-let homeA = ''; let n = 0;
-beforeEach(() => { homeA = fs.realpathSync(tmp('guardA-')); n = 0; });
+let homeA = ''; let n = 0; let pn = 'proj';
+beforeEach(() => { homeA = fs.realpathSync(tmp('guardA-')); n = 0; pn = `proj-${crypto.randomBytes(4).toString('hex')}`; });   // WHY unique: the downloading device's home is the shared test home, and other test files copy into it at the same time
 const sid = (): string => `3b1f0c52-6a7d-4e2c-9d11-5f0a8e7c${String(++n).padStart(4, '0')}`;
 
 /** Two devices; A is the holder with its own home folder. B thinks nothing is here (so the question is only what A answers). */
@@ -60,7 +60,7 @@ async function untouched(A: Dev, folder: string): Promise<void> {
 describe('what a holder will never share on another device\'s say-so', () => {
   it('a link as the project folder (a link to the home folder, a link to /etc, a link to a real project) is refused; nothing is registered, no hidden folder is made', async () => {
     const { A, B } = await setup();
-    const real = mkproj(path.join(homeA, 'real')); const toHome = path.join(homeA, 'proj'); const toEtc = path.join(homeA, 'etc-link'); const toReal = path.join(homeA, 'link');
+    const real = mkproj(path.join(homeA, 'real')); const toHome = path.join(homeA, pn); const toEtc = path.join(homeA, 'etc-link'); const toReal = path.join(homeA, 'link');
     fs.symlinkSync(homeA, toHome); fs.symlinkSync('/etc', toEtc); fs.symlinkSync(real, toReal);
     for (const cwd of [toHome, toEtc, toReal]) {
       const chat = await chatIn(A, B, cwd);
@@ -85,11 +85,11 @@ describe('what a holder will never share on another device\'s say-so', () => {
   it('the home folder reached through a link is still the home folder; a project inside it through the same link is fine', async () => {
     const real = fs.realpathSync(tmp('guardreal-')); const link = path.join(path.dirname(real), `homelink-${path.basename(real)}`); fs.symlinkSync(real, link);
     const { A, B } = await setup({ homeFolderA: link });
-    const proj = mkproj(path.join(real, 'proj'));
+    const proj = mkproj(path.join(real, pn));
     const bad = await chatIn(A, B, real); expect(await settle(B.svc.fetchProjectFacts(bad), 'home')).toEqual(refused);
     const bad2 = await chatIn(A, B, link); expect(await settle(B.svc.fetchProjectFacts(bad2), 'home through the link')).toEqual(refused);
     await untouched(A, real);
-    const good = await chatIn(A, B, path.join(link, 'proj'));
+    const good = await chatIn(A, B, path.join(link, pn));
     const f = await settle(B.svc.fetchProjectFacts(good), 'the project'); expect(f, JSON.stringify(f)).toMatchObject({ ok: true });
     expect(A.svc.projectShared(proj)).toBe(false);                                   // looking shares nothing
   });
@@ -98,7 +98,7 @@ describe('what a holder will never share on another device\'s say-so', () => {
     // B is the holder this time: it holds the chat row (written by A) and the folder exists on its disk, but B never ran the chat
     const homeB = fs.realpathSync(tmp('guardB-'));
     const { A, B } = await setup({ homeFolderB: homeB });
-    const proj = mkproj(path.join(homeB, 'proj'));
+    const proj = mkproj(path.join(homeB, pn));
     const chat = await chatIn(A, B, proj);
     // A asks B (the only other device); the folder is on B's disk and passes every other rule
     const row = (await B.svc.chats()).find((r) => r.chatId === chat)!;
@@ -109,7 +109,7 @@ describe('what a holder will never share on another device\'s say-so', () => {
   });
 
   it('a chat this device wrote but whose transcript folder is gone is refused too (no local evidence)', async () => {
-    const { A, B } = await setup(); const proj = mkproj(path.join(homeA, 'proj'));
+    const { A, B } = await setup(); const proj = mkproj(path.join(homeA, pn));
     const chat = await chatIn(A, B, proj, { transcript: false });
     const row = (await A.svc.chats()).find((r) => r.chatId === chat)!;
     expect(await A.svc.shareVerdict(proj, row)).toEqual({ ok: false, why: 'no-local-chat' });
@@ -163,14 +163,14 @@ describe('what a holder will never share on another device\'s say-so', () => {
 
 describe('sharing is registered once, and only becomes permanent when the first copy is ready', () => {
   it('many requests for one folder at once (and the startup restore) make ONE project', async () => {
-    const { A } = await setup(); const proj = mkproj(path.join(homeA, 'proj'));
+    const { A } = await setup(); const proj = mkproj(path.join(homeA, pn));
     const space = { id: 'project:x', kind: 'project' as const, root: proj };
-    const ps = await Promise.all([A.svc.shareFolder(proj), A.svc.shareFolder(proj), A.svc.registerProject(space, 'zzz'), A.svc.shareFolder(path.join(proj, '..', 'proj'))]);
+    const ps = await Promise.all([A.svc.shareFolder(proj), A.svc.shareFolder(proj), A.svc.registerProject(space, 'zzz'), A.svc.shareFolder(path.join(proj, '..', pn))]);
     expect(new Set(ps).size).toBe(1); expect(A.svc.sharedProject(proj)).toBe(ps[0]);
   });
 
   it('a share that fails to start is undone completely: not registered, no id remembered, nothing re-registered after a restart', async () => {
-    const { A, B } = await setup(); const proj = mkproj(path.join(homeA, 'proj'));
+    const { A, B } = await setup(); const proj = mkproj(path.join(homeA, pn));
     const chat = await chatIn(A, B, proj);
     fs.chmodSync(proj, 0o555);                                                                       // the hidden history cannot be made here
     try {
@@ -192,11 +192,11 @@ describe('a copy in any state never changes the holder\'s own project', () => {
   async function holderWithSync() {
     const homeB = fs.realpathSync(tmp('guardB-'));
     const { A, B } = await setup({ homeFolderB: homeB });
-    const proj = mkproj(path.join(homeA, 'proj'), { 'a.txt': 'from A\n', 'sub/b.txt': 'more\n', 'big.bin': crypto.randomBytes(1_500_000).toString('base64') });
+    const proj = mkproj(path.join(homeA, pn), { 'a.txt': 'from A\n', 'sub/b.txt': 'more\n', 'big.bin': crypto.randomBytes(1_500_000).toString('base64') });
     const pa = await A.svc.shareFolder(proj);                                                        // continuous sync is LIVE on the holder from here on
     const chat = await chatIn(A, B, proj); const base = treeOf(proj);
     const check = async (what: string): Promise<void> => { await pa.pump(); await W.quiet(); await pa.pump(); expect(treeOf(proj), what).toEqual(base); };
-    return { A, B, homeB, proj, chat, base, check, dest: path.join(homeB, 'proj') };
+    return { A, B, homeB, proj, chat, base, check, dest: path.join(homeB, pn) };
   }
   const reboot = async (A: Dev, homeB: string) => { await W.stop('B'); const B2 = await W.boot('B', { homeFolder: homeB, projectIsHere: async () => false }); (B2.svc as { devicesOnline: () => Promise<string[]> }).devicesOnline = async () => [A.svc.status().deviceId]; return B2; };
 
@@ -232,6 +232,6 @@ describe('a copy in any state never changes the holder\'s own project', () => {
     // WHY real time: the continuing copy waits for the other device with the app's own (real) timers
     await vi.waitFor(async () => { await W.quiet(); expect(fs.existsSync(path.join(dest, 'a.txt')) && B2.svc.projectShared(dest)).toBe(true); }, { timeout: 60_000, interval: 500 });
     await check('stopped and resumed'); expect(treeOf(dest)).toEqual(base);
-    await W.stop('A'); await W.quiet(); expect(treeOf(path.join(homeA, 'proj'))).toEqual(base);
+    await W.stop('A'); await W.quiet(); expect(treeOf(path.join(homeA, pn))).toEqual(base);
   });
 });

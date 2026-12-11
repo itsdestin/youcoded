@@ -130,3 +130,18 @@ describe('a cut copy waits and continues from where it stopped', () => {
     expect(fs.existsSync(path.join(r.homeB, 'YouCoded Projects'))).toBe(false);
   }, 40000);
 });
+
+describe('a device that goes off is noticed from its presence, not after every retry', () => {
+  it('with presence saying "off", a late piece ends the wait as a cut at the first late piece (about one wait, not all the retries)', async () => {
+    const off = { v: false };
+    const r = await jobRig({ clientOpts: { pieceWaitMs: 300, pieceTries: 100, isOnline: async () => !off.v } });
+    fs.writeFileSync(path.join(r.folderA, 'big.bin'), randomBytes(1_500_000));
+    const c = cutter(r, 0); void c;
+    const b = await r.client.begin('01'.repeat(16), 'p1', CHAT);
+    expect(b.ok).toBe(true); if (!b.ok) return;
+    off.v = true; const t0 = Date.now();
+    const d = await r.client.download('01'.repeat(16), b.id, b.head, path.join(r.homeB, 'piece.bin'), () => undefined);
+    expect(d).toMatchObject({ ok: false, reason: 'cut' });
+    expect(Date.now() - t0).toBeLessThan(5000);                        // 100 retries of 300 ms would be 30 s
+  }, 30000);
+});

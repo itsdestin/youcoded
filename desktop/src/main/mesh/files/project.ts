@@ -812,8 +812,12 @@ export class MeshProject {
       await this.snapshot();
       const head = await this.head(); if (!head) throw new Error('this project has no history to copy yet');
       await this.sgit.run(['update-ref', `refs/tips/${this.o.selfId}`, head]);
-      await this.sgit.run(['bundle', 'create', '--quiet', file, `refs/tips/${this.o.selfId}`], { signal, timeoutMs: 6 * 60 * 60 * 1000 });
-      return { tip: head, count: await this.hist.count(head) };
+      const count = await this.hist.count(head);
+      // WHY no search for look-alike files in a young history: with one or two versions there is almost nothing to share between files, and the search made packing 270 MB of an ordinary project take
+      // minutes (measured on 300 MB: 138 s -> 5 s for text, 30 s -> 5 s for random data, the same size on the wire). A long history keeps the search (its versions of one file are close to each other).
+      const young = count <= 3 ? ['-c', 'pack.window=0', '-c', 'pack.depth=0'] : [];
+      await this.sgit.run([...young, 'bundle', 'create', '--quiet', file, `refs/tips/${this.o.selfId}`], { signal, timeoutMs: 6 * 60 * 60 * 1000 });
+      return { tip: head, count };
     });
   }
 

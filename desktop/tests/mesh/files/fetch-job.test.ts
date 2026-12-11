@@ -14,6 +14,18 @@ const last = <T extends { type: string }>(es: T[], t: string): T | undefined => 
 const noise = (n: number): Buffer => randomBytes(n);   // incompressible, so a copy of it really is several pieces
 const treeOf = (root: string): string[] => listFiles(root);
 
+describe('the phases a screen can show honestly', () => {
+  it('preparing has NO byte total (the other device is still packing), downloading has the real one, checking and placing come after, each its own phase', async () => {
+    const r = await jobRig(); r.world.write('A', 'a.txt', 'hello'); fs.writeFileSync(path.join(r.folderA, 'big.bin'), randomBytes(700_000));
+    expect((await r.fetcher.start(CHAT)).ok).toBe(true); await r.fetcher.idle();
+    const ps = (r.events as Array<{ type: string; phase?: string; bytesTotal?: number }>).filter((e) => e.type === 'progress');
+    const order = ps.map((e) => e.phase).filter((p, k, a) => p !== a[k - 1]);
+    expect(order).toEqual(['preparing', 'downloading', 'checking', 'placing']);
+    expect(ps.filter((e) => e.phase === 'preparing').every((e) => e.bytesTotal === 0)).toBe(true);
+    expect(ps.filter((e) => e.phase === 'downloading').every((e) => (e.bytesTotal ?? 0) > 0)).toBe(true);
+  }, 60000);
+});
+
 describe('a project is copied here whole, and only then becomes visible', () => {
   it('copies the files, keeps secrets and generated folders behind, registers sync, and leaves nothing else beside it', async () => {
     const r = await jobRig({ homeA: (base) => base });   // A's home is above its folder: the copy lands at the same place relative to B's home

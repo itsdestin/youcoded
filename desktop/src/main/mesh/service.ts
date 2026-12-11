@@ -1385,10 +1385,10 @@ export class MeshService {
         },
         share: async (folder, id) => { await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id); const h = this.heldAt(folder); if (!h) throw new Error('the folder was not shared'); return h; },
         keep: (folder, id) => ids.adopt(id, folder),
-        unshare: (folder) => this.unshareFolder(folder),
+        unshare: async (folder) => { await this.unshareFolder(folder); await ids.forget(folder); },
       },
     });
-    this.#fetchClient = new FetchClient({ link, log: this.o.log });
+    this.#fetchClient = new FetchClient({ link, log: this.o.log, isOnline: async (h) => (await this.devicesOnline()).includes(h) });
     // WHY no fetcher without a home folder: a copy cannot be placed "the same place relative to home" without one; every call then answers `off`
     if (home) this.#fetcher = new ProjectFetcher({
       client: this.#fetchClient, ids, home, selfHex, folderIsHere: (x) => (this.o.projectIsHere ? this.o.projectIsHere(x) : projectFolderIsHere(x)), journal: path.join(this.dir, 'files', 'fetch-jobs.json'),
