@@ -20,6 +20,7 @@ import { mapLimit } from '../map-limit';
 import { readProjectRegistry, ensureProjectEntry, setProjectDisplayName, setProjectStopped, setProjectDescription, markProjectRemoved, readRemovedProjects } from './project-registry';
 import { planReconcile, activeManagedSpaces } from './materialization-planner';
 import type { SpaceSyncEvent, SyncSpace } from './types';
+import { overlapsMeshRoot, hasMeshMarker } from '../mesh/files/mesh-roots';
 
 let roots: ManagedRoots | null = null;
 let manager: SpaceManager | null = null;
@@ -787,9 +788,18 @@ async function projectNameConflict(name: string): Promise<string | null> {
   return null;
 }
 
+// DRAFT (needs the owner's approval before it is shown as final copy): "This folder is already kept in sync another way, so it can't also be added here."
+// Until approved, the failure is the general, non-committal sentence below (it asserts no cause).
+const MESH_OWNS_ERROR = 'Unable to add this project.';
+async function meshOwns(folder: string): Promise<boolean> {
+  const real = await fs.promises.realpath(folder).catch(() => path.resolve(folder) /* benign: a folder that does not exist yet is compared by its written path */);
+  return overlapsMeshRoot(real) || overlapsMeshRoot(path.resolve(folder)) || await hasMeshMarker(real);
+}
+
 export async function syncSpacesCreateProject(name: string) {
   const conflict = await projectNameConflict(name);
   if (conflict) return { ok: false as const, error: conflict };
+  if (roots && await meshOwns(path.join(roots.projectsRoot, name))) return { ok: false as const, error: MESH_OWNS_ERROR };
   // WHY re-check: the conflict check awaits; sync can be switched off meanwhile, nulling roots.
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
   const result = roots.createProject(name);
@@ -818,6 +828,8 @@ export async function syncSpacesImportProject(sourcePath: string, name: string, 
   const conflict = await projectNameConflict(name);
   if (conflict) return { ok: false as const, error: conflict };
   if (!roots) return { ok: false as const, error: 'Sync is still starting up — try again in a moment' };
+  // WHY refused before the folder is moved: a folder the project-files sharing already syncs (or one inside or above it) must not become a space of this older sync as well, and moving it would also pull it out from under that sharing
+  if (await meshOwns(sourcePath) || await meshOwns(path.join(roots.projectsRoot, name))) return { ok: false as const, error: MESH_OWNS_ERROR };
   const result = await importProjectFolder({
     sourcePath, name, liveCwds,
     projectsRoot: roots.projectsRoot,

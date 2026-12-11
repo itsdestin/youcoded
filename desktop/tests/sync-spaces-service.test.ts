@@ -550,6 +550,21 @@ describe('sync-spaces service transition serialization', () => {
     );
   });
 
+  // The older sync and the project-files sharing both keep their history in <folder>/.youcoded/sync.git: one folder is never given to both.
+  it('refuses to add a project (create or import) where the project-files sharing already syncs the folder, and says nothing untrue about why', async () => {
+    h.autoAddSpace = true;
+    const svc = await freshService();
+    await svc.syncSpacesEnable(true);
+    const { setMeshRoot } = await import('../src/main/mesh/files/mesh-roots');
+    setMeshRoot('/fake/projects/zeta', true); setMeshRoot('/fake/elsewhere/src', true);
+    try {
+      expect(await svc.syncSpacesCreateProject('zeta')).toEqual({ ok: false, error: 'Unable to add this project.' });
+      expect(h.projects).not.toContain('zeta'); expect(h.engines[0].added).not.toContain('project:zeta');
+      expect(await svc.syncSpacesImportProject('/fake/elsewhere/src/inner', 'eta', [])).toEqual({ ok: false, error: 'Unable to add this project.' });   // inside a folder that is shared
+      expect(await svc.syncSpacesImportProject('/fake/elsewhere', 'eta', [])).toEqual({ ok: false, error: 'Unable to add this project.' });             // above one
+    } finally { setMeshRoot('/fake/projects/zeta', false); setMeshRoot('/fake/elsewhere/src', false); }
+  });
+
   // A project's name is its sync identity (lowercased). A name that would join
   // another project's online copy is refused BEFORE anything is created.
   it('refuses a name the user stopped syncing (its old files would return)', async () => {

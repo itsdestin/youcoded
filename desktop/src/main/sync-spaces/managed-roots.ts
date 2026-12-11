@@ -1,4 +1,5 @@
 // desktop/src/main/sync-spaces/managed-roots.ts
+import { overlapsMeshRoot } from '../mesh/files/mesh-roots';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -47,7 +48,8 @@ export class ManagedRoots {
   spaces(): SyncSpace[] {
     return [
       { id: 'personal', kind: 'personal' as const, root: this.personalRoot },
-      ...this.listProjects().map(p => ({ id: `project:${p.name}`, kind: 'project' as const, root: p.path })),
+      // WHY left out: a folder the project-files sharing (mesh) already syncs must not ALSO be synced by this older sync: both write one hidden history in the same place
+      ...this.listProjects().filter(p => !overlapsMeshRoot(p.path)).map(p => ({ id: `project:${p.name}`, kind: 'project' as const, root: p.path })),
     ];
   }
 }

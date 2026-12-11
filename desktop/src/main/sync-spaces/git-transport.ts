@@ -234,13 +234,16 @@ export class GitTransport implements SyncTransport {
   private log: (m: string) => void;
   private unsafeRepoForTests = false;
   private readonly isSecret: (rel: string) => boolean;
+  /** Files that are still being written (the mesh project files carrier fills this in): they are left out of THIS commit and picked up by a later one. Default: none. */
+  private readonly holdBack?: () => string[] | Promise<string[]>;
   private get safeOverrides(): string[] { return this.unsafeRepoForTests ? [] : SAFE_GIT_OVERRIDES; }
 
-  constructor(opts: { deviceName: string; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean }) {
+  constructor(opts: { deviceName: string; maxFileBytes?: number; gcInterval?: number; lockStaleMs?: number; fetchIdleMs?: number; tmpPackStaleMs?: number; getAuthToken?: () => Promise<string | null>; log?: (m: string) => void; unsafeRepoForTests?: boolean; isSecret?: (rel: string) => boolean; holdBack?: () => string[] | Promise<string[]> }) {
     // WHY an injected list: the mesh carrier (mesh/files) keeps a longer secrets list than the GitHub path (design 5.7); the GitHub path passes nothing and behaves exactly as before
     this.isSecret = opts.isSecret ?? isNeverSyncPath;
     // TEST-ONLY escape hatch: lets a test plant hooks / fault-injection config in the sync repo.
     // Production never sets it; it switches off BOTH the trust check and the safe overrides.
+    this.holdBack = opts.holdBack;
     this.unsafeRepoForTests = opts.unsafeRepoForTests === true;
     // Injectable so tests can prove the quiet-fetch stop and the partial-pack
     // sweep without waiting minutes.
@@ -1015,6 +1018,12 @@ export class GitTransport implements SyncTransport {
     if (secret.length) {
       const reset = await this.git(space, ['reset', '-q', '--', ...secret]);
       // Not lock-benign: a lost race here would let the secret into the commit.
+      this.assertLocalOk(space, 'reset', reset);
+    }
+    // WHY after the secrets: a file whose size or time changed a moment ago may be half written; staging it would commit (and send) a partial file as the final one. It stays out of this commit only.
+    const hold = this.holdBack ? await this.holdBack() : [];
+    for (let i = 0; i < hold.length; i += 200) {
+      const reset = await this.git(space, ['reset', '-q', '--', ...hold.slice(i, i + 200)]);
       this.assertLocalOk(space, 'reset', reset);
     }
     return add;
