@@ -1,3 +1,3 @@
 # Changing the line below and pushing it to session/89-iphone-app asks GitHub to build the iPhone app,
 # sign it and upload it to TestFlight (see .github/workflows/ios-testflight.yml). Nothing reads its value.
-request: 32 (2026-12-11, chat list stays behind the search box under the drawer; swiped-away Settings does not flash back)
+request: 33 (2026-12-11, an inactive chat continues on its chip model without asking; the chip can change it)

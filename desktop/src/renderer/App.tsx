@@ -8,7 +8,7 @@ import { guardDirtyEditor } from './components/artifact-views/dirty-editor-guard
 import './bootstrap/terminal-bridge';
 import React, { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo, useSyncExternalStore } from 'react';
 import { applyCloseChoices } from './state/close-prompt-writes';
-import { claimFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, type PastChat, type HeldMessage } from './state/past-chat-reader';
+import { claimFirstMessage, holdFirstMessage, releaseFirstMessage, openPastChat, clearPastChatRequest, usePastChatRequest, pastTabId, isPastTabId, pastResumeModel, type PastChat, type HeldMessage } from './state/past-chat-reader';
 import { holdHistoryUntilPage } from './state/session-fill';
 import { reopenPhoneMenu, openPhoneMenuSoon, closePhoneMenuNow } from './components/header/phone-screen-menu';
 import { registerPhoneNav } from './components/header/phone-tabs';
@@ -328,6 +328,15 @@ function AppInner() {
   // first Send until the restarted session takes its timeline over (adoptPastTab).
   const [pastTab, setPastTab] = useState<{ tabId: string; chat: PastChat; returnTo: string | null; resuming: boolean; filling: boolean } | null>(null);
   const pastTabRef = useRef(pastTab);
+  // The model picked on an inactive (past) chat's chip, to continue it with. WHY (Destin, 2026-12-11: "i dont like
+  // that it asks me for a model when i try to send a message/resume a session. the model should already be selected,
+  // as i can see the right model in the chip" and "i should be able to change which model i resume with before
+  // actually sending a message"): the chip names a model, so the chat continues on that one, and the chip can change
+  // it first. null = the chat's own last model. This replaces the earlier rule that a built-in chat always asks.
+  const [pastPick, setPastPick] = useState<{ tabId: string; choice: ModelChoice } | null>(null);
+  const pastPickRef = useRef(pastPick);
+  pastPickRef.current = pastPick;
+  const [pastPickOpen, setPastPickOpen] = useState(false);
   // The phone's open-on-last-chat (see phoneLayout below): the chat closed last, skipped when picking the one to show
   // next, and past chats whose read failed, never retried in a loop.
   const lastClosedRef = useRef<{ id: string; name?: string } | null>(null);
@@ -2655,7 +2664,8 @@ function AppInner() {
     dispatch({ type: 'SESSION_STATE_MOVE', from: t.tabId, to: info.id });
     // The restarted chat keeps the model the past tab showed until Claude Code reports its own, so the chip never
     // flashes a red "Model unknown" in between (Destin, 2026-12-07).
-    const carried = matchModelAlias(t.chat.lastUsedModel?.modelId);
+    const pick = pastPickRef.current?.tabId === t.tabId ? pastPickRef.current.choice : null;
+    const carried = matchModelAlias(pick?.runtime === 'claude' ? pick.alias : t.chat.lastUsedModel?.modelId);
     setSessionModels((m) => {
       const n = new Map(m); n.delete(t.tabId);
       if (carried !== 'unknown' && (n.get(info.id) ?? 'unknown') === 'unknown') n.set(info.id, carried);
@@ -2752,11 +2762,22 @@ function AppInner() {
     const next = { ...t, resuming: true };
     pastTabRef.current = next;
     setPastTab(next);
-    void handleResumeRef.current?.(c.sessionId, c.projectSlug, c.projectPath, undefined, undefined, undefined, c.provider, undefined, c.name).then((ok: unknown) => {
-      // WHY (code review F2): a built-in chat answers false because its model picker opened (the message waits for
-      // that pick, or comes back when it is cancelled). Any other false is a declined takeover or a failed restart.
-      if (!ok && c.provider !== 'native') giveBackPastMessageRef.current(c.sessionId);
-    });
+    const picked = pastPickRef.current?.tabId === t.tabId ? pastPickRef.current.choice : null;
+    void (async () => {
+      // The model to continue on: the one picked on the chip, else the chat's own last model. A built-in chat needs
+      // that model set up on THIS device (resolveNativeBinding); only when it is not does the app still ask.
+      let resolved: ModelBinding | null = null;
+      if (c.provider === 'native' && picked?.runtime !== 'native') {
+        const [providers, catalog] = await Promise.all([window.claude.providers.list(), window.claude.providers.catalog()]).catch(() => [[], []] as [any[], any[]]);
+        resolved = resolveNativeBinding(c.lastUsedModel, providers as any[], catalog as any[]);
+      }
+      const { resumeModel, binding, ask: asked } = pastResumeModel(c.provider, picked, resolved);
+      const ok = await handleResumeRef.current?.(c.sessionId, c.projectSlug, c.projectPath, resumeModel, undefined, undefined, c.provider, binding, c.name);
+      // WHY (code review F2): with no usable model a built-in chat answers false because its model picker opened (the
+      // message waits for that pick, or comes back when it is cancelled). Any other false is a declined takeover or
+      // a failed restart: the words go back in the box.
+      if (!ok && !asked) giveBackPastMessageRef.current(c.sessionId);
+    })();
   }, []);
   // The continue did not happen: the bubble comes down and the words go back in the box, on the same past tab.
   const giveBackPastMessageRef = useRef<(conversationId: string) => void>(() => {});
@@ -3239,7 +3260,7 @@ function AppInner() {
 
   // A past chat's tab stands in as the current chat for the screen around it (its folder, provider, name).
   const currentSession: any = sessions.find((s) => s.id === sessionId)
-    ?? (pastTab && sessionId === pastTab.tabId ? { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider, model: pastTab.chat.lastUsedModel?.modelId } : undefined);
+    ?? (pastTab && sessionId === pastTab.tabId ? { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider, model: (pastPick?.tabId === pastTab.tabId && pastPick.choice.runtime === 'native' ? pastPick.choice.modelId : undefined) ?? pastTab.chat.lastUsedModel?.modelId } : undefined);
   // The header names the past tab like any chat (its lists leave it out: SessionStrip, HeaderBar lights).
   const headerSessions = useMemo(() => (pastTab ? [...stripSessions, { id: pastTab.tabId, name: pastTab.chat.name, cwd: pastTab.chat.projectPath, provider: pastTab.chat.provider }] : stripSessions), [stripSessions, pastTab]);
   const canBypass = currentSession?.skipPermissions ?? false;
@@ -3717,7 +3738,8 @@ function AppInner() {
     if (!guardedPtySend(sessionId, '/sync\r')) return;
     dispatch({ type: 'USER_PROMPT', sessionId, content: '/sync', timestamp: Date.now() });
   } : undefined, [pendingPromptActive, sessionId, isNativeSession, guardedPtySend, dispatch]);
-  const openModelPicker = useCallback(() => setModelPickerOpen(true), []);
+  // An inactive chat has no running assistant to switch: its chip opens the "continue with" picker instead.
+  const openModelPicker = useCallback(() => { if (pastTabRef.current && isPastTabId(sessionId)) setPastPickOpen(true); else setModelPickerOpen(true); }, [sessionId]);
   const openOpenTasksPopup = useCallback(() => setOpenTasksPopupOpen(true), []);
   const openTasksCounts = useMemo(() => sessionId ? { running: openTasks.counts.running, pending: openTasks.counts.pending } : undefined, [sessionId, openTasks.counts.running, openTasks.counts.pending]);
   // Stable references on purpose — see the hook for what an inline arrow costs.
@@ -4096,7 +4118,7 @@ function AppInner() {
                   // choice (it presses Esc into Claude Code first — which on a
                   // live permission or plan menu DECLINES it).
                   if (sessionId) showBlockedSend(sessionId, block, retry);
-                }} getSessionState={(sid) => chatStateMapRef.current.get(sid)} onOpenModelPicker={() => setModelPickerOpen(true)} onModelSwitchCommand={handleModelSwitchCommand} connection={phoneConnection} initialInput={currentSession?.initialInput} initialAttachments={currentSession?.initialAttachments} provider={pastTab && sessionId === pastTab.tabId ? pastTab.chat.provider as 'claude' | 'native' | undefined : currentSession?.provider} onSendInstead={pastTab && sessionId === pastTab.tabId ? sendFromPastTab : undefined} />
+                }} getSessionState={(sid) => chatStateMapRef.current.get(sid)} onOpenModelPicker={openModelPicker} onModelSwitchCommand={handleModelSwitchCommand} connection={phoneConnection} initialInput={currentSession?.initialInput} initialAttachments={currentSession?.initialAttachments} provider={pastTab && sessionId === pastTab.tabId ? pastTab.chat.provider as 'claude' | 'native' | undefined : currentSession?.provider} onSendInstead={pastTab && sessionId === pastTab.tabId ? sendFromPastTab : undefined} />
                 <StatusBar
                   statusData={statusBarData}
                   onOpenSync={handleOpenSync}
@@ -4116,7 +4138,7 @@ function AppInner() {
                   fast={fastMode}
                   effort={effortLevel}
                   modesUnread={!modesRead}
-                  onOpenModelPicker={isPastTabId(sessionId) ? undefined : openModelPicker}
+                  onOpenModelPicker={openModelPicker}
                   sessionId={sessionId}
                   sessionName={currentSession?.name}
                   onDispatch={handleStatusDispatch}
@@ -4809,6 +4831,34 @@ function AppInner() {
           a pick that cannot be honoured). Resume stays disabled until a binding
           exists — Destin's ruling forbids auto-launching one. Cancel discards
           the pending resume entirely (no partial/implicit resume). */}
+      {/* The same picker, opened from an inactive chat's model chip: the choice is kept for when the chat is continued
+          (pastPick), and the chip shows it at once. Only models the chat can continue on are offered: a chat cannot
+          move between Claude Code and YouCoded's own engine. */}
+      {pastPickOpen && pastTab && sessionId === pastTab.tabId && !pastTab.resuming && (
+        <Dialog
+          noScreen="the chat/resume/pick-model picker, opened from an inactive chat's model chip (needs a past chat open first)" open
+          onClose={() => setPastPickOpen(false)}
+          size="panel" title="Model to continue with"
+        >
+          <div className="flex flex-col gap-3"><ModelPicker
+            value={pastPick?.tabId === pastTab.tabId ? pastPick.choice
+              : pastTab.chat.provider !== 'native' && currentModel !== 'unknown' ? { runtime: 'claude', alias: currentModel } : null}
+            prefill={pastTab.chat.provider === 'native' && pastPick?.tabId !== pastTab.tabId ? pastTab.chat.lastUsedModel : undefined}
+            onSelect={(c) => {
+              if ((c.runtime === 'native') !== (pastTab.chat.provider === 'native')) return;
+              setPastPick({ tabId: pastTab.tabId, choice: c });
+              if (c.runtime === 'claude') { const alias = matchModelAlias(c.alias); if (alias !== 'unknown') setSessionModels((m) => new Map(m).set(pastTab.tabId, alias)); }
+            }}
+            includeClaude={pastTab.chat.provider !== 'native'}
+            includeNative={pastTab.chat.provider === 'native'}
+            onManageModels={() => { setPastPickOpen(false); setProvidersAutoOpen(true); setSettingsOpen(true); }}
+          />
+          <div className="flex justify-end gap-2">
+            <Button variant="primary" size="lg" onClick={() => setPastPickOpen(false)}>Done</Button>
+          </div>
+          </div>
+        </Dialog>
+      )}
       {pendingNativeResume && (
         <>
           <Dialog
