@@ -96,7 +96,9 @@ export function createWallRegistry(deps: WallRegistryDeps = {}): WallRegistry {
       // that leaked to another device on the tailnet is useless there because it is bound to the opener's address. Both
       // answer the same 404 as an unknown token, so a probe learns nothing.
       if (asker?.ownerPrefix && !e.ownerKey.startsWith(asker.ownerPrefix)) return notFound();
-      if (e.peer && asker && !samePeer(e.peer, asker.peer)) return notFound();
+      // WHY `!e.peer` is a miss too (review 3, finding 6): a document opened with no recorded address would otherwise be served to ANY device that learned
+      // the token. The network listener is the only caller that passes `asker`, and a document it serves must have been bound to someone.
+      if (asker && (!e.peer || !samePeer(e.peer, asker.peer))) return notFound();
       if (e.fetched && !e.policy.refetchWhileOpen) return notFound();
       e.fetched = true;
       return {

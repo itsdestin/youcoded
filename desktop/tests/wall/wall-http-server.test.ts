@@ -120,6 +120,16 @@ describe('wall:open / wall:close through a phone\'s door', () => {
     expect(o({ kind: 'page', document: '<p>' }, { door: 'remote', clientId: 'c1' })).toMatchObject({ ok: false, code: 'WALL_UNAVAILABLE' });
     expect(reg.liveCount()).toBe(0);
   });
+  it('review 3 #6: no address for the opener means no document is minted, and one minted without an address is never served over the network', () => {
+    const reg = createWallRegistry(); const [o] = run(reg);
+    const noAddress = { door: 'remote', clientId: 'c1', remote: { wall: { port: () => 10900, peer: () => '' } } };
+    expect(o({ kind: 'page', document: '<p>' }, noAddress)).toMatchObject({ ok: false, code: 'WALL_UNAVAILABLE' });
+    expect(reg.liveCount()).toBe(0);
+    // belt and braces: a registry entry that somehow has no address answers the network listener with the same 404 as a guess
+    const r = reg.open({ kind: 'page', document: '<p>', ownerKey: 'client:c1', peer: '' }) as any;
+    expect(reg.serve(r.token, '/', { ownerPrefix: 'client:', peer: '100.64.0.9' }).status).toBe(404);
+    expect(reg.serve(r.token, '/', { ownerPrefix: 'client:', peer: '' }).status).toBe(404);
+  });
   it('refuses a bad kind or document, and one phone cannot close another phone\'s document', () => {
     const reg = createWallRegistry(); const [o, c] = run(reg);
     expect(o({ kind: 'app', document: 'x' }, ctx(1))).toMatchObject({ ok: false, code: 'BAD_REQUEST' });

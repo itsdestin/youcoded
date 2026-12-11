@@ -24,8 +24,11 @@ export function makeWallChannels(registry: () => WallRegistry = getWallRegistry)
         if (ctx.door === 'remote') {
           const wall = ctx.remote?.wall, port = wall?.port();
           if (!wall || !port || !ctx.clientId) return UNAVAILABLE;
+          // WHY (review 3, finding 6): a token is always bound to the address that opened it; when the host cannot say what that address is, nothing is minted.
+          const peer = wall.peer();
+          if (!peer) return UNAVAILABLE;
           if ((p?.kind !== 'page' && p?.kind !== 'html-preview') || typeof p?.document !== 'string') return { ok: false as const, code: 'BAD_REQUEST' as const, message: 'The document could not be opened.' };
-          const r = registry().open({ kind: p.kind, document: p.document, ownerKey: clientOwnerKey(ctx.clientId), peer: wall.peer() });
+          const r = registry().open({ kind: p.kind, document: p.document, ownerKey: clientOwnerKey(ctx.clientId), peer });
           // WHY a path and a port, not a whole address: the screen composes the address from the one it reached the app at (remote-wall.ts).
           return r.ok ? { ok: true as const, token: r.token, url: `/w/${r.token}`, port } : r;
         }
