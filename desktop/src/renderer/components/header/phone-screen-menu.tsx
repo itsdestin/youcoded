@@ -132,6 +132,21 @@ export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { 
   const activeFilters = activeFilterCount(useMenuFilters());
   const [filterOpen, setFilterOpen] = useState(false);
   const [typing, setTyping] = useState(false);
+  // WHY the button and the tab bar come back only once the keyboard is down (Destin, 2026-12-11: "when closing the
+  // keyboard, new session and such flicker back near the top of the page breifly before returning to the correct
+  // position"): they came back the moment the box lost focus, while the menu was still held up above the closing
+  // keyboard, and then rode down with it. The wait ends when the keyboard's height reads 0, or after 0.7s.
+  const typingEnd = useRef(0);
+  const endTyping = () => {
+    const turn = ++typingEnd.current; const t0 = performance.now();
+    const kb = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--kb-offset')) || 0;
+    const wait = () => {
+      if (turn !== typingEnd.current) return; // focused again meanwhile
+      if (kb() <= 0 || performance.now() - t0 > 700) setTyping(false); else requestAnimationFrame(wait);
+    };
+    // One frame first: the keyboard's height is still at its full value in the frame the focus leaves.
+    requestAnimationFrame(wait);
+  };
   useEffect(() => { if (formOpen) setFilterOpen(false); }, [formOpen]);
   useEffect(() => {
     closeMenu = onClose;
@@ -178,8 +193,8 @@ export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { 
           hidden by the stylesheet (phone-density.css, [data-menu-searching]). Only the text field counts, not the
           filter button beside it. */}
       {!formOpen && <div data-tab-push="stay" data-menu-searching={typing ? '' : undefined} className="relative z-10 shrink-0 px-4 pt-2 flex flex-col gap-1.5"
-        onFocus={(e) => { if (e.target instanceof HTMLInputElement) setTyping(true); }}
-        onBlur={(e) => { if (e.target instanceof HTMLInputElement) setTyping(false); }}
+        onFocus={(e) => { if (e.target instanceof HTMLInputElement) { typingEnd.current += 1; setTyping(true); } }}
+        onBlur={(e) => { if (e.target instanceof HTMLInputElement) endTyping(); }}
         style={{ order: 1, marginTop: -(typing ? SEARCH_ONLY_H : ACTIONS_H), height: typing ? SEARCH_ONLY_H : ACTIONS_H }}>
         <SearchFilterPill value={q} onChange={setQuery} placeholder="Search chats" inputAriaLabel="Search chats"
           className="phone-menu-frost w-full" activeFilters={activeFilters} filterOpen={filterOpen}
