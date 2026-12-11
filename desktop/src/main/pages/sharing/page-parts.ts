@@ -8,7 +8,7 @@
 //
 // Pages only ever READS the plugin's folder. Everything this file writes goes to a staging folder it removes again.
 // Taking the page then goes through the ordinary Add (page-install.ts), with the plugin as the record's source.
-import { promises as fs, readFileSync } from 'node:fs';
+import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { buildPackage, parsePackage, PackageError } from './package-format';
@@ -27,16 +27,17 @@ async function isPlainFile(p: string): Promise<boolean> { try { const st = await
 
 /** A plugin's identity: the name in its manifest. WHY not the folder name (code review, finding 7): the plugin lives in one of
  *  two roots, so two different plugins can share a folder name and an update could be read from the wrong one. */
-export function pluginIdentity(dir: string): string {
+export async function pluginIdentity(dir: string): Promise<string> {
   for (const f of [path.join(dir, 'plugin.json'), path.join(dir, '.claude-plugin', 'plugin.json')]) {
-    try { const n = JSON.parse(readFileSync(f, 'utf8'))?.name; if (typeof n === 'string' && n.trim()) return n.trim(); } catch { /* benign: no readable manifest here; try the next, then the folder name */ }
+    try { const n = JSON.parse(await fs.readFile(f, 'utf8'))?.name; if (typeof n === 'string' && n.trim()) return n.trim(); } catch { /* benign: no readable manifest here; try the next, then the folder name */ }
   }
   return path.basename(dir);
 }
 
 /** The one installed plugin folder with this identity, or null when none or more than one has it (never a guess). */
-export function pickPluginDir(dirs: string[], pluginId: string): string | null {
-  const hits = dirs.filter((d) => pluginIdentity(d) === pluginId);
+export async function pickPluginDir(dirs: string[], pluginId: string): Promise<string | null> {
+  const hits: string[] = [];
+  for (const d of dirs) if ((await pluginIdentity(d)) === pluginId) hits.push(d);
   return hits.length === 1 ? hits[0] : null;
 }
 
@@ -52,7 +53,7 @@ export async function findPluginPages(pluginDirs: string[]): Promise<Array<{ plu
     for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       if (!e.isDirectory() || e.name.startsWith('.') || !SAFE_PART.test(e.name)) continue;
       const f = path.join(pages, e.name);
-      if ((await isPlainFile(path.join(f, 'page.html'))) && (await isPlainFile(path.join(f, 'page.json')))) out.push({ pluginId: pluginIdentity(dir), part: e.name });
+      if ((await isPlainFile(path.join(f, 'page.html'))) && (await isPlainFile(path.join(f, 'page.json')))) out.push({ pluginId: await pluginIdentity(dir), part: e.name });
     }
   }
   return out;
@@ -107,6 +108,6 @@ export async function stagePluginPage(input: { inspections: CapabilityStore<Stag
 
 /** What the update check asks after a plugin update: the page's content id as the plugin has it now (null: gone). */
 export async function pluginPageContentId(input: { pluginDir: string; part: string; stagingRoot: string }): Promise<string | null> {
-  const built = await buildPluginPage({ pluginId: pluginIdentity(input.pluginDir), ...input });
+  const built = await buildPluginPage({ pluginId: await pluginIdentity(input.pluginDir), ...input });
   return built.ok ? built.contentId : null;
 }

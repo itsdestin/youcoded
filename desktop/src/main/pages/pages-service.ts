@@ -191,7 +191,7 @@ class PagesService {
     // WHY (code review, finding 9c): a page added again under the same id would inherit the old received copy and a stale
     // Keep / Put back note. Best effort: leftovers are only disk space.
     const ud = this.deps.connections?.userDataDir;
-    if (ud) for (const d of [baseDirFor(ud, id), keepChangesDirFor({ userDataDir: () => ud }, id)]) await fsp.rm(d, { recursive: true, force: true }).catch(() => {});
+    if (ud) for (const d of [baseDirFor(ud, id), keepChangesDirFor({ userDataDir: () => ud }, id)]) await fsp.rm(d, { recursive: true, force: true }).catch(() => {}); // benign: a leftover folder is only disk space
     await this.deps.automationsForDeletedPage?.(id, deleteAutomations).catch((err) => log('WARN', 'Pages', 'automations of a deleted page were not updated', { error: String(err) }));
     const pages = await this.listAndWatch();
     this.deps.broadcast(pages);

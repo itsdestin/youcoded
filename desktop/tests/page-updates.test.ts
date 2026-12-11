@@ -267,7 +267,7 @@ describe('update check: a private-link copy follows the sharer to the public lis
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
   it('stays on its gist (gone) when somebody else owns the listing, or the page id differs', async () => {
-    for (const over of [{ owner: 'mallory' }, { id: 'other-aaaaaa' }]) {
+    for (const over of [{ owner: 'mallory' }, { id: 'other-aaaaaa' }] as Array<Record<string, string>>) {
       const { dir, s } = await mk('sam');
       try {
         const h = harness([s], { checkGist: async () => ({ status: 'gone' }), lookupListing: listing(over) });

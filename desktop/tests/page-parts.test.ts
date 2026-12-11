@@ -140,16 +140,16 @@ describe('which plugin is meant', () => {
   it('names a plugin by its manifest, not by its folder name', async () => {
     const dir = path.join(root, 'plugins', 'some-folder'); await fs.mkdir(path.join(dir, '.claude-plugin'), { recursive: true });
     await fs.writeFile(path.join(dir, '.claude-plugin', 'plugin.json'), '{"name":"real-name"}');
-    expect(pluginIdentity(dir)).toBe('real-name');
-    expect(pluginIdentity(path.join(root, 'plugins', 'no-manifest'))).toBe('no-manifest');
+    expect(await pluginIdentity(dir)).toBe('real-name');
+    expect(await pluginIdentity(path.join(root, 'plugins', 'no-manifest'))).toBe('no-manifest');
   });
   it('finds the one plugin with that identity; two folders sharing a name do not get mixed up, and a clash finds none', async () => {
     const a = path.join(root, 'cache', 'pack'); const b = path.join(root, 'market', 'pack');
     for (const [d, n] of [[a, 'pack-one'], [b, 'pack-two']] as const) { await fs.mkdir(d, { recursive: true }); await fs.writeFile(path.join(d, 'plugin.json'), JSON.stringify({ name: n })); }
-    expect(pickPluginDir([a, b], 'pack-two')).toBe(b);
-    expect(pickPluginDir([a, b], 'pack-one')).toBe(a);
+    expect(await pickPluginDir([a, b], 'pack-two')).toBe(b);
+    expect(await pickPluginDir([a, b], 'pack-one')).toBe(a);
     await fs.writeFile(path.join(b, 'plugin.json'), '{"name":"pack-one"}');
-    expect(pickPluginDir([a, b], 'pack-one')).toBeNull();
-    expect(pickPluginDir([a, b], 'nothing')).toBeNull();
+    expect(await pickPluginDir([a, b], 'pack-one')).toBeNull();
+    expect(await pickPluginDir([a, b], 'nothing')).toBeNull();
   });
 });

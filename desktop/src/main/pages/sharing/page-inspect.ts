@@ -101,7 +101,7 @@ export class CapabilityStore<T> {
 // ---- the request ------------------------------------------------------------------------------------
 
 /** The same ceiling an upload has: above the 20 MB a package may hold. */
-export const MAX_INSPECT_BYTES = 25 * 1024 * 1024;
+const MAX_INSPECT_BYTES = 25 * 1024 * 1024;
 
 export type InspectSource =
   | { link: string } | { fileToken: string } | { bytes: Uint8Array } | { listingId: string };

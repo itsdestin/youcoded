@@ -54,7 +54,7 @@ export interface SharingDeps {
   /** The marketplace's pages catalog (task 22). Absent until it exists: listings are then "not in the marketplace". */
   lookupListing?: (id: string) => Promise<ListingRow | null>;
   catalogContentId?: (id: string) => Promise<string | null>;
-  pluginDirOf?: (pluginId: string) => string | null;
+  pluginDirOf?: (pluginId: string) => Promise<string | null>;
   /** Tell every window and phone the list of pages with a newer version changed. */
   broadcastUpdates: (list: UpdateChangedEntry[]) => void;
   now?: () => number;
@@ -96,7 +96,7 @@ export class PageSharingService {
       lookupListing: deps.lookupListing ? async (id) => { const r = await deps.lookupListing!(id); return r ? { id: r.id, owner: r.owner, contentId: r.contentId } : null; } : undefined,
       checkGist: makeGistChecker({ fetchFn: deps.fetchFn, gist: this.gistDeps() }),
       pluginContentId: async (pluginId, part) => {
-        const dir = deps.pluginDirOf?.(pluginId);
+        const dir = await deps.pluginDirOf?.(pluginId);
         if (!dir) return null;
         const b = await buildPluginPage({ pluginId, pluginDir: dir, part, stagingRoot: this.stagingRoot() });
         return b.ok ? b.contentId : null;
@@ -350,7 +350,7 @@ export class PageSharingService {
           catch (e) { throw e instanceof GistError ? Object.assign(new Error(e.message), { code: e.code }) : e; }
         }
         if (source.kind === 'plugin') {
-          const dir = this.deps.pluginDirOf?.(source.pluginId);
+          const dir = await this.deps.pluginDirOf?.(source.pluginId);
           const b = dir ? await buildPluginPage({ pluginId: source.pluginId, pluginDir: dir, part: source.part, stagingRoot: this.stagingRoot() }) : null;
           if (!b?.ok) throw Object.assign(new Error('plugin page unavailable'), { code: 'LINK_GONE' });
           return { bytes: b.bytes };
