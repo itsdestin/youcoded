@@ -23,6 +23,7 @@ import type {
 import { buildPackage } from './package-format';
 import { prepareCopy, revalidateStaging, removeStaging, PrepareError, type PrepareResult } from './prepare-copy';
 import type { ScanContext } from './content-scan';
+import { askedItemViews } from './asked-items';
 import { readRecord, writeRecord, pageNotYours as notYours, nextShareVersion, type ShareRecord, type ShareState } from './share-record';
 import { publishGist, deleteGist, readGistPackage, GistError, type GistDeps } from './carrier-gist';
 import { publishPublic, mayRemovePrivateLink, RegistryError, type RegistryDeps } from './carrier-registry';
@@ -162,6 +163,8 @@ export class PageSharingService {
       return {
         ok: true, prepId, changes: r.changes, notIncluded: r.notIncluded, entries: r.entries, size: r.size, tooBig: r.tooBig, largeFiles: r.largeFiles,
         scan: { blocked: r.scan.blocked.length, asked: r.scan.asked.length },
+        // WHY (review 3, finding 5): the screen can name what looks personal; bounded in number and length by askedItemViews.
+        askedItems: askedItemViews(r.askedMatches),
       };
     } catch (e) {
       this.preps.drop(prepId);

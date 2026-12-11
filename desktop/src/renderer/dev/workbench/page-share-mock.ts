@@ -54,7 +54,7 @@ export function createPageShareMock(search: string = typeof location !== 'undefi
         ok: true, prepId: `prep-${++n}`,
         changes: ['Took out your personal details: account names and balances', 'Included the program and its template: 2 files', 'Wrote setup steps for their assistant'],
         notIncluded: [], entries: q.get('shareEntries') === 'none' ? [] : [{ key: 'bills', count: 14 }, { key: 'accounts', count: 3 }],
-        size: q.get('shareBig') ? 21_000_000 : 48_000, tooBig: !!q.get('shareBig'), largeFiles: [], scan: { blocked: 0, asked: 0 },
+        size: q.get('shareBig') ? 21_000_000 : 48_000, tooBig: !!q.get('shareBig'), largeFiles: [], scan: { blocked: 0, asked: 0 }, askedItems: [],
       };
     },
     async discard() { return { ok: true as const }; },

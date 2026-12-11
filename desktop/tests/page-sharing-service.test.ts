@@ -111,6 +111,7 @@ describe('prepare', () => {
     const r = await prepare();
     expect(r.entries).toEqual([{ key: 'bills', count: 2 }]);
     expect(r.scan).toEqual({ blocked: 0, asked: 0 });
+    expect(r.askedItems).toEqual([]);
     expect((await fs.readdir(dir)).sort()).toEqual(['data.json', 'page.html', 'page.json']);
     expect((await fs.readdir(path.join(userData, 'page-staging', r.prepId))).sort()).toEqual(['page.html', 'page.json']);
   });
@@ -230,6 +231,12 @@ describe('publish: only people I send it to', () => {
     const a = await svc.publish(win1, { prepId: r.prepId, who: 'private', includeEntries: false });
     expect(a).toMatchObject({ ok: false });
     expect(JSON.stringify(a)).not.toContain(SECRET_TOKEN);
+  });
+  it('review 3 #5: prepare hands back the asked items themselves (kind, file, line, short excerpt), not only a count', async () => {
+    await makePage('budget', { 'page.html': '<html><body>Mail dana.smith@example.com</body></html>' });
+    const r = await prepare();
+    expect(r.scan.asked).toBeGreaterThan(0);
+    expect(r.askedItems).toEqual([expect.objectContaining({ kind: 'email-address', file: 'page.html', line: 1, excerpt: expect.stringContaining('dana.smith@example.com') })]);
   });
   it('a key in the page blocks sharing (there is no share anyway)', async () => {
     await makePage('budget', { 'page.html': '<script>const k = "sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAA"</script>' });

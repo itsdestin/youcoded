@@ -68,6 +68,48 @@ export function scanText(text: string, file: string, ctx: ScanContext = {}): Sca
   return out.filter((f) => { const k = `${f.tier}|${f.kind}|${f.file}|${f.line}`; if (seen.has(k)) return false; seen.add(k); return true; });
 }
 
+/** A short piece of the match's own line (no newline, whitespace folded), at most ASKED_EXCERPT_MAX long.
+ *  WHY blanked when a key shape is near: the excerpt goes to a screen and over a phone's connection, and a key on the same line
+ *  must never ride along with a phone number (blocked things are only ever named, never shown). */
+function excerptAround(text: string, index: number, length: number): string {
+  const lineStart = text.lastIndexOf('\n', index - 1) + 1;
+  const nl = text.indexOf('\n', index + length);
+  const lineEnd = nl === -1 ? text.length : nl;
+  const room = Math.max(0, ASKED_EXCERPT_MAX - Math.min(length, ASKED_EXCERPT_MAX));
+  const start = Math.max(lineStart, index - Math.floor(room / 2));
+  const end = Math.min(lineEnd, Math.max(index + length, start + ASKED_EXCERPT_MAX));
+  let piece = text.slice(start, end).replace(/\s+/g, ' ').trim();
+  if (piece.length > ASKED_EXCERPT_MAX) piece = piece.slice(0, ASKED_EXCERPT_MAX);
+  // A window of 80 characters is too short for any key shape to be cut cleanly, so look at the whole line neighbourhood instead.
+  const wide = text.slice(Math.max(lineStart, index - 200), Math.min(lineEnd, index + length + 200));
+  return scanText(wide, 'x').some((f) => f.tier === 'blocked') ? '' : piece;
+}
+
+/** One "asked" thing with the text that matched, for the person's own screen and for replacing it (review 3, finding 5). */
+export interface AskedMatch { kind: string; file: string; line: number; value: string; /** a short piece of the same line around the value, never holding a key or token shape */ excerpt: string }
+export const ASKED_EXCERPT_MAX = 80;
+
+/**
+ * Every distinct personal-looking value in one text, WITH the matched text.
+ * WHY a separate function and not a field on ScanFinding: findings stay value-free (a blocked finding's match may BE a key), and the
+ * counts the rest of the app already uses are unchanged. Only the `asked` tier is ever returned here.
+ */
+export function findAskedMatches(text: string, file: string, ctx: ScanContext = {}): AskedMatch[] {
+  const out: AskedMatch[] = [];
+  const lineAt = makeLineFinder(text);
+  const seen = new Set<string>();
+  for (const [kind, re] of [...ASKED_PATTERNS, ...homePatterns(ctx)]) {
+    for (const m of text.matchAll(re)) {
+      const line = lineAt(m.index ?? 0);
+      const k = `${kind}|${line}|${m[0]}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push({ kind, file, line, value: m[0], excerpt: excerptAround(text, m.index ?? 0, m[0].length) });
+    }
+  }
+  return out;
+}
+
 /** Every string (and key name) inside a JSON value, as one text per leaf with its path as the label. */
 export function scanJson(value: unknown, file: string, ctx: ScanContext = {}): ScanFinding[] {
   const out: ScanFinding[] = [];

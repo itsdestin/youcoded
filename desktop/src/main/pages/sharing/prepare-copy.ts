@@ -13,7 +13,7 @@ import crypto from 'node:crypto';
 import { canonicalPageJson, LIMITS, PROGRAM_EXTENSIONS, pathCollision } from './package-format';
 import { parsePageCustomIcon } from '../../../shared/page-custom-icon';
 import { isDotPath, pathProblem } from '../../content-id';
-import { scanText, scanJson, type ScanContext, type ScanFinding } from './content-scan';
+import { scanText, scanJson, findAskedMatches, type AskedMatch, type ScanContext, type ScanFinding } from './content-scan';
 
 /** The address written in place of a device's real one. A device line needs an address to be a valid
  *  line at all, so a neutral name stands in; the receiver changes it on the approval card (the card
@@ -53,6 +53,8 @@ export interface PrepareResult {
   /** When over the cap: the largest files, so the popup can say which are large before it refuses. */
   largeFiles: Array<{ path: string; size: number }>;
   scan: { blocked: ScanFinding[]; asked: ScanFinding[] };
+  /** The asked things themselves (with the matched text), for the caller to show and, later, to replace. Never leaves main as-is: see asked-items.ts. */
+  askedMatches: AskedMatch[];
 }
 
 export class PrepareError extends Error {
@@ -188,6 +190,13 @@ export async function prepareCopy(opts: PrepareOptions): Promise<PrepareResult> 
   // Entries are scanned too (only matters when "Your entries" is switched on) and tagged by the file name.
   if (data !== undefined) scanFindings.push(...scanJson(data, 'your entries', opts.sharer));
 
+  // WHY computed from the same three staged texts and entries (review 3, finding 5): what is offered is what travels.
+  const askedMatches: AskedMatch[] = [
+    ...findAskedMatches(textOf(htmlBytes), 'page.html', opts.sharer), ...findAskedMatches(textOf(jsonOut), 'page.json', opts.sharer),
+    ...(mdBytes ? findAskedMatches(textOf(mdBytes), 'page.md', opts.sharer) : []),
+    ...Object.entries(programBytes).flatMap(([p, b]) => findAskedMatches(textOf(b), p, opts.sharer)),
+  ];
+
   let size = htmlBytes.length + jsonOut.length + (mdBytes?.length ?? 0);
   for (const b of Object.values(programBytes)) size += b.length;
   const tooBig = size > LIMITS.maxDecodedTotal;
@@ -199,6 +208,7 @@ export async function prepareCopy(opts: PrepareOptions): Promise<PrepareResult> 
     stagingDir, programFiles, programHashes: Object.fromEntries(Object.entries(programBytes).map(([p, b]) => [p, crypto.createHash('sha256').update(b).digest('hex')])), pageJson: outJson, changes, notIncluded, entries, entriesData: data, size, tooBig,
     largeFiles: tooBig ? sizes.sort((a, b) => b.size - a.size).slice(0, 5) : [],
     scan: { blocked: scanFindings.filter((f) => f.tier === 'blocked'), asked: scanFindings.filter((f) => f.tier === 'asked') },
+    askedMatches,
   };
 }
 

@@ -26,7 +26,11 @@ interface PrepareAnswerOk {
   largeFiles: Array<{ path: string; size: number }>;
   /** How many keys or tokens were found (they block sharing) and how many things look personal (the person is asked). */
   scan: { blocked: number; asked: number };
+  /** The "asked" things themselves, so a screen can show them (review 3, finding 5). Capped in number and length by main; may be empty. */
+  askedItems: AskedItemView[];
 }
+/** One thing in the page that looks personal: where it is and a short piece of text around it. */
+export interface AskedItemView { kind: string; file: string; line: number; excerpt: string }
 export type PrepareAnswer = PrepareAnswerOk | PageShareFailure;
 
 export type PublishWho = 'everyone' | 'private';
