@@ -220,3 +220,31 @@ describe('has the person changed their copy', () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });
+
+describe('update check: a "not modified" answer is judged against the page as it is now', () => {
+  const DAY = 25 * 3600_000;
+  const calls = { n: 0 };
+  const gist = async (): Promise<GistCheck> => (++calls.n === 1 ? { status: 'ok', etag: 'W/1', bytes: NEW.bytes } : { status: 'unchanged' });
+  it('stops showing an update after the person took it, or said keep mine', async () => {
+    calls.n = 0;
+    const subjects = [subject('p', { kind: 'gist', id: G, owner: 'sam' })];
+    const h = harness(subjects, { checkGist: gist });
+    await h.checker.run();
+    expect(h.checker.results()[0].state).toBe('available');
+    subjects[0] = { ...subjects[0], record: { ...subjects[0].record, contentId: NEW.contentId } }; // the person pressed Update
+    h.advance(DAY); await h.checker.run();
+    expect(h.checker.results()[0].state).toBe('none');
+    subjects[0] = { ...subjects[0], record: { ...subjects[0].record, contentId: OLD.contentId, dismissed: NEW.contentId } }; // or Keep mine
+    h.advance(DAY); await h.checker.run();
+    expect(h.checker.results()[0].state).toBe('none');
+  });
+  it('forgets a page that was deleted', async () => {
+    calls.n = 0;
+    const subjects = [subject('p', { kind: 'gist', id: G, owner: 'sam' })];
+    const h = harness(subjects, { checkGist: gist });
+    await h.checker.run();
+    subjects.length = 0;
+    h.advance(DAY); await h.checker.run();
+    expect(h.checker.results()).toEqual([]);
+  });
+});

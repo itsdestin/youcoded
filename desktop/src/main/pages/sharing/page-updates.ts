@@ -87,6 +87,9 @@ export class UpdateChecker {
     // Still inside a rate-limit pause: ask nobody, show what is already known.
     if (now < this.rateUntil) return this.results();
     const subjects = await this.deps.subjects();
+    // WHY (code review, finding 5): a page the person deleted must not stay in the list (and the banner) forever.
+    const present = new Set(subjects.map((s) => s.pageId));
+    for (const id of [...this.cache.keys()]) if (!present.has(id)) this.cache.delete(id);
     const out: UpdateEntry[] = [];
     let gists = 0;
     for (const s of subjects) {
@@ -106,7 +109,9 @@ export class UpdateChecker {
           this.rateUntil = this.deps.now() + DAY;
           break;
         }
-        if (r.status === 'unchanged') { const prev = this.cache.get(s.pageId); if (prev) { out.push(prev); continue; } }
+        // WHY the old answer is re-judged, not pushed as it was (code review, finding 5): "not modified" says the gist is the same,
+        // not that the page is. After the person took the update (or said keep mine) the old entry must go quiet.
+        if (r.status === 'unchanged') { const prev = this.cache.get(s.pageId); if (prev) { out.push(await this.withChanged(s, this.entry(s, prev.contentId))); continue; } }
         if (r.status === 'gone') e = { pageId: s.pageId, contentId: null, state: 'gone', changed: false };
         else if (r.status === 'ok') {
           if (r.etag) this.etags.set(src.id, r.etag);
