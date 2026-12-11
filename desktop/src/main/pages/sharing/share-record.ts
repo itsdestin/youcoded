@@ -44,6 +44,8 @@ export interface ShareRecord {
   dismissed?: string;
   /** An update swap in progress (design 3.9). */
   pending?: { contentId: string; checkpointAt: string };
+  /** page.md came with someone else's page: kept out of the assistant's instructions until the person allows it. */
+  notes?: 'withheld' | 'allowed' | 'declined';
   share?: ShareState;
 }
 

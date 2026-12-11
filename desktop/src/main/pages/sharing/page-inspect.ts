@@ -127,6 +127,8 @@ export interface InspectDeps {
 
 export interface StagedInspection {
   validated: ValidatedPackage;
+  /** The package exactly as received: kept as the pristine base for later updates (page-bases). */
+  bytes: Buffer;
   source: { kind: 'gist'; id: string; owner: string } | { kind: 'catalog'; id: string } | { kind: 'file' };
   author: string | null;
 }
@@ -215,7 +217,7 @@ export async function inspect(deps: InspectDeps, rawSource: unknown, owner: stri
       : validated.pkg.version < existingRow.displayVersion ? 'older' : 'different';
     existing = { pageId: existingRow.pageId, relation };
   }
-  const inspectId = deps.inspections.issue(owner, { validated, source: staged, author });
+  const inspectId = deps.inspections.issue(owner, { validated, bytes, source: staged, author });
   return {
     inspectId, name: validated.pkg.name, description: validated.pkg.description ?? '', version: validated.pkg.version,
     notReviewed: true, author,
