@@ -23,10 +23,12 @@ describe('ContextSizeStore', () => {
     expect(new ContextSizeStore(new NativeHome(root)).get('never')).toBeNull();
   });
 
-  it('a hand-edited or broken value reads as none, never a guessed size', () => {
-    fs.writeFileSync(path.join(root, 'context-sizes.json'), JSON.stringify({ v: 1, sizes: { a: 'huge' } }));
+  it('a hand-edited or broken value reads as none, never a guessed size', async () => {
+    // A real save first, so the folder exists and the reads below are of the edited file.
+    await new ContextSizeStore(new NativeHome(root)).set('a', () => 'long');
+    fs.writeFileSync(path.join(root, '.youcoded', 'context-sizes.json'), JSON.stringify({ v: 1, sizes: { a: 'huge' } }));
     expect(new ContextSizeStore(new NativeHome(root)).get('a')).toBeNull();
-    fs.writeFileSync(path.join(root, 'context-sizes.json'), '{not json');
+    fs.writeFileSync(path.join(root, '.youcoded', 'context-sizes.json'), '{not json');
     expect(new ContextSizeStore(new NativeHome(root)).get('a')).toBeNull();
   });
 });

@@ -1,4 +1,4 @@
-import { useState, useEffect, type ReactNode } from 'react';
+import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, CARD_LEVEL_1, Callout, Dialog, FieldError, SectionLabel, SegmentedTabs, Textarea } from './ui';
 import type { ContextMode } from '../../shared/context-preferences';
@@ -178,6 +178,9 @@ export default function ContextPopup({
     }
   }, [open]);
   // A different chat's popup never shows the last chat's question or error.
+  // `currentChat` lets an answer that comes back after a chat switch be dropped (review F3).
+  const currentChat = useRef(sessionId);
+  currentChat.current = sessionId;
   useEffect(() => { setPending(null); setFailure(null); setWorking(null); }, [sessionId]);
 
   if (!open) return null;
@@ -186,15 +189,18 @@ export default function ContextPopup({
     if (!sessionId) return;
     setFailure(null);
     if (summarize) { setPending(null); setWorking(mode); }
+    const asked = sessionId;
     try {
       const result = await window.claude.native.setContextSize(sessionId, mode, summarize);
+      if (currentChat.current !== asked) return;
       if (result.status === 'needs-summary') setPending(mode);
       else if (result.status === 'failed') setFailure(sizeFailureText(result.reason, result.detail));
       else setPending(null);
     } catch (err) {
+      if (currentChat.current !== asked) return;
       setFailure(sizeFailureText('error', err instanceof Error ? err.message : undefined));
     } finally {
-      if (summarize) setWorking(null);
+      if (summarize && currentChat.current === asked) setWorking(null);
     }
   };
 
@@ -211,7 +217,12 @@ export default function ContextPopup({
         aria-label="This chat’s context size"
         tabs={SIZE_TABS}
         value={working ?? pending ?? chosen.mode}
-        onChange={(id) => { if (!working) void changeSize(id as ContextMode, false); }}
+        onChange={(id) => {
+          if (working) return;
+          // Picking the size the chat already has just closes an open question.
+          if (id === chosen.mode) { setPending(null); setFailure(null); return; }
+          void changeSize(id as ContextMode, false);
+        }}
       />
     </div>
   ) : contextSize?.kind === 'local' ? (

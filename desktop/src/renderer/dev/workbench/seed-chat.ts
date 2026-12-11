@@ -272,7 +272,13 @@ export function buildHydratePayload(): SerializedChatState {
   const wb2 = sized ? state.get('wb-2') : undefined;
   if (sized && wb2) {
     const base = wb2.sessionContext ?? { modelLabel: 'gpt-5.6-sol', summary: null } as any;
-    state.set('wb-2', { ...wb2, contextUsedOverride: sized.used, sessionContext: { ...base, contextWindowTokens: sized.window, contextSize: sized.size } });
+    // The status bar's numbers come from the last finished turn's usage, so the practice
+    // chat's last turn is given one matching this state (the popup's ring reads the same).
+    const turns = new Map(wb2.assistantTurns);
+    const lastTurn = [...wb2.timeline].reverse().find((e: any) => e.kind === 'assistant-turn' && e.turnId) as any;
+    const turn = lastTurn ? turns.get(lastTurn.turnId) : undefined;
+    if (turn) turns.set(lastTurn.turnId, { ...turn, usage: { inputTokens: sized.used, outputTokens: 900, cacheReadTokens: 0, cacheCreationTokens: 0, contextLength: sized.window, contextUsedTokens: sized.used } });
+    state.set('wb-2', { ...wb2, assistantTurns: turns, sessionContext: { ...base, contextWindowTokens: sized.window, contextSize: sized.size } });
   }
 
   cached = serializeChatState(state);

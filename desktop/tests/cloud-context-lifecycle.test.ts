@@ -71,9 +71,11 @@ describe('saved cloud budgets in native session lifecycle', () => {
 
   it('a chat from before sizes were saved takes the default on its first reopen, then keeps it', async () => {
     await host.create({ sessionId: 'old', cwd: root, binding });
+    // The save is fire-and-forget: wait for it to land before removing the file.
+    await vi.waitFor(() => expect(new ContextSizeStore(new NativeHome(root)).get('old')).toBe('standard'));
     await host.destroy('old');
     // As if the chat predated the size file: nothing saved for it.
-    fs.rmSync(path.join(root, 'context-sizes.json'), { force: true });
+    fs.rmSync(path.join(root, '.youcoded', 'context-sizes.json'), { force: true });
     preferences = { ...preferences, chatgpt: 'medium' };
     expect(await host.resume('old', root)).toBe(true);
     expect(await windowAfterTurn('old')).toBe(500000);
@@ -156,6 +158,12 @@ describe('NativeSessionHost.setContextSize', () => {
     expect(await call(true)).toEqual({ status: 'failed', reason });
     expect(host.setBinding).not.toHaveBeenCalled();
     expect(host.contextModeFor.get('s')).toBe('long');
+  });
+
+  it('the size the chat already has is not re-applied', async () => {
+    const { host } = fakeSizeHost('fits');
+    expect(await NativeSessionHost.prototype.setContextSize.call(host, 's', 'long')).toEqual({ status: 'changed' });
+    expect(host.setBinding).not.toHaveBeenCalled();
   });
 
   it.each(['local-engine', 'anthropic', 'openai-compatible'])('a %s chat\'s size is not changed here', async (type) => {

@@ -4021,6 +4021,11 @@ export class NativeSessionHost extends EventEmitter {
       handoffParentEntry: this.live.get(parentId),
     };
     this.live.set(childId, entry);
+    // Card #342 (review F4): the helper keeps its parent's size under its OWN id, in memory
+    // only, so a later model change or slot refresh on it does not fall back to the default
+    // and save that under the helper's id.
+    const parentMode = this.contextModeFor.get(parentId);
+    if (parentMode) this.contextModeFor.set(childId, parentMode);
     this.retainModel(childId, binding.modelId);
     let siblings = this.childrenOf.get(parentId);
     if (!siblings) { siblings = new Set(); this.childrenOf.set(parentId, siblings); }
@@ -5250,6 +5255,8 @@ export class NativeSessionHost extends EventEmitter {
     if (!this.entryReady(entry)) return { status: 'failed', reason: 'error', detail: 'This conversation has not finished starting.' };
     const type = entry.session.profileSnapshot.providerType;
     if (type !== 'chatgpt' && type !== 'openrouter') return { status: 'failed', reason: 'not-adjustable' };
+    // Review F6: the size the chat already has is not re-applied (a re-bind fences history for nothing).
+    if (this.contextModeFor.get(sessionId) === mode) return { status: 'changed' };
     const binding = entry.session.binding;
     const { contextLength } = await this.resolveContextAndProfile(binding, mode);
     if (this.live.get(sessionId) !== entry) return { status: 'failed', reason: 'not-live' };
@@ -5712,6 +5719,8 @@ export class NativeSessionHost extends EventEmitter {
       if (entry.handoffParentEntry) entry.handoffParentEntry.handoffPersistenceFailed = true;
     }
     this.live.delete(sessionId);
+    // Card #342 (review F5): the size is on disk; a reopen reads it from there.
+    this.contextModeFor.delete(sessionId);
     // Fix: drop any in-memory fallback reports still
     // queued for this parent. They can only ever be delivered by THIS
     // parent's own runTurns idle boundary (drainDeliveries reads
