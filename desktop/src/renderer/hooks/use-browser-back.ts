@@ -25,6 +25,7 @@ export function useBrowserBackDismiss(enabled: boolean, depth: number, dismissTo
 
   useEffect(() => {
     if (!enabled) return;
+    let rehold = 0;
     const onPop = () => {
       if (quiet.current) { quiet.current = false; return; }
       if (!held.current) return;
@@ -33,12 +34,13 @@ export function useBrowserBackDismiss(enabled: boolean, depth: number, dismissTo
       // WHY (fresh review, 2026-12-10): a Back that closed nothing (the top layer refused, or kept its count) leaves the
       // depth unchanged, so the effect below never re-runs, and the NEXT Back would leave the app. Re-hold once the
       // close has had its turn if something is still open and nothing held an entry meanwhile.
-      window.setTimeout(() => {
+      rehold = window.setTimeout(() => {
         if (depthNow.current > 0 && !held.current) { history.pushState({ [MARK]: true }, ''); held.current = true; }
       }, 0);
     };
     window.addEventListener('popstate', onPop);
-    return () => window.removeEventListener('popstate', onPop);
+    // The re-hold must not outlive the screen layout that asked for it (second review).
+    return () => { window.removeEventListener('popstate', onPop); window.clearTimeout(rehold); };
   }, [enabled]);
 
   // Runs on every change of depth: 0 → 1 holds an entry; after a Back closed one of two, 2 → 1 holds a fresh one.
