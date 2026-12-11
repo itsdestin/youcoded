@@ -9,6 +9,8 @@
 import { PageChatsStore } from './page-chats-store';
 import { PageVersions } from './page-versions';
 import { recoverSwap } from './sharing/page-swap';
+import { baseDirFor } from './sharing/page-install';
+import { keepChangesDirFor } from './sharing/page-update-chat';
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';
 import chokidar, { type FSWatcher } from 'chokidar';
@@ -186,6 +188,10 @@ class PagesService {
     else await fsp.rm(dir, { recursive: true, force: true });
     await this.versions.forget(id).catch(() => { /* benign: leftovers are harmless and unreachable */ });
     await this.assistantChats.forgetPage(id).catch(() => {}); // benign: leftover chat-list rows for a deleted page are unreachable
+    // WHY (code review, finding 9c): a page added again under the same id would inherit the old received copy and a stale
+    // Keep / Put back note. Best effort: leftovers are only disk space.
+    const ud = this.deps.connections?.userDataDir;
+    if (ud) for (const d of [baseDirFor(ud, id), keepChangesDirFor({ userDataDir: () => ud }, id)]) await fsp.rm(d, { recursive: true, force: true }).catch(() => {});
     await this.deps.automationsForDeletedPage?.(id, deleteAutomations).catch((err) => log('WARN', 'Pages', 'automations of a deleted page were not updated', { error: String(err) }));
     const pages = await this.listAndWatch();
     this.deps.broadcast(pages);

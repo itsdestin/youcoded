@@ -131,6 +131,9 @@ export async function applyUpdate(deps: ApplyDeps, input: { pageId: string; page
 
   if (input.choice === 'keep-mine') {
     let id = input.contentId;
+    // WHY the shape is checked here (code review, finding 9b): a phone can send any string, which was written into the synced
+    // record; one starting with "/" made the write throw. Only a real content id is accepted.
+    if (id !== undefined && !/^sha256:[0-9a-f]{64}$/.test(id)) return fail('BAD_CHOICE', 'That is not a choice.');
     if (!id) {
       const got = await fetchNewVersion(deps, record);
       if (!got.ok) return got.error;

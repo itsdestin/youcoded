@@ -40,6 +40,14 @@ describe('names agree everywhere', () => {
   });
 });
 
+describe('Save as a file carries the include-my-entries switch through every door', () => {
+  it('the window bridge, the phone bridge, the contract and the table all pass includeEntries to saveFile', () => {
+    expect(read('../src/main/preload.ts')).toMatch(/saveFile: \(prepId: string, includeEntries\??: boolean\) => ipcRenderer\.invoke\(IPC\.PAGESHARE_SAVE_FILE, \{ prepId, includeEntries \}\)/);
+    expect(read('../src/renderer/remote-page-share-bridge.ts')).toMatch(/saveFile: \(prepId, includeEntries\) => invoke\('pageshare:save-file', \{ prepId, includeEntries \}\)/);
+    expect(read('../src/shared/page-share-types.ts')).toMatch(/'pageshare:save-file': \{ request: \{ prepId: string; includeEntries\?: boolean \}/);
+  });
+});
+
 describe('the caller comes from the door', () => {
   afterEach(() => { getPageSharingService()?.stop(); });
   const dialogCalls = { open: 0, save: 0 };
@@ -75,6 +83,12 @@ describe('the caller comes from the door', () => {
     start();
     expect(await run('pageshare:choose-file', undefined, phoneCtx)).toMatchObject({ ok: false, code: 'USE_UPLOAD' });
     expect(await run('pageshare:save-file', { prepId: 'x' }, phoneCtx)).toMatchObject({ ok: false, code: 'USE_PACKAGE_BYTES' });
+    // the switch reaches the service from the handler (only an explicit true counts)
+    const svc = getPageSharingService()!; const seen: unknown[] = [];
+    (svc as unknown as { saveFile: (...a: unknown[]) => unknown }).saveFile = async (...a: unknown[]) => { seen.push(a[2]); return { ok: false, code: 'CANCELLED', message: '' }; };
+    await run('pageshare:save-file', { prepId: 'x', includeEntries: true }, windowCtx);
+    await run('pageshare:save-file', { prepId: 'x', includeEntries: 'yes' }, windowCtx);
+    expect(seen).toEqual([true, false]);
     expect(dialogCalls).toEqual({ open: 0, save: 0 });
     expect(await run('pageshare:choose-file', undefined, windowCtx)).toMatchObject({ ok: false, code: 'CANCELLED' });
     expect(dialogCalls.open).toBe(1);

@@ -7,6 +7,7 @@
 // for a page someone else shared is anonymous anyway (the recipient needs no account).
 import { readGistPackage, GistError, type GistDeps } from './carrier-gist';
 import type { GistCheck } from './page-updates';
+import { makeRawFetcher } from './page-inspect';
 
 export function makeGistChecker(deps: { fetchFn: typeof fetch; gist: GistDeps }) {
   return async (gistId: string, etag?: string): Promise<GistCheck> => {
@@ -30,5 +31,18 @@ export function makeGistChecker(deps: { fetchFn: typeof fetch; gist: GistDeps })
       if (e instanceof GistError && e.code === 'RATE_LIMITED') return { status: 'rate' };
       throw e;
     }
+  };
+}
+
+/** Largest gist listing read from a stranger: five 1 MB inline chunks, the manifest and metadata fit well inside it. */
+export const GIST_LISTING_MAX_BYTES = 8 * 1024 * 1024;
+
+/** The capped, anonymous read of one gist's listing (see GistDeps.readListing). Redirects are refused and only api.github.com is asked. */
+export function makeListingReader(fetchFn: typeof fetch) {
+  const raw = makeRawFetcher(fetchFn, ['api.github.com'], GIST_LISTING_MAX_BYTES);
+  return async (gistId: string): Promise<{ status: number; json: unknown }> => {
+    const r = await raw(`https://api.github.com/gists/${gistId}`);
+    let json: unknown = null; try { json = JSON.parse(r.text); } catch { json = null; } // benign: a non-JSON body is treated like an empty answer by the caller
+    return { status: r.status, json };
   };
 }

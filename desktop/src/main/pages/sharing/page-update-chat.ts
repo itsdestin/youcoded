@@ -30,7 +30,9 @@ export type StartResult =
 
 interface Meta { hadBase?: boolean; restoreAt: number; oldRecord: ShareRecord; newContentId: string; sharedProgramEdits: string[] }
 
-const workDir = (deps: Pick<ChatDeps, 'userDataDir'>, pageId: string) => path.join(deps.userDataDir(), 'page-update-chat', crypto.createHash('sha1').update(pageId).digest('hex').slice(0, 20));
+/** The folder keep-my-changes works in for a page (also removed when the page is deleted). */
+export const keepChangesDirFor = (deps: Pick<ChatDeps, 'userDataDir'>, pageId: string) => path.join(deps.userDataDir(), 'page-update-chat', crypto.createHash('sha1').update(pageId).digest('hex').slice(0, 20));
+const workDir = keepChangesDirFor;
 
 async function writeSet(dest: string, files: Array<{ path: string; bytes: Uint8Array }>) {
   await fs.rm(dest, { recursive: true, force: true });

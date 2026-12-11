@@ -1,5 +1,5 @@
 // pages sharing task 6: the private-link carrier, against a fake GitHub (no network, no real gist).
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { revisionMarker, MAX_CHUNKS, publishGist, readGistPackage, deleteGist, chunkPackage, GistError, CHUNK_BYTES, type GistDeps } from '../src/main/pages/sharing/carrier-gist';
 import { GITHUB_AUTH_ERROR_CODE } from '../src/main/github-client';
 
@@ -276,5 +276,19 @@ describe('gist carrier: atomic update (review 1 #7)', () => {
     await expect(readGistPackage(f.deps, p.gistId)).rejects.toMatchObject({ code: 'LINK_BAD' });
     g.files['manifest.json'] = JSON.stringify({ v: 1, contentId: 'sha256:abc', chunks: ['../../x'] });
     await expect(readGistPackage(f.deps, p.gistId)).rejects.toMatchObject({ code: 'LINK_BAD' });
+  });
+});
+
+describe('reading a stranger\'s gist listing is size-capped', () => {
+  it('uses the capped reader when one is given, and a listing over the cap is refused as not a page', async () => {
+    const api = vi.fn();
+    const big = { client: { api } as never, fetchRaw: vi.fn(), readListing: async () => { throw new Error('response too large'); } };
+    await expect(readGistPackage(big, 'a'.repeat(32))).rejects.toMatchObject({ code: 'LINK_BAD' });
+    expect(api).not.toHaveBeenCalled();
+  });
+  it('the real reader refuses a response whose declared length is over the cap, before reading it', async () => {
+    const { makeListingReader, GIST_LISTING_MAX_BYTES } = await import('../src/main/pages/sharing/update-sources');
+    const fetchFn = (async () => new Response('{}', { status: 200, headers: { 'content-length': String(GIST_LISTING_MAX_BYTES + 1) } })) as unknown as typeof fetch;
+    await expect(makeListingReader(fetchFn)('a'.repeat(32))).rejects.toThrow(/too large/);
   });
 });

@@ -51,6 +51,14 @@ function fakeClient() {
   };
 }
 const fetchFn = (async (url: string) => {
+  // The stranger's-gist listing is read through the capped reader (fetch), so the fake serves it from the same store as the client.
+  const list = /^https:\/\/api\.github\.com\/gists\/([0-9a-f]+)$/.exec(url);
+  if (list) {
+    const g = gists.get(list[1]); if (!g) return new Response('{}', { status: 404 });
+    const files: Record<string, any> = {};
+    for (const k of Object.keys(g.files)) files[k] = { raw_url: `https://gist.githubusercontent.com/sam/${list[1]}/raw/${g.rev}/${k}` };
+    return new Response(JSON.stringify({ id: list[1], owner: { login: 'sam' }, files, history: [{ version: `r${g.rev}` }] }), { status: 200 });
+  }
   const m = /gist\.githubusercontent\.com\/sam\/(\w+)\/raw\/\d+\/([^/]+)$/.exec(url);
   if (m) { const g = gists.get(m[1]); return g ? new Response(g.files[m[2]], { status: 200 }) : new Response('', { status: 404 }); }
   if (/raw\.githubusercontent\.com\/.+\/pages\/[^/]+\/meta\.json$/.test(url) && opts.liveContentId) return new Response(JSON.stringify({ contentId: opts.liveContentId }), { status: 200 });

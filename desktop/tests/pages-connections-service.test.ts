@@ -13,6 +13,8 @@ import { SecretsStore } from '../src/main/providers/secrets-store';
 import { getSecretStorage } from '../src/main/providers/secret-storage';
 import { PageConnectionsStore, CONNECTIONS_FILE } from '../src/main/pages/connections-store';
 import { initPagesService } from '../src/main/pages/pages-service';
+import { baseDirFor } from '../src/main/pages/sharing/page-install';
+import { keepChangesDirFor } from '../src/main/pages/sharing/page-update-chat';
 import type { PageSummary } from '../src/shared/pages-types';
 
 const WEATHER = {
@@ -531,5 +533,16 @@ describe('a page that uses a folder of files', () => {
     expect(broadcasts.at(-1)!.map((p) => p.name)).toEqual(['notes']);
     // Deleting it again (a second window) changes nothing and does not throw.
     expect((await service.deletePage(id, [])).map((p) => p.name)).toEqual(['notes']);
+  });
+
+  it('deleting a page also removes its received-copy and its keep-my-changes folders, so a new page on the same id starts clean', async () => {
+    await writePage('weather', []);
+    start();
+    const id = (await service.listAndWatch())[0].id;
+    const base = baseDirFor(userData, id); const work = keepChangesDirFor({ userDataDir: () => userData }, id);
+    for (const d of [base, work]) { await fs.mkdir(d, { recursive: true }); await fs.writeFile(path.join(d, 'x'), 'x'); }
+    await service.deletePage(id, []);
+    await expect(fs.stat(base)).rejects.toThrow();
+    await expect(fs.stat(work)).rejects.toThrow();
   });
 });

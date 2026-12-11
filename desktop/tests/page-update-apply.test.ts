@@ -168,6 +168,13 @@ describe('update on a changed copy', () => {
 });
 
 describe('keep mine', () => {
+  it('only accepts a content id shaped like one: a path or a huge string is refused and nothing is written', async () => {
+    await install();
+    for (const bad of ['/etc/passwd', '~/x', 'Z'.repeat(5_000_000), 'sha256:xyz']) {
+      expect(await run('keep-mine', { contentId: bad })).toMatchObject({ ok: false, code: 'BAD_CHOICE' });
+    }
+    expect((await readRecord(dir))?.dismissed).toBeUndefined();
+  });
   it('records that version as dismissed and changes no file', async () => {
     await install();
     await fs.writeFile(path.join(dir, 'page.html'), '<h1>mine</h1>');

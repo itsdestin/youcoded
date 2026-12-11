@@ -48,7 +48,7 @@ export const pageSharingChannels: MainChannelDef[] = [
   }),
   defineChannel({
     name: IPC.PAGESHARE_SAVE_FILE, kind: 'handle', remoteOnError: FAILED,
-    handler: async (p, ctx) => { const s = getPageSharingService(); const c = callerOf(ctx); return !s ? NOT_AVAILABLE : !c ? NO_CALLER : s.saveFile(c, str(p?.prepId)); },
+    handler: async (p, ctx) => { const s = getPageSharingService(); const c = callerOf(ctx); return !s ? NOT_AVAILABLE : !c ? NO_CALLER : s.saveFile(c, str(p?.prepId), p?.includeEntries === true); },
   }),
   defineChannel({
     name: IPC.PAGESHARE_CHOOSE_FILE, kind: 'handle', remoteOnError: FAILED,

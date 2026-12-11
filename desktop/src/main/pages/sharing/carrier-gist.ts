@@ -37,6 +37,10 @@ export interface GistDeps {
   client: Pick<GithubClient, 'api'>;
   /** Plain GET of a raw file; the carrier checks the host before calling it. */
   fetchRaw: (url: string, opts?: { maxBytes?: number }) => Promise<{ status: number; text: string }>;
+  /** Reads a gist's listing (`/gists/<id>`) anonymously through a size-capped fetcher. WHY (code review, finding 9d): the client's
+   *  own reader has no size limit, and a stranger's gist listing can carry up to 300 files of inline content. Throws
+   *  'response too large' past the cap. Absent in tests that fake the client. */
+  readListing?: (gistId: string) => Promise<{ status: number; json: any }>;
 }
 
 /** Map anything the client can throw to a code, without ever echoing its message. */
@@ -52,6 +56,11 @@ function mapStatus(status: number, json: any, what: string): GistError {
 }
 
 async function call(deps: GistDeps, method: string, path: string, body?: object, opts?: { anonymous?: boolean }) {
+  const m = /^\/gists\/([0-9a-f]{20,40})$/.exec(path);
+  if (deps.readListing && method === 'GET' && opts?.anonymous && m) {
+    try { return await deps.readListing(m[1]); }
+    catch (e) { throw /too large/.test(String((e as Error)?.message)) ? new GistError('LINK_BAD', 'This link does not hold a page.') : mapThrown(e); }
+  }
   try { return await deps.client.api(method, path, body, opts); } catch (e) { throw mapThrown(e); }
 }
 

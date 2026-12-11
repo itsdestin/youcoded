@@ -71,7 +71,7 @@ export interface PageShareChannelTypes {
   'pageshare:discard': { request: { prepId: string }; response: { ok: true } };
   'pageshare:publish': { request: { prepId: string; who: PublishWho; includeEntries: boolean }; response: PublishAnswer };
   'pageshare:package-bytes': { request: { prepId: string }; response: PackageBytesAnswer };
-  'pageshare:save-file': { request: { prepId: string }; response: SaveFileAnswer };
+  'pageshare:save-file': { request: { prepId: string; includeEntries?: boolean }; response: SaveFileAnswer };
   'pageshare:choose-file': { request: void; response: ChooseFileAnswer };
   'pageshare:upload': { request: { base64: string }; response: UploadAnswer };
   'pageshare:inspect': { request: { source: InspectRequestSource }; response: InspectAnswer };
@@ -87,7 +87,7 @@ export interface PageShareBridge {
   discard(prepId: string): Promise<{ ok: true }>;
   publish(prepId: string, who: PublishWho, includeEntries: boolean): Promise<PublishAnswer>;
   packageBytes(prepId: string): Promise<PackageBytesAnswer>;
-  saveFile(prepId: string): Promise<SaveFileAnswer>;
+  saveFile(prepId: string, includeEntries?: boolean): Promise<SaveFileAnswer>;
   chooseFile(): Promise<ChooseFileAnswer>;
   upload(base64: string): Promise<UploadAnswer>;
   inspect(source: InspectRequestSource): Promise<InspectAnswer>;

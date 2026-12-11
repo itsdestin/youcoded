@@ -2624,7 +2624,7 @@ contextBridge.exposeInMainWorld('claude', {
     discard: (prepId: string) => ipcRenderer.invoke(IPC.PAGESHARE_DISCARD, { prepId }),
     publish: (prepId: string, who: 'everyone' | 'private', includeEntries: boolean) => ipcRenderer.invoke(IPC.PAGESHARE_PUBLISH, { prepId, who, includeEntries }),
     packageBytes: (prepId: string) => ipcRenderer.invoke(IPC.PAGESHARE_PACKAGE_BYTES, { prepId }),
-    saveFile: (prepId: string) => ipcRenderer.invoke(IPC.PAGESHARE_SAVE_FILE, { prepId }),
+    saveFile: (prepId: string, includeEntries?: boolean) => ipcRenderer.invoke(IPC.PAGESHARE_SAVE_FILE, { prepId, includeEntries }),
     chooseFile: () => ipcRenderer.invoke(IPC.PAGESHARE_CHOOSE_FILE),
     upload: (base64: string) => ipcRenderer.invoke(IPC.PAGESHARE_UPLOAD, { base64 }),
     inspect: (source: unknown) => ipcRenderer.invoke(IPC.PAGESHARE_INSPECT, { source }),
