@@ -653,6 +653,94 @@
    "pkg": {
     "minApp": 7
    }
+  },
+  {
+   "name": "refuses a name with a text-direction override",
+   "expect": "BAD_FORMAT",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    }
+   ],
+   "pkg": {
+    "name": "\u202ememit"
+   }
+  },
+  {
+   "name": "refuses a name made only of zero-width spaces",
+   "expect": "BAD_FORMAT",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    }
+   ],
+   "pkg": {
+    "name": "\u200b\u200b"
+   }
+  },
+  {
+   "name": "refuses a description with a hidden character",
+   "expect": "BAD_FORMAT",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    }
+   ],
+   "pkg": {
+    "description": "nice\u2066page"
+   }
+  },
+  {
+   "name": "refuses a page.json name with a text-direction override",
+   "expect": "BAD_FORMAT",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    }
+   ],
+   "page": {
+    "name": "Money\u202e",
+    "connections": []
+   }
+  },
+  {
+   "name": "refuses a connection sentence with a hidden character",
+   "expect": "BAD_FORMAT",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    }
+   ],
+   "page": {
+    "name": "P",
+    "connections": [
+     {
+      "id": "k1",
+      "kind": "key",
+      "service": "Pla\u200bid",
+      "label": "x"
+     }
+    ]
+   }
+  },
+  {
+   "name": "refuses a file name with a hidden character",
+   "expect": "BAD_PATH",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    },
+    {
+     "path": "run\u200b.mjs",
+     "text": "x"
+    }
+   ]
   }
  ]
 }

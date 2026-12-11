@@ -9,6 +9,7 @@
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { contentId, isDotPath, pathProblem } from '../../content-id';
 import { parseConnections } from '../page-connections';
+import { PAGE_SESSION_HIDDEN_CHARS } from '../../../shared/pages-types';
 
 export const LIMITS = {
   maxFiles: 200,
@@ -118,6 +119,19 @@ function decodeFile(f: PackageDoc['files'][number], state: { total: number }): B
 }
 
 /** Validate a package's gzip bytes; throws PackageError or returns the decoded files. */
+/** True when any string, or key, anywhere inside the value holds a hidden or text-direction character. Iterative, so a deep value cannot overflow the stack
+ *  (the shape was already capped by jsonShape before this runs). */
+function hasHiddenText(root: unknown): boolean {
+  const stack: unknown[] = [root];
+  while (stack.length) {
+    const v = stack.pop();
+    if (typeof v === 'string') { if (PAGE_SESSION_HIDDEN_CHARS.test(v)) return true; }
+    else if (Array.isArray(v)) stack.push(...v);
+    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (PAGE_SESSION_HIDDEN_CHARS.test(k)) return true; stack.push(x); }
+  }
+  return false;
+}
+
 export function parsePackage(gz: Uint8Array, opts: { appVersion?: string } = {}): ValidatedPackage {
   let text = '';
   try {
@@ -141,6 +155,11 @@ export function parsePackage(gz: Uint8Array, opts: { appVersion?: string } = {})
   if (opts.appVersion !== undefined && typeof pkg.minApp === 'string' && !appAtLeast(opts.appVersion, pkg.minApp)) fail('NEEDS_NEWER_APP', `needs app ${pkg.minApp}`);
   if (typeof pkg.id !== 'string' || !ID_RE.test(pkg.id)) fail('BAD_ID', 'id is not a lowercase slug ending in 6 random characters');
   if (typeof pkg.name !== 'string' || !pkg.name.trim()) fail('BAD_FORMAT', 'no name');
+  // WHY hidden characters are refused in everything a stranger's text is drawn from (review 3, finding 10): a right-to-left override reorders the
+  // words next to a name in popups and listings, and a name of zero-width spaces draws as nothing. The marketplace twin keeps the same rule and the
+  // same character set (a test compares them). The cost: a name with an emoji joined by a zero-width joiner is refused too, as in page chats.
+  if (PAGE_SESSION_HIDDEN_CHARS.test(pkg.name)) fail('BAD_FORMAT', 'name holds hidden or text-direction characters');
+  if (typeof pkg.description === 'string' && PAGE_SESSION_HIDDEN_CHARS.test(pkg.description)) fail('BAD_FORMAT', 'description holds hidden or text-direction characters');
   // WHY the caps (review 1, finding 18): name and description flow to the record, the popup and the assistant.
   if (pkg.name.length > LIMITS.maxName) fail('BAD_FORMAT', 'name is too long');
   if (pkg.description !== undefined && (typeof pkg.description !== 'string' || pkg.description.length > LIMITS.maxDescription)) fail('BAD_FORMAT', 'description is too long');
@@ -156,6 +175,7 @@ export function parsePackage(gz: Uint8Array, opts: { appVersion?: string } = {})
     if (!f || typeof f !== 'object') fail('BAD_FILE', 'bad file entry');
     const bad = pathProblem(f.path);
     if (bad) fail('BAD_PATH', `${bad}: ${JSON.stringify(f.path)}`);
+    if (PAGE_SESSION_HIDDEN_CHARS.test(f.path)) fail('BAD_PATH', `hidden characters in a file name: ${JSON.stringify(f.path)}`);
     if (isDotPath(f.path)) fail('BAD_PATH', `dot-file: ${f.path}`);
     const lower = f.path.toLowerCase();
     if (seen.has(lower)) fail('CASE_TWIN', `two paths equal ignoring case: ${f.path}`);
@@ -178,6 +198,8 @@ export function parsePackage(gz: Uint8Array, opts: { appVersion?: string } = {})
   try { pageJson = JSON.parse(pageJsonText); } catch { return fail('BAD_FORMAT', 'page.json is not JSON'); }
   if (!pageJson || typeof pageJson !== 'object' || Array.isArray(pageJson)) fail('BAD_FORMAT', 'page.json is not an object');
   if ('updatedAt' in pageJson) fail('BAD_FORMAT', 'page.json carries updatedAt (not canonical)');
+  // WHY every string in page.json, not a list of fields: the page's name and the connection sentences are all drawn from it, and a new field would otherwise be a gap.
+  if (hasHiddenText(pageJson)) fail('BAD_FORMAT', 'page.json holds hidden or text-direction characters');
 
   const programFiles = pageJson.programFiles === undefined ? [] : pageJson.programFiles;
   if (!Array.isArray(programFiles) || programFiles.some((p) => typeof p !== 'string')) fail('PROGRAM_FILES', 'programFiles must be a list of paths');

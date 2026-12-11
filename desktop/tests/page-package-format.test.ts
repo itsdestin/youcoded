@@ -1,7 +1,8 @@
 // pages sharing task 3: the package format. The shared cases are the same file the marketplace CI
 // twin's test reads, so the two validators cannot drift apart unnoticed.
 import { describe, it, expect } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
+import { PAGE_SESSION_HIDDEN_CHARS } from '../src/shared/pages-types';
 import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import {
@@ -190,5 +191,15 @@ describe('package format: JSON bombs and path clashes (review 1 #11, #14)', () =
   });
   it('buildPackage refuses its own output when a program path clashes (so nobody ships an uninstallable page)', () => {
     expect(() => buildPackage({ id: 'money-3f9a2c', name: 'M', version: 1, pageHtml: 'x', pageJson: { name: 'M', programFiles: ['a.js', 'a.js/b.js'], connections: [] }, programs: { 'a.js': '1', 'a.js/b.js': '2' } })).toThrow(PackageError);
+  });
+});
+
+describe('review 3 #10: the marketplace twin refuses the same hidden characters', () => {
+  it('uses the same character set as the app (compared as text, skipped where the marketplace checkout is absent)', () => {
+    const twin = fileURLToPath(new URL('../../../wecoded-marketplace/scripts/pages/validate-package.mjs', import.meta.url));
+    if (!existsSync(twin)) return;
+    const m = readFileSync(twin, 'utf8').match(/export const HIDDEN_CHARS = (\/.*\/u);/);
+    expect(m, 'the twin names its character set').toBeTruthy();
+    expect(m![1]).toBe(PAGE_SESSION_HIDDEN_CHARS.toString());
   });
 });
