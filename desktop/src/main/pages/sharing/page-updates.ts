@@ -16,7 +16,7 @@ import { contentId } from '../../content-id';
 import { canonicalPageJson, parsePackage } from './package-format';
 import { readRecord, writeRecord, type ShareRecord } from './share-record';
 
-export type UpdateState = 'none' | 'available' | 'gone';
+type UpdateState = 'none' | 'available' | 'gone';
 export interface UpdateEntry { pageId: string; contentId: string | null; state: UpdateState; changed: boolean }
 export interface UpdateSubject { pageId: string; pageDir: string; record: ShareRecord }
 

@@ -12,7 +12,7 @@
 
 export type PageShareFailure = { ok: false; code: string; message: string; problems?: string[] };
 
-export interface PrepareAnswerOk {
+interface PrepareAnswerOk {
   ok: true; prepId: string;
   /** Plain list for the Share popup ("Left out your entries"). */
   changes: string[];
@@ -39,7 +39,7 @@ export type ChooseFileAnswer = { ok: true; fileToken: string; fileName: string }
 export type UploadAnswer = { ok: true; fileToken: string } | PageShareFailure;
 
 export type InspectRequestSource = { link: string } | { fileToken: string } | { listingId: string };
-export interface InspectAnswerOk {
+interface InspectAnswerOk {
   ok: true; inspectId: string;
   name: string; description: string; version: number;
   notReviewed: true; author: string | null;

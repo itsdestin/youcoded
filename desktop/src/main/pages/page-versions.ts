@@ -29,7 +29,7 @@ export const MAX_VERSIONS = 40;
 export const MAX_PINNED = 5;
 /** All pinned restore points on this computer together; reaching it is said plainly, never solved by silently
  *  dropping a restore point someone may still need. */
-export const DEFAULT_BYTE_CAP = 200 * 1024 * 1024;
+const DEFAULT_BYTE_CAP = 200 * 1024 * 1024;
 /** A label is the request's first line, cut here. */
 const LABEL_MAX = 120;
 

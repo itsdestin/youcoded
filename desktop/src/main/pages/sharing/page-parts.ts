@@ -16,7 +16,7 @@ import { prepareCopy, removeStaging, PrepareError } from './prepare-copy';
 import { slugify } from './page-install';
 import type { CapabilityStore, StagedInspection } from './page-inspect';
 
-export type PartErrorCode = 'NO_PAGE' | 'NOT_PLAIN' | 'PROGRAM_FILES' | 'BAD_PAGE';
+type PartErrorCode = 'NO_PAGE' | 'NOT_PLAIN' | 'PROGRAM_FILES' | 'BAD_PAGE';
 export type PartFailure = { ok: false; code: PartErrorCode; message: string };
 export interface PluginPageBuild { ok: true; bytes: Buffer; contentId: string; packageId: string; name: string }
 

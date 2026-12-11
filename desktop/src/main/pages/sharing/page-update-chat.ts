@@ -22,7 +22,7 @@ import type { PageVersions } from '../page-versions';
 
 export type ChatDeps = Omit<ApplyDeps, 'versions'> & { versions: Pick<PageVersions, 'checkpoint' | 'acceptPinned' | 'restorePinned'> };
 
-export interface Folders { base?: string; mine: string; new: string }
+interface Folders { base?: string; mine: string; new: string }
 export type StartResult =
   | { ok: true; message: string; folders: Folders; restoreAt: number }
   | { ok: false; code: ApplyErrorCode | 'NOT_CHANGED'; message: string };

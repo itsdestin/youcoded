@@ -17,7 +17,7 @@ import { contentId, isDotPath, pathProblem } from '../../content-id';
 import { canonicalPageJson } from './package-format';
 import { readRecord, writeRecord, type ShareRecord } from './share-record';
 
-export type SwapStep = 'pending' | 'staged' | `moved:${string}` | 'dropped' | 'record';
+type SwapStep = 'pending' | 'staged' | `moved:${string}` | 'dropped' | 'record';
 export interface SwapInput {
   pageDir: string;
   /** The new package's files (page.json already canonical). */
