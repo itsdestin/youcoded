@@ -42,6 +42,7 @@ try {
   log(`started (lasting disk: ${disk.persistent === true})`);
   await vm.mount(home, await remoteFs(door('fs')));
   log('home folder shared');
+  await syncClock('start');
   const sh = async (script, ms) => {
     const r = await vm.exec('sh', ['-c', script], { env: { HOME: BOX_HOME, PATH }, signal: AbortSignal.timeout(ms) });
     return { code: r.exitCode, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
@@ -61,6 +62,21 @@ try {
 } catch (e) {
   tell({ failed: String(e && e.message || e) });
   throw e;
+}
+
+/**
+ * Set the box's clock from the phone's when they disagree. WHY (Destin, 2026-12-10: "the date on all of my messages
+ * seems to be stuck at december 3"): Claude Code stamps every message with the box's own clock, and nothing else
+ * tells the box what time it is. The difference is logged, so the cause shows the next time it happens.
+ */
+async function syncClock(why) {
+  try {
+    const r = await vm.exec('date', ['+%s'], { signal: AbortSignal.timeout(10000) });
+    const off = Math.round(Date.now() / 1000) - Number((r.stdout || '').trim());
+    if (!Number.isFinite(off) || Math.abs(off) < 5) return;
+    const set = await vm.exec('sudo', ['date', '-u', '-s', '@' + Math.round(Date.now() / 1000)], { signal: AbortSignal.timeout(10000) });
+    log(`clock was off by ${off} s (${why}); set: ${set.exitCode === 0 ? 'ok' : (set.stderr || '').trim()}`);
+  } catch (e) { log(`clock check failed (${why}): ${String(e && e.message || e)}`); }
 }
 
 ctl.onmessage = (e) => {
@@ -185,6 +201,7 @@ function terminal(id) {
   };
   const start = async (m) => {
     try {
+      await syncClock('session start');
       pty = await vm.spawn(m.file, m.args || [], { cols: m.cols, rows: m.rows, cwd: m.cwd, env: m.env, term: 'xterm-256color' });
     } catch (e) { say({ t: 'error', message: `Could not start ${m.file}: ${String(e && e.message || e)}` }); ws.close(); return; }
     say({ t: 'spawned', pid: pty.pid });

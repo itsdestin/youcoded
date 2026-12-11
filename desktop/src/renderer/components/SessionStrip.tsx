@@ -2395,6 +2395,8 @@ export default function SessionStrip({
         <div
           ref={dropdownRef}
           {...menuSwipe}
+          // The phone layout's full-screen menu: globals.css keeps sideways touches inside it for the closing swipe.
+          data-phone-menu={phone ? '' : undefined}
           // P-8 (2026-08-28): w-72 was too narrow for a name and its project side by
           // side; 24rem fits both, 88vw keeps it inside a phone. session-menu: class
           // hook only, for the 'float' chrome style's matching surface (float-chrome.css).

@@ -47,6 +47,25 @@ export function usePhoneMenuEntry(open: boolean): [PhoneMenuEntry, () => void] {
   return [entry, settle];
 }
 
+/**
+ * How fast (px per ms) the finger was moving when it let go, measured over the last ~100 ms of the swipe.
+ * WHY not just the last two moves (Destin, 2026-12-10, iPhone: "half the time it bounces back open ... doesnt close
+ * all the way when i expect it to"): an iPhone often reports one last move with the finger already still, right
+ * before the release, so "the last step" read as no speed at all and a quick flick was thrown away. `trail` is the
+ * recent positions, newest last.
+ */
+export function releaseSpeed(trail: Array<{ x: number; t: number }>, now: number): number {
+  const recent = trail.filter((p) => now - p.t <= 100);
+  if (recent.length < 2) return 0;
+  const a = recent[0], b = recent[recent.length - 1];
+  return (b.x - a.x) / Math.max(1, b.t - a.t);
+}
+/** Note one position on a swipe's trail, keeping only what releaseSpeed reads. */
+function trailPush(trail: Array<{ x: number; t: number }>, x: number, t: number): void {
+  trail.push({ x, t });
+  while (trail.length > 2 && t - trail[0].t > 150) trail.shift();
+}
+
 /** How far (px) a finger must move before a swipe in the chat counts as one. */
 const OPEN_SLOP = 12;
 
@@ -63,7 +82,7 @@ export function usePhoneMenuOpenSwipe(enabled: boolean, menuOpen: boolean, open:
   live.current = { menuOpen, open, close, settle };
   useEffect(() => {
     if (!enabled) return;
-    let g: { id: number; x0: number; y0: number; on: boolean; dx: number; vx: number; t: number; raf: number } | null = null;
+    let g: { id: number; x0: number; y0: number; on: boolean; dx: number; vx: number; t: number; raf: number; trail: Array<{ x: number; t: number }> } | null = null;
     const sideways = (el: Element | null, stop: Element): boolean => {
       for (let n = el; n && n !== stop; n = n.parentElement) {
         if (n.scrollWidth > n.clientWidth + 1) {
@@ -79,7 +98,7 @@ export function usePhoneMenuOpenSwipe(enabled: boolean, menuOpen: boolean, open:
       const t = e.target as Element | null;
       const list = t?.closest?.('.chat-scroll');
       if (!list || t!.closest('input, textarea, [contenteditable="true"], .scroll-mask-x') || sideways(t, list)) return;
-      g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, dx: 0, vx: 0, t: e.timeStamp, raf: 0 };
+      g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, dx: 0, vx: 0, t: e.timeStamp, raf: 0, trail: [] };
     };
     const move = (e: PointerEvent) => {
       const s = g;
@@ -100,7 +119,7 @@ export function usePhoneMenuOpenSwipe(enabled: boolean, menuOpen: boolean, open:
       const next = Math.max(0, Math.min(w, e.clientX - s.x0));
       const dt = Math.max(1, e.timeStamp - s.t);
       s.vx = (next - s.dx) / dt;
-      s.dx = next; s.t = e.timeStamp;
+      s.dx = next; s.t = e.timeStamp; trailPush(s.trail, next, e.timeStamp);
       // One write per frame (performance rule 6). The menu mounts on the open above; until then there is nothing to move.
       if (!s.raf) s.raf = requestAnimationFrame(() => {
         s.raf = 0;
@@ -121,7 +140,7 @@ export function usePhoneMenuOpenSwipe(enabled: boolean, menuOpen: boolean, open:
       if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; }
       const m = menu.current;
       const w = window.innerWidth || 1;
-      const past = e.type === 'pointerup' && (s.dx > w / 3 || s.vx > 0.5);
+      const past = e.type === 'pointerup' && (s.dx > w / 3 || releaseSpeed(s.trail, e.timeStamp) > 0.5);
       if (!m) { if (!past) live.current.close(); return; }
       m.style.transform = `translateX(${s.dx - w}px)`;
       // The rest of the slide takes only its share of the full time, so it finishes at the finger's pace.
@@ -176,7 +195,7 @@ export function usePhoneMenuOpenSwipe(enabled: boolean, menuOpen: boolean, open:
  *  stays that scroller's; a mostly vertical move stays the list's scroll. The click that ends a swipe is swallowed so
  *  the card under the finger does not open. */
 export function usePhoneMenuSwipe(enabled: boolean, onClose: () => void) {
-  const g = useRef<{ id: number; x0: number; y0: number; on: boolean; dx: number; vx: number; t: number; el: HTMLElement; raf: number } | null>(null);
+  const g = useRef<{ id: number; x0: number; y0: number; on: boolean; dx: number; vx: number; t: number; el: HTMLElement; raf: number; trail: Array<{ x: number; t: number }> } | null>(null);
   const swallow = useRef(false);
   const close = useRef(onClose);
   close.current = onClose;
@@ -184,7 +203,7 @@ export function usePhoneMenuSwipe(enabled: boolean, onClose: () => void) {
     if (!enabled || e.pointerType === 'mouse' || !e.isPrimary) return;
     // The app's sideways scrollers all carry scroll-mask-x (the one scroll fade), so that class finds them.
     if ((e.target as Element).closest?.('.scroll-mask-x')) return;
-    g.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, dx: 0, vx: 0, t: e.timeStamp, el: e.currentTarget, raf: 0 };
+    g.current = { id: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, dx: 0, vx: 0, t: e.timeStamp, el: e.currentTarget, raf: 0, trail: [] };
   }, [enabled]);
   const onPointerMove = useCallback((e: React.PointerEvent<HTMLElement>) => {
     const s = g.current;
@@ -205,7 +224,7 @@ export function usePhoneMenuSwipe(enabled: boolean, onClose: () => void) {
     const next = Math.min(0, e.clientX - s.x0);
     const dt = Math.max(1, e.timeStamp - s.t);
     s.vx = (next - s.dx) / dt;
-    s.dx = next; s.t = e.timeStamp;
+    s.dx = next; s.t = e.timeStamp; trailPush(s.trail, next, e.timeStamp);
     // One write per frame (performance rule 6): a phone reports moves faster than it draws.
     if (!s.raf) s.raf = requestAnimationFrame(() => { s.raf = 0; s.el.style.transform = `translateX(${s.dx}px)`; });
   }, []);
@@ -220,7 +239,11 @@ export function usePhoneMenuSwipe(enabled: boolean, onClose: () => void) {
     if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; }
     el.style.transform = `translateX(${s.dx}px)`;
     const w = el.offsetWidth || 1;
-    const past = e.type === 'pointerup' && (s.dx < -w / 3 || s.vx < -0.5);
+    // WHY a cancelled swipe can still close (same report): an iPhone's web engine may take the touch away mid-swipe
+    // (it reads the menu's own up-and-down list as free to pan). The finger had still plainly dragged the menu most
+    // of the way or was flicking it shut, so where it was and how fast it moved decide, not how the touch ended.
+    const speed = releaseSpeed(s.trail, e.timeStamp);
+    const past = s.dx < -w / 3 || speed < -0.5;
     if (past) {
       el.style.setProperty('--menu-drag-x', `${s.dx}px`);
       // WHY scaled: the rest of the slide takes only its share of the full time, so a long swipe finishes at the

@@ -1985,6 +1985,11 @@ pre.yc-code code {
    long-settle one phone systems use for page pushes. `backwards` on the way in leaves no transform behind once it
    ends (the panel's glass needs none), `forwards` on the way out holds it off-screen until it unmounts. */
 /* The speed and curve are the motion tokens --phone-page-ms / --phone-page-ease (:root, beside --dur-switch). */
+/* WHY every part of the phone menu is pan-y, not just the panel (Destin, 2026-12-10, iPhone: the swipe that closes the
+   menu "bounces back open" half the time): the iPhone's web engine does not pass the panel's pan-y down into the
+   menu's own scrolling list, so a sideways finger there was the browser's to take, and the swipe was cut off.
+   Sideways scrollers (.scroll-mask-x) keep their own sideways pan. */
+.session-menu[data-phone-menu] *:not(.scroll-mask-x):not(.scroll-mask-x *) { touch-action: pan-y; }
 @keyframes phone-menu-in { from { transform: translateX(-100%); } to { transform: none; } }
 /* --menu-drag-x: where a swipe let go (usePhoneMenuSwipe), so the slide out continues from the finger. */
 @keyframes phone-menu-out { from { transform: translateX(var(--menu-drag-x, 0px)); } to { transform: translateX(-100%); } }
