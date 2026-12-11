@@ -396,6 +396,19 @@ const IPC = {
   PAGES_VIDEO_STOP: 'pages:video-stop',
   PAGES_VIDEO_PING: 'pages:video-ping',
   PAGES_DELETE: 'pages:delete',
+  PAGESHARE_PREPARE: 'pageshare:prepare',
+  PAGESHARE_DISCARD: 'pageshare:discard',
+  PAGESHARE_PUBLISH: 'pageshare:publish',
+  PAGESHARE_PACKAGE_BYTES: 'pageshare:package-bytes',
+  PAGESHARE_SAVE_FILE: 'pageshare:save-file',
+  PAGESHARE_CHOOSE_FILE: 'pageshare:choose-file',
+  PAGESHARE_UPLOAD: 'pageshare:upload',
+  PAGESHARE_INSPECT: 'pageshare:inspect',
+  PAGESHARE_ADD: 'pageshare:add',
+  PAGESHARE_UPDATES: 'pageshare:updates',
+  PAGESHARE_UPDATE_APPLY: 'pageshare:update-apply',
+  PAGESHARE_KEEP_CHANGES: 'pageshare:keep-changes',
+  PAGESHARE_UPDATE_CHANGED: 'pageshare:update-changed',
   AUTOMATIONS_LIST: 'automations:list',
   AUTOMATIONS_RUNS: 'automations:runs',
   AUTOMATIONS_SAVE: 'automations:save',
@@ -2603,6 +2616,27 @@ contextBridge.exposeInMainWorld('claude', {
     socketClose: (req: unknown) => ipcRenderer.invoke(IPC.PAGES_SOCKET_CLOSE, req), socketPing: (req: unknown) => ipcRenderer.invoke(IPC.PAGES_SOCKET_PING, req),
     videoStart: (req: unknown) => ipcRenderer.invoke(IPC.PAGES_VIDEO_START, req), videoStop: (req: unknown) => ipcRenderer.invoke(IPC.PAGES_VIDEO_STOP, req), videoPing: (req: unknown) => ipcRenderer.invoke(IPC.PAGES_VIDEO_PING, req),
     onSocketEvent: (cb: (e: unknown) => void) => { const h = (_e: unknown, ev: unknown) => cb(ev); ipcRenderer.on(IPC.PAGES_SOCKET_EVENT, h); return () => ipcRenderer.removeListener(IPC.PAGES_SOCKET_EVENT, h); },
+  },
+  // Pages sharing (task 16): share, add, update. Shape: shared/page-share-types.ts PageShareBridge. Every call sends ONE
+  // object; main takes the caller from the window itself, never from the request.
+  pageShare: {
+    prepare: (pageId: string) => ipcRenderer.invoke(IPC.PAGESHARE_PREPARE, { pageId }),
+    discard: (prepId: string) => ipcRenderer.invoke(IPC.PAGESHARE_DISCARD, { prepId }),
+    publish: (prepId: string, who: 'everyone' | 'private', includeEntries: boolean) => ipcRenderer.invoke(IPC.PAGESHARE_PUBLISH, { prepId, who, includeEntries }),
+    packageBytes: (prepId: string) => ipcRenderer.invoke(IPC.PAGESHARE_PACKAGE_BYTES, { prepId }),
+    saveFile: (prepId: string) => ipcRenderer.invoke(IPC.PAGESHARE_SAVE_FILE, { prepId }),
+    chooseFile: () => ipcRenderer.invoke(IPC.PAGESHARE_CHOOSE_FILE),
+    upload: (base64: string) => ipcRenderer.invoke(IPC.PAGESHARE_UPLOAD, { base64 }),
+    inspect: (source: unknown) => ipcRenderer.invoke(IPC.PAGESHARE_INSPECT, { source }),
+    add: (inspectId: string, mode: string, opts?: { projectName?: string; tickedAutomations?: number[] }) => ipcRenderer.invoke(IPC.PAGESHARE_ADD, { inspectId, mode, ...opts }),
+    updates: () => ipcRenderer.invoke(IPC.PAGESHARE_UPDATES),
+    updateApply: (pageId: string, choice: string, contentId?: string) => ipcRenderer.invoke(IPC.PAGESHARE_UPDATE_APPLY, { pageId, choice, contentId }),
+    keepChanges: (pageId: string, action: string) => ipcRenderer.invoke(IPC.PAGESHARE_KEEP_CHANGES, { pageId, action }),
+    onUpdateChanged: (cb: (list: any[]) => void) => {
+      const handler = (_e: any, list: any[]) => cb(list);
+      ipcRenderer.on(IPC.PAGESHARE_UPDATE_CHANGED, handler);
+      return () => ipcRenderer.removeListener(IPC.PAGESHARE_UPDATE_CHANGED, handler);
+    },
   },
   // Document comments (T3, design docs/active/specs/2026-09-26-doc-comments-
   // build-design.md §1.6). Channel strings are inlined (preload cannot import

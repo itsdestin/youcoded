@@ -131,6 +131,8 @@ import { SessionScreens } from './session-screens';
 import { startSessionSummaryPush, SESSION_SUMMARY_CHANNEL } from './session-summary-push';
 import { listProjects } from './artifacts/central-index';
 import { initPagesService, getPagesService } from './pages/pages-service';
+import { initPageSharingService } from './pages/sharing/sharing-service';
+import { listInstalledPluginDirs } from './claude-code-registry';
 import { pageFileDialogs } from './pages/page-file-dialogs';
 import { preparePageChat, pageChatStarted, notePageRequest } from './pages/page-assistant-session';
 import { PageConnectionsStore } from './pages/connections-store';
@@ -2456,6 +2458,29 @@ export function registerIpcHandlers(
       remoteServer?.broadcast({ type: IPC.PAGES_CHANGED, payload: pages });
     },
   });
+  // ── Pages sharing (task 16): share, add and update pages. The pageshare:* channels are table entries
+  // (main/ipc/page-sharing.ts); this only builds the service they call, with the real GitHub, folders and windows,
+  // and wires its one push (a newer version of a page you added exists) to every window and every phone.
+  initPageSharingService({
+    pages: { pageDir: (id) => pagesService.store.pageDir(id), listIds: async () => (await pagesService.store.list()).map((p) => p.id), versions: pagesService.versions },
+    userDataDir: () => app.getPath('userData'),
+    personalPagesDir: () => { const r = getManagedRoots()?.personalRoot; return r ? path.join(r, 'Pages') : null; },
+    // WHY a lookup by name: a request names a project, never a path, so a crafted call cannot aim a write.
+    projectPagesDir: async (name) => { const p = (await listProjects(CLAUDE_DIR)).find((x) => path.basename(x.path) === name); return p ? path.join(p.path, 'Pages') : null; },
+    github: () => getGithubClient(),
+    fetchFn: (...a) => fetch(...a),
+    appVersion: app.getVersion(),
+    sharer: () => ({ homeDir: os.homedir(), osUser: os.userInfo().username }),
+    // The same Open and Save windows a page's own files use (page-file-dialogs.ts).
+    dialogs: { showOpen: (sender, o) => pageFileDialogs.showOpen!(sender, o), showSave: (sender, o) => pageFileDialogs.showSave!(sender, o) },
+    saveAutomationDraft: async (draft) => { await automationsService.save(draft); },
+    automationModel: () => ({ name: 'Claude Sonnet', runsOn: { runtime: 'claude', modelId: 'sonnet' }, subscription: true }),
+    pluginDirOf: (pluginId) => listInstalledPluginDirs().find((d) => path.basename(d) === pluginId) ?? null,
+    broadcastUpdates: (list) => {
+      webContents.getAllWebContents().forEach((wc) => wc.send(IPC.PAGESHARE_UPDATE_CHANGED, list));
+      remoteServer?.broadcast({ type: IPC.PAGESHARE_UPDATE_CHANGED, payload: list });
+    },
+  }).start().catch(() => {}); // benign: leftover staging stays until the next start; sharing itself still works
   // ── Document comments (T3, design docs/active/specs/2026-09-26-doc-comments-build-design.md §1.5/§1.6) ──
   // WHY (2026-10-01 one-core R3-8): the docComments:* request channels are table entries (main/ipc/doc-comments.ts); only
   // the watcher's change push (to every window and every phone) is wired here.

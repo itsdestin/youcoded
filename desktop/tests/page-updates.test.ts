@@ -58,6 +58,17 @@ describe('update check: which pages are asked', () => {
   });
 });
 
+describe('update check: sources that cannot answer', () => {
+  it('catalog pages are skipped, not reported as gone, while there is no catalog to ask', async () => {
+    const h = harness([subject('p1', { kind: 'catalog', id: 'm' })], { catalogContentId: undefined });
+    expect(await h.checker.run()).toEqual([]);
+  });
+  it('a gist look that fails (offline, mid-update) is skipped and the rest of the run goes on', async () => {
+    const h = harness([subject('a', { kind: 'gist', id: G, owner: 's' }), subject('c', { kind: 'catalog', id: 'm' })], { checkGist: async () => { throw new Error('offline'); } });
+    expect((await h.checker.run()).map((e) => e.pageId)).toEqual(['c']);
+  });
+});
+
 describe('update check: answers', () => {
   it('says "none" when the source still has what the page was added with', async () => {
     const h = harness([subject('p1', { kind: 'catalog', id: 'm' })], { catalogContentId: async () => OLD.contentId });

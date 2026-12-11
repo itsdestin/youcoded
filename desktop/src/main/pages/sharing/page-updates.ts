@@ -30,8 +30,9 @@ export type GistCheck =
 export interface UpdateDeps {
   /** Every page that has a record. */
   subjects: () => Promise<UpdateSubject[]>;
-  /** The listing's current content id, or null when it is no longer listed. */
-  catalogContentId: (listingId: string) => Promise<string | null>;
+  /** The listing's current content id, or null when it is no longer listed. Absent while the marketplace has no pages
+   *  catalog to ask: catalog pages are then simply not checked (never reported as gone). */
+  catalogContentId?: (listingId: string) => Promise<string | null>;
   checkGist: (gistId: string, etag?: string) => Promise<GistCheck>;
   /** The content id of the page folder inside the installed plugin, or null when it is gone. */
   pluginContentId: (pluginId: string, part: string) => Promise<string | null>;
@@ -93,11 +94,13 @@ export class UpdateChecker {
       if (!src || src.kind === 'file' || src.kind === 'plugin') continue;
       let e: UpdateEntry;
       if (src.kind === 'catalog') {
+        if (!this.deps.catalogContentId) continue;
         const id = await this.deps.catalogContentId(src.id);
         e = id === null ? { pageId: s.pageId, contentId: null, state: 'gone', changed: false } : this.entry(s, id);
       } else {
         if (gists++ > 0) await this.deps.sleep(this.deps.staggerMs);
-        const r = await this.deps.checkGist(src.id, this.etags.get(src.id));
+        let r: GistCheck;
+        try { r = await this.deps.checkGist(src.id, this.etags.get(src.id)); } catch { continue; } // benign: a failed look (offline, or the sharer updating mid-read) is just "no news"; tomorrow's run asks again
         if (r.status === 'rate') {
           // WHY stop everything: the limit is for the whole network; asking more only prolongs it.
           this.rateUntil = this.deps.now() + DAY;

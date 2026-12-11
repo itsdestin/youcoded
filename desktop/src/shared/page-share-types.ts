@@ -1,0 +1,100 @@
+// page-share-types.ts — the request/answer rows of the pageshare:* channels, and the bridge a window (or a phone)
+// calls them through (pages sharing task 16, design sections 3 and 5).
+//
+// WHY a file of its own: backend-contract.ts is near its size limit, and these rows belong together. `ChannelTypes`
+// extends PageShareChannelTypes so a row is still found by name. Every answer is plain data; a failure is
+// `{ ok: false, code, message }` where `message` is a sentence written in main, never a transport error.
+//
+// WHY no request carries a file path: a crafted call from a paired phone could otherwise make the computer read and
+// describe any file. A file on the computer arrives as an opaque `fileToken` that main's own Open window minted; a
+// phone sends the bytes (base64) through `pageshare:upload`, which mints one too. Tokens belong to the window or
+// phone that got them: the owner is read from the door, never from the request.
+
+export type PageShareFailure = { ok: false; code: string; message: string; problems?: string[] };
+
+export interface PrepareAnswerOk {
+  ok: true; prepId: string;
+  /** Plain list for the Share popup ("Left out your entries"). */
+  changes: string[];
+  /** Folder contents that do not travel. */
+  notIncluded: string[];
+  /** What "Your entries" would carry. */
+  entries: Array<{ key: string; count: number }>;
+  size: number; tooBig: boolean;
+  largeFiles: Array<{ path: string; size: number }>;
+  /** How many keys or tokens were found (they block sharing) and how many things look personal (the person is asked). */
+  scan: { blocked: number; asked: number };
+}
+export type PrepareAnswer = PrepareAnswerOk | PageShareFailure;
+
+export type PublishWho = 'everyone' | 'private';
+export type PublishAnswer =
+  | { ok: true; mode: 'private'; url: string; version: number; contentId: string; unchanged: boolean }
+  | { ok: true; mode: 'public'; status: 'live' | 'submitted'; prUrl: string; listingUrl?: string; version: number; contentId: string; unchanged: boolean }
+  | PageShareFailure;
+
+export type PackageBytesAnswer = { ok: true; base64: string; fileName: string; version: number } | PageShareFailure;
+export type SaveFileAnswer = { ok: true; fileName: string; version: number } | { ok: false; code: 'CANCELLED' | 'USE_PACKAGE_BYTES' | string; message: string };
+export type ChooseFileAnswer = { ok: true; fileToken: string; fileName: string } | { ok: false; code: 'CANCELLED' | 'USE_UPLOAD' | string; message: string };
+export type UploadAnswer = { ok: true; fileToken: string } | PageShareFailure;
+
+export type InspectRequestSource = { link: string } | { fileToken: string } | { listingId: string };
+export interface InspectAnswerOk {
+  ok: true; inspectId: string;
+  name: string; description: string; version: number;
+  notReviewed: true; author: string | null;
+  connects: unknown[]; programs: Array<{ id: string; file: string }>; automations: Array<{ name: string }>;
+  minApp: string; packageId: string; contentId: string; hasStarterData: boolean;
+  existing?: { pageId: string; relation: 'same-content' | 'older' | 'newer' | 'different' };
+}
+export type InspectAnswer = InspectAnswerOk | PageShareFailure;
+
+export type AddMode = 'add' | 'second-copy' | 'own';
+export type AddAnswer =
+  | { ok: true; pageId: string; slug: string; packageId: string; notesWithheld: boolean; automations: { created: string[]; problems: string[] } }
+  | PageShareFailure;
+
+export type UpdateChoiceRequest = 'update' | 'replace' | 'keep-mine' | 'keep-changes' | 'later';
+export type UpdateApplyAnswer =
+  | { ok: true; contentId?: string; displayVersion?: number; /** keep-changes: what the page's chat opens with */ chatMessage?: string }
+  | PageShareFailure;
+export interface UpdateChangedEntry { pageId: string; contentId: string; changed: boolean }
+
+export type KeepChangesAction = 'pending' | 'check' | 'keep' | 'put-back';
+export type KeepChangesAnswer =
+  | { ok: true; pending?: boolean; restoreAt?: number; checks?: { ok: boolean; problems: string[]; notCarriedOver: string[] } }
+  | PageShareFailure;
+
+/** Every pageshare:* row. The push `pageshare:update-changed` is not a row (it has no request). */
+export interface PageShareChannelTypes {
+  'pageshare:prepare': { request: { pageId: string }; response: PrepareAnswer };
+  'pageshare:discard': { request: { prepId: string }; response: { ok: true } };
+  'pageshare:publish': { request: { prepId: string; who: PublishWho; includeEntries: boolean }; response: PublishAnswer };
+  'pageshare:package-bytes': { request: { prepId: string }; response: PackageBytesAnswer };
+  'pageshare:save-file': { request: { prepId: string }; response: SaveFileAnswer };
+  'pageshare:choose-file': { request: void; response: ChooseFileAnswer };
+  'pageshare:upload': { request: { base64: string }; response: UploadAnswer };
+  'pageshare:inspect': { request: { source: InspectRequestSource }; response: InspectAnswer };
+  'pageshare:add': { request: { inspectId: string; mode: AddMode; projectName?: string; tickedAutomations?: number[] }; response: AddAnswer };
+  'pageshare:updates': { request: void; response: UpdateChangedEntry[] };
+  'pageshare:update-apply': { request: { pageId: string; choice: UpdateChoiceRequest; contentId?: string }; response: UpdateApplyAnswer };
+  'pageshare:keep-changes': { request: { pageId: string; action: KeepChangesAction }; response: KeepChangesAnswer };
+}
+
+/** What `window.claude.pageShare` offers, in a window and on a phone alike. */
+export interface PageShareBridge {
+  prepare(pageId: string): Promise<PrepareAnswer>;
+  discard(prepId: string): Promise<{ ok: true }>;
+  publish(prepId: string, who: PublishWho, includeEntries: boolean): Promise<PublishAnswer>;
+  packageBytes(prepId: string): Promise<PackageBytesAnswer>;
+  saveFile(prepId: string): Promise<SaveFileAnswer>;
+  chooseFile(): Promise<ChooseFileAnswer>;
+  upload(base64: string): Promise<UploadAnswer>;
+  inspect(source: InspectRequestSource): Promise<InspectAnswer>;
+  add(inspectId: string, mode: AddMode, opts?: { projectName?: string; tickedAutomations?: number[] }): Promise<AddAnswer>;
+  updates(): Promise<UpdateChangedEntry[]>;
+  updateApply(pageId: string, choice: UpdateChoiceRequest, contentId?: string): Promise<UpdateApplyAnswer>;
+  keepChanges(pageId: string, action: KeepChangesAction): Promise<KeepChangesAnswer>;
+  /** The list of pages with a newer version available changed. */
+  onUpdateChanged(cb: (list: UpdateChangedEntry[]) => void): () => void;
+}

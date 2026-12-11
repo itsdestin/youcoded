@@ -31,6 +31,7 @@ import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventS
 import { rememberLastComputer, forgetLastComputer } from './last-computer';
 import type { FirstRunState } from '../shared/first-run-types';
 import { createRemotePagesBridge } from './remote-pages-bridge';
+import { createRemotePageShareBridge } from './remote-page-share-bridge';
 import { withStartSize } from './components/terminal-hidden-size';
 import { computerAnswers, PHONE_COMPUTER_TOO_OLD, PHONE_COMPUTER_UNREACHABLE } from './computer-answers';
 // boundary). These interfaces mirror marketplace-auth-store.ts and
@@ -1039,6 +1040,7 @@ function fire(type: string, payload: any): boolean {
 
 // `function` declarations below hoist, so this can sit above them.
 const remotePages = createRemotePagesBridge(invoke, addListener, removeListener);
+const remotePageShare = createRemotePageShareBridge(invoke, addListener, removeListener);
 
 function addListener(channel: string, cb: Callback): Callback {
   let set = listeners.get(channel);
@@ -1343,6 +1345,10 @@ function routePush(type: string, payload: any): void {
     case 'pages:changed':
       // YouCoded Pages: the host's fresh page list after any change in a home.
       dispatchEvent('pages:changed', payload);
+      break;
+    case 'pageshare:update-changed':
+      // The list of pages with a newer version available changed (pages sharing task 16).
+      dispatchEvent('pageshare:update-changed', payload);
       break;
     case 'artifacts:changed':
       // Artifact viewer update event — dispatched when artifacts are added,
@@ -2991,6 +2997,7 @@ export function installShim(): void {
       },
     },
     pages: remotePages.bridge,
+    pageShare: remotePageShare,
     // Automations (pages-finish step 4) — the same shape as preload.ts's `automations`.
     automations: {
       // WHY the array check: a host that refuses these (a paired phone, for now) answers with a small

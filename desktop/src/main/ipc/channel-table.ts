@@ -54,6 +54,7 @@ import { projectChannels } from './project';
 import { chatsearchChannels } from './chatsearch';
 import { gitChannels } from './git';
 import { pagesChannels } from './pages';
+import { pageSharingChannels } from './page-sharing';
 import { automationsChannels } from './automations';
 import { filesChannels } from './files';
 import { docCommentsChannels } from './doc-comments';
@@ -112,6 +113,7 @@ export const CHANNEL_TABLE: MainChannelDef[] = [
   ...chatsearchChannels,
   ...gitChannels,
   ...pagesChannels,
+  ...pageSharingChannels,
   ...automationsChannels,
   ...filesChannels,
   ...docCommentsChannels,

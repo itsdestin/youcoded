@@ -5,7 +5,7 @@
  "_added_settings_repair_notice": "2026-11-13: settings:repair-notice (the damaged-settings notice reaches phones and the Android app) — Destin, overnight deck C-1: yes.",
  "_added_browser_answer": "2026-10-26: browser:answer (answer the assistant Browser's card from a phone) — Destin, notify-user questions Q-1: \"can we just build in remote browser approvals like every other approval card?\" (card #205). Rebuilt on current code 2026-11-12.",
  "_added_automations": "2026-12-02, pages-finish step 4: all eight automations:* channels and pages:delete (Destin, step 4 after-build deck, Q-phones: \"Everything\"; \"the objective needs to be for the phone/computer to be at full parity\").",
- "total": 303,
+ "total": 315,
  "open": [
   "account:signed-in",
   "account:user",
@@ -174,6 +174,18 @@
   "pages:video-ping",
   "pages:video-start",
   "pages:video-stop",
+  "pageshare:add",
+  "pageshare:choose-file",
+  "pageshare:discard",
+  "pageshare:inspect",
+  "pageshare:keep-changes",
+  "pageshare:package-bytes",
+  "pageshare:prepare",
+  "pageshare:publish",
+  "pageshare:save-file",
+  "pageshare:update-apply",
+  "pageshare:updates",
+  "pageshare:upload",
   "permission:respond",
   "permissions:list",
   "permissions:remove",
@@ -313,5 +325,6 @@
  ],
  "_added_ha_pages": "2026-10-05, branch session/ha-pages-connection merged into one-core: the 7 pages:socket-* / pages:video-* channels were already open to a phone on that branch (a phone's Home page holds a live connection and camera through the computer, each owned by that phone alone). Destin signed off this widening on 2026-10-05 (\"yes\", asked whether a phone may use the Home page's live updates and camera video).",
  "_added_files": "2026-10-24: pages:files, pages:forget-file and pages:list-folder (a page's files, pages-finish step 2). Destin's answers on the step 2 deck: Q-filesphone (a page used from a phone reaches the COMPUTER's files, as the desktop does) and Q-remote-pick (YouCoded's own file chooser on a phone), then \"build it however you think is best\" (2026-10-24). pages:list-folder answers only while that page has a pick or save waiting for the same phone; from a phone a page changes files only inside an approved folder. pages:choose-folder and pages:set-folder stay desktop-only (they show the computer's Choose folder window).",
- "_added_open_website": "2026-10-24: pages:open-website and pages:forget-open-site (a page's \"Open this website?\" and Page settings' remembered sites). Destin signed off this widening on 2026-10-24 (\"ok\", to: should \"Don't ask again for this site\" work from your phone too — recommended yes). A phone only records the site; it opens the address itself (open:false is forced for the phone door in main/ipc/pages.ts)."
+ "_added_open_website": "2026-10-24: pages:open-website and pages:forget-open-site (a page's \"Open this website?\" and Page settings' remembered sites). Destin signed off this widening on 2026-10-24 (\"ok\", to: should \"Don't ask again for this site\" work from your phone too — recommended yes). A phone only records the site; it opens the address itself (open:false is forced for the phone door in main/ipc/pages.ts).",
+ "_added_page_sharing": "Pages sharing task 16 (Destin, 2026-12-11, item 6): a paired phone may use every pageshare:* channel, like the computer. Programs stay refused at pages:approve in main; choose-file and save-file answer a phone without opening a window on the computer. wall:open and wall:close join this list when task 18 creates them."
 }
