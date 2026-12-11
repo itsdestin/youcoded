@@ -3842,7 +3842,9 @@ function AppInner() {
         // transparent sheet is THIS column, not the wallpaper. globals.css
         // hides it (visibility, so layout, observers and the terminal keep
         // their state) while a screen is open, in floating chrome only.
-        data-screen-open={artifactState.projectViewOpen || artifactState.pageViewOpen ? 'true' : undefined}
+        // WHY the phone's full-screen Games too (2026-12-10, found in the wrap-up pictures): it is a screen like the two
+        // above, and without it a floating-chrome theme showed the chat through the games list.
+        data-screen-open={artifactState.projectViewOpen || artifactState.pageViewOpen || (gamesFull && gameElement) ? 'true' : undefined}
         // --right-pane-width drives BOTH the framed-shell drawer-pane width and
         // the chrome-glass cutout offset (both descend from here). BOTH right
         // panes are user-resizable and each remembers its OWN width — the games

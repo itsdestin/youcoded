@@ -900,7 +900,11 @@ function ChatView({ sessionId, olderPage, visible, sessionActive, cwd, gamePane,
       if (stickRef.current) scrollToBottom();
     };
     window.addEventListener(KEYBOARD_OFFSET_EVENT, onKeyboard);
-    return () => window.removeEventListener(KEYBOARD_OFFSET_EVENT, onKeyboard);
+    return () => {
+      window.removeEventListener(KEYBOARD_OFFSET_EVENT, onKeyboard);
+      // A chat hidden mid-glide (a session switch) never hears the hand-over: give its scroller back to the stylesheet.
+      if (scrollContainerRef.current) scrollContainerRef.current.style.marginBottom = '';
+    };
   }, [visible, scrollToBottom, stickRef]);
 
   // The find row changes the scroll container's height (it takes its own row

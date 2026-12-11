@@ -31,6 +31,20 @@ describe('useBrowserBackDismiss (a phone browser\'s Back closes the top screen)'
     expect(dismiss).toHaveBeenCalledTimes(2);
   });
 
+  it('holds a fresh entry even when a Back closed nothing (so the next Back does not leave the app)', () => {
+    vi.useFakeTimers();
+    try {
+      const push = vi.spyOn(history, 'pushState');
+      const dismiss = vi.fn();
+      renderHook(({ depth }) => useBrowserBackDismiss(true, depth, dismiss), { initialProps: { depth: 1 } });
+      back(); // the top layer refuses: the depth stays 1
+      vi.runAllTimers();
+      expect(push).toHaveBeenCalledTimes(2);
+      back();
+      expect(dismiss).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
   it('takes its entry back quietly when the ✕ closes the screen, closing nothing more', () => {
     const goBack = vi.spyOn(history, 'back').mockImplementation(() => back());
     const dismiss = vi.fn();

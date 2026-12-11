@@ -126,10 +126,21 @@ export function usePhoneMenuOpenSwipe(enabled: boolean, menuOpen: boolean, open:
       m.style.transform = `translateX(${s.dx - w}px)`;
       // The rest of the slide takes only its share of the full time, so it finishes at the finger's pace.
       const share = past ? 1 - s.dx / w : s.dx / w;
-      m.style.transition = `transform ${Math.max(120, Math.round(MENU_OUT_MS * share))}ms var(--phone-page-ease)`;
+      const ms = Math.max(120, Math.round(MENU_OUT_MS * share));
+      m.style.transition = `transform ${ms}ms var(--phone-page-ease)`;
       requestAnimationFrame(() => { m.style.transform = past ? 'translateX(0px)' : `translateX(${-w}px)`; });
+      // WHY a guard and a fallback (fresh review, 2026-12-10): a transition ending on a card inside the menu bubbles up
+      // and used to finish the hand-over mid-slide; and a release exactly at the far edge moves nothing, so no
+      // transitionend comes at all and the menu was left half-handed-over. Only the menu's own transform counts, and a
+      // timer a little past the slide's length finishes it if no event does.
+      let finished = false;
+      const fallback = window.setTimeout(() => done(), ms + 80);
+      const onEnd = (ev: TransitionEvent) => { if (ev.target === m && ev.propertyName === 'transform') done(); };
       const done = () => {
-        m.removeEventListener('transitionend', done);
+        if (finished) return;
+        finished = true;
+        window.clearTimeout(fallback);
+        m.removeEventListener('transitionend', onEnd);
         m.style.transition = ''; m.style.willChange = '';
         if (past) { m.style.transform = ''; live.current.settle(); }
         else {
@@ -138,7 +149,7 @@ export function usePhoneMenuOpenSwipe(enabled: boolean, menuOpen: boolean, open:
           live.current.close();
         }
       };
-      m.addEventListener('transitionend', done);
+      m.addEventListener('transitionend', onEnd);
     };
     document.addEventListener('pointerdown', down, { passive: true });
     document.addEventListener('pointermove', move, { passive: true });
@@ -149,6 +160,9 @@ export function usePhoneMenuOpenSwipe(enabled: boolean, menuOpen: boolean, open:
       document.removeEventListener('pointermove', move);
       document.removeEventListener('pointerup', up);
       document.removeEventListener('pointercancel', up);
+      // A drag cut off here (the screen turned wide mid-swipe) must not leave the next ☰ open reading as a drag, which
+      // would draw the menu off-screen with nothing to bring it in.
+      dragOpening = false;
     };
   }, [enabled, menu]);
 }

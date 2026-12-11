@@ -20,6 +20,8 @@ export function useBrowserBackDismiss(enabled: boolean, depth: number, dismissTo
   // Whether our entry is on top of the history now, and whether the next popstate is our own quiet take-back.
   const held = useRef(false);
   const quiet = useRef(false);
+  const depthNow = useRef(depth);
+  depthNow.current = depth;
 
   useEffect(() => {
     if (!enabled) return;
@@ -28,6 +30,12 @@ export function useBrowserBackDismiss(enabled: boolean, depth: number, dismissTo
       if (!held.current) return;
       held.current = false;
       dismiss.current();
+      // WHY (fresh review, 2026-12-10): a Back that closed nothing (the top layer refused, or kept its count) leaves the
+      // depth unchanged, so the effect below never re-runs, and the NEXT Back would leave the app. Re-hold once the
+      // close has had its turn if something is still open and nothing held an entry meanwhile.
+      window.setTimeout(() => {
+        if (depthNow.current > 0 && !held.current) { history.pushState({ [MARK]: true }, ''); held.current = true; }
+      }, 0);
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
@@ -39,10 +47,11 @@ export function useBrowserBackDismiss(enabled: boolean, depth: number, dismissTo
     if (depth > 0 && !held.current) {
       history.pushState({ [MARK]: true }, '');
       held.current = true;
-    } else if (depth === 0 && held.current && (history.state as Record<string, unknown> | null)?.[MARK]) {
+    } else if (depth === 0 && held.current) {
       held.current = false;
-      quiet.current = true;
-      history.back();
+      // Only take back an entry that is still ours on top: if the page's history moved on (a link, a hash change),
+      // going back would undo that instead. Either way nothing is held any more, so the next open holds afresh.
+      if ((history.state as Record<string, unknown> | null)?.[MARK]) { quiet.current = true; history.back(); }
     }
   }, [enabled, depth]);
 }
