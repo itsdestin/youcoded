@@ -3,6 +3,7 @@
 // that a window can only close what it opened.
 import { describe, it, expect } from 'vitest';
 import { createWallRegistry } from '../../src/main/wall/wall-registry';
+import * as wallPolicy from '../../src/main/wall/wall-policy';
 import { WALL_POLICIES, HTML_PREVIEW_WALL_CSP, PAGE_WALL_CSP } from '../../src/main/wall/wall-policy';
 import { HTML_PREVIEW_CSP } from '../../src/renderer/components/artifact-views/html-preview-csp';
 
@@ -128,5 +129,27 @@ describe('caps, time and owners', () => {
     const r = createWallRegistry();
     expect(r.open({ kind: 'evil' as never, document: 'x', ownerKey: A })).toMatchObject({ ok: false, code: 'BAD_REQUEST' });
     expect(r.open({ kind: 'page', document: 'x', ownerKey: '' })).toMatchObject({ ok: false, code: 'BAD_REQUEST' });
+  });
+});
+
+describe('the overall ceiling (review 3, finding 7)', () => {
+  it('many owners together cannot hold more documents than the whole registry allows, and room returns when one closes', () => {
+    const r = createWallRegistry({ limits: { maxLive: 5, maxBytes: 1_000_000 } });
+    const opened = [1, 2, 3, 4, 5].map((i) => must(r.open({ kind: 'page', document: 'x', ownerKey: `client:${i}` })));
+    expect(r.open({ kind: 'page', document: 'x', ownerKey: 'client:6' })).toMatchObject({ ok: false, code: 'TOO_MANY' });
+    r.close(opened[0].token);
+    expect(r.open({ kind: 'page', document: 'x', ownerKey: 'client:6' }).ok).toBe(true);
+  });
+  it('many owners together cannot hold more bytes than the whole registry allows', () => {
+    const r = createWallRegistry({ limits: { maxLive: 100, maxBytes: 1000 } });
+    must(r.open({ kind: 'page', document: 'a'.repeat(600), ownerKey: 'client:1' }));
+    expect(r.open({ kind: 'page', document: 'a'.repeat(600), ownerKey: 'client:2' })).toMatchObject({ ok: false, code: 'TOO_BIG' });
+    expect(r.open({ kind: 'page', document: 'a'.repeat(300), ownerKey: 'client:2' }).ok).toBe(true);
+  });
+  it('the real ceiling is finite and above one owner\'s own cap', () => {
+    const { WALL_TOTAL_LIMITS, WALL_POLICIES: P } = wallPolicy;
+    expect(WALL_TOTAL_LIMITS.maxLive).toBeGreaterThan(P.page.maxLivePerOwner);
+    expect(WALL_TOTAL_LIMITS.maxBytes).toBeGreaterThanOrEqual(P.page.maxBytes);
+    expect(WALL_TOTAL_LIMITS.maxBytes).toBeLessThan(P.page.maxLivePerOwner * P.page.maxBytes);
   });
 });

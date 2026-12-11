@@ -10,7 +10,7 @@
 // cannot close (or learn about) another's.
 import crypto from 'node:crypto';
 import type { WallKind } from '../../shared/wall-types';
-import { WALL_POLICIES, type WallPolicy } from './wall-policy';
+import { WALL_POLICIES, WALL_TOTAL_LIMITS, type WallPolicy } from './wall-policy';
 
 export const WALL_SCHEME = 'ycwall';
 
@@ -46,12 +46,15 @@ export interface WallRegistryDeps {
   /** Test seam: 128 bits as 32 lowercase hex characters. WHY hex lowercase: a standard scheme lowercases hostnames, and the token is the hostname. */
   newToken?: () => string;
   policies?: Readonly<Record<WallKind, WallPolicy>>;
+  /** Test seam: the ceiling for every owner together. */
+  limits?: { maxLive: number; maxBytes: number };
 }
 
 export function createWallRegistry(deps: WallRegistryDeps = {}): WallRegistry {
   const now = deps.now ?? Date.now;
   const newToken = deps.newToken ?? (() => crypto.randomBytes(16).toString('hex'));
   const policies = deps.policies ?? WALL_POLICIES;
+  const limits = deps.limits ?? WALL_TOTAL_LIMITS;
   const docs = new Map<string, Entry>();
 
   /** Drops documents that were never fetched within their time. Lazy: runs on every open and serve, so no timer keeps the app alive. */
@@ -71,6 +74,11 @@ export function createWallRegistry(deps: WallRegistryDeps = {}): WallRegistry {
       if (bytes.length > policy.maxBytes) return { ok: false, code: 'TOO_BIG', message: 'This page is too large to open.' };
       sweep();
       if ([...docs.values()].filter((e) => e.ownerKey === ownerKey).length >= policy.maxLivePerOwner) return { ok: false, code: 'TOO_MANY', message: 'Too many pages are open in this window.' };
+      // WHY a ceiling for everyone together (review 3, finding 7): the per-owner cap alone lets several phones each hold its full share.
+      if (docs.size >= limits.maxLive) return { ok: false, code: 'TOO_MANY', message: 'Too many pages are open in this window.' };
+      let held = 0;
+      for (const e of docs.values()) held += e.bytes.length;
+      if (held + bytes.length > limits.maxBytes) return { ok: false, code: 'TOO_BIG', message: 'This page is too large to open.' };
       let token = newToken();
       while (docs.has(token)) token = newToken();
       docs.set(token, { bytes, kind, ownerKey, policy, opened: now(), fetched: false, peer });

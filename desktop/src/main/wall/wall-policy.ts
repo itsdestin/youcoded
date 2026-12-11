@@ -82,3 +82,7 @@ export const WALL_POLICIES: Readonly<Record<WallKind, WallPolicy>> = {
   'html-preview': { csp: HTML_PREVIEW_WALL_CSP, headers: COMMON_HEADERS, maxBytes: 8 * MB, maxLivePerOwner: 32, unfetchedTtlMs: 5 * 60_000, refetchWhileOpen: true },
 };
 
+
+/** WHY (review 3, finding 7): the per-owner cap (32 x 8 MB) bounds one window or phone, but several phones together could hold about a
+ *  quarter of a gigabyte each in the computer's memory. This is the ceiling for everyone at once: 96 documents, 96 MB. */
+export const WALL_TOTAL_LIMITS = { maxLive: 96, maxBytes: 96 * MB } as const;
