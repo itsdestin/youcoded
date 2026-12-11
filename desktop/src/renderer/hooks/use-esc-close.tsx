@@ -47,6 +47,10 @@ type StoreListener = () => void;
 class EscStore {
   private stack: Closer[] = [];
   private listeners = new Set<StoreListener>();
+  /** When Back or Escape last closed something — so a closing can be told apart from navigating away. */
+  lastDismissAt = 0;
+  noteDismiss() { this.lastDismissAt = performance.now(); }
+  ids(): number[] { return this.stack.map((c) => c.id); }
 
   push(closer: Closer) {
     this.stack.push(closer);
@@ -135,6 +139,7 @@ export function EscCloseProvider({ children }: { children: React.ReactNode }): R
       if (!top) return;
       e.preventDefault();
       e.stopPropagation();
+      store.noteDismiss();
       store.handled(top);
       try {
         top.ref.current();
@@ -219,6 +224,24 @@ export function usePopupOpen(): () => boolean {
   return useCallback(() => !!store?.hasPopup(), [store]);
 }
 
+/**
+ * True while something has joined the Escape stack ABOVE an open overlay: a popup opened from it. `isTop` is the
+ * function that overlay's own useEscClose returned. WHY (Destin, 2026-12-09, the phone menu's Session details "and
+ * closing it is bugged out"): the full-screen phone menu sits at z-9000, above every popup layer, so it used to close
+ * for a popup and be rebuilt when the popup closed. With this it can stay and step below the popup instead.
+ * Subscribed, so the overlay redraws only when the stack changes, never per frame.
+ */
+export function useEscCovered(open: boolean, isTop: () => boolean): boolean {
+  const store = useContext(EscStoreContext);
+  return useSyncExternalStore(
+    useCallback((l) => (store ? store.subscribe(l) : () => {}), [store]),
+    // `top()` first: before the overlay's own entry lands (its layout effect) the stack may be empty, and an empty
+    // stack is never "covered".
+    () => open && !!store?.top() && !isTop(),
+    () => false,
+  );
+}
+
 export function useEscStackEmpty(): boolean {
   const store = useContext(EscStoreContext);
   // Without a provider there's no stack, so treat it as empty. Matches the
@@ -227,6 +250,17 @@ export function useEscStackEmpty(): boolean {
     useCallback((l) => (store ? store.subscribe(l) : () => {}), [store]),
     useCallback(() => (store ? store.isEmpty : true), [store]),
     useCallback(() => true, []),
+  );
+}
+
+/** How many things Escape/Back can close right now (the browser's Back, use-browser-back.ts, holds one history entry
+ *  while this is above zero and re-holds it after each Back that leaves something still open). */
+export function useEscStackDepth(): number {
+  const store = useContext(EscStoreContext);
+  return useSyncExternalStore(
+    useCallback((l) => (store ? store.subscribe(l) : () => {}), [store]),
+    useCallback(() => (store ? store.ids().length : 0), [store]),
+    useCallback(() => 0, []),
   );
 }
 
@@ -246,11 +280,56 @@ export function useDismissTop(): () => void {
     // or not (re-review C2); the spent rule is for Escape only.
     const top = store.top();
     if (!top) return;
+    store.noteDismiss();
     try {
       top.ref.current();
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('[useDismissTop] onClose threw:', err);
     }
+  }, [store]);
+}
+
+/**
+ * Back from a place opened out of a menu comes back to that menu (Destin, 2026-12-07: "back gestures
+ * dont go back properly, all return to chat"). The phone menu closes as it opens a place (Settings,
+ * Projects, Games, a page), so Back used to close the place and land on the chat.
+ *
+ * Call the returned function right before opening the place. It watches what the place adds to the
+ * stack: when those entries all leave because of Back or Escape, `reopen` runs. When the place adds
+ * nothing (a page is a view, not a popup), it adds its own entry, so Back still has somewhere to go.
+ * A place that closes any other way (the user tapped into a chat from it) forgets the way back.
+ */
+export function useBackReturn(): (reopen: () => void, opts?: { always?: boolean }) => () => void {
+  const store = useContext(EscStoreContext);
+  return useCallback((reopen: () => void, opts?: { always?: boolean }) => {
+    if (!store) return () => {};
+    const before = new Set(store.ids());
+    let added: number[] | null = null;
+    let ownId: number | null = null;
+    const done = () => { unsub(); if (ownId !== null) store.remove(ownId); };
+    const unsub = store.subscribe(() => {
+      if (!added) return;
+      const now = new Set(store.ids());
+      if (added.some((id) => now.has(id))) return;
+      const byBack = performance.now() - store.lastDismissAt < 600;
+      done();
+      // `always`: a popup the menu stepped aside for (the close question, rename) brings it back however it
+      // closes — Save, Cancel or Back (outside UX tester U5, 2026-12-07).
+      if (byBack || opts?.always) reopen();
+    });
+    // Two frames: the place mounts and registers in the frame after it is opened.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      added = store.ids().filter((id) => !before.has(id));
+      if (added.length) return;
+      // Nothing opened (a close that needed no question): straight back.
+      if (opts?.always) { done(); reopen(); return; }
+      ownId = nextId++;
+      const ref = { current: () => { done(); reopen(); } };
+      added = [ownId];
+      store.push({ id: ownId, ref });
+    }));
+    // The caller forgets the way back (the menu reopened some other way).
+    return done;
   }, [store]);
 }

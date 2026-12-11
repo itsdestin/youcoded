@@ -590,6 +590,10 @@ export type ChatAction =
   | { type: 'SESSION_WORKING_SYNCED'; sessionId: string; working: boolean }
   | { type: 'SESSION_INIT'; sessionId: string }
   | { type: 'SESSION_REMOVE'; sessionId: string }
+  /** A past chat read on the phone became a running chat (App, past tab): its timeline moves to the new
+   *  session's id as it is, so the screen does not empty and refill (Destin, 2026-12-07: "the transition
+   *  from resumable to active should feel pretty much seamless"). */
+  | { type: 'SESSION_STATE_MOVE'; from: string; to: string }
   | {
       type: 'USER_PROMPT';
       sessionId: string;
@@ -602,6 +606,10 @@ export type ChatAction =
       sendId?: string;
       /** Direct/uncertain sends must never receive the terminal's automatic Enter retry. */
       sendTransport?: 'direct' | 'pty' | 'queue';
+      /** The bubble only, no turn: a past chat's first message, drawn before the chat is running (Destin,
+       *  2026-12-07: "the thinkign spinner definitely doesn't make sense to show if the session isnt active").
+       *  The restarted chat's real send of the same sendId starts the turn. */
+      noTurn?: boolean;
     }
   | { type: 'SEND_TRANSPORT'; sessionId: string; sendId: string; transport: 'direct' | 'pty' }
   | {

@@ -750,7 +750,7 @@ describe('renaming from the session list', () => {
 // included.
 //
 // Before this section was rebuilt these were a flat button with a bare dot:
-// no close, no drag, and always "Inactive". Each behaviour here is one that
+// no close, no drag, and always "Idle". Each behaviour here is one that
 // silently reverts to doing nothing if the handler is unhooked — the failure
 // mode is a dead control, which no type or lint check can see.
 // ---------------------------------------------------------------------------
@@ -871,7 +871,7 @@ describe('sessions in other windows', () => {
 
     it('shows Inactive when nothing knows the peer session\'s status', () => {
       const { peerList } = mount();
-      expect(within(peerList).getByText('Inactive')).toBeTruthy();
+      expect(within(peerList).getByText('Idle')).toBeTruthy();
     });
 
     it('ignores a foreign drag over this window\'s list', () => {
