@@ -396,9 +396,20 @@ final class RootViewController: UIViewController {
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        applyPageZoom()
+    }
+
+    // WHY the page's own width setting and not WKWebView.pageZoom (build 34, Destin: "drawer is fully transparent
+    // now"): pageZoom switched off the page's frosted-glass blur, so every glass surface went see-through. Telling
+    // the page it is narrower than the screen makes the phone scale it up the way it scales any web page, and
+    // glass keeps working. Called again after every page load: a reloaded page starts at 100%.
+    private func applyPageZoom() {
         guard traitCollection.userInterfaceIdiom == .phone, let webView, webView.bounds.width > 0 else { return }
-        let zoom = max(1, min(Self.phoneZoom, webView.bounds.width / Self.narrowestPage))
-        if abs(zoom - pageZoom) > 0.001 { pageZoom = zoom; webView.pageZoom = zoom }
+        let width = webView.bounds.width
+        pageZoom = max(1, min(Self.phoneZoom, width / Self.narrowestPage))
+        let units = Int((width / pageZoom).rounded())
+        let js = "(function(){var m=document.querySelector('meta[name=viewport]');var c='width=\(units), user-scalable=no, interactive-widget=resizes-visual';if(m&&m.getAttribute('content')!==c)m.setAttribute('content',c)})()"
+        webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
     private func sendImeOffset(_ offset: CGFloat, rest: Bool) {
@@ -596,6 +607,8 @@ extension RootViewController: WKNavigationDelegate, WKUIDelegate, WKDownloadDele
             decisionHandler(.cancel)
         }
     }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { applyPageZoom() }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         // window.open / target=_blank: there are no other windows; a tapped web link opens in the browser.
