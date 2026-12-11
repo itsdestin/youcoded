@@ -13,26 +13,11 @@ import * as https from 'https';
 // instead of relying on navigator.userAgent from the renderer (Fix 2).
 import { app } from 'electron';
 import { getShell } from './harness/tools/bash';
+import { redactSecretShapes } from './secret-shapes';
 import { backendDeviceNoun } from './device-noun'; // WHY: the phone runs this backend too, so "this computer" must say "phone" there
 
-const GH_TOKEN_RE = /gh[opsu]_[A-Za-z0-9]{20,}/g;
-const ANTHROPIC_KEY_RE = /sk-ant-[A-Za-z0-9_-]{20,}/g;
-// WHY more shapes (security hardening 2026-10-30, secrets audit F8): a bug report is posted as a
-// public GitHub issue, and the old list covered only GitHub and Anthropic keys. Each of these is a
-// prefix + a long unguessable body, so a false positive on ordinary text is very unlikely. Order
-// matters: the specific shapes run before the generic `sk-` one.
-const SECRET_SHAPES: Array<[RegExp, string]> = [
-  [/github_pat_[A-Za-z0-9_]{20,}/g, '[REDACTED-GH-TOKEN]'],
-  [/sk-or-[A-Za-z0-9_-]{16,}/g, '[REDACTED-OPENROUTER-KEY]'],
-  [/sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}/g, '[REDACTED-API-KEY]'],
-  [/AIza[0-9A-Za-z_-]{30,}/g, '[REDACTED-GOOGLE-KEY]'],
-  [/xox[abprsoe]-[A-Za-z0-9-]{10,}/g, '[REDACTED-SLACK-TOKEN]'],
-  [/xapp-[A-Za-z0-9-]{10,}/g, '[REDACTED-SLACK-TOKEN]'],
-  [/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, '[REDACTED-AWS-KEY]'],
-  [/access-(?:sandbox|development|production)-[0-9a-fA-F-]{20,}/g, '[REDACTED-PLAID-TOKEN]'],
-  [/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '[REDACTED-JWT]'],
-  [/(Bearer\s+)[A-Za-z0-9._~+\/=-]{16,}/gi, '$1[REDACTED-TOKEN]'],
-];
+// WHY moved (pages sharing, task 2): the sharing scanner must see exactly the key shapes the bug-report
+// redaction does, so the list now lives in secret-shapes.ts and both call it.
 
 // WHY (Fix, v1.2.4 — cross-platform robustness): every subprocess in this file
 // was spawned by bare command name (`git`, `gh`, `claude`, `bash`). Two Windows
@@ -77,10 +62,7 @@ export function redactLog(text: string, homeDir: string): string {
     const fwd = homeDir.replace(/\\/g, '/').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     out = out.replace(new RegExp(fwd, 'gi'), '~');
   }
-  out = out.replace(GH_TOKEN_RE, '[REDACTED-GH-TOKEN]');
-  out = out.replace(ANTHROPIC_KEY_RE, '[REDACTED-ANTHROPIC-KEY]');
-  for (const [re, label] of SECRET_SHAPES) out = out.replace(re, label);
-  return out;
+  return redactSecretShapes(out);
 }
 
 export interface BuildIssueBodyArgs {
