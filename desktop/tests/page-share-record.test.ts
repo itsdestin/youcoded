@@ -100,13 +100,62 @@ describe('record conflict copies', () => {
     expect((await fs.readdir(path.join(dir, '.share'))).filter((n) => n.startsWith('record (from'))).toEqual([]);
   });
 
-  it('drops all copies and re-derives a local record when none matches the files', async () => {
+  it('drops all copies and re-derives the content id when none matches the files, keeping where the page came from', async () => {
     await put('record.json', rec('sha256:a', { origin: 'link', source: { kind: 'file' } }));
     await put(copyName, rec('sha256:b'));
     const r = await resolveRecord(dir, 'sha256:files', { packageId: 'money-3f9a2c' });
     expect(r.status).toBe('rederived');
-    expect(r.record).toMatchObject({ origin: 'local', source: null, contentId: 'sha256:files', packageId: 'money-3f9a2c' });
+    // Review 1 #2/#13: a stranger's page must not turn into "mine" because two computers disagreed.
+    expect(r.record).toMatchObject({ origin: 'link', source: { kind: 'file' }, contentId: 'sha256:files', packageId: 'money-3f9a2c' });
     expect((await fs.readdir(path.join(dir, '.share')))).toEqual(['record.json']);
+  });
+
+  it('a plain own page with two disagreeing copies is re-derived as local', async () => {
+    await put('record.json', rec('sha256:a'));
+    await put(copyName, rec('sha256:b'));
+    const r = await resolveRecord(dir, 'sha256:files', { packageId: 'money-3f9a2c' });
+    expect(r.record).toMatchObject({ origin: 'local', source: null, contentId: 'sha256:files' });
+  });
+
+  // Review 1 finding 6a: the only valid record may be a conflict copy.
+  it('a single valid conflict copy beside a truncated record.json is written as record.json, not deleted', async () => {
+    await fs.mkdir(path.join(dir, '.share'), { recursive: true });
+    await fs.writeFile(path.join(dir, '.share', 'record.json'), '{"v":1,"packageId":"mon'); // half-synced
+    await put(copyName, rec('sha256:a', { share: { version: 2, lastContentId: 'sha256:a', mode: 'link', link: { gistId: 'g'.repeat(32), url: 'https://gist.github.com/sam/x' } } }));
+    const r = await resolveRecord(dir, 'sha256:a', { packageId: 'p' });
+    expect(r.record?.share?.version).toBe(2);
+    expect((await readRecord(dir))?.share?.link?.gistId).toBe('g'.repeat(32));
+  });
+  it('a conflict copy that cannot be parsed is left alone (it may be mid-sync), and never deleted', async () => {
+    await put('record.json', rec('sha256:a'));
+    await fs.writeFile(path.join(dir, '.share', copyName), '{"v":1,"pack');
+    await resolveRecord(dir, 'sha256:a', { packageId: 'p' });
+    expect(await fs.readdir(path.join(dir, '.share'))).toContain(copyName);
+  });
+  it('after resolving, a valid record exists on disk in every case with at least one valid candidate', async () => {
+    await put(copyName, rec('sha256:z'));
+    const r = await resolveRecord(dir, 'sha256:other', { packageId: 'p' });
+    expect(r.record).not.toBeNull();
+    expect(await readRecord(dir)).not.toBeNull();
+  });
+
+  // Review 1 finding 6b: re-deriving must not throw away the sharer's link.
+  it('when none matches, the gist link, the history and the larger version survive', async () => {
+    await put('record.json', rec('sha256:a', { share: { version: 2, lastContentId: 'sha256:a', mode: 'link', history: { 'sha256:a': 2, 'sha256:o': 1 }, link: { gistId: 'a'.repeat(32), url: 'https://gist.github.com/sam/aaa' } } }));
+    await put(copyName, rec('sha256:b', { share: { version: 3, lastContentId: 'sha256:b', mode: 'link', history: { 'sha256:b': 3, 'sha256:a': 2 }, link: { gistId: 'a'.repeat(32), url: 'https://gist.github.com/sam/aaa' } } }));
+    const r = await resolveRecord(dir, 'sha256:files', { packageId: 'p' });
+    expect(r.status).toBe('rederived');
+    expect(r.record?.share?.link?.gistId).toBe('a'.repeat(32));
+    expect(r.record?.share?.version).toBe(3);
+    expect(r.record?.share?.history).toMatchObject({ 'sha256:a': 2, 'sha256:b': 3, 'sha256:o': 1 });
+    // so the next Share is version 4 on the SAME link, not a restart at 1
+    expect(nextShareVersion(r.record!.share, 'sha256:new').version).toBe(4);
+  });
+  it('a synced record whose history holds a non-number is cleaned, so the counter is never NaN', async () => {
+    await put('record.json', rec('sha256:a', { share: { version: 2, lastContentId: 'sha256:a', mode: 'link', history: { 'sha256:a': 2, 'sha256:bad': 'x' as any, 'sha256:neg': -4 as any } } }));
+    const r = await resolveRecord(dir, 'sha256:a', { packageId: 'p' });
+    expect(nextShareVersion(r.record!.share, 'sha256:new').version).toBe(3);
+    expect(Number.isNaN(nextShareVersion({ version: 1, lastContentId: 'a', mode: 'link', history: { a: 'x' as any } }, 'b').version)).toBe(false);
   });
 
   it('never drops a single record because it differs (the copy was only changed)', async () => {

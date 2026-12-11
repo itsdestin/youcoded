@@ -79,6 +79,18 @@ function parseRecord(text: string): ShareRecord | null {
   if (!j || typeof j !== 'object') return null;
   const r = j as Record<string, unknown>;
   if (r.v !== 1 || typeof r.packageId !== 'string' || typeof r.contentId !== 'string' || typeof r.origin !== 'string') return null;
+  // WHY the share state is cleaned (review 1, finding 6): the file syncs and can hold anything; a non-number in
+  // `history` made the next version NaN. Keep only whole positive numbers; a share block without a usable version
+  // is dropped rather than trusted.
+  if (r.share !== undefined) {
+    const sh = r.share as Record<string, unknown> | null;
+    if (!sh || typeof sh !== 'object' || !Number.isInteger(sh.version) || (sh.version as number) < 1 || typeof sh.lastContentId !== 'string') delete r.share;
+    else if (sh.history !== undefined) {
+      const clean: Record<string, number> = {};
+      if (sh.history && typeof sh.history === 'object') for (const [k, v] of Object.entries(sh.history)) if (Number.isInteger(v) && (v as number) >= 1) clean[k] = v as number;
+      sh.history = clean;
+    }
+  }
   return r as unknown as ShareRecord;
 }
 
@@ -140,7 +152,8 @@ export function nextShareVersion(share: ShareState | undefined, contentId: strin
   if (share && history[share.lastContentId] === undefined) history[share.lastContentId] = share.version;
   const known = history[contentId];
   if (known !== undefined) return { version: known, history };
-  const version = Math.max(0, ...Object.values(history)) + 1;
+  // Only real numbers count (a record from elsewhere may hold junk): Math.max over a non-number would be NaN.
+  const version = Math.max(0, share?.version ?? 0, ...Object.values(history).filter((n) => Number.isInteger(n))) + 1;
   history[contentId] = version;
   return { version, history };
 }
@@ -173,20 +186,46 @@ export async function resolveRecord(pageDir: string, filesContentId: string, der
   }
   if (candidates.length === 0) return { record: null, status: 'none' };
   const matches = (r: ShareRecord) => r.contentId === filesContentId || r.pending?.contentId === filesContentId;
-  const removeCopies = async (keep: string | null) => { for (const n of copyFiles) { const f = path.join(dir, n); if (f !== keep) await fs.rm(f, { force: true }).catch(() => {}); } }; // benign: a conflict copy that cannot be removed now is removed on the next read
+  // WHY only copies that were READ as records are removed (review 1, finding 6a): a copy that failed to parse may be
+  // a sync still in flight, and deleting it could destroy the only good record.
+  const parsedCopies = new Set(candidates.filter((c) => c.file !== recordPath(pageDir)).map((c) => c.file));
+  const removeCopies = async () => { for (const f of parsedCopies) await fs.rm(f, { force: true }).catch(() => {}); }; // benign: a conflict copy that cannot be removed now is removed on the next read
   if (candidates.length === 1) {
-    await removeCopies(null);
+    // WHY write it first: if the lone valid record is a copy (record.json missing or half-synced), removing it
+    // without writing it left the page with no record at all.
+    if (candidates[0].file !== recordPath(pageDir)) await writeRecord(pageDir, candidates[0].record);
+    await removeCopies();
     return { record: candidates[0].record, status: matches(candidates[0].record) ? 'agree' : 'differ' };
   }
   const winner = candidates.find((c) => matches(c.record));
   if (winner) {
     // WHY copy it over the canonical name: later reads look at record.json only.
     if (winner.file !== recordPath(pageDir)) await writeRecord(pageDir, winner.record);
-    await removeCopies(null);
+    await removeCopies();
     return { record: winner.record, status: 'agree' };
   }
-  const fresh: ShareRecord = { v: 1, packageId: derive.packageId, origin: 'local', source: null, contentId: filesContentId };
+  // None matches the files: the content id is derived again from the files, but nothing else that matters is
+  // thrown away. WHY (review 1, finding 6b): the sharer's link (so the next Share updates the SAME gist) and the
+  // version history survive; and where the page came from stays (a stranger's page must not become "mine").
+  const all = candidates.map((c) => c.record);
+  const pick = all.find((r) => r.origin !== 'local') ?? all.find((r) => r.foreign || r.basedOn) ?? null;
+  const sharing = all.filter((r) => r.share).map((r) => r.share as ShareState).sort((x, y) => y.version - x.version);
+  const fresh: ShareRecord = {
+    v: 1, packageId: derive.packageId, origin: pick?.origin ?? 'local', source: pick?.source ?? null, contentId: filesContentId,
+    ...(pick?.basedOn ? { basedOn: pick.basedOn } : {}), ...(pick?.foreign !== undefined ? { foreign: pick.foreign } : {}),
+    ...(pick?.notes ? { notes: pick.notes } : {}), ...(pick?.displayVersion !== undefined ? { displayVersion: pick.displayVersion } : {}),
+    ...(pick?.installedAt ? { installedAt: pick.installedAt } : {}),
+  };
+  if (sharing.length) {
+    const history: Record<string, number> = {};
+    for (const sh of sharing) for (const [k, v] of Object.entries(sh.history ?? {})) history[k] = Math.max(history[k] ?? 0, v);
+    for (const sh of sharing) history[sh.lastContentId] = Math.max(history[sh.lastContentId] ?? 0, sh.version);
+    const top = sharing[0];
+    const link = sharing.find((sh) => sh.link)?.link;
+    const listing = sharing.find((sh) => sh.listing)?.listing;
+    fresh.share = { ...top, history, ...(link ? { link } : {}), ...(listing ? { listing } : {}) };
+  }
   await writeRecord(pageDir, fresh);
-  await removeCopies(null);
+  await removeCopies();
   return { record: fresh, status: 'rederived' };
 }
