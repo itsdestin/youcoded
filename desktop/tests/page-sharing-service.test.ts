@@ -181,6 +181,12 @@ describe('a phone never opens a window on the computer', () => {
     expect(await svc.saveFile(win1, r.prepId)).toMatchObject({ ok: true, fileName: 'out.page' });
     expect(parsePackage(await fs.readFile(dialogs.savePath)).pkg.name).toBe('Budget');
   });
+  it('a phone can park only a few uploads at once: the oldest goes when a fifth arrives', async () => {
+    const tokens: string[] = [];
+    for (let i = 0; i < 5; i++) { const u: any = await svc.upload(phone, Buffer.from(`page ${i}`).toString('base64')); tokens.push(u.fileToken); }
+    expect(svc.fileTokens.get(tokens[0], phone.owner)).toBeNull();
+    for (const t of tokens.slice(1)) expect(svc.fileTokens.get(t, phone.owner)).not.toBeNull();
+  });
   it('an upload that is far too big or empty is refused before any inspection', async () => {
     expect(await svc.upload(phone, '')).toMatchObject({ ok: false });
     expect(await svc.upload(phone, 'A'.repeat(40 * 1024 * 1024))).toMatchObject({ ok: false, code: 'TOO_BIG' });

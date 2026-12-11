@@ -72,7 +72,10 @@ const GENERIC = 'Something went wrong. Try again.';
 
 export class PageSharingService {
   private preps = new CapabilityStore<PrepSession>(60 * 60_000);
-  readonly fileTokens = new CapabilityStore<Buffer>(10 * 60_000);
+  // WHY at most 4 (code review, finding 10): a paired phone could park 32 uploads of 25 MB (800 MB) for ten minutes. Four is
+  // 100 MB at most, and the same on every door; the oldest is dropped when a fifth arrives. A phone may still do everything
+  // except run programs (owner's decision); this only bounds what it can leave waiting.
+  readonly fileTokens = new CapabilityStore<Buffer>(10 * 60_000, Date.now, 4);
   // WHY at most 4 (review 1, finding 19): each staged inspection holds the parsed package, its decoded files and the raw
   // bytes (about 3x the page, up to 60+ MB), so 32 of them could hold about 2 GB.
   private inspections = new CapabilityStore<StagedInspection>(30 * 60_000, Date.now, 4);
