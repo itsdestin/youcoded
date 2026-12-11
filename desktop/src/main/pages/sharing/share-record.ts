@@ -219,7 +219,7 @@ export async function writeFilesThenRecord(pageDir: string, writeFiles: () => Pr
 
 /** The version number for what is being shared now. Same content -> same number; new content -> the next number
  *  after every number ever used; content shared before -> its old number. */
-export function nextShareVersion(share: { version: number; lastContentId: string; history?: Record<string, number> } | undefined, contentId: string): { version: number; history: Record<string, number> } {
+export function nextShareVersion(share: ShareState | PackagedState | undefined, contentId: string): { version: number; history: Record<string, number> } {
   const history: Record<string, number> = { ...(share?.history ?? {}) };
   // A record written before `history` existed knows only its last id.
   if (share && history[share.lastContentId] === undefined) history[share.lastContentId] = share.version;
