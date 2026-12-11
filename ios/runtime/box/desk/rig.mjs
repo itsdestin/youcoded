@@ -48,6 +48,13 @@ const plain = (s) => s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\x1
 export async function after() {
   const r = await bridge.ready.catch((e) => ({ failed: e.message }));
   check('box ready', !r.failed, JSON.stringify(r));
+  // RIG_CMD="<shell command>": run just that in the box (in the shared home), print what it says, and stop.
+  // For asking the box a question from the desk without running the whole list.
+  if (process.env.RIG_CMD) {
+    const r2 = await bridge.exec('sh', ['-c', process.env.RIG_CMD], { cwd: home, timeoutMs: 300000 }).catch((e) => ({ code: -1, stdout: '', stderr: e.message }));
+    console.log(`RIG_CMD exit ${r2.code}\n${r2.stdout}\n${r2.stderr}`);
+    bridge.close(); return;
+  }
   if (r.failed) return;
   const v = await bridge.exec('claude', ['--version']);
   check('claude --version', v.code === 0 && /Claude Code/.test(v.stdout), v.stdout.trim());

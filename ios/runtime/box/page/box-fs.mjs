@@ -40,6 +40,7 @@ export async function remoteFs(url) {
   return {
     stats,
     getattr: (path) => ask('getattr', { path }),
+    statfs: () => ask('statfs', {}),
     readdir: (path) => ask('readdir', { path }),
     open: async (path, flags) => file(await ask('open', { path, flags })),
     create: async (path, mode) => file(await ask('create', { path, mode })),
