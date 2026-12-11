@@ -257,6 +257,24 @@ export function buildHydratePayload(): SerializedChatState {
     if (existing) state.set(override.sessionId, { ...existing, totals: override.totals });
   }
 
+  // `?contextSize=medium|standard|capped|local|fixed` (card #342): the practice native chat's size
+  // record as the host publishes it, so the Context popup can be photographed in each state. It
+  // holds 310k (more than 250k on purpose, so picking 250k asks first, as in the approved design).
+  const sizeParam = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('contextSize');
+  const SIZES: Record<string, { window: number; used: number; size: NonNullable<import('../../../shared/types').SessionContext['contextSize']> }> = {
+    medium: { window: 500_000, used: 310_000, size: { kind: 'chosen', mode: 'medium', capped: false } },
+    standard: { window: 272_000, used: 120_000, size: { kind: 'chosen', mode: 'standard', capped: false } },
+    capped: { window: 400_000, used: 310_000, size: { kind: 'chosen', mode: 'long', capped: true } },
+    local: { window: 128_000, used: 41_000, size: { kind: 'local' } },
+    fixed: { window: 200_000, used: 64_000, size: { kind: 'fixed' } },
+  };
+  const sized = sizeParam ? SIZES[sizeParam] : undefined;
+  const wb2 = sized ? state.get('wb-2') : undefined;
+  if (sized && wb2) {
+    const base = wb2.sessionContext ?? { modelLabel: 'gpt-5.6-sol', summary: null } as any;
+    state.set('wb-2', { ...wb2, contextUsedOverride: sized.used, sessionContext: { ...base, contextWindowTokens: sized.window, contextSize: sized.size } });
+  }
+
   cached = serializeChatState(state);
   // `?controlFailure=compact|compact-summary|compact-interrupted|compact-detail|clear|clear-detail` (waiting-notice T4): the red "Couldn't
   // compact / clear" card in the practice native chat. WHY added AFTER serialising: the card is on-screen only and serializeChatState

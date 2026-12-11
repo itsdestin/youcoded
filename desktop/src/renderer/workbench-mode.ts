@@ -98,14 +98,6 @@ export function workbenchModelLoading(): string | null {
   return new URLSearchParams(location.search).get('modelLoading');
 }
 
-/** Context popup design review (card #342, temporary until a design is picked):
- *  `?contextDesign=rows|room|actions` draws that candidate's body inside the real
- *  popup so the deck's pictures are of the real popup. Workbench only. */
-export function workbenchContextDesign(): string | null {
-  if (!isWorkbenchMode()) return null;
-  return new URLSearchParams(location.search).get('contextDesign');
-}
-
 /** Queue review only: no delivery, journal mutation or native cleanup is simulated as proof. */
 export function workbenchQueuePreview(): string | null {
   if (!isWorkbenchMode()) return null;

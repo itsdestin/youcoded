@@ -135,8 +135,13 @@ export const CHAT: readonly ScreenEntry[] = [
   chat('chat/status-bar', 'dialog'),
   chat('chat/status-bar/themes', 'dialog'),
   chat('chat/context', 'dialog'),
-  // Card #342 design review (temporary, removed once a design is picked): each candidate body in the real popup.
-  ...['rows', 'room', 'actions', 'line', 'meter', 'title', 'rows-tight', 'room-tight', 'actions-tight', 'ring', 'bar', 'pair', 'ring-inside', 'ring-line', 'ring-row', 'r6-boxed', 'r6-bare', 'r7-percent', 'r7-count', 'r7-shrink', 'r7-capped', 'r7-claude', 'r7-local', 'r7-info'].map((d) => ({ ...chat(`chat/context#design-${d}`, 'dialog'), params: { contextDesign: d }, viewport: { width: 1280, height: 1000 }, newIn: 'after' as const })),
+  // Card #342: the rebuilt popup on the practice ChatGPT/OpenRouter chat (wb-2), one entry per state.
+  ...(['medium', 'standard', 'capped', 'local', 'fixed'] as const).map((z) => ({ ...chat(`chat/context#size-${z}`, 'dialog'), session: 'wb-2', params: { contextSize: z }, newIn: 'after' as const })),
+  { ...chat('chat/context#size-count', 'dialog'), session: 'wb-2', params: { contextSize: 'medium' }, open: ['Count'], newIn: 'after' as const },
+  { ...chat('chat/context#size-ask', 'dialog'), session: 'wb-2', params: { contextSize: 'medium', sizeFit: 'summary' }, open: ['250k'], newIn: 'after' as const },
+  { ...chat('chat/context#size-busy', 'dialog'), session: 'wb-2', params: { contextSize: 'medium', sizeFit: 'busy' }, open: ['250k', 'Summarize'], newIn: 'after' as const },
+  { ...chat('chat/context#size-phone', 'dialog', 'narrow'), session: 'wb-2', params: { contextSize: 'medium' }, viewport: { width: 390, height: 844 }, newIn: 'after' as const },
+  { ...chat('chat/context#about', 'dialog'), session: 'wb-2', params: { contextSize: 'medium' }, open: [{ do: 'click', target: { role: 'button', label: 'What is this?' } }], newIn: 'after' as const },
   // A real, unexpired announcement — statusData otherwise always sends `null`.
   { ...chat('chat/announcement', 'dialog'), params: { announcement: '1' } },
   chat('chat/quick-chips', 'dialog'),

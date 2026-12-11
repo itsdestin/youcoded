@@ -340,7 +340,6 @@ export const CONTEXT_POPUP_R2: Candidate[] = [
 ];
 
 /** The subtitle candidate C puts under the popup's title (fake chat: 310k of 500k). */
-export const CONTEXT_DESIGN_SUBTITLE: Record<string, string> = { title: '38% left · 310k of 500k used' };
 
 export const CONTEXT_POPUP_CANDIDATES: Candidate[] = [
   { id: 'rows', label: 'Rows, like Settings', note: 'Size, Compact and Clear are setting rows in one "This chat" card.', render: () => <RowsDesign /> },
@@ -735,10 +734,3 @@ export const CONTEXT_POPUP_R7: Candidate[] = [
   { id: 'r7-local', label: 'Local model chat', note: 'Size set in Local models.', render: () => <Round7 display="percent" kind="local" /> },
   { id: 'r7-info', label: 'The (i) page', note: 'A Size section first.', render: () => <InfoDesign /> },
 ];
-
-/** The same bodies, by id, for the real popup's workbench-only design switch
- *  (`?contextDesign=`), so the deck photographs them inside the real Dialog. */
-export function ContextDesignBody({ id }: { id: string }) {
-  const c = [...CONTEXT_POPUP_CANDIDATES, ...CONTEXT_POPUP_R2, ...CONTEXT_POPUP_R3, ...CONTEXT_POPUP_R4, ...CONTEXT_POPUP_R5, ...CONTEXT_POPUP_R6, ...CONTEXT_POPUP_R7].find((x) => x.id === id);
-  return <>{c ? c.render() : null}</>;
-}
