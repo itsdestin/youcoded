@@ -10,6 +10,8 @@ import { Worker } from 'worker_threads';
 import { setClaudeBox, hookInlet } from '../../../desktop/src/main/claude-box';
 import { BOX_HOOK_SOCKET, BOX_OPEN_SOCKET } from './node-pty-box-names';
 import net from 'net';
+import fs from 'fs';
+import path from 'path';
 import { hasHost, hostCall } from '../../../desktop/src/main/headless/host-bridge';
 import { log } from '../../../desktop/src/main/logger';
 import { startBoxBridge, type BoxBridge } from './bridge';
@@ -141,6 +143,7 @@ class ThreadWorker extends EventEmitter {
    */
   private post(message: unknown): void {
     const m = message as { type?: string; cwd?: string };
+    if (m && m.type === 'spawn') log('INFO', 'box', 'session start asked', { command: (m as { command?: string }).command, args: (m as { args?: string[] }).args, folder: m.cwd });
     if (m && m.type === 'spawn' && m.cwd && this.bridge) {
       const bridge = this.bridge; const cwd = m.cwd;
       this.before = this.before.then(() => bridge.share(cwd)).catch((e) => log('ERROR', 'box', 'could not share the session folder', { folder: cwd, error: String((e as Error)?.message ?? e) }));
@@ -188,3 +191,69 @@ setClaudeBox({
     throw Object.assign(new Error(`claude ${args.join(' ')} exited with ${r.code}`), { code: r.code, stdout: r.stdout, stderr: r.stderr });
   },
 });
+
+/**
+ * The box's self-test, run on the phone itself. WHY: nobody can tap an iPhone's screen from a computer, and each
+ * "try it and send a screenshot" round cost a day. A file named `Logs/box-selftest` in the app's folder (dropped
+ * there over the cable) makes the next launch run the same steps a person would: start the box, ask whether
+ * Claude is signed in, get one reply, run one command, open one live session. The result is written beside it as
+ * `Logs/box-selftest.json`, with no account details in it. Runs once per request file.
+ */
+async function selfTest(): Promise<void> {
+  const logs = path.join(os.homedir(), 'Logs');
+  const request = path.join(logs, 'box-selftest');
+  if (!fs.existsSync(request)) return;
+  try { fs.unlinkSync(request); } catch { /* benign: it then runs again next launch */ }
+  const steps: { step: string; ok: boolean; seconds: number; detail: string }[] = [];
+  const save = (done: boolean) => { try { fs.writeFileSync(path.join(logs, 'box-selftest.json'), JSON.stringify({ at: new Date().toISOString(), done, steps }, null, 2)); } catch { /* benign: the log has the steps too */ } };
+  const step = async (name: string, run: () => Promise<string>): Promise<boolean> => {
+    const t = Date.now(); let ok = true; let detail = '';
+    try { detail = await run(); } catch (e) { ok = false; detail = String((e as Error)?.message ?? e); }
+    steps.push({ step: name, ok, seconds: Math.round((Date.now() - t) / 100) / 10, detail: detail.slice(0, 400) });
+    log(ok ? 'INFO' : 'ERROR', 'box', `self-test: ${name}`, { ok, detail: detail.slice(0, 400) });
+    save(false);
+    return ok;
+  };
+  // The folder a chat with no folder starts in (main/no-folder.ts): outside home, so it must be shared first.
+  const folder = path.join(process.env.YOUCODED_USER_DATA ?? os.homedir(), 'No folder');
+  let bridge!: BoxBridge;
+  if (await step('box starts', async () => { bridge = await ensure(); return 'ready'; })) {
+    await step('version', async () => (await bridge.exec('claude', ['--version'], { timeoutMs: 30_000 })).stdout.trim());
+    const signedIn = await step('signed in', async () => {
+      const r = await bridge.exec('claude', ['auth', 'status'], { timeoutMs: 30_000 });
+      // Only these two fields: the full answer names the account.
+      const j = JSON.parse(r.stdout) as { loggedIn?: boolean; authMethod?: string };
+      if (!j.loggedIn) throw new Error('not signed in');
+      return String(j.authMethod);
+    });
+    await step('chat folder shared', async () => { fs.mkdirSync(folder, { recursive: true }); await bridge.share(folder); return folder.replace(/^.*\/Application\//, '…/'); });
+    const ask = async (prompt: string, extra: string[]) => {
+      const r = await bridge.exec('claude', ['-p', prompt, ...extra], { cwd: folder, timeoutMs: 180_000 });
+      if (r.code !== 0) throw new Error(`exit ${r.code}: ${(r.stderr || r.stdout).trim()}`);
+      return r.stdout.trim();
+    };
+    if (signedIn) {
+      await step('one reply', () => ask('Reply with only the word ready.', []));
+      await step('one command', async () => {
+        const out = await ask('Run this shell command and reply with only its output: echo box-$((40+2))', ['--allowedTools', 'Bash']);
+        if (!out.includes('box-42')) throw new Error('unexpected: ' + out);
+        return out;
+      });
+    }
+    await step('live session opens', () => new Promise<string>((ok, no) => {
+      const w = new ThreadWorker('self-test');
+      let text = ''; let over = false;
+      const finish = (e: Error | null, v = '') => { if (over) return; over = true; clearTimeout(timer); try { w.send({ type: 'kill' }); } catch { /* benign: already gone */ } setTimeout(() => w.kill(), 3000); if (e) no(e); else ok(v); };
+      const timer = setTimeout(() => finish(new Error('nothing drawn in 60 s: ' + text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\s+/g, ' ').slice(-200))), 60_000);
+      w.on('message', (m: { type?: string; data?: string; exitCode?: number }) => {
+        if (m.type === 'data' && typeof m.data === 'string') { text += m.data; if (/Claude Code|Welcome|trust/i.test(text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, ''))) finish(null, 'first screen drawn'); }
+        if (m.type === 'exit') finish(new Error(`ended at once, exit ${m.exitCode}: ` + text.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\s+/g, ' ').slice(-200)));
+      });
+      w.on('error', (e: Error) => finish(e));
+      w.send({ type: 'spawn', command: 'claude', args: [], cwd: folder, cols: 80, rows: 30, sessionId: 'self-test', pipeName: '' });
+    }));
+  }
+  save(true);
+}
+// A moment after start-up, so the app's own launch is not slowed by it.
+setTimeout(() => { if (process.env.YOUCODED_BOX === '1' && hasHost()) void selfTest().catch((e) => log('ERROR', 'box', 'self-test failed', { error: String(e) })); }, 4000);

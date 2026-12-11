@@ -1,3 +1,3 @@
 # Changing the line below and pushing it to session/89-iphone-app asks GitHub to build the iPhone app,
 # sign it and upload it to TestFlight (see .github/workflows/ios-testflight.yml). Nothing reads its value.
-request: 22 (2026-12-10, Claude Code sessions: the chat folder is shared with the box; failures are logged)
+request: 23 (2026-12-10, adds the on-phone box self-test, run only when asked over the cable)
