@@ -62,6 +62,10 @@ describe('DEFAULT_IGNORES — import temps', () => {
   it('ignores an abandoned import temp anywhere in the tree', () => {
     expect(isIgnoredPath('.youcoded-import-1234-5678-budget.xlsx.part')).toBe(true);
     expect(isIgnoredPath('docs/.youcoded-import-1-2-notes.md.part')).toBe(true);
+    // a page update's temp folder and everything inside it
+    expect(isIgnoredPath('Pages/money/.swap-a1b2c3/run.mjs')).toBe(true);
+    expect(isIgnoredPath('Pages/money/.swap-a1b2c3')).toBe(true);
+    expect(isIgnoredPath('Pages/money/swap-notes.md')).toBe(false);
   });
 
   it('does NOT ignore a user file that merely ends in .part', () => {

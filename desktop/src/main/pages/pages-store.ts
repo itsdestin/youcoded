@@ -68,6 +68,9 @@ export interface PagesStoreDeps {
    *  outside the workbench. Remote clients get the row too; their renderer hides it, because
    *  they cannot run Office (office-availability.ts). Absent: never listed. */
   officeListed?: () => Promise<boolean>;
+  /** Finish or roll back a page update that was cut short (page-swap.ts). Asked once per page folder per run of the
+   *  app, before the page is read, so a half-swapped page is never listed or opened. */
+  recoverSwap?: (pageId: string, dir: string) => Promise<unknown>;
 }
 
 interface Located { id: string; dir: string; slug: string; home: PageHome }
@@ -85,6 +88,8 @@ function safeSlug(name: string): boolean {
 
 export class PagesStore {
   private byId = new Map<string, Located>();
+  /** Page folders already checked for an interrupted update in this run of the app. */
+  private recovered = new Set<string>();
   constructor(private readonly deps: PagesStoreDeps) {}
 
   // ── Listing ──────────────────────────────────────────────────────────────
@@ -118,6 +123,12 @@ export class PagesStore {
         const key = e.name.toLowerCase();
         if (seen.has(key)) continue;
         const dir = path.join(h.root, e.name);
+        // WHY before the page is read: a cut-short update leaves a mixture of two versions; recovery makes it
+        // wholly old or wholly new first. Once per folder per run, so listing stays one cheap read per page.
+        if (this.deps.recoverSwap && !this.recovered.has(dir)) {
+          this.recovered.add(dir);
+          await this.deps.recoverSwap(`${h.prefix}:${e.name}`, dir).catch(() => {}); // benign: a failed recovery leaves its marker; the next start tries again
+        }
         const manifest = await this.readManifest(dir);
         if (!manifest) continue;
         seen.add(key);

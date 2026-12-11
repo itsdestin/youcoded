@@ -44,6 +44,9 @@ export const DEFAULT_IGNORES: string[] = [
   // debris to every other device, where it is invisible in the UI yet present
   // on disk forever.
   '.youcoded-import-*.part',
+  // A page update's temp folder (pages sharing, page-swap.ts): half-written files of a swap that has not finished
+  // must never travel to another computer, where they would look like part of the page.
+  '.swap-*/',
   ...NEVER_SYNC,
 ];
 
@@ -84,7 +87,11 @@ function matchesAny(relPath: string, patterns: string[]): boolean {
   for (const pattern of patterns) {
     if (pattern.endsWith('/')) {
       const dir = pattern.slice(0, -1);
-      if (segments.slice(0, -1).includes(dir) || base === dir) return true;
+      // WHY the glob branch: '.swap-*/' (a page update's temp folder) names a family of folders, not one.
+      if (dir.includes('*')) {
+        const re = new RegExp(`^${dir.split('*').map(s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
+        if (segments.some(seg => re.test(seg))) return true;
+      } else if (segments.slice(0, -1).includes(dir) || base === dir) return true;
     } else if (pattern.includes('*')) {
       const re = new RegExp(`^${pattern.split('*').map(s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`);
       if (re.test(base)) return true;

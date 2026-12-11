@@ -43,7 +43,8 @@ export interface ShareRecord {
   /** "Keep mine" for that version. */
   dismissed?: string;
   /** An update swap in progress (design 3.9). */
-  pending?: { contentId: string; checkpointAt: string };
+  /** `displayVersion` is the number the finished record will carry, so recovery can finish a swap whose files all landed. */
+  pending?: { contentId: string; checkpointAt: string; displayVersion?: number; /** the new package's file paths, so a rollback can remove the ones it had added */ files?: string[] };
   /** page.md came with someone else's page: kept out of the assistant's instructions until the person allows it. */
   notes?: 'withheld' | 'allowed' | 'declined';
   share?: ShareState;

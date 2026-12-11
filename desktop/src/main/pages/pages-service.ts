@@ -8,6 +8,7 @@
 // Design: youcoded-dev/docs/active/specs/2026-09-17-youcoded-pages-phase1-technical-design.md §3.
 import { PageChatsStore } from './page-chats-store';
 import { PageVersions } from './page-versions';
+import { recoverSwap } from './sharing/page-swap';
 import path from 'node:path';
 import { promises as fsp } from 'node:fs';
 import chokidar, { type FSWatcher } from 'chokidar';
@@ -109,7 +110,11 @@ class PagesService {
 
   constructor(private readonly deps: PagesServiceDeps) {
     this.programs = new PageProgramRunner(deps.programTimeoutMs);
-    this.store = new PagesStore({ ...deps, refreshState: (id) => this.freshness.get(id) });
+    this.store = new PagesStore({
+      ...deps, refreshState: (id) => this.freshness.get(id),
+      // WHY the pinned restore point: it is what a cut-short update rolls back to (page-swap.ts).
+      recoverSwap: deps.recoverSwap ?? ((id, dir) => recoverSwap(dir, (at) => this.versions.restorePinned(id, at))),
+    });
     // WHY the app's own folder (userData), like the per-device pins fallback: both are about this computer.
     this.assistantChats = new PageChatsStore(() => path.join(deps.localFallbackDir(), 'page-assistant-chats.json'));
     this.versions = new PageVersions({ root: () => deps.localFallbackDir(), pageDir: (id) => this.store.pageDir(id) });
