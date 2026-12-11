@@ -13,6 +13,7 @@
 // `?shareInstalls=unknown` answers a public page's install count as null (what the real app answers until the marketplace catalog exists).
 // Keep my changes: `?shareKeep=pending` starts with an updated copy waiting for Keep this version / Put back; `?shareKeepFail=1` makes Keep refuse.
 // Add a page: `?shareStall=inspect` never finishes looking; `?shareExisting=same-content|older` says the page is already in the library; `?shareAddFail=<code>` fails only the add step.
+// The listing page: `?shareListing=none` says the marketplace does not know the page (the screen then opens the web address); the default knows it.
 // Asking for a failure: `?shareFail=<code>` makes publish, inspect and add answer with that failure (pictures of the undrawn states).
 import type { PageShareBridge, ShareStateAnswer, UpdateChangedEntry } from '../../../shared/page-share-types';
 
@@ -67,8 +68,10 @@ export function createPageShareMock(search: string = typeof location !== 'undefi
     async saveFile() { return failure() ?? { ok: true, fileName: 'money-v3.page', version: 3 }; },
     async chooseFile() { return { ok: true, fileToken: `file-${++n}`, fileName: 'money-v3.page' }; },
     async upload() { return failure() ?? { ok: true, fileToken: `file-${++n}` }; },
-    async inspect() {
+    async inspect(source) {
       if (q.get('shareStall') === 'inspect') return new Promise<never>(() => {});
+      // WHY its own sentence: for a marketplace listing the real inspect says the MARKETPLACE could not be reached (page-inspect.ts), not GitHub.
+      if ('listingId' in source && fail === 'LINK_OFFLINE') return { ok: false as const, code: 'LINK_OFFLINE', message: 'The marketplace could not be reached.' };
       const existing = q.get('shareExisting');
       return failure() ?? {
         ok: true, inspectId: `inspect-${++n}`, name: 'Money', description: 'Bills, spending and what is due this week.', version: 3,
@@ -87,6 +90,18 @@ export function createPageShareMock(search: string = typeof location !== 'undefi
       // `?shareState=not-yours`: the practice page came from someone else, so it cannot be shared (the real answer carries `notYours`).
       if (!s) return { ok: true, mode: 'none', unpublished: false, installs: null, ...(start === 'not-yours' && pageId === MONEY ? { notYours: true as const } : {}) };
       return { ok: true, mode: s.mode, url: s.url, version: s.version, installs: s.mode === 'public' && q.get('shareInstalls') !== 'unknown' ? 128 : null, unpublished: s.unpublished };
+    },
+    async listing(pageId) {
+      if (q.get('shareListing') === 'none' || shared[pageId]?.mode !== 'public') return { ok: true as const, listing: null };
+      return {
+        ok: true as const,
+        listing: {
+          id: 'money-4f2a9c', name: 'Money', description: 'Bills, spending and what is due this week.', owner: 'destin', version: shared[pageId]!.version, icon: 'money' as const,
+          installs: q.get('shareInstalls') === 'unknown' ? null : 128,
+          connections: [{ id: 'plaid', kind: 'plaid' as const, environment: 'production' as const }, { id: 'bills', kind: 'program' as const, file: 'bills.mjs' }],
+          programs: true, forkedFrom: 'Budget basics',
+        },
+      };
     },
     async updateApply(pageId, choice) {
       if (choice === 'later') { return { ok: true }; }

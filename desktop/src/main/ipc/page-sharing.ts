@@ -81,6 +81,12 @@ export const pageSharingChannels: MainChannelDef[] = [
     handler: async (p) => { const s = getPageSharingService(); return !s ? NOT_AVAILABLE : s.state(str(p?.pageId)); },
   }),
   defineChannel({
+    name: IPC.PAGESHARE_LISTING, kind: 'handle', remoteOnError: FAILED,
+    // WHY the page id and not a listing id: main reads the listing id from that page's own share record, so a request can ask only
+    // about a page of this library, never make the app fetch an arbitrary marketplace entry.
+    handler: async (p) => { const s = getPageSharingService(); return !s ? NOT_AVAILABLE : s.listing(str(p?.pageId)); },
+  }),
+  defineChannel({
     name: IPC.PAGESHARE_UPDATE_APPLY, kind: 'handle', remoteOnError: FAILED,
     handler: async (p, ctx) => {
       const s = getPageSharingService(); const c = callerOf(ctx);

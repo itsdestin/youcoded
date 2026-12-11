@@ -72,6 +72,14 @@ const R2: readonly ScreenEntry[] = [
     ...pg(`pages/library/settings#listing${suffix}`, 'dialog', 'sharing', ...(phone ? ['narrow'] : [])),
     params: { pagesSettings: 'page-money', shareState: 'public', ...extra }, open: ['Public in the marketplace…', suffix === '-installs' ? 'View in the marketplace 128 installs' : 'View in the marketplace'], ...(phone ? { viewport: PHONE } : {}), newIn: 'after' as const,
   })),
+  // The listing page's two buttons (task 22): Install and Create your own hand over to the same "Add <name>" popup Import uses; the states the
+  // drawings do not show (looking it up, could not) are in the app's shared parts.
+  ...([['install', {}, ['Install']], ['create-own', {}, ['Create your own']], ['install-checking', { shareStall: 'inspect' }, ['Install']], ['install-failed', { shareFail: 'LINK_OFFLINE' }, ['Install']]] as const).map(([st, extra, press]) => ({
+    ...pg(`pages/library/settings#listing-${st}`, 'dialog', 'sharing'),
+    params: { pagesSettings: 'page-money', shareState: 'public', ...extra }, open: ['Public in the marketplace…', 'View in the marketplace 128 installs', ...press], newIn: 'after' as const,
+    // Install and Create your own open the same popup; the difference is only in what Add does afterwards.
+    ...(st === 'create-own' ? { sameAs: { name: 'pages/library/settings#listing-install', why: 'both buttons open the same Add popup' } } : {}),
+  })),
   // D. Add a page: the real popup of three rows, then Import, then the Add popup, reached by pressing as a person does. The fake channels
   // answer the link / file (page-share-mock.ts). All share the base name 'pages/library/add' (the one registered screen); the states are `#...`.
   ...([['menu', {}, []], ['import', {}, ['Import a shared page…']],

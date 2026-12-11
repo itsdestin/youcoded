@@ -335,6 +335,30 @@ describe('publish: everyone, in the marketplace', () => {
   });
 });
 
+describe('listing: what the listing page draws (task 22)', () => {
+  const row = (over: Record<string, unknown> = {}) => ({ id: 'x', name: 'Budget', description: 'Bills.', owner: 'sam', version: 2, contentId: 'sha256:' + 'a'.repeat(64), sourceCommit: 'c'.repeat(40), minApp: '1.0.0', icon: 'money', programs: false, connections: [], fileHashes: { 'package.page': 'b'.repeat(64) }, ...over });
+  async function published(catalog?: any) {
+    await makePage('budget');
+    await svc.publish(win1, { prepId: (await prepare()).prepId, who: 'everyone', includeEntries: false });
+    svc.stop(); svc = make(catalog ? { catalog } : {});
+  }
+  it('is null (so the screen opens the web address) when there is no catalog, the page is not public, or the marketplace does not know it', async () => {
+    await published();
+    expect(await svc.listing('personal:budget')).toEqual({ ok: true, listing: null });
+    await published({ lookup: async () => null, installs: async () => 5, read: async () => ({ ok: false }) });
+    expect(await svc.listing('personal:budget')).toEqual({ ok: true, listing: null });
+    expect(await svc.listing('personal:nope')).toMatchObject({ ok: false, code: 'NO_PAGE' });
+  });
+  it('carries the marketplace\'s own words, the install count when known, and the original\'s name only when that page is listed', async () => {
+    await published({ lookup: async (id: string) => (id === 'base-abcdef' ? row({ id, name: 'Budget basics' }) : row({ id, basedOnId: 'base-abcdef' })), installs: async () => 12, read: async () => ({ ok: true, pages: [], offline: false }) });
+    expect(await svc.listing('personal:budget')).toMatchObject({ ok: true, listing: { name: 'Budget', owner: 'sam', installs: 12, forkedFrom: 'Budget basics' } });
+    await published({ lookup: async (id: string) => (id === 'base-abcdef' ? null : row({ id, basedOnId: 'base-abcdef' })), installs: async () => { throw new Error('offline'); }, read: async () => ({ ok: false }) });
+    const r: any = await svc.listing('personal:budget');
+    expect(r.listing.installs).toBeNull();
+    expect(r.listing.forkedFrom).toBeUndefined();
+  });
+});
+
 describe('publish: everyone, once the listing is live', () => {
   it('says "live", clears the private link from the record and deletes the old link\'s gist (the only place the app deletes one)', async () => {
     const dir = await makePage('budget');

@@ -15,6 +15,7 @@ import { CapabilityIcon } from '../../marketplace/type-icons';
 import { useNarrowViewport } from '../../../hooks/use-narrow-viewport';
 import { PageGlyph } from '../page-icons';
 import { CountChip } from '../../marketplace/FactChips';
+import { AuthorBadge } from '../../marketplace/TrustBadges';
 import {
   ConnectsContent, LabelledBox, NotReviewedChip, PageTile, PreparedList, ProgramsContent,
 } from './SharePieces';
@@ -205,6 +206,12 @@ export type ListingFacts = {
   can: PageConnection[];
   /** Services the person must sign in to themselves. */
   needs: string[];
+  /** The marketplace's own words about the page (task 22). Each is drawn ONLY when it is really known: no author means no author chip,
+   *  no name for the original means no "Originally forked from" line, no handler means no button (the person's own page has none). */
+  author?: string;
+  forkedFrom?: string;
+  onInstall?: () => void;
+  onCreateOwn?: () => void;
 };
 
 const icon = (kind: React.ComponentProps<typeof CapabilityIcon>['kind']) => <span className="text-fg-dim inline-flex"><CapabilityIcon kind={kind} /></span>;
@@ -216,11 +223,16 @@ const icon = (kind: React.ComponentProps<typeof CapabilityIcon>['kind']) => <spa
 export function ListingDetails({ facts, onClose, screen, layer }: { facts: ListingFacts; onClose: () => void; screen: string; layer?: 2 | 3 }) {
   const identity = (
     <DetailIdentity icon={<PageTile icon={facts.icon} />} name={facts.name}
-      chips={<><NotReviewedChip />{facts.installs !== null && <CountChip n={facts.installs} word="install" />}</>}
-      description={facts.description} />
+      chips={<><NotReviewedChip />{facts.author && <AuthorBadge author={facts.author} />}{facts.installs !== null && <CountChip n={facts.installs} word="install" />}</>}
+      description={facts.description}
+      // WHY secondary first: the shared buttons stack bottom-up, so the drawn order (Install on top, Create your own under it) is this order reversed.
+      actions={(facts.onInstall || facts.onCreateOwn) ? <DetailActions>
+        {facts.onCreateOwn && <Button variant="secondary" size="lg" onClick={facts.onCreateOwn}>Create your own</Button>}
+        {facts.onInstall && <Button size="lg" onClick={facts.onInstall}>Install</Button>}
+      </DetailActions> : undefined} />
   );
   const sections = [
-    ...(facts.description ? [{ id: 'does', label: 'What it does', node: <p className="text-sm text-fg-2">{facts.description}</p> }] : []),
+    ...(facts.description ? [{ id: 'does', label: 'What it does', node: <><p className="text-sm text-fg-2">{facts.description}</p>{facts.forkedFrom && <p className="text-xs text-fg-dim mt-2">Originally forked from: <span className="text-fg-2">{facts.forkedFrom}</span></p>}</> }] : []),
     ...(facts.can.length ? [{ id: 'can', label: 'What this can do', side: true, node: (
       <div className="flex flex-col gap-2" data-share-candoo>
         {facts.can.map((c) => { const d = describeConnection(c); return <SettingRow key={c.id} variant="item" icon={icon(c.kind === 'program' ? 'shell' : 'network')} title={d.what} description={d.limit} />; })}
@@ -287,12 +299,12 @@ export function AddPaste({ onClose, screen, link, onLink, onContinue, onOpenFile
 /** What is being added, with Not reviewed once and the two lists. No program warning here: that comes at first open. Every word
  *  that was a Money sample is now from the inspected page. An empty list is not drawn (the drawing always had both; a page that
  *  asks for nothing has nothing to list). */
-export function AddConfirm({ name, icon, connects, programs, onClose, onAdd, screen, status, canAdd = true }: {
-  name: string; icon?: PageIcon; connects: PageConnection[]; programs: string[]; onClose: () => void; onAdd: () => void; screen: string;
+export function AddConfirm({ name, icon, connects, programs, onClose, onAdd, screen, status, canAdd = true, layer }: {
+  layer?: 2 | 3; name: string; icon?: PageIcon; connects: PageConnection[]; programs: string[]; onClose: () => void; onAdd: () => void; screen: string;
   status?: React.ReactNode; canAdd?: boolean;
 }) {
   return (
-    <Dialog open onClose={onClose} size="panel" screen={screen} title={`Add ${name}`}
+    <Dialog open onClose={onClose} size="panel" screen={screen} layer={layer} title={`Add ${name}`}
       footer={<div className="flex items-center justify-end gap-2"><Button variant="secondary" onClick={onClose}>Cancel</Button>{canAdd && <Button onClick={onAdd}>Add</Button>}</div>}>
       <div className="flex flex-col gap-3">
         <div className={`${CARD_LEVEL_1} p-3 flex items-center gap-3`}>

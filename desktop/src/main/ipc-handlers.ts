@@ -133,6 +133,7 @@ import { startSessionSummaryPush, SESSION_SUMMARY_CHANNEL } from './session-summ
 import { listProjects } from './artifacts/central-index';
 import { initPagesService, getPagesService } from './pages/pages-service';
 import { initPageSharingService } from './pages/sharing/sharing-service';
+import { PageCatalog } from './pages/sharing/page-catalog';
 import { pickPluginDir } from './pages/sharing/page-parts';
 import { listInstalledPluginDirs } from './claude-code-registry';
 import { pageFileDialogs } from './pages/page-file-dialogs';
@@ -2466,7 +2467,16 @@ export function registerIpcHandlers(
   // ── Pages sharing (task 16): share, add and update pages. The pageshare:* channels are table entries
   // (main/ipc/page-sharing.ts); this only builds the service they call, with the real GitHub, folders and windows,
   // and wires its one push (a newer version of a page you added exists) to every window and every phone.
+  // WHY one catalog object: the listing lookup (Add from the marketplace, update checks), the install count and the listing page all
+  // read the same hour-long saved copy, in the same folder the skills catalog is saved in.
+  const pageCatalog = new PageCatalog({ fetchFn: (...a) => fetch(...a), cacheDir: path.join(os.homedir(), '.claude', 'youcoded-marketplace-cache') });
   initPageSharingService({
+    catalog: pageCatalog,
+    lookupListing: async (id) => {
+      const r = await pageCatalog.lookup(id);
+      return r ? { id: r.id, contentId: r.contentId, sourceCommit: r.sourceCommit, owner: r.owner, fileHashes: r.fileHashes } : null;
+    },
+    listingInstalls: (id) => pageCatalog.installs(id),
     pages: { pageDir: (id) => pagesService.store.pageDir(id), listIds: async () => (await pagesService.store.list()).map((p) => p.id), versions: pagesService.versions },
     userDataDir: () => app.getPath('userData'),
     personalPagesDir: () => { const r = getManagedRoots()?.personalRoot; return r ? path.join(r, 'Pages') : null; },

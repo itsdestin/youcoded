@@ -10,7 +10,7 @@
 // phone sends the bytes (base64) through `pageshare:upload`, which mints one too. Tokens belong to the window or
 // phone that got them: the owner is read from the door, never from the request.
 
-import type { PageConnection } from './pages-types';
+import type { PageConnection, PageIcon } from './pages-types';
 
 export type PageShareFailure = { ok: false; code: string; message: string; problems?: string[] };
 
@@ -72,6 +72,17 @@ export type ShareStateAnswer =
   | { ok: true; mode: 'none'; unpublished: false; installs: null; notYours?: true }
   | { ok: true; mode: 'link' | 'public'; url: string; version: number; installs: number | null; unpublished: boolean }
   | PageShareFailure;
+/** A public page as the marketplace's own list describes it (pages sharing task 22): what the listing page draws.
+ *  Every part is optional-by-absence: `installs` is null when the count cannot be read; `forkedFrom` is the NAME of the page this
+ *  one was made from, present only when that page is itself in the marketplace list. The format has no preview picture and no
+ *  version notes, so there are none to carry. */
+export interface ListingView {
+  id: string; name: string; description: string; owner: string; version: number; icon: PageIcon;
+  installs: number | null; connections: PageConnection[]; programs: boolean; forkedFrom?: string;
+}
+/** `listing: null` = the marketplace does not know this page right now (not accepted yet, or no connection and nothing saved):
+ *  the screen then opens the listing's web address instead, as it did before the catalog existed. */
+export type ListingAnswer = { ok: true; listing: ListingView | null } | PageShareFailure;
 export interface UpdateChangedEntry { pageId: string; contentId: string; changed: boolean }
 
 export type KeepChangesAction = 'pending' | 'check' | 'keep' | 'put-back';
@@ -92,6 +103,7 @@ export interface PageShareChannelTypes {
   'pageshare:add': { request: { inspectId: string; mode: AddMode; projectName?: string; tickedAutomations?: number[] }; response: AddAnswer };
   'pageshare:updates': { request: void; response: UpdateChangedEntry[] };
   'pageshare:state': { request: { pageId: string }; response: ShareStateAnswer };
+  'pageshare:listing': { request: { pageId: string }; response: ListingAnswer };
   'pageshare:update-apply': { request: { pageId: string; choice: UpdateChoiceRequest; contentId?: string }; response: UpdateApplyAnswer };
   'pageshare:keep-changes': { request: { pageId: string; action: KeepChangesAction }; response: KeepChangesAnswer };
 }
@@ -109,6 +121,7 @@ export interface PageShareBridge {
   add(inspectId: string, mode: AddMode, opts?: { projectName?: string; tickedAutomations?: number[] }): Promise<AddAnswer>;
   updates(): Promise<UpdateChangedEntry[]>;
   state(pageId: string): Promise<ShareStateAnswer>;
+  listing(pageId: string): Promise<ListingAnswer>;
   updateApply(pageId: string, choice: UpdateChoiceRequest, contentId?: string): Promise<UpdateApplyAnswer>;
   keepChanges(pageId: string, action: KeepChangesAction): Promise<KeepChangesAnswer>;
   /** The list of pages with a newer version available changed. */

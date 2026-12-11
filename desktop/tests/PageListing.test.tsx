@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 // The listing page drawn from a page's own facts: the name card beside the reading, What this can do and Needs from the page's real
-// connection lines, and nothing the app cannot know (no install chip without a count, no Install button, no preview picture).
+// connection lines, and nothing the app cannot know (no install chip without a count, no buttons without a handler, no preview picture).
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
-import { describe, it, expect, afterEach } from 'vitest';
-import { render, cleanup, screen } from '@testing-library/react';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { render, cleanup, screen, fireEvent } from '@testing-library/react';
 import { ListingDetails } from '../src/renderer/components/pages/sharing/ShareDesignsR2';
 
 afterEach(cleanup);
@@ -28,5 +28,25 @@ describe('the listing page', () => {
     expect(screen.getByText('What this can do')).toBeInTheDocument();
     expect(screen.getByText('Read public information from api.example.com.')).toBeInTheDocument();
     expect(screen.getByText('Your own Plaid sign-in')).toBeInTheDocument();
+  });
+
+  it('draws the marketplace\'s own parts only when they are known: author chip, original\'s name, and the two buttons', () => {
+    const install = vi.fn(); const own = vi.fn();
+    render(<ListingDetails onClose={() => {}} screen="pages/library/settings"
+      facts={{ ...base, author: 'sam', forkedFrom: 'Budget basics', onInstall: install, onCreateOwn: own }} />);
+    expect(screen.getByText('sam')).toBeInTheDocument();
+    expect(screen.getByText(/Originally forked from/)).toBeInTheDocument();
+    expect(screen.getByText('Budget basics')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Install' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Create your own' }));
+    expect(install).toHaveBeenCalledTimes(1);
+    expect(own).toHaveBeenCalledTimes(1);
+  });
+
+  it('draws no author chip, no "forked from" line and no preview or version notes when the marketplace gave none', () => {
+    render(<ListingDetails facts={base} onClose={() => {}} screen="pages/library/settings" />);
+    expect(screen.queryByText(/Originally forked/)).toBeNull();
+    expect(document.querySelector('[data-author]')).toBeNull();
+    expect(screen.queryByText('What changed')).toBeNull();
   });
 });

@@ -183,6 +183,7 @@
   "pageshare:discard",
   "pageshare:inspect",
   "pageshare:keep-changes",
+  "pageshare:listing",
   "pageshare:package-bytes",
   "pageshare:prepare",
   "pageshare:publish",

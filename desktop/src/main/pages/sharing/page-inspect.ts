@@ -44,18 +44,20 @@ export function makeRawFetcher(fetchFn: typeof fetch, allowedHosts: readonly str
   // Returns the text AND the exact bytes: a gist chunk is text, but a marketplace package.page is binary gzip.
   // WHY a per-call cap: a marketplace package.page can be about 20 MB of gzip, far over the 9 MB default that suits
   // small files (review 1, finding 10b); the caller that knows its file's real limit says so.
-  return async (url: string, opts?: { maxBytes?: number }): Promise<{ status: number; text: string; bytes: Buffer }> => {
+  // WHY headers / timeoutMs / etag (task 22): the marketplace list asks with If-None-Match, must not hang, and keeps the answer's ETag.
+  return async (url: string, opts?: { maxBytes?: number; headers?: Record<string, string>; timeoutMs?: number }): Promise<{ status: number; text: string; bytes: Buffer; etag?: string }> => {
     const cap = opts?.maxBytes ?? maxBytes;
     let u: URL;
     try { u = new URL(url); } catch { throw new Error('bad url'); }
     if (u.protocol !== 'https:' || !allowedHosts.includes(u.hostname)) throw new Error('host not allowed');
     // WHY redirect:'error': a redirect could hand the app to any other host.
-    const res = await fetchFn(u.toString(), { redirect: 'error', headers: { 'User-Agent': 'YouCoded' } });
+    const res = await fetchFn(u.toString(), { redirect: 'error', headers: { 'User-Agent': 'YouCoded', ...(opts?.headers ?? {}) }, ...(opts?.timeoutMs ? { signal: AbortSignal.timeout(opts.timeoutMs) } : {}) });
+    const etag = res.headers?.get?.('etag') ?? undefined;
     // WHY look at the declared length first: refuse an oversized body before reading a byte of it.
     const declared = Number(res.headers?.get?.('content-length'));
     if (Number.isFinite(declared) && declared > cap) { try { await res.body?.cancel(); } catch { /* benign: already closing */ } throw new Error('response too large'); }
     const reader = res.body?.getReader();
-    if (!reader) { const b = Buffer.from(await res.arrayBuffer()); if (b.length > cap) throw new Error('response too large'); return { status: res.status, text: b.toString('utf8'), bytes: b }; }
+    if (!reader) { const b = Buffer.from(await res.arrayBuffer()); if (b.length > cap) throw new Error('response too large'); return { status: res.status, text: b.toString('utf8'), bytes: b, ...(etag ? { etag } : {}) }; }
     const parts: Uint8Array[] = []; let n = 0;
     for (;;) {
       const { done, value } = await reader.read();
@@ -66,7 +68,7 @@ export function makeRawFetcher(fetchFn: typeof fetch, allowedHosts: readonly str
       parts.push(value);
     }
     const all = Buffer.concat(parts);
-    return { status: res.status, text: all.toString('utf8'), bytes: all };
+    return { status: res.status, text: all.toString('utf8'), bytes: all, ...(etag ? { etag } : {}) };
   };
 }
 

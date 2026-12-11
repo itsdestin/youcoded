@@ -4,8 +4,8 @@
 // "Add <name>" popup) as components that take their words as props; this file is the only place that knows where those words come
 // from (`pageshare:inspect`, `pageshare:add`) and what happens when something goes wrong. Nothing is drawn here that the drawings did
 // not show, except the app's shared loading, error and notice parts for the states no drawing covers.
-import React, { useState } from 'react';
-import { Callout, ErrorState, LoadingState } from '../../ui';
+import React, { useEffect, useState } from 'react';
+import { Callout, ErrorState, LoadingState, Dialog } from '../../ui';
 import { useArtifactDispatch } from '../../../state/ArtifactContext';
 import { OPEN_MARKETPLACE_EVENT } from '../../../state/raise-notice';
 import { useScreenOpen } from '../../../shoot-mode';
@@ -15,7 +15,7 @@ import { pageShareBridge } from './use-page-share';
 import { refreshPages } from '../use-pages';
 
 type Inspected = Extract<InspectAnswer, { ok: true }>;
-type Step = 'menu' | 'paste' | 'confirm';
+type Step = 'menu' | 'paste' | 'confirm' | 'listing';
 
 /** Codes where trying the same thing again can work (a connection or a busy service), as opposed to a link or file that is simply
  *  not a page. A "Try again" on the second kind would promise something that cannot happen. */
@@ -57,10 +57,12 @@ function pickFile(): Promise<File | null> {
 
 /** The three popups of Add a page. `onCreate` starts the app's own "create a page" (the first row); the second row opens the
  *  marketplace; the third is Import. */
-export function AddFlow({ onClose, onCreate, screens }: { onClose: () => void; onCreate: () => void; screens: { menu: string; paste: string; confirm: string } }) {
+/** `start`: open straight on a marketplace listing (the listing page's Install / Create your own) instead of the three-row menu.
+ *  It looks the listing up, then shows the same "Add <name>" popup Import shows; `own` adds it as the person's own copy. */
+export function AddFlow({ onClose, onCreate, screens, start, layer }: { onClose: () => void; onCreate: () => void; screens: { menu: string; paste: string; confirm: string }; start?: { listingId: string; own?: boolean }; layer?: 2 | 3 }) {
   const dispatch = useArtifactDispatch();
   const b = pageShareBridge();
-  const [step, setStep] = useState<Step>('menu');
+  const [step, setStep] = useState<Step>(start ? 'listing' : 'menu');
   const [link, setLink] = useState('');
   const [busy, setBusy] = useState<'inspect' | 'add' | null>(null);
   const [error, setError] = useState<{ message: string; again?: () => void } | null>(null);
@@ -107,10 +109,13 @@ export function AddFlow({ onClose, onCreate, screens }: { onClose: () => void; o
     setError({ message: c.message });
   };
 
+  // WHY an effect and not a click: the listing page's button has already been pressed; the lookup starts as the flow opens.
+  useEffect(() => { if (start) void inspect({ listingId: start.listingId }); }, []); // eslint-disable-line react-hooks/exhaustive-deps -- once, on open
+
   const add = async () => {
     if (!b || !insp) return;
     // WHY a second copy when the page is already here in another version: the same page added twice is two pages, never a silent replace.
-    const mode = insp.existing ? 'second-copy' : 'add';
+    const mode = start?.own ? 'own' : insp.existing ? 'second-copy' : 'add';
     setBusy('add'); setError(null);
     try {
       const r = await b.add(insp.inspectId, mode);
@@ -142,14 +147,22 @@ export function AddFlow({ onClose, onCreate, screens }: { onClose: () => void; o
       onContinue={() => { void inspect({ link: link.trim() }); }} onOpenFile={() => { void openFile(); }} onDropFile={(f) => { void fromBytes(f); }}
       busy={busy === 'inspect'} status={status} />;
   }
-  if (!insp) return null;
-  const same = insp.existing?.relation === 'same-content';
+  if (!insp) {
+    // The undrawn "looking it up" and "could not" states of Install / Create your own, in the app's shared parts (no new design).
+    if (step !== 'listing') return null;
+    return (
+      <Dialog open onClose={onClose} size="panel" screen={screens.confirm} layer={layer} title="Add a page">
+        {busy === 'inspect' || !error ? <LoadingState what="the page" verb="Checking" variant="inline" /> : <Failure error={error} />}
+      </Dialog>
+    );
+  }
+  const same = !start?.own && insp.existing?.relation === 'same-content';
   // Notices the drawings do not have: the app's own Callout and shared loading / error parts, in the place where the lists sit.
   const status = busy === 'add' ? <LoadingState what={insp.name} verb="Adding" variant="inline" />
     : error ? <Failure error={error} />
     : same ? <Callout tone="info">You already have this page.</Callout>
-    : insp.existing ? <Callout tone="info">You already have a page like this. Adding it makes a second copy.</Callout> : null;
-  return <AddConfirm name={insp.name} connects={insp.connects} programs={insp.programs.map((p) => p.file)} screen={screens.confirm}
+    : insp.existing && !start?.own ? <Callout tone="info">You already have a page like this. Adding it makes a second copy.</Callout> : null;
+  return <AddConfirm name={insp.name} connects={insp.connects} programs={insp.programs.map((p) => p.file)} screen={screens.confirm} layer={layer}
     onClose={onClose} onAdd={() => { void add(); }} canAdd={!same && busy !== 'add'} status={status} />;
 }
 

@@ -18,7 +18,7 @@ import type { AutomationSummary } from '../../../shared/automation-types';
 import type { ProposalContext } from '../../../shared/propose-automation';
 import type {
   PrepareAnswer, PublishAnswer, PackageBytesAnswer, SaveFileAnswer, ChooseFileAnswer, UploadAnswer, InspectAnswer, AddAnswer,
-  UpdateApplyAnswer, UpdateChangedEntry, ShareStateAnswer, KeepChangesAnswer, PageShareFailure, PublishWho, InspectRequestSource, AddMode, UpdateChoiceRequest, KeepChangesAction,
+  UpdateApplyAnswer, UpdateChangedEntry, ShareStateAnswer, ListingAnswer, KeepChangesAnswer, PageShareFailure, PublishWho, InspectRequestSource, AddMode, UpdateChoiceRequest, KeepChangesAction,
 } from '../../../shared/page-share-types';
 import { buildPackage } from './package-format';
 import { prepareCopy, revalidateStaging, removeStaging, PrepareError, type PrepareResult } from './prepare-copy';
@@ -34,6 +34,7 @@ import { startKeepChanges, checkAfterTurn, acceptKeepChanges, putBackKeepChanges
 import { buildPluginPage } from './page-parts';
 import { makeGistChecker, makeListingReader } from './update-sources';
 import { diskContentId } from './page-swap';
+import type { PageCatalog } from './page-catalog';
 import type { PageVersions } from '../page-versions';
 
 /** Who is calling: the window or phone key from the door, whether it is a phone, and the window's own handle for dialogs. */
@@ -56,6 +57,8 @@ export interface SharingDeps {
   /** How many people added a public listing (task 22's catalog). Absent until it exists: the answer then carries null, never a made-up number. */
   listingInstalls?: (id: string) => Promise<number | null>;
   catalogContentId?: (id: string) => Promise<string | null>;
+  /** The marketplace's pages list (task 22). The two optional deps above are made from it; this one is what the listing page reads. */
+  catalog?: Pick<PageCatalog, 'lookup' | 'installs' | 'read'>;
   pluginDirOf?: (pluginId: string) => Promise<string | null>;
   /** Tell every window and phone the list of pages with a newer version changed. */
   broadcastUpdates: (list: UpdateChangedEntry[]) => void;
@@ -385,6 +388,25 @@ export class PageSharingService {
     let installs: number | null = null;
     try { installs = (await this.deps.listingInstalls?.(share.listing!.id)) ?? null; } catch { installs = null; } // benign: the count is only a nicety
     return { ok: true, mode: 'public', url: share.listing!.url, version: share.version, installs, unpublished };
+  }
+
+  /** What the listing page draws for the page this person published, from the marketplace's own list. `listing: null` when the
+   *  marketplace does not know it (not accepted yet, or nothing reachable and nothing saved): the screen then opens the web address. */
+  async listing(pageId: string): Promise<ListingAnswer> {
+    const pageDir = await this.deps.pages.pageDir(pageId);
+    if (!pageDir) return fail('NO_PAGE', 'This page is no longer in your library.');
+    const record = await readRecord(pageDir).catch(() => null); // benign: an unreadable record reads as "no listing"
+    const id = record?.share?.mode === 'public' ? record.share.listing?.id : undefined;
+    const catalog = this.deps.catalog;
+    if (!id || !catalog) return { ok: true, listing: null };
+    const row = await catalog.lookup(id).catch(() => null); // benign: any failure reads as "the marketplace does not know it right now"
+    if (!row) return { ok: true, listing: null };
+    const installs = await catalog.installs(id).catch(() => null); // benign: the count is only a nicety
+    // WHY the original's name only when it is itself listed: the package carries just its id, and a name read from anywhere else
+    // would be a guess. No name known means the "Originally forked from" line is simply not drawn.
+    let forkedFrom: string | undefined;
+    if (row.basedOnId) { const base = await catalog.lookup(row.basedOnId).catch(() => null); forkedFrom = base?.name; } // benign: no name, no line
+    return { ok: true, listing: { id: row.id, name: row.name, description: row.description, owner: row.owner, version: row.version, icon: row.icon, installs, connections: row.connections, programs: row.programs, ...(forkedFrom ? { forkedFrom } : {}) } };
   }
 
   private applyDeps(): ApplyDeps & ChatDeps {
