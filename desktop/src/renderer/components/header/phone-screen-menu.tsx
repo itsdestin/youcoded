@@ -163,8 +163,11 @@ export function ScreenMenuTop({ onClose, onReopen, onNew, formOpen = false }: { 
       {/* 2026-12-09 (Destin: buttons "still feel a bit too small for mobile"): both are 36px, up from 30px, the
           height the app's other phone fields use; still one size, as he asked on round 6. The box is the shared search
           pill with its filters docked inside (MenuFilterPanel). */}
-      {/* data-tab-push: the tab bar pushes this up with the list when it rises (PhoneTabBar). */}
-      {!formOpen && <div data-tab-push className="relative z-10 shrink-0 px-4 pt-2 flex flex-col gap-1.5" style={{ order: 1, marginTop: -ACTIONS_H, height: ACTIONS_H }}>
+      {/* data-tab-push="ride": this block floats just above the tab bar, so it rises WITH the bar (PhoneTabBar).
+          WHY not hidden and faded like the page (Destin, 2026-12-10: "the second i start to swipe up, the "search
+          chats" box becomes fully transparent and loses its glass effect"): the fade is a mask, and a mask on a
+          glass surface switches its blur off. */}
+      {!formOpen && <div data-tab-push="ride" className="relative z-10 shrink-0 px-4 pt-2 flex flex-col gap-1.5" style={{ order: 1, marginTop: -ACTIONS_H, height: ACTIONS_H }}>
         <SearchFilterPill value={q} onChange={setQuery} placeholder="Search chats" inputAriaLabel="Search chats"
           className="phone-menu-frost w-full" activeFilters={activeFilters} filterOpen={filterOpen}
           onToggleFilter={() => setFilterOpen((o) => !o)} filterLabel="Filters">
@@ -255,6 +258,8 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
     if (el) el.style.transform = y ? `translateY(${y}px)` : '';
     const L = -y;
     for (const { el: part, bottom } of p.parts) {
+      // A block that floats above the bar (the menu's search box) rides up with it, untouched.
+      if (part.dataset.tabPush === 'ride') { part.style.transform = L ? `translateY(${-L}px)` : ''; continue; }
       // The page stays where it is. What the raised bar now covers is hidden (from the part's own bottom edge up to
       // the bar's new top), and the page fades out over the PUSH_FADE px above that (less while the bar has risen
       // less than that, so the fade grows from nothing).
