@@ -1,3 +1,3 @@
 # Changing the line below and pushing it to session/89-iphone-app asks GitHub to build the iPhone app,
 # sign it and upload it to TestFlight (see .github/workflows/ios-testflight.yml). Nothing reads its value.
-request: 28 (2026-12-10, the session menu search box rides up with the drawer and keeps its glass)
+request: 29 (2026-12-11, the tint behind Settings fades with the swipe)

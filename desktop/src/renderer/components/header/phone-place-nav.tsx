@@ -87,7 +87,7 @@ export function usePhonePlaceSwipe(enabled: boolean): void {
     if (!enabled) return;
     const root = document.documentElement;
     root.setAttribute('data-phone-swipe', '');
-    let g: { id: number; x0: number; y0: number; on: boolean; dx: number; el: HTMLElement; raf: number; trail: Array<{ x: number; t: number }> } | null = null;
+    let g: { id: number; x0: number; y0: number; on: boolean; dx: number; el: HTMLElement; dim: HTMLElement | null; raf: number; trail: Array<{ x: number; t: number }> } | null = null;
     const down = (e: PointerEvent) => {
       g = null;
       if (e.pointerType === 'mouse' || !e.isPrimary) return;
@@ -98,7 +98,13 @@ export function usePhonePlaceSwipe(enabled: boolean): void {
       if (el.classList.contains('phone-page-shell') && !el.classList.contains('translate-x-0')) return;
       if (t!.closest('.scroll-mask-x, input, textarea, select, [contenteditable="true"], [role="slider"], iframe, canvas')) return;
       if (t!.closest('.game-panel') && !t!.closest('.dialog-header')) return;
-      g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, dx: 0, el, raf: 0, trail: [] };
+      // WHY the dimming layer too (Destin, 2026-12-11: "a weird flicker after sliding settings closed"): Settings dims
+      // the chat behind it, and that layer only began its 300ms fade once the slide was over, so the chat came into
+      // view dark and then brightened. It now clears in step with the finger.
+      // Found by position (SettingsPanel draws it just before the panel), not by a class of its own.
+      const before = el.classList.contains('phone-page-shell') ? el.previousElementSibling as HTMLElement | null : null;
+      const dim = before?.classList.contains('layer-scrim') ? before : null;
+      g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, dx: 0, el, dim, raf: 0, trail: [] };
     };
     const move = (e: PointerEvent) => {
       const s = g;
@@ -110,11 +116,14 @@ export function usePhonePlaceSwipe(enabled: boolean): void {
         s.on = true; s.x0 = e.clientX;
         s.el.style.transition = 'none';
         s.el.style.willChange = 'transform';
+        if (s.dim) s.dim.style.transition = 'none';
       }
       s.dx = Math.min(0, e.clientX - s.x0);
       trailPush(s.trail, s.dx, e.timeStamp);
       // One write per frame (performance rule 6).
-      if (!s.raf) s.raf = requestAnimationFrame(() => { s.raf = 0; s.el.style.transform = `translateX(${s.dx}px)`; });
+      if (!s.raf) s.raf = requestAnimationFrame(() => { s.raf = 0; s.el.style.transform = `translateX(${s.dx}px)`;
+        if (s.dim) s.dim.style.opacity = String(Math.max(0, 1 + s.dx / (s.el.offsetWidth || window.innerWidth || 1)));
+      });
     };
     const up = (e: PointerEvent) => {
       const s = g;
@@ -132,7 +141,12 @@ export function usePhonePlaceSwipe(enabled: boolean): void {
       // As for the menu: where the finger was and how fast it moved decide, also when the browser cut the touch off.
       const past = s.dx < -w / 3 || releaseSpeed(s.trail, e.timeStamp) < -0.5;
       const ms = Math.max(120, Math.round(PLACE_OUT_MS * (past ? 1 + s.dx / w : -s.dx / w)));
-      const clear = () => { el.style.transition = ''; el.style.transform = ''; el.style.willChange = ''; };
+      const dim = s.dim;
+      // The dimming layer's own fade and strength are set by Settings (300ms; 1 open, 0 closed): hand both back.
+      const clear = () => {
+        el.style.transition = ''; el.style.transform = ''; el.style.willChange = '';
+        if (dim) { dim.style.transition = 'opacity 300ms ease-out'; dim.style.opacity = past ? '0' : '1'; }
+      };
       let over = false;
       const done = () => {
         if (over) return; over = true;
@@ -148,6 +162,7 @@ export function usePhonePlaceSwipe(enabled: boolean): void {
       requestAnimationFrame(() => {
         el.style.transition = `transform ${ms}ms var(--phone-page-ease)`;
         el.style.transform = past ? 'translateX(-100%)' : 'translateX(0px)';
+        if (dim) { dim.style.transition = `opacity ${ms}ms var(--phone-page-ease)`; dim.style.opacity = past ? '0' : '1'; }
       });
     };
     document.addEventListener('pointerdown', down, { passive: true });

@@ -64,6 +64,18 @@ describe('swipe a phone screen away to the left, back to the chat (usePhonePlace
     expect(nav).toHaveBeenCalledWith('chat');
   });
 
+  it('fades the dimming layer behind Settings with the swipe, so the chat is not seen dark and then brightening', () => {
+    renderHook(() => usePhonePlaceSwipe(true));
+    const dim = document.createElement('div'); dim.className = 'layer-scrim'; dim.style.opacity = '1';
+    const { el, row } = screen('phone-page-shell translate-x-0');
+    document.body.insertBefore(dim, el);
+    swipe(row, 100);
+    expect(nav).toHaveBeenCalledWith('chat');
+    expect(dim.style.opacity).toBe('0');
+    expect(dim.style.transition).toBe('opacity 300ms ease-out');
+    dim.remove();
+  });
+
   it('leaves alone: an up-and-down scroll, a sideways scroller, a text box, a running game, the chat itself', () => {
     renderHook(() => usePhonePlaceSwipe(true));
     const { el, row } = screen();

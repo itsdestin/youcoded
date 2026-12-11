@@ -310,6 +310,8 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
         <Scrim
           layer={1}
           onClick={onClose}
+          // The phone's swipe-away (usePhonePlaceSwipe) finds this dimming layer as the element just before the panel
+          // and fades it with the finger: keep the two next to each other.
           style={{
             WebkitAppRegion: 'no-drag',
             opacity: open ? 1 : 0,
