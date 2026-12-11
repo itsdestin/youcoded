@@ -181,7 +181,14 @@ export default function ContextPopup({
   // `currentChat` lets an answer that comes back after a chat switch be dropped (review F3).
   const currentChat = useRef(sessionId);
   currentChat.current = sessionId;
-  useEffect(() => { setPending(null); setFailure(null); setWorking(null); }, [sessionId]);
+  // WHY only when something is set (busy-app render budget): this popup stays mounted inside the
+  // status bar, and even a same-value setState in an effect redraws the bar on every chat switch.
+  useEffect(() => {
+    if (pending !== null) setPending(null);
+    if (failure !== null) setFailure(null);
+    if (working !== null) setWorking(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset on a chat switch only
+  }, [sessionId]);
 
   if (!open) return null;
 

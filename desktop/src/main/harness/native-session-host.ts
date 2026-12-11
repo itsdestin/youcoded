@@ -3105,7 +3105,9 @@ export class NativeSessionHost extends EventEmitter {
       },
       ready: () => {
         try {
-          const context = this.buildSessionContext(entry);
+          // Card #342: the size choice rides on every copy of the record, so this re-publish
+          // compares like with like and sends nothing new when only the tools settled.
+          const context = { ...this.buildSessionContext(entry), contextSize: this.contextSizeInfo(sessionId, entry) };
           if (JSON.stringify(context) !== JSON.stringify(entry.sessionContext)) {
             entry.sessionContext = context; this.emit('session-context', { sessionId, context });
           }
