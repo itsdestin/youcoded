@@ -6,8 +6,8 @@ import React, { useState } from 'react';
 import { workbenchPagesSharing } from '../../../workbench-mode';
 import { useScreenOpen } from '../../../shoot-mode';
 import {
-  ListingDetailsR2, UpdateBannerR2, UpdateRailDot,
-  type ListingR2, type UpdateR2State,
+  ListingDetailsR2,
+  type ListingR2,
 } from './ShareDesignsR2';
 import { ShareFlow } from './PageSharing';
 import { Button } from '../../ui';
@@ -28,34 +28,15 @@ export function SharingLibraryLayer() {
   return null;
 }
 
-/** Update, round 2: the dot on the page's row in the side list. */
-export function SharingRailDot({ pageId }: { pageId: string }) {
-  const s = workbenchPagesSharing();
-  return s?.design === 'r2-update' && s.state === 'dot' && pageId === 'page-money' ? <UpdateRailDot /> : null;
-}
-
 /** Mounted over the open page's body: popup, side panel, banner and takeover designs. */
 export function SharingPageLayer() {
   const s = workbenchPagesSharing();
   const [dlg, setDlg] = useState(false);
   useScreenOpen('pages/page/page-money/share', () => setDlg(true));
-  // The Update review popup opens by a click on "Review update" or, for its picture, by this screen name.
-  const [upd, setUpd] = useState(false);
-  useScreenOpen('pages/page/page-money/update-review', () => setUpd(true));
   if (!s) return null;
   // WHY the real flow (task 17 slice 3): its pictures are taken by pressing through it against the workbench's fake sharing channels.
   if (s.design === 'r2-publish') return dlg ? <ShareFlow pageId="page-money" name="Money" screen={PAGE_SCREEN} onClose={() => setDlg(false)} /> : null;
-  if (s.design === 'r2-update') return <UpdateBannerR2 state={s.state as UpdateR2State} reviewOpen={upd} onReview={setUpd} />;
   return null;
-}
-
-/** The room the page gives up for a banner (update design A), in px. */
-export function sharingPageInset(): number {
-  const s = workbenchPagesSharing();
-  // WHY wider on a phone: the notice's words and buttons wrap onto more lines there.
-  const phone = typeof window !== 'undefined' && window.innerWidth < 640;
-  if (s?.design === 'r2-update') return s.state === 'dot' ? 0 : phone ? 84 : 52;
-  return 0;
 }
 
 /** The Share button in the page's band beside its settings cog (the one drawing round 2 kept). */

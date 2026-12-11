@@ -402,31 +402,38 @@ export function AddConfirm({ name, icon, connects, programs, onClose, onAdd, scr
 }
 
 // ── F. Update banner ────────────────────────────────────────────────────────
-export type UpdateR2State = 'plain' | 'changed' | 'review' | 'dot';
+export type UpdateChoice = 'keep-changes' | 'replace' | 'keep-mine';
 
 /** The banner across the top of the open page: the shared slim Callout (info), one sentence beside its buttons on one line, on every
  *  size (Destin round 3: "this alignment is fucked ... look at all that dead space"; phone: "i dont like this unique styling" —
- *  so the bottom sheet is gone). "Review update" opens a normal narrow popup (guide: at phone width a popup stays a popup). */
-export function UpdateBannerR2({ state, reviewOpen, onReview }: { state: UpdateR2State; reviewOpen: boolean; onReview: (open: boolean) => void }) {
-  if (state === 'dot') return null;
-  const changed = state !== 'plain';
+ *  so the bottom sheet is gone). "Review update" opens a normal narrow popup (guide: at phone width a popup stays a popup).
+ *  `status` is the shared loading or error part, drawn IN PLACE OF the banner while an Update is running or has failed. */
+export function UpdateBannerR2({ name, changed, onLater, onUpdate, reviewOpen, onReview, onChoose, status, reviewStatus, screen }: {
+  name: string; changed: boolean; onLater: () => void; onUpdate: () => void; reviewOpen: boolean; onReview: (open: boolean) => void;
+  onChoose: (c: UpdateChoice) => void; status?: React.ReactNode; reviewStatus?: React.ReactNode; screen: string;
+}) {
   return (
     <>
       <div className="absolute top-2 inset-x-2 z-20" data-share-update-banner>
-        <Callout tone="info" compact
-          actions={<><Button variant="secondary" size="sm">Later</Button>{changed ? <Button size="sm" onClick={() => onReview(true)}>Review update</Button> : <Button size="sm">Update</Button>}</>}>
-          A new version of {SHARE_SAMPLE.name} is available.
-        </Callout>
+        {status ?? (
+          <Callout tone="info" compact
+            actions={<><Button variant="secondary" size="sm" onClick={onLater}>Later</Button>{changed ? <Button size="sm" onClick={() => onReview(true)}>Review update</Button> : <Button size="sm" onClick={onUpdate}>Update</Button>}</>}>
+            A new version of {name} is available.
+          </Callout>
+        )}
       </div>
       {reviewOpen && (
-        <Dialog open onClose={() => onReview(false)} size="panel" screen="pages/page/page-money/update-review" title={`Update ${SHARE_SAMPLE.name}`}>
-          <OneJobCard actions={<>
-            <Button>Update and keep my changes</Button>
-            <Button variant="secondary">Replace with the new one</Button>
-            <Button variant="secondary" onClick={() => onReview(false)}>Keep mine</Button>
-          </>}>
-            <OneJobText>You changed this page since you added it.</OneJobText>
-          </OneJobCard>
+        <Dialog open onClose={() => onReview(false)} size="panel" screen={screen} title={`Update ${name}`}>
+          <div className="flex flex-col gap-3">
+            <OneJobCard actions={<>
+              <Button onClick={() => onChoose('keep-changes')}>Update and keep my changes</Button>
+              <Button variant="secondary" onClick={() => onChoose('replace')}>Replace with the new one</Button>
+              <Button variant="secondary" onClick={() => onChoose('keep-mine')}>Keep mine</Button>
+            </>}>
+              <OneJobText>You changed this page since you added it.</OneJobText>
+            </OneJobCard>
+            {reviewStatus}
+          </div>
         </Dialog>
       )}
     </>

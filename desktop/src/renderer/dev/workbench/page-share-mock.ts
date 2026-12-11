@@ -11,6 +11,7 @@
 // Pictures of the undrawn Share states: `?sharePublishFail=<code>` fails only the publish step; `?shareStall=prepare` never finishes
 // preparing; `?shareBig=1` makes the copy too large; `?shareEntries=none` gives a page with no entries.
 // `?shareInstalls=unknown` answers a public page's install count as null (what the real app answers until the marketplace catalog exists).
+// Keep my changes: `?shareKeep=pending` starts with an updated copy waiting for Keep this version / Put back; `?shareKeepFail=1` makes Keep refuse.
 // Add a page: `?shareStall=inspect` never finishes looking; `?shareExisting=same-content|older` says the page is already in the library; `?shareAddFail=<code>` fails only the add step.
 // Asking for a failure: `?shareFail=<code>` makes publish, inspect and add answer with that failure (pictures of the undrawn states).
 import type { PageShareBridge, ShareStateAnswer, UpdateChangedEntry } from '../../../shared/page-share-types';
@@ -25,6 +26,7 @@ const FAILS: Record<string, string> = {
   LINK_GONE: 'That link no longer works. Ask whoever sent it for a new one.',
   LINK_OFFLINE: 'GitHub could not be reached.',
   WRITE_FAILED: 'The page could not be saved into your library.',
+  SYNCING: 'Syncing... try again in a moment.',
   REFUSED: 'This page can not be added: it is not a page file.',
 };
 
@@ -92,7 +94,8 @@ export function createPageShareMock(search: string = typeof location !== 'undefi
       return choice === 'keep-changes' ? { ok: true, chatMessage: 'Bring over what is new in Money and keep my changes.' } : { ok: true, contentId: 'sha256:newer', displayVersion: 4 };
     },
     async keepChanges(_pageId, action) {
-      return action === 'pending' ? { ok: true, pending: false } : action === 'check' ? { ok: true, checks: { ok: true, problems: [], notCarriedOver: [] } } : { ok: true };
+      if (action === 'keep' && q.get('shareKeepFail')) return { ok: false as const, code: 'CHECKS_FAILED', message: 'This version cannot be kept yet.', problems: ['a program file was changed'] };
+      return action === 'pending' ? { ok: true, pending: q.get('shareKeep') === 'pending' } : action === 'check' ? { ok: true, checks: { ok: true, problems: [], notCarriedOver: [] } } : { ok: true };
     },
     // WHY a plain function back (not a Promise): a registrar's answer is used as a React effect cleanup.
     onUpdateChanged(cb) { listeners.add(cb); return () => { listeners.delete(cb); }; },

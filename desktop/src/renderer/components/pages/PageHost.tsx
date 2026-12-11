@@ -80,7 +80,9 @@ import { answerPageChats } from './page-chats';
 import { PageFreshness } from './PageFreshness';
 import { PageCodeChanged } from './PageCodeChanged';
 // WHY: sharing designs (workbench-only switch; each renders null otherwise).
-import { SharingPageLayer, SharingBandButton, SharingRailDot, sharingPageInset } from './sharing/SharingLayers';
+import { SharingPageLayer, SharingBandButton } from './sharing/SharingLayers';
+import { PageUpdateBanner, KeepChangesTray, RailUpdateDot, usePageBannerShown, useKeepPending } from './sharing/PageUpdates';
+import { writeComposerDraft } from '../composer-draft-recovery';
 import { AddPageButton } from './sharing/PageAdd';
 import { PageSettingsDialog } from './PageSettings';
 import { PageOpenWebsite } from './PageOpenWebsite';
@@ -739,6 +741,23 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   const pageChatAsk = useArtifactSelector((s) => s.pageChatAsk);
   useEffect(() => { if (pageChatAsk > 0) setChatOpen(true); }, [pageChatAsk]);
   const { forget: forgetAssistant } = assistant;
+  // Keep my changes (pages sharing slice 5): "Update and keep my changes" opens this page's chat with the assistant's opening message
+  // WAITING in the message box (never sent for the person), and Keep this version / Put back wait above the box.
+  // WHY a draft and a remount: the box reads its draft once when it appears; writing it first and re-creating the pane is the one
+  // way to hand it a message without sending anything for the person.
+  const [keepBump, setKeepBump] = useState(0);
+  const [keepPending, setKeepPending] = useKeepPending(open && summary ? summary.id : null, keepBump);
+  const [keepMessage, setKeepMessage] = useState<string | null>(null);
+  const [draftTick, setDraftTick] = useState(0);
+  const onKeepChanges = (message: string) => { setKeepMessage(message); setKeepPending(true); setKeepBump((n) => n + 1); setChatOpen(true); };
+  useEffect(() => {
+    if (!keepMessage || !chatSessionId) return;
+    writeComposerDraft(`composer:${chatSessionId}`, { text: keepMessage, attachments: [] });
+    setKeepMessage(null); setDraftTick((n) => n + 1);
+  }, [keepMessage, chatSessionId]);
+  const bannerShown = usePageBannerShown(summary?.id ?? null);
+  // WHY the room: the banner sits across the top of the page's pane; one line on a computer, more on a phone where its words wrap.
+  const bannerInset = bannerShown && load.state === 'ready' && !awaitingApproval ? (phoneLayout ? 84 : 52) : 0;
   // WHY a ref and only [chatOpen, page] as triggers: `open` changes with the chat's status, and re-running on that
   // would retry a failed start by itself, over and over; a failure waits for Try again.
   const openAssistantRef = useRef(assistant.open);
@@ -1036,7 +1055,7 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               // pages by it, and refuses to let one navigate itself away (design §4).
               name={PAGE_FRAME_NAME}
               sandbox="allow-scripts allow-forms"
-              style={sharingPageInset() ? { top: sharingPageInset(), height: `calc(100% - ${sharingPageInset()}px)` } : undefined}
+              style={bannerInset ? { top: bannerInset, height: `calc(100% - ${bannerInset}px)` } : undefined}
               className={`scroll-mask-frame absolute inset-0 w-full h-full border-0 ${seeThrough ? '' : 'bg-canvas'}`}
               title={title}
             />
@@ -1047,12 +1066,15 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               native to these screens"): the same screen-pane surface as the page list, so every theme frames it the
               way it frames that list. Round 5: floating, not docked beside the page (Destin picked it). */}
           {load.state === 'ready' && !awaitingApproval && <SharingPageLayer />}
+          {/* WHY (pages sharing, approved update banner): the notice for a page that has a newer version; the frame above gives up its room. */}
+          {load.state === 'ready' && !awaitingApproval && summary && <PageUpdateBanner pageId={summary.id} name={summary.name} onKeepChanges={onKeepChanges} />}
           {showChat && summary && (
-            <PageChatPane page={summary} sessionId={chatSessionId} sessionName={chatSessionName}
+            <PageChatPane key={`${chatSessionId}:${draftTick}`} page={summary} sessionId={chatSessionId} sessionName={chatSessionName}
               status={isWorkbenchMode() ? 'ready' : assistant.status} error={assistant.error}
               chats={assistant.chats} onListChats={assistant.refreshChats} onOpenChat={assistant.openChat}
               onNewChat={assistant.startNew} onRetry={assistant.open}
               onHide={() => setChatOpen(false)}
+              tray={keepPending ? <KeepChangesTray pageId={summary.id} name={summary.name} onDone={() => setKeepPending(false)} /> : undefined}
               beforePutBack={beforePutBack} afterPutBack={afterPutBack}
               permission={chatSessionId ? chatPermission?.(chatSessionId) ?? null : null}
               className={`screen-pane screen-pane--panel page-chat-floating absolute right-3 bottom-3 z-10 rounded-xl bg-canvas${seeThrough ? ' panel-glass' : ''}`}
@@ -1140,8 +1162,8 @@ function RailRow({ page, current, pinFull, onOpen }: { page: PageSummary; curren
       <PageGlyph icon={page.icon} customIcon={page.customIcon} className="w-4 h-4 shrink-0" />
       <span className="flex-1 min-w-0 truncate">{page.name}</span>
       {waits && <span className="shrink-0 w-2 h-2 rounded-full bg-amber-500" role="img" aria-label="Waiting for you" data-rail-waiting />}
-      {/* WHY: sharing deck round 2, the update dot (workbench switch only). */}
-      <SharingRailDot pageId={page.id} />
+      {/* WHY: an update for this page is seen without opening it (stays after "Later"). */}
+      <RailUpdateDot pageId={page.id} />
       <Tooltip text={cannotPin ? `Up to ${MAX_PINNED_PAGES} pinned pages` : page.pinned ? 'Unpin from the top bar' : 'Pin to the top bar'} placement="bottom">
         <Button
           size="icon-sm"

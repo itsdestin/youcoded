@@ -76,14 +76,19 @@ const R2: readonly ScreenEntry[] = [
   // E. Program warning at first open: a page that came from someone else (`pagesForeign`) shows the warning with the tick inside it.
   { ...pg('pages/page/page-work-board#firstrun-foreign', 'view', 'sharing'), params: { pagesForeign: '1' }, newIn: 'after' as const },
   { ...pg('pages/focus/page-work-board#firstrun-foreign-phone', 'view', 'sharing', 'narrow'), params: { pagesForeign: '1' }, viewport: PHONE, newIn: 'after' as const },
-  // F. Update banner (phone: a one-line banner that opens a bottom sheet), and the dot in the side list
-  sh(`${MONEY}#r2-update-plain`, 'r2-update', 'plain'),
-  sh(`${MONEY}#r2-update-changed`, 'r2-update', 'changed'),
-  sh(`${MONEY}#r2-update-dot`, 'r2-update', 'dot'),
-  sh(`${FOCUS}#r2-update-banner-phone`, 'r2-update', 'changed', {}, true),
-  // The review popup (a normal narrow popup, desktop and phone); opened by its screen name.
-  sh(`${MONEY}/update-review`, 'r2-update', 'review'),
-  sh(`${MONEY}/update-review#r2-phone`, 'r2-update', 'review', {}, true),
+  // F. Update banner on the real update channels (the fake answers `shareUpdate`): a copy you did not change (Update), one you changed (Review update),
+  // the popup, the dot in the side list (the page shown is another, so only the dot is new), and the states the drawings do not show.
+  { ...pg(`${MONEY}#update-plain`, 'view', 'sharing'), params: { shareUpdate: 'plain' }, newIn: 'after' as const },
+  { ...pg(`${MONEY}#update-changed`, 'view', 'sharing'), params: { shareUpdate: 'changed' }, newIn: 'after' as const },
+  { ...pg(`${FOCUS}#update-banner-phone`, 'view', 'sharing', 'narrow'), params: { shareUpdate: 'changed' }, viewport: PHONE, newIn: 'after' as const },
+  { ...pg(`${MONEY}#update-failed`, 'view', 'sharing'), params: { shareUpdate: 'plain', shareFail: 'SYNCING' }, open: ['Update'], newIn: 'after' as const },
+  { ...pg(`${MONEY}/update-review`, 'view', 'sharing'), params: { shareUpdate: 'changed' }, newIn: 'after' as const },
+  { ...pg(`${MONEY}/update-review#phone`, 'view', 'sharing', 'narrow'), params: { shareUpdate: 'changed' }, viewport: PHONE, newIn: 'after' as const },
+  { ...pg(`${MONEY}/update-review#failed`, 'view', 'sharing'), params: { shareUpdate: 'changed', shareFail: 'SYNCING' }, open: ['Replace with the new one'], newIn: 'after' as const },
+  // Keep my changes: the chat of the page with the updated copy waiting for an answer, and Keep refusing.
+  { ...pg(`${MONEY}#keep-changes`, 'view', 'sharing', 'page-chat'), params: { pageChat: 'open', seed: 'bubbles-page-money-cc', shareKeep: 'pending' }, newIn: 'after' as const },
+  { ...pg(`${FOCUS}#keep-changes-phone`, 'view', 'sharing', 'page-chat', 'narrow'), params: { pageChat: 'open', seed: 'bubbles-page-money-cc', shareKeep: 'pending' }, viewport: PHONE, newIn: 'after' as const },
+  { ...pg(`${MONEY}#keep-changes-refused`, 'view', 'sharing', 'page-chat'), params: { pageChat: 'open', seed: 'bubbles-page-money-cc', shareKeep: 'pending', shareKeepFail: '1' }, open: ['Keep this version'], newIn: 'after' as const },
 ];
 
 const PAGES_LIST: readonly ScreenEntry[] = [
