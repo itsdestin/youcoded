@@ -111,7 +111,8 @@ export default function ContextPopup({
       <Dialog
         open
         onClose={onClose}
-        size="prompt"
+        // Design review (temporary): round-1/3 candidates need the 420-wide "panel" size to avoid scrolling.
+        size={/^(rows|room|actions)/.test(workbenchContextDesign() ?? '') ? 'panel' : 'prompt'}
         // K12: the explainer no longer paints a header — Dialog does, and the
         // back chevron is Dialog's `onBack`, which tranche 2 added for exactly
         // this and which nothing had used until now.

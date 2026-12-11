@@ -100,7 +100,23 @@ function CompactSplit({ compact = false, fill = false }: { compact?: boolean; fi
 
 /** How much room is left: the number leads, the count sits under it, the bar
  *  below. Replaces today's centred 3xl number in an otherwise empty box. */
+// Round 3 (Destin: round 2 "somehow all got meaningfully worse"; round 1's flaw was the
+// reading box's empty right half): the round-1 designs, unchanged except that the
+// reading puts the number and the count on ONE line, so nothing sits half-empty.
+const TightReading = React.createContext(false);
+
 function Reading({ chat }: { chat: Chat }) {
+  const tight = React.useContext(TightReading);
+  if (tight) return (
+    <div className="space-y-2">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-xl font-semibold text-fg tabular-nums">{chat.leftPct}% left</span>
+        <span className="text-xs text-fg-muted tabular-nums">{k(USED)} of {k(chat.window)} used</span>
+      </div>
+      <ProgressBar percent={100 - chat.leftPct} aria-label="Context used" />
+      {chat.note && <p className="text-2xs text-fg-2">{chat.note}</p>}
+    </div>
+  );
   return (
     <div className="space-y-2">
       <div>
@@ -185,9 +201,9 @@ function ActionsDesign() {
     <div className="space-y-4">
       <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
         <Reading chat={chat} />
-        <div className="flex gap-2">
-          <div className="flex-1"><CompactSplit compact /></div>
-          <Button variant="danger-outline" size="sm" className="flex-1">Clear</Button>
+        <div className="grid grid-cols-2 gap-2">
+          <CompactSplit compact fill />
+          <Button variant="danger-outline" size="sm" className="w-full">Clear</Button>
         </div>
       </div>
       <section className="space-y-2">
@@ -329,9 +345,14 @@ export const CONTEXT_POPUP_CANDIDATES: Candidate[] = [
   { id: 'actions', label: 'Actions beside the reading', note: 'Compact and Clear sit under the number; size gets its own card.', render: () => <ActionsDesign /> },
 ];
 
+export const CONTEXT_POPUP_R3: Candidate[] = CONTEXT_POPUP_CANDIDATES.map((c) => ({
+  ...c, id: `${c.id}-tight`, note: `${c.note} Number and count on one line.`,
+  render: () => <TightReading.Provider value>{c.render()}</TightReading.Provider>,
+}));
+
 /** The same bodies, by id, for the real popup's workbench-only design switch
  *  (`?contextDesign=`), so the deck photographs them inside the real Dialog. */
 export function ContextDesignBody({ id }: { id: string }) {
-  const c = [...CONTEXT_POPUP_CANDIDATES, ...CONTEXT_POPUP_R2].find((x) => x.id === id);
+  const c = [...CONTEXT_POPUP_CANDIDATES, ...CONTEXT_POPUP_R2, ...CONTEXT_POPUP_R3].find((x) => x.id === id);
   return <>{c ? c.render() : null}</>;
 }
