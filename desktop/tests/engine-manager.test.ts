@@ -2040,6 +2040,38 @@ describe('launch auto-update', () => {
       expect((mgr as unknown as Internals).swapGate).toBeNull();
     });
 
+    it('a build that will not start is tried twice in the background, then left for the Update button', async () => {
+      plant(OLD);
+      const mgr = new EngineManager(home, userData, 9999);
+      const acqInstall = fakeAcquisitionInstall(mgr);
+      vi.spyOn(mgr as unknown as Internals, 'verifyBoot').mockRejectedValue(new Error('will not start'));
+      for (let i = 0; i < 4; i++) await mgr.autoUpdateOnLaunch();
+      expect(acqInstall).toHaveBeenCalledTimes(2);
+      // A user-pressed install is never capped.
+      await expect(mgr.install()).rejects.toThrow();
+      expect(acqInstall.mock.calls.length).toBeGreaterThan(2);
+    });
+
+    it('being offline never counts toward that cap', async () => {
+      plant(OLD);
+      const mgr = new EngineManager(home, userData, 9999);
+      const acqInstall = vi.spyOn((mgr as unknown as Internals).acquisition, 'install').mockRejectedValue(new Error('offline'));
+      for (let i = 0; i < 4; i++) await mgr.autoUpdateOnLaunch();
+      expect(acqInstall).toHaveBeenCalledTimes(4);
+    });
+
+    it('an engine start already on its way when the swap is decided postpones the swap', async () => {
+      plant(OLD);
+      const mgr = new EngineManager(home, userData, 9999);
+      const verify = vi.spyOn(mgr as unknown as Internals, 'verifyBoot').mockResolvedValue(undefined);
+      // A chat has entered rebuildSupervisor but not yet reached ensureRunning, so
+      // the supervisor still reads 'stopped'.
+      fakeAcquisitionInstall(mgr, () => { (mgr as unknown as { startsPending: number }).startsPending = 1; });
+      await mgr.autoUpdateOnLaunch();
+      expect(verify).not.toHaveBeenCalled();
+      expect((mgr as unknown as { currentInstall: () => { version: string } }).currentInstall().version).toBe(OLD);
+    });
+
     it('an engine start asked for during the swap waits for it, then runs the NEW engine', async () => {
       plant(OLD);
       const mgr = new EngineManager(home, userData, 9999);

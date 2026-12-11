@@ -576,7 +576,7 @@ export default function EngineCard({ showDetails = false }: { showDetails?: bool
                     <AnchorTip label="About speculative decoding" title="Speculative decoding" widthClass="w-72">
                       {/* WHY "models that include their own guesser" (2026-11-09): MTP
                           (model-presets.ts MTP_ENTRIES) now speeds up ordinary replies on
-                          dense models whose file has the heads, so "other replies are
+                          any model whose file has the heads, so "other replies are
                           unchanged" stopped being true. */}
                       The engine guesses several words ahead, then checks the guesses in
                       one go. Replies that repeat earlier text — a file being edited, a

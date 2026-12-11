@@ -357,6 +357,9 @@ export function routerErrorText(status: number, body: string): string {
 const CONFIG_APPLY_POLL_MS = 1_000;
 const CONFIG_APPLY_MAX_WAIT_MS = 10 * 60_000;
 
+/** Background attempts at one pin whose build would not start, before giving up on it. */
+const AUTO_BOOT_TRIES = 2;
+
 export class EngineManager extends EventEmitter {
   private acquisition: EngineAcquisition;
   private supervisor: EngineSupervisor | null = null;
@@ -1442,6 +1445,7 @@ export class EngineManager extends EventEmitter {
       await this.verifyBoot(installed);
       return installed;
     } catch (bootErr) {
+      this.lastBootFailed = true;
       if (!preexisting) {
         if (this.supervisor) { try { await this.supervisor.stop(); } catch { /* already dead */ } }
         this.supervisor = null;
@@ -1468,6 +1472,7 @@ export class EngineManager extends EventEmitter {
    *  the manual Update button in Settings is still there to retry. */
   async autoUpdateOnLaunch(): Promise<void> {
     let releaseGate: () => void = () => {};
+    this.lastBootFailed = false; // a manual install's leftover must never count against this run
     try {
       const inst = this.currentInstall();
       if (!inst) return;                          // no engine yet — first install stays a user action
@@ -1478,6 +1483,13 @@ export class EngineManager extends EventEmitter {
       // be running yet, but a session restored fast enough could have started it,
       // and the next launch will pick the update up anyway.
       if (this.supervisor && this.supervisor.status() !== 'stopped') return;
+      // WHY a cap: a build that downloads fine but will not START here (a driver
+      // it dislikes) would otherwise be fetched again — hundreds of MB — at every
+      // launch, forever, with nothing to show for it. After AUTO_BOOT_TRIES such
+      // failures of THIS pin the background stops trying until the next pin; the
+      // Update button in Settings still installs it on request.
+      const failures = await this.readAutoFailures();
+      if (failures >= AUTO_BOOT_TRIES) return;
       // The download runs while chats carry on with the old engine. Only the SWAP
       // (rename, test boot, stop) is closed to them, behind swapGate, which
       // rebuildSupervisor waits on. WHY decided at the last moment and not here:
@@ -1488,6 +1500,7 @@ export class EngineManager extends EventEmitter {
       await this.install({
         auto: true,
         beforeReveal: () => {
+          if (this.startsPending > 0) return false;
           if (this.supervisor && this.supervisor.status() !== 'stopped') return false;
           this.swapGate = new Promise<void>((resolve) => { releaseGate = resolve; });
           return true;
@@ -1506,10 +1519,32 @@ export class EngineManager extends EventEmitter {
       // ask for, so it must never surface an error they cannot act on. install()
       // has already emitted an install-progress 'error' for anyone watching the
       // Settings card, and installAndVerify has restored the previous engine.
+      // Only a failed START counts toward the cap: offline or a postponed swap
+      // must never stop a later launch from trying.
+      if (this.lastBootFailed) await this.writeAutoFailures(await this.readAutoFailures() + 1);
     } finally {
       this.swapGate = null;
       releaseGate();
     }
+  }
+
+  private autoFailuresFile(): string {
+    return path.join(this.userDataDir, 'engine', 'auto-update-failures.json');
+  }
+
+  /** Failed background starts of the CURRENT pin (another pin's count reads 0). */
+  private async readAutoFailures(): Promise<number> {
+    try {
+      const j = JSON.parse(await fs.promises.readFile(this.autoFailuresFile(), 'utf8'));
+      return j?.version === ENGINE_VERSION && typeof j.count === 'number' ? j.count : 0;
+    } catch { return 0; }
+  }
+
+  private async writeAutoFailures(count: number): Promise<void> {
+    try {
+      await fs.promises.mkdir(path.dirname(this.autoFailuresFile()), { recursive: true });
+      await fs.promises.writeFile(this.autoFailuresFile(), JSON.stringify({ version: ENGINE_VERSION, count }));
+    } catch { /* benign: losing the count only means one more background try */ }
   }
 
   /** Boot the engine once and wait for /health — proves the build runs on this
@@ -1569,6 +1604,10 @@ export class EngineManager extends EventEmitter {
   private mtpModelIds = new Set<string>();
   /** Set while a background engine update swaps the binary (autoUpdateOnLaunch). */
   private swapGate: Promise<void> | null = null;
+  /** Engine starts in progress (rebuildSupervisor), see there. */
+  private startsPending = 0;
+  /** Set by installAndVerify when a new build downloaded but would not start. */
+  private lastBootFailed = false;
   private mtpHeaderCache: GgufHeaderCache | null = null;
   /** A model MTP stops from loading is loaded once more without it, and that is remembered (mtp-fallback.ts). */
   private mtpFallback = new MtpFallback({
@@ -1618,14 +1657,29 @@ export class EngineManager extends EventEmitter {
   /** `fromInstaller` is true only for the install's own test boot, which runs
    *  INSIDE the swap and so must not wait for it to end. */
   private async rebuildSupervisor(installed: InstalledEngine, fromInstaller = false): Promise<void> {
-    if (!fromInstaller && this.swapGate) {
-      // A background update is swapping the engine binary. Starting now would
-      // either race its test boot or run a binary it is about to delete, so wait
-      // (seconds: the download already finished), then use whatever is installed
-      // afterwards — the new engine, or the old one if the new one failed.
-      await this.swapGate;
-      installed = this.currentInstall() ?? installed;
+    if (fromInstaller) return this.rebuildSupervisorNow(installed);
+    // Counted from entry until one macrotask AFTER it resolves. WHY: every caller
+    // goes on to ensureRunning() in its continuation, and until then the supervisor
+    // still reads 'stopped' — so a background update deciding "is the engine idle?"
+    // in that gap would swap the binary under a start already on its way. Its
+    // beforeReveal declines while this is non-zero (the swap waits for next launch).
+    this.startsPending++;
+    try {
+      if (this.swapGate) {
+        // A background update is swapping the engine binary. Starting now would
+        // either race its test boot or run a binary it is about to delete, so wait
+        // (seconds: the download already finished), then use whatever is installed
+        // afterwards — the new engine, or the old one if the new one failed.
+        await this.swapGate;
+        installed = this.currentInstall() ?? installed;
+      }
+      await this.rebuildSupervisorNow(installed);
+    } finally {
+      setImmediate(() => { this.startsPending--; });
     }
+  }
+
+  private async rebuildSupervisorNow(installed: InstalledEngine): Promise<void> {
     if (this.supervisor && this.supervisorBinary === installed.binaryPath) return;
     if (this.supervisor) await this.supervisor.stop();
     this.supervisor = new EngineSupervisor({
@@ -1674,8 +1728,11 @@ export class EngineManager extends EventEmitter {
         }
         // Round 3: the router only says "failed to load"; the engine's own sentence says why. Same explainer
         // the chat's send path uses, so the chat card and model settings always agree.
+        // explainLoadFailure already records a load failure it recognises. WHY write again only when it did
+        // not (f === null): a second, later write of the same error raced the clear from a reload that
+        // succeeded in between, and put the old error back on a model that had just loaded fine.
         void this.explainLoadFailure(e.modelId, e.status, e.body).then((f) => {
-          void this.noteLoadError(e.modelId, f ? loadFailureText(f) : routerErrorText(e.status!, e.body));
+          if (!f) void this.noteLoadError(e.modelId, routerErrorText(e.status!, e.body));
         });
       };
       if (this.mtpFallback.onLoadResult(e.modelId, e.ok, e.status !== null, report)) return;   // being retried without MTP

@@ -1,8 +1,8 @@
 // The safety net under MTP drafting (review deck 2 Q-4, Destin 2026-11-12).
 //
-// WHY: MTP drafting is switched on for every dense model whose file carries the
-// extra heads, but it was measured on ONE machine (Strix Halo, 2026-11-08). It
-// needs a second context beside the model's own, and its extra memory is not in
+// WHY: MTP drafting is switched on for every model whose file carries the
+// extra heads (dense, and mixture-of-experts since b13146), but it was measured
+// on ONE machine (Strix Halo, 2026-11-08 and 2026-12). It needs a second context beside the model's own, and its extra memory is not in
 // the fit estimate — so on another card it can be the thing that stops a model
 // loading. Before this, such a model simply failed, every time, with no way out
 // but finding the Speculative decoding switch. Forcing MTP on a file without
