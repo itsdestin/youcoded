@@ -18,7 +18,7 @@ import { reportFailure } from '../../report-failure';
 import { ProjectRootGone } from './project';
 
 /** What the watcher needs to know of a round's result. */
-export interface RoundResult { sendFailures?: number; oversize?: string[]; braked?: number }
+export interface RoundResult { sendFailures?: number; oversize?: string[]; braked?: number; held?: number }
 
 /** The source of "something changed in the folder". The default is chokidar; a test hands in its own. */
 export interface WatchHandlers {
@@ -47,7 +47,10 @@ export interface ProjectWatcherOptions {
   settleMs?: number;
   /** How soon a round that was held back (a very large deletion, files still being written) looks again (default 15 s). */
   recheckMs?: number;
+  /** A clock that only moves forward, in milliseconds (default: performance.now). Never compared with a file's own time. */
   now?: () => number;
+  /** The longest one file may be held back as "still being written" before it goes as it is, and is reported (default 30 s). */
+  maxHoldMs?: number;
   /** Test only: where changes come from. */
   source?: (root: string, h: WatchHandlers) => WatchSource;
   log?: (note: string) => void;
@@ -69,7 +72,7 @@ export class ProjectWatcher {
   #stopped = false;
   #count = 0;
   /** Files that changed lately: where they were last seen, so a file still growing is told apart from one that has settled. */
-  readonly #recent = new Map<string, { size: number; mtime: number }>();
+  readonly #recent = new Map<string, { size: number; mtime: number; at: number; since: number }>();
   /** The conditions that are failing right now (each is reported once). */
   readonly #failing = new Set<string>();
   private constructor(o: ProjectWatcherOptions) { this.#o = o; }
@@ -79,7 +82,7 @@ export class ProjectWatcher {
     const w = new ProjectWatcher(o); w.arm(); return w;
   }
 
-  private now(): number { return (this.#o.now ?? Date.now)(); }
+  private now(): number { return (this.#o.now ?? (() => performance.now()))(); }
 
   /** Report a failing condition once; `ok` clears it so a later failure is reported again. */
   private bad(key: string, what: string, cause: unknown): void {
@@ -119,9 +122,13 @@ export class ProjectWatcher {
   }
 
   private noteRecent(file: string): void {
-    if (this.#recent.size >= MAX_RECENT) return; // a burst this large is a tool rewriting the tree; the settle check below stays bounded
     const rel = path.relative(this.#o.root, file).split(path.sep).join('/');
-    if (rel && !rel.startsWith('..')) this.#recent.set(rel, { size: -1, mtime: -1 });
+    if (!rel || rel.startsWith('..')) return;
+    const known = this.#recent.get(rel);
+    if (!known && this.#recent.size >= MAX_RECENT) return; // a burst this large is a tool rewriting the tree; the settle check below stays bounded
+    // WHY only OUR clock: when the watch told us about it. A file's own time is never compared with a clock (the two can disagree by any amount, and a file would be held for ever or never)
+    const at = this.now(); const entry = known ?? { size: -1, mtime: -1, at, since: 0 };
+    entry.at = at; this.#recent.set(rel, entry);
   }
 
   /**
@@ -129,14 +136,19 @@ export class ProjectWatcher {
    * A file that has settled is forgotten here (it goes with the next round). WHY: a partial file committed as final would be sent to the other devices as the person's real file.
    */
   async unsettled(): Promise<string[]> {
-    const out: string[] = []; const now = this.now(); const settle = this.#o.settleMs ?? 1000;
+    const out: string[] = []; const now = this.now(); const settle = this.#o.settleMs ?? 1000; const cap = this.#o.maxHoldMs ?? 30_000;
     for (const [rel, seen] of [...this.#recent]) {
       let st: fs.Stats;
       try { st = await fs.promises.lstat(path.join(this.#o.root, rel)); }
       catch { this.#recent.delete(rel); continue; /* benign: the file is gone, so there is nothing half-written to hold back */ }
-      const moved = seen.size !== -1 && (st.size !== seen.size || st.mtimeMs !== seen.mtime);
+      // a change since the last look (or since the watch told us) restarts the wait; the first look only records what the file is
+      if (seen.size !== -1 && (st.size !== seen.size || st.mtimeMs !== seen.mtime)) seen.at = now;
       seen.size = st.size; seen.mtime = st.mtimeMs;
-      if (moved || now - st.mtimeMs < settle) out.push(rel); else this.#recent.delete(rel);
+      if (now - seen.at >= settle) { this.#recent.delete(rel); continue; }
+      // WHY a limit: a file that never stops changing (a log) must not hold back the whole project (and the other device's updates) for ever; it goes as it is, and the person is told
+      if (!seen.since) seen.since = now;
+      if (now - seen.since >= cap) { this.#recent.delete(rel); this.bad('held', 'keep a file that never stops changing out of a sync (it was synced as it was after thirty seconds)', new Error(rel.length > 0 ? 'file kept changing' : '')); continue; }
+      out.push(rel);
     }
     return out;
   }
@@ -187,6 +199,7 @@ export class ProjectWatcher {
     else this.ok('send');
     if ((res.oversize?.length ?? 0) > 0) this.bad('oversize', 'keep every file of this project in sync (some files are over the size limit and stay on this device)', new Error(`${res.oversize!.length} file(s) over the limit`));
     else this.ok('oversize');
+    if ((res.held ?? 0) > 0) this.recheckSoon(this.#o.settleMs ?? 1000); else this.ok('held');
     if ((res.braked ?? 0) > 0) { this.#o.log?.(`a large deletion (${res.braked} files) is held until the folder is quiet`); this.recheckSoon(this.#o.recheckMs ?? 15_000); }
   }
   private failed(cause: unknown): void {

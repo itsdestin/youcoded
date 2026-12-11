@@ -168,7 +168,7 @@ describe('hidden copies stay consistent on every device (seed 4002: heads equal,
     w.write('A', 'f.txt', 'one\ntwo\nCHANGED\n'); await w.devs.get('A')!.project.pump();
     // the folder is damaged right after the apply moved the history (a stand-in for any bug or outside writer in that window)
     const b = await w.device('B', { crash: (p) => { if (p === 'apply:after-ref') fs.writeFileSync(path.join(w.devs.get('B')!.root, 'g.txt'), 'DAMAGED\n'); } });
-    await w.deliver(); await b.project.pump();
+    w.tick += 3; await w.deliver(); await b.project.pump();
     const hit = b.events.find((e) => e.type === 'folder-mismatch');
     expect(hit && hit.type === 'folder-mismatch' && hit.paths).toEqual(['g.txt']); // named, and only the damaged path (not the files the update wrote)
   }, 120_000);
@@ -401,7 +401,7 @@ describe('crash safety: no half-applied state, nothing lost', () => {
       await w.devs.get('A')!.project.pump();
       // B receives it and crashes while applying
       const crashing = await w.device('B', { crash: (p) => { if (p === point) throw new Error(`crash at ${p}`); } });
-      await w.deliver();
+      w.tick += 3; await w.deliver();                                                              // every frame is ready (their delay is random: a test must not depend on the draw)
       await expect(crashing.project.pump()).rejects.toThrow('crash at');
       // the user keeps working in the half-written folder, then the app restarts
       const restarted = await w.device('B');

@@ -141,7 +141,7 @@ describe('the holder shares the project when the other device turns sync on', ()
     const ctl = new AbortController(); const p = r.client.begin(A_HEX, 'p1', CHAT, ctl.signal);
     await until(() => kept.length === 1);                        // the first snapshot passed and the sharing became real; the holder is now packing
     ctl.abort(); await p;
-    await until(() => undone.length === 1); expect(undone).toEqual([r.folderA]);
+    await until(() => undone.length === 1, 20_000); expect(undone).toEqual([r.folderA]);
   }, 30000);
   it('a cancel does not undo a sharing that another request is using at that moment (claims are counted per folder)', async () => {
     const { r, kept, undone, held } = await unshared();

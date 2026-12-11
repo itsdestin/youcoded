@@ -87,31 +87,50 @@ describe('failures are loud, once, and clear on recovery', () => {
 });
 
 describe('a file that is still being written stays out', () => {
-  it('a file whose time is within the last second is held back; a settled one is not; the held one goes once it has settled', async () => {
+  it('a file the watch just reported is held back for a moment; a file that has been quiet is not; the held one goes once it has been quiet (no file time or wall clock is compared)', async () => {
     const r = rig(); r.h.ready(false, 0); await tick(200);
-    const now = Date.now();
-    fs.writeFileSync(path.join(r.root, 'partial.bin'), 'half'); fs.utimesSync(path.join(r.root, 'partial.bin'), new Date(now), new Date(now));
-    fs.writeFileSync(path.join(r.root, 'done.txt'), 'whole'); fs.utimesSync(path.join(r.root, 'done.txt'), new Date(now - 60_000), new Date(now - 60_000));
-    r.h.event('add', path.join(r.root, 'partial.bin')); r.h.event('change', path.join(r.root, 'done.txt'));
+    fs.writeFileSync(path.join(r.root, 'done.txt'), 'whole'); r.h.event('change', path.join(r.root, 'done.txt'));
+    await tick(1500);
+    fs.writeFileSync(path.join(r.root, 'partial.bin'), 'half'); r.h.event('add', path.join(r.root, 'partial.bin'));
     expect(await w!.unsettled()).toEqual(['partial.bin']);
     await tick(1500);                                                          // a moment passes; the file did not change again
     expect(await w!.unsettled()).toEqual([]);
   });
-  it('a file that keeps growing is held however long it grows (no cut at the ceiling), the others are not, and it goes the moment it stops', async () => {
+  it('a file whose own time is far in the past or far in the future is treated the same (only changes seen by us count)', async () => {
+    const r = rig(); r.h.ready(false, 0); await tick(200);
+    const f = path.join(r.root, 'odd.bin'); fs.writeFileSync(f, 'x');
+    for (const when of [Date.now() - 10 * 86_400_000, Date.now() + 10 * 86_400_000]) {
+      fs.utimesSync(f, new Date(when), new Date(when)); r.h.event('change', f);
+      await w!.unsettled(); await tick(1200);
+      expect(await w!.unsettled(), `mtime ${new Date(when).toISOString()}`).toEqual([]);
+    }
+  });
+  it('a file that keeps growing is held while it grows (no cut at the ceiling), the others are not, and it goes the moment it stops', async () => {
     const r = rig(); r.h.ready(false, 0); await tick(200);
     const f = path.join(r.root, 'growing.log');
     for (let i = 0; i < 24; i++) {                                              // 12 seconds of writing (a write every half second), longer than the 400 ms ceiling and the 1 s settle
-      fs.appendFileSync(f, 'x'.repeat(100)); const t = new Date(Date.now()); fs.utimesSync(f, t, t);
-      r.h.event('change', f); await tick(500);
+      fs.appendFileSync(f, 'x'.repeat(100)); r.h.event('change', f); await tick(500);
       expect(await w!.unsettled()).toEqual(['growing.log']);
     }
     await tick(1500); expect(await w!.unsettled()).toEqual([]);
   });
+  it('a file that never stops changing is held at most thirty seconds, then goes as it is, and the person is told once', async () => {
+    const r = rig(); r.h.ready(false, 0); await tick(200);
+    const f = path.join(r.root, 'never.log'); let held = 0;
+    for (let i = 0; i < 80; i++) { fs.appendFileSync(f, 'x'); r.h.event('change', f); await tick(500); if ((await w!.unsettled()).length) held++; else break; }
+    expect(held).toBeGreaterThan(50); expect(held).toBeLessThan(70);           // about 30 s of half-seconds
+    expect(reported.filter((x) => x.includes('never stops changing'))).toHaveLength(1);
+  });
   it('a round that held something back looks again soon, on its own, until the file has settled', async () => {
     const r = rig(); r.h.ready(false, 0); await tick(200);
-    const f = path.join(r.root, 'late.bin'); fs.writeFileSync(f, 'a'); const t = new Date(Date.now()); fs.utimesSync(f, t, t);
+    const f = path.join(r.root, 'late.bin'); fs.writeFileSync(f, 'a');
     r.h.event('add', f); await tick(200); const n = r.rounds.n;                // the round ran (the real project would have left the file out)
     await tick(1100); expect(r.rounds.n).toBeGreaterThan(n);                   // and it came back by itself
+  });
+  it('a round that reports files held back asks again after the settle time, however the held file is tracked', async () => {
+    const r = rig(); r.h.ready(false, 0); await tick(200);
+    r.next.r = { held: 2 }; w!.nudge(); await tick(200); const n = r.rounds.n;
+    await tick(1100); expect(r.rounds.n).toBe(n + 1);
   });
 });
 

@@ -37,14 +37,20 @@ describe('project files over the real services', () => {
   }, 300_000);
 
   it('both edit the same file: both versions are kept, the same on both devices, and no folder-mismatch is ever raised', async () => {
-    const { sa, sb, round } = await two();
+    const { sa, sb, pa, pb, A, B, round } = await two();
     // a shared starting point first (two folders that each began on their own are "diverged", a different case)
     fs.writeFileSync(path.join(sa.root, 'f.txt'), 'one\ntwo\nthree\n');
     await W.until(async () => { await round(); return fs.existsSync(path.join(sb.root, 'f.txt')); }, 'the starting file reaches B', 60_000, 500);
     await W.until(async () => { await round(); return true; }, 'settled', 1_000, 500);
     fs.writeFileSync(path.join(sa.root, 'f.txt'), 'one\nFROM-A\nthree\n');
     fs.writeFileSync(path.join(sb.root, 'f.txt'), 'one\nFROM-B\nthree\n');
-    await W.until(async () => { await round(); return files(sa.root).length === 2 && files(sb.root).length === 2; }, 'both versions exist on both devices', 120_000, 500);
+    // WHY the long failure text: when this does not converge the next reader needs each device's files, heads and who said hello, not just "not true"
+    const explain = async (): Promise<string> => {
+      const one = async (n: string, root: string, p: typeof pa, id: string) => { const st = await p.status(); return `${n}(${id.slice(0, 6)}): files=${JSON.stringify(files(root).map((f) => `${f}=${JSON.stringify(fs.readFileSync(path.join(root, f), 'utf8'))}`))} head=${await p.head()} heardFrom=${JSON.stringify(Object.entries(st.peers).map(([k, v]) => `${k.slice(0, 6)}:${String(v).slice(0, 7)}`))} held=${JSON.stringify(st.held)} refused=${JSON.stringify(st.refused)} diverged=${JSON.stringify(st.diverged)} stats=${JSON.stringify(p.stats)}`; };
+      return `${await one('A', sa.root, pa, A.svc.status().deviceId)}\n${await one('B', sb.root, pb, B.svc.status().deviceId)}\nlog tail: ${W.logs.slice(-8).join(' | ')}`;
+    };
+    try { await W.until(async () => { await round(); return files(sa.root).length === 2 && files(sb.root).length === 2; }, 'both versions exist on both devices', 120_000, 500); }
+    catch (e) { throw new Error(`${(e as Error).message}\n${await explain()}`); }
     expect(files(sa.root)).toEqual(files(sb.root));
     const texts = (root: string): string[] => files(root).map((f) => fs.readFileSync(path.join(root, f), 'utf8')).sort();
     expect(texts(sa.root)).toEqual(['one\nFROM-A\nthree\n', 'one\nFROM-B\nthree\n']);

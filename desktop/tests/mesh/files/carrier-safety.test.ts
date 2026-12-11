@@ -23,6 +23,24 @@ describe('a project goes only to a device that said it holds it', () => {
   }, 120_000);
 });
 
+describe('a hello that is lost never leaves a device unserved', () => {
+  it('every live frame is lost for a long while (hellos, tips): once frames flow again both devices converge, with edits made meanwhile on both sides', async () => {
+    const w = new FilesWorld(['A', 'B']); await w.all(); w.write('A', 'start.txt', 'shared start\n');
+    for (let i = 0; i < 12; i++) { w.tick++; await w.deliver({ pDropLive: 1 }); for (const n of ['A', 'B']) await w.devs.get(n)!.project.pump(); }   // every hello and tip is lost: neither device has heard of the other
+    expect(w.read('B', 'start.txt')).toBeNull();                                                  // and no content went to a device that has not said it holds the project
+    expect(await w.quiesce()).not.toBeNull();                                                     // frames flow again: the next rounds say hello again and serve each other
+    expect(w.read('B', 'start.txt')).toBe('shared start\n');
+    w.write('A', 'a.txt', 'from A\n'); w.write('B', 'b.txt', 'from B\n'); expect(await w.quiesce()).not.toBeNull();
+    expect(w.read('B', 'a.txt')).toBe('from A\n'); expect(w.read('A', 'b.txt')).toBe('from B\n');
+  }, 120_000);
+  it('only one side\'s hello is ever heard: the other still learns of it from the first content it receives', async () => {
+    const w = new FilesWorld(['A', 'B']); await w.device('A'); w.write('A', 'a.txt', 'from A\n');
+    for (let i = 0; i < 3; i++) { w.tick++; await w.devs.get('A')!.project.pump(); }              // A's hellos went to a B that did not exist yet
+    await w.device('B'); expect(await w.quiesce()).not.toBeNull(); expect(w.read('B', 'a.txt')).toBe('from A\n');            // B turned it on later: it is served
+    w.write('B', 'b.txt', 'from B\n'); expect(await w.quiesce()).not.toBeNull(); expect(w.read('B', 'a.txt')).toBe('from A\n'); expect(w.read('A', 'b.txt')).toBe('from B\n');
+  }, 120_000);
+});
+
 describe('a file that is still being written is never committed as final', () => {
   it('a new file and an edit that are held back stay out of the commit and out of what is sent; they go with the next round', async () => {
     const w = new FilesWorld(['A', 'B']); await w.all();
@@ -41,6 +59,28 @@ describe('a file that is still being written is never committed as final', () =>
     expect(await w.quiesce()).not.toBeNull();
     expect(w.read('B', 'partial.bin')).toBe('HALF-AND-THE-REST'); expect(w.read('B', 'f.txt')).toBe('v2-whole\n');
   }, 120_000);
+});
+
+describe('a file that is held back never loses the clash rule', () => {
+  it('both edit the same file, one side\'s file is still being written for several rounds: when it settles BOTH versions are kept, the same on both devices', async () => {
+    const w = new FilesWorld(['A', 'B']); await w.all(); w.write('A', 'f.txt', 'one\ntwo\nthree\n'); expect(await w.quiesce()).not.toBeNull();
+    let held = true; w.devs.get('A')!.project.setUnsettled(async () => (held ? ['f.txt'] : []));
+    w.write('A', 'f.txt', 'one\nFROM-A\nthree\n'); w.write('B', 'f.txt', 'one\nFROM-B\nthree\n');
+    for (let i = 0; i < 6; i++) await w.step();                                                // A's file is held back while B's edit arrives
+    held = false;
+    expect(await w.quiesce()).not.toBeNull();
+    expect(w.files('A')).toEqual(w.files('B')); expect(w.files('A')).toHaveLength(2);
+    const texts = (n: string): string[] => w.files(n).map((f) => w.read(n, f)!).sort();
+    expect(texts('A')).toEqual(['one\nFROM-A\nthree\n', 'one\nFROM-B\nthree\n']); expect(texts('B')).toEqual(texts('A'));
+  }, 120_000);
+  it('while a file is held back the project merges nothing (so nothing is decided without it), and takes the other device\'s update the round after the hold ends', async () => {
+    const w = new FilesWorld(['A', 'B']); await w.all(); w.write('A', 'f.txt', 'x\n'); expect(await w.quiesce()).not.toBeNull();
+    let held = true; w.devs.get('A')!.project.setUnsettled(async () => (held ? ['f.txt'] : []));
+    w.write('B', 'g.txt', 'from B\n');
+    let heldSeen = 0; for (let i = 0; i < 8; i++) { w.tick++; await w.deliver(); heldSeen += (await w.devs.get('A')!.project.pump()).held ?? 0; await w.devs.get('B')!.project.pump(); }
+    expect(heldSeen).toBeGreaterThan(0); expect(w.read('A', 'g.txt')).toBeNull();
+    held = false; expect(await w.quiesce()).not.toBeNull(); expect(w.read('A', 'g.txt')).toBe('from B\n');
+  }, 60_000);
 });
 
 describe('a folder that is gone or wiped never becomes deletions', () => {

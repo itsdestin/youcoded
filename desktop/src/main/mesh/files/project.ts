@@ -107,7 +107,7 @@ const SHA = /^[0-9a-f]{40}$/;
 interface SendPlan { sent: number; /** waits for the other devices to take what was started; resolves to the number of failed sends */ finish(): Promise<number> }
 /** What `offer` reports about a project (names and numbers; never contents). `dropped` = in the history but never written to another device's folder (secrets, hidden duplicates); `oversize` = left out for size. */
 export interface ProjectOffer { head: string | null; count: number; files: number; bytes: number; historyBytes: number; dropped: string[]; oversize: string[]; issues: Issue[] }
-export interface PumpResult { committed?: string; /** how many files a very large deletion would remove: held back until the folder has been quiet for a minute */ braked?: number; oversize: string[]; updated: boolean; copies: string[]; sent: number; sendFailures: number; head: string | null }
+export interface PumpResult { committed?: string; /** how many files were held back as still being written (nothing was merged this round) */ held?: number; /** how many files a very large deletion would remove: held back until the folder has been quiet for a minute */ braked?: number; oversize: string[]; updated: boolean; copies: string[]; sent: number; sendFailures: number; head: string | null }
 
 export class MeshProject {
   readonly inner: GitTransport;
@@ -214,22 +214,24 @@ export class MeshProject {
 
   /** GitTransport's own stage-and-commit: with no remote configured its push() does exactly "stage everything, keep secrets and over-cap
    *  files out, commit" and returns. Reusing it keeps one set of staging rules (the guards, the lock handling, the corruption classifier). */
-  private async snapshot(): Promise<{ commit?: string; oversize: string[]; braked?: number }> {
+  private async snapshot(): Promise<{ commit?: string; oversize: string[]; braked?: number; held?: number }> {
     const before = await this.head();
     // WHY first: a folder that is gone (an unmounted disk, a move, a failed unpack) must never become "every file deleted" in the history and then on every other device
     await this.guardRoot(before);
     const braked = await this.massDeleteBrake(before);
     if (braked) return { oversize: [], braked };
+    this.heldNow = 0;
     const r = await this.inner.push(this.o.space, `sync from ${this.o.deviceName}`);
     const after = await this.head();
     if (after !== before) await this.syncView(before, after);
-    return { commit: r.commit, oversize: r.oversize };
+    return { commit: r.commit, oversize: r.oversize, held: this.heldNow };
   }
 
   /** Files that are still being written (set by the folder watcher). */
   private unsettledFn: (() => Promise<string[]>) | null = null;
   setUnsettled(fn: (() => Promise<string[]>) | null): void { this.unsettledFn = fn; }
-  private async holdBack(): Promise<string[]> { return this.unsettledFn ? this.unsettledFn() : []; }
+  private heldNow = 0;
+  private async holdBack(): Promise<string[]> { const r = this.unsettledFn ? await this.unsettledFn() : []; this.heldNow = r.length; return r; }
 
   private async guardRootThere(): Promise<void> {
     try { await fs.promises.readdir(this.root); }
@@ -487,6 +489,10 @@ export class MeshProject {
    *  so the next pump sends the bundle again. WHY rate limited: a peer that can never take the bundle (it keeps refusing it) must not make this device cut and send it in a loop. */
   onWant(sender: string, _want: WantBody): void {
     if (!HEX32.test(sender)) return;
+    // WHY a request is also a hello: a device that asks for our update holds this project (it is the only reason to ask), so it is served. Without this a device whose own hello was lost, and that has no history to send
+    // yet, asked for ever and was never answered.
+    void this.serial(async () => { await this.loadState(); if (!this.state.peerHeads[sender]) { this.state.peerHeads[sender] = '0'.repeat(40); await this.saveState(); } })
+      .catch((cause) => reportFailure({ what: 'note that another device holds this project', cause, where: 'mesh.files' }));
     const last = this.lastResend.get(sender) ?? -Infinity;
     if (this.now() - last < RESEND_EVERY_MS) return;
     this.lastResend.set(sender, this.now());
@@ -742,6 +748,15 @@ export class MeshProject {
     return { kind: KIND_TIP, body: tipBody({ project: this.o.projectId, tip: head, count, ack }) };
   }
 
+  /** With no history: say hello (the all-zero head) only to peers that never reported to us, or that told us where they are and are waiting for an answer. Nothing is sent once both know. */
+  private async helloUnheard(): Promise<void> {
+    for (const p of this.o.peers()) {
+      const owed = this.owe.delete(p);
+      if (this.state.peerHeads[p] && !owed) continue;
+      this.o.link.sendLive({ group: this.o.group, ...this.tipFrame('0'.repeat(40), 0, owed), to: Buffer.from(p, 'hex') });
+    }
+  }
+
   /** Tell every peer our head (a hello). */
   async hello(): Promise<void> {
     return this.serial(async () => {
@@ -918,14 +933,17 @@ export class MeshProject {
       await this.leftoverBundles();
       await this.askForMissing();
       const snap = await this.snapshot();
-      const merged = await this.integrateLocked();
+      // WHY nothing is merged while a file is held back as still being written: an edit that is not in the history yet would look like a change made AFTER the other device's version arrived, and the clash rule
+      // (both versions kept) would be lost (found by the same-file test under load). The round after the file settles merges everything; the watcher comes back for it on a timer.
+      const merged = snap.held ? { updated: false, copies: [] as string[] } : await this.integrateLocked();
       const head = await this.head();
-      const plan = head ? await this.sendRound(head) : { sent: 0, finish: async () => 0 };
+      // WHY a device with no history yet still says hello to a device that has not heard from it (and answers a tip it was sent): a lost hello must not leave it unserved for ever
+      const plan = head ? await this.sendRound(head) : (await this.helloUnheard(), { sent: 0, finish: async () => 0 });
       return { snap, merged, head, plan };
     });
     return round.then(async ({ snap, merged, head, plan }) => {
       const sendFailures = await plan.finish();
-      return { committed: snap.commit, braked: snap.braked, oversize: snap.oversize, updated: merged.updated, copies: merged.copies, sent: plan.sent, sendFailures, head };
+      return { committed: snap.commit, braked: snap.braked, held: snap.held, oversize: snap.oversize, updated: merged.updated, copies: merged.copies, sent: plan.sent, sendFailures, head };
     });
   }
 
@@ -934,7 +952,8 @@ export class MeshProject {
     return this.serial(async () => {
       await this.guardRootThere();
       await this.loadState(); await this.recoverLocked(); await this.leftoverBundles();
-      await this.snapshot();
+      const snap = await this.snapshot();
+      if (snap.held) return { updated: false, conflictCopies: [], contacted: true };   // see pump: nothing is merged while a file is held back
       const m = await this.integrateLocked();
       return { updated: m.updated, conflictCopies: m.copies, contacted: true };
     });
