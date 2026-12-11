@@ -76,9 +76,11 @@ export const MESH: readonly ScreenEntry[] = [
   ...menuScenes('chat/project-copy#confirm-nospace', { watch: 'live', more: { project: 'missing', copy: 'nospace' }, mark: 'chat/project-copy', steps: [] }),
   ...['copying', 'preparing', 'checking', 'placing', 'waiting', 'done', 'done-late', 'stopped', 'nospace-failed', 'held', 'failed'].flatMap((x) => {
     const tags = ['chat', 'view', 'mesh'];
+    // WHY sameAs: "checking" and "placing" are two engine steps after the last byte that the bar draws identically on purpose (same words, same busy look, no sizes) — the screen check would otherwise flag them as a stale look-alike
+    const same = (suffix: string) => (x === 'placing' ? { sameAs: { name: `chat#copy-checking${suffix}`, why: 'checking and placing are drawn the same: the finishing steps show no sizes' } } : {});
     return [
-      { name: `chat#copy-${x}`, tags, session: x === 'done-late' ? 'wb-2' : 'wb-1', params: { mesh: 'watch', watch: 'local', copy: x }, waitMs: 1000 },
-      { name: `chat#copy-${x}-phone`, tags: [...tags, 'narrow'], session: x === 'done-late' ? 'wb-2' : 'wb-1', viewport: PHONE, params: { mesh: 'watch-phone', watch: 'local', copy: x }, waitMs: 1000 },
+      { name: `chat#copy-${x}`, tags, session: x === 'done-late' ? 'wb-2' : 'wb-1', params: { mesh: 'watch', watch: 'local', copy: x }, waitMs: 1000, ...same('') },
+      { name: `chat#copy-${x}-phone`, tags: [...tags, 'narrow'], session: x === 'done-late' ? 'wb-2' : 'wb-1', viewport: PHONE, params: { mesh: 'watch-phone', watch: 'local', copy: x }, waitMs: 1000, ...same('-phone') },
     ] as ScreenEntry[];
   }),
   ...['local', 'live', 'offline', 'notsent', 'update', 'closed', 'busy', 'failed'].flatMap((x) => watchChat(x)),
