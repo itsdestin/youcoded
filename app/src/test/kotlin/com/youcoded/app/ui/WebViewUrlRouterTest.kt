@@ -145,6 +145,45 @@ class WebViewUrlRouterTest {
         assertEquals(emptyList<Pair<String, String>>(), actions.downloads)
     }
 
+    // SPIKE S3: the wall exemption. Exactly one https host + path shape loads as a no-tap sub-frame; everything else is as before.
+    private val wallTok = "0123456789abcdef0123456789abcdef"
+    @Test fun `wall host - a no-tap sub-frame load of the exact wall address is allowed`() {
+        val actions = FakeActions()
+        val router = WebViewUrlRouter(actions, paired, wallHost = "ycwall.invalid")
+        assertFalse(router.onNavigation("https://ycwall.invalid/w/$wallTok", isMainFrame = false, hasGesture = false))
+        assertEquals(emptyList<String>(), actions.external)
+    }
+
+    @Test fun `wall host - no exemption unless the wall host is configured (production default)`() {
+        val router = WebViewUrlRouter(FakeActions(), paired)
+        assertTrue(router.onNavigation("https://ycwall.invalid/w/$wallTok", isMainFrame = false, hasGesture = false))
+    }
+
+    @Test fun `wall host - lookalikes, other shapes and other schemes stay refused`() {
+        val actions = FakeActions()
+        val router = WebViewUrlRouter(actions, paired, wallHost = "ycwall.invalid")
+        for (u in listOf(
+            "https://ycwall.invalid.evil.example/w/$wallTok",
+            "https://ycwall.invalid@evil.example/w/$wallTok",
+            "https://evil.example/w/$wallTok",
+            "http://ycwall.invalid/w/$wallTok",
+            "https://ycwall.invalid:8443/w/$wallTok",
+            "https://ycwall.invalid/w/$wallTok?x=1",
+            "https://ycwall.invalid/w/${wallTok.uppercase()}",
+            "https://ycwall.invalid/w/short",
+            "https://ycwall.invalid/other",
+            "http://127.0.0.1:9901/w/$wallTok",
+        )) assertTrue("must stay refused: $u", router.onNavigation(u, isMainFrame = false, hasGesture = false))
+        assertEquals(emptyList<String>(), actions.external)
+    }
+
+    @Test fun `wall host - a wall address as the whole page is refused, not opened in a browser`() {
+        val actions = FakeActions()
+        val router = WebViewUrlRouter(actions, paired, wallHost = "ycwall.invalid")
+        assertTrue(router.onNavigation("https://ycwall.invalid/w/$wallTok", isMainFrame = true, hasGesture = true))
+        assertEquals(emptyList<String>(), actions.external)
+    }
+
     @Test fun `a frame inside the page cannot navigate itself out unless it was tapped`() {
         val actions = FakeActions()
         val router = WebViewUrlRouter(actions, paired)
