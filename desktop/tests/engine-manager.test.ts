@@ -12,7 +12,7 @@ import {
   EngineManager, selectInstallAsset, backendDeviceRefusal, isDeviceClassLoadError,
   smallestCompleteModel, routerErrorText, clampContextWindow, resolveEffectiveContext,
 } from '../src/main/engine/engine-manager';
-import { EngineAcquisition } from '../src/main/engine/engine-acquisition';
+import { EngineAcquisition, EngineInstallDeferred } from '../src/main/engine/engine-acquisition';
 import { ENGINE_VERSION } from '../src/main/engine/engine-pin';
 import { updateEngineConfig, readEngineConfig, updateModelSettings } from '../src/main/engine/engine-config';
 import { presetFilePath } from '../src/main/engine/model-presets';
@@ -184,7 +184,7 @@ describe('EngineManager — on a temp home', () => {
         { key: 'qwen35.block_count', type: T.u32, value: 65 },
         { key: 'qwen35.nextn_predict_layers', type: T.u32, value: 1 },
       ]));
-      // Heads, but a mixture of experts: measured too small a gain to pay MTP's reading cost.
+      // Heads on a mixture of experts: gets MTP too (Qwen4-35B-A3B measured a large writing gain).
       fs.writeFileSync(path.join(cacheDir, 'qwen-moe-heads-Q6_K.gguf'), buildGguf([
         { key: 'general.architecture', type: T.string, value: 'qwen35moe' },
         { key: 'qwen35moe.block_count', type: T.u32, value: 41 },
@@ -199,7 +199,7 @@ describe('EngineManager — on a temp home', () => {
     }
     const presetText = () => fs.readFileSync(presetFilePath(home.root), 'utf8');
 
-    it('writes MTP into the section of a dense model with heads, and not for a plain or mixture-of-experts model', async () => {
+    it('writes MTP into the section of every model with heads, mixture-of-experts included, and not for a plain model', async () => {
       await plantFiles();
       const mgr = new EngineManager(home, userData, 9999, {});
       await (mgr as any).refreshMtpModels();
@@ -207,8 +207,8 @@ describe('EngineManager — on a temp home', () => {
       const file = presetText();
       expect(file).toMatch(/\[qwen-heads-Q8_0\]\nspec-type = draft-mtp\nspec-draft-n-max = 3/);
       expect(file).not.toMatch(/\[gemma-plain-Q8_0\]/);
-      expect(file).not.toMatch(/\[qwen-moe-heads-Q6_K\]/);
-      expect((mgr as any).spawnConfig().mtpModelIds).toEqual(['qwen-heads-Q8_0']);
+      expect(file).toMatch(/\[qwen-moe-heads-Q6_K\]\nspec-type = draft-mtp\nspec-draft-n-max = 3/);
+      expect([...(mgr as any).spawnConfig().mtpModelIds].sort()).toEqual(['qwen-heads-Q8_0', 'qwen-moe-heads-Q6_K']);
     });
 
     it('writes no MTP for a model it was remembered to stop from loading on this computer', async () => {
@@ -217,7 +217,9 @@ describe('EngineManager — on a temp home', () => {
       const mgr = new EngineManager(home, userData, 9999, {});
       await (mgr as any).refreshMtpModels();
       (mgr as any).writeModelPresets();
-      expect(presetText()).not.toMatch(/spec-type/);
+      expect(presetText()).not.toMatch(/\[qwen-heads-Q8_0\]/);
+      // The other model with heads is unaffected: the memory is per model.
+      expect((mgr as any).spawnConfig().mtpModelIds).toEqual(['qwen-moe-heads-Q6_K']);
       expect(presetText()).not.toMatch(/noMtp|no-mtp/i);   // the memory never reaches the engine's file
     });
 
@@ -1970,6 +1972,131 @@ describe('launch auto-update', () => {
       await expect(mgr.autoUpdateOnLaunch()).resolves.toBeUndefined();
       expect(fs.existsSync(path.join(oldDir, '.complete'))).toBe(true);
       expect(mgr.status().installedVersion).toBe(OLD);
+    });
+  });
+
+  describe('EngineManager.autoUpdateOnLaunch — the swap itself', () => {
+    type Internals = {
+      acquisition: EngineAcquisition;
+      supervisor: unknown;
+      supervisorBinary: string | null;
+      swapGate: Promise<void> | null;
+      verifyBoot: (i: unknown) => Promise<void>;
+      rebuildSupervisor: (i: unknown) => Promise<void>;
+    };
+    /** Stand-in for acquisition.install that follows its real protocol: ask
+     *  beforeReveal at the last moment, then make the new install visible. */
+    function fakeAcquisitionInstall(mgr: EngineManager, onBeforeReveal?: () => void) {
+      const inner = mgr as unknown as Internals;
+      return vi.spyOn(inner.acquisition, 'install').mockImplementation(async (asset, _onP, opts = {}) => {
+        onBeforeReveal?.();
+        if (opts.beforeReveal && !opts.beforeReveal()) throw new EngineInstallDeferred();
+        const dir = plant(ENGINE_VERSION, asset.backend);
+        return { version: ENGINE_VERSION, backend: asset.backend, binaryPath: path.join(dir, 'llama-server.exe'), dir };
+      });
+    }
+
+    it('a graphics build that will not start keeps the old engine and never falls back to the CPU build', async () => {
+      const oldDir = plant(OLD, 'vulkan');
+      await updateEngineConfig(home, { backend: 'vulkan' });
+      const mgr = new EngineManager(home, userData, 9999);
+      const acqInstall = fakeAcquisitionInstall(mgr);
+      vi.spyOn(mgr as unknown as Internals, 'verifyBoot').mockRejectedValue(new Error('no Vulkan driver'));
+      await mgr.autoUpdateOnLaunch();
+      // One attempt, at the user's own backend — no second, CPU, attempt.
+      expect(acqInstall.mock.calls.map(([a]) => a.backend)).toEqual(['vulkan']);
+      expect(readEngineConfig(home).backend).toBe('vulkan');
+      expect(fs.existsSync(path.join(oldDir, '.complete'))).toBe(true);
+      expect(mgr.status().installedVersion).toBe(OLD);
+    });
+
+    it.skipIf(process.platform === 'darwin')('a user-pressed install still falls back to the CPU build when the graphics build will not start', async () => {
+      await updateEngineConfig(home, { backend: 'vulkan' });
+      const mgr = new EngineManager(home, userData, 9999);
+      const acqInstall = fakeAcquisitionInstall(mgr);
+      vi.spyOn(mgr as unknown as Internals, 'verifyBoot').mockImplementation(async (i: any) => {
+        if (i.backend === 'vulkan') throw new Error('no Vulkan driver');
+      });
+      await mgr.install();
+      expect(acqInstall.mock.calls.map(([a]) => a.backend)).toEqual(['vulkan', 'cpu']);
+    });
+
+    it('a chat started during the download postpones the swap to the next launch', async () => {
+      const oldDir = plant(OLD);
+      const mgr = new EngineManager(home, userData, 9999);
+      const verify = vi.spyOn(mgr as unknown as Internals, 'verifyBoot').mockResolvedValue(undefined);
+      const progress = vi.fn();
+      mgr.on('install-progress', progress);
+      // The engine is started (by a chat) while the archive downloads.
+      fakeAcquisitionInstall(mgr, () => {
+        (mgr as unknown as Internals).supervisor = { status: () => 'running', stop: vi.fn(async () => {}) };
+      });
+      await expect(mgr.autoUpdateOnLaunch()).resolves.toBeUndefined();
+      expect(verify).not.toHaveBeenCalled();
+      expect(fs.existsSync(path.join(oldDir, '.complete'))).toBe(true);
+      expect((mgr as unknown as { currentInstall: () => { version: string } }).currentInstall().version).toBe(OLD);
+      // Postponing is not a failure: nothing tells the user something went wrong.
+      expect(progress.mock.calls.some(([p]) => p.kind === 'error')).toBe(false);
+      expect((mgr as unknown as Internals).swapGate).toBeNull();
+    });
+
+    it('a build that will not start is tried twice in the background, then left for the Update button', async () => {
+      plant(OLD);
+      const mgr = new EngineManager(home, userData, 9999);
+      const acqInstall = fakeAcquisitionInstall(mgr);
+      vi.spyOn(mgr as unknown as Internals, 'verifyBoot').mockRejectedValue(new Error('will not start'));
+      for (let i = 0; i < 4; i++) await mgr.autoUpdateOnLaunch();
+      expect(acqInstall).toHaveBeenCalledTimes(2);
+      // A user-pressed install is never capped.
+      await expect(mgr.install()).rejects.toThrow();
+      expect(acqInstall.mock.calls.length).toBeGreaterThan(2);
+    });
+
+    it('being offline never counts toward that cap', async () => {
+      plant(OLD);
+      const mgr = new EngineManager(home, userData, 9999);
+      const acqInstall = vi.spyOn((mgr as unknown as Internals).acquisition, 'install').mockRejectedValue(new Error('offline'));
+      for (let i = 0; i < 4; i++) await mgr.autoUpdateOnLaunch();
+      expect(acqInstall).toHaveBeenCalledTimes(4);
+    });
+
+    it('an engine start already on its way when the swap is decided postpones the swap', async () => {
+      plant(OLD);
+      const mgr = new EngineManager(home, userData, 9999);
+      const verify = vi.spyOn(mgr as unknown as Internals, 'verifyBoot').mockResolvedValue(undefined);
+      // A chat has entered rebuildSupervisor but not yet reached ensureRunning, so
+      // the supervisor still reads 'stopped'.
+      fakeAcquisitionInstall(mgr, () => { (mgr as unknown as { startsPending: number }).startsPending = 1; });
+      await mgr.autoUpdateOnLaunch();
+      expect(verify).not.toHaveBeenCalled();
+      expect((mgr as unknown as { currentInstall: () => { version: string } }).currentInstall().version).toBe(OLD);
+    });
+
+    it('an engine start asked for during the swap waits for it, then runs the NEW engine', async () => {
+      plant(OLD);
+      const mgr = new EngineManager(home, userData, 9999);
+      const inner = mgr as unknown as Internals;
+      fakeAcquisitionInstall(mgr);
+      let finishBoot!: () => void;
+      let chatStart: Promise<void> | null = null;
+      let startedDuringSwap = false;
+      vi.spyOn(inner, 'verifyBoot').mockImplementation(() => new Promise<void>((resolve) => {
+        // A chat asks for the engine while the new build's test boot is running,
+        // holding the install it read before the swap (the old one).
+        const oldInstall = { version: OLD, backend: 'cpu', binaryPath: path.join(engineRoot, `${OLD}-cpu`, 'llama-server.exe') };
+        chatStart = inner.rebuildSupervisor(oldInstall).then(() => { startedDuringSwap = inner.swapGate !== null; });
+        finishBoot = resolve;
+      }));
+      const update = mgr.autoUpdateOnLaunch();
+      await vi.waitFor(() => expect(finishBoot).toBeTypeOf('function'));
+      expect(inner.supervisor).toBeNull();      // the chat is waiting, not starting
+      finishBoot();
+      await update;
+      await chatStart;
+      expect(startedDuringSwap).toBe(false);
+      // Re-read after the wait: the old binary it was holding has been pruned.
+      expect(inner.supervisorBinary).toContain(`${ENGINE_VERSION}-`);
+      expect(fs.existsSync(inner.supervisorBinary!)).toBe(true);
     });
   });
 

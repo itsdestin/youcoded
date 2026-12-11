@@ -1878,7 +1878,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // Local-engine upgrades (2026-09-05): the `stress` scenario shows the engine RUNNING on an
   // AMD laptop with a ROCm switch on offer — the states the design deck photographs. Every
   // other scenario keeps the quiet stopped card the landing-page loop (row8) films.
-  let speed = { speculative: true, compressCache: true };
+  let speed = { speculative: true, compressCache: false };   // the shipped defaults (engine-config.ts)
   let prereqChecks = 0;
   let currentBackend: 'vulkan' | 'rocm' | 'cuda' | 'cpu' | 'metal' = 'vulkan';
   // An engine-wide change that is saved but has not reached the engine yet, and

@@ -7,7 +7,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { NativeHome } from '../native-home';
 import { EngineManager } from '../engine/engine-manager';
-import { readEngineConfig, modelSettingsFor } from '../engine/engine-config';
+import { readEngineConfig, modelSettingsFor, DEFAULT_ENGINE_SPEED } from '../engine/engine-config';
 import { readManifest, readManifestAsync, isManifestComplete, downloadDirFor, installedDirFor } from './download-manifest';
 import { CuratedCatalog } from './curated-catalog';
 import { HfClient, hfResolveUrl } from './hf-client';
@@ -173,13 +173,12 @@ export class ModelManager extends EventEmitter {
   /** Which KV cache types the engine will actually allocate with. The supervisor
    *  passes `--cache-type-k q8_0` and NOT `--cache-type-v`: a quantized value
    *  cache is a fatal load error whenever flash attention resolves to off. So
-   *  the value cache is always f16, and the key cache is 8-bit unless the
-   *  "compress context memory" switch has been turned off. An ABSENT switch
-   *  means compressed — that is what the engine is spawned with today, not a
-   *  guess — and reading it the other way round would over-state every model's
-   *  cache by 25%. */
+   *  the value cache is always f16, and the key cache is 8-bit only while the
+   *  "compress context memory" switch is on. An ABSENT switch means the shipped
+   *  default (DEFAULT_ENGINE_SPEED, off since b13146) — the same value the
+   *  supervisor spawns with, so the fit estimate and the real cache agree. */
   private cacheTypes(): KvCacheTypes {
-    let compress = true;
+    let compress = DEFAULT_ENGINE_SPEED.compressCache;
     try {
       const speed = (this.home.readJson('config.json') as any)?.engine?.speed;
       if (speed && typeof speed === 'object' && typeof speed.compressCache === 'boolean') {
