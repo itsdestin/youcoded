@@ -173,3 +173,24 @@ describe('registry carrier: what id and content id are uploaded (review 1 #10a)'
     expect(asked).toBe(0);
   });
 });
+
+describe('registry carrier: reads the merge commit, not the cached branch (review 1 #20)', () => {
+  it('checkPr hands back the merge commit, and publishPublic asks for the listing at that commit', async () => {
+    const sha = 'd'.repeat(40);
+    expect(await checkPr(deps({ prStates: [{ merged: true, merge_commit_sha: sha }] }), 7)).toEqual({ state: 'merged', mergeSha: sha });
+    const urls: string[] = [];
+    const d = deps({ prStates: [{ merged: true, merge_commit_sha: sha }], rawMeta: () => ({ status: 200, text: JSON.stringify({ contentId: pkg.contentId }) }) });
+    const inner = d.fetchRaw;
+    d.fetchRaw = async (u) => { urls.push(u); return inner(u); };
+    const r = await publishPublic(d, { id: 'money-3f9a2c', name: 'Money', bytes: pkg.bytes, contentId: pkg.contentId, version: 2 });
+    expect(r.status).toBe('live');
+    expect(urls[0]).toContain(`/${sha}/pages/money-3f9a2c/meta.json`);
+  });
+  it('falls back to the branch when GitHub gives no usable merge commit', async () => {
+    const urls: string[] = [];
+    const d = deps({ prStates: [{ merged: true, merge_commit_sha: 'nope' }] });
+    const inner = d.fetchRaw; d.fetchRaw = async (u) => { urls.push(u); return inner(u); };
+    await publishPublic(d, { id: 'money-3f9a2c', name: 'Money', bytes: pkg.bytes, contentId: pkg.contentId, version: 2 });
+    expect(urls[0]).toContain('/master/pages/');
+  });
+});

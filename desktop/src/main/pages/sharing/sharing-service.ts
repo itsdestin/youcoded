@@ -73,7 +73,9 @@ const GENERIC = 'Something went wrong. Try again.';
 export class PageSharingService {
   private preps = new CapabilityStore<PrepSession>(60 * 60_000);
   readonly fileTokens = new CapabilityStore<Buffer>(10 * 60_000);
-  private inspections = new CapabilityStore<StagedInspection>(30 * 60_000);
+  // WHY at most 4 (review 1, finding 19): each staged inspection holds the parsed package, its decoded files and the raw
+  // bytes (about 3x the page, up to 60+ MB), so 32 of them could hold about 2 GB.
+  private inspections = new CapabilityStore<StagedInspection>(30 * 60_000, Date.now, 4);
   private checker: UpdateChecker;
   private timer: ReturnType<typeof setInterval> | null = null;
 

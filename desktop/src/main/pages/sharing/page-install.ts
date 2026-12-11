@@ -124,7 +124,8 @@ export async function addPage(deps: InstallDeps, input: {
       await fs.writeFile(target2, f.bytes, { flag: 'wx' });
     }
     // Entries the sharer chose to send travel as starter data, and only fill an empty page: never overwrite.
-    if (pkg.starterData !== undefined && !(await exists(path.join(tmpDir, 'data.json')))) {
+    // (data.json cannot be among the package's files: the allow-list admits only page.html/json/md and declared programs.)
+    if (pkg.starterData !== undefined) {
       await fs.writeFile(path.join(tmpDir, 'data.json'), JSON.stringify({ savedAt: new Date().toISOString(), data: pkg.starterData }), { flag: 'wx' });
     }
     await writeRecord(tmpDir, record); // last

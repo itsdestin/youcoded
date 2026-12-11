@@ -245,6 +245,21 @@ describe('publish: only people I send it to', () => {
   });
 });
 
+describe('staged inspections are bounded (review 1 #19)', () => {
+  it('keeps at most four at once, dropping the oldest', async () => {
+    await makePage('budget');
+    const pb: any = await svc.packageBytes(win1, (await prepare()).prepId);
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const up: any = await svc.upload(phone, pb.base64);
+      const ins: any = await svc.inspect(phone, { fileToken: up.fileToken });
+      ids.push(ins.inspectId);
+    }
+    expect(await svc.add(phone, { inspectId: ids[0], mode: 'add' })).toMatchObject({ ok: false, code: 'INSPECTION_EXPIRED' });
+    expect(await svc.add(phone, { inspectId: ids[4], mode: 'add' })).toMatchObject({ ok: true });
+  });
+});
+
 describe('publish: an unreadable record (review 1 #13)', () => {
   it('a half-synced record is not "mine": the page is not published as the person\'s own', async () => {
     const dir = await makePage('budget');

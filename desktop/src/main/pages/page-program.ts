@@ -94,7 +94,9 @@ export async function programApprovalHash(
 }
 
 /** The environment an imported page's program starts with: a short list, never the app's whole environment. */
-const SCRUBBED_ENV_KEYS = ['PATH', 'HOME', 'USERPROFILE', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SYSTEMROOT', 'COMSPEC', 'PATHEXT'];
+const SCRUBBED_ENV_KEYS = ['PATH', 'HOME', 'USERPROFILE', 'TMPDIR', 'TEMP', 'TMP', 'LANG', 'LC_ALL', 'LC_CTYPE', 'SYSTEMROOT', 'COMSPEC', 'PATHEXT',
+  // WHY the Windows ones (review 1, finding 22): a Node or Python helper often needs them to start at all; none is a secret.
+  'APPDATA', 'LOCALAPPDATA', 'SystemDrive', 'windir', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramData'];
 export function scrubbedEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   const out: Record<string, string> = {};
   for (const k of SCRUBBED_ENV_KEYS) { const v = env[k]; if (typeof v === 'string') out[k] = v; }

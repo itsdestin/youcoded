@@ -627,6 +627,32 @@
      ]
     ]
    }
+  },
+  {
+   "name": "refuses a minApp that is not a version",
+   "expect": "BAD_FORMAT",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "x"
+    }
+   ],
+   "pkg": {
+    "minApp": "soon"
+   }
+  },
+  {
+   "name": "refuses a minApp that is not text",
+   "expect": "BAD_FORMAT",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "x"
+    }
+   ],
+   "pkg": {
+    "minApp": 7
+   }
   }
  ]
 }

@@ -149,6 +149,11 @@ describe('the environment a program starts with', () => {
     expect(await service.runProgram(OWNER, ID, 'run.mjs', '')).toMatchObject({ ok: true, output: 'hunter2' });
   });
 
+  it('scrubbedEnv keeps the Windows folders a helper needs to start, but no secret (review 1 #22)', () => {
+    expect(scrubbedEnv({ APPDATA: 'C:\\a', LOCALAPPDATA: 'C:\\l', SystemDrive: 'C:', windir: 'C:\\W', ProgramFiles: 'C:\\P', GITHUB_TOKEN: 'x' } as NodeJS.ProcessEnv))
+      .toEqual({ APPDATA: 'C:\\a', LOCALAPPDATA: 'C:\\l', SystemDrive: 'C:', windir: 'C:\\W', ProgramFiles: 'C:\\P' });
+  });
+
   it('scrubbedEnv keeps only the short list', () => {
     expect(scrubbedEnv({ PATH: '/bin', HOME: '/h', AWS_SECRET: 'x', ANTHROPIC_API_KEY: 'y', LANG: 'C' } as NodeJS.ProcessEnv)).toEqual({ PATH: '/bin', HOME: '/h', LANG: 'C' });
   });

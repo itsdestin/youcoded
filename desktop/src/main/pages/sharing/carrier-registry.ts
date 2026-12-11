@@ -53,7 +53,7 @@ export function listingFiles(input: { id: string; bytes: Uint8Array; owner: stri
 }
 
 export type PrState =
-  | { state: 'merged' }
+  | { state: 'merged'; mergeSha?: string }
   | { state: 'open' }
   | { state: 'rejected'; reason: string };
 
@@ -61,7 +61,7 @@ export type PrState =
 export async function checkPr(deps: RegistryDeps, prNumber: number): Promise<PrState> {
   const pr = await deps.client.api('GET', `/repos/${REGISTRY_REPO}/pulls/${prNumber}`);
   if (pr.status !== 200) return { state: 'open' };
-  if (pr.json?.merged === true) return { state: 'merged' };
+  if (pr.json?.merged === true) return { state: 'merged', ...(typeof pr.json.merge_commit_sha === 'string' ? { mergeSha: pr.json.merge_commit_sha } : {}) };
   if (pr.json?.state === 'closed') {
     const c = await deps.client.api('GET', `/repos/${REGISTRY_REPO}/issues/${prNumber}/comments`).catch(() => null); // benign: without CI's comment the rejection still shows the plain default sentence
     const mine = Array.isArray(c?.json)
@@ -89,10 +89,13 @@ export async function waitForMerge(deps: RegistryDeps, prNumber: number, opts: {
 }
 
 /** Is the listing live, with exactly the content just built? Reads the repo's own meta.json. */
-export async function listingIsLive(deps: RegistryDeps, id: string, contentId: string): Promise<boolean> {
+export async function listingIsLive(deps: RegistryDeps, id: string, contentId: string, mergeSha?: string): Promise<boolean> {
+  // WHY the merge commit when known (review 1, finding 20): raw.githubusercontent.com caches a branch URL for minutes, so
+  // a just-merged listing usually read as "submitted". A commit URL has never been fetched, so it is always fresh.
+  const ref = mergeSha && /^[0-9a-f]{40}$/.test(mergeSha) ? mergeSha : REGISTRY_BASE_BRANCH;
   if (!ID_RE.test(id)) return false;
   try {
-    const r = await deps.fetchRaw(`https://raw.githubusercontent.com/${REGISTRY_REPO}/${REGISTRY_BASE_BRANCH}/pages/${id}/meta.json`);
+    const r = await deps.fetchRaw(`https://raw.githubusercontent.com/${REGISTRY_REPO}/${ref}/pages/${id}/meta.json`);
     if (r.status !== 200) return false;
     return JSON.parse(r.text)?.contentId === contentId;
   } catch { return false; } // benign: an unreadable listing just means "not live yet", never success
@@ -137,7 +140,7 @@ export async function publishPublic(deps: RegistryDeps, input: { id: string; nam
   // Merged. The catalog and raw files can lag a moment: a few looks before saying "submitted".
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   for (let i = 0; i < 4; i++) {
-    if (await listingIsLive(deps, input.id, input.contentId)) {
+    if (await listingIsLive(deps, input.id, input.contentId, state.mergeSha)) {
       return { status: 'live', prUrl: pr.prUrl, listingUrl: `https://github.com/${REGISTRY_REPO}/tree/${REGISTRY_BASE_BRANCH}/pages/${input.id}`, version: input.version, contentId: input.contentId };
     }
     await sleep(2_000);
