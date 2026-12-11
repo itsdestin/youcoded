@@ -23,9 +23,14 @@ type SessionWorker = ReturnType<NonNullable<Parameters<typeof setClaudeBox>[0]>[
 declare const __ycPath: (rel: string) => string;
 
 let starting: Promise<BoxBridge> | null = null;
+let live: BoxBridge | null = null;
 
 /** Start the bridge, ask the app to open the hidden page, and wait until the box says Claude Code is ready. */
 function ensure(): Promise<BoxBridge> {
+  // WHY (build 23 on the phone): when the app is left for a moment iOS cuts the box's connections and the box
+  // stops. The finished start was remembered for good, so every chat after that was handed a dead box and ended at
+  // once ("the box is not running"). A box that has stopped is forgotten here and started again.
+  if (live && !live.isUp()) { log('INFO', 'box', 'the box had stopped; starting it again'); try { live.close(); } catch { /* benign: already closed */ } live = null; starting = null; }
   if (starting) return starting;
   const attempt = (async () => {
     const bridge = await startBoxBridge({
@@ -49,6 +54,7 @@ function ensure(): Promise<BoxBridge> {
       await bridge.tunnel(BOX_HOOK_SOCKET, 'hooks', 5100);
       await bridge.tunnel(BOX_OPEN_SOCKET, 'open', 5101);
       log('INFO', 'box', `ready, Claude Code ${up.claude}`);
+      live = bridge;
       return bridge;
     } catch (e) {
       bridge.close();
@@ -253,6 +259,14 @@ async function selfTest(): Promise<void> {
       w.send({ type: 'spawn', command: 'claude', args: [], cwd: folder, cols: 80, rows: 30, sessionId: 'self-test', pipeName: '' });
     }));
   }
+  // What happens every time the app is left and reopened: the box stops and the next request must start it again.
+  if (bridge) await step('box starts again after stopping', async () => {
+    bridge.close();
+    await new Promise((r) => setTimeout(r, 1500));
+    const again = await ensure();
+    if (again === bridge) throw new Error('the stopped box was handed out again');
+    return (await again.exec('claude', ['--version'], { timeoutMs: 30_000 })).stdout.trim();
+  });
   save(true);
 }
 // A moment after start-up, so the app's own launch is not slowed by it.
