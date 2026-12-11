@@ -121,6 +121,17 @@ describe('Continue here when the chat\'s project folder is not on this device (t
     expect(takeOver).toHaveBeenCalled();
     expect(t.startChatHere).toHaveBeenCalledWith('claude-code:c1', { talkOnly: true, filesOn: 'Phone' });
   });
+  it('restricted: with the project HERE it still takes the chat over, starts it without files (restricted, talk-only) and says `started`; nothing is refused as project-missing', async () => {
+    const takeOver = vi.fn(async () => 'entry');
+    const t = fake({ chats: [row({ project: (await import('os')).tmpdir() })], takeOver });
+    expect(await t.ui.continueHere({ chatId: 'claude-code:c1', talkOnly: true, restricted: true })).toEqual({ ok: true, sessionId: 'c1', started: true });
+    expect(takeOver).toHaveBeenCalled();
+    expect(t.startChatHere).toHaveBeenCalledWith('claude-code:c1', { talkOnly: true, filesOn: 'Phone', restricted: true });
+    // the same call without `restricted` is the ordinary one: the window resumes it itself, no engine start
+    t.startChatHere.mockClear();
+    const plain = await t.ui.continueHere({ chatId: 'claude-code:c1' });
+    expect(plain).toMatchObject({ ok: true }); expect(t.startChatHere).not.toHaveBeenCalled();
+  });
   it('every check that can refuse runs BEFORE the takeover: a device without the model answers the real reason and the chat is not taken over', async () => {
     const takeOver = vi.fn(async () => 'entry');
     const t = fake({ chats: [row({ project: GONE })], takeOver });

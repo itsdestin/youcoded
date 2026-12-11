@@ -1304,11 +1304,17 @@ export class MeshService {
    * `filesOn` is the name of the device that has the files (for the assistant's note only).
    */
   startChatHere(chat: string, o?: { talkOnly?: boolean; filesOn?: string | null; restricted?: boolean }): Promise<boolean> {
+    // WHY one start per chat at a time (R5 review): the asked/restricted marks below belong to ONE start. A second start arriving while the first runs used to share them (and its `finally` cleared the first's marks), so a normal open could
+    // be started restricted, or a restricted one with files. The second call now simply waits for and shares the first one's answer.
+    const flying = this.#starting.get(chat); if (flying) return flying;
     if (o?.talkOnly) this.#talkAsked.set(chat, o.filesOn ?? null);
-    // WHY (R5): restricted = start WITHOUT the project even though it is here (a declined folder question puts the chat back as it was)
+    // WHY (R5): restricted = start WITHOUT the project even though it is here (a declined folder question puts the chat back as it was). Memory only, for this one start: a later open, or a restart, decides from the project folder and the log again
     if (o?.restricted) this.#forceRestricted.add(chat);
-    return this.startChatHereChecked(chat).finally(() => { if (o?.talkOnly) this.#talkAsked.delete(chat); this.#forceRestricted.delete(chat); });
+    const run = this.startChatHereChecked(chat).finally(() => { this.#starting.delete(chat); this.#talkAsked.delete(chat); this.#forceRestricted.delete(chat); });
+    this.#starting.set(chat, run);
+    return run;
   }
+  readonly #starting = new Map<string, Promise<boolean>>();
   private startChatHereChecked(chat: string): Promise<boolean> {
     return this.startChatHereUnchecked(chat).catch((e) => {
       // WHY loud and not a guess: an unreadable provider record means this device cannot know which provider the chat ran on; the chat stays where it is and the log says why

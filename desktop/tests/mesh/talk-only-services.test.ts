@@ -147,6 +147,35 @@ describe('talk-only through two real services', () => {
     expect(starts.map(kind)).toEqual(['talk', 'talk', 'talk', 'back', 'plain', 'talk', 'talk', 'back', 'plain']);
     for (const s of starts.filter((x) => x.talkOnly)) expect(s.note).toContain('You cannot read, search, create');
   });
+  it('a RESTRICTED start (declined folder question) starts the chat without its files although the project is here; it does not stick: the next normal open brings the files back, once', async () => {
+    const has = { v: true };
+    const { B, starts, state } = await setup({ bHasProject: has });
+    const kind = (s: { talkOnly?: boolean; note?: string }) => (s.talkOnly ? 'talk' : s.note === FILES_BACK_NOTE ? 'back' : s.note ? 'other' : 'plain');
+    const mainTalk = async () => (await B.svc.chats()).find((r) => r.chatId === CHAT)?.logicalVersions.find((v) => v.main)?.talkOnly;
+    const restart = async (o?: { talkOnly?: boolean; filesOn?: string | null; restricted?: boolean }) => { state.live = null; state.next = 'B'; expect(await B.svc.startChatHere(CHAT, o)).toBe(true); };
+    await B.svc.takeOver(CHAT, { reason: 'chip', knowing: true });
+    await W.until(() => B.svc.hostStatus(CHAT)?.outcome === 'placed', 'B placed the chat', 30_000);
+    await restart({ talkOnly: true, filesOn: 'A', restricted: true });
+    expect(kind(starts[0])).toBe('talk'); expect(await mainTalk()).toBe(true);        // no files this time, and the log says so truthfully
+    await restart();                                                                  // a normal open: the project is here, so the files come back (the mark did not stick)
+    expect(kind(starts[1])).toBe('back'); expect(await mainTalk()).toBe(false);
+    await restart();
+    expect(kind(starts[2])).toBe('plain');                                            // and only once
+  });
+  it('a restricted start does not survive a restart of the app (it is memory for one start), and two starts of one chat at once share one answer', async () => {
+    const has = { v: true };
+    const { B, starts, state } = await setup({ bHasProject: has });
+    await B.svc.takeOver(CHAT, { reason: 'chip', knowing: true });
+    await W.until(() => B.svc.hostStatus(CHAT)?.outcome === 'placed', 'B placed the chat', 30_000);
+    state.live = null; state.next = 'B';
+    const both = await Promise.all([B.svc.startChatHere(CHAT, { talkOnly: true, filesOn: 'A', restricted: true }), B.svc.startChatHere(CHAT)]);
+    expect(both).toEqual([true, true]); expect(starts).toHaveLength(1);              // one start, not two racing over the marks
+    // a restart of the service forgets the mark: the chat is decided from the folder and the log again
+    await W.stop('B'); const B2 = await W.boot('B', { projectIsHere: async () => true });
+    state.live = null; state.next = 'B';
+    expect(await B2.svc.startChatHere(CHAT)).toBe(true);
+    expect(starts[starts.length - 1].talkOnly).toBeFalsy();
+  });
   it('the start the WINDOW makes itself (Resume list, Continue here) is decided from the same log: talk-only note while the project is missing, the "files are back" note exactly once per return', async () => {
     const has = { v: false };
     const { B, state } = await setup({ bHasProject: has });
