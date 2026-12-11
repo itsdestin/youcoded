@@ -63,6 +63,17 @@ export async function swapTab(d: SwapDeps): Promise<SwapOutcome> {
   }
 }
 
+/**
+ * Put a chat back as it was (restricted, this device, same history) after the real chat could not start or its folder question was declined (R5). Only a REAL start counts: with the project here, a plain `continueHere` just says where to resume and
+ * starts nothing, which is how a declined question used to leave no chat at all while claiming it was restored.
+ */
+export async function reopenRestrictedChat(chat: string, mesh: { continueHere(r: { chatId: string; talkOnly: true; restricted: true }): Promise<{ ok: boolean; started?: boolean }> } | undefined, show: (chat: string) => unknown): Promise<boolean> {
+  const r = await mesh?.continueHere({ chatId: chat, talkOnly: true, restricted: true });
+  if (!(r?.ok === true && r.started === true)) return false;
+  void show(chat);
+  return true;
+}
+
 export interface SwitchDeps {
   tabs(): Promise<SessionChatInfo[]>;
   /** this window holds the tab (a second window must not also run the switch) */

@@ -672,7 +672,7 @@ export function registerIpcHandlers(
     // appends to that same file), so the page boundary, and the file the watcher follows (chooseTranscriptPath), must name THAT file.
     const resumeBoundary = opts.provider === 'claude' && opts.resumeSessionId
       // WHY findResumeBoundary for a normal resume (U1): a chat whose project was copied here is started in THIS device's folder but its file is under the other device's slug (transcript-page-source.ts findResumeBoundary)
-      ? (opts.talkOnly ? (opts.talkOnly.transcriptCwd ? snapshotResumeBoundary(opts.talkOnly.transcriptCwd, opts.resumeSessionId) : null) : await findResumeBoundary(opts.cwd, opts.resumeSessionId)) : null;
+      ? (opts.talkOnly ? (opts.talkOnly.transcriptCwd ? await findResumeBoundary(opts.talkOnly.transcriptCwd, opts.resumeSessionId) : null) : await findResumeBoundary(opts.cwd, opts.resumeSessionId)) : null;
     opts = await withResumeModel(opts, resumeBoundary?.jsonlPath); await sessionManager.primeStartMode?.(opts.cwd); checkWindow(); // primeStartMode: the folder's own default permission mode, read before the start
     const info = sessionManager.createSession(opts);
     // WHY after the session exists: the control log must never say "files are back" for a chat that did not start. A failed write is loud (the note would be sent again at the next start, which is the safe direction).

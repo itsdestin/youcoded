@@ -7,7 +7,7 @@ import { TalkOnlyOfferFlow } from '../src/renderer/components/mesh/TalkOnlyOffer
 import { CopyStripFor } from '../src/renderer/components/mesh/ProjectCopyStrip';
 import { copyWords as C, copySize } from '../src/renderer/components/mesh/mesh-words';
 import { copyFailure } from '../src/renderer/components/mesh/project-copy-failure';
-import { runSwitch, swapTab, tabBusy, planStashDelivery, installSwitchDeps, resetSwitchForTests, type SwitchDeps, type SwapDeps } from '../src/renderer/components/mesh/project-copy-switch';
+import { reopenRestrictedChat, runSwitch, swapTab, tabBusy, planStashDelivery, installSwitchDeps, resetSwitchForTests, type SwitchDeps, type SwapDeps } from '../src/renderer/components/mesh/project-copy-switch';
 import { ProjectCopyStrip } from '../src/renderer/components/mesh/ProjectCopyStrip';
 import { ensureCopyFeed, setSwitching } from '../src/renderer/state/project-copy';
 import { setOwnedTabs } from '../src/renderer/state/owned-tabs';
@@ -507,5 +507,43 @@ describe('live fourth-run fixes (D1 and D3 to D6)', () => {
     expect(copyFailure({ reason: 'holder-cannot-share', why: 'app-data' })).toMatchObject({ message: C.cannotShare });
     expect(warn.mock.calls[0].join(' ')).toContain('app-data');
     warn.mockRestore();
+  });
+});
+
+
+describe('R5: a declined folder question (the new chat exits before it started)', () => {
+  it('the chat is put back only by a REAL restricted start; a plain "resume here" answer is not a restore', async () => {
+    const show = vi.fn();
+    const ask = vi.fn(async () => ({ ok: true, started: true }));
+    expect(await reopenRestrictedChat(CHAT, { continueHere: ask }, show)).toBe(true);
+    expect(ask).toHaveBeenCalledWith({ chatId: CHAT, talkOnly: true, restricted: true });
+    expect(show).toHaveBeenCalledWith(CHAT);
+    // the old behaviour: the project is here, the engine only said where to resume (nothing started) -> must NOT count as restored
+    expect(await reopenRestrictedChat(CHAT, { continueHere: async () => ({ ok: true }) }, show)).toBe(false);
+    expect(await reopenRestrictedChat(CHAT, undefined, show)).toBe(false);
+  });
+  it('real ordering: old tab closed, new session created, it exits before started -> restore runs, then the switch reads failed (strip: switchFailed + Try again)', async () => {
+    rememberAndDone();
+    const events: string[] = [];
+    const tab = { id: 't1', provider: 'claude', resumeSessionId: 'c1', projectNotHere: '/h/Budget' };
+    const d = { tabs: async () => [tab], owns: () => true, busy: () => false, watch: () => () => {}, continueInfo: async () => ({ ok: true as const, sessionId: 'c1', resume: { projectSlug: 's', projectPath: '/h/Budget', provider: 'claude' as const, model: null } }),
+      swap: (a: Parameters<SwitchDeps['swap']>[0]) => swapTab({ chat: CHAT, oldId: a.oldId, busy: () => false, readDraft: () => ({ text: '', attachments: [] }), stash: () => {}, destroy: async () => { events.push('old-closed'); }, resume: async () => { events.push('new-created'); return true; },
+        started: async () => { events.push('new-exited'); return false; }, discardNew: async () => { events.push('discard'); }, reopenRestricted: async () => { events.push('restored'); return true; } }) } as unknown as SwitchDeps;
+    await runSwitch(CHAT, d);
+    expect(events).toEqual(['old-closed', 'new-created', 'new-exited', 'discard', 'restored']);
+    expect(getCopy(CHAT)?.switching).toBe('failed');
+  });
+});
+
+
+describe('R5b: a copy that carried on by itself after an app restart', () => {
+  it('opening the chat afterwards shows the strip with the copy\'s true state', async () => {
+    (window as unknown as { claude: unknown }).claude = { session: { list: async () => [{ id: 't1', provider: 'claude', resumeSessionId: 'c1', projectNotHere: '/h/Budget' }] },
+      mesh: { onFetchProjectEvent: () => () => {}, fetchProjectActive: async () => ({ jobs: [ev({ type: 'progress', phase: 'downloading', bytesDone: 5e8, bytesTotal: 1e9, holderName: 'Desktop' })] }) } };
+    ensureCopyFeed(); // at app start the copy switcher (mounted by StartupNotices) asks the engine which copies are running
+    const { unmount } = render(<ProjectCopyStrip sessionId="t1" />);
+    await waitFor(() => expect(screen.getByText(C.copying)).toBeInTheDocument());
+    expect(screen.getByText(`${copySize(5e8)} / ${copySize(1e9)}`)).toBeInTheDocument();
+    unmount();
   });
 });

@@ -2960,7 +2960,7 @@ function AppInner() {
     const onSwitch = (e: Event) => {
       const d = (e as CustomEvent).detail as { chat: string; oldId: string; claudeSessionId: string; projectSlug: string; projectPath: string; provider?: string; model?: string; onResult: (o: import('./components/mesh/project-copy-switch').SwapOutcome) => void };
       let newTabId: string | null = null;
-      void import('./components/mesh/project-copy-switch').then(({ swapTab, tabBusy }) => swapTab({
+      void import('./components/mesh/project-copy-switch').then(({ swapTab, tabBusy, reopenRestrictedChat }) => swapTab({
         chat: d.chat, oldId: d.oldId,
         // the chat state and the box are read straight from this window's refs: nothing is awaited between this check and the close
         busy: (id) => tabBusy(chatStateMapRef.current.get(id)) || inputBarRef.current?.hasUnsettledAttachments(id) === true,
@@ -2985,7 +2985,8 @@ function AppInner() {
         },
         discardNew: async () => { if (newTabId) await window.claude.session.destroy(newTabId); },
         resume: () => handleResumeSession(d.claudeSessionId, d.projectSlug, d.projectPath, d.model, undefined, undefined, d.provider),
-        reopenRestricted: async (chat) => (await window.claude.mesh?.continueHere({ chatId: chat, talkOnly: true }))?.ok === true,
+        // WHY restricted + started (R5, live: a declined folder question ended the chat for good): with the project here, a plain call only says where to resume; `restricted` makes the engine start the chat again WITHOUT the project, and only a real start counts as put back
+        reopenRestricted: (chat) => reopenRestrictedChat(chat, window.claude.mesh as never, (c) => void import('./components/mesh/project-copy-actions').then((m) => m.showChatHere(c))),
       })).then(d.onResult, () => d.onResult('failed-lost'));
     };
     // D1: show the chat the engine started when the window never took it up (no tab was open to hang it on)

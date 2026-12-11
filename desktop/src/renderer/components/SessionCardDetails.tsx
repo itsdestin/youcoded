@@ -109,7 +109,8 @@ export function SessionCardMeta({ session: s, showProject, device }: { session: 
             // "which project" looks the same wherever it is answered.
             // WHY min width on the project (U7): with a long name + "(Not Available)" + size + age the name shrank to nothing; it now keeps room for about 8 letters (8ch, so short names are not padded) and the size gives way first
             showProject ? (
-              <span key="project" className="flex items-center gap-1 min-w-0 max-w-full shrink-0">
+              // WHY a computed minimum instead of shrink-0 (R5a, live: "323KE" and "This computer · 2" clipped on WIDE rows): shrink-0 made the project block push the size and device out of the row; now it keeps room for up to 12 letters (plus the mark, plus the folder icon) and every other segment may give way
+              <span key="project" className="flex items-center gap-1 shrink" style={{ minWidth: `${Math.min((s.projectPath.replace(/\\/g, '/').split('/').pop() ?? '').length, 12) + (s.missingProject ? 16 : 0) + 2}ch` }}>
                 <svg className="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
                 </svg>
@@ -120,7 +121,7 @@ export function SessionCardMeta({ session: s, showProject, device }: { session: 
             // the record has one — showing the app default here would be a
             // guess dressed as history (see PastSession.lastUsedModel).
             // WHY (Mesh, owner deck chats C-1, answered: "hide the model from the main row and instead show the device name next to a monitor icon styled kinda like the folder. model would just show in the expanded view"): with a device chip the model leaves the row; the chip pairs with the project chip.
-            device ? <span key="device" className="flex items-center shrink-0 max-w-[60%]">{device}</span> : null,
+            device ? <span key="device" className="flex items-center min-w-0 max-w-[60%] overflow-hidden">{device}</span> : null,
             s.lastUsedModel && !device ? (
               <Tooltip key="model" text={`Last used ${s.lastUsedModel.modelId} (${s.lastUsedModel.providerLabel})`}>
                 <span

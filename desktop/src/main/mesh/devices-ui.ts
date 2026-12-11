@@ -282,7 +282,8 @@ export class MeshDevicesUi {
     // Now it is refused by name, unless the caller asked for "talk here; files stay there" (or the chat already runs that way here). Nothing has changed yet when this refuses.
     const before = (await this.chatFacts())?.find((c) => c.chatId === chatId);
     // WHY projectIsHereFor and not a plain stat: a project copied here lives at this device's own place for it (the chat still records the other device's path), and a copy still being made is not here
-    const projectMissing = !!before?.cwd && !(await svc.projectIsHereFor(before.cwd));
+    // WHY `restricted` counts as missing (R5, live: after a declined folder question the chat was never reopened, because with the project here this call only answers where to resume it): the person's chat is put back as it was, without files
+    const projectMissing = req.restricted === true || (!!before?.cwd && !(await svc.projectIsHereFor(before.cwd)));
     if (projectMissing && req.talkOnly !== true && before?.talkOnly !== true) return fail('project-missing');
     // WHY every other refusal is asked now too (model here, signed in, scratch folder): after the takeover the chat is this device's, and a refusal then would leave it running nowhere
     if (projectMissing && req.talkOnly === true) { const why = await svc.talkOnlyPreflight(chatId); if (why) return fail(why); }
@@ -311,7 +312,7 @@ export class MeshDevicesUi {
     const sessionId = st && 'beside' in st && st.beside ? st.beside.sessionId : idPart;
     // WHY the engine starts a talk-only chat itself and answers `started`: the window's own resume would look for the missing folder. The start refuses (false) for anything the device cannot run (model, sign-in).
     if (projectMissing) {
-      if (!(await svc.startChatHere(chatId, { talkOnly: true, filesOn }))) {
+      if (!(await svc.startChatHere(chatId, { talkOnly: true, filesOn, ...(req.restricted === true ? { restricted: true } : {}) }))) {
         // WHY the chat goes BACK (design: nothing lost, never a chat that runs nowhere): the checks above passed, so this is rare (the program would not start). The device it came from is asked to take it again,
         // the same "run it there" move; that device still holds every line. If it is off, the chat stays here and can be started again.
         const why = (await svc.talkOnlyPreflight(chatId)) ?? 'cannot-start';
