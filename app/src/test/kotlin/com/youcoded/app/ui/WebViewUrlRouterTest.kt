@@ -145,42 +145,46 @@ class WebViewUrlRouterTest {
         assertEquals(emptyList<Pair<String, String>>(), actions.downloads)
     }
 
-    // SPIKE S3: the wall exemption. Exactly one https host + path shape loads as a no-tap sub-frame; everything else is as before.
+    // Task 20: the wall exemption. Exactly one loopback port + path shape loads as a no-tap sub-frame; everything else is as before.
     private val wallTok = "0123456789abcdef0123456789abcdef"
-    @Test fun `wall host - a no-tap sub-frame load of the exact wall address is allowed`() {
+    private val wallUrl = "http://127.0.0.1:10901/w/$wallTok"
+    @Test fun `wall - a no-tap sub-frame load of the exact wall address is allowed`() {
         val actions = FakeActions()
-        val router = WebViewUrlRouter(actions, paired, wallHost = "ycwall.invalid")
-        assertFalse(router.onNavigation("https://ycwall.invalid/w/$wallTok", isMainFrame = false, hasGesture = false))
+        val router = WebViewUrlRouter(actions, paired, wallPort = { 10901 })
+        assertFalse(router.onNavigation(wallUrl, isMainFrame = false, hasGesture = false))
         assertEquals(emptyList<String>(), actions.external)
     }
 
-    @Test fun `wall host - no exemption unless the wall host is configured (production default)`() {
-        val router = WebViewUrlRouter(FakeActions(), paired)
-        assertTrue(router.onNavigation("https://ycwall.invalid/w/$wallTok", isMainFrame = false, hasGesture = false))
+    @Test fun `wall - no exemption until the backend port is known (production default and start-up)`() {
+        assertTrue(WebViewUrlRouter(FakeActions(), paired).onNavigation(wallUrl, isMainFrame = false, hasGesture = false))
+        assertTrue(WebViewUrlRouter(FakeActions(), paired, wallPort = { null }).onNavigation(wallUrl, isMainFrame = false, hasGesture = false))
     }
 
-    @Test fun `wall host - lookalikes, other shapes and other schemes stay refused`() {
+    @Test fun `wall - lookalikes, other ports, other shapes and other schemes stay refused`() {
         val actions = FakeActions()
-        val router = WebViewUrlRouter(actions, paired, wallHost = "ycwall.invalid")
+        val router = WebViewUrlRouter(actions, paired, wallPort = { 10901 })
         for (u in listOf(
-            "https://ycwall.invalid.evil.example/w/$wallTok",
-            "https://ycwall.invalid@evil.example/w/$wallTok",
-            "https://evil.example/w/$wallTok",
-            "http://ycwall.invalid/w/$wallTok",
-            "https://ycwall.invalid:8443/w/$wallTok",
-            "https://ycwall.invalid/w/$wallTok?x=1",
-            "https://ycwall.invalid/w/${wallTok.uppercase()}",
-            "https://ycwall.invalid/w/short",
-            "https://ycwall.invalid/other",
-            "http://127.0.0.1:9901/w/$wallTok",
+            "http://127.0.0.1.evil.example:10901/w/$wallTok",
+            "http://127.0.0.1@evil.example:10901/w/$wallTok",
+            "http://evil.example:10901/w/$wallTok",
+            "http://localhost:10901/w/$wallTok",
+            "https://127.0.0.1:10901/w/$wallTok",
+            "http://127.0.0.1:10900/w/$wallTok",
+            "http://127.0.0.1/w/$wallTok",
+            "http://127.0.0.1:10901/w/$wallTok?x=1",
+            "http://127.0.0.1:10901/w/${wallTok.uppercase()}",
+            "http://127.0.0.1:10901/w/short",
+            "http://127.0.0.1:10901/other",
+            "http://127.0.0.1:10901/w/$wallTok/x",
+            "https://ycwall.invalid/w/$wallTok",
         )) assertTrue("must stay refused: $u", router.onNavigation(u, isMainFrame = false, hasGesture = false))
         assertEquals(emptyList<String>(), actions.external)
     }
 
-    @Test fun `wall host - a wall address as the whole page is refused, not opened in a browser`() {
+    @Test fun `wall - a wall address as the whole page is refused, not opened in a browser`() {
         val actions = FakeActions()
-        val router = WebViewUrlRouter(actions, paired, wallHost = "ycwall.invalid")
-        assertTrue(router.onNavigation("https://ycwall.invalid/w/$wallTok", isMainFrame = true, hasGesture = true))
+        val router = WebViewUrlRouter(actions, paired, wallPort = { 10901 })
+        assertTrue(router.onNavigation(wallUrl, isMainFrame = true, hasGesture = true))
         assertEquals(emptyList<String>(), actions.external)
     }
 

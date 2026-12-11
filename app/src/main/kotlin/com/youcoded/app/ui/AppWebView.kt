@@ -85,7 +85,7 @@ object AppWebView {
                 override fun openExternally(url: String) {
                     runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))) }
                 }
-            }, isPairedHost = { h, port -> PairedDeviceStore.isPaired(context, h, port) }, devServersInApp = BuildConfig.DEBUG)
+            }, isPairedHost = { h, port -> PairedDeviceStore.isPaired(context, h, port) }, devServersInApp = BuildConfig.DEBUG, wallPort = { backendPort?.let { it + WALL_PORT_OFFSET } })
             setDownloadListener { url, _, _, _, _ -> urlRouter.onDownloadRequested(url) }
 
             val themesDir = File(homeDir, ".claude/wecoded-themes")
@@ -126,6 +126,12 @@ object AppWebView {
             }
         }
     }
+
+    /** The backend's port, set by MainActivity once it is ready (null before). The wall listens on this plus [WALL_PORT_OFFSET]. */
+    @Volatile var backendPort: Int? = null
+
+    /** MUST equal WALL_PORT_OFFSET in desktop/src/main/wall/wall-http-server.ts (a desktop test reads this file and pins it). */
+    const val WALL_PORT_OFFSET = 1000
 
     /** The private name the page is served from. Must match ANDROID_PAGE_ORIGIN in renderer/android-page.ts and WebViewUrlPolicy.PAGE_ORIGIN. */
     const val PAGE_HOST = "appassets.androidplatform.net"

@@ -11,11 +11,20 @@
 // framing the document in the page: that would remove the very thing the wall is for.
 import { useCallback, useEffect, useState } from 'react';
 import { getCapabilities } from '../../platform';
+import { isWorkbenchDocument } from '../../workbench-mode';
 import type { WallKind, WallOpenAnswer } from '../../../shared/wall-types';
 
 /** True when this screen's host serves the wall (and the bridge to ask for it exists). Read on every call, never cached. */
 export function wallAvailable(): boolean {
   return getCapabilities().wall === true && typeof window !== 'undefined' && typeof window.claude?.wall?.open === 'function';
+}
+
+/** WHY (pages sharing task 20, the agreed fallback): a page that came from SOMEONE ELSE must never run in the in-page frame, which inherits
+ *  the app's own policy. Where no wall is available (an Android app whose wall is not yet proven, a phone served by a dev server) such a
+ *  page is not opened; the screen shows the standard notice instead. The person's own pages and file previews are untouched. The UI
+ *  workbench is exempt: it is a picture-taking tool with fake pages, not a host. */
+export function foreignPageNeedsWall(foreign: boolean | undefined): boolean {
+  return foreign === true && !wallAvailable() && !isWorkbenchDocument();
 }
 
 export const WALL_FAILED_MESSAGE = "This page can't be opened safely on this device right now.";

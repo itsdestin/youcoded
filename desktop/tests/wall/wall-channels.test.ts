@@ -79,12 +79,14 @@ describe('a window\'s documents close when the window cannot hold them any more'
 
 describe('every surface agrees', () => {
   it('the window bridge and the phone/browser shim both call both channels, and the preload list is generated', () => {
-    const preload = read('../../src/main/preload.ts'), shim = read('../../src/renderer/remote-shim.ts');
+    // The shim builds its wall bridge in remote-wall.ts (task 20), and wires it in with makeRemoteWallBridge.
+    const preload = read('../../src/main/preload.ts'), shim = read('../../src/renderer/remote-wall.ts');
+    expect(read('../../src/renderer/remote-shim.ts')).toContain('makeRemoteWallBridge(invoke');
     expect(preload).toContain('IPC.WALL_OPEN'); expect(preload).toContain("WALL_OPEN: 'wall:open'");
     expect(preload).toContain('IPC.WALL_CLOSE'); expect(preload).toContain("WALL_CLOSE: 'wall:close'");
     expect(shim).toContain("invoke('wall:open'"); expect(shim).toContain("invoke('wall:close'");
   });
-  it('only the computer\'s own window says wall: true; phones and the Android app keep the old frame', () => {
+  it('only the computer\'s own window says wall: true by default; a phone host turns it on in its handshake only when its listener is up', () => {
     expect(DESKTOP_WINDOW_CAPABILITIES.wall).toBe(true);
     expect(REMOTE_SCREEN_CAPABILITIES.wall).toBe(false);
     expect(ANDROID_LOCAL_CAPABILITIES.wall).toBe(false);

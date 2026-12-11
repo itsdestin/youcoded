@@ -9,7 +9,8 @@
 export type WallKind = 'page' | 'html-preview';
 
 export type WallOpenAnswer =
-  | { ok: true; token: string; url: string }
+  /** `port` is set only by the http transports (a phone's browser, the Android app): `url` is then just the path, and the screen adds the host it reached the app at. */
+  | { ok: true; token: string; url: string; port?: number }
   | { ok: false; code: 'WALL_UNAVAILABLE' | 'TOO_BIG' | 'TOO_MANY' | 'NO_CALLER' | 'BAD_REQUEST'; message: string };
 
 /** `window.claude.wall`. Present on every host (the parity test needs the same shape); a host that cannot serve a wall

@@ -24,7 +24,9 @@ describe('app Content-Security-Policy', () => {
     expect(c).not.toContain('*');
   });
   it('only the workbench (never shipped) may reach local practice servers', () => {
-    expect(buildAppCsp()).not.toMatch(/127\.0\.0\.1|localhost/);
+    // The shipped page may FRAME the phone's own loopback (the Android app's wall, task 20) but never fetch from it, and never names localhost.
+    expect(dir('connect-src')).not.toMatch(/127\.0\.0\.1|localhost/);
+    expect(buildAppCsp()).not.toMatch(/localhost/);
     expect(buildAppCsp({ workbench: true })).toMatch(/connect-src [^;]*http:\/\/127\.0\.0\.1:\*/);
     expect(buildAppCsp({ workbench: true })).toMatch(/frame-src [^;]*http:\/\/127\.0\.0\.1:\*/);
   });
@@ -51,5 +53,24 @@ describe('app Content-Security-Policy', () => {
     // The source page itself must not carry a second, hand-edited copy that could drift.
     const html = fs.readFileSync(path.resolve(__dirname, '../src/renderer/index.html'), 'utf8');
     expect(html).not.toMatch(/Content-Security-Policy/i);
+  });
+});
+
+describe('the wall origin (pages sharing task 20)', () => {
+  it('a phone browser\'s header names exactly one wall origin and the bundled page names the loopback only', () => {
+    const header = buildAppCsp({ wallOrigin: 'http://100.64.0.9:10900' });
+    expect(header).toMatch(/frame-src [^;]*http:\/\/100\.64\.0\.9:10900/);
+    expect(header).not.toMatch(/127\.0\.0\.1/);
+    expect(buildAppCsp()).toMatch(/frame-src [^;]*http:\/\/127\.0\.0\.1:\*/);
+  });
+});
+
+describe('the candidate policy (pages sharing task 21: report-only, not enforced)', () => {
+  const parts = (s: string) => s.split(';').map((d) => d.trim());
+  it('differs from the shipped policy in script-src ONLY, and shipped script-src stays wide until Android and the workbench stop inheriting it', () => {
+    const a = parts(buildAppCsp()), b = parts(buildAppCsp({ candidate: true }));
+    expect(b.filter((d) => !a.includes(d))).toEqual(["script-src 'self'"]);
+    expect(a.filter((d) => !b.includes(d))).toHaveLength(1);
+    expect(a.find((d) => d.startsWith('script-src'))).toMatch(/'unsafe-inline' 'unsafe-eval'/);
   });
 });

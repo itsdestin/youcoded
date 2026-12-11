@@ -27,6 +27,7 @@ markPage('connection-code'); // this module's code has arrived and run (remote-t
 import { announce } from './utils/announce';
 import { REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
 // The phone's own backend (localBridgeUrl) and the Android app itself (invokeAndroidHost) — WHY there.
+import { makeRemoteWallBridge, withWallForThisScreen, type WallHostEnv } from './remote-wall';
 import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventSink } from './android-local-bridge';
 import { rememberLastComputer, forgetLastComputer } from './last-computer';
 import type { FirstRunState } from '../shared/first-run-types';
@@ -542,6 +543,11 @@ function isTouchFirstDevice(): boolean {
 /** The Android app, paired to a computer: its own runtime is only reachable on a side connection. */
 function isAndroidPaired(): boolean {
   return isAndroidAppPage() && !!targetUrl;
+}
+
+/** Where this screen is, for remote-wall.ts: which kind of screen, and the host name it was served from. */
+function wallHostEnv(): WallHostEnv {
+  return { androidLocal: isAndroidLocal(), androidApp: isAndroidAppPage(), protocol: location.protocol, hostname: location.hostname };
 }
 
 function getWsUrl(): string {
@@ -1510,7 +1516,7 @@ export function connect(passwordOrToken: string, isToken = false): Promise<strin
           // switch between the Android app's own runtime and a paired computer takes the new host's answer.
           const bridge = (window as any).claude;
           if (bridge) {
-            bridge.capabilities = normalizeCapabilities(msg.capabilities);
+            bridge.capabilities = withWallForThisScreen(normalizeCapabilities(msg.capabilities), wallHostEnv());
             bridge.protocolVersion = normalizeProtocolVersion(msg.protocolVersion);
           }
           // What the computer is showing, for a phone with no place of its own (batch 2 §3; read by App through `remote.focus`).
@@ -3000,11 +3006,8 @@ export function installShim(): void {
     },
     pages: remotePages.bridge,
     pageShare: remotePageShare,
-    // The walled-off address (task 18): a phone's host answers WALL_UNAVAILABLE for now and capabilities.wall is false, so no screen asks.
-    wall: {
-      open: (kind: string, document: string) => invoke('wall:open', { kind, document }),
-      close: (token: string) => invoke('wall:close', { token }),
-    },
+        // Task 20: a phone's browser and the Android app's own backend frame the host's second-port listener (remote-wall.ts).
+    wall: makeRemoteWallBridge(invoke, wallHostEnv),
     // Automations (pages-finish step 4) — the same shape as preload.ts's `automations`.
     automations: {
       // WHY the array check: a host that refuses these (a paired phone, for now) answers with a small

@@ -107,17 +107,19 @@ object WebViewUrlPolicy {
         return if (EXTERNAL_LINK.containsMatchIn(url)) UrlDecision.OPEN_EXTERNALLY else UrlDecision.BLOCK
     }
 
-    /** A wall document address: https://<wallHost>/w/<32 lowercase hex = the 128-bit token>, nothing else (no port, user, query, fragment). */
+    /** A wall document address: http://127.0.0.1:<wall port>/w/<32 lowercase hex = the 128-bit token>, nothing else (no user, query, fragment). */
     private val WALL_PATH = Regex("^/w/[0-9a-f]{32}$")
 
     /**
-     * True only for the app's own wall address (spike S3). WHY a strict parse and not startsWith: "https://ycwall.invalid@evil.example/w/.."
-     * and "https://ycwall.invalid.evil.example/.." both START with the wall host's text but are other sites.
+     * True only for the app's own wall address (pages sharing task 20): the phone's own backend serves untrusted Page and HTML
+     * documents from a SECOND loopback port, so each document has an origin of its own, apart from the app's page.
+     * WHY a strict parse and not startsWith: "http://127.0.0.1.evil.example:9901/.." and "http://127.0.0.1@evil.example/.." both START
+     * with the loopback text but are other sites. WHY one exact port: the backend's own port (and any dev server) must stay unexempt.
      */
-    fun isWallUrl(url: String, wallHost: String?): Boolean {
-        if (wallHost == null) return false
+    fun isWallUrl(url: String, wallPort: Int?): Boolean {
+        if (wallPort == null) return false
         val uri = parse(url) ?: return false
-        return uri.scheme == "https" && uri.rawUserInfo == null && uri.port == -1 && uri.host == wallHost &&
+        return uri.scheme == "http" && uri.rawUserInfo == null && uri.host == "127.0.0.1" && uri.port == wallPort &&
             uri.rawQuery == null && uri.rawFragment == null && WALL_PATH.matches(uri.rawPath ?: "")
     }
 
@@ -247,10 +249,10 @@ class WebViewUrlRouter(
     private val isPairedHost: (host: String, port: Int) -> Boolean,
     private val devServersInApp: Boolean = false,
     /**
-     * SPIKE S3 (pages-finish #217, design 4.2): the fake https host the app serves untrusted Page documents from, e.g.
-     * "ycwall.invalid". null (the default, and what AppWebView passes today) means NO exemption: behaviour is exactly as before.
+     * The backend's wall port (pages sharing task 20, design 4.2), read on every navigation because the backend starts after the
+     * WebView is made. null (the default, and the answer until the backend is ready) means NO exemption: behaviour is exactly as before.
      */
-    private val wallHost: String? = null,
+    private val wallPort: () -> Int? = { null },
 ) {
     interface Actions {
         fun download(url: String, fileName: String)
@@ -272,13 +274,13 @@ class WebViewUrlRouter(
         if (!isMainFrame) {
             // A frame's own blank or inline document loads in place; nothing leaves the phone.
             if (url.startsWith("about:")) return false
-            // WHY before the gesture check (spike S3): a wall document is loaded by the app itself as an iframe src, which is
+            // WHY before the gesture check (task 20): a wall document is loaded by the app itself as an iframe src, which is
             // by nature a sub-frame load with no tap. Without this line the finding-1 rule below refuses it. The exemption is
-            // exactly one https host and one path shape (WebViewUrlPolicy.isWallUrl), never "any https" or "any http".
-            if (WebViewUrlPolicy.isWallUrl(url, wallHost)) return false
+            // exactly one loopback port and one path shape (WebViewUrlPolicy.isWallUrl), never "any http" or "any loopback port".
+            if (WebViewUrlPolicy.isWallUrl(url, wallPort())) return false
             if (!hasGesture) return true
-        } else if (WebViewUrlPolicy.isWallUrl(url, wallHost)) {
-            // WHY (spike S3): a wall address is only ever a frame's document. As a whole-page address (a link, a script setting
+        } else if (WebViewUrlPolicy.isWallUrl(url, wallPort())) {
+            // WHY (task 20): a wall address is only ever a frame's document. As a whole-page address (a link, a script setting
             // location on the top window) it must neither replace the app's page nor reach Android's "open with".
             return true
         }

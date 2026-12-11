@@ -14,7 +14,15 @@ import { WALL_POLICIES, type WallPolicy } from './wall-policy';
 
 export const WALL_SCHEME = 'ycwall';
 
-interface Entry { bytes: Buffer; kind: WallKind; ownerKey: string; policy: WallPolicy; opened: number; fetched: boolean }
+interface Entry { bytes: Buffer; kind: WallKind; ownerKey: string; policy: WallPolicy; opened: number; fetched: boolean; peer?: string }
+
+/** Who is asking, for the http transport (task 20). Both parts are optional so the `ycwall:` handler's plain call is unchanged. */
+interface WallAsker {
+  /** Serve only a token whose owner key starts with this (the http listener passes 'client:' so it can never hand out a computer window's document). */
+  ownerPrefix?: string;
+  /** The network address the request came from; checked against the address the opener was on, when the opener recorded one. */
+  peer?: string;
+}
 
 type WallOpenResult =
   | { ok: true; token: string; url: string }
@@ -23,13 +31,13 @@ type WallOpenResult =
 interface WallServed { status: number; headers: Record<string, string>; body: Buffer | string }
 
 export interface WallRegistry {
-  open(req: { kind: WallKind; document: string; ownerKey: string }): WallOpenResult;
+  open(req: { kind: WallKind; document: string; ownerKey: string; peer?: string }): WallOpenResult;
   /** Closes one token, only if `ownerKey` opened it (when given). True when something was closed. */
   close(token: string, ownerKey?: string): boolean;
   /** Closes every token a window opened (window destroyed, reloaded, crashed). */
   closeOwner(ownerKey: string): number;
   /** What the `ycwall:` handler answers for this token and path. */
-  serve(token: string, path?: string): WallServed;
+  serve(token: string, path?: string, asker?: WallAsker): WallServed;
   liveCount(ownerKey?: string): number;
 }
 
@@ -56,7 +64,7 @@ export function createWallRegistry(deps: WallRegistryDeps = {}): WallRegistry {
   const notFound = (): WallServed => ({ status: 404, headers: { ...WALL_POLICIES.page.headers, 'Content-Type': 'text/plain; charset=utf-8' }, body: 'not found' });
 
   return {
-    open({ kind, document, ownerKey }) {
+    open({ kind, document, ownerKey, peer }) {
       const policy = policies[kind];
       if (!policy || typeof document !== 'string' || !ownerKey) return { ok: false, code: 'BAD_REQUEST', message: 'The document could not be opened.' };
       const bytes = Buffer.from(document, 'utf8');
@@ -65,7 +73,7 @@ export function createWallRegistry(deps: WallRegistryDeps = {}): WallRegistry {
       if ([...docs.values()].filter((e) => e.ownerKey === ownerKey).length >= policy.maxLivePerOwner) return { ok: false, code: 'TOO_MANY', message: 'Too many pages are open in this window.' };
       let token = newToken();
       while (docs.has(token)) token = newToken();
-      docs.set(token, { bytes, kind, ownerKey, policy, opened: now(), fetched: false });
+      docs.set(token, { bytes, kind, ownerKey, policy, opened: now(), fetched: false, peer });
       return { ok: true, token, url: `${WALL_SCHEME}://${token}/` };
     },
     close(token, ownerKey) {
@@ -79,11 +87,16 @@ export function createWallRegistry(deps: WallRegistryDeps = {}): WallRegistry {
       for (const [token, e] of docs) if (e.ownerKey === ownerKey) { docs.delete(token); n++; }
       return n;
     },
-    serve(token, path = '/') {
+    serve(token, path = '/', asker) {
       sweep();
       const e = docs.get(token);
       // The document is the whole site: any other path (a favicon request, a probe) is a miss, and does not use up a fetch.
       if (!e || path !== '/') return notFound();
+      // WHY these two extra misses (task 20): a network listener must not serve a computer window's document, and a token
+      // that leaked to another device on the tailnet is useless there because it is bound to the opener's address. Both
+      // answer the same 404 as an unknown token, so a probe learns nothing.
+      if (asker?.ownerPrefix && !e.ownerKey.startsWith(asker.ownerPrefix)) return notFound();
+      if (e.peer && asker && !samePeer(e.peer, asker.peer)) return notFound();
       if (e.fetched && !e.policy.refetchWhileOpen) return notFound();
       e.fetched = true;
       return {
@@ -98,6 +111,10 @@ export function createWallRegistry(deps: WallRegistryDeps = {}): WallRegistry {
     },
   };
 }
+
+/** An IPv4 address may arrive as ::ffff:100.1.2.3; compare without that prefix. */
+const stripV4Mapping = (a: string): string => a.replace(/^::ffff:/i, '').toLowerCase();
+function samePeer(a: string, b: string | undefined): boolean { return !!b && stripV4Mapping(a) === stripV4Mapping(b); }
 
 let shared: WallRegistry | null = null;
 /** The one registry of this process: the `ycwall:` handler and the wall:* channels both use it. */

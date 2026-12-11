@@ -643,7 +643,8 @@ describe('RemoteServer runtime start/stop', () => {
     server.stop();
     await server.start();
     expect(server.isRunning()).toBe(true);
-    expect(listenBehavior.calls).toBe(2);
+    // WHY 4: each start binds the main listener AND the wall listener beside it (pages sharing task 20); both go through the mocked http.
+    expect(listenBehavior.calls).toBe(4);
     server.stop();
   });
 

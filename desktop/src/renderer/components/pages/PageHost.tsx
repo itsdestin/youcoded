@@ -73,7 +73,7 @@ import { usePages, setPagePinned, refreshPages, publishPages } from './use-pages
 import { decidePageOpen, PAGE_FRAME_NAME } from '../../../shared/page-open-rule';
 import { getCapabilities } from '../../platform';
 import { usePageSockets } from './use-page-sockets';
-import { useWallFrame } from '../wall/use-wall-frame';
+import { useWallFrame, foreignPageNeedsWall, WALL_FAILED_MESSAGE } from '../wall/use-wall-frame';
 import { PAGE_EDGES_MESSAGE, PAGE_KIT_CSS } from './page-kit';
 import { PageApproval, needsApproval } from './page-connections';
 import { answerPageChats } from './page-chats';
@@ -1049,7 +1049,13 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
               <ErrorState message={wallFrame.message} onRetry={wallFrame.retry} />
             </div>
           )}
-          {load.state === 'ready' && !awaitingApproval && (wallFrame.mode === 'srcdoc' || wallFrame.mode === 'ready') && (
+          {/* WHY (task 20 fallback): someone else's page is never drawn without the wall; the standard notice says so, with Try again (capabilities can arrive after the first draw). */}
+          {load.state === 'ready' && !awaitingApproval && wallFrame.mode === 'srcdoc' && foreignPageNeedsWall(summary?.foreign) && (
+            <div className="p-6 max-w-xl mx-auto">
+              <ErrorState message={WALL_FAILED_MESSAGE} onRetry={() => { if (pageId !== null) dispatch({ type: 'PAGE_OPENED', pageId }); }} />
+            </div>
+          )}
+          {load.state === 'ready' && !awaitingApproval && ((wallFrame.mode === 'srcdoc' && !foreignPageNeedsWall(summary?.foreign)) || wallFrame.mode === 'ready') && (
             <iframe
               ref={frameRef}
               // WHY one or the other: on the computer the page loads from its own walled-off address; elsewhere it is the in-page

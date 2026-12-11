@@ -53,8 +53,10 @@ class HostJsBridge(
 
     @JavascriptInterface
     fun invoke(id: String, type: String, payloadJson: String, token: String) {
-        val want = expectedToken
-        if (want.isEmpty() || !java.security.MessageDigest.isEqual(want.toByteArray(), token.toByteArray())) return
+        // WHY a named gate (pages sharing task 20): Android hands this object to EVERY frame, including a walled Page or HTML document
+        // on the wall's own loopback port. Such a frame has no way to learn the token (it is in the app page's own address, and the
+        // frame is sandboxed with an opaque origin), so this check IS the guard that keeps a walled document away from the phone's calls.
+        if (!tokenAccepted(expectedToken, token)) return
         val payload = runCatching { JSONObject(payloadJson) }.getOrElse { JSONObject() }
         io.launch {
             try {
@@ -243,6 +245,10 @@ class HostJsBridge(
     }
 
     companion object {
+        /** True only when [given] is exactly this run's non-empty token. Pure, so a unit test can pin the rule a walled frame meets. */
+        fun tokenAccepted(want: String, given: String?): Boolean =
+            want.isNotEmpty() && given != null && java.security.MessageDigest.isEqual(want.toByteArray(), given.toByteArray())
+
         private const val DEVICES = "paired_devices"
         /** Every type [invoke] answers. Pinned against the shim by desktop/tests/android-host-channels.test.ts. */
         val TYPES = listOf(

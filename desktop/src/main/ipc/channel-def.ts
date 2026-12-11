@@ -75,6 +75,10 @@ export interface RemoteServices {
   /** WHY (2026-10-01 one-core R3-8): the remote-access host this phone is talking to, for the read-only admin channels
    *  (config, client count, status, device list). The computer's door reads the same host through remote-admin.ts's bind. */
   host: RemoteHost;
+  /** WHY (pages sharing task 20): the second-port wall listener of the host this phone is on. `port()` is null while that listener is
+   *  not running (remote access off, or its port was taken), and then wall:open answers WALL_UNAVAILABLE. `peer()` is this
+   *  phone's network address, which the wall binds a document to. */
+  wall?: { port(): number | null; peer(): string };
 }
 /** The slice of the remote-access host the admin entries read. */
 export interface RemoteHost {

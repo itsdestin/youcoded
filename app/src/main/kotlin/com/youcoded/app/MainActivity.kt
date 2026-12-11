@@ -241,6 +241,7 @@ class MainActivity : ComponentActivity(), HostJsBridge.Ui {
             if (ready != null && ready.token != loadedToken) {
                 loadedToken = ready.token
                 host.expectedToken = ready.token
+                AppWebView.backendPort = ready.port // WHY: the wall's loopback address is exempt from the router only on this exact port (task 20)
                 val view = webView
                 if (view != null) {
                     // WHY (2026-10-30 audit A2): the page moved from a file:// address to an https one, and saved look settings are kept
