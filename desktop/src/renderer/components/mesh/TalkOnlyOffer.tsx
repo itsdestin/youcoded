@@ -33,7 +33,7 @@ export const TalkOnlyOffer = memoWhileClosed(function TalkOnlyOffer({ open, busy
 });
 
 /** The second button. Enabled, or greyed with the reason as a hover hint (the whole reason lives in the hint, owner P-3). */
-export function CopyOfferButton({ onPress, hint, disabled }: { onPress: () => void; hint?: string; disabled?: boolean }) {
+function CopyOfferButton({ onPress, hint, disabled }: { onPress: () => void; hint?: string; disabled?: boolean }) {
   const btn = <Button variant="secondary" disabled={disabled} onClick={onPress}>{CW.second}</Button>;
   return hint && disabled ? <Tooltip text={hint} placement="bottom">{btn}</Tooltip> : btn;
 }
@@ -52,7 +52,7 @@ function Space({ need, free }: { need: number; free: number }) {
 }
 
 /** The confirmation (Q-4 "one card"): where the project is, why it has to be copied, what stays behind, that it stays in sync, the room it needs, two stacked buttons. Only facts the engine reports. */
-export function CopyConfirmCard({ facts, busy, error, onGo, onCancel, onRetry }: { facts: MeshFetchFacts; busy: boolean; error?: MeshFetchFailure; onGo: () => void; onCancel: () => void; onRetry: () => void }) {
+function CopyConfirmCard({ facts, busy, error, onGo, onCancel, onRetry }: { facts: MeshFetchFacts; busy: boolean; error?: MeshFetchFailure; onGo: () => void; onCancel: () => void; onRetry: () => void }) {
   const f = error ? copyFailure(error, facts.holderName) : null;
   return (
     <OneJobCard actions={(<>

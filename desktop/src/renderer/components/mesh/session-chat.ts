@@ -15,7 +15,7 @@ export async function listTabs(): Promise<SessionChatInfo[]> {
 }
 let shared: { at: number; p: Promise<SessionChatInfo[]> } | null = null;
 /** The tab list, shared by everything asking within a second (review S8: every message box used to ask for itself). The switch itself always uses the fresh `listTabs`. */
-export function listTabsShared(): Promise<SessionChatInfo[]> {
+function listTabsShared(): Promise<SessionChatInfo[]> {
   const now = Date.now();
   if (!shared || now - shared.at > 1000) shared = { at: now, p: listTabs() };
   return shared.p;

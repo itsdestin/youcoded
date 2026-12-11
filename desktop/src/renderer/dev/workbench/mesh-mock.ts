@@ -76,8 +76,8 @@ const ADDER: Record<string, string> = { phone: 'desktop', home: 'desktop', lapto
 // Project copy (owner decks mesh-sync-project-copy and -2): `?copy=` scripts the engine's side. Offer: `ok` (default), `off` (the other device is off), `nospace` (the facts say it does not fit).
 // Strip, shown at once as the engine's latest state of the chat `claude-code:wb-copy` (the practice chat wb-1 is given that chat id): `copying`, `waiting`, `done`, `done-late`, `stopped`, `nospace-failed`, `held`, `failed`.
 // `run` = started by the confirmation, then plays progress, a wait, and done. Nothing here is ever loaded by the real app.
-export const COPY_CHAT = 'claude-code:wb-copy';
-export const copyParam = (): string | null => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('copy'));
+const COPY_CHAT = 'claude-code:wb-copy';
+const copyParam = (): string | null => (typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('copy'));
 const COPY_FACTS: MeshFetchFacts = { chat: 'claude-code:wb-copy', holder: 'desktop', holderName: 'Desktop', project: 'p1', name: 'Budget planner', destination: '/home/workbench/Budget planner', files: 412, bytes: 1_181_116_006, historyBytes: 0,
   stays: [{ path: '.env', why: 'never-sync' }, { path: 'node_modules', why: 'generated' }, { path: 'raw-video.mov', why: 'over-cap' }], staysTotal: 3, staysCut: false, needBytes: 2_576_980_378, freeBytes: 48_000_000_000, enough: true };
 const GB = 1024 ** 3;

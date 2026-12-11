@@ -192,14 +192,28 @@ describe('the switch to full abilities', () => {
     await p;
     expect(d.swap).toHaveBeenCalledTimes(1);
   });
-  it('M3: a message sent while the engine is asked, or at the final check, sends the switch back to waiting', async () => {
+  it('M3: a reply that starts while the engine is asked is waited out AGAIN, and only then does the tab swap', async () => {
     rememberAndDone();
-    let calls = 0;
-    // busy right after the engine answered (first look), then idle
-    const d = mk({ busy: () => { calls++; return calls === 2; } });
-    await runSwitch(CHAT, d);
+    let busy = true; let wake: () => void = () => {}; let asked = 0;
+    // busy at first (first wait), idle, the engine is asked, then busy again (a message was sent meanwhile): a SECOND wait must happen before the swap
+    const d = mk({
+      busy: () => busy, watch: (_id, cb) => { wake = cb; return () => {}; },
+      continueInfo: async () => { asked++; if (asked === 1) busy = true; return { ok: true, sessionId: 'c1', resume: target }; },
+    });
+    const p = runSwitch(CHAT, d);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    busy = false; wake();                                    // the first reply ends
+    await act(async () => { await new Promise((r) => setTimeout(r, 10)); });
+    expect(asked).toBe(1);
+    expect(d.swap).not.toHaveBeenCalled();                    // busy again after the engine answered: no swap yet
+    expect(getCopy(CHAT)?.switching).toBe('waiting-reply');
+    busy = false; wake();                                    // the second reply ends
+    await p;
+    expect(asked).toBe(2);
     expect(d.swap).toHaveBeenCalledTimes(1);
-    resetProjectCopyForTests(); rememberAndDone();
+  });
+  it('M3: the final check inside the swap saying busy sends the switch back to waiting', async () => {
+    rememberAndDone();
     const out = ['busy', 'switched'] as const; let i = 0;
     const d2 = mk({ swap: vi.fn(async () => out[i++]) });
     await runSwitch(CHAT, d2);

@@ -7,7 +7,7 @@ import { useSyncExternalStore } from 'react';
 import type { MeshFetchEvent, MeshFetchFailure } from '../../shared/mesh-devices-types';
 
 /** What the strip shows. `stopped` = the person pressed Stop (one grey line); `failed` = anything else that ended it (the app's red notice). `done` = every file is here. */
-export type CopyPhase = 'preparing' | 'downloading' | 'checking' | 'placing' | 'waiting' | 'done' | 'stopped' | 'failed';
+type CopyPhase = 'preparing' | 'downloading' | 'checking' | 'placing' | 'waiting' | 'done' | 'stopped' | 'failed';
 export interface CopyView {
   chat: string; job: string; phase: CopyPhase;
   bytesDone: number; bytesTotal: number;
@@ -89,7 +89,6 @@ export function useCopyVersion(): number { return useSyncExternalStore(subscribe
 export function useAnyCopy(): boolean {
   return useSyncExternalStore(subscribe, () => views.size > 0);
 }
-export function subscribeCopies(cb: () => void): () => void { return subscribe(cb); }
 
 let installed = false;
 /** Follow the engine: events from now on, and the copies already going (asked once). Safe to call many times. Returns nothing: it lives as long as the window. */

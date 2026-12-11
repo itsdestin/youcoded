@@ -97,24 +97,26 @@ export async function runSwitch(chat: string, d: SwitchDeps): Promise<void> {
     setSwitching(chat, to);
     reportFailure({ what: 'switch the chat to using its project files', cause, where: 'project-copy.switch', show: 'log-only' });
   };
+  // One try of the switch. 'again' = the tab got busy again while the engine was asked, or at the final check (review M3): wait for it to be idle once more.
+  const attempt = async (): Promise<'again' | 'done'> => {
+    const tab = (await d.tabs()).find((s) => chatIdOf(s) === chat);
+    // nothing to switch: the chat is not open here, it already runs in the real project, or another window holds it
+    if (!tab || !tab.projectNotHere || !d.owns(tab.id)) { setSwitching(chat, undefined); return 'done'; }
+    if (tab.provider === 'native') { setSwitching(chat, 'manual'); return 'done'; }
+    setSwitching(chat, 'waiting-reply');
+    if ((await untilIdle(tab.id, d)) === 'gone') { setSwitching(chat, undefined); return 'done'; }
+    const r = await d.continueInfo(chat);
+    if (!r.ok || !r.resume || !tab.resumeSessionId) { fail(r.ok ? 'no place for the project came back' : r.failure.reason); return 'done'; }
+    // a message may have been sent while the engine was asked: look again before going on
+    if (d.busy(tab.id)) return 'again';
+    setSwitching(chat, 'switching');
+    const out = await d.swap({ chat, claudeSessionId: tab.resumeSessionId, target: r.resume, oldId: tab.id });
+    if (out === 'busy') return 'again';
+    if (out === 'switched') setSwitching(chat, undefined); else fail(out, out === 'failed-lost' ? 'lost' : 'failed');
+    return 'done';
+  };
   try {
-    for (let round = 0; round < 60; round++) {
-      const tab = (await d.tabs()).find((s) => chatIdOf(s) === chat);
-      // nothing to switch: the chat is not open here, it already runs in the real project, or another window holds it
-      if (!tab || !tab.projectNotHere || !d.owns(tab.id)) { setSwitching(chat, undefined); return; }
-      if (tab.provider === 'native') { setSwitching(chat, 'manual'); return; }
-      setSwitching(chat, 'waiting-reply');
-      if ((await untilIdle(tab.id, d)) === 'gone') { setSwitching(chat, undefined); return; }
-      const r = await d.continueInfo(chat);
-      if (!r.ok || !r.resume || !tab.resumeSessionId) { fail(r.ok ? 'no place for the project came back' : r.failure.reason); return; }
-      // a message may have been sent while the engine was asked (review M3): look again before going on
-      if (d.busy(tab.id)) continue;
-      setSwitching(chat, 'switching');
-      const out = await d.swap({ chat, claudeSessionId: tab.resumeSessionId, target: r.resume, oldId: tab.id });
-      if (out === 'busy') continue;
-      if (out === 'switched') setSwitching(chat, undefined); else fail(out, out === 'failed-lost' ? 'lost' : 'failed');
-      return;
-    }
+    for (let round = 0; round < 60; round++) if ((await attempt()) === 'done') return;
     fail('the chat stayed busy');
   } catch (cause) {
     fail(cause);
