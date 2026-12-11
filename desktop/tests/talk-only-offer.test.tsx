@@ -79,8 +79,16 @@ describe('the "(Not Available)" mark', () => {
     expect(screen.getByText('MyProject')).toBeInTheDocument();
     expect(screen.getByText('(Not Available)', { exact: false }).textContent?.trim()).toBe('(Not Available)');
     expect(screen.getByText('MyProject').parentElement?.textContent).toBe('MyProject\u00A0(Not Available)');
-    expect(screen.getByText('MyProject').className).toContain('truncate');          // the name gives way
+    // WHY (live run: "p.. (Not Available)"): a short name (12 characters or fewer) is never shortened at all
+    expect(screen.getByText('MyProject').className).not.toContain('truncate');
     expect(screen.getByText('(Not Available)', { exact: false }).className).toMatch(/shrink-0.*whitespace-nowrap|whitespace-nowrap.*shrink-0/);  // the mark never does
+  });
+  it('a long project name is what gives way on a narrow row, never below 12 characters, and the mark stays whole', () => {
+    render(<SessionCardMeta session={past({ missingProject: true, projectPath: '/home/x/a-rather-long-project-name' })} showProject />);
+    const name = screen.getByText('a-rather-long-project-name');
+    expect(name.className).toContain('truncate');
+    expect(name.className).toContain('min-w-[12ch]');
+    expect(screen.getByText('(Not Available)', { exact: false }).className).toMatch(/shrink-0.*whitespace-nowrap|whitespace-nowrap.*shrink-0/);
   });
   it('a card whose project is here has no mark', () => {
     render(<SessionCardMeta session={past({})} showProject />);
