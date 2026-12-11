@@ -327,6 +327,8 @@ export async function onAck(ctx: RepCtx, peer: PeerInfo, a: AckBody): Promise<vo
   }
 }
 
+/** Consecutive failed pushes per chat run (for the retry backoff in pushNew). */
+const pushFails = new WeakMap<object, number>();
 /** The writer's live push: every line appended since the last push goes to every device on the durable lane, so an offline device finds it waiting. Coalesces calls made in the same turn. */
 export async function pushNew(ctx: RepCtx, wire: Buffer): Promise<void> {
   const run = ctx.runOf(wire);
@@ -346,7 +348,15 @@ export async function pushNew(ctx: RepCtx, wire: Buffer): Promise<void> {
       if (!step || 'nak' in step.r) return;
       if (!ctx.pushRate.take()) { ctx.clock.setTimeout(() => { void pushNew(ctx, wire).catch((e: unknown) => noteFailure(ctx, { what: 'push new chat lines', cause: e, where: 'mesh.replicator' })); }, Math.max(20, ctx.pushRate.retryInMs)); return; }
       run.pushedThrough = step.r.end;
-      await sendBatch(ctx, wire, step.v.desc.chatId, undefined, step.from, step.r);
+      try { await sendBatch(ctx, wire, step.v.desc.chatId, undefined, step.from, step.r); pushFails.delete(run); }
+      catch (e) {
+        // WHY the position goes back and a retry is scheduled (review of the third live run, S4): the link gives a refused frame up after a bounded number of tries (HoldRefused), but `pushedThrough` had already moved past these
+        // lines, so they were not offered again until some later heads/want cycle. Backed off (2 s doubling to 60 s) so a relay that keeps refusing is not hammered; after 8 tries the want cycle is left to repair it.
+        run.pushedThrough = step.from;
+        const n = (pushFails.get(run) ?? 0) + 1; pushFails.set(run, n);
+        if (n <= 8) ctx.clock.setTimeout(() => { void pushNew(ctx, wire).catch((err: unknown) => noteFailure(ctx, { what: 'push new chat lines', cause: err, where: 'mesh.replicator' })); }, Math.min(60_000, 2000 * 2 ** (n - 1)));
+        throw e;
+      }
     }
   } finally { run.pushing = false; }
 }

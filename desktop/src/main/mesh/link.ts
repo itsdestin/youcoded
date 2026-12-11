@@ -210,7 +210,7 @@ export class Link {
   readonly #failedOpen = new Map<string, { opened: OpenedFrame; tries: number }>();
   #outbox: Outgoing[] = [];
   /** Keys (destination|group) the relay refused outright, with the time they may be tried again and how many times they were refused. */
-  readonly #blocked = new Map<string, { until: number; tries: number }>();
+  readonly #blocked = new Map<string, { until: number; tries: number; quotaTries?: number }>();
   /** The next relay hold number. WHY not the frame counter + 1 (F2): frames of different keys may now succeed out of order, and the relay refuses a number at or below the last it took
    *  from a session as "duplicate", which the link reads as stored. Numbers are handed out at the moment of a hold attempt, so they rise in the order holds are made. */
   #holdCounter = 0;
@@ -429,7 +429,7 @@ export class Link {
             // WHY only this key waits, and only for a bounded number of tries: the relay said NO to this group (over its share) and that does not depend on other groups. Everything else in the outbox (the chat feed above all) goes on.
             // After QUOTA_MAX_TRIES every frame of the key is rejected, so its sender hears about it, and it is reported once (log file) until a frame of this key goes through again.
             head.holdN = undefined;
-            const k = outKey(head); const tries = (this.#blocked.get(k)?.tries ?? 0) + 1;
+            const k = outKey(head); const prev = this.#blocked.get(k); const tries = (prev?.quotaTries ?? 0) + 1;   // (its own count: the relay-off waits of the same key do not use up these tries)
             this.log('send-refused-quota', { kind: head.kind, why: e.why, tries, bytes: head.sealed?.wire.length ?? 0 });
             if (tries >= QUOTA_MAX_TRIES) {
               this.#blocked.delete(k);
@@ -438,7 +438,7 @@ export class Link {
               if (!this.#gaveUp.has(k)) { this.#gaveUp.add(k); reportFailure({ what: `store ${gone.length} message(s) at the relay (${e.why}); they were dropped`, cause: e, where: 'mesh.link' }); }
               continue;
             }
-            this.#blocked.set(k, { until: t + Math.min(RELAY_OFF_RETRY_MS, 1000 * 2 ** (tries - 1)), tries });
+            this.#blocked.set(k, { until: t + Math.min(RELAY_OFF_RETRY_MS, 1000 * 2 ** (tries - 1)), tries: prev?.tries ?? 0, quotaTries: tries });
             continue;
           }
           if (e instanceof RelayOff) {
@@ -446,8 +446,8 @@ export class Link {
             // (above all those for a super-host) must not wait behind one it refuses. The moment holding is back on, a device or keeper comes on, or anything calls kick(), every pause is cleared. Nothing is dropped.
             // WHY the hold number is forgotten: the relay did not take it, and a later successful hold of another key must not make this frame's old, lower number look like a repeat.
             head.holdN = undefined;
-            const k = outKey(head); const tries = (this.#blocked.get(k)?.tries ?? 0) + 1;
-            this.#blocked.set(k, { until: t + Math.min(RELAY_OFF_RETRY_MS, 1000 * 2 ** (tries - 1)), tries });
+            const k = outKey(head); const prev = this.#blocked.get(k); const tries = (prev?.tries ?? 0) + 1;
+            this.#blocked.set(k, { until: t + Math.min(RELAY_OFF_RETRY_MS, 1000 * 2 ** (tries - 1)), tries, quotaTries: prev?.quotaTries });
             this.log('relay-off');
             continue;
           }

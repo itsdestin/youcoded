@@ -50,16 +50,47 @@ export class Inbox {
         throw new InboxRefusal('inconsistent', 'a chunk disagrees with the transfer it belongs to');
       }
     } else {
+      // WHY the sender's other unfinished transfers go first (review of the third live run, M1): a sender has one bundle in flight per project, and a newer snapshot REPLACES the old one. The old half-received parts
+      // used to stay for an hour, and a few replacements of a growing file filled the inbox quota, after which every first piece was refused and sync stopped silently.
+      await this.dropOthers(sender, k);
       // WHY the quota is checked for the whole declared size up front: a transfer that cannot fit is refused at its first chunk, not after filling the disk
       if ((await this.usedBytes()) + c.total > this.o.quotaBytes) throw new InboxRefusal('quota', 'the inbox is full of other transfers');
       await writeFileDurable(metaFile, Buffer.from(JSON.stringify(declared)));
     }
     this.o.crash?.('inbox:before-part');
-    await writeFileDurable(path.join(this.dir, `${k}.${c.index}.part`), c.bytes);
+    await this.writePart(path.join(this.dir, `${k}.${c.index}.part`), c.bytes);
     this.o.crash?.('inbox:after-part');
-    // complete?
-    for (let i = 0; i < c.of; i++) { try { await fs.promises.access(path.join(this.dir, `${k}.${i}.part`)); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null; throw e; } }
+    this.known(k).add(c.index);
+    return this.finish(sender, k, c);
+  }
+  /** Pieces known to be on disk, per transfer (memory only; read from the folder the first time a transfer is seen, so a restart resumes). Completion is checked against this, not by touching every part again per piece. */
+  readonly #got = new Map<string, Set<number>>();
+  readonly #warm = new Set<string>();
+  private known(k: string): Set<number> { let s = this.#got.get(k); if (!s) { s = new Set(); this.#got.set(k, s); } return s; }
+  #written = 0;
+  /** One piece to disk: a temp file renamed into place. WHY the flush to disk only on every 16th piece and at the end: a flush per piece made a 256 MB transfer (~1100 pieces) wait for the disk 1100 times; a piece that a crash tore is caught by the whole-bundle checksum, which refuses the bundle and starts it over. */
+  private async writePart(target: string, bytes: Uint8Array): Promise<void> {
+    const tmpFile = `${target}.tmp.${process.pid}.${this.#written}`;
+    const h = await fs.promises.open(tmpFile, 'wx', 0o600);
+    try { await h.writeFile(bytes); if (++this.#written % 16 === 0) await h.sync(); } catch (e) { await h.close(); await fs.promises.rm(tmpFile, { force: true }); throw e; }
+    await h.close(); await fs.promises.rename(tmpFile, target);
+  }
+  /** Is the transfer whole? Reads the folder once, on the piece that could complete it (after a restart the memory is empty and the folder is the truth). */
+  private async finish(sender: string, k: string, c: ChunkBody): Promise<Assembled | null> {
+    const have = this.known(k);
+    // WHY the folder is read once per transfer per run: after a restart the memory knows only this piece, the folder knows the rest
+    if (!this.#warm.has(k)) { this.#warm.add(k); const bits = await this.have(sender, c.bundle, c.of); for (let i = 0; i < c.of; i++) if (bits[i >> 3] & (1 << (i & 7))) have.add(i); }
+    if (have.size < c.of) return null;
     return this.assemble(sender, k, c);
+  }
+  /** Remove the unfinished transfers of `sender` other than `keep` (a newer bundle replaces them). */
+  private async dropOthers(sender: string, keep: string): Promise<void> {
+    let names: string[] = [];
+    try { names = await fs.promises.readdir(this.dir); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+    for (const n of names.filter((x) => x.startsWith(`${sender}-`) && x.endsWith('.meta.json'))) {
+      const other = n.slice(0, -'.meta.json'.length);
+      if (other !== keep) { await this.drop(other); this.#got.delete(other); this.#warm.delete(other); }
+    }
   }
 
   private async assemble(sender: string, k: string, c: ChunkBody): Promise<Assembled> {
@@ -78,12 +109,13 @@ export class Inbox {
       await fh.sync();
     } finally { await fh.close(); }
     const bad = size !== c.total ? new InboxRefusal('size', 'the bundle is not the size it declared') : !h.digest().equals(c.sha) ? new InboxRefusal('checksum', 'the bundle does not match its checksum') : null;
-    if (bad) { await this.drop(k); await fs.promises.rm(tmp, { force: true }); throw bad; }
+    if (bad) { this.#got.delete(k); this.#warm.delete(k); await this.drop(k); await fs.promises.rm(tmp, { force: true }); throw bad; }
     await fs.promises.rename(tmp, out);
     this.o.crash?.('inbox:after-assemble');
     // parts are not needed any more; the bundle file is what the importer reads
     for (let i = 0; i < c.of; i++) await fs.promises.rm(path.join(this.dir, `${k}.${i}.part`), { force: true });
     await fs.promises.rm(path.join(this.dir, `${k}.meta.json`), { force: true });
+    this.#got.delete(k); this.#warm.delete(k);
     return { sender, bundleId: k.slice(sender.length + 1), file: out, newTip: c.newTip, baseTip: c.baseTip };
   }
 

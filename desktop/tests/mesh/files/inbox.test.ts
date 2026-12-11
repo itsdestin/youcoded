@@ -93,3 +93,26 @@ describe('inbox', () => {
     if (process.platform !== 'win32') expect(fs.statSync(path.join(dir, 'in')).mode & 0o077).toBe(0);
   });
 });
+
+describe('inbox: a newer bundle from the same sender replaces its unfinished older ones', () => {
+  it('a growing file replaced five times never fills the inbox: the sixth, whole bundle is still taken', async () => {
+    const dir = tmp('inbox-'); const ib = new Inbox(dir, { quotaBytes: 4 * 1024 * 1024 });
+    const big = randomBytes(3 * 1024 * 1024);
+    for (let v = 0; v < 5; v++) {
+      const ps = parts(randomBytes(3 * 1024 * 1024), Buffer.alloc(16, 20 + v));
+      await ib.accept(SENDER, ps[0]); await ib.accept(SENDER, ps[1]);        // two pieces arrive, then the sender replaces the bundle
+    }
+    const final = parts(big, Buffer.alloc(16, 99)); let done = null as Awaited<ReturnType<Inbox['accept']>>;
+    for (const p of final) done = await ib.accept(SENDER, p);
+    expect(done).not.toBeNull(); expect(fs.readFileSync(done!.file).equals(big)).toBe(true);
+    expect(fs.readdirSync(dir).filter((n) => !n.endsWith('.bundle'))).toEqual([]);   // nothing of the five older ones is left
+  });
+  it("another sender's transfer is not touched", async () => {
+    const dir = tmp('inbox-'); const ib = new Inbox(dir, { quotaBytes: 10 * 1024 * 1024 });
+    await ib.accept(OTHER, parts(data, Buffer.alloc(16, 1))[0]);
+    await ib.accept(SENDER, parts(data, Buffer.alloc(16, 2))[0]);
+    await ib.accept(SENDER, parts(data, Buffer.alloc(16, 3))[0]);
+    expect(fs.readdirSync(dir).filter((n) => n.startsWith(OTHER) && n.endsWith('.part'))).toHaveLength(1);
+    expect(fs.readdirSync(dir).filter((n) => n.startsWith(SENDER) && n.endsWith('.part'))).toHaveLength(1);
+  });
+});

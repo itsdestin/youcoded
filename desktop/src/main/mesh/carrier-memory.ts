@@ -20,6 +20,8 @@ export class MemoryHub {
   /** The real relay's storage share for a group that is not a chat line (relay-room.ts OTHER_GROUP_MAX_BYTES, 32 MiB): when set, a hold past it is refused with `group` and a held frame is
    *  freed only once EVERY member has acknowledged it, exactly as the Worker does. null = unlimited (most tests). */
   groupQuotaBytes: number | null = null;
+  /** Test hook: refuse a hold with this error (the relay said no) instead of storing it; null = store. */
+  refuseHold: ((dev: string, group: string) => Error | null) | null = null;
   /** The relay's per-set holding switch (relay-room.ts `holding`): false = it refuses NEW holds with `relay-off`. Live pass-through is unaffected. */
   holdingOn = true;
   /** The relay released everything in a group through this sequence number (it was kept too long): a fetch from below answers `gap`. */
@@ -93,6 +95,7 @@ export class MemoryCarrier implements Carrier {
     { const c = this.count(true, 'hold'); if (c === 'closed') throw new Error('offline'); if (c === 'over') throw new Error('over-limit'); }
     // the device-list group is always held (same rule as the Worker): a removal must reach a device that sleeps through it
     if (!this.hub.holdingOn && !isControlGroup(group)) throw new RelayOff();
+    { const refused = this.hub.refuseHold?.(this.dev, group); if (refused) throw refused; }
     const key = `${this.dev}/${session}`;
     if (n <= (this.hub.lastN.get(key) ?? 0)) return 'duplicate';
     this.hub.lastN.set(key, n);

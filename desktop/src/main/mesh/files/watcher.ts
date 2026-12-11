@@ -51,7 +51,7 @@ export interface ProjectWatcherOptions {
   recheckMs?: number;
   /** A clock that only moves forward, in milliseconds (default: performance.now). Never compared with a file's own time. */
   now?: () => number;
-  /** The longest one file may be held back as "still being written" before it goes as it is, and is reported (default 30 s). */
+  /** The longest one file may be held back as "still being written" before it is committed as it is, and reported by name (default 10 minutes). WHY not 30 s (review of the third live run, S3): a file that is still changing at that instant would be committed torn, and the next write re-added it with the clock at zero, so a project with two such files never merged anything from the other device. The project now merges after 30 s whatever is still held (project.ts MERGE_BLOCK_MAX_MS) and keeps those files out of the commit. */
   maxHoldMs?: number;
   /** Test only: where changes come from. */
   source?: (root: string, h: WatchHandlers) => WatchSource;
@@ -140,7 +140,7 @@ export class ProjectWatcher {
    * A file that has settled is forgotten here (it goes with the next round). WHY: a partial file committed as final would be sent to the other devices as the person's real file.
    */
   async unsettled(): Promise<string[]> {
-    const out: string[] = []; const now = this.now(); const settle = this.#o.settleMs ?? 1000; const cap = this.#o.maxHoldMs ?? 30_000;
+    const out: string[] = []; const now = this.now(); const settle = this.#o.settleMs ?? 1000; const cap = this.#o.maxHoldMs ?? 600_000;
     for (const [rel, seen] of [...this.#recent]) {
       let st: fs.Stats;
       try { st = await fs.promises.lstat(path.join(this.#o.root, rel)); }
@@ -153,7 +153,7 @@ export class ProjectWatcher {
       if (now - seen.at >= (seen.grew ? Math.max(settle, this.#o.growSettleMs ?? 3000) : settle)) { this.#recent.delete(rel); continue; }
       // WHY a limit: a file that never stops changing (a log) must not hold back the whole project (and the other device's updates) for ever; it goes as it is, and the person is told
       if (!seen.since) seen.since = now;
-      if (now - seen.since >= cap) { this.#recent.delete(rel); this.bad('held', 'keep a file that never stops changing out of a sync (it was synced as it was after thirty seconds)', new Error(rel.length > 0 ? 'file kept changing' : '')); continue; }
+      if (now - seen.since >= cap) { this.#recent.delete(rel); this.bad('held', 'keep a file that never stops changing out of a sync (it was synced as it was after ten minutes of changing)', new Error(`file-kept-changing: ${rel}`)); continue; }
       out.push(rel);
     }
     return out;
@@ -210,7 +210,7 @@ export class ProjectWatcher {
   }
   private failed(cause: unknown): void {
     this.#braked = false;
-    if (cause instanceof ProjectRootGone) this.bad('root', 'sync this project (its folder was not found here, or is empty; nothing was deleted on the other devices, and it is checked again every few minutes)', cause);
+    if (cause instanceof ProjectRootGone) this.bad('root', 'sync this project (its folder was not found here, or is empty; nothing was deleted on the other devices, and it is checked again every few minutes)', new Error(`project-root-gone:${cause.why}`));   // WHY the machine reason: a screen can later say which of the three it is
     else this.bad('round', 'send this project\'s changes to the other devices (tried again at the next change)', cause);
   }
 

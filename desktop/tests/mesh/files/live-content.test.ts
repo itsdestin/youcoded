@@ -4,8 +4,12 @@
 import fs from 'fs';
 import path from 'path';
 import { randomBytes } from 'crypto';
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { decode, encode } from '../../../src/main/mesh/crypto/cbor';
+const reported: string[] = [];
+vi.mock('../../../src/main/report-failure', () => ({ reportFailure: (r: { what: string; cause?: unknown }) => { reported.push(r.what + (r.cause instanceof Error ? ` | ${r.cause.message}` : '')); } }));
 import { FilesWorld } from './world';
+beforeEach(() => { reported.length = 0; });
 
 const settle = async (w: FilesWorld, net?: Parameters<FilesWorld['quiesce']>[0]): Promise<void> => { expect(await w.quiesce({ cap: 400, ...net })).not.toBeNull(); };
 const bytesOf = (w: FilesWorld, name: string, rel: string): Buffer => fs.readFileSync(path.join(w.devs.get(name)!.root, rel));
@@ -81,4 +85,113 @@ describe('project content as live pieces', () => {
     await settle(w, { net: { pDropLive: 0.25 } });
     expect(bytesOf(w, 'B', 'big.bin').equals(data)).toBe(true);
   }, 120_000);
+});
+
+/** Flip one byte inside every piece waiting in the world's network (a damaged transfer). Returns how many pieces went by. */
+function damage(w: FilesWorld): number {
+  let n = 0;
+  for (const m of w.queue) if (m.kind === 'files.bundle-chunk' && !(m as { hit?: boolean }).hit) { (m as { hit?: boolean }).hit = true; const b = decode(m.body) as { bytes: Buffer }; const x = Buffer.from(b.bytes); x[0] ^= 0xff; m.body = encode({ ...b, bytes: x } as never) as Buffer; n++; }
+  return n;
+}
+const refusals = (): string[] => reported.filter((x) => x.includes('keeps refusing the update'));
+
+describe('a receiver that keeps refusing a transfer', () => {
+  it('a damaged transfer is started over a few times, then stopped and reported once; a hello later brings a fresh cut that arrives', async () => {
+    const w = new FilesWorld(['A', 'B']); await w.all();
+    w.write('A', 'seed.txt', 'seed'); await settle(w);
+    const data = randomBytes(3_000_000);
+    fs.writeFileSync(path.join(w.devs.get('A')!.root, 'big.bin'), data);
+    let pieces = 0; let at = -1;
+    for (let i = 0; i < 160; i++) { pieces += damage(w); await w.step(); if (refusals().length && at < 0) at = i; }
+    expect(refusals()).toHaveLength(1);                                       // loud, once
+    expect(pieces).toBeLessThan(5 * Math.ceil(3_000_000 / 240 / 1024) + 20);   // a bounded number of starts over (not wire speed)
+    expect(w.read('B', 'big.bin')).toBeNull();
+    await w.devs.get('B')!.project.hello();                                   // the receiver speaks (as it does when it comes back): a fresh cut, undamaged this time
+    await settle(w);
+    expect(bytesOf(w, 'B', 'big.bin').equals(data)).toBe(true);
+  }, 120_000);
+
+  it('a receiver with no room is refused the same way: bounded, reported once, and it takes the update when room exists', async () => {
+    const w = new FilesWorld(['A', 'B']); await w.device('A'); await w.device('B', { maxBundleBytes: 1_000_000 });   // B keeps room for 2 MB of unfinished transfers
+    w.write('A', 'seed.txt', 'seed'); await settle(w);
+    const data = randomBytes(3_000_000);
+    fs.writeFileSync(path.join(w.devs.get('A')!.root, 'big.bin'), data);
+    for (let i = 0; i < 160; i++) await w.step();
+    expect(refusals()).toHaveLength(1);
+    expect(w.read('B', 'big.bin')).toBeNull();
+    await w.device('B');                                                      // B restarts with its normal room and says hello
+    await settle(w);
+    expect(bytesOf(w, 'B', 'big.bin').equals(data)).toBe(true);
+  }, 120_000);
+
+  it('a receiver that restarts in the middle of a transfer is sent only what it lacks', async () => {
+    const w = new FilesWorld(['A', 'B']); await w.all();
+    w.write('A', 'seed.txt', 'seed'); await settle(w);
+    const data = randomBytes(4_000_000);
+    fs.writeFileSync(path.join(w.devs.get('A')!.root, 'big.bin'), data);
+    await w.step(); await w.step(); await w.step();
+    const before = fs.readdirSync(path.join(w.devs.get('B')!.root, '.youcoded', 'mesh-files', 'in')).filter((n) => n.endsWith('.part')).length;
+    expect(before).toBeGreaterThan(0);
+    await w.device('B');                                                      // the receiver's process restarts: memory gone, the pieces on disk stay
+    await settle(w);
+    expect(bytesOf(w, 'B', 'big.bin').equals(data)).toBe(true);
+  }, 120_000);
+});
+
+describe('files that never stop changing do not stop what the other device sends', () => {
+  it('two files rewritten every moment for two minutes: the other device\'s change still lands within about 35 s, and the changing files are never committed torn', async () => {
+    const w = new FilesWorld(['A', 'B']); await w.all();
+    w.write('A', 'seed.txt', 'seed'); await settle(w);
+    const changing = ['dev.log', 'out.bin'];
+    w.devs.get('B')!.project.setUnsettled(async () => changing);               // the watcher says both are still being written, every look
+    w.write('A', 'from-a.txt', 'hello from A');
+    let landedAt = -1;
+    for (let i = 0; i < 60; i++) {                                              // 60 ticks of 2 s = two minutes
+      for (const f of changing) w.write('B', f, `rewrite ${i}`);
+      await w.step();
+      if (landedAt < 0 && w.read('B', 'from-a.txt') === 'hello from A') landedAt = i * 2;
+    }
+    expect(landedAt).toBeGreaterThanOrEqual(0); expect(landedAt).toBeLessThanOrEqual(36);
+    const tracked = w.git('B', ['ls-tree', '-r', '--name-only', 'refs/heads/main']).split('\n');
+    expect(tracked).not.toContain('dev.log'); expect(tracked).not.toContain('out.bin');
+  }, 120_000);
+});
+
+describe('both devices edit while they cannot reach each other', () => {
+  it('different files and the same file: after they return nothing is lost, the same-file clash keeps both versions, both folders agree', async () => {
+    const w = new FilesWorld(['A', 'B']); await w.all();
+    w.write('A', 'shared.txt', 'one\ntwo\nthree\n'); await settle(w);
+    w.offline.add('A'); w.offline.add('B');
+    w.write('A', 'only-a.txt', 'a'); w.write('A', 'shared.txt', 'one\nFROM-A\nthree\n');
+    w.write('B', 'only-b.txt', 'b'); w.write('B', 'shared.txt', 'one\nFROM-B\nthree\n');
+    for (let i = 0; i < 6; i++) await w.step();                                 // each commits on its own; nothing can be sent
+    expect(w.read('B', 'only-a.txt')).toBeNull(); expect(w.read('A', 'only-b.txt')).toBeNull();
+    w.offline.clear();
+    await w.devs.get('A')!.project.hello(); await w.devs.get('B')!.project.hello();
+    await settle(w);
+    expect(w.files('A')).toEqual(w.files('B'));
+    expect(w.read('A', 'only-a.txt')).toBe('a'); expect(w.read('A', 'only-b.txt')).toBe('b'); expect(w.read('B', 'only-a.txt')).toBe('a'); expect(w.read('B', 'only-b.txt')).toBe('b');
+    const texts = w.files('A').filter((f) => f.startsWith('shared')).map((f) => w.read('A', f)).sort();
+    expect(texts).toEqual(['one\nFROM-A\nthree\n', 'one\nFROM-B\nthree\n']);   // both versions kept
+    expect(w.files('B').filter((f) => f.startsWith('shared')).map((f) => w.read('B', f)).sort()).toEqual(texts);
+  }, 120_000);
+});
+
+describe('a large deletion held back while the folder keeps changing', () => {
+  it('is sent after the ceiling, reported once, and nothing is merged into the half-empty folder meanwhile', async () => {
+    const w = new FilesWorld(['A', 'B']); await w.device('A', { brakeMs: 30_000, brakeMaxMs: 120_000 }); await w.device('B');
+    for (let i = 0; i < 30; i++) w.write('A', `f${i}.txt`, `file ${i}`);
+    await settle(w);
+    expect(w.files('B')).toHaveLength(30);
+    w.write('B', 'b-news.txt', 'from B');                                       // an inbound change that must wait for the brake, not be merged into a half-empty folder
+    for (let i = 0; i < 30; i++) w.rm('A', `f${i}.txt`);
+    for (let i = 0; i < 40; i++) { w.write('A', `churn${i}.tmp`, 'x'); await w.step({ only: ['A', 'B'] }); }   // 80 s: the folder never goes quiet
+    expect(w.files('B').filter((f) => f.startsWith('f'))).toHaveLength(30);     // still held
+    expect(w.events('A').some((e) => e.type === 'folder-mismatch')).toBe(false);
+    for (let i = 40; i < 80; i++) { w.write('A', `churn${i}.tmp`, 'x'); await w.step(); }
+    await settle(w);
+    expect(w.files('B').filter((f) => /^f\d/.test(f))).toHaveLength(0);          // the deletion went after the ceiling
+    expect(reported.filter((x) => x.includes('large-deletion-sent-after-wait'))).toHaveLength(1);
+    expect(w.read('A', 'b-news.txt')).toBe('from B');                           // and the inbound change landed afterwards
+  }, 180_000);
 });

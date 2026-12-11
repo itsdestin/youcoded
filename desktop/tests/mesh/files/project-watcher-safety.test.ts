@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tmp } from '../helpers';
 
 const reported: string[] = [];
-vi.mock('../../../src/main/report-failure', () => ({ reportFailure: (r: { what: string }) => { reported.push(r.what); } }));
+vi.mock('../../../src/main/report-failure', () => ({ reportFailure: (r: { what: string; cause?: unknown }) => { reported.push(r.what + (r.cause instanceof Error ? ` | ${r.cause.message}` : '')); } }));
 import { ProjectWatcher, type RoundResult, type WatchHandlers } from '../../../src/main/mesh/files/watcher';
 import { ProjectRootGone } from '../../../src/main/mesh/files/project';
 
@@ -126,12 +126,13 @@ describe('a file that is still being written stays out', () => {
     }
     await tick(3100); expect(await w!.unsettled()).toEqual([]);               // and it goes once it has been quiet for three seconds
   });
-  it('a file that never stops changing is held at most thirty seconds, then goes as it is, and the person is told once', async () => {
+  it('a file that never stops changing is still kept OUT after thirty seconds (never committed torn), and goes as it is, named, after ten minutes', async () => {
     const r = rig(); r.h.ready(false, 0); await tick(200);
     const f = path.join(r.root, 'never.log'); let held = 0;
-    for (let i = 0; i < 80; i++) { fs.appendFileSync(f, 'x'); r.h.event('change', f); await tick(500); if ((await w!.unsettled()).length) held++; else break; }
-    expect(held).toBeGreaterThan(50); expect(held).toBeLessThan(70);           // about 30 s of half-seconds
+    for (let i = 0; i < 1400; i++) { fs.appendFileSync(f, 'x'); r.h.event('change', f); await tick(500); if ((await w!.unsettled()).length) held++; else break; }
+    expect(held).toBeGreaterThan(1150); expect(held).toBeLessThan(1250);       // about 600 s of half-seconds
     expect(reported.filter((x) => x.includes('never stops changing'))).toHaveLength(1);
+    expect(reported.some((x) => x.includes('file-kept-changing: never.log'))).toBe(true);   // machine reason and the path, no content
   });
   it('a round that held something back looks again soon, on its own, until the file has settled', async () => {
     const r = rig(); r.h.ready(false, 0); await tick(200);

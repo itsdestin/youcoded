@@ -84,6 +84,8 @@ export interface ProjectOptions {
   gitTransport?: GitTransport;
   /** How long a very large change (most of the files gone) must stay unchanged before it is sent (default 60 s). */
   brakeMs?: number;
+  /** The longest a large deletion is held back in all, however the folder keeps changing (default 10 minutes). */
+  brakeMaxMs?: number;
 }
 
 /** The project folder is not there, cannot be read, or is empty while the history has files: a round must not read that as "the person deleted everything". */
@@ -107,9 +109,15 @@ const RESEND_EVERY_MS = 20_000;
 const IDLE_RESEND_MS = 20_000;
 /** How many times a transfer may be started over because the receiver found it damaged before it is given up on loudly. */
 const MAX_RESTARTS = 3;
+/** How long files still being written may keep inbound merges waiting (review of the third live run, S3): after this the merge goes ahead and those files stay out of the commit. */
+const MERGE_BLOCK_MAX_MS = 30_000;
+/** The longest a large deletion is held back, however the folder keeps changing underneath it (the hold compared only counts, so constant churn restarted it for ever). */
+const BRAKE_MAX_MS = 10 * 60_000;
+/** A stopped transfer is cut again after this long without the receiver's hello (the watcher's slow round brings the call). */
+const STOPPED_RETRY_MS = 5 * 60_000;
 
 /** One bundle on its way to one device over the live lane (nothing of it is stored at the relay). `have` is what the receiver last said it holds, `inflight` what was sent and not yet confirmed. */
-interface Transfer { id: Buffer; file: string; total: number; of: number; sha: Buffer; head: string; count: number; base: string | null; have: Set<number>; inflight: Set<number>; lastMove: number; restarts: number }
+interface Transfer { id: Buffer; file: string; total: number; of: number; sha: Buffer; head: string; count: number; base: string | null; have: Set<number>; inflight: Set<number>; lastMove: number; restarts: number; /** the receiver keeps refusing it: nothing more is sent until the slow retry or its next hello */ stopped?: boolean }
 const SHA = /^[0-9a-f]{40}$/;
 
 interface SendPlan { sent: number; /** resolves to the number of updates that could not be cut (a send to a connected device is paced by that device's answers and needs no waiting) */ finish(): Promise<number> }
@@ -137,6 +145,7 @@ export class MeshProject {
   /** The bundle in flight to each peer (at most one: a newer snapshot REPLACES it, the new bundle holds everything the old one did). */
   private readonly out = new Map<string, Transfer>();
   private readonly offlineNoted = new Set<string>();
+  private readonly stopReported = new Set<string>();
   private readonly owe = new Set<string>();
   /** Tips peers told us about that we did not hold when told: key `${sender}:${tip}` -> when first seen and how many times we asked. Memory only (a restart simply starts waiting again). */
   private readonly unheldTips = new Map<string, { sender: string; tip: string; since: number; asked: number; lastAsk: number }>();
@@ -238,6 +247,17 @@ export class MeshProject {
     return { commit: r.commit, oversize: r.oversize, held: this.heldNow };
   }
 
+  private mergeBlockedSince: number | null = null;
+  /** May this round merge what other devices sent? Not while a file is held back as still being written, for up to MERGE_BLOCK_MAX_MS: after that it merges anyway. WHY (S3): two files that never stop changing (a dev server's output) held the merge
+   *  for ever and this device never applied the other's changes. The files still changing stay out of the commit; where the merge needs to write one of them the local copy counts as an edit made here (finishApply keeps it, the other device's
+   *  version stays in the history, and the next commit that includes the file is on top of both). */
+  private mayMerge(held: number | undefined, braked?: number): boolean {
+    // WHY nothing is merged while a large deletion is held back: the folder is missing most of its files against the history, so a merge would see them as edits made here and raise a false "folder differs" alarm (and could bring back files the person just removed). It waits for the brake to let go (at most BRAKE_MAX_MS).
+    if (braked) return false;
+    if (!held) { this.mergeBlockedSince = null; return true; }
+    const now = this.now(); this.mergeBlockedSince ??= now;
+    return now - this.mergeBlockedSince >= MERGE_BLOCK_MAX_MS;
+  }
   /** Files that are still being written (set by the folder watcher). */
   private unsettledFn: (() => Promise<string[]>) | null = null;
   setUnsettled(fn: (() => Promise<string[]>) | null): void { this.unsettledFn = fn; }
@@ -259,7 +279,7 @@ export class MeshProject {
     if (top) throw new ProjectRootGone('empty');
   }
 
-  private brake: { sig: string; since: number } | null = null;
+  private brake: { sig: string; since: number; first: number } | null = null;
   /** S6(b): a round that would delete more than half of the tracked files AND more than 20 waits until the folder has not changed for a minute (a branch switch, a build wipe or a tool rewriting files
    *  passes through such a state). Returns how many files it would delete while held, 0 when the round may go. Nothing new for the person to learn: a big deletion just arrives a minute later. */
   private async massDeleteBrake(head: string | null): Promise<number> {
@@ -271,7 +291,14 @@ export class MeshProject {
     if (deleted * 2 <= total) { this.brake = null; return 0; }
     const sig = `${deleted}/${await names(['diff', '--name-only', '-z', head])}/${await names(['ls-files', '--others', '--exclude-standard', '-z'])}`;
     const now = this.now();
-    if (!this.brake || this.brake.sig !== sig) { this.brake = { sig, since: now }; this.log(`holding a large deletion (${deleted} of ${total} files) until the folder is quiet`); return deleted; }
+    if (!this.brake) { this.brake = { sig, since: now, first: now }; this.log(`holding a large deletion (${deleted} of ${total} files) until the folder is quiet`); return deleted; }
+    if (this.brake.sig !== sig) this.brake = { sig, since: now, first: this.brake.first };
+    // WHY a ceiling of ten minutes in all (review, small items): the signature is only counts, so under constant churn the quiet minute never came and a real large deletion was held for ever
+    if (now - this.brake.first >= (this.o.brakeMaxMs ?? BRAKE_MAX_MS)) {
+      this.brake = null; this.log(`sending the large deletion (${deleted} of ${total} files) after waiting ten minutes`);
+      reportFailure({ what: `send a large deletion (${deleted} of ${total} files) after holding it for ten minutes: large-deletion-sent-after-wait`, where: 'mesh.files' });
+      return 0;
+    }
     if (now - this.brake.since < (this.o.brakeMs ?? 60_000)) return deleted;
     this.brake = null; this.log(`sending the large deletion (${deleted} of ${total} files): the folder has been quiet`);
     return 0;
@@ -492,7 +519,9 @@ export class MeshProject {
       await this.saveState();
       if (!b.ack) this.owe.add(sender);
       // WHY a hello is a reason to resume: a device that comes back (or starts) says where it is, and a transfer that went quiet while it was away is offered to it again now, from what it says it holds
-      const t = this.out.get(sender); if (t) t.lastMove = -Infinity;
+      const t = this.out.get(sender);
+      if (t?.stopped) { this.out.delete(sender); this.sentHead.delete(sender); this.sentBase.delete(sender); await fs.promises.rm(t.file, { force: true }); }   // a hello after a stop: start from a fresh cut
+      else if (t) t.lastMove = -Infinity;
       this.offlineNoted.delete(sender);
       // F6 repair: a tip we do not hold may only mean its bundle is still on the way; it is asked about at a later pump if it is STILL missing (askForMissing)
       if (!/^0+$/.test(b.tip) && !this.unheldTips.has(`${sender}:${b.tip}`)) this.unheldTips.set(`${sender}:${b.tip}`, { sender, tip: b.tip, since: this.now(), asked: 0, lastAsk: 0 });
@@ -558,20 +587,29 @@ export class MeshProject {
     return this.serial(async () => {
       const t = this.out.get(sender);
       if (!t || !t.id.equals(h.bundle)) return;                     // an answer about a bundle that was replaced or finished: nothing to do
+      if (t.stopped) return;
       t.lastMove = this.now();
       if (h.done) {
+        this.stopReported.delete(sender);
         this.out.delete(sender); await fs.promises.rm(t.file, { force: true });
         this.stats.bundlesSent++; this.stats.bundleBytes += t.total;
         this.o.link.sendLive({ group: this.o.group, ...this.tipFrame(t.head, t.count, false), to: Buffer.from(sender, 'hex') });
         return;
       }
+      // WHY an empty answer is a refusal (review, S2): the receiver threw the transfer away (a damaged piece, or no room) and holds nothing. The old test also required nothing in flight, which was never true (the piece that
+      // caused it is still counted), so the sender sent it again at wire speed for ever and never said so. Now each such answer counts as one start-over, the next try waits for the quiet-transfer timer (20 s) instead of
+      // following at once, and after MAX_RESTARTS the transfer stops, is reported once, and tries again from a fresh cut on the slow retry or the receiver's next hello.
+      if (h.have.every((x) => x === 0)) {
+        t.have.clear(); t.inflight.clear();
+        if (++t.restarts > MAX_RESTARTS) {
+          t.stopped = true;
+          if (!this.stopReported.has(sender)) { this.stopReported.add(sender); reportFailure({ what: 'send this project\'s changes to another device (it keeps refusing the update)', where: 'mesh.files' }); }   // once per device until one of our updates is taken in
+          this.log(`${sender.slice(0, 8)} keeps refusing the update (${t.restarts - 1} starts over): stopped; a fresh cut is tried later`);
+        }
+        return;
+      }
       t.have.clear(); for (let i = 0; i < t.of; i++) if ((i >> 3) < h.have.length && (h.have[i >> 3] & (1 << (i & 7)))) t.have.add(i);
       for (const i of [...t.inflight]) if (t.have.has(i)) t.inflight.delete(i);
-      if (t.have.size === 0 && t.inflight.size === 0 && ++t.restarts > MAX_RESTARTS) {
-        // the receiver keeps throwing the bundle away: say so once, stop, and wait for the next change (a fresh cut) instead of sending it again and again
-        reportFailure({ what: 'send this project\'s changes to another device (it keeps refusing the update)', where: 'mesh.files' });
-        await this.dropTransfer(sender); return;
-      }
       await this.sendPieces(sender, t);
     });
   }
@@ -848,7 +886,12 @@ export class MeshProject {
       // two devices that both hold a tip they will not merge answer each other for ever.)
       const base = known ? ph : null;
       const t = this.out.get(peer);
-      if (t && t.head === head && t.base === base) { if (this.now() - t.lastMove >= IDLE_RESEND_MS) { t.lastMove = this.now(); t.inflight.clear(); await this.sendPieces(peer, t); } continue; }
+      if (t && t.head === head && t.base === base) {
+        if (t.stopped) {
+          if (this.now() - t.lastMove < STOPPED_RETRY_MS) continue;
+          await this.dropTransfer(peer); this.sentHead.delete(peer); this.sentBase.delete(peer);   // the slow retry: a fresh cut below
+        } else { if (this.now() - t.lastMove >= IDLE_RESEND_MS) { t.lastMove = this.now(); t.inflight.clear(); await this.sendPieces(peer, t); } continue; }
+      }
       // the peer's report is compared as it was REPORTED (an all-zero "I have nothing" counts as a change even though it names no commit we hold)
       if (this.sentHead.get(peer) === head && this.sentBase.get(peer) === (ph ?? null)) continue;
       this.sentHead.set(peer, head); this.sentBase.set(peer, ph ?? null);
@@ -981,7 +1024,7 @@ export class MeshProject {
       const snap = await this.snapshot();
       // WHY nothing is merged while a file is held back as still being written: an edit that is not in the history yet would look like a change made AFTER the other device's version arrived, and the clash rule
       // (both versions kept) would be lost (found by the same-file test under load). The round after the file settles merges everything; the watcher comes back for it on a timer.
-      const merged = snap.held ? { updated: false, copies: [] as string[] } : await this.integrateLocked();
+      const merged = this.mayMerge(snap.held, snap.braked) ? await this.integrateLocked() : { updated: false, copies: [] as string[] };
       const head = await this.head();
       // WHY a device with no history yet still says hello to a device that has not heard from it (and answers a tip it was sent): a lost hello must not leave it unserved for ever
       const plan = head ? await this.sendRound(head) : (await this.helloUnheard(), { sent: 0, finish: async () => 0 });
@@ -999,7 +1042,7 @@ export class MeshProject {
       await this.guardRootThere();
       await this.loadState(); await this.recoverLocked(); await this.leftoverBundles();
       const snap = await this.snapshot();
-      if (snap.held) return { updated: false, conflictCopies: [], contacted: true };   // see pump: nothing is merged while a file is held back
+      if (!this.mayMerge(snap.held, snap.braked)) return { updated: false, conflictCopies: [], contacted: true };   // see pump: nothing is merged while a file is held back (for up to MERGE_BLOCK_MAX_MS)
       const m = await this.integrateLocked();
       return { updated: m.updated, conflictCopies: m.copies, contacted: true };
     });

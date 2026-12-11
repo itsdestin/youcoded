@@ -69,6 +69,7 @@ export class FilesWorld {
     this.devs.set(name, d);
     return d;
   }
+  events(name: string): FilesEvent[] { return this.devs.get(name)!.events; }
   async all(): Promise<void> { for (const n of this.names) await this.device(n); }
 
   private enqueue(from: string, a: { group: string; kind: string; body: CborValue; to?: Buffer }, durable: boolean, ack?: () => void): void {

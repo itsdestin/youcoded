@@ -675,6 +675,8 @@ export class MeshService {
     const carrier = carrier0 ?? (this.o.setOfOne === true && this.o.testMode && this.o.replicator ? offlineCarrier() : null);
     if (!carrier) return; // no relay configured: identity and roster work, nothing connects
     // WHY presence is watched: the holding automation needs to know when a super-host comes or goes (holding-policy.ts). Only a device that has a keeper path cares.
+    // WHY a project round when anyone comes on or goes off: a device that returned is sent what it missed (project content waits for a connected device, nothing is stored for it)
+    carrier.onPresence?.(() => this.nudgeProjectWatchers());
     if (kpOn && !this.o.keeper) carrier.onPresence?.(() => this.reviewHolding());
     // a device or keeper coming on is a reason to try every frame the relay refused (the link keeps them, one pause per destination)
     if (kpOn) carrier.onPresence?.(() => this.#link?.kick());
