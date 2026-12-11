@@ -25,6 +25,7 @@ const GATED = /document\.hidden|visibilityState|visibilitychange|useVisibleInter
 // Path relative to src/renderer → one-line reason it is allowed to tick unseen.
 const ALLOWLIST: Record<string, string> = {
   'components/assistant-settings/AssistantSettings.tsx': 're-renders every 4s only while the Assistant dialog is open',
+  'components/mesh/project-copy-switch.ts': '2s "is the chat tab still there" check, only while a finished copy waits for a reply to end before its chat switches; ends with the wait',
   'components/mesh/CameraScan.tsx': 'the code-scan tick runs only while the camera view of the Join screen is open',
   'components/ExpiredApprovalActions.tsx': '2s terminal re-read only while a kept (hook-closed) permission card is on screen — the menu it offers must track the live terminal',
   'components/BrailleSpinner.tsx': 'shared 40ms spinner tick; runs only while a spinner is mounted (interval-driven by design, see animation-frame-budget.test.ts)',

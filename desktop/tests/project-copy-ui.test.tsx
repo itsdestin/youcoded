@@ -5,7 +5,7 @@ import { render, screen, fireEvent, cleanup, waitFor, act } from '@testing-libra
 import '@testing-library/jest-dom/vitest';
 import { TalkOnlyOfferFlow } from '../src/renderer/components/mesh/TalkOnlyOffer';
 import { CopyStripFor } from '../src/renderer/components/mesh/ProjectCopyStrip';
-import { copyWords as C } from '../src/renderer/components/mesh/mesh-words';
+import { copyWords as C, copySize } from '../src/renderer/components/mesh/mesh-words';
 import { copyFailure } from '../src/renderer/components/mesh/project-copy-failure';
 import { runSwitch, swapTab, tabBusy, planStashDelivery, installSwitchDeps, resetSwitchForTests, type SwitchDeps, type SwapDeps } from '../src/renderer/components/mesh/project-copy-switch';
 import { ProjectCopyStrip } from '../src/renderer/components/mesh/ProjectCopyStrip';
@@ -56,7 +56,7 @@ describe('the offer\'s second button', () => {
     expect(screen.getByText(new RegExp(C.missing('Desktop').replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))).toBeInTheDocument();
     expect(screen.getByText(C.after)).toBeInTheDocument();
     expect(screen.getByText(C.stays)).toBeInTheDocument();
-    expect(screen.getByText('About 2.0 GB needed')).toBeInTheDocument();
+    expect(screen.getByText(C.needed(copySize(2 * 1024 ** 3)))).toBeInTheDocument();
     expect(screen.getByRole('button', { name: C.go })).toBeEnabled();
   });
   it('is greyed when the other device is off, and its reason is a hover hint', async () => {
@@ -64,9 +64,9 @@ describe('the offer\'s second button', () => {
     render(<TalkOnlyOfferFlow target={{ chatId: CHAT }} hostName="Phone" onClose={() => {}} onStarted={() => {}} onFailed={() => {}} />);
     await screen.findByRole('button', { name: C.second });
     // the button is replaced once the answer arrives, so it is looked up again
-    await new Promise((r) => setTimeout(r, 20));
+    // the button element is replaced when the answer arrives; wait for the replacement to be the greyed one
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: C.second })).toBeDisabled());
     const b = screen.getByRole('button', { name: C.second });
-    expect(b).toBeDisabled();
     // the reason is the hover hint: hovering the greyed button shows it (the app's Tooltip)
     fireEvent.pointerEnter(b, { pointerType: 'mouse' });
     expect(await screen.findByText('Phone is off. Turn it on to copy the project.', {}, { timeout: 3000 })).toBeInTheDocument();
@@ -120,7 +120,7 @@ describe('the strip', () => {
     noteCopyEvent(ev({ type: 'progress', phase: 'downloading', bytesDone: 1.1 * 1024 ** 3, bytesTotal: 2.4 * 1024 ** 3, holderName: 'Desktop' }));
     strip();
     expect(screen.getByText(C.copying)).toBeInTheDocument();
-    expect(screen.getByText('1.1 GB / 2.4 GB')).toBeInTheDocument();
+    expect(screen.getByText(`${copySize(1.1 * 1024 ** 3)} / ${copySize(2.4 * 1024 ** 3)}`)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: C.stop })).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/keep chatting/i);
   });

@@ -624,8 +624,8 @@ describe('the Mesh switch is off', () => {
     // the copy channels are window-only too, and answer "off" with the switch off
     for (const n of ['mesh:fetch-project-facts', 'mesh:fetch-project', 'mesh:fetch-project-cancel']) expect(meshChannels.find((c) => c.name === n)?.remoteAllowed).toBe(false);
     // Devices screens, the Resume list's chats and open-chat, ONE continue-here (for the Resume popup and the chat strip), upload-attachment, the two move calls (facts, move) and watch-call (the window's door to a watched chat's own device)
-    // (+3: the copy-this-chat's-project facts, start and cancel)
-    expect(meshChannels.length).toBe(22);
+    // (+3: the copy-this-chat's-project facts, start and cancel; +1: the copies in progress, asked once by a window opened later)
+    expect(meshChannels.length).toBe(23);
     for (const c of meshChannels) { expect(c.remoteAllowed, c.name).toBe(false); expect(c.name.startsWith('mesh:')).toBe(true); }
   });
 });

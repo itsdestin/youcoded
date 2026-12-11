@@ -76,12 +76,12 @@ describe('only the person\'s own close travels (the default is: it does not)', (
     walk(root);
     // MoveChat appears twice: the move's old copy, and the same offer's "Continue on this device" (local, same reason as WatchChat)
     expect(hits.sort()).toEqual([
-      'App.tsx:local',                              // an abandoned start (pending tab) and "Continue here" closing the watched copy
+      'App.tsx:local',                              // an abandoned start (pending tab), "Continue here" closing the watched copy, and the project-copy switch closing the restricted tab (a local close: nothing is told to other devices; the same chat is reopened at once)
       'components/buddy/BuddyChat.tsx:travels',     // the buddy's X is the person's own close
       'components/mesh/MoveChat.tsx:local',         // a move closing the old copy
       'components/mesh/WatchChat.tsx:local',        // "Continue on this device" (project missing): the engine started the chat HERE, so only this device's watching copy closes. WHY local: it must NOT close the chat on the person's other devices (the host still has it; the person did not close it)
       'hooks/usePhoneSessionActions.ts:travels',    // the session dropdown / tab X / close prompt / a phone
-    ].sort().concat([]).flatMap((x) => (x === 'App.tsx:local' ? ['App.tsx:local', 'App.tsx:local'] : x === 'components/mesh/MoveChat.tsx:local' ? [x, x] : [x])).sort());
+    ].sort().concat([]).flatMap((x) => (x === 'App.tsx:local' ? ['App.tsx:local', 'App.tsx:local', 'App.tsx:local'] : x === 'components/mesh/MoveChat.tsx:local' ? [x, x] : [x])).sort());
   });
 });
 

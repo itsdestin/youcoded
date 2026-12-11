@@ -6,6 +6,7 @@
 // is known (docs/error-message-standards.md: never invent an error cause).
 import type { MeshFailure, MeshHoldings } from '../../../shared/mesh-devices-types';
 import { deviceNoun } from '../../platform';
+import { formatBytes } from '../../../shared/format-bytes';
 
 /** "Windows computer", "Mac computer"... from the roster's platform word. Unknown words are shown as they are (never guessed). */
 export function kindLabel(platform: string): string {
@@ -237,10 +238,7 @@ export const copyWords = {
 } as const;
 
 /** The size as the app writes sizes elsewhere (GB with one decimal from 1 GB up, MB below). */
-export function copySize(bytes: number): string {
-  const gb = bytes / (1024 * 1024 * 1024);
-  return gb >= 1 ? `${gb.toFixed(1)} GB` : `${Math.max(1, Math.round(bytes / (1024 * 1024)))} MB`;
-}
+export function copySize(bytes: number): string { return formatBytes(bytes); }
 
 /**
  * The confirmation popup for moving a chat to another device (watching deck 2, T-4/T-5: "a confirmation popup that explains consequences of moving, if any").
