@@ -83,7 +83,7 @@ import {
 } from './permission-modes';
 import type { CompareSurface } from './types';
 // Context popup redesign (card #342): three arrangements of the popup body.
-import { CONTEXT_POPUP_CANDIDATES, CONTEXT_POPUP_R2, CONTEXT_POPUP_R3, CONTEXT_POPUP_R4, CONTEXT_POPUP_R5 } from './context-popup';
+import { CONTEXT_POPUP_CANDIDATES, CONTEXT_POPUP_R2, CONTEXT_POPUP_R3, CONTEXT_POPUP_R4, CONTEXT_POPUP_R5, CONTEXT_POPUP_R6 } from './context-popup';
 // session-strip-motion / session-switch-arrival: the REAL SessionStrip in a
 // demo host, so its motion is felt rather than watched. Every round has been
 // picked (2026-09-02) and each candidate now renders what shipped; they once
@@ -7089,6 +7089,7 @@ export const COMPARE_SURFACES: CompareSurface[] = [
       { n: 3, basis: 'R2 judged worse; R1 again with only the reading tightened to one line.', candidates: CONTEXT_POPUP_R3 },
       { n: 4, basis: 'R3 B+C: one top card (used → size strip → Clear | Compact); three ways to draw what is used.', candidates: CONTEXT_POPUP_R4 },
       { n: 5, basis: 'R4 ring liked but busy/repetitive: each fact said once.', candidates: CONTEXT_POPUP_R5 },
+      { n: 6, basis: 'Picked ring-row; bigger ring with used/size, smaller strip and buttons, header; boxed vs bare status bar.', candidates: CONTEXT_POPUP_R6 },
     ],
   },
   {

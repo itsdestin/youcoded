@@ -545,9 +545,88 @@ export const CONTEXT_POPUP_R5: Candidate[] = [
   { id: 'ring-row', label: 'Ring on the size line', note: 'The ring sits left of the size choice.', render: () => <RingRowDesign /> },
 ];
 
+// ── Round 6 ───────────────────────────────────────────────────────────────────
+// Destin picked "ring on the size line" (Q-7, round 6): "make the ring slightly
+// larger, the switcher slight smaller, then add ##k/##k under the percent in the
+// ring. make clear/compact buttons slightly smaller. add a "Session management"
+// header above the main box. let me see a variant that removes the second outer
+// container around "status bar shows"".
+
+/** Bigger ring: the share, and used/size under it. */
+function BigRing({ chat }: { chat: Chat }) {
+  // WHY 80: "310k/500k" touched the ring at 72.
+  const size = 80; const stroke = 5; const r = size / 2 - stroke; const c = 2 * Math.PI * r;
+  return (
+    <div className="relative shrink-0" style={{ width: size, height: size }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90" aria-label={`${chat.leftPct}% left`}>
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} className="stroke-current text-inset" />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} strokeLinecap="round" className="stroke-current text-accent"
+          strokeDasharray={`${c * chat.leftPct / 100} ${c}`} />
+      </svg>
+      <div className="absolute inset-0 flex flex-col items-center justify-center leading-tight">
+        <span className="text-sm font-semibold text-fg tabular-nums">{chat.leftPct}%</span>
+        <span className="text-2xs text-fg-muted tabular-nums">{k(USED)}/{k(chat.window)}</span>
+      </div>
+    </div>
+  );
+}
+
+// Smaller buttons: a size-md Button's text at h-8. In the build this becomes a size
+// on the shared split button, not a copy.
+function SmallActionPair() {
+  return (
+    <div className="grid grid-cols-2 gap-2">
+      <Button variant="danger-outline" className="w-full h-8">Clear</Button>
+      <div className="flex w-full rounded-control overflow-hidden border border-transparent">
+        <button className="flex-1 h-8 px-3 text-xs font-medium bg-accent text-on-accent hover:bg-accent/90 transition-colors">Compact</button>
+        <button aria-label="Compact with instructions" className="w-8 h-8 bg-accent text-on-accent border-l border-on-accent/30 hover:bg-accent/90 transition-colors flex items-center justify-center">
+          <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M6 9l6 6 6-6" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// Smaller switcher: shorter tabs. Mockup-only class; the build adds a small size to
+// SegmentedTabs itself so every caller can use it.
+const SMALL_TABS = '[&_button]:py-1';
+
+function Round6({ bare }: { bare: boolean }) {
+  const chat = useFakeChat();
+  return (
+    <div className="space-y-4">
+      <section className="space-y-2">
+        <SectionLabel>Session management</SectionLabel>
+        <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
+          <div className="flex items-center gap-3">
+            <BigRing chat={chat} />
+            <div className="flex-1 min-w-0">
+              <SegmentedTabs variant="nested" className={SMALL_TABS} aria-label="This chat's context size" tabs={SIZE_TABS} value={chat.pending ?? chat.size} onChange={chat.choose} />
+            </div>
+          </div>
+          {chat.note && <p className="text-2xs text-fg-2">{chat.note}</p>}
+          <ShrinkAsk chat={chat} />
+          <SmallActionPair />
+        </div>
+      </section>
+      <section className="space-y-2">
+        <SectionLabel>Status bar shows</SectionLabel>
+        {bare ? displayTabs(chat) : <div className={`${CARD_LEVEL_1} p-3`}>{displayTabs(chat)}</div>}
+      </section>
+    </div>
+  );
+}
+
+export const CONTEXT_POPUP_R6: Candidate[] = [
+  { id: 'r6-boxed', label: 'Status bar choice in its box', note: 'Round 5 pick with his changes.', render: () => <Round6 bare={false} /> },
+  { id: 'r6-bare', label: 'Status bar choice without the box', note: 'Same, minus the outer box around the status bar choice.', render: () => <Round6 bare /> },
+];
+
 /** The same bodies, by id, for the real popup's workbench-only design switch
  *  (`?contextDesign=`), so the deck photographs them inside the real Dialog. */
 export function ContextDesignBody({ id }: { id: string }) {
-  const c = [...CONTEXT_POPUP_CANDIDATES, ...CONTEXT_POPUP_R2, ...CONTEXT_POPUP_R3, ...CONTEXT_POPUP_R4, ...CONTEXT_POPUP_R5].find((x) => x.id === id);
+  const c = [...CONTEXT_POPUP_CANDIDATES, ...CONTEXT_POPUP_R2, ...CONTEXT_POPUP_R3, ...CONTEXT_POPUP_R4, ...CONTEXT_POPUP_R5, ...CONTEXT_POPUP_R6].find((x) => x.id === id);
   return <>{c ? c.render() : null}</>;
 }
