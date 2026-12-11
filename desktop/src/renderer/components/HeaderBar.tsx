@@ -9,16 +9,31 @@ import { getCapabilities, isAndroid, isRemoteMode } from '../platform';
 import { fingerSized } from '../device';   // device.ts: touch screen or narrow window
 // Artifact drawer trigger — reads session artifact count for the badge.
 import { useArtifactSelector, useArtifactDispatch } from '../state/ArtifactContext';
-import OverflowMenu from './OverflowMenu';
+import { ScreenMenuGlyph, type MenuGlyph, ScreenMenuFooter } from './OverflowMenu';
+import { usePhoneLayout } from '../hooks/use-phone-layout';
+import { SessionLights } from './header/phone-session-menu';
+import { isPastTabId } from '../state/past-chat-reader';
 import NarrowViewToggle from './NarrowViewToggle';
 import WideViewToggle from './WideViewToggle';
 import { useArtifactCount } from '../hooks/useArtifactCount';
-import { useNarrowViewport } from '../hooks/use-narrow-viewport';
 import { useWallpaperHeaderInk } from '../hooks/use-wallpaper-header-ink';
 import { Tooltip } from './ui';
 import { ON_INSET_CONTROL, HEADER_ICON_BUTTON } from './header/control-states';
 import { FOCUS_RING } from './ui/Button';
 import { PagesButton, PinnedPageButtons } from './pages/PagesButton';
+
+// Phone bar, the ☰ + name button. 2026-12-09 (Destin: "i want the text to better look like its part of/similar to
+// the 3-line menu, then the dots below. slightly reduce gap between 3-line and text, then make text and 3-liine look
+// more aligned/balanced"; of four drawn looks he picked "smalls"): the ☰ and the name share one line, the dots sit
+// under the name, and the ☰ is drawn in the name's colour as tall as its small letters, standing on the same line
+// like one more letter. glyph: width, height and bar thickness in px; shift: px down from the middle of the name's
+// line, so the ☰'s bottom bar sits on the letters' baseline (measured in the practice app's phone pictures).
+const PHONE_LOOK: { glyph: MenuGlyph; shift: number } = { glyph: { w: 11, h: 7.5, stroke: 1.5, tone: 'name' }, shift: 0.5 };
+// 7px from the ☰ to the name: "slightly reduce" from about 11px.
+const PHONE_GLYPH_GAP = 7;
+// The dots' lift under the name. Destin picked the closest of three on 2026-12-08 ("tight"): 6px was "too close",
+// the 12-07 spacing too far.
+const PHONE_DOTS_DROP = -4;
 import { ProjectsIcon } from './screen-icons';
 
 const isMac = typeof navigator !== 'undefined' && navigator.platform.startsWith('Mac');
@@ -286,7 +301,7 @@ export function ProjectsButton({ active = false }: { active?: boolean } = {}) {
  *  Always rendered (so the drawer is reachable before any files exist); only
  *  the count badge is conditional. (An earlier plan hid the whole button at
  *  zero — that changed; this comment used to say so and was stale.) */
-function ArtifactDrawerButton({ activeSessionId, projectRoot }: { activeSessionId: string | null; projectRoot?: string }) {
+function ArtifactDrawerButton({ activeSessionId, projectRoot, hideCount }: { activeSessionId: string | null; projectRoot?: string; hideCount?: boolean }) {
   const dispatch = useArtifactDispatch();
   // Open/closed is per-session — reflect (and toggle) the ACTIVE session's flag.
   // A narrow selector, so another session's file activity does not redraw it.
@@ -333,8 +348,9 @@ function ArtifactDrawerButton({ activeSessionId, projectRoot }: { activeSessionI
         {/* Count badge — only shown when there are tracked artifacts. Flips to
             bg-on-accent/text-accent while open so it stays legible against the
             now-accent-colored button background. */}
-        {artifactCount > 0 && (
-          <span className={`text-3xs rounded-full px-1 min-w-[14px] inline-flex items-center justify-center leading-none py-0.5 ${
+        {/* hideCount: the phone menu alternative's top-right button carries no number (Destin, 2026-11-27). */}
+        {artifactCount > 0 && !hideCount && (
+          <span className={`text-3xs rounded-full px-1 min-w-3.5 inline-flex items-center justify-center leading-none py-0.5 ${
             drawerOpen ? 'bg-on-accent text-accent' : 'bg-accent text-on-accent'
           }`}>
             {artifactCount}
@@ -396,11 +412,45 @@ export default React.memo(function HeaderBar({
   useWallpaperHeaderInk(headerRef);
   const [showToggleLabels, setShowToggleLabels] = useState(true);
 
-  // Below 640px the settings cog, projects button, and gamepad collapse into a
-  // single ||| menu (see OverflowMenu). Viewport-based, not header-width-based:
-  // these three are app-level destinations, so the decision should follow the
-  // device, not how much room the session strip happens to have left.
-  const narrow = useNarrowViewport();
+  // WHY the phone layout rule, not the bare width (built 2026-12-06, youcoded-dev
+  // docs/archive/design/2026-11-04-narrow-screens/): the phone app at any size and any screen under
+  // 640px get the phone bar — ☰ and the chat's name are ONE button at the left that opens the
+  // full-screen menu, and Browser and Session files (no number) sit at top right beside the terminal
+  // switch. A narrow computer window gets it too (Destin: "honestly maybe this should just use the
+  // phone/mobile design"); its own window buttons stay at the far right.
+  const narrow = usePhoneLayout();
+  // The REMOTE label lives in the pill row under the message box in the phone layout (StatusBar).
+  const remoteInPills = narrow;
+  const stripApi = useRef<{ openList: () => void; toggleList: () => void; openNewSession: () => void } | null>(null);
+  const nameTap = useRef<{ x: number; y: number } | null>(null);
+  const overflowProps = {
+    activeSessionId,
+    projectRoot: sessions.find((s) => s.id === activeSessionId)?.cwd,
+    onToggleSettings, settingsBadge, settingsDangerBadge,
+    onToggleGamePanel, gamePanelOpen, gameConnected, challengePending,
+  };
+
+  // The strip, drawn bare or (lights bar) inside the name stack below.
+  const sessionStrip = (
+    <SessionStrip
+      sessions={sessions}
+      activeSessionId={activeSessionId}
+      onSelectSession={onSelectSession}
+      onCreateSession={onCreateSession}
+      onCloseSession={onCloseSession}
+      sessionStatuses={sessionStatuses}
+      onOpenResumeBrowser={onOpenResumeBrowser}
+      onReorderSessions={onReorderSessions}
+      defaultModel={defaultModel}
+      defaultStartModel={defaultStartModel}
+      defaultSkipPermissions={defaultSkipPermissions}
+      defaultProjectFolder={defaultProjectFolder}
+      windowDirectory={windowDirectory}
+      myWindowId={myWindowId}
+      menuApiRef={stripApi}
+      drawerFooter={narrow ? <ScreenMenuFooter {...overflowProps} current="sessions" /> : undefined}
+    />
+  );
 
   // Native harness sessions have no PTY — the chat/terminal toggle would show
   // an empty terminal pane. Hide it for them. A shell session is the mirror
@@ -499,10 +549,14 @@ export default React.memo(function HeaderBar({
   // (pre-measurement or not-yet-laid-out), we fall back to `flex-1` via
   // className. The width transition smooths the shift that happens when the
   // chat/terminal toggle's active label changes width (Chat=3rem, Term=4.5rem).
-  const clusterStyle: React.CSSProperties | undefined = reservedWidth != null
+  // WHY the phone bar skips the equal reservation: its name starts at the left edge (right after ☰)
+  // instead of centring, and in a narrow computer window the right side also carries the window's own
+  // buttons, so each side takes only its own width and the name fills what is left between them.
+  const ownWidths = narrow;
+  const clusterStyle: React.CSSProperties | undefined = ownWidths ? undefined : reservedWidth != null
     ? { flex: '0 0 auto', width: `${reservedWidth}px`, transition: 'width 200ms ease' }
     : undefined;
-  const clusterFlexClass = reservedWidth == null ? 'flex-1 ' : '';
+  const clusterFlexClass = ownWidths ? 'shrink-0 ' : reservedWidth == null ? 'flex-1 ' : '';
 
   // Narrow swaps the two-segment pill for a single target-view icon button.
   //
@@ -537,22 +591,7 @@ export default React.memo(function HeaderBar({
         className={`header-controls-left ${clusterFlexClass}flex items-center gap-1 sm:gap-2`}
         style={clusterStyle}
       >
-        {narrow ? (
-          /* Narrow: cog + projects + gamepad all live behind the ||| menu.
-             Rendered as a single shrink-0 child so the cluster-width
-             measurement at :368 still reads an intrinsic width. */
-          <OverflowMenu
-            activeSessionId={activeSessionId}
-            projectRoot={sessions.find((s) => s.id === activeSessionId)?.cwd}
-            onToggleSettings={onToggleSettings}
-            settingsBadge={settingsBadge}
-            settingsDangerBadge={settingsDangerBadge}
-            onToggleGamePanel={onToggleGamePanel}
-            gamePanelOpen={gamePanelOpen}
-            gameConnected={gameConnected}
-            challengePending={challengePending}
-          />
-        ) : (
+        {narrow ? null /* phone layout: ☰ is part of the name button in the middle */ : (
           <SettingsGearButton
             settingsOpen={settingsOpen}
             onToggleSettings={onToggleSettings}
@@ -567,7 +606,7 @@ export default React.memo(function HeaderBar({
         {/* Projects button — wide layouts only; narrow reaches it via ||| . */}
         {!narrow && <ProjectsButton />}
         {!narrow && <PinnedPageButtons />}
-        {isRemoteMode() && (
+        {isRemoteMode() && !remoteInPills && (
           <Tooltip text="Connected to another computer">
             <span className="text-3xs font-medium px-1.5 py-0.5 rounded-sm bg-blue-500/15 text-fg-2 border border-blue-500/40 shrink-0">
               REMOTE
@@ -584,23 +623,49 @@ export default React.memo(function HeaderBar({
           flex-1 wrapper gives the strip a pre-allocated budget (~1/3 of the
           header) so packSessions reads an available-space value rather than
           its own current content width (chicken-and-egg fix). */}
-      <div className="flex-1 min-w-0 flex justify-center">
-      <SessionStrip
-        sessions={sessions}
-        activeSessionId={activeSessionId}
-        onSelectSession={onSelectSession}
-        onCreateSession={onCreateSession}
-        onCloseSession={onCloseSession}
-        sessionStatuses={sessionStatuses}
-        onOpenResumeBrowser={onOpenResumeBrowser}
-        onReorderSessions={onReorderSessions}
-        defaultModel={defaultModel}
-        defaultStartModel={defaultStartModel}
-        defaultSkipPermissions={defaultSkipPermissions}
-        defaultProjectFolder={defaultProjectFolder}
-        windowDirectory={windowDirectory}
-        myWindowId={myWindowId}
-      />
+      {/* Round 7 (Destin on round 6: "the alignment is all fucked up"): the whole name stack moves left,
+          but the lights stay centred under the name (round 6 left them hanging past the dot), and the
+          stack keeps a gap before the terminal switch instead of its arrow touching it. */}
+      <div className={`flex-1 min-w-0 flex ${narrow ? 'justify-start pr-2' : 'justify-center'}`}>
+      {/* Round 4 (Destin picked the lights bar: "prettier … clean up the dead space and improve
+          alignment/centering"): the name, its arrow AND the lights are one stack with ONE hover
+          background, so the lights read as part of the button. Only that bar gets the wrapper: the
+          strip measures its PARENT's width to pack pills, and a `display: contents` wrapper has none
+          (the desktop journeys found every pill but the active one gone). */}
+      {narrow ? (
+      // One button: ☰, then the name with the status lights under it, left-aligned with the name
+      // (Destin on U-3: "they still stay under the name, to the right of the 3-line button. but they
+      // align with the left side of name now"). The contains() check: the menu is a portal whose
+      // clicks still bubble here through React, so its close button would reopen it otherwise.
+      // WHY one real control in a filled box (Destin, 2026-12-09: "the top name/dot/3-line menu/button thing still doesn't
+      // feel polished or like a proper button/ui element ... the top session menu button needs to feel interactive"):
+      // at rest it was bare text with a hover tint a finger never sees, so on a phone nothing said "tap me" and nothing
+      // answered a tap. It now sits in the same filled, rounded box as the files and terminal buttons at the right of
+      // this bar (bg-inset rounded-md), dims and shrinks a touch while pressed (globals.css .phone-name-button), takes a
+      // 44px tap height (coarse-hit), and is one focusable button for the keyboard and screen readers.
+      <div role="button" tabIndex={0} aria-label="Open menu" aria-haspopup="menu"
+        onClick={(e) => { if (e.currentTarget.contains(e.target as Node)) stripApi.current?.openList(); }}
+        // WHY open on the finger's lift too (Destin, 2026-12-10, recorded on his phone: "i have to tap twice to open the
+        // menu"): right after the menu was swiped closed, Android's browser delivered the next tap's touch and pointer
+        // events but no click (it spends that tap stopping the swipe's leftover glide), so the first tap did nothing.
+        // A touch that lifts where it landed opens the menu here; the click, when it does come, opens an open menu: no-op.
+        onPointerDown={(e) => { nameTap.current = e.pointerType === 'mouse' ? null : { x: e.clientX, y: e.clientY }; }}
+        onPointerUp={(e) => {
+          const t = nameTap.current; nameTap.current = null;
+          if (t && e.currentTarget.contains(e.target as Node) && Math.abs(e.clientX - t.x) < 10 && Math.abs(e.clientY - t.y) < 10) stripApi.current?.openList();
+        }}
+        onPointerCancel={() => { nameTap.current = null; }}
+        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); stripApi.current?.openList(); } }}
+        className={`session-name-stack phone-name-button coarse-hit isolate relative cursor-pointer grid grid-cols-[auto_minmax(0,1fr)] items-center gap-y-px min-w-0 max-w-full pl-2.5 pr-3 py-1 rounded-md bg-inset ${FOCUS_RING}`}
+        style={{ columnGap: PHONE_GLYPH_GAP }}>
+      {/* Row 1: the ☰ and the name on one line, the ☰ standing on the letters' line (PHONE_LOOK). */}
+      <span className="row-start-1 col-start-1 flex" style={{ transform: `translateY(${PHONE_LOOK.shift}px)` }}><ScreenMenuGlyph glyph={PHONE_LOOK.glyph} /></span>
+      <span className="row-start-1 col-start-2 min-w-0 flex">{sessionStrip}</span>
+      {/* Row 2: the lights under the name, starting at its first letter. ml-px: the current chat's ring pulls 1px
+          left (-mx-px); this puts its edge on the name's first letter. */}
+      <span className="row-start-2 col-start-2 h-2 ml-px flex items-center" style={{ marginTop: PHONE_DOTS_DROP }}><SessionLights ids={sessions.filter((s) => !isPastTabId(s.id)).map((s) => s.id) /* a past chat's tab is not an open session */} activeId={activeSessionId} statuses={sessionStatuses} ringActive /></span>
+      </div>
+      ) : sessionStrip}
       </div>
 
       {/* Right — view toggles. Symmetric reservation with the left cluster
@@ -610,6 +675,10 @@ export default React.memo(function HeaderBar({
         className={`header-controls-right ${clusterFlexClass}flex items-center justify-end gap-1 sm:gap-2`}
         style={clusterStyle}
       >
+        {/* Phone layout: Browser and Session files sit on the bar, beside the terminal switch
+            (Destin on U-8: "browser can stay next to session files"). */}
+        {narrow && <BrowserHeaderButton sessionId={activeSessionId} />}
+        {narrow && <ArtifactDrawerButton activeSessionId={activeSessionId} projectRoot={sessions.find((s) => s.id === activeSessionId)?.cwd} hideCount />}
         {(narrow || !toggleOnLeft) && showToggle && toggleElement}
         {/* Files-drawer trigger — always visible; only the count badge is
             conditional (the original hide-at-zero plan was dropped — see the
@@ -626,7 +695,8 @@ export default React.memo(function HeaderBar({
         {/* The Browser (2026-10-13): appears once this conversation has used the
             assistant's browser; the `|||` menu carries it on narrow screens. */}
         {!narrow && <BrowserHeaderButton sessionId={activeSessionId} />}
-        <div className="bg-inset rounded-md p-0.5 hidden sm:block">
+        {/* Not in the phone layout, where Games is a tile in the menu: a folding phone opened up is wider than 640px. */}
+        {!narrow && <div className="bg-inset rounded-md p-0.5 hidden sm:block">
           {/* §4.1: the pane holds four games now, so the button names the pane,
               not the game. "Games" also matches the accessibility rule that a
               control's name says where it goes. */}
@@ -655,7 +725,7 @@ export default React.memo(function HeaderBar({
           )}
           </button>
           </Tooltip>
-        </div>
+        </div>}
 
         {/* Custom caption buttons (Windows/Linux only) */}
         {showCaptionButtons() && <CaptionButtons />}

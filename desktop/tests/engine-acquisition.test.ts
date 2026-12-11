@@ -5,11 +5,12 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import { execFileSync } from 'child_process';
 import {
-  EngineAcquisition, parseDeviceList, isGpuDeviceName, firstGpuDevice,
+  EngineAcquisition, EngineInstallDeferred, parseDeviceList, isGpuDeviceName, firstGpuDevice,
 } from '../src/main/engine/engine-acquisition';
 import { ENGINE_VERSION } from '../src/main/engine/engine-pin';
 import type { EngineAsset } from '../src/main/engine/engine-pin';
 import type { EngineInstallProgress } from '../src/shared/engine-types';
+import { diskFullRig, ENOSPC_TEXT } from './helpers/disk-full-writer';
 
 let tmp: string;
 let engineRoot: string;
@@ -170,6 +171,33 @@ describe('EngineAcquisition', () => {
     expect(fs.readdirSync(engineRoot).filter((f) => f.endsWith('.download'))).toEqual([]);
   });
 
+  it('a beforeReveal that declines leaves no install behind and keeps the downloaded archive', async () => {
+    const acq = new EngineAcquisition(engineRoot, fetchServing(archivePath));
+    const events: EngineInstallProgress[] = [];
+    let askedWithUnpackedBinary = false;
+    await expect(acq.install(asset, (p) => events.push(p), {
+      beforeReveal: () => {
+        // Asked at the LAST moment: unpacked and checked, but not yet visible.
+        askedWithUnpackedBinary = fs.existsSync(path.join(`${acq.installDir(ENGINE_VERSION, 'cpu')}.unpacking`, asset.binaryRelPath))
+          && acq.installed() === null;
+        return false;
+      },
+    })).rejects.toBeInstanceOf(EngineInstallDeferred);
+    expect(askedWithUnpackedBinary).toBe(true);
+    expect(acq.installed()).toBeNull();
+    expect(fs.existsSync(acq.installDir(ENGINE_VERSION, 'cpu'))).toBe(false);
+    // The next attempt only unpacks: the verified archive is still there.
+    expect(fs.readdirSync(engineRoot).filter((f) => f.endsWith('.download'))).toHaveLength(1);
+    // Postponing is not a failure, so no error event.
+    expect(events.some((e) => e.kind === 'error')).toBe(false);
+  });
+
+  it('a beforeReveal that agrees installs as usual', async () => {
+    const acq = new EngineAcquisition(engineRoot, fetchServing(archivePath));
+    const installed = await acq.install(asset, () => {}, { beforeReveal: () => true });
+    expect(acq.installed()?.dir).toBe(installed.dir);
+  });
+
   it('installed() finds the usable install and returns null when the binary vanished', async () => {
     const acq = new EngineAcquisition(engineRoot, fetchServing(archivePath));
     const installed = await acq.install(asset, () => {});
@@ -210,8 +238,15 @@ describe('EngineAcquisition', () => {
     fs.writeFileSync(path.join(engineRoot, `${asset.assetName}.download`), full.subarray(0, 10));
     const fetchImpl = fetchServing(archivePath);
     const acq = new EngineAcquisition(engineRoot, fetchImpl);
-    const installed = await acq.install(asset, () => {});
+    const events: EngineInstallProgress[] = [];
+    const installed = await acq.install(asset, (p) => events.push(p));
     expect(fs.existsSync(installed.binaryPath)).toBe(true);
+    // WHY: pins the resumed-bytes arithmetic through the shared downloader — the
+    // bar must finish at exactly the full size and never overshoot by
+    // double-counting the 10 bytes already on disk.
+    const downloads = events.filter((e) => e.kind === 'download') as Array<{ receivedBytes: number; totalBytes: number | null }>;
+    expect(downloads.every((d) => d.receivedBytes <= full.length)).toBe(true);
+    expect(downloads[downloads.length - 1]).toMatchObject({ receivedBytes: full.length, totalBytes: full.length });
   });
 
   it('never leaves a half-unpacked dir marked usable when the archive lacks the binary', async () => {
@@ -654,5 +689,22 @@ describe.skipIf(!posix)('EngineAcquisition — the lazy backfill', () => {
     // settle (negative assertion): repeat calls must not record a second install.
     await new Promise((r) => setTimeout(r, 50));
     expect(fs.readFileSync(counter, 'utf8').trim().split('\n')).toHaveLength(1);
+  });
+});
+
+describe('EngineAcquisition when the disk fills up', () => {
+  // WHY: engine archives are hundreds of MB. A write error raised outside a
+  // write callback must reject the install as a normal failure, never crash the
+  // app, and never leave something that looks installed.
+  it.each(['mid-stream', 'on-finish'] as const)('a disk-full error (%s) rejects the install with the system message and installs nothing', async (mode) => {
+    const rig = diskFullRig(mode);
+    const fetchImpl = (async (_url: any, init?: any) => (
+      init?.method === 'HEAD'
+        ? new Response(null, { status: 200, headers: { 'content-length': '24' } })
+        : rig.response()
+    )) as typeof fetch;
+    const acq = new EngineAcquisition(engineRoot, fetchImpl, undefined, undefined, rig.openWrite);
+    await expect(acq.install(asset, () => {})).rejects.toThrow(ENOSPC_TEXT);
+    expect(acq.installed()).toBeNull();
   });
 });

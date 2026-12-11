@@ -54,6 +54,9 @@ function isContainedIn(child: string, parent: string): boolean {
   return resolvedChild.startsWith(resolvedParent + path.sep) || resolvedChild === resolvedParent;
 }
 
+// WHY only 'youcoded': the archived legacy core plugin used to be a second
+// "own marketplace" value. No live marketplace index carries it any more (only
+// 'youcoded' and 'anthropic'), so the extra check was dead code.
 /**
  * WHY: isContainedIn only compares path text. A folder in a downloaded repo that is itself a
  * symlink (e.g. `evil` -> ~/.ssh) passes that check, and copyDirSync then trusts the link's
@@ -74,7 +77,7 @@ async function isRealPathContainedIn(child: string, parent: string): Promise<boo
  * repo, while Anthropic upstream entries live in anthropics/claude-plugins-official.
  */
 function getMarketplaceRepo(sourceMarketplace?: string): string {
-  if (sourceMarketplace === 'youcoded' || sourceMarketplace === 'youcoded-core') {
+  if (sourceMarketplace === 'youcoded') {
     return 'https://github.com/itsdestin/wecoded-marketplace.git';
   }
   return MARKETPLACE_REPO;
@@ -82,11 +85,11 @@ function getMarketplaceRepo(sourceMarketplace?: string): string {
 
 /** Our own marketplace repo (exempt from per-install pinning; built-ins pin via bundled-plugin-pins). */
 function isOwnMarketplace(sourceMarketplace?: string): boolean {
-  return sourceMarketplace === 'youcoded' || sourceMarketplace === 'youcoded-core';
+  return sourceMarketplace === 'youcoded';
 }
 
 function getCacheRepoName(sourceMarketplace?: string): string {
-  if (sourceMarketplace === 'youcoded' || sourceMarketplace === 'youcoded-core') {
+  if (sourceMarketplace === 'youcoded') {
     return 'wecoded-marketplace';
   }
   return 'claude-plugins-official';
