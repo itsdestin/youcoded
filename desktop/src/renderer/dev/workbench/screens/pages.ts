@@ -41,7 +41,7 @@ const R2: readonly ScreenEntry[] = [
     ['publish-failed', { sharePublishFail: 'NO_GITHUB' }, ['Continue', 'Only people I send it to…']]] as const).flatMap(([st, extra, open]) =>
     band(`${MONEY}/share#flow-${st}`, { shareState: 'none', ...extra }, open)),
   // The page's band with its Share button, and the one page where the button is not offered (a page that came from someone else).
-  ...band(`${MONEY}#share-button`, { shareState: 'none' }, []),
+  ...band(`${MONEY}#share-button`, { shareState: 'none' }, []).map((e, i) => (i ? e : { ...e, sameAs: { name: MONEY, why: 'the plain page now carries the Share button in its band' } })),
   ...band(`${MONEY}#share-button-not-yours`, { shareState: 'not-yours' }, []),
   // B. Sharing in Page settings, driven by the real share state (the workbench's fake answers it: `shareState=`). One large row in
   // three states (public also with a changed page), the Sharing page behind it, and the shared loading / error parts.
