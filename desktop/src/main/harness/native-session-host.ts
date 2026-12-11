@@ -18,7 +18,7 @@ import { EventEmitter } from 'events';
 import { randomUUID } from 'crypto';
 import * as path from 'path';
 import { stampSubagent } from '../../shared/types';
-import type { TranscriptEvent, EventOf, StampableEvent, NativeSendResult, NativeSwitchResult, NativeSwitchFailure, SpecialistsEvent, HookEvent, DelegatedModelsView, SpecialistRunView, ShellEvent, ShellRunView, InjectedMeta, SessionContext, SessionContextText } from '../../shared/types';
+import type { TranscriptEvent, EventOf, StampableEvent, NativeSendResult, NativeSwitchResult, NativeSwitchFailure, NativeContextSizeResult, SpecialistsEvent, HookEvent, DelegatedModelsView, SpecialistRunView, ShellEvent, ShellRunView, InjectedMeta, SessionContext, SessionContextText } from '../../shared/types';
 import { readPersistedShells, ShellSidecar } from './shell-sidecar';
 import { ShellRegistry, persistedRunViews, formatFinishedNotice, formatLongRunningNotice, shellListLines, NOTICE_TAIL_LINES, type ShellRun } from './shell-registry';
 import type { ModelBinding } from '../../shared/provider-types';
@@ -59,6 +59,8 @@ import { DelegationLedger, OWNER, RAW_REPORT_CAP_CHARS, isOwnerAlive, toRunView,
 import { DelegatedModels, delegatedModelsView, type DelegatedTier } from './specialists/delegated-models';
 import type { NativeHome } from '../native-home';
 import { PermissionModeStore } from './permission-mode-store';
+import { ContextSizeStore } from './context-size-store';
+import { CONTEXT_MODE_NOMINAL, type ContextMode } from '../../shared/context-preferences';
 import { hasAdminApproval } from '../../shared/admin-approval';
 import { computeReportBudget } from './specialists/report-budget';
 import { truncateOutput, composeNotice } from './tools/truncate';
@@ -470,6 +472,10 @@ export class NativeSessionHost extends EventEmitter {
   // restores it instead of silently falling back to the preset default.
   private modeFor = new Map<string, NativePermissionMode>();
   private modeStore?: PermissionModeStore;
+  // Card #342: each ChatGPT/OpenRouter chat's own size (standard/medium/long = the
+  // popup's 250k/500k/1M), in memory for live chats and saved per chat on disk.
+  private contextModeFor = new Map<string, ContextMode>();
+  private contextSizes?: ContextSizeStore;
 
   // Per-session in-memory copy of "Always allow" rules remembered THIS session.
   // WHY memory is the source of session-truth: the disk persist (PermissionStore)
@@ -1043,7 +1049,8 @@ export class NativeSessionHost extends EventEmitter {
 
     const preset = resolvePreset(this.presetIdFor.get(parentId));
     const binding = header.binding;
-    const { contextLength, profile, pricing, free } = await this.resolveContextAndProfile(binding);
+    // Card #342: a helper runs at its parent chat's size.
+    const { contextLength, profile, pricing, free } = await this.resolveContextAndProfile(binding, this.contextModeFor.get(parentId));
     const title = header.title ?? record.title;
 
     const [gitSnapshot, triggers, projectInstructionFiles] = await Promise.all([gitSnapshotAsync(workDir), buildTriggerIndex(workDir), prepareProjectInstructions(workDir, profile.injectionBudgetTokens)]);
@@ -2350,7 +2357,10 @@ export class NativeSessionHost extends EventEmitter {
     // window is then assumed small (capability-profile assumedContextWindow). Carried on this call,
     // not a setter, so no session can be resolved before the fact is known. `maxOutputTokens`
     // (optional, 2026-10-21): the catalog's published per-reply output maximum (providers/output-cap.ts).
-    private contextAndSlotsFor: (binding: ModelBinding) => Promise<{ contextLength: number | null; totalSlots: number | null; onThisComputer?: boolean; maxOutputTokens?: number | null }>,
+    // Card #342: `mode` is the chat's own saved size; the answer's `contextMode` is the size
+    // actually used (the default for new chats when none was passed), absent for providers
+    // whose size the user does not choose here (local, Anthropic API, custom endpoints).
+    private contextAndSlotsFor: (binding: ModelBinding, mode?: ContextMode) => Promise<{ contextLength: number | null; totalSlots: number | null; onThisComputer?: boolean; maxOutputTokens?: number | null; contextMode?: ContextMode }>,
     // Resolves a binding's provider TYPE (local-engine / openrouter / anthropic /
     // …) so the host can pick the right CapabilityProfile. A binding
     // whose provider is unknown returns null → resolveContextAndProfile falls back
@@ -2486,6 +2496,7 @@ export class NativeSessionHost extends EventEmitter {
     this.nativeHome = nativeHome;
     this.delegatedModels = nativeHome ? new DelegatedModels(nativeHome) : undefined;
     this.modeStore = nativeHome ? new PermissionModeStore(nativeHome) : undefined;
+    this.contextSizes = nativeHome ? new ContextSizeStore(nativeHome) : undefined;
   }
 
   /** Route a renderer/remote permission response to the broker. Returns false
@@ -2821,14 +2832,14 @@ export class NativeSessionHost extends EventEmitter {
    *  ceiling (Task 5's registry clamp); the profile is resolved from the binding's
    *  provider type + model id + that clamped context. An unknown provider type
    *  falls back to 'openrouter' — the cloud-safe default (full posture). */
-  private async resolveContextAndProfile(binding: ModelBinding): Promise<{ contextLength: number | null; profile: CapabilityProfile; pricing: ModelPricing | null; free: boolean; slotsUnknown: boolean }> {
+  private async resolveContextAndProfile(binding: ModelBinding, mode?: ContextMode): Promise<{ contextLength: number | null; profile: CapabilityProfile; pricing: ModelPricing | null; free: boolean; slotsUnknown: boolean; contextMode?: ContextMode }> {
     // Fix pass 2: ONE call gets both the context window and the
     // engine's real slot count — see the contextAndSlotsFor constructor
     // param's comment for why this replaces two separately-injected closures
     // that used to share one /props reading through a variable at the
     // ipc-handlers.ts wiring site. There is nothing left to order: this is
     // the single await that produces both values for this binding.
-    const { contextLength: raw, totalSlots, onThisComputer, maxOutputTokens } = await this.contextAndSlotsFor(binding);
+    const { contextLength: raw, totalSlots, onThisComputer, maxOutputTokens, contextMode } = await this.contextAndSlotsFor(binding, mode);
     const discoveredSlots = totalSlots ?? undefined;
     const type = (await this.providerTypeFor(binding)) ?? 'openrouter';     // unknown → cloud-safe default
     // The registry ceiling (effectiveContextForModel) is a LOCAL-model concern: it
@@ -2869,7 +2880,7 @@ export class NativeSessionHost extends EventEmitter {
     // the model was not loaded when asked (engine-manager's status-first
     // read never loads one). LiveEntry.refreshSlotsAfterTurn's WHY.
     const slotsUnknown = type === 'local-engine' && totalSlots == null;
-    return { contextLength, profile, pricing, free, slotsUnknown };
+    return { contextLength, profile, pricing, free, slotsUnknown, contextMode };
   }
 
   /** LiveEntry.refreshSlotsAfterTurn's action: re-read the engine now that a
@@ -2891,7 +2902,7 @@ export class NativeSessionHost extends EventEmitter {
   private async refreshLocalSlots(sessionId: string, entry: LiveEntry): Promise<void> {
     try {
       const binding = entry.session.binding;
-      const r = await this.resolveContextAndProfile(binding);
+      const r = await this.resolveContextAndProfile(binding, this.contextModeFor.get(sessionId));
       if (this.live.get(sessionId) !== entry) return;   // destroyed while we asked
       // A picker swap landed while we were asking (host setBinding has no
       // in-flight gate): the reading is for the OLD model and setBinding
@@ -3549,7 +3560,9 @@ export class NativeSessionHost extends EventEmitter {
     // Never fatal: this describes the already-captured instructions and tool
     // set; a missing explanation must not stop a chat from opening.
     try {
-      entry.sessionContext = this.buildSessionContext(entry);
+      // Card #342: the chat's size choice rides on the same record, so every screen
+      // (the phone too) draws the Context popup from it.
+      entry.sessionContext = { ...this.buildSessionContext(entry), contextSize: this.contextSizeInfo(sessionId, entry) };
       this.emit('session-context', { sessionId, context: entry.sessionContext });
     } catch (err) {
       log('ERROR', 'NativeSessionHost', 'could not describe the session context', { sessionId, error: String(err) });
@@ -3620,8 +3633,9 @@ export class NativeSessionHost extends EventEmitter {
   private republishWindow(sessionId: string, entry: LiveEntry): void {
     const prev = entry.sessionContext;
     if (!prev) return;
-    const next: SessionContext = { ...prev, modelLabel: entry.session.binding.modelId, contextWindowTokens: entry.session.contextWindowTokens };
-    if (next.modelLabel === prev.modelLabel && next.contextWindowTokens === prev.contextWindowTokens) return;
+    const next: SessionContext = { ...prev, modelLabel: entry.session.binding.modelId, contextWindowTokens: entry.session.contextWindowTokens, contextSize: this.contextSizeInfo(sessionId, entry) };
+    if (next.modelLabel === prev.modelLabel && next.contextWindowTokens === prev.contextWindowTokens
+      && JSON.stringify(next.contextSize) === JSON.stringify(prev.contextSize)) return;
     entry.sessionContext = next;
     this.emit('session-context', { sessionId, context: next });
   }
@@ -3677,8 +3691,10 @@ export class NativeSessionHost extends EventEmitter {
     const harness = stepGuard === null
       ? preset.manifest
       : { ...preset.manifest, limits: { ...preset.manifest.limits, maxSteps: stepGuard } };
-    const { contextLength, profile, pricing, free, slotsUnknown } = await timeSessionSetup('native-profile', () => this.resolveContextAndProfile(opts.binding));
+    const { contextLength, profile, pricing, free, slotsUnknown, contextMode } = await timeSessionSetup('native-profile', () => this.resolveContextAndProfile(opts.binding));
     this.assertStartup(start);
+    // Card #342: a new chat starts at the default for new chats and keeps it from now on.
+    this.rememberContextMode(opts.sessionId, contextMode, null);
     await this.store.create({
       v: 1,
       sessionId: opts.sessionId,
@@ -3785,7 +3801,8 @@ export class NativeSessionHost extends EventEmitter {
     // to the parent's own binding exactly as every pre-Task-14 child did.
     const preset = resolvePreset(this.presetIdFor.get(parentId));
     const binding = opts.binding ?? parent.session.binding;
-    const { contextLength, profile, pricing, free } = await this.resolveContextAndProfile(binding);
+    // Card #342: a helper runs at its parent chat's size.
+    const { contextLength, profile, pricing, free } = await this.resolveContextAndProfile(binding, this.contextModeFor.get(parentId));
 
     // Task 8 (1a naming easter egg): drawn HERE, before the session is built,
     // rather than after as plan 1a originally had it — plan 1b's Task 8
@@ -4213,7 +4230,12 @@ export class NativeSessionHost extends EventEmitter {
     // the header. Profiling header.binding here would size the context window and
     // tool posture for the wrong model on every overridden resume.
     const binding = bindingOverride ?? header.binding;
-    const { contextLength, profile, pricing, free, slotsUnknown } = await timeSessionSetup('native-profile', () => this.resolveContextAndProfile(binding));
+    // Card #342: a reopened chat runs at its OWN saved size, whatever the default is now.
+    // A chat from before sizes were saved has none: it takes today's default once and
+    // keeps it (walkthrough choice "Chats started before this update…").
+    const savedMode = this.contextSizes?.get(sessionId) ?? null;
+    const { contextLength, profile, pricing, free, slotsUnknown, contextMode } = await timeSessionSetup('native-profile', () => this.resolveContextAndProfile(binding, savedMode ?? undefined));
+    this.rememberContextMode(sessionId, contextMode ?? savedMode ?? undefined, savedMode);
     this.assertStartup(start);
     // Seed the STARTING mode: the user's saved choice for this conversation,
     // else the preset default (an explicit setPermissionMode always wins).
@@ -5190,11 +5212,75 @@ export class NativeSessionHost extends EventEmitter {
    * the new one, and switches only if that commits. Every failure leaves the
    * session on its current model with its history as it was.
    */
+  /** Card #342: keep a chat's size in memory, and save it when it differs from what is
+   *  already saved (`saved`: the value read from disk, or null for none). Best-effort,
+   *  like the permission mode: the size is live in memory, so a failed save only
+   *  means a later reopen starts from the default for new chats. */
+  private rememberContextMode(sessionId: string, mode: ContextMode | undefined, saved: ContextMode | null): void {
+    if (!mode) return;
+    this.contextModeFor.set(sessionId, mode);
+    if (mode === saved) return;
+    this.contextSizes?.set(sessionId, () => this.contextModeFor.get(sessionId) ?? mode).catch((err) => {
+      log('WARN', 'NativeSessionHost', 'could not save the chat\u2019s context size; a reopen will start from the default', { sessionId, error: String(err) });
+    });
+  }
+
+  /** What the Context popup needs about a chat's size. `chosen` only for a chat whose
+   *  size the user picks (ChatGPT, OpenRouter); `capped` when the model holds less than
+   *  the size picked by name (1M picked, the model holds 400k). `local` for a model on
+   *  this computer (its size is set in Local models); `fixed` for every other provider. */
+  private contextSizeInfo(sessionId: string, entry: LiveEntry): SessionContext['contextSize'] {
+    const mode = this.contextModeFor.get(sessionId);
+    const type = entry.session.profileSnapshot.providerType;
+    if (type === 'local-engine') return { kind: 'local' };
+    if (!mode || (type !== 'chatgpt' && type !== 'openrouter')) return { kind: 'fixed' };
+    const window = entry.session.contextWindowTokens;
+    return { kind: 'chosen', mode, capped: window != null && window < CONTEXT_MODE_NOMINAL[mode] };
+  }
+
+  /** Card #342: change ONE chat's size from the Context popup. Mirrors switchModel: a
+   *  size the chat already fits in applies at once (the next message uses it); a size
+   *  smaller than the chat holds answers 'needs-summary' and changes nothing until the
+   *  user presses Summarize, which runs the same summary as Compact first. Every
+   *  failure leaves the size as it was. A summary cannot start while a reply is running
+   *  (compact answers 'turn-in-flight'); the popup says to wait. */
+  async setContextSize(sessionId: string, mode: ContextMode, summarize = false): Promise<NativeContextSizeResult> {
+    const entry = this.live.get(sessionId);
+    if (!entry) return { status: 'failed', reason: 'not-live' };
+    if (!this.entryReady(entry)) return { status: 'failed', reason: 'error', detail: 'This conversation has not finished starting.' };
+    const type = entry.session.profileSnapshot.providerType;
+    if (type !== 'chatgpt' && type !== 'openrouter') return { status: 'failed', reason: 'not-adjustable' };
+    const binding = entry.session.binding;
+    const { contextLength } = await this.resolveContextAndProfile(binding, mode);
+    if (this.live.get(sessionId) !== entry) return { status: 'failed', reason: 'not-live' };
+    const fit = entry.session.fitForWindow(contextLength);
+    if (fit === 'too-small') return { status: 'failed', reason: 'too-small' };
+    let summarized = false;
+    if (fit === 'needs-summary') {
+      if (!summarize) return { status: 'needs-summary' };
+      const compacted = await this.compact(sessionId, undefined, contextLength ?? undefined);
+      if (!compacted.ok) return { status: 'failed', reason: compacted.reason as NativeSwitchFailure };
+      summarized = true;
+    }
+    // Same re-resolve path as a model switch, so the profile, the window and every
+    // screen's record move together. setBinding reads the mode from contextModeFor.
+    const previous = this.contextModeFor.get(sessionId) ?? null;
+    this.contextModeFor.set(sessionId, mode);
+    const applied = await this.setBinding(sessionId, binding);
+    if (!applied) {
+      if (previous) this.contextModeFor.set(sessionId, previous); else this.contextModeFor.delete(sessionId);
+      return { status: 'failed', reason: 'not-live' };
+    }
+    this.rememberContextMode(sessionId, mode, previous);
+    return summarized ? { status: 'changed', summarized: true } : { status: 'changed' };
+  }
+
   async switchModel(sessionId: string, binding: ModelBinding, summarize = false): Promise<NativeSwitchResult> {
     const entry = this.live.get(sessionId);
     if (!entry) return { status: 'failed', reason: 'not-live' };
     if (!this.entryReady(entry)) return { status: 'failed', reason: 'error', detail: 'This conversation has not finished starting.' };
-    const { contextLength } = await this.resolveContextAndProfile(binding);
+    // Card #342: switching model keeps the chat's chosen size.
+    const { contextLength } = await this.resolveContextAndProfile(binding, this.contextModeFor.get(sessionId));
     if (this.live.get(sessionId) !== entry) return { status: 'failed', reason: 'not-live' };
     const fit = entry.session.fitForWindow(contextLength);
     if (fit === 'too-small') return { status: 'failed', reason: 'too-small' };
@@ -5219,8 +5305,12 @@ export class NativeSessionHost extends EventEmitter {
     // Re-resolve BOTH context + profile on a swap: a cloud → small-local swap
     // (or vice versa) crosses capability tiers, so the driver must pick up the
     // new doom-loop window / tool posture on the next turn.
-    const { contextLength, profile, pricing, free, slotsUnknown } = await this.resolveContextAndProfile(binding);
+    // Card #342: the chat keeps its chosen size across a model switch. A chat that
+    // started on a model without a choosable size (local) gets the default the
+    // first time it moves to ChatGPT or OpenRouter, and keeps it.
+    const { contextLength, profile, pricing, free, slotsUnknown, contextMode } = await this.resolveContextAndProfile(binding, this.contextModeFor.get(sessionId));
     if (this.live.get(sessionId) !== entry || !this.entryReady(entry)) return false;
+    if (contextMode && !this.contextModeFor.has(sessionId)) this.rememberContextMode(sessionId, contextMode, null);
     entry.session.setBinding(binding, contextLength, profile, pricing, free);
     entry.refreshSlotsAfterTurn = slotsUnknown;
     // One-core R5-4a: the model label changes on every screen the moment the host swaps (it used to change only on the screen that picked).

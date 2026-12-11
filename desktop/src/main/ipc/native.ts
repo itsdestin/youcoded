@@ -20,6 +20,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { IPC } from '../../shared/backend-contract';
+import { isContextMode } from '../../shared/context-preferences';
 import { findProjectInstructionsPath, locateContextFile, readWholeContextFile } from '../claude-code-context';
 import { isPhoneDeniedFile, KEPT_ON_COMPUTER } from '../phone-read-deny';
 import { noteModelUsed } from '../conversations/service';
@@ -185,6 +186,18 @@ export const nativeChannels: MainChannelDef[] = [
         const result = await ctx.runtime.nativeHost.switchModel(sessionId, binding, summarize === true);
         if (result.status === 'switched') await recordModelUsed(ctx, sessionId);
         return result;
+      } catch (err: any) { return { status: 'failed' as const, reason: 'error' as const, detail: err?.message ?? String(err) }; }
+    },
+  }),
+  // Card #342: one chat's size from the Context popup. An unknown size is refused here, so
+  // the host only ever sees standard / medium / long.
+  defineChannel({
+    name: IPC.NATIVE_SET_CONTEXT_SIZE, kind: 'handle',
+    handler: async ({ sessionId, mode, summarize }, ctx) => {
+      try {
+        if (!ctx.runtime) return { status: 'failed' as const, reason: 'not-live' as const };
+        if (!isContextMode(mode)) return { status: 'failed' as const, reason: 'error' as const, detail: 'Unknown context size.' };
+        return await ctx.runtime.nativeHost.setContextSize(sessionId, mode, summarize === true);
       } catch (err: any) { return { status: 'failed' as const, reason: 'error' as const, detail: err?.message ?? String(err) }; }
     },
   }),
