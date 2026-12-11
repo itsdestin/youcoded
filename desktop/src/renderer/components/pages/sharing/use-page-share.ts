@@ -26,11 +26,14 @@ function toView(a: ShareStateAnswer): ShareView {
   return { kind: a.mode, url: a.url, version: a.version, installs: a.installs, unpublished: a.unpublished };
 }
 
-export function usePageShare(pageId: string): { view: ShareView; retry: () => void } {
+// WHY `null` is allowed (review 3, finding 12): Page settings mounts this hook while its dialog is closed (no page yet). It used to ask main about a page
+// named "" every time Pages or an open page mounted; main answered NO_PAGE. With no page there is nothing to ask.
+export function usePageShare(pageId: string | null): { view: ShareView; retry: () => void } {
   const [view, setView] = useState<ShareView>({ kind: 'loading' });
   const [tick, setTick] = useState(0);
   const retry = useCallback(() => { setView({ kind: 'loading' }); setTick((t) => t + 1); }, []);
   useEffect(() => {
+    if (pageId === null) return;
     let live = true;
     const b = pageShareBridge();
     if (!b) { setView({ kind: 'failed', message: 'Sharing is not available here.' }); return; }

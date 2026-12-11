@@ -45,7 +45,7 @@ export function PageSettingsDialog({ page, onClose, onConnect, onEdit }: { page:
   // WHY (Destin round 4): the Sharing row opens a page INSIDE this popup — the Dialog's back arrow and the title "Sharing"
   // (guide "A page inside a popup"). A page that is not shared has no such page: its row goes straight to the Share popup.
   // WHY the share state is read here and not in the row: the Sharing page behind the row needs the same answer.
-  const { view: sv, retry } = usePageShare(page?.id ?? '');
+  const { view: sv, retry } = usePageShare(page?.id ?? null);
   const [view, setView] = React.useState<'main' | 'sharing'>('main');
   const [flow, setFlow] = React.useState(false);
   const onSharing = view === 'sharing' && (sv.kind === 'link' || sv.kind === 'public');
