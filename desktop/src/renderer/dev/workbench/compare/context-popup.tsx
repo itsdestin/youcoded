@@ -469,9 +469,85 @@ export const CONTEXT_POPUP_R4: Candidate[] = [
   { id: 'pair', label: 'Two figures', note: 'Left and used as two boxed figures, a thin bar under both.', render: () => <PairDesign /> },
 ];
 
+// ── Round 5 ───────────────────────────────────────────────────────────────────
+// Destin (Q-7, round 5): "i kinda like ring more than the others, but its far too
+// busy/repetitive". Round 4's ring said the same fact three times (190k left, 310k
+// used, 38% free). Each version here says it ONCE: the ring carries the share, one
+// short line carries the amount.
+
+function Ring({ chat, size = 56, label = true }: { chat: Chat; size?: number; label?: boolean }) {
+  // WHY thinner when labelled: "38%" needs room inside the ring.
+  const stroke = label ? 4 : 5; const r = size / 2 - stroke; const c = 2 * Math.PI * r;
+  return (
+    <div className="relative shrink-0" style={{ width: size, height: size }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90" aria-label={`${chat.leftPct}% left`}>
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} className="stroke-current text-inset" />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} strokeLinecap="round" className="stroke-current text-accent"
+          strokeDasharray={`${c * chat.leftPct / 100} ${c}`} />
+      </svg>
+      {label && <span className="absolute inset-0 flex items-center justify-center text-2xs font-semibold text-fg tabular-nums">{chat.leftPct}%</span>}
+    </div>
+  );
+}
+
+/** A: the share inside the ring; the amount beside it, said once. */
+function RingInside({ chat }: { chat: Chat }) {
+  return (
+    <div className="flex items-center gap-3">
+      <Ring chat={chat} />
+      <div className="min-w-0">
+        <div className="text-lg font-semibold text-fg tabular-nums">{k(left(chat))} left</div>
+        <div className="text-xs text-fg-muted tabular-nums">of {k(chat.window)}</div>
+      </div>
+    </div>
+  );
+}
+
+/** B: a plain ring and one line of words. */
+function RingOneLine({ chat }: { chat: Chat }) {
+  return (
+    <div className="flex items-center gap-3">
+      <Ring chat={chat} size={40} label={false} />
+      <span className="text-base font-semibold text-fg tabular-nums">{k(left(chat))} of {k(chat.window)} left</span>
+    </div>
+  );
+}
+
+function RingRowDesign() {
+  // C: the ring sits on the size line itself, so the top card is two lines tall.
+  const chat = useFakeChat();
+  return (
+    <div className="space-y-4">
+      <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
+        <div className="flex items-center gap-3">
+          <Ring chat={chat} size={48} />
+          <div className="flex-1 min-w-0">
+            <SegmentedTabs variant="nested" aria-label="This chat's context size" tabs={SIZE_TABS} value={chat.pending ?? chat.size} onChange={chat.choose} />
+          </div>
+        </div>
+        {chat.note && <p className="text-2xs text-fg-2">{chat.note}</p>}
+        <ShrinkAsk chat={chat} />
+        <ActionPair />
+      </div>
+      <section className="space-y-2">
+        <SectionLabel>Status bar shows</SectionLabel>
+        <div className={`${CARD_LEVEL_1} p-3`}>{displayTabs(chat)}</div>
+      </section>
+    </div>
+  );
+}
+function RingInsideDesign() { const chat = useFakeChat(); return <Round4 chat={chat} usage={<RingInside chat={chat} />} />; }
+function RingOneLineDesign() { const chat = useFakeChat(); return <Round4 chat={chat} usage={<RingOneLine chat={chat} />} />; }
+
+export const CONTEXT_POPUP_R5: Candidate[] = [
+  { id: 'ring-inside', label: 'Share in the ring', note: '38% inside the ring; "190k left of 500k" beside it.', render: () => <RingInsideDesign /> },
+  { id: 'ring-line', label: 'Ring and one line', note: 'A plain ring and "190k of 500k left".', render: () => <RingOneLineDesign /> },
+  { id: 'ring-row', label: 'Ring on the size line', note: 'The ring sits left of the size choice.', render: () => <RingRowDesign /> },
+];
+
 /** The same bodies, by id, for the real popup's workbench-only design switch
  *  (`?contextDesign=`), so the deck photographs them inside the real Dialog. */
 export function ContextDesignBody({ id }: { id: string }) {
-  const c = [...CONTEXT_POPUP_CANDIDATES, ...CONTEXT_POPUP_R2, ...CONTEXT_POPUP_R3, ...CONTEXT_POPUP_R4].find((x) => x.id === id);
+  const c = [...CONTEXT_POPUP_CANDIDATES, ...CONTEXT_POPUP_R2, ...CONTEXT_POPUP_R3, ...CONTEXT_POPUP_R4, ...CONTEXT_POPUP_R5].find((x) => x.id === id);
   return <>{c ? c.render() : null}</>;
 }
