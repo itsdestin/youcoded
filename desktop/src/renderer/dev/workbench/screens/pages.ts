@@ -192,14 +192,19 @@ export const PAGES: readonly ScreenEntry[] = [
   { ...pg('pages/page/page-home#remote', 'view'), params: { pagesHome: 'remote' } },
   // The Media tab with the remote open (the pad, the Back/Home row and the app buttons inside the now-playing box).
   { ...pg('pages/page/page-home#remote-media', 'view'), params: { pagesHome: 'remote-media' } },
-  { ...pg('pages/page/page-home#media-group', 'view'), params: { pagesHome: 'media-group' } },
+  // WHY frameReady on these two (verify.sh "screens open": LOOK-ALIKE between them under load): the Home page starts as
+  // "Loading your rooms..." and draws only after its first fetch answers, while the app's own mark shows at once. Two Home
+  // screens photographed in that loading state are identical. .mv-tog (the Playing together box) and .glist (the opened
+  // speaker list) exist only when the page has drawn the very state each screen is for. A blanket selector for every Home
+  // screen was tried and refused: the approval-step and tab screens never draw a card.
+  { ...pg('pages/page/page-home#media-group', 'view'), params: { pagesHome: 'media-group' }, frameReady: '.mv-tog' },
   // The Media tab with the remote open on a very wide card (the page's width cap lifted): the app drawer takes the left two thirds with big tiles.
   { ...pg('pages/page/page-home#remote-wide', 'view'), params: { pagesHome: 'remote-wide' } },
   // The connected Home tab with the theme's background showing through (Show theme background, on by
   // default). Only wallpaper themes in a floating style are glass, so shoot it with
   // `--themes halftone-dimension,kuromi-dreamer`; elsewhere it matches #connected by design.
   { ...pg('pages/page/page-home#see-through', 'view'), params: { pagesHome: 'connected' }, sameAs: { name: 'pages/page/page-home#connected', why: 'see-through is on by default, so the connected view already shows it; this name exists to be shot in a wallpaper theme' } },
-  { ...pg('pages/page/page-home#group', 'view'), params: { pagesHome: 'group' } },
+  { ...pg('pages/page/page-home#group', 'view'), params: { pagesHome: 'group' }, frameReady: '.glist' },
   { ...pg('pages/page/page-home#device', 'view'), params: { pagesHome: 'device' } },
   { ...pg('pages/page/page-home#activity', 'view'), params: { pagesHome: 'view-activity' } },
   { ...pg('pages/page/page-home#lights', 'view'), params: { pagesHome: 'view-lights' } },

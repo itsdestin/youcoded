@@ -115,3 +115,13 @@ describe('every dialog is a screen, or says why not', () => {
     expect(unknown).toEqual([]);
   });
 });
+
+// verify.sh "screens open": #media-group and #group came back LOOK-ALIKE because the picture was taken while the Home page
+// still said "Loading your rooms...". Each names the thing that proves its own state was drawn.
+describe('Home screens that differ only by what the page has drawn wait for it', () => {
+  const by = (n: string) => SCREENS.find((s) => s.name === n);
+  it('#media-group waits for the Playing together box, #group for the opened speaker list', () => {
+    expect(by('pages/page/page-home#media-group')?.frameReady).toBe('.mv-tog');
+    expect(by('pages/page/page-home#group')?.frameReady).toBe('.glist');
+  });
+});
