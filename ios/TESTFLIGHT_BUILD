@@ -1,3 +1,3 @@
 # Changing the line below and pushing it to session/89-iphone-app asks GitHub to build the iPhone app,
 # sign it and upload it to TestFlight (see .github/workflows/ios-testflight.yml). Nothing reads its value.
-request: 20 (2026-12-10, Claude Code from the app's own screens: sign-in, sessions and permission prompts through the box)
+request: 21 (2026-12-10, Claude Code sessions: no Node needed on the phone when the box runs them)

@@ -140,6 +140,20 @@ describe('Claude Code in the box', () => {
     } finally { setHookInlet(null); relay.stop(); }
   });
 
+  it('with a box, a session does not wait for a Node on the phone (there is none to install)', async () => {
+    const { ensureNode } = await import('../src/main/prerequisite-installer');
+    const { setClaudeBox } = await import('../src/main/claude-box');
+    const before = process.env.YOUCODED_HOST_OS;
+    try {
+      process.env.YOUCODED_HOST_OS = 'ios';
+      setClaudeBox({ available: () => true, ensure: async () => {}, startWorker: () => { throw new Error('unused'); }, runClaude: async () => ({ stdout: '', stderr: '' }) });
+      expect(await ensureNode()).toEqual({ success: true });
+    } finally {
+      setClaudeBox(null);
+      if (before === undefined) delete process.env.YOUCODED_HOST_OS; else process.env.YOUCODED_HOST_OS = before;
+    }
+  });
+
   it('Claude Code is offered where programs run, or where a box was plugged in and can run', async () => {
     const { canRunClaudeCode, claudeBox, setClaudeBox } = await import('../src/main/claude-box');
     const fake = { available: () => true, ensure: async () => {}, startWorker: () => { throw new Error('unused'); }, runClaude: async () => ({ stdout: '', stderr: '' }) };

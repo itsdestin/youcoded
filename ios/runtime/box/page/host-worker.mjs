@@ -21,7 +21,9 @@ const secs = () => Math.round((performance.now() - t0) / 100) / 10;
 
 const ctl = new WebSocket(door('ctl'));
 await new Promise((ok, no) => { ctl.onopen = ok; ctl.onerror = () => no(new Error('the backend\'s door is closed')); });
-const tell = (o) => { if (ctl.readyState === 1) ctl.send(JSON.stringify(o)); self.postMessage(o); };
+const tell = (o) => { if (ctl.readyState === 1) ctl.send(JSON.stringify(o)); if (!o.id) self.postMessage(o); };
+// WHY answers (anything with an `id`) go to the backend only: the page's messages are also written to the app's
+// box log, and an answer can hold private text (`claude auth status` prints the account's email address).
 const log = (line) => tell({ log: `[box ${secs()}s] ${line}` });
 
 // Where the box's own Claude Code is installed: on the box's lasting disk, NOT in the shared home, so the 200 MB

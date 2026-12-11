@@ -943,6 +943,10 @@ export async function ensureNode(): Promise<{ success: boolean; error?: string }
   // WHY remember a found Node: this runs before EVERY Claude Code / Terminal
   // session start, and detectNode spawns `node --version` each time.
   if (nodeFound) return { success: true };
+  // WHY (iPhone, build 20: "Node.js is needed for this kind of session and couldn't be installed"): Node is wanted
+  // here to run the session's worker program and Claude Code's helpers. With the box (claude-box.ts) the worker is a
+  // thread of the app and the box has its own Node, so there is nothing to find or install on the phone.
+  if (claudeBox()) return { success: true };
   if ((await detectNode()).installed) { nodeFound = true; return { success: true }; }
   if (!nodeInstallInFlight) {
     nodeInstallInFlight = installNode()
