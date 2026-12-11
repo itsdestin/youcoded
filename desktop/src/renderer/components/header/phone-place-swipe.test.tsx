@@ -71,6 +71,12 @@ describe('swipe a phone screen away to the left, back to the chat (usePhonePlace
     document.body.insertBefore(dim, el);
     swipe(row, 100);
     expect(nav).toHaveBeenCalledWith('chat');
+    // The swipe's own offset stays until the app has parked Settings off-screen (build 30 took it away after two
+    // frames, and an open Settings flashed back): still held here, let go once the screen is marked closed.
+    expect(el.style.transform).toBe('translateX(-100%)');
+    el.className = 'phone-page-shell translate-x-full';
+    vi.advanceTimersByTime(50);
+    expect(el.style.transform).toBe('');
     expect(dim.style.opacity).toBe('0');
     expect(dim.style.transition).toBe('opacity 300ms ease-out');
     dim.remove();

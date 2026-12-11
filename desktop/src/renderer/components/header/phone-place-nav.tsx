@@ -153,8 +153,16 @@ export function usePhonePlaceSwipe(enabled: boolean): void {
         el.removeEventListener('transitionend', done);
         // goPhone marks a tab switch, so the screen's own closing slide (to the right) does not play after this one.
         if (past) goPhone('chat');
-        // After the close has been drawn, so the screen is never seen jumping back before it goes.
-        if (past) requestAnimationFrame(() => requestAnimationFrame(clear)); else clear();
+        if (!past) { clear(); return; }
+        // WHY wait for the screen to be really closed, not for two frames (Destin, 2026-12-11, build 30: Settings
+        // "still briefly flickers back on screen after being swiped closed"): only this swipe's own offset keeps the
+        // screen off to the left. On a phone the app can take longer than two frames to mark the screen closed, and
+        // taking the offset away before that put an open Settings back on screen for a moment. So the offset stays
+        // until the screen is gone (removed, hidden, or parked off-screen), with a one-second limit.
+        const t0 = performance.now();
+        const gone = () => !el.isConnected || el.classList.contains('invisible') || el.classList.contains('translate-x-full');
+        const wait = () => { if (gone() || performance.now() - t0 > 1000) clear(); else requestAnimationFrame(wait); };
+        requestAnimationFrame(wait);
       };
       el.addEventListener('transitionend', done);
       window.setTimeout(done, ms + 80);

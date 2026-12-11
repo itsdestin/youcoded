@@ -226,13 +226,17 @@ function pageEase(p: number): number {
 
 /** The page the bar rises over: the marked parts ([data-tab-push]) of the screen it sits on (the ☰ menu, a place, Games,
  *  Settings). Each part's bottom edge is read once per move, so its fade can sit exactly on the bar's top edge. */
-interface PushPart { el: HTMLElement; bottom: number }
+interface PushPart { el: HTMLElement; bottom: number; /** No fade above the bar: only what the bar covers is hidden. */ sharp: boolean }
 function pushParts(from: HTMLElement | null): PushPart[] {
   const scope = from?.closest('.session-menu, .screen-view, [data-tab-scope]');
   if (!scope) return [];
   return Array.from(scope.querySelectorAll<HTMLElement>('[data-tab-push]'))
     .filter((el) => !el.contains(from))
-    .map((el) => ({ el, bottom: el.getBoundingClientRect().bottom }));
+    // WHY `sharp` where a glass block floats over the page's foot (the ☰ menu's search box; Destin, 2026-12-11, after
+    // two wrong fixes: "the search bar is back to just going fully transparent"): the box is see-through glass and
+    // gets its look from the chat list behind it. The fade above the bar took that list away the moment the bar
+    // moved, so the box had nothing behind it. There the list is left whole right down to the bar's top edge.
+    .map((el) => ({ el, bottom: el.getBoundingClientRect().bottom, sharp: !!scope.querySelector('[data-tab-push="stay"]') }));
 }
 
 /** The phone's tab bar (ScreenMenuFooter builds the tiles): four tabs with a handle above them, and under them a second
@@ -259,14 +263,14 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
     const el = lift.current;
     if (el) el.style.transform = y ? `translateY(${y}px)` : '';
     const L = -y;
-    for (const { el: part, bottom } of p.parts) {
+    for (const { el: part, bottom, sharp } of p.parts) {
       // A glass block just above the bar (the menu's search box) is left alone: the bar slides over it.
       if (part.dataset.tabPush === 'stay') continue;
       // The page stays where it is. What the raised bar now covers is hidden (from the part's own bottom edge up to
       // the bar's new top), and the page fades out over the PUSH_FADE px above that (less while the bar has risen
       // less than that, so the fade grows from nothing).
       const cut = bottom - (p.barTop - L);
-      const mask = L && cut > 0 ? `linear-gradient(to top, transparent ${cut}px, #000 ${cut + Math.min(PUSH_FADE, L)}px)` : '';
+      const mask = L && cut > 0 ? `linear-gradient(to top, transparent ${cut}px, #000 ${cut + (sharp ? 0 : Math.min(PUSH_FADE, L))}px)` : '';
       part.style.maskImage = mask;
       part.style.webkitMaskImage = mask;
     }
