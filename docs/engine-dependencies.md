@@ -95,6 +95,18 @@ that is currently running (swapping the binary unloads the resident model). It
 never throws and never blocks startup; the Settings → Providers **Update** button
 is the manual retry when it could not run. A pin bump alone reaches nobody:
 `EngineAcquisition.installed()` keeps serving whatever is on disk.
+
+**Two guards on the background update (2026-12-10).** (1) **No CPU fallback.** A
+user-pressed install whose Vulkan build will not boot retries with the CPU build and
+saves that; a background update does not, because that user already has a working
+graphics engine — it fails, `installAndVerify` restores the old engine, and the next
+launch retries. (2) **Chats never meet a half-swapped engine.** The download runs while
+chats use the old engine. At the last moment before the new directory is renamed into
+place, `acquisition.install`'s `beforeReveal` asks whether the engine is running: if
+so the swap is declined (`EngineInstallDeferred`, archives kept, retried next launch);
+if not, `swapGate` closes in the same tick and `rebuildSupervisor` makes any engine
+start wait for the rename, test boot and stop, then re-reads the install. Guards:
+`engine-manager.test.ts` → "launch auto-update" → "the swap itself".
 <!-- verify: {"path": "youcoded/desktop/src/main/engine/engine-manager.ts", "contains": "autoUpdateOnLaunch"} -->
 
 **A new install must PROVE it boots before it replaces the old one.**

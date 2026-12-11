@@ -9,7 +9,7 @@ import { EventEmitter } from 'events';
 import * as path from 'path';
 import * as fs from 'fs'; // Plan C: deleteModel needs fs.rmSync for model files
 import { NativeHome } from '../native-home';
-import { EngineAcquisition, InstalledEngine } from './engine-acquisition';
+import { EngineAcquisition, InstalledEngine, EngineInstallDeferred } from './engine-acquisition';
 import type { EngineDevice } from './engine-acquisition';
 import { EngineSupervisor, SLEEP_IDLE_SECONDS, requestModelId } from './engine-supervisor';
 import type { EngineSpawnConfig } from './engine-supervisor';
@@ -1367,7 +1367,7 @@ export class EngineManager extends EventEmitter {
    *  with an automatic CPU fallback when the Vulkan build won't BOOT (spec
    *  §3.1) — the fallback is decided by a real verify-boot, not GPU sniffing.
    *  Progress rides the 'install-progress' event. */
-  async install(): Promise<void> {
+  async install(opts: { auto?: boolean; beforeReveal?: () => boolean } = {}): Promise<void> {
     if (this.installing) throw new Error('An engine install is already running.');
     this.installing = true;
     const onProgress = (p: EngineInstallProgress) => this.emit('install-progress', p);
@@ -1382,13 +1382,17 @@ export class EngineManager extends EventEmitter {
       let bootedBackend: EngineBackend = backend;
       let installed: InstalledEngine;
       try {
-        installed = await this.installAndVerify(asset, onProgress);
+        installed = await this.installAndVerify(asset, onProgress, opts.beforeReveal);
       } catch (bootErr) {
         // Vulkan build won't start (no/old driver, headless box) → one CPU
         // retry. Only reached when we started on vulkan; the missing-asset
         // drop in selectInstallAsset already used cpu when there was no choice.
-        const cpuAsset = backend === 'vulkan' ? pickAsset(process.platform, process.arch, 'cpu') : null;
-        if (!cpuAsset) throw bootErr;
+        // WHY never on a background update: that user HAS a working graphics
+        // engine. Falling back would quietly make the much slower CPU build their
+        // saved choice; failing instead keeps the old engine (installAndVerify
+        // already restored it) and the next launch tries again.
+        const cpuAsset = backend === 'vulkan' && !opts.auto ? pickAsset(process.platform, process.arch, 'cpu') : null;
+        if (!cpuAsset || bootErr instanceof EngineInstallDeferred) throw bootErr;
         installed = await this.installAndVerify(cpuAsset, onProgress);
         bootedBackend = 'cpu';
       }
@@ -1405,7 +1409,7 @@ export class EngineManager extends EventEmitter {
       this.acquisition.pruneOthers(installed);
       this.emit('status-changed');
     } catch (e: any) {
-      onProgress({ kind: 'error', message: e?.message ?? String(e) });
+      if (!(e instanceof EngineInstallDeferred)) onProgress({ kind: 'error', message: e?.message ?? String(e) });
       this.emit('status-changed');
       throw e;
     } finally {
@@ -1424,6 +1428,7 @@ export class EngineManager extends EventEmitter {
    *  pointed it at the binary we just deleted. */
   private async installAndVerify(
     asset: EngineAsset, onProgress: (p: EngineInstallProgress) => void,
+    beforeReveal?: () => boolean,
   ): Promise<InstalledEngine> {
     // Only an install THIS call created may be discarded. acquisition.install()
     // is idempotent — handed a version+backend already on disk it returns it
@@ -1432,7 +1437,7 @@ export class EngineManager extends EventEmitter {
     // a driver hiccup) must not delete a build that has been working for weeks.
     const dir = this.acquisition.installDir(ENGINE_VERSION, asset.backend);
     const preexisting = fs.existsSync(path.join(dir, '.complete'));
-    const installed = await this.acquisition.install(asset, onProgress);
+    const installed = await this.acquisition.install(asset, onProgress, { beforeReveal });
     try {
       await this.verifyBoot(installed);
       return installed;
@@ -1462,6 +1467,7 @@ export class EngineManager extends EventEmitter {
    *  a build that will not boot here) leaves the working engine exactly as it was;
    *  the manual Update button in Settings is still there to retry. */
   async autoUpdateOnLaunch(): Promise<void> {
+    let releaseGate: () => void = () => {};
     try {
       const inst = this.currentInstall();
       if (!inst) return;                          // no engine yet — first install stays a user action
@@ -1472,7 +1478,21 @@ export class EngineManager extends EventEmitter {
       // be running yet, but a session restored fast enough could have started it,
       // and the next launch will pick the update up anyway.
       if (this.supervisor && this.supervisor.status() !== 'stopped') return;
-      await this.install();
+      // The download runs while chats carry on with the old engine. Only the SWAP
+      // (rename, test boot, stop) is closed to them, behind swapGate, which
+      // rebuildSupervisor waits on. WHY decided at the last moment and not here:
+      // the download can take minutes, and a chat started meanwhile is running on
+      // the old binary — swapping under it would kill the reply. Then the swap is
+      // declined (EngineInstallDeferred), the downloaded archive is kept, and the
+      // next launch finishes the job.
+      await this.install({
+        auto: true,
+        beforeReveal: () => {
+          if (this.supervisor && this.supervisor.status() !== 'stopped') return false;
+          this.swapGate = new Promise<void>((resolve) => { releaseGate = resolve; });
+          return true;
+        },
+      });
       // Leave the engine exactly as this method found it: STOPPED. install()
       // deliberately leaves it running (someone who just pressed Install wants to
       // use it), but nobody asked for this one — and without the stop, the first
@@ -1486,6 +1506,9 @@ export class EngineManager extends EventEmitter {
       // ask for, so it must never surface an error they cannot act on. install()
       // has already emitted an install-progress 'error' for anyone watching the
       // Settings card, and installAndVerify has restored the previous engine.
+    } finally {
+      this.swapGate = null;
+      releaseGate();
     }
   }
 
@@ -1493,7 +1516,7 @@ export class EngineManager extends EventEmitter {
    *  machine. The engine is LEFT RUNNING (the user installed it to use it;
    *  idle shutdown reaps it if not). */
   private async verifyBoot(installed: InstalledEngine): Promise<void> {
-    await this.rebuildSupervisor(installed);
+    await this.rebuildSupervisor(installed, true);
     await this.supervisor!.ensureRunning();
   }
 
@@ -1544,6 +1567,8 @@ export class EngineManager extends EventEmitter {
    *  makes that model refuse to load. Best-effort: an unreadable header just
    *  means no MTP for that model. */
   private mtpModelIds = new Set<string>();
+  /** Set while a background engine update swaps the binary (autoUpdateOnLaunch). */
+  private swapGate: Promise<void> | null = null;
   private mtpHeaderCache: GgufHeaderCache | null = null;
   /** A model MTP stops from loading is loaded once more without it, and that is remembered (mtp-fallback.ts). */
   private mtpFallback = new MtpFallback({
@@ -1590,7 +1615,17 @@ export class EngineManager extends EventEmitter {
     this.mtpModelIds = next;
   }
 
-  private async rebuildSupervisor(installed: InstalledEngine): Promise<void> {
+  /** `fromInstaller` is true only for the install's own test boot, which runs
+   *  INSIDE the swap and so must not wait for it to end. */
+  private async rebuildSupervisor(installed: InstalledEngine, fromInstaller = false): Promise<void> {
+    if (!fromInstaller && this.swapGate) {
+      // A background update is swapping the engine binary. Starting now would
+      // either race its test boot or run a binary it is about to delete, so wait
+      // (seconds: the download already finished), then use whatever is installed
+      // afterwards — the new engine, or the old one if the new one failed.
+      await this.swapGate;
+      installed = this.currentInstall() ?? installed;
+    }
     if (this.supervisor && this.supervisorBinary === installed.binaryPath) return;
     if (this.supervisor) await this.supervisor.stop();
     this.supervisor = new EngineSupervisor({
