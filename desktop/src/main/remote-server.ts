@@ -585,14 +585,18 @@ export class RemoteServer {
     });
   }
 
-  /** Starts the wall listener beside the main one. Not awaited by callers: a phone that signs in a moment earlier simply sees wall=false once. */
+  /** Starts the wall listener beside the main one. Not awaited by callers: a phone that signed in a moment earlier is told by a `wall:state` announcement. */
   private startWall(mainPort: number): void {
     if (this.local && !ANDROID_WALL_PROVEN) return; // see ANDROID_WALL_PROVEN: no listener at all until the phone transport is proven on a device
     const wall = createWallHttpServer(getWallRegistry());
     this.wallServer = wall;
     // WHY kept: a test (and anything that must know the answer) waits on this instead of guessing a time.
     this.wallReady = wall.start({ bindAddress: this.bindAddress ?? '127.0.0.1', port: this.wallPortChooser(mainPort) }).then(
-      (p) => console.log(`[RemoteServer] wall listening on ${this.bindAddress ?? '127.0.0.1'}:${p}`),
+      (p) => {
+        console.log(`[RemoteServer] wall listening on ${this.bindAddress ?? '127.0.0.1'}:${p}`);
+        // WHY (review 3, finding 9): a phone that signed in before the listener bound was told wall:false for its whole connection.
+        this.broadcast({ type: 'wall:state', payload: { wall: this.wallAdvertised() } });
+      },
       (err) => { if (this.wallServer === wall) this.wallServer = null; console.warn('[RemoteServer] wall listener not started:', err?.message ?? err); },
     );
   }

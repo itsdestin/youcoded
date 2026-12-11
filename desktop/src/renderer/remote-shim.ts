@@ -27,7 +27,7 @@ markPage('connection-code'); // this module's code has arrived and run (remote-t
 import { announce } from './utils/announce';
 import { REMOTE_SCREEN_CAPABILITIES, normalizeCapabilities, normalizeProtocolVersion } from '../shared/capabilities';
 // The phone's own backend (localBridgeUrl) and the Android app itself (invokeAndroidHost) — WHY there.
-import { makeRemoteWallBridge, withWallForThisScreen, type WallHostEnv } from './remote-wall';
+import { applyWallState, makeRemoteWallBridge, withWallForThisScreen, type WallHostEnv } from './remote-wall';
 import { localBridgeUrl, invokeAndroidHost, hasAndroidHost, setAndroidHostEventSink } from './android-local-bridge';
 import { rememberLastComputer, forgetLastComputer } from './last-computer';
 import type { FirstRunState } from '../shared/first-run-types';
@@ -1353,6 +1353,10 @@ function routePush(type: string, payload: any): void {
     case 'pages:changed':
       // YouCoded Pages: the host's fresh page list after any change in a home.
       dispatchEvent('pages:changed', payload);
+      break;
+    case 'wall:state':
+      // The host's wall listener came up after this phone signed in (review 3, finding 9); screens read capabilities on every call.
+      applyWallState((window as any).claude, (payload as any)?.wall, wallHostEnv());
       break;
     case 'pageshare:update-changed':
       // The list of pages with a newer version available changed (pages sharing task 16).

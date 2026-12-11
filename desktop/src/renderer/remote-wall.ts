@@ -38,6 +38,13 @@ export function withWallForThisScreen(caps: Capabilities, env: WallHostEnv): Cap
   return caps.wall && wallHostBase(env) === null ? { ...caps, wall: false } : caps;
 }
 
+/** WHY (review 3, finding 9): the handshake's `wall` flag is the answer at the moment of sign-in; the wall listener may bind a moment later.
+ *  The host announces `wall:state`, and this updates what screens read (they read `capabilities.wall` on every call, never cached). */
+export function applyWallState(bridge: { capabilities?: Capabilities } | undefined, wall: unknown, env: WallHostEnv): void {
+  if (!bridge?.capabilities || typeof wall !== 'boolean') return;
+  bridge.capabilities = withWallForThisScreen({ ...bridge.capabilities, wall }, env);
+}
+
 const UNAVAILABLE: WallOpenAnswer = { ok: false, code: 'WALL_UNAVAILABLE', message: "This page can't be opened safely on this device right now." };
 
 /** `window.claude.wall` for a remote screen: asks the host, then turns its path-and-port answer into a full address. */

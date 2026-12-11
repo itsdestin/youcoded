@@ -166,6 +166,24 @@ describe('it exists only while remote access does (real RemoteServer, loopback s
   const waitWall = async (s: any) => { await s.wallReady; };
   const canConnect = (port: number) => new Promise<boolean>((res) => { const k = net.connect(port, '127.0.0.1'); k.once('connect', () => { k.destroy(); res(true); }); k.once('error', () => res(false)); });
 
+  it('review 3 #9: phones already signed in are told when the wall comes up (the flag follows the listener, not the moment of sign-in)', async () => {
+    const s = await makeRemote(true);
+    const sent: any[] = [];
+    s.broadcast = (m: any) => { sent.push(m); };
+    await s.start(); await waitWall(s);
+    expect(sent.filter((m) => m.type === 'wall:state')).toEqual([{ type: 'wall:state', payload: { wall: s.wallAdvertised() } }]);
+    s.stop();
+  });
+  it('a bind that fails announces nothing and the flag stays false', async () => {
+    const s = await makeRemote(true);
+    const sent: any[] = [];
+    s.broadcast = (m: any) => { sent.push(m); };
+    s.wallPortChooser = () => 99999;   // out of range: the wall cannot bind
+    await s.start(); await waitWall(s);
+    expect(s.wallAdvertised()).toBe(false);
+    expect(sent.filter((m) => m.type === 'wall:state' && m.payload.wall === true)).toEqual([]);
+    s.stop();
+  });
   it('binds beside the main listener on the same address, and closes with it', async () => {
     const s = await makeRemote(true);
     await s.start(); await waitWall(s);
