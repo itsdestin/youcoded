@@ -147,6 +147,19 @@ describe('update on a changed copy', () => {
     expect(await read('page.html')).toBe('<h1>mine</h1>');
   });
 
+  it('Replace and Update leave the person\'s version in the page\'s ordinary Versions list, where Put back reaches it', async () => {
+    await install();
+    await fs.writeFile(path.join(dir, 'page.html'), '<h1>MY OWN WORK</h1>');
+    await fs.writeFile(path.join(dir, 'page.md'), 'notes the assistant kept current');
+    expect(await run('replace')).toMatchObject({ ok: true });
+    const listed = await service.versions.list(ID);
+    expect(listed).toHaveLength(1);
+    expect(listed[0].label).toBe('Before an update');
+    expect(await service.versions.restore(ID, listed[0].at, 'Before putting back')).toEqual({ ok: true });
+    expect(await read('page.html')).toBe('<h1>MY OWN WORK</h1>');
+    expect(await read('page.md')).toBe('notes the assistant kept current');
+  });
+
   it('a page.md edit alone does not make the copy "changed"', async () => {
     await install();
     await fs.writeFile(path.join(dir, 'page.md'), 'my edited notes');
@@ -243,5 +256,19 @@ describe('what can go wrong is said, and the page stays as it was', () => {
     await recoverSwap(dir, (at) => service.versions.restorePinned(ID, at));
     expect(await read('page.html')).toBe('<h1>one</h1>');
     expect((await readRecord(dir))?.contentId).toBe(V1.contentId);
+  });
+  it('a swap that fails part way is rolled back at once, says so truthfully, and a second Update then works', async () => {
+    await install();
+    await service.listAndWatch(); // the page was already listed this run, so listing again does no recovery
+    apply = { ...apply, swapHooks: { after: (s) => { if (s === 'moved:1') throw new Error('disk full'); } } };
+    const failed = await run('update');
+    expect(failed).toMatchObject({ ok: false, code: 'SWAP_FAILED' });
+    expect(failed.ok ? '' : failed.message).not.toMatch(/opened again/);
+    expect(await read('page.html')).toBe('<h1>one</h1>');
+    expect((await readRecord(dir))?.pending).toBeUndefined();
+    expect((await readRecord(dir))?.contentId).toBe(V1.contentId);
+    apply = { ...apply, swapHooks: undefined };
+    expect(await run('update')).toMatchObject({ ok: true });
+    expect(await read('page.html')).toBe('<h1>two</h1>');
   });
 });

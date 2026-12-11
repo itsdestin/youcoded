@@ -17,7 +17,7 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { baseDirFor } from './page-install';
 import { parsePackage, PackageError, type ValidatedPackage } from './package-format';
-import { swapPackage, type SwapInput } from './page-swap';
+import { swapPackage, recoverSwap, type SwapInput } from './page-swap';
 import { dismissVersion, isCopyChanged } from './page-updates';
 import { readRecord, notesFingerprint, type ShareRecord } from './share-record';
 import type { PageVersions } from '../page-versions';
@@ -31,7 +31,7 @@ export type ApplyResult = { ok: true; contentId: string; displayVersion?: number
 export interface ApplyDeps {
   /** The source's current package bytes (catalog listing or gist). Throws; a `code` of LINK_GONE is kept. */
   fetchPackage: (source: NonNullable<ShareRecord['source']>) => Promise<{ bytes: Buffer }>;
-  versions: Pick<PageVersions, 'checkpoint' | 'acceptPinned'>;
+  versions: Pick<PageVersions, 'checkpoint' | 'acceptPinned' | 'restorePinned'>;
   userDataDir: () => string;
   appVersion: string;
   /** Test seam: passed to the swap so a failure can be injected after any step. */
@@ -84,6 +84,11 @@ export async function installVersion(deps: ApplyDeps, input: { pageId: string; p
   const { validated, record } = input;
   const cp = await deps.versions.checkpoint(input.pageId, 'Before an update', { full: true, pinned: true });
   if (!cp.ok) return fail(cp.reason === 'BYTE_CAP' ? 'BYTE_CAP' : 'CHECKPOINT_FAILED', cp.message);
+  // WHY an ordinary version too (code review, finding 2): the pinned point above is only reachable by Put back inside
+  // keep-my-changes and by crash recovery. The Versions list in the page's chat reads the ordinary list, so the
+  // person's old page.html, page.json and page.md are also saved there; that is how they get back to their work after
+  // Update or Replace. (Programs are not in that list; the pinned point still holds them.)
+  await deps.versions.checkpoint(input.pageId, 'Before an update');
   const newNotes = validated.files.find((f) => f.path === 'page.md');
   // WHY the record is rebuilt here: source, origin and install time carry over; only what was received changes.
   // WHY notes are decided by fingerprint (code review, finding 1c): an earlier Allow or Don't-use covers the exact notes
@@ -96,7 +101,14 @@ export async function installVersion(deps: ApplyDeps, input: { pageId: string; p
     ...(sameAnswer ? { notes: record.notes, notesHash: record.notesHash } : newNotes ? { notes: 'withheld' as const } : {}),
   };
   try { await swapPackage({ pageDir: input.pageDir, files: validated.files, record: next, checkpointAt: String(cp.at), hooks: deps.swapHooks }); }
-  catch { return fail('SWAP_FAILED', 'The update could not be finished. Your page is safe; it will be put right when it is opened again.'); }
+  catch {
+    // WHY at once (code review, finding 3): recovery otherwise runs once per page folder per app run, so "put right when it is
+    // opened again" was false until a restart and the marker made every later Update say "Syncing". Roll back now.
+    const back = await recoverSwap(input.pageDir, (at) => deps.versions.restorePinned(input.pageId, at)).catch(() => 'failed' as const);
+    if (back === 'restored') return fail('SWAP_FAILED', 'The update could not be finished. Your page was put back the way it was.');
+    if (back !== 'finished') return fail('SWAP_FAILED', 'The update could not be finished, and your page could not be put back yet. It will be tried again the next time the app starts.');
+    // 'finished': every new file had landed and only the record was missing; recovery wrote it, so the update did succeed.
+  }
   // The new package is the new base for later updates (best effort, per computer).
   const base = baseDirFor(deps.userDataDir(), input.pageId);
   await fs.mkdir(base, { recursive: true }).then(() => fs.writeFile(path.join(base, 'package.page'), input.bytes)).catch(() => {}); // benign: a missing base only makes a later "changed?" more cautious
