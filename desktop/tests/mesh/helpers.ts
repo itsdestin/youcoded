@@ -12,7 +12,8 @@ export function tmp(prefix = 'mesh-'): string {
   return d;
 }
 afterEach(() => {
-  while (made.length) fs.rmSync(made.pop() as string, { recursive: true, force: true });
+  // WHY maxRetries (test-suite-hygiene: temp teardown retries): a service still finishing a write when the folder is removed made a bare rmSync throw ENOTEMPTY into a passing test under heavy load
+  while (made.length) fs.rmSync(made.pop() as string, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
 /** All files below a folder, relative, sorted. */

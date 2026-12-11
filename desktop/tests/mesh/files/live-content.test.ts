@@ -241,3 +241,20 @@ describe('the other device edits a file that is still being rewritten here', () 
     expect(w.files('A')).toEqual(w.files('B')); expect(both(w, 'B')).toEqual(both(w, 'A'));
   }, 400_000);
 });
+
+describe('an announced update that never arrives', () => {
+  it('is asked for a bounded number of times, then reported once by name', async () => {
+    const w = new FilesWorld(['A', 'B']); await w.all();
+    w.write('A', 'seed.txt', 'seed'); await settle(w);
+    fs.writeFileSync(path.join(w.devs.get('A')!.root, 'big.bin'), randomBytes(1_000_000));
+    let wants = 0;
+    for (let i = 0; i < 160; i++) {
+      w.queue = w.queue.filter((m) => m.kind !== 'files.bundle-chunk');           // no piece ever gets through
+      for (const m of w.queue) if (m.kind === 'files.want' && !(m as { hit?: boolean }).hit) { (m as { hit?: boolean }).hit = true; wants++; }
+      if (i === 3) await w.devs.get('A')!.project.hello();                         // B is told where A is, and holds no such update
+      await w.step();
+    }
+    expect(wants).toBeGreaterThan(0); expect(wants).toBeLessThanOrEqual(5);
+    expect(reported.filter((x) => x.includes('update-never-arrived'))).toHaveLength(1);
+  }, 120_000);
+});

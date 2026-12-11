@@ -3,6 +3,7 @@
 // or blame the super-host.  F4 device-list frames are always held by the relay.  F5 the holding switch is decided from the relay's presence list only.  F6 a project bundle the carrier lost is asked for again.
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it } from 'vitest';
 import { cc } from '../../src/main/mesh/store/fixtures';
 import { serviceWorld } from './service-world';
@@ -126,21 +127,26 @@ describe('F5: the holding switch follows the relay presence list only', () => {
   }, 600_000);
 });
 
-describe('F6: a project bundle the carrier lost is asked for again', () => {
-  it('the relay says "stored" and loses the chunks; the tip arrives; the receiver asks after a while and the sender sends again', async () => {
+describe('F6: an update that was announced but never arrived is asked for again', () => {
+  it('the pieces are lost on the way, the sender says where it is (a hello), the receiver asks after a while and the sender sends again', async () => {
     const d = await boot(['A', 'B'], { files: true }); const { A, B } = d;
     const spaceOf = (n: string) => { const root = path.join(tmp(`files-${n}-`), 'work'); fs.mkdirSync(root, { recursive: true }); return { id: 'project:p1', kind: 'project' as const, root }; };
     const sa = spaceOf('A'); const sb = spaceOf('B');
     const pa = await A.svc.registerProject(sa, 'p1'); const pb = await B.svc.registerProject(sb, 'p1');
     const round = async (): Promise<void> => { await pa.pump(); await pb.pump(); };
-    let dropped = 0; let dropping = true;
-    W.hub.holdFilter = (_dev, group) => { if (dropping && group === 'project:p1') { dropped++; return 'drop'; } return 'store'; };
-    fs.writeFileSync(path.join(sa.root, 'notes.txt'), 'written on A\n');
-    for (let i = 0; i < 6; i++) { await round(); await W.elapse(2_000, 1_000); }
-    expect(dropped).toBeGreaterThan(0);
-    expect(fs.existsSync(path.join(sb.root, 'notes.txt'))).toBe(false);   // lost: the sender thinks it sent it
+    // WHY by size: live frames are sealed, so a test cannot read their kind; a piece of a bundle is the only big one (a tip, an answer and a hello are a few hundred bytes)
+    let lost = 0; let dropping = true;
+    W.hub.members.get('A')!.passFilter = (_g: string, _to: string, frame: Buffer) => { if (dropping && frame.length > 5000) { lost++; return 'drop'; } return 'deliver'; };
+    const data = randomBytes(300_000);                 // big enough that its pieces are the only large frames
+    fs.writeFileSync(path.join(sa.root, 'notes.txt'), data);
+    for (let i = 0; i < 4; i++) { await round(); await W.elapse(2_000, 1_000); }
+    expect(lost).toBeGreaterThan(0);
+    expect(fs.existsSync(path.join(sb.root, 'notes.txt'))).toBe(false);
+    await pa.hello();                                                       // as when A reconnects: it tells B where it is, and B holds no such update
+    // B waits (30 s) and asks; the sender hears the ask. The pieces still cannot get through for the whole of that wait.
+    await W.until(async () => { await round(); return W.logs.some((l) => l.includes('asked to send again')); }, 'the receiver asks for the update again', 300_000, 2_000);
     dropping = false;
     await W.until(async () => { await round(); return fs.existsSync(path.join(sb.root, 'notes.txt')); }, 'the file reaches B', 300_000, 2_000);
-    expect(fs.readFileSync(path.join(sb.root, 'notes.txt'), 'utf8')).toBe('written on A\n');
+    expect(fs.readFileSync(path.join(sb.root, 'notes.txt')).equals(data)).toBe(true);
   }, 600_000);
 });

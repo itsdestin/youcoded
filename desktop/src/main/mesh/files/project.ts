@@ -552,7 +552,13 @@ export class MeshProject {
       const held = (await this.hist.has(u.tip))
         || (await this.mgit.run(['rev-parse', '--verify', '--quiet', `refs/mesh/${u.sender}/${u.tip}`], { ok: true })).out.trim() !== ''
         || !!this.state.refused[u.tip] || this.state.diverged[u.sender] === u.tip || !!this.state.held[u.tip];
-      if (held || u.asked >= WANT_TRIES) { this.unheldTips.delete(key); continue; }
+      if (held) { this.unheldTips.delete(key); continue; }
+      if (u.asked >= WANT_TRIES) {
+        // WHY loud (review of the live content change): a device told of an update it never received asks a bounded number of times; when that has not helped it must say so, not drop the matter silently
+        this.unheldTips.delete(key);
+        reportFailure({ what: `get an update another device announced (it never arrived after ${WANT_TRIES} requests): update-never-arrived ${u.sender.slice(0, 8)}`, where: 'mesh.files' });
+        continue;
+      }
       u.asked++; u.lastAsk = this.now();
       this.o.link.sendLive({ group: this.o.group, kind: KIND_WANT, body: wantBody({ project: this.o.projectId, tip: u.tip }), to: Buffer.from(u.sender, 'hex') });
     }

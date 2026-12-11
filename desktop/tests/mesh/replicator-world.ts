@@ -283,7 +283,7 @@ export async function repWorld(names: string[], o: WorldOptions = {}) {
     /** Remove every device folder now (the fuzz runs thousands of worlds in one test; the helper only cleans after the test). */
     /** Change the step ceiling of every device (undefined: the product's default) from now on; steps already running keep the one they started with. */
     setStepLimit(ms: number | undefined): void { stepLimit.ms = ms; },
-    cleanup(): void { fs.rmSync(worldRoot, { recursive: true, force: true }); },
+    cleanup(): void { fs.rmSync(worldRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); },   // (retries: a late write must not throw ENOTEMPTY into a passing test)
     async stopAll(): Promise<void> { for (const n of names) { devs[n].rep.stop(); devs[n].link.stop(); try { await devs[n].store.close(); } catch { /* benign (test teardown): the store may already be closed by a restart */ } } },
   };
   // WHY: a test that fails only on a busy machine must explain itself: the last 120 things the world saw (virtual and real time of each) and every device's counters are printed with the failure, so the cause can be read instead of guessed
