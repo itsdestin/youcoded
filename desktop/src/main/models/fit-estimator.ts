@@ -561,7 +561,12 @@ function whyFor(f: {
   if (f.shared && f.available < f.poolFree) {
     return `${needs} and only ${g(f.available)} is free right now. Closing other apps frees more.`;
   }
-  return `${needs}, close to all of the ${g(f.room)} this computer can give it.`;
+  // WHY (review nit): name what really holds the room, and do not say "close to"
+  // when the need is already past it (a RAM-only machine with a model loaded).
+  const holder = f.poolIsGpu && !f.shared ? 'the graphics chip' : 'this computer';
+  return f.need > f.room
+    ? `${needs}, more than the ${g(f.room)} ${holder} can give it right now.`
+    : `${needs}, close to all of the ${g(f.room)} ${holder} can give it.`;
 }
 
 function labelFor(fit: FitEstimate['fit'], poolIsGpu: boolean, splits: boolean): string {

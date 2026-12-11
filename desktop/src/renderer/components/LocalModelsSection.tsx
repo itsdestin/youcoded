@@ -81,17 +81,20 @@ export function FitPill({ fit }: { fit: FitEstimate }) {
   if (!m) return pill;
   const b = fit.breakdown!;
   const upTo = b.contextBytesIsUpperBound ? 'up to ' : '';
+  // WHY flex rows, not the size bubble's `grid-cols-[1fr_auto]`: same look, but
+  // on the design scale (the design lint ratchets arbitrary values down).
   const row = (label: string, value: string, extra = '') => (
-    <><dt className={`text-fg-muted ${extra}`}>{label}</dt><dd className={`text-fg text-right ${extra}`}>{value}</dd></>
+    <div className={`flex justify-between gap-3 ${extra}`}><dt className="text-fg-muted">{label}</dt><dd className="text-fg text-right">{value}</dd></div>
   );
+  const note = (text: string, cls = 'text-fg-faint', extra = '') => <div className={extra}><dt className={cls}>{text}</dt></div>;
   return (
     <AnchorTip label={`Why: ${fit.label}`} title="How this was estimated" trigger="hover" placement="bottom" align="start" widthClass="w-72" anchor={pill}>
-      <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 text-2xs" data-testid="fit-memory">
+      <dl className="flex flex-col gap-y-0.5 text-2xs" data-testid="fit-memory">
         {row('This model needs', `${upTo}${gb(m.needBytes)}`)}
-        <dt className="text-fg-faint col-span-2">model, its conversation memory and a little working room</dt>
+        {note('model, its conversation memory and a little working room')}
         {m.gpuBytes !== undefined && row(m.gpuIsShared ? 'Graphics chip can borrow' : 'Graphics chip memory', gb(m.gpuBytes), 'pt-1')}
         {/* WHY (review F8): "shared" was jargon; say where the memory comes from. */}
-        {m.gpuIsShared && <dt className="text-fg-faint col-span-2">from the same memory the rest of the computer uses</dt>}
+        {m.gpuIsShared && note('from the same memory the rest of the computer uses')}
         {row('Free right now', gb(m.freeNowBytes), m.gpuBytes === undefined ? 'pt-1' : '')}
         {m.loadedBytes > 0 && row('Held by models already loaded', gb(m.loadedBytes))}
         {/* WHY (review F4): on shared memory the room is the smaller of the chip's
@@ -99,10 +102,10 @@ export function FitPill({ fit }: { fit: FitEstimate }) {
             sentence below quotes. Shown only when it differs from the chip's figure. */}
         {m.gpuBytes !== undefined && m.roomBytes < m.gpuBytes && row('Room for this model now', gb(m.roomBytes))}
         {m.totalBytes !== undefined && row('This computer has in all', gb(m.totalBytes))}
-        <dt className="text-fg-2 col-span-2 pt-1">{m.why}</dt>
+        {note(m.why, 'text-fg-2', 'pt-1')}
         {/* R8: the advice is main's sentence, same as the size bubble's. */}
-        {b.advice && <dt className="text-fg-2 col-span-2 pt-1">{b.advice}</dt>}
-        <dt className="text-fg-faint col-span-2 pt-1">An estimate. Free memory changes as other apps open and close.</dt>
+        {b.advice && note(b.advice, 'text-fg-2', 'pt-1')}
+        {note('An estimate. Free memory changes as other apps open and close.', 'text-fg-faint', 'pt-1')}
       </dl>
     </AnchorTip>
   );
