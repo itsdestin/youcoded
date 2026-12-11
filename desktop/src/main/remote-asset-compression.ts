@@ -12,28 +12,36 @@
 import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
+import crypto from 'crypto';
 
 /** Bound on cached copies. A build has a few hundred files, but this is keyed by request URLs, so it must not grow without limit. */
 const MAX_ENTRIES = 64;
 /** Only content-hashed files get the tight copy: anything else may change and would be recompressed for nothing. */
 const HASHED = /(^|\/)assets\//;
 
+// Hashed files never change under their URL, so they skip the (per-request) hash.
+const fingerprint = (data: Buffer, urlPath: string): string => HASHED.test(urlPath) ? '' : crypto.createHash('sha1').update(data).digest('hex');
+
 export class CompressedAssets {
-  private copies = new Map<string, { body: Buffer; best: boolean }>();
+  private copies = new Map<string, { body: Buffer; best: boolean; /** fingerprint of the bytes this copy was made from */ src: string }>();
   private queued = new Set<string>();
   private chain: Promise<void> = Promise.resolve();
 
   /** The compressed bytes for a file, now. Schedules the tight copy of a hashed file the first time it is asked for. */
   get(urlPath: string, encoding: 'br' | 'gzip', data: Buffer): Buffer {
     const key = `${encoding}:${urlPath}`;
+    // WHY the copy remembers what it was made from (review 3, finding 2): the cache used to answer by name alone, but index.html is not
+    // content-hashed and changes with the wall's state (policy <meta> present or removed). A copy made from different bytes is
+    // never served; the file is compressed again from the bytes asked for.
+    const src = fingerprint(data, urlPath);
     const cached = this.copies.get(key);
-    if (cached) return cached.body;
+    if (cached && cached.src === src) return cached.body;
     // Quality 5 rather than 11 for the answer itself: near-gzip CPU cost for meaningfully better ratios. Measured on the
     // real 1,969 kB entry chunk (2026-07-20): q5 = 38 ms, q11 = 4,719 ms — a first request would stall ~5 s.
     const body = encoding === 'br'
       ? zlib.brotliCompressSync(data, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } })
       : zlib.gzipSync(data);
-    this.put(key, { body, best: false });
+    this.put(key, { body, best: false, src });
     if (encoding === 'br' && HASHED.test(urlPath)) this.tighten(key, data);
     return body;
   }
@@ -54,18 +62,19 @@ export class CompressedAssets {
   }
 
   private tighten(key: string, data: Buffer): void {
-    if (this.copies.get(key)?.best || this.queued.has(key)) return;
+    const src = fingerprint(data, key);
+    if ((this.copies.get(key)?.best && this.copies.get(key)?.src === src) || this.queued.has(key)) return;
     this.queued.add(key);
     this.chain = this.chain.then(() => new Promise<void>((resolve) => {
       zlib.brotliCompress(data, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 11, [zlib.constants.BROTLI_PARAM_SIZE_HINT]: data.length } }, (err, body) => {
         this.queued.delete(key);
-        if (!err) this.put(key, { body, best: true });
+        if (!err) this.put(key, { body, best: true, src });
         resolve();
       });
     }));
   }
 
-  private put(key: string, copy: { body: Buffer; best: boolean }): void {
+  private put(key: string, copy: { body: Buffer; best: boolean; src: string }): void {
     if (!this.copies.has(key) && this.copies.size >= MAX_ENTRIES) this.copies.clear();
     this.copies.set(key, copy);
   }

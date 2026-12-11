@@ -4,6 +4,7 @@ import { describe, it, expect, afterEach, vi } from 'vitest';
 import http from 'node:http';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import zlib from 'node:zlib';
 import net from 'node:net';
 import { EventEmitter } from 'node:events';
 import { createWallRegistry } from '../../src/main/wall/wall-registry';
@@ -221,6 +222,25 @@ describe('it exists only while remote access does (real RemoteServer, loopback s
     s.sendStatic({ headers: { host: 'x; script-src *' } }, res2, '/index.html', '.html', html);
     expect(bad.headers!['Content-Security-Policy']).toBeUndefined();
     expect(bad.body!.toString()).toMatch(/Content-Security-Policy/);   // the strict <meta> stays: no downgrade
+    s.stop();
+  });
+  it('review 3 #2: a page big enough to be compressed never gets a header and a <meta> that contradict, or neither, when the wall comes and goes', async () => {
+    const s = await makeRemote(true);
+    const html = Buffer.from(`<head><meta charset="utf-8" />\n  <meta http-equiv="Content-Security-Policy" content="default-src 'self'" />\n<title>${'x'.repeat(3000)}</title></head>`);
+    const ask = () => {
+      const sent: { headers?: Record<string, string>; body?: Buffer } = {};
+      const res: any = { writeHead: (_c: number, h: Record<string, string>) => { sent.headers = h; }, end: (b: Buffer) => { sent.body = b; } };
+      s.sendStatic({ headers: { host: 'box.tail1234.ts.net:9900', 'accept-encoding': 'gzip' } }, res, '/index.html', '.html', html);
+      return { header: !!sent.headers!['Content-Security-Policy'], meta: /http-equiv="Content-Security-Policy"/.test(zlib.gunzipSync(sent.body!).toString()) };
+    };
+    // wall not up yet: the strict meta, no header
+    expect(ask()).toEqual({ header: false, meta: true });
+    await s.start(); await waitWall(s);
+    // wall up: header and NO meta (not the old cached body with the meta still in it)
+    expect(ask()).toEqual({ header: true, meta: false });
+    // wall lost later: the meta is back (not the stripped body with no policy at all)
+    s.wallServer.stop(); s.wallServer = null;
+    expect(ask()).toEqual({ header: false, meta: true });
     s.stop();
   });
 });
