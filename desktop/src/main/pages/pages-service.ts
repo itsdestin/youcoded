@@ -22,7 +22,7 @@ import { cleanDeviceAddress } from '../../shared/page-device-address';
 import { setPersonalPagesRoot } from '../claude-code-pages-mcp';
 import { hashHtml, savedKeyId, splitSavedKeyId, type PageApproval } from './connections-store';
 import { PageRateGate, performPageFetch, type PageCredential } from './page-fetch';
-import { PageProgramRunner, hashProgramFile } from './page-program';
+import { PageProgramRunner } from './page-program';
 import { checkDeviceSocketAccess, performPageSocket, type DeviceSocketAccess, type PageSocketContext } from './page-socket';
 import { PageLiveSockets, type LiveWsLike } from './page-live-socket';
 import { PageLiveVideos } from './page-live-video';
@@ -344,7 +344,7 @@ class PagesService {
    * written and a sentence the card can show (finding 11). Recording the
    * approval first would leave a page marked connected with no key behind it.
    */
-  async approve(id: string, keys: Record<string, string>, opts: { remote: boolean; addresses?: Record<string, string>; folders?: Record<string, string>; ownerKey?: string }): Promise<PageApproveResult> {
+  async approve(id: string, keys: Record<string, string>, opts: { remote: boolean; addresses?: Record<string, string>; folders?: Record<string, string>; ownerKey?: string; acknowledgedPrograms?: string[] }): Promise<PageApproveResult> {
     const store = this.deps.connections;
     if (!store) return { ok: false, message: 'Page connections are not available on this computer.' };
     const info = await this.store.connectionsOf(id);
@@ -363,8 +363,8 @@ class PagesService {
     const programHashes = new Map<string, string | null>();
     for (const c of info.connections) {
       if (c.kind !== 'program') continue;
-      const target = await this.store.programTarget(id, c.file);
-      programHashes.set(c.id, target ? await hashProgramFile(target.dir, c.file) : null);
+      // The program SET hash for a page from elsewhere (task 10); the same function the listing and the run use.
+      programHashes.set(c.id, await this.store.programHashFor(id, c.file));
     }
     for (const c of info.connections) {
       const current = recorded[c.id]?.fingerprint === fingerprint(c)
@@ -379,6 +379,18 @@ class PagesService {
       const address = raw === undefined ? c.address : cleanDeviceAddress(raw);
       if (!address) return { ok: false, message: `${String(raw)} is not an address inside your home or Tailscale network, so it cannot be allowed.` };
       waiting.push({ ...c, address });
+    }
+    // Enforced HERE, in main, not in the card (design 3.5): the tick is only a disabled button in the renderer,
+    // and `pages:approve` is open to a phone, so a crafted call could otherwise record a program approval.
+    const waitingPrograms = waiting.filter((c) => c.kind === 'program');
+    if (waitingPrograms.length > 0) {
+      // Rule 2: a phone or remote browser never allows a program, for any page, own or shared.
+      if (opts.remote) return { ok: false, reason: 'PROGRAMS_COMPUTER_ONLY', message: 'A program can only be allowed on the computer running YouCoded. Open this page there.' };
+      // Rule 1: a page that came from someone else needs the acknowledgement for each of its program lines.
+      if ((await this.store.originOf(id)) !== 'local') {
+        const acked = new Set(opts.acknowledgedPrograms ?? []);
+        if (!waitingPrograms.every((c) => acked.has(c.id))) return { ok: false, reason: 'ACK_REQUIRED', message: 'Tick the box to say you trust where this page came from before allowing its program.' };
+      }
     }
     if (waiting.length === 0) {
       // Nothing waits for a yes, so this is the person dismissing "code changed
@@ -640,10 +652,12 @@ class PagesService {
     try { records = await store.approvalsFor(pageKey); } catch (e) { return { ok: false, reason: messageOf(e) }; }
     const record = records[target.line.id];
     if (record?.fingerprint !== fingerprint(target.line)) return notAllowed;
-    const hash = await hashProgramFile(target.dir, file);
+    // WHY programHashFor and not the entry file's hash: for a page from elsewhere a changed HELPER must refuse the run too.
+    const hash = await this.store.programHashFor(id, file);
     if (hash === null) return { ok: false, reason: 'The program file is missing, so it was not run.' };
     if (record.programHash !== hash) return { ok: false, reason: 'The program file has changed since it was allowed, so this page has to ask again before it can run it.' };
-    return this.programs.run(id, owner, target.dir, file, input);
+    // An imported page's program gets a trimmed environment (design 3.5); the person's own pages keep today's.
+    return this.programs.run(id, owner, target.dir, file, input, { scrubEnv: (await this.store.originOf(id)) !== 'local' });
   }
 
   /** The page was closed or switched: stop what that window started for it. */

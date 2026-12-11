@@ -522,7 +522,9 @@ export type PageFetchResult =
  *  is recorded (design review 1, finding 11). */
 export type PageApproveResult =
   | { ok: true; pages: PageSummary[] }
-  | { ok: false; message: string };
+  /** `reason` is set for the two program refusals decided in main: a page from elsewhere needs the tick
+   *  (`ACK_REQUIRED`), and a phone never allows a program (`PROGRAMS_COMPUTER_ONLY`). */
+  | { ok: false; message: string; reason?: 'ACK_REQUIRED' | 'PROGRAMS_COMPUTER_ONLY' };
 
 /** Opening a website for a page: the fresh list either way (a remembered site may
  *  have been recorded), and the reason when the address could not be opened. */
@@ -633,7 +635,7 @@ export interface PagesBridge {
    *  re-checks it is a home address before recording anything. */
   /** `folders`: per `files`/`folder` line, the folder token the person chose with
    *  `chooseFolder` (pages-finish step 2) — main records what it stands for. */
-  approve?: (id: string, keys: Record<string, string>, addresses?: Record<string, string>, folders?: Record<string, string>) => Promise<PageApproveResult>;
+  approve?: (id: string, keys: Record<string, string>, addresses?: Record<string, string>, folders?: Record<string, string>, acknowledgedPrograms?: string[]) => Promise<PageApproveResult>;
   /** A page's file call (`youcoded.files`, pages-finish step 2). Main checks the
    *  approved files line for the op's level and access on every call. */
   files?: (id: string, req: PageFilesRequest) => Promise<PageFilesResult>;

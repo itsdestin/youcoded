@@ -21,7 +21,8 @@ import path from 'node:path';
 import { mutateFileUnderLock } from '../artifacts/cas-write';
 import { fingerprint, parseConnections, withApprovedAddress } from './page-connections';
 import { approvalKey, savedKeyId, type ConnectionsSnapshot, type PageConnectionsStore, hashHtml } from './connections-store';
-import { hashProgramFileCached } from './page-program';
+import { programApprovalHash } from './page-program';
+import { readRecord } from './sharing/share-record';
 import { parsePageCustomIcon } from '../../shared/page-custom-icon';
 import type {
   PageConnection, PageConnectionStatus, PageDocument, PageHome, PageIcon,
@@ -137,7 +138,8 @@ export class PagesStore {
         for (const m of manifest.connections) {
           let ok = approvals[m.id]?.fingerprint === fingerprint(m);
           if (ok && m.kind === 'program') {
-            const hash = await hashProgramFileCached(dir, m.file);
+            // WHY one hash function (task 10): the listing, approve and the run must all agree on what was allowed.
+            const hash = await programApprovalHash(dir, m.file, { origin: (await readRecord(dir))?.origin, programFiles: manifest.programFiles }, { cached: true });
             ok = hash !== null && approvals[m.id]?.programHash === hash;
           }
           isApproved.set(m.id, ok);
@@ -221,7 +223,7 @@ export class PagesStore {
 
   /** page.json, with conflict copies folded by their `updatedAt` stamp. Returns
    *  null when there is no readable manifest (then the folder is not a page). */
-  private async readManifest(dir: string): Promise<{ name: string; description: string; icon: PageIcon; customIcon?: import('../../shared/page-custom-icon').PageCustomIcon; connections: PageConnection[] } | null> {
+  private async readManifest(dir: string): Promise<{ name: string; description: string; icon: PageIcon; customIcon?: import('../../shared/page-custom-icon').PageCustomIcon; connections: PageConnection[]; programFiles: string[] } | null> {
     await this.foldJsonCopies(dir, 'page.json', 'updatedAt');
     let raw: string;
     try { raw = await fs.readFile(path.join(dir, 'page.json'), 'utf8'); } catch { return null; }
@@ -237,7 +239,9 @@ export class PagesStore {
     // Phase 2 (§2): additive, and strict — parseConnections drops what it
     // cannot vouch for and drops the whole list when it contradicts itself, so
     // an old page.json with no `connections` still reads as a page.
-    return { name, description, icon, ...(customIcon ? { customIcon } : {}), connections: parseConnections(o.connections) };
+    // Helper files a program imports (pages sharing, design 2.2a): only plain relative names, never a path out of the folder.
+    const programFiles = Array.isArray(o.programFiles) ? o.programFiles.filter((f): f is string => typeof f === 'string' && /^[A-Za-z0-9._\-/]{1,120}$/.test(f) && !f.split('/').some((s) => s === '' || s === '.' || s === '..')) : [];
+    return { name, description, icon, ...(customIcon ? { customIcon } : {}), connections: parseConnections(o.connections), programFiles };
   }
 
   /** Where a page's approvals are filed. Project pages use the project's
@@ -271,6 +275,21 @@ export class PagesStore {
     const manifest = await this.readManifest(loc.dir);
     const line = manifest?.connections.find((c): c is Extract<PageConnection, { kind: 'program' }> => c.kind === 'program' && c.file === file);
     return line ? { dir: loc.dir, line } : null;
+  }
+
+  /** The hash this program line is approved against RIGHT NOW (fresh read): the same function the listing uses. */
+  async programHashFor(id: string, file: string): Promise<string | null> {
+    const loc = await this.locate(id);
+    if (!loc) return null;
+    const manifest = await this.readManifest(loc.dir);
+    if (!manifest) return null;
+    return programApprovalHash(loc.dir, file, { origin: (await readRecord(loc.dir))?.origin, programFiles: manifest.programFiles });
+  }
+
+  /** Where the page came from ("local" for the person's own, or none recorded). Decides the program rules. */
+  async originOf(id: string): Promise<'local' | 'catalog' | 'link' | 'file' | 'builtin'> {
+    const loc = await this.locate(id);
+    return (loc && (await readRecord(loc.dir))?.origin) || 'local';
   }
 
   // ── One page ─────────────────────────────────────────────────────────────

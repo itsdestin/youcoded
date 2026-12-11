@@ -89,6 +89,8 @@ export const pagesChannels: MainChannelDef[] = [
         remote: ctx.door === 'remote', addresses: (p?.addresses ?? {}) as Record<string, string>,
         // `folders`: a Choose folder token per folder line, spendable only by the window that chose it.
         folders: (p?.folders ?? {}) as Record<string, string>, ownerKey: ownerKeyOf(ctx),
+        // The tick the card collected, one id per program line; main decides whether it is required (pages-service approve).
+        acknowledgedPrograms: Array.isArray(p?.acknowledgedPrograms) ? (p.acknowledgedPrograms as unknown[]).filter((x): x is string => typeof x === 'string') : [],
       }))
         ?? { ok: false as const, message: NOT_AVAILABLE },
   }),
