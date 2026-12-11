@@ -17,7 +17,7 @@ import { useScreenOpen, ScreenMark } from '../../../shoot-mode';
 import { useNarrowViewport } from '../../../hooks/use-narrow-viewport';
 import { AddConfirm } from './ShareDesignsR2';
 import { PreparedList } from './SharePieces';
-import { setDrawnTray } from './share-drawing-tray';
+import { setDrawnTray, setDrawnSlot } from './share-drawing-tray';
 import type { AutomationSummary } from '../../../../shared/automation-types';
 import type { PageConnection } from '../../../../shared/pages-types';
 
@@ -341,18 +341,27 @@ export default function ShareDesignsR3() {
     return () => setDrawnTray(null);
   }, [strip, view, name]);
 
-  switch (view) {
-    case 'personal-a': return <PersonalA screen={name} answered={{ mail: 'out' }} onClose={close} />;
-    case 'personal-b': return <PersonalB screen={name} onOpen={() => setView('personal-b-list', sib('r3-personal-b', 'r3-personal-b-list'))} onClose={close} />;
-    case 'personal-b-list': return <PersonalBList screen={name} onBack={() => setView('personal-b', sib('r3-personal-b-list', 'r3-personal-b'))} onClose={close} />;
-    case 'personal-c': return <PersonalC screen={name} undone={[]} onClose={close} />;
-    case 'personal-c-undone': return <PersonalC screen={name} undone={['mail']} onClose={close} />;
-    case 'notes-a': return <NotesA screen={name} onClose={close} />;
-    case 'notes-b-read': return <NotesRead screen={name} onClose={close} />;
-    case 'auto-a': return <AutoA screen={name} ticked={['a1']} onClose={close} />;
-    case 'auto-b': return <AutoB screen={name} onClose={close} />;
-    case 'auto-c': return <AutoC screen={name} onOpen={() => setView('auto-c-list', sib('r3-auto-c', 'r3-auto-c-list'))} onClose={close} />;
-    case 'auto-c-list': return <AutoCList screen={name} onBack={() => setView('auto-c', sib('r3-auto-c-list', 'r3-auto-c'))} onClose={close} />;
-    default: return null;
-  }
+  const popup = (() => {
+    switch (view) {
+      case 'personal-a': return <PersonalA screen={name} answered={{ mail: 'out' }} onClose={close} />;
+      case 'personal-b': return <PersonalB screen={name} onOpen={() => setView('personal-b-list', sib('r3-personal-b', 'r3-personal-b-list'))} onClose={close} />;
+      case 'personal-b-list': return <PersonalBList screen={name} onBack={() => setView('personal-b', sib('r3-personal-b-list', 'r3-personal-b'))} onClose={close} />;
+      case 'personal-c': return <PersonalC screen={name} undone={[]} onClose={close} />;
+      case 'personal-c-undone': return <PersonalC screen={name} undone={['mail']} onClose={close} />;
+      case 'notes-a': return <NotesA screen={name} onClose={close} />;
+      case 'notes-b-read': return <NotesRead screen={name} onClose={close} />;
+      case 'auto-a': return <AutoA screen={name} ticked={['a1']} onClose={close} />;
+      case 'auto-b': return <AutoB screen={name} onClose={close} />;
+      case 'auto-c': return <AutoC screen={name} onOpen={() => setView('auto-c-list', sib('r3-auto-c', 'r3-auto-c-list'))} onClose={close} />;
+      case 'auto-c-list': return <AutoCList screen={name} onBack={() => setView('auto-c', sib('r3-auto-c-list', 'r3-auto-c'))} onClose={close} />;
+      default: return null;
+    }
+  })();
+  // WHY the popup goes into the app's own tree (the 'app' slot in App.tsx): only there is it inside the close-key stack, so Escape
+  // closes exactly the popup, as shoot's Escape check measures.
+  useEffect(() => {
+    setDrawnSlot('app', popup);
+    return () => setDrawnSlot('app', null);
+  }, [view, name]);
+  return null;
 }

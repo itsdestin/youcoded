@@ -174,6 +174,7 @@ import { BuddyBarApp } from './components/buddy/BuddyBarApp';
 
 // ESC-passthrough: provider owns capture-phase ESC routing for overlays.
 // Mounted at app root so every overlay component is a descendant.
+import { useDrawnSlot } from './components/pages/sharing/share-drawing-tray';
 import { EscCloseProvider, useEscStackEmpty, useEscStackDepth, useDismissTop, useEscClose } from './hooks/use-esc-close';
 import { useBrowserBackDismiss } from './hooks/use-browser-back';
 // Pure guard for the chat-focused ESC -> PTY forwarding listener below.
@@ -5009,6 +5010,9 @@ export async function bootBuddyOnLaunch(): Promise<void> {
   } catch { /* a throwing bridge is not a refusal — leave the preference alone */ }
 }
 
+// Holds popups a pages-sharing drawing puts in the 'app' slot; null unless the photo-only build filled it.
+function DrawnAppSlot(): React.ReactElement { return <>{useDrawnSlot('app')}</>; }
+
 export default function App() {
   // Perf lab: React has mounted the app shell (first commit).
   useEffect(() => { performance.mark('yc:app-mounted'); }, []);
@@ -5043,6 +5047,8 @@ export default function App() {
       <ThemeProvider>
         <ThemeBg />
         <ThemeEffects />
+        {/* WHY: popups drawn for the pages-sharing designs (photo-only build) must live inside the close-key stack, like every real popup; empty in the real app. */}
+        <DrawnAppSlot />
         {/* Fix: AccountProvider sits outside SkillProvider so marketplace-
             context can consume auth state without introducing a circular dependency.
             MarketplaceStatsProvider sits inside auth so it can co-exist with auth

@@ -219,6 +219,12 @@ export default function ShareDesignsR4() {
   }, [slot, node]);
   // WHY no Escape handler of its own: the Add card is a Dialog, which closes itself on Escape through the app's own close stack (what shoot's
   // Escape check measures); the other drawings fill slots of real screens, which handle Escape themselves.
-  if (shown && 'popup' in shown) return <PluginAdd screen={shown.name} onClose={() => setShown(null)} />;
+  // WHY the 'app' slot: the popup must sit inside the app's close-key stack (App.tsx), so Escape closes exactly it.
+  const popupName = shown && 'popup' in shown ? shown.name : null;
+  useEffect(() => {
+    if (!popupName) return undefined;
+    setDrawnSlot('app', <PluginAdd screen={popupName} onClose={() => setShown(null)} />);
+    return () => setDrawnSlot('app', null);
+  }, [popupName]);
   return null;
 }
