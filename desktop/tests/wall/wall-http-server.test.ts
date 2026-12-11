@@ -120,7 +120,7 @@ describe('wall:open / wall:close through a phone\'s door', () => {
     expect(o({ kind: 'page', document: '<p>' }, { door: 'remote', clientId: 'c1' })).toMatchObject({ ok: false, code: 'WALL_UNAVAILABLE' });
     expect(reg.liveCount()).toBe(0);
   });
-  it('review 3 #6: no address for the opener means no document is minted, and one minted without an address is never served over the network', () => {
+  it('no address for the opener means no document is minted, and one minted without an address is never served over the network', () => {
     const reg = createWallRegistry(); const [o] = run(reg);
     const noAddress = { door: 'remote', clientId: 'c1', remote: { wall: { port: () => 10900, peer: () => '' } } };
     expect(o({ kind: 'page', document: '<p>' }, noAddress)).toMatchObject({ ok: false, code: 'WALL_UNAVAILABLE' });
@@ -166,7 +166,7 @@ describe('it exists only while remote access does (real RemoteServer, loopback s
   const waitWall = async (s: any) => { await s.wallReady; };
   const canConnect = (port: number) => new Promise<boolean>((res) => { const k = net.connect(port, '127.0.0.1'); k.once('connect', () => { k.destroy(); res(true); }); k.once('error', () => res(false)); });
 
-  it('review 3 #9: phones already signed in are told when the wall comes up (the flag follows the listener, not the moment of sign-in)', async () => {
+  it('phones already signed in are told when the wall comes up (the flag follows the listener, not the moment of sign-in)', async () => {
     const s = await makeRemote(true);
     const sent: any[] = [];
     s.broadcast = (m: any) => { sent.push(m); };
@@ -252,7 +252,7 @@ describe('it exists only while remote access does (real RemoteServer, loopback s
     expect(bad.body!.toString()).toMatch(/Content-Security-Policy/);   // the strict <meta> stays: no downgrade
     s.stop();
   });
-  it('review 3 #2: a page big enough to be compressed never gets a header and a <meta> that contradict, or neither, when the wall comes and goes', async () => {
+  it('a page big enough to be compressed never gets a header and a <meta> that contradict, or neither, when the wall comes and goes', async () => {
     const s = await makeRemote(true);
     const html = Buffer.from(`<head><meta charset="utf-8" />\n  <meta http-equiv="Content-Security-Policy" content="default-src 'self'" />\n<title>${'x'.repeat(3000)}</title></head>`);
     const ask = () => {

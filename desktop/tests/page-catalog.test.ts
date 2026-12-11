@@ -104,7 +104,7 @@ describe('PageCatalog', () => {
     expect(await make().installs('money-3f9a2c')).toBeNull();
     expect(await make().installs('not a page id')).toBeNull();
   });
-  it('review 3 #11: after a failure the app does not wait on the network again for a minute (listing page makes several calls)', async () => {
+  it('after a failure the app does not wait on the network again for a minute (listing page makes several calls)', async () => {
     await make().read();                       // saved copy exists
     clock += 5 * 60 * 60_000;                  // stale
     let calls = 0; respond = () => { calls++; throw new TypeError('fetch failed'); };
@@ -122,14 +122,14 @@ describe('PageCatalog', () => {
     clock += OFFLINE_MEMORY_MS + 1;
     expect(await c.read()).toMatchObject({ ok: true, offline: false });
   });
-  it('review 3 #11: with nothing saved an offline answer is also remembered for the minute', async () => {
+  it('with nothing saved an offline answer is also remembered for the minute', async () => {
     let calls = 0; respond = () => { calls++; throw new TypeError('fetch failed'); };
     const c = make();
     expect(await c.read()).toEqual({ ok: false });
     expect(await c.read()).toEqual({ ok: false });
     expect(calls).toBe(1);
   });
-  it('review 3 #11: a failed install count is remembered for the minute too', async () => {
+  it('a failed install count is remembered for the minute too', async () => {
     let calls = 0; respond = () => { calls++; throw new Error('offline'); };
     const c = make();
     expect(await c.installs('money-3f9a2c')).toBeNull();
@@ -140,7 +140,7 @@ describe('PageCatalog', () => {
     await c.installs('money-3f9a2c');
     expect(calls).toBe(2);
   });
-  it('review 3 #11: the byte cap fits the row cap (a full list of ordinary rows is not refused for size)', () => {
+  it('the byte cap fits the row cap (a full list of ordinary rows is not refused for size)', () => {
     expect(MAX_LIST_BYTES).toBeGreaterThanOrEqual(MAX_ROWS * ROW_BYTES_BUDGET);
     const row = JSON.stringify(good({}, { connections: Array.from({ length: 20 }, (_, i) => ({ id: `p${i}`, kind: 'open' })) }));
     expect(row.length).toBeLessThanOrEqual(ROW_BYTES_BUDGET);

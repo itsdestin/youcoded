@@ -194,7 +194,7 @@ describe('package format: JSON bombs and path clashes (review 1 #11, #14)', () =
   });
 });
 
-describe('review 3 #10: the marketplace twin refuses the same hidden characters', () => {
+describe('the marketplace twin refuses the same hidden characters', () => {
   it('uses the same character set as the app (compared as text, skipped where the marketplace checkout is absent)', () => {
     const twin = fileURLToPath(new URL('../../../wecoded-marketplace/scripts/pages/validate-package.mjs', import.meta.url));
     if (!existsSync(twin)) return;

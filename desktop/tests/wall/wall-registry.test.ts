@@ -132,7 +132,7 @@ describe('caps, time and owners', () => {
   });
 });
 
-describe('the overall ceiling (review 3, finding 7)', () => {
+describe('the overall ceiling on walled documents', () => {
   it('many owners together cannot hold more documents than the whole registry allows, and room returns when one closes', () => {
     const r = createWallRegistry({ limits: { maxLive: 5, maxBytes: 1_000_000 } });
     const opened = [1, 2, 3, 4, 5].map((i) => must(r.open({ kind: 'page', document: 'x', ownerKey: `client:${i}` })));

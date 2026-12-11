@@ -40,7 +40,7 @@ describe('the bridge', () => {
   });
 });
 
-describe('review 3 #9: a later wall:state announcement updates what the screen believes', () => {
+describe('a later wall:state announcement updates what the screen believes', () => {
   const browser: WallHostEnv = { androidLocal: false, androidApp: false, protocol: 'http:', hostname: 'box.ts.net' };
   it('turns the wall on when the host says it came up, off when it says it is gone, and never past what this screen can use', () => {
     const bridge: any = { capabilities: { wall: false, other: 1 } };

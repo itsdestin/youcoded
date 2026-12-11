@@ -232,7 +232,7 @@ describe('publish: only people I send it to', () => {
     expect(a).toMatchObject({ ok: false });
     expect(JSON.stringify(a)).not.toContain(SECRET_TOKEN);
   });
-  it('review 3 #5: prepare hands back the asked items themselves (kind, file, line, short excerpt), not only a count', async () => {
+  it('prepare hands back the asked items themselves (kind, file, line, short excerpt), not only a count', async () => {
     await makePage('budget', { 'page.html': '<html><body>Mail dana.smith@example.com</body></html>' });
     const r = await prepare();
     expect(r.scan.asked).toBeGreaterThan(0);
