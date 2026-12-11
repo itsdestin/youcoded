@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -23,7 +23,8 @@ beforeEach(async () => {
   await updateEngineConfig(home, { cacheDir });
   urls = [];
 });
-afterEach(() => fs.rmSync(root, { recursive: true, force: true }));
+// Retries: a late write from a download still settling throws ENOTEMPTY into a passing test (test-suite-hygiene).
+afterEach(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
 // Records every URL the downloader asks for, then fails — the test only needs
 // to see WHERE resume went, not to move bytes.
@@ -55,6 +56,31 @@ describe('ModelManager — the memory estimate uses the cache the engine really 
       expect(spawnsCompressed).toBe(stored === true);
     });
   }
+});
+
+describe('ModelManager — which graphics-memory figure the fit is scored against', () => {
+  const GIB = 1024 ** 3;
+  // The engine's device list as written at install time: 84 GiB, from before a
+  // kernel setting raised the chip's share (Destin's Z13, September → December).
+  const STALE = [{ backend: 'Vulkan0', name: 'AMD Radeon 8060S', totalMiB: 86016, isGpu: true }];
+  function withDevices(opts: Record<string, unknown>) {
+    const userData = path.join(root, 'userData');
+    const engine = new EngineManager(home, userData, 9999);
+    vi.spyOn(engine, 'installedDevices').mockReturnValue(STALE);
+    return new ModelManager(home, engine, userData, { fetchImpl: recordingFetch, totalMemBytes: 121.5 * GIB, ...opts } as any);
+  }
+
+  it("uses today's shared-memory reading over the engine's install-time record", async () => {
+    const mm = withDevices({ totalVramBytes: 116 * GIB, vramIsShared: true, vramIsLiveReading: true });
+    const pool = await (mm as any).pool();
+    expect(pool.poolBytes).toBe(116 * GIB);
+    expect(pool.isShared).toBe(true);
+  });
+
+  it("keeps the engine's record when the probe's figure is not a live reading (Apple's estimate)", async () => {
+    const mm = withDevices({ totalVramBytes: 85 * GIB, vramIsShared: true });
+    expect((await (mm as any).pool()).poolBytes).toBe(86016 * 1024 * 1024);
+  });
 });
 
 describe('ModelManager.resume', () => {
@@ -659,11 +685,25 @@ describe('ModelManager — downloading into an added folder', () => {
     const { mm } = mkManager();
     await mm.addFolder(drive); await mm.setDownloadFolder(drive);
     let release: () => void = () => {};
-    (mm as any).opts.fetchImpl = (() => new Promise<Response>((r) => { release = () => r(new Response(null, { status: 500 })); })) as typeof fetch;
+    // The download starts fetching a moment AFTER download() returns; releasing
+    // before then released nothing and left the fetch hanging past the test.
+    let fetched: () => void = () => {};
+    const fetchStarted = new Promise<void>((r) => { fetched = r; });
+    (mm as any).opts.fetchImpl = (() => new Promise<Response>((r) => {
+      release = () => r(new Response(null, { status: 500 })); fetched();
+    })) as typeof fetch;
     (mm as any).downloaders.clear();
     const { downloadId } = await mm.download('o/Slow-GGUF', quant('Slow-Q4_K_M.gguf'));
     await expect(mm.removeFolder(drive)).rejects.toThrow(/download is writing into that folder/);
+    // WHY wait for it to stop: ending the test straight after cancel left the
+    // download still writing while the shared teardown deleted the folder
+    // (ENOTEMPTY under load, 2026-12-11). Wait on its own last event.
+    const stopped = new Promise<void>((r) => mm.on('download-progress', (p: DownloadProgress) => {
+      if (p.state === 'cancelled' || p.state === 'error' || p.state === 'done') r();
+    }));
+    await fetchStarted;
     mm.cancel(downloadId); release();
+    await stopped;
   });
 
   it('resume continues in the sub-folder the half-finished file is IN, not the folder root (F5)', async () => {
