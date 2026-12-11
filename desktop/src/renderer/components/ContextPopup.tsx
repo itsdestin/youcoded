@@ -8,7 +8,7 @@ import { useTheme } from '../state/theme-context';
 
 // Card #342 design review (TEMPORARY — removed with the design switch once a design is
 // picked): the candidate bodies, drawn only when the workbench passes ?contextDesign=.
-import { ContextDesignBody } from '../dev/workbench/compare/context-popup';
+import { ContextDesignBody, CONTEXT_DESIGN_SUBTITLE } from '../dev/workbench/compare/context-popup';
 
 // Hint copy keyed to spec bands: > 60 plenty, 20–60 getting tight, < 20 very low.
 // Thresholds are intentionally coarser than contextColor() — the copy describes
@@ -111,13 +111,12 @@ export default function ContextPopup({
       <Dialog
         open
         onClose={onClose}
-        // Design review (temporary): the candidates use the 420-wide "panel" size, which allows 588px of
-        // height; "prompt" (340 x 476) would make every candidate scroll.
-        size={workbenchContextDesign() ? 'panel' : 'prompt'}
+        size="prompt"
         // K12: the explainer no longer paints a header — Dialog does, and the
         // back chevron is Dialog's `onBack`, which tranche 2 added for exactly
         // this and which nothing had used until now.
         title={showInfo ? 'About Context' : 'Context'}
+        subtitle={!showInfo && workbenchContextDesign() ? CONTEXT_DESIGN_SUBTITLE[workbenchContextDesign()!] : undefined}
         onBack={showInfo ? () => setShowInfo(false) : undefined}
         headerActions={showInfo ? undefined : <InfoIconButton onClick={() => setShowInfo(true)} />}
         // The explainer takes the shell's scroll body (and its edge fades); the

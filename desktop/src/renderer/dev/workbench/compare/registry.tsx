@@ -83,7 +83,7 @@ import {
 } from './permission-modes';
 import type { CompareSurface } from './types';
 // Context popup redesign (card #342): three arrangements of the popup body.
-import { CONTEXT_POPUP_CANDIDATES } from './context-popup';
+import { CONTEXT_POPUP_CANDIDATES, CONTEXT_POPUP_R2 } from './context-popup';
 // session-strip-motion / session-switch-arrival: the REAL SessionStrip in a
 // demo host, so its motion is felt rather than watched. Every round has been
 // picked (2026-09-02) and each candidate now renders what shipped; they once
@@ -7085,6 +7085,7 @@ export const COMPARE_SURFACES: CompareSurface[] = [
     paneWidth: 340,
     rounds: [
       { n: 1, basis: 'Today\'s popup plus a per-chat size control (deck context-popup, ground rules).', candidates: CONTEXT_POPUP_CANDIDATES },
+      { n: 2, basis: 'R1 rejected as too much dead space; denser rows, controls at the right of their rows.', candidates: CONTEXT_POPUP_R2 },
     ],
   },
   {
