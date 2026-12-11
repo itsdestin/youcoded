@@ -11,7 +11,8 @@ export function copyFailure(f: MeshFetchFailure | undefined, holderName?: string
     case 'held-files': return { message: C.heldFiles };
     case 'holder-offline': return { message: C.holderOff(holderName ?? 'The other device') };
     // DRAFT sentences for the two reasons the engine added (U8); each is true of exactly that reason
-    case 'holder-cannot-share': return { message: C.cannotShare };
+    // the engine's closed `why` is logged for whoever investigates; one sentence covers every kind until the owner words each (D6)
+    case 'holder-cannot-share': console.warn('[project-copy] the other device would not share the location:', f.why ?? 'no reason given'); return { message: C.cannotShare };
     case 'chat-not-found': return { message: C.chatGone };
     case 'destination-exists': return { message: C.alreadyThere };
     default:

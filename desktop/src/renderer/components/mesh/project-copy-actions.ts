@@ -23,6 +23,24 @@ export async function startCopy(chat: string | undefined, facts: { name: string;
   return r;
 }
 
+/** The window event App listens for: show the tab of this chat (adopting it when the window never heard of it). */
+export const SHOW_CHAT_EVENT = 'youcoded:show-chat';
+/**
+ * Make sure the chat the engine just started is a tab on screen (D1). WHY: the Resume list's copy flow ran with NO tab open; the engine started the chat, but the window stayed on "No active session" and the chat's row left the list (it is "open"), so
+ * the person saw nothing at all. The window is asked to show the tab of that chat whether or not it heard the engine's announcement, so the flow is the same with zero, one or many tabs. Where no tab of the chat exists at all, that is said, never left silent.
+ */
+export async function showChatHere(chat: string, wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms))): Promise<boolean> {
+  const id = chat.slice(chat.indexOf(':') + 1);
+  for (let i = 0; i < 20; i++) {
+    let list: Array<{ id: string; provider?: string; resumeSessionId?: string; status?: string }> = [];
+    try { list = ((await window.claude?.session?.list?.()) ?? []) as typeof list; } catch { /* benign: asked again below */ }
+    const t = list.find((x) => x.status !== 'destroyed' && (x.provider === 'native' ? x.id === id : x.resumeSessionId === id));
+    if (t) { window.dispatchEvent(new CustomEvent(SHOW_CHAT_EVENT, { detail: { info: t } })); return true; }
+    await wait(500);
+  }
+  return false;
+}
+
 /** The strip's Try again: ask the engine again; a refusal shows as the strip's own red notice. */
 export async function retryCopy(chat: string): Promise<void> {
   const f = await copyFacts({ chatId: chat });

@@ -13,7 +13,7 @@ import { memoWhileClosed } from '../memo-while-closed';
 import type { MeshContinueResult, MeshFailure, MeshFetchFacts, MeshFetchFailure } from '../../../shared/mesh-devices-types';
 import { copyWords as CW, copySize, talkOfferWords as W } from './mesh-words';
 import { copyFailure } from './project-copy-failure';
-import { copyFacts, startCopy } from './project-copy-actions';
+import { copyFacts, startCopy, showChatHere } from './project-copy-actions';
 import { abandonCopy } from '../../state/project-copy';
 
 export const TalkOnlyOffer = memoWhileClosed(function TalkOnlyOffer({ open, busy, onContinue, onCancel, secondary }: {
@@ -153,6 +153,8 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
       onClose(); onFailed(r.failure); return;
     }
     onClose(); onStarted(r);
+    // D1: the chat must be a tab on screen even when the window had no tab to hang it on; said loudly when it is not
+    void showChatHere(chat).then((shown) => { if (!shown) onFailed({ reason: 'error' }); });
   }, [target, facts, continueChat, onClose, onStarted, onFailed]);
 
   // Try again in the card: ask the engine for the facts once more (the room free and whether the other device is on can have changed)

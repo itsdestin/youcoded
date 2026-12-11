@@ -2988,9 +2988,12 @@ function AppInner() {
         reopenRestricted: async (chat) => (await window.claude.mesh?.continueHere({ chatId: chat, talkOnly: true }))?.ok === true,
       })).then(d.onResult, () => d.onResult('failed-lost'));
     };
+    // D1: show the chat the engine started when the window never took it up (no tab was open to hang it on)
+    const onShow = (e: Event) => { const info = (e as CustomEvent).detail?.info; if (info?.id) adoptCreatedSession(info); };
+    window.addEventListener('youcoded:show-chat', onShow);
     window.addEventListener('youcoded:switch-tab', onSwitch);
-    return () => window.removeEventListener('youcoded:switch-tab', onSwitch);
-  }, [handleResumeSession]);
+    return () => { window.removeEventListener('youcoded:switch-tab', onSwitch); window.removeEventListener('youcoded:show-chat', onShow); };
+  }, [handleResumeSession, adoptCreatedSession]);
 
   // Deliver a kept text (and keep the person where they were) once a tab of the chat exists again.
   useEffect(() => {

@@ -109,7 +109,7 @@ export function SessionCardMeta({ session: s, showProject, device }: { session: 
             // "which project" looks the same wherever it is answered.
             // WHY min width on the project (U7): with a long name + "(Not Available)" + size + age the name shrank to nothing; it now keeps room for about 8 letters (8ch, so short names are not padded) and the size gives way first
             showProject ? (
-              <span key="project" className="flex items-center gap-1 min-w-[8ch] shrink">
+              <span key="project" className="flex items-center gap-1 min-w-0 max-w-full shrink-0">
                 <svg className="w-3 h-3 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
                   <path strokeLinecap="round" strokeLinejoin="round" d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
                 </svg>
@@ -124,7 +124,8 @@ export function SessionCardMeta({ session: s, showProject, device }: { session: 
             s.lastUsedModel && !device ? (
               <Tooltip key="model" text={`Last used ${s.lastUsedModel.modelId} (${s.lastUsedModel.providerLabel})`}>
                 <span
-                  className="flex items-center gap-1 min-w-0"
+                  // overflow-hidden (D2): when the project name keeps its room, the model gives way fully instead of its icon drawing over the project's mark
+                  className="flex items-center gap-1 min-w-0 overflow-hidden"
                 >
                   {/* Company mark instead of the generic glyph. The mark carries
                       the brand colour; the model NAME stays muted like the rest

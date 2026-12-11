@@ -62,8 +62,9 @@ export function DoneStrip({ view, onRetrySwitch, onDismiss }: { view: CopyView; 
   if (view.switching === 'lost') return <StatusStrip tone="warn" action={dismiss}>{C.switchLost}</StatusStrip>;
   // a native chat is not switched by itself (its model is chosen again when it is reopened)
   if (view.switching === 'manual') return <StatusStrip tone="ok" action={dismiss} detail={C.manualDetail}><span data-copy-strip="done">{C.done(name)}</span></StatusStrip>;
+  // WHY the busy look while the switch runs (D5: up to ~20 s on a loaded machine between this line and Claude's own first question, which looked done-but-dead): the same finished words with the app's spinner, until the switch ends
   return (
-    <StatusStrip tone="ok" detail={view.switching === 'waiting-reply' ? C.doneLate : view.held.length > 0 ? C.heldAfter : undefined} action={view.held.length > 0 ? dismiss : undefined}>
+    <StatusStrip tone={view.switching === 'switching' ? 'busy' : 'ok'} detail={view.switching === 'waiting-reply' ? C.doneLate : view.held.length > 0 ? C.heldAfter : undefined} action={view.held.length > 0 ? dismiss : undefined}>
       <span data-copy-strip="done">{C.done(name)}</span>
     </StatusStrip>
   );

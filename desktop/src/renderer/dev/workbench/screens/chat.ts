@@ -112,6 +112,8 @@ export const CHAT: readonly ScreenEntry[] = [
   // chats whose project is not on this device: "(Not Available)" after the name, the name shortening first (computer and phone width)
   { ...chat('chat/resume#stress-not-available', 'dialog'), scenario: 'stress', params: { notAvailable: '1' } },
   { ...chat('chat/resume#stress-not-available-phone', 'dialog'), scenario: 'stress', params: { notAvailable: '1' }, viewport: { width: 390, height: 844 }, mark: 'chat/resume' },
+  // the preview pane of a chat whose project is not here (computer width; the phone shows the list and the preview one after the other)
+  { ...chat('chat/resume/preview#not-available', 'dialog'), scenario: 'stress', params: { notAvailable: '1' } },
   chat('chat/open-tasks', 'dialog'),
   chat('chat/tags', 'dialog'),
   // Session details with Mark complete turned on (close-session-3), and its note being written.

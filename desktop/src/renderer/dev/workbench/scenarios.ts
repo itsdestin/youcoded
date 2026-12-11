@@ -169,9 +169,10 @@ function stressPast(): PastSession[] {
     if (i % 5 === 0) extra.tags = ['tag_work', 'tag_bug', 'tag_idea'];
     if (i % 11 === 0) extra.missingProject = true;
     // `?notAvailable=1` (photo screens "chat/resume#stress-not-available"): the first rows are chats whose project is not on this device, with long folder names, so the "(Not Available)" mark can be seen where space is short
-    if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('notAvailable') && i > 0 && i < 4) {
+    if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('notAvailable') && i < 6) {
+      // D2: short names (projT, projT4, projT6 as seen live) and very long ones, each with the mark, size and age
       extra.missingProject = true; delete extra.notSyncedYet;
-      extra.projectPath = i === 1 ? '/home/x/projT' : '/home/x/a-rather-long-project-folder-name-for-a-narrow-row';
+      extra.projectPath = i === 1 ? '/home/x/projT' : i === 4 ? '/home/x/projT4' : i === 5 ? '/home/x/projT6' : '/home/x/a-rather-long-project-folder-name-for-a-narrow-row';
     }
     if (i % 13 === 0) extra.notSyncedYet = true;
     if (i % 7 === 0) extra.note = 'a note long enough to wrap past the row it belongs to, which is the point';

@@ -210,7 +210,7 @@ export type MeshMoveResult = { ok: true; chatId: string } | { ok: false; failure
 type MeshFetchReason =
   | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'held-files' | 'holder-cannot-share' | 'inside-another-project' | 'holder-no-space' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
   | 'cut' | 'verify-failed' | 'refused-unsafe' | 'cancelled' | 'unsafe-files' | 'secret-in-history' | 'no-project' | 'not-shared' | 'error';
-export interface MeshFetchFailure { reason: MeshFetchReason; /** the other device's name, when the reason is about it (added by the window-facing layer from the chat's own facts) */ holderName?: string | null; paths?: string[]; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
+export interface MeshFetchFailure { reason: MeshFetchReason; /** the other device's name, when the reason is about it (added by the window-facing layer from the chat's own facts) */ holderName?: string | null; /** with `holder-cannot-share`: which kind of location the other device would not share (a closed list from the engine; logged, not yet worded per kind) */ why?: string; paths?: string[]; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
 export interface MeshFetchFacts {
   /** the chat these facts are about (the window may have named it only by a watched version) */
   chat: string;

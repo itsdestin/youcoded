@@ -6,7 +6,8 @@ export function ProjectName({ name, missing, className }: { name: string; missin
   if (!missing) return <span className={`truncate ${className ?? ''}`}>{name}</span>;
   return (
     <span className={`flex min-w-0 max-w-full items-baseline ${className ?? ''}`}>
-      <span className="truncate min-w-0">{name}</span>
+      {/* WHY (D2, live: "p.. (Not Available)" on short names): the name never shrinks below ~12 characters, and a short name is never shortened at all, in every list that shows it */}
+      <span className={name.length <= 12 ? 'shrink-0 whitespace-nowrap' : 'truncate min-w-[12ch]'}>{name}</span>
       <span className="shrink-0 whitespace-nowrap">{' '}{NOT_AVAILABLE}</span>
     </span>
   );

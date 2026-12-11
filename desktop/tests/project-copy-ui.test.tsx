@@ -443,3 +443,69 @@ describe('live two-copy test fixes (U3 to U8)', () => {
     expect(copyFailure({ reason: 'chat-not-found' } as never)).toMatchObject({ message: C.chatGone });
   });
 });
+
+
+describe('live fourth-run fixes (D1 and D3 to D6)', () => {
+  it('D1: with NO tab known to the window, the chat the engine started is found and shown; with none at all it says so', async () => {
+    const { showChatHere, SHOW_CHAT_EVENT } = await import('../src/renderer/components/mesh/project-copy-actions');
+    const got: unknown[] = [];
+    const on = (e: Event) => got.push((e as CustomEvent).detail.info);
+    window.addEventListener(SHOW_CHAT_EVENT, on);
+    try {
+      let polls = 0;
+      (window as unknown as { claude: unknown }).claude = { session: { list: async () => (++polls < 3 ? [] : [{ id: 'x1', provider: 'claude', resumeSessionId: 'c1', status: 'active' }]) } };
+      expect(await showChatHere(CHAT, async () => {})).toBe(true);
+      expect(got).toEqual([{ id: 'x1', provider: 'claude', resumeSessionId: 'c1', status: 'active' }]);
+      (window as unknown as { claude: unknown }).claude = { session: { list: async () => [] } };
+      expect(await showChatHere(CHAT, async () => {})).toBe(false);
+    } finally { window.removeEventListener(SHOW_CHAT_EVENT, on); }
+  });
+  it('D3: Stop shows the grey line at once and it stays for the app\'s standard 8 s', async () => {
+    vi.useFakeTimers();
+    try {
+      (window as unknown as { claude: unknown }).claude = { session: { list: async () => [{ id: 't1', provider: 'claude', resumeSessionId: 'c1' }] }, mesh: {} };
+      noteCopyEvent(ev({ type: 'progress', phase: 'downloading', bytesDone: 1, bytesTotal: 2, holderName: 'Desktop' }));
+      noteCopyEvent(ev({ type: 'failed', failure: { reason: 'cancelled' } }));
+      expect(getCopy(CHAT)?.phase).toBe('stopped');
+      render(<ProjectCopyStrip sessionId="t1" />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      const line = C.stopped('Desktop');
+      expect(screen.getByText(line)).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(7000); });
+      expect(screen.getByText(line)).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+      expect(screen.queryByText(line)).toBeNull();
+    } finally { vi.useRealTimers(); }
+  });
+  it('D7: typed text is kept before the old tab closes and still kept when the new chat is declined; the old tab is never closed while a reply runs', async () => {
+    const order: string[] = [];
+    const mkd = (o: Partial<SwapDeps> = {}): SwapDeps => ({ chat: CHAT, oldId: 't1', busy: () => false, readDraft: () => ({ text: 'typed words', attachments: ['/a.png'] }), stash: vi.fn(() => { order.push('stash'); }), destroy: vi.fn(async () => { order.push('destroy'); }), resume: vi.fn(async () => true), started: vi.fn(async () => false), discardNew: vi.fn(async () => undefined), reopenRestricted: vi.fn(async () => true), ...o });
+    const declined = mkd();
+    expect(await swapTab(declined)).toBe('failed-restored');
+    expect(order).toEqual(['stash', 'destroy']);
+    expect(declined.stash).toHaveBeenCalledWith(CHAT, { text: 'typed words', attachments: ['/a.png'] }, 't1');
+    const replying = mkd({ busy: () => true });
+    expect(await swapTab(replying)).toBe('busy');
+    expect(replying.destroy).not.toHaveBeenCalled();
+  });
+  it('D4: the "still replying" sentence only while something really is in progress; otherwise the busy finished line', async () => {
+    rememberAndDone();
+    const tab = { id: 't1', provider: 'claude', resumeSessionId: 'c1', projectNotHere: '/h/Budget' };
+    let seen: string | undefined;
+    const d = { tabs: async () => [tab], owns: () => true, busy: () => false, watch: () => () => {}, continueInfo: async () => { seen = getCopy(CHAT)?.switching; return { ok: true as const, sessionId: 'c1', resume: { projectSlug: 's', projectPath: '/h/Budget', provider: 'claude' as const, model: null } }; }, swap: vi.fn(async () => 'switched' as const) } as unknown as SwitchDeps;
+    await runSwitch(CHAT, d);
+    expect(seen).toBe('switching');
+  });
+  it('D5: while the switch runs the finished line carries the spinner look (existing words only)', () => {
+    rememberAndDone(); setSwitching(CHAT, 'switching');
+    const r = strip();
+    expect(r.container.querySelector('[data-copy-strip="done"]')).toBeTruthy();
+    expect(/[\u2800-\u28ff]/.test(r.container.textContent ?? '')).toBe(true); // the app's braille spinner
+  });
+  it('D6: the engine\'s why is carried and the one draft sentence is shown', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    expect(copyFailure({ reason: 'holder-cannot-share', why: 'app-data' })).toMatchObject({ message: C.cannotShare });
+    expect(warn.mock.calls[0].join(' ')).toContain('app-data');
+    warn.mockRestore();
+  });
+});
