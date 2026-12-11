@@ -58,12 +58,13 @@ async function call(deps: GistDeps, method: string, path: string, body?: object,
 /** Short marker naming one published revision: the same content always gets the same marker. */
 export const revisionMarker = (contentId: string) => crypto.createHash('sha256').update(contentId).digest('hex').slice(0, 12);
 
-export function chunkPackage(bytes: Uint8Array, contentId = ''): Array<{ name: string; content: string }> {
+/** `chunkBytes` is only ever lowered by a test, so a multi-chunk package does not need tens of megabytes. */
+export function chunkPackage(bytes: Uint8Array, contentId = '', chunkBytes = CHUNK_BYTES): Array<{ name: string; content: string }> {
   const b64 = Buffer.from(bytes).toString('base64');
   const rev = revisionMarker(contentId);
   const out: Array<{ name: string; content: string }> = [];
-  for (let i = 0, n = 0; i < b64.length || n === 0; i += CHUNK_BYTES, n++) {
-    out.push({ name: `package.${rev}.${String(n).padStart(3, '0')}`, content: b64.slice(i, i + CHUNK_BYTES) });
+  for (let i = 0, n = 0; i < b64.length || n === 0; i += chunkBytes, n++) {
+    out.push({ name: `package.${rev}.${String(n).padStart(3, '0')}`, content: b64.slice(i, i + chunkBytes) });
   }
   return out;
 }
@@ -84,8 +85,10 @@ export interface PublishedGist { gistId: string; url: string; owner: string; upd
 export async function publishGist(deps: GistDeps, input: {
   name: string; bytes: Uint8Array; contentId: string;
   existing?: { gistId: string; lastContentId: string; owner: string };
+  /** Test only: a smaller chunk size. */
+  chunkBytes?: number;
 }): Promise<PublishedGist> {
-  const chunks = chunkPackage(input.bytes, input.contentId);
+  const chunks = chunkPackage(input.bytes, input.contentId, input.chunkBytes);
   const description = `YouCoded page: ${input.name}`.slice(0, 200);
   if (input.existing) {
     const { gistId, owner } = input.existing;

@@ -235,9 +235,9 @@ describe('gist carrier: size caps on a stranger\'s gist (review 1 #1)', () => {
 describe('gist carrier: atomic update (review 1 #7)', () => {
   it('a reader at EVERY step of an update sees the whole old page or the whole new page, never a mix', async () => {
     const f = fakeGithub();
-    const oldBytes = bytesOf(20 * 1024 * 1024); // 4 chunks
-    const newBytes = Buffer.from(bytesOf(10 * 1024 * 1024).map((b) => (b + 1) & 255)); // 2 chunks
-    const p = await publishGist(f.deps, { name: 'Money', bytes: oldBytes, contentId: 'sha256:old' });
+    const oldBytes = bytesOf(40_000); // 4 chunks of 16 KB of base64
+    const newBytes = Buffer.from(bytesOf(20_000).map((b) => (b + 1) & 255)); // 2 chunks
+    const p = await publishGist(f.deps, { name: 'Money', bytes: oldBytes, contentId: 'sha256:old', chunkBytes: 16_000 });
     const seen: Buffer[] = [];
     const inner = f.deps.client.api.bind(f.deps.client);
     (f.deps.client as any).api = async (m: string, path: string, b: any, o: any) => {
@@ -245,7 +245,7 @@ describe('gist carrier: atomic update (review 1 #7)', () => {
       if (m === 'PATCH') seen.push((await readGistPackage(f.deps, p.gistId)).bytes);
       return r;
     };
-    await publishGist(f.deps, { name: 'Money', bytes: newBytes, contentId: 'sha256:new', existing: { gistId: p.gistId, lastContentId: 'sha256:old', owner: 'sam' } });
+    await publishGist(f.deps, { name: 'Money', bytes: newBytes, contentId: 'sha256:new', chunkBytes: 16_000, existing: { gistId: p.gistId, lastContentId: 'sha256:old', owner: 'sam' } });
     expect(seen.length).toBeGreaterThanOrEqual(3);
     for (const b of seen) expect(b.equals(oldBytes) || b.equals(newBytes)).toBe(true);
     expect((await readGistPackage(f.deps, p.gistId)).bytes.equals(newBytes)).toBe(true);
@@ -254,13 +254,13 @@ describe('gist carrier: atomic update (review 1 #7)', () => {
   });
   it('a failure part way through an update leaves readers on the complete old page', async () => {
     const f = fakeGithub();
-    const oldBytes = bytesOf(10 * 1024 * 1024);
-    const p = await publishGist(f.deps, { name: 'Money', bytes: oldBytes, contentId: 'sha256:old' });
+    const oldBytes = bytesOf(20_000);
+    const p = await publishGist(f.deps, { name: 'Money', bytes: oldBytes, contentId: 'sha256:old', chunkBytes: 16_000 });
     // fail the second PATCH of the update (new chunk 001)
     let n = 0;
     const inner = f.deps.client.api.bind(f.deps.client);
     (f.deps.client as any).api = async (m: string, path: string, b: any, o: any) => (m === 'PATCH' && ++n === 2 ? { status: 500, json: {} } : (inner as any)(m, path, b, o));
-    await expect(publishGist(f.deps, { name: 'Money', bytes: bytesOf(10 * 1024 * 1024).map((b) => (b + 7) & 255) as any, contentId: 'sha256:new', existing: { gistId: p.gistId, lastContentId: 'sha256:old', owner: 'sam' } })).rejects.toBeInstanceOf(GistError);
+    await expect(publishGist(f.deps, { name: 'Money', bytes: bytesOf(20_000).map((b) => (b + 7) & 255) as any, contentId: 'sha256:new', chunkBytes: 16_000, existing: { gistId: p.gistId, lastContentId: 'sha256:old', owner: 'sam' } })).rejects.toBeInstanceOf(GistError);
     expect((await readGistPackage(f.deps, p.gistId)).bytes.equals(oldBytes)).toBe(true);
   });
   it('hands the manifest content id back to the caller', async () => {
