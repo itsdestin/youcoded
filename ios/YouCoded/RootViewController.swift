@@ -391,10 +391,9 @@ final class RootViewController: UIViewController {
     // now drawn 10% larger, but never so large that the page is left narrower than 360 units (the width of a
     // common Android phone, which the phone layout is built for): a small iPhone gets a little less than 10%.
     // iPads keep 100%: they have the room and use the wide layout.
-    // OFF (1.0) since build 37: both ways tried on a real phone broke the app (build 34 pageZoom: glass went
-    // see-through; build 36 page width: Destin, "the scaled app doesnt fit the screen at all. half the buttons are
-    // inaccessible"). Not to be raised again until a simulator screenshot shows the page fitting the screen.
-    private static let phoneZoom: CGFloat = 1.0
+    // The first try with the page's width alone (build 36) left the page not fitting the screen. What works, measured and pictured on Destin's iPhone over the
+    // cable on 2026-12-11: the page's width AND its scale set together (applyPageZoom).
+    private static let phoneZoom: CGFloat = 1.10
     private static let narrowestPage: CGFloat = 360
     private var pageZoom: CGFloat = 1
 
@@ -403,17 +402,18 @@ final class RootViewController: UIViewController {
         applyPageZoom()
     }
 
-    // WHY the page's own width setting and not WKWebView.pageZoom (build 34, Destin: "drawer is fully transparent
-    // now"): pageZoom switched off the page's frosted-glass blur, so every glass surface went see-through. Telling
-    // the page it is narrower than the screen makes the phone scale it up the way it scales any web page, and
-    // glass keeps working. Called again after every page load: a reloaded page starts at 100%.
+    // WHY the page's own width and scale, not WKWebView.pageZoom: this is how the phone scales any web page, and it
+    // is the way that was seen working on a real phone, glass included. (pageZoom shipped once, in build 34; the
+    // see-through drawer blamed on it then was a different fault, so whether pageZoom harms glass is NOT known.)
+    // Called again after every page load: a reloaded page starts at 100%.
     private func applyPageZoom() {
         guard traitCollection.userInterfaceIdiom == .phone, let webView, webView.bounds.width > 0 else { return }
         let width = webView.bounds.width
-        guard Self.phoneZoom > 1 else { return } // off: the page's own width setting is left exactly as it ships
         pageZoom = max(1, min(Self.phoneZoom, width / Self.narrowestPage))
         let units = Int((width / pageZoom).rounded())
-        let js = "(function(){var m=document.querySelector('meta[name=viewport]');var c='width=\(units), user-scalable=no, interactive-widget=resizes-visual';if(m&&m.getAttribute('content')!==c)m.setAttribute('content',c)})()"
+        guard pageZoom > 1 else { return }
+        let scale = String(format: "%.4f", Double(width) / Double(units))
+        let js = "(function(){var m=document.querySelector('meta[name=viewport]');var c='width=\(units), initial-scale=\(scale), minimum-scale=\(scale), maximum-scale=\(scale), user-scalable=no, interactive-widget=resizes-visual';if(m&&m.getAttribute('content')!==c)m.setAttribute('content',c)})()"
         webView.evaluateJavaScript(js, completionHandler: nil)
     }
 
