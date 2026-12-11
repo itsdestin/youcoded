@@ -1,7 +1,7 @@
 // AcceptedHistoryCapture — the harness's in-memory bookkeeping for WHICH
 // transcript events the CURRENT model history was accepted from (Stage 4 of the
 // ChatGPT cache-efficiency work, architecture doc
-// docs/active/plans/2026-09-09-cache-stage4-architecture.md → "Capture").
+// docs/archive/plans/2026-09-09-cache-stage4-architecture.md → "Capture").
 //
 // Two intents this file exists to pin:
 //  1. ATTEMPT SCOPING. A stream attempt that gets abandoned (a stall auto-retry,

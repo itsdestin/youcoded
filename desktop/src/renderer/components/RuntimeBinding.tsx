@@ -409,7 +409,14 @@ export function NativeExtras({ nb, preset, onPreset }: {
               // WHY a pill now (small-fixes-2#SF2-10, "fix-next"): the per-theme amber/red TEXT
               // above was still status colour in words, which the guide rules out. Same words, in a
               // status pill whose tint carries the amber/red — Local models' fit pills (SF2-9).
-              <Pill tone={nb.memVerdict.verdict === 'too-large' ? 'danger' : 'warning'}>
+              // WHY these overrides (card #333 round 3, Destin's screenshot: the words ran past the pill's border, clipped
+              // "...in availabl", and the chevron sat on its edge): a Pill never wraps and never shrinks, which is right
+              // for a one-word badge and wrong for a sentence in a narrow popup. Here it may wrap onto a second line
+              // inside its own border (a softer corner, since a full pill shape looks wrong around two lines) and stays
+              // inside the row's text column, which already stops short of the chevron. Broken the same way on master:
+              // none of Pill, FoldRow, SettingRow or this file differs from it.
+              <Pill tone={nb.memVerdict.verdict === 'too-large' ? 'danger' : 'warning'}
+                className="max-w-full !whitespace-normal !rounded-lg text-left leading-snug py-0.5">
                 {nb.memVerdict.verdict === 'too-large' ? 'This model is too large for this computer' : 'This model may not fit in available memory'}
               </Pill>
             )}

@@ -324,7 +324,7 @@ export function checkPathGuard(rawPath: string, cwd: string, internalReadRoots?:
   // widens nothing the threat model didn't already accept: per the KNOWN
   // LIMITATIONS at the top of this file, Bash can read any of it directly.
   if (isUnderRoot(canonical, canonicalize(spillRoot(), cwd))) return { kind: 'ok' };
-  // Task 10 (plan 1b) — a session's own internal read roots (e.g. the spill
+  // Task 10 — a session's own internal read roots (e.g. the spill
   // directory an oversized specialist report was written to) are readable
   // without an external_directory ask, same shape as the spillRoot exemption
   // just above and for the identical reason: the footer that names the path

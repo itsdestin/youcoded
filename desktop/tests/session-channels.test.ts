@@ -35,7 +35,8 @@ describe('session channels: what is in the table and who may call it', () => {
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v) && !NOT_YET.has(v));
     // 24 = create destroy list selected switch input resize terminal-ready terminal-ack terminal-repaint menu-lock browse history read-meta
     //      page open unwatch prompt-report set-flag set-tag set-note get-meta reopen-list forget-reopen + 4 naming; a new one must be decided here.
-    expect(names.length).toBe(30); // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
+    // +2: peer-titles (your titles for other sessions' codes) and workflow-stop (the workflow card's Stop button).
+    expect(names.length).toBe(32); // explicit Claude controls plus provider-neutral queue action; raw input stays unchanged
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
   });
 

@@ -73,43 +73,17 @@ function stripAnsi(s) {
     .replace(/\x1b./g, '');
 }
 
-// --- production-equivalent classifier (port of attention-classifier.ts) ---
-
-// Updated 2026-04-26: glyph + gerund + ellipsis. No seconds counter required.
-// Active vs. stalled is decided by glyph rotation across ticks.
-const SPINNER_RE = /([✻✽✢✳✶*⏺◉·])\s+[A-Za-z]+…/;
+// --- the PRODUCTION classifier, imported (not a copy) ---
+// WHY (2026-12 hygiene): this file used to hand-copy classifyBuffer and its
+// spinner regex, and the copy had drifted from production (no ^ anchor, no
+// multi-word gerunds, no counter signal), so the probe validated an old
+// classifier. load-classifier.mjs compiles the real .ts file in memory.
+import { classifier } from './load-classifier.mjs';
+const { classifyBuffer } = classifier;
 
 // Wider regex used only by the harness's observed-set logging — captures the
 // gerund word for cross-scenario summary, independent of the classifier path.
 const SPINNER_CAPTURE_RE = /([✻✽✢✳✶*⏺◉·])\s+([A-Za-z]+)…/;
-
-function classifyBuffer(ctx) {
-  const tail = ctx.bufferTail;
-  if (tail.length === 0) {
-    return { class: 'unknown', spinnerGlyph: null };
-  }
-
-  let glyph = null;
-  for (let i = tail.length - 1; i >= 0; i--) {
-    const m = tail[i].match(SPINNER_RE);
-    if (m) { glyph = m[1]; break; }
-  }
-
-  if (glyph === null) {
-    return { class: 'unknown', spinnerGlyph: null };
-  }
-  const prev = ctx.previousSpinnerGlyph;
-  if (prev === null) {
-    return { class: 'thinking-active', spinnerGlyph: glyph };
-  }
-  if (glyph !== prev) {
-    return { class: 'thinking-active', spinnerGlyph: glyph };
-  }
-  if (ctx.secondsSincePreviousGlyph >= 30) {
-    return { class: 'thinking-stalled', spinnerGlyph: glyph };
-  }
-  return { class: 'thinking-active', spinnerGlyph: glyph };
-}
 
 function bufferClassToAttention(cls) {
   switch (cls) {
@@ -128,6 +102,7 @@ const NO_SPINNER_STUCK_MS = 20_000;
 function makeDriver() {
   // Per-run spinner tracking — mirrors useAttentionClassifier hook semantics.
   let previousSpinnerGlyph = null;
+  let previousCounterSeconds = null;
   let previousSpinnerGlyphAt = Date.now();
   let lastSpinnerSeenAt = Date.now();
   let pendingState = 'ok';
@@ -140,8 +115,11 @@ function makeDriver() {
         bufferTail,
         previousSpinnerGlyph,
         secondsSincePreviousGlyph: (now - previousSpinnerGlyphAt) / 1000,
+        previousCounterSeconds,
       };
       const result = classifyBuffer(ctx);
+      // The production classifier also reads CC's "(Ns · …)" counter across ticks.
+      previousCounterSeconds = result.counterSeconds;
 
       if (result.spinnerGlyph !== null) {
         lastSpinnerSeenAt = now;

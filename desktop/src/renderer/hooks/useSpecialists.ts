@@ -312,8 +312,8 @@ export type RosterCacheEntry =
   | { status: 'failed'; error: string }
   | { status: 'unavailable' };
 
-/** The exact machine string SessionService.kt (and remote-shim, over a
- *  not-yet-upgraded peer) answers with for every specialists:* channel —
+/** The exact machine string a peer without the native harness (an older
+ *  phone app, or remote-shim over a not-yet-upgraded peer) answers with for every specialists:* channel —
  *  the whole native harness is desktop-only until M8. Pinned here (not
  *  inlined below) so a wording change there is CAUGHT by a test instead of
  *  silently starting to read as a retryable 'failed' state — which would

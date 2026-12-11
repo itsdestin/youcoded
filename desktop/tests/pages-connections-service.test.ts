@@ -411,7 +411,9 @@ describe('a page that runs a program', () => {
 
   it('kills a program that runs past the time limit, and says so', async () => {
     service.stop();
-    start({ programTimeoutMs: 400 });
+    // WHY 2500, not 400: on a busy machine node can take longer than 400 ms just to start, so the program was
+    // killed before it wrote its pid file and the read below failed. Still far below the real limit.
+    start({ programTimeoutMs: 2500 });
     await writePage('board', [PROGRAM]);
     const pidFile = path.join(dirOf('board'), 'pid.txt');
     await writeProgram('board', 'work-items.mjs', `import {writeFileSync} from "node:fs";writeFileSync("pid.txt",String(process.pid));setInterval(()=>{},1000);`);

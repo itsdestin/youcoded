@@ -308,8 +308,8 @@ export class ProviderRegistry {
     return (await this.secrets.get(p.secretRef)) ?? undefined;
   }
 
-  /** THE factory (spec §2.2). Throws plain-language errors — they surface in the UI error banner.
-   *  `opts.serialToolCalls` (spec §4.2) is honored ONLY on the local-engine branch —
+  /** THE factory. Throws plain-language errors — they surface in the UI error banner.
+   *  `opts.serialToolCalls` is honored ONLY on the local-engine branch —
    *  cloud providers handle parallel tool calls fine and ignore it.
    *  `opts.cacheKey` (the harness session id) is honored on four branches:
    *  chatgpt (the endpoint's prompt_cache_key), anthropic (cache_control
@@ -397,7 +397,7 @@ export class ProviderRegistry {
           // is how a local step learns whether its prefix stayed still — see
           // cache-usage.ts.
           metadataExtractor: localTimingsExtractor,
-          // Serial-only for small local models (spec §4.2): llama-server honors
+          // Serial-only for small local models: llama-server honors
           // parallel_tool_calls:false; --jinja already grammar-constrains the args.
           // NEVER a top-level json_schema — that would force JSON on every reply.
           // Only attach the hook when serialToolCalls is requested so unconstrained

@@ -5,7 +5,7 @@ changing `src/main/harness/eval/**` or the two CLIs themselves; the rule carries
 need to merely *use* the evaluator.
 
 Code: `desktop/src/main/harness/eval/` · CLI: `desktop/test-engine/harness-eval.mjs` +
-`harness-eval-worker.mjs` · Legacy CLI: `desktop/test-engine/review-harness.mjs` · Tests:
+`harness-eval-worker.mjs` · Tests:
 `desktop/tests/harness-eval-*.test.ts`, `desktop/tests/harness-review-runner.test.ts`,
 `desktop/tests/harness-review-fixture.test.ts`
 
@@ -17,7 +17,7 @@ names a `dist/` to run the harness from, and two builds of `HarnessSession` cann
 in one Node process.
 
 The consequence that is easy to get wrong: **only the worker loads the cell's `dist`.** The
-orchestrator loads the *graders* — `matrix.js`, `cases/index.js`, `assertions.js`,
+orchestrator loads the *graders* — `matrix.js`, `cases/index` (its built `.js`), `assertions.js`,
 `judge.js`, `report.js` — from its own build, always. Otherwise "compare my branch against
 master" quietly compares two graders as well as two harnesses, and the result means
 nothing. `paths.ts` exists to make that impossible to mix up: `graderRoot()` ignores its
@@ -91,10 +91,6 @@ the child over stdin with an allowlisted environment. `redactKey()` covers captu
 Guard: `harness-eval-key-leak.test.ts` — note its **negative control**, which must report
 LEAKED; a leak detector that cannot fail is not a detector.
 <!-- verify: {"path": "youcoded/desktop/test-engine/harness-eval.mjs", "contains": "OPENROUTER_API_KEY"} -->
-
-**`review-harness.mjs` still has the original bug.** It is otherwise superseded — it now
-imports its runner logic from `dist/main/harness/eval/`. Retiring it is an open decision
-(workspace `docs/roadmap/dev-workspace.md`, status `decision`).
 
 ## Grading
 

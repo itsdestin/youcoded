@@ -76,10 +76,10 @@ function getScreenText(term) {
   return lines.join('\n');
 }
 
-// Mirror the production SPINNER_RE — anchored to start of line. /m + /g so we
-// can use matchAll on the multi-line screen string and still get per-line
-// start anchoring. Equivalent semantics to running line.match() per-line.
-const SPINNER_RE = /^([✻✽✢✳✶*⏺◉·])\s+[A-Za-z]+…/;
+// The PRODUCTION SPINNER_RE, imported rather than copied (the old copy had drifted: it
+// lacked multi-word gerunds). load-classifier.mjs compiles the real .ts file in memory.
+import { classifier } from './load-classifier.mjs';
+const { SPINNER_RE } = classifier;
 
 async function runScenario({ name, prompt, totalMs }) {
   console.log(`\n${'='.repeat(70)}\n=== ${name}\n${'='.repeat(70)}`);

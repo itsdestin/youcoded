@@ -1,5 +1,5 @@
 // use-code-comment-anchors — CodeCommentsRail's own anchoring pass. T14
-// (docs/active/specs/2026-09-26-doc-comments-build-design.md §2.2/§2.3):
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §2.2/§2.3):
 // CodeMirror virtualizes its DOM (only viewport lines exist — see
 // ref-line-highlight.ts's own WHY), so there is no `<mark>` to wrap the way
 // use-quote-marks.ts does for markdown/docx; a code comment's "highlight" is

@@ -1,7 +1,7 @@
 import { gitChipLabel } from '../state/git-chip-label';
 import { announceFailed } from '../utils/announce';
 import { versionPillTooltip } from './version-pill-tooltip';
-import { useState, useCallback, useEffect, useSyncExternalStore, memo } from 'react';
+import { useState, useCallback, useEffect, useSyncExternalStore, memo, type ReactNode } from 'react';
 import { useChatStore } from '../state/chat-context';
 import { useEscClose } from '../hooks/use-esc-close';
 import { createPortal } from 'react-dom';
@@ -16,9 +16,11 @@ import { FastIcon } from './Icons';
 import UpdatePanel from './UpdatePanel';
 import ContextPopup from './ContextPopup';
 import OpenTasksChip from './OpenTasksChip';
-import { isAndroid } from '../platform';
+import { isAndroid, isRemoteMode } from '../platform';
+import { usePhoneLayout } from '../hooks/use-phone-layout';
 import { SessionTagsChip } from './tags/SessionTagsChip';
 import SpecialistsChip from './SpecialistsChip';
+import WorkflowChip from './WorkflowChip';
 import BackgroundCommandsChip from './BackgroundCommandsChip';
 import { CARD_LEVEL_1, CARD_LEVEL_2, CheckboxMark, Dialog, FoldRow, RowStatus, SectionLabel, SettingRow, Toggle, Tooltip } from './ui';
 import { resolveModelBrand, type ProviderIconKey } from './provider-brand';
@@ -740,9 +742,58 @@ function useWidgetVisibility() {
 // Pencil SVG icon (inline to avoid extra dependencies)
 function PencilIcon() {
   return (
-    <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
+    // shrink-0 (round 6, Destin: "the edit icon is broken, way too small"): inside the compact row's
+    // fixed-width pill the flex box squeezed the picture to a few pixels.
+    <svg width="10" height="10" viewBox="0 0 16 16" fill="currentColor" className="shrink-0" xmlns="http://www.w3.org/2000/svg">
       <path d="M12.146.854a.5.5 0 0 1 .708 0l2.292 2.292a.5.5 0 0 1 0 .708l-9.5 9.5a.5.5 0 0 1-.168.11l-4 1.5a.5.5 0 0 1-.638-.638l1.5-4a.5.5 0 0 1 .11-.168l9.5-9.5zM11.207 2.5 13.5 4.793 14.793 3.5 12.5 1.207 11.207 2.5zm1.586 3L10.5 3.207 4 9.707V10h.5a.5.5 0 0 1 .5.5v.5h.5a.5.5 0 0 1 .5.5v.5h.293l6.5-6.5z"/>
     </svg>
+  );
+}
+
+// Icons for the phone status row (narrow-screens round, 2026-11-05). WHY local and
+// tiny: they stand in for words only in the phone layout's compact row (built 2026-12-06).
+function ShieldIcon() {
+  return (
+    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.4 7.5 9.5 4.3-1.1 7.5-4.9 7.5-9.5V6Z" />
+    </svg>
+  );
+}
+function PaletteIcon() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.7-.8 1.7-1.7 0-.5-.2-.9-.5-1.2-.3-.3-.5-.7-.5-1.2 0-.9.8-1.7 1.7-1.7H16a5 5 0 0 0 5-5c0-4-4-7.2-9-7.2Z" />
+      <circle cx="7.5" cy="11.5" r="1" fill="currentColor" /><circle cx="10.5" cy="7.5" r="1" fill="currentColor" /><circle cx="15" cy="7.5" r="1" fill="currentColor" />
+    </svg>
+  );
+}
+// WHY: Destin asked for a megaphone in place of the announcement's ★ (2026-12-07) — it reads
+// as "news from YouCoded" where a star read as "favourite". Same line style as the icons here.
+function MegaphoneIcon() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <path d="m3 11 18-5v12L3 14v-3z" /><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6" />
+    </svg>
+  );
+}
+function ComputerIcon() {
+  return (
+    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+      <rect x="3" y="4" width="18" height="12" rx="2" /><path d="M8 20h8M12 16v4" />
+    </svg>
+  );
+}
+
+/** The phone layout status row's scroller.
+ *  WHY a component that is a bare fragment when off: today's bar must be the same
+ *  DOM, so the extra wrapper exists only in the compact row. `scroll-mask-x` is the
+ *  app's one sideways fade (styles/scroll-mask.css) — CSS-only, no listeners. */
+function CompactRow({ on, children }: { on: boolean; children: ReactNode }) {
+  if (!on) return <>{children}</>;
+  return (
+    <div className="status-row-uniform scroll-mask-x scroll-mask--chips px-3 flex-1 min-w-0 flex flex-nowrap items-center gap-x-1 overflow-x-auto overflow-y-hidden scrollbar-none [&>*]:shrink-0 [&_button]:whitespace-nowrap">
+      {children}
+    </div>
   );
 }
 
@@ -900,6 +951,9 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
   const devLabel = window.claude?.devLabel ?? null;
   const { activeTheme, cycleTheme, contextDisplay } = useTheme();
   const { visible, toggle } = useWidgetVisibility();
+  // Phone status row (narrow-screens round, 2026-11-05; Destin picked "one row,
+  // swipe sideways" with short/icon pills). Built 2026-12-06: always on in the phone layout.
+  const compact = usePhoneLayout();
   const [popupOpen, setPopupOpen] = useState(false);
   useScreenOpen('chat/status-bar', () => setPopupOpen(true)); // photo-only build: `shoot` opens it by name
   // Version pill now opens the in-app UpdatePanel (changelog + update action) instead of firing external URLs.
@@ -1003,13 +1057,48 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
     : nativeChips?.tokensPerSecond ?? null;
   const speedIsSessionAverage = outTokens != null && ss?.apiDuration != null && ss.apiDuration > 0;
 
+  // Customize widget — pencil icon opens the config popup, always last (inside the compact row's scroller).
+  const customizeButton = (
+    <Tooltip text="Customize status bar">
+    <button
+      onClick={() => setPopupOpen(true)}
+      className={`ml-auto ${compact ? 'shrink-0 status-pencil-uniform ' : ''}flex items-center justify-center w-5 h-5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:bg-inset transition-colors`}
+    >
+      <PencilIcon />
+    </button>
+    </Tooltip>
+  );
+
   return (
     <div
       // select-none: every chip and label here is chrome, not highlightable or
       // copyable (Destin, 2026-09-10). Its dialogs and hover hints portal out
       // of this subtree, so their text is unaffected.
       className="status-bar flex flex-wrap items-center gap-x-2 gap-y-1 px-2 sm:px-3 py-1 text-3xs text-fg-muted select-none"
+      // Compact phone row (2026-11-05 round): one line, tighter gaps. Inline so
+      // the root keeps its literal class list (ast-grep
+      // chrome-root-select-none-status-bar reads the attribute's text).
+      // Round 4: no side padding here — the scroller carries the chip row's px-3 INSIDE it, so a pill
+      // never sits against the screen edge or under the fade at rest, exactly like the chip row.
+      style={compact ? { flexWrap: 'nowrap', columnGap: '0.25rem', paddingLeft: 0, paddingRight: 0 } : undefined}
     >
+      <CompactRow on={compact}>
+      {/* Remote chip (compact row only): replaces the header's REMOTE word on a
+          phone (narrow-screens questions Q-3, Destin: "a better styled always-on
+          status bar chip"). First and always shown, so you never lose the fact
+          that this phone is driving a computer. Not a button — nothing to do. */}
+      {compact && isRemoteMode() && (
+        // Round 3: the computer icon alone ("some of these need to be shortened, like remote");
+        // the words are in the hint and read out by screen readers.
+        <Tooltip text="This phone is connected to your computer — the assistant runs there">
+          {/* WHY a plain pill with a green glow (record deck R-3 / branch review V-3, 2026-11-14):
+              Destin, "it should be light like the others, maybe with a green glow behind the computer
+              outline". Same surface as its neighbours; the glow is the fixed status green ("connected"). */}
+          <span aria-label="Connected to your computer" className="flex items-center rounded-sm bg-panel border border-edge-dim text-fg-2">
+            <span className="flex" style={{ filter: 'drop-shadow(0 0 1.5px rgb(34 197 94 / 0.45))' /* round 6: "reduce that green glow a LOT" */ }}><ComputerIcon /></span>
+          </span>
+        </Tooltip>
+      )}
       {/* Combined model + effort pill — clicking opens the full picker (same as /effort).
          Shift+Space still cycles models via the keyboard shortcut in App.tsx.
 
@@ -1026,7 +1115,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
             <Tooltip text={`${model.modelId} — click to change model`}>
             <button
               onClick={onOpenModelPicker} data-model-chip=""
-              className="flex items-center gap-1.5 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:border-edge hover:bg-inset transition-colors max-w-[14rem] truncate"
+              className={`flex items-center gap-1.5 px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:border-edge hover:bg-inset transition-colors ${compact ? 'max-w-32' : 'max-w-[14rem]'} truncate`}
               style={{ color: nStyle.color, borderColor: nStyle.borderColor }}
             >
               {/* No effort segment: /effort and MAX_EFFORT_MODELS are Claude Code
@@ -1054,7 +1143,8 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
             >
               {display.icon && <ProviderIcon icon={display.icon} className="flex-shrink-0" />}
               <span>{display.label}</span>
-              {model.kind !== 'unknown' && !modesUnread && (
+              {/* Compact row: the model name alone; effort is one tap away in the picker. */}
+              {model.kind !== 'unknown' && !compact && !modesUnread && (
                 <>
                   <span className="opacity-40">|</span>
                   {/* No CSS `capitalize` (2026-09-29): it title-cases every word; capitalize only the first letter in JS. */}<span>{(effort || 'auto').replace(/^./, (c) => c.toUpperCase())} effort</span>
@@ -1097,8 +1187,15 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
             borderColor: PERMISSION_DISPLAY[permissionMode].border,
           }}
         >
-          <span className="sm:hidden">{PERMISSION_DISPLAY[permissionMode].shortLabel}</span>
-          <span className="hidden sm:inline">{PERMISSION_DISPLAY[permissionMode].label}</span>
+          {compact ? (
+            // Compact row: shield + the short word, so the mode still reads at a glance.
+            <span className="inline-flex items-center gap-1"><ShieldIcon />{PERMISSION_DISPLAY[permissionMode].shortLabel}</span>
+          ) : (
+            <>
+              <span className="sm:hidden">{PERMISSION_DISPLAY[permissionMode].shortLabel}</span>
+              <span className="hidden sm:inline">{PERMISSION_DISPLAY[permissionMode].label}</span>
+            </>
+          )}
         </button>
         </Tooltip>
       )}
@@ -1126,7 +1223,9 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
       )}
 
       {/* Specialists (1c) — hidden when the conversation has no helpers. */}
-      <SpecialistsChip sessionId={sessionId} />
+      <SpecialistsChip sessionId={sessionId} compact={compact} />
+      {/* A Claude Code workflow's own chip, beside the helpers' (deck cc-workflows-messaging A-5); hidden with none. */}
+      <WorkflowChip sessionId={sessionId} />
 
       {/* Background commands and watchers (2026-10-22) — its own chip beside the helpers',
           hidden when the conversation never left anything running. */}
@@ -1587,14 +1686,16 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         <Tooltip text="Click to cycle theme">
         <button
           onClick={cycleTheme}
-          className="px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:bg-inset transition-colors"
+          aria-label={compact ? `Theme: ${activeTheme.name}. Click to cycle theme` : undefined}
+          className={`${compact ? 'flex items-center ' : ''}px-1.5 py-0.5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:bg-inset transition-colors`}
         >
-          {activeTheme.name}
+          {/* Compact row: the palette alone — the theme's name is on screen all around you. */}
+          {compact ? <PaletteIcon /> : activeTheme.name}
         </button>
         </Tooltip>
       )}
 
-      {/* Platform announcement — ★ orange pill, truncates long copy.
+      {/* Platform announcement — orange megaphone pill, truncates long copy.
           Gate on isExpired so a stale cache entry (cleared remote but
           not yet re-fetched, or a date that rolled past midnight since
           last fetch) doesn't render. Defense-in-depth alongside the
@@ -1606,13 +1707,14 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         <button
           onClick={() => setAnnouncementOpen(true)}
           className="flex items-center gap-1 px-1.5 py-0.5 rounded-sm bg-panel border truncate max-w-[280px] cursor-pointer hover:bg-inset transition-colors"
-          // Orange outline (and ★) mark it; the words are the text colour (small-fixes-3#SF3-10).
+          // Orange outline (and megaphone) mark it; the words are the text colour (small-fixes-3#SF3-10).
           style={{
             borderColor: 'rgba(234,88,12,0.45)',
           }}
         >
-          <span aria-hidden style={{ color: '#EA580C' }}>★</span>
-          <span className="truncate">{statusData.announcement.message}</span>
+          <span aria-hidden className="flex shrink-0" style={{ color: '#EA580C' }}><MegaphoneIcon /></span>
+          {/* Compact row: the megaphone alone; tapping still opens the whole message. */}
+          {!compact && <span className="truncate">{statusData.announcement.message}</span>}
         </button>
         </Tooltip>
       )}
@@ -1663,15 +1765,13 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         </Tooltip>
       )}
 
-      {/* Customize widget — pencil icon opens config popup, always last */}
-      <Tooltip text="Customize status bar">
-      <button
-        onClick={() => setPopupOpen(true)}
-        className="ml-auto flex items-center justify-center w-5 h-5 rounded-sm bg-panel border border-edge-dim cursor-pointer hover:bg-inset transition-colors"
-      >
-        <PencilIcon />
-      </button>
-      </Tooltip>
+      {/* Round 4 (Destin: "the fade effect seems a little broken on the right side … compared
+          to the quick chips"): the pencil scrolls WITH the pills, as the chips' own pencil does,
+          so the fade sits at the screen edge instead of mid-row beside a pinned pencil. */}
+      {compact && customizeButton}
+      </CompactRow>
+
+      {!compact && customizeButton}
 
       {/* Config popup — centered modal with grouped widgets + (i) info */}
       <WidgetConfigPopup

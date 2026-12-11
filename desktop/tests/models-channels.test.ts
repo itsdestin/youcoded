@@ -22,9 +22,9 @@ describe('what is in the table and who may call it', () => {
   it('every request name in the contract for these families has an entry; the pushes have none', () => {
     const inTable = new Set(CHANNEL_TABLE.map((d) => d.name));
     const names = Object.values(IPC).filter((v) => FAMILY.test(v) && !PUSHES.has(v) && v !== IPC.ENGINE_MODELS_CHANGED);
-    // 13 models + 9 engine + 8 provider + 4 search + 4 chatgpt + 3 openrouter + 4 claude-code + endpoints:detect;
+    // 17 models (13 + 4 folder channels, card #333) + 9 engine + 8 provider + 4 search + 4 chatgpt + 3 openrouter + 4 claude-code + endpoints:detect;
     // a new one must be decided here.
-    expect(names.length).toBe(46);
+    expect(names.length).toBe(50);
     expect(names.filter((n) => !inTable.has(n))).toEqual([]);
     for (const p of PUSHES) expect(findChannel(p)).toBeUndefined();
   });
@@ -32,14 +32,34 @@ describe('what is in the table and who may call it', () => {
   it('a phone may use exactly what it could before: only the sign-in starts (and Claude\'s cancel) are refused, and they answer false', async () => {
     const refused = CHANNEL_TABLE.filter((d) => FAMILY.test(d.name) && (d.desktopOnly || d.remoteAllowed === false)).map((d) => d.name).sort();
     // Card #236: Claude Code's sign-in again (and its cancel) join them — the card tells a phone to sign in from the host.
-    expect(refused).toEqual(['chatgpt:sign-in', 'claude-code:cancel-sign-in', 'claude-code:sign-in', 'openrouter:sign-in']);
+    // Card #333: the three model-folder writes are the computer's alone (a phone cannot reach its drives).
+    expect(refused).toEqual(['chatgpt:sign-in', 'claude-code:cancel-sign-in', 'claude-code:sign-in', 'models:add-folder', 'models:remove-folder', 'models:set-download-folder', 'openrouter:sign-in']);
     const signIn = vi.fn(async () => true);
     const rt: any = { chatgptAuth: { signIn }, openRouterSignIn: { signIn } };
-    for (const name of refused) expect(await serve(name, undefined, phoneCtx(rt))).toEqual({ reply: true, payload: false });
+    for (const name of refused.filter((n) => !n.startsWith('models:'))) expect(await serve(name, undefined, phoneCtx(rt))).toEqual({ reply: true, payload: false });
     expect(signIn).not.toHaveBeenCalled(); // never reached the browser-opening code
     // The computer's own window runs them.
     expect(await call('chatgpt:sign-in', undefined, desktopCtx(rt))).toBe(true);
     expect(await call('openrouter:sign-in', undefined, desktopCtx(rt))).toBe(true);
+  });
+});
+
+describe('model folders (card #333)', () => {
+  it('a phone may read the folder list but is refused every change, and the change never runs', async () => {
+    const mm = { modelFolders: vi.fn(async () => [{ path: '/m', name: 'This computer' }]), addFolder: vi.fn(), removeFolder: vi.fn(), setDownloadFolder: vi.fn() };
+    const rt: any = { modelManager: mm };
+    expect(await serve('models:folders', undefined, phoneCtx(rt))).toEqual({ reply: true, payload: [{ path: '/m', name: 'This computer' }] });
+    for (const [name, payload] of [['models:add-folder', { path: '/x' }], ['models:remove-folder', { path: '/x' }], ['models:set-download-folder', { path: null }]] as const) {
+      const out: any = await serve(name, payload, phoneCtx(rt));
+      expect(out.payload.ok).toBe(false);
+    }
+    expect(mm.addFolder).not.toHaveBeenCalled();
+    expect(mm.removeFolder).not.toHaveBeenCalled();
+    expect(mm.setDownloadFolder).not.toHaveBeenCalled();
+    // The computer's own window runs them.
+    mm.addFolder.mockResolvedValueOnce([]);
+    await call('models:add-folder', { path: '/x' }, desktopCtx(rt));
+    expect(mm.addFolder).toHaveBeenCalledWith('/x');
   });
 });
 

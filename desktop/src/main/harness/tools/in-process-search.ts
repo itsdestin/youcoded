@@ -17,10 +17,14 @@ import { EventEmitter } from 'events';
 import * as fs from 'fs';
 import * as path from 'path';
 
+/** An output that already speaks in whole strings: `setEncoding` (grep.ts asks a real program's pipe for it) is a no-op. */
+type TextOut = EventEmitter & { setEncoding(encoding: string): void };
+const textOut = (): TextOut => Object.assign(new EventEmitter(), { setEncoding() { /* already text */ } });
+
 /** The part of a child process grep.ts uses. */
 export interface SearchChild extends EventEmitter {
-  stdout: EventEmitter;
-  stderr: EventEmitter;
+  stdout: TextOut;
+  stderr: TextOut;
   kill(signal?: string): boolean;
 }
 
@@ -206,8 +210,8 @@ function matchingLines(content: string, lines: string[], re: RegExp, multiline: 
 /** Run a search described by ripgrep arguments, in this process. `cwd` is what ripgrep's own cwd would be. */
 export function inProcessSearch(args: string[], cwd: string): SearchChild {
   const child = new EventEmitter() as SearchChild;
-  child.stdout = new EventEmitter();
-  child.stderr = new EventEmitter();
+  child.stdout = textOut();
+  child.stderr = textOut();
   let killed = false;
   child.kill = () => { killed = true; return true; };
 

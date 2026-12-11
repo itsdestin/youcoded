@@ -452,7 +452,7 @@ export class FirstRunManager extends EventEmitter {
     }
 
     // All installable prerequisites are now installed — advance to next step.
-    // cloneToolkit() was removed: the app bundles write-guard via install-hooks.js;
+    // cloneToolkit() was removed: the app bundles its own hooks via install-hooks.js;
     // legacy clones are cleaned up by legacy-cleanup.ts on first launch after upgrade.
     if (!this.state.authComplete) {
       this.advanceTo('AUTHENTICATE');

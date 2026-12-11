@@ -33,7 +33,7 @@ export async function generateThemePreview(
     hasPattern: !!manifest.background?.pattern,
   });
   // WHY: buildPreviewHTML reads the theme's wallpaper/pattern assets off disk
-  // (Task 2) — awaiting here keeps this whole generator off fs.*Sync while
+  // — awaiting here keeps this whole generator off fs.*Sync while
   // the caller (skills:generate-theme-preview IPC) already awaits this fn.
   const html = await buildPreviewHTML(manifest, themeDir);
   const outputPath = path.join(themeDir, 'preview.png');

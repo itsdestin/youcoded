@@ -161,7 +161,7 @@ git line. `github-client.ts` no longer tries to run `gh` where no program can ru
   WebAssembly, so the program runs in a **worker of the page**: the command packs the working folder (24 MB / 3,000 files at
   most, no `.git`/`node_modules`), asks the app (`pyRun` → `callAsyncJavaScript` → `window.__ycPython`, `ios/runtime/python/`),
   and writes back the files the program changed or removed. Pyodide's files are copied beside the page by
-  `build-resources.sh` (13 MB, iPhone only); the page loads `pyodide/python-page.js` only when `phoneOs() === 'ios'`.
+  `build-resources.sh` (13 MB, iPhone only); the page loads `ios/runtime/python/python-page.js` (served under `pyodide/`) only when `phoneOs() === 'ios'`.
   Packages are fetched on import (Pyodide's own from jsDelivr at the shipped version, plain-Python ones from PyPI); nothing
   persists between runs, so `pip` only explains that. Stop ends it (`pyStop`). `sqlite3` is Python's module, not a command.
   Proven only where there is an app: the `needsApp` cases of `conformance.json` run in the simulator self-test.

@@ -9,6 +9,8 @@
 // what the server said to what a screen renders, so those states can be tested
 // without mounting anything. This file only decides which screen is showing.
 
+import { usePhonePlaces, PhonePlaceTop } from '../header/phone-place-nav';
+import { useEscClose } from '../../hooks/use-esc-close';
 import { Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import { useGameState, useGameDispatch } from '../../state/game-context';
 import { useAccount } from '../../state/account-context';
@@ -253,6 +255,11 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
     setPlaying(false);
   };
 
+  // Phone places: Games is a full screen there, so Escape and the phone's back-swipe (both go through this stack) work
+  // as on the other places — inside a game they step back to the list (as ‹ does), on the list they close Games (as ✕).
+  const fullScreen = usePhonePlaces();
+  useEscClose(fullScreen, () => { if (openGame) leave(); else dispatch({ type: 'TOGGLE_PANEL' }); });
+
   return (
     // Fills GamePanel's root, which owns the pane surface and (since §4.3) the
     // resize handle. This layer is routing + chrome only.
@@ -270,7 +277,7 @@ export default function ArcadeShell({ connection, chessConnection, incognito, on
           and the chat below it can fill the remaining height instead of
           growing into an unbounded scroll container. */}
       {/* a size container: the chess board reads `cqh` off it to stay inside a short pane (ChessBoard.tsx) */}
-      <div className={`flex-1 min-h-0 flex flex-col ${openGame?.kind === 'versus' ? 'overflow-hidden' : 'scroll-mask overflow-y-auto'}`} style={{ containerType: 'size' }}>
+      <div data-tab-push className={`flex-1 min-h-0 flex flex-col ${openGame?.kind === 'versus' ? 'overflow-hidden' : 'scroll-mask overflow-y-auto'}`} style={{ containerType: 'size' }}>
         {/* Photo-only marks: the open game's own screen, once it has drawn. */}
         {openGame?.kind === 'solo' && !playing && board !== null && <ScreenMark name={`chat/games/${openGame.id === 'twenty-forty-eight' ? '2048' : openGame.id}`} />}
         {openGame?.kind === 'versus' && <ScreenMark name={`chat/games/${openGame.id}${inPlay ? '' : '/lobby'}`} />}
@@ -395,6 +402,9 @@ function chessTreatment(): PieceTreatment {
 
 
 function ArcadeHeader({ title, onBack, onClose }: { title: string; onBack?: () => void; onClose: () => void }) {
+  // Phone places: on a phone Games is a full screen with the ☰ menu's head, like the other places; in a
+  // game ‹ goes back to the games list first.
+  if (usePhonePlaces()) return <PhonePlaceTop title={title} onClose={onClose} onBack={onBack} />;
   return (
     // WHY dialog-header, not border-b (quick-fix batch, LB-16: "not the fulll
     // horizontal lines"): the popups' short tapered divider (ui/Dialog.css).

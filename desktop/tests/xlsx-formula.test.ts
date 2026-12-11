@@ -66,3 +66,13 @@ describe('evalFormula', () => {
     expect(() => evalFormula('=B2/Z9', resolve)).toThrow();
   });
 });
+
+describe('evalFormula huge ranges', () => {
+  it('does not resolve cells outside the used bounds', () => {
+    let calls = 0;
+    const r = (ref: string) => { calls++; return ref === 'A1' ? 5 : null; };
+    expect(evalFormula('=SUM(A1:XFD1048576)', r, { rows: 10, cols: 3 })).toBe(5);
+    expect(calls).toBeLessThanOrEqual(30);
+    expect(evalFormula('=COUNTA(A1:Z1048576)', r, { rows: 10, cols: 3 })).toBe(1);
+  });
+});

@@ -57,6 +57,20 @@ function isContainedIn(child: string, parent: string): boolean {
 }
 
 /**
+ * WHY: isContainedIn only compares path text. A folder in a downloaded repo that is itself a
+ * symlink (e.g. `evil` -> ~/.ssh) passes that check, and copyDirSync then trusts the link's
+ * target as its root and copies everything in it. Resolving both sides to real locations
+ * first closes that hole (and keeps macOS /var vs /private/var comparisons consistent).
+ */
+async function isRealPathContainedIn(child: string, parent: string): Promise<boolean> {
+  try {
+    return isContainedIn(await fs.promises.realpath(child), await fs.promises.realpath(parent));
+  } catch { // benign: a path that cannot be resolved is treated as not contained (refused)
+    return false;
+  }
+}
+
+/**
  * Phase 3a: Map sourceMarketplace to its git repo URL.
  * YouCoded/YouCoded local entries live in the itsdestin/wecoded-marketplace
  * repo, while Anthropic upstream entries live in anthropics/claude-plugins-official.
@@ -480,6 +494,10 @@ async function copyLocalSource(id: string, cacheRepo: string, sourceRef: string,
   if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) {
     return { status: 'failed', error: `Source not found in cache: ${sourceRef}` };
   }
+  // WHY: a sourceRef that is a symlink out of the clone must not be copied (SC-10).
+  if (!(await isRealPathContainedIn(sourceDir, cacheRepo))) {
+    return { status: 'failed', error: 'Invalid source ref (path traversal blocked)' };
+  }
 
   const targetDir = path.join(PLUGINS_DIR, id);
   if (fs.existsSync(targetDir)) fs.rmSync(targetDir, { recursive: true, force: true });
@@ -598,6 +616,8 @@ export async function upgradePluginFromLocal(id: string, sourceRef: string, sour
   // Security: prevent sourceRef from escaping the cache directory (e.g. "../../.ssh")
   if (!isContainedIn(sourceDir, cacheRepo)) return { status: 'failed', error: 'Invalid source ref (path traversal blocked)' };
   if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) return { status: 'failed', error: `Source not found in cache: ${sourceRef}` };
+  // WHY: same symlink-escape guard as copyLocalSource, for the upgrade copy path.
+  if (!(await isRealPathContainedIn(sourceDir, cacheRepo))) return { status: 'failed', error: 'Invalid source ref (path traversal blocked)' };
   fs.mkdirSync(PLUGINS_DIR, { recursive: true });
   const targetDir = path.join(PLUGINS_DIR, id);
   const staging = path.join(PLUGINS_DIR, `.upgrade-${id}-${process.pid}`);
@@ -746,6 +766,8 @@ async function installFromGitSubdir(id: string, repoUrl: string, subdir: string,
     if (!fs.existsSync(sourceDir) || !fs.statSync(sourceDir).isDirectory()) {
       return { status: 'failed', error: `Subdirectory not found after checkout: ${subdir}` };
     }
+    // WHY: `subdir` may itself be a symlink to a folder outside the checkout (SC-10).
+    if (!(await isRealPathContainedIn(sourceDir, tmpDir))) return { status: 'failed', error: 'Invalid plugin subdirectory' };
 
     // See installFromUrl: targetOverride is the staging path used by upgrades.
     const targetDir = targetOverride ?? path.join(PLUGINS_DIR, id);

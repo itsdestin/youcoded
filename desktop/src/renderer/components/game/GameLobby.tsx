@@ -339,8 +339,7 @@ function SignInScreen() {
         {signInPending ? 'Signing in…' : 'Sign in to YouCoded'}
       </Button>
       {/* knowledge-debt #6: surface a failed sign-in instead of silently
-          swallowing it. WHY FieldError (guide: no red/coloured body text
-          for messages). */}
+          swallowing it. FieldError: the design guide's error line. */}
       {signInError && !signInPending && (
         <FieldError as="p" size="2xs" className="text-center max-w-xs">Sign-in failed: {signInError}. Try again.</FieldError>
       )}

@@ -560,8 +560,7 @@ export function computeOverlayTokens(
 }
 
 /** Implicit opacity fallback when a theme declares blur without opacity.
- *  Preserves translucent feel for themes written before the fields were decoupled.
- *  See GLASSMORPHISM-REFACTOR-PLAN.md § "Implicit opacity fallback". */
+ *  Preserves translucent feel for themes written before the fields were decoupled. */
 const IMPLICIT_GLASS_OPACITY = 0.77;
 
 const LAYOUT_ATTRS = ['data-chrome-style', 'data-input-style', 'data-bubble-style', 'data-header-style', 'data-statusbar-style'] as const;
@@ -856,7 +855,7 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
   //     LITERAL in the rule declaration forces the declaration itself to
   //     change on each apply → Chrome reruns the filter pipeline. Gated on
   //     [data-wallpaper] so solid themes never pay the stacking-context +
-  //     GPU cost for zero visual benefit. See GLASSMORPHISM-BLUR-FIX-PLAN.md.
+  //     GPU cost for zero visual benefit.
   //     Gradient backgrounds also qualify — they composite a real layer behind
   //     the chrome, so blurring it produces a visible effect just like an image.
   const glassCSSId = 'theme-glass';
@@ -968,6 +967,15 @@ export function applyThemeToDom(theme: ThemeDefinition, reducedEffects = false):
     .layer-scrim[data-blur-background="true"] {
       backdrop-filter: blur(${scrimBlur}px);
       -webkit-backdrop-filter: blur(${scrimBlur}px);
+    }
+    /* WHY (Destin, 2026-12-07, N-4: the phone menu's search box should have "the glassmorphism effect we use
+       everywhere else"): the cards scrolling behind it are frosted, not readable through it. The popups'
+       blur, at least 12px so a solid theme (panels blur 0) still frosts; phone-density.css keeps it opaque
+       under Reduced effects. Literal px: Chromium does not repaint a blur written through a variable. */
+    .session-menu .phone-menu-frost.phone-menu-frost > .bg-inset {
+      background-color: color-mix(in srgb, var(--panel) 72%, transparent) !important;
+      backdrop-filter: blur(${Math.max(12, panelsBlur)}px) saturate(1.2);
+      -webkit-backdrop-filter: blur(${Math.max(12, panelsBlur)}px) saturate(1.2);
     }`;
 
   // 8. Theme font — inject Google Font <link> and set --font-sans/--font-mono

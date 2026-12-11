@@ -68,7 +68,7 @@ function isCoalesced(event: TranscriptEvent): event is CoalescedEvent {
 }
 
 // Resume Browser fallback title length — native sessions have no CC
-// auto-title hook, so the first user message stands in (spec §2.6).
+// auto-title hook, so the first user message stands in.
 const DERIVED_TITLE_MAX = 60;
 
 export interface PersistedEventReference {
@@ -341,7 +341,18 @@ export class SessionStore {
     // Delete BEFORE the async write so a re-entrant append during the await
     // can't double-flush the same part.
     this.open.delete(sessionId);
-    await this.home.appendSessionLine(open.slug, sessionId, open.event);
+    try {
+      await this.home.appendSessionLine(open.slug, sessionId, open.event);
+    } catch (error) {
+      // WHY: a brief disk/lock error used to throw the streamed text away for
+      // good while the save barrier still said "all saved". Put the part back
+      // (unless a newer part has since opened) so a later flush retries it,
+      // and mark the session failed so nothing claims the history is saved.
+      // A retry that half-wrote a line is harmless: reads dedup by uuid.
+      if (!this.open.has(sessionId)) this.open.set(sessionId, open);
+      this.failed.add(sessionId);
+      throw error;
+    }
   }
 
   /**
@@ -357,6 +368,11 @@ export class SessionStore {
       // and failure flags have no remaining reader. Resume hydrates from disk.
       this.references.delete(sessionId);
       this.failed.delete(sessionId);
+      // WHY: flush() puts a part back after a failed write so a later flush can
+      // retry. A destroyed session has no later flush, so a failed final write
+      // must not leave its part in the map (it would make quit-time flushAll
+      // throw and skip other sessions' parts).
+      this.open.delete(sessionId);
     }
   }
 
@@ -525,7 +541,7 @@ export class SessionStore {
     // session file, hidden from the default list unless asked for. Guard on
     // BOTH fields — a future writer setting only one must not leak a child.
     if (!includeChildren && (header.sessionKind === 'specialist' || header.parentSessionId)) return null;
-    // Title precedence (spec §2.6): explicit header title, else derive from
+    // Title precedence: explicit header title, else derive from
     // the FIRST user-message event — native sessions have no CC auto-title
     // hook, so the opening prompt is the best available label.
     let title = header.title;

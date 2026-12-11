@@ -10,7 +10,7 @@
 // A require inside a function (a lazy load) or an `await import()` is NOT startup work and is
 // ignored. If this fails after you added an import: load it inside the function that needs it
 // (see harness-session.ts `ai()` or live-comments.ts for the two patterns), do not add it here.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as ts from 'typescript';
@@ -33,8 +33,14 @@ function resolveRelative(from: string, spec: string): string | null {
   return null;
 }
 
+// WHY a cache: both entry files reach mostly the same few hundred files, and compiling each
+// one is the whole cost (~15 s per walk when every walk recompiled). Each file is compiled once.
+const requiresCache = new Map<string, string[]>();
+
 /** Top-level require() specifiers of the compiled file (function bodies and classes are skipped). */
 function startupRequires(file: string): string[] {
+  const cached = requiresCache.get(file);
+  if (cached) return cached;
   const js = ts.transpileModule(fs.readFileSync(file, 'utf8'), {
     fileName: file.endsWith('.tsx') ? 'virtual.tsx' : 'virtual.ts', // a virtual name: the real path makes tsc try to write over the source
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true, jsx: ts.JsxEmit.ReactJSX },
@@ -48,6 +54,7 @@ function startupRequires(file: string): string[] {
     ts.forEachChild(n, visit);
   };
   visit(sf);
+  requiresCache.set(file, out);
   return out;
 }
 
@@ -71,10 +78,22 @@ function walk(entry: string): { chainTo: Map<string, string[]>; packages: Map<st
 
 const show = (chain: string[]) => chain.map((f) => path.relative(SRC, f)).join(' -> ');
 
+const ENTRIES = ['main/headless/headless-boot.ts', 'main/main.ts'];
+const walks = new Map<string, ReturnType<typeof walk>>();
+
+// WHY a named budget: compiling the whole startup graph once is this file's one-time cost
+// (measured 2026-12-09: ~15 s alone on the laptop, 34 s+ with a second full suite running).
+// It is paid here, not inside the first test, so no test's own 30 s limit carries it.
+const WALK_BUDGET_MS = 120_000;
+
 describe('startup does not load features nobody has used yet', () => {
-  for (const entry of ['main/headless/headless-boot.ts', 'main/main.ts']) {
+  beforeAll(() => {
+    for (const entry of ENTRIES) walks.set(entry, walk(path.join(SRC, entry)));
+  }, WALK_BUDGET_MS);
+
+  for (const entry of ENTRIES) {
     it(`${entry}: no heavy library or wrapper is loaded at startup`, () => {
-      const { chainTo, packages } = walk(path.join(SRC, entry));
+      const { chainTo, packages } = walks.get(entry)!;
       const problems: string[] = [];
       for (const [pkg, chain] of packages) {
         const bare = pkg.startsWith('@') ? pkg.split('/').slice(0, 2).join('/') : pkg.split('/')[0];
@@ -89,7 +108,7 @@ describe('startup does not load features nobody has used yet', () => {
   }
 
   it('the walker sees a known static import (so a pass above means something)', () => {
-    const { packages } = walk(path.join(SRC, 'main/headless/headless-boot.ts'));
+    const { packages } = walks.get('main/headless/headless-boot.ts')!;
     expect([...packages.keys()]).toContain('fs');
     expect([...packages.keys()].some((p) => p === 'zod')).toBe(true);
   });

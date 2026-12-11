@@ -121,7 +121,6 @@ export const IPC = {
   SKILLS_GET_INTEGRATION_INFO: 'skills:get-integration-info',
   // Decomposition v3 §9.10: onboarding bulk install + output-style apply
   SKILLS_INSTALL_MANY: 'skills:install-many',
-  SKILLS_APPLY_OUTPUT_STYLE: 'skills:apply-output-style',
   TERMINAL_READY: 'session:terminal-ready',
   // Fire-and-forget, renderer -> main: this terminal finished parsing N characters of output. Drives PTY flow control (pty-worker.js).
   TERMINAL_ACK: 'session:terminal-ack',
@@ -207,6 +206,8 @@ export const IPC = {
   SESSION_NAMING_SET: 'session-naming:set',       // ({ mode, model })
   SESSION_NAMING_TITLE: 'session-naming:title',   // (sessionId, fallback) -> { title, manual }
   SESSION_NAMING_RENAME: 'session-naming:rename', // (sessionId, title)
+  SESSION_WORKFLOW_STOP: 'session:workflow-stop', // { sessionId, name? } -> WorkflowStopResult | { ok:false, reason:'busy'|'unreachable' }
+  SESSION_PEER_TITLES: 'session:peer-titles',     // () -> { [Claude Code's session code or uds address]: your title }
   SESSION_GET_META: 'session:get-meta', // (sessionId) → { tags, note, supported }
   // Welcome back (design 2026-09-24 §3): the per-install "open at last
   // shutdown" list. Desktop-only — Android always answers []/{ok:true}.
@@ -431,14 +432,14 @@ export const IPC = {
   // chat and the bar which size it now is (so the button's hint says which way it goes).
   BUDDY_TOGGLE_CHAT_SIZE: 'buddy:toggle-chat-size',
   BUDDY_CHAT_SIZE: 'buddy:chat-size',
-  // ── The Linux/KDE buddy helper (docs/active/design/2026-09-04-linux-buddy-helper/) ──
+  // ── The Linux/KDE buddy helper (docs/archive/design/2026-09-04-linux-buddy-helper/) ──
   // On a native-Wayland desktop an app is not allowed to move its own windows,
   // so the buddy appears but cannot be dragged. A small script that runs inside
   // KDE's window manager can move it. These three channels are the app's side
   // of that script: ask whether it is needed/possible/present, put it in the
   // user's KDE settings, and take it back out again.
   //
-  // Deliberately three surfaces, not five: buddy has NO Android (SessionService.kt)
+  // Deliberately three surfaces, not five: buddy has NO Android
   // or remote-server presence today, and adding one would turn this feature into
   // a platform-parity sweep (design §4). ipc-channels.test.ts's `buddy:*` block
   // records that omission so it does not read as an oversight.
@@ -470,7 +471,7 @@ export const IPC = {
   PERFORMANCE_GET_CONFIG: 'performance:get-config',
   PERFORMANCE_SET_CONFIG: 'performance:set-config',
   APP_RESTART: 'app:restart',
-  // The Browser (2026-10-13; spec docs/active/specs/2026-10-13-assistant-browser-design.md). Desktop window only:
+  // The Browser (2026-10-13; spec docs/archive/specs/2026-10-13-assistant-browser-design.md). Desktop window only:
   // every handle/on entry is desktopOnly and refused on a phone. Pushes: BROWSER_STATE_CHANGED (one conversation's
   // state, to every window), BROWSER_FRAME (a live picture, ONLY to the window watching that conversation),
   // BROWSER_INFO_CHANGED (settings/install changed).
@@ -695,6 +696,12 @@ export const IPC = {
   // folder of its own — invoke(modelId) -> { downloadId }. Progress arrives on
   // the ordinary models:download-progress stream.
   MODELS_ADD_VISION: 'models:add-vision',
+  // Model folders outside the app's own (card #333). `models:folders` is a read (a phone sees it);
+  // the three writes are the computer's alone - a phone cannot reach a drive plugged into it.
+  MODELS_FOLDERS: 'models:folders',
+  MODELS_ADD_FOLDER: 'models:add-folder',
+  MODELS_REMOVE_FOLDER: 'models:remove-folder',
+  MODELS_SET_DOWNLOAD_FOLDER: 'models:set-download-folder',
   ENDPOINTS_DETECT: 'endpoints:detect',
   // ---- Model memory lifecycle (2026-07-14): per-model residency + guards ----
   ENGINE_MODELS: 'engine:models',                 // invoke → EngineModel[] with live state
@@ -1028,7 +1035,7 @@ export interface ChannelTypes extends ConversationQueueChannelTypes, BrowserChan
 
 // ── The window.claude bridge: session, on ──────────────────────────────────────
 //
-// (Moved here from shared/bridge-types.ts, one-core R2.) WHY these two are checked
+// (Moved here from the since-deleted shared/bridge-types.ts, one-core R2.) WHY these two are checked
 // tightly (Plan B source-grep sweep, 2026-09-16): preload.ts (Electron) and
 // remote-shim.ts (remote browser and Android) are two hand-written copies of the
 // same surface, and a member missing from one crashes React on that platform. Both
@@ -1066,6 +1073,11 @@ interface SessionBridge {
   open(req: { sessionId: string; claudeSessionId?: string; projectSlug?: string; fresh?: boolean }): Promise<import('./session-open-types').OpenReply | undefined>;
   /** End a phone's watch of one conversation (one-core R5-3); `open` starts it. A window answers ok and changes nothing. */
   unwatch(sessionId: string): Promise<{ ok: true }>;
+  /** Your titles for the Claude Code sessions open in YouCoded, keyed by the code or `uds:` address Claude Code uses for them
+   *  (main/peer-sessions.ts). Sessions not open in YouCoded are absent and keep their code. */
+  peerTitles(): Promise<Record<string, string>>;
+  /** Stop one running workflow by driving Claude Code's /workflows screen on the computer (deck cc-workflows-messaging A-6). */
+  stopWorkflow(sessionId: string, name?: string): Promise<import('./workflow-stop-driver').WorkflowStopResult>;
   /** Hand an open's pushes (`before` / `after`) to the same listeners a live push reaches. */
   play(pushes: Array<{ type: string; payload: unknown }>): void;
   /** The computer asks this screen to fill a conversation again (its first fill never completed). */
@@ -1587,7 +1599,8 @@ interface ClaudeApi {
     quants: (repo: string) => Promise<any[]>;
     download: (repo: string, quant: any) => Promise<{ downloadId: string }>;
     downloadCancel: (downloadId: string) => Promise<boolean>;
-    delete: (id: string) => Promise<boolean>;
+    /** `shownFiles`: the file names a confirmation listed (a model in an added folder) - the delete refuses if the fresh list differs. */
+    delete: (id: string, shownFiles?: string[]) => Promise<boolean>;
     installed: () => Promise<import('./model-manager-types').InstalledLocalModel[]>;
     // Resume an interrupted download (2026-08-26). Main reads the manifest
     // written beside the .partial — no Hugging Face round trip.
@@ -1614,6 +1627,15 @@ interface ClaudeApi {
     ) => Promise<import('./model-manager-types').StoredModelSettings>;
     /** Fetch the vision projector for a model already on disk and move both into a folder (S-3). */
     addVision: (modelId: string) => Promise<{ downloadId: string }>;
+    /** Card #333: the folders models are read from, own folder first. */
+    /** `probe`: the open screen's cheap re-check (stats the folder roots; scans only if one changed). */
+    folders: (probe?: boolean) => Promise<import('./model-manager-types').ModelFolderInfo[]>;
+    /** Computer only: list an extra folder (nothing is copied or moved). */
+    addFolder: (path: string) => Promise<import('./model-manager-types').ModelFolderInfo[]>;
+    /** Computer only: stop listing a folder (no file is touched). */
+    removeFolder: (path: string) => Promise<import('./model-manager-types').ModelFolderInfo[]>;
+    /** Computer only: where new downloads go; null = the app's own folder. */
+    setDownloadFolder: (path: string | null) => Promise<import('./model-manager-types').ModelFolderInfo[]>;
   };
   // Platform integration for hardware back button (Android). On desktop,
   // both methods are no-op stubs (preload.ts). On Android, notifyStackState

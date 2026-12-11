@@ -1,4 +1,4 @@
-// PTY-less exec (spec §2.3): none of the ConPTY 56-byte machinery applies —
+// PTY-less exec: none of the ConPTY 56-byte machinery applies —
 // that is a CC-TUI constraint, not an exec constraint.
 import { canRunPrograms } from '../../headless/host-bridge';
 import * as fs from 'fs';
@@ -13,7 +13,7 @@ import * as which from 'which';
 import { z } from 'zod';
 import { defineTool } from './registry';
 import { workspaceRootMissHint } from './guards';
-import { spillDirFor, sweepOldSpillFilesOnce } from './spill-paths';
+import { spillDirFor, sweepOldSpillFilesOnce, writeSpillCapped } from './spill-paths';
 import { takeHeadLines, takeTailLines } from './truncate';
 import type { ToolResultPayload } from './types';
 import { spawnDetached, killTree, formatElapsed, MAX_EXPLICIT_RUNNING } from '../shell-registry';
@@ -46,7 +46,7 @@ const ENV_PERSIST_DENYLIST = new Set([
   'SUDO_ASKPASS', 'YOUCODED_ASKPASS_SOCKET', 'YOUCODED_ASKPASS_RUNTIME',
 ]);
 
-/** A command whose first word is `sleep` is never handed off (spec §4.1):
+/** A command whose first word is `sleep` is never handed off:
  *  backgrounding a sleep is pure churn — it runs to its timeout and reports
  *  as before. Leading whitespace and `time`/`env` prefixes are not special-
  *  cased on purpose; only the plain case is exempt. */
@@ -106,7 +106,7 @@ function resolveOnPath(cmd: string): string | null {
   }
 }
 
-/** Windows shell preference (spec §2.3): Git Bash when present (models write
+/** Windows shell preference: Git Bash when present (models write
  *  bash), else PowerShell — and the tool DESCRIPTION states which is live. */
 export function detectShell(): ShellInfo {
   // WHY (iPhone app, card #89): no program can start on an iPhone, so there is no /bin/bash to run. Commands run in the
@@ -433,7 +433,7 @@ function bashDescription(): string {
     'and Edit only accepts files seen via Read. ' +
     // G-1 (2026-08-28): a time limit is no longer a kill. The old "SIGKILL /
     // exit 124" sentence is gone on purpose — a foreground command that is
-    // still running at its timeout is handed off to the background (Task 4);
+    // still running at its timeout is handed off to the background;
     // only a leading `sleep` still simply times out.
     'Long commands: pass `run_in_background: true` to start a command and return at once with a ' +
     'shell id — for servers, long builds, anything over a couple of minutes. You are told when it ' +
@@ -499,7 +499,7 @@ function adminSudoSentence(): string {
 
 // Spill paths live in ./spill-paths so guards.ts can recognize one without
 // importing this file (2026-08-10 review — see the recommendation in
-// docs/active/investigations/2026-08-10-harness-output-truncation-prior-art.md).
+// docs/archive/investigations/2026-08-10-harness-output-truncation-prior-art.md).
 
 export const BashTool = defineTool({
   name: 'Bash',
@@ -528,7 +528,7 @@ export const BashTool = defineTool({
       .describe('Start the command and return at once with a shell id; you are told when it finishes. For servers, long builds, anything over a couple of minutes.'),
   }).strict(), // .strict(): an unknown parameter is an error the model can fix, never silently dropped (ledger D-2)
   caps: { maxChars: 30_000 },
-  // Static fallback for composeNotice's no-bounds branch (Task 19): Bash's own
+  // Static fallback for composeNotice's no-bounds branch: Bash's own
   // visible budget (HEAD_CHARS_TARGET + TAIL_CHARS_TARGET = 4,000 chars, see
   // execute() below) keeps its own `bounds` the sole authority in the common
   // case, but the reset notice + metadata trailer embed ctx.cwd TWICE and sit
@@ -631,7 +631,7 @@ export const BashTool = defineTool({
     const envNotice = envCulprits.length
       ? `\nNote: ${envCulprits.join(', ')} won't persist to your next Bash call (env resets each call) — ${canRunPrograms() ? 'pass persistent_env: true to carry it forward, or use it' : 'use it'} in this same command.`
       : '';
-    // G-1: an explicit background start (spec §4.1). No cwd probe, no env
+    // G-1: an explicit background start. No cwd probe, no env
     // capture (D6) — the registry runs the bare command; stdin is closed
     // there (D4). The call resolves with the launch acknowledgment; the
     // finished notice arrives on its own at the next idle boundary.
@@ -679,7 +679,7 @@ export const BashTool = defineTool({
         // G-1 (a behaviour change): spawnDetached gives the command its own
         // process GROUP, so an interrupt reaches everything it started. The old
         // plain spawn put it in ours, and child.kill() then reached only the
-        // outer bash — a `node` it had launched lived on as an orphan (spec §1).
+        // outer bash — a `node` it had launched lived on as an orphan.
         // windowsHide is set inside spawnDetached.
         child = spawnDetached(launch.cmd, [...launch.args, probe ? withCwdProbe(args.command, captureEnv) : args.command], {
           cwd: startCwd,
@@ -740,7 +740,7 @@ export const BashTool = defineTool({
       let probeTail = '';
       // Full-output spill (2026-08-10 review: 4 of 5 surveyed harnesses with a
       // real cap pair a small visible slice with a mandatory disk spill — see
-      // docs/active/investigations/2026-08-10-harness-output-truncation-prior-art.md).
+      // docs/archive/investigations/2026-08-10-harness-output-truncation-prior-art.md).
       // Started the MOMENT headBuf can no longer capture everything (inside
       // cap() below), not lazily at finish() — by finish() any un-retained
       // middle content is already gone from memory, so waiting would spill an
@@ -784,17 +784,23 @@ export const BashTool = defineTool({
             // memory, so start the spill now rather than at finish(), by which
             // point the un-retained middle is already gone.
             if (!spillStream && !spillError) startSpill();
-            spillStream?.write(stripAnsi(s.slice(room)));
+            // WHY capped: a command that runs to its timeout must not fill the disk.
+            if (spillStream) writeSpillCapped(spillStream, stripAnsi(s.slice(room)));
           }
         } else {
           if (!spillStream && !spillError) startSpill();
-          spillStream?.write(stripAnsi(s));
+          if (spillStream) writeSpillCapped(spillStream, stripAnsi(s));
         }
         tailBuf = (tailBuf + s).slice(-TAIL_RETAIN_CHARS);
         if (probe) probeTail = (probeTail + s).slice(-4096);
       };
-      const onStdout = (d: Buffer) => cap(String(d));
-      const onStderr = (d: Buffer) => cap(String(d));
+      const onStdout = (d: string) => cap(d);
+      const onStderr = (d: string) => cap(d);
+      // WHY setEncoding (2026-12-07): String(chunk) decoded each pipe chunk on its
+      // own, so a multi-byte character split across two chunks (CJK, emoji, box
+      // drawing) became two "\uFFFD" marks. A stream decoder holds the partial bytes.
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
       child.stdout.on('data', onStdout);
       child.stderr.on('data', onStderr);
       let done = false;
@@ -1083,7 +1089,7 @@ export const BashTool = defineTool({
         }
       };
       const timer = setTimeout(() => {
-        // G-1 (spec §5.5): the time limit is when to HAND OFF, not when to
+        // G-1: the time limit is when to HAND OFF, not when to
         // kill. The same process is adopted by the session's registry — never
         // restarted — and this call resolves with the output so far. Two
         // cases keep the old kill: no registry in this context (tests,

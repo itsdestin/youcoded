@@ -1,13 +1,12 @@
 // Shared types for the in-app update installer.
 // Consumed by: desktop/src/main/update-installer.ts, desktop/src/main/ipc-handlers.ts,
 // desktop/src/main/preload.ts, desktop/src/renderer/remote-shim.ts,
-// desktop/src/renderer/components/UpdatePanel.tsx,
-// app/src/main/kotlin/.../runtime/UpdateInstallerStub.kt (mirror).
+// desktop/src/renderer/components/UpdatePanel.tsx.
 //
-// The Kotlin stub has NO per-code enum — it only ever returns "not-supported"
-// (UpdateInstallerStub.kt), because updates are desktop-only. So adding a code
-// here needs NO Kotlin change. The parity test (tests/update-install-ipc.test.ts)
-// pins the IPC CHANNEL surface, not the error codes.
+// There is no Kotlin copy of the installer (Android runs the shared backend and
+// updates are desktop-only), so adding a code here needs no Android change. The
+// parity test (tests/update-install-ipc.test.ts) pins the IPC CHANNEL surface,
+// not the error codes.
 
 export type UpdateInstallErrorCode =
   | 'spawn-failed'          // spawn() threw or child exited non-zero within 2s

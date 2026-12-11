@@ -1,6 +1,6 @@
 // Generic backup -> atomic-replace -> verify -> automatic-rollback pipeline
 // for a whole-file OOXML mutation. T13 of the doc-comments build
-// (docs/active/specs/2026-09-26-doc-comments-build-design.md §4.3, mirroring
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §4.3, mirroring
 // §3.3 steps 1 and 6).
 //
 // WHY this is its own module rather than xlsx-comments.ts re-implementing
@@ -89,7 +89,7 @@ async function isFileOpenElsewhere(absolutePath: string): Promise<boolean> {
 // `.claude`-rooted state convention (`youcoded-cache`, `youcoded-config`,
 // `youcoded-favorites.json`, ...) — rather than a sibling
 // `<file>.bak-<timestamp>` next to the source. The design spec
-// (docs/active/specs/2026-09-26-doc-comments-build-design.md §3.3 step 1)
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §3.3 step 1)
 // left the location an open choice ("next to the source... or under
 // `.youcoded/backups/`, decided at task time"); a dotdir INSIDE the user's
 // project is still inside whatever that project's own git repo or cloud-sync

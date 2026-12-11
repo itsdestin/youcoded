@@ -1,5 +1,5 @@
 // The docComments:* IPC dispatch point — T3 of the doc-comments build
-// (docs/active/specs/2026-09-26-doc-comments-build-design.md §1.1, §3.2,
+// (docs/archive/specs/2026-09-26-doc-comments-build-design.md §1.1, §3.2,
 // §4.1). Word (.docx) and Excel (.xlsx) files do NOT get a `PersistedComment`
 // sidecar row — their comments live inside the file itself and are read in
 // their own format (T10's docx-comments.ts, T12's xlsx-comments.ts). Every

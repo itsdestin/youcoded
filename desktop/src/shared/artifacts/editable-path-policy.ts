@@ -9,16 +9,16 @@
 // tracked absolutePath field converts an in-root write into an arbitrary
 // out-of-root write).
 //
-// Placement: lives in shared/ because BOTH sides consume it — main (and the
-// Kotlin port EditablePathPolicy.kt) ENFORCE it on the resolved absolute path;
+// Placement: lives in shared/ because BOTH sides consume it — main ENFORCES
+// it on the resolved absolute path (Android runs the same main code);
 // the renderer only MIRRORS it to hide the Edit affordance and to show the
 // confirm dialog before offering an action main would refuse.
 //
 // Contract: callers pass a CANONICAL path (canonicalize(p, null)) of the
 // RESOLVED target — after fs.realpath — so symlinks and Windows case tricks
 // cannot dodge a segment match. Pure module (no fs/path imports) so it stays
-// unit-testable; the shared fixture editable-path-policy-cases.json pins the
-// TS and Kotlin implementations to identical verdicts.
+// unit-testable; the shared fixture editable-path-policy-cases.json pins its
+// verdicts (TS-only now that the Kotlin port is gone).
 
 export type EditTier = 'free' | 'needs-confirm' | 'denied';
 
@@ -52,7 +52,10 @@ const DENIED_SEGMENTS = new Set(['.git', '.youcoded']);
 const CONFIRM_SEGMENTS = new Set(['.claude']);
 
 function splitCanonical(canonicalPath: string): { parts: string[]; base: string } {
-  const parts = canonicalPath.split('/');
+  // WHY lowercase here: on Windows/macOS `.GIT/hooks` or `.SSH/id_rsa` is the
+  // very same folder as `.git` / `.ssh`, and realpath keeps the caller's
+  // capitals, so exact matching let those spellings slip past the guards.
+  const parts = canonicalPath.toLowerCase().split('/');
   return { parts, base: parts[parts.length - 1] ?? '' };
 }
 
@@ -66,7 +69,7 @@ export function editTier(canonicalPath: string): EditTier {
   if (parts.some((seg) => DENIED_SEGMENTS.has(seg))) return 'denied';
   if (parts.some((seg) => SENSITIVE_SEGMENTS.has(seg))) return 'denied';
   if (SENSITIVE_BASENAMES.has(base)) return 'denied';
-  if (SENSITIVE_SUBPATHS.some((sub) => canonicalPath.includes(sub))) return 'denied';
+  if (SENSITIVE_SUBPATHS.some((sub) => canonicalPath.toLowerCase().includes(sub))) return 'denied';
   if (parts.some((seg) => CONFIRM_SEGMENTS.has(seg))) return 'needs-confirm';
   if (isDotenvBasename(base)) return 'needs-confirm';
   return 'free';
@@ -82,7 +85,7 @@ export function protectedReadPath(canonicalPath: string): boolean {
   const { parts, base } = splitCanonical(canonicalPath);
   if (parts.some((seg) => SENSITIVE_SEGMENTS.has(seg))) return true;
   if (SENSITIVE_BASENAMES.has(base)) return true;
-  return SENSITIVE_SUBPATHS.some((sub) => canonicalPath.includes(sub));
+  return SENSITIVE_SUBPATHS.some((sub) => canonicalPath.toLowerCase().includes(sub));
 }
 
 /**
@@ -96,9 +99,8 @@ export function protectedReadPath(canonicalPath: string): boolean {
  * by clicking it. A planted `../` record is different — nobody chose it — so it
  * gets this stricter check. The names overlap the harness file tools' list
  * (main/harness/tools/credential-paths.ts), which additionally covers browser
- * profiles; that list is home-anchored, this one matches anywhere. Mirrored in
- * Kotlin (EditablePathPolicy.privateForRecordTrust), pinned by the shared
- * fixture's `recordPrivate` field. Lowercased before matching.
+ * profiles; that list is home-anchored, this one matches anywhere. Pinned by
+ * the shared fixture's `recordPrivate` field. Lowercased before matching.
  */
 const RECORD_PRIVATE_BASENAMES = new Set([
   '.git-credentials', '.git-credentials-store', '.npmrc', '.pypirc', '.pgpass', '.claude.json',

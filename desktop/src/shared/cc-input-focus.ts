@@ -110,6 +110,22 @@ export function readInputFocus(screen: string | null | undefined): InputFocus {
   return { kind: 'message-box' };
 }
 
+/**
+ * The text in Claude Code's ordinary message box, or null when the box is not on screen (or is in bash mode: what is typed
+ * there would run as a shell command). WHY here: one reader of the box's shape, with every edge and prompt form above
+ * (phone-width rules, "↑ N more" edges, the Windows `>` prompt), for the code that types into it (workflow-stop-driver.ts).
+ */
+export function messageBoxText(screen: string): string | null {
+  const rows = rowsOf(screen);
+  const bottom = boxAt(rows);
+  if (bottom < 0) return null;
+  let top = bottom - 1;
+  while (top >= 0 && !isEdge(rows[top])) top--;
+  const inside = rows.slice(top + 1, bottom);
+  if (!inside.length || !/^(❯|>)(\s|$)/.test(inside[0])) return null;
+  return inside.map((l, k) => (k === 0 ? l.replace(/^(❯|>)\s?/, '') : l)).join('\n').trim();
+}
+
 /** The two verdicts that hold the keyboard — what the computer publishes to every screen while one is true (session-live-types `input-block`). */
 export type InputBlock = Exclude<InputFocus, { kind: 'message-box' } | { kind: 'unknown' }>;
 

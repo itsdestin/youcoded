@@ -86,7 +86,8 @@ async function insideSkillsRoot(realFile: string, cwd: string | undefined): Prom
   return false;
 }
 
-/** The one place the YOUCODED_NATIVE=0 kill switch is read in main (one-core R3-5, audit M6).
+/** The guard for the context-preference channels. NOT the only reader of the YOUCODED_NATIVE=0 kill switch:
+ *  preload.ts (three places), remote-server.ts and create-runtime.ts (ChatGPT) also read their switches (corrected 2026-12 hygiene; the old comment said "the one place").
  *  WHY it still guards only the context-preference channels: that is all the switch has ever refused in
  *  main (the renderer hides the rest via `native.supported`), and refusing more here would change what an
  *  existing session can do under the switch. */

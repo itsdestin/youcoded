@@ -5,7 +5,7 @@ import * as path from 'path';
 import * as crypto from 'crypto';
 import { execFileSync } from 'child_process';
 import {
-  EngineAcquisition, parseDeviceList, isGpuDeviceName, firstGpuDevice,
+  EngineAcquisition, EngineInstallDeferred, parseDeviceList, isGpuDeviceName, firstGpuDevice,
 } from '../src/main/engine/engine-acquisition';
 import { ENGINE_VERSION } from '../src/main/engine/engine-pin';
 import type { EngineAsset } from '../src/main/engine/engine-pin';
@@ -168,6 +168,33 @@ describe('EngineAcquisition', () => {
     expect(events.map((e) => e.kind)).toContain('verify');
     expect(events[events.length - 1]).toEqual({ kind: 'done', version: ENGINE_VERSION, backend: 'cpu' });
     expect(fs.readdirSync(engineRoot).filter((f) => f.endsWith('.download'))).toEqual([]);
+  });
+
+  it('a beforeReveal that declines leaves no install behind and keeps the downloaded archive', async () => {
+    const acq = new EngineAcquisition(engineRoot, fetchServing(archivePath));
+    const events: EngineInstallProgress[] = [];
+    let askedWithUnpackedBinary = false;
+    await expect(acq.install(asset, (p) => events.push(p), {
+      beforeReveal: () => {
+        // Asked at the LAST moment: unpacked and checked, but not yet visible.
+        askedWithUnpackedBinary = fs.existsSync(path.join(`${acq.installDir(ENGINE_VERSION, 'cpu')}.unpacking`, asset.binaryRelPath))
+          && acq.installed() === null;
+        return false;
+      },
+    })).rejects.toBeInstanceOf(EngineInstallDeferred);
+    expect(askedWithUnpackedBinary).toBe(true);
+    expect(acq.installed()).toBeNull();
+    expect(fs.existsSync(acq.installDir(ENGINE_VERSION, 'cpu'))).toBe(false);
+    // The next attempt only unpacks: the verified archive is still there.
+    expect(fs.readdirSync(engineRoot).filter((f) => f.endsWith('.download'))).toHaveLength(1);
+    // Postponing is not a failure, so no error event.
+    expect(events.some((e) => e.kind === 'error')).toBe(false);
+  });
+
+  it('a beforeReveal that agrees installs as usual', async () => {
+    const acq = new EngineAcquisition(engineRoot, fetchServing(archivePath));
+    const installed = await acq.install(asset, () => {}, { beforeReveal: () => true });
+    expect(acq.installed()?.dir).toBe(installed.dir);
   });
 
   it('installed() finds the usable install and returns null when the binary vanished', async () => {

@@ -159,8 +159,7 @@ export default function ContextPopup({
                   thinking about the number the pill shows. Presentation only —
                   the color band is driven by the percentage in BOTH modes. */}
               <section>
-                {/* WHY SectionLabel, not the old spaced-caps eyebrow (labels
-                    batch, guide: no spaced capitals — decisions H-3/L-1…L-4). */}
+                {/* SectionLabel: the design guide's section heading. */}
                 <SectionLabel className="mb-2">
                   Status bar shows
                 </SectionLabel>

@@ -714,10 +714,11 @@ html[data-phone-os="ios"] :is(.assistant-bubble, .user-bubble, [data-artifact-vi
   opacity: 0;
 }
 
-/* Android terminal mode: hide React wallpaper + pattern so the native
-   TerminalView (rendered below the transparent WebView in ChatScreen.kt)
-   shows through. On desktop, xterm draws on top of these layers, so they
-   stay visible in both modes. */
+/* Android terminal mode: hide React wallpaper + pattern while the phone is in
+   terminal view. (This was written so a native TerminalView below the
+   transparent WebView would show through; that Kotlin screen no longer exists.)
+   On desktop, xterm draws on top of these layers, so they stay visible in both
+   modes. */
 html[data-platform="android"][data-view-mode="terminal"] #theme-bg,
 html[data-platform="android"][data-view-mode="terminal"] #theme-pattern,
 /* Buddy windows (mascot + chat) should not render the theme background
@@ -823,6 +824,10 @@ body[data-input-style="floating"]:not([data-chrome-style="floating"]) {
    and bottom chrome refs; the fallback values keep behavior sane if
    the observers haven't run yet. */
 .chat-scroll {
+  /* pan-y: a sideways finger on the message list is the page's (a swipe right opens the phone menu,
+     usePhoneMenuOpenSwipe), not the browser's; vertical scrolling and pinch stay native. A code block or table that
+     scrolls sideways is its own scroller and keeps its own sideways pan. */
+  touch-action: pan-y pinch-zoom;
   padding-top: var(--top-chrome-height, 3rem);
   /* --vvp-offset is the soft-keyboard height; added so the last message
      clears BOTH the floating input bar AND the on-screen keyboard.
@@ -1956,6 +1961,119 @@ pre.yc-code code {
   }
 }
 
+/* ── Phone places (2026-12-10: places as pages of the ☰ menu on a phone) ─────────────────────────────────────────
+   The ☰ menu's foot pinned to a place's foot (PhonePlaceFoot floating, from ScreenBand) would cover the screen's last
+   rows, so the screen leaves room for it; the foot measures itself into --place-foot-h. */
+.screen-view:has(.phone-place-foot--floating) { padding-bottom: var(--place-foot-h, 0px); }
+/* WHY a top gutter (Destin, 2026-12-10: "the top margin between the header and the top of the page/games/etc container is
+   broken"): on a computer the band's own edge is the divider, so the body has no top padding; under the menu's head on a
+   phone the framed pane then sat flush against the head and covered its tapered line. The same gutter as the pane's sides.
+   !important: PageHost sets an inline 1px top padding on a phone (its clip fix), which this replaces. */
+.screen-view:has(.phone-place-foot--floating) .screen-body { padding-top: var(--frame-edge, 10px) !important; }
+/* Clear of the phone's gesture bar (here, not as a Tailwind arbitrary value: the design lint counts those). */
+.phone-place-foot { padding-bottom: env(safe-area-inset-bottom); }
+
+/* ── Phone pages: one motion for the menu and the places it opens ───────────────────────────────────────────────
+   WHY (Destin, 2026-12-09: Settings "feels glitchy and the animation doesn't feel uniquely tuned for the mobile
+   experience. it feels like it just links into the desktop settings slide"; "that page coming in needs to feel more
+   polished"). Before this, the menu entered with the desktop dropdown's 120 ms fade, whose `fill-mode: both` kept
+   holding `transform: none` after it ended, so the inline slide the places set never played: the menu sat still for
+   220 ms, then vanished, while Settings slid in from the LEFT under it like the desktop drawer.
+   Now the menu lives to the left of everything: it slides in from the left edge (☰, Back) and out to the left (a chat,
+   a place, ✕). A place pushed from it (Settings, Projects, a page) slides in from the right at the same speed and
+   curve, so the two edges travel together like one strip of pages; Back reverses it. The curve is the quick-start,
+   long-settle one phone systems use for page pushes. `backwards` on the way in leaves no transform behind once it
+   ends (the panel's glass needs none), `forwards` on the way out holds it off-screen until it unmounts. */
+/* The speed and curve are the motion tokens --phone-page-ms / --phone-page-ease (:root, beside --dur-switch). */
+@keyframes phone-menu-in { from { transform: translateX(-100%); } to { transform: none; } }
+/* --menu-drag-x: where a swipe let go (usePhoneMenuSwipe), so the slide out continues from the finger. */
+@keyframes phone-menu-out { from { transform: translateX(var(--menu-drag-x, 0px)); } to { transform: translateX(-100%); } }
+/* Settings pushed from the menu: it comes in from the right and leaves to the right (Back), never the desktop
+   drawer's left-hand slide. Its transition, not a keyframe, because the panel stays mounted while closed. The class is
+   set only in the phone layout (usePhoneLayout: an unfolded phone is wider than 640px and keeps it). */
+.phone-page-shell {
+  transition-duration: var(--phone-page-ms) !important;
+  transition-timing-function: var(--phone-page-ease) !important;
+}
+/* A tab switch (the phone's tab bar, components/header/phone-tabs.ts) swaps screens in place, with no slide (Destin,
+   2026-12-10: the bottom buttons made "the whole screen like flicker/reset breifly before the new page slides in").
+   The attribute is set only for the moment of the switch, so ☰ from the chat and ✕ back to it still slide. */
+html[data-phone-tab] .session-menu,
+html[data-phone-tab] .screen-view { animation: none !important; }
+html[data-phone-tab] .phone-page-shell { transition: none !important; }
+/* The tab bar's rise (PhoneTabBar): the tabs slide up and the row of Games and pinned pages under them comes into view,
+   while the page above is pushed up under its header by the same distance (both moved by script, frame by frame). The
+   bar clips everything below its own bottom edge (so the hidden row never shows) but nothing above its top (so the
+   raised tabs do). WHY no fill of its own (Destin, 2026-12-10: "it should not be opaque ... it should keep the same
+   color/glass effect"): the tiles keep their usual glass, and since the page moves out of the way there is nothing
+   under the raised bar to show through it. */
+.phone-tab-bar { clip-path: inset(-100vh 0 0 0); }
+@media (prefers-reduced-motion: reduce) {
+  .session-menu, .screen-view { animation-duration: 1ms !important; }
+  .phone-page-shell { transition-duration: 1ms !important; }
+}
+
+/* The phone bar's ☰ + name button (HeaderBar). It rests in an inset box like the files and terminal buttons, so per
+   the hover/press ladder (motion.css) it hovers to `edge` and presses one step past it. The press also shrinks it a
+   touch, quickly, so a finger feels the tap land; it springs back on release. Reduced motion keeps the colour only. */
+.phone-name-button {
+  transition: background-color var(--dur-hover) var(--ease-reveal), transform 120ms var(--ease-out);
+}
+@media (hover: hover) {
+  .phone-name-button:hover { background-color: var(--edge); }
+}
+.phone-name-button:active { background-color: var(--press-on-inset); transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) {
+  .phone-name-button:active { transform: none; }
+}
+
+/* Round 4 (Destin: "lights can probably fade away in expanded view"): the
+   list itself shows every session's status while it is open. */
+.session-name-stack:has([data-menu-open]) .session-lights { opacity: 0; }
+
+/* WHY (overview deck V-5, Destin 2026-11-14: "names should be truncated with ... if too long to
+   fit"): everywhere else a long pill name fades out, because the label's width animates and an
+   ellipsis would jump mid-animation. The narrow bar shows ONE name that never animates, so here
+   it ends in "…" instead of a fade. */
+.session-name-stack .session-pill__label { -webkit-mask-image: none; mask-image: none; }
+.session-name-stack .session-pill__name { width: auto; padding-right: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* Phone pill row, round 3 (Destin: "every single element in that bottom row
+   appears to have a unique style/size/height/roundness"). Every chip in the
+   compact row gets ONE shape: same height, corner, padding, text size. A chip
+   keeps only its colour where the colour means something (model brand,
+   permission mode, a helper that needs you). The class is set on the phone
+   layout's pill row (StatusBar `compact`). */
+.status-row-uniform .border,
+.status-pencil-uniform {
+  /* Round 4 (Destin: "the spacing is very weird … compared to the
+     journal/inbox/etc chips"): the shortcut chips' own measures — rounded-md,
+     px-2.5 (QuickChips.tsx) — so the two rows line up. WHY 2rem, not 1.5rem
+     (rebase onto master, 2026-11-11): master made the chips finger-sized (h-8)
+     on every touch screen AND every narrow window (device.ts fingerSized()), and
+     this row only exists in a narrow window, so the chips there are always h-8. */
+  /* WHY 1.25rem now (record deck R-3, 2026-11-14): Destin, "making the chips vertically
+     shorter/smaller. by a lot". 32px -> 20px; the row no longer matches the shortcut chips'
+     height, and a 20px pill is under finger size (master's fingerSized() asks h-8). */
+  /* Round 6 (Destin: "just a smidge taller so everything is still touch friendly"): 24px, the
+     same as the quick chips in this row's practice layout. */
+  height: 1.5rem;
+  min-width: 1.5rem;
+  border-radius: var(--radius-md, 12px);
+  padding: 0 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  font-size: 11px;
+  line-height: 1;
+  box-sizing: border-box;
+}
+
+/* The status row's pencil is a square, not a labelled pill (round 6, Destin: "the edit icon is
+   broken"): the shared side padding left a 20px-wide box ~4px of room for its picture. */
+.status-pencil-uniform { width: 1.5rem; padding: 0; }
+
 /* Session strip dropdown — row stagger entrance.
    Uses transform: none in `to` (not translateY(0)) so fill-mode: both
    doesn't leave a persistent compositing layer on each row.
@@ -2165,6 +2283,9 @@ pre.yc-code code {
   --dur-hover: 180ms;
   --dur-reveal: 260ms;
   --dur-switch: 380ms;
+  /* A phone page push (the menu and the places it opens): globals.css → "Phone pages". */
+  --phone-page-ms: 300ms;
+  --phone-page-ease: cubic-bezier(0.32, 0.72, 0, 1);
   /* Bottom chrome height INCLUDING the soft keyboard. The chrome-glass cutout
      polygon is anchored to the bottom of the layout viewport, which does not
      shrink when the keyboard opens (interactive-widget=resizes-visual) — so a

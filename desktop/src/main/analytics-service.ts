@@ -14,7 +14,7 @@
 //   - one OPT-OUT notice when the switch is turned off, then nothing again.
 //
 // Privacy: the raw machine_id never leaves the device. See the design
-// spec at docs/superpowers/specs/2026-05-01-device-id-analytics-design.md
+// spec at docs/archive/specs/2026-05-01-device-id-analytics-design.md
 // for the threat model.
 import { hostOs } from './headless/host-bridge';
 import { app } from "electron";
@@ -27,7 +27,7 @@ import { ANALYTICS_SALT } from "./analytics-salt";
 import { OFFICIAL_BUILD } from "./official-build";
 import { log } from "./logger";
 
-// WHY: Moved to its own domain so Cloudflare's cache and rate limiter apply; the old workers.dev address still answers for older app versions.
+// WHY own domain, not workers.dev: see renderer/state/marketplace-api-client.ts.
 const API_BASE = "https://api.youcoded.ai";
 const ANALYTICS_FILE = path.join(os.homedir(), ".claude", "youcoded-analytics.json");
 // WHY a separate marker file, not a setting: scripts (the dev workspace's setup,
@@ -255,16 +255,26 @@ async function flushMilestones(): Promise<void> {
       const hash = cachedHash;
       if (!hash) return;
       const team = await isTeamDevice();
-      for (const milestone of owed) {
-        const ok = await postEvent("/app/milestone", {
-          deviceIdHash: hash,
-          appVersion: app.getVersion(),
-          platform: platformKind,
-          os: platformKind === "android" ? "" : mapOs(process.platform),
-          milestone,
-          ...(team ? { team: true } : {}),
-        });
-        if (ok) known[milestone] = true;
+      // WHY a loop: a step noted while this send is running (noteMilestone gets
+      // back this same promise) is not in `owed`; without picking it up here it
+      // would wait for the next daily check. `tried` keeps a failing send from
+      // looping forever; it is retried on the next daily run as before.
+      const tried = new Set<string>();
+      let batch = owed;
+      while (batch.length > 0) {
+        for (const milestone of batch) {
+          tried.add(milestone);
+          const ok = await postEvent("/app/milestone", {
+            deviceIdHash: hash,
+            appVersion: app.getVersion(),
+            platform: platformKind,
+            os: platformKind === "android" ? "" : mapOs(process.platform),
+            milestone,
+            ...(team ? { team: true } : {}),
+          });
+          if (ok) known[milestone] = true;
+        }
+        batch = Object.keys(known).filter((k) => known![k] === false && !tried.has(k));
       }
       // WHY re-read after the network: the owner may have switched analytics off,
       // or the daily check-in may have saved its date, while these were sending.

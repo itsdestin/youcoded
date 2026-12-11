@@ -1,4 +1,4 @@
-// Engine acquisition (spec §3.1): download the pinned llama.cpp release asset,
+// Engine acquisition: download the pinned llama.cpp release asset,
 // SHA-256-verify against engine-pin.ts, unpack into userData/engine/
 // <version>-<backend>/. The invariant: NEVER leave a half-unpacked dir marked
 // usable — unpack goes into a `.unpacking` sibling, the `.complete` marker is
@@ -113,6 +113,13 @@ export interface DeviceProbeTimeouts { timeoutMs: number; deadlineMs: number }
 const DEFAULT_PROBE_TIMEOUTS: DeviceProbeTimeouts = {
   timeoutMs: LIST_DEVICES_TIMEOUT_MS, deadlineMs: LIST_DEVICES_DEADLINE_MS,
 };
+
+/** Thrown by install() when its caller's `beforeReveal` check declines the swap.
+ *  Not a failure: the unpacked copy is thrown away, the downloaded archives are
+ *  kept, so the next attempt only unpacks. */
+export class EngineInstallDeferred extends Error {
+  constructor() { super('Engine update postponed: the engine is in use.'); this.name = 'EngineInstallDeferred'; }
+}
 
 export class EngineAcquisition {
   /** Installs whose device list we have already tried to backfill this process
@@ -305,7 +312,10 @@ export class EngineAcquisition {
     return { totalBytes, parts };
   }
 
-  async install(asset: EngineAsset, onProgress: (p: EngineInstallProgress) => void): Promise<InstalledEngine> {
+  async install(
+    asset: EngineAsset, onProgress: (p: EngineInstallProgress) => void,
+    opts: { beforeReveal?: () => boolean } = {},
+  ): Promise<InstalledEngine> {
     const finalDir = this.installDir(ENGINE_VERSION, asset.backend);
     // Idempotent: an already-usable install of this exact version+backend is
     // returned as-is (the panel's Install button can be pressed twice).
@@ -438,6 +448,11 @@ export class EngineAcquisition {
       // (Killed between the probe and the rename is the same as killed during
       // the unpack: `.unpacking` is scrubbed in the finally below and finalDir
       // was never touched.)
+      // The last moment the swap can still be declined, with nothing yet visible.
+      // WHY a SYNCHRONOUS check right before the rename: the background update asks
+      // "is the engine in use?" here and, if not, closes its gate in the same tick,
+      // so no chat can start the old binary between the answer and the swap.
+      if (opts.beforeReveal && !opts.beforeReveal()) throw new EngineInstallDeferred();
       const marker: CompleteMarker = {
         version: ENGINE_VERSION, backend: asset.backend, binaryRelPath: asset.binaryRelPath,
         devices: probed.devices,
@@ -456,7 +471,7 @@ export class EngineAcquisition {
         devices: marker.devices, devicesError: marker.devicesError,
       };
     } catch (e: any) {
-      onProgress({ kind: 'error', message: e?.message ?? String(e) });
+      if (!(e instanceof EngineInstallDeferred)) onProgress({ kind: 'error', message: e?.message ?? String(e) });
       throw e;
     } finally {
       fs.rmSync(`${finalDir}.unpacking`, { recursive: true, force: true });

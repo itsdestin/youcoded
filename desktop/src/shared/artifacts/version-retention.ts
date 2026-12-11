@@ -8,7 +8,7 @@
 // over-large sidecar is what made the two August 2026 out-of-memory crashes
 // reachable (6.4 MB / 21,311 versions measured in one project on 2026-08-27).
 // The read-side costs were mitigated by PR #318 and PR #335; the GROWTH was not.
-// Investigation: docs/active/investigations/2026-09-01-sidecar-versions-unbounded.md
+// Investigation: docs/archive/investigations/2026-09-01-sidecar-versions-unbounded.md
 //
 // THE POLICY (approved by the project owner, 2026-09-03)
 // -----------------------------------------------------
@@ -25,8 +25,7 @@
 // This module is PURE (no fs, no path, no clock unless you pass one) so the
 // policy is unit-testable on its own and can never touch a live sidecar by
 // accident — same shape as migrate-relative-externals.ts next door.
-// Kotlin mirror: app/.../artifacts/VersionRetention.kt (Android writes the same
-// file and must apply the same policy — see the WHY there).
+// Android runs this same code, so there is no second implementation to keep identical.
 
 import type { ProjectSidecar, VersionEvent } from './types';
 

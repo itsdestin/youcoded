@@ -77,7 +77,7 @@ export type FetchLike = (
 
 /** Minimal subset of a spawned child process — real `ChildProcess` satisfies it. */
 export interface SpawnedProcess {
-  stdin: { write(chunk: string): unknown; end(): void } | null;
+  stdin: { write(chunk: string): unknown; end(): void; on?(event: 'error', cb: (err: Error) => void): unknown } | null;
   on(event: 'close', cb: (code: number | null) => void): void;
   on(event: 'error', cb: (err: Error) => void): void;
   on(event: string, cb: (arg: any) => void): void;
@@ -357,6 +357,11 @@ export function completeLogin(
       else reject(new Error(`gh auth login exited with code ${code ?? 'unknown'}`));
     });
 
+    // WHY: if gh exits before reading the token, the write fails later with an
+    // asynchronous EPIPE 'error' event on stdin; the try/catch below cannot see
+    // it and, unhandled, it would crash the app. Reject with the same message
+    // the synchronous failure already uses (never include the token).
+    child.stdin?.on?.('error', () => reject(new Error('Failed to send credential to gh')));
     try {
       child.stdin?.write(token + '\n');
       child.stdin?.end(); // CLOSE stdin or gh hangs forever waiting for EOF.

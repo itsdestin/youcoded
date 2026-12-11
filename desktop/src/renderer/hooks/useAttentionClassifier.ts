@@ -33,7 +33,7 @@ interface HookArgs {
  * `session:live` event, so this hook is inert there (it neither sets nor clears).
  *
  * Replaces the legacy 30s thinkingTimedOut watchdog. See docs/chat-reducer.md
- * "Attention classifier" and src/renderer/state/attention-classifier.ts for
+ * "Attention classifier" and src/shared/attention-classifier.ts for
  * the signal-to-state mapping.
  */
 export function useAttentionClassifier(sessionId: string, args: HookArgs): void {

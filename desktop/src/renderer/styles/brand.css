@@ -1,6 +1,6 @@
 /* The YouCoded brand: the logo's font and its fixed colours.
    Source: the brand identity decisions (workspace
-   docs/active/design/2026-10-01-brand-identity-v2/DECISIONS.md). These colours are
+   docs/archive/design/2026-10-01-brand-identity-v2/DECISIONS.md). These colours are
    the brand's own, NOT theme tokens — the logo looks the same whatever theme is on. */
 
 /* WHY bundled rather than a Google Fonts link: setup runs before the app knows it is

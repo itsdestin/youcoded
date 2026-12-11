@@ -1,4 +1,4 @@
-// The Browser's screen-side state (spec docs/active/specs/2026-10-13-assistant-browser-design.md):
+// The Browser's screen-side state (spec docs/archive/specs/2026-10-13-assistant-browser-design.md):
 // each conversation's BrowserSessionState as pushed by main, and which
 // conversations have their Browser panel open.
 //

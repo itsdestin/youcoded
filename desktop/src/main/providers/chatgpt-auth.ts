@@ -12,7 +12,7 @@
  * keychain — every one of those injected so the tests drive it with no
  * network, no browser and no real 1455.
  *
- * Design: docs/active/specs/2026-09-05-chatgpt-signin-backend-design.md
+ * Design: docs/archive/specs/2026-09-05-chatgpt-signin-backend-design.md
  * (workspace repo) §2 data on disk, §3 the state machine, §4.1/4.3–4.6 the
  * request path. Tests: tests/chatgpt-auth.test.ts (every clause of §8's row).
  *
@@ -154,7 +154,7 @@ export interface ChatGptAccountFile {
   usage?: ChatGptUsage & { at: string };
   models?: { rows: CatalogModel[]; at: string };
   // Cache stage 4: durable identity for OpenAI continuation state, minted
-  // fresh whenever a sign-in round writes a NEW account row (Task 1). Unlike
+  // fresh whenever a sign-in round writes a NEW account row. Unlike
   // `generation` below (in-memory, restarts at 0 every process) this survives
   // closing and reopening the app, which is what makes a persisted
   // continuation manifest possible to match up against the live account.
@@ -916,7 +916,7 @@ export class ChatGptAuth {
             // Keep the plan the last poll reported if the claim has none.
             plan: claims.plan || cur?.plan || '',
             // WHY: this IS the "a sign-in round writes a NEW account row" branch
-            // (Task 1) — first sign-in AND every re-sign-in on the same account
+            // — first sign-in AND every re-sign-in on the same account
             // land here, so each one mints a fresh durable epoch. Token refresh,
             // usage polls and model-cache writes go through `{ ...cur, ... }`
             // elsewhere in this file and so carry the existing epoch forward

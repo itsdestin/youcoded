@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 # Claude Code status line script
 # Line 1: Session name (bold, if named)
-# Line 2: Sync status (from .sync-status file)
-# Line 3: Model + context remaining
-# Line 4: Rate limit info (from Claude Code's own rate_limits stdin payload)
-# Line 5: Toolkit version + announcement (if active)
+# Line 2: Model + context remaining
+# Line 3: Rate limit info (from Claude Code's own rate_limits stdin payload)
+# Line 4: Announcement (if active)
+# WHY (2026-12 cleanup): the old "sync status" line and the "Toolkit version"
+# text are gone. Nothing writes ~/.claude/.sync-status or .sync-warnings any
+# more (the sync system keeps its state in .sync-warnings.json), so that line
+# only ever printed "No Sync Status".
 
 # Source shared infrastructure (trap handlers, error capture, rotation)
 HOOK_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [[ -f "$HOOK_DIR/lib/hook-preamble.sh" ]] && source "$HOOK_DIR/lib/hook-preamble.sh"
-
-STATUS_FILE="$HOME/.claude/.sync-status"
 
 # Read session JSON from stdin and extract fields
 SESSION=$(cat)
@@ -28,9 +29,7 @@ let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>{
     const rem=j.context_window?.remaining_percentage!=null?Math.round(j.context_window.remaining_percentage):100;
     const home=process.env.HOME||process.env.USERPROFILE||'';
     // --- Rate limits: Line 4 + ~/.claude/.usage-cache.json ---
-    // Legal: Anthropic forbids third-party apps from collecting or using the
-    // Claude.ai OAuth token (code.claude.com/docs/en/legal-and-compliance), so
-    // the old usage-fetch.js call to api.anthropic.com/api/oauth/usage is gone.
+    // No token-reading usage fetch here (legal reason: tests/statusline-rate-limits.test.ts).
     // Claude Code itself hands this script the same figures as rate_limits
     // (CC >= 2.1.80, docs: code.claude.com/docs/en/statusline#rate-limit-usage):
     //   rate_limits.<five_hour|seven_day>.used_percentage  0-100
@@ -197,57 +196,14 @@ fi
 # Persist git branch for desktop app status bar (chat view widget)
 [[ -n "$SESSION_ID" ]] && printf '%s' "$GIT_INFO" > "$HOME/.claude/.gitbranch-${SESSION_ID}" 2>/dev/null
 
-# --- Sync status (computed first) ---
-SYNC=""
-if [ -f "$STATUS_FILE" ]; then
-    SYNC=$(cat "$STATUS_FILE" 2>/dev/null)
-fi
-
-if [[ "$SYNC" == OK:* ]] || [[ "$SYNC" == "Changes Synced"* ]]; then
-    SYNC_DISPLAY="${GREEN}${SYNC}${RESET}"
-elif [[ "$SYNC" == WARN:* ]]; then
-    SYNC_DISPLAY="${YELLOW}${SYNC}${RESET}"
-elif [[ "$SYNC" == ERR:* ]]; then
-    SYNC_DISPLAY="${RED}${SYNC}${RESET}"
-else
-    SYNC_DISPLAY="${DIM}No Sync Status${RESET}"
-fi
-
-# --- Sync warnings (from session-start health check) ---
-WARNINGS_FILE="$HOME/.claude/.sync-warnings"
-WARN_PARTS=""
-if [[ -f "$WARNINGS_FILE" ]]; then
-    _SEP_D="${RESET} | ${RED}"
-    _SEP_W="${RESET} | ${YELLOW}"
-    while IFS= read -r _LINE; do
-        case "$_LINE" in
-            OFFLINE) WARN_PARTS="${WARN_PARTS:+$WARN_PARTS${_SEP_D}}${RED}DANGER: No Internet Connection${RESET}" ;;
-            PERSONAL:NOT_CONFIGURED) WARN_PARTS="${WARN_PARTS:+$WARN_PARTS${_SEP_D}}${RED}DANGER: No Sync Act. for Personal Data${RESET}" ;;
-            PERSONAL:STALE) WARN_PARTS="${WARN_PARTS:+$WARN_PARTS${_SEP_W}}${YELLOW}WARN: No Recent Personal Sync (>24h)${RESET}" ;;
-            SKILLS:*) WARN_PARTS="${WARN_PARTS:+$WARN_PARTS${_SEP_D}}${RED}DANGER: Unsynced Skills${RESET}" ;;
-            PROJECTS:*) WARN_PARTS="${WARN_PARTS:+$WARN_PARTS${_SEP_D}}${RED}DANGER: Projects Excluded From Sync${RESET}" ;;
-            GIT:PULL_FAILED) WARN_PARTS="${WARN_PARTS:+$WARN_PARTS${_SEP_W}}${YELLOW}WARN: Git Pull Failed${RESET}" ;;
-            GIT:NOT_INITIALIZED) WARN_PARTS="${WARN_PARTS:+$WARN_PARTS${_SEP_W}}${YELLOW}WARN: Git Not Initialized${RESET}" ;;
-            PERSONAL:PULL_FAILED:*) WARN_PARTS="${WARN_PARTS:+$WARN_PARTS${_SEP_W}}${YELLOW}WARN: Personal Pull Failed (${_LINE##*:})${RESET}" ;;
-            MIGRATION:FAILED) WARN_PARTS="${WARN_PARTS:+$WARN_PARTS${_SEP_D}}${RED}DANGER: Migration Failed${RESET}" ;;
-        esac
-    done < "$WARNINGS_FILE"
-fi
-
-# Append warnings + /sync hint to sync display
-if [[ -n "$WARN_PARTS" ]]; then
-    SYNC_DISPLAY="${SYNC_DISPLAY}  |  ${WARN_PARTS}  ${DIM}/sync for info${RESET}"
-fi
-
-# --- Lines 1-2: Session name / sync status ---
+# --- Line 1: Session name (only when named) ---
 if [[ -n "$SESSION_NAME" ]]; then
-    printf '%b\n' "${BOLD}${WHITE}${SESSION_NAME}${RESET}"
-    printf '%b\n' "$SYNC_DISPLAY"
-else
-    printf '%b\n' "$SYNC_DISPLAY"
+    # WHY: only the colour codes need %b; the name goes through %s so backslashes in it
+    # (e.g. C:\new path, \c) print literally instead of being treated as escapes.
+    printf '%b%s%b\n' "${BOLD}${WHITE}" "$SESSION_NAME" "$RESET"
 fi
 
-# --- Line 3: Model + Context Remaining ---
+# --- Line 2: Model + Context Remaining ---
 if [ "$REMAINING" -lt 20 ] 2>/dev/null; then
     CTX_COLOR="$RED"
 elif [ "$REMAINING" -lt 50 ] 2>/dev/null; then
@@ -262,12 +218,9 @@ CYAN='\033[36m'
 MODEL_LINE="${MODEL_LINE}  ${DIM}|${RESET}  ${CTX_COLOR}Context Remaining: ${REMAINING}%${RESET}"
 printf '%b\n' "$MODEL_LINE"
 
-# --- Line 4: Rate limit info (from Claude Code's rate_limits payload) ---
-# Legal: this line used to shell out to usage-fetch.js, which read the user's
-# Claude.ai OAuth token and called Anthropic's usage API — something Anthropic's
-# Claude Code terms forbid third-party apps from doing. It is now rendered by the
-# parser above straight from the stdin JSON; nothing here reads a token or
-# touches the network. Empty until Claude Code sends rate_limits (after the
+# --- Line 3: Rate limit info (from Claude Code's rate_limits payload) ---
+# Rendered by the parser above straight from the stdin JSON; nothing here reads
+# a token or touches the network (legal reason: tests/statusline-rate-limits.test.ts). Empty until Claude Code sends rate_limits (after the
 # first reply of a session, Pro/Max only) and no earlier figures are cached.
 # USAGE_LINE carries raw ANSI bytes from node — %s, not %b, so they are not
 # reinterpreted (same reason as the announcement fragment below).
@@ -275,7 +228,7 @@ if [[ -n "$USAGE_LINE" ]]; then
     printf '%s\n' "$USAGE_LINE"
 fi
 
-# --- Line 5: Announcement ---
+# --- Line 4: Announcement ---
 # WHY announcement-only (2026-10-02): this line used to lead with the toolkit's
 # version from toolkit-state/update-status.json. Only the archived youcoded-core
 # toolkit ever wrote that file, so on old installs it froze on "Update Available

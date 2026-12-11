@@ -60,7 +60,7 @@ export interface Capabilities {
   sessionRecord: boolean;
   /** The Browser (the assistant's own web browser, 2026-10-13): its panel, ask cards and Settings section. Only the
    *  computer's own window — the browser runs there, and its live picture and controls are not sent to phones in this
-   *  release (spec docs/active/specs/2026-10-13-assistant-browser-design.md §3). */
+   *  release (spec docs/archive/specs/2026-10-13-assistant-browser-design.md §3). */
   assistantBrowser: boolean;
   /** This device can start other programs: Claude Code sessions, the terminal, git, shell commands, local models.
    *  False ONLY on the iPhone app's own backend (2026-11-25, card #89): iOS forbids an app from starting any program,

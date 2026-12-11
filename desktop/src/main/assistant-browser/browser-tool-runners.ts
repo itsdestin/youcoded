@@ -437,7 +437,7 @@ async function navigate(env: RunnerEnv, ctx: RunCtx, a: BrowserToolArgs<'Browser
   const prefs = await env.settings.read();
   checkpoint(ctx);
   if (prefs.useMyChrome && cls === 'public' && !env.policy.navGranted(sid, host)) {
-    // My Chrome carries the person's real sign-ins: every new site asks (spec §1).
+    // My Chrome carries the person's real sign-ins: every new site asks.
     const refKey = `${sid}|nav|${host}`;
     if (env.policy.isRefused(refKey)) return err(`The user already declined opening ${host} in their Chrome a moment ago. Don't retry.`);
     const answer = await env.service.ask(sid, {

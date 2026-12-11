@@ -100,7 +100,7 @@ export function scanSkills(): SkillEntry[] {
         const skillEntries = fs.readdirSync(skillsDir, { withFileTypes: true });
         for (const e of skillEntries) {
           if (e.isDirectory() || e.isSymbolicLink()) {
-            // For youcoded-core-prefixed packages, keep the bare skill id so
+            // For packages whose name starts with 'youcoded', keep the bare skill id so
             // existing favorites/curated defaults referencing bare names
             // (e.g. "journaling-assistant") continue to resolve.
             const skillId = pluginEntry.name.startsWith('youcoded')

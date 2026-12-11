@@ -629,10 +629,9 @@ function ResumeBrowser({ open, onClose, onResume, defaultModel, defaultSkipPermi
   //  · narrow — a 390px screen cannot hold a list AND a transcript. 640px is
   //    the app's one breakpoint (.claude/rules/narrow-viewport.md); do not
   //    invent a second.
-  //  · Android — `chatsearch:read` answers not-implemented-on-mobile there
-  //    (SessionService.kt), so the panel could only ever show an error. Phones
-  //    are already excluded by the width test; this is for a tablet wide enough
-  //    to pass it. The list is fully usable without the panel, which is what
+  //  · the phone app — onePaneLayout() (device.ts) forces one column there
+  //    even on a foldable or tablet wide enough to pass the width test. The
+  //    list is fully usable without the panel, which is what
   //    makes hiding it legitimate rather than a narrow "fix" that removes the
   //    only route to something.
   const previewOn = !onePaneLayout(narrowViewport);   // device.ts

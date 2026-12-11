@@ -376,3 +376,14 @@ describe('ClaudeControlBridge', () => {
     expect(await bridge.execute('app-session', send())).toMatchObject({ status: 'unknown' })
   })
 })
+
+describe('ClaudeControlBridge transient deploy failure', () => {
+  it('retries deployment on the next prepare after one failure', async () => {
+    let calls = 0
+    const b = new ClaudeControlBridge(() => { if (calls++ === 0) throw new Error('EPERM'); return root })
+    try {
+      expect(await b.prepare('s1')).toBeNull()
+      expect(await b.prepare('s2')).not.toBeNull()
+    } finally { await b.close() }
+  })
+})

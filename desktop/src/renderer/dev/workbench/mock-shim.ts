@@ -12,7 +12,7 @@ import { classifyPushError, TIMEOUT_SENTINEL } from '../../../main/sync-error-cl
 import { YOUCODED_COMMANDS, expandWithAliases } from '../../../main/youcoded-commands';
 import { CC_BUILTIN_COMMANDS } from '../../../main/cc-builtin-commands';
 import type {
-  InstalledLocalModel, DownloadProgress, ModelSettingsWrite, StoredModelSettings,
+  InstalledLocalModel, ModelFolderInfo, DownloadProgress, ModelSettingsWrite, StoredModelSettings,
 } from '../../../shared/model-manager-types';
 import type { DelegatedModelsView } from '../../../shared/types';
 import { RUNS } from './specialist-runs';
@@ -135,7 +135,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'models.detectEndpoints',
   'engine.status', 'engine.models', 'engine.install', 'engine.restart', 'engine.setContext',
   'engine.onInstallProgress', 'engine.onStatusChanged', 'engine.onModelsChanged',
-  // Local-engine upgrades (2026-09-05, docs/active/design/2026-09-04-local-engine-upgrades).
+  // Local-engine upgrades (2026-09-05, docs/archive/design/2026-09-04-local-engine-upgrades).
   // Real channels given fixture data so the redesigned panel has something to show:
   'models.quants', 'models.search', 'models.download', 'models.setBackend',
   // Also real now, and kept fake here so the workbench can walk the flows without a
@@ -164,7 +164,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'native.killShell', 'on.shellEvent',
   // admin-password (2026-09-26) — real backend on all five surfaces
   // (permission-broker.ts's password kind, admin-password-service.ts,
-  // ipc-handlers/preload/remote-shim/remote-server/SessionService.kt);
+  // ipc-handlers/preload/remote-shim/remote-server);
   // hand-written so the gallery's password card can be reviewed with no
   // real sudo, socket or askpass helper.
   'native.submitAdminPassword',
@@ -1226,6 +1226,8 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // makes for Claude Code sessions ('\r', '\x1b') never start a script.
     canSend: () => true,
     sendInput: (sessionId: string, text: string) => startReply(sessionId, text, true),
+    // Your titles for Claude Code's session codes (main/peer-sessions.ts), for the sample messages between sessions.
+    peerTitles: async () => ({ 'youcoded-dev-eb': 'Mesh build', 'youcoded-dev-6d': 'Store pages', 'youcoded-dev-41': 'Release notes' }),
     // Workbench has no Claude process: exercise the existing scripted fallback, never pretend a real mod is ready.
     control: async () => ({ status: 'unavailable' as const }),
     queue: { action: async () => ({ status: 'unavailable' as const }) },
@@ -1647,6 +1649,10 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       lastLoadError: "error: option '--tempp' not recognized in preset 'Qwen3.5-9B-Q8_0'",
     },
   };
+  // Card #333: the folders the fake machine reads models from (the app's own, then any added).
+  const workbenchFolders: ModelFolderInfo[] = [
+    { path: '~/.youcoded/models', name: 'This computer', builtIn: true, connected: true, modelCount: 2, isDownloadTarget: true },
+  ];
   const LOCAL_MODELS: InstalledLocalModel[] = [
     {
       id: 'Qwen3.5-9B-Q8_0',
@@ -1799,7 +1805,24 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
       if (m) setTimeout(() => { m.vision = 'ready'; }, 800);
       return { downloadId: 'wb-vision-1' };
     },
-    delete: async () => true,
+    delete: async (_id?: string, _shownFiles?: string[]) => true,
+    // Card #333: model folders. Held in memory so the workbench can add, remove and choose the download one.
+    folders: async (_probe?: boolean) => workbenchFolders.map((f) => ({ ...f })),
+    addFolder: async (path: string) => {
+      if (!workbenchFolders.some((f) => f.path === path)) {
+        workbenchFolders.push({ path, name: path.split('/').filter(Boolean).pop() ?? path, builtIn: false, connected: true, modelCount: 0, isDownloadTarget: false });
+      }
+      return workbenchFolders.map((f) => ({ ...f }));
+    },
+    removeFolder: async (path: string) => {
+      const i = workbenchFolders.findIndex((f) => f.path === path && !f.builtIn);
+      if (i >= 0) { const [gone] = workbenchFolders.splice(i, 1); if (gone.isDownloadTarget) workbenchFolders[0].isDownloadTarget = true; }
+      return workbenchFolders.map((f) => ({ ...f }));
+    },
+    setDownloadFolder: async (path: string | null) => {
+      for (const f of workbenchFolders) f.isDownloadTarget = path === null ? f.builtIn : f.path === path;
+      return workbenchFolders.map((f) => ({ ...f }));
+    },
     onDownloadProgress: (cb: (p: DownloadProgress) => void) => {
       progressListeners.add(cb);
       return () => { progressListeners.delete(cb); };
@@ -1855,7 +1878,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // Local-engine upgrades (2026-09-05): the `stress` scenario shows the engine RUNNING on an
   // AMD laptop with a ROCm switch on offer — the states the design deck photographs. Every
   // other scenario keeps the quiet stopped card the landing-page loop (row8) films.
-  let speed = { speculative: true, compressCache: true };
+  let speed = { speculative: true, compressCache: false };   // the shipped defaults (engine-config.ts)
   let prereqChecks = 0;
   let currentBackend: 'vulkan' | 'rocm' | 'cuda' | 'cpu' | 'metal' = 'vulkan';
   // An engine-wide change that is saved but has not reached the engine yet, and
@@ -3982,7 +4005,7 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
   // The buddy floater. Every one of these mirrors preload.ts, including the
   // three Linux/KDE helper calls — those had no real backend while the popup was
   // being designed and came off MOCK_ONLY on 2026-09-04 when it landed
-  // (docs/active/design/2026-09-04-linux-buddy-helper/). The fakes below stay so
+  // (docs/archive/design/2026-09-04-linux-buddy-helper/). The fakes below stay so
   // the workbench can still show every state without a KDE desktop.
   //
   // ?buddyHelper= picks which desktop the workbench is pretending to be. All

@@ -1,34 +1,27 @@
-// Narrow-viewport overflow menu ("|||").
+// The phone layout's places (built 2026-12-06, youcoded-dev docs/active/design/2026-11-04-narrow-screens/).
 //
-// Why this exists: below 640px the header can't fit the settings cog, the
-// projects button, and the gamepad alongside the session strip and the
-// artifact/view toggles. Previously the gamepad was simply `hidden sm:block`,
-// which made Connect 4 UNREACHABLE on a phone — TOGGLE_PANEL had exactly one
-// caller in the whole renderer, so an incoming challenge could never be
-// answered. Rather than hide things, the three collapse into one menu.
+// Why this exists: on a phone the header can't fit the settings cog, Projects, Pages, the gamepad and
+// pinned pages beside the chat's name. They used to collapse into a small ||| dropdown; in the phone
+// layout they are the phone's tab bar and its pull-up drawer instead (ScreenMenuFooter), and Session
+// files and Browser sit on the bar itself. Never hide one of these without another way in: Games was
+// once `hidden sm:block` with no other caller, so a challenge could not be answered on a phone
+// (narrow-viewport rule). OverflowMenu.test.tsx pins every place.
 //
-// Deliberately NOT collapsed in here: the artifact drawer button and the
-// chat/terminal toggle. Those are per-session view switches used constantly,
-// so they stay one tap away in the header (Destin's call).
-//
-// Presentation is an anchored dropdown portaled to <body> at z-[9000], the
-// same pattern (and the same load-bearing z-index) as SessionStrip's session
-// dropdown — the header has a backdrop-filter stacking context and
-// overflow-hidden ancestors, so an in-tree absolute dropdown gets clipped.
+// WHY the file keeps its old name: useOverflowRows is still the one list of places and their badges.
 
 import { browserSupported, toggleBrowserPane, useBrowserButton } from '../state/browser-store';
 import { guardDirtyEditor } from './artifact-views/dirty-editor-guard';
-import { PagesIcon } from './pages/page-icons';
-import { createPortal } from 'react-dom';
+import { PageGlyph, PagesIcon } from './pages/page-icons';
+import { usePages } from './pages/use-pages';
+import { MAX_PINNED_PAGES } from '../../shared/pages-types';
+import { PhoneTabBar, type PlaceTile } from './header/phone-screen-menu';
+import { goPhone, type PhoneDest } from './header/phone-tabs';
 import { useArtifactSelector, useArtifactDispatch } from '../state/ArtifactContext';
-import { GamepadIcon, GlobeIcon } from './Icons';
-import { useAnchoredMenu } from '../hooks/useAnchoredMenu';
-import { useArtifactCount } from '../hooks/useArtifactCount';
-import { Tooltip } from './ui';
-import { FOCUS_RING } from './ui/Button';
-import { useScreenOpen, ScreenMark } from '../shoot-mode';
+import { ChatIcon, GamepadIcon, GlobeIcon } from './Icons';
 
-const MENU_WIDTH = 208; // w-52
+/** The four tabs of the phone's bar. */
+export type PhoneTab = 'sessions' | 'projects' | 'pages' | 'settings';
+import { useArtifactCount } from '../hooks/useArtifactCount';
 
 interface Props {
   activeSessionId: string | null;
@@ -42,11 +35,68 @@ interface Props {
   challengePending?: boolean;
 }
 
-export default function OverflowMenu({
+
+/** The phone's tab bar (phone-tabs.ts; 2026-12-10, Destin: "the main 4 options would be sessions projects pages settings,
+ *  then make the whole thing a drawer of sorts that i can swipe upwards to access games and my pinned pages"). The same
+ *  tiles as before (D-2: "match our usual card styling"), four across, on every phone screen: the ☰ menu (Sessions),
+ *  Projects, Pages, Settings and Games. Session files and Browser are NOT here: they sit on the chat's bar (U-8).
+ *  Badges move with their tiles (narrow-viewport rule): Settings' warning on its tab, the challenge on Games, and a
+ *  challenge also on the drawer's handle while the drawer is shut. `current` lights the tab this screen is. */
+export function ScreenMenuFooter(props: Props & { current?: PhoneTab | null }) {
+  const { rows } = useOverflowRows(props, (fn) => fn);
+  const { pages } = usePages();
+  const pick = (k: string) => rows.find((r) => r.key === k)!;
+  const tile = (k: string, dest: PhoneDest): PlaceTile => {
+    const r = pick(k);
+    // "Games — challenge!" keeps its word on the dot; the tile shows one word.
+    return { key: r.key, label: r.label.split(' — ')[0], icon: r.icon, dot: r.dot, onOpen: () => goPhone(dest), current: props.current === k };
+  };
+  const tabs: PlaceTile[] = [
+    { key: 'sessions', label: 'Sessions', icon: <ChatIcon />, onOpen: () => goPhone('sessions'), current: props.current === 'sessions' },
+    tile('projects', 'projects'),
+    tile('pages', 'pages'),
+    tile('settings', 'settings'),
+  ];
+  const games = tile('games', 'games');
+  const more: PlaceTile[] = [
+    { ...games, current: props.gamePanelOpen },
+    // Pinned pages open focused, as their wide-header buttons do (PinnedPageButtons).
+    ...pages.filter((p) => p.pinned).slice(0, MAX_PINNED_PAGES).map((p) => ({
+      key: `page:${p.id}`, label: p.name, icon: <PageGlyph icon={p.icon} customIcon={p.customIcon} />,
+      onOpen: () => goPhone({ page: p.id }),
+    })),
+  ];
+  return <PhoneTabBar tabs={tabs} more={more} moreDot={props.challengePending ? games.dot : null} />;
+}
+
+/** The ☰ inside the phone bar's name button (D-1, Destin: "remove the separate
+ *  status dot from the 3-line menu, the backup/other error status dot should go on the specific
+ *  settings … button"). No badge here: Settings' dot sits on its tile in the menu, the games
+ *  challenge on the Games tile, the Browser's on its own top-right button. */
+export interface MenuGlyph { w: number; h: number; stroke: number; tone: 'muted' | 'name' }
+export function ScreenMenuGlyph({ glyph }: { glyph: MenuGlyph }) {
+  // WHY its own drawing of the ☰ (Destin, 2026-12-09, on the phone bar: "i want the text to better look like
+  // its part of/similar to the 3-line menu ... slightly reduce gap between 3-line and text, then make text and
+  // 3-liine look more aligned/balanced"): the bars are drawn at an exact height and stroke in screen pixels, so
+  // they can match the name's letters.
+  // WHY a drawing, not its own button (Destin, 2026-12-09: the ☰ and name "still doesn't feel polished or like a proper
+  // button"): the ☰, the name and the dots are ONE button (HeaderBar), so one press lights the whole thing; a second
+  // button inside it pressed on its own and was a button inside a button.
+  const { w, h, stroke } = glyph;
+  const y = [stroke / 2, h / 2, h - stroke / 2];
+  return (
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} fill="none" stroke="currentColor" strokeWidth={stroke} strokeLinecap="round" aria-hidden
+      className={glyph.tone === 'name' ? 'text-fg-2' : 'text-fg-muted'}>
+      {y.map((yy) => <path key={yy} d={`M${stroke / 2} ${yy}H${w - stroke / 2}`} />)}
+    </svg>
+  );
+}
+
+function useOverflowRows({
   activeSessionId, projectRoot,
   onToggleSettings, settingsBadge, settingsDangerBadge,
   onToggleGamePanel, gamePanelOpen, gameConnected, challengePending,
-}: Props) {
+}: Props, choose: (fn: () => void) => () => void) {
   const dispatch = useArtifactDispatch();
   // Session files joined this menu on narrow (Destin, 2026-07-20; renamed from
   // "Session artifacts" 2026-07-23) — the header's right cluster is now the
@@ -54,10 +104,6 @@ export default function OverflowMenu({
   // Narrow selector: only the active session's drawer flag redraws this menu.
   const drawerOpen = useArtifactSelector((s) => (activeSessionId ? (s.drawerOpenBySession[activeSessionId] ?? false) : false));
   const artifactCount = useArtifactCount(activeSessionId, projectRoot);
-  // Positioning + outside/Escape dismissal live in the shared hook, which the
-  // project-view hero menu also uses.
-  const { open, toggle, anchorRef, menuRef, pos, choose } = useAnchoredMenu<HTMLButtonElement>(MENU_WIDTH);
-  useScreenOpen('chat/overflow', () => { if (!open) toggle(); }); // photo-only build (a phone-width screen)
 
   // Any badge on a collapsed item has to surface on the ||| button itself,
   // otherwise collapsing the header silently swallows the notification that
@@ -149,59 +195,5 @@ export default function OverflowMenu({
     },
   ];
 
-  return (
-    <>
-      <Tooltip text="Menu">
-      <button
-        ref={anchorRef}
-        type="button"
-        onClick={toggle}
-        // coarse-hit gives this a 44x44 touch target without changing its
-        // visual box (globals.css). p-2 matches the Android cog sizing.
-        className={`coarse-hit relative p-2 rounded-sm hover:bg-inset hover:text-fg transition-colors shrink-0 ${FOCUS_RING} ${open ? 'text-fg bg-inset' : 'text-fg-muted'}`}
-        aria-label="Open menu"
-        aria-haspopup="menu"
-        aria-expanded={open}
-      >
-        {/* Three horizontal bars — the ||| affordance. */}
-        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeWidth={2} d="M4 6h16M4 12h16M4 18h16" />
-        </svg>
-        {badgeColor && !open && (
-          <span className={`absolute top-0.5 right-0.5 w-2 h-2 rounded-full ${badgeColor}`} />
-        )}
-      </button>
-      </Tooltip>
-
-      {open && pos && createPortal(
-        <div
-          ref={menuRef}
-          role="menu"
-          // overlay-no-drag: the header is WebkitAppRegion:drag, and a portaled
-          // child of <body> still inherits nothing — but the class is what the
-          // rest of the app's overlays use, so keep it consistent.
-          className="glass-overlay overlay-no-drag fixed w-52 bg-panel border border-edge rounded-lg shadow-lg z-[9000] overflow-hidden py-1"
-          style={{ top: pos.top, left: pos.left }}
-        >
-          <ScreenMark name="chat/overflow" />
-          {rows.map(r => (
-            <button
-              key={r.key}
-              type="button"
-              role="menuitem"
-              onClick={r.onClick}
-              className={`coarse-roomy w-full flex items-center gap-3 px-3 py-2.5 text-sm text-left transition-colors ${
-                r.active ? 'text-accent' : 'text-fg-2 hover:text-fg'
-              } hover:bg-inset`}
-            >
-              <span className="shrink-0">{r.icon}</span>
-              <span className="flex-1 min-w-0 truncate">{r.label}</span>
-              {r.dot && <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${r.dot}`} />}
-            </button>
-          ))}
-        </div>,
-        document.body,
-      )}
-    </>
-  );
+  return { rows, badgeColor };
 }

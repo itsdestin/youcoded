@@ -51,7 +51,7 @@ export default function ModelSwitchPrompt({ open, currentLabel, targetLabel, sta
             </p>
           )}
         </OneJobText>
-        {/* WHY FieldError (guide: no red/coloured body text for messages) */}
+        {/* FieldError: the design guide's error line */}
         {state.kind === 'error' && (
           <FieldError as="p" size="2xs">{state.message}</FieldError>
         )}
