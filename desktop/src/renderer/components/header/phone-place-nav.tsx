@@ -9,6 +9,8 @@ import { usePhoneLayout } from '../../hooks/use-phone-layout';
 import { DialogBackButton } from '../ui/Dialog';
 import { CloseButton } from '../ui/CloseButton';
 import { ScreenMenuFooter, type PhoneTab } from '../OverflowMenu';
+import { goPhone } from './phone-tabs';
+import { releaseSpeed, trailPush } from './phone-session-menu';
 
 const noop = () => {};
 import { useGameState } from '../../state/game-context';
@@ -64,4 +66,100 @@ export function PhonePlaceFoot({ current, settingsBadge, settingsDangerBadge, fl
         onToggleGamePanel={noop} gamePanelOpen={game.panelOpen} gameConnected={game.connected} challengePending={game.challengeFrom !== null} />
     </div>
   );
+}
+
+/** How long (ms) a full slide off the screen takes; a partial one takes its share (the menu's own closing slide). */
+const PLACE_OUT_MS = 300;
+
+/**
+ * Swipe a phone screen away to the left, back to the chat (Destin, 2026-12-10: "the swipe out back to chat also needs
+ * to work from settings/projects/pages etc."). The same gesture as the ☰ menu's (usePhoneMenuSwipe): the screen
+ * follows a finger dragged left; a release past a third of the way, or a flick, finishes the slide and shows the chat;
+ * anything less springs back.
+ * WHY one listener on the document, not handlers on each screen: the screens are drawn by four components holding
+ * their state in three places; phone-tabs' navigator already knows how to close them all ('chat').
+ * Not claimed: a touch on something that scrolls sideways (.scroll-mask-x), on a text box or slider, inside a page's
+ * own frame, or inside a running game (games use swipes themselves). A mostly up-and-down move stays the list's scroll.
+ * `data-phone-swipe` on the page lets globals.css keep sideways touches from the iPhone's web engine on these screens.
+ */
+export function usePhonePlaceSwipe(enabled: boolean): void {
+  useEffect(() => {
+    if (!enabled) return;
+    const root = document.documentElement;
+    root.setAttribute('data-phone-swipe', '');
+    let g: { id: number; x0: number; y0: number; on: boolean; dx: number; el: HTMLElement; raf: number; trail: Array<{ x: number; t: number }> } | null = null;
+    const down = (e: PointerEvent) => {
+      g = null;
+      if (e.pointerType === 'mouse' || !e.isPrimary) return;
+      const t = e.target as Element | null;
+      const el = t?.closest?.('.screen-view, .phone-page-shell') as HTMLElement | null;
+      if (!el || el.classList.contains('invisible')) return;
+      // Settings stays mounted while closed, parked off-screen to the right: only an open one can be swiped.
+      if (el.classList.contains('phone-page-shell') && !el.classList.contains('translate-x-0')) return;
+      if (t!.closest('.scroll-mask-x, input, textarea, select, [contenteditable="true"], [role="slider"], iframe, canvas')) return;
+      if (t!.closest('.game-panel') && !t!.closest('.dialog-header')) return;
+      g = { id: e.pointerId, x0: e.clientX, y0: e.clientY, on: false, dx: 0, el, raf: 0, trail: [] };
+    };
+    const move = (e: PointerEvent) => {
+      const s = g;
+      if (!s || e.pointerId !== s.id) return;
+      const dx = e.clientX - s.x0, dy = e.clientY - s.y0;
+      if (!s.on) {
+        if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+        if (dx > -10 || Math.abs(dy) >= Math.abs(dx)) { g = null; return; }
+        s.on = true; s.x0 = e.clientX;
+        s.el.style.transition = 'none';
+        s.el.style.willChange = 'transform';
+      }
+      s.dx = Math.min(0, e.clientX - s.x0);
+      trailPush(s.trail, s.dx, e.timeStamp);
+      // One write per frame (performance rule 6).
+      if (!s.raf) s.raf = requestAnimationFrame(() => { s.raf = 0; s.el.style.transform = `translateX(${s.dx}px)`; });
+    };
+    const up = (e: PointerEvent) => {
+      const s = g;
+      if (!s || e.pointerId !== s.id) return;
+      g = null;
+      if (!s.on) return;
+      // The click that ends the swipe must not press whatever is under the finger.
+      const eat = (c: MouseEvent) => { c.preventDefault(); c.stopPropagation(); };
+      document.addEventListener('click', eat, { capture: true, once: true });
+      window.setTimeout(() => document.removeEventListener('click', eat, { capture: true }), 0);
+      if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; }
+      const el = s.el;
+      const w = el.offsetWidth || window.innerWidth || 1;
+      el.style.transform = `translateX(${s.dx}px)`;
+      // As for the menu: where the finger was and how fast it moved decide, also when the browser cut the touch off.
+      const past = s.dx < -w / 3 || releaseSpeed(s.trail, e.timeStamp) < -0.5;
+      const ms = Math.max(120, Math.round(PLACE_OUT_MS * (past ? 1 + s.dx / w : -s.dx / w)));
+      const clear = () => { el.style.transition = ''; el.style.transform = ''; el.style.willChange = ''; };
+      let over = false;
+      const done = () => {
+        if (over) return; over = true;
+        el.removeEventListener('transitionend', done);
+        // goPhone marks a tab switch, so the screen's own closing slide (to the right) does not play after this one.
+        if (past) goPhone('chat');
+        // After the close has been drawn, so the screen is never seen jumping back before it goes.
+        if (past) requestAnimationFrame(() => requestAnimationFrame(clear)); else clear();
+      };
+      el.addEventListener('transitionend', done);
+      window.setTimeout(done, ms + 80);
+      // Next frame, so the transition starts from where the finger left the screen.
+      requestAnimationFrame(() => {
+        el.style.transition = `transform ${ms}ms var(--phone-page-ease)`;
+        el.style.transform = past ? 'translateX(-100%)' : 'translateX(0px)';
+      });
+    };
+    document.addEventListener('pointerdown', down, { passive: true });
+    document.addEventListener('pointermove', move, { passive: true });
+    document.addEventListener('pointerup', up, { passive: true });
+    document.addEventListener('pointercancel', up, { passive: true });
+    return () => {
+      root.removeAttribute('data-phone-swipe');
+      document.removeEventListener('pointerdown', down);
+      document.removeEventListener('pointermove', move);
+      document.removeEventListener('pointerup', up);
+      document.removeEventListener('pointercancel', up);
+    };
+  }, [enabled]);
 }

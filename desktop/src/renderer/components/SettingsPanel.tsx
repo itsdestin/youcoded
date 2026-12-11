@@ -348,7 +348,10 @@ function SettingsPanel({ open, onClose, onSendInput, onRunCommand, hasActiveSess
         }}
       >
         <div
-          className="settings-drawer flex flex-col h-full border-r border-edge-dim"
+          // WHY no right-hand line on a phone (Destin, 2026-12-10: Settings "has a visible margin/border on the right
+          // side"): the line is the edge of the computer's side drawer; a phone's Settings fills the screen, so there
+          // it was a stray line down the right edge.
+          className={`settings-drawer flex flex-col h-full ${phone ? '' : 'border-r border-edge-dim'}`}
           data-animating={animating ? 'true' : undefined}
         >
           {/* Header — sits outside the scrolling body so it doesn't fade when

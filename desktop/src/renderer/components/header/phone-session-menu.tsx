@@ -61,7 +61,7 @@ export function releaseSpeed(trail: Array<{ x: number; t: number }>, now: number
   return (b.x - a.x) / Math.max(1, b.t - a.t);
 }
 /** Note one position on a swipe's trail, keeping only what releaseSpeed reads. */
-function trailPush(trail: Array<{ x: number; t: number }>, x: number, t: number): void {
+export function trailPush(trail: Array<{ x: number; t: number }>, x: number, t: number): void {
   trail.push({ x, t });
   while (trail.length > 2 && t - trail[0].t > 150) trail.shift();
 }
@@ -140,7 +140,8 @@ export function usePhoneMenuOpenSwipe(enabled: boolean, menuOpen: boolean, open:
       if (s.raf) { cancelAnimationFrame(s.raf); s.raf = 0; }
       const m = menu.current;
       const w = window.innerWidth || 1;
-      const past = e.type === 'pointerup' && (s.dx > w / 3 || releaseSpeed(s.trail, e.timeStamp) > 0.5);
+      // As for the closing swipe: where the finger was and how fast it moved decide, also when the touch was cut off.
+      const past = s.dx > w / 3 || releaseSpeed(s.trail, e.timeStamp) > 0.5;
       if (!m) { if (!past) live.current.close(); return; }
       m.style.transform = `translateX(${s.dx - w}px)`;
       // The rest of the slide takes only its share of the full time, so it finishes at the finger's pace.

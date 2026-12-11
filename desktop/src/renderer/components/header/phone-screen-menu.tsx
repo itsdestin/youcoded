@@ -195,16 +195,20 @@ function Tile({ t, onTap }: { t: PlaceTile; onTap: () => void }) {
         {t.icon}
         {t.dot && <span className={`absolute -top-0.5 -right-1 w-2 h-2 rounded-full ${t.dot}`} />}
       </span>
+      {/* WHY a two-line name takes no more room than a one-line one (Destin, 2026-12-10: "why do the bottom chips look
+          bigger than the top chips? they should all be the same size (top chips)"): one long name made its whole row
+          taller. Two 12px lines are 24px; the 4px pulled back above and below (-my-1) make that the one-line name's
+          16px, so every tile is the top row's size and the icon does not move. */}
       {/* D-2 round 5 ("shrinking text and wrapping to two lines when name is too long. cant move icon"); 12px, two-line
           names 11px (2026-12-09, Destin: text "still feel[s] a bit too small for mobile"). */}
-      <span className={`max-w-full text-center break-words ${t.label.length > 9 ? 'text-2xs leading-tight line-clamp-2' : 'text-xs truncate'}`}>{t.label}</span>
+      <span className={`max-w-full text-center break-words ${t.label.length > 9 ? 'text-2xs leading-[12px] line-clamp-2 -my-1' : 'text-xs truncate'}`}>{t.label}</span>
     </button>
   );
 }
 
 /** How far (px) a finger must travel up or down before the bar takes it as a swipe, not a tap. */
 const SWIPE_SLOP = 10;
-/** The app's scroll fade size (scroll-mask.css): the pushed page fades out over this much as it meets the header line. */
+/** The app's scroll fade size (scroll-mask.css): the page fades out over this much just above the raised bar. */
 const PUSH_FADE = 40;
 /** The phone pages' curve (globals.css --phone-page-ease, cubic-bezier(0.32, 0.72, 0, 1)), solved for the script-driven
  *  rise: x(t) is inverted by bisection, 12 steps (sub-pixel at these distances). */
@@ -215,16 +219,15 @@ function pageEase(p: number): number {
   return bz(t, 0.72, 1);
 }
 
-/** The page the bar pushes up: the marked parts ([data-tab-push]) of the screen it sits on (the ☰ menu, a place, Games,
- *  Settings). Each part's top is read once per move (with its current push taken back out), so a part's fade line can
- *  sit exactly at the header: the top of the highest part. */
-interface PushPart { el: HTMLElement; top: number }
-function pushParts(from: HTMLElement | null, current: number): PushPart[] {
+/** The page the bar rises over: the marked parts ([data-tab-push]) of the screen it sits on (the ☰ menu, a place, Games,
+ *  Settings). Each part's bottom edge is read once per move, so its fade can sit exactly on the bar's top edge. */
+interface PushPart { el: HTMLElement; bottom: number }
+function pushParts(from: HTMLElement | null): PushPart[] {
   const scope = from?.closest('.session-menu, .screen-view, [data-tab-scope]');
   if (!scope) return [];
   return Array.from(scope.querySelectorAll<HTMLElement>('[data-tab-push]'))
     .filter((el) => !el.contains(from))
-    .map((el) => ({ el, top: el.getBoundingClientRect().top + current }));
+    .map((el) => ({ el, bottom: el.getBoundingClientRect().bottom }));
 }
 
 /** The phone's tab bar (ScreenMenuFooter builds the tiles): four tabs with a handle above them, and under them a second
@@ -232,31 +235,31 @@ function pushParts(from: HTMLElement | null, current: number): PushPart[] {
  *  the whole bar up so the tabs rise and that row comes into view beneath them (Destin, 2026-12-10: "the 4 visible cards
  *  would slide up and reveal the additional buttons/cards below them"). It follows the finger and settles up or down on
  *  release (past half, or a flick); a swipe down, a tap outside, Back or Escape lowers it.
- *  WHY the page moves too (Destin, 2026-12-10: "when i swipe up, it should push the whole page above it upwards, and the
- *  page should slide under the relevant page's header ... with our normal fade effect under the header line"): the page
- *  is moved up by exactly as far as the bar rises (a transform, so its layout never changes), and fades out over the
- *  app's usual 40px where it meets the header line. One script moves both, frame by frame, so they never drift apart. */
+ *  WHY the bar rises OVER the page, which stays still (Destin, later on 2026-12-10, after using the first version that
+ *  pushed the page up under its header: "the whole page moves up with fade at the top. i think the drawer should just
+ *  slide up over the page with scroll fade at the bottom (above drawer, over page)"): the page is not moved; the part
+ *  the bar now covers is hidden and the page fades out over the app's usual 40px just above the bar. One script moves
+ *  the bar and that fade, frame by frame, so they never drift apart. */
 export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: PlaceTile[]; moreDot?: string | null }) {
   const [open, setOpen] = useState(false);
   useEscClose(open, () => setOpen(false));
   const lift = useRef<HTMLDivElement>(null);
   const moreRow = useRef<HTMLDivElement>(null);
-  // y: where the bar is now (0 = down, -h = up). parts: the page being pushed, read at the start of each move.
-  const pos = useRef({ y: 0, parts: [] as PushPart[], raf: 0, target: 0 as number | null });
-  // Writes one frame: the bar's offset, and the page pushed up by the same amount with its fade line at the header.
+  // y: where the bar is now (0 = down, -h = up). parts: the page it rises over, read at the start of each move.
+  const pos = useRef({ y: 0, parts: [] as PushPart[], barTop: 0, raf: 0, target: 0 as number | null });
+  // Writes one frame: the bar's offset, and the page's fade just above the bar's new top edge.
   // performance rule 6: transform and mask only (no layout), straight to the elements, no React render per frame.
   const paint = useCallback((y: number) => {
     const p = pos.current; p.y = y;
     const el = lift.current;
     if (el) el.style.transform = y ? `translateY(${y}px)` : '';
     const L = -y;
-    const head = p.parts.length ? Math.min(...p.parts.map((x) => x.top)) : 0;
-    for (const { el: part, top } of p.parts) {
-      part.style.transform = L ? `translateY(${-L}px)` : '';
-      // In the part's own (moved) frame the header line is at head - top + L; above it nothing shows, and the page
-      // fades in over the next PUSH_FADE px (less while the push is still shorter than that, so it starts from none).
-      const line = head - top + L;
-      const mask = L && line > 0 ? `linear-gradient(to bottom, transparent ${line}px, #000 ${line + Math.min(PUSH_FADE, L)}px)` : '';
+    for (const { el: part, bottom } of p.parts) {
+      // The page stays where it is. What the raised bar now covers is hidden (from the part's own bottom edge up to
+      // the bar's new top), and the page fades out over the PUSH_FADE px above that (less while the bar has risen
+      // less than that, so the fade grows from nothing).
+      const cut = bottom - (p.barTop - L);
+      const mask = L && cut > 0 ? `linear-gradient(to top, transparent ${cut}px, #000 ${cut + Math.min(PUSH_FADE, L)}px)` : '';
       part.style.maskImage = mask;
       part.style.webkitMaskImage = mask;
     }
@@ -264,7 +267,9 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
   const startMove = useCallback(() => {
     const p = pos.current;
     if (p.raf) { cancelAnimationFrame(p.raf); p.raf = 0; }
-    p.parts = pushParts(lift.current, -p.y);
+    p.parts = pushParts(lift.current);
+    // Where the bar's top edge is when it is down (its current rise taken back out).
+    p.barTop = (lift.current?.getBoundingClientRect().top ?? 0) - p.y;
   }, []);
   // Settles the bar (and the page) at up or down on the phone pages' curve and speed; reduced motion jumps.
   const settle = useCallback((up: boolean) => {

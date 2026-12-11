@@ -66,6 +66,7 @@ final class RootViewController: UIViewController {
         // The iPhone's "back": a swipe in from the left edge closes the page's topmost popup or drawer.
         let back = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(edgeSwipe(_:)))
         back.edges = .left
+        back.delegate = self
         view.addGestureRecognizer(back)
 
         let center = NotificationCenter.default
@@ -696,6 +697,17 @@ extension UIColor {
         // A fully transparent answer means the page has not painted its theme yet.
         if numbers.count >= 4, numbers[3] == 0 { return nil }
         self.init(red: numbers[0] / 255, green: numbers[1] / 255, blue: numbers[2] / 255, alpha: 1)
+    }
+}
+
+extension RootViewController: UIGestureRecognizerDelegate {
+    /// WHY the edge swipe only begins when there is something for Back to close (Destin, 2026-12-10: "its missing a
+    /// lot of my open swipes. open slightly then bounces back closed"): once this gesture is recognised iOS takes the
+    /// touch away from the page. In a plain chat there is nothing to go back from, and a rightward swipe is the page's
+    /// own (it pulls the session menu open), so a swipe that happened to start near the left edge was cut off.
+    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer is UIScreenEdgePanGestureRecognizer else { return true }
+        return !backStackEmpty
     }
 }
 

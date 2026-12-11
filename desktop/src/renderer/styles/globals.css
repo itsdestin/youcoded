@@ -1990,6 +1990,8 @@ pre.yc-code code {
    menu's own scrolling list, so a sideways finger there was the browser's to take, and the swipe was cut off.
    Sideways scrollers (.scroll-mask-x) keep their own sideways pan. */
 .session-menu[data-phone-menu] *:not(.scroll-mask-x):not(.scroll-mask-x *) { touch-action: pan-y; }
+/* The same for the screens a leftward swipe sends back to the chat (usePhonePlaceSwipe). Games keep every touch. */
+html[data-phone-swipe] :is(.screen-view, .phone-page-shell) *:not(.scroll-mask-x):not(.scroll-mask-x *):not(.game-panel *):not(canvas):not(iframe) { touch-action: pan-y; }
 @keyframes phone-menu-in { from { transform: translateX(-100%); } to { transform: none; } }
 /* --menu-drag-x: where a swipe let go (usePhoneMenuSwipe), so the slide out continues from the finger. */
 @keyframes phone-menu-out { from { transform: translateX(var(--menu-drag-x, 0px)); } to { transform: translateX(-100%); } }

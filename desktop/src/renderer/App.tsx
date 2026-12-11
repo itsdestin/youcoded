@@ -13,7 +13,7 @@ import { holdHistoryUntilPage } from './state/session-fill';
 import { reopenPhoneMenu, openPhoneMenuSoon, closePhoneMenuNow } from './components/header/phone-screen-menu';
 import { registerPhoneNav } from './components/header/phone-tabs';
 import { usePhoneLayout } from './hooks/use-phone-layout';
-import { PhonePlaceFoot } from './components/header/phone-place-nav';
+import { PhonePlaceFoot, usePhonePlaceSwipe } from './components/header/phone-place-nav';
 import { announceSwitch, announceNoSession, noteSwitchIntent } from './state/switch-marks';
 import { getUnseenFailureIds, markChatClosed, markChatsOpen, markFailureSeen, noticeViewerFor, setNoticeViewer, subscribeUnseenFailures } from './state/chat-notice-store';
 import { raiseNotice, raiseCommandNotHere, OPEN_MARKETPLACE_EVENT } from './state/raise-notice';
@@ -3456,7 +3456,8 @@ function AppInner() {
     if (d !== 'sessions') closePhoneMenuNow();
     if (d !== 'settings') { setSettingsOpen(false); setSyncAutoOpen(false); setProvidersAutoOpen(false); setSpecialistsAutoOpen(false); }
     if (d !== 'games' && gamesOpenRef.current) gameDispatch({ type: 'TOGGLE_PANEL' });
-    if (d === 'sessions' || d === 'settings' || d === 'games') { dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); }
+    if (d === 'chat' || d === 'sessions' || d === 'settings' || d === 'games') { dispatchArtifact({ type: 'PROJECT_VIEW_CLOSED' }); dispatchArtifact({ type: 'PAGE_VIEW_CLOSED' }); }
+    if (d === 'chat') return; // everything is closed: the chat is what is left
     if (d === 'sessions') openPhoneMenuSoon();
     else if (d === 'settings') setSettingsOpen(true);
     else if (d === 'games') { if (!gamesOpenRef.current) gameDispatch({ type: 'TOGGLE_PANEL' }); }
@@ -3465,6 +3466,8 @@ function AppInner() {
     else dispatchArtifact({ type: 'PAGE_OPENED', pageId: d.page, focus: true });
   }), [dispatchArtifact, gameDispatch]);
   phoneLayoutRef.current = phoneLayout;
+  // Swipe a phone screen (Settings, Projects, Pages, a page, Games) away to the left, back to the chat.
+  usePhonePlaceSwipe(phoneLayout);
   // 'none': nothing to open (no past chats, only the one just closed, or the question failed), so the page shows.
   const [phoneLastChat, setPhoneLastChat] = useState<'idle' | 'asking' | 'opened' | 'none'>('idle');
   useEffect(() => {
