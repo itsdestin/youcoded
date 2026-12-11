@@ -80,10 +80,16 @@ export async function fetchNewVersion(deps: ApplyDeps, record: ShareRecord): Pro
 }
 
 /** Swap a validated package into a page, with a restore point first. The caller decides who may do it. */
-export async function installVersion(deps: ApplyDeps, input: { pageId: string; pageDir: string; record: ShareRecord; validated: ValidatedPackage; bytes: Buffer; keepRestorePoint?: boolean }): Promise<ApplyResult & { restoreAt?: number }> {
+export async function installVersion(deps: ApplyDeps, input: { pageId: string; pageDir: string; record: ShareRecord; validated: ValidatedPackage; bytes: Buffer; keepRestorePoint?: boolean; /** Runs after the restore point exists and before any file changes. */ beforeSwap?: (restoreAt: number) => Promise<void> }): Promise<ApplyResult & { restoreAt?: number }> {
   const { validated, record } = input;
   const cp = await deps.versions.checkpoint(input.pageId, 'Before an update', { full: true, pinned: true });
   if (!cp.ok) return fail(cp.reason === 'BYTE_CAP' ? 'BYTE_CAP' : 'CHECKPOINT_FAILED', cp.message);
+  // WHY before the swap (code review, finding 6): keep-my-changes records what Keep / Put back need here, so a cut-off
+  // between the swap and that record can never leave an updated page with no way back.
+  if (input.beforeSwap) {
+    try { await input.beforeSwap(cp.at); }
+    catch (e) { await deps.versions.acceptPinned(input.pageId, cp.at); throw e; } // the page is untouched, so the point is not needed
+  }
   // WHY an ordinary version too (code review, finding 2): the pinned point above is only reachable by Put back inside
   // keep-my-changes and by crash recovery. The Versions list in the page's chat reads the ordinary list, so the
   // person's old page.html, page.json and page.md are also saved there; that is how they get back to their work after
@@ -105,7 +111,10 @@ export async function installVersion(deps: ApplyDeps, input: { pageId: string; p
     // WHY at once (code review, finding 3): recovery otherwise runs once per page folder per app run, so "put right when it is
     // opened again" was false until a restart and the marker made every later Update say "Syncing". Roll back now.
     const back = await recoverSwap(input.pageDir, (at) => deps.versions.restorePinned(input.pageId, at)).catch(() => 'failed' as const);
-    if (back === 'restored') return fail('SWAP_FAILED', 'The update could not be finished. Your page was put back the way it was.');
+    if (back === 'restored') {
+      await deps.versions.acceptPinned(input.pageId, cp.at); // rolled back: the point is no longer waiting on anyone
+      return { ...fail('SWAP_FAILED', 'The update could not be finished. Your page was put back the way it was.'), restoreAt: cp.at };
+    }
     if (back !== 'finished') return fail('SWAP_FAILED', 'The update could not be finished, and your page could not be put back yet. It will be tried again the next time the app starts.');
     // 'finished': every new file had landed and only the record was missing; recovery wrote it, so the update did succeed.
   }

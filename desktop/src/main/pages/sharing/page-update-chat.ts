@@ -15,6 +15,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { isDotPath, pathProblem } from '../../content-id';
 import { PROGRAM_EXTENSIONS, parsePackage, type ValidatedPackage } from './package-format';
+import { baseDirFor } from './page-install';
 import { copyStatus, fetchNewVersion, installVersion, readBase, type ApplyDeps, type ApplyErrorCode } from './page-update-apply';
 import { currentSet } from './page-swap';
 import { readRecord, writeRecord, type ShareRecord } from './share-record';
@@ -25,9 +26,9 @@ export type ChatDeps = Omit<ApplyDeps, 'versions'> & { versions: Pick<PageVersio
 interface Folders { base?: string; mine: string; new: string }
 export type StartResult =
   | { ok: true; message: string; folders: Folders; restoreAt: number }
-  | { ok: false; code: ApplyErrorCode | 'NOT_CHANGED'; message: string };
+  | { ok: false; code: ApplyErrorCode | 'NOT_CHANGED' | 'KEEP_PENDING'; message: string };
 
-interface Meta { restoreAt: number; oldRecord: ShareRecord; newContentId: string; sharedProgramEdits: string[] }
+interface Meta { hadBase?: boolean; restoreAt: number; oldRecord: ShareRecord; newContentId: string; sharedProgramEdits: string[] }
 
 const workDir = (deps: Pick<ChatDeps, 'userDataDir'>, pageId: string) => path.join(deps.userDataDir(), 'page-update-chat', crypto.createHash('sha1').update(pageId).digest('hex').slice(0, 20));
 
@@ -44,6 +45,8 @@ async function readJson(file: string): Promise<Record<string, unknown> | null> {
 export async function startKeepChanges(deps: ChatDeps, input: { pageId: string; pageDir: string }): Promise<StartResult> {
   const record = await readRecord(input.pageDir);
   if (!record) return { ok: false, code: 'NO_RECORD', message: 'This page has no update information.' };
+  // WHY (code review, finding 6): a second start would overwrite the first one's folders and note with a half-merged page.
+  if (await readMeta(deps, input.pageId)) return { ok: false, code: 'KEEP_PENDING', message: 'Your changes from the last update are still waiting for your answer.' };
   const base = await readBase(deps, input.pageId);
   const status = await copyStatus({ pageDir: input.pageDir, record, basePackage: base });
   if (status === 'syncing') return { ok: false, code: 'SYNCING', message: 'Syncing... try again in a moment.' };
@@ -73,12 +76,25 @@ export async function startKeepChanges(deps: ChatDeps, input: { pageId: string; 
     if (mineBytes && (!ref || !Buffer.from(mineBytes).equals(ref))) sharedProgramEdits.push(p);
   }
 
-  // Restore point first (inside installVersion), held until the person accepts.
-  const done = await installVersion(deps, { pageId: input.pageId, pageDir: input.pageDir, record, validated: got.validated, bytes: got.bytes, keepRestorePoint: true });
-  if (!done.ok) return done;
+  // The base copy the update is about to replace is kept aside so Put back can return it (installVersion overwrites it).
+  if (base) await fs.writeFile(path.join(dir, 'old-base.page'), base); else await fs.rm(path.join(dir, 'old-base.page'), { force: true });
+
+  // Restore point first (inside installVersion), held until the person accepts; meta.json is written between the
+  // restore point and the swap, so Keep / Put back exist from the first moment the page can change.
+  const done = await installVersion(deps, {
+    pageId: input.pageId, pageDir: input.pageDir, record, validated: got.validated, bytes: got.bytes, keepRestorePoint: true,
+    beforeSwap: async (restoreAt) => {
+      const meta: Meta = { hadBase: !!base, restoreAt, oldRecord: record, newContentId: got.validated.contentId, sharedProgramEdits };
+      await fs.writeFile(path.join(dir, 'meta.json'), JSON.stringify(meta));
+    },
+  });
+  if (!done.ok) {
+    // the swap failed and was rolled back: nothing is waiting, and the restore point is no longer needed
+    await fs.rm(path.join(dir, 'meta.json'), { force: true });
+    if (done.restoreAt !== undefined) await deps.versions.acceptPinned(input.pageId, done.restoreAt);
+    return done;
+  }
   const restoreAt = done.restoreAt as number;
-  const meta: Meta = { restoreAt, oldRecord: record, newContentId: got.validated.contentId, sharedProgramEdits };
-  await fs.writeFile(path.join(dir, 'meta.json'), JSON.stringify(meta));
 
   const folders: Folders = { ...(baseFiles ? { base: path.join(dir, 'base') } : {}), mine: path.join(dir, 'mine'), new: path.join(dir, 'new') };
   const message = [
@@ -169,6 +185,11 @@ export async function putBackKeepChanges(deps: ChatDeps, input: { pageId: string
   if (!r.ok) return r;
   // WHY the record too: the swap wrote the new version's record; leaving it would say the files are the new version.
   await writeRecord(input.pageDir, meta.oldRecord);
+  // WHY the base too (code review, finding 6): the update replaced it with the new package, so without this a later
+  // keep-my-changes would call the new version "the version I first received".
+  const bdir = baseDirFor(deps.userDataDir(), input.pageId);
+  if (meta.hadBase) await fs.mkdir(bdir, { recursive: true }).then(async () => fs.writeFile(path.join(bdir, 'package.page'), await fs.readFile(path.join(workDir(deps, input.pageId), 'old-base.page')))).catch(() => {}); // benign: a missing base only makes a later "changed?" more cautious
+  else await fs.rm(path.join(bdir, 'package.page'), { force: true });
   await fs.rm(workDir(deps, input.pageId), { recursive: true, force: true });
   return { ok: true };
 }

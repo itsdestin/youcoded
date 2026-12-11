@@ -3,7 +3,7 @@
 // be kept. The promises: a restore point exists before any file changes and cannot be evicted until the person says
 // "Keep this version"; the message names the three folders (received, mine, new); a widened connection or a changed
 // shared program blocks "Keep this version"; "Put back" returns the person's page and record.
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { promises as fs, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -208,5 +208,40 @@ describe('Keep this version, and Put back', () => {
     expect(await read('data.json')).toBe('{"data":{"mine":2}}');
     expect(await readRecord(dir)).toEqual(rec1);
     expect(await pendingKeepChanges(deps, ID)).toBeNull();
+  });
+});
+
+describe('keep my changes: the way back exists before the page changes', () => {
+  it('if the waiting-update note cannot be written, the page is left exactly as it was', async () => {
+    await install();
+    const real = fs.writeFile.bind(fs);
+    const spy = vi.spyOn(fs, 'writeFile').mockImplementation(((p: unknown, ...rest: unknown[]) => (String(p).endsWith('meta.json') ? Promise.reject(new Error('power cut')) : (real as (...a: unknown[]) => Promise<void>)(p, ...rest))) as typeof fs.writeFile);
+    try { await expect(startKeepChanges(deps, { pageId: ID, pageDir: dir })).rejects.toThrow(); } finally { spy.mockRestore(); }
+    expect(await read('page.html')).toBe('<h1>mine</h1>');
+    expect((await readRecord(dir))?.contentId).toBe(V1.contentId);
+    expect(await pendingKeepChanges(deps, ID)).toBeNull();
+  });
+  it('a second start while one update waits is refused and leaves the first one\'s folders alone', async () => {
+    await install();
+    const first = await startKeepChanges(deps, { pageId: ID, pageDir: dir });
+    if (!first.ok) throw new Error(first.message);
+    const second = await startKeepChanges(deps, { pageId: ID, pageDir: dir });
+    expect(second).toMatchObject({ ok: false, code: 'KEEP_PENDING' });
+    expect(await read('page.html', first.folders.mine)).toBe('<h1>mine</h1>');
+    expect(await pendingKeepChanges(deps, ID)).toMatchObject({ restoreAt: first.restoreAt });
+  });
+  it('Put back also returns the received-copy of the old version, so a later start tells the truth about "first received"', async () => {
+    await install();
+    const r = await startKeepChanges(deps, { pageId: ID, pageDir: dir });
+    if (!r.ok) throw new Error(r.message);
+    expect(await putBackKeepChanges(deps, { pageId: ID, pageDir: dir })).toMatchObject({ ok: true });
+    expect(await fs.readFile(path.join(baseDirFor(userData, ID), 'package.page'))).toEqual(V1.bytes);
+  });
+  it('Put back with no received copy before does not leave the new version standing as the first received', async () => {
+    await install(false);
+    const r = await startKeepChanges(deps, { pageId: ID, pageDir: dir });
+    if (!r.ok) throw new Error(r.message);
+    await putBackKeepChanges(deps, { pageId: ID, pageDir: dir });
+    await expect(fs.access(path.join(baseDirFor(userData, ID), 'package.page'))).rejects.toThrow();
   });
 });
