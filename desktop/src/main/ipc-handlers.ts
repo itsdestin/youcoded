@@ -132,6 +132,7 @@ import { startSessionSummaryPush, SESSION_SUMMARY_CHANNEL } from './session-summ
 import { listProjects } from './artifacts/central-index';
 import { initPagesService, getPagesService } from './pages/pages-service';
 import { initPageSharingService } from './pages/sharing/sharing-service';
+import { pickPluginDir } from './pages/sharing/page-parts';
 import { listInstalledPluginDirs } from './claude-code-registry';
 import { pageFileDialogs } from './pages/page-file-dialogs';
 import { preparePageChat, pageChatStarted, notePageRequest } from './pages/page-assistant-session';
@@ -2475,7 +2476,8 @@ export function registerIpcHandlers(
     dialogs: { showOpen: (sender, o) => pageFileDialogs.showOpen!(sender, o), showSave: (sender, o) => pageFileDialogs.showSave!(sender, o) },
     saveAutomationDraft: async (draft) => { await automationsService.save(draft); },
     automationModel: () => ({ name: 'Claude Sonnet', runsOn: { runtime: 'claude', modelId: 'sonnet' }, subscription: true }),
-    pluginDirOf: (pluginId) => listInstalledPluginDirs().find((d) => path.basename(d) === pluginId) ?? null,
+    // WHY by manifest identity, and null when two plugins claim it (code review, finding 7): the folder name alone can match two plugins.
+    pluginDirOf: (pluginId) => pickPluginDir(listInstalledPluginDirs(), pluginId),
     broadcastUpdates: (list) => {
       webContents.getAllWebContents().forEach((wc) => wc.send(IPC.PAGESHARE_UPDATE_CHANGED, list));
       remoteServer?.broadcast({ type: IPC.PAGESHARE_UPDATE_CHANGED, payload: list });

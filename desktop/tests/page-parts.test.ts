@@ -6,7 +6,7 @@ import { promises as fs, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { buildPackage, parsePackage } from '../src/main/pages/sharing/package-format';
-import { findPluginPages, buildPluginPage, stagePluginPage, pluginPageContentId } from '../src/main/pages/sharing/page-parts';
+import { findPluginPages, buildPluginPage, stagePluginPage, pluginPageContentId, pluginIdentity, pickPluginDir } from '../src/main/pages/sharing/page-parts';
 import { CapabilityStore, type StagedInspection } from '../src/main/pages/sharing/page-inspect';
 import { addPage } from '../src/main/pages/sharing/page-install';
 import { readRecord } from '../src/main/pages/sharing/share-record';
@@ -60,6 +60,13 @@ describe('building a page from a plugin folder', () => {
     await put('pages/second/page.html', 'x'); await put('pages/second/page.json', '{"name":"Budget"}');
     const c = await build('second'); if (!c.ok) throw new Error('c');
     expect(c.packageId).not.toBe(a.packageId);
+  });
+
+  it('keeps the same package id when the author renames the page, so its update is still the same page', async () => {
+    const before = await build(); if (!before.ok) throw new Error('before');
+    await put('pages/budget/page.json', JSON.stringify({ ...json, name: 'Budget Tracker Deluxe' }));
+    const after = await build(); if (!after.ok) throw new Error('after');
+    expect(after.packageId).toBe(before.packageId);
   });
 
   it('never writes into the plugin folder', async () => {
@@ -126,5 +133,23 @@ describe('the update check for plugin pages', () => {
     await put('pages/budget/page.html', '<h1>Budget 2</h1>');
     expect(await pluginPageContentId({ pluginDir: plugin, part: 'budget', stagingRoot: staging })).not.toBe(built.contentId);
     expect(await pluginPageContentId({ pluginDir: plugin, part: 'gone', stagingRoot: staging })).toBeNull();
+  });
+});
+
+describe('which plugin is meant', () => {
+  it('names a plugin by its manifest, not by its folder name', async () => {
+    const dir = path.join(root, 'plugins', 'some-folder'); await fs.mkdir(path.join(dir, '.claude-plugin'), { recursive: true });
+    await fs.writeFile(path.join(dir, '.claude-plugin', 'plugin.json'), '{"name":"real-name"}');
+    expect(pluginIdentity(dir)).toBe('real-name');
+    expect(pluginIdentity(path.join(root, 'plugins', 'no-manifest'))).toBe('no-manifest');
+  });
+  it('finds the one plugin with that identity; two folders sharing a name do not get mixed up, and a clash finds none', async () => {
+    const a = path.join(root, 'cache', 'pack'); const b = path.join(root, 'market', 'pack');
+    for (const [d, n] of [[a, 'pack-one'], [b, 'pack-two']] as const) { await fs.mkdir(d, { recursive: true }); await fs.writeFile(path.join(d, 'plugin.json'), JSON.stringify({ name: n })); }
+    expect(pickPluginDir([a, b], 'pack-two')).toBe(b);
+    expect(pickPluginDir([a, b], 'pack-one')).toBe(a);
+    await fs.writeFile(path.join(b, 'plugin.json'), '{"name":"pack-one"}');
+    expect(pickPluginDir([a, b], 'pack-one')).toBeNull();
+    expect(pickPluginDir([a, b], 'nothing')).toBeNull();
   });
 });
