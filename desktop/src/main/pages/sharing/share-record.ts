@@ -7,6 +7,7 @@
 // ever read when the files for X are already there (or `pending` says an update was in progress).
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { atomicWrite } from '../../atomic-write';
 
 const SHARE_DIR = '.share';
@@ -52,6 +53,9 @@ export interface ShareRecord {
   foreign?: boolean;
   /** page.md came with someone else's page: kept out of the assistant's instructions until the person allows it. */
   notes?: 'withheld' | 'allowed' | 'declined';
+  /** WHY: the person's answer about notes belongs to the EXACT notes they saw. This is the fingerprint of that page.md;
+   *  an answer with no fingerprint, or one that no longer matches the file, counts as "withheld". */
+  notesHash?: string;
   share?: ShareState;
 }
 
@@ -124,6 +128,29 @@ export async function pageTrust(pageDir: string): Promise<PageTrust> {
   if (r.origin !== 'local') return FOREIGN_TRUST;
   const foreign = r.foreign === true;
   return { foreign, setHash: foreign || r.foreign === false || !!r.basedOn };
+}
+
+/** The fingerprint an answer about page.md is tied to. */
+export const notesFingerprint = (bytes: Uint8Array): string => `sha256:${crypto.createHash('sha256').update(bytes).digest('hex')}`;
+
+/**
+ * May this page's page.md be put in front of the assistant? Default-deny: the one place that decides.
+ * WHY (code review, finding 1): `notes: 'withheld'` was written by Add but nothing read it, so a stranger's notes
+ * reached the assistant on first open. Only these cases pass: the person's own page (no .share folder at all), a record
+ * that never had stranger notes, or an Allow whose fingerprint matches the notes now in the folder. A record that
+ * is missing from an existing .share folder, unreadable, withheld or declined never passes.
+ */
+export async function notesMayReachAssistant(pageDir: string, pageMd: Uint8Array): Promise<boolean> {
+  let text: string;
+  try { text = await fs.readFile(recordPath(pageDir), 'utf8'); }
+  catch (e) {
+    if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') return false;
+    return !(await fs.stat(path.join(pageDir, SHARE_DIR)).then(() => true, () => false));
+  }
+  const r = parseRecord(text);
+  if (!r) return false;
+  if (r.notes === undefined) return true;
+  return r.notes === 'allowed' && r.notesHash === notesFingerprint(pageMd);
 }
 
 export async function readRecord(pageDir: string): Promise<ShareRecord | null> {
@@ -213,7 +240,7 @@ export async function resolveRecord(pageDir: string, filesContentId: string, der
   const fresh: ShareRecord = {
     v: 1, packageId: derive.packageId, origin: pick?.origin ?? 'local', source: pick?.source ?? null, contentId: filesContentId,
     ...(pick?.basedOn ? { basedOn: pick.basedOn } : {}), ...(pick?.foreign !== undefined ? { foreign: pick.foreign } : {}),
-    ...(pick?.notes ? { notes: pick.notes } : {}), ...(pick?.displayVersion !== undefined ? { displayVersion: pick.displayVersion } : {}),
+    ...(pick?.notes ? { notes: pick.notes } : {}), ...(pick?.notesHash ? { notesHash: pick.notesHash } : {}), ...(pick?.displayVersion !== undefined ? { displayVersion: pick.displayVersion } : {}),
     ...(pick?.installedAt ? { installedAt: pick.installedAt } : {}),
   };
   if (sharing.length) {

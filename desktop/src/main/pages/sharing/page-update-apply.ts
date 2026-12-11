@@ -19,7 +19,7 @@ import { baseDirFor } from './page-install';
 import { parsePackage, PackageError, type ValidatedPackage } from './package-format';
 import { swapPackage, type SwapInput } from './page-swap';
 import { dismissVersion, isCopyChanged } from './page-updates';
-import { readRecord, type ShareRecord } from './share-record';
+import { readRecord, notesFingerprint, type ShareRecord } from './share-record';
 import type { PageVersions } from '../page-versions';
 
 export type UpdateChoice = 'update' | 'replace' | 'keep-mine';
@@ -84,12 +84,16 @@ export async function installVersion(deps: ApplyDeps, input: { pageId: string; p
   const { validated, record } = input;
   const cp = await deps.versions.checkpoint(input.pageId, 'Before an update', { full: true, pinned: true });
   if (!cp.ok) return fail(cp.reason === 'BYTE_CAP' ? 'BYTE_CAP' : 'CHECKPOINT_FAILED', cp.message);
-  const hasNotes = validated.files.some((f) => f.path === 'page.md');
+  const newNotes = validated.files.find((f) => f.path === 'page.md');
   // WHY the record is rebuilt here: source, origin and install time carry over; only what was received changes.
+  // WHY notes are decided by fingerprint (code review, finding 1c): an earlier Allow or Don't-use covers the exact notes
+  // the person saw. Notes that differ (the stranger controls this file) go back to waiting, so an update can never
+  // ride on an old Allow.
+  const { notes: _n, notesHash: _h, ...rest } = record;
+  const sameAnswer = !!newNotes && !!record.notes && record.notes !== 'withheld' && record.notesHash === notesFingerprint(newNotes.bytes);
   const next: ShareRecord = {
-    ...record, contentId: validated.contentId, displayVersion: validated.pkg.version,
-    // Notes that came with an update wait for the person's Allow, as on first add; an earlier answer stands.
-    ...(hasNotes && !record.notes ? { notes: 'withheld' as const } : {}),
+    ...rest, contentId: validated.contentId, displayVersion: validated.pkg.version,
+    ...(sameAnswer ? { notes: record.notes, notesHash: record.notesHash } : newNotes ? { notes: 'withheld' as const } : {}),
   };
   try { await swapPackage({ pageDir: input.pageDir, files: validated.files, record: next, checkpointAt: String(cp.at), hooks: deps.swapHooks }); }
   catch { return fail('SWAP_FAILED', 'The update could not be finished. Your page is safe; it will be put right when it is opened again.'); }
