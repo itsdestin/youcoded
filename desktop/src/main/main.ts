@@ -55,6 +55,7 @@ import { canDeliverToRenderer, sendToRenderer, wireRendererRecovery } from './re
 import { registerThemeProtocol } from './theme-protocol';
 import { safeOpenExternal, secureAppWindow } from './window-hardening';
 import { sealPageFrames } from './pages/page-frame-guard';
+import { getPageSharingService } from './pages/sharing/sharing-service';
 import { officeIpc } from './ipc/office'; // the table's Office channels reach the modules below through this (ipc/office.ts)
 import { startOffice } from './office/office-boot';
 import { WALL_SCHEME_PRIVILEGES, registerWallProtocol } from './wall/wall-protocol';
@@ -360,7 +361,9 @@ const commandProvider = new CommandProvider(
 
 // When skills change (plugin install/uninstall), invalidate the command
 // cache so skill-name dedup re-evaluates.
-skillProvider.setCacheInvalidationListener(() => commandProvider.invalidateCache());
+// WHY also: a plugin that carries pages was installed or updated, so the pages that came from it are looked at once more (page-update flags only;
+// nothing is added to the library and nothing is deleted).
+skillProvider.setCacheInvalidationListener(() => { commandProvider.invalidateCache(); void getPageSharingService()?.pluginsChanged(); });
 // WHY (2026-10-01 one-core R5-2): the remote snapshot provider that used to be passed here (a copy of every window's chat
 // state, requestMergedChatSnapshot) is gone: a phone fills each session from the computer's record through `session:open`.
 // WHY (2026-09-29 one-core R1): built once in createWindow, read by RemoteServer through an accessor

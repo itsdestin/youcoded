@@ -375,6 +375,14 @@ describe('add from a project, by name', () => {
 });
 
 describe('updates through the service', () => {
+  it('a plugin change looks at the pages that came from it: a plugin that is gone marks the page gone, and the page stays in the library', async () => {
+    const dir = await makePage('budget');
+    await writeRecord(dir, { v: 1, packageId: 'budget-aaaaaa', origin: 'catalog', source: { kind: 'plugin', pluginId: 'money-plan', part: 'budget' }, contentId: 'sha256:x' });
+    await svc.pluginsChanged();
+    expect(svc.updates()).toEqual([]); // gone is not an update: no banner
+    expect(await fs.stat(path.join(dir, 'page.html'))).toBeTruthy();
+    expect((await readRecord(dir))?.source).toMatchObject({ kind: 'plugin', pluginId: 'money-plan' });
+  });
   it('"later" hides nothing in the list but needs no page folder to answer', async () => {
     expect(await svc.updateApply(win1, { pageId: 'personal:budget', choice: 'later' })).toMatchObject({ ok: false, code: 'NO_PAGE' });
     await makePage('budget');

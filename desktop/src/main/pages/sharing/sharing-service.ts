@@ -352,6 +352,23 @@ export class PageSharingService {
     return this.checker.results().filter((e) => e.state === 'available').map((e) => ({ pageId: e.pageId, contentId: e.contentId as string, changed: e.changed }));
   }
 
+  /** A plugin was installed, updated or removed: look again at every page that came with a plugin (they are never polled; design 3.8).
+   *  WHY no plugin id: the skill provider's change signal does not say which plugin changed, and the look is cheap (only pages whose record
+   *  says "from a plugin" are read, and today none can exist until a plugin's page can be added). It only refreshes update flags: it adds
+   *  nothing to the library, and a plugin that is gone marks its pages "gone" (no banner), never deleting a person's page. */
+  async pluginsChanged(): Promise<void> {
+    if (this.pluginScan) return this.pluginScan; // one look at a time; a change arriving mid-look is covered by the next signal
+    this.pluginScan = (async () => {
+      try {
+        const ids = new Set<string>();
+        for (const s of await this.subjects()) if (s.record.source?.kind === 'plugin') ids.add(s.record.source.pluginId);
+        for (const id of ids) await this.checker.rescanPlugin(id);
+      } catch { /* benign: the daily check and the next plugin change look again */ } finally { this.pluginScan = null; }
+    })();
+    return this.pluginScan;
+  }
+  private pluginScan: Promise<void> | null = null;
+
   /** What the page's Sharing row says, read from the page's own record (design "Changed while building" 42). */
   async state(pageId: string): Promise<ShareStateAnswer> {
     const pageDir = await this.deps.pages.pageDir(pageId);
