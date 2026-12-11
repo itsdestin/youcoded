@@ -195,3 +195,49 @@ describe('a large deletion held back while the folder keeps changing', () => {
     expect(w.read('A', 'b-news.txt')).toBe('from B');                           // and the inbound change landed afterwards
   }, 180_000);
 });
+
+describe('the other device edits a file that is still being rewritten here', () => {
+  /** Shared starting file, then B edits it while A keeps rewriting it (A's watcher says it is still being written) for `ticks` ticks of 2 s. */
+  async function scene(o: { ticks: number; bDeletes?: boolean; restartAt?: number; onlyA?: boolean }) {
+    const w = new FilesWorld(['A', 'B']); await w.all();
+    w.write('A', 'x.txt', 'start\n'); w.write('A', 'keep.txt', 'k'); await settle(w);
+    let writing = true;
+    w.devs.get('A')!.project.setUnsettled(async () => (writing ? ['x.txt'] : []));
+    if (o.bDeletes) w.rm('B', 'x.txt'); else w.write('B', 'x.txt', 'EDIT-FROM-B\n');
+    for (let i = 0; i < o.ticks; i++) {
+      if (writing) w.write('A', 'x.txt', `A rewrite ${i}\n`);
+      if (i === o.restartAt) { await w.device('A'); writing = false; }               // the app restarts: nothing is held back any more, and it stops writing
+      await (o.onlyA && i > 10 ? w.step({ only: ["A"] }) : w.step());
+      if (i < (o.restartAt ?? 12)) expect(w.read('A', 'x.txt')).toBe(`A rewrite ${i}\n`);                // while it is held, the other device's edit never overwrites it
+    }
+    if (o.restartAt === undefined) { writing = false; w.write('A', 'x.txt', 'A FINAL\n'); }
+    return w;
+  }
+  const both = (w: FilesWorld, n: string): string[] => w.files(n).filter((f) => f.startsWith('x')).map((f) => w.read(n, f)!).sort();
+
+  it('45 s of rewriting, then it settles: both versions end up on both devices, under the same names', async () => {
+    const w = await scene({ ticks: 23 }); await settle(w);
+    expect(both(w, 'A')).toEqual(['A FINAL\n', 'EDIT-FROM-B\n']);
+    expect(w.files('A')).toEqual(w.files('B')); expect(both(w, 'B')).toEqual(both(w, 'A'));
+  }, 180_000);
+
+  it('the same, with the local device restarting in the middle', async () => {
+    const w = await scene({ ticks: 14, restartAt: 8 });
+    await settle(w);
+    expect(both(w, 'A')).toEqual(['A rewrite 8\n', 'EDIT-FROM-B\n']);
+    expect(w.files('A')).toEqual(w.files('B')); expect(both(w, 'B')).toEqual(both(w, 'A'));
+  }, 180_000);
+
+  it('the other device DELETES it while it is rewritten here: the edit wins and the file is back on the other device', async () => {
+    const w = await scene({ ticks: 23, bDeletes: true }); await settle(w);
+    expect(w.read('A', 'x.txt')).toBe('A FINAL\n'); expect(w.read('B', 'x.txt')).toBe('A FINAL\n');
+    expect(w.files('A')).toEqual(['keep.txt', 'x.txt']); expect(w.files('B')).toEqual(['keep.txt', 'x.txt']);
+  }, 180_000);
+
+  it('it never settles for the ten-minute cap and is then committed as it is: both versions are kept just the same', async () => {
+    const w = await scene({ ticks: 305, onlyA: true });
+    await settle(w);
+    expect(both(w, 'A')).toEqual(['A FINAL\n', 'EDIT-FROM-B\n']);
+    expect(w.files('A')).toEqual(w.files('B')); expect(both(w, 'B')).toEqual(both(w, 'A'));
+  }, 400_000);
+});

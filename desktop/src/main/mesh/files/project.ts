@@ -240,7 +240,7 @@ export class MeshProject {
     await this.guardRoot(before);
     const braked = await this.massDeleteBrake(before);
     if (braked) return { oversize: [], braked };
-    this.heldNow = 0;
+    this.heldNow = 0; this.heldPaths = new Set();
     const r = await this.inner.push(this.o.space, `sync from ${this.o.deviceName}`);
     const after = await this.head();
     if (after !== before) await this.syncView(before, after);
@@ -262,7 +262,9 @@ export class MeshProject {
   private unsettledFn: (() => Promise<string[]>) | null = null;
   setUnsettled(fn: (() => Promise<string[]>) | null): void { this.unsettledFn = fn; }
   private heldNow = 0;
-  private async holdBack(): Promise<string[]> { const r = this.unsettledFn ? await this.unsettledFn() : []; this.heldNow = r.length; return r; }
+  /** The files held back from the last commit as still being written (relative paths). */
+  private heldPaths = new Set<string>();
+  private async holdBack(): Promise<string[]> { const r = this.unsettledFn ? await this.unsettledFn() : []; this.heldNow = r.length; this.heldPaths = new Set(r); return r; }
 
   private async guardRootThere(): Promise<void> {
     try { await fs.promises.readdir(this.root); }
@@ -772,13 +774,22 @@ export class MeshProject {
     };
   }
 
-  private async integrateLocked(): Promise<{ updated: boolean; copies: string[] }> {
+  /** `heldPaths`: files still being written here (kept out of the last commit). A merge that would change one of them waits (see below). */
+  private async integrateLocked(heldPaths?: Set<string>): Promise<{ updated: boolean; copies: string[] }> {
     await this.loadState();
     const head = await this.head();
     const cands = await this.candidates(head);
     if (cands.length === 0) return { updated: false, copies: [] };
     const r = await this.hist.chooseHead(head, cands);
     if (!r.head || r.head === head) return { updated: false, copies: [] };
+    // WHY a merge that would change a file still being written here waits for it (review of S3): the other device's version of that file would be written over, or kept out by, an edit that is not in the history yet; when the local file
+    // then settled and was committed on top of the merged head, the other device's edit to the same file was lost with no conflict copy. Waiting makes the settled local file a head of its own, so the ordinary merge keeps BOTH versions
+    // (or lets an edit beat a deletion), the same on every device. Nothing needs saving across a restart: a restarted device holds nothing back and commits the file as it is before it merges. The wait is bounded (the folder
+    // watcher commits a file after ten minutes of continuous change). Merges that touch other files only go ahead.
+    if (heldPaths?.size) {
+      const changed = (await this.sgit.run(['diff', '--name-only', '-z', '--no-renames', head ?? EMPTY_TREE, r.head])).out.split('\0').filter(Boolean);
+      if (changed.some((f) => heldPaths.has(f))) { this.log('an incoming change to a file that is still being written here waits until it settles'); return { updated: false, copies: [] }; }
+    }
     const placed = await this.apply(head, r.head);
     const copies = [...r.copies, ...placed];
     if (copies.length) this.emit({ type: 'merged', project: this.o.projectId, copies });
@@ -1024,7 +1035,7 @@ export class MeshProject {
       const snap = await this.snapshot();
       // WHY nothing is merged while a file is held back as still being written: an edit that is not in the history yet would look like a change made AFTER the other device's version arrived, and the clash rule
       // (both versions kept) would be lost (found by the same-file test under load). The round after the file settles merges everything; the watcher comes back for it on a timer.
-      const merged = this.mayMerge(snap.held, snap.braked) ? await this.integrateLocked() : { updated: false, copies: [] as string[] };
+      const merged = this.mayMerge(snap.held, snap.braked) ? await this.integrateLocked(snap.held ? this.heldPaths : undefined) : { updated: false, copies: [] as string[] };
       const head = await this.head();
       // WHY a device with no history yet still says hello to a device that has not heard from it (and answers a tip it was sent): a lost hello must not leave it unserved for ever
       const plan = head ? await this.sendRound(head) : (await this.helloUnheard(), { sent: 0, finish: async () => 0 });
@@ -1043,7 +1054,7 @@ export class MeshProject {
       await this.loadState(); await this.recoverLocked(); await this.leftoverBundles();
       const snap = await this.snapshot();
       if (!this.mayMerge(snap.held, snap.braked)) return { updated: false, conflictCopies: [], contacted: true };   // see pump: nothing is merged while a file is held back (for up to MERGE_BLOCK_MAX_MS)
-      const m = await this.integrateLocked();
+      const m = await this.integrateLocked(snap.held ? this.heldPaths : undefined);
       return { updated: m.updated, conflictCopies: m.copies, contacted: true };
     });
   }
