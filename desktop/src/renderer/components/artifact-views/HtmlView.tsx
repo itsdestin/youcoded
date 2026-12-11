@@ -3,6 +3,8 @@ import type { ArtifactViewProps } from './types';
 import { inlineLocalAssets } from './html-inline-assets';
 import { CenterLoading } from './BinaryContent';
 import { HTML_PREVIEW_CSP, previewFrameProps, withPolicyMeta } from './html-preview-csp';
+import { useWallFrame } from '../wall/use-wall-frame';
+import { ErrorState } from '../ui/states';
 
 // HtmlView — full-size interactive preview of an HTML artifact.
 //
@@ -35,15 +37,21 @@ export function HtmlView({ content, absolutePath }: ArtifactViewProps) {
 
   // Built once per document, not per render.
   const framed = useMemo(() => (doc === null ? '' : withPolicyMeta(doc, HTML_PREVIEW_CSP)), [doc]);
-  if (content === null || doc === null) {
+  // On the computer the preview is served from its own walled-off address (pages sharing task 19); elsewhere (a phone's browser,
+  // the Android app) it stays the in-page `srcDoc` frame it has always been. Asked for only once the document is ready.
+  const wall = useWallFrame('html-preview', content === null || doc === null ? null : framed);
+  if (content === null || doc === null || wall.mode === 'opening') {
     // WHY CenterLoading, not a bare "Loading…": the shared LoadingState names what is loading
     // (guide "File viewers" known deviation, 2026-10-13).
     return <CenterLoading what="page" />;
   }
+  if (wall.mode === 'failed') return <ErrorState message={wall.message} onRetry={wall.retry} />;
   return (
     <iframe
-      srcDoc={framed}
-      {...previewFrameProps(HTML_PREVIEW_CSP)}
+      // WHY the policy attribute is dropped on the wall: it is an in-page frame's way of being held to a policy from outside. A
+      // frame from its own address is held by that address's own headers (main/wall/wall-policy.ts), and Chromium refuses to load
+      // a cross-origin frame that carries the attribute unless the answer opts in.
+      {...(wall.mode === 'ready' ? { src: wall.url } : { srcDoc: framed, ...previewFrameProps(HTML_PREVIEW_CSP) })}
       sandbox="allow-scripts allow-popups allow-forms"
       className="w-full h-full border-0 bg-white"
       title="HTML preview"

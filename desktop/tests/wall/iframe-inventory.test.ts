@@ -32,7 +32,7 @@ describe('the renderer\'s frames', () => {
     expect(found.sort()).toEqual(Object.keys(ALLOWED).sort());
   });
   it('the two that frame untrusted script go through the wall hook (no frame of theirs is built straight from srcdoc)', () => {
-    for (const f of ['components/pages/PageHost.tsx']) {
+    for (const f of ['components/pages/PageHost.tsx', 'components/artifact-views/HtmlView.tsx']) {
       const src = readFileSync(path.join(root, f), 'utf8');
       expect(src, f).toContain('useWallFrame(');
       expect(src, f).toContain('src: ');

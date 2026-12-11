@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Task 19 (first half): the page view, on a host WITH the wall. Pinned: the frame loads from the wall
+// Task 19: the two screens that frame untrusted documents, on a host WITH the wall. Pinned: the frame loads from the wall
 // address (no srcdoc), the document handed to main is the very document the screen used to hand to srcdoc, the frame
 // is still named and sandboxed as before, and a page's messages are still heard only from that frame.
 import React from 'react';
@@ -9,6 +9,8 @@ import { render, act, waitFor } from '@testing-library/react';
 import { ArtifactProvider } from '../../src/renderer/state/ArtifactContext';
 import { initialArtifactState } from '../../src/renderer/state/artifact-tracker';
 import { PageHost } from '../../src/renderer/components/pages/PageHost';
+import { HtmlView } from '../../src/renderer/components/artifact-views/HtmlView';
+import { HTML_PREVIEW_CSP } from '../../src/renderer/components/artifact-views/html-preview-csp';
 
 const snapshot = vi.hoisted(() => ({ current: { pages: [] as any[], loaded: true, failed: false } }));
 vi.mock('../../src/renderer/components/pages/use-pages', () => ({
@@ -86,3 +88,40 @@ describe('PageHost on a host without the wall (a phone\'s browser, the Android a
   });
 });
 
+describe('HtmlView', () => {
+  const props = { content: '<h1>Hi</h1>', absolutePath: '/tmp/a.html' } as any;
+  it('with the wall: from its address, sandbox kept, no in-page policy attribute, main gets the document with its policy meta', async () => {
+    install(true);
+    const view = render(<HtmlView {...props} />);
+    await waitFor(() => expect(document.querySelector('iframe')).toBeTruthy());
+    const frame = document.querySelector('iframe') as HTMLIFrameElement;
+    expect(frame.getAttribute('src')).toBe('ycwall://tok1/');
+    expect(frame.hasAttribute('srcdoc')).toBe(false);
+    expect(frame.hasAttribute('csp')).toBe(false);
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-popups allow-forms');
+    expect(frame.getAttribute('title')).toBe('HTML preview');
+    expect(open.mock.calls[0][0]).toBe('html-preview');
+    expect(open.mock.calls[0][1]).toContain('<h1>Hi</h1>');
+    expect(open.mock.calls[0][1]).toContain('Content-Security-Policy');
+    view.unmount();
+    expect(close).toHaveBeenCalledWith('tok1');
+  });
+  it('without the wall: srcdoc and the policy attribute, as before', async () => {
+    install(false);
+    const view = render(<HtmlView {...props} />);
+    await waitFor(() => expect(document.querySelector('iframe')).toBeTruthy());
+    const frame = document.querySelector('iframe') as HTMLIFrameElement;
+    expect(frame.getAttribute('srcdoc')).toContain('<h1>Hi</h1>');
+    expect(frame.getAttribute('csp')).toBe(HTML_PREVIEW_CSP);
+    expect(open).not.toHaveBeenCalled();
+    view.unmount();
+  });
+  it('shows the failure, and no frame, when the wall cannot open', async () => {
+    install(true);
+    open.mockResolvedValue({ ok: false, code: 'TOO_BIG', message: 'This page is too large to open.' });
+    const view = render(<HtmlView {...props} />);
+    await waitFor(() => expect(document.body.textContent).toMatch(/too large/));
+    expect(document.querySelector('iframe')).toBeNull();
+    view.unmount();
+  });
+});
