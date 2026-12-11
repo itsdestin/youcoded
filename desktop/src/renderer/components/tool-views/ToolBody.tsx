@@ -1309,7 +1309,7 @@ export default function ToolBody({ tool, sessionId }: { tool: ToolCallState; ses
       // so WITHOUT the 'Task' case the stamped child events would accumulate in
       // reducer state (applySubagentEvent fills subagentSegments regardless) and
       // the timeline would still show a raw JSON card. Pinned by
-      // tests/task-subagent-card.test.tsx.
+      // tests/ToolCard.test.tsx.
       case 'Agent':
       case 'Task':
         return <AgentView tool={tool} sessionId={sessionId} />;
