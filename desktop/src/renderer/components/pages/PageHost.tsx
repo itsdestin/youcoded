@@ -73,6 +73,7 @@ import { usePages, setPagePinned, refreshPages, publishPages } from './use-pages
 import { decidePageOpen, PAGE_FRAME_NAME } from '../../../shared/page-open-rule';
 import { getCapabilities } from '../../platform';
 import { usePageSockets } from './use-page-sockets';
+import { useWallFrame } from '../wall/use-wall-frame';
 import { PAGE_EDGES_MESSAGE, PAGE_KIT_CSS } from './page-kit';
 import { PageApproval, needsApproval } from './page-connections';
 import { answerPageChats } from './page-chats';
@@ -782,6 +783,11 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
   // The page's live sockets live only as long as ITS frame: not while the view is
   // closed, awaiting approval or loading, and a new document is a new frame.
   usePageSockets(frameRef, pageId, open && load.state === 'ready' && !awaitingApproval, load.state === 'ready' ? load.doc : null, pagesBridge, videoProfileOf);
+  // WHY here and not at load time: the walled-off address (pages sharing task 19) is asked for only when the frame is about to be
+  // drawn. A page waiting for a yes (awaitingApproval) draws no frame, and an address nobody fetches is dropped by main after five minutes.
+  // On a host without the wall (a phone's browser, the Android app) this answers 'srcdoc' and the frame is drawn exactly as before.
+  // WHY not tied to `open`: the frame is also kept (hidden) while Office has documents open, and it must keep its address then, not be re-framed.
+  const wallFrame = useWallFrame('page', load.state === 'ready' && !awaitingApproval ? load.doc : null);
   /** The band's refresh button is how a person asks the page for fresh
    *  information; the page hears it through `youcoded.onRefresh` (§5). */
   const askPageToRefresh = () => {
@@ -1014,10 +1020,19 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           {load.state === 'ready' && awaitingApproval && (
             <PageApproval page={load.page} onNotNow={() => dispatch({ type: pageFocus ? 'PAGE_VIEW_CLOSED' : 'PAGE_CLOSED' })} />
           )}
-          {load.state === 'ready' && !awaitingApproval && (
+          {/* Asking main for the page's own address: the same "Opening" line the page shows while it is read. */}
+          {load.state === 'ready' && !awaitingApproval && wallFrame.mode === 'opening' && <LoadingState what={title} verb="Opening" />}
+          {load.state === 'ready' && !awaitingApproval && wallFrame.mode === 'failed' && (
+            <div className="p-6 max-w-xl mx-auto">
+              <ErrorState message={wallFrame.message} onRetry={wallFrame.retry} />
+            </div>
+          )}
+          {load.state === 'ready' && !awaitingApproval && (wallFrame.mode === 'srcdoc' || wallFrame.mode === 'ready') && (
             <iframe
               ref={frameRef}
-              srcDoc={load.doc}
+              // WHY one or the other: on the computer the page loads from its own walled-off address; elsewhere it is the in-page
+              // frame it has always been. Never both, and never a silent fall back from one to the other.
+              {...(wallFrame.mode === 'ready' ? { src: wallFrame.url } : { srcDoc: load.doc })}
               // WHY the name: main's frame guard (page-frame-guard.ts) learns which frames are
               // pages by it, and refuses to let one navigate itself away (design §4).
               name={PAGE_FRAME_NAME}
