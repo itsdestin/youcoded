@@ -16,6 +16,7 @@
 // Writes go through NativeHome.mutateJson (the dev instance and the built app share
 // ~/.youcoded, so the file lock is mandatory — native-home invariant).
 import type { NativeHome } from '../native-home';
+import { log } from '../logger';
 import { isContextMode, type ContextMode } from '../../shared/context-preferences';
 
 const FILE = 'context-sizes.json';
@@ -36,7 +37,10 @@ export class ContextSizeStore {
     let raw: unknown;
     // readJson rethrows non-ENOENT I/O errors; an unreadable file must not stop a
     // chat from resuming, it just means "nothing saved".
-    try { raw = this.home.readJson(FILE); } catch { return null; }
+    try { raw = this.home.readJson(FILE); } catch (err) {
+      log('WARN', 'ContextSizeStore', 'could not read saved context sizes; using the default for new chats', { error: String(err) });
+      return null;
+    }
     const mode = sizesOf(raw)[sessionId];
     return isContextMode(mode) ? mode : null;
   }
