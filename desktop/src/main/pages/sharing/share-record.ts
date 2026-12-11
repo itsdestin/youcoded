@@ -1,0 +1,152 @@
+// A page's share record and the sharer's version counter (pages sharing task 5, design 2.3 and 2.4).
+//
+// `<page folder>/.share/record.json` says where a page came from (installed copies) and what THIS person
+// published (the sharer). It syncs with the folder so every computer agrees, which is why it holds no
+// absolute path. WHY the record is written LAST in every file swap: files and record can arrive on another
+// computer in either order; a record that always lands after the files means "the record says X" is only
+// ever read when the files for X are already there (or `pending` says an update was in progress).
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import { atomicWrite } from '../../atomic-write';
+
+export const SHARE_DIR = '.share';
+export const RECORD_FILE = 'record.json';
+
+export type RecordOrigin = 'local' | 'catalog' | 'link' | 'file' | 'builtin';
+export type RecordSource =
+  | { kind: 'catalog'; id: string }
+  | { kind: 'gist'; id: string; owner: string }
+  | { kind: 'file' }
+  | { kind: 'plugin'; pluginId: string; part: string };
+
+export interface ShareState {
+  /** The number the app gives this page's shared copies. */
+  version: number;
+  lastContentId: string;
+  /** Every content id this page has been shared as, with its number. WHY (a small addition to the design's
+   *  record): "a page whose only change was reverted gets its old number back" needs more than the last id. */
+  history?: Record<string, number>;
+  mode: 'link' | 'public';
+  link?: { gistId: string; url: string };
+  listing?: { id: string; url: string; sourceCommit?: string };
+}
+
+export interface ShareRecord {
+  v: 1;
+  packageId: string;
+  origin: RecordOrigin;
+  source: RecordSource | null;
+  contentId: string;
+  displayVersion?: number;
+  installedAt?: string;
+  basedOn?: { id: string; version: number; contentId: string };
+  /** "Keep mine" for that version. */
+  dismissed?: string;
+  /** An update swap in progress (design 3.9). */
+  pending?: { contentId: string; checkpointAt: string };
+  share?: ShareState;
+}
+
+const recordPath = (pageDir: string) => path.join(pageDir, SHARE_DIR, RECORD_FILE);
+// A sync engine's conflict copy of the record: "record (from Laptop, 2026-12-10).json".
+const COPY_RE = /^record \(from .+, \d{4}-\d{2}-\d{2}\)\.json$/;
+
+/** A record must carry no absolute path: it syncs between computers. */
+export function absolutePathIn(value: unknown): string | null {
+  if (typeof value === 'string') return /^(?:[A-Za-z]:[\\/]|\/|\\\\)/.test(value) || /(?:^|\s)~[\\/]/.test(value) ? value : null;
+  if (Array.isArray(value)) { for (const v of value) { const r = absolutePathIn(v); if (r) return r; } return null; }
+  if (value && typeof value === 'object') {
+    for (const v of Object.values(value)) {
+      // URLs are not paths even though a naive "starts with /" never matches them; only raw strings are checked.
+      const r = absolutePathIn(v); if (r) return r;
+    }
+  }
+  return null;
+}
+
+/** Sanity check of a parsed record; null when it is not one. */
+function parseRecord(text: string): ShareRecord | null {
+  let j: unknown;
+  try { j = JSON.parse(text); } catch { return null; }
+  if (!j || typeof j !== 'object') return null;
+  const r = j as Record<string, unknown>;
+  if (r.v !== 1 || typeof r.packageId !== 'string' || typeof r.contentId !== 'string' || typeof r.origin !== 'string') return null;
+  return r as unknown as ShareRecord;
+}
+
+export async function readRecord(pageDir: string): Promise<ShareRecord | null> {
+  try { return parseRecord(await fs.readFile(recordPath(pageDir), 'utf8')); } catch { return null; }
+}
+
+/** Write the record. Throws when it would hold an absolute path (it would leak the sharer's folders and
+ *  mean nothing on another computer). */
+export async function writeRecord(pageDir: string, record: ShareRecord): Promise<void> {
+  const bad = absolutePathIn(record);
+  if (bad) throw new Error('a share record must not hold an absolute path');
+  await atomicWrite(recordPath(pageDir), JSON.stringify(record, null, 2) + '\n');
+}
+
+/** Run the file changes, and only if they all succeed write the record. The record-last rule in one place. */
+export async function writeFilesThenRecord(pageDir: string, writeFiles: () => Promise<void>, record: ShareRecord): Promise<void> {
+  await writeFiles();
+  await writeRecord(pageDir, record);
+}
+
+/** The version number for what is being shared now. Same content -> same number; new content -> the next number
+ *  after every number ever used; content shared before -> its old number. */
+export function nextShareVersion(share: ShareState | undefined, contentId: string): { version: number; history: Record<string, number> } {
+  const history: Record<string, number> = { ...(share?.history ?? {}) };
+  // A record written before `history` existed knows only its last id.
+  if (share && history[share.lastContentId] === undefined) history[share.lastContentId] = share.version;
+  const known = history[contentId];
+  if (known !== undefined) return { version: known, history };
+  const version = Math.max(0, ...Object.values(history)) + 1;
+  history[contentId] = version;
+  return { version, history };
+}
+
+export type RecordStatus =
+  /** The record's files are the ones on disk (or the update in progress). */
+  | 'agree'
+  /** One record, but the files differ: the copy was changed, or files and record are still syncing. */
+  | 'differ'
+  /** Several copies and none matches the files: dropped, derived again from the files. */
+  | 'rederived'
+  | 'none';
+
+/**
+ * Read the record, resolving sync conflict copies of it (design 2.4). `filesContentId` is the content id of the
+ * page's files as they are now. Of several records the one whose contentId (or pending.contentId) matches the
+ * files wins; copies are removed. If none matches, all are dropped and a plain local record is derived from the files
+ * rather than guessing. A single record is never dropped: a mismatch there only means the copy changed or is syncing.
+ */
+export async function resolveRecord(pageDir: string, filesContentId: string, derive: { packageId: string }): Promise<{ record: ShareRecord | null; status: RecordStatus }> {
+  const dir = path.join(pageDir, SHARE_DIR);
+  let names: string[] = [];
+  try { names = await fs.readdir(dir); } catch { /* no .share folder */ }
+  const copyFiles = names.filter((n) => COPY_RE.test(n));
+  const candidates: Array<{ file: string; record: ShareRecord }> = [];
+  const main = await readRecord(pageDir);
+  if (main) candidates.push({ file: recordPath(pageDir), record: main });
+  for (const n of copyFiles) {
+    try { const r = parseRecord(await fs.readFile(path.join(dir, n), 'utf8')); if (r) candidates.push({ file: path.join(dir, n), record: r }); } catch { /* unreadable copy: leave it */ }
+  }
+  if (candidates.length === 0) return { record: null, status: 'none' };
+  const matches = (r: ShareRecord) => r.contentId === filesContentId || r.pending?.contentId === filesContentId;
+  const removeCopies = async (keep: string | null) => { for (const n of copyFiles) { const f = path.join(dir, n); if (f !== keep) await fs.rm(f, { force: true }).catch(() => {}); } };
+  if (candidates.length === 1) {
+    await removeCopies(null);
+    return { record: candidates[0].record, status: matches(candidates[0].record) ? 'agree' : 'differ' };
+  }
+  const winner = candidates.find((c) => matches(c.record));
+  if (winner) {
+    // WHY copy it over the canonical name: later reads look at record.json only.
+    if (winner.file !== recordPath(pageDir)) await writeRecord(pageDir, winner.record);
+    await removeCopies(null);
+    return { record: winner.record, status: 'agree' };
+  }
+  const fresh: ShareRecord = { v: 1, packageId: derive.packageId, origin: 'local', source: null, contentId: filesContentId };
+  await writeRecord(pageDir, fresh);
+  await removeCopies(null);
+  return { record: fresh, status: 'rederived' };
+}
