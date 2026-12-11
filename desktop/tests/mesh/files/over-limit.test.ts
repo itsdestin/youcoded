@@ -28,6 +28,7 @@ describe.each([['A', 'B'], ['B', 'A']])('%s grows a synced file past the limit; 
     expect(get(w, other, 'f.bin')).toBeNull();                              // never a stale smaller version presented as current
     expect(get(w, other, 'keep.txt')!.toString()).toBe('k');
     expect(named().length).toBe(2); expect(named().every((x) => x.includes(' 1500000'))).toBe(true);   // each device, once, with the size
+    for (const n of [grower, other]) expect((await (w.devs.get(n)!.project.status())).attention).toMatchObject([{ reason: 'file-over-limit', path: 'f.bin' }]);   // the reading a screen can use later
     noAlarm(w);
     const small2 = randomBytes(400_000); put(w, grower, 'f.bin', small2);   // under the limit again
     await settle(w);
@@ -53,6 +54,18 @@ describe.each([['A', 'B'], ['B', 'A']])('%s grows a synced file past the limit; 
     noAlarm(w);
   }, 180_000);
 
+  it('renamed AND grown past the limit: the old name leaves the other device too (no stale copy), the new name never goes there, the grower keeps it', async () => {
+    const w = await mk();
+    const small = randomBytes(500_000); put(w, grower, 'f.bin', small); put(w, grower, 'keep.txt', Buffer.from('k')); await settle(w);
+    expect(get(w, other, 'f.bin')!.equals(small)).toBe(true);
+    fs.renameSync(path.join(w.devs.get(grower)!.root, 'f.bin'), path.join(w.devs.get(grower)!.root, 'g.bin'));
+    const big = randomBytes(1_500_000); put(w, grower, 'g.bin', big);
+    await settle(w);
+    expect(get(w, other, 'f.bin')).toBeNull(); expect(get(w, other, 'g.bin')).toBeNull();
+    expect(get(w, grower, 'g.bin')!.equals(big)).toBe(true);
+    noAlarm(w);
+  }, 180_000);
+
   it('grown past the limit before the other device ever got it: it is never sent; and a restart in between changes nothing', async () => {
     const w = await mk();
     w.offline.add(other);
@@ -65,6 +78,23 @@ describe.each([['A', 'B'], ['B', 'A']])('%s grows a synced file past the limit; 
     expect(get(w, other, 'f.bin')).toBeNull();
     expect(get(w, other, 'keep.txt')!.toString()).toBe('k');
     expect(get(w, grower, 'f.bin')!.equals(big)).toBe(true);
+    noAlarm(w);
+  }, 180_000);
+});
+
+describe('both devices grow the same file past the limit', () => {
+  it('each keeps its own big file, the file is out of both histories, and both report it', async () => {
+    const w = await mk();
+    put(w, 'A', 'f.bin', randomBytes(500_000)); put(w, 'A', 'keep.txt', Buffer.from('k')); await settle(w);
+    w.offline.add('A'); w.offline.add('B');
+    const bigA = randomBytes(1_400_000); const bigB = randomBytes(1_600_000);
+    put(w, 'A', 'f.bin', bigA); put(w, 'B', 'f.bin', bigB);
+    for (let i = 0; i < 4; i++) await w.step();
+    w.offline.clear(); await w.devs.get('A')!.project.hello(); await w.devs.get('B')!.project.hello();
+    await settle(w);
+    expect(get(w, 'A', 'f.bin')!.equals(bigA)).toBe(true); expect(get(w, 'B', 'f.bin')!.equals(bigB)).toBe(true);
+    expect(get(w, 'A', 'keep.txt')!.toString()).toBe('k'); expect(get(w, 'B', 'keep.txt')!.toString()).toBe('k');
+    expect(named().length).toBe(2);                                          // both said so, once each
     noAlarm(w);
   }, 180_000);
 });

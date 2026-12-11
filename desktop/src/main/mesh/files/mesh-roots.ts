@@ -34,6 +34,11 @@ export async function writeMeshMarker(root: string, projectId?: string, replace 
   if (have && /^project: /m.test(have) && !replace) return;   // another project's marker is never rewritten here (only a copy still being unpacked, which is ours by construction, may change its id between tries)
   await fs.promises.writeFile(file, `mesh-files\n${projectId ? `project: ${projectId}\n` : ''}`);
 }
+/** The project id the folder's marker names, or null (no marker, or one written before ids were kept). */
+export async function readMeshMarkerId(root: string): Promise<string | null> {
+  const m = /^project: (.+)$/m.exec(await fs.promises.readFile(path.join(root, MARKER), 'utf8').catch(() => '' /* benign: no marker */));
+  return m ? m[1].trim() : null;
+}
 /** Is the folder at `root` the one registered as `projectId`? 'ok' = mesh's marker and history are there and the marker names this project (or names none: written before ids were kept);
  *  'other' = a marker for another project; 'none' = no marker or no history (some other folder, or one that was emptied). */
 export async function meshFolderIdentity(root: string, projectId: string): Promise<'ok' | 'other' | 'none'> {

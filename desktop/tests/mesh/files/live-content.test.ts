@@ -15,6 +15,12 @@ const settle = async (w: FilesWorld, net?: Parameters<FilesWorld['quiesce']>[0])
 const bytesOf = (w: FilesWorld, name: string, rel: string): Buffer => fs.readFileSync(path.join(w.devs.get(name)!.root, rel));
 const outFiles = (w: FilesWorld, name: string): string[] => { try { return fs.readdirSync(path.join(w.devs.get(name)!.root, '.youcoded', 'mesh-files', 'out')); } catch { return []; } };
 
+/** The "done" answers a device has been sent (the receiver says done only for an update it really took in). */
+function acksSeenBy(w: FilesWorld, name: string): boolean[] {
+  const p = w.devs.get(name)!.project; const seen: boolean[] = []; const orig = p.onHave.bind(p);
+  (p as { onHave: typeof p.onHave }).onHave = (sender, h) => { if (h.done) seen.push(true); return orig(sender, h); };
+  return seen;
+}
 describe('project content as live pieces', () => {
   it('a big file that changes in steps ends on the other device with the final bytes, and nothing of it was ever sent as a stored frame', async () => {
     const w = new FilesWorld(['A', 'B']); await w.all();
@@ -258,5 +264,39 @@ describe('an announced update that never arrives', () => {
     }
     expect(wants).toBeGreaterThan(0); expect(wants).toBeLessThanOrEqual(5);
     expect(reported.filter((x) => x.includes('update-never-arrived'))).toHaveLength(1);
+  }, 120_000);
+
+  it('an update the receiver could not take in is never answered "done": a refusal leads to a new try that arrives (never acked and lost)', async () => {
+    const w = new FilesWorld(['A', 'B']); await w.all();
+    w.write('A', 'seed.txt', 'seed'); await settle(w);
+    const imp = vi.spyOn(w.devs.get('B')!.project as unknown as { importBundle: (...a: unknown[]) => Promise<boolean> }, 'importBundle');
+    imp.mockResolvedValueOnce(false);                                   // git refused the first one
+    const acks = acksSeenBy(w, 'A');
+    w.write('A', 'x.txt', 'new file');
+    await settle(w);
+    expect(imp.mock.calls.length).toBeGreaterThanOrEqual(2);                     // it was sent again, not dropped as delivered
+    expect(acks.length).toBeGreaterThanOrEqual(1); expect(acks.length).toBeLessThanOrEqual((await Promise.all(imp.mock.results.map((r) => r.value))).filter(Boolean).length);   // never more "done" answers than updates really taken in
+       // "done" only for what was really taken in
+    expect(w.read('B', 'x.txt')).toBe('new file');
+    expect((await w.heads())[0]).toBe((await w.heads())[1]);
+  }, 120_000);
+
+  it('a thin update whose base the receiver lacks (parked) is followed by a FULL one, and the files arrive', async () => {
+    const w = new FilesWorld(['A', 'B']); await w.all();
+    w.write('A', 'seed.txt', 'seed'); await settle(w);
+    w.offline.add('B');
+    w.write('A', 'x1.txt', 'one'); await w.step({ only: ['A'] }); await w.step({ only: ['A'] });
+    const a = w.devs.get('A')!.project as unknown as { head(): Promise<string | null>; state: { peerHeads: Record<string, string> } };
+    const c1 = (await a.head())!;
+    w.write('A', 'x2.txt', 'two'); await w.step({ only: ['A'] }); await w.step({ only: ['A'] });
+    // A believes B already holds c1 (B never did): the next update is cut thin on top of it, and B can only park it
+    for (const k of Object.keys(a.state.peerHeads)) a.state.peerHeads[k] = c1;
+    const acks = acksSeenBy(w, 'A'); const imp = vi.spyOn(w.devs.get('B')!.project as unknown as { importBundle: (...a: unknown[]) => Promise<boolean> }, 'importBundle');
+    w.offline.clear(); await w.devs.get('B')!.project.hello();
+    await settle(w);
+    expect(acks.length).toBeGreaterThanOrEqual(1); expect(acks.length).toBeLessThanOrEqual((await Promise.all(imp.mock.results.map((r) => r.value))).filter(Boolean).length);   // never more "done" answers than updates really taken in
+    
+    expect(w.read('B', 'x1.txt')).toBe('one'); expect(w.read('B', 'x2.txt')).toBe('two');
+    expect((await w.heads())[0]).toBe((await w.heads())[1]);
   }, 120_000);
 });

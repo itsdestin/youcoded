@@ -12,7 +12,7 @@
 import fs from 'fs';
 import path from 'path';
 import { createHash } from 'crypto';
-import { ensureDir, writeFileDurable } from '../fs-durable';
+import { ensureDirOne, writeFileDurable } from '../fs-durable';
 import type { ChunkBody } from './wire';
 
 export class InboxRefusal extends Error {
@@ -38,7 +38,7 @@ export class Inbox {
 
   /** Take one verified chunk. Returns the finished bundle when this chunk completed one and it checked out; otherwise null (more to come). */
   async accept(sender: string, c: ChunkBody): Promise<Assembled | null> {
-    await ensureDir(this.dir);
+    await ensureDirOne(this.dir);   // WHY not recursive (review S6): a vanished project folder must not be rebuilt as a stub by an incoming piece
     const k = this.key(sender, c.bundle);
     const metaFile = path.join(this.dir, `${k}.meta.json`);
     let meta: Meta | null = null;
@@ -50,12 +50,14 @@ export class Inbox {
         throw new InboxRefusal('inconsistent', 'a chunk disagrees with the transfer it belongs to');
       }
     } else {
+      // WHY a late piece of a bundle that is already whole is ignored (review note): it would start a new transfer record, and its first-piece rule would throw away the sender's NEWER unfinished transfer
+      if (this.#finished.includes(k) || (await fs.promises.stat(path.join(this.dir, `${k}.bundle`)).then(() => true, () => false /* benign: no assembled file */))) return null;
       // WHY the sender's other unfinished transfers go first (review of the third live run, M1): a sender has one bundle in flight per project, and a newer snapshot REPLACES the old one. The old half-received parts
       // used to stay for an hour, and a few replacements of a growing file filled the inbox quota, after which every first piece was refused and sync stopped silently.
       await this.dropOthers(sender, k);
       // WHY the quota is checked for the whole declared size up front: a transfer that cannot fit is refused at its first chunk, not after filling the disk
       if ((await this.usedBytes()) + c.total > this.o.quotaBytes) throw new InboxRefusal('quota', 'the inbox is full of other transfers');
-      await writeFileDurable(metaFile, Buffer.from(JSON.stringify(declared)));
+      await writeFileDurable(metaFile, Buffer.from(JSON.stringify(declared)), 0o600, true);
     }
     this.o.crash?.('inbox:before-part');
     await this.writePart(path.join(this.dir, `${k}.${c.index}.part`), c.bytes);
@@ -68,6 +70,8 @@ export class Inbox {
   readonly #warm = new Set<string>();
   private known(k: string): Set<number> { let s = this.#got.get(k); if (!s) { s = new Set(); this.#got.set(k, s); } return s; }
   #written = 0;
+  /** The last few transfers that were assembled (a late piece of one of them must not start anything). */
+  readonly #finished: string[] = [];
   /** One piece to disk: a temp file renamed into place. WHY the flush to disk only on every 16th piece and at the end: a flush per piece made a 256 MB transfer (~1100 pieces) wait for the disk 1100 times; a piece that a crash tore is caught by the whole-bundle checksum, which refuses the bundle and starts it over. */
   private async writePart(target: string, bytes: Uint8Array): Promise<void> {
     const tmpFile = `${target}.tmp.${process.pid}.${this.#written}`;
@@ -115,7 +119,7 @@ export class Inbox {
     // parts are not needed any more; the bundle file is what the importer reads
     for (let i = 0; i < c.of; i++) await fs.promises.rm(path.join(this.dir, `${k}.${i}.part`), { force: true });
     await fs.promises.rm(path.join(this.dir, `${k}.meta.json`), { force: true });
-    this.#got.delete(k); this.#warm.delete(k);
+    this.#got.delete(k); this.#warm.delete(k); this.#finished.push(k); if (this.#finished.length > 16) this.#finished.shift();
     return { sender, bundleId: k.slice(sender.length + 1), file: out, newTip: c.newTip, baseTip: c.baseTip };
   }
 
@@ -135,6 +139,7 @@ export class Inbox {
 
   /** Remove one transfer's parts and notes. */
   async drop(k: string): Promise<void> {
+    this.#got.delete(k); this.#warm.delete(k);   // WHY: the memory of which pieces are on disk must go with them (review note)
     for (const f of await fs.promises.readdir(this.dir)) if (f.startsWith(`${k}.`)) await fs.promises.rm(path.join(this.dir, f), { force: true });
   }
 
@@ -159,6 +164,12 @@ export class Inbox {
       } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
     }
     for (const n of names.filter((x) => x.endsWith('.tmp'))) await fs.promises.rm(path.join(this.dir, n), { force: true });
+    // WHY (review note): a piece's temp file (`<k>.<i>.part.tmp.<pid>.<n>`) left by a crash is never read again; those older than a minute (not one being written right now) go
+    for (const n of names.filter((x) => /\.part\.tmp\.\d+\.\d+$/.test(x))) {
+      const f = path.join(this.dir, n);
+      const age = await fs.promises.stat(f).then((st) => Date.now() - st.mtimeMs, () => -1 /* benign: already gone */);
+      if (age > 60_000) await fs.promises.rm(f, { force: true });
+    }
     return removed;
   }
 }

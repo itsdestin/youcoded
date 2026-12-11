@@ -96,7 +96,7 @@ import { ProjectFetcher, type FetchEvent, type FetchFacts, type FetchFailure } f
 import { ProjectIds } from './files/project-ids';
 import { projectFolderIsHere } from './project-here';
 import { checkShareable, cannotShareWhy, realOrResolved } from './files/share-guard';
-import { setMeshRoot, hasMeshMarker, isOlderSyncHistory, meshFolderIdentity } from './files/mesh-roots';
+import { setMeshRoot, hasMeshMarker, isOlderSyncHistory, meshFolderIdentity, readMeshMarkerId } from './files/mesh-roots';
 import { ensureYoucodedExcluded } from './files/git-exclude';
 import { ProjectWatcher } from './files/watcher';
 import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
@@ -1304,17 +1304,22 @@ export class MeshService {
    * `filesOn` is the name of the device that has the files (for the assistant's note only).
    */
   startChatHere(chat: string, o?: { talkOnly?: boolean; filesOn?: string | null; restricted?: boolean }): Promise<boolean> {
-    // WHY one start per chat at a time (R5 review): the asked/restricted marks below belong to ONE start. A second start arriving while the first runs used to share them (and its `finally` cleared the first's marks), so a normal open could
-    // be started restricted, or a restricted one with files. The second call now simply waits for and shares the first one's answer.
-    const flying = this.#starting.get(chat); if (flying) return flying;
-    if (o?.talkOnly) this.#talkAsked.set(chat, o.filesOn ?? null);
-    // WHY (R5): restricted = start WITHOUT the project even though it is here (a declined folder question puts the chat back as it was). Memory only, for this one start: a later open, or a restart, decides from the project folder and the log again
-    if (o?.restricted) this.#forceRestricted.add(chat);
-    const run = this.startChatHereChecked(chat).finally(() => { this.#starting.delete(chat); this.#talkAsked.delete(chat); this.#forceRestricted.delete(chat); });
-    this.#starting.set(chat, run);
-    return run;
+    // WHY one start per chat at a time, and options never mixed (R5 review): the asked/restricted marks below belong to ONE start. A second call with the SAME options simply shares the running start's answer; one with DIFFERENT options
+    // waits for it and then makes its own start (which finds the chat already running if the first one worked, and answers true then).
+    const key = `${o?.talkOnly ? 1 : 0}${o?.restricted ? 1 : 0}`;
+    const flying = this.#starting.get(chat);
+    if (flying && flying.key === key) return flying.run;
+    const go = (): Promise<boolean> => {
+      if (o?.talkOnly) this.#talkAsked.set(chat, o.filesOn ?? null);
+      // WHY (R5): restricted = start WITHOUT the project even though it is here (a declined folder question puts the chat back as it was). Memory only, for this one start: a later open, or a restart, decides from the project folder and the log again
+      if (o?.restricted) this.#forceRestricted.add(chat);
+      const run: Promise<boolean> = this.startChatHereChecked(chat).finally(() => { if (this.#starting.get(chat)?.run === run) this.#starting.delete(chat); this.#talkAsked.delete(chat); this.#forceRestricted.delete(chat); });
+      this.#starting.set(chat, { key, run });
+      return run;
+    };
+    return flying ? flying.run.then(go, go) : go();
   }
-  readonly #starting = new Map<string, Promise<boolean>>();
+  readonly #starting = new Map<string, { key: string; run: Promise<boolean> }>();
   private startChatHereChecked(chat: string): Promise<boolean> {
     return this.startChatHereUnchecked(chat).catch((e) => {
       // WHY loud and not a guess: an unreadable provider record means this device cannot know which provider the chat ran on; the chat stays where it is and the log says why
@@ -1415,7 +1420,10 @@ export class MeshService {
           const v = await this.shareVerdict(recorded, row);
           if (!v.ok) { this.o.log('files', { note: `not shared: ${v.why}` }); return { refusal: 'cannot-share' as const, why: cannotShareWhy(v.why) }; }
           // WHY the REAL folder from here on: it is what is looked at, registered and remembered, so a link can never point the sharing somewhere else
-          return { id: await ids.previewFor(v.real), folder: v.real, name: path.basename(v.real) };
+          // WHY the mark's id first (M1): a folder whose hidden mark already names a project keeps THAT id (a crash before the registry was written, a reset profile, a moved folder); a copy of a shared folder is refused
+          const marked = await this.markedIdFor(v.real, ids);
+          if (marked && 'duplicate' in marked) return { refusal: 'cannot-share' as const, why: 'overlaps-shared-project' as const };
+          return { id: marked ? marked.id : await ids.previewFor(v.real), folder: v.real, name: path.basename(v.real) };
         },
         // WHY no watcher yet: the first round would send the whole history and compete with the copy being cut for this very request; the watcher starts once the copy is kept (keep)
         share: async (folder, id) => {
@@ -1427,7 +1435,7 @@ export class MeshService {
           const h = this.heldAt(folder); if (!h) throw new Error('the folder was not shared'); return h;
           } catch (e) { await this.removeMadeByRequest(real); throw e; }
         },
-        keep: async (folder, id) => { await ids.adopt(id, folder); this.#madeByRequest.delete(this.foldKey(await realOrResolved(folder))); this.startWatcher(folder); },
+        keep: async (folder, id) => { await this.claimId(ids, id, folder); this.#madeByRequest.delete(this.foldKey(await realOrResolved(folder))); this.startWatcher(folder); },
         unshare: async (folder) => { await this.unshareFolder(folder); await ids.forget(folder); await this.removeMadeByRequest(folder); },
       },
     });
@@ -1473,7 +1481,7 @@ export class MeshService {
     for (const [id, folder] of await ids.all()) {
       if (!(await projectFolderIsHere(folder))) { await this.noteAbsent(id, folder); continue; }
       // WHY: a folder at the remembered place that is not this project's (no mark of ours, or another project's) is never written into or adopted at a restart
-      if ((await meshFolderIdentity(folder, id)) !== 'ok') { await this.noteAbsent(id, folder, 'other'); continue; }
+      { const ident = await meshFolderIdentity(folder, id); if (ident !== 'ok') { await this.noteAbsent(id, folder, ident === 'none' ? 'history-gone' : 'other'); continue; } }
       // WHY through registerProject (idempotent, one at a time per folder): a request that shares the same folder while this runs gets the same project, never a second one
       await this.registerProject({ id: `project:${id}`, kind: 'project', root: folder }, id).catch((cause) => reportFailure({ what: 'share a project folder again after a restart (it stays shared; the next start tries again)', cause, where: 'mesh.service' }));
     }
@@ -1483,43 +1491,65 @@ export class MeshService {
   /** Registered projects whose folder is not there (renamed away, unplugged, deleted) at start or while running: reported once, kept registered, looked at again every minute and at every connect/hello. */
   readonly #absent = new Map<string, { folder: string; told: string }>();
   #absentTimer: { cancel(): void } | null = null;
-  private async noteAbsent(id: string, folder: string, because?: 'missing' | 'unreadable' | 'empty' | 'other'): Promise<void> {
+  private async noteAbsent(id: string, folder: string, because?: 'missing' | 'unreadable' | 'empty' | 'other' | 'history-gone'): Promise<void> {
     const why = because ?? await fs.promises.stat(folder).then((st) => (st.isDirectory() ? 'unreadable' : 'missing'), (e: NodeJS.ErrnoException) => (e.code === 'ENOENT' || e.code === 'ENOTDIR' ? 'missing' : 'unreadable') /* benign: the answer IS the reason */);
-    if (!this.#absent.has(id)) reportFailure({ what: 'sync a project (its folder is not here; it stays registered and is looked for again every minute)', cause: new Error(`project-root-gone:${why}`), where: 'mesh.files' });
-    this.#absent.set(id, { folder, told: why }); this.armAbsent();
+    if (!this.#absent.has(id)) reportFailure({ what: 'sync a project (its folder is not here; it stays registered and is looked for again every minute)', cause: new Error(`project-root-gone:${why}`), where: 'mesh.files', scope: id });
+    this.#absent.set(id, { folder, told: why }); this.heldAt(folder)?.project.noteAttention(`project-root-gone:${why}`); this.armAbsent();
   }
   private armAbsent(): void {
     // WHY also while projects are running (fifth live run, R7a): a renamed-away root of a RUNNING project gave no file event and no peer traffic for 4.5 minutes, so nothing looked; one cheap look per project each minute does not depend on either
     if (this.#absentTimer || (this.#absent.size === 0 && this.#sharedProjects.size === 0) || this.#stopped) return;
-    this.#absentTimer = this.#clock.setTimeout(() => { this.#absentTimer = null; void this.recheckAbsent().catch((cause) => reportFailure({ what: 'look again for a project folder that was not here', cause, where: 'mesh.files' })); }, 60_000);
+    // WHY re-armed in `finally` (review S5): a look that threw used to end the loop for good
+    this.#absentTimer = this.#clock.setTimeout(() => {
+      this.#absentTimer = null;
+      void this.recheckAbsent().catch((cause) => reportFailure({ what: 'look again for a project folder that was not here', cause, where: 'mesh.files' })).finally(() => this.armAbsent());
+    }, 60_000);
+  }
+  #absentRun: Promise<void> | null = null;
+  /** `p`, or `dflt` when it has not answered in `ms` (a dead network share or a removable drive can hang a folder look for ever). */
+  private async within<T>(p: Promise<T>, ms: number, dflt: T): Promise<T> {
+    let t: { cancel(): void } | undefined;
+    const late = new Promise<T>((res) => { t = this.#clock.setTimeout(() => res(dflt), ms); });
+    try { return await Promise.race([p, late]); } finally { t?.cancel(); }
+  }
+  /** What a look at one project's folder finds: 'ok', or why not. `unreadable` also when the look did not answer in time: a folder that cannot be asked is never "gone" or "empty". */
+  private async lookAt(id: string, folder: string): Promise<'ok' | 'missing' | 'unreadable' | 'other' | 'history-gone'> {
+    return this.within((async () => {
+      if (!(await projectFolderIsHere(folder))) return 'missing' as const;
+      const ident = await meshFolderIdentity(folder, id);
+      return ident === 'ok' ? 'ok' as const : ident === 'none' ? 'history-gone' as const : 'other' as const;
+    })(), 10_000, 'unreadable' as const);
+  }
+  /** One look at every running project, and at the ones that were told as absent. Never two at once (a second caller gets the run in progress, so nothing is reported twice). */
+  recheckAbsent(): Promise<void> {
+    if (this.#absentRun) return this.#absentRun;
+    const run = this.recheckAbsentOnce().finally(() => { this.#absentRun = null; });
+    this.#absentRun = run; return run;
   }
   /** A registered project whose folder is back (the same one: mesh's marker and history, naming this project) is picked up again; a different folder at that path is never adopted and is said so, once. */
-  async recheckAbsent(): Promise<void> {
-    // running projects first: one look each; a root that is gone or is not this project's is noted (said once) and stays registered
-    for (const h of [...this.#sharedProjects.values()]) {
-      if (this.#absent.has(h.id)) continue;
-      if (!(await projectFolderIsHere(h.folder))) await this.noteAbsent(h.id, h.folder);
-      else if ((await meshFolderIdentity(h.folder, h.id)) !== 'ok') await this.noteAbsent(h.id, h.folder, 'other');
-    }
+  private async recheckAbsentOnce(): Promise<void> {
+    // running projects first: one look each (all at once); a root that is gone or is not this project's is noted (said once) and stays registered
+    const running = [...this.#sharedProjects.values()].filter((h) => !this.#absent.has(h.id));
+    const seen = await Promise.all(running.map(async (h) => ({ h, r: await this.lookAt(h.id, h.folder) })));
+    for (const { h, r } of seen) if (r !== 'ok') await this.noteAbsent(h.id, h.folder, r === 'missing' ? undefined : r);
     for (const [id, a] of [...this.#absent]) {
-      if (!(await projectFolderIsHere(a.folder))) continue;
+      const r = await this.lookAt(id, a.folder);
+      if (r === 'missing' || r === 'unreadable') continue;
       // WHY: a folder that was told as empty or unreadable is back only when it has files / can be read again (else it would be "found" and reported again every minute)
       if (a.told === 'empty' || a.told === 'unreadable') {
-        const names = await fs.promises.readdir(a.folder).catch(() => null /* benign: still unreadable */);
+        const names = await this.within(fs.promises.readdir(a.folder).catch(() => null /* benign: still unreadable */), 10_000, null);
         if (!names || (a.told === 'empty' && names.every((n) => n === '.youcoded'))) continue;
       }
-      const ident = await meshFolderIdentity(a.folder, id);
-      if (ident === 'ok') {
-        this.#absent.delete(id);
+      if (r === 'ok') {
+        this.#absent.delete(id); this.heldAt(a.folder)?.project.clearAttention('project-root-gone');
         // WHY a nudge: a project that stayed registered is picked up by a round now, not at the next safety poll
         this.#projectWatchers.get(this.foldKey(path.resolve(a.folder)))?.nudge();
         await this.registerProject({ id: `project:${id}`, kind: 'project', root: a.folder }, id).catch((cause) => { this.#absent.set(id, a); reportFailure({ what: 'share a project folder again after it came back', cause, where: 'mesh.files' }); });
-      } else if (a.told !== 'other') {
-        this.#absent.set(id, { ...a, told: 'other' });
-        reportFailure({ what: 'sync a project (a different folder is at its place now; it is never taken over)', cause: new Error('project-root-gone:other'), where: 'mesh.files' });
+      } else if (a.told !== r) {
+        this.#absent.set(id, { ...a, told: r }); this.heldAt(a.folder)?.project.clearAttention('project-root-gone'); this.heldAt(a.folder)?.project.noteAttention(`project-root-gone:${r}`);
+        reportFailure({ what: 'sync a project (a different folder is at its place now; it is never taken over)', cause: new Error(`project-root-gone:${r}`), where: 'mesh.files', scope: id });
       }
     }
-    this.armAbsent();
   }
   private foldsNames(): boolean { return process.platform === 'win32' || process.platform === 'darwin'; }
   private foldKey(p: string): string { return this.foldsNames() ? p.toLowerCase() : p; }
@@ -1544,6 +1574,8 @@ export class MeshService {
     if (await this.oldSyncClaims(space.root)) throw new Error('This folder is already kept in sync by the older sync; project files cannot share it as well.');
     // WHY the identity checked again here: the folder was looked at a moment ago (the sharing check); a folder replaced by a link or by another folder since must not be registered
     await this.assertSameFolder(space.root);
+    // WHY (M1): a mark that names ANOTHER project is never written over and never shared under this id; it is refused here by name rather than failing every later round
+    { const m = await readMeshMarkerId(space.root); if (m && m !== projectId) throw new Error('duplicate-of-shared-project'); }
     // WHY first: the project may be a git repository of its own; this app's hidden folder must not show up as new files in it
     await ensureYoucodedExcluded(space.root, (n) => this.o.log('files', { note: n.slice(0, 80) }));
     this.#sharedFolders.add(space.root); setMeshRoot(space.root, true);
@@ -1621,10 +1653,33 @@ export class MeshService {
     if (was && was.ino !== 0 && (was.dev !== st.dev || was.ino !== st.ino)) throw new Error('the folder was replaced before it was shared');
   }
   /** Share a folder of THIS device with the other devices: it keeps one project id for good (project-ids.ts) and is registered again at every start. Returns the project. */
+  /** The id the folder's own mark names and what to do with it (M1): `{id}` = keep that id (not registered anywhere, here already, or its old folder is gone: moved); `{duplicate}` = another existing folder is registered under it with the same mark (a COPY of a shared folder, never shared under the same id); null = no id in the mark. */
+  private async markedIdFor(real: string, ids: ProjectIds): Promise<{ id: string } | { duplicate: true } | null> {
+    const id = await readMeshMarkerId(real); if (!id) return null;
+    const at = await ids.folderOf(id);
+    if (!at || path.resolve(at) === path.resolve(real)) return { id };
+    if ((await projectFolderIsHere(at)) && (await meshFolderIdentity(at, id)) === 'ok') return { duplicate: true };
+    return { id };
+  }
+  /** Make the registry say `id` lives at `folder`: adopt when it is new, move when its old folder is gone. A shared old place is let go of (its hidden history stays). */
+  private async claimId(ids: ProjectIds, id: string, folder: string): Promise<void> {
+    const at = await ids.folderOf(id);
+    if (at && path.resolve(at) !== path.resolve(folder)) {
+      if ((await projectFolderIsHere(at)) && (await meshFolderIdentity(at, id)) === 'ok') throw new Error('duplicate-of-shared-project');
+      if (this.heldAt(at)) await this.unshareFolder(at);
+      await ids.move(id, folder); return;
+    }
+    // a stale id minted for this folder (never used) is dropped, so the folder has exactly one id: the mark's
+    const k = await ids.lookup(folder); if (k && k !== id) await ids.forget(folder);
+    await ids.adopt(id, folder);
+  }
   async shareFolder(folder: string): Promise<MeshProject> {
     const ids = this.#projectIds; if (!ids) throw new Error('project files are not running (needs test mode, the replicator flag, YOUCODED_MESH_FILES=1 and a set)');
     const real = await realOrResolved(folder);
-    const id = await ids.idFor(real);
+    const marked = await this.markedIdFor(real, ids);
+    if (marked && 'duplicate' in marked) { this.o.log('files', { note: 'duplicate-of-shared-project' }); throw new Error('duplicate-of-shared-project'); }
+    if (marked) await this.claimId(ids, marked.id, real);
+    const id = marked ? marked.id : await ids.idFor(real);
     return this.registerProject({ id: `project:${id}`, kind: 'project', root: real }, id);
   }
   /**

@@ -108,7 +108,7 @@ export class MeshFilesTransport implements SyncTransport {
       const b = parseHaveBody(f.body, this.o.maxBundleBytes);
       const p = this.byProjectId.get(b.project);
       if (!p) { this.unknown++; return; }
-      await p.onHave(sender, b); round = false;
+      round = await p.onHave(sender, b);
     } else throw new FrameReject('unknown files frame');
     // a received message is a reason to run a round now (the caller may also debounce): import, merge, answer
     if (this.o.pumpOnFrame === false || !round) return;

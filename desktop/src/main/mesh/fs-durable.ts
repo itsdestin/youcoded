@@ -11,6 +11,11 @@ export async function ensureDir(dir: string): Promise<void> {
   await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
 }
 
+/** Make ONE folder whose parent must already exist (no recursive mkdir). WHY: a project's hidden folders must never bring back a project root that vanished (review S6): the missing parent is an error (ENOENT), not a stub to be created. */
+export async function ensureDirOne(dir: string): Promise<void> {
+  try { await fs.promises.mkdir(dir, { mode: 0o700 }); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; }
+}
+
 /** fsync a folder so a rename or a new file in it survives a crash. Not supported on Windows: ignored there. */
 export async function syncDir(dir: string): Promise<void> {
   let h: fs.promises.FileHandle | undefined;
@@ -32,9 +37,9 @@ let seq = 0;
  * readable even for an instant), fsync it, rename over the target, fsync the folder. A reader sees the old
  * whole file or the new whole file. `mode` defaults to owner-only.
  */
-export async function writeFileDurable(target: string, bytes: Uint8Array, mode = 0o600): Promise<void> {
+export async function writeFileDurable(target: string, bytes: Uint8Array, mode = 0o600, parentMustExist = false): Promise<void> {
   const dir = path.dirname(target);
-  await ensureDir(dir);
+  await (parentMustExist ? ensureDirOne(dir) : ensureDir(dir));
   const tmp = `${target}.tmp.${process.pid}.${seq++}`;
   const h = await fs.promises.open(tmp, 'wx', mode);
   try {

@@ -60,7 +60,7 @@ describe('a shared project folder that goes away and comes back', () => {
     expect(gone().length).toBe(1);
   });
 
-  it('a different folder at that place is never taken over, and is said so; the real one is picked up when it is back', async () => {
+  it('a folder at that place with no mark of ours is never taken over, and is said so; the real one is picked up when it is back', async () => {
     const { folderA, folderB, homeA } = await setup();
     await W.stop('A');
     fs.renameSync(folderA, away(folderA));
@@ -68,7 +68,7 @@ describe('a shared project folder that goes away and comes back', () => {
     const A2 = await W.boot('A', { homeFolder: homeA, projectWatch: WATCH });
     await W.elapse(130_000, 10_000);
     expect(A2.svc.projectShared(folderA)).toBe(false);
-    expect(reported).toContain('project-root-gone:other');
+    expect(reported).toContain('project-root-gone:history-gone');   // no mark of ours and no history: not adopted, not rebuilt (it cannot be told from the person's own folder whose hidden folder was removed)
     expect(fs.existsSync(path.join(folderA, '.youcoded'))).toBe(false);     // nothing written into it
     expect(fs.existsSync(path.join(folderB, 'stranger.txt'))).toBe(false);
     fs.rmSync(folderA, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); fs.renameSync(away(folderA), folderA);
@@ -96,5 +96,22 @@ describe('a shared project folder that goes away and comes back', () => {
     // a second disappearance is reported again (the first one was cleared by the return)
     fs.renameSync(folderA, away(folderA)); await W.elapse(90_000, 5_000);
     expect(gone().length).toBe(2);
+  });
+
+  it('the hidden folder removed from a running project (git clean): reported once as history-gone, nothing is rebuilt or written, the files are untouched, and the project stays registered', async () => {
+    const { A, folderA, folderB } = await setup();
+    reported.length = 0;
+    fs.rmSync(path.join(folderA, '.youcoded'), { recursive: true, force: true });
+    await W.elapse(130_000, 10_000);
+    expect(gone()).toEqual(['project-root-gone:history-gone']);
+    expect(fs.existsSync(path.join(folderA, '.youcoded'))).toBe(false);         // not rebuilt on a guess
+    expect(fs.readFileSync(path.join(folderA, 'a.txt'), 'utf8')).toBe('one\n');  // the person's files are untouched
+    expect(fs.existsSync(path.join(folderB, 'a.txt'))).toBe(true);               // and nothing was deleted on the peer
+    expect(A.svc.projectShared(folderA)).toBe(true);
+  });
+  it('the minute-look is one run at a time: two callers share it', async () => {
+    const { A } = await setup();
+    const svc = A.svc as unknown as { recheckAbsent: () => Promise<void> };
+    const first = svc.recheckAbsent(); expect(svc.recheckAbsent()).toBe(first); await first;
   });
 });

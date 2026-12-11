@@ -10,8 +10,10 @@ import { log } from './logger';
 const DEDUPE_MS = 30_000;
 const lastLogged = new Map<string, number>();
 
-export function reportFailure(r: { what: string; cause?: unknown; where: string }): void {
-  const key = `${r.where}|${r.what}`;
+/** `scope` names what the failure is about (a project id): two projects with the same failure are two reports, not one (review S2). The cause is part of the key too. */
+export function reportFailure(r: { what: string; cause?: unknown; where: string; scope?: string }): void {
+  const msg0 = r.cause instanceof Error ? r.cause.message : typeof r.cause === 'string' ? r.cause : '';
+  const key = `${r.where}|${r.scope ?? ''}|${r.what}|${msg0}`;
   const now = Date.now();
   if ((lastLogged.get(key) ?? -Infinity) > now - DEDUPE_MS) return;
   lastLogged.set(key, now);

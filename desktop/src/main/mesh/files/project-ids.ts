@@ -78,6 +78,17 @@ export class ProjectIds {
       await this.save(next); this.map = next;
     });
   }
+  /** This device keeps `id` at `folder` NOW although it was kept at another place (the person moved or renamed the project folder). Only the list changes. */
+  move(id: string, folder: string): Promise<void> {
+    const f = path.resolve(folder);
+    return this.serial(async () => {
+      if (!ID.test(id)) throw new Error('not a project id');
+      const m = await this.load(); if (m.get(id) === f) return;
+      const next = new Map(m); for (const [i, p] of m) if (p === f) next.delete(i);   // a stale id minted for this very folder goes
+      next.set(id, f);
+      await this.save(next); this.map = next;
+    });
+  }
   /** Remember that a chat which names `recorded` (a folder as it is on another device) means `local` on this device. WHY: the chat's own record cannot change (it is the same chat everywhere), and the copy
    *  goes to the same place relative to THIS device's home, which is another path when the user name or the system differs. */
   alias(recorded: string, local: string): Promise<void> {

@@ -14,6 +14,8 @@ describe('a refused chat push', () => {
     let refusals = 0;
     // the relay says "set full" to every hold of this chat's lines from A, until it has said so enough times for the link to give up on a whole push
     w.hub.refuseHold = (dev, group) => (dev === 'A' && group.startsWith('chat.') && refusals++ < 7 ? new HoldRefused('set') : null);
+    // WHY B can say nothing to A (review S4): with B's wants and acks lost, a want cycle cannot repair the lines; only A's own retry can deliver them
+    w.hub.members.get('B')!.passFilter = () => 'drop';
     const lines = lineSet(3, 'r');
     await w.append('A', V, lines);
     await w.elapse(45_000, 1_000);                                       // the link tries 6 times (about 30 s) and gives up

@@ -116,3 +116,33 @@ describe('inbox: a newer bundle from the same sender replaces its unfinished old
     expect(fs.readdirSync(dir).filter((n) => n.startsWith(SENDER) && n.endsWith('.part'))).toHaveLength(1);
   });
 });
+
+describe('inbox: review notes', () => {
+  it('a late piece of a bundle that is already whole starts nothing and does not throw away the sender\'s newer unfinished transfer', async () => {
+    const dir = tmp('inbox-'); const ib = new Inbox(dir, { quotaBytes: 10 * 1024 * 1024 });
+    const old = parts(data, Buffer.alloc(16, 1)); const newer = parts(data, Buffer.alloc(16, 2));
+    let done = null as Awaited<ReturnType<Inbox['accept']>>; for (const p of old) done = await ib.accept(SENDER, p);
+    expect(done).not.toBeNull();
+    await ib.accept(SENDER, newer[0]);                                         // the newer transfer is under way
+    expect(await ib.accept(SENDER, old[1])).toBeNull();                        // a duplicate of an old piece arrives late
+    expect(fs.readdirSync(dir).filter((n) => n.endsWith('.part'))).toHaveLength(1);   // the newer transfer's piece is still there
+    expect(fs.readdirSync(dir).filter((n) => n.includes(`-${Buffer.alloc(16, 1).toString('hex')}.`) && !n.endsWith('.bundle'))).toEqual([]);   // and nothing of the old one came back
+  });
+  it('a dropped transfer is forgotten completely: the same transfer sent again from the start is whole again', async () => {
+    const dir = tmp('inbox-'); const ib = new Inbox(dir, { quotaBytes: 10 * 1024 * 1024 });
+    const ps = parts(data);
+    await ib.accept(SENDER, ps[0]); await ib.accept(SENDER, ps[1]);
+    await ib.drop(`${SENDER}-${ps[0].bundle.toString('hex')}`);
+    expect(await ib.accept(SENDER, ps[2])).toBeNull();                         // the memory of pieces 0 and 1 went with the drop: not whole
+    await ib.accept(SENDER, ps[0]);
+    const done = await ib.accept(SENDER, ps[1]); expect(done).not.toBeNull();
+  });
+  it('sweep removes the temp files of pieces a crash left behind (older than a minute), and only those', async () => {
+    const dir = tmp('inbox-'); const ib = new Inbox(dir, { quotaBytes: 10 * 1024 * 1024 });
+    await ib.accept(SENDER, parts(data)[0]);
+    const old = path.join(dir, `${SENDER}-${Buffer.alloc(16, 7).toString('hex')}.1.part.tmp.4242.9`); const fresh = path.join(dir, `${SENDER}-${Buffer.alloc(16, 7).toString('hex')}.2.part.tmp.4242.10`);
+    fs.writeFileSync(old, 'x'); fs.writeFileSync(fresh, 'y'); const past = new Date(Date.now() - 120_000); fs.utimesSync(old, past, past);
+    await ib.sweep();
+    expect(fs.existsSync(old)).toBe(false); expect(fs.existsSync(fresh)).toBe(true);
+  });
+});

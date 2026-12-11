@@ -46,7 +46,7 @@ export interface ProjectWatcherOptions {
   /** how long after a missing/other project folder the next look comes (default 1 minute) */
   rootRecheckMs?: number;
   /** Told when a round finds the project folder gone (so the owner reports it once, in one place); without it the watcher reports it itself. */
-  rootGone?: (why: 'missing' | 'unreadable' | 'empty' | 'other') => void;
+  rootGone?: (why: 'missing' | 'unreadable' | 'empty' | 'other' | 'history-gone') => void;
   /** A file whose time or size changed within this long is still being written and stays out of the round (default 1 s). */
   settleMs?: number;
   /** A file that GREW at a look (a download, a copy, a big save in steps) must then stay unchanged this long before it counts as finished (default 3 s): a writer that pauses a second or two between steps was committed half-way. Still capped by maxHoldMs. */
@@ -96,7 +96,7 @@ export class ProjectWatcher {
   private bad(key: string, what: string, cause: unknown): void {
     if (this.#failing.has(key)) return;
     this.#failing.add(key);
-    reportFailure({ what, cause, where: 'mesh.files' });
+    reportFailure({ what, cause, where: 'mesh.files', scope: this.#o.root });
   }
   private ok(key: string): void { this.#failing.delete(key); }
 

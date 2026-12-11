@@ -659,7 +659,8 @@ export class GitTransport implements SyncTransport {
     if (oversize.length && this.oversizeLeavesSync) {
       // WHY (fourth live run, E1): `reset` here left the file's OLD version in the history, so the other devices kept a stale smaller version (a 30 MB prefix of a 100 MB file) as if it were current. A file that was already tracked is now removed from the
       // history (it stays in this folder); one that was never tracked is simply left out. No exclude line: the file goes back in by itself the day it is under the limit again.
-      const tracked = new Set((await this.git(space, ['diff', '--cached', '--name-only', '--diff-filter=M', '-z'])).stdout.split('\0').filter(Boolean));
+      // WHY the last commit's own list and not a "modified" filter (review): a rename or a type change of an over-limit file is not a plain modification, and its old version must leave the history too
+      const tracked = new Set((await this.git(space, ['ls-tree', '-r', '-z', '--name-only', 'HEAD', '--', ...oversize])).stdout.split('\0').filter(Boolean));
       const leaving = oversize.filter((f) => tracked.has(f)); const fresh = oversize.filter((f) => !tracked.has(f));
       if (leaving.length) { this.assertLocalOk(space, 'rm', await this.git(space, ['rm', '--cached', '-q', '--', ...leaving]), isLockContended); this.lastLeftSync = leaving; }
       if (fresh.length) this.assertLocalOk(space, 'reset', await this.git(space, ['reset', '-q', '--', ...fresh]), isLockContended);
