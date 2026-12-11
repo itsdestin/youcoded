@@ -44,7 +44,7 @@ export const CONTEXT_INFO_SECTIONS: ExplainerSection[] = [
 export const CONTEXT_INFO_SIZE: ExplainerSection = {
   heading: 'Size',
   paragraphs: [
-    'Each chat has its own size: how much it can hold before your assistant summarizes it to keep going. A bigger size means fewer summaries, but each message can cost more on a paid account. New chats start at the size set in Assistant settings → Context; Claude Code and local-model chats use the size set there.',
+    'Each chat has its own size: how much it can hold before your assistant summarizes it to keep going. A bigger size means fewer summaries, but each message can cost more on a paid account. New chats start at the size set in Assistant settings → Context. Claude Code chats use Claude Code’s own size, and local-model chats the size set in Local models.',
   ],
 };
 
