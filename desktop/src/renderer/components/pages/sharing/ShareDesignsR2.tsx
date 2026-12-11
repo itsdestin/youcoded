@@ -19,8 +19,8 @@ import { CountChip } from '../../marketplace/FactChips';
 import {
   ConnectsContent, ForkedFrom, LabelledBox, ListingChips, NotReviewedChip, PageTile, PreparedList, ProgramsContent, SHARE_SAMPLE,
 } from './SharePieces';
+import { installsWords, plainLink } from './use-page-share';
 
-const PUBLIC_LINK = `youcoded.ai/pages/${SHARE_SAMPLE.author}/money`;
 
 /** A tick, for finished states (the same drawing round 1 used). */
 function Done({ children }: { children: React.ReactNode }) {
@@ -38,65 +38,87 @@ const ADD_PATHS = {
   link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
   store: 'M4 9l1-5h14l1 5M4 9v10h16V9M4 9h16',
 };
-export type PublishR2State = 'summary' | 'who' | 'done-public' | 'done-private';
-type Who = 'public' | 'private';
-
 /** The large icon tile of the Add a page popup's rows, shared so the "Who can get this?" rows are the same rows (Destin round 3:
  *  "switch this ... to styling of add page menu"). */
 function NavTile({ d }: { d: string }) {
   return <span className="inline-flex w-9 h-9 rounded-md bg-inset border border-edge-dim items-center justify-center">{glyph(d)}</span>;
 }
 
-export function PublishPopupR2({ state, onClose, screen }: { state: PublishR2State; onClose: () => void; screen: string }) {
-  const [step, setStep] = useState<'summary' | 'who' | 'done'>(state === 'summary' ? 'summary' : state === 'who' ? 'who' : 'done');
-  const [who, setWho] = useState<Who>(state === 'done-private' ? 'private' : 'public');
-  const [typed, setTyped] = useState(false);
+export type Who = 'public' | 'private';
+export type ShareStep = 'summary' | 'who' | 'done';
+export type ShareDone = {
+  who: 'public' | 'private';
+  /** public only: the marketplace is still checking it ("submitted"), so it is not called shared yet. */
+  pending?: boolean;
+  link: string; installs?: number | null;
+  onCopy: () => void; onView?: () => void;
+  /** absent where a file cannot be saved (the Android app) */
+  onSave?: () => void;
+};
+
+/** The Share popup, three steps, as drawn. Every word that was a Money sample is now a prop; the state machine (what step, what is
+ *  loading, what failed) lives in `ShareFlow` (PageSharing.tsx), which passes `status` for anything the drawings do not show
+ *  (the shared loading and error parts) and `body` to say whether the steps' own content or just that status is drawn. */
+export function PublishPopupR2({ name, step, layer, onBack, onClose, screen, summary, onPick, done, status, statusOnly, footerBusy }: {
+  name: string; step: ShareStep; layer?: 2 | 3; onBack?: () => void; onClose: () => void; screen: string;
+  summary?: { changes: string[]; entriesLine: string | null; includeEntries: boolean; onIncludeEntries: (on: boolean) => void; onContinue?: () => void };
+  onPick?: (who: Who) => void; done?: ShareDone;
+  status?: React.ReactNode; statusOnly?: boolean; footerBusy?: boolean;
+}) {
   const n = step === 'summary' ? 1 : step === 'who' ? 2 : 3;
   const stack = 'flex flex-col gap-2 [&>*]:w-full';
   // WHY the footer only on step 1 and the last: the "who" step is two rows that go on when pressed (the Add a page popup's
   // way), and its way back is the popup's own back arrow (guide "A page inside a popup"), not a button.
-  const footer = step === 'summary'
-    ? <div className={stack}><Button onClick={() => setStep('who')}>Continue</Button></div>
+  const footer = footerBusy ? undefined : step === 'summary'
+    ? (summary?.onContinue ? <div className={stack}><Button onClick={summary.onContinue}>Continue</Button></div> : undefined)
     : step === 'done' ? <div className={stack}><Button onClick={onClose}>Done</Button></div> : undefined;
   return (
-    <Dialog open onClose={onClose} size="panel" screen={screen} title={`Share ${SHARE_SAMPLE.name}`}
-      subtitle={`Step ${n} of 3`} onBack={step === 'who' ? () => setStep('summary') : undefined} footer={footer}>
-      {step === 'summary' && (
+    <Dialog open onClose={onClose} size="panel" layer={layer} screen={screen} title={`Share ${name}`}
+      subtitle={`Step ${n} of 3`} onBack={step === 'who' ? onBack : undefined} footer={footer}>
+      {status}
+      {!statusOnly && step === 'summary' && summary && (
         // WHY this shape (Destin: "Include what I typed into the page as starter content ... very confusing"; guide "Writing
         // something others will read" + "Choosing what goes with something", reference Submit a ticket → Include with ticket):
         // a label over one card of what was done, a label over one card whose single row names the real things the switch adds.
         <div className="flex flex-col gap-4">
           <section>
             <SectionLabel className="mb-2">What the assistant did</SectionLabel>
-            <div className={`${CARD_LEVEL_1} p-3`}><PreparedList /></div>
+            <div className={`${CARD_LEVEL_1} p-3`}><PreparedList lines={summary.changes} /></div>
           </section>
-          <section>
-            <SectionLabel className="mb-2">Include with the page</SectionLabel>
-            <div className={`${CARD_LEVEL_1} p-3`}>
-              <SettingRow variant="item" title="Your entries" description="Your 14 bills and 3 accounts. Off: the page arrives empty."
-                control={<Toggle checked={typed} onChange={setTyped} aria-label="Include your entries" />} />
-            </div>
-          </section>
+          {/* WHY left out with no entries: there is nothing for the switch to add, and no approved words for an empty one. */}
+          {summary.entriesLine && (
+            <section>
+              <SectionLabel className="mb-2">Include with the page</SectionLabel>
+              <div className={`${CARD_LEVEL_1} p-3`}>
+                <SettingRow variant="item" title="Your entries" description={`${summary.entriesLine}. Off: the page arrives empty.`}
+                  control={<Toggle checked={summary.includeEntries} onChange={summary.onIncludeEntries} aria-label="Include your entries" />} />
+              </div>
+            </section>
+          )}
         </div>
       )}
-      {step === 'who' && (
+      {!statusOnly && step === 'who' && (
         <div className="flex flex-col gap-2">
-          <SettingRow variant="nav" icon={<NavTile d={ADD_ENTRIES[1].d} />} title="Everyone, in the marketplace" description="Anyone can find and add it"
-            onClick={() => { setWho('public'); setStep('done'); }} />
-          <SettingRow variant="nav" icon={<NavTile d={ADD_ENTRIES[2].d} />} title="Only people I send it to" description="A private link, or a file"
-            onClick={() => { setWho('private'); setStep('done'); }} />
+          <SettingRow variant="nav" icon={<NavTile d={ADD_PATHS.store} />} title="Everyone, in the marketplace" description="Anyone can find and add it"
+            onClick={() => onPick?.('public')} />
+          <SettingRow variant="nav" icon={<NavTile d={ADD_PATHS.link} />} title="Only people I send it to" description="A private link, or a file"
+            onClick={() => onPick?.('private')} />
         </div>
       )}
-      {step === 'done' && (
+      {!statusOnly && step === 'done' && done && (
         <section>
           <SectionLabel className="mb-2">Shared</SectionLabel>
           <div className={`${CARD_LEVEL_1} p-3 flex flex-col gap-2`} data-share-done>
-            <Done>{who === 'public' ? 'Shared in the marketplace' : 'Link ready'}</Done>
-            <SettingRow variant="item" title={who === 'public' ? 'Public link' : 'Link'} description={<span className="block truncate">{who === 'public' ? PUBLIC_LINK : SHARE_SAMPLE.link}</span>}
-              control={<Button variant="secondary" size="sm">Copy link</Button>} />
-            {who === 'public'
-              ? <SettingRow variant="item" title="Marketplace listing" description={`${SHARE_SAMPLE.installs} installs`} control={<Button variant="secondary" size="sm">View</Button>} />
-              : <SettingRow variant="item" title="Save as a file" description="A file won’t update itself. Send a new one after changes." control={<Button variant="secondary" size="sm">Save</Button>} />}
+            {done.pending
+              ? <Callout tone="info">Submitted. It will appear in the marketplace when it is accepted.</Callout>
+              : <Done>{done.who === 'public' ? 'Shared in the marketplace' : 'Link ready'}</Done>}
+            {/* WHY here (owner, Q-b-private "line"): a private link is unlisted, not locked, and shows the sharer's GitHub name. */}
+            {done.who === 'private' && <div className="text-xs text-fg-muted leading-relaxed">Anyone with the link can open it. It shows your GitHub name.</div>}
+            <SettingRow variant="item" title={done.who === 'public' ? 'Public link' : 'Link'} description={<span className="block truncate">{plainLink(done.link)}</span>}
+              control={<Button variant="secondary" size="sm" onClick={done.onCopy}>Copy link</Button>} />
+            {done.who === 'public'
+              ? (!done.pending && <SettingRow variant="item" title="Marketplace listing" description={installsWords(done.installs ?? null) ?? undefined} control={<Button variant="secondary" size="sm" onClick={done.onView}>View</Button>} />)
+              : (done.onSave && <SettingRow variant="item" title="Save as a file" description="A file won’t update itself. Send a new one after changes." control={<Button variant="secondary" size="sm" onClick={done.onSave}>Save</Button>} />)}
           </div>
         </section>
       )}
@@ -105,52 +127,66 @@ export function PublishPopupR2({ state, onClose, screen }: { state: PublishR2Sta
 }
 
 // ── B. Sharing in Page settings: one large row, and a page of large rows behind it ──
-export type SettingsR2Mode = 'none' | 'link' | 'public';
+type SettingsR2Mode = 'none' | 'link' | 'public';
 
 const G_LINK = ADD_PATHS.link;
 const G_STORE = ADD_PATHS.store;
 const G_SAVE = 'M12 4v12M7 11l5 5 5-5M5 20h14';
 const G_PUBLISH = 'M12 16V4M7 9l5-5 5 5M5 20h14';
 
+/** WHY an empty line, not no line: a row with one line is shorter than the large icon beside it, so the icon poked out of the row
+ *  (seen in the first picture). A non-breaking space keeps the drawn row height and draws nothing visible. */
+const BLANK_LINE = '\u00A0';
+
+/** What the Sharing row and page need to know (from `usePageShare`, never sample text). */
+type ShareFacts =
+  | { mode: 'none' }
+  | { mode: 'link' | 'public'; url: string; version: number; installs: number | null; unpublished: boolean };
+
 /** The one row in Page settings (Destin round 4: "i think we can base this more on the other sharing/add page menus"): the SAME large
  *  nav row as the Add a page popup and "Who can get this?", in a card under the label "Sharing". Pressing it opens the Sharing page
- *  (SharingPageR2) inside this popup; when the page is not shared there is no page, it goes straight to the Share popup. */
-export function SettingsSharingR2({ mode, onOpen }: { mode: SettingsR2Mode; onOpen: () => void }) {
-  // WHY scrolled into view: the section sits above Automations and Delete page (same as round 1).
-  const top = React.useRef<HTMLDivElement>(null);
-  React.useEffect(() => { top.current?.scrollIntoView({ block: 'center' }); }, []);
-  const [share, setShare] = useState(false);
+ *  (SharingPageR2) inside this popup; when the page is not shared there is no page, it goes straight to the Share popup.
+ *  WHY the second line is left out when the install count is unknown (owner, 2026-12-11): the marketplace cannot give a count yet,
+ *  and the app never invents a number or a new phrase; the drawn first line stands alone. */
+export function SettingsSharingR2({ share, onOpen, onShare }: { share: ShareFacts; onOpen: () => void; onShare: () => void }) {
+  const mode = share.mode;
   const title = mode === 'none' ? 'Not shared' : mode === 'link' ? 'Shared with a link' : 'Public in the marketplace';
   const hint = mode === 'none' ? 'Only on this computer' : mode === 'link'
-    ? <span className="block truncate">{SHARE_SAMPLE.link}</span> : `${SHARE_SAMPLE.installs} installs`;
+    ? <span className="block truncate">{plainLink((share as { url: string }).url)}</span> : (installsWords((share as { installs: number | null }).installs) ?? BLANK_LINE);
   return (
-    <div ref={top}>
-      <section className="flex flex-col gap-2" data-share-settings={`r2-${mode}`}>
-        <SectionLabel>Sharing</SectionLabel>
-        <div className={`${CARD_LEVEL_1} p-3`}>
-          <SettingRow variant="nav" icon={<NavTile d={mode === 'public' ? G_STORE : G_LINK} />} title={title} description={hint}
-            onClick={mode === 'none' ? () => setShare(true) : onOpen} />
-        </div>
-      </section>
-      {share && <PublishPopupR2 state="summary" onClose={() => setShare(false)} screen="pages/library/settings/share" />}
-    </div>
+    <section className="flex flex-col gap-2" data-share-settings={`r2-${mode}`}>
+      <SectionLabel>Sharing</SectionLabel>
+      <div className={`${CARD_LEVEL_1} p-3`}>
+        <SettingRow variant="nav" icon={<NavTile d={mode === 'public' ? G_STORE : G_LINK} />} title={title} description={hint}
+          onClick={mode === 'none' ? onShare : onOpen} />
+      </div>
+    </section>
   );
 }
 
 /** The page behind that row (a page inside the popup: the Dialog's back arrow, title "Sharing"): one large nav row per thing you can do.
- *  There is NO row or button that ends sharing: the owner rejected every "stop sharing" design (2026-12-11), so the app has no way to. */
-export function SharingPageR2({ mode }: { mode: Exclude<SettingsR2Mode, 'none'> }) {
-  const row = (d: string, title: string, hint: string, onClick: () => void = () => {}) => <SettingRow key={title} variant="nav" icon={<NavTile d={d} />} title={title} description={hint} onClick={onClick} />;
+ *  There is NO row or button that ends sharing: the owner rejected every "stop sharing" design (2026-12-11), so the app has no way to.
+ *  `onSave` is absent where a file cannot be saved (the Android app): the row is then not drawn. */
+export function SharingPageR2({ share, onCopy, onSave, onShare, onView, onPublish }: {
+  share: Extract<ShareFacts, { mode: 'link' | 'public' }>;
+  onCopy: () => void; onSave?: () => void; onShare: () => void; onView: () => void; onPublish: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+  const copy = () => { onCopy(); setCopied(true); setTimeout(() => setCopied(false), 1500); };
+  const row = (d: string, title: string, hint: React.ReactNode, onClick: () => void) => <SettingRow key={title} variant="nav" icon={<NavTile d={d} />} title={title} description={hint} onClick={onClick} />;
+  const link = plainLink(share.url);
   return (
-    <div className="flex flex-col gap-2" data-share-settings={`r2-${mode}-page`}>
-      {mode === 'link' ? <>
-        {row(G_LINK, 'Copy link', SHARE_SAMPLE.link)}
-        {row(G_SAVE, 'Save as a file', 'Version 3. A file won’t update itself.')}
-        {row(G_STORE, 'Share in the marketplace', 'Replaces the private link')}
+    <div className="flex flex-col gap-2" data-share-settings={`r2-${share.mode}-page`}>
+      {share.mode === 'link' ? <>
+        {row(G_LINK, copied ? 'Copied' : 'Copy link', <span className="block truncate">{link}</span>, copy)}
+        {onSave && row(G_SAVE, 'Save as a file', `Version ${share.version}. A file won\u2019t update itself.`, onSave)}
+        {row(G_STORE, 'Share in the marketplace', 'Replaces the private link', onShare)}
       </> : <>
-        {row(G_LINK, 'Copy link', PUBLIC_LINK)}
-        {row(G_STORE, 'View in the marketplace', `${SHARE_SAMPLE.installs} installs`)}
-        {row(G_PUBLISH, 'Publish changes', 'Your page changed since version 4')}
+        {row(G_LINK, copied ? 'Copied' : 'Copy link', <span className="block truncate">{link}</span>, copy)}
+        {row(G_STORE, 'View in the marketplace', installsWords(share.installs) ?? BLANK_LINE, onView)}
+        {/* WHY only when the page changed: the drawing shows this row with "Your page changed since version N"; with nothing changed
+            there is nothing to publish and no approved sentence for it, so the row is not drawn (reported as an undrawn state). */}
+        {share.unpublished && row(G_PUBLISH, 'Publish changes', `Your page changed since version ${share.version}`, onPublish)}
       </>}
     </div>
   );

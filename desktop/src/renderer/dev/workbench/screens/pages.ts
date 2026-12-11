@@ -39,15 +39,35 @@ const both = (name: string, design: string, state = '', extra: Record<string, st
 ];
 const SETTINGS_TAGS = ['pages', 'dialog', 'sharing'];
 const R2: readonly ScreenEntry[] = [
-  // A. Publish popup
-  ...(['summary', 'who', 'done-public', 'done-private'] as const).flatMap((st) => both(`${MONEY}/share#r2-publish-${st}`, 'r2-publish', st)),
-  // B. Sharing in Page settings: one fold-out row, three states, closed and open
-  ...(['none', 'link', 'public'] as const).flatMap((m) => ['', '-open'].flatMap((o) =>
-    both(`pages/library/settings#r2-settings-${m}${o}`, 'r2-settings', `${m}${o}`, { pagesSettings: 'page-money' }).map((e, i) => ({
-      ...e, tags: i ? [...SETTINGS_TAGS, 'narrow'] : SETTINGS_TAGS,
-      // WHY: with nothing shared there is nothing to fold out, so the open and closed pictures are the same (shoot --check LOOK-ALIKE).
-      ...(m === 'none' && o ? { sameAs: { name: `pages/library/settings#r2-settings-none${i ? '-phone' : ''}`, why: 'with nothing shared the row has nothing to fold out' } } : {}),
-    })))),
+  // A. The Share flow, the real popup against the workbench's fake sharing channels; later steps are reached by pressing, as a person does.
+  ...([['summary', []], ['who', ['Continue']], ['done-public', ['Continue', 'Everyone, in the marketplace…']], ['done-private', ['Continue', 'Only people I send it to…']]] as const).flatMap(([st, open]) =>
+    both(`${MONEY}/share#r2-publish-${st}`, 'r2-publish', '', { shareState: 'none' }).map((e) => ({ ...e, ...(open.length ? { open: [...open] } : {}) }))),
+  // The states the drawings do not show, in the same popup: still preparing, preparing failed, too large, nothing to include, publishing failed.
+  ...([['preparing', { shareStall: 'prepare' }, []], ['prepare-failed', { shareFail: 'OFFLINE' }, []], ['too-big', { shareBig: '1' }, []], ['no-entries', { shareEntries: 'none' }, []],
+    ['publish-failed', { sharePublishFail: 'NO_GITHUB' }, ['Continue', 'Only people I send it to…']]] as const).flatMap(([st, extra, open]) =>
+    both(`${MONEY}/share#flow-${st}`, 'r2-publish', '', { shareState: 'none', ...extra }).map((e) => ({ ...e, ...(open.length ? { open: [...open] } : {}) }))),
+  // B. Sharing in Page settings, driven by the real share state (the workbench's fake answers it: `shareState=`). One large row in
+  // three states (public also with a changed page), the Sharing page behind it, and the shared loading / error parts.
+  ...([['none', 'none'], ['link', 'link'], ['public', 'public'], ['loading', 'loading'], ['failed', 'failed']] as const).flatMap(([nm, st]) =>
+    both(`pages/library/settings#sharing-${nm}`, '', '', { pagesSettings: 'page-money', shareState: st, pagesSettingsView: 'sharing' }, `pages/library/settings#sharing-${nm}-phone`).map((e, i) => ({
+      ...e, tags: i ? [...SETTINGS_TAGS, 'narrow'] : SETTINGS_TAGS, params: { pagesSettings: 'page-money', shareState: st, pagesSettingsView: 'sharing' },
+      // WHY: not shared is the settings window's own start state, so on a tall window these pictures equal the plain settings ones.
+      ...(nm === 'none' && !i ? { sameAs: { name: 'pages/library/settings#automations', why: 'not shared is the start state of Page settings' } } : {}),
+    })))
+  ,
+  ...([['link', 'Shared with a link…'], ['public', 'Public in the marketplace…'], ['public-changed', 'Public in the marketplace…']] as const).flatMap(([nm, row]) =>
+    both(`pages/library/settings#sharing-${nm}-page`, '', '', {}, `pages/library/settings#sharing-${nm}-page-phone`).map((e, i) => ({
+      ...e, tags: i ? [...SETTINGS_TAGS, 'narrow'] : SETTINGS_TAGS, params: { pagesSettings: 'page-money', shareState: nm },
+      // WHY open: the row is pressed as a person would, so the picture proves the back arrow and the title "Sharing".
+      open: [row],
+    }))),
+  // The undrawn case the owner decided (2026-12-11): the install count is unknown, so the second line is simply left out.
+  ...both('pages/library/settings#sharing-public-noinstalls', '', '', {}, 'pages/library/settings#sharing-public-noinstalls-phone').map((e, i) => ({
+    ...e, tags: i ? [...SETTINGS_TAGS, 'narrow'] : SETTINGS_TAGS, params: { pagesSettings: 'page-money', shareState: 'public', shareInstalls: 'unknown', pagesSettingsView: 'sharing' },
+  })),
+  ...both('pages/library/settings#sharing-public-noinstalls-page', '', '', {}, 'pages/library/settings#sharing-public-noinstalls-page-phone').map((e, i) => ({
+    ...e, tags: i ? [...SETTINGS_TAGS, 'narrow'] : SETTINGS_TAGS, params: { pagesSettings: 'page-money', shareState: 'public-changed', shareInstalls: 'unknown' }, open: ['Public in the marketplace…'],
+  })),
   // C. Listing: C1 main column + rail, C2 one column, C3 a plugin with the page inside "What's inside"
   ...['c1', 'c2'].flatMap((v) => [...both(`pages/library/share#r2-listing-${v}`, `r2-listing-${v}`), ...both(`pages/library/share#r2-listing-${v}-open`, `r2-listing-${v}`, 'open')]),
   ...both('pages/library/share#r2-listing-c3', 'r2-listing-c3'),

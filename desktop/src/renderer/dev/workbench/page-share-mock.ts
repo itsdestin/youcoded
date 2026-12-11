@@ -6,7 +6,11 @@
 // are NOT listed in mock-only.ts; only the answers are made up.
 //
 // Which state the practice page starts in: `?shareState=none|link|public|public-changed|link-changed` (default none).
+// `?shareState=loading` never answers (the loading part's picture); `?shareState=failed` answers with the real failure main gives.
 // Which pages have an update: `?shareUpdate=plain|changed` makes the practice page "Money" have one.
+// Pictures of the undrawn Share states: `?sharePublishFail=<code>` fails only the publish step; `?shareStall=prepare` never finishes
+// preparing; `?shareBig=1` makes the copy too large; `?shareEntries=none` gives a page with no entries.
+// `?shareInstalls=unknown` answers a public page's install count as null (what the real app answers until the marketplace catalog exists).
 // Asking for a failure: `?shareFail=<code>` makes publish, inspect and add answer with that failure (pictures of the undrawn states).
 import type { PageShareBridge, ShareStateAnswer, UpdateChangedEntry } from '../../../shared/page-share-types';
 
@@ -25,6 +29,7 @@ export function createPageShareMock(search: string = typeof location !== 'undefi
   const q = new URLSearchParams(search);
   const start = q.get('shareState') ?? 'none';
   const fail = q.get('shareFail');
+  const publishFail = q.get('sharePublishFail');
   const failure = () => (fail ? { ok: false as const, code: fail, message: FAILS[fail] ?? 'Something went wrong. Try again.' } : null);
 
   // The practice page's share state, changed by publish so a picture of "after sharing" is real.
@@ -38,16 +43,17 @@ export function createPageShareMock(search: string = typeof location !== 'undefi
 
   return {
     async prepare() {
+      if (q.get('shareStall') === 'prepare') return new Promise<never>(() => {});
       return failure() ?? {
         ok: true, prepId: `prep-${++n}`,
         changes: ['Took out your personal details: account names and balances', 'Included the program and its template: 2 files', 'Wrote setup steps for their assistant'],
-        notIncluded: [], entries: [{ key: 'bills', count: 14 }, { key: 'accounts', count: 3 }],
-        size: 48_000, tooBig: false, largeFiles: [], scan: { blocked: 0, asked: 0 },
+        notIncluded: [], entries: q.get('shareEntries') === 'none' ? [] : [{ key: 'bills', count: 14 }, { key: 'accounts', count: 3 }],
+        size: q.get('shareBig') ? 21_000_000 : 48_000, tooBig: !!q.get('shareBig'), largeFiles: [], scan: { blocked: 0, asked: 0 },
       };
     },
     async discard() { return { ok: true as const }; },
     async publish(_prepId, who) {
-      const f = failure(); if (f) return f;
+      const f = failure() ?? (publishFail ? { ok: false as const, code: publishFail, message: FAILS[publishFail] ?? 'Something went wrong. Try again.' } : null); if (f) return f;
       if (who === 'private') { shared[MONEY] = { mode: 'link', url: LINK, version: 3, unpublished: false }; return { ok: true, mode: 'private', url: LINK, version: 3, contentId: 'sha256:sample', unchanged: false }; }
       shared[MONEY] = { mode: 'public', url: LISTING, version: 4, unpublished: false };
       return { ok: true, mode: 'public', status: 'live', prUrl: LISTING, listingUrl: LISTING, version: 4, contentId: 'sha256:sample', unchanged: false };
@@ -67,9 +73,11 @@ export function createPageShareMock(search: string = typeof location !== 'undefi
     async add() { return failure() ?? { ok: true, pageId: 'personal:money-2', slug: 'money-2', packageId: 'money-4f2a9c', notesWithheld: false, automations: { created: [], problems: [] } }; },
     async updates() { return updates; },
     async state(pageId): Promise<ShareStateAnswer> {
+      if (start === 'loading') return new Promise<ShareStateAnswer>(() => {});
+      if (start === 'failed') return { ok: false, code: 'NO_PAGE', message: 'This page is no longer in your library.' };
       const s = shared[pageId];
       if (!s) return { ok: true, mode: 'none', unpublished: false, installs: null };
-      return { ok: true, mode: s.mode, url: s.url, version: s.version, installs: s.mode === 'public' ? 128 : null, unpublished: s.unpublished };
+      return { ok: true, mode: s.mode, url: s.url, version: s.version, installs: s.mode === 'public' && q.get('shareInstalls') !== 'unknown' ? 128 : null, unpublished: s.unpublished };
     },
     async updateApply(pageId, choice) {
       if (choice === 'later') { return { ok: true }; }

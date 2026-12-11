@@ -1,0 +1,97 @@
+// What a page's Sharing row says, read from the real share record (pages sharing task 17, slice 2).
+//
+// WHY a hook with a small shared "changed" signal: Page settings reads the share state, and the Share flow (a popup over it)
+// CHANGES it (a publish writes the record). Without a signal, the row would keep saying "Not shared" until the window was
+// reopened. After any publish the flow calls `pageShareChanged(pageId)` and every open reader asks again.
+import { useCallback, useEffect, useState } from 'react';
+import type { PageShareBridge, ShareStateAnswer } from '../../../../shared/page-share-types';
+
+export function pageShareBridge(): PageShareBridge | undefined {
+  return (window as unknown as { claude?: { pageShare?: PageShareBridge } }).claude?.pageShare;
+}
+
+export type ShareView =
+  | { kind: 'loading' }
+  | { kind: 'failed'; message: string }
+  | { kind: 'none' }
+  | { kind: 'link' | 'public'; url: string; version: number; installs: number | null; unpublished: boolean };
+
+const listeners = new Set<(pageId: string) => void>();
+/** Tell every open Sharing row that this page's share record changed (call after a publish). */
+export function pageShareChanged(pageId: string): void { listeners.forEach((l) => l(pageId)); }
+
+function toView(a: ShareStateAnswer): ShareView {
+  if (!a.ok) return { kind: 'failed', message: a.message };
+  if (a.mode === 'none') return { kind: 'none' };
+  return { kind: a.mode, url: a.url, version: a.version, installs: a.installs, unpublished: a.unpublished };
+}
+
+export function usePageShare(pageId: string): { view: ShareView; retry: () => void } {
+  const [view, setView] = useState<ShareView>({ kind: 'loading' });
+  const [tick, setTick] = useState(0);
+  const retry = useCallback(() => { setView({ kind: 'loading' }); setTick((t) => t + 1); }, []);
+  useEffect(() => {
+    let live = true;
+    const b = pageShareBridge();
+    if (!b) { setView({ kind: 'failed', message: 'Sharing is not available here.' }); return; }
+    // WHY the catch: a channel that throws (the computer went away) must end in the failure notice, never a row stuck on "loading".
+    b.state(pageId).then((a) => { if (live) setView(toView(a)); }).catch(() => { if (live) setView({ kind: 'failed', message: 'Could not read this page’s sharing.' }); });
+    return () => { live = false; };
+  }, [pageId, tick]);
+  useEffect(() => {
+    const on = (id: string) => { if (id === pageId) setTick((t) => t + 1); };
+    listeners.add(on);
+    return () => { listeners.delete(on); };
+  }, [pageId]);
+  return { view, retry };
+}
+
+/** A link as the drawings write it: no "https://". */
+export const plainLink = (url: string): string => url.replace(/^https?:\/\//, '');
+
+/** "128 installs", or null when the marketplace's count is not known (the app never invents a number). */
+export function installsWords(n: number | null): string | null {
+  return n === null ? null : `${n} install${n === 1 ? '' : 's'}`;
+}
+
+/** Open an address in the computer's own browser (or a new tab on a phone). */
+export function openAddress(url: string): void {
+  const sh = (window as unknown as { claude?: { shell?: { openExternal?: (u: string) => unknown } } }).claude?.shell;
+  if (sh?.openExternal) void sh.openExternal(url); else window.open(url, '_blank', 'noopener');
+}
+
+/** Put a link on the clipboard. */
+export async function copyText(text: string): Promise<void> {
+  try { await navigator.clipboard.writeText(text); } catch {
+    // WHY the fallback: a plain-http remote page has no clipboard API.
+    const t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove();
+  }
+}
+
+type SaveResult = { ok: true } | { ok: false; cancelled?: boolean; message: string };
+
+/** "Save as a file": prepare a copy, then save it. The computer's own window asks where (its Save window); a phone's browser gets
+ *  the bytes and downloads them. WHY discard in the end: a prepared copy is held in main until it is used or thrown away. */
+export async function saveAsFile(pageId: string, includeEntries = false): Promise<SaveResult> {
+  const b = pageShareBridge();
+  if (!b) return { ok: false, message: 'Sharing is not available here.' };
+  try {
+    const p = await b.prepare(pageId);
+    if (!p.ok) return { ok: false, message: p.message };
+    try {
+      const s = await b.saveFile(p.prepId, includeEntries);
+      if (s.ok) return { ok: true };
+      if (s.code === 'CANCELLED') return { ok: false, cancelled: true, message: s.message };
+      if (s.code !== 'USE_PACKAGE_BYTES') return { ok: false, message: s.message };
+      const bytes = await b.packageBytes(p.prepId);
+      if (!bytes.ok) return { ok: false, message: bytes.message };
+      const bin = atob(bytes.base64); const arr = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([arr]));
+      const a = document.createElement('a'); a.href = url; a.download = bytes.fileName; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      return { ok: true };
+    } finally { void b.discard(p.prepId); }
+  } catch {
+    return { ok: false, message: 'Could not save the file. Try again.' };
+  }
+}

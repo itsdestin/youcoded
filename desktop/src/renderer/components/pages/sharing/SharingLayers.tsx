@@ -6,15 +6,15 @@ import React, { useState } from 'react';
 import { workbenchPagesSharing } from '../../../workbench-mode';
 import { useScreenOpen } from '../../../shoot-mode';
 import {
-  AddButtonMenu, AddConfirm, AddPaste, AddPopupD1, ListingDetailsR2, PublishPopupR2, UpdateBannerR2, UpdateRailDot,
-  type AddStep, type ListingR2, type PublishR2State, type UpdateR2State,
+  AddButtonMenu, AddConfirm, AddPaste, AddPopupD1, ListingDetailsR2, UpdateBannerR2, UpdateRailDot,
+  type AddStep, type ListingR2, type UpdateR2State,
 } from './ShareDesignsR2';
+import { ShareFlow } from './PageSharing';
 import { Button } from '../../ui';
 
 // WHY literal names in useScreenOpen below: tests/shoot-screens.test.ts finds registrations by reading the source text.
 const LIBRARY_SCREEN = 'pages/library/share';
 const PAGE_SCREEN = 'pages/page/page-money/share';
-const r2Step = (state: string): PublishR2State => (state === 'who' || state === 'done-public' || state === 'done-private' ? state : 'summary');
 
 /** Mounted inside the open Pages library: the dialogs that float over it. */
 export function SharingLibraryLayer() {
@@ -72,7 +72,8 @@ export function SharingPageLayer() {
   const [upd, setUpd] = useState(false);
   useScreenOpen('pages/page/page-money/update-review', () => setUpd(true));
   if (!s) return null;
-  if (s.design === 'r2-publish') return dlg ? <PublishPopupR2 state={r2Step(s.state)} onClose={() => setDlg(false)} screen={PAGE_SCREEN} /> : null;
+  // WHY the real flow (task 17 slice 3): its pictures are taken by pressing through it against the workbench's fake sharing channels.
+  if (s.design === 'r2-publish') return dlg ? <ShareFlow pageId="page-money" name="Money" screen={PAGE_SCREEN} onClose={() => setDlg(false)} /> : null;
   if (s.design === 'r2-update') return <UpdateBannerR2 state={s.state as UpdateR2State} reviewOpen={upd} onReview={setUpd} />;
   return null;
 }

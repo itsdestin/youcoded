@@ -56,12 +56,10 @@ function Line({ children }: { children: React.ReactNode }) {
 }
 
 /** What the assistant did to make a copy for someone who is not you. */
-export function PreparedList() {
+export function PreparedList({ lines }: { lines: string[] }) {
   return (
     <div className="flex flex-col gap-1.5" data-share-prepared>
-      <Line>Took out your personal details: account names and balances</Line>
-      <Line>Included the program and its template: 2 files</Line>
-      <Line>Wrote setup steps for their assistant</Line>
+      {lines.map((l) => <Line key={l}>{l}</Line>)}
     </div>
   );
 }

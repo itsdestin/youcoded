@@ -25,9 +25,10 @@ import { SettingRow, Toggle } from '../ui';
 import { automationsBridge, publishAutomations, useAutomations } from '../automations/use-automations';
 import { startWords } from '../automations/automation-words';
 import { ChoicePill } from '../automations/AutomationPermissions';
-import { isWorkbenchMode, workbenchPagesSharing } from '../../workbench-mode';
+import { isWorkbenchMode } from '../../workbench-mode';
 import { FootConfirm } from './FootConfirm';
-import { SettingsSharingR2, SharingPageR2, type SettingsR2Mode } from './sharing/ShareDesignsR2';
+import { PageSharingRow as SharingRow, PageSharingPage as SharingPage, ShareFlow } from './sharing/PageSharing';
+import { usePageShare } from './sharing/use-page-share';
 import { AUTOMATIONS_PAGE_ID } from '../../../shared/automation-types';
 
 function bridge(): PagesBridge | undefined {
@@ -40,18 +41,20 @@ function homeWords(page: PageSummary): string {
 }
 
 export function PageSettingsDialog({ page, onClose, onConnect, onEdit }: { page: PageSummary | null; onClose: () => void; onConnect: (pageId: string) => void; onEdit?: (page: PageSummary) => void }) {
-  // WHY (workbench-only, Destin round 4): in a Sharing design the Sharing row opens a page INSIDE this popup — the Dialog's back arrow and
-  // the title "Sharing" (guide "A page inside a popup"). `sh` is null in the real app, so nothing here changes it.
-  const sh = workbenchPagesSharing();
-  const r2 = sh?.design === 'r2-settings' ? { mode: sh.state.split('-')[0] as SettingsR2Mode, open: sh.state.endsWith('-open') } : null;
-  const [view, setView] = React.useState<'main' | 'sharing'>(r2 && r2.open && r2.mode !== 'none' ? 'sharing' : 'main');
-  const onSharing = r2 && view === 'sharing' && r2.mode !== 'none';
+  // WHY (Destin round 4): the Sharing row opens a page INSIDE this popup — the Dialog's back arrow and the title "Sharing"
+  // (guide "A page inside a popup"). A page that is not shared has no such page: its row goes straight to the Share popup.
+  // WHY the share state is read here and not in the row: the Sharing page behind the row needs the same answer.
+  const { view: sv, retry } = usePageShare(page?.id ?? '');
+  const [view, setView] = React.useState<'main' | 'sharing'>('main');
+  const [flow, setFlow] = React.useState(false);
+  const onSharing = view === 'sharing' && (sv.kind === 'link' || sv.kind === 'public');
   return (
     <Dialog screen="pages/library/settings" open={page !== null} onClose={onClose} layer={3} size="document" title={onSharing ? 'Sharing' : 'Page settings'}
       onBack={onSharing ? () => setView('main') : undefined}>
-      {page && (onSharing && r2.mode !== 'none'
-        ? <SharingPageR2 mode={r2.mode} />
-        : <PageSettingsBody page={page} onConnect={onConnect} onEdit={onEdit} onOpenSharing={() => setView('sharing')} />)}
+      {page && (onSharing && (sv.kind === 'link' || sv.kind === 'public')
+        ? <SharingPage pageId={page.id} share={sv} onShare={() => setFlow(true)} />
+        : <PageSettingsBody page={page} onConnect={onConnect} onEdit={onEdit} sharing={<SharingRow share={sv} retry={retry} onOpen={() => setView('sharing')} onShare={() => setFlow(true)} />} />)}
+      {page && flow && <ShareFlow pageId={page.id} name={page.name} layer={3} onClose={() => setFlow(false)} />}
     </Dialog>
   );
 }
@@ -61,7 +64,7 @@ function photoView(): string | null {
   return isWorkbenchMode() ? new URLSearchParams(location.search).get('pagesSettingsView') : null;
 }
 
-function PageSettingsBody({ page, onConnect, onEdit, onOpenSharing }: { page: PageSummary; onConnect: (pageId: string) => void; onEdit?: (page: PageSummary) => void; onOpenSharing?: () => void }) {
+function PageSettingsBody({ page, onConnect, onEdit, sharing }: { page: PageSummary; onConnect: (pageId: string) => void; onEdit?: (page: PageSummary) => void; sharing: React.ReactNode }) {
   const all = page.connections ?? [];
   // WHY files apart (deck 2 Q-settingswindow: sections for What it can reach, Files,
   // …): a page's own files are not a place it "reaches" on the network, and each
@@ -71,6 +74,9 @@ function PageSettingsBody({ page, onConnect, onEdit, onOpenSharing }: { page: Pa
   const sites = page.openSites ?? [];
   const foot = React.useRef<HTMLDivElement>(null);
   React.useEffect(() => { if (photoView() === 'foot') foot.current?.scrollIntoView({ block: 'end' }); }, []);
+  // WHY photo-only: a picture of the Sharing row wants it in the middle of the window; a real visit never scrolls.
+  const shareTop = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => { if (photoView() === 'sharing') shareTop.current?.scrollIntoView({ block: 'center' }); }, []);
   return (
     <div className="flex flex-col gap-4" data-page-settings={page.id}>
       {/* The subject card: no label above it (guide "A label comes first" —
@@ -137,8 +143,7 @@ function PageSettingsBody({ page, onConnect, onEdit, onOpenSharing }: { page: Pa
         </div>
       </section>
 
-      {/* WHY: sharing-controls designs (sharing deck, screen 6); workbench-only switch, null in the real app. */}
-      {(() => { const sh = workbenchPagesSharing(); return sh?.design === 'r2-settings' ? <SettingsSharingR2 mode={sh.state.split('-')[0] as SettingsR2Mode} onOpen={onOpenSharing ?? (() => {})} /> : null; })()}
+      <div ref={shareTop}>{sharing}</div>
       <PageAutomations pageId={page.id} onOpen={onConnect} />
       <div ref={foot}><DeletePage page={page} /></div>
     </div>
