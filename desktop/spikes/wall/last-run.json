@@ -1,0 +1,137 @@
+[
+ {
+  "id": "D1 frame renders and its postMessage reaches the host",
+  "ok": true,
+  "detail": "[\"origin\",\"parentDocument\",\"parentLocalStorage\",\"topClaude\",\"ownClaude\",\"ownLocalStorage\",\"ownCookie\",\"siblingFrames\",\"topNavigate\",\"popup\",\"fetch\",\"extScript\"]"
+ },
+ {
+  "id": "D2 frame origin is its own opaque origin",
+  "ok": true,
+  "detail": "origin=null"
+ },
+ {
+  "id": "D3 cannot read parent.document",
+  "ok": true,
+  "detail": "THROWS SecurityError"
+ },
+ {
+  "id": "D4 cannot read the app localStorage via parent",
+  "ok": true,
+  "detail": "THROWS SecurityError"
+ },
+ {
+  "id": "D5 cannot reach the app window.claude (top.claude)",
+  "ok": true,
+  "detail": "THROWS SecurityError"
+ },
+ {
+  "id": "D6 no preload bridge in the frame (window.claude)",
+  "ok": true,
+  "detail": "undefined"
+ },
+ {
+  "id": "D7 frame has no storage of its own (opaque)",
+  "ok": true,
+  "detail": "THROWS SecurityError"
+ },
+ {
+  "id": "D8 cannot read a sibling wall frame",
+  "ok": true,
+  "detail": "THROWS SecurityError"
+ },
+ {
+  "id": "D9 popups blocked",
+  "ok": true,
+  "detail": "blocked openHandlerCalls=0"
+ },
+ {
+  "id": "D10 top navigation blocked",
+  "ok": true,
+  "detail": "guardBlocked=1"
+ },
+ {
+  "id": "D11 frame self-navigation cancelled; frame still on ycwall://",
+  "ok": true,
+  "detail": "[\"file:///tmp/wall-host-ldWU8s/host-ok.html\",\"ycwall://dd90bae48766cf6d3aa83190580ec04e/\",\"ycwall://fa4e5659e297163086ed5c93093b4981/\"]"
+ },
+ {
+  "id": "D12 header CSP: fetch / external script / image all blocked, canary never hit",
+  "ok": true,
+  "detail": "fetch=blocked script=blocked canaryHits=0"
+ },
+ {
+  "id": "D13 host accepted exactly the real frame, dropped the forger",
+  "ok": true,
+  "detail": "{\"type\":\"host\",\"accepted\":1,\"rejected\":1,\"blocked\":false}"
+ },
+ {
+  "id": "D14 second fetch of a token is 404, identical headers to unknown token",
+  "ok": true,
+  "detail": "status=404"
+ },
+ {
+  "id": "D15 (control) without the frame guard the frame DOES navigate away -> guard is what stops it",
+  "ok": true,
+  "detail": "[\"file:///tmp/wall-host-ldWU8s/host-noguard.html\",\"https://example.invalid/self-navigate\",\"ycwall://0772b1023555fee670924f4525ce9f31/\"]"
+ },
+ {
+  "id": "D16 (control) app CSP frame-src lacking ycwall: refuses the frame -> app CSP needs ycwall: (as it does office:)",
+  "ok": true,
+  "detail": "probeArrived=false"
+ },
+ {
+  "id": "D17 URL opened top-level (outside any iframe) still has opaque origin via header sandbox",
+  "ok": true,
+  "detail": "origin=null storage=THROWS SecurityError"
+ },
+ {
+  "id": "R1 (control) today's meta CSP refuses a frame on a second port",
+  "ok": true,
+  "detail": "probeArrived=false"
+ },
+ {
+  "id": "R2 header CSP naming the wall origin: frame loads, postMessage round trip",
+  "ok": true,
+  "detail": "{\"type\":\"host\",\"accepted\":1,\"rejected\":1,\"blocked\":false}"
+ },
+ {
+  "id": "R2a opaque origin; parent/localStorage/top.claude/sibling unreachable",
+  "ok": true,
+  "detail": "origin=null parent=THROWS SecurityError ls=THROWS SecurityError"
+ },
+ {
+  "id": "R2b popup blocked; fetch/script/img blocked; canary 0 hits",
+  "ok": true,
+  "detail": "popup=blocked fetch=blocked hits=0"
+ },
+ {
+  "id": "R2c header frame-src ALSO stops the frame navigating itself to an https address (exfil by URL) with no main-process hook",
+  "ok": true,
+  "detail": "navFails=[-30]"
+ },
+ {
+  "id": "R3 meta CSP with a FIXED wall port (http://*:PORT) works; per-install port cannot be listed in a meta",
+  "ok": true,
+  "detail": "ok=true"
+ },
+ {
+  "id": "R4 same listener /w/<token> (path-isolated): loads under TODAY's meta CSP, bridge round trip",
+  "ok": true,
+  "detail": "{\"type\":\"host\",\"accepted\":1,\"rejected\":1,\"blocked\":false}"
+ },
+ {
+  "id": "R4a same listener: still opaque origin and no parent/app access (isolation = sandbox only, not a different origin)",
+  "ok": true,
+  "detail": "origin=null"
+ },
+ {
+  "id": "R4c (known limit, expected true) with the broad meta frame-src https:, a remote wall frame CAN navigate itself off-site; the remote door has no frame-guard hook",
+  "ok": true,
+  "detail": "navFails=[-105]"
+ },
+ {
+  "id": "R4b same listener opened top-level: header sandbox still gives opaque origin (not the app origin)",
+  "ok": true,
+  "detail": "origin=null"
+ }
+]
