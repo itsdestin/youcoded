@@ -1,0 +1,16 @@
+// @vitest-environment jsdom
+// The Resume row's bottom line gives way in a fixed order (live sixth run: a device label was cut while the project name still had room): the project name first (never below ~12 letters), then the device label; size and age never shrink.
+import { describe, it, expect } from 'vitest';
+import { render } from '@testing-library/react';
+import { SessionCardMeta } from '../src/renderer/components/SessionCardDetails';
+
+describe('SessionCardMeta shrink order', () => {
+  it('the project segment shrinks far faster than the device segment, and keeps a minimum', () => {
+    const s = { projectPath: '/h/a-rather-long-project-name', missingProject: true, size: 230_000, lastModified: Date.now() - 3600_000, sessionId: 's' } as never;
+    const { container } = render(<SessionCardMeta session={s} showProject device={<span>This computer</span>} />);
+    const project = container.querySelector('[data-meta-segment="project"]') as HTMLElement;
+    const device = container.querySelector('[data-meta-segment="device"]') as HTMLElement;
+    expect(Number(project.style.flexShrink)).toBeGreaterThan(Number(device.style.flexShrink) * 10);
+    expect(parseFloat(project.style.minWidth)).toBeGreaterThanOrEqual(12);
+  });
+});
