@@ -1,7 +1,6 @@
-// Pages sharing, design round 2 (2026-12-09): the owner's picks and changes from round 1, drawn again.
-// WHY a new file and new design ids (`r2-…`): round 1's pictures stay valid records of what he was shown,
-// so round 1's drawing file (since deleted) never changed. Same rules as round 1: sample data only, no backend, reachable
-// only through the workbench switch (workbenchPagesSharing), built from the app's own parts.
+// Pages sharing: the approved drawings (design round 2, 2026-12-09) as plain components that take their words as props.
+// WHY props: PageSharing / PageAdd / PageUpdates are the only places that know where the words come from (the real share record,
+// prepare, publish); nothing here holds sample text or calls a backend. Built from the app's own parts.
 //
 // Rules this round (owner, 2026-12-08): the marketplace is the PRIMARY way to share and private is second;
 // "Not reviewed" appears once per screen; "Create your own", never "your version"; a public page has a
@@ -17,7 +16,7 @@ import { useNarrowViewport } from '../../../hooks/use-narrow-viewport';
 import { PageGlyph } from '../page-icons';
 import { CountChip } from '../../marketplace/FactChips';
 import {
-  ConnectsContent, ForkedFrom, LabelledBox, ListingChips, NotReviewedChip, PageTile, PreparedList, ProgramsContent, SHARE_SAMPLE,
+  ConnectsContent, LabelledBox, NotReviewedChip, PageTile, PreparedList, ProgramsContent,
 } from './SharePieces';
 import { installsWords, plainLink } from './use-page-share';
 import { describeConnection } from '../page-connections';
@@ -297,7 +296,8 @@ export function AddConfirm({ name, icon, connects, programs, onClose, onAdd, scr
       footer={<div className="flex items-center justify-end gap-2"><Button variant="secondary" onClick={onClose}>Cancel</Button>{canAdd && <Button onClick={onAdd}>Add</Button>}</div>}>
       <div className="flex flex-col gap-3">
         <div className={`${CARD_LEVEL_1} p-3 flex items-center gap-3`}>
-          <PageTile size="lg" icon={icon} />
+          {/* WHY the generic page glyph: an inspected page carries no icon, and the old default was the Money sample's dollar sign. */}
+          <PageTile size="lg" icon={icon ?? 'page'} />
           <div className="min-w-0 flex-1 flex flex-col gap-1">
             <div className="text-base font-semibold text-fg">{name}</div>
             <div className="flex items-center gap-1.5"><NotReviewedChip /></div>

@@ -1,31 +1,13 @@
-// Pages sharing, design stage (pages-finish sharing deck, 2026-12-08): the PARTS every drawn design is
-// built from. Sample data only; nothing here calls a backend, and the designs that use it are reachable
-// only through the workbench switch `?pagesSharing=` (workbench-mode.ts → workbenchPagesSharing).
-//
-// WHY shared parts: the deck asks Destin to choose LAYOUT, placement and path, not wording. Every design
-// of a screen therefore draws the same words from here, in the app's own components (Chip, SettingRow,
-// Callout, CARD_LEVEL_1/2, the marketplace's trust badges and capability icons), so the pictures differ
-// only where he is choosing.
+// Pages sharing: the PARTS the approved drawings are built from (chips, rows, boxes), in the app's own components (Chip, SettingRow,
+// Callout, CARD_LEVEL_1/2, the marketplace's trust badges and capability icons).
+
 import React from 'react';
 import { CARD_LEVEL_1, Callout, Chip, SectionLabel } from '../../ui';
-import { ShieldIcon, AuthorBadge } from '../../marketplace/TrustBadges';
+import { ShieldIcon } from '../../marketplace/TrustBadges';
 import { CapabilityIcon } from '../../marketplace/type-icons';
-import { CountChip } from '../../marketplace/FactChips';
 import { PageGlyph } from '../page-icons';
 import type { PageIcon, PageConnection } from '../../../../shared/pages-types';
 import { describeConnection } from '../page-connections';
-
-/** The practice page being shared: the Money sample (it has a program, a sign-in and an automation, which is
- *  what the prepare step has to deal with). */
-export const SHARE_SAMPLE = {
-  name: 'Money',
-  icon: 'money' as const,
-  description: 'Bills, spending and what is due this week.',
-  author: 'destin',
-  forkedFrom: 'Budget basics',
-  installs: 128,
-  link: 'github.com/destin/pages/money-4f2a9c',
-};
 
 /** "Not reviewed" replaces "Not checked" (Destin's decision 2026-12-08). The shield is the marketplace's own. */
 export function NotReviewedChip() {
@@ -37,7 +19,7 @@ export function NotReviewedChip() {
   );
 }
 
-export function PageTile({ size = 'md', icon = SHARE_SAMPLE.icon }: { size?: 'md' | 'lg'; icon?: PageIcon }) {
+export function PageTile({ size = 'md', icon }: { size?: 'md' | 'lg'; icon: PageIcon }) {
   return (
     <span aria-hidden="true" className={`shrink-0 ${size === 'lg' ? 'w-10 h-10' : 'w-9 h-9'} rounded-md bg-inset border border-edge-dim flex items-center justify-center text-fg-2`}>
       <PageGlyph icon={icon} className="w-5 h-5" />
@@ -121,20 +103,4 @@ export function LabelledBox({ label, children }: { label: string; children: Reac
       <div className={`${CARD_LEVEL_1} p-3`}>{children}</div>
     </section>
   );
-}
-
-/** The chips on a listing's top card. */
-export function ListingChips({ priv }: { priv?: boolean }) {
-  return (
-    <>
-      <NotReviewedChip />
-      <AuthorBadge author={SHARE_SAMPLE.author} />
-      {priv ? <Chip>Private link</Chip> : <CountChip n={SHARE_SAMPLE.installs} word="install" />}
-    </>
-  );
-}
-
-/** "Originally forked from" (Destin: "Create your own", never "your version"). */
-export function ForkedFrom() {
-  return <div className="text-xs text-fg-muted" data-share-forked>Originally forked from: <span className="text-fg-2">{SHARE_SAMPLE.forkedFrom}</span></div>;
 }

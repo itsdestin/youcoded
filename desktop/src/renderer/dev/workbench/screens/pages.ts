@@ -8,11 +8,11 @@ const pg = (name: string, ...tags: string[]): ScreenEntry => ({ name, tags: ['pa
 const PHONE = { width: 390, height: 844 };
 
 
-// Pages sharing design pictures. WHY generated: six screens x two to three designs x a few states, and
-// every entry is the same shape (a real screen plus the switch); the list stays one readable table.
-const sh = (name: string, design: string, state = '', extra: Record<string, string> = {}, phone = false): ScreenEntry => ({
+// Pages sharing pictures. WHY generated: every screen is pictured at desktop and phone width in a few states, and every entry is the
+// same shape (a real screen plus the fake channels' start state); the list stays one readable table.
+const sh = (name: string, extra: Record<string, string> = {}, phone = false): ScreenEntry => ({
   ...pg(name, 'view', 'sharing', ...(phone ? ['narrow'] : [])),
-  params: { pagesSharing: state ? `${design}:${state}` : design, ...extra },
+  params: { ...extra },
   ...(phone ? { viewport: PHONE } : {}),
   newIn: 'after',
 });
@@ -20,9 +20,9 @@ const MONEY = 'pages/page/page-money';
 const FOCUS = 'pages/focus/page-money';
 // Design round 2 (2026-12-09): the owner's picks and changes, drawn again with new design ids (round 1 above stays).
 // Each screen is shot at desktop and phone width; `both` writes the pair.
-const both = (name: string, design: string, state = '', extra: Record<string, string> = {}, phoneName?: string): ScreenEntry[] => [
-  sh(name, design, state, extra),
-  sh(phoneName ?? `${name}-phone`, design, state, extra, true),
+const both = (name: string, extra: Record<string, string> = {}, phoneName?: string): ScreenEntry[] => [
+  sh(name, extra),
+  sh(phoneName ?? `${name}-phone`, extra, true),
 ];
 // WHY a helper: every Share picture is the real page with its real Share button, at desktop and phone width; `open` lists what is
 // pressed first (the plain `.../share` name opens the popup itself).
@@ -46,23 +46,23 @@ const R2: readonly ScreenEntry[] = [
   // B. Sharing in Page settings, driven by the real share state (the workbench's fake answers it: `shareState=`). One large row in
   // three states (public also with a changed page), the Sharing page behind it, and the shared loading / error parts.
   ...([['none', 'none'], ['link', 'link'], ['public', 'public'], ['loading', 'loading'], ['failed', 'failed']] as const).flatMap(([nm, st]) =>
-    both(`pages/library/settings#sharing-${nm}`, '', '', { pagesSettings: 'page-money', shareState: st, pagesSettingsView: 'sharing' }, `pages/library/settings#sharing-${nm}-phone`).map((e, i) => ({
+    both(`pages/library/settings#sharing-${nm}`, { pagesSettings: 'page-money', shareState: st, pagesSettingsView: 'sharing' }, `pages/library/settings#sharing-${nm}-phone`).map((e, i) => ({
       ...e, tags: i ? [...SETTINGS_TAGS, 'narrow'] : SETTINGS_TAGS, params: { pagesSettings: 'page-money', shareState: st, pagesSettingsView: 'sharing' },
       // WHY: not shared is the settings window's own start state, so on a tall window these pictures equal the plain settings ones.
       ...(nm === 'none' && !i ? { sameAs: { name: 'pages/library/settings#automations', why: 'not shared is the start state of Page settings' } } : {}),
     })))
   ,
   ...([['link', 'Shared with a link…'], ['public', 'Public in the marketplace…'], ['public-changed', 'Public in the marketplace…']] as const).flatMap(([nm, row]) =>
-    both(`pages/library/settings#sharing-${nm}-page`, '', '', {}, `pages/library/settings#sharing-${nm}-page-phone`).map((e, i) => ({
+    both(`pages/library/settings#sharing-${nm}-page`, {}, `pages/library/settings#sharing-${nm}-page-phone`).map((e, i) => ({
       ...e, tags: i ? [...SETTINGS_TAGS, 'narrow'] : SETTINGS_TAGS, params: { pagesSettings: 'page-money', shareState: nm },
       // WHY open: the row is pressed as a person would, so the picture proves the back arrow and the title "Sharing".
       open: [row],
     }))),
   // The undrawn case the owner decided (2026-12-11): the install count is unknown, so the second line is simply left out.
-  ...both('pages/library/settings#sharing-public-noinstalls', '', '', {}, 'pages/library/settings#sharing-public-noinstalls-phone').map((e, i) => ({
+  ...both('pages/library/settings#sharing-public-noinstalls', {}, 'pages/library/settings#sharing-public-noinstalls-phone').map((e, i) => ({
     ...e, tags: i ? [...SETTINGS_TAGS, 'narrow'] : SETTINGS_TAGS, params: { pagesSettings: 'page-money', shareState: 'public', shareInstalls: 'unknown', pagesSettingsView: 'sharing' },
   })),
-  ...both('pages/library/settings#sharing-public-noinstalls-page', '', '', {}, 'pages/library/settings#sharing-public-noinstalls-page-phone').map((e, i) => ({
+  ...both('pages/library/settings#sharing-public-noinstalls-page', {}, 'pages/library/settings#sharing-public-noinstalls-page-phone').map((e, i) => ({
     ...e, tags: i ? [...SETTINGS_TAGS, 'narrow'] : SETTINGS_TAGS, params: { pagesSettings: 'page-money', shareState: 'public-changed', shareInstalls: 'unknown' }, open: ['Public in the marketplace…'],
   })),
   // C. Listing: C1 main column + rail, C2 one column, C3 a plugin with the page inside "What's inside"
@@ -84,7 +84,7 @@ const R2: readonly ScreenEntry[] = [
     ['already-same', { shareExisting: 'same-content' }, ['Import a shared page…', 'Open a file…']],
     ['already-older', { shareExisting: 'older' }, ['Import a shared page…', 'Open a file…']],
     ['add-failed', { shareAddFail: 'WRITE_FAILED' }, ['Import a shared page…', 'Open a file…', 'Add']],
-  ] as const).flatMap(([st, extra, open]) => both(`pages/library/add#${st}`, '', '', { ...extra }, `pages/library/add#${st}-phone`).map((e) => ({ ...e, ...(open.length ? { open: [...open] } : {}) }))),
+  ] as const).flatMap(([st, extra, open]) => both(`pages/library/add#${st}`, { ...extra }, `pages/library/add#${st}-phone`).map((e) => ({ ...e, ...(open.length ? { open: [...open] } : {}) }))),
   // E. Program warning at first open: a page that came from someone else (`pagesForeign`) shows the warning with the tick inside it.
   { ...pg('pages/page/page-work-board#firstrun-foreign', 'view', 'sharing'), params: { pagesForeign: '1' }, newIn: 'after' as const },
   { ...pg('pages/focus/page-work-board#firstrun-foreign-phone', 'view', 'sharing', 'narrow'), params: { pagesForeign: '1' }, viewport: PHONE, newIn: 'after' as const },
@@ -277,8 +277,7 @@ const PAGES_LIST: readonly ScreenEntry[] = [
   pg('office/document-comments', 'view', 'office'),
   pg('office/spreadsheet-comments', 'view', 'office'),
   pg('office/versions', 'dialog', 'office'),
-  // Pages sharing, design stage (sharing deck, 2026-12-08): drawn alternatives per screen, chosen by the
-  // workbench switch `pagesSharing=<design>:<state>` (components/pages/sharing/). Sample data only.
+  // Pages sharing, on the real screens against the workbench's fake sharing channels (components/pages/sharing/).
   ...R2,
   pg('pages/library', 'view'),
   // Page settings replaced the connections window (pages-finish deck 2, Q-settingswindow).
