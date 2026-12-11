@@ -1,9 +1,11 @@
 import React from 'react';
 import { Button, SectionLabel } from '../ui';
 import { PagesIcon } from './page-icons';
+import { AddPageButton } from './sharing/PageAdd';
 
 /** First-run explanation in the Pages landing frame, where the Pages button leads. */
 export function PagesEmptyCard({ onMake }: { onMake: () => void }) {
+  // `onMake` is the first choice of the Add a page popup (build a new page with the assistant).
   return (
     <div className="flex-1 flex items-center justify-center max-sm:items-start px-2 py-8 min-h-0">
       <div className="w-full max-w-xl bg-panel border border-edge rounded-lg p-5 sm:p-6 flex flex-col items-center text-center gap-4 sm:flex-row sm:items-start sm:text-left">
@@ -27,9 +29,11 @@ export function PagesEmptyCard({ onMake }: { onMake: () => void }) {
           <p className="text-sm text-fg-2 leading-relaxed">
             Pin the ones you use most and they get their own button up top.
           </p>
-          <Button variant="primary" onClick={onMake} className="w-full">
-            Make a page
-          </Button>
+          {/* WHY "Add a page" (owner, pages sharing: "Make a page" and "Create a page" become "Add a page", opening three
+              choices): the empty screen was the one place still offering only "Make a page" and no way to add someone
+              else's page. Same button text and same popup as the library and the side list. */}
+          <AddPageButton onCreate={onMake}
+            render={(open) => <Button variant="primary" onClick={open} className="w-full">Add a page</Button>} />
         </div>
       </div>
     </div>
