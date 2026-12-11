@@ -15,7 +15,7 @@ const REGISTRY_BASE_BRANCH = 'master';
 /** WHY these two (review 1, finding 8): any GitHub user can comment on a public PR. Only a comment written by the
  *  marketplace's own workflow (it comments as this bot) AND starting with the checker's marker is shown as the
  *  marketplace's reason. The marketplace's check-pr.mjs puts the same marker first in every comment it writes. */
-export const CHECKER_LOGIN = 'github-actions[bot]';
+const CHECKER_LOGIN = 'github-actions[bot]';
 export const CHECKER_MARKER = '<!-- youcoded-page-check -->';
 const POLL_TIMEOUT_MS = 2 * 60_000;
 const POLL_INTERVAL_MS = 5_000;

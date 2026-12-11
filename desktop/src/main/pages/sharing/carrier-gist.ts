@@ -17,7 +17,7 @@ export const CHUNK_BYTES = 8 * 1024 * 1024;
 // 37 MB = five 8 MiB chunks. A stranger's gist can list up to 300 files of 10 MB each, so the reader refuses BEFORE
 // fetching anything when the listing is larger than a real package can be, and again while downloading.
 export const MAX_CHUNKS = 5;
-export const MAX_TOTAL_B64 = 38 * 1024 * 1024;
+const MAX_TOTAL_B64 = 38 * 1024 * 1024;
 const MANIFEST_NAME = 'manifest.json';
 const MANIFEST_MAX_BYTES = 4096;
 // New layout: chunks carry the revision marker in their name, so an update can write a whole new set beside the
