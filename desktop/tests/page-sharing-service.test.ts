@@ -245,6 +245,16 @@ describe('publish: only people I send it to', () => {
   });
 });
 
+describe('publish: an unreadable record (review 1 #13)', () => {
+  it('a half-synced record is not "mine": the page is not published as the person\'s own', async () => {
+    const dir = await makePage('budget');
+    await fs.mkdir(path.join(dir, '.share'), { recursive: true });
+    await fs.writeFile(path.join(dir, '.share', 'record.json'), '{"v":1,"packa');
+    expect(await svc.publish(win1, { prepId: (await prepare()).prepId, who: 'private', includeEntries: false })).toMatchObject({ ok: false, code: 'NOT_YOURS' });
+    expect(gists.size).toBe(0);
+  });
+});
+
 describe('publish: everyone, in the marketplace', () => {
   it('submits the two listing files and says "submitted" until the listing is live (never early success)', async () => {
     const dir = await makePage('budget');

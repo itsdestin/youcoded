@@ -23,7 +23,7 @@ import type {
 import { buildPackage } from './package-format';
 import { prepareCopy, revalidateStaging, removeStaging, PrepareError, type PrepareResult } from './prepare-copy';
 import type { ScanContext } from './content-scan';
-import { readRecord, writeRecord, nextShareVersion, type ShareRecord, type ShareState } from './share-record';
+import { readRecord, writeRecord, pageTrust, nextShareVersion, type ShareRecord, type ShareState } from './share-record';
 import { publishGist, deleteGist, readGistPackage, GistError, type GistDeps } from './carrier-gist';
 import { publishPublic, mayRemovePrivateLink, RegistryError, type RegistryDeps } from './carrier-registry';
 import { CapabilityStore, inspect as inspectPackage, makeRawFetcher, InspectError, type StagedInspection, type ListingRow } from './page-inspect';
@@ -171,7 +171,8 @@ export class PageSharingService {
     if (prep.tooBig) return { ok: false as const, error: fail('TOO_BIG', 'This page is larger than 20 MB.') };
     const record = await readRecord(session.pageDir);
     // WHY: a page added from someone else carries THEIR id; publishing it under that id would be impersonation.
-    if (record && record.origin !== 'local' && !record.basedOn) return { ok: false as const, error: fail('NOT_YOURS', 'This page came from someone else. Make your own copy of it first.') };
+    // WHY also an unreadable record (review 1, finding 13): a half-synced record must not turn a stranger's page into "mine".
+    if ((record && record.origin !== 'local' && !record.basedOn) || (!record && (await pageTrust(session.pageDir)).foreign)) return { ok: false as const, error: fail('NOT_YOURS', 'This page came from someone else. Make your own copy of it first.') };
     const read = (rel: string) => fs.readFile(path.join(prep.stagingDir, rel));
     const md = await read('page.md').catch(() => undefined); // benign: notes are optional
     const programs: Record<string, Buffer> = {};
