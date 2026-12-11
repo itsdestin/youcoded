@@ -226,7 +226,7 @@ function pageEase(p: number): number {
 
 /** The page the bar rises over: the marked parts ([data-tab-push]) of the screen it sits on (the ☰ menu, a place, Games,
  *  Settings). Each part's bottom edge is read once per move, so its fade can sit exactly on the bar's top edge. */
-interface PushPart { el: HTMLElement; bottom: number; /** No fade above the bar: only what the bar covers is hidden. */ sharp: boolean }
+interface PushPart { el: HTMLElement; bottom: number; /** A piece of a "stay" block: cut off at the bar's top, no mask. */ clip: boolean; /** No fade above the bar: only what the bar covers is hidden. */ sharp: boolean }
 function pushParts(from: HTMLElement | null): PushPart[] {
   const scope = from?.closest('.session-menu, .screen-view, [data-tab-scope]');
   if (!scope) return [];
@@ -236,7 +236,12 @@ function pushParts(from: HTMLElement | null): PushPart[] {
     // two wrong fixes: "the search bar is back to just going fully transparent"): the box is see-through glass and
     // gets its look from the chat list behind it. The fade above the bar took that list away the moment the bar
     // moved, so the box had nothing behind it. There the list is left whole right down to the bar's top edge.
-    .map((el) => ({ el, bottom: el.getBoundingClientRect().bottom, sharp: !!scope.querySelector('[data-tab-push="stay"]') }));
+    // WHY a "stay" block is taken apart into its own pieces (Destin, build 33 photo: the raised bar was see-through,
+    // the search box and "+ New session" showing between its tiles): the bar has no backing of its own; what it
+    // covers has to be hidden. The block as a whole cannot be masked (that is what switched the search box's
+    // glass off), so each piece in it is clipped by itself, at the bar's top edge.
+    .flatMap((el) => (el.dataset.tabPush === 'stay' ? Array.from(el.children) as HTMLElement[] : [el]).map((piece) => (
+      { el: piece, bottom: piece.getBoundingClientRect().bottom, sharp: !!scope.querySelector('[data-tab-push="stay"]'), clip: piece !== el })));
 }
 
 /** The phone's tab bar (ScreenMenuFooter builds the tiles): four tabs with a handle above them, and under them a second
@@ -263,9 +268,12 @@ export function PhoneTabBar({ tabs, more, moreDot }: { tabs: PlaceTile[]; more: 
     const el = lift.current;
     if (el) el.style.transform = y ? `translateY(${y}px)` : '';
     const L = -y;
-    for (const { el: part, bottom, sharp } of p.parts) {
-      // A glass block just above the bar (the menu's search box) is left alone: the bar slides over it.
-      if (part.dataset.tabPush === 'stay') continue;
+    for (const { el: part, bottom, sharp, clip } of p.parts) {
+      if (clip) {
+        const hidden = bottom - (p.barTop - L);
+        part.style.clipPath = L && hidden > 0 ? `inset(0 0 ${hidden}px 0)` : '';
+        continue;
+      }
       // The page stays where it is. What the raised bar now covers is hidden (from the part's own bottom edge up to
       // the bar's new top), and the page fades out over the PUSH_FADE px above that (less while the bar has risen
       // less than that, so the fade grows from nothing).
