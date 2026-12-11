@@ -8,7 +8,7 @@
 // public link and no private link control.
 import React, { useState } from 'react';
 import {
-  Button, CARD_LEVEL_1, CARD_LEVEL_2, Callout, Dialog, FoldRow, Menu, MenuItem, OneJobCard, OneJobHint, OneJobLabel, OneJobText, SectionLabel, SettingRow, TextInput, Toggle,
+  Button, CARD_LEVEL_1, CARD_LEVEL_2, Callout, Dialog, FoldRow, OneJobCard, OneJobHint, OneJobLabel, OneJobText, SectionLabel, SettingRow, TextInput, Toggle,
 } from '../../ui';
 import { DetailPage, DetailActions, DetailIdentity } from '../../marketplace/DetailPage';
 import { Chip } from '../../ui';
@@ -20,6 +20,7 @@ import {
   ConnectsContent, ForkedFrom, LabelledBox, ListingChips, NotReviewedChip, PageTile, PreparedList, ProgramsContent, SHARE_SAMPLE,
 } from './SharePieces';
 import { installsWords, plainLink } from './use-page-share';
+import type { PageIcon, PageConnection } from '../../../../shared/pages-types';
 
 
 /** A tick, for finished states (the same drawing round 1 used). */
@@ -333,72 +334,68 @@ const ADD_ENTRIES = [
   { id: 'private', title: 'Import a shared page', line: 'From a link or a file someone sent', d: ADD_PATHS.link },
 ];
 
-export type AddStep = 'menu' | 'paste' | 'confirm';
-
-/** D1: a popup with three large rows. Choosing the third opens the one paste box, then the confirm popup. */
-export function AddPopupD1({ step: initial, onClose, screen }: { step: AddStep; onClose: () => void; screen: string }) {
-  const [step, setStep] = useState<AddStep>(initial);
-  if (step === 'paste') return <AddPaste onClose={onClose} onContinue={() => setStep('confirm')} screen={screen} />;
-  if (step === 'confirm') return <AddConfirm onClose={onClose} screen={screen} />;
+/** D1: the popup with three large rows (the approved design; the small-menu design lost). Each row says what it does; the first two
+ *  hand over to the app's own Create and marketplace, the third opens the paste box. */
+export function AddPopupD1({ onClose, onCreate, onBrowse, onImport, screen }: { onClose: () => void; onCreate: () => void; onBrowse: () => void; onImport: () => void; screen: string }) {
+  const go: Record<string, () => void> = { create: onCreate, browse: onBrowse, private: onImport };
   return (
     <Dialog open onClose={onClose} size="panel" screen={screen} title="Add a page">
       <div className="flex flex-col gap-2">
         {ADD_ENTRIES.map((e) => (
-          <SettingRow key={e.id} variant="nav" icon={<NavTile d={e.d} />}
-            title={e.title} description={e.line} onClick={e.id === 'private' ? () => setStep('paste') : onClose} />
+          <SettingRow key={e.id} variant="nav" icon={<NavTile d={e.d} />} title={e.title} description={e.line} onClick={go[e.id]} />
         ))}
       </div>
     </Dialog>
   );
 }
 
-/** D2: the same three entries as a small menu dropping from the button. `open` shows it open for the picture. */
-export function AddButtonMenu({ open: startOpen, onPrivate }: { open: boolean; onPrivate?: () => void }) {
-  const [open, setOpen] = useState(startOpen);
-  return (
-    <Menu open={open} onOpenChange={setOpen} align="right" label="Add a page" className="min-w-64"
-      trigger={<Button variant="primary" size="sm" onClick={() => setOpen(!open)} className="shrink-0">Add a page</Button>}>
-      {ADD_ENTRIES.map((e) => (
-        <MenuItem key={e.id} hint={e.line} onSelect={e.id === 'private' ? (onPrivate ?? (() => {})) : () => {}}>{e.title}</MenuItem>
-      ))}
-    </Menu>
-  );
-}
-
 /** The paste popup, drawn as the shared one-job card (Destin round 3: "i dont like the new outer dashed box, thats an unapproved unique
  *  design element"; reference: Rename session, Connect OpenRouter): the name "Link" over the box, grey words under it, then the buttons
- *  stacked full width, filled on top. The ✕ closes it, so no Cancel. Dropping a file on the popup still works but draws nothing. */
-export function AddPaste({ onClose, onContinue, screen }: { onClose: () => void; onContinue?: () => void; screen: string }) {
+ *  stacked full width, filled on top. The X closes it, so no Cancel. Dropping a file on the popup works but draws nothing.
+ *  `status` is the shared loading / error part for what the drawing does not show (checking the link, a link that fails). */
+export function AddPaste({ onClose, screen, link, onLink, onContinue, onOpenFile, onDropFile, status, busy }: {
+  onClose: () => void; screen: string; link: string; onLink: (v: string) => void; onContinue: () => void; onOpenFile: () => void;
+  onDropFile: (f: File) => void; status?: React.ReactNode; busy?: boolean;
+}) {
   return (
     <Dialog open onClose={onClose} size="panel" screen={screen} title="Import a shared page">
-      <div onDragOver={(e) => e.preventDefault()} onDrop={(e) => e.preventDefault()}>
-        <OneJobCard actions={<><Button onClick={onContinue}>Continue</Button><Button variant="secondary">Open a file…</Button></>}>
+      <div className="flex flex-col gap-3"
+        onDragOver={(e) => e.preventDefault()}
+        onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files?.[0]; if (f && !busy) onDropFile(f); }}>
+        <OneJobCard actions={<><Button onClick={onContinue} disabled={busy || !link.trim()}>Continue</Button><Button variant="secondary" onClick={onOpenFile} disabled={busy}>Open a file…</Button></>}>
           <div>
             <OneJobLabel htmlFor="import-link">Link</OneJobLabel>
-            <TextInput id="import-link" defaultValue={`https://${SHARE_SAMPLE.link}`} className="w-full select-text" />
+            <TextInput id="import-link" value={link} onChange={(e) => onLink(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && link.trim() && !busy) onContinue(); }} className="w-full select-text" />
             <OneJobHint>Paste the link you were sent</OneJobHint>
           </div>
         </OneJobCard>
+        {status}
       </div>
     </Dialog>
   );
 }
 
-/** What is being added, with Not reviewed once and the two lists. No program warning here: that comes at first open. */
-export function AddConfirm({ onClose, screen }: { onClose: () => void; screen: string }) {
+/** What is being added, with Not reviewed once and the two lists. No program warning here: that comes at first open. Every word
+ *  that was a Money sample is now from the inspected page. An empty list is not drawn (the drawing always had both; a page that
+ *  asks for nothing has nothing to list). */
+export function AddConfirm({ name, icon, connects, programs, onClose, onAdd, screen, status, canAdd = true }: {
+  name: string; icon?: PageIcon; connects: PageConnection[]; programs: string[]; onClose: () => void; onAdd: () => void; screen: string;
+  status?: React.ReactNode; canAdd?: boolean;
+}) {
   return (
-    <Dialog open onClose={onClose} size="panel" screen={screen} title={`Add ${SHARE_SAMPLE.name}`}
-      footer={<div className="flex items-center justify-end gap-2"><Button variant="secondary" onClick={onClose}>Cancel</Button><Button>Add</Button></div>}>
+    <Dialog open onClose={onClose} size="panel" screen={screen} title={`Add ${name}`}
+      footer={<div className="flex items-center justify-end gap-2"><Button variant="secondary" onClick={onClose}>Cancel</Button>{canAdd && <Button onClick={onAdd}>Add</Button>}</div>}>
       <div className="flex flex-col gap-3">
         <div className={`${CARD_LEVEL_1} p-3 flex items-center gap-3`}>
-          <PageTile size="lg" />
+          <PageTile size="lg" icon={icon} />
           <div className="min-w-0 flex-1 flex flex-col gap-1">
-            <div className="text-base font-semibold text-fg">{SHARE_SAMPLE.name}</div>
+            <div className="text-base font-semibold text-fg">{name}</div>
             <div className="flex items-center gap-1.5"><NotReviewedChip /></div>
           </div>
         </div>
-        <LabelledBox label="Connects to"><ConnectsContent /></LabelledBox>
-        <LabelledBox label="Runs programs"><ProgramsContent plain /></LabelledBox>
+        {status}
+        {connects.length > 0 && <LabelledBox label="Connects to"><ConnectsContent lines={connects} /></LabelledBox>}
+        {programs.length > 0 && <LabelledBox label="Runs programs"><ProgramsContent plain files={programs} /></LabelledBox>}
       </div>
     </Dialog>
   );

@@ -12,6 +12,8 @@ import { ShieldIcon, AuthorBadge } from '../../marketplace/TrustBadges';
 import { CapabilityIcon } from '../../marketplace/type-icons';
 import { CountChip } from '../../marketplace/FactChips';
 import { PageGlyph } from '../page-icons';
+import type { PageIcon, PageConnection } from '../../../../shared/pages-types';
+import { describeConnection } from '../page-connections';
 
 /** The practice page being shared: the Money sample (it has a program, a sign-in and an automation, which is
  *  what the prepare step has to deal with). */
@@ -35,10 +37,10 @@ export function NotReviewedChip() {
   );
 }
 
-export function PageTile({ size = 'md' }: { size?: 'md' | 'lg' }) {
+export function PageTile({ size = 'md', icon = SHARE_SAMPLE.icon }: { size?: 'md' | 'lg'; icon?: PageIcon }) {
   return (
     <span aria-hidden="true" className={`shrink-0 ${size === 'lg' ? 'w-10 h-10' : 'w-9 h-9'} rounded-md bg-inset border border-edge-dim flex items-center justify-center text-fg-2`}>
-      <PageGlyph icon={SHARE_SAMPLE.icon} className="w-5 h-5" />
+      <PageGlyph icon={icon} className="w-5 h-5" />
     </span>
   );
 }
@@ -66,24 +68,44 @@ export function PreparedList({ lines }: { lines: string[] }) {
 
 // ── What a shared page asks for: two separate boxes (Destin's decision) ──────
 
-/** The box for what the page connects to. Contents only: the caller draws the label and card. */
-export function ConnectsContent() {
+/** The service a connection needs the person's own sign-in for, or null when it needs none. */
+function signInName(c: PageConnection): string | null {
+  if (c.kind === 'key' || c.kind === 'device') return c.service;
+  if (c.kind === 'plaid') return 'Plaid';
+  return null;
+}
+
+/** The box for what the page connects to. Contents only: the caller draws the label and card.
+ *  WHY the words come from `describeConnection` (the approval card's own sentences): a page the person is about to add is described
+ *  in exactly the words its first-open card will use, so the two never disagree. The drawing's second line ("Needs your own ... sign-in
+ *  · you add it, it never travels") is drawn for each line that takes a key. */
+export function ConnectsContent({ lines }: { lines: PageConnection[] }) {
   return (
     <div className="flex flex-col gap-2 text-sm" data-share-connects>
-      <div className="flex items-start gap-2"><span className="text-fg-dim inline-flex mt-0.5 shrink-0"><CapabilityIcon kind="network" /></span>
-        <span className="text-fg-2">Your bank, through Plaid<span className="text-fg-dim"> · looks up balances and bills only</span></span></div>
-      <div className="flex items-start gap-2"><span className="text-fg-dim inline-flex mt-0.5 shrink-0"><CapabilityIcon kind="secret" /></span>
-        <span className="text-fg-2">Needs your own Plaid sign-in<span className="text-fg-dim"> · you add it, it never travels</span></span></div>
+      {lines.map((c) => {
+        const d = describeConnection(c);
+        const who = signInName(c);
+        return (
+          <React.Fragment key={c.id}>
+            <div className="flex items-start gap-2"><span className="text-fg-dim inline-flex mt-0.5 shrink-0"><CapabilityIcon kind="network" /></span>
+              <span className="text-fg-2">{d.what}<span className="text-fg-dim"> · {d.limit}</span></span></div>
+            {who && <div className="flex items-start gap-2"><span className="text-fg-dim inline-flex mt-0.5 shrink-0"><CapabilityIcon kind="secret" /></span>
+              <span className="text-fg-2">Needs your own {who} sign-in<span className="text-fg-dim"> · you add it, it never travels</span></span></div>}
+          </React.Fragment>
+        );
+      })}
     </div>
   );
 }
 
 /** The box for what programs it runs. The warning is the plain one the brief asks for. */
-export function ProgramsContent({ plain }: { plain?: boolean } = {}) {
+export function ProgramsContent({ plain, files }: { plain?: boolean; files: string[] }) {
   return (
     <div className="flex flex-col gap-2 text-sm" data-share-programs>
-      <div className="flex items-start gap-2"><span className="text-fg-dim inline-flex mt-0.5 shrink-0"><CapabilityIcon kind="shell" /></span>
-        <span className="text-fg-2">bills.mjs<span className="text-fg-dim"> · runs on this computer</span></span></div>
+      {files.map((f) => (
+        <div key={f} className="flex items-start gap-2"><span className="text-fg-dim inline-flex mt-0.5 shrink-0"><CapabilityIcon kind="shell" /></span>
+          <span className="text-fg-2">{f}<span className="text-fg-dim"> · runs on this computer</span></span></div>
+      ))}
       {/* WHY `plain` (design round 2): the add popup and the listing already say "Not reviewed" once, and the owner
           wants no second program warning there; the warning lives at first open instead. */}
       {!plain && <Callout tone="warning">Nobody has reviewed this program. It can do whatever you can do on this computer.</Callout>}

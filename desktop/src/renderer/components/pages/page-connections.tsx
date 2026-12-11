@@ -16,7 +16,7 @@ import React, { useState } from 'react';
 import type { PageConnection, PageConnectionStatus, PageKeyPart, PageSummary, PagesBridge } from '../../../shared/pages-types';
 import { PLAID_SERVICE, plaidAddress } from '../../../shared/pages-types';
 import { getCapabilities, isRemoteMode } from '../../platform';
-import { isWorkbenchMode, workbenchPagesSharing } from '../../workbench-mode';
+import { isWorkbenchMode } from '../../workbench-mode';
 import { Button, CARD_LEVEL_2, Callout, ConsentRow, ErrorState, FieldError, SectionLabel, TextInput, Tooltip } from '../ui';
 import { PageGlyph } from './page-icons';
 import { cleanDeviceAddress, deviceAddressProblem } from '../../../shared/page-device-address';
@@ -515,14 +515,11 @@ function DeviceAddressField({ c, value, onChange }: { c: PageConnectionStatus & 
  *  continue button, then a second page that has instructions for how to find
  *  the relevant key"): step 1 is what the page may do, step 2 is the key. */
 export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: () => void }) {
-  // Sharing deck, screen 5 (design stage): which drawn warning a picture shows (workbench-only switch; null in the real app).
-  const fr = workbenchPagesSharing();
-  const frDesign = fr?.design.startsWith('firstrun-') ? fr.design.slice(-1) : null;
-  // Round 2 (2026-12-09): the one chosen design, the tick INSIDE the yellow box; `ticked` is the picture with it given.
-  const frR2 = fr?.design === 'r2-firstrun';
-  const [understood, setUnderstood] = useState(frR2 && fr?.state === 'ticked');
-  // WHY only the program line in the designs: the warning is about the program, so the picture shows it alone.
-  const all = frDesign || frR2 ? (page.connections ?? []).filter((c) => c.kind === 'program') : (page.connections ?? []);
+  const all = page.connections ?? [];
+  // WHY (pages sharing, approved first-run warning): a page that came from someone else asks for one tick before its program may run;
+  // the person's own pages never do (nothing here says "nobody has reviewed" about a page the assistant just made for them).
+  // Main enforces it too (`ACK_REQUIRED`), so this is the screen showing the rule, not the rule.
+  const [understood, setUnderstood] = useState(false);
   const asking = all.filter((c) => !c.approved);
   const already = all.filter((c) => c.approved);
   // A re-ask after an edit shows what was already allowed too, so the new line
@@ -530,9 +527,8 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
   const isChange = already.length > 0;
   // `?pagesStep=keys` opens the key step directly in the workbench, so it is
   // a screen of its own (shoot) rather than only reachable by clicking.
-  const [step, setStep] = useState<'what' | 'keys' | 'warn'>(() =>
-    frDesign === 'c' && fr?.state === 'warn' ? 'warn'
-    : isWorkbenchMode() && new URLSearchParams(location.search).get('pagesStep') === 'keys' ? 'keys' : 'what');
+  const [step, setStep] = useState<'what' | 'keys'>(() =>
+    isWorkbenchMode() && new URLSearchParams(location.search).get('pagesStep') === 'keys' ? 'keys' : 'what');
   const [keys, setKeys] = useState<Record<string, string>>({});
   // A service that signs in with several values (Plaid's client ID and secret,
   // an Apple ID and app password): one box per part, joined into the one saved
@@ -595,6 +591,8 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
   const savedHere = (c: KeyedLine) => !!c.savedKey && (c.kind !== 'device' || c.address === suggested(c.id));
   const toType = keyLines.filter((c) => !savedHere(c) || differentKey[c.id]);
   const missingKey = toType.some((c) => !(keys[c.id] ?? '').trim());
+  const waitingPrograms = asking.filter((c) => c.kind === 'program');
+  const needsTick = !!page.foreign && waitingPrograms.length > 0;
 
   const allow = async () => {
     const b = bridge();
@@ -607,7 +605,7 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
     for (const c of shown) if (c.kind === 'device') sentAddresses[c.id] = c.address;
     const sentFolders = Object.fromEntries(Object.entries(folders).map(([id, f]) => [id, f.token]));
     try {
-      const r = await b.approve(page.id, sent, sentAddresses, sentFolders);
+      const r = await b.approve(page.id, sent, sentAddresses, sentFolders, needsTick && understood ? waitingPrograms.map((c) => c.id) : undefined);
       // On a yes the host replaces this screen with the page itself, so the
       // button stays "Allowing…" rather than flicking back to Allow for the
       // frame or two in between — which would invite a second press.
@@ -641,20 +639,6 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
       </div>
     </div>
   );
-
-  const WARNING = 'Nobody has reviewed this page. Its program can do whatever you can do on this computer.';
-  // Design C: the warning gets a card of its own, after the permissions, with the tick and the Allow button.
-  if (step === 'warn') {
-    return shell(<>
-      {heading('One more thing', 'Before you run its program')}
-      <Callout tone="warning" title="Not reviewed">{WARNING}</Callout>
-      <ConsentRow checked={understood} onChange={setUnderstood}>I understand, and I trust who sent this page.</ConsentRow>
-      <div className="flex flex-col gap-2">
-        <Button variant="primary" disabled={!understood} onClick={() => { void allow(); }} className="w-full">Allow and open</Button>
-        <Button variant="secondary" onClick={() => setStep('what')} className="w-full">Back</Button>
-      </div>
-    </>);
-  }
 
   if (step === 'keys') {
     const names = toType.map((c) => c.service);
@@ -719,8 +703,6 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
         asks for files or app abilities alone "wants access" (pages-finish step 2). */}
     {heading(isChange ? 'This page changed' : 'Before this page opens', isChange ? `${page.name} wants additional permissions` : asking.some((c) => c.kind !== 'files' && c.kind !== 'session' && c.kind !== 'chats' && c.kind !== 'program') ? `${page.name} wants to connect` : `${page.name} wants access`)}
 
-    {/* Design A: the warning first, across the card. */}
-    {frDesign === 'a' && <Callout tone="warning" title="Not reviewed">{WARNING}</Callout>}
     <div className="flex flex-col gap-2">
       <div className="text-xs text-fg-dim">This page would be able to:</div>
       {/* Two boxes on a re-ask, one under each label (review round 3, E-2):
@@ -788,8 +770,8 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
 
     {failureState}
 
-    {/* Design B: the warning sits with the Allow button as a tick that must be given. */}
-    {frR2 && (
+    {/* The tick sits INSIDE the yellow box (owner: "put the tickbox inside the yellow warning card"). */}
+    {needsTick && (
       <Callout tone="warning" title="Not reviewed">
         <div className="flex flex-col gap-3">
           <div>Nobody has reviewed this program. It can do anything you can do on this computer.</div>
@@ -797,11 +779,6 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
         </div>
       </Callout>
     )}
-
-    {frDesign === 'b' && (<>
-      <Callout tone="warning" title="Not reviewed">{WARNING}</Callout>
-      <ConsentRow checked={understood} onChange={setUnderstood}>I understand, and I trust who sent this page.</ConsentRow>
-    </>)}
 
     <div className="flex flex-col gap-2">
       {/* On the phone a key cannot be typed (deck Q-phone). The button sits where
@@ -823,13 +800,13 @@ export function PageApproval({ page, onNotNow }: { page: PageSummary; onNotNow: 
           </span>
         </Button>
       ) : toType.length > 0 ? (
-        <Button variant="primary" onClick={() => setStep('keys')} disabled={!addressesOk || !foldersOk} className="w-full">Continue</Button>
+        <Button variant="primary" onClick={() => setStep('keys')} disabled={!addressesOk || !foldersOk || (needsTick && !understood)} className="w-full">Continue</Button>
       ) : (
         // Guide "Buttons": a disabled control says why — here, in a hover hint, like an
         // action waiting on a tick box.
         <Tooltip text={!foldersOk ? 'Choose the folder first' : ''} placement="top">
-          <Button variant="primary" onClick={() => { if (frDesign === 'c') setStep('warn'); else void allow(); }} disabled={busy || !addressesOk || !foldersOk || ((frDesign === 'b' || frR2) && !understood)} className="w-full">
-            {frDesign === 'c' ? 'Continue' : busy ? 'Allowing…' : 'Allow and open'}
+          <Button variant="primary" onClick={() => { void allow(); }} disabled={busy || !addressesOk || !foldersOk || (needsTick && !understood)} className="w-full">
+            {busy ? 'Allowing…' : 'Allow and open'}
           </Button>
         </Tooltip>
       )}

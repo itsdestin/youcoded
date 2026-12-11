@@ -563,6 +563,9 @@ export interface PageSummary {
    *  this page may open in the browser without asking. A link to any other site
    *  that the page cannot already reach shows "Open this website?" first. */
   openSites?: string[];
+  /** The page came from someone else (an added shared page, or a copy made from one). Its program asks for a tick before it may run.
+   *  Present only when it has a program line, because that is the only time the answer is needed. */
+  foreign?: true;
 }
 
 /** A page's working version, ready to show. `html` is a complete document;

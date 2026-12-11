@@ -24,7 +24,8 @@ import { PageSettingsDialog } from './PageSettings';
 import { CogIcon } from '../project-view/icons';
 import { isWorkbenchMode } from '../../workbench-mode';
 // WHY: sharing designs (workbench-only switch; each renders null otherwise).
-import { SharingLibraryLayer, SharingAddButton } from './sharing/SharingLayers';
+import { SharingLibraryLayer } from './sharing/SharingLayers';
+import { AddPageButton } from './sharing/PageAdd';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 // WHY (Office fix round 5): Retry reloads the window, so any open Office document saves first.
 import { reloadAfterOfficeSave } from '../office/office-store';
@@ -77,10 +78,10 @@ export function PagesView({ onMakePage, onEditPage }: PagesViewProps) {
           Manage pages
         </h2>
         <div className="flex-1" />
-        {/* WHY: sharing deck round 2 draws "Add a page" here (workbench switch only; the real app keeps "Make a page"). */}
-        <SharingAddButton onMake={onMakePage} fallback={<Button variant="primary" size="sm" onClick={onMakePage} className="shrink-0">
-          Make a page
-        </Button>} />
+        {/* WHY (pages sharing, approved Add a page popup): one "Add a page" button with three choices replaces "Make a page"; the first
+            choice is the old Make a page. The side list's button opens the same popup. */}
+        <AddPageButton registerScreen onCreate={onMakePage}
+          render={(open) => <Button variant="primary" size="sm" onClick={open} className="shrink-0">Add a page</Button>} />
         <Button
           variant="ghost"
           onClick={close}

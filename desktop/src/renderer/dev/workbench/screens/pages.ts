@@ -18,19 +18,6 @@ const sh = (name: string, design: string, state = '', extra: Record<string, stri
 });
 const MONEY = 'pages/page/page-money';
 const FOCUS = 'pages/focus/page-money';
-// Round 1's drawings (publish a-c, listing a-c, install a-c, update a-c, settings a-c) were superseded by round 2 and deleted with their code
-// (2026-12-11); only the first-run drawings below still have a screen until the first-run popup is wired.
-const SHARING: readonly ScreenEntry[] = [
-  // 5. First run of a program in an unreviewed page
-  sh('pages/page/page-work-board#firstrun-a', 'firstrun-a'),
-  sh('pages/page/page-work-board#firstrun-b', 'firstrun-b'),
-  sh('pages/page/page-work-board#firstrun-c', 'firstrun-c'),
-  sh('pages/page/page-work-board#firstrun-c-warn', 'firstrun-c', 'warn'),
-  sh('pages/focus/page-work-board#firstrun-a-phone', 'firstrun-a', '', {}, true),
-  sh('pages/focus/page-work-board#firstrun-b-phone', 'firstrun-b', '', {}, true),
-  sh('pages/focus/page-work-board#firstrun-c-warn-phone', 'firstrun-c', 'warn', {}, true),
-];
-
 // Design round 2 (2026-12-09): the owner's picks and changes, drawn again with new design ids (round 1 above stays).
 // Each screen is shot at desktop and phone width; `both` writes the pair.
 const both = (name: string, design: string, state = '', extra: Record<string, string> = {}, phoneName?: string): ScreenEntry[] => [
@@ -73,16 +60,22 @@ const R2: readonly ScreenEntry[] = [
   ...both('pages/library/share#r2-listing-c3', 'r2-listing-c3'),
   // The same three listings on a taller window, so the whole layout (and where each column ends) is in one picture.
   ...['c1', 'c2', 'c3'].map((v) => ({ ...sh(`pages/library/share#r2-listing-${v}-tall`, `r2-listing-${v}`), viewport: { width: 1440, height: 1500 } })),
-  // D. Add a page: the button, D1 popup, D2 menu, the paste/drop box, the confirm popup
-  ...both('pages/library#r2-add-button', 'r2-add', 'button'),
-  // WHY open: ['Add a page']: the menu is opened by clicking the button, as a person would (an always-open menu fails shoot's Escape check).
-  ...both('pages/library#r2-add-d2', 'r2-add', 'd2').map((e) => ({ ...e, open: ['Add a page'] })),
-  ...both('pages/library/share#r2-add-d1', 'r2-add', 'd1'),
-  ...both('pages/library/share#r2-add-paste', 'r2-add', 'paste'),
-  ...both('pages/library/share#r2-add-confirm', 'r2-add', 'confirm'),
-  // E. Program warning at first open
-  ...both('pages/page/page-work-board#r2-firstrun', 'r2-firstrun', '', {}, 'pages/focus/page-work-board#r2-firstrun-phone'),
-  ...both('pages/page/page-work-board#r2-firstrun-ticked', 'r2-firstrun', 'ticked', {}, 'pages/focus/page-work-board#r2-firstrun-ticked-phone'),
+  // D. Add a page: the real popup of three rows, then Import, then the Add popup, reached by pressing as a person does. The fake channels
+  // answer the link / file (page-share-mock.ts). All share the base name 'pages/library/add' (the one registered screen); the states are `#...`.
+  ...([['menu', {}, []], ['import', {}, ['Import a shared page…']],
+    ['confirm', {}, ['Import a shared page…', 'Open a file…']],
+    // The states the drawings do not show, each in the app's shared parts: checking, a link that is gone, one that cannot be reached,
+    // a page already added (same version / another version), and adding failing.
+    ['checking', { shareStall: 'inspect' }, ['Import a shared page…', 'Open a file…']],
+    ['link-gone', { shareFail: 'LINK_GONE' }, ['Import a shared page…', 'Open a file…']],
+    ['offline', { shareFail: 'LINK_OFFLINE' }, ['Import a shared page…', 'Open a file…']],
+    ['already-same', { shareExisting: 'same-content' }, ['Import a shared page…', 'Open a file…']],
+    ['already-older', { shareExisting: 'older' }, ['Import a shared page…', 'Open a file…']],
+    ['add-failed', { shareAddFail: 'WRITE_FAILED' }, ['Import a shared page…', 'Open a file…', 'Add']],
+  ] as const).flatMap(([st, extra, open]) => both(`pages/library/add#${st}`, '', '', { ...extra }, `pages/library/add#${st}-phone`).map((e) => ({ ...e, ...(open.length ? { open: [...open] } : {}) }))),
+  // E. Program warning at first open: a page that came from someone else (`pagesForeign`) shows the warning with the tick inside it.
+  { ...pg('pages/page/page-work-board#firstrun-foreign', 'view', 'sharing'), params: { pagesForeign: '1' }, newIn: 'after' as const },
+  { ...pg('pages/focus/page-work-board#firstrun-foreign-phone', 'view', 'sharing', 'narrow'), params: { pagesForeign: '1' }, viewport: PHONE, newIn: 'after' as const },
   // F. Update banner (phone: a one-line banner that opens a bottom sheet), and the dot in the side list
   sh(`${MONEY}#r2-update-plain`, 'r2-update', 'plain'),
   sh(`${MONEY}#r2-update-changed`, 'r2-update', 'changed'),
@@ -269,7 +262,6 @@ const PAGES_LIST: readonly ScreenEntry[] = [
   pg('office/versions', 'dialog', 'office'),
   // Pages sharing, design stage (sharing deck, 2026-12-08): drawn alternatives per screen, chosen by the
   // workbench switch `pagesSharing=<design>:<state>` (components/pages/sharing/). Sample data only.
-  ...SHARING,
   ...R2,
   pg('pages/library', 'view'),
   // Page settings replaced the connections window (pages-finish deck 2, Q-settingswindow).

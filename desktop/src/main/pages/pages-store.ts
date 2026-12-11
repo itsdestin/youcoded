@@ -190,6 +190,8 @@ export class PagesStore {
           updatedAt: new Date(updated).toISOString(),
           htmlStamp: Math.round(htmlStat.mtimeMs),
           ...(connections.length ? { connections } : {}),
+          // WHY: the first-open card asks for a tick only for a page from elsewhere (main enforces it too: ACK_REQUIRED).
+          ...(trust?.foreign ? { foreign: true as const } : {}),
           // Sites the person told this page not to ask about (pages-finish step 1).
           ...(openSites.length ? { openSites } : {}),
           // The band only appears once the page can actually reach something:

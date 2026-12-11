@@ -124,7 +124,7 @@ describe('Pages first-run placement', () => {
     mount(true);
     const manager = screen.getByRole('heading', { name: 'Manage pages' }).closest('.fixed')!;
     expect(manager).not.toHaveTextContent('Pages are little apps you describe');
-    expect(manager).toHaveTextContent('Make a page');
+    expect(manager).toHaveTextContent('Add a page');
   });
 });
 

@@ -10,6 +10,8 @@
 // phone sends the bytes (base64) through `pageshare:upload`, which mints one too. Tokens belong to the window or
 // phone that got them: the owner is read from the door, never from the request.
 
+import type { PageConnection } from './pages-types';
+
 export type PageShareFailure = { ok: false; code: string; message: string; problems?: string[] };
 
 interface PrepareAnswerOk {
@@ -43,7 +45,7 @@ interface InspectAnswerOk {
   ok: true; inspectId: string;
   name: string; description: string; version: number;
   notReviewed: true; author: string | null;
-  connects: unknown[]; programs: Array<{ id: string; file: string }>; automations: Array<{ name: string }>;
+  connects: PageConnection[]; programs: Array<{ id: string; file: string }>; automations: Array<{ name: string }>;
   minApp: string; packageId: string; contentId: string; hasStarterData: boolean;
   existing?: { pageId: string; relation: 'same-content' | 'older' | 'newer' | 'different' };
 }

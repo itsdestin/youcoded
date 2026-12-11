@@ -4488,6 +4488,9 @@ function createPagesMock(scenario: string): PagesBridge {
   // re-packing under verify.sh's load (failed 2 of 4 runs, 2026-09-28).
   // Automations is built in too (pages-finish step 4, design stage), listed like Office.
   let pages: PageDocument[] = [OFFICE_PAGE, ...(site ? [] : [AUTOMATIONS_PAGE]), ...(empty ? [] : site ? seedSitePages() : seedPages())];
+  // `?pagesForeign=1`: the Work board page came from someone else (a shared page that was added), so its program's first-open card shows
+  // the "Not reviewed" warning and the tick (pages sharing, slice 4). Off otherwise, so every other picture of that card is unchanged.
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('pagesForeign') === '1') pages = pages.map((p) => (p.id === 'page-work-board' ? { ...p, foreign: true as const } : p));
   // `?pagesKit=1`: the Pages kit's showcase page is listed too (fixtures/kit-pieces-page.ts), so every
   // kit piece can be photographed; any other value opens that section first at phone width
   // (`?pagesKit=controls`). WHY only on request: the Pages list on every other screen keeps its cards.

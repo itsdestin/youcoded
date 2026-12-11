@@ -6,8 +6,8 @@ import React, { useState } from 'react';
 import { workbenchPagesSharing } from '../../../workbench-mode';
 import { useScreenOpen } from '../../../shoot-mode';
 import {
-  AddButtonMenu, AddConfirm, AddPaste, AddPopupD1, ListingDetailsR2, UpdateBannerR2, UpdateRailDot,
-  type AddStep, type ListingR2, type UpdateR2State,
+  ListingDetailsR2, UpdateBannerR2, UpdateRailDot,
+  type ListingR2, type UpdateR2State,
 } from './ShareDesignsR2';
 import { ShareFlow } from './PageSharing';
 import { Button } from '../../ui';
@@ -25,36 +25,7 @@ export function SharingLibraryLayer() {
   const close = () => setOpen(false);
   // Round 2 (2026-12-09): the revised designs, new ids so round 1's pictures stay valid.
   if (s.design.startsWith('r2-listing-')) return <ListingDetailsR2 variant={s.design.slice(-2) as ListingR2} open={s.state === 'open'} onClose={close} screen={LIBRARY_SCREEN} />;
-  if (s.design === 'r2-add') {
-    if (s.state === 'd1') return <AddPopupD1 step="menu" onClose={close} screen={LIBRARY_SCREEN} />;
-    if (s.state === 'paste') return <AddPaste onClose={close} screen={LIBRARY_SCREEN} />;
-    if (s.state === 'confirm') return <AddConfirm onClose={close} screen={LIBRARY_SCREEN} />;
-    return null;
-  }
   return null;
-}
-
-/** Add a page (round 2): the button in Manage pages. Draws the real "Make a page" button unless the switch names an Add design. */
-export function SharingAddButton({ fallback, onMake }: { fallback: React.ReactNode; onMake?: () => void }) {
-  const s = workbenchPagesSharing();
-  if (s?.design !== 'r2-add') return <>{fallback}</>;
-  return s.state === 'd2' ? <AddButtonMenu open={false} /> : <Button variant="primary" size="sm" onClick={onMake} className="shrink-0">Add a page</Button>;
-}
-
-/** Round 3: the side list's own button. In an r2 design it reads "Add a page" and opens the same popup as the Manage pages
- *  button (Destin: both buttons must say and do the same thing); otherwise the caller's real "Create a page" button.
- *  WHY a hook with the real button passed in: the workbench switch is the only thing that changes it, so the real app is untouched. */
-export function SharingRailAddButton({ fallback, glyph }: { fallback: React.ReactElement<{ onClick?: () => void; children?: React.ReactNode }>; glyph: React.ReactNode }) {
-  const s = workbenchPagesSharing();
-  const [open, setOpen] = useState(false);
-  if (!s || !s.design.startsWith('r2-')) return <>{fallback}</>;
-  // WHY cloneElement: the real button's own look (shape, width) is kept, only its words and click change.
-  return (
-    <>
-      {React.cloneElement(fallback, { onClick: () => setOpen(true), children: <>{glyph}Add a page</> })}
-      {open && <AddPopupD1 step="menu" onClose={() => setOpen(false)} screen={LIBRARY_SCREEN} />}
-    </>
-  );
 }
 
 /** Update, round 2: the dot on the page's row in the side list. */

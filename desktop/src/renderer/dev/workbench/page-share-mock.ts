@@ -11,6 +11,7 @@
 // Pictures of the undrawn Share states: `?sharePublishFail=<code>` fails only the publish step; `?shareStall=prepare` never finishes
 // preparing; `?shareBig=1` makes the copy too large; `?shareEntries=none` gives a page with no entries.
 // `?shareInstalls=unknown` answers a public page's install count as null (what the real app answers until the marketplace catalog exists).
+// Add a page: `?shareStall=inspect` never finishes looking; `?shareExisting=same-content|older` says the page is already in the library; `?shareAddFail=<code>` fails only the add step.
 // Asking for a failure: `?shareFail=<code>` makes publish, inspect and add answer with that failure (pictures of the undrawn states).
 import type { PageShareBridge, ShareStateAnswer, UpdateChangedEntry } from '../../../shared/page-share-types';
 
@@ -22,6 +23,8 @@ const FAILS: Record<string, string> = {
   OFFLINE: 'Could not reach GitHub. Check your connection and try again.',
   TOO_BIG: 'This page is larger than the 20 MB a shared page may be.',
   LINK_GONE: 'That link no longer works. Ask whoever sent it for a new one.',
+  LINK_OFFLINE: 'GitHub could not be reached.',
+  WRITE_FAILED: 'The page could not be saved into your library.',
   REFUSED: 'This page can not be added: it is not a page file.',
 };
 
@@ -63,14 +66,17 @@ export function createPageShareMock(search: string = typeof location !== 'undefi
     async chooseFile() { return { ok: true, fileToken: `file-${++n}`, fileName: 'money-v3.page' }; },
     async upload() { return failure() ?? { ok: true, fileToken: `file-${++n}` }; },
     async inspect() {
+      if (q.get('shareStall') === 'inspect') return new Promise<never>(() => {});
+      const existing = q.get('shareExisting');
       return failure() ?? {
         ok: true, inspectId: `inspect-${++n}`, name: 'Money', description: 'Bills, spending and what is due this week.', version: 3,
         notReviewed: true, author: 'destin',
-        connects: [{ kind: 'network', label: 'Your bank, through Plaid' }], programs: [{ id: 'bills', file: 'bills.mjs' }], automations: [{ name: 'Morning check' }],
+        connects: [{ id: 'plaid', kind: 'plaid', environment: 'production' }], programs: [{ id: 'bills', file: 'bills.mjs' }], automations: [{ name: 'Morning check' }],
         minApp: '1.3.0', packageId: 'money-4f2a9c', contentId: 'sha256:sample', hasStarterData: true,
+        ...(existing ? { existing: { pageId: 'page-money', relation: existing as 'same-content' | 'older' } } : {}),
       };
     },
-    async add() { return failure() ?? { ok: true, pageId: 'personal:money-2', slug: 'money-2', packageId: 'money-4f2a9c', notesWithheld: false, automations: { created: [], problems: [] } }; },
+    async add() { const af = q.get('shareAddFail'); if (af) return { ok: false as const, code: af, message: FAILS[af] ?? 'Something went wrong. Try again.' }; return failure() ?? { ok: true, pageId: 'personal:money-2', slug: 'money-2', packageId: 'money-4f2a9c', notesWithheld: false, automations: { created: [], problems: [] } }; },
     async updates() { return updates; },
     async state(pageId): Promise<ShareStateAnswer> {
       if (start === 'loading') return new Promise<ShareStateAnswer>(() => {});

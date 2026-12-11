@@ -80,7 +80,8 @@ import { answerPageChats } from './page-chats';
 import { PageFreshness } from './PageFreshness';
 import { PageCodeChanged } from './PageCodeChanged';
 // WHY: sharing designs (workbench-only switch; each renders null otherwise).
-import { SharingPageLayer, SharingBandButton, SharingRailDot, SharingRailAddButton, sharingPageInset } from './sharing/SharingLayers';
+import { SharingPageLayer, SharingBandButton, SharingRailDot, sharingPageInset } from './sharing/SharingLayers';
+import { AddPageButton } from './sharing/PageAdd';
 import { PageSettingsDialog } from './PageSettings';
 import { PageOpenWebsite } from './PageOpenWebsite';
 import { PageFileChooser, type FileChooserMode } from './PageFileChooser';
@@ -960,10 +961,9 @@ export function PageHost({ settingsOpen, onToggleSettings, settingsBadge, settin
           </div>
           <div className="p-3 flex flex-col gap-2">
             {/* The welcome card owns the primary action when the library is empty (G-4). */}
-            {ownPages.length > 0 && <SharingRailAddButton glyph={<PlusGlyph />} fallback={<Button variant="primary" onClick={onCreatePage} className="w-full justify-center rounded-full">
-              <PlusGlyph />
-              Create a page
-            </Button>} />}
+            {/* WHY "Add a page" (approved): the same words and the same popup as the library's button. */}
+            {ownPages.length > 0 && <AddPageButton onCreate={onCreatePage}
+              render={(open) => <Button variant="primary" onClick={open} className="w-full justify-center rounded-full"><PlusGlyph />Add a page</Button>} />}
             <Button variant="secondary" onClick={managePages} className="w-full justify-center rounded-full">
               <PagesIcon className="w-3.5 h-3.5" />
               Manage pages

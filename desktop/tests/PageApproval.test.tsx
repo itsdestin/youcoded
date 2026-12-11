@@ -101,3 +101,26 @@ describe('a page that may open a new conversation', () => {
     expect(screen.getByRole('button', { name: 'Allow and open' })).toBeEnabled();
   });
 });
+
+// Pages sharing (slice 4): a page from someone else asks for one tick before its program may run, and main is told the tick was given.
+describe('a program on a page that came from someone else', () => {
+  const program = [{ id: 'helper', kind: 'program' as const, file: 'bills.mjs', approved: false }];
+
+  it('keeps Allow off until the tick inside the warning is given, then tells main the program was acknowledged', async () => {
+    const approve = vi.fn(async (_id: string, _keys: Record<string, string>, _a?: unknown, _f?: unknown, _ack?: string[]) => ({ ok: true as const, pages: [] }));
+    (window as unknown as { claude: unknown }).claude = { pages: { approve } };
+    render(<PageApproval page={{ ...page(program), foreign: true }} onNotNow={() => {}} />);
+    expect(screen.getByText('Nobody has reviewed this program. It can do anything you can do on this computer.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Allow and open' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: /I understand, and I trust where this page came from/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Allow and open' }));
+    await waitFor(() => expect(approve).toHaveBeenCalledTimes(1));
+    expect(approve.mock.calls[0][4]).toEqual(['helper']);
+  });
+
+  it('shows no warning and no tick for the person\'s own page', () => {
+    render(<PageApproval page={page(program)} onNotNow={() => {}} />);
+    expect(screen.queryByText(/Nobody has reviewed this program/)).toBeNull();
+    expect(screen.getByRole('button', { name: 'Allow and open' })).toBeEnabled();
+  });
+});
