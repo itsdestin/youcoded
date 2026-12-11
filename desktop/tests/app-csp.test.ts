@@ -63,6 +63,14 @@ describe('the wall origin (pages sharing task 20)', () => {
     expect(header).not.toMatch(/127\.0\.0\.1/);
     expect(buildAppCsp()).toMatch(/frame-src [^;]*http:\/\/127\.0\.0\.1:\*/);
   });
+  // Review 3, finding 3: a walled page can navigate its OWN frame, and the browser checks that navigation against the frame-src of the page
+  // that holds the frame. With `https:` in that list a hostile page sends what it read to any https address; with only the wall origin it cannot.
+  it('a phone browser\'s header lets its frames go ONLY to the wall origin (no https:, no other scheme but the app\'s own)', () => {
+    const fs = buildAppCsp({ wallOrigin: 'http://100.64.0.9:10900' }).split(';').map((d) => d.trim()).find((d) => d.startsWith('frame-src'))!;
+    expect(fs.split(/\s+/)).not.toContain('https:');
+    expect(fs.split(/\s+/)).not.toContain('http:');
+    expect(fs).toContain('http://100.64.0.9:10900');
+  });
 });
 
 describe('the candidate policy (pages sharing task 21: report-only, not enforced)', () => {
