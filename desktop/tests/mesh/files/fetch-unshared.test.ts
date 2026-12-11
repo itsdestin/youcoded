@@ -3,27 +3,28 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { describe, expect, it } from 'vitest';
-import { A_HEX, CHAT, jobRig, until } from './fetch-rig';
+import { A_HEX, B_HEX, CHAT, jobRig, until } from './fetch-rig';
+import { KIND_FETCH_HEAD } from '../../../src/main/mesh/files/fetch-wire';
 import type { HeldProject } from '../../../src/main/mesh/files/fetch';
 
 type Rig = Awaited<ReturnType<typeof jobRig>>;
 const last = (es: Array<{ type: string }>, t: string): Record<string, unknown> | undefined => [...es].reverse().find((e) => e.type === t) as never;
 
 /** A holder on which the chat's project exists but is NOT shared: sharing is a call we count, and it is only "shared" afterwards. */
-async function unshared(extra: Partial<{ id: string; verdict: string; survey: { maxVisited?: number } }> = {}): Promise<{ r: Rig; shares: string[]; kept: string[]; undone: string[] }> {
+async function unshared(extra: Partial<{ id: string; verdict: string; survey: { maxVisited?: number }; onShare: () => void; ids: string[] }> = {}): Promise<{ r: Rig; shares: string[]; kept: string[]; undone: string[]; held: HeldProject }> {
   const shares: string[] = []; const kept: string[] = []; const undone: string[] = []; let held: HeldProject | null = null; let r!: Rig;
   r = await jobRig({
     holderOpts: { workDir: path.join(os.tmpdir(), 'yc-survey-test'), ...(extra.survey ? { survey: extra.survey } : {}) },
     holderPort: {
-      unsharedOfChat: async () => (extra.verdict ? (extra.verdict as never) : { id: extra.id ?? 'p1', folder: r.folderA, name: path.basename(r.folderA) }),
-      share: async (folder) => { shares.push(folder); r.chats.set(CHAT, held!); return held!; },
+      unsharedOfChat: async () => (extra.verdict ? (extra.verdict as never) : { id: extra.ids ? (extra.ids.length > 1 ? extra.ids.shift()! : extra.ids[0]) : (extra.id ?? 'p1'), folder: r.folderA, name: path.basename(r.folderA) }),
+      share: async (folder) => { shares.push(folder); r.chats.set(CHAT, held!); extra.onShare?.(); return held!; },
       keep: async (folder) => { kept.push(folder); },
       unshare: async (folder) => { undone.push(folder); r.chats.set(CHAT, 'not-shared'); },
     },
   });
   held = r.chats.get(CHAT) as HeldProject; r.chats.set(CHAT, 'not-shared');
   r.world.write('A', 'a.txt', 'hello'); r.world.write('A', 'sub/b.txt', 'world'); r.world.write('A', '.env', 'SECRET=1'); r.world.write('A', 'node_modules/x/i.js', 'js');
-  return { r, shares, kept, undone };
+  return { r, shares, kept, undone, held: held! };
 }
 
 describe('the holder shares the project when the other device turns sync on', () => {
@@ -71,5 +72,65 @@ describe('the holder shares the project when the other device turns sync on', ()
     r.fetcher.cancel(s.job); await r.fetcher.idle(); await until(() => !!last(r.events, 'failed') || !!last(r.events, 'done'));
     if (last(r.events, 'failed')) expect(fs.existsSync(path.join(r.homeB, 'YouCoded Projects'))).toBe(false);
     expect(shares.length).toBeLessThanOrEqual(1);
+  }, 30000);
+
+  it('a project that cannot be copied (a link inside it) is answered by the LOOK itself, so the confirmation never says fine; nothing is shared', async () => {
+    const { r, shares } = await unshared();
+    fs.symlinkSync('/etc/hostname', path.join(r.folderA, 'link'));
+    expect(await r.fetcher.facts(CHAT)).toEqual({ ok: false, failure: { reason: 'unsafe-files' } });
+    expect(await r.fetcher.start(CHAT)).toEqual({ ok: false, failure: { reason: 'unsafe-files' } }); expect(shares).toEqual([]);
+  }, 30000);
+
+  it('too large to look at is answered by the probe as well', async () => {
+    const { r, shares } = await unshared({ survey: { maxVisited: 1 } });
+    expect(await r.fetcher.facts(CHAT)).toEqual({ ok: false, failure: { reason: 'too-large' } }); expect(shares).toEqual([]);
+  }, 30000);
+
+  it('the project\'s own ignore rules decide what is counted, and the numbers say they are an estimate', async () => {
+    const { r } = await unshared();
+    r.world.write('A', '.gitignore', 'skipped/\n'); r.world.write('A', 'skipped/big.txt', 'x'.repeat(5000));
+    const f = await r.fetcher.facts(CHAT); expect(f.ok).toBe(true); if (!f.ok) return;
+    expect(f.facts.approx).toBe(true); expect(f.facts.files).toBe(3);                    // a.txt, sub/b.txt and .gitignore; not skipped/ (and not the secrets file)
+  }, 30000);
+
+  it('an estimate that says "not enough room" does not stop the copy: the real size decides (it fits)', async () => {
+    const { r } = await unshared();
+    r.world.write('A', 'text.txt', 'abcdefgh'.repeat(400_000));                       // 3.2 MB that compresses to almost nothing
+    r.free.n = 5_000_000;
+    const f = await r.fetcher.facts(CHAT); expect(f.ok && f.facts.enough).toBe(false);   // the guess (3 x the files) is more than is free
+    const s = await r.fetcher.start(CHAT); expect(s.ok).toBe(true); await r.fetcher.idle();
+    expect(last(r.events, 'done')).toBeTruthy();
+  }, 60000);
+
+  it('the other device removed from the set while the folder was being shared: nothing is told to it and the sharing is undone', async () => {
+    let revoke = (): void => undefined;
+    const { r, kept, undone, shares } = await unshared({ onShare: () => revoke() });
+    revoke = () => { r.members.delete(B_HEX); };
+    const res = await r.client.begin(A_HEX, 'p1', CHAT);
+    expect(res.ok).toBe(false); expect(shares).toHaveLength(1); expect(kept).toEqual([]); expect(undone).toEqual([r.folderA]);
+    expect(r.sent.some((m) => m.kind === KIND_FETCH_HEAD)).toBe(false);
+  }, 30000);
+
+  it('a first copy that cannot be prepared (the look passed, the first snapshot is refused) is undone and nothing is kept for the next start', async () => {
+    const { r, kept, undone, held } = await unshared();
+    (held.project as unknown as { offer: () => Promise<unknown> }).offer = async () => ({ head: 'a'.repeat(40), issues: [{ code: 'link', path: 'x', detail: 'l' }], files: 1, bytes: 1, historyBytes: 1, oversize: [] });
+    const res = await r.client.begin(A_HEX, 'p1', CHAT);
+    expect(res).toMatchObject({ ok: false, reason: 'unsafe-files' }); expect(kept).toEqual([]); expect(undone).toEqual([r.folderA]);
+  }, 30000);
+
+  it('a holder that restarted forgot the id it gave: the copy asks once more and continues under the new id', async () => {
+    // the confirmation hears p-old; by the time the copy begins the holder would give p-new
+    const { r } = await unshared({ ids: ['p-old', 'p-old', 'p-new'] });
+    const f = await r.fetcher.facts(CHAT); expect(f.ok && f.facts.project).toBe('p-old');
+    r.events.length = 0;
+    const s = await r.fetcher.start(CHAT); expect(s.ok).toBe(true); await r.fetcher.idle();
+    expect(last(r.events, 'failed')).toBeUndefined(); expect(last(r.events, 'done')).toBeTruthy();
+    expect(r.registered.map((x) => x.project)).toEqual(['p-new']);
+  }, 60000);
+
+  it('a chat the holder does not know stays "no such chat" and is never turned into "not shared"', async () => {
+    const { r, shares } = await unshared();
+    r.chats.set(CHAT, 'no-such-chat');
+    expect(await r.client.begin(A_HEX, 'p1', CHAT)).toMatchObject({ ok: false, reason: 'no-such-chat' }); expect(shares).toEqual([]);
   }, 30000);
 });

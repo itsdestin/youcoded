@@ -97,6 +97,7 @@ import { ProjectIds } from './files/project-ids';
 import { projectFolderIsHere } from './project-here';
 import { checkShareable, realOrResolved } from './files/share-guard';
 import { ensureYoucodedExcluded } from './files/git-exclude';
+import { ProjectWatcher } from './files/watcher';
 import { ccProjectSlug, nativeStoreSlug } from '../slug-encoding';
 import type { SyncSpace } from '../sync-spaces/types';
 import { startWatching, GROUP_WATCH } from './watch';
@@ -110,6 +111,8 @@ export interface MeshServiceOptions {
   homeFolder?: string;
   /** The folders the older GitHub-based sync manages (boot-hook.ts passes them). A folder in it is never shared by the mesh: the two systems must not both run over one project. */
   syncSpacesRoots?: () => string[] | Promise<string[]>;
+  /** Test seam: timings of the folder watch that starts a round after a local save (defaults: 1 s quiet, 4 s ceiling). */
+  projectWatch?: { debounceMs?: number; maxWaitMs?: number; budget?: number; pollMs?: number };
   userData: string;
   sealer: SecretSealer;
   testMode: boolean;
@@ -420,6 +423,8 @@ export class MeshService {
   readonly #sharedFolders = new Set<string>();
   /** Folders being registered right now (key: the real folder, case-folded where the disk folds): a second call for the same folder gets the same answer. */
   readonly #registering = new Map<string, Promise<MeshProject>>();
+  /** One folder watch per shared project: a local save starts a round (files/watcher.ts). */
+  readonly #projectWatchers = new Map<string, ProjectWatcher>();
   #removedSeen = 0;
   /** Super-host path: the relay-side carrier before any wrapping, the wrapper (when used) and the offers. */
   #base: Carrier | null = null;
@@ -515,6 +520,7 @@ export class MeshService {
     this.#unregAliases?.(); this.#unregAliases = null; this.#unsubPublish?.(); this.#unsubStatus?.(); this.#unsubMeta?.(); this.#watching?.stop(); this.#handOver?.close();
     await this.#feed?.stop().catch((cause) => reportFailure({ what: 'stop copying chat files when the mesh stops', cause, where: 'mesh.service' }));
     // WHY before the store closes: a copy in progress is cancelled (and its half removed) and a prepared copy for another device is deleted, so nothing of them is left on disk
+    for (const w of [...this.#projectWatchers.values()]) await w.stop(); this.#projectWatchers.clear();
     this.#fetcher?.suspendAll(); await this.#fetcher?.idle().catch((cause) => reportFailure({ what: 'finish cancelling a project copy when the mesh stops', cause, where: 'mesh.service' })); await this.#fetchHolder?.shutdown().catch((cause) => reportFailure({ what: 'remove a prepared project copy when the mesh stops', cause, where: 'mesh.service' }));
     this.#rep?.stop();
     await this.#repStore?.close().catch((cause) => reportFailure({ what: 'close the chat store when the mesh stops', cause, where: 'mesh.service' }));
@@ -1458,6 +1464,9 @@ export class MeshService {
       // WHY remembered by folder: the answering side finds a chat's project from the folder the chat records (fetch.ts HolderPort)
       this.#sharedProjects.set(path.resolve(space.root), { id: projectId, project: p, folder: path.resolve(space.root), name: path.basename(space.root) });
       await p.hello();
+      // WHY here: a round runs only when something starts it. Without this a local save waited for the OTHER device to send something first (the live test saw edits arrive minutes late, and only after a restart).
+      // It also covers a restart and a freshly copied project: both come through here.
+      this.#projectWatchers.set(this.foldKey(space.root), ProjectWatcher.start({ root: space.root, pump: () => p.pump(), log: (n) => this.o.log('files', { note: n.slice(0, 80) }), ...this.o.projectWatch }));
     } catch (e) {
       // WHY undone: a project that failed to start must not stay half-registered (a later attempt would find it "shared" and a restart would take it up again)
       await this.unshareFolder(space.root, space).catch((cause) => reportFailure({ what: 'undo a project sharing that failed to start', cause, where: 'mesh.service' }));
@@ -1471,6 +1480,7 @@ export class MeshService {
     const held = this.heldAt(real);
     this.#sharedProjects.delete(held?.folder ?? path.resolve(real));
     this.#sharedFolders.delete(real); this.#sharedFolders.delete(folder);
+    const w = this.#projectWatchers.get(this.foldKey(real)); this.#projectWatchers.delete(this.foldKey(real)); await w?.stop();
     const sp: SyncSpace | undefined = space ?? (held ? { id: `project:${held.id}`, kind: 'project', root: held.folder } : undefined);
     if (sp) { this.#files?.unregister(sp); await this.#link?.unfollow(sp.id); }
   }
@@ -1493,7 +1503,7 @@ export class MeshService {
     for (const r of rows) {
       if (r.chatId === row.chatId) continue;
       const rec = path.resolve(ids ? await ids.resolve(r.project!) : r.project!);
-      const real = await realOrResolved(rec).catch(() => null);
+      const real = await realOrResolved(rec).catch(() => null /* benign: a chat folder that cannot be resolved is not counted as a project folder */);
       if (real && (await this.ranHere(r, rec, real))) others.push(real);
     }
     const synced = (await this.o.syncSpacesRoots?.()) ?? [];

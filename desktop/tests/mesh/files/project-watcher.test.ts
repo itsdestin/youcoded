@@ -1,0 +1,52 @@
+// What starts a round of project sync: a local save, promptly, once per burst, never for this app's own files, and by a slow poll when the folder is too big to watch.
+import fs from 'fs';
+import path from 'path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ProjectWatcher } from '../../../src/main/mesh/files/watcher';
+import { tmp } from '../helpers';
+
+let w: ProjectWatcher | null = null;
+afterEach(async () => { await w?.stop(); w = null; });
+const T = { debounceMs: 60, maxWaitMs: 300 };
+const rig = (o: Partial<Parameters<typeof ProjectWatcher.start>[0]> = {}) => {
+  const root = fs.realpathSync(tmp('pw-')); const rounds = { n: 0, busy: 0, maxBusy: 0 };
+  const pump = async (): Promise<void> => { rounds.n++; rounds.busy++; rounds.maxBusy = Math.max(rounds.maxBusy, rounds.busy); await new Promise<void>((r) => setImmediate(r)); rounds.busy--; };
+  w = ProjectWatcher.start({ root, pump, ...T, ...o });
+  return { root, rounds };
+};
+const ready = (rounds: { n: number }): Promise<void> => vi.waitFor(() => { expect(rounds.n).toBeGreaterThanOrEqual(1); });   // the first round after the first look
+
+describe('a local save starts a round', () => {
+  it('one round after the start (it finds what changed while the app was off), then one per save burst', async () => {
+    const { root, rounds } = rig(); await ready(rounds); const base = rounds.n;
+    for (let i = 0; i < 5; i++) fs.writeFileSync(path.join(root, `f${i}.txt`), String(i));
+    await vi.waitFor(() => { expect(rounds.n).toBeGreaterThan(base); });
+    await vi.waitFor(() => { expect(rounds.busy).toBe(0); });
+    expect(rounds.n - base).toBeLessThanOrEqual(2);                 // a burst is one round (a second only when a save landed during the first)
+    expect(rounds.maxBusy).toBe(1);                                 // never two rounds at once
+  });
+
+  it('this app\'s hidden folder, git\'s folder and generated folders never start a round', async () => {
+    const { root, rounds } = rig(); await ready(rounds);
+    for (const d of ['.youcoded', '.git', 'node_modules']) fs.mkdirSync(path.join(root, d), { recursive: true });
+    const base = rounds.n;
+    for (const d of ['.youcoded', '.git', 'node_modules']) fs.writeFileSync(path.join(root, d, 'x'), 'x');
+    fs.writeFileSync(path.join(root, 'real.txt'), 'x');             // the positive signal
+    await vi.waitFor(() => { expect(rounds.n).toBeGreaterThan(base); });
+    await vi.waitFor(() => { expect(rounds.busy).toBe(0); });
+    expect(rounds.n - base).toBe(1);                                // settle: only the real save counted
+  });
+
+  it('a folder over the watch budget is polled instead (and still sends)', async () => {
+    const root = fs.realpathSync(tmp('pw-')); for (let i = 0; i < 6; i++) fs.writeFileSync(path.join(root, `f${i}`), 'x');
+    const { rounds } = (() => { const r = { n: 0 }; const pump = async (): Promise<void> => { r.n++; }; w = ProjectWatcher.start({ root, pump, ...T, budget: 2, pollMs: 80 }); return { rounds: r }; })();
+    await vi.waitFor(() => { expect(rounds.n).toBeGreaterThanOrEqual(3); });   // the poll keeps asking
+  });
+
+  it('stop ends everything: no round after it', async () => {
+    const { root, rounds } = rig(); await ready(rounds); await w!.stop(); const n = rounds.n;
+    fs.writeFileSync(path.join(root, 'late.txt'), 'x');
+    await vi.waitFor(() => { expect(fs.existsSync(path.join(root, 'late.txt'))).toBe(true); });
+    expect(rounds.n).toBe(n);
+  });
+});
