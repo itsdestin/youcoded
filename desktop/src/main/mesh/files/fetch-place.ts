@@ -5,7 +5,7 @@
 // as its own, nothing a file system on any of the three platforms refuses.
 import fs from 'fs';
 import path from 'path';
-import { DEFAULT_IGNORED_DIR_NAMES, validateSyncName } from '../../sync-spaces/guards';
+import { DEFAULT_IGNORED_DIR_NAMES, MAX_SYNC_FILE_BYTES, validateSyncName } from '../../sync-spaces/guards';
 import { foldComponent, neverSyncRule } from './inbound';
 import type { Stay } from './fetch-wire';
 
@@ -75,16 +75,16 @@ export async function freeBytesNear(somewhere: string): Promise<number> {
 /** The room a copy needs: the files, the history kept beside them, the downloaded copy while it is being unpacked (about the history's size) and 5 % to spare. */
 export function bytesNeeded(o: { bytes: number; historyBytes: number }): number { return Math.ceil((o.bytes + 2 * o.historyBytes) * 1.05); }
 
-export interface StaysResult { stays: Stay[]; total: number; cut: boolean }
+export interface StaysResult { stays: Stay[]; total: number; cut: boolean; /** with `count`: the files that would travel and their size */ files: number; bytes: number }
 /**
  * What on the folder will NOT travel: secrets files and generated or huge folders (named by DEFAULT_IGNORES, found without going into them), plus `oversize` (files left out for size, which staging
  * already knows). Bounded by the number of entries looked at and by time; stops at once when `signal` fires; `cut` says the search ended early.
  */
-export async function findStays(root: string, o: { oversize: string[]; signal?: AbortSignal; maxVisited?: number; budgetMs?: number; keep?: number; now?: () => number }): Promise<StaysResult> {
+export async function findStays(root: string, o: { oversize: string[]; /** also count the files that would travel (a project that is not shared yet has no history to ask) */ count?: boolean; maxFileBytes?: number; signal?: AbortSignal; maxVisited?: number; budgetMs?: number; keep?: number; now?: () => number }): Promise<StaysResult> {
   const now = o.now ?? Date.now; const start = now();
   const maxVisited = o.maxVisited ?? 200_000; const budget = o.budgetMs ?? 15_000; const keep = o.keep ?? 100;
   const found: Stay[] = [];
-  let total = 0; let visited = 0; let cut = false;
+  let total = 0; let visited = 0; let cut = false; let files = 0; let bytes = 0;
   const add = (s: Stay): void => { total++; if (found.length < keep) found.push(s); };
   for (const p of o.oversize) add({ path: p, why: 'over-cap' });
   const queue: string[] = [''];
@@ -104,8 +104,14 @@ export async function findStays(root: string, o: { oversize: string[]; signal?: 
         if (e.name === '.youcoded') continue;                        // this app's own folder: not the person's
         if (DEFAULT_IGNORED_DIR_NAMES.has(e.name)) { add({ path: r, why: 'generated' }); continue; }
         queue.push(r);
-      } else if (e.isFile() && neverSyncRule(r)) add({ path: r, why: 'never-sync' });
+      } else if (e.isFile()) {
+        if (neverSyncRule(r)) add({ path: r, why: 'never-sync' });
+        else if (o.count) {
+          const size = await fs.promises.stat(path.join(root, r)).then((st) => st.size, () => -1 /* benign: it vanished while looking */);
+          if (size > (o.maxFileBytes ?? MAX_SYNC_FILE_BYTES)) add({ path: r, why: 'over-cap' }); else if (size >= 0) { files++; bytes += size; }
+        }
+      }
     }
   }
-  return { stays: found, total, cut };
+  return { stays: found, total, cut, files, bytes };
 }

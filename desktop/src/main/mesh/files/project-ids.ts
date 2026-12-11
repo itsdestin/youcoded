@@ -15,6 +15,8 @@ export class ProjectIds {
   private map: Map<string, string> | null = null;
   /** The folder a chat recorded (it names the folder as it is on the device the chat was made on) -> the folder this device keeps the same project in. */
   private aliases: Map<string, string> = new Map();
+  /** Ids made up for a folder that is only being LOOKED at (the confirmation of a copy): kept in memory, never written, so a look changes nothing on disk and registers nothing at the next start. */
+  private pending = new Map<string, string>();
   private chain: Promise<unknown> = Promise.resolve();
   constructor(private readonly file: string, private readonly mint: () => string = () => randomBytes(16).toString('hex')) {}
 
@@ -47,10 +49,19 @@ export class ProjectIds {
     return this.serial(async () => {
       const m = await this.load();
       for (const [id, p] of m) if (p === f) return id;
-      const id = this.mint();
+      const id = this.pending.get(f) ?? this.mint(); this.pending.delete(f);
       if (!ID.test(id) || m.has(id)) throw new Error('a new project id could not be made');
       const next = new Map(m); next.set(id, f);
       await this.save(next); this.map = next;   // memory follows the disk only after the disk has it
+      return id;
+    });
+  }
+  /** The id `folder` has, or the one it WOULD get (the same one `idFor` then keeps while the app runs). Writes nothing. */
+  previewFor(folder: string): Promise<string> {
+    const f = path.resolve(folder);
+    return this.serial(async () => {
+      for (const [id, p] of await this.load()) if (p === f) return id;
+      let id = this.pending.get(f); if (!id) { id = this.mint(); this.pending.set(f, id); }
       return id;
     });
   }

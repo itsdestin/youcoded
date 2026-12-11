@@ -20,7 +20,7 @@ export interface Rig {
   chats: Map<string, HeldProject | 'no-such-chat' | 'no-project' | 'not-shared'>;
 }
 
-export async function rig(o: { homeA?: (base: string) => string; maxFileBytes?: number; extraA?: Record<string, unknown>; holderOpts?: Partial<ConstructorParameters<typeof FetchHolder>[0]>; clientOpts?: Partial<ConstructorParameters<typeof FetchClient>[0]> } = {}): Promise<Rig> {
+export async function rig(o: { homeA?: (base: string) => string; maxFileBytes?: number; extraA?: Record<string, unknown>; holderOpts?: Partial<ConstructorParameters<typeof FetchHolder>[0]>; holderPort?: Partial<ConstructorParameters<typeof FetchHolder>[0]['port']>; clientOpts?: Partial<ConstructorParameters<typeof FetchClient>[0]> } = {}): Promise<Rig> {
   const world = new FilesWorld(['A', 'B'], { maxFileBytes: o.maxFileBytes });
   const a = await world.device('A', o.extraA as never);
   const homeA = o.homeA ? o.homeA(path.dirname(path.dirname(a.root))) : tmp('homeA-'); const homeB = tmp('homeB-');
@@ -37,7 +37,8 @@ export async function rig(o: { homeA?: (base: string) => string; maxFileBytes?: 
   r.holder = new FetchHolder({
     link: { sendLive: (a2) => deliver(A_HEX, a2.to!.toString('hex'), a2.kind, a2.body) }, isMember: (h) => r.members.has(h), home: homeA, ...o.holderOpts,
     port: { projectOfChat: async (c) => r.chats.get(c) ?? 'no-such-chat', projectById: (id) => [...r.chats.values()].find((v): v is HeldProject => typeof v !== 'string' && v.id === id) ?? null,
-      allProjects: () => [...r.chats.values()].filter((v): v is HeldProject => typeof v !== 'string') },
+      allProjects: () => [...r.chats.values()].filter((v): v is HeldProject => typeof v !== 'string'),
+      unsharedOfChat: async () => 'no-project', share: async () => { throw new Error('not shared in this rig'); }, ...o.holderPort },
   });
   r.client = new FetchClient({ link: { sendLive: (a2) => deliver(B_HEX, a2.to!.toString('hex'), a2.kind, a2.body) }, askWaitMs: 400, askTries: 2, pieceWaitMs: 300, pieceTries: 4, prepareMs: 20_000, ...o.clientOpts });
   fs.mkdirSync(path.join(a.root), { recursive: true });

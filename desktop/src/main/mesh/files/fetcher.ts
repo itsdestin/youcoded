@@ -33,7 +33,7 @@ const TEMP_NAME = /^\..+\.yc-copying-[a-f0-9]{16}$/;
 /** `waiting`: the copy was cut (the other device went off, the link dropped, this device slept); what arrived is kept and the copy continues by itself when the other device is back. */
 export type FetchPhase = 'preparing' | 'downloading' | 'checking' | 'placing' | 'waiting';
 type FetchReason =
-  | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'held-files' | 'inside-another-project' | 'holder-no-space' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
+  | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'held-files' | 'holder-cannot-share' | 'inside-another-project' | 'holder-no-space' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
   | 'cut' | 'verify-failed' | 'refused-unsafe' | 'cancelled' | 'unsafe-files' | 'secret-in-history' | 'no-project' | 'not-shared' | 'error';
 export interface FetchFailure { reason: FetchReason; /** with `held-files`: the files that execute and need a yes (at most 20) */ paths?: string[]; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
 export type FetchEvent =
@@ -138,8 +138,8 @@ export class ProjectFetcher {
       return { ok: true, holder: yes[0].h, info: yes[0].r.info };
     }
     // WHY a named holder refusal beats "off": a device that IS on and says "this project holds a secret" is the answer the person needs
-    const named = answers.map((a) => (a.r.ok ? null : a.r.reason)).find((r) => r === 'secret-in-history' || r === 'unsafe-files' || r === 'too-large' || r === 'busy');
-    if (named) return fail(named);
+    const named = answers.map((a) => (a.r.ok ? null : a.r.reason)).find((r) => r === 'secret-in-history' || r === 'unsafe-files' || r === 'too-large' || r === 'busy' || r === 'cannot-share');
+    if (named) return fail(named === 'cannot-share' ? 'holder-cannot-share' : named);
     const heard = answers.some((a) => !a.r.ok && (a.r.reason === 'no-project' || a.r.reason === 'not-shared' || a.r.reason === 'no-such-chat'));
     // every device that is on said "not here" or did not answer; one that is off may be the one that has it
     if (offlineCount > 0 || !heard) return fail('holder-offline');
@@ -381,6 +381,7 @@ export class ProjectFetcher {
     emit({ type: 'progress', job, phase, bytesDone: done, bytesTotal: total });
   }
   private fromBegin(r: string, need?: number, free?: number): FetchFailure {
+    if (r === 'cannot-share') return { reason: 'holder-cannot-share' };
     if (r === 'no-room') return { reason: 'holder-no-space', needBytes: need, freeBytes: free };
     if (r === 'offline' || r === 'no-answer') return { reason: 'holder-offline' };
     if (r === 'cancelled') return { reason: 'cancelled' };

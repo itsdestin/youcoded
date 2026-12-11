@@ -32,7 +32,7 @@ const text = (v: unknown, what: string, re: RegExp, max: number): string => { co
 
 /** Why a device that is asked says no. Letters and dashes only. */
 // WHY 'secret-in-history' is still listed: this device no longer refuses for it (a copy behaves like continuous sync), but an OLDER holder still sends it and the answer must parse
-const HOLDER_REFUSALS = ['no-such-chat', 'no-project', 'not-shared', 'unsafe-files', 'secret-in-history', 'busy', 'too-large', 'no-room', 'error'] as const;
+const HOLDER_REFUSALS = ['no-such-chat', 'no-project', 'not-shared', 'unsafe-files', 'secret-in-history', 'busy', 'too-large', 'no-room', 'cannot-share', 'error'] as const;
 export type HolderRefusal = (typeof HOLDER_REFUSALS)[number];
 const refusal = (v: unknown): HolderRefusal => { const s = asText(v, 'reason', 32); if (!(HOLDER_REFUSALS as readonly string[]).includes(s)) throw new RangeError('reason'); return s as HolderRefusal; };
 

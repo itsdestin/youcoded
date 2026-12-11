@@ -42,11 +42,11 @@ describe('the probe: what would travel and what stays behind', () => {
     expect(res.info.staysTotal).toBe(4); expect(res.info.staysCut).toBe(false);
     expect(res.info.historyBytes).toBeGreaterThan(0);
   });
-  it('names its reasons: no such chat, project not shared, nothing to copy yet', async () => {
+  it('names its reasons: no such chat, no project on this device, nothing to copy yet', async () => {
     const r = await rig();
     expect(await r.client.ask(A_HEX, 'native:other')).toEqual({ ok: false, reason: 'no-such-chat' });
     r.chats.set('native:unshared', 'not-shared');
-    expect(await r.client.ask(A_HEX, 'native:unshared')).toEqual({ ok: false, reason: 'not-shared' });
+    expect(await r.client.ask(A_HEX, 'native:unshared')).toEqual({ ok: false, reason: 'no-project' });   // not shared AND (in this rig) not a folder on this device; a project that IS here is looked at instead (fetch-unshared.test.ts)
     expect(await r.client.ask(A_HEX, CHAT)).toEqual({ ok: false, reason: 'no-project' });   // an empty project has no history
   });
   it('describes a project whose history ever held a secret (exactly as continuous sync would carry it)', async () => {

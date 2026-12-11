@@ -208,7 +208,7 @@ export type MeshMoveResult = { ok: true; chatId: string } | { ok: false; failure
  * here and fetches it first, answering a job id at once; progress, done and failed arrive as `MeshFetchEvent`s. Every failure is a NAMED reason; the ones with numbers carry them.
  */
 type MeshFetchReason =
-  | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'held-files' | 'inside-another-project' | 'holder-no-space' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
+  | 'off' | 'chat-not-found' | 'already-here' | 'no-folder' | 'holder-offline' | 'no-holder' | 'copies-differ' | 'destination-exists' | 'held-files' | 'holder-cannot-share' | 'inside-another-project' | 'holder-no-space' | 'not-enough-space' | 'too-large' | 'cannot-write' | 'busy'
   | 'cut' | 'verify-failed' | 'refused-unsafe' | 'cancelled' | 'unsafe-files' | 'secret-in-history' | 'no-project' | 'not-shared' | 'error';
 export interface MeshFetchFailure { reason: MeshFetchReason; paths?: string[]; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
 export interface MeshFetchFacts {

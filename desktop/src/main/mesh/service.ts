@@ -91,6 +91,7 @@ import { reportFailure } from '../report-failure';
 import { MeshFilesTransport, MeshProject } from './files';
 import { FetchClient, FetchHolder, type HeldProject } from './files/fetch';
 import { FETCH_KINDS, GROUP_FETCH } from './files/fetch-wire';
+import { overlapsProject } from './files/fetch-place';
 import { ProjectFetcher, type FetchEvent, type FetchFacts, type FetchFailure } from './files/fetcher';
 import { ProjectIds } from './files/project-ids';
 import { projectFolderIsHere } from './project-here';
@@ -1357,6 +1358,17 @@ export class MeshService {
         },
         projectById: (id) => [...this.#sharedProjects.values()].find((h) => h.id === id) ?? null,
         allProjects: () => [...this.#sharedProjects.values()],
+        unsharedOfChat: async (chat) => {
+          const row = (await this.chats()).find((r) => r.chatId === chat);
+          if (!row || row.deleted) return 'no-such-chat';
+          if (!row.project) return 'no-project';
+          // WHY the chat's own record, resolved the same way as everywhere else (a copy kept at another path): never a path that came over the wire
+          const folder = path.resolve(await ids.resolve(row.project));
+          if (!(await projectFolderIsHere(folder))) return 'no-project';
+          if (this.shareRefusal(folder)) return 'cannot-share';
+          return { id: await ids.previewFor(folder), folder, name: path.basename(folder) };
+        },
+        share: async (folder) => { await this.shareFolder(folder); const h = this.#sharedProjects.get(path.resolve(folder)); if (!h) throw new Error('the folder was not shared'); return h; },
       },
     });
     this.#fetchClient = new FetchClient({ link, log: this.o.log });
@@ -1423,6 +1435,22 @@ export class MeshService {
     const ids = this.#projectIds; if (!ids) throw new Error('project files are not running (needs test mode, the replicator flag, YOUCODED_MESH_FILES=1 and a set)');
     const id = await ids.idFor(folder);
     return this.registerProject({ id: `project:${id}`, kind: 'project', root: path.resolve(folder) }, id);
+  }
+  /**
+   * Folders this device never shares on another device's say-so: the home folder itself, a drive root, a folder that holds the home folder, anything under a hidden folder of the home folder
+   * (settings, caches, tools), this app's own data (which also holds the talk-only scratch folders), and anything that overlaps a project already shared. Null = fine.
+   * WHY: the person only pressed "turn on sync" for a PROJECT; these are places where sharing everything inside would be a surprise or a risk.
+   */
+  shareRefusal(folder: string): string | null {
+    const f = path.resolve(folder); const home = this.o.homeFolder ? path.resolve(this.o.homeFolder) : null; const app = path.resolve(this.o.userData);
+    const under = (c: string, r: string): boolean => c.startsWith(r.endsWith(path.sep) ? r : r + path.sep);
+    if (path.parse(f).root === f) return 'root';
+    if (!home) return 'no-home';
+    if (f === home || under(home, f)) return 'home';
+    if (under(f, home) && path.relative(home, f).split(path.sep).some((s) => s.startsWith('.'))) return 'hidden';
+    if (f === app || under(f, app) || under(app, f)) return 'app-data';
+    if (overlapsProject(f, [...this.#sharedProjects.keys()])) return 'overlap';
+    return null;
   }
   /** The project object of a folder this device shares (to drive a round with `pump()`), or null. */
   sharedProject(folder: string): MeshProject | null { return this.#sharedProjects.get(path.resolve(folder))?.project ?? null; }
