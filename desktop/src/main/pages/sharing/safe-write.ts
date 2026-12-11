@@ -1,5 +1,5 @@
 // A page's package files are written and removed by relative path under the page's folder. If a folder INSIDE the page is a link
-// (symlink or junction) to somewhere else, a write to `lib/h.mjs` would land in the linked place (code review, finding 12).
+// (symlink or junction) to somewhere else, a write to `folder/file` would land in the linked place (code review, finding 12).
 // A stranger's package cannot create the link, but the person, a synced folder or an assistant steered into it could.
 import { promises as fs } from 'node:fs';
 import path from 'node:path';

@@ -345,7 +345,7 @@ export const KINDS: { [K in Kind]: KindDef<K> } = {
   },
 
   // Computer programs (Pages scope §9). The file is a bare name inside the page's
-  // own folder, so the card's "Run work-items.mjs" names the only thing that can run.
+  // own folder, so the card's "Run <file name>" names the only thing that can run.
   program: {
     ...APP_ABILITY,
     parse: (o, id, sofar) => {

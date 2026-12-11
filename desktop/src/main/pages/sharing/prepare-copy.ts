@@ -65,7 +65,7 @@ async function readPlain(dir: string, rel: string): Promise<Buffer | null> {
   try { st = await fs.lstat(full); } catch { return null; }
   // WHY lstat: a link could point at a file outside the page (a secret); only regular files travel.
   if (!st.isFile()) throw new PrepareError('FILE_NOT_PLAIN', `${rel} is not a plain file`);
-  // WHY realpath too (review 1, finding 18): lstat looks only at the last part, so "sub/x.py" with `sub` a link to a
+  // WHY realpath too (review 1, finding 18): lstat looks only at the last part, so "folder/file" with `folder` a link to a
   // folder elsewhere would read a file outside the page. The real location must still be inside the page folder.
   if (rel.includes('/')) {
     const [realDir, realFile] = await Promise.all([fs.realpath(dir), fs.realpath(full)]);
