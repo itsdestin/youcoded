@@ -411,7 +411,10 @@ export const CHAT: readonly ScreenEntry[] = [
   { ...chat('chat/files/open/a-launch-brief#git-review', 'pane', 'viewer'), mark: 'chat/files',
     open: ['Review changes', '▸ a1b2c3d chat: cache the per-session selector…', { do: 'hover', target: { role: 'button', labelStarts: '▸ a1b2c3d chat: cache the per-session selector' } }] },
   // Card #134 round 4: the review's first read fails, so the area says so with Try again (the Before has the header over a blank timeline).
-  { ...chat('chat/files/open/a-launch-brief#git-review-failed', 'pane', 'viewer', 'error-state'), mark: 'chat/files', params: { fail: 'git.fileReview' }, open: ['Review changes'] },
+  { ...chat('chat/files/open/a-launch-brief#git-review-failed', 'pane', 'viewer', 'error-state'), mark: 'chat/files', params: { fail: 'git.fileReview' }, open: ['Review changes'],
+    // WHY sameAs: a review that throws and one that answers "error" draw the same notice, so the two pictures match
+    // whenever no stray pixel differs; undeclared, that made the screens check fail on and off.
+    sameAs: { name: 'chat/files/open/a-launch-brief#git-review-error', why: 'both show the same could-not-load notice with Try again' } },
   chat('chat/files/open/a-q3-sales-comments', 'pane', 'viewer'),
   // WHY exercise the actual Add comment action rather than seed an already-open draft.
   { ...chat('chat/files/open/a-q3-sales-comments#new-comment', 'pane', 'viewer'),
