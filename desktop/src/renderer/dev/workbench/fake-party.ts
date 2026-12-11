@@ -204,6 +204,10 @@ export class FakePartySocket implements PartySocketLike {
       // Jake is already "in the room" the moment the socket opens — real
       // ConnectFourRoom.onConnect sends this to every arriving player.
       this.emit('message', { data: JSON.stringify(this.server.join()) });
+      // WHY `?roomEnd=<code>` (overnight bug hunt, 2026-12-10): the server closing the room with one of its numbered
+      // codes (idle, time limit, another device…) is otherwise unreachable here; this lets shoot picture each notice.
+      const roomEnd = Number(new URLSearchParams(location.search).get('roomEnd'));
+      if (roomEnd >= 4000) setTimeout(() => this.serverClose(roomEnd), 400);
     }, OPEN_DELAY_MS);
   }
 
@@ -222,6 +226,14 @@ export class FakePartySocket implements PartySocketLike {
   send(data: string): void {
     if (this.readyState !== WS_OPEN) return;
     this.server.receive(data, (msg) => this.emit('message', { data: JSON.stringify(msg) }));
+  }
+
+  /** The room closing from the server's side: no cleanup of ours ran, so the client must see the code. */
+  private serverClose(code: number): void {
+    if (this.readyState === WS_CLOSED) return;
+    this.server.dispose();
+    this.readyState = WS_CLOSED;
+    this.emit('close', { code, reason: '' });
   }
 
   close(code = 1000, reason = ''): void {

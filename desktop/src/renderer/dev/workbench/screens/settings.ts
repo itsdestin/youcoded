@@ -85,6 +85,8 @@ export const SETTINGS: readonly ScreenEntry[] = [
   settings('settings/assistant/local', 'dialog'),
   // Card #134 batch 2: the installed-models read refused — the list says so instead of dropping the group.
   { ...settings('settings/assistant/local#list-failed', 'dialog', 'error-state'), params: { fail: 'models.installed' } },
+  // Overnight bug hunt (2026-12-10): the engine's status read failed — the card says so with Try again instead of staying blank.
+  { ...settings('settings/assistant/local#engine-status-failed', 'dialog', 'error-state'), params: { fail: 'engine.status' }, newIn: 'after' as const },
   settings('settings/assistant/local/engine-advanced', 'dialog'),
   // Failures with their Try again (small-fixes-1): the engine's set-up check, and a model download
   // that could not start — each was a red box with nothing to press.
