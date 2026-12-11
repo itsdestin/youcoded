@@ -74,7 +74,7 @@ function pageIdFor(target: AddTarget, slug: string): string {
   return target.home === 'personal' ? `personal:${slug}` : `project:${target.name}:${slug}`;
 }
 
-const baseDirFor = (userData: string, pageId: string) => path.join(userData, 'page-bases', crypto.createHash('sha1').update(pageId).digest('hex').slice(0, 20));
+export const baseDirFor = (userData: string, pageId: string) => path.join(userData, 'page-bases', crypto.createHash('sha1').update(pageId).digest('hex').slice(0, 20));
 
 export async function addPage(deps: InstallDeps, input: {
   inspectId: string; owner: string; mode: AddMode; target?: AddTarget; tickedAutomations?: number[];
