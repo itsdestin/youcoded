@@ -69,7 +69,7 @@ export function PreparedList({ lines }: { lines: string[] }) {
 // ── What a shared page asks for: two separate boxes (Destin's decision) ──────
 
 /** The service a connection needs the person's own sign-in for, or null when it needs none. */
-function signInName(c: PageConnection): string | null {
+export function signInName(c: PageConnection): string | null {
   if (c.kind === 'key' || c.kind === 'device') return c.service;
   if (c.kind === 'plaid') return 'Plaid';
   return null;

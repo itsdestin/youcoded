@@ -24,7 +24,6 @@ import { PageSettingsDialog } from './PageSettings';
 import { CogIcon } from '../project-view/icons';
 import { isWorkbenchMode } from '../../workbench-mode';
 // WHY: sharing designs (workbench-only switch; each renders null otherwise).
-import { SharingLibraryLayer } from './sharing/SharingLayers';
 import { AddPageButton } from './sharing/PageAdd';
 import { useScreenOpen, ScreenMark } from '../../shoot-mode';
 // WHY (Office fix round 5): Retry reloads the window, so any open Office document saves first.
@@ -132,7 +131,6 @@ export function PagesView({ onMakePage, onEditPage }: PagesViewProps) {
           ))}
         </div>
       </main>
-      <SharingLibraryLayer />
       <PageSettingsDialog page={settingsPage} onClose={() => setSettingsFor(null)} onConnect={(id) => { setSettingsFor(null); openPage(id); }}
         onEdit={(p) => { setSettingsFor(null); onEditPage(p); }} />
     </div>

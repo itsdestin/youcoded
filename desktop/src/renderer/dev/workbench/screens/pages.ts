@@ -66,10 +66,12 @@ const R2: readonly ScreenEntry[] = [
     ...e, tags: i ? [...SETTINGS_TAGS, 'narrow'] : SETTINGS_TAGS, params: { pagesSettings: 'page-money', shareState: 'public-changed', shareInstalls: 'unknown' }, open: ['Public in the marketplace…'],
   })),
   // C. Listing: C1 main column + rail, C2 one column, C3 a plugin with the page inside "What's inside"
-  ...['c1', 'c2'].flatMap((v) => [...both(`pages/library/share#r2-listing-${v}`, `r2-listing-${v}`), ...both(`pages/library/share#r2-listing-${v}-open`, `r2-listing-${v}`, 'open')]),
-  ...both('pages/library/share#r2-listing-c3', 'r2-listing-c3'),
-  // The same three listings on a taller window, so the whole layout (and where each column ends) is in one picture.
-  ...['c1', 'c2', 'c3'].map((v) => ({ ...sh(`pages/library/share#r2-listing-${v}-tall`, `r2-listing-${v}`), viewport: { width: 1440, height: 1500 } })),
+  // The listing page, drawn from the page's own facts (what the real app can show with no marketplace catalog): opened from the Sharing page's
+  // "View in the marketplace" row. `unknown` = no install count (every page today); the other shows a known count. Phone width too.
+  ...([['', { shareInstalls: 'unknown' }, false], ['-installs', {}, false], ['-phone', { shareInstalls: 'unknown' }, true]] as const).map(([suffix, extra, phone]) => ({
+    ...pg(`pages/library/settings#listing${suffix}`, 'dialog', 'sharing', ...(phone ? ['narrow'] : [])),
+    params: { pagesSettings: 'page-money', shareState: 'public', ...extra }, open: ['Public in the marketplace…', suffix === '-installs' ? 'View in the marketplace 128 installs' : 'View in the marketplace'], ...(phone ? { viewport: PHONE } : {}), newIn: 'after' as const,
+  })),
   // D. Add a page: the real popup of three rows, then Import, then the Add popup, reached by pressing as a person does. The fake channels
   // answer the link / file (page-share-mock.ts). All share the base name 'pages/library/add' (the one registered screen); the states are `#...`.
   ...([['menu', {}, []], ['import', {}, ['Import a shared page…']],

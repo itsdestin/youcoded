@@ -52,7 +52,7 @@ export function PageSettingsDialog({ page, onClose, onConnect, onEdit }: { page:
     <Dialog screen="pages/library/settings" open={page !== null} onClose={onClose} layer={3} size="document" title={onSharing ? 'Sharing' : 'Page settings'}
       onBack={onSharing ? () => setView('main') : undefined}>
       {page && (onSharing && (sv.kind === 'link' || sv.kind === 'public')
-        ? <SharingPage pageId={page.id} share={sv} onShare={() => setFlow(true)} />
+        ? <SharingPage page={page} share={sv} onShare={() => setFlow(true)} />
         : <PageSettingsBody page={page} onConnect={onConnect} onEdit={onEdit} sharing={<SharingRow share={sv} retry={retry} onOpen={() => setView('sharing')} onShare={() => setFlow(true)} />} />)}
       {page && flow && <ShareFlow pageId={page.id} name={page.name} layer={3} onClose={() => setFlow(false)} />}
     </Dialog>

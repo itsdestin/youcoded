@@ -9,7 +9,9 @@ import { SectionLabel, LoadingState, ErrorState, Button } from '../../ui';
 import { useScreenOpen } from '../../../shoot-mode';
 import { isAndroid } from '../../../platform';
 import type { PageShareBridge } from '../../../../shared/page-share-types';
-import { SettingsSharingR2, SharingPageR2, PublishPopupR2, type ShareDone, type ShareStep, type Who } from './ShareDesignsR2';
+import type { PageSummary } from '../../../../shared/pages-types';
+import { signInName } from './SharePieces';
+import { SettingsSharingR2, SharingPageR2, PublishPopupR2, ListingDetails, type ShareDone, type ShareStep, type Who } from './ShareDesignsR2';
 import { copyText, openAddress, pageShareBridge, pageShareChanged, saveAsFile, usePageShare, type ShareView } from './use-page-share';
 
 /** The one large row in Page settings, or — while the answer is on its way or failed — the shared loading / error part under
@@ -31,8 +33,10 @@ export function PageSharingRow({ share, retry, onOpen, onShare }: { share: Share
 }
 
 /** The page behind the row. "Share in the marketplace" and "Publish changes" open the Share flow. */
-export function PageSharingPage({ pageId, share, onShare }: { pageId: string; share: Extract<ShareView, { kind: 'link' | 'public' }>; onShare: () => void }) {
+export function PageSharingPage({ page, share, onShare }: { page: PageSummary; share: Extract<ShareView, { kind: 'link' | 'public' }>; onShare: () => void }) {
+  const pageId = page.id;
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [listing, setListing] = useState(false);
   const save = async () => {
     setSaveError(null);
     const r = await saveAsFile(pageId);
@@ -48,8 +52,19 @@ export function PageSharingPage({ pageId, share, onShare }: { pageId: string; sh
         // WHY hidden on Android (owner): its app cannot offer a Save window or a download to the person.
         onSave={isAndroid() ? undefined : () => { void save(); }}
         onShare={onShare}
-        onView={() => openAddress(share.url)}
+        // WHY the page's own facts, in the app: with no marketplace catalog yet there is no real listing to read, so the listing page is
+        // drawn from what this computer knows about the page it shared (its name, words, connections and the share record). The
+        // catalog-only parts (preview picture, version notes, ratings) are left out; the install count is drawn only when known.
+        onView={() => setListing(true)}
         onPublish={onShare} />
+      {listing && (
+        <ListingDetails layer={3} screen="pages/library/settings" onClose={() => setListing(false)}
+          facts={{
+            name: page.name, description: page.description, icon: page.icon, installs: share.installs,
+            can: (page.connections ?? []).filter((c) => c.kind !== 'files'),
+            needs: [...new Set((page.connections ?? []).map(signInName).filter((n): n is string => !!n))],
+          }} />
+      )}
     </div>
   );
 }

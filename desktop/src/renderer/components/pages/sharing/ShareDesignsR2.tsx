@@ -20,6 +20,7 @@ import {
   ConnectsContent, ForkedFrom, LabelledBox, ListingChips, NotReviewedChip, PageTile, PreparedList, ProgramsContent, SHARE_SAMPLE,
 } from './SharePieces';
 import { installsWords, plainLink } from './use-page-share';
+import { describeConnection } from '../page-connections';
 import type { PageIcon, PageConnection } from '../../../../shared/pages-types';
 
 
@@ -194,134 +195,43 @@ export function SharingPageR2({ share, onCopy, onSave, onShare, onView, onPublis
 }
 
 // ── C. Listing details ──────────────────────────────────────────────────────
-/** A small drawn picture of the Money page, standing in for the page's real preview image. */
-/** `fill`: stretches to the height its column gives it; the rows spread and the chart grows, like a picture scaled to cover. */
-function PagePreview({ compact, fill }: { compact?: boolean; fill?: boolean }) {
-  const bars = [38, 62, 45, 80, 55, 70, 30];
-  return (
-    <div className={`${CARD_LEVEL_2} p-3 flex flex-col gap-3 select-none ${fill ? 'flex-1' : ''}`} role="img" aria-label="Preview of the Money page" data-share-preview>
-      <div className="flex items-center gap-2 text-xs font-medium text-fg"><PageGlyph icon={SHARE_SAMPLE.icon} className="w-4 h-4 text-fg-2" />Money<span className="text-fg-muted font-normal">· this week</span></div>
-      <div className={`grid gap-3 ${compact ? 'grid-cols-1' : 'grid-cols-2'} ${fill ? 'flex-1' : ''}`}>
-        <div className={`flex flex-col gap-1.5 ${fill ? 'justify-between' : ''}`}>
-          {[['Rent', '$1,450', 'Fri'], ['Electric', '$92', 'Sat'], ['Phone', '$45', 'Mon'], ['Water', '$38', 'Wed']].map(([a, b, c]) => (
-            <div key={a} className={`flex items-center gap-2 rounded-md bg-panel border border-edge-dim px-2.5 py-1.5 text-xs text-fg-2 ${fill ? 'flex-1' : ''}`}><span className="flex-1">{a}</span><span className="text-fg-muted">{c}</span><span className="text-fg">{b}</span></div>
-          ))}
-        </div>
-        {!compact && <div className="flex items-end gap-1.5 h-full min-h-24 rounded-md bg-panel border border-edge-dim px-3 pb-2 pt-3">
-          {bars.map((h, i) => <div key={i} className="flex-1 rounded-sm bg-accent/60" style={{ height: `${h}%` }} />)}
-        </div>}
-      </div>
-    </div>
-  );
-}
-
-function AskView({ what }: { what: string }) {
-  return (
-    <>
-      <div className="text-xs text-fg-muted leading-relaxed">{what}</div>
-      <div className="flex items-center justify-end gap-2"><Button variant="secondary" size="sm">View</Button><Button size="sm">Ask the assistant</Button></div>
-    </>
-  );
-}
+/** What the listing page shows, all of it real: nothing here is sample text. A part with nothing to show (no install count, no
+ *  connections, no sign-ins) is simply not drawn; the marketplace's own extras (preview picture, version notes, ratings) come only
+ *  from the marketplace catalog, which does not exist yet. */
+export type ListingFacts = {
+  name: string; description: string; icon: PageIcon;
+  /** null = the marketplace cannot say yet; the chip is not drawn (the app never invents a number). */
+  installs: number | null;
+  /** The page's connection lines, in the approval card's own words. */
+  can: PageConnection[];
+  /** Services the person must sign in to themselves. */
+  needs: string[];
+};
 
 const icon = (kind: React.ComponentProps<typeof CapabilityIcon>['kind']) => <span className="text-fg-dim inline-flex"><CapabilityIcon kind={kind} /></span>;
 
-/** "What this can do" as rows that open. `open` names the one shown opened in the pictures.
- *  WHY the shared FoldRow (Destin round 3: "no hand-made boxes"): it opens inside itself, lights as one box, and — sitting inside a
- *  first-level card — takes the nested look on its own. */
-function CanDoRows({ open }: { open?: 'connects' | 'runs' }) {
-  return (
-    <div className="flex flex-col gap-2" data-share-candoo>
-      <FoldRow icon={icon('network')} title="Connects to your bank" description="Through Plaid · balances and bills only" defaultOpen={open === 'connects'}>
-        <div className="flex flex-col gap-2"><AskView what="Looks up what you owe and what was paid. It cannot move money or change anything at the bank." /></div>
-      </FoldRow>
-      <FoldRow icon={icon('shell')} title="Runs a program" description="bills.mjs · on this computer" defaultOpen={open === 'runs'}>
-        <div className="flex flex-col gap-2"><AskView what="A small program that reads your bill list. Nobody has checked it, and it can do anything you can do on this computer." /></div>
-      </FoldRow>
-    </div>
+/** The approved listing page (round 2, C): the narrow name card on the LEFT (name, one chip row, description; then What this can do and
+ *  Needs), the wide reading column on the RIGHT. No "Runs a program" line on the name card (owner, round 6).
+ *  WHY plain rows and not the drawing's opening rows: the opened rows held sample buttons ("View", "Ask the assistant") that have nothing
+ *  to do for a real page; the row's own two lines (what it does, its limit) are the whole truth, so there is nothing to open. */
+export function ListingDetails({ facts, onClose, screen, layer }: { facts: ListingFacts; onClose: () => void; screen: string; layer?: 2 | 3 }) {
+  const identity = (
+    <DetailIdentity icon={<PageTile icon={facts.icon} />} name={facts.name}
+      chips={<><NotReviewedChip />{facts.installs !== null && <CountChip n={facts.installs} word="install" />}</>}
+      description={facts.description} />
   );
-}
-
-function NeedsRows() {
-  // A row that only opens a thing (the marketplace page's own "What's inside" rows are these).
-  return <SettingRow variant="item" icon={icon('secret')} title="Your own Plaid sign-in" description="You add it. It never travels." onClick={() => {}} />;
-}
-
-const WHAT_IT_DOES = (
-  <div className="space-y-2">
-    <p className="text-sm text-fg-2">Track bills and spending in one calm page. It shows what is due this week, what you spent, and what is left. Add a bill by typing it in or dropping in a photo, and it can remind you each morning before anything is due.</p>
-    <ForkedFrom />
-  </div>
-);
-
-function WhatChanged() {
-  return (
-    <div className="flex flex-col gap-2.5 text-sm">
-      {[['Version 4', 'Dec 1', 'A weekly summary, and bills sort by due date.'], ['Version 3', 'Nov 14', 'Faster start, fixed a wrong total.'], ['Version 2', 'Oct 30', 'Added the morning check.']].map(([v, d, t]) => (
-        <div key={v} className="flex flex-col gap-0.5"><div className="text-xs font-medium text-fg">{v} <span className="text-fg-muted font-normal">· {d}</span></div><div className="text-xs text-fg-2">{t}</div></div>
-      ))}
-    </div>
-  );
-}
-
-/** The top card, drawn the way the real Theme details popup draws its own (guide "Detail pages": "A picture of the item is a card with
- *  no label; beside it the top card and the facts stack on the right"). It sits at the head of the narrow right column, so the shared
- *  DetailActions stack its buttons full width there (filled Install on top). Name and icon, the one chip row, the description, then the
- *  buttons. No "Runs a program" line (Destin, round 6: "the 'what this can do' tab below already covers all of this"). */
-function listingIdentity(plugin = false) {
-  return (
-    <DetailIdentity icon={<PageTile />} name={plugin ? 'Money plan' : SHARE_SAMPLE.name}
-      chips={plugin ? <><Chip>Plugin</Chip><NotReviewedChip /><CountChip n={SHARE_SAMPLE.installs} word="install" /></> : <ListingChips />}
-      description={SHARE_SAMPLE.description}
-      actions={<DetailActions>{!plugin && <Button variant="secondary" size="lg">Create your own</Button>}<Button size="lg">Install</Button></DetailActions>} />
-  );
-}
-
-export type ListingR2 = 'c1' | 'c2' | 'c3';
-
-export function ListingDetailsR2({ variant, open, onClose, screen }: { variant: ListingR2; open: boolean; onClose: () => void; screen: string }) {
-  const preview = { id: 'preview', label: '', node: <PagePreview fill /> , grow: true };
-  const does = { id: 'does', label: 'What it does', node: WHAT_IT_DOES };
-  const can = (side: boolean) => ({ id: 'can', label: 'What this can do', node: <CanDoRows open={open ? 'runs' : undefined} />, side });
-  const needs = (side: boolean) => ({ id: 'needs', label: 'Needs', node: <NeedsRows />, side });
-  const changed = (side = false) => ({ id: 'changed', label: 'What changed', node: <WhatChanged />, side });
-  // WHY: on a phone the permission rows sit under the reading, so the picture of an opened row scrolls to it
-  // (Dialog's body is the scroller). Desktop already shows them.
-  React.useEffect(() => { if (open && window.innerWidth < 640) document.querySelector('[data-share-candoo] [aria-expanded="true"]')?.scrollIntoView({ block: 'center' }); }, [open]);
-  let sections;
-  if (variant === 'c1') sections = [preview, does, changed(false), can(true), needs(true)];
-  else if (variant === 'c2') sections = [can(false), needs(false), preview, does, changed()];
-  else {
-    // WHY the marketplace's own shape (Destin round 3: "same here, weird margins"): a group label with its small count, then rows —
-    // exactly ComponentsList in MarketplaceDetailOverlay. The page row opens inside itself (FoldRow), so its box sits 12px in from the
-    // card edge with 8px between rows like every other nested box.
-    const group = (label: string, body: React.ReactNode) => (
-      <div>
-        <div className="text-xs font-medium text-fg-2 mb-2">{label} <span className="text-3xs text-fg-muted font-normal ml-0.5">1</span></div>
-        <div className="space-y-2">{body}</div>
-      </div>
-    );
-    const inside = {
-      id: 'inside', label: "What's inside", node: (
-        <div className="space-y-3">
-          {group('Page', (
-            <FoldRow title={SHARE_SAMPLE.name} description={SHARE_SAMPLE.description} icon={<PageTile />} defaultOpen>
-              <div className="flex flex-col gap-2">
-                <PagePreview compact />
-                <div className="flex flex-col gap-1.5 text-xs text-fg-2">
-                  <div className="flex items-center gap-2">{icon('network')}Connects to your bank, through Plaid</div>
-                  <div className="flex items-center gap-2">{icon('shell')}Runs bills.mjs on this computer</div>
-                </div>
-                <div className="flex items-center justify-end gap-2"><Button variant="secondary" size="sm">View</Button><Button size="sm">Ask the assistant</Button></div>
-              </div>
-            </FoldRow>
-          ))}
-          {group('Skills', <SettingRow variant="item" title="Bill reader" description="Reads a bill you drop in and adds it to Money" onClick={() => {}} />)}
-          {group('Connections', <SettingRow variant="item" title="Plaid" description="Your bank, read only" onClick={() => {}} />)}
-        </div>) };
-    sections = [does, inside, can(true), needs(true), changed(true)];
-  }
-  return <DetailPage title={variant === 'c3' ? 'Plugin details' : 'Page details'} screen={screen} onClose={onClose} identity={listingIdentity(variant === 'c3')} sections={sections} balanceColumns identitySide={variant !== 'c2'} sideFirst={variant !== 'c2'} />;
+  const sections = [
+    ...(facts.description ? [{ id: 'does', label: 'What it does', node: <p className="text-sm text-fg-2">{facts.description}</p> }] : []),
+    ...(facts.can.length ? [{ id: 'can', label: 'What this can do', side: true, node: (
+      <div className="flex flex-col gap-2" data-share-candoo>
+        {facts.can.map((c) => { const d = describeConnection(c); return <SettingRow key={c.id} variant="item" icon={icon(c.kind === 'program' ? 'shell' : 'network')} title={d.what} description={d.limit} />; })}
+      </div>) }] : []),
+    ...(facts.needs.length ? [{ id: 'needs', label: 'Needs', side: true, node: (
+      <div className="flex flex-col gap-2">
+        {facts.needs.map((n) => <SettingRow key={n} variant="item" icon={icon('secret')} title={`Your own ${n} sign-in`} description="You add it. It never travels." />)}
+      </div>) }] : []),
+  ];
+  return <DetailPage title="Page details" screen={screen} onClose={onClose} identity={identity} sections={sections} balanceColumns identitySide sideFirst layer={layer} />;
 }
 
 // ── D. Add a page ───────────────────────────────────────────────────────────

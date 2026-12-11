@@ -59,7 +59,7 @@ function LabelledCard({ section, grow = false }: { section: DetailSection; grow?
 }
 
 export function DetailPage({
-  title, screen, onClose, identity, sections, hero, identitySide = false, balanceColumns = false, sideFirst = false,
+  title, screen, onClose, identity, sections, hero, identitySide = false, balanceColumns = false, sideFirst = false, layer,
 }: {
   /** The popup's own title, e.g. "Plugin details". */
   title: string;
@@ -79,6 +79,8 @@ export function DetailPage({
   /** Wide popup: the narrow facts column goes on the LEFT and the reading on the right (Destin, round 5: "put the name/primary card on the
    *  lefthand side"). Widths unchanged; one column at phone width as always. */
   sideFirst?: boolean;
+  /** WHY: a detail page opened from inside another popup (a listing opened from Page settings) must draw above it. */
+  layer?: 2 | 3;
 }) {
   const narrow = useNarrowViewport();
   const main = sections.filter((s) => !s.side);
@@ -116,7 +118,7 @@ export function DetailPage({
   return (
     // WHY `wide`: the two-pane popup size (Dialog.tsx) — the only shared width with room
     // for a facts column beside the reading.
-    <Dialog open onClose={onClose} title={title} size="wide" screen={screen}>
+    <Dialog open onClose={onClose} title={title} size="wide" screen={screen} layer={layer}>
       {hero}
       {!identitySide && identity}
       {body}
