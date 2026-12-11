@@ -119,7 +119,7 @@ export const HAND_WRITTEN: ReadonlyArray<string> = [
   'session.list', 'session.create', 'session.browse', 'session.destroy',
   'session.setFlag', 'session.setTag', 'session.setNote', 'session.getMeta',
   'session.sendInput', 'session.respondToPermission', 'session.handoff', 'on.transcriptEvent', 'on.hookEvent',
-  'native.send', 'native.setBinding', 'native.switchModel', 'native.startupAction', 'on.sessionLive',
+  'native.send', 'native.setBinding', 'native.switchModel', 'native.setContextSize', 'native.startupAction', 'on.sessionLive',
   'providers.list', 'providers.catalog', 'providers.test', 'providers.setKey', 'models.memoryCheck',
   // Custom providers (2026-10-20): upsert/remove mirror real channels; services and
   // refreshCatalog are designed ahead of their backend (mock-only.ts).
@@ -2224,6 +2224,14 @@ function handWritten(store: MockStore): Record<string, Record<string, unknown>> 
     // U11 model-switch popup. `?switchFit=summary` makes every pick ask first
     // (so the popup can be reviewed); `?switchFit=working` also leaves the
     // summary running forever, `?switchFit=error` makes it fail. Default: fits.
+    // Card #342: the Context popup's size switch. `?sizeFit=summary` makes a smaller size
+    // ask first; `?sizeFit=busy` makes Summarize answer "wait for the reply". Default: fits.
+    setContextSize: async (_sessionId: string, _mode: string, summarize?: boolean) => {
+      const fit = new URLSearchParams(location.search).get('sizeFit');
+      if (fit && !summarize) return { status: 'needs-summary' };
+      if (fit === 'busy') return { status: 'failed', reason: 'turn-in-flight' };
+      return summarize ? { status: 'changed', summarized: true } : { status: 'changed' };
+    },
     switchModel: async (sessionId: string, b: { providerId: string; modelId: string }, summarize?: boolean) => {
       const fit = new URLSearchParams(location.search).get('switchFit');
       if (fit && !summarize) return { status: 'needs-summary' };

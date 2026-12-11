@@ -1,25 +1,18 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { Button, CARD_LEVEL_1, Dialog, SectionLabel, SegmentedTabs, Textarea } from './ui';
+import { Button, CARD_LEVEL_1, Callout, Dialog, FieldError, SectionLabel, SegmentedTabs, Textarea } from './ui';
+import type { ContextMode } from '../../shared/context-preferences';
+import type { SessionContext } from '../../shared/types';
 import { useEscClose } from '../hooks/use-esc-close';
 import SettingsExplainer, { InfoIconButton, type ExplainerSection } from './SettingsExplainer';
 import { useTheme } from '../state/theme-context';
-
-// Hint copy keyed to spec bands: > 60 plenty, 20–60 getting tight, < 20 very low.
-// Thresholds are intentionally coarser than contextColor() — the copy describes
-// user intent (when to act), not the indicator color.
-function hintFor(pct: number): string {
-  if (pct > 60) return 'Plenty of room — no action needed.';
-  if (pct >= 20) return 'Getting tight — consider compacting soon.';
-  return 'Very low — compact now or your assistant may start forgetting earlier context.';
-}
 
 // (The red/amber/green number colour went with small-fixes-3#SF3-10: status colour never colours
 // words or numbers. The hint line under the number already says what the level means.)
 
 // Explainer content — plain language for non-developer users.
 // Uses curly apostrophes and em-dashes intentionally; do not replace with straight quotes or hyphens.
-const INFO_SECTIONS: ExplainerSection[] = [
+export const CONTEXT_INFO_SECTIONS: ExplainerSection[] = [
   {
     heading: 'Why it matters',
     paragraphs: [
@@ -46,17 +39,102 @@ const INFO_SECTIONS: ExplainerSection[] = [
   },
 ];
 
-const INFO_INTRO =
+// Card #342: the new first section. Wording is a draft; Destin edits it on the real
+// screen after the build.
+export const CONTEXT_INFO_SIZE: ExplainerSection = {
+  heading: 'Size',
+  paragraphs: [
+    'Each chat has its own size: how much it can hold before your assistant summarizes it to keep going. A bigger size means fewer summaries, but each message can cost more on a paid account. New chats start at the size set in Assistant settings → Context. Claude Code chats use Claude Code’s own size, and local-model chats the size set in Local models.',
+  ],
+};
+
+export const CONTEXT_INFO_INTRO =
   "Context is your assistant’s short-term memory for this conversation. The percentage shows how much room it has left before it starts forgetting the earliest messages.";
 
 export interface ContextPopupProps {
   open: boolean;
   onClose: () => void;
   sessionId: string | null;
+  /** Percent of the window still free. */
   contextPercent: number | null;
-  contextTokens: number | null;
+  /** Tokens the chat holds now, when known. */
+  usedTokens: number | null;
+  /** The chat's whole window in tokens, when known. */
+  windowTokens: number | null;
+  /** Which runtime the chat runs on: a Claude Code chat's size is Claude Code's own. */
+  provider: 'native' | 'claude';
+  /** Card #342: how a native chat's size is decided (from the host's session record). */
+  contextSize: SessionContext['contextSize'];
   /** Dispatches a slash command through App.tsx's wrapper around dispatchSlashCommand. */
   onDispatch: (input: string) => void;
+}
+
+// Card #342: the three sizes a ChatGPT/OpenRouter chat can run at. Labels are the round
+// names the switch shows; the ring and status bar show the exact window (walkthrough
+// choice "Round labels on the switch, exact size elsewhere").
+const SIZE_TABS: { id: ContextMode; label: string }[] = [
+  { id: 'standard', label: '250k' },
+  { id: 'medium', label: '500k' },
+  { id: 'long', label: '1M' },
+];
+const SIZE_LABEL: Record<ContextMode, string> = { standard: '250k', medium: '500k', long: '1M' };
+
+/** 310k, 1.2M — short enough for the inside of the ring. */
+function shortTokens(n: number): string {
+  if (n >= 1_000_000) return `${Number((n / 1_000_000).toFixed(1))}M`;
+  return `${Math.round(n / 1000)}k`;
+}
+
+/** The ring (approved design, deck round 10): how full the chat is, with either the
+ *  percent left or "used over window" inside it, following the status bar's choice. */
+function ContextRing({ percent, used, window, display }: { percent: number | null; used: number | null; window: number | null; display: 'percent' | 'tokens' }) {
+  const size = 44; const stroke = 2.5; const r = size / 2 - stroke; const c = 2 * Math.PI * r;
+  const left = percent == null ? 0 : Math.max(0, Math.min(100, percent));
+  const showCount = display === 'tokens' && used != null && window != null && window > 0;
+  return (
+    <div className="relative shrink-0" style={{ width: size, height: size }}>
+      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90" aria-hidden>
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} className="stroke-current text-inset" />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" strokeWidth={stroke} strokeLinecap="round" className="stroke-current text-accent"
+          strokeDasharray={`${(c * left) / 100} ${c}`} />
+      </svg>
+      {showCount ? (
+        <span className="absolute inset-0 flex flex-col items-center justify-center leading-none tabular-nums tracking-tight" aria-label={`${shortTokens(used!)} of ${shortTokens(window!)} used`}>
+          <span className="text-2xs font-semibold text-fg">{shortTokens(used!)}</span>
+          <span className="w-5 border-t border-edge my-0.5" aria-hidden />
+          <span className="text-2xs text-fg-muted">{shortTokens(window!)}</span>
+        </span>
+      ) : (
+        <span className="absolute inset-0 flex items-center justify-center text-xs font-semibold text-fg tabular-nums" aria-label={percent == null ? 'Unknown' : `${left}% left`}>
+          {percent == null ? '--' : `${left}%`}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** A size the user cannot change here, with where it is set. */
+function FixedSize({ window, note, action }: { window: number | null; note: string; action?: ReactNode }) {
+  return (
+    <div className="flex-1 min-w-0 flex items-center justify-between gap-2">
+      <div className="min-w-0">
+        <div className="text-sm text-fg tabular-nums">{window != null ? shortTokens(window) : 'Unknown'}</div>
+        <div className="text-2xs text-fg-muted">{note}</div>
+      </div>
+      {action}
+    </div>
+  );
+}
+
+// Card #342: what each refusal from the size change means, in words. Only causes the
+// host actually reports are named (error-message standards: never invent a cause).
+function sizeFailureText(reason: string, detail?: string): string {
+  if (reason === 'turn-in-flight') return 'Your assistant is replying. Try again when it finishes.';
+  if (reason === 'too-small') return 'That size is too small for this chat’s instructions and tools.';
+  if (reason === 'nothing-to-compact') return 'There was nothing to summarize yet.';
+  if (reason === 'interrupted') return 'The summary was stopped, so the size did not change.';
+  if (reason === 'not-live') return 'This chat is not open, so its size could not change.';
+  return detail ? `The size did not change: ${detail}` : 'The size did not change. Try again.';
 }
 
 export default function ContextPopup({
@@ -64,7 +142,10 @@ export default function ContextPopup({
   onClose,
   sessionId,
   contextPercent,
-  contextTokens,
+  usedTokens,
+  windowTokens,
+  provider,
+  contextSize,
   onDispatch,
 }: ContextPopupProps) {
   // Wire ESC key dismissal through the shared LIFO stack (EscCloseProvider).
@@ -73,241 +154,236 @@ export default function ContextPopup({
 
   // Status-bar pill display mode (percentage vs token counts). Read from the
   // theme context so the choice persists and syncs to peer windows like the
-  // other appearance preferences.
+  // other appearance preferences. The ring follows it too (walkthrough choice).
   const { contextDisplay, setContextDisplay } = useTheme();
 
+  const [showInfo, setShowInfo] = useState(false);
+  const [customizing, setCustomizing] = useState(false);
+  const [instructions, setInstructions] = useState('');
+  // Card #342 size change: `pending` is a smaller size awaiting "Summarize"; `working`
+  // while a change (and its summary) runs; `failure` the last refusal, in words.
+  const [pending, setPending] = useState<ContextMode | null>(null);
+  const [working, setWorking] = useState<ContextMode | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+
   // Reset transient view state when the popup closes so reopening always lands on the main view.
+  // `working` is left alone: a summary keeps running after the popup closes.
   useEffect(() => {
     if (!open) {
       setShowInfo(false);
       setCustomizing(false);
       setInstructions('');
+      setPending(null);
+      setFailure(null);
     }
   }, [open]);
-
-  // Track whether the user has opened the (i) explainer view.
-  const [showInfo, setShowInfo] = useState(false);
-
-  // customizing / instructions — not consumed until Task 6 where the chevron opens
-  // an inline editor for custom compact instructions. Declared here to minimize churn.
-  const [customizing, setCustomizing] = useState(false);
-  const [instructions, setInstructions] = useState('');
+  // A different chat's popup never shows the last chat's question or error.
+  // `currentChat` lets an answer that comes back after a chat switch be dropped (review F3).
+  const currentChat = useRef(sessionId);
+  currentChat.current = sessionId;
+  // WHY only when something is set (busy-app render budget): this popup stays mounted inside the
+  // status bar, and even a same-value setState in an effect redraws the bar on every chat switch.
+  useEffect(() => {
+    if (pending !== null) setPending(null);
+    if (failure !== null) setFailure(null);
+    if (working !== null) setWorking(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reset on a chat switch only
+  }, [sessionId]);
 
   if (!open) return null;
 
-  const pct = contextPercent ?? 0;
+  const changeSize = async (mode: ContextMode, summarize: boolean) => {
+    if (!sessionId) return;
+    setFailure(null);
+    if (summarize) { setPending(null); setWorking(mode); }
+    const asked = sessionId;
+    try {
+      const result = await window.claude.native.setContextSize(sessionId, mode, summarize);
+      if (currentChat.current !== asked) return;
+      if (result.status === 'needs-summary') setPending(mode);
+      else if (result.status === 'failed') setFailure(sizeFailureText(result.reason, result.detail));
+      else setPending(null);
+    } catch (err) {
+      if (currentChat.current !== asked) return;
+      setFailure(sizeFailureText('error', err instanceof Error ? err.message : undefined));
+    } finally {
+      if (summarize && currentChat.current === asked) setWorking(null);
+    }
+  };
+
+  const chosen = contextSize?.kind === 'chosen' ? contextSize : null;
+  // WHY three cases: ChatGPT/OpenRouter chats choose their size here; a local model's
+  // size is set in Local models; Claude Code and every other provider use the model's own.
+  const sizeControl = chosen ? (
+    <div className="flex-1 min-w-0">
+      <SegmentedTabs
+        variant="nested"
+        // WHY taller tabs (Destin, design round 9): the switch sits beside the ring and
+        // should read as the same height.
+        tall
+        aria-label="This chat’s context size"
+        tabs={SIZE_TABS}
+        value={working ?? pending ?? chosen.mode}
+        onChange={(id) => {
+          if (working) return;
+          // Picking the size the chat already has just closes an open question.
+          if (id === chosen.mode) { setPending(null); setFailure(null); return; }
+          void changeSize(id as ContextMode, false);
+        }}
+      />
+    </div>
+  ) : contextSize?.kind === 'local' ? (
+    <FixedSize
+      window={windowTokens}
+      note="Set in Local models"
+      action={<Button variant="secondary" size="sm" onClick={() => { onClose(); window.dispatchEvent(new CustomEvent('youcoded:open-model-providers')); }}>Change</Button>}
+    />
+  ) : (
+    <FixedSize window={windowTokens} note={provider === 'claude' ? 'Set by Claude Code' : 'Set by this model'} />
+  );
 
   return createPortal(
     <>
-      {/* The explainer used to swap max-h-[85vh] for a hard h-[85vh], so opening
-          it made the panel JUMP to full height and closing it snapped back.
-          Dialog cannot express a fixed height, so both views now hug their
-          content up to the same ceiling. */}
       <Dialog
         open
         onClose={onClose}
         size="prompt"
-        // K12: the explainer no longer paints a header — Dialog does, and the
-        // back chevron is Dialog's `onBack`, which tranche 2 added for exactly
-        // this and which nothing had used until now.
         title={showInfo ? 'About Context' : 'Context'}
         onBack={showInfo ? () => setShowInfo(false) : undefined}
         headerActions={showInfo ? undefined : <InfoIconButton onClick={() => setShowInfo(true)} />}
-        // The explainer takes the shell's scroll body (and its edge fades); the
-        // main view still owns its own surface.
         scrollBody={showInfo}
         screen="chat/context"
       >
         {showInfo ? (
-          <SettingsExplainer intro={INFO_INTRO} sections={INFO_SECTIONS} />
+          <SettingsExplainer intro={CONTEXT_INFO_INTRO} sections={[CONTEXT_INFO_SIZE, ...CONTEXT_INFO_SECTIONS]} />
         ) : (
-          <>
-            {/* WHY three labelled cards (final-review#ST-21/#PR-7, the one popup rule — group like
-                About): the reading, the status-bar choice and the two actions with their line sat
-                bare on the popup, split by a full-width line (guide: no line crosses a popup). The
-                reading is the card about the popup's subject, so it is unlabelled; the actions get
-                the label "This conversation", since both act on it. Same words and controls. */}
-            <div className="px-4 py-4 space-y-4">
-              {/* Current state */}
-              <div className={`${CARD_LEVEL_1} p-3 text-center`}>
-                <div className="text-3xl font-bold text-fg">
-                  {contextPercent != null ? `${contextPercent}%` : '--'}
+          // Card #342 approved design (deck round 10): one "Session management" card — the
+          // ring beside the size switch, then Clear and Compact — and the status-bar choice
+          // below it with no box of its own.
+          <div className="px-4 py-4 space-y-4">
+            <section className="space-y-2">
+              <SectionLabel>Session management</SectionLabel>
+              <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
+                <div className="flex items-center gap-3">
+                  <ContextRing percent={contextPercent} used={usedTokens} window={windowTokens} display={contextDisplay} />
+                  {sizeControl}
                 </div>
-                {contextTokens != null && (
-                  <div className="text-xs text-fg-muted mt-1">
-                    {/* `contextTokens` is the context WINDOW SIZE, not the remainder:
-                        hook-scripts/statusline.sh sets it from `context_window_size`.
-                        This line previously read "N tokens remaining", which reported
-                        a full window on a nearly-exhausted session — the exact
-                        misleading-number failure docs/error-message-standards.md
-                        forbids. Both figures are shown, and the remaining count is
-                        marked approximate because it is derived from an
-                        already-rounded percentage. */}
-                    {contextPercent != null && (
-                      <>~{Math.round(contextTokens * (contextPercent / 100)).toLocaleString()} of </>
-                    )}
-                    {contextTokens.toLocaleString()} tokens remaining
-                  </div>
+                {chosen?.capped && windowTokens != null && (
+                  <p className="text-2xs text-fg-2">This model holds up to {shortTokens(windowTokens)}, so this chat uses {shortTokens(windowTokens)}.</p>
                 )}
-                {contextPercent != null && (
-                  <p className="text-xs text-fg-2 mt-2">{hintFor(contextPercent)}</p>
+                {working && <p className="text-2xs text-fg-2" role="status">Summarizing to fit {SIZE_LABEL[working]}…</p>}
+                {pending && (
+                  <Callout
+                    tone="warning"
+                    actionsPlacement="below"
+                    actions={<>
+                      <Button variant="secondary" size="sm" onClick={() => setPending(null)}>Cancel</Button>
+                      <Button size="sm" onClick={() => void changeSize(pending, true)}>Summarize</Button>
+                    </>}
+                  >
+                    This chat holds {usedTokens != null ? shortTokens(usedTokens) : 'more'}, more than {SIZE_LABEL[pending]}. Summarize it to fit?
+                  </Callout>
                 )}
-              </div>
-
-              {/* Status-bar pill display mode. Lives here rather than in the
-                  Preferences popup because this is where the user is already
-                  thinking about the number the pill shows. Presentation only —
-                  the color band is driven by the percentage in BOTH modes. */}
-              <section>
-                {/* SectionLabel: the design guide's section heading. */}
-                <SectionLabel className="mb-2">
-                  Status bar shows
-                </SectionLabel>
-                <div className={`${CARD_LEVEL_1} p-3`}>
-                {/* WHY the shared tab strip (guide: "2–4 short choices / a view switch →
-                    SegmentedTabs"): this was a hand-built two-button switch with its own
-                    border, divider line and fixed corner — the only view switch in the app not
-                    on the shared piece. `nested` because it sits inside a first-level card,
-                    the same look Context and Session naming use in Assistant settings. Same
-                    two choices, same stored value. */}
-                <SegmentedTabs
-                  variant="nested"
-                  aria-label="Context pill display"
-                  value={contextDisplay}
-                  onChange={(id) => setContextDisplay(id as 'percent' | 'tokens')}
-                  tabs={[
-                    { id: 'percent', label: 'Percentage' },
-                    { id: 'tokens', label: 'Token counts' },
-                  ]}
-                />
-                <p className="text-2xs text-fg-muted mt-1 leading-snug">
-                  {contextDisplay === 'percent'
-                    ? 'Pill reads “Context: 45% Remaining”.'
-                    : 'Pill reads “Context: 35.2k / 64k” — tokens used out of the window.'}
-                </p>
-                </div>
-              </section>
-
-            {/* Actions: default view shows split Compact + Clear; customizing shows the editor. */}
-            <section>
-            <SectionLabel className="mb-2">This conversation</SectionLabel>
-            <div className={`${CARD_LEVEL_1} p-3 space-y-3`}>
-              {customizing ? (
-                <div className="space-y-2">
-                  {/* WHY: field caption drops the spaced-caps eyebrow (labels
-                      batch, guide: no spaced capitals). */}
-                  <label htmlFor="compact-instructions" className="block text-xs font-medium text-fg-muted">
-                    Keep these priorities (optional)
-                  </label>
-                  {/* Change 42: this was the `border-edge rounded-sm focus:ring-1`
-                      recipe — the losing one of the two. It becomes FIELD:
-                      border-edge-dim, rounded-lg, and focus by border rather than
-                      ring. resize-none is the primitive's default. The Back /
-                      Compact buttons stay in the row BELOW, so no InputGroup. */}
-                  <Textarea
-                    id="compact-instructions"
-                    size="md"
-                    className="w-full"
-                    value={instructions}
-                    onChange={(e) => setInstructions(e.target.value)}
-                    placeholder="e.g. keep code decisions and architecture; drop debugging output"
-                    rows={3}
-                    autoFocus
-                  />
-                  <div className="flex gap-2">
-                    <Button
-                      variant="secondary"
-                      size="lg"
-                      onClick={() => {
+                {failure && <FieldError as="p" size="2xs">{failure}</FieldError>}
+                {customizing ? (
+                  <div className="space-y-2">
+                    <label htmlFor="compact-instructions" className="block text-xs font-medium text-fg-muted">
+                      Keep these priorities (optional)
+                    </label>
+                    <Textarea
+                      id="compact-instructions"
+                      size="md"
+                      className="w-full"
+                      value={instructions}
+                      onChange={(e) => setInstructions(e.target.value)}
+                      placeholder="e.g. keep code decisions and architecture; drop debugging output"
+                      rows={3}
+                      autoFocus
+                    />
+                    <div className="flex gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
                         // Back resets draft so it doesn't leak if the user cancels then reopens.
-                        setCustomizing(false);
-                        setInstructions('');
-                      }}
-                      className="flex-1"
-                    >
-                      Back
-                    </Button>
-                    <Button
-                      size="lg"
-                      onClick={() => {
-                        const trimmed = instructions.trim();
-                        if (!trimmed || !sessionId) return;
-                        onDispatch(`/compact ${trimmed}`);
-                        onClose();
-                      }}
-                      disabled={!sessionId || instructions.trim().length === 0}
-                      className="flex-1"
-                    >
-                      Compact with instructions
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  {/* Split-button: main = /compact, chevron = open inline editor. */}
-                  <div>
-                    {/* SPLIT BUTTON — a documented exception to "every button is a
-                        <Button>" (spec §11.8 C, Destin's call). The two halves share
-                        one clipped wrapper so the chevron reads as "options for THAT
-                        action"; giving either half its own rounded-lg corner would put
-                        a rounded edge inside the clip and break the seam. Kept
-                        hand-rolled, but adopting the app's radius and the real
-                        background-fade hover (was hover:opacity-90, which fades the
-                        label too — spec change 53). Don't "finish" this by splitting
-                        it into two Buttons; that was considered and rejected. */}
-                    <div className="flex w-full rounded-lg overflow-hidden border border-accent">
-                      <button
+                        onClick={() => { setCustomizing(false); setInstructions(''); }}
+                        className="flex-1"
+                      >
+                        Back
+                      </Button>
+                      <Button
+                        size="sm"
                         onClick={() => {
-                          onDispatch('/compact');
+                          const trimmed = instructions.trim();
+                          if (!trimmed || !sessionId) return;
+                          onDispatch(`/compact ${trimmed}`);
                           onClose();
                         }}
-                        disabled={!sessionId}
-                        className="flex-1 py-2 px-3 text-sm font-medium bg-accent text-on-accent hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        disabled={!sessionId || instructions.trim().length === 0}
+                        className="flex-1"
                       >
-                        Compact conversation
+                        Compact with instructions
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    {/* Clear stays red-outlined (spec change 73): it throws the whole
+                        conversation away with no summary kept. Outlined and on the left,
+                        the filled Compact on the right (approved design). */}
+                    <Button
+                      variant="danger-outline"
+                      className="w-full h-8"
+                      onClick={() => { onDispatch('/clear'); onClose(); }}
+                      disabled={!sessionId}
+                      aria-label="Clear and start over"
+                    >
+                      Clear
+                    </Button>
+                    {/* SPLIT BUTTON — a documented exception to "every button is a
+                        <Button>" (spec §11.8 C, Destin's call). The two halves share one
+                        clipped wrapper so the chevron reads as "options for THAT action".
+                        Don't "finish" this by splitting it into two Buttons; that was
+                        considered and rejected. Smaller since card #342 (design round 8). */}
+                    <div className="flex w-full rounded-control overflow-hidden border border-transparent">
+                      <button
+                        onClick={() => { onDispatch('/compact'); onClose(); }}
+                        disabled={!sessionId}
+                        className="flex-1 h-8 px-3 text-xs font-medium bg-accent text-on-accent hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        Compact
                       </button>
                       <button
                         onClick={() => setCustomizing(true)}
                         disabled={!sessionId}
                         aria-label="Customize compact instructions"
-                        className="px-2 bg-accent text-on-accent border-l border-on-accent/30 hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
+                        className="w-8 h-8 bg-accent text-on-accent border-l border-on-accent/30 hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center"
                       >
-                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
+                        <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden>
                           <path strokeLinecap="round" strokeLinejoin="round" d="M6 9l6 6 6-6" />
                         </svg>
                       </button>
                     </div>
                   </div>
-
-                  {/* Clear secondary action.
-                      danger-outline per spec change 73: /clear throws the whole
-                      conversation away with no summary kept, but it used to look
-                      like a plain neutral button sitting right under the harmless
-                      Compact. The red outline is a deliberate escalation so the
-                      consequence is visible before the click, not after. */}
-                  <div>
-                    <Button
-                      variant="danger-outline"
-                      size="lg"
-                      onClick={() => {
-                        onDispatch('/clear');
-                        onClose();
-                      }}
-                      disabled={!sessionId}
-                      className="w-full"
-                    >
-                      Clear and start over
-                    </Button>
-                    <p className="text-2xs text-fg-muted mt-1 leading-snug">
-                      Erases the visible timeline and resets your assistant's memory for this session. No summary is kept.
-                    </p>
-                  </div>
-                </>
-              )}
-            </div>
+                )}
+              </div>
             </section>
-            </div>
-          </>
+
+            {/* Status-bar pill display mode. Presentation only — the colour band is
+                driven by the percentage in both modes. No outer box (design round 8). */}
+            <section className="space-y-2">
+              <SectionLabel>Status bar shows</SectionLabel>
+              <SegmentedTabs
+                variant="nested"
+                aria-label="Status bar shows"
+                value={contextDisplay}
+                onChange={(id) => setContextDisplay(id as 'percent' | 'tokens')}
+                tabs={[
+                  { id: 'percent', label: 'Percentage' },
+                  { id: 'tokens', label: 'Count' },
+                ]}
+              />
+            </section>
+          </div>
         )}
       </Dialog>
     </>,

@@ -6,7 +6,7 @@ import { useChatStore } from '../state/chat-context';
 import { useEscClose } from '../hooks/use-esc-close';
 import { createPortal } from 'react-dom';
 import { useTheme, type ContextDisplay } from '../state/theme-context';
-import type { PermissionMode } from '../../shared/types';
+import type { PermissionMode, SessionContext } from '../../shared/types';
 import type { NativePermissionMode } from '../../shared/permission-types';
 import { isExpired } from '../../shared/announcement';
 import type { SyncWarning } from '../../main/sync-state';
@@ -475,6 +475,8 @@ interface Props {
    *  outside any turn. Passed straight to `selectNativeStatusChips` — see its
    *  parameter docs for why it wins over the last turn's reading. */
   nativeContextOverride?: number | null;
+  /** Card #342: how a native chat's size is decided, for the Context popup's size switch. */
+  nativeContextSize?: SessionContext['contextSize'];
   /** Completed turns carrying usage, saturating at 2 (any provider). Lets the
    *  reuse chip say "New" on a session's first turn instead of a red 0%, which
    *  is the same number meaning two very different things. Absent → treated as
@@ -940,7 +942,7 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
   permissionMode, onCyclePermission, permissionPending, fast, effort, modesUnread, onOpenModelPicker,
   sessionId, sessionName, onDispatch,
   openTasksCounts, onOpenOpenTasks,
-  nativeUsage, nativeContextLength, nativeContextOverride, turnsWithUsage, nativeTotals,
+  nativeUsage, nativeContextLength, nativeContextOverride, nativeContextSize, turnsWithUsage, nativeTotals,
 }: Props) {
   const { usage, updateStatus, contextPercent, gitBranch, sessionStats, syncWarnings } = statusData;
 
@@ -1814,7 +1816,12 @@ export default memo(function StatusBar({ // WHY memo (2026-09-16 audit W21): App
         onClose={() => setContextPopupOpen(false)}
         sessionId={sessionId ?? null}
         contextPercent={contextPercent ?? nativeChips?.contextPct ?? null}
-        contextTokens={sessionStats?.contextTokens ?? nativeContextLength ?? null}
+        // Card #342: the ring needs both numbers. A Claude Code chat is told only the
+        // window and the percent, so its used count is derived (approximate, like its chip).
+        usedTokens={contextPercent != null ? derivedUsedTokens(contextPercent, sessionStats?.contextTokens) : nativeChips?.contextUsedTokens ?? null}
+        windowTokens={sessionStats?.contextTokens ?? nativeContextLength ?? null}
+        provider={provider === 'native' ? 'native' : 'claude'}
+        contextSize={provider === 'native' ? nativeContextSize ?? null : null}
         onDispatch={onDispatch ?? (() => {})}
       />
     </div>

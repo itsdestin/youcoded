@@ -43,6 +43,10 @@ export type SegmentedTabsProps = {
    *  screens this trial touches (General's Context/Session-naming strips)
    *  rather than changing `contained` everywhere it's already shipped. */
   variant?: 'bare' | 'contained' | 'pill' | 'nested';
+  /** Taller segments (py-2 instead of py-1.5), for a switch that sits beside a taller
+   *  element and should match its height — the Context popup's size switch beside its
+   *  ring (Destin, design round 9). Ignored by `pill`, which has its own fixed size. */
+  tall?: boolean;
   'aria-label'?: string;
   className?: string;
 };
@@ -72,6 +76,7 @@ export function SegmentedTabs({
   value,
   onChange,
   variant = 'bare',
+  tall = false,
   className = '',
   'aria-label': ariaLabel,
 }: SegmentedTabsProps) {
@@ -128,7 +133,11 @@ export function SegmentedTabs({
                 // the MINIMUM width — cutting it to px-1 lets five short words fit a 420px
                 // popup (Appearance's bubble/message-box strips, 2026-09-24) and changes
                 // nothing visible on the two-tab strips, whose text is centred anyway.
-                pill ? PILL_TAB_BASE : variant === 'contained' ? TAB_BASE.replace('px-3', 'px-1 min-w-0') : TAB_BASE,
+                pill
+                  ? PILL_TAB_BASE
+                  // WHY the height lives here, not in a caller's className: the primitive owns its
+                  // spacing (design lint no-restyle), so a taller switch is an option of it.
+                  : (variant === 'contained' ? TAB_BASE.replace('px-3', 'px-1 min-w-0') : TAB_BASE).replace('py-1.5', tall ? 'py-2' : 'py-1.5'),
                 active ? TAB_ACTIVE : tab.disabled ? 'text-fg-faint cursor-not-allowed' : pill ? PILL_TAB_INACTIVE : TAB_INACTIVE,
                 variant === 'contained' || variant === 'nested' ? 'flex-1' : '',
               ]

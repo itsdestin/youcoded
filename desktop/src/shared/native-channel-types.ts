@@ -6,11 +6,11 @@
 // ChannelTypes. Push channels (native:model-state, native:shell-event, native:permission-mode,
 // native:session-context, specialists:event) are not rows: they have no request.
 import type {
-  NativeSendResult, NativeSwitchResult, SessionContextText, SpecialistsListResult, DelegatedModelsView,
+  NativeSendResult, NativeSwitchResult, NativeContextSizeResult, SessionContextText, SpecialistsListResult, DelegatedModelsView,
   HandoffAttemptResult, HandoffCreateParams,
 } from './types';
 import type { NativePermissionMode, PermissionRule, StoredProject } from './permission-types';
-import type { ContextPreferences } from './context-preferences';
+import type { ContextMode, ContextPreferences } from './context-preferences';
 import type { NativeStartupAction, NativeStartupState } from './native-startup';
 import type { NativeSessionHost } from '../main/harness/native-session-host';
 
@@ -35,6 +35,8 @@ export interface NativeChannelTypes {
   // Models and modes.
   'native:set-binding': { request: { sessionId: string; binding: ModelBinding }; response: boolean };
   'native:switch-model': { request: { sessionId: string; binding: ModelBinding; summarize?: boolean }; response: NativeSwitchResult };
+  // Card #342: the Context popup's per-chat size.
+  'native:set-context-size': { request: { sessionId: string; mode: ContextMode; summarize?: boolean }; response: NativeContextSizeResult };
   'native:set-permission-mode': { request: { sessionId: string; mode: NativePermissionMode }; response: NativePermissionMode };
   'native:get-permission-mode': { request: { sessionId: string }; response: NativePermissionMode };
   'native:get-context-preferences': { request: void; response: ContextPreferences };
