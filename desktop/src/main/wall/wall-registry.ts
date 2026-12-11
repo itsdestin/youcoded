@@ -16,11 +16,11 @@ export const WALL_SCHEME = 'ycwall';
 
 interface Entry { bytes: Buffer; kind: WallKind; ownerKey: string; policy: WallPolicy; opened: number; fetched: boolean }
 
-export type WallOpenResult =
+type WallOpenResult =
   | { ok: true; token: string; url: string }
   | { ok: false; code: 'TOO_BIG' | 'TOO_MANY' | 'BAD_REQUEST'; message: string };
 
-export interface WallServed { status: number; headers: Record<string, string>; body: Buffer | string }
+interface WallServed { status: number; headers: Record<string, string>; body: Buffer | string }
 
 export interface WallRegistry {
   open(req: { kind: WallKind; document: string; ownerKey: string }): WallOpenResult;

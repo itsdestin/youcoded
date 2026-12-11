@@ -18,7 +18,7 @@ export function wallRequestHandler(registry: Pick<WallRegistry, 'serve'>): (req:
       token = u.hostname;
       // A query string or fragment-less variant is not the document either; only the bare address is.
       path = u.pathname + u.search;
-    } catch { /* a malformed address answers the same miss as an unknown token */ }
+    } catch { /* benign: a malformed address answers the same miss as an unknown token (token stays empty) */ }
     // WHY GET only: nothing else makes sense for a document, and a probe with another method learns nothing.
     const served = req.method === 'GET' || req.method === 'HEAD' ? registry.serve(token, path) : registry.serve('', '/x');
     // WHY the cast: a Buffer is a valid body at run time; the DOM typings just do not list it.
