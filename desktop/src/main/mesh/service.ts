@@ -1268,6 +1268,7 @@ export class MeshService {
   }
   /** Chats this device was ASKED to start without their project ("Talk here; files stay there"), with the name of the device the files are on (null: not known). Only for the length of one start. */
   readonly #talkAsked = new Map<string, string | null>();
+  readonly #forceRestricted = new Set<string>();
   /**
    * Everything that could refuse a talk-only start, asked BEFORE the chat is taken over (model here, signed in, scratch folder creatable): null = this device can start it; else the app's own named reason.
    * WHY before: after the takeover the chat is this device's; a refusal then would leave it running nowhere.
@@ -1302,9 +1303,11 @@ export class MeshService {
    * WHY without that flag a missing project is a refusal and not a start: the old behaviour (home folder, or a fresh empty chat under the same id) was a silent wrong answer.
    * `filesOn` is the name of the device that has the files (for the assistant's note only).
    */
-  startChatHere(chat: string, o?: { talkOnly?: boolean; filesOn?: string | null }): Promise<boolean> {
+  startChatHere(chat: string, o?: { talkOnly?: boolean; filesOn?: string | null; restricted?: boolean }): Promise<boolean> {
     if (o?.talkOnly) this.#talkAsked.set(chat, o.filesOn ?? null);
-    return this.startChatHereChecked(chat).finally(() => { if (o?.talkOnly) this.#talkAsked.delete(chat); });
+    // WHY (R5): restricted = start WITHOUT the project even though it is here (a declined folder question puts the chat back as it was)
+    if (o?.restricted) this.#forceRestricted.add(chat);
+    return this.startChatHereChecked(chat).finally(() => { if (o?.talkOnly) this.#talkAsked.delete(chat); this.#forceRestricted.delete(chat); });
   }
   private startChatHereChecked(chat: string): Promise<boolean> {
     return this.startChatHereUnchecked(chat).catch((e) => {
@@ -1331,7 +1334,7 @@ export class MeshService {
       //  - project missing and asked (or the log already says talk-only, e.g. after a restart): talk-only, note naming the device;
       //  - project missing and nobody asked: refuse.
       talk: async (c, f) => {
-        const here = f.cwd ? await (this.o.projectIsHere ?? ((x: string) => this.projectIsHereFor(x)))(f.cwd) : false;
+        const here = this.#forceRestricted.has(c) ? false : f.cwd ? await (this.o.projectIsHere ?? ((x: string) => this.projectIsHereFor(x)))(f.cwd) : false;
         let on = false;
         try { on = await this.talkOnlyOn(c); } catch { return { refuse: true }; /* benign: an unreadable log is "not known": no start on a guess */ }
         if (here) return on ? { talkOnly: false, note: FILES_BACK_NOTE, after: () => this.writeTalkOnly(c, false) } : { talkOnly: false };
@@ -1474,22 +1477,36 @@ export class MeshService {
   /** Registered projects whose folder is not there (renamed away, unplugged, deleted) at start or while running: reported once, kept registered, looked at again every minute and at every connect/hello. */
   readonly #absent = new Map<string, { folder: string; told: string }>();
   #absentTimer: { cancel(): void } | null = null;
-  private async noteAbsent(id: string, folder: string, because?: 'other'): Promise<void> {
+  private async noteAbsent(id: string, folder: string, because?: 'missing' | 'unreadable' | 'empty' | 'other'): Promise<void> {
     const why = because ?? await fs.promises.stat(folder).then((st) => (st.isDirectory() ? 'unreadable' : 'missing'), (e: NodeJS.ErrnoException) => (e.code === 'ENOENT' || e.code === 'ENOTDIR' ? 'missing' : 'unreadable') /* benign: the answer IS the reason */);
     if (!this.#absent.has(id)) reportFailure({ what: 'sync a project (its folder is not here; it stays registered and is looked for again every minute)', cause: new Error(`project-root-gone:${why}`), where: 'mesh.files' });
     this.#absent.set(id, { folder, told: why }); this.armAbsent();
   }
   private armAbsent(): void {
-    if (this.#absentTimer || this.#absent.size === 0 || this.#stopped) return;
+    // WHY also while projects are running (fifth live run, R7a): a renamed-away root of a RUNNING project gave no file event and no peer traffic for 4.5 minutes, so nothing looked; one cheap look per project each minute does not depend on either
+    if (this.#absentTimer || (this.#absent.size === 0 && this.#sharedProjects.size === 0) || this.#stopped) return;
     this.#absentTimer = this.#clock.setTimeout(() => { this.#absentTimer = null; void this.recheckAbsent().catch((cause) => reportFailure({ what: 'look again for a project folder that was not here', cause, where: 'mesh.files' })); }, 60_000);
   }
   /** A registered project whose folder is back (the same one: mesh's marker and history, naming this project) is picked up again; a different folder at that path is never adopted and is said so, once. */
   async recheckAbsent(): Promise<void> {
+    // running projects first: one look each; a root that is gone or is not this project's is noted (said once) and stays registered
+    for (const h of [...this.#sharedProjects.values()]) {
+      if (this.#absent.has(h.id)) continue;
+      if (!(await projectFolderIsHere(h.folder))) await this.noteAbsent(h.id, h.folder);
+      else if ((await meshFolderIdentity(h.folder, h.id)) !== 'ok') await this.noteAbsent(h.id, h.folder, 'other');
+    }
     for (const [id, a] of [...this.#absent]) {
       if (!(await projectFolderIsHere(a.folder))) continue;
+      // WHY: a folder that was told as empty or unreadable is back only when it has files / can be read again (else it would be "found" and reported again every minute)
+      if (a.told === 'empty' || a.told === 'unreadable') {
+        const names = await fs.promises.readdir(a.folder).catch(() => null /* benign: still unreadable */);
+        if (!names || (a.told === 'empty' && names.every((n) => n === '.youcoded'))) continue;
+      }
       const ident = await meshFolderIdentity(a.folder, id);
       if (ident === 'ok') {
         this.#absent.delete(id);
+        // WHY a nudge: a project that stayed registered is picked up by a round now, not at the next safety poll
+        this.#projectWatchers.get(this.foldKey(path.resolve(a.folder)))?.nudge();
         await this.registerProject({ id: `project:${id}`, kind: 'project', root: a.folder }, id).catch((cause) => { this.#absent.set(id, a); reportFailure({ what: 'share a project folder again after it came back', cause, where: 'mesh.files' }); });
       } else if (a.told !== 'other') {
         this.#absent.set(id, { ...a, told: 'other' });
@@ -1530,7 +1547,7 @@ export class MeshService {
       await files.init(space);
       // WHY remembered by folder: the answering side finds a chat's project from the folder the chat records (fetch.ts HolderPort)
       this.#sharedProjects.set(path.resolve(space.root), { id: projectId, project: p, folder: path.resolve(space.root), name: path.basename(space.root) });
-      await p.hello();
+      await p.hello(); this.armAbsent();
       // WHY here: a round runs only when something starts it. Without this a local save waited for the OTHER device to send something first (the live test saw edits arrive minutes late, and only after a restart).
       // It also covers a restart and a freshly copied project: both come through here.
       if (watch) this.startWatcher(space.root);
@@ -1555,7 +1572,7 @@ export class MeshService {
   private startWatcher(folder: string): void {
     const real = path.resolve(folder); const held = this.heldAt(real); const key = this.foldKey(held?.folder ?? real);
     if (!held || this.#projectWatchers.has(key)) return;
-    const w = ProjectWatcher.start({ root: held.folder, pump: () => held.project.pump(), log: (n) => this.o.log('files', { note: n.slice(0, 80) }), ...this.o.projectWatch });
+    const w = ProjectWatcher.start({ root: held.folder, pump: () => held.project.pump(), rootGone: (why) => { void this.noteAbsent(held.id, held.folder, why); }, log: (n) => this.o.log('files', { note: n.slice(0, 80) }), ...this.o.projectWatch });
     // WHY: files still being written are kept out of the next commit (a half-written file must never be sent as the final one)
     held.project.setUnsettled(() => w.unsettled());
     this.#projectWatchers.set(key, w);

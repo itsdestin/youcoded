@@ -75,4 +75,26 @@ describe('a shared project folder that goes away and comes back', () => {
     await W.elapse(130_000, 10_000);
     expect(A2.svc.projectShared(folderA)).toBe(true);
   });
+
+  it('a running project whose folder is renamed away with NO peer traffic and no file event is reported once within 90 seconds, and resumes on return', async () => {
+    // WHY alone and quiet (fifth live run, R7a): nothing but the folder itself changes, so no round is started by a peer or by a file event; only the service's own look can notice
+    W = serviceWorld(['A'], { files: true });
+    const homeA = tmp('homeA-'); const folderA = path.join(homeA, 'proj'); fs.mkdirSync(folderA, { recursive: true }); fs.writeFileSync(path.join(folderA, 'a.txt'), 'one\n');
+    const A = await W.boot('A', { homeFolder: homeA, projectWatch: { ...WATCH, safetyMs: 3_600_000 } });
+    await A.svc.createSet(); await A.svc.shareFolder(folderA);
+    await W.elapse(10_000, 5_000);
+    reported.length = 0;
+    fs.renameSync(folderA, away(folderA));
+    await W.elapse(90_000, 5_000);
+    expect(gone()).toEqual(['project-root-gone:missing']);
+    expect(A.svc.projectShared(folderA)).toBe(true);                        // stays registered
+    fs.renameSync(away(folderA), folderA);
+    await W.elapse(70_000, 5_000);
+    fs.writeFileSync(path.join(folderA, 'later.txt'), 'x');
+    await W.elapse(5_000, 5_000);
+    expect(gone().length).toBe(1);
+    // a second disappearance is reported again (the first one was cleared by the return)
+    fs.renameSync(folderA, away(folderA)); await W.elapse(90_000, 5_000);
+    expect(gone().length).toBe(2);
+  });
 });
