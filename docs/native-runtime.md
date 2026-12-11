@@ -944,7 +944,7 @@ minutes later still lands in the loop and finishes the turn as if nothing happen
   Parity is pinned by `tests/ipc-channels.test.ts`. Retry is NOT interrupt:
   `retryStalledStep` resolves one promise, while `interrupt` cascades to foreground
   specialist children and calls `broker.cancelSession`. Android runs the same backend, so
-  `native:retry-stalled-step` answers there like on desktop; **remote
+  `native:retry` works there like on desktop; **remote
   (phone → parked desktop) is fully live and must work.**
 
 ### Accepted limitations (declared, not bugs)
