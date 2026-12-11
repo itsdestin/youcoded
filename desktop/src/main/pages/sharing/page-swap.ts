@@ -44,7 +44,7 @@ function declaredPrograms(pageJson: Buffer | null): string[] {
 const readOrNull = async (f: string) => { try { return await fs.readFile(f); } catch { return null; } }; // benign: absent is a normal answer
 
 /** The package set the files on disk make up now: page.html, page.json (canonical), page.md, declared programs. */
-async function currentSet(pageDir: string): Promise<Array<{ path: string; bytes: Uint8Array }>> {
+export async function currentSet(pageDir: string): Promise<Array<{ path: string; bytes: Uint8Array }>> {
   const out: Array<{ path: string; bytes: Uint8Array }> = [];
   const html = await readOrNull(path.join(pageDir, 'page.html')); const json = await readOrNull(path.join(pageDir, 'page.json'));
   if (html) out.push({ path: 'page.html', bytes: html });
