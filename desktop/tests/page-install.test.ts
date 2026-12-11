@@ -7,7 +7,7 @@ import { buildPackage } from '../src/main/pages/sharing/package-format';
 import { CapabilityStore, type StagedInspection } from '../src/main/pages/sharing/page-inspect';
 import { parsePackage } from '../src/main/pages/sharing/package-format';
 import { addPage, AddError, slugify, type InstallDeps } from '../src/main/pages/sharing/page-install';
-import { readRecord } from '../src/main/pages/sharing/share-record';
+import { readRecord, pageTrust } from '../src/main/pages/sharing/share-record';
 
 let root: string; let pagesDir: string; let userData: string;
 const built = (extra: Record<string, unknown> = {}) => buildPackage({
@@ -57,6 +57,18 @@ describe('add: writing the library folder', () => {
     const d2 = mk();
     const b = await addPage(d2, { inspectId: stage(d2, built(), { kind: 'file' }), owner: 'door', mode: 'add' });
     expect(await readRecord(b.dir)).toMatchObject({ origin: 'file', source: { kind: 'file' } });
+  });
+
+  // Review 3, finding 13: a page that arrives through a PLUGIN is someone else's, whichever way it is added (no screen reaches this yet; the rule is pinned now).
+  it('a page staged from a plugin is written as foreign, in every way it can be added', async () => {
+    for (const mode of ['add', 'own', 'second-copy'] as const) {
+      const d = mk();
+      const first = mode === 'second-copy' ? await addPage(d, { inspectId: stage(d), owner: 'door', mode: 'add' }) : null;
+      const r = await addPage(d, { inspectId: stage(d, built(), { kind: 'plugin', pluginId: 'some-plugin', part: 'money' }), owner: 'door', mode });
+      expect(await pageTrust(r.dir), mode).toEqual({ foreign: true, setHash: true });
+      if (first) await fs.rm(first.dir, { recursive: true });
+      await fs.rm(r.dir, { recursive: true });
+    }
   });
 
   it('keeps the pristine package as a per-computer base copy', async () => {
