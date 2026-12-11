@@ -1,0 +1,415 @@
+{
+ "description": "Shared by the app's package-format test and the CI twin's test. Each case builds a package (sizes and contentId filled in unless overridden) and says what the validator must answer.",
+ "cases": [
+  {
+   "name": "minimal page is accepted",
+   "expect": "ok",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    }
+   ]
+  },
+  {
+   "name": "page with a declared program is accepted",
+   "expect": "ok",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    },
+    {
+     "path": "run.mjs",
+     "text": "export {}"
+    }
+   ],
+   "page": {
+    "name": "P",
+    "programFiles": [
+     "run.mjs"
+    ],
+    "connections": [
+     {
+      "id": "c1",
+      "kind": "program",
+      "file": "run.mjs"
+     }
+    ]
+   }
+  },
+  {
+   "name": "page with notes is accepted",
+   "expect": "ok",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    },
+    {
+     "path": "page.md",
+     "text": "notes"
+    }
+   ]
+  },
+  {
+   "name": "refuses parent traversal",
+   "expect": "BAD_PATH",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    },
+    {
+     "path": "../x.html",
+     "text": "x"
+    }
+   ]
+  },
+  {
+   "name": "refuses absolute path",
+   "expect": "BAD_PATH",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    },
+    {
+     "path": "/page.css",
+     "text": "x"
+    }
+   ]
+  },
+  {
+   "name": "refuses backslash",
+   "expect": "BAD_PATH",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    },
+    {
+     "path": "a\\b.js",
+     "text": "x"
+    }
+   ]
+  },
+  {
+   "name": "refuses trailing dot",
+   "expect": "BAD_PATH",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    },
+    {
+     "path": "page.html.",
+     "text": "x"
+    }
+   ]
+  },
+  {
+   "name": "refuses non-ASCII name",
+   "expect": "BAD_PATH",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    },
+    {
+     "path": "pag\u00e9.html",
+     "text": "x"
+    }
+   ]
+  },
+  {
+   "name": "refuses Windows reserved name",
+   "expect": "BAD_PATH",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    },
+    {
+     "path": "NUL.txt",
+     "text": "x"
+    }
+   ]
+  },
+  {
+   "name": "refuses dot-file",
+   "expect": "BAD_PATH",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    },
+    {
+     "path": ".env",
+     "text": "x"
+    }
+   ]
+  },
+  {
+   "name": "refuses empty segment",
+   "expect": "BAD_PATH",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    },
+    {
+     "path": "a//b.js",
+     "text": "x"
+    }
+   ]
+  },
+  {
+   "name": "refuses overlong path",
+   "expect": "BAD_PATH",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    },
+    {
+     "path": "a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/b.js",
+     "text": "x"
+    }
+   ]
+  },
+  {
+   "name": "refuses two paths that differ only by case",
+   "expect": "CASE_TWIN",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    },
+    {
+     "path": "Run.mjs",
+     "text": "a"
+    },
+    {
+     "path": "run.mjs",
+     "text": "b"
+    }
+   ],
+   "page": {
+    "name": "P",
+    "programFiles": [
+     "run.mjs"
+    ],
+    "connections": []
+   }
+  },
+  {
+   "name": "refuses a file outside the allowed set",
+   "expect": "BAD_FILE_SET",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    },
+    {
+     "path": "extra.png",
+     "text": "x"
+    }
+   ]
+  },
+  {
+   "name": "refuses a missing page.html",
+   "expect": "BAD_FILE_SET",
+   "files": [
+    {
+     "path": "page.md",
+     "text": "x"
+    }
+   ]
+  },
+  {
+   "name": "refuses a programFiles entry that is not in the package",
+   "expect": "PROGRAM_FILES",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    }
+   ],
+   "page": {
+    "name": "P",
+    "programFiles": [
+     "gone.mjs"
+    ]
+   }
+  },
+  {
+   "name": "refuses a program the runner cannot run",
+   "expect": "PROGRAM_TYPE",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    },
+    {
+     "path": "run.exe",
+     "text": "x"
+    }
+   ],
+   "page": {
+    "name": "P",
+    "programFiles": [
+     "run.exe"
+    ]
+   }
+  },
+  {
+   "name": "refuses a program connection whose file is not declared",
+   "expect": "PROGRAM_FILES",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    }
+   ],
+   "page": {
+    "name": "P",
+    "programFiles": [],
+    "connections": [
+     {
+      "id": "c1",
+      "kind": "program",
+      "file": "run.mjs"
+     }
+    ]
+   }
+  },
+  {
+   "name": "refuses a connection with no kind",
+   "expect": "BAD_FORMAT",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    }
+   ],
+   "page": {
+    "name": "P",
+    "connections": [
+     {
+      "id": "c1"
+     }
+    ]
+   }
+  },
+  {
+   "name": "refuses a page.json that still carries updatedAt",
+   "expect": "BAD_FORMAT",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    }
+   ],
+   "page": {
+    "name": "P",
+    "updatedAt": "2026-01-01"
+   }
+  },
+  {
+   "name": "refuses a contentId that does not match the files",
+   "expect": "CONTENT_ID_MISMATCH",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    }
+   ],
+   "pkg": {
+    "contentId": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+   }
+  },
+  {
+   "name": "refuses a size that does not match the data",
+   "expect": "SIZE_MISMATCH",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    }
+   ],
+   "fileTweaks": {
+    "page.html": {
+     "size": 3
+    }
+   }
+  },
+  {
+   "name": "refuses a package that needs a newer app",
+   "expect": "NEEDS_NEWER_APP",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    }
+   ],
+   "pkg": {
+    "minApp": "9.0.0"
+   },
+   "appVersion": "1.3.2"
+  },
+  {
+   "name": "accepts a package the app is new enough for",
+   "expect": "ok",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    }
+   ],
+   "pkg": {
+    "minApp": "1.3.0"
+   },
+   "appVersion": "1.3.2"
+  },
+  {
+   "name": "refuses an id without the random suffix",
+   "expect": "BAD_ID",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    }
+   ],
+   "pkg": {
+    "id": "money"
+   }
+  },
+  {
+   "name": "refuses an unknown format version",
+   "expect": "BAD_FORMAT",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    }
+   ],
+   "pkg": {
+    "formatVersion": 2
+   }
+  },
+  {
+   "name": "refuses an unknown format name",
+   "expect": "BAD_FORMAT",
+   "files": [
+    {
+     "path": "page.html",
+     "text": "<h1>Hi</h1>"
+    }
+   ],
+   "pkg": {
+    "format": "other"
+   }
+  }
+ ]
+}
