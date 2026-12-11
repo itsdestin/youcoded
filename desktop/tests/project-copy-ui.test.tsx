@@ -331,7 +331,7 @@ describe('the strip across windows and restarts', () => {
   it('S5: a restricted tab whose project is here already (finished while no window was open) switches too', async () => {
     const target = { projectSlug: 's', projectPath: '/h/Budget', provider: 'claude' as const, model: null };
     withSessions([tabInfo], { continueHere: vi.fn(async () => ({ ok: true, sessionId: 'c1', resume: target })) });
-    const swap = vi.fn(async () => 'switched' as const);
+    const swap = vi.fn(async (_a: { chat: string; oldId: string }) => 'switched' as const);
     installSwitchDeps({ tabs: async () => [tabInfo], owns: () => true, busy: () => false, watch: () => () => {}, continueInfo: async () => ({ ok: true, sessionId: 'c1', resume: target }), swap });
     render(<ProjectCopyStrip sessionId="t1" />);
     await waitFor(() => expect(swap).toHaveBeenCalled());
