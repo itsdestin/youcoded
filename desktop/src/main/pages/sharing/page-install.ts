@@ -101,9 +101,9 @@ export async function addPage(deps: InstallDeps, input: {
   if (!slug) throw new AddError('ALREADY_ADDED', 'This page is already in your library.');
 
   // The record. WHY create-own has no source: it must never receive the original's updates (the deck).
-  const kindOrigin: Record<StagedInspection['source']['kind'], RecordOrigin> = { gist: 'link', catalog: 'catalog', file: 'file' };
+  const kindOrigin: Record<StagedInspection['source']['kind'], RecordOrigin> = { gist: 'link', catalog: 'catalog', file: 'file', plugin: 'catalog' };
   const src = staged.source;
-  const source: RecordSource | null = src.kind === 'gist' ? { kind: 'gist', id: src.id, owner: src.owner } : src.kind === 'catalog' ? { kind: 'catalog', id: src.id } : { kind: 'file' };
+  const source: RecordSource | null = src.kind === 'gist' ? { kind: 'gist', id: src.id, owner: src.owner } : src.kind === 'catalog' ? { kind: 'catalog', id: src.id } : src.kind === 'plugin' ? { kind: 'plugin', pluginId: src.pluginId, part: src.part } : { kind: 'file' };
   const hasNotes = validated.files.some((f) => f.path === 'page.md');
   const record: ShareRecord = input.mode === 'own'
     ? { v: 1, packageId, origin: 'local', source: null, contentId: validated.contentId, basedOn: { id: pkg.id, version: pkg.version, contentId: validated.contentId }, installedAt: (deps.now ?? (() => new Date()))().toISOString() }

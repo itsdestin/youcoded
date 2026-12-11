@@ -129,7 +129,7 @@ export interface StagedInspection {
   validated: ValidatedPackage;
   /** The package exactly as received: kept as the pristine base for later updates (page-bases). */
   bytes: Buffer;
-  source: { kind: 'gist'; id: string; owner: string } | { kind: 'catalog'; id: string } | { kind: 'file' };
+  source: { kind: 'gist'; id: string; owner: string } | { kind: 'catalog'; id: string } | { kind: 'file' } | { kind: 'plugin'; pluginId: string; part: string };
   author: string | null;
 }
 
