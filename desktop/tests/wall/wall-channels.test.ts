@@ -90,6 +90,9 @@ describe('every surface agrees', () => {
     expect(ANDROID_LOCAL_CAPABILITIES.wall).toBe(false);
     expect(read('../../src/main/remote-server.ts')).not.toMatch(/\bwall:\s*true/);
   });
+  it('the workbench (a plain browser tab with no ycwall: address) says wall: false, so its pages keep their in-page frames', () => {
+    expect(read('../../src/renderer/dev/workbench/mock-shim.ts')).toMatch(/DESKTOP_WINDOW_CAPABILITIES, wall: false/);
+  });
   it('the app page policy lets a frame load ycwall:', async () => {
     const { buildAppCsp } = await import('../../src/shared/app-csp');
     expect(buildAppCsp()).toMatch(/frame-src [^;]*\bycwall:/);

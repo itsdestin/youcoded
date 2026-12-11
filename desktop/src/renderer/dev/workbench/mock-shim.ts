@@ -658,7 +658,9 @@ export function createMockShim(store: MockStore): Window['claude'] {
     // WHY explicit host answers: the conservative defaults describe an old host,
     // not the current backend whose account/settings this fixture displays.
     capabilities: isRemoteMode() ? { ...REMOTE_SCREEN_CAPABILITIES, sessionRecord: true, nativeSessions: true, chatgptAccount: true, pageFiles: true }
-      : getPlatform() === 'android' ? { ...ANDROID_LOCAL_CAPABILITIES } : { ...DESKTOP_WINDOW_CAPABILITIES },
+      : getPlatform() === 'android' ? { ...ANDROID_LOCAL_CAPABILITIES }
+      // WHY wall: false (pages sharing task 19): the workbench is an ordinary browser tab with no `ycwall:` address, so its pages and previews keep their in-page frames.
+      : { ...DESKTOP_WINDOW_CAPABILITIES, wall: false },
     protocolVersion: PROTOCOL_VERSION,
     devLabel: 'Session Naming · Workbench',
     sessionNaming: createNamingPreview((id, title) => {
