@@ -1,6 +1,6 @@
 // src/renderer/dev/workbench/compare/context-popup.tsx
 //
-// Context popup redesign (card #342, deck docs/active/design/2026-12-10-context-popup).
+// Context popup redesign (card #342, deck docs/archive/design/2026-12-10-context-popup).
 // Three arrangements of the popup's BODY, built from the real primitives — the
 // Dialog title bar, (i) and ✕ stay exactly as today, so they are not drawn here
 // (the 'panel' frame renders a dialog's contents, never the fixed-position Dialog).

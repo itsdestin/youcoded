@@ -220,7 +220,7 @@ export default function ContextPopup({
         variant="nested"
         // WHY taller tabs (Destin, design round 9): the switch sits beside the ring and
         // should read as the same height.
-        className="[&_button]:py-2"
+        tall
         aria-label="This chat’s context size"
         tabs={SIZE_TABS}
         value={working ?? pending ?? chosen.mode}
