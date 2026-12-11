@@ -212,6 +212,8 @@ export type MeshFetchReason =
   | 'cut' | 'verify-failed' | 'refused-unsafe' | 'cancelled' | 'unsafe-files' | 'secret-in-history' | 'no-project' | 'not-shared' | 'error';
 export interface MeshFetchFailure { reason: MeshFetchReason; paths?: string[]; needBytes?: number; freeBytes?: number; bytes?: number; maxBytes?: number }
 export interface MeshFetchFacts {
+  /** the chat these facts are about (the window may have named it only by a watched version) */
+  chat: string;
   /** the device that has the project (hex id) and its name */
   holder: string; holderName: string | null;
   /** the project's stable id, its name and where it would go on this device (the same place relative to the home folder as on the other device) */

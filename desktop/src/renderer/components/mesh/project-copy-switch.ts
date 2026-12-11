@@ -1,39 +1,89 @@
 // project-copy-switch.ts — when a chat's project has finished copying, the chat switches BY ITSELF to full abilities (owner deck mesh-sync-project-copy-2, Q-6 "auto" / S-4).
 //
-// THE MECHANISM (the simplest one that is safe): the chat is running in the talk-only scratch location with restricted abilities (the project was not here). Claude Code cannot change its own folder or abilities while it runs, so the chat
-// is resumed, as the SAME conversation, in the real project, the way "Continue here" and the Resume list already do it:
-//   1. wait until the assistant is not replying and no message of yours is waiting to be sent (a reply is never cut);
-//   2. ask the engine for the chat's place on this device (`continueHere` without talkOnly: the chat is already this device's, so it only answers where the project now is);
-//   3. hand the app's own resume (`youcoded:resume-here`, App.tsx) that place, naming the tab to replace: the app closes the talk-only tab, starts the real one on the same conversation id and gives the typed text back.
-// WHY the old tab is closed BEFORE the new one starts (not after): a conversation can be open once; opening it again while the first is alive would just hand back the first (resume admission).
-// FAILURE: if the engine or the resume fails, the strip says so (a warning with Try again) and nothing is lost: the conversation and every message are in the chat's file. If the resume fails AFTER the old tab was closed, the
-// app's own "Couldn't resume this conversation" notice (with Try again) is raised as for any resume, and the chat is in the Resume list as before.
+// THE MECHANISM: the chat runs in the talk-only scratch location with restricted abilities. Claude Code cannot change its folder or abilities while it runs, so the chat is resumed, as the SAME conversation, in the real project.
+// A conversation can be open once (resuming an open one just returns it), so the restricted tab has to END before the real one starts. That is the dangerous moment, so everything that can fail is checked BEFORE it, and if the
+// real tab still does not start, the restricted chat is reopened exactly as it was and the unsent text is put back (review M2). In order:
+//   1. wait until the tab is truly idle (no reply, no waiting message, no running tool, no compaction, no unanswered question, no file still uploading);
+//   2. ask the engine where the project now is; if the tab got busy meanwhile, go back to 1 (review M3);
+//   3. `swapTab`: one final check in the same breath as the close, then keep the unsent text, close, resume; on any failure reopen the restricted chat; the text always comes back (it is saved before the close).
+// A native chat is not switched here: its model has to be picked again on resume and the tab would close before that picker could fail safely, so it keeps working as before and the strip says how to reopen it.
 import type { MeshContinueResult, MeshResumeTarget } from '../../../shared/mesh-devices-types';
 import { getCopy, setSwitching } from '../../state/project-copy';
 import { chatIdOf, type SessionChatInfo } from './session-chat';
 import { reportFailure } from '../../utils/report-failure';
+import type { SessionChatState } from '../../state/chat-types';
+import { HISTORY_EXPAND_PROMPT_ID } from '../../state/chat-types';
+
+/** Is anything in progress in this tab that closing it would cut? (review S4: the real state fields) */
+export function tabBusy(s: SessionChatState | undefined): boolean {
+  if (!s) return false;
+  return !!s.isThinking || s.queuedMessages.length > 0 || !!s.currentTurnId || s.activeTurnToolIds.size > 0 || !!s.compactionPending
+    || s.timeline.some((e) => e.kind === 'prompt' && !e.prompt.completed && e.prompt.promptId !== HISTORY_EXPAND_PROMPT_ID);
+}
+
+export interface Draft { text: string; attachments: string[] }
+export type SwapOutcome = 'switched' | 'busy' | 'failed-restored' | 'failed-lost';
+export interface SwapDeps {
+  chat: string; oldId: string;
+  /** SYNCHRONOUS: anything in progress in the tab, including a file still uploading in its box */
+  busy(id: string): boolean;
+  readDraft(id: string): Draft;
+  /** keep the text for whichever tab of this chat appears next, and persist it first */
+  stash(chat: string, draft: Draft, oldId: string): void;
+  destroy(id: string): Promise<unknown>;
+  resume(): Promise<boolean>;
+  reopenRestricted(chat: string): Promise<boolean>;
+}
+/** Close the restricted tab and open the real one; never leave the chat without a tab or lose what was typed. */
+export async function swapTab(d: SwapDeps): Promise<SwapOutcome> {
+  // WHY nothing awaits between this check, the read and the close call: a message sent a moment ago must be answered, not dropped (review M3)
+  if (d.busy(d.oldId)) return 'busy';
+  const draft = d.readDraft(d.oldId);
+  d.stash(d.chat, draft, d.oldId);
+  const closing = d.destroy(d.oldId);
+  try {
+    await closing;
+    if (await d.resume()) return 'switched';
+  } catch (cause) {
+    reportFailure({ what: 'open the chat in its project', cause, where: 'project-copy.swap', show: 'log-only' });
+  }
+  // the real tab did not start: put the chat back as it was (restricted, same conversation); its text comes back with it
+  try { return (await d.reopenRestricted(d.chat)) ? 'failed-restored' : 'failed-lost'; } catch (cause) {
+    reportFailure({ what: 'reopen the chat after the switch failed', cause, where: 'project-copy.swap', show: 'log-only' });
+    return 'failed-lost';
+  }
+}
 
 export interface SwitchDeps {
   tabs(): Promise<SessionChatInfo[]>;
-  /** true while the assistant is writing a reply, or a message is waiting to be sent */
+  /** this window holds the tab (a second window must not also run the switch) */
+  owns(id: string): boolean;
+  /** true while anything is in progress in the tab */
   busy(sessionId: string): boolean;
-  /** tell `cb` when that tab's state may have changed (a reply ended, a message went); returns the unsubscribe */
+  /** tell `cb` when that tab's state may have changed; returns the unsubscribe */
   watch(sessionId: string, cb: () => void): () => void;
   continueInfo(chat: string): Promise<MeshContinueResult>;
-  resume(a: { claudeSessionId: string; target: MeshResumeTarget; switchFrom: string }): Promise<boolean>;
+  swap(a: { chat: string; claudeSessionId: string; target: MeshResumeTarget; oldId: string }): Promise<SwapOutcome>;
+  /** how often to look again whether the tab is still there while waiting */
+  pollMs?: number;
 }
 
 const inProgress = new Set<string>();
 let realDeps: SwitchDeps | null = null;
 /** The component that knows the chat store gives the real dependencies once (so the strip's Try again can run the same switch). */
 export function installSwitchDeps(d: SwitchDeps | null): void { realDeps = d; }
-export function retrySwitch(chat: string): Promise<void> { return realDeps ? runSwitch(chat, realDeps) : Promise.resolve(); }
+export function retrySwitch(chat: string): Promise<void> { setSwitching(chat, 'waiting-reply'); return realDeps ? runSwitch(chat, realDeps) : Promise.resolve(); }
+/** Tests only. */
+export function resetSwitchForTests(): void { inProgress.clear(); realDeps = null; }
 
-/** Wait until the tab is idle (or gone). Resolves at once when it already is. */
-function untilIdle(id: string, d: SwitchDeps): Promise<void> {
+/** Wait until the tab is idle. Resolves 'gone' when the tab disappears while waiting (the subscription and timer are dropped either way). */
+function untilIdle(id: string, d: SwitchDeps): Promise<'idle' | 'gone'> {
   return new Promise((resolve) => {
-    if (!d.busy(id)) { resolve(); return; }
-    const off = d.watch(id, () => { if (!d.busy(id)) { off(); resolve(); } });
+    if (!d.busy(id)) { resolve('idle'); return; }
+    let off = () => {}; let timer: ReturnType<typeof setInterval> | undefined;
+    const end = (r: 'idle' | 'gone'): void => { off(); if (timer) clearInterval(timer); resolve(r); };
+    off = d.watch(id, () => { if (!d.busy(id)) end('idle'); });
+    timer = setInterval(() => { void d.tabs().then((l) => { if (!l.some((s) => s.id === id)) end('gone'); }, () => undefined); }, d.pollMs ?? 2000);
   });
 }
 
@@ -43,28 +93,48 @@ export async function runSwitch(chat: string, d: SwitchDeps): Promise<void> {
   const v = getCopy(chat);
   if (!v || v.phase !== 'done') return;
   inProgress.add(chat);
+  const fail = (cause: unknown, to: 'failed' | 'lost' = 'failed'): void => {
+    setSwitching(chat, to);
+    reportFailure({ what: 'switch the chat to using its project files', cause, where: 'project-copy.switch', show: 'log-only' });
+  };
   try {
-    const find = async (): Promise<SessionChatInfo | undefined> => (await d.tabs()).find((s) => chatIdOf(s) === chat);
-    let tab = await find();
-    // nothing to switch: the chat is not open here, or it already runs in the real project (a chat opened later starts normally, the project is here)
-    if (!tab || !tab.projectNotHere) { setSwitching(chat, undefined); return; }
-    setSwitching(chat, 'waiting-reply');
-    await untilIdle(tab.id, d);
-    tab = await find();   // the person may have closed it while it waited
-    if (!tab || !tab.projectNotHere) { setSwitching(chat, undefined); return; }
-    setSwitching(chat, 'switching');
-    const r = await d.continueInfo(chat);
-    if (!r.ok || !r.resume || !tab.resumeSessionId) {
-      setSwitching(chat, 'failed');
-      reportFailure({ what: 'switch the chat to using its project files (it keeps working as before)', cause: r.ok ? 'no place for the project came back' : r.failure.reason, where: 'project-copy.switch', show: 'log-only' });
+    for (let round = 0; round < 60; round++) {
+      const tab = (await d.tabs()).find((s) => chatIdOf(s) === chat);
+      // nothing to switch: the chat is not open here, it already runs in the real project, or another window holds it
+      if (!tab || !tab.projectNotHere || !d.owns(tab.id)) { setSwitching(chat, undefined); return; }
+      if (tab.provider === 'native') { setSwitching(chat, 'manual'); return; }
+      setSwitching(chat, 'waiting-reply');
+      if ((await untilIdle(tab.id, d)) === 'gone') { setSwitching(chat, undefined); return; }
+      const r = await d.continueInfo(chat);
+      if (!r.ok || !r.resume || !tab.resumeSessionId) { fail(r.ok ? 'no place for the project came back' : r.failure.reason); return; }
+      // a message may have been sent while the engine was asked (review M3): look again before going on
+      if (d.busy(tab.id)) continue;
+      setSwitching(chat, 'switching');
+      const out = await d.swap({ chat, claudeSessionId: tab.resumeSessionId, target: r.resume, oldId: tab.id });
+      if (out === 'busy') continue;
+      if (out === 'switched') setSwitching(chat, undefined); else fail(out, out === 'failed-lost' ? 'lost' : 'failed');
       return;
     }
-    const ok = await d.resume({ claudeSessionId: tab.resumeSessionId, target: r.resume, switchFrom: tab.id });
-    setSwitching(chat, ok ? undefined : 'failed');
+    fail('the chat stayed busy');
   } catch (cause) {
-    setSwitching(chat, 'failed');
-    reportFailure({ what: 'switch the chat to using its project files (it keeps working as before)', cause, where: 'project-copy.switch', show: 'log-only' });
+    fail(cause);
   } finally {
     inProgress.delete(chat);
   }
+}
+
+export interface Stash { text: string; attachments: string[]; oldId: string; restoreTo: string | null }
+export interface DeliveryStep { chat: string; tabId: string; text: string; attachments: string[]; restoreTo: string | null }
+/**
+ * Which kept texts can be delivered now: a tab of the chat (other than the one that was closed) exists. The text goes ONLY into that tab's own `initialInput`; `restoreTo` is the tab the person was on, so a tab that was
+ * not on screen is not left with the screen taken (review M4). Pure, so the rules are tested without the app.
+ */
+export function planStashDelivery(stash: ReadonlyMap<string, Stash>, sessions: ReadonlyArray<{ id: string; provider?: string; resumeSessionId?: string }>): DeliveryStep[] {
+  const out: DeliveryStep[] = [];
+  for (const [chat, k] of stash) {
+    const next = sessions.find((s) => s.id !== k.oldId && s.provider !== 'shell' && chatIdOf(s) === chat);
+    if (!next) continue;
+    out.push({ chat, tabId: next.id, text: k.text, attachments: k.attachments, restoreTo: k.restoreTo && sessions.some((s) => s.id === k.restoreTo) ? k.restoreTo : null });
+  }
+  return out;
 }

@@ -55,6 +55,10 @@ import {
   remotePlaceHost, remotePlaceStorages, readRemotePlace, writeRemotePlace, choosePlaceOnHydrate, chooseAfterDestroyed,
 } from './state/remote-place'; // (two lines joined to stay inside this file's line budget)
 import { carryDraft, chooseAfterDestroyedHere } from './state/swap-tab';
+import { setOwnedTabs } from './state/owned-tabs';
+import { planStashDelivery } from './components/mesh/project-copy-switch';
+import { writeComposerDraft } from './components/composer-draft-recovery';
+import { clearRecoveryDraft } from './state/draft-recovery';
 import { chooseDesktopPlaceFromList, useSessionListLoaded } from './state/desktop-place';
 import { ArtifactProvider, createArtifactStore } from './state/ArtifactContext';
 import { createArtifactToolUseTracker } from './state/artifact-tool-use-tracker';
@@ -314,6 +318,8 @@ function AppInner() {
   });
 
   const [sessionId, setSessionId] = useState<string | null>(null);
+  const sessionIdRef = useRef<string | null>(null);
+  sessionIdRef.current = sessionId; // WHY a ref: the project-copy switch reads which tab is on screen at the moment it closes one
   const [sessions, setSessions] = useState<any[]>([]);
   // Ref mirror of `sessions` for handlers that need to read the latest list
   // without re-subscribing on every change (e.g. the artifact tool-use handler
@@ -387,6 +393,7 @@ function AppInner() {
   const setDrawerFilter = drawerFilterStore.set;
   const inputBarRef = useRef<InputBarHandle>(null);
   const [pendingTab, setPendingTab] = useState<PendingTab | null>(null);
+  const switchStashRef = useRef(new Map<string, { text: string; attachments: string[]; oldId: string; restoreTo: string | null }>());
   const pendingAdmitRef = useRef<(tabId: string, info: any, detach: boolean) => void>(() => {});
   const pendingRef = useRef<PendingHandoff | null>(null);
   // WHY: the backend announces a handoff's session before the admission reply
@@ -2935,21 +2942,54 @@ function AppInner() {
     const onResumeHere = (e: Event) => {
       const d = (e as CustomEvent).detail as {
         claudeSessionId?: string; projectSlug?: string; projectPath?: string; provider?: string; model?: string;
-        replaceSessionId?: string; switchFrom?: string; onResult?: (started: boolean) => void;
+        replaceSessionId?: string; onResult?: (started: boolean) => void;
       };
       if (!d?.claudeSessionId || !d.projectSlug || !d.projectPath) { d?.onResult?.(false); return; }
-      // WHY `switchFrom` (project copy finished, mesh/project-copy-switch.ts): the chat's talk-only tab is a local writer of this conversation, so it is closed FIRST (a second open would just return it), and what was typed in its box
-      // is put in the new tab's box once that is on screen. The box is read before the close; nothing typed is lost on the way.
-      const carried = d.switchFrom ? inputBarRef.current?.readDraftPayload(d.switchFrom) : undefined;
-      void (d.switchFrom ? window.claude.session.destroy(d.switchFrom) : Promise.resolve()).then(() => handleResumeSession(d.claudeSessionId!, d.projectSlug!, d.projectPath!, d.model, undefined, undefined, d.provider)).then((started) => {
+      void handleResumeSession(d.claudeSessionId, d.projectSlug, d.projectPath, d.model, undefined, undefined, d.provider).then((started) => {
         if (started && d.replaceSessionId) void window.claude.session.destroy(d.replaceSessionId);
-        if (started && carried && (carried.text.trim() !== '' || carried.attachments.length > 0)) setTimeout(() => inputBarRef.current?.fillDraft(carried.text, carried.attachments), 0);
         d.onResult?.(started);
       }, () => d.onResult?.(false));
     };
     window.addEventListener('youcoded:resume-here', onResumeHere);
     return () => window.removeEventListener('youcoded:resume-here', onResumeHere);
   }, [handleResumeSession]);
+
+  // A chat whose project just finished copying switches from its restricted tab to a full one (mesh/project-copy-switch.ts holds the steps and why they are ordered so; this is only the window's side of them).
+  // The unsent text goes into `switchStashRef` and reaches whichever tab of that chat appears next (below), through its own `initialInput` like a transferred tab, never through whatever box is on screen (review M4).
+  useEffect(() => {
+    const onSwitch = (e: Event) => {
+      const d = (e as CustomEvent).detail as { chat: string; oldId: string; claudeSessionId: string; projectSlug: string; projectPath: string; provider?: string; model?: string; onResult: (o: import('./components/mesh/project-copy-switch').SwapOutcome) => void };
+      void import('./components/mesh/project-copy-switch').then(({ swapTab, tabBusy }) => swapTab({
+        chat: d.chat, oldId: d.oldId,
+        // the chat state and the box are read straight from this window's refs: nothing is awaited between this check and the close
+        busy: (id) => tabBusy(chatStateMapRef.current.get(id)) || inputBarRef.current?.hasUnsettledAttachments(id) === true,
+        readDraft: (id) => inputBarRef.current?.readDraftPayload(id) ?? { text: '', attachments: [] },
+        stash: (chat, draft, oldId) => {
+          // WHY saved before the close: if everything after fails, the text is still on disk and comes back with the reopened chat
+          writeComposerDraft(`composer:switch:${chat}`, draft);
+          const cur = sessionIdRef.current;
+          switchStashRef.current.set(chat, { ...draft, oldId, restoreTo: cur !== oldId ? cur : null });
+        },
+        destroy: (id) => window.claude.session.destroy(id),
+        resume: () => handleResumeSession(d.claudeSessionId, d.projectSlug, d.projectPath, d.model, undefined, undefined, d.provider),
+        reopenRestricted: async (chat) => (await window.claude.mesh?.continueHere({ chatId: chat, talkOnly: true }))?.ok === true,
+      })).then(d.onResult, () => d.onResult('failed-lost'));
+    };
+    window.addEventListener('youcoded:switch-tab', onSwitch);
+    return () => window.removeEventListener('youcoded:switch-tab', onSwitch);
+  }, [handleResumeSession]);
+
+  // Deliver a kept text (and keep the person where they were) once a tab of the chat exists again.
+  useEffect(() => {
+    setOwnedTabs(sessions.map((s) => s.id));
+    for (const step of planStashDelivery(switchStashRef.current, sessions)) {
+      switchStashRef.current.delete(step.chat);
+      clearRecoveryDraft(`composer:switch:${step.chat}`);
+      if (step.text.trim() !== '' || step.attachments.length > 0) setSessions((prev) => prev.map((s) => s.id === step.tabId ? { ...s, initialInput: step.text, initialAttachments: step.attachments } : s));
+      // WHY: a tab that was not on screen must not take the screen when its replacement appears (review M4)
+      if (step.restoreTo) setSessionId(step.restoreTo);
+    }
+  }, [sessions]);
 
   // A shell session has no chat side — no transcript, no model, nothing to show
   // in the chat pane — so its view is FORCED to the terminal here rather than

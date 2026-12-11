@@ -97,7 +97,14 @@ export async function startMeshIfEnabled(i: MeshBootInput): Promise<MeshHandle |
     // "This device only" after a pairing until the app was reopened. A roster change is rare, so one poke each is cheap; the windows just ask for the state again.
     const pokeAll = (): void => { pushToWindows(IPC.MESH_NOTICES_CHANGED); i.push?.(); };
     // WHY the copy's progress is pushed with its payload (unlike the pokes above): a progress line has nothing to "ask for" afterwards
+    // WHY progress is thinned to about four a second per copy (review S8): the engine reports after every piece, and each report is a message to every window. A change of phase, the end and a failure are never dropped.
+    const lastProgress = new Map<string, { at: number; phase: string }>();
     svc.onFetchEvent((e) => {
+      if (e.type === 'progress') {
+        const prev = lastProgress.get(e.job); const now = Date.now();
+        if (prev && prev.phase === e.phase && now - prev.at < 250) return;
+        lastProgress.set(e.job, { at: now, phase: e.phase });
+      } else lastProgress.delete(e.job);
       // WHY the memory of "is this project here" is dropped when a copy ends: the project is here now, and "(Not Available)" must go from every list without a restart
       if (e.type === 'done') void import('./project-here').then((m) => m.forgetProjectHere(), (cause) => import('../report-failure').then((r) => r.reportFailure({ what: 'forget which projects are missing after a copy', cause, where: 'mesh.boot-hook' })));
       pushToWindows(IPC.MESH_FETCH_PROJECT_EVENT, e); i.push?.(IPC.MESH_FETCH_PROJECT_EVENT, e);

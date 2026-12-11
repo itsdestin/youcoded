@@ -4,6 +4,7 @@
 // of the Devices screens, and must not pay for them on every render of the app. The answer is asked ONCE per session and remembered (a visiting browser's call is refused by the
 // computer, which reads as "off" without a second trip). The screens themselves load lazily after a "yes".
 import { lazy, memo, Suspense, useEffect, useState } from 'react';
+import { isRemoteMode } from '../../platform';
 
 let asked: Promise<boolean> | null = null;
 /** Is the Mesh on? One call per session; any failure, refusal, missing bridge or empty answer is "off" (an answer with nothing in it must not throw: `s?.on`). */
@@ -88,6 +89,7 @@ export function MeshCopyStripGate({ sessionId }: { sessionId: string | null }) {
 
 /** Follows project copies for the whole window and switches a finished chat to full abilities. Draws nothing, and loads nothing, unless the Mesh is on. */
 export function MeshCopySwitchGate() {
-  const on = useOn(true);
+  // WHY not in a remote browser or phone (review S3): the switch closes and opens tabs of a computer's chats; only a window that holds the chat runs it
+  const on = useOn(!isRemoteMode());
   return on ? <Suspense fallback={null}><CopySwitcher /></Suspense> : null;
 }

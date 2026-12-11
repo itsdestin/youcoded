@@ -342,7 +342,9 @@ export class MeshDevicesUi {
     if (!this.#svc.inSet()) return { ok: false, failure: { reason: 'off' } };
     // WHY a version is accepted: a window watching a chat names the VERSION it shows, not the chat (same as "Continue here"); only a well-formed version is looked up
     const chat = !chatId && version && /^[0-9a-f]{2,128}$/.test(version) ? this.#svc.chatOfVersion(version) : chatId;
-    return this.#svc.fetchProjectFacts(chat ?? '');
+    const r = await this.#svc.fetchProjectFacts(chat ?? '');
+    // WHY the chat id rides in the facts (review M1): a popup opened from a watch strip knows only a version; the copy must be started, and its strip shown, under the CHAT
+    return r.ok ? { ok: true, facts: { ...r.facts, chat: chat ?? '' } } : r;
   }
   /** The copies that are running or waiting, each as its latest event (a window opened later shows them). */
   async fetchProjectActive(): Promise<{ jobs: MeshFetchEvent[] }> { return { jobs: this.#svc.fetchActive() }; }

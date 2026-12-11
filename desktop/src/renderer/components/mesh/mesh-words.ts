@@ -208,6 +208,9 @@ export const copyWords = {
   copying: 'Copying the project',
   waiting: (deviceName: string) => `Waiting for ${deviceName}`,
   waitingDetail: (deviceName: string) => `${deviceName} is off. This carries on by itself when it is back on.`,
+  // DRAFT: a copy that is queued behind another one, or picked up again after the app restarted (no device is named yet)
+  queued: 'Waiting for its turn',
+  queuedDetail: 'This copy starts by itself.',
   stop: 'Stop',
   // S-4, the owner's own sentence, all on one line, no loading bar
   done: (projectName: string) => `${projectName} sync is complete. The assistant may now access this project's files`,
@@ -221,7 +224,12 @@ export const copyWords = {
   heldAfter: 'Some files that change how your assistant or editor works were not copied.',
   holderOff: (deviceName: string) => `${deviceName} turned off before the copy could start. Nothing was copied.`,
   alreadyThere: 'A project with this name is already on this device. Nothing was copied and nothing was changed.',
-  switchFailed: "The project is here, but the chat could not switch to using its files. It keeps working as before.",
+  // the restricted chat was reopened as it was, with the unsent text
+  switchFailed: "The project is here, but the chat could not switch to using its files. The chat is open as before.",
+  // DRAFT: the switch failed and the chat could not be reopened either; the unsent text is saved
+  switchLost: "The project is here, but the chat could not switch to using its files and could not be reopened. Open it again from the Resume list. Your unsent message is saved.",
+  // DRAFT: a native chat is not switched by itself
+  manualDetail: 'To use its files, open this chat again from the Resume list.',
   tryAgain: 'Try again',
   // DRAFT: when the engine did not name the device that has the project
   anotherDevice: 'another device',

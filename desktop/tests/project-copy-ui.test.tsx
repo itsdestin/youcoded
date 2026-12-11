@@ -7,17 +7,45 @@ import { TalkOnlyOfferFlow } from '../src/renderer/components/mesh/TalkOnlyOffer
 import { CopyStripFor } from '../src/renderer/components/mesh/ProjectCopyStrip';
 import { copyWords as C } from '../src/renderer/components/mesh/mesh-words';
 import { copyFailure } from '../src/renderer/components/mesh/project-copy-failure';
-import { runSwitch, type SwitchDeps } from '../src/renderer/components/mesh/project-copy-switch';
+import { runSwitch, swapTab, tabBusy, planStashDelivery, installSwitchDeps, resetSwitchForTests, type SwitchDeps, type SwapDeps } from '../src/renderer/components/mesh/project-copy-switch';
+import { ProjectCopyStrip } from '../src/renderer/components/mesh/ProjectCopyStrip';
+import { ensureCopyFeed, setSwitching } from '../src/renderer/state/project-copy';
+import { setOwnedTabs } from '../src/renderer/state/owned-tabs';
+import { forgetSharedTabs } from '../src/renderer/components/mesh/session-chat';
 import { noteCopyEvent, getCopy, resetProjectCopyForTests, beginCopy, dismissCopy } from '../src/renderer/state/project-copy';
 import type { MeshFetchEvent, MeshFetchFacts } from '../src/shared/mesh-devices-types';
 
-const facts: MeshFetchFacts = { holder: 'd', holderName: 'Desktop', project: 'p', name: 'Budget', destination: '/h/Budget', files: 3, bytes: 10, historyBytes: 0, stays: [{ path: '.env', why: 'never-sync' }], staysTotal: 1, staysCut: false, needBytes: 2 * 1024 ** 3, freeBytes: 40 * 1024 ** 3, enough: true };
+const facts: MeshFetchFacts = { chat: 'claude-code:c1', holder: 'd', holderName: 'Desktop', project: 'p', name: 'Budget', destination: '/h/Budget', files: 3, bytes: 10, historyBytes: 0, stays: [{ path: '.env', why: 'never-sync' }], staysTotal: 1, staysCut: false, needBytes: 2 * 1024 ** 3, freeBytes: 40 * 1024 ** 3, enough: true };
 const CHAT = 'claude-code:c1';
 const install = (m: Record<string, unknown>) => { (window as unknown as { claude: unknown }).claude = { mesh: m }; };
-beforeEach(() => resetProjectCopyForTests());
+beforeEach(() => { resetProjectCopyForTests(); resetSwitchForTests(); forgetSharedTabs(); setOwnedTabs(['t1']); });
 afterEach(() => { cleanup(); delete (window as { claude?: unknown }).claude; });
 
 describe('the offer\'s second button', () => {
+  it('M1: opened from a watch strip (named by a version), the copy is started under the CHAT the facts name', async () => {
+    const fetchProject = vi.fn(async () => ({ ok: true, job: 'jv' }));
+    install({ fetchProjectFacts: vi.fn(async () => ({ ok: true, facts })), fetchProject, continueHere: async () => ({ ok: true, sessionId: 's', started: true }) });
+    render(<TalkOnlyOfferFlow target={{ version: 'abcd' }} onClose={() => {}} onStarted={() => {}} onFailed={() => {}} />);
+    const b = await screen.findByRole('button', { name: C.second });
+    await waitFor(() => expect(b).toBeEnabled());
+    fireEvent.click(b);
+    fireEvent.click(await screen.findByRole('button', { name: C.go }));
+    await waitFor(() => expect(fetchProject).toHaveBeenCalledWith({ chatId: CHAT }));
+    expect(getCopy(CHAT)?.job).toBe('jv');
+  });
+  it('S7: when the chat cannot be opened after the copy started, no stopped strip is left behind', async () => {
+    let fire: (e: MeshFetchEvent) => void = () => {};
+    install({ fetchProjectFacts: async () => ({ ok: true, facts }), fetchProject: async () => ({ ok: true, job: 'j9' }), cancelFetchProject: async () => ({ ok: true }), continueHere: async () => ({ ok: false, failure: { reason: 'error' } }) });
+    render(<TalkOnlyOfferFlow target={{ chatId: CHAT }} onClose={() => {}} onStarted={() => {}} onFailed={() => {}} />);
+    const b = await screen.findByRole('button', { name: C.second });
+    await waitFor(() => expect(b).toBeEnabled());
+    fireEvent.click(b);
+    fireEvent.click(await screen.findByRole('button', { name: C.go }));
+    await waitFor(() => expect(getCopy(CHAT)).toBeUndefined());
+    fire = (e) => noteCopyEvent(e);
+    fire({ type: 'failed', job: 'j9', chat: CHAT, failure: { reason: 'cancelled' } });
+    expect(getCopy(CHAT)).toBeUndefined();
+  });
   it('is enabled when copying is possible and opens ONE card with the engine\'s facts', async () => {
     install({ fetchProjectFacts: async () => ({ ok: true, facts }), continueHere: vi.fn() });
     render(<TalkOnlyOfferFlow target={{ chatId: CHAT }} onClose={() => {}} onStarted={() => {}} onFailed={() => {}} />);
@@ -34,9 +62,14 @@ describe('the offer\'s second button', () => {
   it('is greyed when the other device is off, and its reason is a hover hint', async () => {
     install({ fetchProjectFacts: async () => ({ ok: false, failure: { reason: 'holder-offline' } }) });
     render(<TalkOnlyOfferFlow target={{ chatId: CHAT }} hostName="Phone" onClose={() => {}} onStarted={() => {}} onFailed={() => {}} />);
-    const b = await screen.findByRole('button', { name: C.second });
-    await waitFor(() => expect(b).toBeDisabled());
-    expect(C.offHint('Phone')).toBe('Phone is off. Turn it on to copy the project.');
+    await screen.findByRole('button', { name: C.second });
+    // the button is replaced once the answer arrives, so it is looked up again
+    await new Promise((r) => setTimeout(r, 20));
+    const b = screen.getByRole('button', { name: C.second });
+    expect(b).toBeDisabled();
+    // the reason is the hover hint: hovering the greyed button shows it (the app's Tooltip)
+    fireEvent.pointerEnter(b, { pointerType: 'mouse' });
+    expect(await screen.findByText('Phone is off. Turn it on to copy the project.', {}, { timeout: 3000 })).toBeInTheDocument();
   });
   it('confirming starts the copy, then opens the chat exactly as "Continue on this device" does; the strip knows the copy at once', async () => {
     const continueHere = vi.fn(async () => ({ ok: true, sessionId: 's', started: true }));
@@ -139,12 +172,12 @@ function rememberAndDone() {
 describe('the switch to full abilities', () => {
   const tab = { id: 't1', provider: 'claude', resumeSessionId: 'c1', projectNotHere: '/h/Budget' };
   const target = { projectSlug: 's', projectPath: '/h/Budget', provider: 'claude' as const, model: null };
-  const mk = (o: Partial<SwitchDeps> = {}): SwitchDeps => ({ tabs: async () => [tab], busy: () => false, watch: () => () => {}, continueInfo: async () => ({ ok: true, sessionId: 'c1', resume: target }), resume: vi.fn(async () => true), ...o });
-  it('an idle chat switches at once: the same conversation is resumed in the real project, naming the tab to replace', async () => {
+  const mk = (o: Partial<SwitchDeps> = {}): SwitchDeps => ({ tabs: async () => [tab], owns: () => true, busy: () => false, watch: () => () => {}, continueInfo: async () => ({ ok: true, sessionId: 'c1', resume: target }), swap: vi.fn(async () => 'switched' as const), ...o });
+  it('an idle chat switches at once, naming the tab to replace', async () => {
     rememberAndDone();
     const d = mk();
     await runSwitch(CHAT, d);
-    expect(d.resume).toHaveBeenCalledWith({ claudeSessionId: 'c1', target, switchFrom: 't1' });
+    expect(d.swap).toHaveBeenCalledWith({ chat: CHAT, claudeSessionId: 'c1', target, oldId: 't1' });
     expect(getCopy(CHAT)?.switching).toBeUndefined();
   });
   it('a reply in progress is never interrupted: the switch waits until it ends', async () => {
@@ -153,26 +186,173 @@ describe('the switch to full abilities', () => {
     const d = mk({ busy: () => busy, watch: (_id, cb) => { wake = cb; return () => {}; } });
     const p = runSwitch(CHAT, d);
     await act(async () => { await Promise.resolve(); await Promise.resolve(); });
-    expect(d.resume).not.toHaveBeenCalled();
+    expect(d.swap).not.toHaveBeenCalled();
     expect(getCopy(CHAT)?.switching).toBe('waiting-reply');
     busy = false; wake();
     await p;
-    expect(d.resume).toHaveBeenCalledTimes(1);
+    expect(d.swap).toHaveBeenCalledTimes(1);
   });
-  it('a failed switch leaves the chat as it was and says so (warning with Try again), never silently', async () => {
+  it('M3: a message sent while the engine is asked, or at the final check, sends the switch back to waiting', async () => {
     rememberAndDone();
-    const d = mk({ resume: vi.fn(async () => false) });
+    let calls = 0;
+    // busy right after the engine answered (first look), then idle
+    const d = mk({ busy: () => { calls++; return calls === 2; } });
     await runSwitch(CHAT, d);
+    expect(d.swap).toHaveBeenCalledTimes(1);
+    resetProjectCopyForTests(); rememberAndDone();
+    const out = ['busy', 'switched'] as const; let i = 0;
+    const d2 = mk({ swap: vi.fn(async () => out[i++]) });
+    await runSwitch(CHAT, d2);
+    expect(d2.swap).toHaveBeenCalledTimes(2);
+  });
+  it('S2: a window that does not hold the tab never switches', async () => {
+    rememberAndDone();
+    const d = mk({ owns: () => false });
+    await runSwitch(CHAT, d);
+    expect(d.swap).not.toHaveBeenCalled();
+  });
+  it('S4: waiting ends, and the subscription is dropped, when the tab disappears', async () => {
+    rememberAndDone();
+    const off = vi.fn(); let present = true;
+    const d = mk({ busy: () => true, watch: () => off, tabs: async () => (present ? [tab] : []), pollMs: 5 });
+    const p = runSwitch(CHAT, d);
+    await new Promise((r) => setTimeout(r, 20)); present = false;
+    await p;
+    expect(off).toHaveBeenCalled();
+    expect(d.swap).not.toHaveBeenCalled();
+    expect(getCopy(CHAT)?.switching).toBeUndefined();
+  });
+  it('a native chat is not closed: it keeps working and the strip says how to reopen it', async () => {
+    noteCopyEvent({ type: 'done', job: 'j', chat: 'native:c1', folder: '/h/Budget', syncing: true, held: [] });
+    const d = mk({ tabs: async () => [{ ...tab, provider: 'native' }] });
+    await runSwitch('native:c1', d);
+    expect(d.swap).not.toHaveBeenCalled();
+    expect(getCopy('native:c1')?.switching).toBe('manual');
+  });
+  it('a failed switch says so (warning with Try again); a lost one says where the text is', async () => {
+    rememberAndDone();
+    await runSwitch(CHAT, mk({ swap: vi.fn(async () => 'failed-restored' as const) }));
     expect(getCopy(CHAT)?.switching).toBe('failed');
-    const view = getCopy(CHAT)!;
-    render(<CopyStripFor view={view} onStop={() => {}} onDismiss={() => {}} onReport={() => {}} onRetrySwitch={() => {}} />);
+    render(<CopyStripFor view={getCopy(CHAT)!} onStop={() => {}} onDismiss={() => {}} onReport={() => {}} onRetrySwitch={() => {}} />);
     expect(screen.getByText(C.switchFailed)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    cleanup();
+    await runSwitch(CHAT, mk({ swap: vi.fn(async () => 'failed-lost' as const) }));
+    expect(getCopy(CHAT)?.switching).toBe('lost');
   });
   it('a chat whose tab is already in the real project is not touched', async () => {
     rememberAndDone();
     const d = mk({ tabs: async () => [{ ...tab, projectNotHere: undefined }] });
     await runSwitch(CHAT, d);
-    expect(d.resume).not.toHaveBeenCalled();
+    expect(d.swap).not.toHaveBeenCalled();
+  });
+});
+
+describe('swapTab: the close is never the end of the chat', () => {
+  const mk = (o: Partial<SwapDeps> = {}): SwapDeps => ({ chat: CHAT, oldId: 't1', busy: () => false, readDraft: () => ({ text: 'typed', attachments: ['/a.png'] }), stash: vi.fn(), destroy: vi.fn(async () => undefined), resume: vi.fn(async () => true), reopenRestricted: vi.fn(async () => true), ...o });
+  it('busy at the last moment: nothing is closed, nothing is read', async () => {
+    const d = mk({ busy: () => true });
+    expect(await swapTab(d)).toBe('busy');
+    expect(d.destroy).not.toHaveBeenCalled(); expect(d.stash).not.toHaveBeenCalled();
+  });
+  it('success: the text is kept FIRST, then the old tab closes, then the real one opens', async () => {
+    const order: string[] = [];
+    const d = mk({ stash: vi.fn(() => { order.push('stash'); }), destroy: vi.fn(async () => { order.push('destroy'); }), resume: vi.fn(async () => { order.push('resume'); return true; }) });
+    expect(await swapTab(d)).toBe('switched');
+    expect(order).toEqual(['stash', 'destroy', 'resume']);
+    expect(d.stash).toHaveBeenCalledWith(CHAT, { text: 'typed', attachments: ['/a.png'] }, 't1');
+  });
+  it('M2: the real tab does not start (resume says no, or throws): the restricted chat is reopened and the text stays kept', async () => {
+    for (const resume of [vi.fn(async () => false), vi.fn(async () => { throw new Error('x'); })]) {
+      const d = mk({ resume });
+      expect(await swapTab(d)).toBe('failed-restored');
+      expect(d.reopenRestricted).toHaveBeenCalledWith(CHAT);
+      expect(d.stash).toHaveBeenCalled();
+    }
+  });
+  it('reopening fails too: said as lost (the text was saved before the close)', async () => {
+    expect(await swapTab(mk({ resume: async () => false, reopenRestricted: async () => false }))).toBe('failed-lost');
+  });
+});
+
+describe('what counts as busy (S4) and where a kept text goes (M4)', () => {
+  const base = (o: Record<string, unknown>) => ({ isThinking: false, queuedMessages: [], currentTurnId: null, activeTurnToolIds: new Set(), compactionPending: null, timeline: [], ...o }) as never;
+  it('a reply, a waiting message, a running tool, a compaction and an unanswered question each count', () => {
+    expect(tabBusy(base({}))).toBe(false);
+    expect(tabBusy(base({ isThinking: true }))).toBe(true);
+    expect(tabBusy(base({ queuedMessages: [{}] }))).toBe(true);
+    expect(tabBusy(base({ activeTurnToolIds: new Set(['x']) }))).toBe(true);
+    expect(tabBusy(base({ compactionPending: { startedAt: 1 } }))).toBe(true);
+    expect(tabBusy(base({ timeline: [{ kind: 'prompt', prompt: { completed: false, promptId: 'p' } }] }))).toBe(true);
+  });
+  it('the text goes only into the new tab of that chat, and the screen goes back to where the person was', () => {
+    const stash = new Map([[CHAT, { text: 'typed', attachments: [], oldId: 't1', restoreTo: 'other' }]]);
+    const sessions = [{ id: 'other', provider: 'claude', resumeSessionId: 'zz' }, { id: 't2', provider: 'claude', resumeSessionId: 'c1' }];
+    expect(planStashDelivery(stash, sessions)).toEqual([{ chat: CHAT, tabId: 't2', text: 'typed', attachments: [], restoreTo: 'other' }]);
+    // no tab of the chat yet: nothing is delivered and nothing is lost
+    expect(planStashDelivery(stash, [sessions[0]])).toEqual([]);
+    // the old tab itself never receives it
+    expect(planStashDelivery(stash, [{ id: 't1', provider: 'claude', resumeSessionId: 'c1' }])).toEqual([]);
+  });
+});
+
+describe('the strip across windows and restarts', () => {
+  const tabInfo = { id: 't1', provider: 'claude', resumeSessionId: 'c1', projectNotHere: '/h/Budget' };
+  const withSessions = (list: unknown[], mesh: Record<string, unknown> = {}) => { (window as unknown as { claude: unknown }).claude = { session: { list: async () => list }, mesh }; };
+  it('S1: a finish that left files out stays until dismissed; a plain finish goes by itself', async () => {
+    vi.useFakeTimers();
+    try {
+      withSessions([tabInfo]);
+      noteCopyEvent(ev({ type: 'done', folder: '/h/Budget', syncing: true, held: ['.claude/settings.json'] }));
+      setSwitching(CHAT, undefined); // the switch has run (or there was nothing to switch)
+      const { unmount } = render(<ProjectCopyStrip sessionId="t1" />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      expect(screen.getByText(C.heldAfter)).toBeInTheDocument();
+      unmount();
+      resetProjectCopyForTests(); forgetSharedTabs();
+      noteCopyEvent(ev({ type: 'done', folder: '/h/Budget', syncing: true, held: [] }));
+      setSwitching(CHAT, undefined);
+      render(<ProjectCopyStrip sessionId="t1" />);
+      await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      expect(getCopy(CHAT)).toBeUndefined();
+    } finally { vi.useRealTimers(); }
+  });
+  it('restart: copies already going are asked for once and shown (fetchProjectActive replay)', async () => {
+    withSessions([tabInfo], { onFetchProjectEvent: () => () => {}, fetchProjectActive: async () => ({ jobs: [ev({ type: 'progress', phase: 'waiting', bytesDone: 5, bytesTotal: 10 })] }) });
+    ensureCopyFeed();
+    await waitFor(() => expect(getCopy(CHAT)?.phase).toBe('waiting'));
+    expect(getCopy(CHAT)?.bytesDone).toBe(5);
+    render(<CopyStripFor view={getCopy(CHAT)!} onStop={() => {}} onDismiss={() => {}} onReport={() => {}} onRetrySwitch={() => {}} />);
+    // queued after a restart: no device is named, so the strip says it is waiting for its turn (S6)
+    expect(screen.getByText(C.queued)).toBeInTheDocument();
+    expect(screen.getByText(C.queuedDetail)).toBeInTheDocument();
+  });
+  it('S5: a restricted tab whose project is here already (finished while no window was open) switches too', async () => {
+    const target = { projectSlug: 's', projectPath: '/h/Budget', provider: 'claude' as const, model: null };
+    withSessions([tabInfo], { continueHere: vi.fn(async () => ({ ok: true, sessionId: 'c1', resume: target })) });
+    const swap = vi.fn(async () => 'switched' as const);
+    installSwitchDeps({ tabs: async () => [tabInfo], owns: () => true, busy: () => false, watch: () => () => {}, continueInfo: async () => ({ ok: true, sessionId: 'c1', resume: target }), swap });
+    render(<ProjectCopyStrip sessionId="t1" />);
+    await waitFor(() => expect(swap).toHaveBeenCalled());
+    expect(swap.mock.calls[0][0]).toMatchObject({ chat: CHAT, oldId: 't1' });
+  });
+  it('S5: a restricted tab whose project is still missing is left alone', async () => {
+    withSessions([tabInfo], { continueHere: vi.fn(async () => ({ ok: false, failure: { reason: 'project-missing' } })) });
+    render(<ProjectCopyStrip sessionId="t1" />);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(getCopy(CHAT)).toBeUndefined();
+  });
+  it('S3: a remote browser draws nothing and asks nothing', async () => {
+    const platform = await import('../src/renderer/platform');
+    platform.setConnectionMode('remote');
+    try {
+      const list = vi.fn(async () => [tabInfo]);
+      (window as unknown as { claude: unknown }).claude = { session: { list }, mesh: {} };
+      noteCopyEvent(ev({ type: 'done', folder: '/h/Budget', syncing: true, held: [] }));
+      render(<ProjectCopyStrip sessionId="t1" />);
+      expect(document.querySelector('[data-project-copy-strip]')).toBeNull();
+      expect(list).not.toHaveBeenCalled();
+    } finally { platform.setConnectionMode('local'); }
   });
 });

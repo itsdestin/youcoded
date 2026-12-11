@@ -13,15 +13,26 @@ export async function listTabs(): Promise<SessionChatInfo[]> {
   const list = await window.claude.session.list();
   return Array.isArray(list) ? (list as SessionChatInfo[]) : [];
 }
-/** The chat the tab shows (null until known, and for a tab that shows none). */
-export function useSessionChat(sessionId: string): string | null {
-  const [chat, setChat] = useState<string | null>(null);
+let shared: { at: number; p: Promise<SessionChatInfo[]> } | null = null;
+/** The tab list, shared by everything asking within a second (review S8: every message box used to ask for itself). The switch itself always uses the fresh `listTabs`. */
+export function listTabsShared(): Promise<SessionChatInfo[]> {
+  const now = Date.now();
+  if (!shared || now - shared.at > 1000) shared = { at: now, p: listTabs() };
+  return shared.p;
+}
+/** Tests only. */
+export function forgetSharedTabs(): void { shared = null; }
+/** The tab this message box belongs to (null until known). */
+export function useSessionTab(sessionId: string): SessionChatInfo | null {
+  const [tab, setTab] = useState<SessionChatInfo | null>(null);
   useEffect(() => {
     let live = true;
-    setChat(null);
+    setTab(null);
     // WHY a failed list is only logged: no strip then, and the next tab switch asks again
-    void listTabs().then((l) => { if (live) setChat(chatIdOf(l.find((s) => s.id === sessionId))); }, (cause) => console.warn('[project-copy] could not read the tab list', cause));
+    void listTabsShared().then((l) => { if (live) setTab(l.find((s) => s.id === sessionId) ?? null); }, (cause) => console.warn('[project-copy] could not read the tab list', cause));
     return () => { live = false; };
   }, [sessionId]);
-  return chat;
+  return tab;
 }
+/** The chat the tab shows (null until known, and for a tab that shows none). */
+export function useSessionChat(sessionId: string): string | null { return chatIdOf(useSessionTab(sessionId) ?? undefined); }

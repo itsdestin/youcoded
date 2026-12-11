@@ -3,20 +3,32 @@
 import { useEffect, useMemo } from 'react';
 import { useChatStore } from '../../state/chat-context';
 import { allCopies, ensureCopyFeed, useCopyVersion } from '../../state/project-copy';
-import { installSwitchDeps, runSwitch, type SwitchDeps } from './project-copy-switch';
+import { ownsTab } from '../../state/owned-tabs';
+import { installSwitchDeps, runSwitch, tabBusy, type SwapOutcome, type SwitchDeps } from './project-copy-switch';
 import { listTabs } from './session-chat';
-import { resumeHere } from './MoveChat';
+import { claudeAliasForModelId } from '../../../shared/model-ids';
+
+/** Ask App (the window that holds the tabs) to swap the restricted tab for a full one; it answers how that ended. */
+function swapInApp(a: { chat: string; claudeSessionId: string; target: { projectSlug: string; projectPath: string; provider: 'claude' | 'native'; model: string | null }; oldId: string }): Promise<SwapOutcome> {
+  return new Promise((resolve) => {
+    window.dispatchEvent(new CustomEvent('youcoded:switch-tab', { detail: {
+      chat: a.chat, oldId: a.oldId, claudeSessionId: a.claudeSessionId, projectSlug: a.target.projectSlug, projectPath: a.target.projectPath, provider: a.target.provider,
+      // the chat's own last model, as the Resume list passes it (a Claude Code alias); undefined = main reopens it on its own
+      model: a.target.provider === 'claude' && a.target.model ? (claudeAliasForModelId(a.target.model) ?? undefined) : undefined, onResult: resolve,
+    } }));
+  });
+}
 
 export default function ProjectCopySwitcher() {
   const store = useChatStore();
   useEffect(() => { ensureCopyFeed(); }, []);
   const deps = useMemo<SwitchDeps>(() => ({
     tabs: listTabs,
-    // a reply is being written, or a message of the person's is waiting to be sent: either way the tab is NOT idle
-    busy: (id) => { const s = store.getSession(id); return !!s.isThinking || s.queuedMessages.length > 0; },
+    owns: ownsTab,
+    busy: (id) => tabBusy(store.getSession(id)),
     watch: (id, cb) => store.subscribeSession(id, cb),
     continueInfo: (chat) => window.claude.mesh!.continueHere({ chatId: chat }),
-    resume: ({ claudeSessionId, target, switchFrom }) => resumeHere(claudeSessionId, target, switchFrom, true),
+    swap: swapInApp,
   }), [store]);
   useEffect(() => { installSwitchDeps(deps); return () => installSwitchDeps(null); }, [deps]);
   const v = useCopyVersion();

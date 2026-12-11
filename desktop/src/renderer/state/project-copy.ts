@@ -20,8 +20,8 @@ export interface CopyView {
   held: string[];
   /** the folder the project now has on this device, once done */
   folder?: string;
-  /** after `done`: the chat is waiting for its reply to end, then switches; or the switch failed (the chat stays usable as it was) */
-  switching?: 'waiting-reply' | 'switching' | 'failed';
+  /** after `done`: `manual` = a native chat that is not switched by itself; `lost` = the switch failed AND the chat could not be reopened (the text is saved); the chat is waiting for its reply to end, then switches; or the switch failed (the chat stays usable as it was) */
+  switching?: 'waiting-reply' | 'switching' | 'failed' | 'lost' | 'manual';
 }
 const views = new Map<string, CopyView>();
 const subs = new Set<() => void>();
@@ -33,11 +33,22 @@ const subscribe = (cb: () => void): (() => void) => { subs.add(cb); return () =>
 const meta = new Map<string, { name: string | null; holderName: string | null }>();
 export function rememberCopyMeta(chat: string, m: { name: string | null; holderName: string | null }): void { meta.set(chat, m); }
 
+/** Jobs the window gave up on (the chat could not be opened after the copy started): their late events must not draw a strip. */
+const ignored = new Set<string>();
+/** Cancel's aftermath for a copy that has no chat to show it on (review S7): take its strip away and ignore its late events. */
+export function abandonCopy(chat: string, job: string): void { ignored.add(job); dismissCopy(chat); }
+/** A copy known only from "the project is here now" (a copy finished while no window was open, or the app restarted): shown finished so the chat switches. */
+export function markDoneHere(chat: string, name: string): void {
+  if (views.has(chat)) return;
+  views.set(chat, { chat, job: '', phase: 'done', bytesDone: 0, bytesTotal: 0, holderName: null, name, held: [], switching: 'waiting-reply' });
+  emit();
+}
+
 const baseName = (p: string): string => p.replace(/\\/g, '/').split('/').filter(Boolean).pop() ?? p;
 
 /** Apply one engine event. Events with no chat (never expected) are ignored: there is nothing to show them on. */
 export function noteCopyEvent(e: MeshFetchEvent): void {
-  if (!e.chat) return;
+  if (!e.chat || ignored.has(e.job)) return;
   const prev = views.get(e.chat);
   const m = meta.get(e.chat);
   if (e.type === 'progress') {
@@ -92,4 +103,4 @@ export function ensureCopyFeed(): void {
   void mesh.fetchProjectActive?.().then((r) => { for (const e of r?.jobs ?? []) if (!views.has(e.chat ?? '')) noteCopyEvent(e); }, (cause) => console.warn('[project-copy] could not ask for the copies in progress', cause));
 }
 /** Tests only. */
-export function resetProjectCopyForTests(): void { views.clear(); meta.clear(); installed = false; emit(); }
+export function resetProjectCopyForTests(): void { views.clear(); meta.clear(); ignored.clear(); installed = false; emit(); }

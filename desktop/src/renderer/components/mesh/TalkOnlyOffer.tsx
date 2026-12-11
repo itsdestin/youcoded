@@ -14,6 +14,7 @@ import type { MeshContinueResult, MeshFailure, MeshFetchFacts, MeshFetchFailure 
 import { copyWords as CW, copySize, talkOfferWords as W } from './mesh-words';
 import { copyFailure } from './project-copy-failure';
 import { copyFacts, startCopy } from './project-copy-actions';
+import { abandonCopy } from '../../state/project-copy';
 
 export const TalkOnlyOffer = memoWhileClosed(function TalkOnlyOffer({ open, busy, onContinue, onCancel, secondary }: {
   open: boolean; busy: boolean; onContinue: () => void; onCancel: () => void; secondary?: ReactNode;
@@ -126,13 +127,17 @@ export function TalkOnlyOfferFlow({ target, onClose, onStarted, onFailed, hostNa
   const copy = useCallback(async () => {
     if (!target || facts.kind !== 'ok') return;
     setBusy(true); setError(undefined);
-    const started = await startCopy(target.chatId, facts.facts);
+    // WHY the chat id comes from the facts (review M1): a popup opened from a watch strip names only a version
+    const chat = facts.facts.chat;
+    const started = await startCopy(chat, facts.facts);
     if (!started.ok) { if (alive.current) { setBusy(false); setError(started.failure); } return; }
     const r = await continueChat();
     if (alive.current) setBusy(false);
     if (!r.ok) {
       // the chat could not be opened: the copy is not wanted without it (nothing is left half-way: the engine removes what it had)
       void window.claude?.mesh?.cancelFetchProject?.({ job: started.job });
+      // WHY the strip is withdrawn and the cancel's late event ignored (review S7): there is no tab to show a "stopped" line on
+      abandonCopy(chat, started.job);
       onClose(); onFailed(r.failure); return;
     }
     onClose(); onStarted(r);

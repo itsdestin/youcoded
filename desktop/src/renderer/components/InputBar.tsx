@@ -79,6 +79,8 @@ export interface InputBarHandle {
   /** Read the unsent draft before a pending tab is rebound to an admitted writer. */
   readDraft: (sessionId?: string) => string;
   readDraftPayload: (sessionId?: string) => { text: string; attachments: string[] };
+  /** True while a chip of this tab's draft is still uploading or failed: such a chip is not carried by readDraftPayload, so a caller that would close the tab must wait (project-copy switch). */
+  hasUnsettledAttachments: (sessionId?: string) => boolean;
   /** Carry text and attachments to an admitted session without submitting either. */
   transferDraft: (fromId: string, toId: string) => void;
   /** Replace and focus; caller must check hasDraft() first. `files` (sent-form text then) come back as chips. */
@@ -450,6 +452,7 @@ const InputBar = forwardRef<InputBarHandle, Props>(function InputBar({ sessionId
       el.focus({ preventScroll: true });
     },
     readDraft: (id = sessionId) => id === sessionId ? (inputRef.current?.value ?? text) : (draftsRef.current.get(id)?.text ?? ''),
+    hasUnsettledAttachments: (id = sessionId) => (id === sessionId ? attachments : draftsRef.current.get(id)?.attachments ?? []).some((a) => !!a.upload),
     readDraftPayload: (id = sessionId) => {
       const draft = id === sessionId
         ? { text: inputRef.current?.value ?? text, attachments }
